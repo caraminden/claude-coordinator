@@ -9,8 +9,17 @@ export const seenQueries = {
   seenTimes(this: Store, name: string, projectId: number): Record<number, number> {
     // In a read scope (#1527) one read for every scheme: the scheme list asked twice a scheme, each walking all their marks.
     if (inScope(this.db)) {
-      const all = scoped(this.db, `seen:${name}`, () => this.db.prepare('SELECT s.ticket_id, s.seen_at, t.project_id FROM ticket_seen s JOIN tickets t ON t.id = s.ticket_id WHERE s.name = ?').all(name) as { ticket_id: number; seen_at: number; project_id: number }[]);
-      return Object.fromEntries(all.filter((r) => r.project_id === projectId).map((r) => [r.ticket_id, r.seen_at]));
+      const all = scoped(this.db, `seen:${name}`, () => {
+        const rows = this.db.prepare('SELECT s.ticket_id, s.seen_at, t.project_id FROM ticket_seen s JOIN tickets t ON t.id = s.ticket_id WHERE s.name = ?').all(name) as { ticket_id: number; seen_at: number; project_id: number }[];
+        const by = new Map<number, Record<number, number>>();
+        for (const r of rows) {
+          let mine = by.get(r.project_id);
+          if (!mine) by.set(r.project_id, (mine = {}));
+          mine[r.ticket_id] = r.seen_at;
+        }
+        return by;
+      });
+      return { ...all.get(projectId) };
     }
     const rows = this.db.prepare('SELECT s.ticket_id, s.seen_at FROM ticket_seen s JOIN tickets t ON t.id = s.ticket_id WHERE s.name = ? AND t.project_id = ?').all(name, projectId) as { ticket_id: number; seen_at: number }[];
     return Object.fromEntries(rows.map((r) => [r.ticket_id, r.seen_at]));

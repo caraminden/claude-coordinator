@@ -50,11 +50,12 @@ export const minionQueries = {
       .all(projectId, from, to) as unknown as (Ticket & { last_note: string | null })[];
   },
 
-  /** All tickets in a project, including the coordinator. */
-  listTickets(this: Store, projectId: number): Ticket[] {
+  /** All tickets in a project, including the coordinator; `open`: without the dismissed ones, nearly all of a big scheme's rows (#2806). */
+  listTickets(this: Store, projectId: number, open = false): Ticket[] {
     // In a read scope (#1527) the rows are shared, not copied: copying Citadel's 1,500 rows per call cost more than the
     // read saved. Only read-only code runs in a scope; each caller still gets its own array to filter or sort.
-    return [...scoped(this.db, `tickets:${projectId}`, () => this.db.prepare('SELECT * FROM tickets WHERE project_id = ? ORDER BY updated_at DESC').all(projectId) as unknown as Ticket[])];
+    const sql = `SELECT * FROM tickets WHERE project_id = ?${open ? " AND status != 'closed'" : ''} ORDER BY updated_at DESC`;
+    return [...scoped(this.db, `tickets:${projectId}:${open}`, () => this.db.prepare(sql).all(projectId) as unknown as Ticket[])];
   },
 
   /** A scheme's bug minions' numbers, open and closed: what the Code tab counts as bug fixes (#1988). */

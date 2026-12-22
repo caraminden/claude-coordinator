@@ -463,16 +463,22 @@ export const projectRoutes: Route[] = [
       // The browser's time zone, for the night hold on their machine notices (friends' PCs F2); one the clock doesn't know is left out.
       savePersonTz(store, session.name, url.searchParams.get('tz'));
       const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.cardsHolding(t.id), server_work: runner.serverWork(t.id) });
-      const home = homeView(store, runner.approvals, session, busy, homeSince(store, session.name, Date.now()), Date.now(), homeBuckets);
-      // The waiting minions as a scheme's list draws them (#1217: Josh, 2026-11-20, "the normal minion list render"), and when this person last opened each.
-      const ids = [...new Set(home.items.map((i) => i.ticketId))];
-      const seen: Record<number, number> = {};
-      for (const s of home.schemes) for (const [id, at] of Object.entries(store.seenTimes(session.name, s.id))) if (ids.includes(Number(id))) seen[Number(id)] = at;
+      const since = homeSince(store, session.name, Date.now()); // writes, so before the scope
+      // One read scope (#2806): each scheme's minions were read whole three times, and each minion's rows one by one.
+      const { home, seen, tickets } = readScope(store.db, () => {
+        const home = homeView(store, runner.approvals, session, busy, since, Date.now(), homeBuckets);
+        // The waiting minions as a scheme's list draws them (#1217: Josh, 2026-11-20, "the normal minion list render"), and when this person last opened each.
+        const ids = [...new Set(home.items.map((i) => i.ticketId))];
+        store.warmTickets(ids);
+        const seen: Record<number, number> = {};
+        for (const s of home.schemes) for (const [id, at] of Object.entries(store.seenTimes(session.name, s.id))) if (ids.includes(Number(id))) seen[Number(id)] = at;
+        return { home, seen, tickets: runner.views(ids.map((id) => store.getTicket(id)).filter((t): t is Ticket => !!t)) };
+      });
       // #1662: what's broken now in the schemes they can see, for the strip at the top (CI problems, then failed timer jobs).
       const see = (id: number) => store.canSee(session, id);
       // Friends' PCs F2: their own machines' notices first, as they're theirs to fix.
       const broken = [...(machines.notices?.lines(session) ?? []), ...(ciHealth?.broken(see) ?? []), ...timerBroken(store, see)];
-      json(res, 200, { ...home, tickets: runner.views(ids.map((id) => store.getTicket(id)).filter((t): t is Ticket => !!t)), seen, broken });
+      json(res, 200, { ...home, tickets, seen, broken });
     },
   },
   {

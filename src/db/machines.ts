@@ -1,6 +1,7 @@
 // Machines (the CI runners and computers people lend to schemes), their load samples and their jobs (#1313: src/db.ts by area).
 import type { Machine, MachineJob, Store } from '../db.ts';
 import { bookRows, machineJobBook } from '../books.ts';
+import { scoped } from '../read-scope.ts';
 
 /** A row of machine_joins (src/db-schema.ts). */
 export type MachineJoin = { id: number; code_hash: string; asker_id: number | null; created_by: string; owner_id: number | null; machine_id: number | null; created_at: number; expires_at: number; used_at: number | null; joined_id: number | null };
@@ -293,6 +294,11 @@ export const machineQueries = {
    * yet (one made since the migration that nothing has changed) has the roles its old columns say.
    */
   machineRoles(this: Store, machineId: number): RoleRow[] {
+    // In a read scope, once: a list asks for every machine's roles again for each scheme on it (#2806).
+    return scoped(this.db, `roles:${machineId}`, () => this.machineRolesRead(machineId));
+  },
+
+  machineRolesRead(this: Store, machineId: number): RoleRow[] {
     const rows = this.db.prepare('SELECT role, "on", caps, setup FROM machine_roles WHERE machine_id = ?').all(machineId) as { role: string; on: number; caps: string; setup: string | null }[];
     if (!rows.length) {
       // Migrated as it is read; the next write of its roles saves them (Store.machineRoleTables migrates every machine at boot).

@@ -23,6 +23,7 @@ function seed(n: number): string {
   mkdirSync(join(root, 'data'), { recursive: true });
   const store = new Store(join(root, 'data', 'coordinator.db'));
   const josh = store.createUser({ name: 'Josh', login: 'josh' });
+  const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true, server_login: true }); // who signs in
   const now = Date.now();
   for (const [name, count] of [
     ['A', n],
@@ -30,13 +31,14 @@ function seed(n: number): string {
   ] as const) {
     const p = store.createProject(name, null);
     store.addMember(p.id, josh.id);
+    store.addMember(p.id, cara.id);
     store.createTicket({ project_id: p.id, kind: 'coordinator', title: 'Coordinator', permission_mode: 'default', created_by: 'Cara' });
     const leader = store.createTicket({ project_id: p.id, title: 'leader', permission_mode: 'default', created_by: 'Josh' });
     store.updateTicket(leader.id, { status: 'closed' });
     const ahead = store.createTicket({ project_id: p.id, title: 'ahead', permission_mode: 'default', created_by: 'Josh' }); // open, so its chains wait
     for (let i = 0; i < count; i++) {
       const t = store.createTicket({ project_id: p.id, title: `minion ${i}`, permission_mode: 'default', created_by: i % 2 ? 'Cara' : 'Josh' });
-      store.props.set('minion', t.id, p.id, { type: 'bug', assigned: 'Josh' }, 'Cara');
+      store.props.set('minion', t.id, p.id, { type: 'bug', assigned: 'Cara' }, 'Cara');
       store.touch(t.id, josh.id);
       store.recordTurn(t.id, { ended_at: now - i, session_cost_usd: 0.25, session_id: `s${t.id}` });
       store.addEvent(t.id, 'question', { id: `q${t.id}`, questions: [{ question: 'Tabs or list?', header: 'Pick', options: [{ label: 'Tabs' }, { label: 'List' }] }] });
@@ -95,11 +97,27 @@ test("a scheme's open list and the scheme list run as many statements for 60 ope
   assert.equal(list60.n, list10.n, `/api/projects: ${list10.n} statements for 10 open minions, ${list60.n} for 60`);
 });
 
-test('both routes send the same JSON, key for key and in order, with the read scope on and off', async () => {
+// #2806: Home read each scheme's whole minions table three times and each minion's row data on its own, 0.5-0.9 s a load.
+test('Home runs no statement per waiting minion', async () => {
+  const home10 = await get(s10, '/api/home'),
+    home60 = await get(s60, '/api/home');
+  assert.ok(JSON.parse(home60.body).tickets.length > JSON.parse(home10.body).tickets.length + 40, 'the larger scheme has that many more waiting');
+  // Its shipped counts find where their days start by halving the events (HomeBucketCache), a step per doubling: 6 times the rows, at most 3 more.
+  assert.ok(home60.n - home10.n <= 3, `/api/home: ${home10.n} statements for 10 open minions, ${home60.n} for 60`);
+});
+
+test('the routes send the same JSON, key for key and in order, with the read scope on and off', async () => {
   const a = await scheme(s60);
   for (const path of [`/api/projects/${a}?tickets=open`, '/api/projects', `/api/projects/${a}`]) {
     const [on, was] = [await get(s60, path), await get(off, path)];
     assert.equal(on.body, was.body, path);
     assert.ok(was.n > on.n, `${path}: ${was.n} statements without the scope, ${on.n} with it`);
   }
+});
+
+test('Home sends the same JSON with the read scope on and off, but for when each server saw the visit', async () => {
+  const [on, was] = [await get(s60, '/api/home'), await get(off, '/api/home')];
+  const body = (r: { body: string }) => JSON.stringify({ ...JSON.parse(r.body), since: 0 });
+  assert.equal(body(on), body(was));
+  assert.ok(was.n > on.n, `${was.n} statements without the scope, ${on.n} with it`);
 });

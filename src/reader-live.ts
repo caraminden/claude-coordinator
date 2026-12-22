@@ -10,11 +10,15 @@ import type { StatusPage } from './status-page.ts';
 import type { DiskUse } from './app-services.ts';
 import { jobList } from './every.ts';
 import { cores } from './host-signals.ts';
+import { readScope } from './read-scope.ts';
 import type { CabalCard } from './cabal-cards.ts';
 
 /** How often the running minions and the Status inputs are posted again, and every open minion every SWEEP_ALL of those. */
 export const SWEEP_MS = 3000;
 const SWEEP_ALL = 20;
+/** A pass over many minions gives the thread back after this many, or this long, whichever comes first (#2806). */
+const SLICE = 50;
+const SLICE_MS = 25;
 /** Main reads the units' states at most this often for the readers (StatusPage.unitRows keeps its own 60 s too). */
 const UNITS_MS = 60_000;
 
@@ -78,6 +82,23 @@ export function publishLive(d: LiveDeps) {
     const t = store.getTicket(id);
     if (t) note(id, runner.live(t));
   };
+  // A pass over `ids`, with other work let in between slices. Each slice is one read scope (#2806): what its minions share
+  // (the chains, the settings) is read once, and read again after a yield, so a change made meanwhile is never missed.
+  // Returns the longest stretch it held the main thread, which is what people's other requests wait behind.
+  const pass = async (ids: number[]) => {
+    let longest = 0;
+    for (let i = 0; i < ids.length; ) {
+      if (i) await new Promise((r) => setImmediate(r));
+      const from = performance.now();
+      readScope(store.db, () => {
+        const end = i + SLICE;
+        do liveOf(ids[i++]);
+        while (i < ids.length && i < end && performance.now() - from < SLICE_MS);
+      });
+      longest = Math.max(longest, performance.now() - from);
+    }
+    return longest;
+  };
 
   let lastOther = '';
   let units: { at: number; rows: StatusSnap['units'] } | null = null;
@@ -121,25 +142,14 @@ export function publishLive(d: LiveDeps) {
     }
   }
 
-  // Every minion once, fifty at a time between other work, then `ready`: until then readers send these pages to main.
+  // Every minion once, a slice at a time between other work, then `ready`: until then readers send these pages to main.
   let seeded = false;
   const seed = async () => {
     const start = performance.now();
     await others();
     const ids = store.listProjects().flatMap((p) => store.listTickets(p.id).map((t) => t.id));
-    // The longest stretch it held the main thread, which is what people's other requests wait behind.
-    let longest = 0,
-      from = performance.now();
-    for (let i = 0; i < ids.length; i++) {
-      liveOf(ids[i]);
-      if (i % 50 === 49) {
-        longest = Math.max(longest, performance.now() - from);
-        await new Promise((r) => setImmediate(r));
-        from = performance.now();
-      }
-    }
+    const longest = await pass(ids);
     flush();
-    longest = Math.max(longest, performance.now() - from);
     d.publish({ ready: true });
     seeded = true;
     console.log(`Readers' snapshot: ${ids.length} minions in ${Math.round(performance.now() - start)} ms, at most ${Math.round(longest)} ms at a time${handedOver === null ? '' : `, after ${handedOver} handed over`}`);
@@ -154,18 +164,10 @@ export function publishLive(d: LiveDeps) {
       // A first pass that failed is tried again, or these pages would stay on main until a restart.
       if (!seeded) return await seed();
       await others();
-      for (const id of [...runner.runningIds(), ...runner.turnLine.waiting()]) liveOf(id);
+      await pass([...runner.runningIds(), ...runner.turnLine.waiting()]);
       if (++tick % SWEEP_ALL === 0) {
-        const open = store.listProjects().flatMap((p) =>
-          store
-            .listTickets(p.id)
-            .filter((t) => t.status !== 'closed')
-            .map((t) => t.id),
-        );
-        for (let i = 0; i < open.length; i++) {
-          liveOf(open[i]);
-          if (i % 50 === 49) await new Promise((r) => setImmediate(r));
-        }
+        const open = store.listProjects().flatMap((p) => store.listTickets(p.id, true).map((t) => t.id));
+        await pass(open);
       }
     } catch (err) {
       console.error(`Readers' snapshot: ${(err as Error)?.stack ?? err}`);

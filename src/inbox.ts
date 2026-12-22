@@ -38,7 +38,7 @@ const forPerson = (card: { to?: string }, person: string) => !card.to || card.to
  * minion (#1636) is left out the same way, its cards to one person too; approvals still show.
  */
 export function inboxItems(store: Store, approvals: Approvals, projectId: number, person: string): InboxItem[] {
-  const all = store.listTickets(projectId).filter((t) => t.status !== 'closed');
+  const all = store.listTickets(projectId, true);
   // One read for every open minion's properties in a request's read scope (src/read-scope.ts, #1527), for minionPerson and requester.
   store.props.warmTargets(
     'minion',
@@ -108,7 +108,7 @@ export function inboxItems(store: Store, approvals: Approvals, projectId: number
 
 /** The items the scheme's Needs-you badge counts for `person`, who last saw each minion at `seen` (ticket id -> time): a replies item they opened since it changed stops counting, as in public/inbox.js. */
 export function inboxWaiting(store: Store, approvals: Approvals, projectId: number, person: string, seen: Record<number, number>): InboxItem[] {
-  const updated = new Map(store.listTickets(projectId).map((t) => [t.id, t.updated_at]));
+  const updated = new Map(store.listTickets(projectId, true).map((t) => [t.id, t.updated_at]));
   return inboxItems(store, approvals, projectId, person).filter((i) => !(i.kind === 'replies' && (seen[i.ticketId] ?? 0) >= (updated.get(i.ticketId) ?? 0)) && !(i.kind === 'request' && (i.card as { taken: boolean }).taken));
 }
 
@@ -304,7 +304,7 @@ export function homeView(store: Store, approvals: Approvals, who: { name: string
   const items: InboxItem[] = [];
   const out: HomeView['schemes'] = [];
   for (const p of schemes) {
-    const tickets = store.listTickets(p.id);
+    const tickets = store.listTickets(p.id, true);
     const byId = new Map(tickets.map((t) => [t.id, t]));
     const waiting = inboxWaiting(store, approvals, p.id, who.name, store.seenTimes(who.name, p.id));
     for (const i of waiting) {
@@ -312,7 +312,7 @@ export function homeView(store: Store, approvals: Approvals, who: { name: string
       if (t) items.push({ ...i, from: { projectId: p.id, scheme: p.name, number: t.number, kind: t.kind, title: t.title } });
     }
     // Another person's own Taskmaster in a split scheme (#919) is theirs.
-    const working = tickets.filter((t) => t.status !== 'closed' && (t.coordinator_of == null || t.coordinator_of === who.uid) && busy(t)).length;
+    const working = tickets.filter((t) => (t.coordinator_of == null || t.coordinator_of === who.uid) && busy(t)).length;
     const mine = buckets.get(p.id);
     const daily = days.map((d) => mine?.get(d)?.size ?? 0);
     out.push({ id: p.id, name: p.name, waiting: minionCount(waiting), working, shipped: new Set(sinceShips.filter((n) => n.project_id === p.id && n.at >= since).map((n) => n.ticket_id)).size, daily });

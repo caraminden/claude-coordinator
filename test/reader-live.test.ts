@@ -3,28 +3,39 @@
 // written in between let the person's next request reach a reader that still had the state before their click, so a
 // sealed minion's page showed no wake right after the wake was set (#1963, test/parked-hold.test.ts in a crowd).
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { SnapDelta } from '../src/front.ts';
+import { scoped } from '../src/read-scope.ts';
 import { publishLive, type LiveDeps } from '../src/reader-live.ts';
+
+const db = new DatabaseSync(':memory:'); // what a read scope hangs on
+const none = () => [];
+/** publishLive's inputs with nothing in them, for a test to fill in. */
+const bare = {
+  publish: () => {},
+  coming: () => {},
+  store: { db, listProjects: none, listContraptions: none, listTickets: none },
+  builds: none,
+  cabals: () => [],
+  ownScheme: () => null,
+  previews: false,
+  status: { unitRows: async () => [] },
+  ships: () => ({ queue: null, releases: [] }),
+  statusInputs: { bootAt: 0, commit: '', probing: false, lastMs: () => null, readerMs: () => null, storms: none, easing: none, desktops: none, diskUse: () => null },
+};
 
 test('a changed live state is announced at once, and published once, counted, for the whole batch', async () => {
   const log: string[] = [];
   const runner = { onLive: (_id: number, _live: unknown) => {}, runningIds: () => [], turnLine: { waiting: () => [] } };
-  const none = () => [];
-  const live = publishLive({
-    publish: (d: SnapDelta, counted?: boolean) => void (d.live && log.push(`publish ${Object.keys(d.live).join(',')}${counted ? ' counted' : ''}`)),
-    coming: () => void log.push('coming'),
-    store: { listProjects: none, listContraptions: none, listTickets: none },
-    runner,
-    builds: none,
-    cabals: () => [],
-    ownScheme: () => null,
-    previews: false,
-    status: { unitRows: async () => [] },
-    ships: () => ({ queue: [], releases: [] }),
-    statusInputs: { bootAt: 0, commit: '', probing: false, lastMs: () => null, readerMs: () => null, storms: none, easing: none, desktops: none, diskUse: () => null },
-    sweepMs: 3_600_000,
-  } as unknown as LiveDeps);
+  const live = publishLive(
+    Object.assign({} as LiveDeps, bare, {
+      publish: (d: SnapDelta, counted?: boolean) => void (d.live && log.push(`publish ${Object.keys(d.live).join(',')}${counted ? ' counted' : ''}`)),
+      coming: () => void log.push('coming'),
+      runner,
+      sweepMs: 3_600_000,
+    }),
+  );
   try {
     await live.ready;
     runner.onLive(7, { wakes_on: 'the fix goes live' });
@@ -48,13 +59,12 @@ test('a handed-over snapshot is posted whole and ready at once, and the first pa
   const posts: SnapDelta[] = [];
   const tickets = [{ id: 1 }, { id: 2 }];
   const runner = { onLive: (_id: number, _live: unknown) => {}, runningIds: () => [], turnLine: { waiting: () => [] }, live: (t: { id: number }) => ({ n: t.id === 2 ? 'new' : 'same' }) };
-  const none = () => [];
   const deps = (handed: string | null) =>
     ({
       handed,
       publish: (d: SnapDelta) => void posts.push(d),
       coming: () => {},
-      store: { listProjects: () => [{ id: 1 }], listContraptions: none, listTickets: () => tickets, getTicket: (id: number) => tickets.find((t) => t.id === id) },
+      store: { db, listProjects: () => [{ id: 1 }], listContraptions: none, listTickets: () => tickets, getTicket: (id: number) => tickets.find((t) => t.id === id) },
       runner,
       builds: none,
       cabals: () => [],
@@ -97,21 +107,13 @@ test('a handed-over snapshot is posted whole and ready at once, and the first pa
 
 test("a handed-over snapshot that doesn't read leaves the server to build its own", async () => {
   const posts: SnapDelta[] = [];
-  const none = () => [];
   const runner = { onLive: () => {}, runningIds: () => [], turnLine: { waiting: () => [] }, live: () => ({ n: 1 }) };
   const live = publishLive({
+    ...bare,
     handed: '{"live":',
     publish: (d: SnapDelta) => void posts.push(d),
-    coming: () => {},
-    store: { listProjects: () => [{ id: 1 }], listContraptions: none, listTickets: () => [{ id: 1 }], getTicket: () => ({ id: 1 }) },
+    store: { ...bare.store, listProjects: () => [{ id: 1 }], listTickets: () => [{ id: 1 }], getTicket: () => ({ id: 1 }) },
     runner,
-    builds: none,
-    cabals: () => [],
-    ownScheme: () => null,
-    previews: false,
-    status: { unitRows: async () => [] },
-    ships: () => ({ queue: null, releases: [] }),
-    statusInputs: { bootAt: 0, commit: '', probing: false, lastMs: () => null, readerMs: () => null, storms: none, easing: none, desktops: none, diskUse: () => null },
     sweepMs: 3_600_000,
   } as unknown as LiveDeps);
   try {
@@ -123,6 +125,47 @@ test("a handed-over snapshot that doesn't read leaves the server to build its ow
     );
     assert.ok(posts.at(-1)?.ready);
   } finally {
+    live.stop();
+  }
+});
+
+// #2806: with a long line of waiting minions the pass over them held the server 0.5-0.9 s every 3 s, reading and parsing
+// every chain again for each minion.
+test('the pass over running and waiting minions yields between slices, and reads what they share once a slice', async () => {
+  const N = 120;
+  let loop = 0; // which run of the event loop this is
+  let spin = true;
+  const turn = () => void (loop++, spin && setImmediate(turn));
+  turn();
+  const lives: { loop: number; chains: number }[] = [];
+  let reads = 0;
+  let waiting: number[] = [];
+  const runner = {
+    onLive: () => {},
+    runningIds: none,
+    turnLine: { waiting: () => waiting.splice(0) },
+    live: (t: { id: number }) => {
+      lives.push({ loop, chains: scoped(db, 'wake:chains', () => ++reads) });
+      return { n: t.id };
+    },
+  };
+  const live = publishLive({
+    ...bare,
+    store: { ...bare.store, getTicket: (id: number) => ({ id }) },
+    runner,
+    sweepMs: 5,
+  } as unknown as LiveDeps);
+  try {
+    await live.ready;
+    waiting = Array.from({ length: N }, (_, i) => i + 1);
+    while (lives.length < N) await new Promise((r) => setImmediate(r));
+    const slices = new Map<number, Set<number>>();
+    for (const l of lives) slices.set(l.loop, (slices.get(l.loop) ?? new Set()).add(l.chains));
+    for (const at of slices.keys()) assert.ok(lives.filter((l) => l.loop === at).length <= 50, 'at most 50 minions before other work runs');
+    assert.ok(slices.size >= 3, `${slices.size} slices`);
+    assert.equal(reads, slices.size, 'one read a slice, and a new one after each yield, so nothing stale is posted');
+  } finally {
+    spin = false;
     live.stop();
   }
 });

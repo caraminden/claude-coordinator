@@ -22,7 +22,7 @@ export const cardQueries = {
    * since it may be about anything. The minion settles a card someone answered by typing (settle_question).
    */
   openCards(this: Store, projectId: number): EventRow[] {
-    return this.openCardsWhere('t.project_id = ?', projectId);
+    return [...scoped(this.db, `project-cards:${projectId}`, () => this.openCardsWhere('t.project_id = ?', projectId))];
   },
 
   /** One minion's open cards (openCards), oldest first. */

@@ -626,6 +626,8 @@ async function main(argv: string[]) {
       sides.flatMap((s) =>
         Array.from({ length: n }, (_, i) => async () => {
           const r = await runCase(c, s, i, work, budget, s === now && !rest.includes('--no-judge'));
+          // Each run's copy of the repo is some 35 MB: drop it once scored.
+          if (!rest.includes('--keep')) rmSync(join(work, 'ws', `${c.id}-${s.label}-${i}`), { recursive: true, force: true });
           process.stderr.write(`${c.id} ${s.label}-${i}: ${r.error ? 'error' : r.ok ? 'pass' : 'fail'}\n`);
           return [`${c.id}|${s.label}`, r] as const;
         }),

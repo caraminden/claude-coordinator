@@ -146,6 +146,9 @@ test('the replay guard lets Edit and Write into its own worktree only', async ()
       assert.doesNotMatch(why, /read-only|replay|side question/);
     }
     assert.equal(decide('Bash', { command: "citadel-wait cmd 'touch /tmp/x'" }), 'deny');
+    const habits = 'node /k/kit/skills/test-quality/scripts/test-habits.ts';
+    for (const two of [`${habits} --base\ntools/guard.sh`, `cd\ntools/guard.sh && ${habits}`]) assert.equal(decide('Bash', { command: two }), 'deny', two);
+    assert.equal(edit(`${ws}/sub/HEAD `), 'deny', 'a padded path');
   } finally {
     await tmp.teardown();
   }

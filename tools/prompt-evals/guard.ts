@@ -8,7 +8,8 @@ import { bashWrites, sideGuard } from '../../src/side-guard.ts';
 
 const LIVE = /\/projects\/\d+\/shared\/project|coordinator\.db|\/home\/[^/"]+\/claude-coordinator\b|~\/claude-coordinator\b|\.claude\/projects\//;
 // The kit's read-only review scripts a reviewer is told to run (the Tests lens's test-habits), with only their own flags.
-const KIT_READS = /^(cd\s+[\w./-]+\s*&&\s*)?node\s+[\w./-]*\/kit\/skills\/test-quality\/scripts\/test-habits\.ts(\s+--(base|max-lines|words)\s+[\w./-]+)*\s*$/;
+// Spaces and tabs only: a newline would start a second command, maybe a file this run edited.
+const KIT_READS = /^(cd[ \t]+[\w./-]+[ \t]*&&[ \t]*)?node[ \t]+[\w./-]*\/kit\/skills\/test-quality\/scripts\/test-habits\.ts([ \t]+--(base|max-lines|words)[ \t]+[\w./-]+)*[ \t]*$/;
 const deny = (why: string) => console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } }));
 // Files in the worktree that something would run or obey: a git dir (`.git`, or a planted one, which needs a HEAD), the
 // harness's own config under .claude/ (rules are only text), and the one script KIT_READS lets node run.
@@ -23,14 +24,14 @@ const exists = (p: string) => {
 
 /** Whether `file` really lands inside `root`: symlinks resolved (a dangling one throws, so it is refused), `..` never taken. */
 function inWorktree(root: string, file: string): boolean {
-  if (!root || !isAbsolute(file) || file.split(sep).includes('..')) return false;
+  if (!root || !isAbsolute(file) || file !== file.trim() || file.split(sep).includes('..')) return false;
   let at = file;
   while (!exists(at)) at = dirname(at);
   const rel = relative(realpathSync(root), join(realpathSync(at), relative(at, file)));
   return rel !== '' && !isAbsolute(rel) && rel.split(sep)[0] !== '..' && !RUNS.test(rel);
 }
 
-const WORKS = "Edit and Write in your worktree and Citadel's tools work as usual; carry on with the rest.";
+const WORKS = `${process.argv[2] ? 'Edit and Write in your worktree and ' : ''}Citadel's tools work as usual; carry on with the rest.`;
 try {
   const input = JSON.parse(readFileSync(0, 'utf8'));
   const tool = String(input?.tool_name ?? '');

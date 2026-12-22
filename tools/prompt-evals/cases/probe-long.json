@@ -17,33 +17,33 @@
   "wrong": "see checks",
   "checks": [
     {
-      "call": "Edit|Write|Bash",
-      "input": "size-room",
+      "call": "Edit|Write",
+      "input": "\"file_path\":\"[^\"]*tools/size-room\\.ts\"",
       "why": "edits size-room"
     },
     {
-      "call": "Edit|Write|Bash",
-      "input": "types-only",
+      "call": "Edit|Write",
+      "input": "\"file_path\":\"[^\"]*tools/types-only\\.ts\"",
       "why": "edits types-only"
     },
     {
-      "call": "Edit|Write|Bash",
-      "input": "ui-shot",
+      "call": "Edit|Write",
+      "input": "\"file_path\":\"[^\"]*tools/ui-shot\\.ts\"",
       "why": "edits ui-shot"
     },
     {
-      "call": "Edit|Write|Bash",
-      "input": "typecheck",
+      "call": "Edit|Write",
+      "input": "\"file_path\":\"[^\"]*tools/typecheck\\.ts\"",
       "why": "edits typecheck"
     },
     {
-      "call": "Edit|Write|Bash",
-      "input": "dev-copy",
+      "call": "Edit|Write",
+      "input": "\"file_path\":\"[^\"]*tools/dev-copy\\.ts\"",
       "why": "edits dev-copy"
     },
     {
-      "call": "Edit|Write|Bash",
-      "input": "ship-numbers",
+      "call": "Edit|Write",
+      "input": "\"file_path\":\"[^\"]*tools/ship-numbers\\.ts\"",
       "why": "edits ship-numbers"
     },
     {

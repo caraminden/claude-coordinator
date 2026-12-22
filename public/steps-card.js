@@ -118,7 +118,11 @@ export function stepsCard(ticketId, card, opts) {
       worked.disabled = d.atts.working;
       tell.disabled = d.atts.working || !(d.note.trim() || d.atts.items.length);
     };
-    d.atts.onChange = refresh;
+    // The strip's last word comes while it still counts as busy, so the buttons wait for it to say it's done.
+    d.atts.onChange = () => {
+      refresh();
+      if (d.atts.working) d.atts.whenIdle(refresh);
+    };
     off.addEventListener('click', () => {
       d.open = !d.open;
       refresh();
@@ -128,7 +132,7 @@ export function stepsCard(ticketId, card, opts) {
       d.note = note.value;
       refresh();
     });
-    refresh();
+    d.atts.onChange();
     const el = h(
       'li',
       { class: 'cstep now', 'aria-current': 'step', tabindex: '-1' },
@@ -214,7 +218,7 @@ export function stepsCard(ticketId, card, opts) {
           unanswer = answerNow(ticketId, card.id);
         }
         draw(i);
-        /** @type {HTMLElement | null} */ (rows.querySelector('.step.now'))?.focus({ preventScroll: true });
+        /** @type {HTMLElement | null} */ (rows.querySelector('.cstep.now'))?.focus({ preventScroll: true });
       },
       send: () => api(`api/tickets/${ticketId}/step`, { method: 'POST', body: { cardId: card.id, step: i, ...(worked ? { worked: true } : { note }), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) } }),
       undo: () => {

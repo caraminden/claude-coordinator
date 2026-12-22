@@ -97,6 +97,28 @@ test("the server's echo of a tick leaves the words being typed on the next step,
   assert.deepEqual(await states(page), ['ok', 'ok', 'ok']);
 });
 
+test('a pasted picture goes with Worked, and alone is enough to say something is off', { skip }, async () => {
+  const page = await open();
+  const paste = () =>
+    page.eval(`(async () => {
+      const cv = document.createElement('canvas'); cv.width = 40; cv.height = 20; cv.getContext('2d').fillRect(0, 0, 9, 9);
+      const dt = new DataTransfer(); dt.items.add(new File([await new Promise((r) => cv.toBlob(r))], 'shot.png', { type: 'image/png' }));
+      document.querySelector('.cstep.now').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    })()`);
+  await paste();
+  await waitFor(page, 'the picture is in', `!!document.querySelector('.cstep.now .thumb') && !document.querySelector('.cstep-worked').disabled`);
+  await page.eval(`document.querySelector('.cstep-worked').click()`);
+  await waitFor(page, 'the tick', `sent.length === 1`);
+  assert.deepEqual(await page.eval(`[sent[0].step, sent[0].worked, sent[0].images.map((x) => x.mediaType)]`), [1, true, ['image/png']]);
+  await page.eval(`document.querySelector('.cstep-off').click()`);
+  assert.equal(await page.eval(`document.querySelector('.cstep-box button').disabled`), true);
+  await paste();
+  await waitFor(page, 'Send', `!document.querySelector('.cstep-box button').disabled`);
+  await page.eval(`document.querySelector('.cstep-box button').click()`);
+  await waitFor(page, 'the trouble', `sent.length === 2`);
+  assert.deepEqual(await page.eval(`[sent[1].step, sent[1].note, sent[1].images.length]`), [2, '', 1]);
+});
+
 test('on a phone the card fits the screen', { skip }, async () => {
   const page = await open(390);
   const over = await page.eval(`(() => { const c = document.querySelector('.qcard.steps').getBoundingClientRect(); return [...document.querySelectorAll('.qcard.steps *')].filter((e) => !e.closest('pre') && !e.hidden && e.getBoundingClientRect().right > c.right + 1).map((e) => e.className); })()`);

@@ -69,6 +69,8 @@ button.secondary:is(.act-reopen, .act-unpark) { --act: var(--done); }
 .find-box .find-count:empty { visibility: hidden; }
 .find-box .find-step { padding: 0.1rem 0.45rem; font-size: 0.85em; }
 @media (max-width: 800px) { .find-box .chat-find, .find-box .chat-find:focus, .find-box .chat-find:not(:placeholder-shown) { width: 7rem; } }
+/* The progress line says the state (#2859), so the label stands only while there is no line. */
+.ticket-head:has(> .progress:not([hidden])) > .head-sub > .head-state, .ticket-head .head-line:has(> .progress:not([hidden])) > .head-state { display: none; }
 /* Squeezed while Claude works: "." → ".." → "..." instead of "Cla…" (thread.js, stateFit). The text stays for screen readers. */
 .ticket-head .head-state.squeezed > .state-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ticket-head .head-state.squeezed > .state-dots { display: inline; }
@@ -139,11 +141,10 @@ button.secondary:is(.act-reopen, .act-unpark) { --act: var(--done); }
   .ticket-head .head-line > .head-state { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9em; }
   .ticket-head .head-line > button { flex: none; white-space: nowrap; }
   /* The progress line stands in for the state; its meter and its opened detail take full lines under the row. */
-  .ticket-head .head-line:has(> .progress:not([hidden])) > .head-state { display: none; }
   .ticket-head .head-line > .progress:not([hidden]) { display: contents; }
   .ticket-head .head-line .progress-line { flex: 1 1 0; width: auto; min-width: 0; min-height: var(--control-h); }
-  .ticket-head .head-line :is(.meter, .seg-track, .progress-cap, .progress-detail, .wait-tail) { order: 1; flex: none; }
-  .ticket-head .head-line :is(.seg-track, .progress-cap, .wait-tail) { width: calc(100% - 0.4rem); }
+  .ticket-head .head-line :is(.meter, .seg-track, .progress-detail, .wait-tail) { order: 1; flex: none; }
+  .ticket-head .head-line :is(.seg-track, .wait-tail) { width: calc(100% - 0.4rem); }
   .ticket-head .head-line .progress-detail { width: 100%; }
   .ticket-head .head-sub[hidden] { display: none; }
   /* A minion's ✎ for a new person note (#146): just the pen on phones. */
@@ -312,7 +313,7 @@ mark.find.current { background: var(--waiting); color: #fff; }
 .progress-line .text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .progress-line .count { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 .progress-line .chev { color: var(--muted); }
-.progress .meter { display: block; appearance: none; width: calc(100% - 0.4rem); height: 3px; border: 0; border-radius: 2px; margin: 0.25rem 0.2rem 0; background: var(--line); overflow: hidden; }
+.progress .meter { display: block; appearance: none; width: calc(100% - 0.4rem); height: 5px; border: 0; border-radius: 2px; margin: 0.35rem 0.2rem 0; background: var(--line); overflow: hidden; }
 .progress .meter.blank { visibility: hidden; }
 .progress .meter::-webkit-progress-bar { background: var(--line); }
 .progress .meter::-webkit-progress-value { background: var(--running); }
@@ -342,6 +343,9 @@ mark.find.current { background: var(--waiting); color: #fff; }
 .progress-detail .request q { font-style: italic; }
 .plan-group h4 { margin: 0.6rem 0.3rem 0.3rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .plan-group:first-of-type h4 { margin-top: 0; }
+/* A turn with no plan (#2859): its phases straight in the list, no row to open. */
+.step.loose.only { padding-top: 0.4rem; }
+.step.loose.only :is(.phases, .cmds) { margin-left: 0.7rem; }
 .step-desc { margin: 0 0.7rem 0.4rem 2.2em; font-size: 0.88em; }
 .phases { list-style: none; margin: 0 0.7rem 0.3rem 2.2em; padding: 0; font-size: 0.88em; }
 .phases li { padding: 0.1rem 0; }
@@ -512,7 +516,10 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 @media (max-width: 800px) { .catchup-held > summary, .catchup-card { min-height: var(--control-h); } }
 /* What it waits on (#544, public/wait.js): one line under the meter that opens to a landing's track. */
 /* The readout line's "now" part (#551): what's running, or what it waits on (#544), whose bar takes the meter's place. */
+.progress-line :is(.stepname, .doing > b) { font-weight: 600; }
+.progress-line .rest { color: var(--muted); font-weight: 400; }
 .progress-line .doing { color: var(--muted); }
+.progress-line .queued { flex: none; padding: 0 0.45rem; border: 1px solid var(--line); border-radius: 99px; color: var(--running); background: var(--panel); font-size: 0.88em; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .progress-line .arrow { color: var(--muted); }
 /* How long the running call has run (#1923); it also takes the line's spare room. */
 .progress-line .ran { flex: 1 0 auto; margin-left: -0.35rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -520,19 +527,19 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .progress-line .doing b.f-wait, .wait-full b.f-wait { color: var(--held); }
 .progress-line .doing b.f-work, .progress-line .stepname b.f-work, .wait-full b.f-work { color: var(--running); }
 .progress-line .time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
-.progress .wait-bar.big { width: calc(100% - 0.4rem); margin: 0.25rem 0.2rem 0; }
+/* Every bar under the line takes the same room, so the chat never moves as one gives way to another (#2859). */
+.progress .wait-bar.big { width: calc(100% - 0.4rem); height: 5px; margin: 0.35rem 0.2rem 0; }
 .progress .seg-track.big { margin: 0.35rem 0.2rem 0; }
 .progress .seg-track.big .wait-bar { height: 5px; }
 /* A phone gives the line to what's happening now: the step is in the opened readout. */
 @media (max-width: 800px) { .progress-line .text:has(.doing) > :is(.stepname, .arrow) { display: none; } }
-/* Which time is which (#630): the step's time against its guess on the left, amber with its bar; the whole plan's on the right. */
-.progress-cap { display: flex; justify-content: space-between; gap: 0.6rem; margin: 0.2rem 0.2rem 0; font-size: 0.78em; line-height: 1.35; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.progress-cap > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.progress-cap .cap-step { color: var(--running); }
-.progress-cap .wait-time.late { color: var(--waiting); }
-.progress-cap b { font-weight: 650; color: var(--ink); }
-.progress-cap .narrow { display: none; }
-@media (max-width: 800px) { .progress-cap .wide { display: none; } .progress-cap .narrow { display: inline; } }
+/* Which time is which (#630): the step's time against its guess, amber with its bar, then what's left of the whole plan. In the line, or on a phone in the opened part (#2859). */
+.step-clocks { color: var(--muted); font-variant-numeric: tabular-nums; }
+.step-clocks .wait-time { color: var(--running); }
+.step-clocks .wait-time.late { color: var(--waiting); }
+.progress-detail > .step-clocks { margin: 0 0.3rem 0.6rem; font-size: 0.85em; }
+/* A line cut short on a phone gives its room to the words: a Taskmaster's action count waits for the opened part. */
+@media (max-width: 800px) { .progress-line[aria-expanded="false"] .count.acts { display: none; } }
 /* The opened readout's wait in full, under a landing's track */
 .wait-line { margin: 0.1rem 0.3rem 0.6rem; }
 .wait-full { margin: 0; font-size: 0.9em; }

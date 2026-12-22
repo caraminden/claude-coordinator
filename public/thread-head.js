@@ -211,7 +211,8 @@ export function renderTicketHead() {
   // Sleep (#1636) took Leave's place (Cara, 2026-11-22, "Replace Leave with Sleep"); /leave itself stays for the Taskmaster's routing.
   if (!coord && t.status !== 'closed') actions.unshift(sleepButton(t));
   actions.unshift(ultraButton(t));
-  const state = headState(t);
+  // Shown only while there's no progress line, which says it otherwise (#2859; thread.css), so what's queued is added here.
+  const state = headState(t) + (t.queued ? ` · ${t.queued} queued` : '');
   // Titled too, since a narrow line may cut it short. While it works (its turn or the server, #727),
   // a cut-short state shows dots that count up instead of "Thi…".
   const working = !!workingBy(t);

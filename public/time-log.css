@@ -14,7 +14,7 @@
   --tl-none: color-mix(in srgb, var(--muted) 22%, var(--panel));
 }
 .progress-detail.timed { padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
-.progress-detail.timed > .wait-line, .progress-detail.timed > .request { margin: 0.6rem 0.75rem 0; }
+.progress-detail.timed > .wait-line, .progress-detail.timed > .request, .progress-detail.timed > .step-clocks { margin: 0.6rem 0.75rem 0; }
 .time-log { padding: 0 0.75rem 0.75rem; }
 .progress-detail.timed > .cmds { margin: 0 0.75rem 0.75rem; }
 /* The ribbon stays in sight while the steps scroll, so a picked step's stretches can be seen. */

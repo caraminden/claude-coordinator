@@ -205,7 +205,7 @@ function tick() {
     const w = { since: Number(el.dataset.since), usual: Number(el.dataset.usual) || null, ended: Number(el.dataset.ended) || undefined };
     if (el.classList.contains('wait-time')) {
       el.textContent = waitTime(w, now);
-      if (el.closest('.progress-cap')) el.classList.toggle('late', waitLate(w, now)); // the step's own time goes amber with its bar (#630)
+      if (el.closest('.step-clocks')) el.classList.toggle('late', waitLate(w, now)); // the step's own time goes amber with its bar (#630)
     } else {
       /** @type {HTMLElement} */ (el.firstChild).style.width = `${Math.min(Number(el.dataset.cap) || 100, waitPct(w, now))}%`;
       el.classList.toggle('late', waitLate(w, now));

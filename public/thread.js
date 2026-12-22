@@ -28,7 +28,7 @@ import { chatWelcome, refreshWelcome } from './welcome.js';
 import { applyEvent, createProgress, nowDoing, planEstimate, runningFor } from './progress.js';
 import { asSpeaker, authorKind } from './avatars.js';
 import { clamp, markQueued, messageBody, previewNodes, showTakenBack, strikeNote, unclamp, userBubble } from './bubbles.js';
-import { initSeen, leftText, narrow, phaseRows, progressUi, renderProgress, scheduleProgress } from './progress-ui.js';
+import { initSeen, leftText, narrow, phaseRows, progressUi, queuedCount, queuedTitle, renderProgress, scheduleProgress } from './progress-ui.js';
 import { answerRef, answerSummary, approvalCard, loopCard, messagesBelow, planCard, questionCard, settleSpend, speaker, speakerKind, spendCard } from './cards.js';
 import { requestCard } from './requestcard.js';
 import { markHeld, refreshBranch, renderTicketHead, unpark } from './thread-head.js';
@@ -1204,12 +1204,11 @@ export function renderTyping() {
   el.classList.toggle('in-line', !!t.worker_wait);
   el.title = t.worker_wait ? 'See the line for workers' : 'Show the work so far';
   const lead = t.approvals ? 'Waiting for someone to approve or deny' : t.worker_wait ? workerWaitLabel(t.worker_wait, t.start_now) : running ? workingLabel(t) : openView().sendingTo === t.id ? workingLabel(t, 'thinking…') : (jobOf(t)?.text ?? rowState(t, usage).label);
-  // Held mail counts as queued while it works (#1067): it has no card then, and its bubble may be above the loaded history.
-  const queued = (t.queued ?? 0) + (running ? (t.held_mail?.items?.length ?? 0) : 0);
+  const queued = queuedCount(t);
   const key = `${lead}|${queued}`;
   if (el.dataset.key !== key) {
     el.dataset.key = key;
-    el.replaceChildren(h('span', { class: 'dots' }, h('i'), h('i'), h('i')), h('span', { class: 'lead' }, lead), ...(queued ? [h('span', { class: 'sep' }, '·'), h('span', { class: 'queued', title: `${queued} message${queued === 1 ? '' : 's'} queued for the next turn` }, `${queued} queued`)] : []));
+    el.replaceChildren(h('span', { class: 'dots' }, h('i'), h('i'), h('i')), h('span', { class: 'lead' }, lead), ...(queued ? [h('span', { class: 'sep' }, '·'), h('span', { class: 'queued', title: queuedTitle(queued) }, `${queued} queued`)] : []));
   }
   if (wasHidden && followChat) scrollToBottom();
 }
@@ -1232,7 +1231,7 @@ setInterval(() => {
   const ran = /** @type {HTMLElement | null | undefined} */ (view?.progressEl?.querySelector('.progress-line .ran'));
   if (el && el.dataset.doing && (el.dataset.doing !== nowDoing(openView().turnActions, Date.now()) || /** @type {HTMLElement} */ (ran).textContent !== runningFor(openView().turnActions, Date.now()))) scheduleProgress();
   // What's left of the plan's guesses runs down while a long call runs, with no event to redraw it.
-  const left = view?.progressEl?.querySelector('.progress-cap .left');
+  const left = view?.progressEl?.querySelector('.step-clocks .left');
   const est = left && planEstimate(openView().progress, openView().ticket?.status === 'running', Date.now(), openView().ticket?.step_ratio);
   if (left && (!est || left.textContent !== leftText(est))) scheduleProgress();
 }, 1000);

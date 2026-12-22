@@ -169,7 +169,8 @@ export const eventQueries = {
   planEvents(this: Store, ticketId: number, before = Number.MAX_SAFE_INTEGER, after = 0): EventRow[] {
     return this.db
       .prepare(`
-      SELECT * FROM events WHERE ticket_id = ? AND id < ? AND id > ? AND kind = 'claude' AND (data NOT LIKE '{"type":"user"%' OR instr(data, 'Task #') > 0)
+      SELECT * FROM events WHERE ticket_id = ? AND id < ? AND id > ? AND (
+        kind IN ('approval', 'approval_result') OR (kind = 'claude' AND (data NOT LIKE '{"type":"user"%' OR instr(data, 'Task #') > 0)))
       ORDER BY id`)
       .all(ticketId, before, after) as unknown as EventRow[];
   },

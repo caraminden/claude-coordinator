@@ -4175,6 +4175,7 @@ export class Runner {
     if (lord) data = { ...(data as object), everyone: true };
     const row = this.store.addEvent(ticketId, kind, data, reserved);
     this.broadcast({ type: 'event', event: row });
+    this.turnProgress.card(ticketId, row);
     if (CARD_KINDS.has(kind)) this.refs.refreshRefs(ticketId, POSTED_KINDS.has(kind));
     return row;
   }

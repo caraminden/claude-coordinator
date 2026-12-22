@@ -85,6 +85,13 @@ export class TurnProgress {
     return p;
   }
 
+  /** An Approve / Deny card asked or answered stops or restarts the step's clock (#2817). A list not built yet reads it from the store. */
+  card(ticketId: number, row: { kind: string; data: string; created_at: number }) {
+    if (row.kind !== 'approval' && row.kind !== 'approval_result') return;
+    const p = this.progress.get(ticketId);
+    if (p) applyEvent(p, row.kind, JSON.parse(row.data), row.created_at);
+  }
+
   /**
    * A ship of the minion's went through (#2278): its open `ship` step and the steps before it are ticked, as a plan call the
    * server makes for it (an event, so a replay finds the same). A refused or queued hand-off never gets here.

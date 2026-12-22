@@ -717,8 +717,9 @@ export const CLOUD_SOURCE = 'cloud';
 /** The most health_events rows kept, oldest dropped first, so a page that throws in a loop can't grow the database. */
 export const HEALTH_MAX_ROWS = 5000;
 
-/** Store.stepRatio's numbers (#571): steps it sums, a scheme's own it needs, and the fewest it uses at all. */
-export const STEP_RATIO = { recent: 200, scheme: 50, least: 30 };
+/** Store.stepRatio's numbers (#571): steps it sums, a scheme's own it needs, and the fewest it uses at all. A step
+ * past `longestMs` is left out (#2817): the longest real one ran 10.5 h, and rows of 16 to 104 h had counted the wait on a card. */
+export const STEP_RATIO = { recent: 200, scheme: 50, least: 30, longestMs: 12 * 60 * 60_000 };
 
 export type { FinishedStep } from '../public/progress.js';
 

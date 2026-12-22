@@ -616,7 +616,7 @@ function drawEvent(event, scroll) {
     openView().actions.set(block.id, action);
     openView().turnActions.push(action);
   }
-  if (event.kind === 'claude') scheduleProgress();
+  if (event.kind === 'claude' || event.kind === 'approval' || event.kind === 'approval_result') scheduleProgress();
   const nodes = [];
   // The turn's words the sorter has settled, to collapse or keep once they're in the log.
   const settle = [];

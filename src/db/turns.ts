@@ -114,7 +114,7 @@ export const turnQueries = {
     const sum = (where: string, ...args: number[]) =>
       this.db
         .prepare(`SELECT COUNT(*) AS n, SUM(work_ms) AS work, SUM(estimate) AS guess FROM (
-      SELECT s.work_ms, s.estimate FROM step_times s JOIN tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL ${where}
+      SELECT s.work_ms, s.estimate FROM step_times s JOIN tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL AND s.work_ms <= ${STEP_RATIO.longestMs} ${where}
       ORDER BY s.finished_at DESC LIMIT ${STEP_RATIO.recent})`)
         .get(...args) as { n: number; work: number | null; guess: number | null };
     const own = sum('AND t.project_id = ?', projectId);

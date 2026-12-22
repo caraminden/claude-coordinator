@@ -44,6 +44,7 @@ export function createProgress() {
     reached: /** @type {string[]} */ ([]), // the tagged steps work has shown for (#2201): in a stage, those after the furthest of them haven't started
     front: /** @type {string | null} */ (null), // the step of that stage the newest work is for (#2201): the one underway, the others reached held open
     grunts: /** @type {Record<string, { step: string, bg: boolean, ran: boolean }>} */ ({}), // Grunts still out, by their Agent call, and the step each was started for (#2201)
+    waits: /** @type {string[]} */ ([]), // Approve / Deny cards the turn is held on (#2817), by id: no step's clock runs until the last is answered
     asked: false, // a card went out this turn, so it isn't answered yet
     planned: false, // this turn made a plan call
     prep: false, // the review skill is open and no reviewer has started
@@ -54,8 +55,8 @@ export function createProgress() {
 }
 
 /** Where a tagged plan is (#1923), for a page that starts in the middle of one (history.ts). */
-/** @param {Pick<Prog, 'at' | 'reached' | 'front' | 'grunts' | 'asked' | 'planned' | 'prep' | 'side' | 'closing'>} p */
-export const planPlace = ({ at, reached, front, grunts, asked, planned, prep, side, closing }) => ({ at, reached, front, grunts, asked, planned, prep, side, closing });
+/** @param {Pick<Prog, 'at' | 'reached' | 'front' | 'grunts' | 'waits' | 'asked' | 'planned' | 'prep' | 'side' | 'closing'>} p */
+export const planPlace = ({ at, reached, front, grunts, waits, asked, planned, prep, side, closing }) => ({ at, reached, front, grunts, waits, asked, planned, prep, side, closing });
 
 /** @param {unknown} path */
 const basename = (path) =>
@@ -499,6 +500,7 @@ export function applyEvent(p, kind, data, at = null) {
   const actions = [];
   // A turn that died says so, rather than the "Done" of a plan an earlier turn finished.
   if (kind === 'error' && !p.turnOk) p.turnFailed = true;
+  if (kind === 'approval' || kind === 'approval_result') holdClocks(p, kind, data?.id, at);
   if (kind !== 'claude' || !data) return actions;
   // A Grunt's own task list isn't the minion's plan (#571).
   const raw = data.message?.content;
@@ -514,6 +516,7 @@ export function applyEvent(p, kind, data, at = null) {
     p.planMoved = false;
     // A close is the end only once its turn is over: an open card refuses it, and the replay sees no results.
     // Nothing of the turn's runs on once it is over: its Grunts no longer hold their steps.
+    p.waits = [];
     endGrunts(p, () => true, at);
     if (p.closing && !p.asked) finishPlan(p, at);
     for (const t of p.tasks) settle(t, at);
@@ -530,16 +533,15 @@ export function applyEvent(p, kind, data, at = null) {
     p.planned = false;
     p.closing = false;
     p.grunts = {};
+    p.waits = [];
     if (typeof data.model === 'string') p.model = data.model;
     // A plan finished in an earlier turn belongs to that chunk of work, not this one.
     if (p.tasks.length && allDone(p)) p.tasks = [];
     // A step underway counts working time again; a turn that died with no result stopped at its last event.
     // shortcut: replays see no tool results (Store.planEvents), so a call running when a turn was cut off counts
     // only to its start; worth a turn-end time from the turns table if cut-off turns start skewing the ratio.
-    for (const t of p.tasks) {
-      settle(t, lastAt);
-      if (t.status === 'in_progress' && at != null && (!t.kind || t.id === stepLead(p))) t.workFrom = at;
-    }
+    for (const t of p.tasks) settle(t, lastAt);
+    startClocks(p, at);
   } else if (data.type === 'assistant') {
     const grunt = data.parent_tool_use_id ? p.grunts?.[data.parent_tool_use_id] : undefined;
     if (grunt) grunt.ran = true;
@@ -577,7 +579,7 @@ export function applyEvent(p, kind, data, at = null) {
           const was = i < 0 ? null : old.splice(i, 1)[0];
           const id = was?.id ?? `todo-${call.id}-${n}`;
           const startedAt = t.status !== 'in_progress' ? undefined : was?.status === 'in_progress' ? was.startedAt : at;
-          return { id, subject: t.content, activeForm: t.activeForm, status: t.status, actions: 0, startedAt, work: was?.work ?? 0, workFrom: t.status === 'in_progress' ? (was?.workFrom ?? at) : null };
+          return { id, subject: t.content, activeForm: t.activeForm, status: t.status, actions: 0, startedAt, work: was?.work ?? 0, workFrom: t.status === 'in_progress' && !p.waits.length ? (was?.workFrom ?? at) : null };
         });
       } else if (isWorkTool(call.name)) {
         const work = workKind(call, !!data.parent_tool_use_id);
@@ -923,9 +925,10 @@ function arrange(p, stages, at) {
 function setStatus(p, task, status, at) {
   if (status === 'in_progress' && task.status !== 'in_progress') {
     const back = task.kind && task.startedAt != null;
-    Object.assign(task, { startedAt: back ? task.startedAt : at, work: back ? task.work : 0, workFrom: at });
-  } else if (status === 'in_progress') task.workFrom ??= at;
-  else settle(task, at);
+    Object.assign(task, { startedAt: back ? task.startedAt : at, work: back ? task.work : 0, workFrom: p.waits.length ? null : at });
+  } else if (status === 'in_progress') {
+    if (!p.waits.length) task.workFrom ??= at;
+  } else settle(task, at);
   if (status === 'completed' && task.status === 'in_progress' && task.startedAt != null && at != null) {
     p.finished?.push({ id: task.id, subject: task.subject, estimate: task.estimate ?? null, startedAt: task.startedAt, finishedAt: at, work: task.work ?? 0, model: p.model });
   }
@@ -939,6 +942,30 @@ function setStatus(p, task, status, at) {
 function finishPlan(p, at) {
   if (!p.at) return;
   for (const t of p.tasks) if (t.kind && t.status === 'in_progress') setStatus(p, t, 'completed', at);
+}
+
+/**
+ * A turn held on an Approve / Deny card isn't working, though it hasn't ended (#2817: one waited 9 days): clocks stop at the
+ * first card and go on from the last answer.
+ * shortcut: a Grunt working on beside a waiting card isn't counted; time the calls themselves if such steps read short.
+ */
+/** @param {Prog} p @param {string} kind @param {unknown} id @param {number | null | undefined} at */
+function holdClocks(p, kind, id, at) {
+  if (typeof id !== 'string') return;
+  if (kind === 'approval') {
+    if (!p.waits.includes(id)) p.waits.push(id);
+    for (const t of p.tasks) settle(t, at);
+  } else if (p.waits.includes(id)) {
+    p.waits = p.waits.filter((w) => w !== id);
+    if (!p.waits.length) startClocks(p, at);
+  }
+}
+
+/** The steps being worked on count from `at`: the one underway, and those a Grunt is out for. */
+/** @param {Prog} p @param {number | null | undefined} at */
+function startClocks(p, at) {
+  if (at == null) return;
+  for (const t of p.tasks) if (t.status === 'in_progress' && (!t.kind || t.id === stepLead(p) || gruntOn(p, t))) t.workFrom = at;
 }
 
 /** Close a step's running share of working time at `at` (#571). */

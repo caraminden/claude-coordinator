@@ -177,6 +177,8 @@ export interface ChatBlock {
 
 /** The `data` of a `claude` chat event, as progress.js reads it (stream-json). */
 export interface ClaudeEvent {
+  /** An approval or approval_result event's card. */
+  id?: string;
   type?: string;
   subtype?: string;
   model?: unknown;

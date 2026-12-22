@@ -118,6 +118,38 @@ test("the backfill records each finished step's working time across turns, and n
   assert.equal(rows(t.id).length, 1, 'it runs once');
 });
 
+test("a step's clock stops while its turn waits on Approve / Deny cards, live and in a replay (#2817)", async () => {
+  store.deleteSetting('step_times_backfilled');
+  const t = minion();
+  const day = 24 * 60;
+  const card = (kind: string, id: string, min: number) => store.db.prepare('INSERT INTO events (ticket_id, kind, data, created_at) VALUES (?, ?, ?, ?)').run(t.id, kind, JSON.stringify({ id }), at(min));
+  event(t.id, { type: 'system', subtype: 'init', model: 'claude-opus-5-6' }, 0);
+  call(t.id, 'mcp__thread__plan', { steps: [{ n: 1, step: 'Build', kind: 'build', minutes: 12 }] }, 0);
+  call(t.id, 'Edit', { file_path: 'a.ts' }, 1);
+  card('approval', 'a', 5);
+  card('approval', 'b', 6);
+  call(t.id, 'Edit', { file_path: 'b.ts' }, 7); // a call made beside the waiting ones doesn't start the clock again
+  card('approval_result', 'a', 2 * day);
+  card('approval_result', 'b', 3 * day); // the last answer does
+  call(t.id, 'mcp__thread__plan', { steps: [{ n: 1, status: 'done' }] }, 3 * day + 4);
+  event(t.id, { type: 'result', is_error: false }, 3 * day + 5);
+  await runner.backfillStepTimes();
+  const [row] = rows(t.id);
+  assert.equal(row.work_ms, 9 * 60_000, 'up to the first card, and on from the last answer');
+
+  // Live: the Runner's own copy of the plan hears of the card as it is emitted, not only at the next replay.
+  const live = minion();
+  event(live.id, { type: 'system', subtype: 'init', model: 'claude-opus-5-6' }, 0);
+  call(live.id, 'mcp__thread__plan', { steps: [{ n: 1, step: 'Build', kind: 'build', minutes: 12 }] }, 0);
+  call(live.id, 'Edit', { file_path: 'a.ts' }, 1);
+  const step = () => runner['turnProgress'].progressFor(live.id).tasks[0];
+  assert.notEqual(step().workFrom, null, 'counting before the card');
+  runner.emit(live.id, 'approval', { id: 'c' });
+  assert.equal(step().workFrom, null, 'stopped while it waits');
+  const answered = runner.emit(live.id, 'approval_result', { id: 'c', state: 'allowed' });
+  assert.equal(step().workFrom, answered.created_at, 'on again from the answer');
+});
+
 test("the ratio is working over guessed minutes summed over the newest steps, the scheme's own once it has enough, and 1 below the least", () => {
   const fresh = new Store(join(root, 'ratio.db'));
   const a = fresh.createProject('A', null).id;
@@ -141,6 +173,8 @@ test("the ratio is working over guessed minutes summed over the newest steps, th
   steps(ta, STEP_RATIO.recent, 10, 5);
   assert.equal(fresh.stepRatio(a), 0.5, 'only the newest STEP_RATIO.recent count');
   assert.equal(fresh.stepRatio(b), 0.5, "B, with one of its own, uses every scheme's newest");
+  steps(ta, 1, 12, 5283);
+  assert.equal(fresh.stepRatio(a), 0.5, 'a step that recorded days of waiting counts for nothing (#2817)');
   fresh.deleteTicket(ta);
   fresh.deleteTicket(tb);
   assert.equal(fresh.db.prepare('SELECT COUNT(*) AS n FROM step_times').get()!.n, 0, 'a deleted minion takes its steps with it');

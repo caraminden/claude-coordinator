@@ -195,6 +195,7 @@ import { homeBuckets, warmHome } from './src/inbox.ts';
 import { warmUp } from './src/warm-up.ts';
 import { rebuildPlans } from './src/turn-progress.ts';
 import { KitSync, type KitSyncState } from './src/kit-sync.ts';
+import { ghCi } from './src/kit-sync-ci.ts';
 import { llamaEmbed, MemoryIndexer } from './src/memory.ts';
 import { MinionIndexer } from './src/minion-index.ts';
 import { setLabels } from './src/routes/tickets.ts';
@@ -1287,6 +1288,11 @@ const kitSync = new KitSync({
     runner.broadcastTicket(ticket);
   },
   mail: (ticket, text) => runner.leaveMail(ticket, APP_NAME, text),
+  ask: (ticket, text) => {
+    const tm = store.getTicket(ticket);
+    if (tm) runner.send(tm.id, APP_NAME, text, [], runner.isOverlord(tm) ? { everyone: true } : {});
+  },
+  ci: ghCi,
   held: (repo, run) => app.pool?.holds(repo, run) ?? false,
   // A red CI run's failed jobs (#2538): GitHub's --log-failed lines are "<job>\t<step>\t<time> <line>".
   ciLog: (repo, run, env) =>

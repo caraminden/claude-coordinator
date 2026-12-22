@@ -18,7 +18,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HostJobs } from './host-job.ts';
 import { outputTail } from './land.ts';
+import { repoSlug } from './repo-slug.ts';
 import type { CardQuestion } from './ci-armed.ts';
+import { type CiLog, type CiRed, excerpt, failures, type KitCi, plain, RED, sameRed } from './kit-sync-ci.ts';
 
 /** The templates schemes copy, and where a scheme keeps its copy. */
 export const KIT_FILES: readonly { template: string; path: string }[] = [
@@ -298,9 +300,11 @@ export interface SchemeSync {
   /**
    * After a failed ship (#2476): `main` the scheme's commit the check ran (or runs) on, `cmd` the command that failed in
    * land.sh ('' its quick check); `checks` and `tries` count the checks on main and the ships kit sync started by itself;
-   * `failure` the last ship's; `judging` while the first check after that failure runs.
+   * `failure` the last ship's; `judging` while the first check after that failure runs. After a CI red (#2824) `ci` is that
+   * run, and main is checked in CI. `tip` is the sync branch after the failed ship: once it moves, a fix is there. `fix`:
+   * main passes, so only the branch is watched.
    */
-  wait?: { main: string; cmd: string; checks: number; tries: number; failure: { code: number; why: string; tail: string }; judging?: true };
+  wait?: { main: string; cmd: string; checks: number; tries: number; failure: { code: number; why: string; tail: string }; judging?: true; ci?: CiRed; tip?: string; fix?: true };
   /** Ships kit sync started by itself after a passing failure (#2538), since the last person's go; `at` the next one's time. */
   retry?: { n: number; at: number };
 }
@@ -353,6 +357,8 @@ export interface KitSyncDeps {
   note(ticket: number, text: string): void;
   /** Held mail for a scheme's Taskmaster: in its chat at once, read on its next turn. */
   mail(ticket: number, text: string): void;
+  /** An ask that wakes a scheme's Taskmaster now (#2824): something is broken and it is the one to get it fixed. */
+  ask(ticket: number, text: string): void;
   /**
    * Whether Citadel's runner pool holds a job of this GitHub run for room on a machine that can take it (#2538): a ship
    * that parked on CI not starting was only waiting its turn. Without a pool, never.
@@ -360,6 +366,8 @@ export interface KitSyncDeps {
   held?(repo: string, run: number): boolean;
   /** A red CI run's failed jobs' log (#2538), read as that person's GitHub login: the first failed job and its lines. */
   ciLog?(repo: string, run: number, env: Record<string, string>): Promise<CiLog | null>;
+  /** GitHub's runs (#2824): re-run a red ship's failed jobs, and run the same CI on the scheme's main. */
+  ci?: KitCi;
   now?(): number;
 }
 
@@ -367,7 +375,11 @@ const short = (sha: string) => sha.slice(0, 7);
 const CHECK_TIMEOUT = 900;
 /** Bounds on waiting out a scheme's red main (#2476): checks of a moved main, and ships started without a go. */
 const MAX_MAIN_CHECKS = 12;
+/** Runs of a scheme's CI on its main are dearer than the local check, so fewer (#2824). */
+const MAX_CI_CHECKS = 6;
 const MAX_TRIES = 3;
+/** How long a re-run or main's run may take, its wait for a runner included, before kit sync stops waiting on it. */
+const CI_WAIT_MS = 90 * 60_000;
 /** The waits before each ship kit sync starts by itself after a passing failure (#2538): 3 more tries over about 70 min. */
 export const RETRY_WAITS_MIN = [10, 20, 40];
 /** The states with a job running: a round keeps them, and the server polls fast. */
@@ -634,9 +646,12 @@ export class KitSync {
     let ended = '';
     if (x.state === 'checking' || x.state === 'rechecking' || x.state === 'shipping') {
       // Its job runs in the scheme's worktree, so it ends on its own first; nothing is retried or rechecked after it.
-      const job = await this.d.jobs.look(this.jobDir(x.project, x.state === 'checking' ? 'check' : x.state === 'shipping' ? 'ship' : 'main'), 6000);
-      if (!job || job.code === null) return false;
-      if (x.state === 'shipping') ended = job.code === 0 ? 'shipped' : 'failed';
+      if (x.state === 'rechecking' && x.wait?.ci) await this.dropCiRef(x);
+      else {
+        const job = await this.d.jobs.look(this.jobDir(x.project, x.state === 'checking' ? 'check' : x.state === 'shipping' ? 'ship' : 'main'), 6000);
+        if (!job || job.code === null) return false;
+        if (x.state === 'shipping') ended = job.code === 0 ? 'shipped' : 'failed';
+      }
     }
     // Queued, retrying or waiting after a go: that person is told it won't ship.
     if (!ended && x.by) ended = 'stopped';
@@ -675,13 +690,17 @@ export class KitSync {
         continue;
       }
       if (x.state === 'waiting') {
-        changed = (await this.mainMoved(round, x)) || changed;
+        changed = (await this.fixed(round, x)) || (await this.mainMoved(round, x)) || changed;
         continue;
       }
       if (x.state === 'retrying') {
         if (now(this.d) < (x.retry?.at ?? 0)) continue;
         x.state = 'queued';
         changed = true;
+        continue;
+      }
+      if (x.state === 'rechecking' && x.wait?.ci) {
+        changed = (await this.ciLook(round, x, x.wait.ci)) || changed;
         continue;
       }
       if (x.state === 'rechecking') {
@@ -714,11 +733,12 @@ export class KitSync {
       const output = job.code === 0 ? job.output : ((await this.d.jobs.look(this.jobDir(x.project, what), 1 << 20))?.output ?? job.output);
       let f: ShipFailure | null = null;
       let ci: CiLog | null = null;
+      let red: { repo: string; run: number } | null = null;
       if (job.code !== 0) {
         // Passing causes ship again by themselves, a few times, before anyone is asked (#2538).
         // CI red: its log is on GitHub, not in land.sh's output, so the failing test is read from there.
-        const red = output.match(/completed failure https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/);
-        ci = red && x.by && this.d.ciLog ? await this.d.ciLog(red[1], Number(red[2]), this.d.env(x.by.id)).catch(() => null) : null;
+        red = x.by ? await this.redRun(x, output) : null;
+        ci = red && this.d.ciLog ? await this.d.ciLog(red.repo, red.run, this.d.env(x.by!.id)).catch(() => null) : null;
         f = shipFailure(job.code, output, (repo, run) => this.d.held?.(repo, run) ?? false, ci);
         if ((f.cause === 'room' || f.cause === 'github') && (x.retry?.n ?? 0) < RETRY_WAITS_MIN.length) {
           await this.retryLater(round, x, f, job.code, tail);
@@ -726,16 +746,21 @@ export class KitSync {
         }
         if (f.cause !== 'check') {
           const tried = x.retry?.n ? ` Kit sync shipped it again ${x.retry.n} time${x.retry.n === 1 ? '' : 's'} by itself over about ${RETRY_WAITS_MIN.slice(0, x.retry.n).reduce((a, b) => a + b, 0)} min, and it failed each time.` : '';
-          await this.shipEnded(round, x, job.code, tail, `${f.why}${tried} ${f.retry}`);
+          await this.shipEnded(round, x, job.code, tail, `${f.why}${tried} ${f.retry}`, f.cause === 'room' || f.cause === 'github');
           continue;
         }
       }
-      const cmd = job.code === 75 ? null : failedCheck(output);
-      const main = cmd === null ? null : await this.shipBase(x);
-      if (cmd !== null && main && (x.wait?.checks ?? 0) < MAX_MAIN_CHECKS) {
-        x.wait = { main, cmd, checks: (x.wait?.checks ?? 0) + 1, tries: x.wait?.tries ?? 0, failure: { code: job.code, why: whatBroke(output), tail }, judging: true };
-        await this.checkMain(x, main, cmd);
-        continue;
+      const cmd = failedCheck(output);
+      const main = f ? await this.shipBase(x) : null;
+      const checks = x.wait?.checks ?? 0;
+      if (f && main) {
+        x.wait = { main, cmd: cmd ?? '', checks, tries: x.wait?.tries ?? 0, failure: { code: job.code, why: ci ? f.why.replace(/\.$/, '') : whatBroke(output), tail }, judging: true, tip: (await this.tip(x)) ?? undefined };
+        if (cmd === null && red && checks < MAX_CI_CHECKS && (await this.ciRed(x, red.repo, red.run, ci))) continue;
+        if (cmd !== null && checks < MAX_MAIN_CHECKS) {
+          x.wait.checks++;
+          await this.checkMain(x, main, cmd);
+          continue;
+        }
       }
       // A CI red names its job and failing line from GitHub's log; land.sh's own output only says CI is red.
       await this.shipEnded(round, x, job.code, tail, f ? `${ci ? f.why : `${whatBroke(output)}.`} ${f.retry}` : undefined);
@@ -772,8 +797,11 @@ export class KitSync {
     if (changed) this.d.save(s);
   }
 
-  /** A ship's end: shipped, or failed with a Try again card where its go was given (#2378), saying what broke when known (#2476). */
-  private async shipEnded(round: Round, x: SchemeSync, code: number, tail: string, why?: string) {
+  /**
+   * A ship's end: shipped, or failed with a card where its go was given (#2378), saying what broke when known (#2476). The
+   * card recommends Try again only when another try can pass as things stand (`canPass`, #2824).
+   */
+  private async shipEnded(round: Round, x: SchemeSync, code: number, tail: string, why?: string, canPass = false) {
     x.state = code === 0 ? 'shipped' : 'failed';
     x.wait = undefined;
     x.retry = undefined;
@@ -785,7 +813,7 @@ export class KitSync {
     const chat = await this.d.chat(x.project);
     // A Try again where the go was given (#2378): the scheme's own card's chat, else Citadel's.
     const at = x.card?.ticket ?? homeChat;
-    if (x.state === 'failed' && at !== null) x.card = { ticket: at, question: this.d.postCard(at, { questions: [retryQuestion(x, code, why)], kind: 'merge', kitSync: round.kit }) };
+    if (x.state === 'failed' && at !== null) x.card = { ticket: at, question: this.d.postCard(at, { questions: [retryQuestion(x, code, why, canPass)], kind: 'merge', kitSync: round.kit }) };
     const again = x.state === 'failed' && at !== null ? ' A Try again card is up for it in the chat the go came from; a fix pushed to the branch ships with it.' : '';
     if (x.state === 'failed' && chat) this.d.mail(chat, `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed in tools/land.sh (exit ${code}). The branch is ${branchOf(round)} in ${this.worktree(x.project)}.${again} Its last lines:\n\`\`\`\n${tail}\n\`\`\``);
     if (x.state === 'shipped') await this.drop(x);
@@ -813,54 +841,184 @@ export class KitSync {
       );
   }
 
+  /** The run that turned a ship red: the one land.sh names, else (a scheme with a CI reader of its own) the commit's on GitHub. */
+  private async redRun(x: SchemeSync, output: string): Promise<{ repo: string; run: number } | null> {
+    const named = output.match(/completed failure https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/actions\/runs\/(\d+)/);
+    if (named) return { repo: named[1], run: Number(named[2]) };
+    const tip = output.match(/^land: CI is red on ([0-9a-f]{7,40})\b/m);
+    const sha = tip && (await tryGit(x.repo, ['rev-parse', '--verify', `${tip[1]}^{commit}`]))?.trim();
+    const repo = sha && repoSlug((await tryGit(x.repo, ['remote', 'get-url', 'origin']))?.trim() ?? null);
+    const run = sha && repo ? await this.d.ci?.red(repo, sha, this.d.env(x.by!.id)) : null;
+    return run && repo ? { repo, run: run.id } : null;
+  }
+
+  /** A red CI run's failed jobs, run again once (#2824): a flake passes there with no person asked. False when CI can't be asked. */
+  private async ciRed(x: SchemeSync, repo: string, id: number, log: CiLog | null): Promise<boolean> {
+    const env = this.d.env(x.by!.id);
+    const r = await this.d.ci?.run(repo, id, env);
+    if (!r) return false;
+    const text = log?.text ?? '';
+    const kit = r.branch.match(/^(.*)kit-sync\/(.+)$/);
+    const ref = kit ? `${kit[1]}kit-sync-main/${kit[2]}` : `${r.branch}-main`;
+    x.wait!.ci = { repo, run: id, path: r.path, url: r.url, at: r.at, attempt: r.attempt, job: log?.job ?? '', failures: failures(text), excerpt: excerpt(text), step: 'rerun', since: now(this.d), ref };
+    x.state = 'rechecking';
+    if (!(await this.d.ci!.rerun(repo, id, env))) await this.ciMain(x, x.wait!.ci);
+    return true;
+  }
+
   /**
-   * The failed command's run on main without the sync ended (#2476). Green after a failure: the sync broke it, so a card
-   * saying what broke. Red: the scheme's own red, so no card; its Taskmaster hears once per failed ship, and the sync waits
-   * for main to move. Green after main moved: the sync ships again by itself, as the same go.
+   * Run the red workflow on the scheme's main as it is now: a run of it made since the ship's red began counts (its own
+   * ships run CI on the commit main moves to), else kit sync starts one on a scratch branch.
    */
+  private async ciMain(x: SchemeSync, c: CiRed) {
+    const w = x.wait!;
+    const env = this.d.env(x.by!.id);
+    w.main = (await git(x.repo, ['rev-parse', 'HEAD'])).trim();
+    w.checks++;
+    Object.assign(c, { step: 'main', since: now(this.d), look: (await this.d.ci!.on(c.repo, w.main, c.path, c.at, env))?.id });
+    x.state = 'rechecking';
+    if (c.look) return;
+    // A push GitHub refuses leaves no run to find; the wait then ends as unsure.
+    if (await this.d.ci!.push(x.repo, w.main, c.ref, env)) c.pushed = true;
+    else c.since = 0;
+  }
+
+  private async dropCiRef(x: SchemeSync) {
+    const c = x.wait?.ci;
+    if (!c?.pushed) return;
+    delete c.pushed;
+    await this.d.ci?.push(x.repo, null, c.ref, this.d.env(x.by!.id));
+  }
+
+  /** A look at the re-run or main's run (#2824); true when it ended or something was learned. */
+  private async ciLook(round: Round, x: SchemeSync, c: CiRed): Promise<boolean> {
+    const w = x.wait!;
+    const env = this.d.env(x.by!.id);
+    const gh = this.d.ci;
+    const late = !gh || now(this.d) - c.since > CI_WAIT_MS;
+    if (c.step === 'rerun') {
+      const r = await gh?.run(c.repo, c.run, env);
+      const done = r?.status === 'completed' && r.attempt > c.attempt;
+      if (!done && !late) return false;
+      if (!done) await this.judged(round, x, 'unsure', `the re-run of its failed job gave no answer in ${CI_WAIT_MS / 60_000} min`, '');
+      else if (r.conclusion === 'success') await this.again(round, x);
+      else await this.ciMain(x, c);
+      return true;
+    }
+    const r = c.look ? await gh?.run(c.repo, c.look, env) : c.pushed ? await gh?.on(c.repo, w.main, c.path, c.since - 120_000, env, c.ref) : null;
+    if (r?.status !== 'completed' && !late) {
+      if (!r || c.look === r.id) return false;
+      c.look = r.id;
+      return true;
+    }
+    await this.dropCiRef(x);
+    if (r?.status !== 'completed') await this.judged(round, x, 'unsure', 'its CI could not be run on main', '');
+    else if (r.conclusion === 'success') await this.judged(round, x, 'green', `CI passes on main (${short(w.main)}) now: ${r.url}`, '');
+    else if (!RED.includes(r.conclusion ?? '')) await this.judged(round, x, 'unsure', `CI on main ended without a verdict: ${r.url}`, '');
+    else {
+      const text = (await this.d.ciLog?.(c.repo, r.id, env).catch(() => null))?.text ?? '';
+      const same = sameRed(c.failures, failures(text));
+      // Main red some other way, after a wait for it: still not the time to ship.
+      if (same || !w.judging) await this.judged(round, x, 'red', `CI on main (${short(w.main)}), run now: ${r.url}`, excerpt(text));
+      else await this.judged(round, x, 'unsure', `CI on main (${short(w.main)}), run now, is red too but on something else: ${r.url}`, excerpt(text));
+    }
+    return true;
+  }
+
+  /** The failed command's run on main without the sync ended (#2476). */
   private async mainChecked(round: Round, x: SchemeSync, code: number, tail: string) {
     const w = x.wait!;
-    const { failure: f, judging } = w;
-    delete w.judging;
     await this.dropMain(x);
     const check = w.cmd ? `\`${w.cmd}\`` : 'its quick check';
-    if (code !== 0 && code !== 124 && code !== 137) {
-      x.state = 'waiting';
-      if (!judging) return;
-      const home = this.d.home();
-      const homeChat = home === null ? null : await this.d.chat(home);
-      const line = `Kit sync: ${x.name}'s ship waits on ${x.name}'s main: ${f.why}, and main fails ${check} too without the sync. Its Taskmaster has it; the sync ships by itself once that main passes.`;
-      if (homeChat) this.d.note(homeChat, line);
-      if (x.card && x.card.ticket !== homeChat) this.d.note(x.card.ticket, line);
-      const chat = await this.d.chat(x.project);
-      if (chat)
-        this.d.mail(
-          chat,
-          `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed in tools/land.sh (exit ${f.code}): ${f.why}. This scheme's main (${short(w.main)}) fails it too without the sync (${check}, exit ${code}), so the red is this scheme's own, not the kit's. No card for people: once main moves and passes, kit sync ships the same sync by itself. Fixing main is all it needs. The check on main, its last lines:\n\`\`\`\n${tail}\n\`\`\`\nThe ship's:\n\`\`\`\n${f.tail}\n\`\`\``,
-        );
-      return;
-    }
-    const timedOut = code !== 0;
-    if (judging) return this.shipEnded(round, x, f.code, f.tail, `${f.why}. ${timedOut ? `${check} timed out on ${x.name}'s main, so kit sync can't tell whose red it is` : `${check} passes on ${x.name}'s main without the sync, so the sync broke it`}.`);
-    // Shipped by hand while the check ran: main has it, so nothing to ship again.
+    if (code === 0) return this.judged(round, x, 'green', `${check} passes on main (${short(w.main)}) without the sync`, '');
+    if (code === 124 || code === 137) return this.judged(round, x, 'unsure', `${check} timed out on main (${short(w.main)})`, '');
+    return this.judged(round, x, 'red', `${check} on main (${short(w.main)}), exit ${code}`, tail);
+  }
+
+  /**
+   * Whose red a failed ship's is (#2476, #2824). Main red the same way: the scheme's own, and the sync waits for main to
+   * move and pass. Main green: the sync's, and it waits for a fix on its branch. Unsure: it waits for either. The scheme's
+   * Taskmaster is asked once per failed ship to get it fixed, and no person is. Main green after it moved: it ships again.
+   */
+  private async judged(round: Round, x: SchemeSync, main: 'red' | 'green' | 'unsure', check: string, output: string) {
+    const w = x.wait!;
+    const { failure: f, judging, ci } = w;
+    delete w.judging;
+    // Main moved on since the ship's rebase and passes now: what broke may be fixed there already.
+    if (main !== 'red' && (!judging || (main === 'green' && w.main !== (await this.shipBase(x))))) return this.again(round, x);
+    x.state = 'waiting';
+    if (!judging) return;
+    if (main === 'green') w.fix = true;
+    const chat = await this.d.chat(x.project);
+    if (!chat) return this.shipEnded(round, x, f.code, f.tail, `${f.why}.`);
+    const home = this.d.home();
+    const homeChat = home === null ? null : await this.d.chat(home);
+    const whose = {
+      red: `${x.name}'s main fails the same way without the sync, so it's not the kit's change. Its Taskmaster is asked to fix main, and the sync ships by itself once main passes.`,
+      green: `${x.name}'s main passes, so the sync broke it. Its Taskmaster is asked to fix it on the sync's branch, and it ships by itself once the fix is there.`,
+      unsure: `Kit sync couldn't tell whether ${x.name}'s main fails the same way. Its Taskmaster is asked to find out and fix it, and the sync ships by itself after.`,
+    }[main];
+    const line = `Kit sync: ${x.name}'s ship is waiting on a fix: ${f.why}. ${whose} Nothing to do here.`;
+    if (homeChat) this.d.note(homeChat, line);
+    if (x.card && x.card.ticket !== homeChat) this.d.note(x.card.ticket, line);
+    const branch = `on the sync's branch, ${branchOf(round)} in ${this.worktree(x.project)}: commit it there in one commit, once tested, and don't run land.sh; kit sync ships the branch by itself when it moves. If the fix belongs on main instead, ship it there, then rebase that branch onto main. A newer kit change replaces the branch`;
+    const what = {
+      red: "This scheme's main fails the same way without the sync, tested just now (an older green run on that commit doesn't count), so the red is this scheme's own, not the kit's. Start a fix on main now, unless a minion is on it already: every ship here meets the same red. Once main moves and passes, kit sync ships the sync by itself.",
+      green: `This scheme's main passes without the sync, tested just now, so the sync broke it. Start a fix now ${branch}.`,
+      unsure: `Kit sync couldn't tell whose red it is. Find out and start a fix now: on main if main fails without the sync (kit sync ships once main moves and passes), else ${branch}.`,
+    }[main];
+    const block = (title: string, text: string) => (text ? `\n${title}\n\`\`\`\n${text}\n\`\`\`` : '');
+    const ship = ci ? `The ship's red CI, re-run once${ci.job ? `, job "${ci.job}"` : ''}: ${ci.url}` : `The ship's output, its last lines (land.sh exit ${f.code}):`;
+    this.d.ask(
+      chat,
+      `Kit sync (kit ${short(round.kit)}): ${x.by?.name}'s go to ship the sync of ${list(x.files)} here failed: ${f.why}. ${what} It ships on the go already given, so there is nothing to ask people.${block(ship, ci ? ci.excerpt : f.tail)}${ci && !ci.excerpt ? `\n${ship}` : ''}${output ? block(`Main: ${check}`, output) : `\nMain: ${check}.`}`,
+    );
+  }
+
+  /** Ship the same go again by itself (#2476), a few times at most; then a person decides. */
+  private async again(round: Round, x: SchemeSync) {
+    const w = x.wait!;
+    // Shipped by hand meanwhile: main has it, so nothing to ship again.
     if (await this.onMain(round, x)) {
       x.state = 'shipped';
       x.wait = undefined;
       if (x.card) this.d.settle(x.card, `Shipped: ${x.name}'s main already has this kit sync`);
       return this.drop(x);
     }
-    if (w.tries >= MAX_TRIES) return this.shipEnded(round, x, f.code, f.tail, `${f.why}. Kit sync shipped it ${MAX_TRIES} times by itself after ${x.name}'s main came back, and stopped there.`);
+    if (w.tries >= MAX_TRIES) return this.shipEnded(round, x, w.failure.code, w.failure.tail, `${w.failure.why}. Kit sync shipped it ${MAX_TRIES} times by itself after fixes and it failed each time, so it stopped there. Something changed since the last try, so another can pass.`, true);
     w.tries++;
     x.state = 'queued';
   }
 
-  /** A waiting sync's look (#2476): once the scheme's main moved, the failed command runs on it again; true when it started one. */
+  /** A waiting sync's branch moved with nothing left uncommitted (#2824): the fix is there, so it ships again. */
+  private async fixed(round: Round, x: SchemeSync): Promise<boolean> {
+    const w = x.wait!;
+    const tip = w.tip && (await this.tip(x));
+    if (!tip || tip === w.tip) return false;
+    if ((await tryGit(this.worktree(x.project), ['status', '--porcelain', '-uno']))?.trim() !== '') return false;
+    w.tip = tip;
+    await this.again(round, x);
+    return true;
+  }
+
+  /** The sync branch's commit. A rebase under way hasn't moved it yet. */
+  private async tip(x: SchemeSync): Promise<string | null> {
+    return (await tryGit(x.repo, ['for-each-ref', '--format=%(objectname)', 'refs/heads/kit-sync/']))?.trim() || null;
+  }
+
+  /** A waiting sync's look (#2476): once the scheme's main moved, what failed runs on it again; true when it started one. */
   private async mainMoved(round: Round, x: SchemeSync): Promise<boolean> {
     const w = x.wait!;
+    if (x.state !== 'waiting' || w.fix) return false;
     const head = (await tryGit(x.repo, ['rev-parse', 'HEAD']))?.trim();
     if (!head || head === w.main) return false;
-    if (w.checks >= MAX_MAIN_CHECKS) {
-      await this.shipEnded(round, x, w.failure.code, w.failure.tail, `${w.failure.why}. ${x.name}'s main stayed red through ${MAX_MAIN_CHECKS} checks, so kit sync stopped waiting on it.`);
+    const most = w.ci ? MAX_CI_CHECKS : MAX_MAIN_CHECKS;
+    if (w.checks >= most) {
+      await this.shipEnded(round, x, w.failure.code, w.failure.tail, `${w.failure.why}. ${x.name}'s main stayed red through ${most} checks, so kit sync stopped waiting on it. Its Taskmaster was asked to fix it. ${CHECK_RETRY}`);
+      return true;
+    }
+    if (w.ci) {
+      await this.ciMain(x, w.ci);
       return true;
     }
     w.main = head;
@@ -1004,13 +1162,13 @@ export function whatBroke(output: string): string {
   return [refusal ? `land.sh said "${cap(refusal.split(/, (?:so|before the line) /)[0])}"` : 'land.sh gave no reason', first ? `the first failing line is "${cap(first)}"` : ''].filter(Boolean).join(', and ');
 }
 
-/** A failed ship's card (#2378): the same sync through land.sh again, pushed as whoever answers. `why`: what broke (#2476). */
-export function retryQuestion(x: SchemeSync, code: number, why?: string) {
+/** A failed ship's card (#2378): the same sync through land.sh again, pushed as whoever answers. `why`: what broke (#2476); `canPass`: another try can pass as things stand (#2824). */
+export function retryQuestion(x: SchemeSync, code: number, why?: string, canPass = false) {
   return {
     header: 'Kit sync',
     question: `${x.name}'s kit sync ship failed: its land script stopped with exit ${code}${code === 75 ? ' (CI gave no verdict)' : ''}, and its Taskmaster has the output. ${why ?? "Kit sync can't tell why."} Try again, pushed as you?`,
     options: [
-      { label: TRY_AGAIN, description: "Ships the same sync through this scheme's land script again", recommended: true },
+      { label: TRY_AGAIN, description: "Ships the same sync through this scheme's land script again", ...(canPass ? { recommended: true } : {}) },
       { label: NOT_NOW, description: 'Drops the sync branch; the next kit change makes a new one' },
     ],
   };
@@ -1028,8 +1186,6 @@ export function schemeQuestion(round: Round, x: SchemeSync) {
   };
 }
 
-const plain = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '');
-
 /**
  * Why a kit sync ship failed (#2538), from land.sh's output and whether Citadel's runner pool holds its CI: room, CI never
  * started or finished while the pool held a job of it for room on a machine that can take it; runners, CI never started and
@@ -1043,12 +1199,6 @@ export interface ShipFailure {
   why: string;
   /** What a person's Try again would change, for the card. */
   retry: string;
-}
-
-/** What GitHub's log of a red run's failed jobs says (#2538): the first failed job's name, and the lines with GitHub's prefix cut. */
-export interface CiLog {
-  job: string;
-  text: string;
 }
 
 /** Network and server errors from git or gh: GitHub down or unreachable, not the branch. */
@@ -1072,11 +1222,11 @@ export function shipFailure(code: number, output: string, held: (repo: string, r
   if (refusal?.startsWith("couldn't push") && UNREACHABLE.test(text)) return { ...github, why: "GitHub couldn't be reached when its land script pushed the sync for CI." };
   if (code !== 75) {
     if (ci && /^land: CI is red on/m.test(text)) {
-      const test = failingLine(plain(ci.text));
+      const test = failures(ci.text)[0];
       return { cause: 'check', why: `CI's "${ci.job}" job failed${test ? `: the first failing line is "${test}"` : ''}.`, retry: CHECK_RETRY };
     }
     if (failedCheck(text) !== null || /^land: (smoke: )?(CI is red on|ci red:)|land_fallback failed/m.test(text)) {
-      const test = failingLine(text);
+      const test = failures(text)[0];
       return { cause: 'check', why: `A check failed${test ? `: the first failing line is "${test}"` : `, and ${said}`}`, retry: CHECK_RETRY };
     }
     return { cause: 'other', why: `It stopped with exit ${code}: ${said}`, retry: ONCE_MORE };
@@ -1095,13 +1245,4 @@ export function shipFailure(code: number, output: string, held: (repo: string, r
     return { cause: 'runners', why: "Its CI never started, and Citadel's runner pool isn't holding it for room, so the machines that run this scheme's CI are probably off or not lent to it.", retry: 'Try again only helps once a machine that runs its CI is on again.' };
   }
   return { cause: 'other', why: `CI gave no verdict: ${said}`, retry: ONCE_MORE };
-}
-
-/** The first failing test line in a check's output, ANSI colours stripped (vitest's FAIL is coloured). */
-function failingLine(text: string): string | null {
-  const l = text
-    .split('\n')
-    .map((l) => l.replace(/^land: smoke: /, '').trim())
-    .find((l) => /^(FAIL\b|not ok\b|✖|×|Error\b|error\b|ERROR\b)/.test(l));
-  return l ? (l.length > 240 ? `${l.slice(0, 240)}…` : l.replace(/\s+/g, ' ')) : null;
 }

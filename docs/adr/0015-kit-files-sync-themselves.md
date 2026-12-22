@@ -35,6 +35,14 @@ The server makes the syncs itself (`src/kit-sync.ts`), with no minion turns:
 - **Where that login can't push** (Genesis Tree pushes to awlego's repo, Genesis Tree #15), checked first with GitHub's
   `permissions.push`: that scheme's Taskmaster gets held mail and the scheme gets a ship card of its own, which any of
   its members answers, pushed as them.
+- **A failed ship is fixed, not retried** (#2824). Cara, 2026-12-22, on Theory of Crafting's retry card: "Why are we still
+  trying this? we need to fix the core issue whatever it is". A failed check is run again on the scheme's main as it is
+  now; for a CI red (`src/kit-sync-ci.ts`) that is one re-run of the failed jobs, for a flake, then the same workflow on
+  main. A green run from before the red proves nothing: that scheme's tests fetch Citadel's live UI kit. Main red the
+  same way: its Taskmaster is woken to fix main, and the sync ships once main moves and passes. Main green: it is woken to
+  fix the sync's branch, and the sync ships once that branch moves. Both ship on the go already given, at most 3 times,
+  with at most 6 CI checks of main (12 local ones); past that a person gets a card. A card recommends Try again only
+  when something changed or the cause passes by itself (room on the runners, GitHub down).
 - deploy.sh's drift step now says "sync waiting on your go" and asks for no minions.
 
 ## Not done

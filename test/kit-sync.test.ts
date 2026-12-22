@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { until } from './wait.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
+import type { CiRun, KitCi } from '../src/kit-sync-ci.ts';
 import { type KitSyncDeps, type KitSyncState, byHandNote, CHECK_SCRIPT, dupCaseLabels, failedCheck, KIT_FILES, lineDistance, merge3, pickBase, planScheme, schemeRepos, templateHistory, TRAILER, whatBroke } from '../src/kit-sync.ts';
 
 const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -249,6 +250,7 @@ test('a round: one Citadel card, a failure note in the red scheme, a ship as the
       settle: () => {},
       note: (t, text) => notes.push([t, text]),
       mail: (t, text) => mails.push([t, text]),
+      ask: (t, text) => mails.push([t, text]),
     });
     const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()), 10_000);
     await polled('the checks end and the card is posted', () => cards.length > 0);
@@ -326,6 +328,7 @@ test("a round waits out a deploy's unchecked window, a running check keeps its r
       settle: () => {},
       note: () => {},
       mail: (t, text) => mails.push([t, text]),
+      ask: (t, text) => mails.push([t, text]),
     });
     const states = () => Object.fromEntries(saved!.round!.schemes.map((x) => [x.name, x.state]));
     const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
@@ -537,6 +540,7 @@ test("a round is saved as each scheme's check starts, so a restart mid-round fin
       settle: () => {},
       note: () => {},
       mail: () => {},
+      ask: () => {},
     });
     await ks.poll();
     assert.deepEqual(seen[0], [], 'nothing is saved before the first check starts');
@@ -577,6 +581,7 @@ test("a scheme's check runs in a citadel-heavy slot, so a round with several sch
       settle: () => {},
       note: () => {},
       mail: () => {},
+      ask: () => {},
     } as never);
     await ks.poll();
     assert.equal(argvs.length, 1);
@@ -609,10 +614,13 @@ function failingRound(root: string, code = 1, says = `echo "land: running ! grep
   return { kit, projectsDir, scheme: s, kitHead, log };
 }
 
+/** A ship that land.sh refused for a reason of its own, not a check: nobody can say whose it is, so a person gets the card. */
+const REFUSED = `echo "land: the lock is held by pid 4 since 17:00" >&2`;
+
 async function failingSync(root: string, jobs: KitSyncDeps['jobs'], code = 1, says?: string, deps: Partial<KitSyncDeps> = {}) {
   const { KitSync } = await import('../src/kit-sync.ts');
   const f = failingRound(root, code, says);
-  const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], settled: [] as [string, string][], mails: [] as [number, string][], notes: [] as [number, string][] };
+  const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], settled: [] as [string, string][], mails: [] as [number, string][], asks: [] as [number, string][], notes: [] as [number, string][] };
   const ks = new KitSync({
     kitDir: f.kit,
     projectsDir: f.projectsDir,
@@ -632,13 +640,16 @@ async function failingSync(root: string, jobs: KitSyncDeps['jobs'], code = 1, sa
     settle: (card, line) => box.settled.push([card.question, line]),
     note: (t, text) => box.notes.push([t, text]),
     mail: (t, text) => box.mails.push([t, text]),
+    ask: (t, text) => box.asks.push([t, text]),
     ...deps,
   });
   const state = () => box.saved?.round?.schemes[0]?.state;
   const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
   await polled('the check ends and the card is posted', () => box.cards.length > 0);
   await ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'Cara' });
-  await polled('the ship fails', () => state() === 'failed' || state() === 'retrying');
+  await polled('the ship fails', () => ['failed', 'retrying', 'waiting', 'rechecking'].includes(state() ?? ''));
+  // A check on main is a job here; one in CI is the test's fake, moved on by its own polls.
+  if (!deps.ci) await polled('the check on main ends', () => state() !== 'rechecking');
   return { ...f, ks, box, state, polled };
 }
 
@@ -648,7 +659,7 @@ test('a failed kit sync ship gets a Try again card where its go was given, and T
   const root = mkdtempSync(join(tmpdir(), 'kit-sync-retry-'));
   const jobs = new HostJobs(() => false);
   try {
-    const t = await failingSync(root, jobs);
+    const t = await failingSync(root, jobs, 1, REFUSED);
     assert.deepEqual(
       t.box.cards.map((c) => [c.ticket, c.card.kind, c.card.kitSync]),
       [
@@ -659,16 +670,13 @@ test('a failed kit sync ship gets a Try again card where its go was given, and T
     );
     const q = t.box.cards[1].card.questions[0];
     assert.match(q.question, /Theory's kit sync ship failed/);
-    // #2476: main passes the same check without the sync, so the card says the sync broke it and what broke, not a guess.
-    assert.match(q.question, /passes on Theory's main without the sync/);
-    assert.match(q.question, /land\.sh said "the check failed on the rebased branch"/);
-    assert.match(q.question, /`! grep -q '\^# v2' tools\/land\.sh` passes on Theory's main/);
-    assert.match(q.question, /not ok 3 - test\/ship\.test\.ts: wanted 2, got 0/);
+    assert.match(q.question, /its land script said "the lock is held by pid 4 since 17:00"/);
     assert.doesNotMatch(q.question, /GitHub outage/);
     assert.deepEqual(
       (q.options ?? []).map((o) => o.label),
       [TRY_AGAIN, 'Not now'],
     );
+    assert.ok(!q.options?.some((o) => o.recommended), 'nothing says another try can pass, so none is recommended (#2824)');
     assert.ok(
       t.box.mails.some(([n, text]) => n === 106 && /failed in tools\/land\.sh \(exit 1\)[\s\S]*Try again/.test(text)),
       'the scheme hears there is a Try again',
@@ -695,7 +703,7 @@ test("a failed kit sync its scheme's main already holds, shipped by hand, counts
   const root = mkdtempSync(join(tmpdir(), 'kit-sync-byhand-'));
   const jobs = new HostJobs(() => false);
   try {
-    const t = await failingSync(root, jobs);
+    const t = await failingSync(root, jobs, 1, REFUSED);
     await t.ks.poll();
     assert.equal(t.state(), 'failed', 'main without the sync: still failed');
     // The by-hand land: the sync commit, rebased (a new sha), on the scheme's main.
@@ -743,6 +751,7 @@ test("a kit sync ship CI found red gets a card naming the failed job and its fir
     assert.equal(t.state(), 'failed', 'a red CI is no outage: no retry');
     assert.deepEqual(asked, [['caraminden/theory-of-crafting', 46492170107, '1']], "the red run's log, as Cara's login");
     const q = t.box.cards[1].card.questions[0].question;
+    assert.ok(!t.box.cards[1].card.questions[0].options?.some((o) => o.recommended), 'an unchanged red is no recommended retry (#2824)');
     assert.match(q, /CI's "test \(ubuntu-latest\)" job failed: the first failing line is "not ok 7 - crafting loads"\. Try again only helps once a fix is pushed/);
   } finally {
     await tidy(jobs, root);
@@ -783,7 +792,7 @@ async function mainRedSync(root: string, jobs: KitSyncDeps['jobs']) {
   commit(kit, { [LAND.template]: SMOKING_LAND.replace('# v1', '# v2: a kit fix') }, 'v2');
   const log = join(root, 'shipped.log');
   writeFileSync(log, '');
-  const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], mails: [] as [number, string][], notes: [] as [number, string][] };
+  const box = { saved: undefined as KitSyncState | undefined, cards: [] as { ticket: number; card: Parameters<KitSyncDeps['postCard']>[1] }[], mails: [] as [number, string][], asks: [] as [number, string][], notes: [] as [number, string][] };
   const ks = new KitSync({
     kitDir: kit,
     projectsDir,
@@ -803,6 +812,7 @@ async function mainRedSync(root: string, jobs: KitSyncDeps['jobs']) {
     settle: () => {},
     note: (t, text) => box.notes.push([t, text]),
     mail: (t, text) => box.mails.push([t, text]),
+    ask: (t, text) => box.asks.push([t, text]),
   });
   const state = () => box.saved?.round?.schemes[0]?.state;
   const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
@@ -813,14 +823,14 @@ async function mainRedSync(root: string, jobs: KitSyncDeps['jobs']) {
   await ks.decide({ ticket: 102, question: 'q1' }, SHIP, { id: 1, name: 'Cara' });
   await polled("the ship fails and main's own check is red too", () => state() === 'waiting');
   assert.equal(box.cards.length, 1, "no Try again card: the red is the scheme's own");
-  const told = box.mails.filter(([t]) => t === 107);
-  assert.equal(told.length, 1, "the scheme's Taskmaster is told once");
+  const told = box.asks.filter(([t]) => t === 107);
+  assert.equal(told.length, 1, "the scheme's Taskmaster is asked once, waking it");
   assert.match(told[0][1], /smoke: the check failed on the rebased branch/, 'naming the failing check');
-  assert.match(told[0][1], /fails it too without the sync \(`[^`]*if \[ -e red \]/, 'the very command that failed, rerun on main');
+  assert.match(told[0][1], /main fails the same way without the sync[\s\S]*Main: `[^`]*if \[ -e red \]/, 'the very command that failed, rerun on main');
   assert.match(told[0][1], /FAIL test\/red\.test\.ts/, 'and the failing file');
-  assert.match(told[0][1], new RegExp(`main \\(${redMain.slice(0, 7)}\\) fails it too`));
+  assert.match(told[0][1], new RegExp(`on main \\(${redMain.slice(0, 7)}\\), exit 1`));
   assert.ok(
-    box.notes.some(([t, text]) => t === 102 && /waits on Peek's main/.test(text)),
+    box.notes.some(([t, text]) => t === 102 && /Peek's main fails the same way without the sync/.test(text)),
     "the go's chat hears it waits on that main",
   );
   assert.equal(readFileSync(log, 'utf8'), '', 'nothing shipped');
@@ -849,6 +859,38 @@ test("a kit sync ship that fails on the scheme's own red main posts no card, tel
       'it shipped once, as the go',
     );
     assert.equal(git(join(projectsDir, '7/repo'), ['worktree', 'list']).trim().split('\n').length, 1, 'no sync or main-check worktree is left');
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test("a local check that fails with the sync and passes on main asks the scheme's Taskmaster for a fix on the branch, with no card (#2824)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-broke-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const t = await failingSync(root, jobs);
+    assert.equal(t.state(), 'waiting');
+    assert.equal(t.box.cards.length, 1, 'only the go card');
+    assert.equal(t.box.asks.length, 1);
+    assert.match(t.box.asks[0][1], /the first failing line is "not ok 3 - test\/ship\.test\.ts: wanted 2, got 0"[\s\S]*the sync broke it\. Start a fix now on the sync's branch/);
+    assert.match(t.box.asks[0][1], /`! grep -q '\^# v2' tools\/land\.sh` passes on main/);
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+test('a round saved before #2824, waiting on a red main, loads and ships once main passes', async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-old-wait-'));
+  const jobs = new HostJobs(() => false);
+  try {
+    const { box, s, state, polled } = await mainRedSync(root, jobs);
+    delete box.saved!.round!.schemes[0].wait!.tip; // all that a waiting entry has now and hadn't then
+    git(s, ['rm', '-q', 'red']);
+    git(s, [...ID, 'commit', '-q', '-m', 'the fix']);
+    await polled('the sync ships by itself', () => state() === 'shipped');
+    assert.equal(box.cards.length, 1);
   } finally {
     await tidy(jobs, root);
   }
@@ -1043,6 +1085,7 @@ function heldSync(root: string, jobs: KitSyncDeps['jobs'], held: { on: boolean }
       settle: (_c: unknown, line: string) => box.settled.push(line),
       note: (_t: number, text: string) => box.notes.push(text),
       mail: (_t: number, text: string) => box.mails.push(text),
+      ask: (_t: number, text: string) => box.mails.push(text),
     } as never);
   };
   // Each version changes a line of its own and keeps the earlier ones'.
@@ -1212,6 +1255,7 @@ test('a scheme whose sync stays elsewhere across kit changes is mailed once, and
       settle: (card) => void settled.push(card.question),
       note: () => {},
       mail: (t, text) => mails.push([t, text]),
+      ask: (t, text) => mails.push([t, text]),
     });
     const round = async (n: number) => {
       commit(kit, { [LAND.template]: RECORDING_LAND.replace('# v1', `# v${n}`) }, `v${n}`);
@@ -1226,6 +1270,213 @@ test('a scheme whose sync stays elsewhere across kit changes is mailed once, and
     assert.equal(cards.filter((t) => t === 105).length, 2, 'each round posts its own card');
     assert.equal(mails.filter(([t]) => t === 105).length, 1, "the scheme's Taskmaster is mailed once");
     assert.ok(settled.includes('q2'), "the first round's scheme card is settled when the second replaces it");
+  } finally {
+    await tidy(jobs, root);
+  }
+});
+
+// #2824: Theory of Crafting's sync, 2026-12-21 23:03 PST. Its tests fetch Citadel's live UI kit, so main was red too, though main's
+// last CI run on that very commit was green 90 min before; Cara got a card recommending Try again. The log is that run's, as
+// `gh run view --log-failed` prints it: its escape bytes come as a literal ^[.
+const TOC_LOG = `^[[31m⎯⎯⎯⎯^[[39m^[[1m^[[41m Unhandled Rejection ^[[49m^[[22m^[[31m⎯⎯⎯⎯⎯^[[39m
+^[[31m^[[1mTypeError^[[22m: Cannot read properties of undefined (reading 'hide')^[[39m
+^[[2m Test Files ^[[22m ^[[1m^[[32m146 passed^[[39m^[[22m^[[90m (146)^[[39m
+^[[2m      Tests ^[[22m ^[[1m^[[32m1028 passed^[[39m^[[22m^[[90m (1028)^[[39m
+##[error]TypeError: Cannot read properties of undefined (reading 'hide')
+ ❯ showFailed .cache/citadel-ui/optimistic.js:101:5
+
+This error originated in "app/web/support-values.test.ts" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.
+##[error]Process completed with exit code 1.`;
+const RED_RUN = 50995125429;
+const TOC_SAYS = `echo "ci.yml: completed failure https://github.com/caraminden/theory-of-crafting/actions/runs/${RED_RUN}"; echo "land: CI is red on 8074166d0af4" >&2; echo "land: CI is red on 8074166d0af4 (above), so main is untouched. Fix it, commit, then run this again" >&2`;
+
+type FakeRun = CiRun & { sha: string; log?: string };
+/** GitHub for one repo: runs by id, a re-run and a scratch push each making one that ends as told. */
+function fakeCi(end: { rerun: string; main: string; mainLog?: string }) {
+  const path = '.github/workflows/ci.yml';
+  const url = (id: number) => `https://github.com/caraminden/theory-of-crafting/actions/runs/${id}`;
+  const runs: FakeRun[] = [];
+  const calls: string[] = [];
+  const add = (r: Partial<FakeRun> & { sha: string }) => {
+    const id = r.id ?? 60000000000 + runs.length;
+    runs.push({ id, status: 'completed', conclusion: 'success', attempt: 1, path, branch: 'land/full/x', at: Date.now(), url: url(id), ...r });
+  };
+  add({ id: RED_RUN, sha: '8074166d0af4', conclusion: 'failure', branch: 'land/full/kit-sync/82b7fca', log: TOC_LOG, at: Date.now() - 1000 });
+  const ci: KitCi = {
+    run: async (_repo, id) => runs.find((r) => r.id === id) ?? null,
+    on: async (_repo, sha, p, since, _env, branch) => runs.findLast((r) => r.sha === sha && r.path === p && r.at >= since && (!branch || r.branch === branch)) ?? null,
+    red: async () => runs.find((r) => r.conclusion === 'failure') ?? null,
+    rerun: async (_repo, id) => {
+      calls.push(`rerun ${id}`);
+      const r = runs.find((x) => x.id === id)!;
+      Object.assign(r, { attempt: r.attempt + 1, conclusion: end.rerun });
+      return true;
+    },
+    push: async (_dir, sha, branch) => {
+      calls.push(sha ? `push ${branch}` : `delete ${branch}`);
+      if (sha) add({ sha, branch, conclusion: end.main, log: end.mainLog ?? TOC_LOG });
+      return true;
+    },
+  };
+  const ciLog: KitSyncDeps['ciLog'] = async (_repo, id) => ({ job: 'check', text: runs.find((r) => r.id === id)?.log ?? '' });
+  return { ci, ciLog, calls, add, end };
+}
+
+async function withCi(name: string, end: Parameters<typeof fakeCi>[0], body: (t: Awaited<ReturnType<typeof failingSync>>, gh: ReturnType<typeof fakeCi>) => Promise<void>, says = TOC_SAYS) {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), `kit-sync-${name}-`));
+  const jobs = new HostJobs(() => false);
+  const gh = fakeCi(end);
+  try {
+    await body(await failingSync(root, jobs, 1, says, { ci: gh.ci, ciLog: gh.ciLog }), gh);
+  } finally {
+    await tidy(jobs, root);
+  }
+}
+const goCardOnly = (t: { box: { cards: unknown[] } }) => assert.equal(t.box.cards.length, 1, 'no card beyond the go');
+
+test("a CI red that the scheme's main has too, tested now and not by its old green run, asks its Taskmaster and ships once main passes (#2824)", () =>
+  withCi('ci-main-red', { rerun: 'failure', main: 'failure' }, async (t, gh) => {
+    // Main's own run on this commit was green, before the red.
+    gh.add({ sha: git(t.scheme, ['rev-parse', 'HEAD']).trim(), at: Date.now() - 90 * 60_000 });
+    await t.polled('main is tested', () => t.state() === 'waiting');
+    goCardOnly(t);
+    const ref = 'land/full/kit-sync-main/82b7fca';
+    assert.deepEqual(gh.calls, [`rerun ${RED_RUN}`, `push ${ref}`, `delete ${ref}`], 'one re-run, one run of main, its scratch branch gone');
+    assert.equal(t.box.asks.length, 1);
+    const [to, ask] = t.box.asks[0];
+    assert.equal(to, 106, "the scheme's Taskmaster is woken");
+    assert.match(ask, /main fails the same way without the sync, tested just now/);
+    assert.match(ask, /app\/web\/support-values\.test\.ts/, 'the failing test');
+    assert.match(ask, /Cannot read properties of undefined \(reading 'hide'\)[\s\S]*optimistic\.js:101:5/, 'its log lines');
+    assert.match(ask, new RegExp(`actions/runs/${RED_RUN}`), 'the run');
+    assert.ok(
+      t.box.notes.some(([n, text]) => n === 102 && /TypeError: Cannot read properties[\s\S]*Its Taskmaster is asked to fix main/.test(text)),
+      'people see what broke and who is on it',
+    );
+    await t.ks.poll();
+    assert.equal(gh.calls.length, 3, 'main has not moved: no new run');
+
+    // The fix ships in the scheme: its own CI run on that commit is the proof, so kit sync starts none.
+    rmSync(`${t.log}.fail`);
+    git(t.scheme, ['checkout', '--', LAND.path]);
+    gh.add({ sha: commit(t.scheme, { 'fix.txt': 'the mock returns a handle\n' }, 'the fix') });
+    await t.polled('the sync ships by itself', () => t.state() === 'shipped');
+    goCardOnly(t);
+    assert.equal(gh.calls.length, 3);
+    assert.deepEqual(
+      readFileSync(t.log, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => l.split(' ')[1]),
+      ['1', '1'],
+      'two ships, both on the go already given',
+    );
+  }));
+
+test("a CI red that main doesn't have asks the Taskmaster for a fix on the sync branch and ships when the branch has it (#2824)", () =>
+  withCi('ci-sync-red', { rerun: 'failure', main: 'success' }, async (t, gh) => {
+    await t.polled('main is tested', () => t.state() === 'waiting');
+    goCardOnly(t);
+    assert.equal(t.box.asks.length, 1);
+    assert.match(t.box.asks[0][1], /the sync broke it\. Start a fix now on the sync's branch, kit-sync\//);
+    const calls = gh.calls.length;
+    git(t.scheme, ['checkout', '--', LAND.path]);
+    commit(t.scheme, { 'other.txt': 'unrelated\n' }, 'other');
+    await t.ks.poll();
+    assert.equal(t.state(), 'waiting', 'an unrelated ship on main is no fix');
+    const wt = join(t.projectsDir, '6/kit-sync');
+    writeFileSync(join(wt, LAND.path), `${readFileSync(join(wt, LAND.path), 'utf8')}# fixed\n`);
+    await t.ks.poll();
+    assert.equal(t.state(), 'waiting', 'nor is an edit not committed yet');
+    rmSync(`${t.log}.fail`);
+    git(wt, [...ID, 'commit', '-qam', 'the fix']);
+    await t.polled('the sync ships by itself', () => t.state() === 'shipped');
+    goCardOnly(t);
+    assert.equal(gh.calls.length, calls, 'no CI of main for it');
+  }));
+
+test('a CI red whose failed job passes when run again is a flake: the sync ships with nobody asked and no run of main (#2824)', () =>
+  withCi('ci-flake', { rerun: 'success', main: 'failure' }, async (t, gh) => {
+    rmSync(`${t.log}.fail`);
+    await t.polled('the sync ships', () => t.state() === 'shipped');
+    goCardOnly(t);
+    assert.deepEqual([t.box.asks.length, gh.calls], [0, [`rerun ${RED_RUN}`]]);
+  }));
+
+test('main red on something else is not called the same red (#2824)', () =>
+  withCi('ci-other-red', { rerun: 'failure', main: 'failure', mainLog: 'not ok 9 - another test' }, async (t) => {
+    await t.polled('main is tested', () => t.state() === 'waiting');
+    goCardOnly(t);
+    assert.match(t.box.asks[0][1], /couldn't tell whose red it is[\s\S]*red too but on something else[\s\S]*not ok 9 - another test/);
+  }));
+
+test("a main that stays red gets a bounded number of CI runs, then a card that doesn't recommend Try again (#2824)", () =>
+  withCi('ci-bound', { rerun: 'failure', main: 'failure' }, async (t, gh) => {
+    await t.polled('main is tested', () => t.state() === 'waiting');
+    git(t.scheme, ['checkout', '--', LAND.path]);
+    for (let i = 0; i < 8 && t.state() !== 'failed'; i++) {
+      commit(t.scheme, { 'n.txt': `${i}\n` }, `move ${i}`);
+      await t.ks.poll();
+      await t.polled('its look ends', () => t.state() !== 'rechecking');
+    }
+    assert.equal(t.state(), 'failed');
+    assert.equal(gh.calls.filter((c) => c.startsWith('push')).length, 6);
+    assert.equal(t.box.asks.length, 1, 'asked once, not at each move');
+    const q = t.box.cards[1].card.questions[0];
+    assert.match(q.question, /main stayed red through 6 checks/);
+    assert.ok(!q.options?.some((o) => o.recommended));
+  }));
+
+test('fixes that never pass end in a card after 3 ships by itself (#2824)', () =>
+  withCi('ci-tries', { rerun: 'failure', main: 'success' }, async (t) => {
+    const wt = join(t.projectsDir, '6/kit-sync');
+    for (let i = 0; i < 6 && t.state() !== 'failed'; i++) {
+      await t.polled('it waits on a fix', () => t.state() === 'waiting');
+      git(wt, [...ID, 'commit', '-q', '--allow-empty', '-m', `fix ${i}`]);
+      await t.polled('the fix is taken up', () => t.state() !== 'waiting');
+    }
+    assert.equal(t.state(), 'failed');
+    assert.equal(readFileSync(t.log, 'utf8').trim().split('\n').length, 4, 'the go and 3 more');
+    assert.equal(t.box.cards.length, 2);
+  }));
+
+test("a scheme whose own CI reader names no run has its red run found by the ship's commit (#2824)", () =>
+  withCi(
+    'ci-no-url',
+    { rerun: 'failure', main: 'failure' },
+    async (t, gh) => {
+      await t.polled('the ship ends', () => ['waiting', 'failed'].includes(t.state() ?? ''));
+      assert.equal(t.state(), 'waiting');
+      assert.equal(gh.calls[0], `rerun ${RED_RUN}`);
+      goCardOnly(t);
+    },
+    // Peek Auras' script names jobs, not runs.
+    `git remote add origin https://github.com/caraminden/theory-of-crafting.git; echo "windows: failure (12 min)"; echo "land: CI is red on $(git rev-parse --short=12 HEAD)" >&2; echo "land: CI is red on $(git rev-parse --short=12 HEAD) (above), so main is untouched" >&2`,
+  ));
+
+test("a scheme paused while its main's CI runs is dropped and leaves no scratch branch (#2824)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), 'kit-sync-ci-hold-'));
+  const jobs = new HostJobs(() => false);
+  const gh = fakeCi({ rerun: 'failure', main: 'failure' });
+  let hold = 0;
+  try {
+    const t = await failingSync(root, jobs, 1, TOC_SAYS, {
+      ci: { ...gh.ci, on: async () => null }, // main's run never shows
+      ciLog: gh.ciLog,
+      projects: () => [
+        { id: 2, name: 'Citadel' },
+        { id: 6, name: 'Theory', kit_sync_hold: hold },
+      ],
+    });
+    await t.polled('main is pushed', () => gh.calls.some((c) => c.startsWith('push')));
+    assert.equal(t.state(), 'rechecking');
+    hold = 1;
+    await t.ks.poll();
+    assert.equal(t.state(), 'dropped');
+    assert.match(gh.calls.at(-1)!, /^delete /);
+    assert.equal(t.box.asks.length, 0);
   } finally {
     await tidy(jobs, root);
   }

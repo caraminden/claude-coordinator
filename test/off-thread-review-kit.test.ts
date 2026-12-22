@@ -142,6 +142,7 @@ function kitDeps(f: { base: string; kit: string; projectsDir: string }, jobs: Ki
     settle: () => {},
     note: () => {},
     mail: () => {},
+    ask: () => {},
   };
 }
 

@@ -589,7 +589,7 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .note.sent[open] .sent-line { max-height: none; white-space: pre-wrap; text-align: left; }
 .sent-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 .sent-list > .note { font-size: 1em; }
-.note.sent > summary > .sent-file { flex: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.note.sent > summary > .sent-file { flex: none; max-width: 40%; line-height: var(--citadel-control-h, 24px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .note .push-count { font-variant-numeric: tabular-nums; }
 
 /* Select text in a message to act on it (#1133): fixed, so it never moves the chat; a slim bar above the box on phones. */

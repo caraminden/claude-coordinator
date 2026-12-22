@@ -1254,7 +1254,7 @@ function fileOrPageLink({ name, path, href }, ticketId) {
   // Another scheme's shared folder (where a sent file is copied) can't be read from this chat: its name alone.
   const scheme = /\/projects\/(\d+)\/shared\/project\//.exec(path ?? '')?.[1];
   if (scheme && Number(scheme) !== openView().ticket?.project_id) return h('span', { class: 'sent-file' }, name);
-  return h('a', { class: 'sent-file', href: href ?? fileHref(ticketId, /** @type {string} */ (path)) }, name);
+  return h('a', { class: 'sent-file', title: name, href: href ?? fileHref(ticketId, /** @type {string} */ (path)) }, name);
 }
 
 /**

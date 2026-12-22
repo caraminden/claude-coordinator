@@ -1309,7 +1309,7 @@ function fakeCi(end: { rerun: string; main: string; mainLog?: string }) {
     rerun: async (_repo, id) => {
       calls.push(`rerun ${id}`);
       const r = runs.find((x) => x.id === id)!;
-      Object.assign(r, { attempt: r.attempt + 1, conclusion: end.rerun });
+      if (end.rerun !== 'never') Object.assign(r, { attempt: r.attempt + 1, conclusion: end.rerun });
       return true;
     },
     push: async (_dir, sha, branch) => {
@@ -1322,13 +1322,13 @@ function fakeCi(end: { rerun: string; main: string; mainLog?: string }) {
   return { ci, ciLog, calls, add, end };
 }
 
-async function withCi(name: string, end: Parameters<typeof fakeCi>[0], body: (t: Awaited<ReturnType<typeof failingSync>>, gh: ReturnType<typeof fakeCi>) => Promise<void>, says = TOC_SAYS) {
+async function withCi(name: string, end: Parameters<typeof fakeCi>[0], body: (t: Awaited<ReturnType<typeof failingSync>>, gh: ReturnType<typeof fakeCi>) => Promise<void>, says = TOC_SAYS, deps: Partial<KitSyncDeps> = {}) {
   const { HostJobs } = await import('../src/host-job.ts');
   const root = mkdtempSync(join(tmpdir(), `kit-sync-${name}-`));
   const jobs = new HostJobs(() => false);
   const gh = fakeCi(end);
   try {
-    await body(await failingSync(root, jobs, 1, says, { ci: gh.ci, ciLog: gh.ciLog }), gh);
+    await body(await failingSync(root, jobs, 1, says, { ci: gh.ci, ciLog: gh.ciLog, ...deps }), gh);
   } finally {
     await tidy(jobs, root);
   }
@@ -1426,6 +1426,53 @@ test("a main that stays red gets a bounded number of CI runs, then a card that d
     const q = t.box.cards[1].card.questions[0];
     assert.match(q.question, /main stayed red through 6 checks/);
     assert.ok(!q.options?.some((o) => o.recommended));
+  }));
+
+test('a main that moved and passes gets one ship with nobody asked, then the Taskmaster is asked (#2824)', () =>
+  withCi('ci-main-moved', { rerun: 'failure', main: 'success' }, async (t) => {
+    git(t.scheme, ['checkout', '--', LAND.path]);
+    commit(t.scheme, { 'other.txt': 'unrelated\n' }, 'other');
+    await t.polled('it stops shipping by itself', () => ['waiting', 'failed'].includes(t.state() ?? ''));
+    assert.equal(t.state(), 'waiting');
+    goCardOnly(t);
+    assert.equal(readFileSync(t.log, 'utf8').trim().split('\n').length, 2, 'the go and one more');
+    assert.equal(t.box.asks.length, 1);
+    assert.match(t.box.asks[0][1], /the sync broke it/);
+  }));
+
+for (const [name, stuck, says] of [
+  ['the re-run', 'rerun', /re-run of its failed job gave no answer in 90 min/],
+  ["main's run", 'main', /its CI could not be run on main/],
+] as const)
+  test(`a CI that never answers for ${name} ends in an ask after its time limit, and holds up no newer kit change (#2824)`, () => {
+    let clock = Date.now();
+    return withCi(
+      `ci-late-${stuck}`,
+      { rerun: stuck === 'rerun' ? 'never' : 'failure', main: 'success' },
+      async (t, gh) => {
+        if (stuck === 'main') gh.ci.on = async () => null;
+        for (let i = 0; i < 4; i++) await t.ks.poll();
+        assert.equal(t.state(), 'rechecking', 'within the limit it waits');
+        clock += 91 * 60_000;
+        await t.polled('it stops waiting', () => t.state() !== 'rechecking');
+        assert.equal(t.state(), 'waiting');
+        assert.equal(t.ks.active(), false);
+        goCardOnly(t);
+        assert.equal(t.box.asks.length, 1);
+        assert.match(t.box.asks[0][1], says);
+      },
+      TOC_SAYS,
+      { now: () => clock },
+    );
+  });
+
+test('a scratch push GitHub refuses ends in an ask at once (#2824)', () =>
+  withCi('ci-push-refused', { rerun: 'failure', main: 'success' }, async (t, gh) => {
+    gh.ci.push = async () => false;
+    await t.polled('it stops waiting', () => t.state() !== 'rechecking');
+    assert.equal(t.state(), 'waiting');
+    goCardOnly(t);
+    assert.match(t.box.asks[0][1], /couldn't tell whose red it is[\s\S]*its CI could not be run on main/);
   }));
 
 test('fixes that never pass end in a card after 3 ships by itself (#2824)', () =>

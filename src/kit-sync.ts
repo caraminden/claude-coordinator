@@ -302,9 +302,9 @@ export interface SchemeSync {
    * land.sh ('' its quick check); `checks` and `tries` count the checks on main and the ships kit sync started by itself;
    * `failure` the last ship's; `judging` while the first check after that failure runs. After a CI red (#2824) `ci` is that
    * run, and main is checked in CI. `tip` is the sync branch after the failed ship: once it moves, a fix is there. `fix`:
-   * main passes, so only the branch is watched.
+   * main passes, so only the branch is watched. `moved`: it shipped again once only because main had moved on and passed.
    */
-  wait?: { main: string; cmd: string; checks: number; tries: number; failure: { code: number; why: string; tail: string }; judging?: true; ci?: CiRed; tip?: string; fix?: true };
+  wait?: { main: string; cmd: string; checks: number; tries: number; failure: { code: number; why: string; tail: string }; judging?: true; ci?: CiRed; tip?: string; fix?: true; moved?: true };
   /** Ships kit sync started by itself after a passing failure (#2538), since the last person's go; `at` the next one's time. */
   retry?: { n: number; at: number };
 }
@@ -754,7 +754,7 @@ export class KitSync {
       const main = f ? await this.shipBase(x) : null;
       const checks = x.wait?.checks ?? 0;
       if (f && main) {
-        x.wait = { main, cmd: cmd ?? '', checks, tries: x.wait?.tries ?? 0, failure: { code: job.code, why: ci ? f.why.replace(/\.$/, '') : whatBroke(output), tail }, judging: true, tip: (await this.tip(x)) ?? undefined };
+        x.wait = { main, cmd: cmd ?? '', checks, tries: x.wait?.tries ?? 0, failure: { code: job.code, why: ci ? f.why.replace(/\.$/, '') : whatBroke(output), tail }, judging: true, tip: (await this.tip(x)) ?? undefined, moved: x.wait?.moved };
         if (cmd === null && red && checks < MAX_CI_CHECKS && (await this.ciRed(x, red.repo, red.run, ci))) continue;
         if (cmd !== null && checks < MAX_MAIN_CHECKS) {
           x.wait.checks++;
@@ -944,8 +944,11 @@ export class KitSync {
     const w = x.wait!;
     const { failure: f, judging, ci } = w;
     delete w.judging;
-    // Main moved on since the ship's rebase and passes now: what broke may be fixed there already.
-    if (main !== 'red' && (!judging || (main === 'green' && w.main !== (await this.shipBase(x))))) return this.again(round, x);
+    // Main moved on since the ship's rebase and passes now: what broke may be fixed there already. Once only: a busy main
+    // moves during every ship, and a red the sync makes would never be asked about.
+    const moved = judging && main === 'green' && !w.moved && w.main !== (await this.shipBase(x));
+    if (moved) w.moved = true;
+    if (moved || (main !== 'red' && !judging)) return this.again(round, x);
     x.state = 'waiting';
     if (!judging) return;
     if (main === 'green') w.fix = true;
@@ -985,7 +988,7 @@ export class KitSync {
       if (x.card) this.d.settle(x.card, `Shipped: ${x.name}'s main already has this kit sync`);
       return this.drop(x);
     }
-    if (w.tries >= MAX_TRIES) return this.shipEnded(round, x, w.failure.code, w.failure.tail, `${w.failure.why}. Kit sync shipped it ${MAX_TRIES} times by itself after fixes and it failed each time, so it stopped there. Something changed since the last try, so another can pass.`, true);
+    if (w.tries >= MAX_TRIES) return this.shipEnded(round, x, w.failure.code, w.failure.tail, `${w.failure.why}. Kit sync shipped it ${MAX_TRIES} times by itself and it failed each time, so it stopped there. Something changed since the last try (a fix, main, or a re-run that passed), so another can pass.`, true);
     w.tries++;
     x.state = 'queued';
   }

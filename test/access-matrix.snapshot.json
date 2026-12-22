@@ -3450,6 +3450,26 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "DELETE /api/projects/:p/taskmaster-allows": {
+  "anon": "401 Not logged in",
+  "person": "200",
+  "member": "200",
+  "outsider": "404 No such scheme",
+  "tmA": "403 Only people change what the Taskmaster may run without asking",
+  "tmB": "403 Only people change what the Taskmaster may run without asking",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "GET /api/projects/:p/taskmaster-allows": {
+  "anon": "401 Not logged in",
+  "person": "200",
+  "member": "200",
+  "outsider": "404 No such scheme",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/projects/:p/taskmaster-events": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -5004,7 +5024,7 @@
   "person": "403 Only the minion itself can wait on its approvals",
   "member": "403 Only the minion itself can wait on its approvals",
   "outsider": "403 Only the minion itself can wait on its approvals",
-  "tmA": "403 Only the minion itself can wait on its approvals",
+  "tmA": "200",
   "tmB": "403 Only the minion itself can wait on its approvals",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
@@ -5014,7 +5034,7 @@
   "person": "403 Only the minion itself can ask for approval in its chat",
   "member": "403 Only the minion itself can ask for approval in its chat",
   "outsider": "403 Only the minion itself can ask for approval in its chat",
-  "tmA": "403 Only the minion itself can ask for approval in its chat",
+  "tmA": "409 The minion is not mid-turn",
   "tmB": "403 Only the minion itself can ask for approval in its chat",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"

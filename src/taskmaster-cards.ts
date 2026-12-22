@@ -41,7 +41,8 @@ export function kindOf(command: unknown, approvalRules: string): string | null {
   // A flag first can hide which command it is (`git -C <dir> push`); a script by its path does one job.
   else if (args[0]?.startsWith('-') && !program.includes('/')) return null;
   const kind = words.join(' ');
-  if (/^gh pr merge$/.test(kind)) return null;
+  // What reaches main is a person's OK each time.
+  if (kind === 'gh pr merge' || kind === 'git push') return null;
   const asks = lines(approvalRules).map(rulePrefix);
   return asks.some((p) => p !== null && (!p || `${kind} `.startsWith(`${p} `) || p.startsWith(`${kind} `))) ? null : kind;
 }

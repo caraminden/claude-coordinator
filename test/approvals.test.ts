@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { APPROVAL_TOOL, Approvals, cleanPluginDirs, cleanPluginPicks, cleanRules, cleanWorkflows, permissionArgs, pluginDirArgs, turnPluginDirs, unsettledCards } from '../src/approvals.ts';
+import { APPROVAL_TOOL, TASKMASTER_APPROVAL_TOOL, Approvals, cleanPluginDirs, cleanPluginPicks, cleanRules, cleanWorkflows, permissionArgs, pluginDirArgs, turnPluginDirs, unsettledCards } from '../src/approvals.ts';
 import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
 import { bootServer, mintedAgentToken, tempRoot, testPins, until } from './helpers.ts';
@@ -36,11 +36,10 @@ test('plugin folders are relative to the repo root, or absolute', () => {
   for (const bad of ['~/x', '../up', 'a/../../b', 'a//b', '/opt/../etc', '//x']) assert.throws(() => cleanPluginDirs(bad), /relative to the repo root/, bad);
 });
 
-test('a Taskmaster denies prompts; a minion asks the approval tool', () => {
-  assert.deepEqual(permissionArgs(false), ['--permission-prompts', 'none']);
-  const args = permissionArgs(true);
-  assert.deepEqual(args, ['--permission-prompts', 'host', '--permission-prompt-tool', APPROVAL_TOOL]);
-  assert.ok(!args.includes('none'));
+// Cara, 2026-12-21 (#2762): a Taskmaster's prompts show a card in its chat, where they were denied at once.
+test('a minion and a Taskmaster each ask their own approval tool', () => {
+  assert.deepEqual(permissionArgs(false), ['--permission-prompts', 'host', '--permission-prompt-tool', APPROVAL_TOOL]);
+  assert.deepEqual(permissionArgs(true), ['--permission-prompts', 'host', '--permission-prompt-tool', TASKMASTER_APPROVAL_TOOL]);
 });
 
 test('--plugin-dir only for folders that exist, in the worktree or at their absolute path', async () => {
@@ -126,6 +125,8 @@ test('a merge card carries the PR it names; a refused call posts nothing', () =>
 // A stand-in for the app's two approval routes, backed by a real Approvals.
 const TICKET = 7;
 const TRIPWIRE_CFG = { home: '/home/u', data: '/home/u/data', checkout: '/home/u/app', project: 1, claudeConfig: '/home/u/.claude', deployScript: true };
+/** The stand-in answers a wait as for a Taskmaster's card past its hold. */
+let late = false;
 const posted: Posted[] = [];
 const cards = new Approvals((_t, kind, data) => kind === 'approval' && posted.push(data as Posted));
 const api = createServer(async (req, res) => {
@@ -140,7 +141,8 @@ const api = createServer(async (req, res) => {
     const r = cards.ask(TICKET, tool_name, input, '/w', TRIPWIRE_CFG, true);
     return send('id' in r ? 201 : 200, r);
   }
-  send(200, await cards.wait(TICKET, url.searchParams.get('id')!, 200));
+  const settled = await cards.wait(TICKET, url.searchParams.get('id')!, 200);
+  send(200, late ? { state: 'late', href: '#/p/1/t/7?e=9' } : settled);
 });
 // No top-level await: tests registered after one would run after the file's cleanup.
 const listening = tmp.serve(api);
@@ -181,6 +183,15 @@ test('Deny answers deny with who denied it', async () => {
   const result = await answer;
   assert.equal(result.behavior, 'deny');
   assert.match(result.message, /^Josh denied this/);
+});
+
+test("a Taskmaster's card nobody answered in time: not run, carry on, and the card's link", async () => {
+  late = true;
+  const answer = await ask({ command: 'gh pr merge 14' });
+  late = false;
+  cards.expire((await nextCard()).id, 'over');
+  assert.equal(answer.behavior, 'deny');
+  assert.match(answer.message, /was not run\. The card stays open in this chat: #\/p\/1\/t\/7\?e=9\. Carry on/);
 });
 
 test('a tripwire ask: a card with its reason, Approve allows exactly that call, a second at once is refused', async () => {
@@ -348,10 +359,16 @@ test('after a restart, cards left waiting show as expired', () => {
   assert.deepEqual(JSON.parse(result!.data), { id: 'abc', state: 'expired', reason: 'The server restarted while this waited.' });
 });
 
+/** A turn that never ends by itself. */
+function foreverClaude() {
+  const file = join(root, 'claude-forever');
+  writeFileSync(file, `#!${process.execPath}\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`);
+  chmodSync(file, 0o755);
+  return file;
+}
+
 test("through the route, a card is judged with the turn's own TMPDIR, not the server's (#468 S01-7)", async () => {
-  const forever = join(root, 'claude-forever');
-  writeFileSync(forever, `#!${process.execPath}\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`);
-  chmodSync(forever, 0o755);
+  const forever = foreverClaude();
   // The server has no TMPDIR of its own, as under its systemd unit.
   // Its HOME holds its data, as on the box: where the temp folders sit beside the runner's home (CI's burn-in), the tripwire reads the data as another person's.
   const home = tmp.path('srv');
@@ -372,6 +389,74 @@ test("through the route, a card is judged with the turn's own TMPDIR, not the se
       }),
     );
     assert.ok(r.id, JSON.stringify(r));
+  } finally {
+    await srv.stop();
+  }
+});
+
+// #2762. Cara, 2026-12-21: "why couldnt the card show in this chat?" Every scheme's Taskmaster, not Citadel's alone.
+test("a Taskmaster's prompted call shows a card in its chat: Allow runs it, Deny doesn't, Allow always covers its kind until removed, a tripwire block is never a card", async () => {
+  const forever = foreverClaude();
+  const home = tmp.path('srv-tm');
+  const srv = await bootServer({ root: home, env: { CLAUDE_BIN: forever, NODE_NO_WARNINGS: '1', HOME: home } });
+  try {
+    await srv.call('/api/projects', { name: 'First' });
+    const project = (await srv.call('/api/projects', { name: 'Peek' })).data;
+    const tm = (await srv.call(`/api/projects/${project.id}`)).data.coordinator;
+    await srv.call(`/api/tickets/${tm.id}/messages`, { text: 'rerun it' });
+    const agent = mcpAgent(agentEnv(srv.base, await mintedAgentToken(srv.data, tm.id), { id: tm.id, project_id: project.id }, 'coordinator', { COORDINATOR_APPROVALS: '1' }), tmp.track);
+    const asks = (command: string) => agent.call('tools/call', { name: 'approve', arguments: { tool_name: 'Bash', input: { command }, tool_use_id: 'toolu_1' } }).then((r) => JSON.parse(r.content[0].text));
+    type Card = { id: string; always?: string | null; input: { command: string } };
+    const shown = async (): Promise<Card[]> => (await srv.call(`/api/tickets/${tm.id}/events?after=0`)).data.filter((e: { kind: string }) => e.kind === 'approval').map((e: { data: string }) => JSON.parse(e.data));
+    const card = async (n: number) => {
+      await until(`card ${n}`, async () => (await shown()).length >= n);
+      return (await shown())[n - 1];
+    };
+    const click = (approvalId: string, more: object) => srv.call(`/api/tickets/${tm.id}/approve`, { approvalId, ...more });
+
+    const run = 'gh run rerun 12 --failed';
+    const first = asks(run);
+    const one = await card(1);
+    assert.deepEqual([one.input.command, one.always], [run, 'gh run rerun']);
+    assert.equal((await click(one.id, { allow: true })).status, 200);
+    assert.deepEqual(await first, { behavior: 'allow', updatedInput: { command: run } });
+
+    const loop = asks('for i in 1 2; do echo $i; done');
+    const two = await card(2);
+    assert.equal(two.always, null);
+    assert.equal((await click(two.id, { allow: true, always: true })).status, 400, 'no kind to always allow');
+    await click(two.id, { allow: false });
+    const denied = await loop;
+    assert.equal(denied.behavior, 'deny');
+    assert.match(denied.message, /denied this in the chat.*Do not retry it or work around it/);
+
+    const blocked = await asks('systemctl --user stop claude-coordinator');
+    assert.equal(blocked.behavior, 'deny');
+    assert.match(blocked.message, /tripwire/i);
+    // One a minion could ask a person about is a plain block for a Taskmaster.
+    const askable = await asks(`rm ${join(srv.data, 'coordinator.db.bak-x')}`);
+    assert.match(askable.message, /tripwire/i);
+    assert.equal((await shown()).length, 2, 'neither made a card');
+
+    const again = asks(run);
+    const three = await card(3);
+    await click(three.id, { allow: true, always: true });
+    assert.equal((await again).behavior, 'allow');
+    assert.equal((await asks('gh run rerun 99')).behavior, 'allow', 'the same kind, with no card');
+    assert.equal((await shown()).length, 3);
+    const list = `/api/projects/${project.id}/taskmaster-allows`;
+    assert.deepEqual(
+      (await srv.call(list)).data.map((a: { kind: string }) => a.kind),
+      ['gh run rerun'],
+    );
+    const chained = asks('gh run rerun 99 && id');
+    const four = await card(4);
+    await click(four.id, { allow: false });
+    assert.equal((await chained).behavior, 'deny', 'nothing chained rides along');
+    assert.deepEqual((await srv.call(`${list}?kind=gh%20run%20rerun`, undefined, 'DELETE')).data, []);
+    const removed = asks('gh run rerun 100');
+    await click((await card(5)).id, { allow: false });
+    assert.equal((await removed).behavior, 'deny', 'removed, it asks again');
   } finally {
     await srv.stop();
   }

@@ -361,7 +361,7 @@ export const proposalRoutes: Route[] = [
   {
     method: 'POST',
     path: '/api/tickets/:ticket/approvals',
-    who: ['minion'],
+    who: ['self'],
     refuse: 'Only the minion itself can ask for approval in its chat',
     async handler(ctx) {
       const { req, res, ticket, app } = ctx;
@@ -415,7 +415,7 @@ export const proposalRoutes: Route[] = [
   {
     method: 'GET',
     path: '/api/tickets/:ticket/approvals',
-    who: ['minion'],
+    who: ['self'],
     refuse: 'Only the minion itself can wait on its approvals',
     async handler(ctx) {
       const { res, url, app, ticket } = ctx;

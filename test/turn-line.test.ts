@@ -8,6 +8,7 @@ import { Store } from '../src/db.ts';
 import { workerRoutes } from '../src/routes/workers.ts';
 import { stormPeople } from '../src/memory-storms.ts';
 import type { WaitEnded } from '../src/minion-jobs.ts';
+import { callOf } from '../src/card-wait.ts';
 import { codexSwitchKey } from '../src/codex.ts';
 import { MachinePools } from '../src/machine-pools.ts';
 import { Runner } from '../src/runner.ts';
@@ -1196,4 +1197,111 @@ test('a turn on Codex marked for a machine waits, and says it runs at perigee on
   await until('it to wait', () => runner.view(store.getTicket(a)!).worker_wait);
   assert.deepEqual(runner.view(store.getTicket(a)!).worker_wait!.machine, { name: 'desk', why: 'its next turn is on Codex, which runs at perigee only', never: true });
   runner.stop(a);
+});
+
+// ---------- a Taskmaster's cards (#2762) ----------
+// Cara, 2026-12-21, picked "Hold 2 min, then carry on": past the hold the turn goes on, and an Approve wakes the Taskmaster.
+
+async function tmTurn() {
+  const id = taskmaster();
+  const before = turnsOf(id).length;
+  say(id);
+  await until('its turn', () => runner.isRunning(id) && turnsOf(id).length > before);
+  return id;
+}
+/** A Taskmaster mid-turn whose card is past its hold, answered `late`. */
+async function lateCard(input: object = CALL) {
+  const id = await tmTurn();
+  const asked = ask(id, input);
+  assert.ok('id' in asked);
+  runner.now = () => Date.now() + 3 * 60_000;
+  const r = await runner.taskmasterCards.wait(store.getTicket(id)!, asked.id, 1000);
+  runner.now = () => Date.now();
+  assert.equal(r.state, 'late');
+  return { id, card: asked.id, before: turnsOf(id).length };
+}
+const endedTurn = async (id: number) => {
+  end(id);
+  await idle(id);
+  unend(id);
+};
+const usePass = (id: number, input: object = CALL) => runner.approvals.usePass(id, callOf({ id: '', tool: 'Bash', input }, root)!);
+
+test("within its hold a Taskmaster's card is waited on, and its answer goes to that turn", async () => {
+  const id = await tmTurn();
+  const asked = ask(id);
+  assert.ok('id' in asked);
+  assert.equal((await runner.taskmasterCards.wait(store.getTicket(id)!, asked.id, 1)).state, 'pending');
+  const waited = runner.taskmasterCards.wait(store.getTicket(id)!, asked.id, 60_000);
+  runner.approvals.decide(id, asked.id, true, 'Josh');
+  assert.deepEqual(await waited, { state: 'allowed', by: 'Josh' });
+  const before = turnsOf(id).length;
+  await endedTurn(id);
+  await settle();
+  assert.equal(turnsOf(id).length, before, 'and wakes no other');
+});
+
+test("past its hold a Taskmaster's turn goes on; the card outlives it, and an Approve wakes it to run that call once", async () => {
+  const { id, card, before } = await lateCard();
+  assert.ok(runner.isRunning(id), 'the turn is not ended');
+  assert.match(runner.taskmasterCards.waiting(store.getTicket(id)!, callOf({ id: '', tool: 'Bash', input: CALL }, root)) ?? '', /already waits/);
+  await endedTurn(id);
+  assert.equal(runner.approvals.waiting(id), 1, 'still open');
+  assert.equal(usePass(id), null, 'no pass before an answer');
+  runner.approvals.decide(id, card, true, 'Josh');
+  await until('the turn it wakes', () => turnsOf(id).length > before);
+  assert.ok(turnsOf(id).at(-1)!.includes(TOLD), 'told the exact call');
+  assert.equal(usePass(id, { command: 'gh pr merge 2' }), null, 'no other call');
+  assert.deepEqual(usePass(id), { id: card, by: 'Josh' });
+  assert.equal(usePass(id), null, 'once');
+});
+
+test('an Approve mid-turn is told next, and its pass goes with the turn that was told', async () => {
+  const { id, card, before } = await lateCard();
+  runner.approvals.decide(id, card, true, 'Josh');
+  assert.equal(turnsOf(id).length, before);
+  await endedTurn(id);
+  await until('the next turn', () => turnsOf(id).length > before);
+  await endedTurn(id);
+  assert.equal(usePass(id), null);
+});
+
+test("a late Deny wakes nobody: it is mail for the Taskmaster's next turn, and gives no pass", async () => {
+  const { id, card, before } = await lateCard();
+  await endedTurn(id);
+  runner.approvals.decide(id, card, false, 'Josh');
+  await settle();
+  assert.equal(turnsOf(id).length, before);
+  assert.equal(usePass(id), null);
+  say(id, 'morning');
+  await until('the next turn', () => turnsOf(id).length > before);
+  assert.match(turnsOf(id).at(-1)!, /Josh denied the Bash call.*Do not retry it or work around it/);
+});
+
+test('a second late card holds nothing up, and answering one leaves the other open', async () => {
+  const { id, card } = await lateCard();
+  const other = { command: 'gh run rerun 9' };
+  const asked = ask(id, other);
+  assert.ok('id' in asked);
+  assert.equal((await runner.taskmasterCards.wait(store.getTicket(id)!, asked.id, 60_000)).state, 'late', 'at once');
+  await endedTurn(id);
+  runner.approvals.decide(id, card, true, 'Josh');
+  await until('the turn it wakes', () => runner.isRunning(id));
+  await endedTurn(id);
+  assert.equal(runner.approvals.waiting(id), 1);
+  runner.approvals.decide(id, asked.id, true, 'Josh');
+  await until('the second turn', () => runner.isRunning(id));
+  assert.deepEqual(usePass(id, other), { id: asked.id, by: 'Josh' });
+});
+
+test("a restart keeps a Taskmaster's late card and its answer", async () => {
+  const { id, card, before } = await lateCard();
+  await endedTurn(id);
+  runner.detachAll();
+  runner = makeRunner();
+  runner.recover();
+  assert.equal(runner.approvals.waiting(id), 1);
+  runner.approvals.decide(id, card, true, 'Josh');
+  await until('the turn it wakes', () => turnsOf(id).length > before);
+  assert.deepEqual(usePass(id), { id: card, by: 'Josh' });
 });

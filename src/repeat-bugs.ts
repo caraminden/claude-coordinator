@@ -154,8 +154,12 @@ export function flagBlock(matches: RepeatMatch[]): string {
   ].join('\n');
 }
 
-/** A brief's own words, its first 1,000 characters: a flagged brief's block (other minions' titles and numbers) is left out. */
+/** What every other bug minion's brief starts with (#2864): Sonnet opens a skill its message names, not one only described. */
+export const BUG_LINE = 'This is a bug: open the `citadel:bug-fixing` skill before you touch any code.\n\n';
+
+/** A brief's own words, its first 1,000 characters: the bug line and a flagged brief's block (other minions' titles and numbers) are left out. */
 export function ownBrief(text: string): string {
+  if (text.startsWith(BUG_LINE)) text = text.slice(BUG_LINE.length);
   const cut = text.startsWith(FLAG_HEAD) ? text.indexOf(FLAG_RULE) : -1;
   return (cut < 0 ? text : text.slice(cut + FLAG_RULE.length)).slice(0, 1000);
 }

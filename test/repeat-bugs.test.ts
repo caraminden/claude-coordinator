@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { BY_TYPE, nextStep, tierLabel } from '../public/model-table.js';
 import { Store } from '../src/db.ts';
-import { findRepeats, flagBlock, ownBrief, repeats, steppedTier, termCounts, type BugBrief, type EarlierBug } from '../src/repeat-bugs.ts';
+import { BUG_LINE, findRepeats, flagBlock, ownBrief, repeats, steppedTier, termCounts, type BugBrief, type EarlierBug } from '../src/repeat-bugs.ts';
 import { bootServer, stopProcs, stopTurns } from './helpers.ts';
 
 const HOUR = 3_600_000;
@@ -55,6 +55,7 @@ test('the block lists each earlier minion, what it shipped, and says diagnose fi
   assert.match(block, /- #495 .*Nothing shipped from it yet\./);
   assert.match(block, /run `citadel:diagnosing-bugs`/);
   assert.equal(ownBrief(`${block}\n\n---\n\nThe real ask.`), 'The real ask.', 'a later check reads the brief, not the block');
+  assert.equal(ownBrief(`${BUG_LINE}The real ask.`), 'The real ask.', 'nor the bug line');
 });
 
 test("the step-up applies only to the table's own pick", () => {
@@ -100,6 +101,15 @@ test('a third bug minion in a plain scheme starts flagged, one tier up', async (
 
   const other = await call(`/api/projects/${p.id}/tickets`, { title: 'Same words, a chore', message: slamNow.brief, properties: { type: 'chore' } });
   assert.deepEqual([other.data.model, other.data.effort], [BY_TYPE.chore.model, BY_TYPE.chore.effort], 'only bug minions are checked');
+
+  // #2864: a bug's first message names the skill, a card's start too; a feature's doesn't, and a flagged one above got only its block.
+  const firstText = (id: number) => (store.db.prepare("SELECT json_extract(data, '$.text') AS t FROM events WHERE ticket_id = ? AND kind = 'user_message' ORDER BY id LIMIT 1").get(id) as { t: string }).t;
+  assert.ok(!brief.t.includes(BUG_LINE), 'a third fix keeps its own block');
+  const card = 'Start from the handoff handoffs/handoff-footsteps.md';
+  const bug = await start('Footsteps are silent', card);
+  assert.equal(firstText(bug.data.id), BUG_LINE + card);
+  const feature = await call(`/api/projects/${p.id}/tickets`, { title: 'Footsteps', message: card, properties: { type: 'feature' } });
+  assert.equal(firstText(feature.data.id), card);
 });
 
 test("the check reads earlier briefs on a worker's own connection, never the server's thread (#2564)", async () => {

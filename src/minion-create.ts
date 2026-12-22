@@ -5,7 +5,7 @@ import { cleanPluginPicks } from './approvals.ts';
 import { AGENT_NAME, type Session } from './auth.ts';
 import { askerKey, buildOwnerKey, EFFORTS, MODELS, type Project, type Ticket } from './db.ts';
 import { pickFor, pickReason, tierLabel } from '../public/model-table.js';
-import { FLAG_RULE, findRepeats, flagBlock, flagNote, ownBrief, steppedTier } from './repeat-bugs.ts';
+import { BUG_LINE, FLAG_RULE, findRepeats, flagBlock, flagNote, ownBrief, steppedTier } from './repeat-bugs.ts';
 import { newMark } from './cloud-pool.ts';
 import { schemeAsks } from './contraption-asks.ts';
 import { postCard } from './ci-armed.ts';
@@ -204,7 +204,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
     ({ model, effort } = stepped);
     because = `third fix (${repeat.map((m) => `#${m.number}`).join(', ')}): one tier up → ${tierLabel(model, effort)}`;
   }
-  const brief0 = repeat.length ? `${flagBlock(repeat)}${FLAG_RULE}${message}` : message;
+  const brief0 = repeat.length ? `${flagBlock(repeat)}${FLAG_RULE}${message}` : planned.type?.[0] === 'bug' ? BUG_LINE + message : message;
   // Chained: start_after #N holds the brief until #N's work is live (or merged, with start_when).
   let follow: { leader: Ticket; when: Chain['when']; base: string | null; since: number } | null = null;
   let leader: Ticket | undefined;

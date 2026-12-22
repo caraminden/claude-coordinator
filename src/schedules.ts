@@ -10,6 +10,7 @@ import type { Runner } from './runner.ts';
 import { HttpError } from './http.ts';
 import { pickFor } from '../public/model-table.js';
 import { pacific } from './pacific.ts';
+import { BUG_LINE } from './repeat-bugs.ts';
 import { justResumed, schemePause } from './scheme-pause.ts';
 import type { MissedRun } from '../public/types/pause.d.ts';
 import { projectSharedDir } from './workspace.ts';
@@ -1025,7 +1026,7 @@ export class ScheduledRuns {
       store.usage.used('schedule', s.name);
       const why = triggered ? `, early: ${s.trigger_kind === 'ships' ? ships : minions} ${s.trigger_kind} since its last run` : '';
       runner.emit(id, 'note', { text: `Started by the schedule "${s.name}" (${describeCron(s.cron)}${why}).` });
-      const message = runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number));
+      const message = (s.type === 'bug' ? BUG_LINE : '') + runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number));
       const opts = { brief: true, schedule: s.name };
       const send = () => runner.send(id, by, message, [], opts);
       // The minion exists either way; while the box is starved its brief waits (up to 10 minutes) as a sealed row.

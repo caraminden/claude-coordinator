@@ -121,7 +121,7 @@ export const tracedModel =
   };
 
 // P3 (#2275): the pool starts one-job runners for every scheme's jobs (no switch since P7, #2426).
-export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[]; gate?: PoolDeps['gate']; fallback?: PoolDeps['fallback']; model?: PoolDeps['model']; backup?: PoolDeps['backup'] } = {}) {
+export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>; at?: number; more?: PoolPc[]; gate?: PoolDeps['gate']; fallback?: PoolDeps['fallback']; model?: PoolDeps['model']; backup?: PoolDeps['backup']; samples?: PoolDeps['samples'] } = {}) {
   const toc = 'caraminden/theory-of-crafting';
   const peek = 'caraminden/peek-auras';
   let now = o.at ?? NOW;
@@ -152,6 +152,7 @@ export function poolWorld(o: { limit?: number; store?: ReturnType<typeof books>;
     // Every PC is on the model (#2672), as the live server's pool is: the books' traces size each kind.
     model: o.model ?? tracedModel(store),
     ...(o.backup ? { backup: o.backup } : {}),
+    ...(o.samples ? { samples: o.samples } : {}),
   });
   const j = (repo: string, id: number, o2: Partial<SeenJob> = {}): SeenJob => ({ repo, id, run: id, name: `job ${id}`, labels: repo === toc ? ['self-hosted', 'theory-of-crafting-ci-linux'] : ['self-hosted', 'peek-auras-ci'], ship: false, created: NOW - 60_000, status: 'queued', runner: null, ...o2 });
   const sight = (jobs: SeenJob[]): PoolSight => {

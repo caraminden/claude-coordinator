@@ -77,6 +77,8 @@ export const POOL = {
    * Counted by samples, not time, so a long job a restart caught near its end isn't sized by its last one or two.
    */
   measure: { runs: 10, pct: 0.9, stale: { step: 3, after: 5, over: 1.5 }, samples: 3 },
+  /** How long ago a job still running can have started for its samples to be read back after a restart (#2858): the longest CI job of Dec 15-22 ran 20 min. */
+  readBackMs: 2 * 60 * 60_000,
   /** A run no GitHub list has named this long is no longer read on its own (src/ci-ships.ts dropped(), #2386): the lists' gap lasts a look. */
   droppedMs: 10 * 60_000,
   /** A running job no runner sample has shown yet counts by its books on top of the measure this long: 3 of the agent's 30 s samples. */

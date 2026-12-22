@@ -134,6 +134,56 @@ test("a desktop job on a test VM is measured: its slot's folder is desktop-<n>, 
   );
 });
 
+// #2858 (Dec 22): a job running through a restart was booked at 0.3 threads, from the samples after it alone; it had used 2.3.
+for (const endsWhileDown of [false, true])
+  test(`a job running when Citadel restarts is booked from all its samples, each once${endsWhileDown ? ', also when it ended while Citadel was down' : ''}`, () => {
+    const db = new Store(':memory:');
+    const owner = db.createUser({ name: 'Cara', login: 'cara', admin: true });
+    const desk = db.createMachine('desk', '', 'Cara', owner.id).id;
+    const fresh = () => new CiLoad(db, { jobs: () => [], hosts: () => [], mandate: async () => true });
+    const store = books();
+    let load = fresh();
+    let w = poolWorld({ store });
+    assert.equal(desk, w.desk.id);
+    const running = () => w.sight([w.j(w.toc, 8, { name: 'check', status: 'in_progress', runner: 'pool-m1-l1-j8' })]);
+    const reads: number[] = [];
+    const add = (threads: number, gb: number) =>
+      load.add(desk, { os: 'linux', host: 'DESK', cores: 16, cpu: 50, mem_total: 1, mem_free: 1, runners: [2, 1].map((slot) => ({ name: 'x', repo: '', dir: `/opt/citadel-pool/theory-of-crafting/slot-${slot}`, cpu: slot === 2 ? 100 : (threads / 16) * 100, mem: gb * 1024 ** 3 })) }, w.now());
+    const look = (threads: number, gb: number) => {
+      w.tick(30_000);
+      add(threads, gb);
+      w.desk.cpu = load.runnerThreads(desk, w.now());
+      w.pool.pass(running());
+    };
+    add(12, 9); // the job before it in its slot
+    w.tick(1000);
+    w.pool.pass(running());
+    for (const threads of [4, 5, 6]) look(threads, 3);
+
+    load.stop();
+    load = fresh();
+    w = poolWorld({
+      store,
+      at: w.now(),
+      samples: (since) => {
+        reads.push(since);
+        return load.runnerSamples(since);
+      },
+    });
+    if (!endsWhileDown) for (const threads of [1, 1, 1]) look(threads, 1);
+    w.tick(30_000);
+    w.desk.cpu = [];
+    w.pool.pass(w.sight([]));
+    const row = store.rows.find((r) => r.job_id === 8)!;
+    assert.deepEqual([row.cores, row.mem_gb], [6, 3]);
+    assert.deepEqual(
+      JSON.parse(row.trace!).map((s: number[]) => s[0]),
+      endsWhileDown ? [4, 5, 6, 6] : [4, 5, 6, 1, 1, 1, 1],
+    );
+    assert.deepEqual(reads, [row.started_at], "read once, from the job's start");
+    db.db.close();
+  });
+
 test("a learned size is the 90th percentile of its runs, rounded up to a whole thread; a Windows job's never under the spec's number, none over the most a machine lends (#2333)", () => {
   assert.equal(percentile([], 0.9), null);
   assert.equal(percentile([3, 1, 2], 0.9), 3);

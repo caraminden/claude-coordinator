@@ -412,6 +412,9 @@ export interface CiLoadDeps {
 /** What is kept per PC between looks: the verdict that holds, since when, and who has its item (and from which scheme). */
 type Held = { kind: Kind; since: number; sent: Record<string, number>; stale?: boolean };
 
+/** Each CI runner's CPU at one sample, in threads. */
+const runnerCpus = (s: Sample): RunnerCpu[] => s.runners.map((r) => ({ os: s.os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, mem: r.mem, at: s.at }));
+
 export class CiLoad {
   private store: Store;
   private deps: CiLoadDeps;
@@ -512,9 +515,14 @@ export class CiLoad {
   runnerThreads(machineId: number, now = Date.now()): RunnerCpu[] {
     return (['windows', 'linux'] as const).flatMap((os) => {
       const s = this.latest.get(`${machineId}:${os}`);
-      if (!s || now - s.at > STALE_MS) return [];
-      return s.runners.map((r) => ({ os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, mem: r.mem, at: s.at }));
+      return !s || now - s.at > STALE_MS ? [] : runnerCpus(s);
     });
+  }
+
+  /** Every CI runner's CPU at each sample since `since`, oldest first, from the books: what a restart took from the pool's memory (#2858). */
+  runnerSamples(since: number): { machine: number; cpu: RunnerCpu[] }[] {
+    this.flush();
+    return this.store.runnerLoadSince(since).map((r) => ({ machine: r.machine_id, cpu: runnerCpus(JSON.parse(r.data) as Sample) }));
   }
 
   /**

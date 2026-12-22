@@ -91,6 +91,8 @@ export interface PoolDeps {
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
   };
+  /** Every runner's stored samples since `since`, oldest first (CiLoad.runnerSamples), for the jobs running through a restart (#2858); left out, none. */
+  samples?(since: number): { machine: number; cpu: readonly RunnerCpu[] }[];
   log(line: string): void;
   now(): number;
   /** Start one one-job runner (src/runner-slots.ts RunnerSlots.start); rejects, or answers ok false, when it didn't start. Left out, the pool only watches. */
@@ -186,6 +188,8 @@ export class RunnerPool {
   private memRuns = new Map<string, number[]>();
   /** A running job's runner samples so far (threads), and the newest one's time. */
   private taking = new Map<string, { at: number; threads: number[]; mem: number; seen: TraceSample[] }>();
+  /** The samples from before a restart are read back (readBack). */
+  private readBackDone = false;
   private current: PoolView = { at: 0, line: [], machines: [], watching: true };
   /** Each machine's last end of a CI job there (ms), by its agent's word or the job leaving GitHub's lists (#2363). */
   private endedAt = new Map<number, number>();
@@ -411,6 +415,34 @@ export class RunnerPool {
     return s ? oversizeOf(s, this.kinds, (repo, name, os) => model?.profile(repo, name, os)?.steady, this.osRan, this.d.machines(), this.d.now()) : [];
   }
 
+  /** Count a running job's runner sample, once. */
+  private take(key: string, o: Open, hit: RunnerCpu) {
+    const t = this.taking.get(key) ?? { at: 0, threads: [], mem: 0, seen: [] };
+    if (hit.at <= t.at) return;
+    const threads = [...t.threads, hit.threads];
+    this.taking.set(key, { at: hit.at, threads, mem: Math.max(t.mem, hit.mem ?? 0), seen: [...t.seen, { at: hit.at, threads: hit.threads, mem: hit.mem }] });
+    // A job using more than it was booked for is booked for what it uses (#2526): the room adds up each job's own
+    // booking, so another job's quiet spell can't hide this one's overrun. In memory only: after a restart readBack regrows it.
+    o.size = Math.max(o.size, Math.ceil(percentile(threads, POOL.measure.pct)! - 0.1));
+  }
+
+  /**
+   * On the first look after a restart, the samples so far of each job still open in the books (#2858), read before that look
+   * ends any. Lost: what the last server hadn't written yet (src/ci-load.ts FLUSH_MS), at most a job's last sample before it.
+   */
+  private readBack(open: ReadonlyMap<string, Open>, now: number) {
+    if (this.readBackDone) return;
+    this.readBackDone = true;
+    // shortcut: a job started over POOL.readBackMs ago isn't read back, so a row left open for days can't make this a long read on the main thread; raise it when CI jobs run that long.
+    const jobs = [...open].filter(([, o]) => o.runner && o.ranOn !== null && o.startedAt !== null && now - o.startedAt <= POOL.readBackMs);
+    if (!jobs.length) return;
+    for (const s of this.d.samples?.(Math.min(...jobs.map(([, o]) => o.startedAt!))) ?? [])
+      for (const [key, o] of jobs) {
+        const hit = o.ranOn === s.machine ? runnerCpuOf(o.runner!, o.repo, s.cpu) : null;
+        if (hit && hit.at > o.startedAt!) this.take(key, o, hit);
+      }
+  }
+
   pass(sight: PoolSight): PoolView {
     const now = this.d.now();
     const open = this.load();
@@ -430,19 +462,13 @@ export class RunnerPool {
     // Each running job's runner sample, once per sample, taken after the job was seen starting (#2333): read before a job
     // that just ended is closed, so the sample this look brings counts for it.
     const sampled = new Set<string>();
+    this.readBack(open, now);
     for (const [key, o] of open) {
       if (!o.runner || o.ranOn === null) continue;
       const hit = runnerCpuOf(o.runner, o.repo, pcs.find((m) => m.id === o.ranOn)?.cpu ?? []);
       if (!hit || hit.at <= (o.startedAt ?? Infinity)) continue;
       sampled.add(key);
-      const t = this.taking.get(key) ?? { at: 0, threads: [], mem: 0, seen: [] };
-      if (hit.at > t.at) {
-        const threads = [...t.threads, hit.threads];
-        this.taking.set(key, { at: hit.at, threads, mem: Math.max(t.mem, hit.mem ?? 0), seen: [...t.seen, { at: hit.at, threads: hit.threads, mem: hit.mem }] });
-        // A job using more than it was booked for is booked for what it uses (#2526): the room adds up each job's own
-        // booking, so another job's quiet spell can't hide this one's overrun. In memory only: after a restart the next sample regrows it.
-        o.size = Math.max(o.size, Math.ceil(percentile(threads, POOL.measure.pct)! - 0.1));
-      }
+      this.take(key, o, hit);
     }
     /** A job seen on a runner (a new one: GitHub's swaps included) is booked where that runner is. */
     const ran = (o: Open, runner: string) => {

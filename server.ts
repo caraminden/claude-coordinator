@@ -2893,6 +2893,7 @@ const runnerPool = new RunnerPool({
   first: () => liveSlug,
   machines: poolPcs,
   store,
+  samples: (since) => ciLoad.runnerSamples(since),
   log: (line) => console.log(line),
   now: Date.now,
   // A preview runs on a copy of the data: it watches, and never starts a runner on a person's PC.

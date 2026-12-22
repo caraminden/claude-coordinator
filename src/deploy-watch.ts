@@ -105,6 +105,8 @@ export interface WatchDeps {
   /** The database file, for the minion's note on where to read the rows. */
   dbPath: string;
   now?: () => number;
+  /** A rise after the deploy at `at` is confirmed: it named a file these minions touched, or held over a second window (the hold on high-risk ships, #2848). */
+  confirmed?(at: number, names: string[], tickets: number[]): void;
   /** When this process started (ms), for BOOT_QUIET_MS. */
   bootAt?: number;
 }
@@ -374,13 +376,20 @@ export class DeployWatch {
     const window = span(len);
     const lines = this.lines(found);
     const holdEnd = w.at + len + HOLD_MS;
+    const names = found.map((f) => f.name);
     if (noted.length) {
       // Saved before anything is sent, like the alert itself: a crash never wakes anyone twice.
       const s = this.state();
       const cur = s.deploys.find((o) => o.commit === w.commit && o.at === w.at);
-      if (cur) cur.hold = { due: holdEnd, names: found.map((f) => f.name), noted: noted.map((n) => n.ticketId) };
+      if (cur) cur.hold = { due: holdEnd, names, noted: noted.map((n) => n.ticketId) };
       this.save(s);
     }
+    if (woken.length)
+      this.d.confirmed?.(
+        w.at,
+        names,
+        woken.map((s) => s.ticketId),
+      );
     for (const s of suspects) {
       const hit = named.get(s);
       const head = hit
@@ -426,6 +435,11 @@ export class DeployWatch {
       .filter((r) => r.worse && hold.names.includes(r.name))
       .map(({ worse: _w, ...f }) => f);
     if (!found.length) return;
+    this.d.confirmed?.(
+      cur.at,
+      found.map((f) => f.name),
+      hold.noted,
+    );
     const { suspects, unowned } = await this.suspects(cur);
     const wake = suspects.filter((x) => hold.noted.includes(x.ticketId));
     const when = `${pacific(cur.at)} (deploy ${cur.commit.slice(0, 8)})`;

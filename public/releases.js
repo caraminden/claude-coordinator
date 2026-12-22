@@ -9,7 +9,7 @@ import { ago, api, fileUrl, h, heldWhilePressed, pacificClock, pacificClockBare,
 import { iconSrc } from './schemes.js';
 import { optimistic } from './ui/optimistic.js';
 import { changeEta, COLUMNS, columnOf, pinElsewhere, previousCounts, reachedLine, releaseName, sentBack, segments, shortSpan, stageKey, stuckFor } from './releasemath.js';
-import { claimsBlock, loadClaims, loadWatch, onHolderTicket, watchBlock } from './release-extras.js';
+import { claimsBlock, holdBlock, loadClaims, loadWatch, onHolderTicket, watchBlock } from './release-extras.js';
 import { segTrack, TRACK } from './wait.js';
 import { progressWhy } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
@@ -416,8 +416,9 @@ const CITADEL_TARGET_ID = 'citadel-server';
 /** @param {number} projectId @param {boolean} alone */
 function schemeCards(projectId, alone) {
   const s = schemes.get(projectId);
-  if (!s) return alone ? [claimsBlock(projectId, redraw), h('p', { class: 'muted rel-empty' }, `Nothing ships from ${schemeName(projectId)} yet: no release, preview or test copy.`)] : [claimsBlock(projectId, redraw)];
+  if (!s) return alone ? [holdBlock(projectId, redraw), claimsBlock(projectId, redraw), h('p', { class: 'muted rel-empty' }, `Nothing ships from ${schemeName(projectId)} yet: no release, preview or test copy.`)] : [holdBlock(projectId, redraw), claimsBlock(projectId, redraw)];
   return [
+    holdBlock(projectId, redraw),
     claimsBlock(projectId, redraw),
     ...s.targets.map((tv) => targetCard(projectId, tv, alone)),
     // On its own page the scheme's name is in the heading; among every scheme's cards, it leads each card's title.

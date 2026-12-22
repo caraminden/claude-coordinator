@@ -7,6 +7,9 @@ import { hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 
 const claims = new Map(); // projectId → [claim view]
+/** @typedef {{ state: 'healthy' | 'held' | 'asking', line: string, ships: { id: number, number: number | null, title: string }[] }} ShipHold holdView's (src/routes/ship-hold.ts) */
+/** @type {Map<number, ShipHold | null>} */
+const holds = new Map(); // each scheme's hold on high-risk ships (#2848)
 /** @typedef {{ name: string, before: string, after: string, worse: boolean }} WatchReading */
 /** @typedef {{ commit: string, at: number, alerted: boolean, checks: { offset: number, len: number | null, readings: WatchReading[] }[] }} WatchDeploy DeployWatch.report()'s (src/deploy-watch.ts) */
 /** @type {WatchDeploy[] | null} */
@@ -15,7 +18,9 @@ let watch = null; // deploy-watch deploys, or null
 /** Reads one scheme's claims (a `claims` event, or the first look). Quiet on failure: the card just has no claims line. */
 export async function loadClaims(projectId, redraw) {
   try {
-    claims.set(projectId, (await api(`api/projects/${projectId}/claims`)).claims);
+    const got = await api(`api/projects/${projectId}/claims`);
+    claims.set(projectId, got.claims);
+    holds.set(projectId, got.hold ?? null);
     redraw?.();
   } catch {
     /* an older server, or a restart's gap */
@@ -135,6 +140,32 @@ function claimBody(c, edit) {
     return h('li', { class: `claim-q${q.state === 'done' ? ' d' : ''}` }, h('span', { class: 'pos' }, String(i + 1)), h('span', { class: 'nm' }, `#${q.number} ${q.title}`), toneChip(tone, word), h('span', { class: 'eta' }, q.starts_text ?? ''), moves);
   });
   return [box, h('div', {}, h('div', { class: 'claim-sub' }, c.estimate ? 'Queue · expected start' : 'Queue'), h('ol', { class: 'claim-qlist' }, ...rows))];
+}
+
+/** High-risk ships on hold (#2848): since when, why and what ends it on the closed line, the ships it keeps inside, each with Ship now. */
+/** @param {number} projectId @param {() => void} redraw */
+export function holdBlock(projectId, redraw) {
+  const hold = holds.get(projectId);
+  if (hold?.state !== 'held') return '';
+  /** @param {ShipHold['ships'][number]} s */
+  const shipNow = (s) =>
+    optimistic({
+      key: `ship-now:${s.id}`,
+      apply: () => {
+        holds.set(projectId, { ...hold, ships: hold.ships.filter((x) => x.id !== s.id) });
+        redraw();
+      },
+      send: () => api(`api/tickets/${s.id}/ship-now`, { method: 'POST' }),
+      undo: () => loadClaims(projectId, redraw),
+      label: `ship #${s.number}`,
+    });
+  const ships = hold.ships.map((s) => hueRow({ hue: 'held', lead: `#${s.number}`, meta: h('button', { type: 'button', class: 'secondary small', 'aria-label': `Ship #${s.number} now`, onclick: () => shipNow(s) }, 'Ship now') }, s.title));
+  const [row] = settingsRow(
+    { key: `ship-hold:${projectId}`, icon: 'clock', hue: 'waiting', open: ships.length > 0, title: 'High-risk ships', summary: [toneChip('warn', ships.length ? `${ships.length} waiting` : 'On hold'), hold.line] },
+    ships.length ? h('div', { class: 'hue-rows' }, ...ships) : '',
+    h('p', { class: 'look-prose' }, `${ships.length ? 'These go by themselves after, in this order.' : 'None is waiting.'} Low and medium ones ship as usual, and so does a fix for the trouble.`),
+  );
+  return h('section', { class: 'rel-claims' }, h('h3', { class: 'settings-section', 'data-hue': 'waiting' }, 'On hold'), h('div', { class: 'settings-rows' }, row));
 }
 
 export function claimsBlock(projectId, redraw) {

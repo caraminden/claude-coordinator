@@ -6,6 +6,7 @@
 // #2089 adds two triggers hand_off_land names with `when`: "proof" ships once the flake proof on the armed commit goes green
 // (CI health's wake for a run the minion dispatched, fireProof), and {live} once another minion's work or a commit is live,
 // as wake_when_live checks it (LiveWaiters' check, fireLive). Either one that meets the pipeline lane then waits there.
+// #2848: a high-risk ship nobody gave a go for waits while its scheme's ships are on hold (when 'healthy', src/ship-hold.ts).
 import { APP_NAME } from './appname.ts';
 import { armedKey, proofKey } from './db-keys.ts';
 import type { Ticket } from './db.ts';
@@ -14,8 +15,11 @@ import type { Run } from './ci-health.ts';
 import { workflowFile } from './ci-problems.ts';
 import { gitOut } from './git.ts';
 import { HttpError, type App } from './http.ts';
+import type { Handoff } from './land.ts';
 import { laneRefusal, shipPrepared } from './ship-handoff.ts';
+import { holdLine, shipHold, type Hold } from './ship-hold.ts';
 import { holdsLane, pipelineChanges, SHIP_LANE } from './ship-lane.ts';
+import { pacificStamp } from './pacific.ts';
 import { thrown } from './thrown.ts';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -24,7 +28,7 @@ const LANE = SHIP_LANE;
 
 /** A hand-off kept for its trigger (settings, armedKey). */
 export interface Armed {
-  when: 'lane' | 'proof' | 'live';
+  when: 'lane' | 'proof' | 'live' | 'healthy';
   /** when 'live': the commit, or the minion (id and number, with follow()'s base and since), it waits on. */
   live?: { commit: string } | { after: number; number: number; base: string | null; since: number };
   /** hand_off_land's arguments, the go included. */
@@ -50,7 +54,7 @@ const waitingArmed = (app: App, ticketId: number) => {
 export const ARMED_NOTE = 'armed: ships when the lane is yours';
 export const PROOF_NOTE = 'armed: ships when the proof is green';
 const liveNote = (what: string) => `armed: ships when ${what} is live`;
-export const isArmedNote = (note: string | null | undefined) => !!note?.startsWith('armed: ships when ');
+export const isArmedNote = (note: string | null | undefined) => !!note && /^(armed: ships when|held since) /.test(note);
 const liveWhat = (on: NonNullable<Armed['live']>) => ('commit' in on ? `\`${on.commit.slice(0, 7)}\`` : `#${on.number}`);
 /** The flake-proof workflow (#1120, src/flakes.ts), in any scheme that has one. */
 const PROOF_WORKFLOW = 'flake-proof.yml';
@@ -146,6 +150,13 @@ export function fireArmed(app: App, ticketId: number, claim: string, fallback: (
 function fire(app: App, ticketId: number, armed: Armed, started: string, fallback: (why: string) => void): boolean {
   const ticket = app.store.getTicket(ticketId);
   if (!ticket) return false;
+  void fireNow(app, ticket, armed, started, fallback);
+  return true;
+}
+
+/** fire, awaited: done once the ship started, went back to waiting, or was handed back with why. */
+async function fireNow(app: App, ticket: Ticket, armed: Armed, started: string, fallback: (why: string) => void, by: ChangeBy = { kind: 'server' }) {
+  const ticketId = ticket.id;
   // Once: only its next hand-off arms again. The ship's start (startHandoff) or a refusal takes the key; a restart before either finds it.
   app.store.setSetting(armedKey(ticketId), { ...armed, firing: true } satisfies Armed);
   // Gone once the minion was dismissed, handed off anew, or handed back by the new server of a warm handover (wakeCutOff) while the checks ran here.
@@ -169,17 +180,102 @@ function fire(app: App, ticketId: number, armed: Armed, started: string, fallbac
       .find((d) => !(d.mail && d.note));
     return e ? `${e.author} wrote to you after you armed it` : null;
   };
-  const ship = () => shipPrepared(app, ticket, armed, { since: armed.event, what: 'you armed it', person: armed.person, by: { kind: 'server' }, still: wrote });
-  (async () => {
+  const ship = () => shipPrepared(app, ticket, armed, { since: armed.event, what: 'you armed it', person: armed.person, by, still: wrote });
+  try {
     let why = await ship();
     const toLane = armed.when !== 'lane' && why !== null && typeof why !== 'string' && mine();
     if (toLane && (holdsLane(app.store.claims, ticket) || takeFreeLane(app, ticket))) why = await ship();
     if (why === null) app.runner.emit(ticketId, 'note', { text: started });
     else if (typeof why === 'string') failed(why);
-    else if (toLane) armForLane(app, ticket, armed.args, armed.head, armed.person, 'You', { kind: 'server' });
+    else if ('hold' in why) {
+      if (mine()) armForHold(app, ticket, armed, why.hold);
+    } else if (toLane) armForLane(app, ticket, armed.args, armed.head, armed.person, 'You', { kind: 'server' });
     else failed(why.lane);
-  })().catch((err) => failed(thrown(err).message!));
-  return true;
+  } catch (err) {
+    failed(thrown(err).message!);
+  }
+}
+
+const holdNote = (h: Hold) => holdLine(h).replace('Held', 'held').split('. ')[0].slice(0, 60);
+
+/** Arm a high-risk ship nobody gave a go for until its scheme's hold ends. One that waited on it already waits on, with no new line. */
+function armForHold(app: App, ticket: Ticket, armed: Pick<Armed, 'args' | 'head' | 'person'> & Partial<Armed>, hold: Hold, by: ChangeBy = { kind: 'server' }) {
+  const { args, head, person } = armed;
+  const kept = armed.when === 'healthy' ? armed.event : undefined;
+  const event = kept ?? app.runner.emit(ticket.id, 'note', { text: `${holdLine(hold)} ${APP_NAME} ships this then with no turn, unless someone writes here, a turn runs or the branch moves first. A person can press Ship now on the Releases page.` }).id;
+  app.store.setSetting(armedKey(ticket.id), { when: 'healthy', args, head, person, event, at: armed.at ?? Date.now() } satisfies Armed);
+  app.store.updateTicket(ticket.id, { state: 'outside', note: holdNote(hold) }, by);
+  app.runner.broadcastTicket(ticket.id);
+  app.broadcast({ type: 'claims', projectId: ticket.project_id });
+}
+
+/** hand_off_land while its scheme's ships are on hold (#2848): a high-risk ship nobody gave a go for waits it out, armed. Null: ship now. Else what to tell the minion. */
+export function holdHandoff(app: App, ticket: Ticket, body: Record<string, unknown>, h: Handoff): string | null {
+  const hold = shipHold(app, ticket, h);
+  if (!hold) return null;
+  if (!h.head) throw new HttpError(409, "Not handed off: git couldn't read your worktree's commit");
+  armForHold(app, ticket, { args: body, head: h.head, person: null }, hold, { kind: 'minion' });
+  return `Armed, not started. High-risk ships wait in this scheme now. ${holdLine(hold)} The server ships yours then, with no turn of yours and no go needed. End your turn now and don't hand off again. If something rules the ship out then (someone wrote to you, a turn of yours runs, your branch moved, or a check refuses), you are woken with why.`;
+}
+
+/** The ships a scheme's hold keeps, in the order they were handed off. */
+export function heldShips(app: App, projectId: number): { ticket: Ticket; armed: Armed }[] {
+  return app.store
+    .settingsWithPrefix<Armed>(armedKey(0).replace(/0$/, ''))
+    .filter((s) => s.value.when === 'healthy' && !s.value.firing)
+    .flatMap(({ key, value }) => {
+      const ticket = app.store.getTicket(Number(key.slice(key.lastIndexOf(':') + 1)));
+      return ticket && ticket.status !== 'closed' && ticket.project_id === projectId ? [{ ticket, armed: value }] : [];
+    })
+    .sort((a, b) => a.armed.event - b.armed.event);
+}
+
+/** Ship what a hold kept. Why it didn't, once its minion is woken with that; else null. */
+async function shipHeld(app: App, ticket: Ticket, armed: Armed, started: string, by?: ChangeBy): Promise<string | null> {
+  let failed: string | null = null;
+  await fireNow(
+    app,
+    ticket,
+    armed,
+    started,
+    (why) => {
+      failed = why;
+      app.runner.send(ticket.id, APP_NAME, `Your high-risk ship was on hold, and it didn't ship by itself: ${why}. Hand it off again once it's ready.`);
+    },
+    by,
+  );
+  app.broadcast({ type: 'claims', projectId: ticket.project_id });
+  return failed;
+}
+
+let looking = false;
+/** Each minute: look at every scheme whose high-risk ships go by themselves, and once a hold is over ship what it kept, one after the other, so they keep their order. */
+export async function checkHolds(app: App) {
+  if (!app.shipHolds || looking) return;
+  looking = true;
+  try {
+    for (const p of app.store.listProjects()) {
+      const hold = p.go_from === 'auto' ? app.shipHolds.check(p.id) : null;
+      for (const { ticket, armed } of heldShips(app, p.id)) {
+        if (!hold) await shipHeld(app, ticket, armed, `Ships are healthy again, so ${APP_NAME} started this one with no turn.`);
+        else if (isArmedNote(ticket.note) && ticket.note !== holdNote(hold)) {
+          app.store.updateTicket(ticket.id, { note: holdNote(hold) }, { kind: 'server' });
+          app.runner.broadcastTicket(ticket.id);
+        }
+      }
+    }
+  } finally {
+    looking = false;
+  }
+}
+
+/** A person pressed Ship now on a held ship: it goes with their go, hold or not. */
+export async function shipNow(app: App, ticket: Ticket, name: string) {
+  const armed = waitingArmed(app, ticket.id);
+  if (armed?.when !== 'healthy') throw new HttpError(409, `#${ticket.number} is not on hold any more`);
+  const go = `${name}, ${pacificStamp(Date.now())}, by Ship now`.slice(0, 200);
+  const why = await shipHeld(app, ticket, { ...armed, args: { ...armed.args, go } }, `${name} pressed Ship now, so ${APP_NAME} started this ship with no turn.`, { kind: 'person', name });
+  if (why) throw new HttpError(409, `#${ticket.number} didn't ship: ${why}. It was woken to sort that out`);
 }
 
 /** At boot: a restart cut off these hand-offs between their trigger and their ship's start, and no trigger comes again, so each is handed back with a wake. */

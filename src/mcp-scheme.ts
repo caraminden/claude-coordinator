@@ -270,9 +270,9 @@ export const SET_PROJECT_SETTINGS = {
       },
       go_from: {
         type: 'string',
-        enum: ['never', 'high', 'medium', 'all'],
+        enum: ['never', 'auto', 'high', 'medium', 'all'],
         description:
-          'From which self-review risk label a change waits for a member\'s go before it ships: never, high, medium (and up) or all. On a pull-request path, all turns the merge approval on and the others turn it off, so the two never disagree; hand_off_land refuses without go at or above it, except a bug fix\'s fix_proof below all (self-review skill, "The go threshold").',
+          "From which self-review risk label a change waits for a member's go before it ships: never, auto, high, medium (and up) or all. auto (a new scheme's start, with ship_path citadel only): high-risk changes ship by themselves while tests pass on main and deploys work, wait while either is in trouble (red 30 min, a failed deploy, readings worse after one) and go once it clears; ones that touch saved data, ship code, sign-in, access or guards still ask, and all do until a test run has passed on main. On a pull-request path, all turns the merge approval on and the others turn it off, so the two never disagree; hand_off_land refuses without go at or above it, except a bug fix's fix_proof below all (self-review skill, \"The go threshold\").",
       },
       try_first: { type: 'string', enum: ['never', 'ui', 'features'], description: 'What waits for a person to try it before it ships: never (ships when green), ui (a change to the front-end files Project facts lists) or features (every type feature).' },
       onboarding: { type: 'string', enum: ['interview', 'planned', 'setting-up', 'done', 'skipped'], description: "Where the scheme's setup stands; the scheme header shows it until done or skipped." },

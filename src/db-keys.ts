@@ -12,6 +12,10 @@ export const pagePlanKey = (ticketId: number) => `plan:${ticketId}:page`;
 /** The settings a minion's delete takes with it (Store.deleteTicket; src/hot-reads.ts reads them as gone while it is queued). */
 export const ticketSettingKeys = (ticketId: number) => [askerKey(ticketId), planKey(ticketId), pagePlanKey(ticketId), ownMemoryKey(ticketId), `runs-on:${ticketId}`];
 
+/** The schemes schema 147 moved to `auto` (#2848), until each one's Taskmaster has its note. */
+export const SWITCHED_KEY = 'ship-auto:switched';
+/** When CI health last read a scheme's runs with no error (ms), for the hold on its ships (#2848). */
+export const ciReadKey = (projectId: number) => `ci-health:read:${projectId}`;
 /** A minion's armed hand-off (#2046, src/armed-handoff.ts): hand_off_land's arguments, kept for the pipeline lane. */
 export const armedKey = (ticketId: number) => `armed-handoff:${ticketId}`;
 /** A minion's newest finished flake-proof run (#2089): its commit and conclusion, so a hand-off armed after a green proof ships at once. */

@@ -7,8 +7,9 @@
 import { toast } from './ui/status.js';
 import { account, ago, api, h, icon, listGroupsOf, view } from './base.js';
 import { optimistic } from './ui/optimistic.js';
+import { toneChip } from './look.js';
 import { kindLabel, NEVER_HOLD_KINDS } from './heldmsg.js';
-import { GO_FROM, label, MERGE_RULES, shippingGate, SHIP_PATHS, TRY_FIRST } from './shipping.js';
+import { ALWAYS_ASKS, GO_FROM, label, MERGE_RULES, shippingGate, SHIP_PATHS, TRY_FIRST } from './shipping.js';
 
 /** @param {string | null | undefined} text */
 export const lines = (text) =>
@@ -770,28 +771,57 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
         return label(SHIP_PATHS, cur);
       },
     );
+  /** How `auto` stands now (#2848): healthy, held since when and why, or still asking. Filled in once read. */
+  const holdNow = () => {
+    const line = h('p', { class: 'small settings-help', role: 'status' }, 'Checking how ships are now…');
+    api(`api/projects/${p.id}/claims`).then(
+      (/** @type {{ hold: import('./release-extras.js').ShipHold | null }} */ { hold }) => {
+        const chip = { healthy: toneChip('ok', 'Healthy'), held: toneChip('warn', 'On hold'), asking: toneChip('info', 'Still asking') };
+        if (hold) line.replaceChildren(chip[hold.state], ` ${hold.line}`);
+        else line.remove();
+      },
+      () => line.replaceChildren("Couldn't read how ships are now. The Releases page shows a hold."),
+    );
+    return line;
+  };
   const go = () =>
     live(
       { part: 'persons-go', icon: 'users', hue: 'accent', title: "A person's go" },
-      settingsHelp("Self-review labels each change low, medium or high. From this label up, the minion asks with a card and waits for a member's go.", 'On a pull-request path, Every change ticks "Merge a pull request" under Approvals; High or Medium leaves it off and the minion asks by label instead.'),
+      settingsHelp(
+        "Self-review labels each change low, medium or high. From the label picked up, the minion asks with a card and waits for a member's go. By itself: nobody is asked about a high-risk change while ships are healthy.",
+        'On a pull-request path, Every change ticks "Merge a pull request" under Approvals; High or Medium leaves it off and the minion asks by label instead.',
+      ),
       (mount) => {
         const s = stored(),
           cur = s.go_from ?? 'high',
+          pr = s.ship_path?.startsWith('pr-'),
           person = s.ship_path === 'pr-person';
         mount.replaceChildren(
           seg(
             [
-              ['never', 'Never'],
+              ['auto', 'By itself'],
               ['high', 'High'],
               ['medium', 'Medium and up'],
               ['all', 'Every change'],
+              ['never', 'Never'],
             ],
             cur,
             (v) => saveShipping({ go_from: /** @type {Scheme['go_from']} */ (v) }, "set when a person's go is needed"),
-            (v) => person && v !== 'all',
+            (v) => (person && v !== 'all') || (!!pr && v === 'auto'),
             "A person's go",
           ),
-          person ? h('p', { class: 'muted small settings-help' }, 'A person merges every pull request here, so every change waits for a go.') : '',
+          person ? h('p', { class: 'muted small settings-help' }, 'A person merges every pull request here, so every change waits for a go.') : pr ? h('p', { class: 'muted small settings-help' }, 'By itself needs "Citadel ships it" above: Citadel can\'t hold back a pull request.') : '',
+          ...(cur === 'auto'
+            ? [
+                holdNow(),
+                h(
+                  'p',
+                  { class: 'muted small settings-help' },
+                  "High-risk changes ship with nobody asked. They wait while tests have been red on main for 30 minutes, a deploy failed or was rolled back, errors, stalls or failed turns rose after one, or GitHub can't be read. They go by themselves, in order, once tests pass and the newest deploy has run clean. Ship now on the Releases page skips the wait.",
+                ),
+                h('p', { class: 'muted small settings-help' }, `${ALWAYS_ASKS} always ask.`),
+              ]
+            : []),
         );
         return label(GO_FROM, cur);
       },

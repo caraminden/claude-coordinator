@@ -115,7 +115,7 @@ export interface Project {
   shot_note: string;
   /** How a change ships (#1043, public/shipping.js): citadel (hand_off_land runs tools/land.sh), pr-auto, pr-minion (the minion merges once CI is green: repos GitHub won't auto-merge, #1569) or pr-person. */
   ship_path: ShipPath;
-  /** From which risk label a change waits for a person's go: never, high, medium or all; pr-person is always all. */
+  /** From which risk label a change waits for a person's go: never, auto (high ones ship by themselves while healthy, #2848), high, medium or all; pr-person is always all. */
   go_from: GoFrom;
   /** What waits for a person to try it before it ships: never, ui (front-end changes) or features. */
   try_first: TryFirst;
@@ -277,7 +277,7 @@ export const GH_RUNNERS_MODES = ['ask', 'ok', 'never'] as const;
 export type GhRunnersMode = (typeof GH_RUNNERS_MODES)[number];
 /** A scheme's Shipping settings (#1043): their values and labels are public/shipping.js's, shared with the page. */
 export type ShipPath = 'citadel' | 'pr-auto' | 'pr-minion' | 'pr-person';
-export type GoFrom = 'never' | 'high' | 'medium' | 'all';
+export type GoFrom = 'never' | 'auto' | 'high' | 'medium' | 'all';
 export type TryFirst = 'never' | 'ui' | 'features';
 
 /** Whether a scheme is still being set up, which is what gives its Taskmaster the onboarding section. */

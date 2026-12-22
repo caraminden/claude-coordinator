@@ -134,6 +134,7 @@ export {
   CI_SENDER,
   itemKey,
 } from './ci-problems.ts';
+import { ciReadKey } from './db-keys.ts';
 import { runningWhy } from './ci-why.ts';
 import { branchTips, type CiView, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTiers, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
@@ -334,6 +335,7 @@ export class CiHealth {
         if (!slug || this.paused(p, now)) continue;
         try {
           await this.check(p, slug, now);
+          this.store.setSetting(ciReadKey(p.id), now);
         } catch (err) {
           if (err instanceof RateLimited) {
             this.pauses.pause(this.deps.as(p), now + RATE_LIMITED_MS);

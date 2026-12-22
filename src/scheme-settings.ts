@@ -152,6 +152,7 @@ export async function planSettings(body: Body, project: Project, store: Store, s
   if ((settings.ship_path ?? project.ship_path) === 'pr-person' && settings.go_from !== undefined && settings.go_from !== 'all') {
     throw new HttpError(400, 'When a person merges every pull request, every change waits for their go: pick another way to ship first');
   }
+  if (settings.go_from === 'auto' && (settings.ship_path ?? project.ship_path).startsWith('pr-')) throw new HttpError(400, 'High-risk changes ship by themselves only where Citadel ships: pick "Citadel ships it" first');
   // null or "" leaves effort to Claude Code's default.
   if (body.default_effort !== undefined) settings.default_effort = oneOf(body.default_effort || null, EFFORTS, 'Default effort') ?? '';
   try {

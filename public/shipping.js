@@ -15,10 +15,13 @@ export const SHIP_PATHS = [
 /** @type {Options} */
 export const GO_FROM = [
   ['never', 'Never needed'],
+  ['auto', 'By itself while healthy'],
   ['high', 'High-risk changes'],
   ['medium', 'Medium and high-risk changes'],
   ['all', 'Every change'],
 ];
+/** The high-risk changes that wait for a person on `auto` too, healthy or not (Cara, 2026-12-22: "Those, plus sign-in and guards"); src/ship-hold.ts checks them. */
+export const ALWAYS_ASKS = 'High-risk changes that delete or move saved data, or touch the ship, deploy or restart code, sign-in, who sees what or whose login a turn runs on, or the tripwire or push guards';
 /** @type {Options} */
 export const TRY_FIRST = [
   ['never', 'Ships when green'],
@@ -41,9 +44,10 @@ export const MERGE_RULES = ['Bash(gh pr merge:*)', 'mcp__*__merge_pull_request']
 /** @type {Record<string, number>} */
 const RANK = { low: 0, medium: 1, high: 2 };
 /** @type {Record<string, number>} */
-const FROM = { all: 0, medium: 1, high: 2, never: 3 };
+const FROM = { all: 0, medium: 1, high: 2, auto: 2, never: 3 };
 /**
- * Whether a change with this risk label waits for a person's go before it ships.
+ * Whether a change with this risk label waits for a person's go before it ships. On `auto` a high one is asked about here,
+ * and hand_off_land then lets it ship by itself unless it is one that always asks (src/ship-hold.ts, #2848).
  * @param {string | null | undefined} goFrom
  * @param {string | null | undefined} risk an unknown or missing label reads as undefined, which waits for nothing, as before
  */
@@ -56,10 +60,11 @@ export const needsGo = (goFrom, risk) => RANK[/** @type {string} */ (risk)] >= F
  * go_from and approval_rules made to agree; a rule list that already agrees comes back unchanged, order and all.
  * @template {{ ship_path?: string | null, go_from?: string | null, approval_rules?: string | null }} S
  * @param {S} settings
- * @returns {{ go_from: S['go_from'] | 'all', approval_rules: S['approval_rules'] | string }}
+ * @returns {{ go_from: S['go_from'] | 'all' | 'high', approval_rules: S['approval_rules'] | string }}
  */
 export function shippingGate({ ship_path, go_from, approval_rules }) {
-  const goFrom = ship_path === 'pr-person' ? 'all' : go_from;
+  // Nothing of ours holds a pull request back, so `auto` is Citadel's own path only.
+  const goFrom = ship_path === 'pr-person' ? 'all' : go_from === 'auto' && ship_path?.startsWith('pr-') ? 'high' : go_from;
   if (!ship_path?.startsWith('pr-')) return { go_from: goFrom, approval_rules };
   const rules = (approval_rules ?? '')
     .split('\n')

@@ -177,6 +177,11 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
   at or above it, it takes the High route (`references/ship.md`), whatever the label, unless the line says the
   merge's own Approve is the go: then open the pull request and merge it, with no card. One way
   out: a bug fix that passes the fix route (`references/ship.md`) ships with no go.
+- **High risk that ships by itself:** where the Shipping line says so, hand a high-risk change off with no card and
+  `risk_kind`, what makes it high: `data` (deletes or moves saved data), `ship` (ship, deploy or restart code), `signin`,
+  `access` (who sees what, or whose login a turn runs on), `guards` (the tripwire, push guards) or `other`. Every kind but
+  `other` takes the High route; when two fit, name the one that isn't `other`. The answer may be that ships are on hold:
+  end your turn, the server ships it after. Never raise or lower a label to change who is asked.
 - **The fix route:** at or above the threshold, a bug fix with a recorded red-then-green test, a clean
   deep review, no data or auth change and a plain revert can ship with no go. When your minion's
   `type` is bug, open `references/ship.md`, "The fix route", for the four conditions and `fix_proof`.

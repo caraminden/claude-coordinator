@@ -56,6 +56,7 @@ import { relayFile } from '../taskmaster-files.ts';
 import { mergedAfter, mergedPage } from '../history.ts';
 import { iconHeaders, iconVersion, readIcon } from '../scheme-icon.ts';
 import { addArchitectureCheck, addMemoryCurator } from '../standard-audits.ts';
+import { holdView } from './ship-hold.ts';
 import { spokenText } from '../memory.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
 import { afterAllWrites, HttpError, json, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
@@ -1495,7 +1496,7 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/projects/:project/claims',
     who: ['person', 'taskmaster', 'minion'],
-    handler: ({ res, app, project }) => json(res, 200, { claims: app.store.claims.list(project.id).map((c) => claimView(app, c)) }),
+    handler: ({ res, app, project }) => json(res, 200, { claims: app.store.claims.list(project.id).map((c) => claimView(app, c)), hold: holdView(app, project.id) }),
   },
   {
     method: 'POST',

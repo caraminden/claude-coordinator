@@ -9,7 +9,7 @@ import { readFile, readdir, mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/
 import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { thrown } from './src/thrown.ts';
-import { fireArmed, fireLive, fireProof, wakeCutOff } from './src/armed-handoff.ts';
+import { checkHolds, fireArmed, fireLive, fireProof, wakeCutOff } from './src/armed-handoff.ts';
 import { createConnection, Server as NetServer, type AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { basename, extname, join } from 'node:path';
@@ -200,6 +200,7 @@ import { KitUiCheck, registerKitUi } from './src/kit-ui-check.ts';
 import { llamaEmbed, MemoryIndexer } from './src/memory.ts';
 import { MinionIndexer } from './src/minion-index.ts';
 import { setLabels } from './src/routes/tickets.ts';
+import { CLEAN_MS, ShipHolds } from './src/ship-hold.ts';
 import { mainRedOwnedLine, redFixes, redOwners, UrgentFixes } from './src/urgent-fixes.ts';
 import { usageName } from './src/usage-ledger.ts';
 import { ArtifactScanner } from './src/artifact-scan.ts';
@@ -727,6 +728,10 @@ deployWatch = new DeployWatch({
   bootAt: BOOT_AT,
   head: () => waiters.head,
   scheme: ownScheme,
+  confirmed: (at, names, tickets) => {
+    const home = ownScheme();
+    if (home) shipHolds.gotWorse(home.id, { at, names, tickets });
+  },
   commits: gitCommits(import.meta.dirname),
   wake: judged<[number, string], unknown>(
     'deploy-watch',
@@ -1833,6 +1838,29 @@ const urgentFixes = new UrgentFixes({
   chains: () => waiters.chains(),
   reds: () => mainRedFixes(),
 });
+// High-risk ships that go by themselves wait while ships or main are in trouble (#2848).
+const shipHolds = new ShipHolds({
+  store,
+  fastReds: (id) => fastMode.view(id).reds,
+  redFixes: mainRedFixes,
+  server: (id) =>
+    ownScheme()?.id === id && deployWatch
+      ? {
+          newest: Math.max(BOOT_AT, ...deployWatch.state().deploys.map((o) => o.at)),
+          worse: (at, names) =>
+            deployWatch!
+              .readings(at, CLEAN_MS, Date.now() - CLEAN_MS)
+              .filter((r) => r.worse && names.includes(r.name))
+              .map((r) => r.name),
+        }
+      : null,
+  bootAt: BOOT_AT,
+  changed: (projectId) => broadcast({ type: 'claims', projectId }),
+  tell: (projectId, text) => {
+    const tm = store.getOverlord(projectId);
+    if (tm) runner.leaveMail(tm.id, APP_NAME, text);
+  },
+});
 services.onDeploy = (view) => {
   if (view.finished_at === null) return showReleases();
   // Its frames open in Citadel catch up to the new version (#1690, public/frames.js appDeployed).
@@ -1847,6 +1875,7 @@ services.onDeploy = (view) => {
   const deployer = /^#(\d+)$/.exec(view.by);
   const minion = home != null && deployer ? store.getTicketByNumber(home, Number(deployer[1])) : undefined;
   urgentFixes.deployEnded(view.name, minion?.id ?? null, view.state === 'deployed', `Its deploy of ${view.name} ${view.state === 'rolled back' ? 'was rolled back' : 'failed'}`);
+  if (home != null) shipHolds.deployEnded(home, view.name, view.state === 'deployed', minion?.id ?? null);
   if (view.state === 'deployed') void passLiveClaims();
   if (home != null) rollback.deployEnded(home, `app:${view.name}`, view.state === 'deployed', view.to, view.said.at(-1) ?? view.state);
   // Nobody watches an auto-deploy (#629), so one that didn't go live is told to the app's home Taskmaster.
@@ -3420,6 +3449,7 @@ const app: App = {
   autoDeploy,
   rollback,
   fastMode,
+  shipHolds,
   urgentFixes,
   waits,
   apkBuilds,
@@ -3527,7 +3557,12 @@ runner.armed = (id, claim, fallback) => fireArmed(app, id, claim, fallback);
 // And one armed on its flake proof, or on something going live (#2089).
 armedProof = (id, run, text) => fireProof(app, id, run, text);
 waiters.armed = () => fireLive(app);
-if (!BOOT_CHECK && !PREVIEW) wakeCutOff(app);
+if (!BOOT_CHECK && !PREVIEW) {
+  wakeCutOff(app);
+  shipHolds.tellSwitched();
+  // A hold starts, ends and lets its ships go here (#2848).
+  every('ship holds', 60_000, () => checkHolds(app));
+}
 // Decisions (#1064): a reversal made in a repo commit reaches its Taskmaster without anyone opening the page. Off the boot's hot path, then daily.
 if (!BOOT_CHECK && !PREVIEW) {
   every(

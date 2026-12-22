@@ -33,7 +33,7 @@ import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
 import { checkHandoff, isShipOption, prepareHandoff, shipOnClick, startHandoff } from '../ship-handoff.ts';
 import { shipPrepKey, type ShipPrep } from '../waits-on.ts';
-import { laneHandoff, triggerHandoff } from '../armed-handoff.ts';
+import { holdHandoff, laneHandoff, triggerHandoff } from '../armed-handoff.ts';
 import { cleanStart, leftForPeople, resolveAfters, startPicked, type CardStart } from '../card-starts.ts';
 import { reviewRefusal } from '../review-gate.ts';
 import { criticRefusal } from '../critic-gate.ts';
@@ -1651,6 +1651,7 @@ export const ticketRoutes: Route[] = [
       const event = runner.emit(id, loud ? 'error' : 'note', { text });
       if (loud) app.notify(id, { kind: 'error', text, eventId: event.id });
       app.urgentFixes?.deployReported(APP_NAME, id, !failed, text);
+      app.shipHolds?.deployReported(ticket.project_id, APP_NAME, id, !failed, text);
       if (failed) store.setSetting(DEPLOY_FAILURE, { text, head: waiters.head });
       // A failed deploy leaves the minion in pending-deploy, so the error stays in view.
       const dismissed = !failed && runner.deployLive(id);
@@ -1779,7 +1780,7 @@ export const ticketRoutes: Route[] = [
       const ready = await checkHandoff(app, mine, body, bearer(req));
       // `when` arms it on its flake proof or on something going live (#2089); a pipeline change waits for the pipeline lane,
       // armed (#2046): the server ships it when the lane is its own, or it may ship beside the holder.
-      const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body));
+      const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body)) ?? holdHandoff(app, mine, body, ready.h);
       if (armed) return json(res, 202, { ok: true, armed });
       if (!(await startHandoff(app, mine, ready, { kind: 'minion' }))) throw new HttpError(409, 'A landing already runs for this minion: wait for its report');
       return json(res, 202, { ok: true });

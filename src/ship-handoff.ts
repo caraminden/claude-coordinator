@@ -16,6 +16,7 @@ import { landArgs, landConflict, landPhase, type Handoff } from './land.ts';
 import { pacificStamp } from './pacific.ts';
 import { reviewRefusal } from './review-gate.ts';
 import type { ChangeBy } from './db/wait-records.ts';
+import { asksAnyway, AUTO_LINE, shipHold, type Hold } from './ship-hold.ts';
 import { holdsLane, pipelineChanges, sharedPipelineFiles, SHIP_LANE } from './ship-lane.ts';
 import { defaultBranch } from './release-targets.ts';
 import { parseLearned, touchedFiles } from './ship-lessons.ts';
@@ -71,6 +72,11 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
     if (why) throw new HttpError(400, `Not handed off as a fix without a go: ${why}. Ask with a ship card (kind ship) and hand it off with go instead`);
     // The reason carries the line, so the shipped line says it (and Releases reads it there) without a field in land.ts, a pipeline file.
     h.reason = `${h.reason.replace(/[.\s]+$/, '')}. ${fixLine(proof)}`;
+  } else if (body.into === undefined && goFrom === 'auto' && h.risk === 'high' && !unlabelled && !reviewOff && !hasGo) {
+    // #2848 (Cara, 2026-12-22): it ships by itself while ships and main are healthy (shipHold), but for the kinds that always ask.
+    const why = await asksAnyway(app, ticket, body.risk_kind);
+    if (why) throw new HttpError(400, `Not handed off: this high-risk change waits for a person's go, since ${why}. Ask with a ship card (kind ship), or pass go naming who gave it and when. A bug fix that proves itself passes fix_proof instead (self-review skill, "The go threshold")`);
+    h.reason = `${h.reason.replace(/[.\s]+$/, '')}. ${AUTO_LINE}`; // as fixLine's: the shipped line says it with no field in land.ts
   } else if (body.into === undefined && (unlabelled || needsGo(goFrom, h.risk))) {
     if (!hasGo)
       throw new HttpError(
@@ -234,6 +240,8 @@ export async function requeueShip(app: App, ticketId: number, h: Handoff & { arg
   if (!/^\+/m.test(left)) return `your commits are already on ${target}, so check what is left to do`;
   const lane = (await laneRefusal(app, t)) ?? (h.args.length ? null : await besideRefusal(app, t));
   if (lane) return lane;
+  const hold = shipHold(app, t, h);
+  if (hold) return `high-risk ships wait now: ${hold.why}. Hand it off again and it goes by itself after`;
   const env = landEnv(app, t, h);
   const alone = aloneFiles(output);
   const broken = alone.length ? await brokenTest(alone, t.branch ?? '', { ...env, LAND_FLAKE_DB: join(app.dataDir, 'coordinator.db') }) : '';
@@ -257,7 +265,7 @@ export interface Prepared {
 }
 
 /** What a prepared hand-off takes: hand_off_land's arguments for a plain ship to main, less the go, which is the click. */
-const PREPARED_KEYS = ['summary', 'learned', 'risk', 'risk_reason', 'fix', 'deploy', 'stay_open', 'waiting_on'];
+const PREPARED_KEYS = ['summary', 'learned', 'risk', 'risk_reason', 'risk_kind', 'fix', 'deploy', 'stay_open', 'waiting_on'];
 export const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?? '').trim());
 /** Whether a ship card here is one the server could ship: a minion on a tools/land.sh ship path, outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
 const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !inBuild(app.store, ticket);
@@ -337,9 +345,9 @@ export interface NoTurnShip {
 /**
  * Ship a prepared hand-off now, with no turn (#1930 Ship It, #2046 armed hand-offs), through every guard: not sealed or
  * dismissed, no turn running or due, nobody wrote since, the branch unchanged, and checkHandoff's own checks. Null once
- * it started; else why not, or `{ lane }` when only the pipeline lane stands in the way.
+ * it started; else why not, or `{ lane }` when only the pipeline lane stands in the way, `{ hold }` when only a hold does (#2848).
  */
-export async function shipPrepared(app: App, ticket: Ticket, prepared: Prepared, o: NoTurnShip): Promise<string | null | { lane: string }> {
+export async function shipPrepared(app: App, ticket: Ticket, prepared: Prepared, o: NoTurnShip): Promise<string | null | { lane: string } | { hold: Hold }> {
   try {
     const clear = () => {
       const now = chatRefusal(app, ticket.id, o.since, o.what) ?? o.still?.();
@@ -361,6 +369,8 @@ export async function shipPrepared(app: App, ticket: Ticket, prepared: Prepared,
     if (late) return late;
     clear();
     if (held && !holdsLane(app.store.claims, ticket)) return 'the pipeline lane moved on while the checks ran';
+    const hold = shipHold(app, ticket, ready.h);
+    if (hold) return { hold };
     if (!(await startHandoff(app, ticket, ready, o.by))) return 'a ship of yours already ran';
     // A ship that fails wakes it on that login, as the turn it stands in for would have run on it.
     if (o.person != null && o.person !== ticket.person_id) app.store.updateTicket(ticket.id, { person_id: o.person });
@@ -396,7 +406,7 @@ export async function shipOnClick(app: App, ticket: Ticket, card: { event: numbe
   let why = await ship();
   if (why && typeof why !== 'string' && (holdsLane(app.store.claims, ticket) || takeFreeLane(app, ticket))) why = await ship();
   if (typeof why === 'string') return why;
-  if (why) {
+  if (why && 'lane' in why) {
     // Not the lane's holder (#2046): the click's go waits in the lane's queue, and ships when the lane passes to it.
     // The answer first: one written after the armed line would rule its own ship out.
     answer.record(

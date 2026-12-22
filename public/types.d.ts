@@ -214,7 +214,7 @@ export interface Scheme {
   shots_required: number;
   shot_note: string;
   ship_path: 'citadel' | 'pr-auto' | 'pr-minion' | 'pr-person';
-  go_from: 'never' | 'high' | 'medium' | 'all';
+  go_from: 'never' | 'auto' | 'high' | 'medium' | 'all';
   try_first: 'never' | 'ui' | 'features';
   msg_loop_limit: number;
   msg_loop_min: number;

@@ -17,7 +17,7 @@ export const schemeQueries = {
   },
 
   createProject(this: Store, name: string, repoUrl: string | null, ownerId: number | null = null): Project {
-    const r = this.db.prepare('INSERT INTO projects (name, repo_url, owner_id, created_at) VALUES (?, ?, ?, ?)').run(name, repoUrl, ownerId, Date.now());
+    const r = this.db.prepare("INSERT INTO projects (name, repo_url, owner_id, created_at, go_from) VALUES (?, ?, ?, ?, 'auto')").run(name, repoUrl, ownerId, Date.now());
     // Each PC role lent to every scheme whose owner sees the new one (its owner, an admin) is lent to it (#2387).
     const id = Number(r.lastInsertRowid);
     for (const u of this.listUsers()) if (u.id === ownerId || this.canSee({ uid: u.id, admin: !!u.admin }, id)) this.lendToJoined(u.id);

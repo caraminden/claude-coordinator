@@ -72,25 +72,49 @@ export function derive(i: Pick<Idea, 'pick' | 'ticket_id'>, shipped: boolean): I
   return 'picked';
 }
 
+export interface PickSet {
+  collection: string;
+  options: { v: string; label: string }[];
+  /** `art: true` or `false` on the set: its items are pieces for the look book, or never are. */
+  art: boolean | null;
+}
+
 /**
- * The collections a page's pick bars with a Later option use, read from its HTML: each `picks({ … })` call's
- * collection, whose options (inline, or a const it names) include 'later'. A computed collection name can't be read;
- * mockkit's Send names those sets itself.
+ * A page's pick bars, read from its HTML: each `picks({ … })` call's collection and options (inline, or a const it
+ * names). A computed collection name can't be read; mockkit's Send names those sets itself.
  */
-export function laterCollections(html: string): string[] {
-  const out = new Set<string>();
+export function pickSets(html: string): PickSet[] {
+  const out: PickSet[] = [];
   for (const m of html.matchAll(/picks\(\s*\{/g)) {
     const end = html.indexOf('picks(', m.index! + 6);
     const chunk = html.slice(m.index!, Math.min(m.index! + 1500, end < 0 ? Infinity : end));
-    const coll = /collection:\s*['"]([\w-]+)['"]/.exec(chunk)?.[1] ?? (/collection\s*[:,}]/.test(chunk) ? null : 'picks');
-    if (!coll) continue;
+    const collection = /collection:\s*['"]([\w-]+)['"]/.exec(chunk)?.[1] ?? (/collection\s*[:,}]/.test(chunk) ? null : 'picks');
+    if (!collection) continue;
     let opts = /options:\s*\[([^\]]*)\]/.exec(chunk)?.[1];
     const named = !opts && /options:\s*([A-Za-z_$][\w$]*)/.exec(chunk)?.[1];
-    if (named) opts = new RegExp(`(?:const|let|var)\\s+${named}\\s*=\\s*\\[([^\\]]*)\\]`).exec(html)?.[1];
-    if (opts && /['"]later['"]/i.test(opts)) out.add(coll);
+    if (named) opts = new RegExp(`(?:const|let|var)\\s+${esc(named)}\\s*=\\s*\\[([^\\]]*)\\]`).exec(html)?.[1];
+    const art = /[{,\s]art:\s*(true|false)\b/.exec(chunk)?.[1];
+    out.push({ collection, options: options(opts ?? ''), art: art ? art === 'true' : null });
   }
-  return [...out];
+  return out;
 }
+
+/** An options list's values and labels: `{ v, label }` objects, or plain strings. */
+function options(src: string): { v: string; label: string }[] {
+  const str = `(?:'((?:[^'\\\\]|\\\\.)*)'|"((?:[^"\\\\]|\\\\.)*)")`;
+  const get = (o: string, k: string) => {
+    const m = new RegExp(`["']?\\b${k}["']?\\s*:\\s*${str}`).exec(o);
+    return m && (m[1] ?? m[2]).replace(/\\(.)/g, '$1');
+  };
+  if (!src.includes('{')) return [...src.matchAll(new RegExp(str, 'g'))].map((m) => m[1] ?? m[2]).map((v) => ({ v, label: v }));
+  return [...src.matchAll(/\{[^}]*\}/g)].flatMap(([o]) => {
+    const v = get(o, 'v');
+    return v ? [{ v, label: get(o, 'label') ?? v }] : [];
+  });
+}
+
+/** The collections whose pick bars have a Later option: their items are ideas. */
+export const laterCollections = (html: string): string[] => [...new Set(pickSets(html).flatMap((s) => (s.options.some((o) => /^later$/i.test(o.v) || /^later$/i.test(o.label)) ? [s.collection] : [])))];
 
 /**
  * The items a Send text names: `- <title>: <label>[. "<note>"]` lines under `Picks on "…":`. A title starts with its

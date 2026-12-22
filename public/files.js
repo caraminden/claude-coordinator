@@ -2,6 +2,7 @@
 // left, the newest of each folder as sections on All, a list with search and kind filters, a preview on the right,
 // and an upload into the shared folder. Cara, 2026-11-14, picking from the takes: "Can we combine A and B? I like the
 // upload option and folder sorting from B, but everything else from A looks nicer" and "One Files view".
+import { lookBookLink } from './look-book.js';
 import { ago, fileExt, fileKind, formatSize, h, noAutofill, sharedHref, sharedUrl, threadLabel, view } from './base.js';
 import { pinButton, previewBody } from './artifacts.js';
 import { optimistic } from './ui/optimistic.js';
@@ -215,6 +216,7 @@ export function renderFiles() {
     h('h2', {}, title),
     h('span', { class: 'muted' }, String(shown.length)),
     h('span', { class: 'spacer' }),
+    lookBookLink(/** @type {View} */ (view).projectId, null, { class: 'button secondary' }),
     h('button', { type: 'button', class: 'upload', onclick: () => /** @type {HTMLElement} */ (document.getElementById('files-picker')).click() }, 'Upload'),
   );
   /** @type {HTMLElement} */ (document.getElementById('files-kinds')).replaceChildren(

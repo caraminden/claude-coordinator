@@ -15,6 +15,7 @@ import { LAST_SCHEME, renderSidebar, revealActiveRow, threadSearchBox } from './
 import { startPick } from './pick.js';
 import { artifactViewer, renderArtifactHead, setArtifacts, renderSharedHead, renderShelf, sharedViewer } from './artifacts.js';
 import { filesView, renderFiles } from './files.js';
+import { lookBookPage } from './look-book.js';
 import { chatSection, chatView, mountChat, tmViewMode } from './thread.js';
 import { renderTicketHead } from './thread-head.js';
 import { mergedView } from './mine.js';
@@ -200,29 +201,31 @@ function renderCrumbs(main) {
       ? ['Home'] // #1140
       : main.kind === 'files'
         ? [projectLink, ' / ', 'Files']
-        : main.kind === 'settings'
-          ? [projectLink, ' / ', 'Settings']
-          : main.kind === 'orders'
-            ? [projectLink, ' / ', 'Orders']
-            : pageRow(main.kind) && !(/** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).own)
-              ? [projectLink, ' / ', settingsLink, ' / ', /** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).crumb ?? /** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).label]
-              : main.kind === 'artifact'
-                ? [projectLink, ' / ', filesLink('artifacts'), ' / ', /** @type {ArtifactFile} */ (main.artifact).name]
-                : main.kind === 'releases'
-                  ? [projectLink, ' / ', 'Releases']
-                  : main.kind === 'jobs'
-                    ? [projectLink, ' / ', 'Jobs']
-                    : main.kind === 'chains'
-                      ? [projectLink, ' / ', main.focus ? h('a', { href: `#/p/${project.id}/chains` }, 'Chains') : 'Chains']
-                      : main.kind === 'cabal'
-                        ? [projectLink, ' / ', `Plot of #${main.focus}`]
-                        : main.kind === 'schedules'
-                          ? [projectLink, ' / ', settingsLink, ' / ', main.schedule ? h('a', { href: `#/p/${project.id}/schedules` }, 'Schedules') : 'Schedules']
-                          : main.kind === 'shared'
-                            ? [projectLink, ' / ', filesLink('shared'), ' / ', /** @type {SharedFile} */ (main.file).name]
-                            : v.id !== v.coordinator.id
-                              ? [projectLink, ' / ', `#${/** @type {Ticket} */ (v.ticket).number ?? /** @type {Ticket} */ (v.ticket).id}`]
-                              : [h('span', { class: 'scheme-crumb' }, icon(), h('span', { 'data-project-name': project.id }, project.name))]),
+        : main.kind === 'look-book'
+          ? [projectLink, ' / ', filesLink('shared'), ' / ', 'Look book']
+          : main.kind === 'settings'
+            ? [projectLink, ' / ', 'Settings']
+            : main.kind === 'orders'
+              ? [projectLink, ' / ', 'Orders']
+              : pageRow(main.kind) && !(/** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).own)
+                ? [projectLink, ' / ', settingsLink, ' / ', /** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).crumb ?? /** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).label]
+                : main.kind === 'artifact'
+                  ? [projectLink, ' / ', filesLink('artifacts'), ' / ', /** @type {ArtifactFile} */ (main.artifact).name]
+                  : main.kind === 'releases'
+                    ? [projectLink, ' / ', 'Releases']
+                    : main.kind === 'jobs'
+                      ? [projectLink, ' / ', 'Jobs']
+                      : main.kind === 'chains'
+                        ? [projectLink, ' / ', main.focus ? h('a', { href: `#/p/${project.id}/chains` }, 'Chains') : 'Chains']
+                        : main.kind === 'cabal'
+                          ? [projectLink, ' / ', `Plot of #${main.focus}`]
+                          : main.kind === 'schedules'
+                            ? [projectLink, ' / ', settingsLink, ' / ', main.schedule ? h('a', { href: `#/p/${project.id}/schedules` }, 'Schedules') : 'Schedules']
+                            : main.kind === 'shared'
+                              ? [projectLink, ' / ', filesLink('shared'), ' / ', /** @type {SharedFile} */ (main.file).name]
+                              : v.id !== v.coordinator.id
+                                ? [projectLink, ' / ', `#${/** @type {Ticket} */ (v.ticket).number ?? /** @type {Ticket} */ (v.ticket).id}`]
+                                : [h('span', { class: 'scheme-crumb' }, icon(), h('span', { 'data-project-name': project.id }, project.name))]),
   );
 }
 
@@ -442,27 +445,29 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
       ? homeOverview(narrowHome ? homePanel() : null)
       : main.kind === 'files'
         ? filesView(main.folder)
-        : main.kind === 'settings'
-          ? settingsHome()
-          : main.kind === 'orders'
-            ? settingsHome(true)
-            : pageRow(main.kind) && !(/** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).own)
-              ? pageFn(main.kind)(main)
-              : main.kind === 'releases'
-                ? releasesShell()
-                : main.kind === 'schedules'
-                  ? schedulesPage(projectId, main.schedule)
-                  : main.kind === 'jobs'
-                    ? schedJobsPage(projectId)
-                    : main.kind === 'chains'
-                      ? chainsPage(projectId, main.focus)
-                      : main.kind === 'cabal'
-                        ? cabalPage(projectId, Number(main.focus))
-                        : main.kind === 'artifact'
-                          ? artifactViewer(/** @type {ArtifactFile} */ (main.artifact))
-                          : main.kind === 'shared'
-                            ? sharedViewer(/** @type {NonNullable<typeof main.file>} */ (main.file))
-                            : chatSection(chatId, ticket);
+        : main.kind === 'look-book'
+          ? lookBookPage()
+          : main.kind === 'settings'
+            ? settingsHome()
+            : main.kind === 'orders'
+              ? settingsHome(true)
+              : pageRow(main.kind) && !(/** @type {import('./settings-pages.js').PageRow} */ (pageRow(main.kind)).own)
+                ? pageFn(main.kind)(main)
+                : main.kind === 'releases'
+                  ? releasesShell()
+                  : main.kind === 'schedules'
+                    ? schedulesPage(projectId, main.schedule)
+                    : main.kind === 'jobs'
+                      ? schedJobsPage(projectId)
+                      : main.kind === 'chains'
+                        ? chainsPage(projectId, main.focus)
+                        : main.kind === 'cabal'
+                          ? cabalPage(projectId, Number(main.focus))
+                          : main.kind === 'artifact'
+                            ? artifactViewer(/** @type {ArtifactFile} */ (main.artifact))
+                            : main.kind === 'shared'
+                              ? sharedViewer(/** @type {NonNullable<typeof main.file>} */ (main.file))
+                              : chatSection(chatId, ticket);
 
   // .panels only becomes a box of its own when both panels are collapsed, so their tabs can share
   // one slim sticky column; otherwise the panels sit directly in the grid.

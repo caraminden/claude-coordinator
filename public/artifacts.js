@@ -12,6 +12,7 @@ import { parseMarks } from './ui/marks.js';
 import { lightbox } from './ui/media.js';
 import { optimistic } from './ui/optimistic.js';
 import { renderFiles } from './files.js';
+import { lookBookLink } from './look-book.js';
 import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX } from './frames.js';
 import { loadingLine } from './ui/state.js';
 
@@ -541,7 +542,7 @@ function renderViewerBar() {
   if (at >= 0 && options.length > 1) viewer.stage.append(h('div', { class: 'edge-steps' }, stepLink(t, options, at, -1, 'prev'), stepLink(t, options, at, 1, 'next')));
   viewer.bar.replaceChildren(
     at >= 0 ? '' : h('span', { class: `badge k-${file.kind}` }, fileExt(file.name)),
-    h('div', { class: 'name' }, h('h2', { title: file.display_path }, at >= 0 ? options[at].label : file.name), h('span', { class: 'meta' }, file.missing ? 'not found' : `${formatSize(file.size)} · updated ${ago(file.mtime)}`)),
+    h('div', { class: 'name' }, h('h2', { title: file.display_path }, at >= 0 ? options[at].label : file.name), h('span', { class: 'meta' }, file.missing ? 'not found' : `${formatSize(file.size)} · updated ${ago(file.mtime)}`, bookLink(file, t.id))),
     at >= 0 ? galleryControls(t, options, at) : '',
     a ? pinButton(a) : '',
     file.missing || file.kind !== 'html' ? '' : fullScreenButton(() => viewer?.stage),
@@ -550,6 +551,9 @@ function renderViewerBar() {
     h('button', { type: 'button', class: 'close-view', title: 'Back to the chat', 'aria-label': 'Back to the chat', onclick: leaveViewer }, icon('close')),
   );
 }
+
+/** An art choices page's way to its scheme's look book (#2843). @param {{ kind: string, path: string, missing?: unknown }} file @param {number} [ticket] */
+const bookLink = (file, ticket) => (file.missing || file.kind !== 'html' ? '' : lookBookLink(page().projectId, { path: file.path, ticket }, { before: ' · ' }));
 
 /**
  * A picture option's controls in the bar: ‹ › to the card's other pictures (swapped in place, as a link
@@ -728,7 +732,7 @@ export function renderSharedHead() {
       file.missing ? '' : openButton(src, file, sharedBridge(file)),
       file.missing ? '' : h('a', { class: 'button secondary', href: `${src}&download` }, 'Download'),
     ),
-    h('div', { class: 'meta' }, file.display_path, ' · in the folder every minion and the Taskmaster share', file.missing ? ' · not found' : ` · ${formatSize(file.size)} · updated ${ago(file.mtime)}`, listed?.pinned_at ? ` · pinned by ${listed.pinned_by}` : ''),
+    h('div', { class: 'meta' }, file.display_path, ' · in the folder every minion and the Taskmaster share', file.missing ? ' · not found' : ` · ${formatSize(file.size)} · updated ${ago(file.mtime)}`, listed?.pinned_at ? ` · pinned by ${listed.pinned_by}` : '', bookLink(file)),
   );
 }
 
@@ -875,6 +879,6 @@ export function renderArtifactHead() {
       a.missing ? '' : openButton(rawUrl(a), a, { open: { artifact: a.id }, owner: threadName(a) }),
       a.missing ? '' : h('a', { class: 'button secondary', href: `${rawUrl(a)}&download` }, 'Download'),
     ),
-    h('div', { class: 'meta' }, a.display_path ?? a.path, ' · from ', h('a', { href: threadHref(artifactThread(a)) }, threadName(a)), a.missing ? ' · missing' : ` · ${formatSize(a.size)} · updated ${ago(a.mtime)}`, a.pinned_at ? ` · pinned by ${a.pinned_by}` : ''),
+    h('div', { class: 'meta' }, a.display_path ?? a.path, ' · from ', h('a', { href: threadHref(artifactThread(a)) }, threadName(a)), a.missing ? ' · missing' : ` · ${formatSize(a.size)} · updated ${ago(a.mtime)}`, a.pinned_at ? ` · pinned by ${a.pinned_by}` : '', bookLink(a, a.ticket_id)),
   );
 }

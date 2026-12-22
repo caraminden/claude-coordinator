@@ -105,6 +105,10 @@ export const artifactQueries = {
     else this.db.prepare('DELETE FROM shared_pins WHERE project_id = ? AND path = ?').run(projectId, path);
   },
 
+  /** The pages of a scheme with a pick saved on them (#2843). */
+  artifactPickPages(this: Store, projectId: number): string[] {
+    return (this.db.prepare("SELECT DISTINCT file FROM artifact_data WHERE project_id = ? AND key LIKE 'db/%'").all(projectId) as { file: string }[]).map((r) => r.file);
+  },
   /** What an HTML page saved through the artifact bridge, oldest key first; values still JSON text. */
   artifactData(this: Store, projectId: number, file: string): ArtifactDatum[] {
     return this.db.prepare('SELECT key, value, by, at FROM artifact_data WHERE project_id = ? AND file = ? ORDER BY at, key').all(projectId, file) as unknown as ArtifactDatum[];

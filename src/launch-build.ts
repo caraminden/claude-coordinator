@@ -34,6 +34,7 @@ import { homedir } from 'node:os';
 import { budgetFor, turnLine } from './minion-budget.ts';
 import { isAppTurnsRun } from './schedules.ts';
 import { kitLine, readAgentFilesLater, renderSet, reviewSetLine, withoutGoneAgents } from './review-set.ts';
+import { guideLine } from './look-book.ts';
 import { warmKey } from './turn-keys.ts';
 import { onWorker, type TurnGithub } from './github-link.ts';
 import type { MinionJobs } from './minion-jobs.ts';
@@ -246,6 +247,9 @@ export class TurnLaunches {
         await mkdir(dirname(file), { recursive: true });
         await writeFile(file, text);
       }
+      // The art rules people keep in the shared folder (#2843), once there are any.
+      const shared = this.d.sharedDir(project);
+      if (shared) parts.turn.styleGuide = await guideLine(shared);
       // Its budget (#1114) each turn: what its kind of work usually costs and what it has used.
       const budget = ticket.kind === 'ticket' ? budgetFor(this.d.store, ticket) : null;
       if (budget) parts.turn.budget = [turnLine(budget, this.d.store.ticketCost(ticket.id))];

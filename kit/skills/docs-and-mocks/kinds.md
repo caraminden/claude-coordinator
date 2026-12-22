@@ -23,6 +23,8 @@ People pick between takes, or give each item a verdict.
   uses `ctl.set('*', patch)`.
 - **Item verdicts** (art, foes, names): a grid of items, each a `[data-pick]` element with its art
   and name (all of an item's content inside that element), and `mock.picks({ collection: 'marks', options: ['keep', 'rework', 'cut'] })`.
+  Art rounds go into the scheme's look book by themselves (`mockkit.md`, "Rounds of art"); read the
+  scheme's `style-guide.md` in the shared folder, when there is one, before making a round.
 - **Below the boards:** what every take shares, so no board's note has to repeat it.
 - **The dock** comes by itself: counts and Send.
 - **Critic lines,** when `citadel:critique` judged the takes: each board's note ends with the

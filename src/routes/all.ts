@@ -25,6 +25,7 @@ import { desktopRoutes } from './desktop.ts';
 import { pushRoutes } from './push.ts';
 import { timeLogRoutes } from './time-log.ts';
 import { dayStripsRoutes } from './day-strips.ts';
+import { lookBookRoutes } from './look-book.ts';
 import { cabalRoutes } from './cabals.ts';
 import { unitRoutes } from './units.ts';
 import { contraptionRoutes } from './contraptions.ts';
@@ -46,6 +47,7 @@ export const apiRoutes = [
   ...ticketRoutes,
   ...timeLogRoutes,
   ...dayStripsRoutes,
+  ...lookBookRoutes,
   ...cabalRoutes,
   ...proposalRoutes,
   ...memoryCuratorRoutes,

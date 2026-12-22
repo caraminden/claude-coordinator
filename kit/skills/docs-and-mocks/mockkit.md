@@ -77,6 +77,19 @@ mock.picks({ collection: 'questions', options: ['yes', 'no'], root: document.get
   its button and its picked box, and no mark.
 - Put everything a take shows (heading, blurb, screenshots, captions) inside its `data-pick` element, never loose between elements. The kit boxes that element as one unit with its pick bar at the bottom and turns the whole box the picked choice's tone (green for go, amber for later, red for skip); anything outside it reads as belonging to no take.
 
+## Rounds of art
+
+A page of pieces that each hold their own picture, with a keep and a send-back pick (`keep`, `rework`,
+`cut`, or Love it / Close / No), joins the scheme's look book (Files, "Look book") once someone picks:
+every round by subject, with its picks and notes. For that:
+
+- Write the pieces as plain HTML in the page, not drawn by script, each picture a file beside the page.
+- Subject is the section's `<h2>` ("Airships"); set `data-subject="Airships"` on the section or the item
+  where the heading says something else, and keep a subject's name the same from round to round.
+- `art: true` or `art: false` on the `mock.picks` set overrides the guess.
+
+A person turns a note into a rule there: `style-guide.md` in the shared folder, with its picture.
+
 ## The dock
 
 Comes with the first picks set: counts picks and notes, and **Send picks** posts one

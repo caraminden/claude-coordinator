@@ -1522,9 +1522,8 @@ if (!BOOT_CHECK && !PREVIEW && DATA_DIR === DEFAULT_DATA_DIR)
         claudeBin: config.claudeBin,
         tell: async (text) => {
           const scheme = ownScheme();
-          if (!scheme) throw new Error("no scheme holds this server's code");
-          const { id } = store.getCoordinator(scheme.id) ?? (await ensureCoordinatorFor(app, scheme, null));
-          runner.send(id, APP_NAME, text, [], {}, runner.isRunning(id));
+          if (!scheme || !store.getOverlord(scheme.id)) throw new Error("this server's scheme has no Taskmaster yet");
+          tellHome(scheme.id, text);
         },
       }),
     5 * 60_000,

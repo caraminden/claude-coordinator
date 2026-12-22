@@ -38,6 +38,7 @@ const found = (store: Store, now: number) => runChecks({ db: store.db, dataDir: 
 
 test('behindSince is the oldest release newer than the installed one, up to latest', () => {
   assert.equal(behindSince('2.1.347', releases), NOW - 9 * DAY);
+  assert.equal(behindSince('2.1.348', releases), NOW - DAY);
   assert.equal(behindSince('2.1.354', releases), null);
 });
 

@@ -284,7 +284,7 @@ export function renderProgress() {
   const clocks = est ? h('p', { class: 'step-clocks' }, ...(narrow.matches ? ['This step ', stepClock, ' · plan ', inPlan, ' in, ', left] : ['Whole plan so far: ', inPlan])) : '';
   const queued = queuedCount(view.ticket);
 
-  const bar = h(
+  const fresh = h(
     'button',
     {
       class: 'progress-line',
@@ -317,6 +317,12 @@ export function renderProgress() {
     count ? h('span', { class: `count${running && isCoordinator(view.ticket) && !count.includes('/') ? ' acts' : ''}`, title: count.includes('/') ? `${done} of ${total} steps done` : '' }, count) : '',
     h('span', { class: 'chev' }, view.ui.open ? '▴' : '▾'),
   );
+  // The button stays where it is and only its words change, so a redraw takes no focus or half-made click from it.
+  const bar = /** @type {HTMLElement} */ (progressEl.querySelector(':scope > .progress-line') ?? fresh);
+  if (bar !== fresh && !bar.isEqualNode(fresh)) {
+    bar.setAttribute('aria-expanded', String(view.ui.open));
+    bar.replaceChildren(...fresh.childNodes);
+  }
   // With no plan the meter keeps its room, hidden, so a plan arriving doesn't push the chat (rule 13); while it works, an
   // empty track shows the line before the plan exists (#696).
   // The plan as a track of its steps (#630), the one underway filling against its guess or by the wait; with no step
@@ -346,8 +352,9 @@ export function renderProgress() {
     detail.prepend(...[request, clocks, waitLine, tail].filter(Boolean));
     if (cmds && cmds !== old) detail.append(cmds);
     if (refocus) /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (cmds)?.firstChild).focus({ preventScroll: true });
-    for (const c of [...progressEl.children]) if (c !== detail) c.remove();
-    progressEl.prepend(bar, meter);
+    for (const c of [...progressEl.childNodes]) if (c !== detail && c !== bar) c.remove();
+    if (bar === fresh) progressEl.prepend(bar);
+    bar.after(meter);
     if (detail.parentElement !== progressEl) progressEl.append(detail);
     progressEl.hidden = false;
     drawTimeLog();
@@ -391,7 +398,9 @@ export function renderProgress() {
       !p.tasks.length && !loose.length ? h('p', { class: 'muted empty' }, 'Nothing has run yet.') : '',
     );
   }
-  progressEl.replaceChildren(bar, meter, detail);
+  for (const c of [...progressEl.childNodes]) if (c !== bar) c.remove();
+  if (bar === fresh) progressEl.prepend(bar);
+  bar.after(meter, detail);
   if (detail) detail.scrollTop = scrollTop;
   progressEl.hidden = false;
 }

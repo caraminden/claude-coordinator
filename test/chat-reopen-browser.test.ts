@@ -86,3 +86,20 @@ test('an update to the open minion keeps the header parts it did not change, and
   assert.deepEqual(await page.eval<string[]>(`window.kept.filter((el) => !el.isConnected).map((el) => el.textContent.trim())`), [], 'these were drawn again');
   assert.equal(await page.eval<string>(`document.querySelector('#ticket-head input')?.value`), 'fox');
 });
+
+test('the status line keeps focus while it opens, closes and is updated', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/t/8`, { width: 1280, height: 800 });
+  await waitFor(page, 'the status line, and the composer taking focus', `document.querySelector('#ticket-head .progress-line') && document.activeElement?.tagName === 'TEXTAREA'`);
+  const state = `(() => {
+    const line = document.querySelector('#ticket-head .progress-line');
+    const box = line.parentElement;
+    return [document.activeElement === line, line.getAttribute('aria-expanded'), !!box.querySelector('.progress-detail'), box.querySelectorAll('.progress-line').length, box.children.length];
+  })()`;
+  await page.eval(`(() => { const line = document.querySelector('#ticket-head .progress-line'); line.focus(); line.click(); })()`);
+  assert.deepEqual(await page.eval(state), [true, 'true', true, 1, 3]);
+  await page.eval(`document.querySelector('#ticket-head .progress-line').click()`);
+  assert.deepEqual(await page.eval(state), [true, 'false', false, 1, 2]);
+  await page.eval(`es.onmessage({ data: JSON.stringify({ type: 'ticket', ticket: { ...tickets[1], status: 'error' } }) })`);
+  await waitFor(page, 'the new state', `!/Idle/.test(document.querySelector('#ticket-head .progress-line').textContent)`);
+  assert.deepEqual(await page.eval(state), [true, 'false', false, 1, 2]);
+});

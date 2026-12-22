@@ -202,10 +202,13 @@ test('as shipped, a script reaches no process or socket outside the box, or boxe
   const works = spawnSync(launcher(dir), ['--probe']).status === 0;
   assert.equal(readFileSync(join(dir, 'box-state'), 'utf8'), works ? 'on' : 'off');
   if (!works) return;
-  const path = join(root, 's.sock');
-  const server = createServer((c) => c.end()).listen(path);
+  // By its short name, there and in the script: a socket's path holds 107 bytes.
+  const was = process.cwd();
+  process.chdir(root);
+  const server = createServer((c) => c.end()).listen('s.sock');
+  process.chdir(was);
   await once(server, 'listening');
-  const dial = (d: string) => run(`python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("${path}")'`, d);
+  const dial = (d: string) => run(`cd ${root} && python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("s.sock")'`, d);
   const said = dial(dir);
   server.close();
   assert.match(said.err, /PermissionError/);

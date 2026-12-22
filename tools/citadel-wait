@@ -8,12 +8,23 @@
 # A file or cmd wait a minion's turn typed on its own is handed over to the server once it has run two minutes (at once
 # on a starved box), so the turn can end and give its worker back (#1890, citadel-job): it then exits 75 and says so.
 # CITADEL_WAIT_HANDOVER=0, or a limit under 120 s, keeps it here.
+# A cmd test that is not true yet and printed an error gets it said once: behind a pipe or in "$(…)" an error looks
+# like "not yet", for ever (#2805). Only a notice: many a good test prints errors while it waits.
 # Exits 0 once it is true, 124 after $CITADEL_WAIT_SECONDS (default 590, under the Bash tool's
 # 10-minute cap), 2 on bad usage. Checks every 2 seconds, or every 20 for a test that asks GitHub (#562: one
 # `gh run view` test at 2 s spent over half of a person's 5,000 GitHub API calls an hour).
 set -uo pipefail
 
 say() { echo "citadel-wait: $*" >&2; }
+# Say what the test's last check printed as an error, unless only its numbers changed (a count, a time), three times at most.
+said=- notices=0 error=
+notice() {
+  error=$(head -c 4000 "$errs" | tr -c '[:print:]\n\200-\377' ' ' | grep -a -m 2 '[^[:space:]]' | tr -s ' \n' ' ')
+  error=${error% } error=${error:0:240}
+  [ -n "$error" ] && [ "${error//[0-9]/}" != "$said" ] && [ "$notices" -lt 3 ] || return 0
+  said=${error//[0-9]/} notices=$((notices + 1))
+  say "the test printed an error, so it may never come true: $error"
+}
 usage() { say "usage: citadel-wait pid <pid> | port <n> | file <path> | cmd '<test>'"; exit 2; }
 [ $# -eq 2 ] || usage
 kind=$1 arg=$2
@@ -31,10 +42,16 @@ case $kind in
     what="$arg to exist" ;;
   # Bounded by what's left, so a test that hangs can't outlast the limit.
   # While its wait may be handed over, by the next time that is asked too: a test that takes minutes is one to hand over.
-  cmd) done_yet() {
+  # Its errors go to a file with no name (nothing to clean up); a pipe would wait for whatever the test leaves running.
+  cmd) errs=/dev/null
+    if tmp=$(mktemp 2>/dev/null) && exec 4<>"$tmp"; then errs=/proc/self/fd/4; fi
+    [ -z "$tmp" ] || rm -f "$tmp"
+    done_yet() {
       local most=$((limit - SECONDS)) ask=$((next - SECONDS))
       [ -z "$asks" ] || { [ "$ask" -ge 30 ] || ask=30; [ "$ask" -ge "$most" ] || most=$ask; }
-      [ "$most" -gt 0 ] && timeout "$most" bash -c "$arg" >/dev/null 2>&1
+      [ "$most" -gt 0 ] && timeout "$most" bash -c "$arg" >/dev/null 2>"$errs" 4>&- && return
+      notice
+      return 1
     }
     what="\`$arg\` to succeed"
     if [[ $arg =~ (^|[^[:alnum:]_.-])gh[[:space:]]|api\.github\.com|ci-status ]]; then
@@ -51,7 +68,8 @@ asks= next=0
 case $kind in file|cmd) [ -z "${CLAUDE_PID:-}" ] || [ -z "${COORDINATOR_TOKEN:-}" ] || [ "${CITADEL_WAIT_HANDOVER:-}" = 0 ] || [ "$limit" -lt 120 ] || [ ! -x "$job" ] || asks=1 ;; esac
 until done_yet; do
   if [ "$SECONDS" -ge "$limit" ]; then
-    say "still waiting for $what after ${SECONDS}s; run it again to keep waiting"
+    [ -z "$error" ] || error=" (its test's last error: $error)"
+    say "still waiting for $what after ${SECONDS}s; run it again to keep waiting$error"
     exit 124
   fi
   if [ -n "$asks" ] && [ "$SECONDS" -ge "$next" ]; then

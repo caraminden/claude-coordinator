@@ -260,7 +260,7 @@ export function lookBookPage() {
         );
       }),
     );
-    if (!shown.length) list.append(rounds.length ? h('p', { class: 'muted' }, 'No piece matches.') : emptyCard('No art rounds yet', 'A choices page whose pieces have pictures and Love it / Close / No picks fills this once someone picks.', { mark: '·', hue: 'accent' }));
+    if (!shown.length) list.append(rounds.length ? h('p', { class: 'muted' }, 'No piece matches.') : emptyCard('No art rounds yet', 'This fills once someone picks Love it, Close or No on a choices page of pictures.', { mark: '♥', hue: 'accent' }));
     drawComparing();
   };
 
@@ -365,7 +365,7 @@ export function lookBookPage() {
     tiles,
     guideBox,
     tools,
-    comparing,
     list,
+    comparing,
   );
 }

@@ -216,7 +216,7 @@ export function renderFiles() {
     h('h2', {}, title),
     h('span', { class: 'muted' }, String(shown.length)),
     h('span', { class: 'spacer' }),
-    lookBookLink(/** @type {View} */ (view).projectId, null, { class: 'button secondary' }),
+    lookBookLink(/** @type {View} */ (view).projectId, null, { class: 'button secondary look-files' }),
     h('button', { type: 'button', class: 'upload', onclick: () => /** @type {HTMLElement} */ (document.getElementById('files-picker')).click() }, 'Upload'),
   );
   /** @type {HTMLElement} */ (document.getElementById('files-kinds')).replaceChildren(

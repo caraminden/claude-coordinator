@@ -196,9 +196,14 @@ export async function rounds(store: Store, projectId: number): Promise<Round[]> 
   for (const { page, art } of found) {
     const saved: (typeof out)[number]['saved'] = new Map();
     let at = 0;
+    const asked = new Set<string>(); // answered in a set that isn't art: a question with a picture, not a piece
     for (const row of store.artifactData(projectId, page)) {
       const [, collection, id] = /^db\/([^/]+)\/(.+)$/s.exec(row.key) ?? [];
-      if (!collection || !art.sets.has(collection)) continue;
+      if (!collection) continue;
+      if (!art.sets.has(collection)) {
+        asked.add(id);
+        continue;
+      }
       const v: unknown = JSON.parse(row.value);
       if (!v || typeof v !== 'object') continue;
       const { v: pick, note, by } = v as Record<string, unknown>;
@@ -207,7 +212,8 @@ export async function rounds(store: Store, projectId: number): Promise<Round[]> 
       saved.set(id, mark); // shortcut: two sets on one page that reuse an item id share its mark; key by the set's root if a page ever does
       at = Math.max(at, row.at);
     }
-    if (art.items.some((it) => saved.has(it.id))) out.push({ page, art, at, saved });
+    const items = art.items.filter((it) => saved.has(it.id) || !asked.has(it.id));
+    if (items.some((it) => saved.has(it.id))) out.push({ page, art: { ...art, items }, at, saved });
   }
   out.sort((a, b) => a.at - b.at);
   const names = subjects(out.map((o) => o.art));

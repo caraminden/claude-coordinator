@@ -103,15 +103,24 @@ test('over HTTP: a scheme sees its rounds, a rule lands in the guide once, and a
     const none = store.createProject('No art', null);
     const shared = projectSharedDir(s.data, mine.id);
     mkdirSync(join(shared, 'mockups'), { recursive: true });
-    const put = (name: string, html: string, picks: [string, object, number][]) => {
+    const put = (name: string, html: string, picks: [string, object, number][], collection = 'art') => {
       const file = join(shared, 'mockups', name);
       writeFileSync(file, html);
-      for (const [id, value] of picks) store.writeArtifactData(mine.id, file, [{ key: `db/art/${id}`, value: JSON.stringify(value) }], 'josh');
-      for (const [id, , at] of picks) store.db.prepare('UPDATE artifact_data SET at = ? WHERE file = ? AND key = ?').run(at, file, `db/art/${id}`);
+      for (const [id, value] of picks) store.writeArtifactData(mine.id, file, [{ key: `db/${collection}/${id}`, value: JSON.stringify(value) }], 'josh');
+      for (const [id, , at] of picks) store.db.prepare('UPDATE artifact_data SET at = ? WHERE file = ? AND key = ?').run(at, file, `db/${collection}/${id}`);
       return file;
     };
     writeFileSync(join(shared, 'mockups', 'a1.png'), 'picture one');
-    const one = put('one.html', page('Round one', [['Airships', [item('a1', 'Airship 1'), item('a2', 'Airship 2')]]]), [['a1', { v: 'maybe', by: 'Josh', note: 'They look\nstamped' }, 1_796_000_000_000]]);
+    const asks = page(
+      'Round one',
+      [
+        ['Airships', [item('a1', 'Airship 1'), item('a2', 'Airship 2')]],
+        ['Questions', [item('q', 'Ship the lantern?')]],
+      ],
+      `mock.picks({collection:'art',${LOVE}}); mock.picks({collection:'ask',options:['yes','no']});`,
+    );
+    put('one.html', asks, [['q', { v: 'yes', by: 'Josh' }, 1_795_900_000_000]], 'ask');
+    const one = put('one.html', asks, [['a1', { v: 'maybe', by: 'Josh', note: 'They look\nstamped' }, 1_796_000_000_000]]);
     put('two.html', page('Round two', [['Airships', [item('b1', 'Airship 1')]]]), [['b1', { v: 'pick', by: 'Josh' }, 1_796_100_000_000]]);
     put('ui.html', page('A screen', [['Takes', [item('a', 'A')]]], "mock.picks({collection:'art',options:['pick']})"), [['a', { v: 'pick', by: 'Josh' }, 1_796_200_000_000]]);
 
@@ -120,6 +129,7 @@ test('over HTTP: a scheme sees its rounds, a rule lands in the guide once, and a
       book.rounds.map((r: { title: string }) => r.title),
       ['Round two', 'Round one'],
     );
+    assert.equal(book.rounds[1].pieces.length, 2, 'an answered question is no piece');
     const [p, unpicked] = book.rounds[1].pieces;
     assert.deepEqual([p.tone, p.label, p.note, p.by, p.subject, p.ruled], ['back', 'Close', 'They look\nstamped', 'Josh', 'Airships', false]);
     assert.deepEqual([unpicked.tone, unpicked.src], [null, null], 'a piece nobody marked shows, its missing picture said');

@@ -352,8 +352,9 @@ export async function main(argv: string[], env: Record<string, string | undefine
   let lastText = '';
   let rateLimits: CodexLimits | null = null;
   let usage: CodexParams['tokenUsage'] = undefined;
-  /** The thread's total when this turn began: what the turn used is what has been added since. */
+  /** The thread's total when `usageTurn` began: what that turn used is what has been added since. */
   let before: CodexTokens | null = null;
+  let usageTurn: string | undefined;
   const errors: string[] = [];
   const queue: QueuedLine[] = [];
   const mcpStatus = new Map<string, string>();
@@ -541,10 +542,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
         return;
       }
       case 'thread/tokenUsage/updated':
-        // A resumed thread replays an earlier turn's counts, under that turn's id.
-        if (p.turnId && p.turnId !== turnId) return;
+        // A resumed thread replays an earlier turn's counts under that turn's id, so each id starts its own count.
+        if (!usage || p.turnId !== usageTurn) before = p.tokenUsage?.total && p.tokenUsage.last ? less(p.tokenUsage.total, p.tokenUsage.last) : null;
+        usageTurn = p.turnId;
         usage = p.tokenUsage;
-        if (usage?.total && usage.last) before ??= less(usage.total, usage.last);
         return;
       case 'account/rateLimits/updated':
         return limits(p.rateLimits);
@@ -563,7 +564,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
         busy = false;
         if (stopping) return finish(143);
         if (timedOut) return finish(1); // its result is out already
-        const u = usage?.total && before ? less(usage.total, before) : usage?.last;
+        const counted = usageTurn && turn.id && usageTurn !== turn.id ? undefined : usage;
+        const u = counted?.total && before ? less(counted.total, before) : counted?.last;
         const base = { duration_ms: Date.now() - turnStarted, num_turns: 1, ...(u ? { usage: { input_tokens: u.inputTokens - u.cachedInputTokens, cache_read_input_tokens: u.cachedInputTokens, cache_creation_input_tokens: u.cacheWriteInputTokens ?? 0, output_tokens: u.outputTokens } } : {}) };
         if (turn.status === 'completed') out({ type: 'result', subtype: 'success', is_error: false, result: lastText, ...base });
         else {

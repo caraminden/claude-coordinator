@@ -176,7 +176,6 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     // Two model calls a turn on a thread that had already used 1000 and 500, replayed under its old turn id as a resume does.
     const n = (inputTokens, outputTokens) => ({ inputTokens, cachedInputTokens: 0, outputTokens });
     const count = (turnId, last, total) => note('thread/tokenUsage/updated', { turnId, tokenUsage: { last, total } });
-    note('turn/started', { turn: { id: 'tu' + turns } });
     count('old', n(400, 40), n(1000, 500));
     if (turns === 1) {
       count('tu1', n(100, 10), n(1100, 510));

@@ -1760,11 +1760,12 @@ test('a Claude turn that fails leaves the Codex thread behind: the next Codex tu
 });
 
 test('a cancel while a turn moves to the next account still ends the stream with an error', async () => {
-  const view = places.limitedView;
+  const place = places.place;
   let id = 0;
-  places.limitedView = (uid, n, until) => {
-    turns.cancel(mandate.id, id);
-    return view(uid, n, until);
+  // The retry asks for the next account's place (its fifth argument) just before it sets the turn up there.
+  places.place = (...a: Parameters<typeof place>) => {
+    if ((a as unknown[])[4]) turns.cancel(mandate.id, id);
+    return place(...a);
   };
   caraOn = 1;
   caraSpare = true;
@@ -1776,7 +1777,7 @@ test('a cancel while a turn moves to the next account still ends the stream with
     });
     assert.deepEqual([evs.at(-1)!.event, evs.at(-1)!.data.code], ['error', 'canceled']);
   } finally {
-    places.limitedView = view;
+    places.place = place;
     caraSpare = false;
     caraOn = 1;
   }

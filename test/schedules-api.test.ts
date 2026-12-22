@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
-import { agentToken, bootServer, tempRoot, type Booted } from './helpers.ts';
+import { agentToken, bootServer, mintedAgentToken, tempRoot, type Booted } from './helpers.ts';
 import { agentEnv, mcpAgent } from './mcp-agent.ts';
 import { until } from './wait.ts';
 
@@ -149,6 +149,7 @@ test('the switch for an unanswered card, and Run anyway over one (#2842)', async
   assert.equal((await patch({ over_card: false })).data.over_card, false);
 
   const { data: run } = await call(`/api/projects/${p.id}/tickets`, { method: 'POST', body: { message: 'hi', properties: { type: 'chore' } } });
+  await mintedAgentToken(join(root, 'data'), run.id);
   const asked = await call(`/api/tickets/${run.id}/questions`, { method: 'POST', body: { questions: [{ question: 'Which fix?', options: [{ label: 'One', recommended: true }, { label: 'Two' }] }] }, as: run.id });
   assert.equal(asked.status, 201, JSON.stringify(asked.data));
   // A held slot, as the scheduler leaves it.
@@ -158,7 +159,7 @@ test('the switch for an unanswered card, and Run anyway over one (#2842)', async
   db.close();
   const waits = async () => (await call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id).waits;
   const chat = async () => (await call(`/api/tickets/${run.id}`)).data.ticket.schedule_waits;
-  const line = { schedule: s.id, text: `Waiting for your answer to #${run.number}; the next run starts after it`, starting: false };
+  const line = { schedule: s.id, on: `#${run.number}`, text: `Waiting for your answer to #${run.number}; the next run starts after it`, starting: false };
   assert.deepEqual([await waits(), await chat()], [line, line]);
   assert.equal((await srv.call(`/api/schedules/${s.id}/run`, undefined, 'POST')).status, 200, 'the catch-up sends no body');
   assert.equal((await waits()).starting, false, 'and runs over no card');

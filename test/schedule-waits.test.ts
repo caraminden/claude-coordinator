@@ -73,7 +73,7 @@ test('a due slot waits while the last run has an open card, and runs once it is 
   told.length = 0;
   assert.equal(await slot(), null, 'no minion while the card is open');
   const line = `Waiting for your answer to #${first.number}; the next run starts after it`;
-  assert.deepEqual(waiting(store, now()), { schedule: s.id, text: line, starting: false });
+  assert.deepEqual(waiting(store, now()), { schedule: s.id, on: `#${first.number}`, text: line, starting: false });
   assert.deepEqual(waitingOn(store, first.id), waiting(store, now()), 'its chat says the same');
   assert.ok(told.includes(first.id), 'and is redrawn');
   assert.ok(now().last_skip!.endsWith(line));

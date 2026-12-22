@@ -19,7 +19,7 @@ import { loadingLine } from './ui/state.js';
 /** @typedef {{ name: string, template?: boolean | string, rows: { name: string, template?: unknown }[], state: string, slug: string }} Audit */
 /**
  * A schedule as src/schedules.ts lists it: the fields this page reads.
- * @typedef {ScheduleRow & { name: string, project_id: number, when: string, cron: string, brief: string, type: string, once?: boolean | number, notes?: string, model?: string | null, effort?: string | null, defaults: { model: string, effort: string, from: 'template' | 'table' }, last_error?: string | null, last_run_at?: number | null, last_status?: string, last_state?: string, last_number?: number | null, last_cost?: number, last_skip?: string, over_card?: boolean, waits?: { schedule: number, text: string, starting: boolean } | null, skips14?: number, runs?: ScheduleRun[], trigger_count?: number | null, trigger_kind?: string | null, trigger_so_far?: number, trigger_gap_hours?: number | null, min_minions?: number | null, gate_scope?: string }} Schedule
+ * @typedef {ScheduleRow & { name: string, project_id: number, when: string, cron: string, brief: string, type: string, once?: boolean | number, notes?: string, model?: string | null, effort?: string | null, defaults: { model: string, effort: string, from: 'template' | 'table' }, last_error?: string | null, last_run_at?: number | null, last_status?: string, last_state?: string, last_number?: number | null, last_cost?: number, last_skip?: string, over_card?: boolean, waits?: { schedule: number, on: string, text: string, starting: boolean } | null, skips14?: number, runs?: ScheduleRun[], trigger_count?: number | null, trigger_kind?: string | null, trigger_so_far?: number, trigger_gap_hours?: number | null, min_minions?: number | null, gate_scope?: string }} Schedule
  */
 /** @typedef {{ projectId: number, schedules: Schedule[], audits: Audit[], error?: string }} PageData */
 
@@ -46,13 +46,24 @@ function outcome(status, state) {
   return ['neutral', 'started', 'Its last run started; it has not reported a state'];
 }
 
-/** A schedule's one status: paused, failed to start, its last run's outcome, or new. */
+/** A held run's line; once Run anyway is pressed it stops saying it waits. @param {{ on: string, text: string, starting: boolean }} w */
+const waitsText = (w) => (w.starting ? `The next run starts in a moment and takes in the card on ${w.on}` : w.text);
+
 /**
+ * A schedule's one status: paused, failed to start, its last run's outcome, or new.
  * @param {Schedule} s
  * @returns {[string, string, string]}
  */
 function status(s) {
-  return s.paused ? ['warn', 'Paused', 'It starts nothing until resumed'] : s.last_error ? ['danger', 'Failed', "Its last run didn't start"] : s.waits ? ['warn', s.waits.starting ? 'Starting' : 'Waiting', s.waits.text] : s.last_run_at ? outcome(s.last_status, s.last_state) : ['neutral', 'New', 'It has not run yet'];
+  return s.paused
+    ? ['warn', 'Paused', 'It starts nothing until resumed']
+    : s.last_error
+      ? ['danger', 'Failed', "Its last run didn't start"]
+      : s.waits
+        ? ['warn', s.waits.starting ? 'Starting' : 'Waiting', waitsText(s.waits)]
+        : s.last_run_at
+          ? outcome(s.last_status, s.last_state)
+          : ['neutral', 'New', 'It has not run yet'];
 }
 
 /** @param {string} tone @param {string} word @param {string} [tip] */
@@ -150,7 +161,13 @@ function listRow(s) {
     'a',
     { class: `schedule-item${s.id === current ? ' active' : ''}${s.paused ? ' paused' : ''}`, href: href(s.id), 'data-hue': s.paused || waits ? 'held' : HUE[tone], 'aria-current': s.id === current ? 'page' : null },
     h('span', { class: 'schedule-item-top' }, h('span', { class: 'schedule-item-name' }, s.name), chip(tone, word, tip)),
-    h('span', { class: 'schedule-item-sub' }, s.when === s.cron ? 'Custom times' : s.when, s.trigger_count != null ? `, or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused || waits ? '' : s.waits && !s.waits.starting ? ' · waits for your answer' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
+    h(
+      'span',
+      { class: 'schedule-item-sub' },
+      s.when === s.cron ? 'Custom times' : s.when,
+      s.trigger_count != null ? `, or after ${s.trigger_count} ${s.trigger_kind}` : '',
+      s.paused || waits ? '' : s.waits && !s.waits.starting ? ' · waits for your answer' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))],
+    ),
   );
 }
 
@@ -278,7 +295,7 @@ function schedulePage(s) {
           summary: s.min_minions != null ? [toneChip('warn', `Under ${s.min_minions}`), `minions since its last run${s.gate_scope === 'all' ? ', all schemes' : ''}`] : s.over_card ? [toneChip('ok', 'Always runs'), s.last_skip ?? ''] : [toneChip('info', 'Waits'), 'while its last card is unanswered'],
         },
         gateFields(s),
-        s.last_skip ? h('p', { class: 'look-prose' }, 'Last skip: ', s.last_skip) : '',
+        s.last_skip ? h('p', { class: 'look-prose' }, 'Last skip: ', threadRefs(s.last_skip)) : '',
       )[0],
       settingsRow({ key: `schedule-trigger:${s.id}`, icon: 'chart', hue: 'teal', title: 'Runs early', summary: s.trigger_count != null ? [toneChip('ok', `${s.trigger_so_far ?? 0} of ${s.trigger_count}`), triggerText(s, false)] : [toneChip('held', 'Off'), 'only on its calendar'] }, triggerFields(s))[0],
       settingsRow({ key: `schedule-cat:${s.id}`, icon: 'tag', hue: 'held', title: 'Category', summary: [toneChip('violet', s.category || 'Other'), 'its group in the list'] }, categoryField(s))[0],
@@ -416,7 +433,7 @@ export function onScheduleTicket(t) {
 /**
  * "Waiting for your answer to #12; the next run starts after it", with Run anyway (#2842): on the schedule's page and in
  * the waiting minion's chat. `redraw` draws where it stands. A paused scheme starts nothing, so it has no button there.
- * @param {{ schedule: number, text: string, starting: boolean }} w @param {() => void} redraw
+ * @param {{ schedule: number, on: string, text: string, starting: boolean }} w @param {() => void} redraw
  */
 export function waitsRow(w, redraw) {
   const set = (/** @type {boolean} */ on) => {
@@ -433,7 +450,7 @@ export function waitsRow(w, redraw) {
     },
     'Run anyway',
   );
-  return h('div', { class: 'schedule-waits', role: 'status' }, hueRow({ hue: 'waiting', meta: w.starting ? 'Starting its next run' : pausedScheme(view?.projectId) ? null : go }, threadRefs(w.text)));
+  return h('div', { class: 'schedule-waits', role: 'status' }, hueRow({ hue: 'waiting', meta: w.starting || pausedScheme(view?.projectId) ? null : go }, threadRefs(waitsText(w))));
 }
 
 /**

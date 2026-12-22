@@ -16,12 +16,12 @@ const holders = (store: Pick<Store, 'getTicket'>, cards: EventRow[]) => [...new 
 export const WAITING = 'Waiting for your answer to';
 export const waitLine = (store: Pick<Store, 'getTicket'>, cards: EventRow[]) => `${WAITING} ${holders(store, cards)}; the next run starts after it`;
 
-export type Waiting = { schedule: number; text: string; starting: boolean };
+export type Waiting = { schedule: number; on: string /** whose cards, "#12 and #14" */; text: string; starting: boolean };
 /** A schedule whose slot was held for an answer still owed: its line, and whether Run anyway was pressed (its run starts within half a minute). */
 export function waiting(store: Pick<Store, 'getTicket' | 'openCardsOfRuns'>, s: Schedule): Waiting | null {
   if (s.held_at === null || s.paused || overCard(s) === 1) return null;
   const cards = store.openCardsOfRuns(s.id);
-  return cards.length ? { schedule: s.id, text: waitLine(store, cards), starting: s.over_card === 2 } : null;
+  return cards.length ? { schedule: s.id, on: holders(store, cards), text: waitLine(store, cards), starting: s.over_card === 2 } : null;
 }
 
 /** The schedule whose next run waits for an answer on this run's minion, for the line in its chat; null with none. */

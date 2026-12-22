@@ -18,6 +18,7 @@ export function answerableCard(store: Store, ticketId: number, questionId: unkno
   if (data.settled) throw new HttpError(409, data.settled.into ? `#${data.settled.into}'s card replaced this one: answer that one` : data.settled.dismissed ? `${data.settled.by} dismissed this card` : data.settled.by ? `${data.settled.by} already marked this seen` : 'Claude took this as answered in the chat');
   if (data.doc) throw new HttpError(409, 'This card is answered on its page: open it and press Send there');
   if (data.secret) throw new HttpError(409, 'This card takes a secret: type it into its field and press Save');
+  if (data.steps) throw new HttpError(409, "This card is answered step by step, with Worked and Something's off");
   return { card, data };
 }
 

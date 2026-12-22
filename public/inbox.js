@@ -233,7 +233,7 @@ export function inboxOtherTicket(ticket) {
 
 // What each kind of item asks of you, as a chip on its minion's row.
 /** @type {Record<string, string>} */
-const ASKS = { approval: '✋ Approve', question: '❓ Question', notice: '🔔 Notice', doc: '🗳️ Picks', secret: '🔑 Secret', plan: '📋 Plan', replies: '💬 Reply', mention: '@ Mention', quiet: '💤 Quiet', loop: '⏸ Loop guard', request: '📥 Request' };
+const ASKS = { approval: '✋ Approve', question: '❓ Question', notice: '🔔 Notice', doc: '🗳️ Picks', secret: '🔑 Secret', steps: '🧪 To try', plan: '📋 Plan', replies: '💬 Reply', mention: '@ Mention', quiet: '💤 Quiet', loop: '⏸ Loop guard', request: '📥 Request' };
 const OPEN_KEY = 'cc-inbox-open'; // whether this browser keeps the strip opened
 
 // One strip, kept across scheme pages so it doesn't flicker as they redraw. Made on first use: a module's top-level code must not call into another while they load.
@@ -428,7 +428,7 @@ export function inboxRow(items) {
   /** @type {Map<string, { n: number, why: string, at: number }>} */
   const asks = new Map();
   for (const i of items) {
-    const ask = i.kind === 'spend' ? `💸 Over $${/** @type {NonNullable<InboxItem['card']>} */ (i.card).stage}` : (ASKS[i.card?.notice ? 'notice' : i.card?.doc ? 'doc' : i.card?.secret ? 'secret' : i.kind] ?? i.kind);
+    const ask = i.kind === 'spend' ? `💸 Over $${/** @type {NonNullable<InboxItem['card']>} */ (i.card).stage}` : (ASKS[i.card?.notice ? 'notice' : i.card?.doc ? 'doc' : i.card?.secret ? 'secret' : i.card?.steps ? 'steps' : i.kind] ?? i.kind);
     // The chip's popover says why it's here (#906): the newest of its kind.
     const was = asks.get(ask);
     asks.set(ask, { n: (was?.n ?? 0) + 1, why: was && was.at > i.at ? was.why : askWhy(i, /** @type {ListedTicket} */ (t)), at: Math.max(was?.at ?? 0, i.at) });

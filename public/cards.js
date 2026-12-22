@@ -30,6 +30,7 @@ import { pastedFiles } from './paste.js';
 import { refreshViewerBar, setViewerGallery } from './artifacts.js';
 import { appPathLinks } from './threadrefs.js';
 import { jobRecipe } from './jobs.js';
+import { stepsCard, stepsSaid, unsentSteps } from './steps-card.js';
 
 /**
  * Who Claude speaks as in this chat: the scheme's Taskmaster in its own chat ("The Delve Taskmaster
@@ -58,7 +59,7 @@ export function speakerKind() {
  * when the card was posted.
  */
 /** @param {string} doing @param {{ to?: string }} card @param {{ at?: number }} [opts] */
-function whoLine(doing, card, opts = {}) {
+export function whoLine(doing, card, opts = {}) {
   const verb = card.to ? `${doing} ${card.to === me ? 'you' : card.to}` : doing;
   const wait = h('span', { class: 'to-wait' }, card.to ? ` · waiting on ${card.to === me ? 'you' : card.to}${opts.at ? `, ${ago(opts.at).replace(/ ago$/, '')}` : ''}` : '');
   return {
@@ -255,7 +256,7 @@ function backTo(card) {
  * undoes that if the server refuses. A ship go, a job's go and a kit sync keep their own buttons; a notice has Got it.
  */
 /** @param {number} ticketId @param {DismissCard} card @param {() => void} shut @param {() => boolean | void} reopen */
-function dismissButton(ticketId, card, shut, reopen) {
+export function dismissButton(ticketId, card, shut, reopen) {
   const btn = h('button', { type: 'button', class: 'small secondary dismiss', title: 'Dismiss: this card is no longer relevant' }, 'Dismiss card');
   btn.hidden = !!(card.kind || card.job || card.kitSync || card.notice || card.memory);
   btn.addEventListener('click', () => {
@@ -691,9 +692,10 @@ export function messagesBelow(el) {
 }
 
 /** "Cara picked Tabs ↑" at the bottom of the chat, jumping back up to the card it answered. */
-/** @param {Element} cardEl @param {{ author: string, answer?: { secret?: string, answers: Answer[] } }} data */
+/** @param {Element} cardEl @param {{ author: string, answer?: { secret?: string, steps?: { of: number, off?: number }, answers: Answer[] } }} data */
 export function answerRef(cardEl, data) {
   if (data.answer?.secret) return answerRefButton(cardEl, `${data.author} saved the secret as ${data.answer.secret}`);
+  if (data.answer?.steps) return answerRefButton(cardEl, `${data.author}: ${stepsSaid(data.answer.steps)}`);
   const picks = data.answer?.answers.map((a) => [...a.selected, ...(a.other ? [a.other] : [])].join(', ') || 'nothing, only an attachment').join(' · ');
   return answerRefButton(cardEl, picks == null ? `${data.author} approved the plan` : `${data.author} picked ${picks}`);
 }
@@ -734,13 +736,14 @@ const cardPictures = new Map();
 const planNotes = new Map();
 
 /** Whether a question card still holds picks or pictures nobody has sent: a reload would lose them (#1852). */
-export const unsentCardWork = () => cardPictures.size > 0 || [...cardPicks.values()].some((ps) => ps.some((p) => p.selected.size || p.other.trim()));
+export const unsentCardWork = () => cardPictures.size > 0 || unsentSteps() || [...cardPicks.values()].some((ps) => ps.some((p) => p.selected.size || p.other.trim()));
 
 /** @param {number} ticketId @param {QCard} card @param {{ at?: number }} [opts] */
 export function questionCard(ticketId, card, opts = {}) {
   if (card.notice) return noticeCard(ticketId, card, opts);
   if (card.doc) return docCard(ticketId, card, opts);
   if (card.secret) return secretCard(ticketId, card, opts);
+  if (card.steps) return stepsCard(ticketId, card, opts);
   if (!cardPicks.has(card.id))
     cardPicks.set(
       card.id,

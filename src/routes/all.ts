@@ -7,6 +7,7 @@ import { projectRoutes } from './projects.ts';
 import { cloudHelperRoutes } from './cloud-helpers.ts';
 import { reviewRoutes } from './reviews.ts';
 import { ticketRoutes } from './tickets.ts';
+import { stepRoutes } from './steps.ts';
 import { proposalRoutes } from './proposals.ts';
 import { memoryCuratorRoutes } from './memory-curator.ts';
 import { fileRoutes } from './files.ts';
@@ -46,6 +47,7 @@ export const apiRoutes = [
   ...cloudHelperRoutes,
   ...reviewRoutes,
   ...ticketRoutes,
+  ...stepRoutes,
   ...timeLogRoutes,
   ...dayStripsRoutes,
   ...lookBookRoutes,

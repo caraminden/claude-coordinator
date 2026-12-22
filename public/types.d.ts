@@ -62,7 +62,7 @@ export interface Wait {
 export interface CardLink {
   minion: number | null;
   kind: 'question' | 'plan' | 'approval';
-  what?: 'question' | 'plan' | 'ship' | 'merge' | 'approval' | 'tripwire' | 'secret';
+  what?: 'question' | 'plan' | 'ship' | 'merge' | 'approval' | 'tripwire' | 'secret' | 'steps';
   label: string;
   href: string;
   below?: boolean;
@@ -280,6 +280,32 @@ export interface CardQuestion {
   options?: { label: string; description?: string; recommended?: boolean; why_not?: string; image?: unknown }[];
 }
 
+/** How a step went (src/step-card.ts StepResult). */
+export interface StepResult {
+  by: string;
+  at: number;
+  images?: string[];
+  files?: { name: string }[];
+  note?: string;
+}
+/** One step of a steps card (src/step-card.ts Step). */
+export interface CardStep {
+  title: string;
+  do: string;
+  see: string;
+  image?: string;
+  worked?: StepResult;
+  off?: StepResult;
+}
+/** A steps card's own part (src/step-card.ts Steps). */
+export interface StepsCard {
+  title: string;
+  why: string;
+  unblocks?: number[];
+  changed?: string;
+  list: CardStep[];
+}
+
 /** A question card: the parsed `data` of a `question` event (src/ci-armed.ts postCard). */
 export interface QuestionCard {
   id: string;
@@ -297,6 +323,7 @@ export interface QuestionCard {
   notice?: string;
   doc?: { path: string; title: string };
   secret?: { name: string; scope: string; why?: string };
+  steps?: StepsCard;
   asker?: number;
 }
 

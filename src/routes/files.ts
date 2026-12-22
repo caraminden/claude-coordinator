@@ -361,6 +361,8 @@ const IMAGE_TYPES: { type: string; ext: string; magic: (b: Buffer) => boolean }[
   { type: 'image/gif', ext: '.gif', magic: (b) => b.subarray(0, 4).toString('latin1') === 'GIF8' },
   { type: 'image/webp', ext: '.webp', magic: (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP' },
 ];
+/** The most pictures handed to a turn at once from ones already saved. */
+export const IMAGE_CAP = 8;
 const IMAGE_NAME = /^[0-9a-f]{24}\.(png|jpg|gif|webp)$/;
 
 export function uploadsDir(app: App, ticket: TicketLike): string {
@@ -392,6 +394,9 @@ export async function saveImages(app: App, ticket: TicketLike, raw: unknown): Pr
     }),
   );
 }
+
+/** Pictures saveImages saved earlier in this chat, by name, as a message carries them. */
+export const savedImages = (app: App, ticket: TicketLike, names: string[]) => names.map((name) => ({ name, path: join(uploadsDir(app, ticket), name), mediaType: IMAGE_TYPES.find((t) => name.endsWith(t.ext))!.type }));
 
 /** A thread's attached files: its files folder (COORDINATOR_FILES_DIR), so Claude can read them. */
 export const fileUploadsDir = (app: App, ticket: TicketLike) => join(app.sharedDir(ticket as Ticket), 'uploads');

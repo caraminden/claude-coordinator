@@ -30,6 +30,7 @@ import { asSpeaker, authorKind } from './avatars.js';
 import { clamp, markQueued, messageBody, previewNodes, showTakenBack, strikeNote, unclamp, userBubble } from './bubbles.js';
 import { initSeen, leftText, narrow, phaseRows, progressUi, queuedCount, queuedTitle, renderProgress, scheduleProgress } from './progress-ui.js';
 import { answerRef, answerSummary, approvalCard, loopCard, messagesBelow, planCard, questionCard, settleSpend, speaker, speakerKind, spendCard } from './cards.js';
+import { stepsSaid } from './steps-card.js';
 import { requestCard } from './requestcard.js';
 import { markHeld, refreshBranch, renderTicketHead, unpark } from './thread-head.js';
 import { openLine, startNowLine } from './worker-line.js';
@@ -657,7 +658,17 @@ function drawEvent(event, scroll) {
       else if (data.author !== me) card.el.dataset.at = event.created_at;
     } else if (data.answer) {
       // The card is in history not loaded yet.
-      nodes.push(stamped(h('div', { class: 'msg user answer' }, asSpeaker(h('div', { class: 'who' }, data.author), authorKind(data.author), data.author), data.answer.secret ? h('div', { class: 'answer-lines' }, `→ saved the secret as ${data.answer.secret}`) : answerSummary(data.answer.answers)), event));
+      nodes.push(
+        stamped(
+          h(
+            'div',
+            { class: 'msg user answer' },
+            asSpeaker(h('div', { class: 'who' }, data.author), authorKind(data.author), data.author),
+            data.answer.secret ? h('div', { class: 'answer-lines' }, `→ saved the secret as ${data.answer.secret}`) : data.answer.steps ? h('div', { class: 'answer-lines' }, `→ ${stepsSaid(data.answer.steps)}`) : answerSummary(data.answer.answers),
+          ),
+          event,
+        ),
+      );
     } else {
       const bubble = /** @type {Bubble} */ (
         userBubble(
@@ -735,6 +746,8 @@ function drawEvent(event, scroll) {
     if (card && replyShows(data) && !card.previousElementSibling?.matches('.card-reply')) card.before(cardReply(data.reply, event.ticket_id));
   } else if (event.kind === 'question_more') {
     openView().cards.get(data.id)?.extend(data.questions);
+  } else if (event.kind === 'question_step') {
+    openView().cards.get(data.id)?.markStep?.(data.step, data.mark);
   } else if (event.kind === 'question_result') {
     openView().cards.get(data.id)?.markSettled(data.settled);
   } else if (event.kind === 'strike') {

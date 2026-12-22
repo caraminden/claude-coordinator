@@ -1,6 +1,7 @@
 // Armed for CI (#715): a minion leaves a card or a Taskmaster message to go out once CI passes on the commit it pushed,
 // so "CI passed" starts no turn just to relay it. CI failing, CI on another head or a turn still running falls back to
 // today's wake, with a line saying what wasn't sent. Schemes that land with land.sh run no PR CI, so they can't arm.
+import type { Steps } from './step-card.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -47,6 +48,8 @@ export interface Card {
   notice?: string;
   doc?: { path: string; title: string };
   secret?: { name: string; scope: string; why?: string };
+  /** A test a person does by hand, step by step (#2847). */
+  steps?: Steps;
   asker?: number /** A minion's budget card past 10x (#1672): its Stop stops the turn. */;
   budget?: true /** A start card (#1674): the brief's expected cost; the server acts on its answer. */;
   startCost?: number /** The card of a turn that waits for the computer it is marked for (Build 7 T4): the server acts on its answer. */;
@@ -74,7 +77,7 @@ const short = (sha: string) => sha.slice(0, 7);
 /** Post a question card in a minion's chat, as ask_question does; returns its id and link. */
 export function postCard(app: App, ticket: TicketFields, card: Card): { id: string; href: string } {
   const { runner } = app;
-  const { questions, kind, into, to, notice, doc, secret, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe } = card;
+  const { questions, kind, into, to, notice, doc, secret, steps, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe } = card;
   const id = randomBytes(6).toString('hex');
   const data = {
     id,
@@ -94,12 +97,18 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
     ...(notice ? { notice } : {}),
     ...(doc ? { doc } : {}),
     ...(secret ? { secret } : {}),
+    ...(steps ? { steps } : {}),
     ...(asker ? { asker } : {}),
   };
   const event = runner.emit(ticket.id, 'question', data);
   if (findingsCard('question', data)) replaceOldCards(app, ticket.id);
   runner.broadcastTicket(ticket.id);
-  app.notify(ticket.id, { kind: 'question', questions: notice ? [{ question: notice }] : doc ? [{ question: `Make your picks on “${doc.title}”` }] : secret ? [{ question: `Save a secret as ${secret.name}` }] : questions, eventId: event.id, ...(to ? { to } : {}) });
+  app.notify(ticket.id, {
+    kind: 'question',
+    questions: notice ? [{ question: notice }] : doc ? [{ question: `Make your picks on “${doc.title}”` }] : secret ? [{ question: `Save a secret as ${secret.name}` }] : steps ? [{ question: `To try: ${steps.title} (${steps.list.length} ${steps.list.length === 1 ? 'step' : 'steps'})` }] : questions,
+    eventId: event.id,
+    ...(to ? { to } : {}),
+  });
   return { id, href: cardHref(ticket, event.id) };
 }
 

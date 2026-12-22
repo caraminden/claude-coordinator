@@ -314,12 +314,12 @@ export function rowWhy(t, st, now = Date.now()) {
 /**
  * Why an item is in your Needs you (#906), for its inbox chip's popover: what it is, since when (Pacific) and when it
  * leaves. `item` is src/inbox.ts's; `t` its minion, when this page has it. Every kind the server sends has one (the test).
- * @param {{ at: number, kind: string, card?: { notice?: unknown, doc?: unknown, secret?: unknown, stage?: number, n?: number, text?: string, by?: string, taken?: boolean, claimed?: { name: string } | null, appTitle?: string, title?: string, why?: string } }} item @param {Row | undefined} t @param {number} [now]
+ * @param {{ at: number, kind: string, card?: { notice?: unknown, doc?: unknown, secret?: unknown, steps?: unknown, stage?: number, n?: number, text?: string, by?: string, taken?: boolean, claimed?: { name: string } | null, appTitle?: string, title?: string, why?: string } }} item @param {Row | undefined} t @param {number} [now]
  */
 export function askWhy(item, t, now = Date.now()) {
   const since = pacific(item.at, now);
   const card = item.card ?? {};
-  const what = card.notice ? 'notice' : card.doc ? 'choices page' : card.secret ? 'secret' : item.kind;
+  const what = card.notice ? 'notice' : card.doc ? 'choices page' : card.secret ? 'secret' : card.steps ? 'steps' : item.kind;
   switch (item.kind) {
     case 'approval':
       return `An approval card since ${since}: its turn waits on it. Approvals count even while the minion is sealed.`;
@@ -396,7 +396,7 @@ export function cardChip(cards) {
 
 /** A card's kind as its chip says it: the go card reads "Ship It" (Cara, 2026-11-19: "The Chip and card should say "Ship It""). */
 /** @type {Record<string, string>} */
-const CARD_WORDS = { ship: 'Ship It', merge: 'Merge' };
+const CARD_WORDS = { ship: 'Ship It', merge: 'Merge', steps: 'To try' };
 /** @param {CardLink} c */
 export const cardWord = (c) => CARD_WORDS[String(c.what)] ?? c.what ?? c.kind;
 

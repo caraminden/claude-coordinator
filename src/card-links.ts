@@ -3,6 +3,7 @@
 // tools hand the link out (ask_question, propose_plan, read_ticket), and the link check (link-check.ts)
 // sends back once a reply that mentions a card still waiting on people without linking it, or that links
 // one already answered, settled or dismissed as if it still waited (#531).
+import { type Steps, stepsProgress } from './step-card.ts';
 import { CODE } from './wording.ts';
 
 /** A card still waiting on people, with the link that opens it. */
@@ -50,7 +51,7 @@ const clip = (s: unknown, n = 80) => {
 };
 
 /** What a card asks for: a go to ship (a question card asked with kind merge, or an approval for a `gh pr merge`), a tripwire approval, or its plain kind. People read it as the chip (Cara, 2026-11-19, picked "Ship" on #1020's card). */
-export type CardWhat = 'question' | 'plan' | 'ship' | 'merge' | 'approval' | 'tripwire' | 'secret';
+export type CardWhat = 'question' | 'plan' | 'ship' | 'merge' | 'approval' | 'tripwire' | 'secret' | 'steps';
 
 /** A card's chat event data, the fields read here; unchecked, as it was stored. */
 export interface CardData {
@@ -62,6 +63,7 @@ export interface CardData {
   notice?: unknown;
   doc?: { path?: string; title?: string } | null;
   secret?: { name?: string } | null;
+  steps?: Steps | null;
   questions?: ({ header?: string; question?: string } | null)[];
   tool?: unknown;
   input?: { description?: unknown } | null;
@@ -81,6 +83,7 @@ export function cardWhat(kind: CardLink['kind'], stored: unknown): CardWhat {
   if (data?.kind === 'merge' || (kind === 'approval' && data?.merge)) return 'ship';
   if (kind === 'approval' && data?.tripwire) return 'tripwire';
   if (kind === 'question' && data?.secret) return 'secret';
+  if (kind === 'question' && data?.steps) return 'steps';
   return kind;
 }
 
@@ -91,6 +94,7 @@ export function cardLabel(kind: string, stored: unknown): string {
   if (kind === 'question' && data?.notice) return clip(data.notice);
   if (kind === 'question' && data?.doc) return clip(`picks on “${data.doc.title}”`);
   if (kind === 'question' && data?.secret) return clip(`a secret to save as ${data.secret.name}`);
+  if (kind === 'question' && data?.steps) return `${clip(data.steps.title, 65)} (${stepsProgress(data.steps)})`;
   if (kind === 'question')
     return clip(
       (data?.questions ?? [])
@@ -141,7 +145,7 @@ export function settledHow(kind: string, data: CardData | null | undefined, repl
 }
 
 /** How a card reads in a tool's text: `question card "Layout": [open it](#/p/2/t/394?e=123)`. */
-export const cardText = (c: CardLink) => `${c.what === 'secret' || c.what === 'ship' || c.what === 'merge' ? c.what : c.kind} card${c.to ? ` for ${c.to}` : ''}${c.label ? ` "${c.label}"` : ''}: [open it](${c.href})`;
+export const cardText = (c: CardLink) => `${c.what === 'secret' || c.what === 'steps' || c.what === 'ship' || c.what === 'merge' ? c.what : c.kind} card${c.to ? ` for ${c.to}` : ''}${c.label ? ` "${c.label}"` : ''}: [open it](${c.href})`;
 
 /** "card", "cards", "card's", as a word. */
 const CARD = /(?<![\p{L}\p{N}_-])cards?(?![\p{L}\p{N}_-])/iu;

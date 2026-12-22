@@ -90,6 +90,39 @@ export const ASK_QUESTION = () => ({
   },
 });
 
+// Not in ALWAYS_LOAD: the briefing and self-review skills name it.
+export const ASK_STEPS = {
+  name: 'ask_steps',
+  description:
+    "Ask a person to try something by hand (on their own PC, in a game) as a steps card: one step open at a time, each with Worked and Something's off, and room for screenshots. Use it for a by-hand test of two steps or more, instead of steps typed in chat or a card per step. You are woken once: when every step worked, or right away when something's off.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', maxLength: 120, description: 'What the test answers, e.g. "Does Peek survive alt-tab?"' },
+      why: { type: 'string', maxLength: 500, description: "Why it matters, in a sentence, for someone who hasn't followed the work" },
+      steps: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 12,
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', maxLength: 100, description: 'The step in a few words, shown while it is folded' },
+            do: { type: 'string', maxLength: 2000, description: 'What to do, in markdown, naming the window or page. A command goes in a tagged fenced block (```powershell-admin, ```wsl, …), drawn with Copy' },
+            see: { type: 'string', maxLength: 500, description: 'What should happen if it works, as they would see it' },
+            image: { type: 'string', maxLength: 1000, description: 'Optional picture or video: a path in your working directory or shared folder' },
+          },
+          required: ['title', 'do', 'see'],
+        },
+      },
+      unblocks: { type: 'array', items: { type: 'integer' }, maxItems: 10, description: 'Numbers of the minions that start once this is done; the card says so' },
+      to: DIRECT_TO,
+      continues: { type: 'string', description: "After Something's off: that card's id or link. What worked stays ticked and they carry on from that step. Leave out title, why, unblocks and steps to keep them; steps, if given, replaces the ones from that step on" },
+      changed: { type: 'string', maxLength: 500, description: 'With continues: what you changed since, in a sentence' },
+    },
+  },
+};
+
 export const SETTLE_QUESTION = {
   name: 'settle_question',
   description:
@@ -347,6 +380,10 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
       if (merged)
         return `${warned}Your earlier question card of this turn was still unanswered, so these questions joined it (up to 8 questions in all): people see one card with one Send and answer all of them in one message. Its link is ${href} (the same one; link it, e.g. [the card below](${href}), "below" this turn, "above" later). End your turn now with a short reply; the answers will come as the next message.${starts}`;
       return `${warned}The question card (id ${questionId}) is in ${args.for_everyone === true ? "the Overlord's chat, for everyone" : 'the chat'}${args.to ? ` for ${args.to}` : ''}${href ? `; its link is ${href}. Link every mention of it, in this reply and later ones, e.g. [${args.for_everyone === true ? "the card in the Overlord's chat" : 'the card below'}](${href})${args.for_everyone === true ? '' : ' ("below" this turn, "above" later)'}` : ''}. End your turn now with a short reply; the answers will come as ${args.to ? `a message from ${args.to}` : 'the next message'}.${args.kind ? '' : ' A plain card you ask later this turn, while this one is still unanswered, joins it (up to 8 questions in all), so people see one card with one Send.'}${starts}`;
+    }
+    case 'ask_steps': {
+      const { id: cardId, href } = await call('POST', `/api/tickets/${C().TICKET}/steps`, args);
+      return `The steps card (id ${cardId}) is in the chat${args.to ? ` for ${args.to}` : ''}; its link is ${href}. Link every mention of it, e.g. [the steps below](${href}), and don't repeat the steps in your reply. End your turn now with a short reply: you get one message when every step has worked, or as soon as something's off.`;
     }
     case 'settle_question': {
       const { settled } = await call<{ settled: unknown[] }>('POST', `/api/tickets/${C().TICKET}/settle`, { questionId: args.question_id ?? null });

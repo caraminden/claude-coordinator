@@ -9,18 +9,17 @@ import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs
 import { basename, dirname, join, resolve } from 'node:path';
 import { AGENT_NAME } from './auth.ts';
 import { MSG_DEFAULTS, msgSettings } from './msg-settings.ts';
-import { Relay, loopHolds, LOOP_LIMIT, LOOP_WINDOW_MS } from './minion-relay.ts';
+import { Relay, LOOP_LIMIT, LOOP_WINDOW_MS } from './minion-relay.ts';
 export { LOOP_LIMIT, LOOP_WINDOW_MS };
 import { askerKey, type EventRow, type Project, type Store, type Ticket, type TicketFields, type TicketState, type TurnResult } from './db.ts';
 import { APP_NAME } from './appname.ts';
 import { CompactWatch } from './compactions.ts';
 import type { Claim } from './claims.ts';
 import { Approvals, lines, type Go } from './approvals.ts';
-import { offeredMachineNames } from './turn-tools.ts';
 import type { TurnGithub } from './github-link.ts';
 import type { Ship } from './branch.ts';
 import type { Wait } from './waits.ts';
-import { shipPrepKey, shipPrepRow } from './waits-on.ts';
+import { shipPrepRow } from './waits-on.ts';
 import { releaseEmulatorLease } from './emulator-lease.ts';
 import { track } from './settled.ts';
 import { claudeConfigDir, lastEffortLater, saveSession, validSessionId } from './sessions.ts';
@@ -36,6 +35,7 @@ import { type TurnFolderDeps, writeTurnFolder } from './turn-folder.ts';
 import { TurnRefs } from './turn-refs.ts';
 import { TurnProgress } from './turn-progress.ts';
 import { TurnSpend } from './turn-spend.ts';
+import { type ListRead, minionView, minionViews, type TurnViewDeps } from './turn-view.ts';
 import { PlanUsage } from './plan-usage.ts';
 export { schemeRefs } from './turn-refs.ts';
 import { Lanes } from './lanes.ts';
@@ -45,8 +45,6 @@ import { thrown } from './thrown.ts';
 import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
 import { KillWaves } from './kill-wave.ts';
 import { killedSpend } from './turn-row.ts';
-import { previewKey } from './previews.ts';
-import { readScope } from './read-scope.ts';
 import { accountUsageKey, API_ACCOUNT, usageKey } from './account-pick.ts';
 import { type StartMark, StartingTurns } from './starting-turns.ts';
 import { type TurnPlace } from './claude-link.ts';
@@ -83,18 +81,17 @@ import { GLOBAL_OWNER } from './properties.ts';
 import { KEEPALIVE_TEXT, keepaliveKey, type KeepaliveSeries } from './keepalive.ts';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { waitingOn } from './schedule-cards.ts';
 import { answerPrompt, callOf, CARD_HOLD_MS, cardHeld, cardWait, keptCards, newCalls, noteCalls, repliedPrompt, sameCall, type CardPass, type KeptCard, type TurnCalls } from './card-wait.ts';
 import { longestTool, quietAt, type Activity, type ProcCheck } from './quiet.ts';
 import { planEstimate, planTrack, progressLine, stepInfo } from '../public/progress.js';
 import { readGrunts } from './grunts.ts';
-import { budgetCard, budgetFor, budgetKey, startHoldKey, passed, turnLine } from './minion-budget.ts';
+import { budgetCard, budgetFor, startHoldKey, passed, turnLine } from './minion-budget.ts';
 import { type SpendState } from './spend-alert.ts';
 import { clockTime, parseResetTime } from './pacific.ts';
 import { disabledAuthor, payerInScheme, turnPayer } from './access.ts';
-import { MinionQueue, migrateQueues, queueKey, type OwedResume, type Steer } from './minion-queue.ts';
+import { MinionQueue, migrateQueues, type OwedResume, type Steer } from './minion-queue.ts';
 import { ACCOUNT_ERROR, isNetworkFailure, missedNeeds, outcome, RETRIES, retriesOf, type Outcome, type Retries, type RetryKind, type TurnEnd, notResumed } from './turn-outcome.ts';
-import { KILL_HOLD_MAX_MS, LIMIT_RESUMES, nextLimitResume, Resumes, retryFailedText, retryFailPrompt, type FailResume, type KillResume, type LimitedAccount, type LimitResume, type NetResume, type WaitList } from './resumes.ts';
+import { KILL_HOLD_MAX_MS, nextLimitResume, Resumes, retryFailedText, retryFailPrompt, type FailResume, type KillResume, type LimitedAccount, type LimitResume, type NetResume, type WaitList } from './resumes.ts';
 import type { MinionJobs } from './minion-jobs.ts';
 import { LinePlaces, type OnAccount } from './line-place.ts';
 import { runningTurn, runningTurnOff, START_GRACE_MS, wrapperAlive, wrapperAliveOff, wrapperInProc, type TurnAt } from './running-turn.ts';
@@ -105,8 +102,8 @@ import { Urgent } from './urgent.ts';
 import { realClock, type Clock, type ClockTimer } from './clock.ts';
 import { describeActivity, guessWindow, pushKind, slimEvent } from './stream-events.ts';
 import { type LoadedCommands, type MessageFile, type MessageImage, type QueuedMessage, type Usage } from './turn-messages.ts';
-import { contextKey, windowKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
-import { sleepKey, type Sleep } from './needs.ts';
+import { contextKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
+import { sleepKey } from './needs.ts';
 import { schemePause } from './scheme-pause.ts';
 import { argInProc, claudePidNow } from './wrapper-alive.ts';
 import { TurnCpu } from './turn-cpu.ts';
@@ -1259,30 +1256,9 @@ export class Runner {
     return this.peekQueue(ticketId).some((m) => m.id === eventId);
   }
 
-  /**
-   * view() for a list's rows (#1029): what rows share (the scheme, the waits, the people) is read once, and every
-   * row's properties in one query. Read per row, Citadel's ~1,000 dismissed minions held the server 0.4 s a page load.
-   */
+  /** view() for a list's rows, reading what they share once (src/turn-view.ts). */
   views(tickets: Ticket[]) {
-    // In one read scope (src/read-scope.ts, #1527): what every row reads per minion comes in one query per kind, and what
-    // they all read (the chains, the waits, the people) is read once, so the count stops growing with the list.
-    return readScope(this.store.db, () => {
-      const memo = new Map<string, unknown>();
-      const once = <T>(key: string, read: () => T): T => (memo.has(key) ? memo.get(key) : (memo.set(key, read()), memo.get(key))) as T;
-      const ids = tickets.map((t) => t.id);
-      const properties = this.store.props.forTargets('minion', ids);
-      const open = tickets.filter((t) => t.status !== 'closed');
-      this.store.warmSettings(tickets.flatMap((t) => [queueKey(t.id), previewKey(t.id), contextKey(t.id), windowKey(t.id), freshKey(t.id), sleepKey(t.id), budgetKey(t.id), startHoldKey(t.id), shipPrepKey(t.id)]));
-      this.store.warmTurnTotals(ids);
-      this.store.warmTouches(open);
-      this.store.warmEvents(open.flatMap((t) => this.queue.heldMail(t.id).flatMap((m) => m.id ?? [])));
-      for (const pid of new Set(open.map((t) => t.project_id)))
-        this.store.warmOpenCards(
-          pid,
-          open.filter((t) => t.project_id === pid).map((t) => t.id),
-        );
-      return tickets.map((t) => this.view(t, { once, properties: properties.get(t.id)! }));
-    });
+    return minionViews(this.store, this.queue, (t, list) => this.view(t, list), tickets);
   }
 
   /**
@@ -1361,82 +1337,24 @@ export class Runner {
   onLive: (ticketId: number, live: ReturnType<Runner['live']>) => void = () => {};
 
   /** A ticket as the API shows it: plus queued messages and its task-list steps. */
-  view(ticket: Ticket, list?: { once: <T>(key: string, read: () => T) => T; properties: Record<string, string | number | string[]> }) {
-    const once = list?.once ?? (<T>(_key: string, read: () => T) => read());
-    const project = once(`project:${ticket.project_id}`, () => this.store.getProject(ticket.project_id));
-    const limit = once(LIMIT_RESUMES, () => this.resumes.limit.all()).find((w) => w.ticket === ticket.id) ?? null;
-    const closed = ticket.status === 'closed';
-    // What steps took against their guesses (#571), which both bars scale the guesses by.
-    const ratio = closed ? 1 : once(`ratio:${ticket.project_id}`, () => this.turnProgress.stepRatio(ticket.project_id));
-    const live = this.live(ticket, ratio);
-    this.onLive(ticket.id, live);
-    const { asks, ...shown } = live;
-    const away = shown.worker_wait?.machine;
-    const cards = closed ? [] : this.store.openCardsOf(ticket.id);
-    // Who is still in the scheme and their names, read once per list (#1449).
-    const props = list?.properties ?? this.store.props.forTarget('minion', ticket.id);
-    const user = (id: number) => once(`user:${id}`, () => this.store.getUser(id));
-    const hears = (id: number, pid: number) => once(`hears:${id}:${pid}`, () => this.store.hearsScheme(id, pid, user(id)));
-    const nameOf = (id: number | null) => (id == null ? null : (user(id)?.name ?? null));
+  view(ticket: Ticket, list?: ListRead) {
+    return minionView(this.viewDeps, ticket, list);
+  }
+
+  /** What src/turn-view.ts takes from the Runner, built per call: a reader's stand-in (src/reader.ts) runs no constructor. */
+  private get viewDeps(): TurnViewDeps {
     return {
-      // A wait's held messages stay in the queue (src/minion-queue.ts): they go into its resume.
-      ...ticket,
-      replies: ticket.replies ? (JSON.parse(ticket.replies) as string[]) : [],
-      queued: this.queued(ticket.id),
-      held_ids: [...(this.queue.get(ticket.id).paused ?? []), ...this.queue.heldMail(ticket.id)].flatMap((m) => m.id ?? []),
-      queued_ids: this.queue.msgs(ticket.id).flatMap((m) => m.id ?? []),
-      ...shown,
-      // The status from the live turn and the row together, never the row alone: the row's write waits in the queue
-      // (src/db-writer.ts), so under load this called a minion idle whose turn had already started -- and a turn's
-      // token, minted at that start, is the only one that still works, so anything acting on "idle, nothing queued"
-      // got 401s from it (#1618). Combined here, not in live(), so a reader's own fresh row still has the say once the
-      // turn has ended (its copy of live() is posted on each broadcast, src/reader-live.ts).
-      status: shown.turn_live || (shown.worker_wait && !away) ? 'running' : ticket.status,
-      ...(shown.starting ? { last_activity: 'Starting…' } : {}),
-      ...(shown.machine_away ? { last_activity: shown.machine_away } : {}),
-      // One that waits for the computer it is marked for is stuck outside: blocked, with what it waits for (Build 7 T4).
-      ...(away && !shown.turn_live ? { state: 'blocked' as const, note: `Waiting for ${away.name}: ${away.why}` } : {}),
-      // One whose needs no place has (machine needs N3): blocked, "waits: no machine has cargo", until a place says yes.
-      ...(!away && !shown.turn_live && shown.needs_blocked ? { state: 'blocked' as const, note: shown.needs_blocked } : {}),
-      // Messages the loop guard holds for a person's Continue (#1067), for the row's badge and the chat's held-mail card.
-      loop_hold: closed ? null : (once('loop-holds', () => loopHolds(this.store)).get(ticket.id) ?? null),
-      held_mail: this.heldMail(ticket),
-      // When it resumes by itself after the usage limit, if it waits for that.
-      limit_resume_at: limit?.at ?? null,
-      // With several accounts all limited, each one's reset (#819), for the banner.
-      limit_accounts: limit?.accounts ?? null,
-      // When its oldest question or plan card still waiting on a person was posted.
-      pending_card_at: cards[0]?.created_at ?? null,
-      schedule_waits: cards.length ? waitingOn(this.store, ticket.id) : null, // its schedule's next run waits for its card's answer (#2842)
-      // Its cards waiting on people with the links that open them, for read_ticket and list_tickets (#400).
-      open_cards: this.cardLinks(ticket, false, cards, asks),
-      properties: props,
-      // Who touched it and hasn't left (#919): their Taskmasters hear its updates; the page offers them Leave.
-      touched: ticket.kind === 'ticket' && !closed ? this.store.touchedBy(ticket, props, hears) : [],
-      // Whose its cards are (#1449: the owner's once its assignee left the scheme), as push and Needs you count it; null for anyone's.
-      assignee: ticket.kind === 'ticket' ? nameOf(this.store.minionPerson(ticket, 'assigned', props, hears)) : null,
-      preview: !!this.store.getSetting(previewKey(ticket.id)),
-      // Asleep (#1636): when and who, for the header's Wake, the list's moon and list_tickets; a Taskmaster never sleeps.
-      asleep: closed || ticket.kind !== 'ticket' ? null : this.store.getSetting<Sleep>(sleepKey(ticket.id)),
-      // What its turns have cost so far, at API prices.
-      cost: this.store.ticketCost(ticket.id),
-      // What its kind of work usually costs and its two marks (#1114), for the minion page's "$X of about $Y".
-      budget: ticket.kind === 'ticket' && !closed ? this.turnSpend.budgetView(ticket, list?.properties) : null,
-      // The server login's part of it, the share of its weekly limit the minions list shows (#468 S05-3).
-      host_cost: this.store.ticketCost(ticket.id, true),
-      // Whose Claude plan its last turn ran on (the minion's chip), and what re-reading its context costs a new payer.
-      payer: once(`payer:${ticket.person_id}`, () => this.planUsage.payerView(ticket.person_id, user)),
-      context_tokens: this.store.getSetting<number>(contextKey(ticket.id)),
-      context_window: this.store.getSetting<number>(windowKey(ticket.id)) ?? guessWindow(ticket.model || ticket.last_model),
-      // When its last turn ended, for the composer's cold-wake hint (#413).
-      last_turn_end: this.store.lastTurnEnd(ticket.id),
-      // A Taskmaster's fresh start under way (#406), which hides the chat's Fresh session button.
-      fresh_pending: !!this.store.getSetting<FreshState>(freshKey(ticket.id)),
-      // What "Default" means in the composer: the effort a turn gets when the ticket has none of its own.
-      default_effort: turnSettings({ ...ticket, effort: null }, project ?? { default_effort: '' }).effort,
-      // What the composer's Tools menu offers a minion: the scheme's optional plugin folders (#361), and the machines, server tools and Windows pool it may name (#2351).
-      optional_plugin_dirs: ticket.kind === 'coordinator' ? [] : lines(project?.optional_plugin_dirs),
-      offered_machines: ticket.kind === 'coordinator' ? [] : once(`offered:${ticket.project_id}`, () => offeredMachineNames(this.store, ticket.project_id)),
+      store: this.store,
+      queue: this.queue,
+      resumes: this.resumes,
+      turnProgress: this.turnProgress,
+      turnSpend: this.turnSpend,
+      planUsage: this.planUsage,
+      live: (t, ratio) => this.live(t, ratio),
+      onLive: (id, live) => this.onLive(id, live),
+      queued: (id) => this.queued(id),
+      heldMail: (t) => this.heldMail(t),
+      cardLinks: (...args) => this.cardLinks(...args),
     };
   }
 

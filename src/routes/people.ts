@@ -8,6 +8,7 @@ import { secretName, secretValue, type SecretScope } from '../secrets.ts';
 import { CONTRAPTION_NAME } from '../contraptions.ts';
 import { dropKeptPerson, keptDirs, optOutKey } from '../replay-keep.ts';
 import { thrown } from '../thrown.ts';
+import { joinAct, joinLeft, joinStart, joinView } from '../join-check.ts';
 import { aiUse, setAiUse } from '../ai-use.ts';
 import { AVATAR_MAX_BYTES, avatarsOnKey, avatarsView, dropAvatar, readAvatar, saveAvatar } from '../avatar.ts';
 
@@ -71,7 +72,11 @@ function person(app: App, id: string): User {
 }
 
 /** A scheme's people, each with what Citadel did for them on its GitHub repo (#310). */
-const members = (app: App, projectId: number) => app.store.listMembers(projectId).map((m) => ({ ...m, github: m.owner ? null : app.repoAccess.view(projectId, m.id) }));
+// left: how many join-check lines a member still has (#2802), a count only: which login is missing is theirs.
+const members = (app: App, projectId: number) => {
+  const project = app.store.getProject(projectId)!;
+  return Promise.all(app.store.listMembers(projectId).map(async (m) => ({ ...m, github: m.owner ? null : app.repoAccess.view(projectId, m.id), left: await joinLeft(app, project, app.store.getUser(m.id)!) })));
+};
 
 /** End a person's open streams, so a disabled or removed person stops getting news at once. */
 function dropStreams(app: App, userId: number) {
@@ -630,7 +635,7 @@ export const peopleRoutes: Route[] = [
       send(res, 200, { ...SECURITY_HEADERS, 'Content-Type': pic.type, 'Content-Security-Policy': "sandbox; default-src 'none'", 'Cache-Control': url.searchParams.get('v') === pic.v ? 'private, max-age=31536000, immutable' : 'no-store' }, pic.body);
     },
   },
-  { method: 'GET', path: '/api/projects/:project/members', who: ['person'], handler: ({ res, app, project }) => json(res, 200, members(app, project.id)) },
+  { method: 'GET', path: '/api/projects/:project/members', who: ['person'], handler: async ({ res, app, project }) => json(res, 200, await members(app, project.id)) },
   {
     method: 'POST',
     path: '/api/projects/:project/members',
@@ -639,13 +644,38 @@ export const peopleRoutes: Route[] = [
     async handler({ req, res, app, project }) {
       const user = person(app, String((await readJson(req)).person));
       if (user.disabled_at) throw new HttpError(400, `${user.name} is disabled`);
+      const joining = !app.store.listMembers(project.id).some((m) => m.id === user.id);
       app.store.addMember(project.id, user.id);
+      if (joining) joinStart(app, project, user.id);
       await ownWrites(); // the GitHub invite and the reply read the membership back (#1244)
       app.broadcast({ type: 'project', project: app.store.getProject(project.id) });
       // Adding someone already in tries their GitHub invite again (#310).
       await app.repoAccess.sync(project.id, user.id);
       await ownWrites(); // and the invite it recorded
-      return json(res, 200, members(app, project.id));
+      return json(res, 200, await members(app, project.id));
+    },
+  },
+  // The join checklist (#2802, src/join-check.ts): your own, in a scheme you're in.
+  {
+    method: 'GET',
+    path: '/api/projects/:project/join',
+    who: ['person'],
+    handler: async ({ res, app, project, session }) => json(res, 200, { join: await joinView(app, project, person(app, String(uidOf(session)))) }),
+  },
+  {
+    method: 'POST',
+    path: '/api/projects/:project/join',
+    who: ['person'],
+    async handler({ req, res, app, project, session }) {
+      const uid = uidOf(session);
+      const body = await readJson(req);
+      const apps = (await app.desktop?.feeds.apps(project.id)) ?? [];
+      if (body?.open === true) joinAct(app, project.id, uid, { open: true });
+      else if (body?.dismiss === true) joinAct(app, project.id, uid, { dismiss: true });
+      else if (apps.some((a) => a.app === body?.got)) joinAct(app, project.id, uid, { got: String(body.got) });
+      else throw new HttpError(400, 'Open, dismiss or a downloaded app');
+      await ownWrites(); // the view reads it back
+      return json(res, 200, { join: await joinView(app, project, person(app, String(uid))) });
     },
   },
   {
@@ -659,7 +689,7 @@ export const peopleRoutes: Route[] = [
       const error = await app.repoAccess.remove(project.id, Number(params.person));
       if (error) throw new HttpError(502, `They're out of the scheme, but not off GitHub yet: ${error}`);
       await ownWrites();
-      return json(res, 200, members(app, project.id));
+      return json(res, 200, await members(app, project.id));
     },
   },
 ];

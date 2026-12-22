@@ -8,6 +8,7 @@ import { PLAN_NAMES } from './claudeusage.js';
 import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { ceilingFields, reviewBox } from './ai-use.js';
 import { hideButton } from './hidden.js';
+import { openJoin } from './join-check.js';
 import { meter } from './look.js';
 import { copyText } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
@@ -17,7 +18,7 @@ import { loadingLine } from './ui/state.js';
 /** @import { View } from './types.js' */
 /** @import { ClaudeUsage, MeterWindow, PlanUsage } from './types/usage.js' */
 /** @typedef {{ slug: string, state?: string, error?: string, failed?: boolean, login?: string }} MemberGithub */
-/** @typedef {{ id: number, name: string, login: string, owner: boolean, github?: MemberGithub | null }} Member */
+/** @typedef {{ id: number, name: string, login: string, owner: boolean, left?: number, github?: MemberGithub | null }} Member */
 /** @typedef {{ id: number, name: string, login: string }} Who */
 /** @typedef {{ id: number, name: string, login: string, admin?: boolean, disabled?: boolean, invite_open?: boolean, has_password?: boolean, server_login?: boolean, server_login_owner?: boolean, claude_accounts: number, claude?: string, week?: { utilization: number }, github?: { login: string, failed?: boolean } | null }} Person */
 /** @typedef {Record<string, unknown>} Patch */
@@ -126,7 +127,7 @@ export function membersPage() {
       ...members.map((m) =>
         personRow(
           `m:${m.id}`,
-          { icon: 'user', hue: m.owner ? 'held' : 'accent', title: m.name, summary: m.owner ? `${m.login} · owner` : m.login },
+          { icon: 'user', hue: m.owner ? 'held' : 'accent', title: m.name, summary: `${m.login}${m.owner ? ' · owner' : ''}${m.left ? ` · ${m.left} left` : ''}` },
           githubLine(m) || h('p', { class: 'muted small' }, m.owner ? 'Owns this scheme.' : 'No GitHub push access set up for them here.'),
           owns &&
             !m.owner &&
@@ -185,6 +186,11 @@ export function membersPage() {
         { part: 'hide-scheme', icon: 'eye', hue: 'muted', title: 'Hide this scheme', summary: 'Out of your lists, badges and notifications' },
         settingsHelp('Hiding takes the scheme out of your scheme lists, Needs-you badges and notifications.', 'You stay in it, and its link still opens it.'),
         hideButton(p),
+      )[0],
+      settingsRow(
+        { part: 'join-check', icon: 'check', hue: 'done', title: 'What you need here', summary: 'The join checklist for this scheme' },
+        settingsHelp('Shows what you still need before you can work in this scheme, over your Taskmaster chat.'),
+        h('button', { type: 'button', class: 'secondary small', onclick: () => openJoin(p.id) }, 'Show the checklist'),
       )[0],
     ),
     account?.admin && settingsHelp('To add someone new to Citadel, invite them under People first.'),

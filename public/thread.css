@@ -588,6 +588,13 @@ details.recap-group:not([open]) > summary { margin: 0; }
 .welcome-words p:last-child { margin: 0; }
 .welcome.done { border-color: var(--done); }
 .welcome.done .welcome-sub { color: var(--done); font-weight: 600; }
+/* The join checklist (#2802, public/join-check.js): the welcome's look, with a fix button on a line. */
+.join-check { flex: none; width: 100%; box-sizing: border-box; max-height: 40vh; overflow-y: auto; }
+.join-check .welcome-steps { margin-top: 0.65rem; }
+.join-check .welcome-step { align-items: center; }
+.join-check .welcome-step .welcome-text { flex: 1; }
+.join-check .welcome-step > .button { flex: none; display: inline-flex; align-items: center; min-height: var(--citadel-control-h, 24px); padding: 0 0.7rem; border: 1px solid var(--control-line); border-radius: 6px; color: var(--ink); font-size: 0.9em; text-decoration: none; }
+.join-waiting { margin: 0; padding: 0.35rem 0.7rem; font-size: 0.85em; font-weight: 600; border-bottom: 1px solid var(--line); }
 /* On the no-scheme page it sits over the New scheme card, as wide, one column. */
 #app > .welcome { max-width: 480px; margin: 6vh auto 0; }
 #app > .welcome .welcome-body { grid-template-columns: 1fr; }
@@ -595,7 +602,7 @@ details.recap-group:not([open]) > summary { margin: 0; }
 @media (max-width: 800px) {
   .welcome { margin: 0.4rem 0; padding: 0.6rem 0.7rem; }
   .welcome-body { grid-template-columns: 1fr; }
-  .chat .welcome-step-sub { display: none; } /* on the no-scheme page they say how to get in, so they stay */
+  .chat .welcome:not(.join-check) .welcome-step-sub { display: none; } /* on the no-scheme page they say how to get in, so they stay */
 }
 /* The chat's context meter (#1193): fixed width, tabular numbers, so a changing number moves nothing. */
 .ctx-meter { display: inline-block; flex: none; min-width: 11ch; text-align: right; font-variant-numeric: tabular-nums; font-size: 0.85em; white-space: nowrap; }

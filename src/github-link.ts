@@ -288,7 +288,7 @@ export class GithubLink {
    * The repos a limited link can reach, as GitHub says now: where the App is installed and the person has
    * access. Null when GitHub can't say.
    */
-  private async reach(token: string): Promise<string[] | null> {
+  async reach(token: string): Promise<string[] | null> {
     const get = async (path: string) => {
       const r = await this.fetch(`https://api.github.com${path}`, { signal: AbortSignal.timeout(GITHUB_WAIT_MS), headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'Citadel' } });
       if (!r.ok) throw new Error(`GitHub answered ${r.status}`);

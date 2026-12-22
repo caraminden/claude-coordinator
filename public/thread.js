@@ -22,6 +22,7 @@ import { ultraCard, ultraResult } from './ultrareview.js';
 import { payerLine } from './payer.js';
 import { sideEvent } from './sidethread.js';
 import { selectActions } from './selectact.js';
+import { chatJoin } from './join-check.js';
 import { chatWelcome, refreshWelcome } from './welcome.js';
 import { applyEvent, createProgress, nowDoing, planEstimate, runningFor } from './progress.js';
 import { asSpeaker, authorKind } from './avatars.js';
@@ -376,6 +377,9 @@ export function chatSection(chatId, ticket) {
   form.prepend(h('div', { id: 'chat-waiting', hidden: true }));
   // The board this minion leads, as Overseer of a cabal (public/cabal.js, #2090).
   form.prepend(h('div', { id: 'chat-cabal', hidden: true }));
+  // What this member still needs before working in the scheme (#2802), by the box so a long chat can't hide it.
+  const join = chatJoin(ticket);
+  if (join) form.prepend(join);
   selectActions(log, form);
   // A new person's first-day welcome (#1151), over their Taskmaster's chat only.
   return h('section', { class: 'chat' }, h('div', { class: 'ticket-head', id: 'ticket-head' }), chatWelcome(ticket), log, h('div', { class: 'typing-row' }, openView().typingEl, openView().startNowEl), form);

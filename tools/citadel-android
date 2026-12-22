@@ -210,9 +210,6 @@ up() {
 
 # perigee's side when the emulator is on the desktop (citadel-android-adb.service): the adb server every turn
 # talks to, and the console steps, which reach the console through the tunnel with the token kept here.
-# No scan of the emulator ports: it knocks every second, and through the tunnel each knock on a stopped
-# emulator is a line in perigee's sshd log. `up` points the server at the emulator instead (nudge).
-start_server() { ADB_LOCAL_TRANSPORT_MAX_PORT=$((CONSOLE - 1)) "$ADB" start-server 9>&-; }
 # Once told of an emulator the server redials its port every second after it stops, for ever: the tunnel accepts each
 # try before closing it, which starts adb's 60 tries over (#2873). adb has no word to forget it, so the server is
 # restarted once the phone is gone on two looks running and no step holds the screen. Told: the phone was
@@ -224,17 +221,20 @@ quiet_server() {
   if ! flock -n 9; then gone=0
   elif [ $((++gone)) -ge 2 ]; then
     say "the emulator has stopped: restarting the adb server so it stops dialing it"
-    "$ADB" kill-server 9>&-
-    start_server
-    told='' gone=0 started=$(date +%s)
+    # A kill that failed left the old server dialing: the next look tries again.
+    "$ADB" kill-server 9>&- && "$ADB" start-server 9>&- && told='' gone=0 started=$(date +%s)
   fi
   exec 9>&-
 }
 adb_serve() {
   local told='' gone=0 looks=0 started
   mkdir -p "$dir"
+  # No scan of the emulator ports: it knocks every second, and through the tunnel each knock on a stopped
+  # emulator is a line in perigee's sshd log. `up` points the server at the emulator instead (nudge).
+  # Exported: any adb call here starts a server if it finds none.
+  export ADB_LOCAL_TRANSPORT_MAX_PORT=$((CONSOLE - 1))
   started=$(date +%s)
-  start_server
+  "$ADB" start-server 9>&-
   while port_open "$ADB_PORT"; do
     sleep 1; relay
     [ $((++looks % CHECK)) -ne 0 ] || quiet_server

@@ -526,7 +526,7 @@ test('adb-serve restarts its server once the emulator it saw has stopped, so not
           .split('\n')
           .filter((l) => what.test(l)).length
       : 0;
-  const checks = () => count(/get-state$/);
+  const checks = () => count(/get-state scan<=5553$/);
   const moreChecks = async (n: number) => {
     const from = checks();
     await until(`${n} more looks at the phone`, async () => checks() >= from + n);
@@ -547,6 +547,9 @@ test('adb-serve restarts its server once the emulator it saw has stopped, so not
     assert.equal(count(/^kill-server/), 1);
     await moreChecks(4);
     assert.equal(count(/^kill-server/), 1, 'the new server never heard of the phone, so it is left alone');
+    // An `up` whose phone never came: only the step's mark says the server was told of it.
+    writeFileSync(join(locks, 'android.used'), '');
+    await until('the second restart', async () => count(/^kill-server/) === 2);
     assert.equal(spawnSync('flock', ['-n', join(locks, 'android.lock'), 'true']).status, 0, 'the screen is free');
   } finally {
     rmSync(join(sdk, 'killed'), { force: true });

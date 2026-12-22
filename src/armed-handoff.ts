@@ -148,14 +148,21 @@ function fire(app: App, ticketId: number, armed: Armed, started: string, fallbac
   if (!ticket) return false;
   // Once: only its next hand-off arms again. The ship's start (startHandoff) or a refusal takes the key; a restart before either finds it.
   app.store.setSetting(armedKey(ticketId), { ...armed, firing: true } satisfies Armed);
+  // Gone once the minion was dismissed, handed off anew, or handed back by the new server of a warm handover (wakeCutOff) while the checks ran here.
+  const mine = () => {
+    const now = app.store.getSetting<Armed>(armedKey(ticketId));
+    return !!now?.firing && now.event === armed.event;
+  };
   const failed = (why: string) => {
-    if (!waitingArmed(app, ticketId)) app.store.deleteSetting(armedKey(ticketId)); // not one it armed since
+    if (!mine()) return;
+    app.store.deleteSetting(armedKey(ticketId));
     if (isArmedNote(app.store.getTicket(ticketId)?.note)) app.store.updateTicket(ticketId, { state: null, note: null }, { kind: 'server' });
     fallback(why);
   };
   // Anyone at all, not only a person as for a Ship It press: a Taskmaster's "hold that" or a wake (a turn of its) counts.
   // Not Citadel's own held notes (leaveMail): no one spoke and no turn ran (#2089: CI's hold stopping a proof leaves one).
   const wrote = () => {
+    if (!mine()) return 'it is off already';
     const e = app.store
       .eventsOfKinds(ticketId, ['user_message'], armed.event)
       .map((x) => JSON.parse(x.data) as { author: string; mail?: boolean; note?: boolean })
@@ -165,7 +172,7 @@ function fire(app: App, ticketId: number, armed: Armed, started: string, fallbac
   const ship = () => shipPrepared(app, ticket, armed, { since: armed.event, what: 'you armed it', person: armed.person, by: { kind: 'server' }, still: wrote });
   (async () => {
     let why = await ship();
-    const toLane = armed.when !== 'lane' && why !== null && typeof why !== 'string';
+    const toLane = armed.when !== 'lane' && why !== null && typeof why !== 'string' && mine();
     if (toLane && (holdsLane(app.store.claims, ticket) || takeFreeLane(app, ticket))) why = await ship();
     if (why === null) app.runner.emit(ticketId, 'note', { text: started });
     else if (typeof why === 'string') failed(why);
@@ -180,12 +187,14 @@ export function wakeCutOff(app: App) {
   const { store } = app;
   for (const { key, value } of store.settingsWithPrefix<Armed>(armedKey(0).replace(/0$/, ''))) {
     if (!value.firing) continue;
-    store.deleteSetting(key);
     const id = Number(key.slice(key.lastIndexOf(':') + 1));
     const t = store.getTicket(id);
-    if (!t || t.status === 'closed' || app.landings.hasHandoff(id)) continue; // gone, or its ship did start
-    if (isArmedNote(t.note)) store.updateTicket(id, { state: null, note: null }, { kind: 'server' });
-    app.runner.send(id, APP_NAME, `The server restarted while it was starting your armed hand-off, so it didn't ship. Hand it off again once it's ready.`);
+    // A closed one, or one whose ship did start, is told nothing.
+    if (t && t.status !== 'closed' && !app.landings.hasHandoff(id)) {
+      if (isArmedNote(t.note)) store.updateTicket(id, { state: null, note: null }, { kind: 'server' });
+      app.runner.send(id, APP_NAME, `The server restarted while it was starting your armed hand-off, so it didn't ship. Hand it off again once it's ready.`);
+    }
+    store.deleteSetting(key); // last: a second restart before here wakes it twice, never not at all
   }
 }
 

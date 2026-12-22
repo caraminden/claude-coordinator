@@ -1,7 +1,7 @@
 // The profile model watching the pool (#2542): the model's answer beside the pool's, written only when one moves.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PROFILE } from '../src/job-profile.ts';
+import { PROFILE, SHORT } from '../src/job-profile.ts';
 import { judge, kwinReadings, type PoolWould, PoolWatch, profilesOf, type TraceRow } from '../src/pool-watch.ts';
 import { POOL, type PoolLineJob, type PoolMachineView, type PoolPc, type PoolView } from '../src/runner-pool.ts';
 
@@ -62,6 +62,17 @@ test('judge: a running job past its burst leaves room; a job the pool is startin
   // Started in an earlier look and not yet taken: its answer was written then; it is one of the jobs there now.
   const earlier = [{ ...starting[0], since: NOW - 15_000 }];
   assert.deepEqual(judge(view([lineJob(3, { starting: true, machine: 'cara-desktop', place: 0, why: null })], earlier), [pc()], facts, NOW), []);
+});
+
+test("judge: a short kind's jobs past 105 s count at their spec, not their small booking (#2819)", () => {
+  const ended = Array.from({ length: SHORT.runs }, (_, i) => ({ repo: REPO, name: 'plan', runner: 'pool-m7-l1-1-0', ran_on: 7, trace: null, cores: null, mem_gb: null, started_at: NOW - (i + 2) * 600_000, ended_at: NOW - (i + 2) * 600_000 + 28_000 }));
+  const short = { ...facts, profiles: profilesOf([], new Map(), ended), spec: () => 4 };
+  // Six of them beside the owner's 10 threads: 16 of 25.6 at a thread each, 34 at 4.
+  const would = (since: number) => {
+    const six = [1, 2, 3, 4, 5, 6].map((n) => ({ repo: REPO, scheme: PEEK, name: 'plan', size: 1, measured: null, since, pool: true, starting: false, runner: `pool-m7-l${n}-1-0` }));
+    return judge(view([lineJob(9, { name: 'never' })], six), [pc()], short, NOW)[0].would;
+  };
+  assert.deepEqual([would(NOW - 30_000), would(NOW - 120_000)], [7, null]);
 });
 
 test("judge: two builds the pool starts in one look are judged from before its starts, the model's own first start counted for the second", () => {

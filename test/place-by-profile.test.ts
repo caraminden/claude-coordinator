@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SchedJob } from '../src/books.ts';
-import { CHECK, checkStep, ciOver, type FitJob, type FitPlace, PROFILE, profileOf, riskAt, waitWords, fits } from '../src/job-profile.ts';
+import { CHECK, checkStep, ciOver, type FitJob, type FitPlace, PROFILE, profileOf, riskAt, SHORT, shortProfile, waitWords, fits } from '../src/job-profile.ts';
 import { fitPlaceOf, guestsOf, modelFree, vmsOf } from '../src/pool-fit.ts';
 import { CHECK_KEY, PoolWatch } from '../src/pool-watch.ts';
 import { type PoolPc, place as poolPlace, POOL, RunnerPool } from '../src/runner-pool.ts';
@@ -171,6 +171,21 @@ test("the gate: with the pool's model, a switched-on machine's CI jobs come from
   rows[0].started_at = NOW - 6 * MIN;
   assert.equal(gate.ask([ask('o/peek#4', build)], model).get('o/peek#4'), null);
   assert.match(gate.ask([ask('o/peek#5', build)], model).get('o/peek#5')!, /would pass 90%/);
+});
+
+test("the gate: a short kind's jobs past 105 s count at their spec, not their small booking (#2819)", () => {
+  const place1: WatchPlace = { id: 'm1', type: 'machine', name: 'cara-desktop', owner: 1, os: ['linux'], threads: 32, measured: 6, takes: { ci: { schemes: [PEEK], threads: 32 } } };
+  const short: FitJob = { profile: shortProfile(Array.from({ length: SHORT.runs }, () => ({ ms: 28_000, read: null }))), spec: 4, booked: 1 };
+  // Six of them beside the owner's 10 threads: 16 of 25.6 at a thread each, 34 at 4.
+  const answer = (started_at: number) => {
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => row({ kind: 'ci', key: `o/peek#${n}`, size: 1, started_at }));
+    const gate = new SchedGate({ places: () => [place1], open: () => rows, book: () => {}, now: () => NOW });
+    const model: GateModel = { place: (m) => (m === 1 ? { place: desk({ used: 10 }) } : undefined), job: () => short };
+    const job: FitJob = { profile: null, spec: 4 };
+    return gate.ask([{ kind: 'ci', key: 'o/peek#9', machine: 1, scheme: PEEK, size: 4, since: NOW - MIN, seq: 3, needs: { os: 'linux' }, job }], model).get('o/peek#9');
+  };
+  assert.equal(answer(NOW), null);
+  assert.match(answer(NOW - 2 * MIN)!, /steady/);
 });
 
 test("the pool, end to end: with no switch (#2672), a PC the old booked sizes filled with three jobs starts one build and the other repo's lint, and the line says why the second build waits", () => {

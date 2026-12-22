@@ -107,6 +107,22 @@ test('a short kind that runs long goes back: past 105 s while it runs, by its ow
   assert.deepEqual([fits(desk, six(NOW), four).ok, fits(desk, six(NOW - 2 * MIN), four).ok], [true, false]);
 });
 
+test('six short runs a PC has going leave room for a 4-thread job, and none once they are past 105 s', () => {
+  // The PC's own use is 10 of its 25.6 steady threads: six at 1 thread leave 9.6, six at their 4-thread spec nothing.
+  const starts = (looks: number) => {
+    const w = world(history(10));
+    w.desk.pc = { threads: 32, used: 10 };
+    const running = [1, 2, 3, 4, 5, 6].map((n) => w.plan(n, { status: 'in_progress', runner: `pool-m1-l${n}-j${n}` }));
+    for (let i = 0; i < looks; i++) {
+      w.pool.pass(w.sight(running));
+      w.tick(POOL.pollMs);
+    }
+    w.pool.pass(w.sight([...running, w.j(w.toc, 9, { name: 'never' })]));
+    return w.starts.map((x) => x.job);
+  };
+  assert.deepEqual([starts(2), starts(10)], [[9], []]);
+});
+
 test("a short kind's waiting job holds no PC, however long it waited: the job behind it that fits starts, by both placers", () => {
   // Reads 6 threads; the PC has 4 left on its steady line.
   const short: FitJob = { profile: shortProfile(history(10).map(() => ({ ms: 28_000, read: [6, 0.3] }))), spec: 4, name: 'compliance' };

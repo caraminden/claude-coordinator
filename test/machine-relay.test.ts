@@ -237,6 +237,25 @@ test("an agent from before (#2372) on another PC is kept off and shown on the ca
   assert.equal(relay.view(store.getMachine(box.id)!).copies?.other.host, 'desktop');
 });
 
+test("a ticked folder the agent no longer lists is unticked on its next report, unless the report can't tell (#2793)", () => {
+  const { relay, box, store } = world();
+  const agent = stream();
+  relay.connectAgent(box, agent, { host: 'h', command: '', managed: true });
+  const w = (...names: string[]) => names.map((name) => ({ name, path: `/w/${name}`, tasks: [] }));
+  const report = (body: object) => (relay.setInfo(store.getMachine(box.id)!, { v: 2, ...body }), relay.view(store.getMachine(box.id)!).lend);
+  report({ workspaces: w('a', 'b', 'c') });
+  const lend = { server: null, workspaces: ['a', 'b', 'c'], gpu_off: true as const };
+  relay.setLend(box.id, lend);
+  // A removal whose answer was lost: the next report has no b.
+  assert.deepEqual(report({ workspaces: w('a', 'c') }), { ...lend, workspaces: ['a', 'c'] });
+  assert.deepEqual(agent.sent.at(-1).lend.workspaces, ['a', 'c'], 'its agent hears it');
+  // Still in the config, but its drive is unplugged: the agent names it as a problem.
+  assert.deepEqual(report({ workspaces: w('a'), problems: ['workspace c: /w/c does not exist on this computer'] })!.workspaces, ['a', 'c']);
+  // No folders at all: the config may be missing or half saved, so an agent says when it read it.
+  assert.deepEqual(report({ workspaces: [] })!.workspaces, ['a', 'c']);
+  assert.deepEqual(report({ workspaces: [], config_read: true })!.workspaces, []);
+});
+
 test('the GPU jobs switch (#1175): off, run-gpu is refused before it reaches the machine and a running one is stopped', async () => {
   const { relay, box, store } = world();
   const scheme = store.createProject('scheme', null, null); // id 1, the session's: its GPU jobs role lends it run-gpu (M1)

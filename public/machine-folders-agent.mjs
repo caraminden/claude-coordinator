@@ -635,8 +635,16 @@ export function cloneProblem(out, slug) {
 }
 
 /**
- * Clones a scheme's GitHub repo into cloneParent()/<repo> and adds it as a folder; a clone of that repo already there is
- * added as it is, and one already listed is left alone. git runs with prompts off, so a missing login fails at once
+ * The clones running in this agent, by repo and target. Kept on globalThis: the agent imports this module anew for each
+ * ask (takeModule), so one of its own would never be shared.
+ * @type {Map<string, Promise<{ name: string, path: string, had?: true, adopted?: true }>>}
+ */
+const cloning = (globalThis[Symbol.for('citadel.folder-clones')] ??= new Map());
+
+/**
+ * Clones a scheme's GitHub repo into cloneParent()/<repo> and adds it as a folder; a finished clone of that repo already
+ * there is added as it is, and one already listed is left alone. Asked again while the same clone runs (the link to the
+ * app dropped, #2793), it waits for that one. git runs with prompts off, so a missing login fails at once
  * instead of waiting on a window nobody sees.
  * @returns {Promise<{ name: string, path: string, had?: true, adopted?: true }>}
  */
@@ -644,6 +652,16 @@ export async function cloneFolder(file, ask, { env = process.env, platform = pro
   const slug = githubSlug(ask.url);
   if (!slug || !/^https:\/\//.test(String(ask.url))) throw new Error("That isn't a GitHub repo's https address");
   const target = join(parent, slug.split('/')[1]);
+  const key = `${slug} ${target}`;
+  if (!cloning.has(key))
+    cloning.set(
+      key,
+      cloneInto(file, ask, { slug, target, env, git }).finally(() => cloning.delete(key)),
+    );
+  return cloning.get(key);
+}
+
+async function cloneInto(file, ask, { slug, target, env, git }) {
   let adopted = false;
   if (existsSync(target)) {
     const r = await run(git, ['-C', target, 'remote', 'get-url', 'origin'], { env });
@@ -652,9 +670,12 @@ export async function cloneFolder(file, ask, { env = process.env, platform = pro
     const real = realOrNull(target, env);
     const listed = real && Object.entries(have).find(([, w]) => realOrNull(w?.path, env) === real);
     if (listed) return { name: listed[0], path: target, had: true };
+    // git writes origin before it fetches, and holds index.lock while it checks out: a clone cut off looks like one until then.
+    const head = await run(git, ['-C', target, 'rev-parse', '--verify', 'HEAD'], { env });
+    if (head.code !== 0 || existsSync(join(target, '.git', 'index.lock'))) throw new Error(`${target} is a clone of ${slug} that isn't finished: if git is still running there, wait for it; if not, move or delete that folder. Then try again`);
     adopted = true;
   } else {
-    mkdirSync(parent, { recursive: true });
+    mkdirSync(dirname(target), { recursive: true });
     const r = await run(git, ['clone', '--', String(ask.url), target], { env: { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeout: 20 * 60_000 });
     if (r.code !== 0) throw new Error(cloneProblem(r.out, slug));
   }

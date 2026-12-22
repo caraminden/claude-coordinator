@@ -525,16 +525,24 @@ test('suggestions are git repos in the usual places, leaving out the ones alread
   assert.deepEqual(paths.sort(), [join(home, 'Projects', 'c'), join(home, 'work', 'a')]);
 });
 
-test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and a missing login says so", async () => {
-  const home = dir();
-  const config = join(home, 'agent', 'machine-agent.json');
-  // A stand-in git: its clone makes the folder, as the real one would; with FAKE_GIT_FAIL set it fails as git does with no login.
+/**
+ * A stand-in git: its clone makes the folder, as the real one would, and fails as git does with no login when
+ * FAKE_GIT_FAIL is set. FAKE_GIT_GO: the clone notes itself in <that>.log, then waits for that file.
+ */
+function fakeGit(home: string) {
   const fake = join(home, 'git');
   writeFileSync(
     fake,
-    `#!/bin/sh\nif [ -n "$FAKE_GIT_FAIL" ]; then echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128; fi\nif [ "$3" = remote ]; then echo https://github.com/caraminden/peek-auras.git; exit 0; fi\n[ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 3\nmkdir -p "$4"\n`,
+    `#!/bin/sh\nif [ -n "$FAKE_GIT_FAIL" ]; then echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128; fi\nif [ "$3" = remote ]; then echo https://github.com/caraminden/peek-auras.git; exit 0; fi\n[ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 3\nmkdir -p "$4"\nif [ -n "$FAKE_GIT_GO" ]; then echo "$1" >> "$FAKE_GIT_GO.log"; while [ ! -e "$FAKE_GIT_GO" ]; do sleep 0.05; done; fi\n`,
   );
   chmodSync(fake, 0o755);
+  return fake;
+}
+
+test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and a missing login says so", async () => {
+  const home = dir();
+  const config = join(home, 'agent', 'machine-agent.json');
+  const fake = fakeGit(home);
   const url = 'https://github.com/caraminden/peek-auras.git';
   const got = await cloneFolder(config, { url }, { home, platform: 'linux', git: fake });
   assert.deepEqual(got, { name: 'peek-auras', path: join(home, 'work', 'peek-auras') });
@@ -546,6 +554,14 @@ test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and 
   mkdirSync(there, { recursive: true });
   git(there, 'init', '-q');
   git(there, 'remote', 'add', 'origin', 'git@github.com:caraminden/Mandate.git');
+  // Nothing fetched yet, as a clone that was cut off leaves it: refused, and not listed.
+  await assert.rejects(cloneFolder(config, { url: 'https://github.com/caraminden/mandate.git' }, { home, platform: 'linux' }), /mandate is a clone of caraminden\/mandate that isn't finished/);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(config, 'utf8')).workspaces), ['peek-auras']);
+  git(there, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
+  // Fetched but still being checked out.
+  writeFileSync(join(there, '.git', 'index.lock'), '');
+  await assert.rejects(cloneFolder(config, { url: 'https://github.com/caraminden/mandate.git' }, { home, platform: 'linux' }), /isn't finished/);
+  rmSync(join(there, '.git', 'index.lock'));
   assert.deepEqual(await cloneFolder(config, { url: 'https://github.com/caraminden/mandate.git' }, { home, platform: 'linux' }), { name: 'mandate', path: there, adopted: true });
   // Something else by that name: refused, and left alone.
   mkdirSync(join(home, 'work', 'cantrips'), { recursive: true });
@@ -558,6 +574,23 @@ test("a scheme's repo is cloned into ~/work, one already cloned is adopted, and 
   assert.match(cloneProblem('spawn git ENOENT', 'a/b'), /git isn't installed/);
   assert.equal(githubSlug('https://github.com/A/B.git'), 'a/b');
   assert.equal(githubSlug('https://github.com/a/..'), null, "a name of dots isn't a repo");
+});
+
+test('a clone asked again while the first one runs waits for it and gets its answer, even from a freshly downloaded module', async () => {
+  const home = dir();
+  const config = join(home, 'agent', 'machine-agent.json');
+  const go = join(home, 'go');
+  const opts = { home, platform: 'linux' as const, git: fakeGit(home), env: { ...process.env, FAKE_GIT_GO: go } };
+  const url = 'https://github.com/caraminden/peek-auras.git';
+  const first = cloneFolder(config, { url }, opts);
+  await until('the first clone to run', () => existsSync(`${go}.log`));
+  // The agent imports the module anew for each ask (takeModule).
+  const again: { cloneFolder: typeof cloneFolder } = await import(`../public/machine-folders-agent.mjs?at=${Date.now()}`);
+  const second = again.cloneFolder(config, { url }, opts);
+  writeFileSync(go, '');
+  const want = { name: 'peek-auras', path: join(home, 'work', 'peek-auras') };
+  assert.deepEqual(await Promise.all([first, second]), [want, want]);
+  assert.equal(readFileSync(`${go}.log`, 'utf8'), 'clone\n', 'git ran once');
 });
 
 test("an agent from before #2468 adds folders but isn't sent task edits", () => {
@@ -579,10 +612,10 @@ test("an ask waits for its own machine's answer, and fails when the agent isn't 
   assert.deepEqual(await refused, { ok: false, error: 'There is no folder "x"' });
   const gone = edits.ask(1, { op: 'suggest' });
   edits.dropped(1);
-  assert.deepEqual(await gone, { ok: false, error: "the machine's agent disconnected" });
-  assert.deepEqual(await edits.ask(1, { op: 'add', path: '/p' }, 20), { ok: false, error: "the machine's agent didn't answer within 0 seconds" });
+  assert.deepEqual(await gone, { ok: false, error: "the machine's agent disconnected", lost: true });
+  assert.deepEqual(await edits.ask(1, { op: 'add', path: '/p' }, 20), { ok: false, error: "the machine's agent didn't answer within 0 seconds", lost: true });
   online = false;
-  assert.deepEqual(await edits.ask(1, { op: 'add', path: '/p' }), { ok: false, error: "the machine's agent isn't connected" });
+  assert.deepEqual(await edits.ask(1, { op: 'add', path: '/p' }), { ok: false, error: "the machine's agent isn't connected", lost: true });
 });
 
 type Row = { id: number; name: string; workspaces: { name: string; path: string }[]; lend: { workspaces: string[] } | null; folders_here: boolean; tasks_here?: boolean; screenshots?: boolean; folder_clone: { state: string; repo: string; error: string | null } | null; managed: boolean | null };
@@ -748,6 +781,7 @@ test('its owner adds, clones and takes out folders from the page; the agent writ
   mkdirSync(there, { recursive: true });
   git(there, 'init', '-q');
   git(there, 'remote', 'add', 'origin', 'https://github.com/caraminden/peek-auras.git');
+  git(there, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
   const offered = await call(`/api/machines/${machine.id}/folders/suggest`);
   assert.deepEqual(
     offered.schemes.map((x: { repo: string }) => x.repo),

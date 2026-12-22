@@ -3,6 +3,7 @@
 // minions never reach these (people only).
 import { managesMachine } from '../access.ts';
 import type { Machine } from '../db.ts';
+import { handListed } from '../folder-asks.ts';
 import type { FolderAsk, TaskHint } from '../machine-folders.ts';
 import { HttpError, json, readJson, type Ctx, type Route } from '../http.ts';
 import { repoSlug } from '../repo-slug.ts';
@@ -174,6 +175,7 @@ export const machineFolderRoutes: Route[] = [
       if (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 40)) throw new HttpError(400, 'name must be text of at most 40 characters');
       const a = await ctx.app.machines.folderEdits.ask(machine.id, { op: 'add', path: body.path.trim(), ...(body.name?.trim() ? { name: body.name.trim() } : {}) });
       if (!a.ok) throw refused(a);
+      if (a.name) handListed(ctx.app, machine.id, a.name);
       return json(ctx.res, 200, { name: a.name, path: a.path, machine: ctx.app.machines.view(ctx.app.store.getMachine(machine.id)!) });
     },
   },

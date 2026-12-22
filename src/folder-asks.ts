@@ -92,6 +92,28 @@ const askKey = (machine: number, scheme: number) => `${machine}:${scheme}`;
 const read = (app: Pick<App, 'store'>) => app.store.getSetting<Record<string, FolderAsk>>(KEY) ?? {};
 const write = (app: Pick<App, 'store'>, all: Record<string, FolderAsk>) => (Object.keys(all).length ? app.store.setSetting(KEY, all) : app.store.deleteSetting(KEY));
 
+/**
+ * The adds Citadel began and hasn't finished, by askKey: the folders listed on that machine when it began (#2793). The
+ * ask itself is dropped when an add fails, so this is what tells the next try that a folder now listed is Citadel's own
+ * to finish, and not one its owner listed by hand. An add that failed before #2793 has no entry: its folder counts as its owner's.
+ */
+const ADDS = 'folder_adds';
+const begun = (app: Pick<App, 'store'>) => app.store.getSetting<Record<string, string[]>>(ADDS) ?? {};
+const setBegun = (app: Pick<App, 'store'>, k: string, listed: string[] | null) => {
+  const { [k]: was, ...rest } = begun(app);
+  const all = listed ? { ...rest, [k]: listed } : rest;
+  if (Object.keys(all).length) app.store.setSetting(ADDS, all);
+  else if (was) app.store.deleteSetting(ADDS);
+};
+
+/**
+ * Its owner added this folder by its path on the page: no add Citadel began there may take it for its own.
+ * shortcut: a folder written into machine-agent.json by hand after a clone's answer was lost still looks like Citadel's, and gets the tasks it lacks.
+ */
+export function handListed(app: Pick<App, 'store'>, machineId: number, name: string) {
+  for (const [k, listed] of Object.entries(begun(app))) if (k.startsWith(`${machineId}:`)) setBegun(app, k, [...listed, name]);
+}
+
 const page = (projectId: number, machine: string) => `#/p/${projectId}/machines/${machine}`;
 
 /**
@@ -168,6 +190,7 @@ function finish(app: App, k: string, text: string, skipCardChat = false) {
 /**
  * The card's Approve, once the route has checked who clicked: clone, the standard tasks, the tick. Runs behind the click
  * (a clone can take minutes); the waiting minions hear from check() once the folder shows up, or from here why it didn't.
+ * What a failed or lost try began is finished by the next card's Approve (ADDS).
  * shortcut: a restart mid-clone loses its failure (a success still shows up in folderCheck), so those minions hear nothing; keep the clone's word in the ask if that bites.
  */
 export async function addFolder(app: App, fa: FolderCard): Promise<void> {
@@ -175,14 +198,38 @@ export async function addFolder(app: App, fa: FolderCard): Promise<void> {
   const k = askKey(fa.id, fa.scheme.id);
   const fail = (why: string) => finish(app, k, `Citadel couldn't add ${fa.scheme.name}'s folder on ${fa.name}: ${why}. Asking for the Windows tools again sends its owner a new card.`);
   try {
+    const before = app.store.getMachine(fa.id);
+    const now = before && machines.view(before);
+    const prior = begun(app)[k];
+    // Only while its agent has said what it lists: an empty list from one that is offline would make every folder Citadel's.
+    if (!prior && now?.tasks_here)
+      setBegun(
+        app,
+        k,
+        now.workspaces.map((w) => w.name),
+      );
     const a = await machines.folderEdits.clone(fa.id, fa.scheme.name, fa.repo);
-    if (!a.ok) return fail(a.error);
+    if (!a.ok) {
+      // The agent's own no: nothing of Citadel's is there. Without its word, the clone may yet finish.
+      if (!a.lost) setBegun(app, k, null);
+      return fail(a.error);
+    }
     const name = a.name!;
-    // Added by hand already (or listed under another path's name): kept as it is, only ticked.
-    if (!a.had) {
+    // It wasn't listed until now, so it is Citadel's to finish, whatever fails next.
+    if (!a.had)
+      setBegun(
+        app,
+        k,
+        (begun(app)[k] ?? []).filter((n) => n !== name),
+      );
+    // Listed by hand (or under another path's name): kept as it is, only ticked. One an earlier try of Citadel's listed gets the tasks it lacks.
+    const ours = !a.had || (!!prior && !begun(app)[k]?.includes(name));
+    if (ours) {
       const machine = app.store.getMachine(fa.id);
-      const siblings = machine ? machines.view(machine).workspaces.filter((w) => w.name !== name) : [];
-      for (const t of standardTasks(siblings)) {
+      const folders = machine ? machines.view(machine).workspaces : [];
+      const has = folders.find((w) => w.name === name)?.tasks ?? [];
+      for (const t of standardTasks(folders.filter((w) => w.name !== name))) {
+        if (has.some((h) => h.name === t.task)) continue;
         const r = await machines.folderEdits.ask(fa.id, { op: 'task', name, task: t.task, run: t.run, about: t.about, args: true, screen: t.screen });
         if (!r.ok) return fail(`the folder ${name} is there, but its ${t.task} task wasn't added: ${r.error}`);
       }
@@ -191,6 +238,7 @@ export async function addFolder(app: App, fa: FolderCard): Promise<void> {
     if (!machine) return fail('the machine was removed');
     const lend = machines.view(machine).lend ?? { server: null, workspaces: [] };
     if (!lend.workspaces.includes(name)) machines.setLend(fa.id, { ...lend, workspaces: [...lend.workspaces, name] });
+    setBegun(app, k, null);
     machines.folderEdits.changed();
   } catch (err) {
     fail(thrown(err).message ?? 'it failed');
@@ -207,6 +255,10 @@ export function folderRejected(app: App, fa: FolderCard, by: string) {
  * card settles if nobody answered it, and every minion that asked is told.
  */
 export function folderCheck(app: App) {
+  for (const k of Object.keys(begun(app))) {
+    const [machine, scheme] = k.split(':').map(Number);
+    if (!app.store.getMachine(machine!) || !app.store.getProject(scheme!)) setBegun(app, k, null);
+  }
   for (const [k, ask] of Object.entries(read(app))) {
     const machine = app.store.getMachine(ask.machine);
     const project = app.store.getProject(ask.scheme);

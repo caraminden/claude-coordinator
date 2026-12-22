@@ -27,7 +27,7 @@ import { thrown } from './thrown.ts';
 import { asData } from './quote.ts';
 import type { WorkerJoin } from './worker-join.ts';
 import type { RoleSetups } from './role-setup.ts';
-import { FolderEdits, foldersHere, tasksHere } from './machine-folders.ts';
+import { FolderEdits, foldersHere, stillTicked, tasksHere } from './machine-folders.ts';
 import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, setPaused } from './machine-pause.ts';
@@ -1086,7 +1086,7 @@ export class MachineRelay {
   }
 
   /** The agent says what it offers: its servers, and the workspaces in its config. False if it isn't connected. */
-  setInfo(machine: Machine, body: { v?: unknown; found?: unknown; servers?: unknown; workspaces?: unknown; problems?: unknown; jobs?: unknown; known_jobs?: unknown; known_builds?: unknown; programs?: unknown; config_file?: unknown; screenshots?: unknown; report?: unknown }): boolean {
+  setInfo(machine: Machine, body: { v?: unknown; found?: unknown; servers?: unknown; workspaces?: unknown; problems?: unknown; jobs?: unknown; known_jobs?: unknown; known_builds?: unknown; programs?: unknown; config_file?: unknown; config_read?: unknown; screenshots?: unknown; report?: unknown }): boolean {
     const agent = this.agents.get(machine.id);
     // A runner agent posts no info: it offers no MCP server or workspaces.
     if (!agent) return false;
@@ -1125,6 +1125,9 @@ export class MachineRelay {
           ...(prev?.worker ? { worker: true as const } : {}),
         };
         this.store.updateMachine(machine.id, { lend: JSON.stringify(lend) });
+      } else {
+        const workspaces = stillTicked(prev.workspaces, agent, body.config_read === true);
+        if (workspaces.length < prev.workspaces.length) this.store.updateMachine(machine.id, { lend: JSON.stringify({ ...prev, workspaces }) });
       }
       this.sendLend(machine.id);
     }

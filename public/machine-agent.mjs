@@ -188,7 +188,7 @@ export function loadConfig(file, env = process.env) {
     workspaces.set(name, { name, path, read, gitSync, tasks });
   }
   loadPrograms(raw?.programs, programs, problems, env);
-  return { workspaces, servers, problems, screenLock, screenshots, jobs: raw?.jobs === undefined ? null : loadJobs(raw.jobs, problems, env), programs };
+  return { read: true, workspaces, servers, problems, screenLock, screenshots, jobs: raw?.jobs === undefined ? null : loadJobs(raw.jobs, problems, env), programs };
 }
 
 // ---------- host programs (Build 7 T8, src/host-reach.ts) ----------
@@ -779,7 +779,7 @@ export class WorkspaceHost {
   }
 
   reload() {
-    ({ workspaces: this.all, servers: this.servers, problems: this.problems, screenLock: this.screenLock, screenshots: this.screenshots, jobs: this.jobsBlock, programs: this.programs } = loadConfig(this.configFile, this.env));
+    ({ read: this.configRead = false, workspaces: this.all, servers: this.servers, problems: this.problems, screenLock: this.screenLock, screenshots: this.screenshots, jobs: this.jobsBlock, programs: this.programs } = loadConfig(this.configFile, this.env));
   }
 
   /** The workspaces minions get: every tool reads these, so one that isn't lent is not there for them. */
@@ -799,6 +799,8 @@ export class WorkspaceHost {
       programs: [...this.programs.values()].map((p) => ({ name: p.name, path: p.path, about: p.about, args: p.args })),
       screenshots: this.screenshots,
       config_file: this.configFile,
+      // False when the file is missing or isn't JSON: its folders aren't gone, they can't be told (#2793).
+      config_read: this.configRead,
       problems: this.problems,
     };
   }

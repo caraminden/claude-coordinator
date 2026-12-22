@@ -56,7 +56,7 @@ export interface MachineConfig {
   screen_lock?: string | null;
   hand: string[];
 }
-export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean; config?: MachineConfig } | { ok: false; error: string };
+export type FolderAnswer = { ok: true; name?: string; path?: string; paths?: string[]; had?: boolean; adopted?: boolean; config?: MachineConfig } | { ok: false; error: string /** No word from the agent (it went, or took too long): what was asked may be done there. */; lost?: true };
 
 /** A clone that is running or failed, for the machine's row: it shows there until the folder arrives or the next try. */
 export interface FolderClone {
@@ -131,6 +131,17 @@ export function cleanAnswer(body: Record<string, unknown>): FolderAnswer {
   return { ok: true, name: text(body.name, 40), path: text(body.path, 500), ...(paths ? { paths } : {}), ...(body.had === true ? { had: true } : {}), ...(body.adopted === true ? { adopted: true } : {}), ...(isObject(body.config) ? { config: cleanConfig(body.config)! } : {}) };
 }
 
+/**
+ * The ticked folders still in the agent's config, by its report (#2793: a removal whose answer was lost, or one taken out
+ * by hand, left its tick behind). A tick stays when the report can't tell: the folder is there but the agent couldn't use
+ * it (it says so in `problems`: an unplugged drive), or it lists no folders and didn't say it read its config (an agent
+ * from before config_read, a missing file, or one half saved).
+ */
+export function stillTicked(ticked: string[], agent: { workspaces: readonly { name: string }[]; problems: readonly string[] }, configRead: boolean): string[] {
+  if (!agent.workspaces.length && !configRead) return ticked;
+  return ticked.filter((n) => agent.workspaces.some((w) => w.name === n) || agent.problems.some((p) => p.startsWith(`workspace ${n}:`)));
+}
+
 /** Asks sent to machines' agents and waiting for their word (POST /api/machines/folder-done), by id; and each machine's clone. */
 export class FolderEdits {
   private waiting = new Map<string, { machineId: number; done: (a: FolderAnswer) => void; timer: NodeJS.Timeout }>();
@@ -163,10 +174,10 @@ export class FolderEdits {
   ask(machineId: number, msg: Omit<FolderAsk, 'id'>, ms = msg.op === 'clone' ? CLONE_MS : EDIT_MS): Promise<FolderAnswer> {
     const id = randomBytes(8).toString('hex');
     return new Promise((done) => {
-      const timer = setTimeout(() => this.settle(id, { ok: false, error: `the machine's agent didn't answer within ${Math.round(ms / 1000)} seconds` }), ms);
+      const timer = setTimeout(() => this.settle(id, { ok: false, error: `the machine's agent didn't answer within ${Math.round(ms / 1000)} seconds`, lost: true }), ms);
       timer.unref?.();
       this.waiting.set(id, { machineId, done, timer });
-      if (!this.send(machineId, { id, ...msg })) this.settle(id, { ok: false, error: "the machine's agent isn't connected" });
+      if (!this.send(machineId, { id, ...msg })) this.settle(id, { ok: false, error: "the machine's agent isn't connected", lost: true });
     });
   }
 
@@ -180,7 +191,7 @@ export class FolderEdits {
 
   /** Its agent went: what waits on it fails now (a clone may still finish there, and shows up when it connects again). */
   dropped(machineId: number) {
-    for (const [id, w] of this.waiting) if (w.machineId === machineId) this.settle(id, { ok: false, error: "the machine's agent disconnected" });
+    for (const [id, w] of this.waiting) if (w.machineId === machineId) this.settle(id, { ok: false, error: "the machine's agent disconnected", lost: true });
   }
 
   private settle(id: string, a: FolderAnswer) {

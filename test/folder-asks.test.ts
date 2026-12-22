@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { addFolder, folderCheck, folderNeeded, folderRejected, noFolder, schemeFolder, standardTasks, type FolderCard } from '../src/folder-asks.ts';
+import { addFolder, folderCheck, folderNeeded, folderRejected, handListed, noFolder, schemeFolder, standardTasks, type FolderCard } from '../src/folder-asks.ts';
 import type { FolderAnswer, FolderAsk } from '../src/machine-folders.ts';
 import type { Lend } from '../src/machines.ts';
 import { tempRoot } from './helpers.ts';
@@ -87,7 +87,13 @@ function world(repoUrl: string | null = peek.repo_url) {
   const told: [number, string][] = [];
   const asked: Omit<FolderAsk, 'id'>[] = [];
   const notified: unknown[] = [];
-  const state = { lend: { server: null, workspaces: ['other'] } as Lend, workspaces: [{ name: 'other', path: 'C:\\work\\other', tasks: [] as { name: string; run: string[]; about: string; args: boolean }[] }], online: true, cloneAnswer: { ok: true, name: 'peek-auras', path: 'C:\\work\\peek-auras' } as FolderAnswer };
+  const state = {
+    lend: { server: null, workspaces: ['other'] } as Lend,
+    workspaces: [{ name: 'other', path: 'C:\\work\\other', tasks: [] as { name: string; run: string[]; about: string; args: boolean }[] }],
+    online: true,
+    cloneAnswer: { ok: true, name: 'peek-auras', path: 'C:\\work\\peek-auras' } as FolderAnswer,
+    taskAnswer: { ok: true } as FolderAnswer,
+  };
   const machines = {
     view: () => ({ workspaces: state.workspaces, lend: state.lend, tasks_here: true }),
     isOnline: () => state.online,
@@ -96,7 +102,7 @@ function world(repoUrl: string | null = peek.repo_url) {
     folderEdits: {
       clones: new Map(),
       clone: async (_id: number, _scheme: string, slug: string) => (asked.push({ op: 'clone', url: slug }), state.cloneAnswer),
-      ask: async (_id: number, msg: Omit<FolderAsk, 'id'>): Promise<FolderAnswer> => (asked.push(msg), { ok: true }),
+      ask: async (_id: number, msg: Omit<FolderAsk, 'id'>): Promise<FolderAnswer> => (asked.push(msg), state.taskAnswer),
       changed: () => {},
     },
   };
@@ -167,6 +173,69 @@ test('a folder already there, added by hand, is ticked as it is: no task is writ
     ['clone'],
   );
   assert.deepEqual(w.state.lend.workspaces, ['other', 'peek']);
+});
+
+/** The next card's Approve, once an add failed: what was asked of the agent this time. */
+async function retry(w: ReturnType<typeof world>) {
+  w.asked.length = 0;
+  folderNeeded(w.app, w.machine.id, w.project.id, w.b.id);
+  await addFolder(w.app, w.cards(w.b).at(-1).folderAdd);
+  return w.asked.map((x) => x.task ?? x.op);
+}
+const LISTED = { ok: true, name: 'peek-auras', path: 'C:\\work\\peek-auras', had: true } as const;
+
+test("an add Citadel began whose task step failed gets its missing tasks on the next card's Approve; a task already there is left alone", async () => {
+  const w = world();
+  w.state.taskAnswer = { ok: false, error: "the machine's agent disconnected", lost: true };
+  folderNeeded(w.app, w.machine.id, w.project.id, w.a.id);
+  await addFolder(w.app, w.cards(w.a)[0].folderAdd);
+  assert.match(w.told[0]![1], /its run task wasn't added/);
+  assert.deepEqual(w.state.lend.workspaces, ['other'], 'not lent half done');
+
+  // Its run task did reach the file: only the answer was lost.
+  w.state.workspaces.push({ name: 'peek-auras', path: 'C:\\work\\peek-auras', tasks: [{ name: 'run', run: ['pwsh'], about: '', args: true }] });
+  w.state.cloneAnswer = LISTED;
+  w.state.taskAnswer = { ok: true };
+  folderCheck(w.app);
+  assert.deepEqual(await retry(w), ['clone', 'build']);
+  assert.deepEqual(w.state.lend.workspaces, ['other', 'peek-auras']);
+
+  // Finished, so forgotten: taken out and listed by hand later, it is its owner's.
+  w.state.lend = { server: null, workspaces: ['other'] };
+  assert.deepEqual(await retry(w), ['clone']);
+});
+
+test("a clone whose answer was lost is still Citadel's add; one its owner listed by hand, before or since, never is", async () => {
+  const lost = async (before: (w: ReturnType<typeof world>) => void, since: (w: ReturnType<typeof world>) => void = () => {}) => {
+    const w = world();
+    before(w);
+    w.state.cloneAnswer = { ok: false, error: "the machine's agent disconnected", lost: true };
+    folderNeeded(w.app, w.machine.id, w.project.id, w.a.id);
+    await addFolder(w.app, w.cards(w.a)[0].folderAdd);
+    since(w);
+    w.state.cloneAnswer = LISTED;
+    return retry(w);
+  };
+  const list = (w: ReturnType<typeof world>) => w.state.workspaces.push({ name: 'peek-auras', path: 'C:\\work\\peek-auras', tasks: [] });
+  assert.deepEqual(await lost(() => {}, list), ['clone', 'run', 'build']);
+  assert.deepEqual(await lost(list), ['clone'], 'listed by hand before the first try');
+  assert.deepEqual(
+    await lost(
+      () => {},
+      (w) => (list(w), handListed(w.app, w.machine.id, 'peek-auras')),
+    ),
+    ['clone'],
+    'added by its path on the page since',
+  );
+});
+
+test('after a clone the agent refused, a folder its owner then listed by hand gets no tasks', async () => {
+  const w = world();
+  w.state.cloneAnswer = { ok: false, error: 'This computer has no GitHub login that can read caraminden/peek-auras' };
+  folderNeeded(w.app, w.machine.id, w.project.id, w.a.id);
+  await addFolder(w.app, w.cards(w.a)[0].folderAdd);
+  w.state.cloneAnswer = LISTED;
+  assert.deepEqual(await retry(w), ['clone']);
 });
 
 test('a folder added on the page while the card waits settles the card and tells the minion', () => {

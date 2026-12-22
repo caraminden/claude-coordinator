@@ -9,8 +9,8 @@
 .look-round { margin: 0.75rem 0 0.4rem; color: var(--muted); font-size: 0.9em; overflow-wrap: anywhere; }
 .look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; align-items: start; }
 .look-card { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-.look-card[data-tone=loved] { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
-.look-card[data-tone=back] { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.look-card[data-tone=loved] { border-color: color-mix(in srgb, var(--done) 55%, var(--line)); }
+.look-card[data-tone=back] { border-color: color-mix(in srgb, var(--waiting-tint) 55%, var(--line)); }
 .look-card p { margin: 0; }
 .look-pic { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: var(--bg); overflow: hidden; cursor: zoom-in; }
 .look-pic :is(img, video) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }

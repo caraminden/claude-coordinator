@@ -177,6 +177,7 @@ test('here, a red that goes green still waits for the newest deploy to run clean
   green();
   at.newest = clock.now;
   assert.match(h.view(id)!.line, /red on main/);
+  assert.equal(h.view(id)!.watched, true, 'the page names the watch here only');
   const proving = h.check(id)!;
   assert.match(proving.why, /newest deploy is proving itself/);
   assert.equal(proving.ends, 'at 12:50 PM PST if it runs clean');

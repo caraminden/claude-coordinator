@@ -780,6 +780,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
         const chip = { healthy: toneChip('ok', 'Healthy'), held: toneChip('warn', 'On hold'), asking: toneChip('info', 'Still asking') };
         if (hold) line.replaceChildren(chip[hold.state], ` ${hold.line}`);
         else line.remove();
+        if (hold?.watched) mount.querySelector('.hue-rows')?.append(hueRow({ hue: 'waiting' }, 'Errors, stalls or failed turns are up after a deploy, until its fix has run clean for 20 minutes'));
         if (hold && hold.state !== 'healthy' && line.isConnected) mount.closest('.settings-row')?.querySelector('.settings-row-sum')?.prepend(chip[hold.state].cloneNode(true));
       },
       () => line.replaceChildren("Couldn't read how ships are now. The Releases page shows a hold."),
@@ -820,7 +821,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
                 h(
                   'div',
                   { class: 'hue-rows' },
-                  ['Tests have been red on main for 30 minutes', 'A deploy failed or was rolled back', "GitHub can't be read", "Citadel's own scheme: errors, stalls or failed turns are up after a deploy, until its fix has run clean for 20 minutes"].map((t) => hueRow({ hue: 'waiting' }, t)),
+                  ['Tests have been red on main for 30 minutes', 'A deploy failed or was rolled back', "GitHub can't be read"].map((t) => hueRow({ hue: 'waiting' }, t)),
                 ),
                 h('p', { class: 'look-prose' }, 'Then they ship by themselves, in order. Ship now on the ', h('a', { href: `#/p/${p.id}/releases/${p.id}` }, 'Releases page'), ' skips the wait.'),
                 h('h4', { class: 'look-prose' }, 'High-risk changes that always ask'),

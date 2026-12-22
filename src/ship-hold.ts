@@ -192,11 +192,13 @@ export class ShipHolds {
   }
 
   /** What the Releases page and Minion rules say of a scheme; null when its high-risk ships always ask. */
-  view(projectId: number): { state: 'healthy' | 'held' | 'asking'; line: string } | null {
+  /** `watched`: its deploys' errors, stalls and failed turns count too (the scheme whose code this server runs). */
+  view(projectId: number): { state: 'healthy' | 'held' | 'asking'; line: string; watched?: true } | null {
     if (this.d.store.getProject(projectId)?.go_from !== 'auto') return null;
-    if (!new LastGreen(this.d.store).get(projectId)) return { state: 'asking', line: 'Still asking: no passing test run on main is on record yet. It starts by itself at the first one.' };
+    const watched = this.d.server(projectId) ? { watched: true as const } : {};
+    if (!new LastGreen(this.d.store).get(projectId)) return { ...watched, state: 'asking', line: 'Still asking: no passing test run on main is on record yet. It starts by itself at the first one.' };
     const hold = this.d.store.getSetting<Hold>(holdKey(projectId));
-    return hold ? { state: 'held', line: holdLine(hold, this.now()) } : { state: 'healthy', line: 'Healthy: tests pass on main and deploys work.' };
+    return hold ? { ...watched, state: 'held', line: holdLine(hold, this.now()) } : { ...watched, state: 'healthy', line: 'Healthy: tests pass on main and deploys work.' };
   }
 
   /** Once, when the release that brings it has settled: every scheme that asked on high risk moves to `auto`, and hears what changed. */

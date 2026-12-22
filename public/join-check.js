@@ -140,7 +140,7 @@ function draw(pid) {
     h(
       'div',
       { class: 'welcome-head' },
-      h('div', { class: 'welcome-title' }, h('h3', {}, j.lines.length ? `Before you work in ${name}` : `Waiting on you in ${name}`), h('span', { class: 'welcome-sub muted' }, j.done ? "You're set. This panel goes away now." : j.lines.length ? `${left} left` : `${j.waiting.length} to fix`)),
+      h('div', { class: 'welcome-title' }, h('h3', {}, j.lines.length ? `Before you work in ${name}` : `Waiting on you in ${name}`), h('span', { class: 'welcome-sub muted' }, j.done ? "You're set. This panel goes away now." : toneChip('warn', j.lines.length ? `${left} left` : `${j.waiting.length} to fix`))),
       fold,
       close,
     ),

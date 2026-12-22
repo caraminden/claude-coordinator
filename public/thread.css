@@ -597,6 +597,8 @@ details.recap-group:not([open]) > summary { margin: 0; }
 @media (max-width: 800px) {
   .join-check .welcome-step { flex-wrap: wrap; }
   .join-check .welcome-step .welcome-text { flex: 1 0 calc(100% - 18px - 0.6rem); }
+  .join-check { max-height: 60vh; }
+  .join-check .welcome-step.ticked .welcome-step-sub { display: none; }
   .join-check .welcome-step > :is(.button, .state-chip) { margin-left: calc(18px + 0.6rem); }
 }
 .join-waiting { margin: 0; padding: 0.35rem 0.7rem; font-size: 0.85em; font-weight: 600; border-bottom: 1px solid var(--line); }

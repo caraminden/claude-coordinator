@@ -73,6 +73,7 @@ const task = async (name) => {
   return r.text;
 };
 
+const began = Date.now();
 const kept = spawn('powershell.exe', [...ps.slice(1), form, '-Title', 'KeptForm'], { stdio: 'ignore', windowsHide: true });
 let bad = [];
 try {
@@ -98,7 +99,11 @@ try {
     })()}`,
   );
   // Whatever the sweep left of this proof's own windows, so the proof leaves the screen as it found it.
-  spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-Process charmap, notepad -EA SilentlyContinue | Stop-Process -Force; Get-CimInstance Win32_Process -Filter "name=\'cmd.exe\'" | ? CommandLine -match LeftConsole | % { Stop-Process -Id $_.ProcessId -Force }']);
+  spawnSync('powershell.exe', [
+    '-NoProfile',
+    '-Command',
+    `Get-Process charmap, notepad -EA SilentlyContinue | ? StartTime -gt ([DateTimeOffset]::FromUnixTimeMilliseconds(${began}).LocalDateTime) | Stop-Process -Force; Get-CimInstance Win32_Process -Filter "name='cmd.exe'" | ? CommandLine -match LeftConsole | % { Stop-Process -Id $_.ProcessId -Force }`,
+  ]);
   rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
 console.log(bad.length ? `\nFAILED: ${bad.join('; ')}` : '\nPROVEN: the next task started clean, and the window from before is still there.');

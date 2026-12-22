@@ -8,7 +8,7 @@ import { after, test } from 'node:test';
 import { APPROVAL_TOOL, TASKMASTER_APPROVAL_TOOL, Approvals, cleanPluginDirs, cleanPluginPicks, cleanRules, cleanWorkflows, permissionArgs, pluginDirArgs, turnPluginDirs, unsettledCards } from '../src/approvals.ts';
 import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
-import { bootServer, mintedAgentToken, tempRoot, testPins, until } from './helpers.ts';
+import { bootServer, mintedAgentToken, tempRoot, testPins, turnSaved, until } from './helpers.ts';
 import { agentEnv, mcpAgent, type McpResult, type McpTool } from './mcp-agent.ts';
 import { json } from './typed.ts';
 
@@ -405,7 +405,7 @@ test('through the route, a call Claude Code only misread is allowed with no card
       const created = (await srv.call(`/api/projects/${project.id}/tickets`, { message: 'fix the price' })).data;
       const t = created.ticket ?? created;
       const minion = { Authorization: `Bearer ${await mintedAgentToken(srv.data, t.id)}`, 'Content-Type': 'application/json' };
-      await until('the turn', async () => (await fetch(`${srv.base}/api/tickets/${t.id}/approvals?id=x`, { headers: minion })).ok);
+      await until('the saved turn', () => turnSaved(srv.data, t.id));
       const ask = async (command: string) => json<{ id?: string; refused?: string; allowed?: true }>(await fetch(`${srv.base}/api/tickets/${t.id}/approvals`, { method: 'POST', headers: minion, body: JSON.stringify({ tool_name: 'Bash', input: { command, description: 'Fix the price and check the file' } }) }));
       const script = "python3 - <<'E'\nfront.price = `$${newPrice}`;\nE\nnode --check y.js";
       assert.deepEqual(await ask(script), { allowed: true });

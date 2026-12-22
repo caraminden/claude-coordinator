@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store, type Ticket } from '../src/db.ts';
-import { Pusher, type PushTrigger, desktopId, encryptPayload, loadVapidKeys, notificationFor, validSubscription, vapidJwt } from '../src/push.ts';
+import { Pusher, type PushTrigger, desktopId, encryptPayload, loadVapidKeys, notificationFor, postPush, validSubscription, vapidJwt } from '../src/push.ts';
+import { NOTICE } from '../src/machine-notices.ts';
 import { GLOBAL_OWNER } from '../src/properties.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'push-'));
@@ -404,4 +405,24 @@ test("a desktop app's device hears through its page, never a push service, and i
   assert.equal(store.listPushSubscriptions().length, 2);
   assert.equal(desktopId('5f0c2a7e-1b9d-4c1e-9a3f-2d6b8e7c4a10'), '5f0c2a7e-1b9d-4c1e-9a3f-2d6b8e7c4a10');
   for (const bad of ['', 'https://push.example/x', '../5f0c2a7e', 5]) assert.equal(desktopId(bad), null);
+});
+
+test('every tag shape gives a Topic header a push service takes (RFC 8030: at most 32 URL-safe characters)', async () => {
+  const sub = browser('https://push.example/topic');
+  const keys = loadVapidKeys(root);
+  const topic = async (tag: string) => {
+    let header = '';
+    const fakeFetch = (async (_url: string, init: { headers: Record<string, string> }) => {
+      header = init.headers.Topic;
+      return new Response('', { status: 201 });
+    }) as unknown as typeof fetch;
+    await postPush(sub, { title: 't', body: 'b', tag, url: '/c/' }, keys, 'https://app.example', fakeFetch);
+    return header;
+  };
+  const machine = Object.keys(NOTICE.graceMs).map((kind) => `machine:${Number.MAX_SAFE_INTEGER}:${kind}`);
+  for (const tag of ['thread-1', 'citadel-watchdog', 'unit-drift', 'machine:4:away', ...machine]) assert.match(await topic(tag), /^[A-Za-z0-9_-]{1,32}$/, tag);
+  assert.equal(await topic('thread-1'), 'thread-1', 'a valid tag is its own topic');
+  // One machine's notices of different kinds don't replace each other.
+  const own = Object.keys(NOTICE.graceMs).map((kind) => `machine:123456:${kind}`);
+  assert.equal(new Set(await Promise.all(own.map(topic))).size, own.length);
 });

@@ -271,8 +271,9 @@ export function postPush(sub: Pick<PushSubscriptionRow, 'endpoint' | 'p256dh' | 
       'Content-Type': 'application/octet-stream',
       TTL: String(TTL_SECONDS),
       Urgency: 'high',
-      // The push service keeps only the newest undelivered message per topic (thread).
-      Topic: msg.tag,
+      // The push service keeps only the newest undelivered message per topic (thread). RFC 8030 allows 32
+      // URL-safe characters, and a service may refuse the whole push over any other (`machine:4:away`).
+      Topic: msg.tag.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 32),
     },
     body,
     signal: AbortSignal.timeout(15_000),

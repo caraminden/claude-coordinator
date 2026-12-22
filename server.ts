@@ -426,12 +426,13 @@ if (warmed) {
   warmed.reader.db.close();
 }
 // Task lists a changed public/progress.js outdated (#2806): the handover's, or replayed now, beside the rest of the boot.
-const plansRebuilt = BOOT_CHECK
-  ? Promise.resolve([])
-  : Promise.resolve(warmed?.plans ?? rebuildPlans(store)).catch((err) => {
-      console.error('Rebuilding the task lists failed, so each is rebuilt when first shown:', err);
-      return [];
-    });
+const plansRebuilt =
+  BOOT_CHECK && !PREVIEW
+    ? Promise.resolve([])
+    : Promise.resolve(warmed?.plans ?? rebuildPlans(store)).catch((err) => {
+        console.error('Rebuilding the task lists failed, so each is rebuilt when first shown:', err);
+        return [];
+      });
 // First in line for a core (#1561): on live by default, off in dev copies and tests unless the realtime_priority setting is true.
 if (!BOOT_CHECK) startRealtime({ enabled: () => store.getSetting<boolean>('realtime_priority') ?? DATA_DIR === DEFAULT_DATA_DIR });
 // Writes on a worker of their own: the first after a checkpoint fsyncs the WAL's header, held up to 14.3 s (#795).

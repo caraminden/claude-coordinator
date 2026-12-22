@@ -306,14 +306,14 @@ ci_gate() {
     success) rm -f "$state/ci-down"; say "CI passed on $short in $((SECONDS - started))s ($ci_url)" ;;
     failure)
       # Red only when tests ran: a failed setup, or a runner gone (no failed step, #1864), says nothing about this commit.
-      ci_step=$(ci_fact api "repos/$ci_slug/actions/runs/$ci_id/jobs?per_page=100" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // (if (.jobs | length) == 0 then "no jobs" else "no failed step" end)') || {
+      ci_step=$(ci_fact api "repos/$ci_slug/actions/runs/$ci_id/jobs?per_page=100" --jq 'if .jobs == [] then "no jobs" else [.jobs[] | select(.conclusion | . != "success" and . != "skipped") | [.steps[]? | select(.conclusion == "failure").name][0]] | sort_by(. == "Windows ports left behind", . == null)[0] // "no failed step" end') || {
         why="GitHub didn't say which step of the red CI run failed ($ci_url)$(ci_said), so it isn't known whether its tests are red"; return 2; }
       [ "$ci_step" != 'no failed step' ] || { ci_lost=1; return 1; }
       [ "$ci_step" != 'no jobs' ] || return 1 # a workflow file GitHub can't run, not a lost runner
       # A skewed clock (#900) lasts hours: the note spares the next landings a run each.
       [ "$ci_step" != "$CI_CLOCK_STEP" ] || { why="runner clock: the CI runner's clock stayed skewed for 2 min, so no test ran ($ci_url); a systemd-timesyncd in a WSL distro on Cara's desktop must be masked (tools/ci-runner/README.md)"; ci_down; return 2; }
       [ "$ci_step" != "$CI_BURN_STEP" ] || { burn_red=1; return 1; } # the ship's own red (#1443)
-      # It runs only after a green suite and measures the PC (LB6); main's daily run still goes red on it.
+      # Sorted last: no half red or lost (#2839). It measures the PC (LB6); main's daily run still goes red on it.
       if [ "$ci_step" = "$CI_PORTS_STEP" ]; then
         say "CI's full suite passed on $short, and then its check of the PC's own ports went red (\"$CI_PORTS_STEP\"), which says nothing about this ship: it counts as green ($ci_url). WSL is leaking Windows ports again: tools/ci-runner/README.md"
         retro_log "CI ports red · $branch · counted as green · $ci_url"

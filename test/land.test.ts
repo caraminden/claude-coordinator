@@ -285,7 +285,7 @@ test('a light land runs the tests that read its paths, and one that breaks them 
   git(r.wt, 'commit', '-qam', 'docs: three');
   res = c.run();
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stderr, /the affected map couldn't answer, so no test that reads these paths ran/);
+  assert.match(res.stderr, /the affected map couldn't answer, so nothing was tested: main's next check is its daily run/);
 });
 
 test('a landing leaves one timing line with every phase; CI that answers fills the CI fields', () => {

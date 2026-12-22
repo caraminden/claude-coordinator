@@ -36,7 +36,15 @@ export interface Armed {
   /** Whose login it ships on (a Ship It press); null: the minion's own. */
   person: number | null;
   at: number;
+  /** Its trigger came and its ship is starting: nothing fires it again, and a restart now hands it back (wakeCutOff). */
+  firing?: true;
 }
+
+/** A minion's hand-off still waiting for its trigger. */
+const waitingArmed = (app: App, ticketId: number) => {
+  const armed = app.store.getSetting<Armed>(armedKey(ticketId));
+  return armed?.firing ? null : armed;
+};
 
 /** The minions list's note while it waits. */
 export const ARMED_NOTE = 'armed: ships when the lane is yours';
@@ -93,7 +101,7 @@ export function setClaimQueue(app: App, projectId: number, name: string, queue: 
   app.broadcast({ type: 'claims', projectId });
   for (const id of before) {
     const t = store.getTicket(id);
-    if (!t || queue.includes(id) || holdsLane(store.claims, t) || store.getSetting<Armed>(armedKey(id))?.when !== 'lane') continue;
+    if (!t || queue.includes(id) || holdsLane(store.claims, t) || waitingArmed(app, id)?.when !== 'lane') continue;
     store.deleteSetting(armedKey(id));
     if (isArmedNote(t.note)) store.updateTicket(id, { state: null, note: null }, { kind: 'server' });
     app.runner.send(id, APP_NAME, `${by} took you out of the pipeline lane's queue, so your armed hand-off won't ship by itself. Ask the Taskmaster (message_coordinator) when you may ship: handing off again puts you at the end of the queue.`);
@@ -125,21 +133,23 @@ export async function laneHandoff(app: App, ticket: Ticket, body: Record<string,
  */
 export function fireArmed(app: App, ticketId: number, claim: string, fallback: (why: string) => void, started = `The pipeline lane is yours, so ${APP_NAME} started your armed hand-off with no turn.`): boolean {
   if (claim !== LANE) return false;
-  const armed = app.store.getSetting<Armed>(armedKey(ticketId));
+  const armed = waitingArmed(app, ticketId);
   if (armed?.when !== 'lane') return false;
   return fire(app, ticketId, armed, started, fallback);
 }
 
 /**
- * Ship `armed` now, with no turn, through Ship It's guards. Once: the key goes first, a refusal calls `fallback` with why
+ * Ship `armed` now, with no turn, through Ship It's guards. Once: it is marked firing first, a refusal calls `fallback` with why
  * and never re-arms. A proof or live trigger that meets the pipeline lane takes it when free, else waits in its queue
  * (armForLane): that is the next trigger, not a second try. False when the minion is gone.
  */
 function fire(app: App, ticketId: number, armed: Armed, started: string, fallback: (why: string) => void): boolean {
   const ticket = app.store.getTicket(ticketId);
   if (!ticket) return false;
-  app.store.deleteSetting(armedKey(ticketId)); // once: a refusal wakes it, and only its next hand-off arms again
+  // Once: only its next hand-off arms again. The ship's start (startHandoff) or a refusal takes the key; a restart before either finds it.
+  app.store.setSetting(armedKey(ticketId), { ...armed, firing: true } satisfies Armed);
   const failed = (why: string) => {
+    if (!waitingArmed(app, ticketId)) app.store.deleteSetting(armedKey(ticketId)); // not one it armed since
     if (isArmedNote(app.store.getTicket(ticketId)?.note)) app.store.updateTicket(ticketId, { state: null, note: null }, { kind: 'server' });
     fallback(why);
   };
@@ -163,6 +173,20 @@ function fire(app: App, ticketId: number, armed: Armed, started: string, fallbac
     else failed(why.lane);
   })().catch((err) => failed(thrown(err).message!));
   return true;
+}
+
+/** At boot: a restart cut off these hand-offs between their trigger and their ship's start, and no trigger comes again, so each is handed back with a wake. */
+export function wakeCutOff(app: App) {
+  const { store } = app;
+  for (const { key, value } of store.settingsWithPrefix<Armed>(armedKey(0).replace(/0$/, ''))) {
+    if (!value.firing) continue;
+    store.deleteSetting(key);
+    const id = Number(key.slice(key.lastIndexOf(':') + 1));
+    const t = store.getTicket(id);
+    if (!t || t.status === 'closed' || app.landings.hasHandoff(id)) continue; // gone, or its ship did start
+    if (isArmedNote(t.note)) store.updateTicket(id, { state: null, note: null }, { kind: 'server' });
+    app.runner.send(id, APP_NAME, `The server restarted while it was starting your armed hand-off, so it didn't ship. Hand it off again once it's ready.`);
+  }
 }
 
 /** Arm a hand-off on its trigger (proof or live): it waits, with the chat line and the list's note naming the wait. What to tell the minion. */
@@ -236,13 +260,13 @@ export async function fireLive(app: App): Promise<number> {
   const { store, waiters } = app;
   let fired = 0;
   for (const { key, value } of store.settingsWithPrefix<Armed>(armedKey(0).replace(/0$/, ''))) {
-    if (value.when !== 'live' || !value.live) continue;
+    if (value.when !== 'live' || !value.live || value.firing) continue;
     const id = Number(key.slice(key.lastIndexOf(':') + 1));
     const t = store.getTicket(id);
     if (!t || t.status === 'closed') continue;
     const state = await waiters.liveState(id, value.live);
     // Read again after git: a hand-off since, or a dismissal, replaced or dropped it.
-    const now = store.getSetting<Armed>(armedKey(id));
+    const now = waitingArmed(app, id);
     if (state === 'wait' || now?.event !== value.event) continue;
     const what = liveWhat(value.live);
     if (state === 'unshipped') {
@@ -264,7 +288,7 @@ export async function fireLive(app: App): Promise<number> {
  * took the run, so CI health's own wake isn't sent.
  */
 export function fireProof(app: App, ticketId: number, run: Pick<Run, 'path' | 'name' | 'head_sha' | 'conclusion'>, text: string): boolean {
-  const armed = app.store.getSetting<Armed>(armedKey(ticketId));
+  const armed = waitingArmed(app, ticketId);
   // Any other wake while armed, or a second green on a commit whose green already started the ship, is held mail: a turn
   // now would rule the armed ship out (a person reads it in the chat, the minion on its next turn).
   const held = () => (app.runner.leaveMail(ticketId, APP_NAME, text), true);

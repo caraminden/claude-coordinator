@@ -21,10 +21,10 @@ comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
   sample texts are for apps that call the API, not for Claude Code. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
 - **Give the whole problem, how it will be judged and a way to check it,** and leave the steps
   open. Say how much testing you want. [Getting the most out of Opus 5.6](https://claude.dev/blog/getting-the-most-out-of-opus-5-6/) · 2026-12-21
-- **For a full record, such as an audit, set no word, page or item target.** It makes answers
-  25 to 35% longer, so not by default. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+- **For a full record, such as an audit, set no word, page or item target.** The page's text for
+  this made legal and research answers 25 to 35% longer and 15 to 25% dearer, so not by default. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
 - **Telling it to treat other agents' warnings as things to check** cuts needless check-ins, but
-  makes it likelier to miss some instructions: test it first. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+  makes it likelier to miss some instructions and to disrupt another agent's work: test it first. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
 - **Sonnet 5.6 follows formatting rules very closely,** so an old one can do more than you meant.
   Ask its final report for what failed, what it assumed and what it didn't test. [Sonnet 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) · undated, read 2026-12-21
 - **Drop "verify twice" and "be maximally thorough":** they add cost (measured on an earlier

@@ -122,12 +122,21 @@ export async function review(brief: string, opts: ReviewOptions): Promise<{ code
     const hook = `${env.CITADEL_GEMINI_HOOK || HOOK} ${tripwire}`;
     turnHome(home, env.HOME || homedir(), { hooks: { citadel: { PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: hook, timeout: 30 }] }] } }, mcp: { mcpServers: {} }, rules: REVIEW_RULES });
   } catch (err) {
-    rmSync(dir, { recursive: true, force: true });
+    drop(dir);
     return { code: 1, text: `Couldn't set up the Gemini review: ${(err as Error).message}`, usage: line };
   }
   const r = await run(brief, { ...opts, bin, env: { ...env, HOME: home } });
-  rmSync(dir, { recursive: true, force: true });
+  drop(dir);
   return { ...r, usage: line };
+}
+
+/** Delete a run's temp folder without ever losing the run's result (#2867): something agy started may still be writing in it. */
+function drop(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (err) {
+    process.stderr.write(`citadel-gemini-review: couldn't delete ${dir}, which holds this run's copy of your HOME setup: delete it by hand (${(err as Error).message}).\n`);
+  }
 }
 
 /** The person's /usage as a report line, and why to leave the rest of it for their own work (overLimit), or null. */
@@ -196,7 +205,7 @@ export async function makeImage(prompt: string, opts: ImageOptions): Promise<{ c
     const hook = `${env.CITADEL_GEMINI_HOOK || HOOK} ${tripwire}`;
     turnHome(home, real, { hooks: { citadel: { PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: hook, timeout: 30 }] }] } }, mcp: { mcpServers: {} }, rules: IMAGE_RULES });
   } catch (err) {
-    rmSync(dir, { recursive: true, force: true });
+    drop(dir);
     return { code: 1, text: `Couldn't set up the Gemini image run: ${(err as Error).message}`, usage: line };
   }
   const ids = new Set<string>();
@@ -219,7 +228,7 @@ export async function makeImage(prompt: string, opts: ImageOptions): Promise<{ c
     }
     return { code: 0, text: `Wrote ${opts.out}`, usage: line };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    drop(dir);
   }
 }
 
@@ -238,10 +247,14 @@ function run(brief: string, opts: ReviewOptions & { bin: string; env: Record<str
       done = true;
       clearTimeout(timer);
       child.stdin.end();
-      child.kill('SIGTERM');
+      // Resolve once agy is gone, not before: the caller deletes its HOME next (#2867).
+      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return resolve({ code, text });
       const hard = setTimeout(() => child.kill('SIGKILL'), 3000);
-      child.once('exit', () => clearTimeout(hard));
-      resolve({ code, text });
+      child.once('exit', () => {
+        clearTimeout(hard);
+        resolve({ code, text });
+      });
+      child.kill('SIGTERM');
     };
     const timer = setTimeout(() => finish(124, `Gemini didn't finish ${opts.what ?? 'the review'} within ${Math.round(opts.timeoutMs / 1000)} s.${last ? `\nIts last message:\n${last}` : ''}`), opts.timeoutMs);
     child.on('error', (err) => finish(3, `Couldn't start ${opts.bin}: ${err.message}`));

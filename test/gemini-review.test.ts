@@ -53,6 +53,13 @@ setTimeout(() => {}, 60000);
 }
 function review() {
 const input = fs.readFileSync(0, 'utf8');
+// Still writing in HOME after the result line (#2867): a child of its own, or a folder no delete can empty.
+if (process.env.FAKE_WRITER) {
+  for (let d = 0; d < 200; d++) fs.mkdirSync(path.join(process.env.HOME, 'd' + d));
+  require('node:child_process').spawn(process.execPath, ['-e', 'const fs=require("fs"),end=Date.now()+800;let i=0;(function w(){for(let d=0;d<200;d++)try{fs.writeFileSync("d"+d+"/"+i,"")}catch{}i++;if(Date.now()<end)setImmediate(w)})()'], { cwd: process.env.HOME, detached: true, stdio: 'ignore' }).unref();
+  while (!fs.existsSync(path.join(process.env.HOME, 'd199/0'))); // writing before the review is handed over
+}
+if (process.env.FAKE_STUCK) { const d = path.join(process.env.HOME, 'stuck'); fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'f'), ''); fs.chmodSync(d, 0o500); log({ stuck: d }); }
 const hooks = fs.readFileSync(path.join(process.env.HOME, '.gemini/config/hooks.json'), 'utf8');
 const file = JSON.parse(hooks).citadel.PreToolUse[0].hooks[0].command.split(' ').at(-1);
 log({ args: a, input: JSON.parse(input), cwd: process.cwd(), file, tripwire: JSON.parse(fs.readFileSync(file, 'utf8')), rules: fs.readFileSync(path.join(process.env.HOME, '.gemini/GEMINI.md'), 'utf8') });
@@ -132,6 +139,29 @@ test('an unreadable /usage does not stop the review, and a timeout is exit 124',
   const t = await review('Review.', { cwd: root, timeoutMs: 500, bin: agy, env: { ...env, FAKE_SLOW: '1' } });
   assert.equal(t.code, 124);
   assert.match(t.text, /didn't finish the review/);
+});
+
+test('a child still writing in HOME as agy exits: the review comes back and the folder still goes (#2867)', async () => {
+  rmSync(log, { force: true });
+  const r = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, FAKE_WRITER: '1' } });
+  assert.equal(r.code, 0, r.text);
+  assert.equal(r.text, 'No findings. Risk: low');
+  assert.ok(!existsSync(join(logged().find((m) => m.args)!.file, '..')), 'the whole folder is gone');
+});
+
+test("a folder that can't be deleted keeps the review and its exit code, and is named on stderr (#2867)", async (t) => {
+  rmSync(log, { force: true });
+  const said = t.mock.method(process.stderr, 'write', () => true);
+  const r = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, FAKE_STUCK: '1' } });
+  said.mock.restore();
+  const stuck = logged().find((m) => m.stuck)!.stuck as string;
+  const dir = join(stuck, '..', '..');
+  chmodSync(stuck, 0o700);
+  rmSync(dir, { recursive: true, force: true }); // timing-ok: the run's own temp folder
+  assert.equal(r.code, 0, r.text);
+  assert.equal(r.text, 'No findings. Risk: low');
+  const warned = said.mock.calls.map((c) => String(c.arguments[0])).join('');
+  assert.ok(warned.includes(dir) && /copy of your HOME setup/.test(warned), warned);
 });
 
 test("a host turn's review runs a copy of this driver in the container the runner named, as Codex's does (#398)", async () => {

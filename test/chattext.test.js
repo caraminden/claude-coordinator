@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setView } from '../public/base.js';
-import { noteParts, pushNote, pushRun, pushRunParts, firstSentence, machineAuthor, senderTone, sentFoldLabel, sentNote, sentText, shortDuration, shortNote, ticketActionRef } from '../public/chattext.js';
+import { noteParts, pushNote, pushRun, pushRunParts, firstSentence, machineAuthor, senderTone, sentFoldLabel, sentNote, sentText, shortDuration, shortNote, ticketActionRef, turnRequestLine } from '../public/chattext.js';
 import { elapsedText } from '../public/wait.js';
 
 test('ticketActionRef links the minion a Taskmaster tool created, messaged or updated, from its result', () => {
@@ -283,4 +283,39 @@ test('sent notes: a stored cut ends on a word, and server paths show by name (#2
     file: '/home/c/projects/3/shared/project/inbox/x/b.md',
   });
   assert.deepEqual(noteParts('See /home/c/a.md, then [the card](#/p/1/t/2?e=3) or [PR](https://x.test/home/c) (/tmp/b.txt).'), ['See ', { name: 'a.md', path: '/home/c/a.md' }, ', then ', { name: 'the card', href: '#/p/1/t/2?e=3' }, ' or [PR](https://x.test/home/c) (', { name: 'b.txt', path: '/tmp/b.txt' }, ').']);
+});
+
+const note = (n, text = `#${n} is built.`) => ({ author: `#${n} Some minion`, text, mail: true, need: 'fyi' });
+
+test("the turn's line quotes the person's message and only counts the held notes", () => {
+  const notes = [1, 2, 3, 4, 5, 6].map((n) => note(n));
+  assert.deepEqual(turnRequestLine([...notes, { author: 'Cara', text: 'Yes, fix it' }]), { lead: "Cara's request, with 6 notes", quote: 'Yes, fix it' });
+  // An agent's ask ahead of a person's is counted, not quoted.
+  assert.deepEqual(turnRequestLine([{ author: 'Taskmaster of Delve', text: 'Go' }, note(1), { author: 'Cara', text: 'Stop' }]), { lead: "Cara's request, with 1 more message and 1 note", quote: 'Stop' });
+});
+
+test("with no person's message the turn's line names the first real ask, and never calls a note a request", () => {
+  const ask = { author: '#7 Slow page', text: 'Which one?', need: 'ask' };
+  assert.deepEqual(turnRequestLine([note(1), ask, { ...ask, author: '#8 Other' }]), { lead: 'a request from #7 Slow page, with 1 more message and 1 note', quote: 'Which one?' });
+  // An ask that was held is still an ask, but one that woke the turn comes first.
+  assert.equal(turnRequestLine([note(1), { ...ask, mail: true }]).lead, 'a request from #7 Slow page, with 1 note');
+  assert.equal(
+    turnRequestLine([
+      { ...ask, mail: true },
+      { author: 'Citadel', text: 'Carry on.' },
+    ]).lead,
+    'a request from Citadel, with 1 more message',
+  );
+  assert.deepEqual(turnRequestLine([note(1), note(2)]), { lead: 'a note from #1 Some minion, with 1 more note', quote: '#1 is built.' });
+  // The app's held mail about a person's click carries their name; it is no message of theirs.
+  assert.equal(turnRequestLine([{ author: 'Cara', text: 'Closed #4.', mail: true }]).lead, 'a note from Cara');
+});
+
+test("the turn's line shows a quoted message's markdown as plain words and cuts a long sender", () => {
+  const quote = (text) => turnRequestLine([{ author: 'Cara', text }]).quote;
+  assert.equal(quote('Waits on Cara: [15 picks](#/p/11/t/116?e=1832768).'), 'Waits on Cara: 15 picks.');
+  assert.equal(quote('## Goal\n- **Fix** ![the shot](/a_(1).png) and [`it`](<x y>)'), 'Goal Fix the shot and it');
+  assert.equal(quote('1. Keep snake_case_names and a[0] (this)'), 'Keep snake_case_names and a[0] (this)');
+  const { lead } = turnRequestLine([{ author: `#9 ${'long title '.repeat(12)}`, text: 'Go' }, note(1)]);
+  assert.ok(lead.length < 100 && lead.endsWith('…, with 1 note'), lead);
 });

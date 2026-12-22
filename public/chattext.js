@@ -28,6 +28,34 @@ export function firstSentence(text, max = 200) {
   return sentence.length > max ? `${sentence.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : sentence;
 }
 
+/** Links, pictures and list marks as the words they show; firstSentence drops the rest. @param {string} text */
+const markdownWords = (text) =>
+  text
+    .replace(/!?\[([^\]\n]*)\]\((?:<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*)\)/g, '$1')
+    .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/gm, '')
+    .replace(/~~/g, '');
+
+/**
+ * What a turn was asked, for its "Working on" line: one message quoted, the rest only counted. A person's own message
+ * wins, then the first ask that woke the turn, then a held ask; with only notes (held mail, need: fyi), the first note.
+ * The count sits before the quote, so the line's row cap cuts the quote and never the count.
+ * @param {{ author: string, text: string, mail?: boolean, need?: string }[]} messages at least one
+ * @returns {{ lead: string, quote: string }}
+ */
+export function turnRequestLine(messages) {
+  const isNote = (/** @type {typeof messages[number]} */ m) => m.need === 'fyi' || (!!m.mail && !m.need);
+  const isPerson = (/** @type {typeof messages[number]} */ m) => !m.mail && !machineAuthor(m.author) && m.author !== 'System';
+  const asks = messages.filter((m) => !isNote(m));
+  const main = asks.find(isPerson) ?? asks.find((m) => !m.mail) ?? asks[0] ?? messages[0];
+  const who = main.author.length > 60 ? `${main.author.slice(0, 59).trimEnd()}…` : main.author;
+  const noted = isNote(main);
+  const more = asks.length - (noted ? 0 : 1);
+  const notes = messages.length - asks.length - (noted ? 1 : 0);
+  const rest = [more && `${more} more message${more === 1 ? '' : 's'}`, notes && `${notes} ${noted ? 'more ' : ''}note${notes === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
+  const what = noted ? `a note from ${who}` : isPerson(main) ? `${who}'s request` : `a request from ${who}`;
+  return { lead: what + (rest && `, with ${rest}`), quote: firstSentence(markdownWords(main.text), 160) };
+}
+
 /** "45s", "1m 47s", "12m", "1h 5m". */
 /** @param {number} ms */
 export function shortDuration(ms) {

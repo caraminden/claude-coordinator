@@ -95,8 +95,8 @@ interface SessionState {
   turnInitAt: number | undefined;
   narration: NarrationSorter;
   narrationEl: HTMLElement | null;
-  pendingRequest: { id: number; author: string; text: string }[];
-  turnRequest: { id: number; author: string; text: string }[] | undefined;
+  pendingRequest: { id: number; author: string; text: string; mail?: boolean; need?: string }[];
+  turnRequest: { id: number; author: string; text: string; mail?: boolean; need?: string }[] | undefined;
 }
 
 /** One step of a plan call's `steps` (src/mcp.ts PLAN; progress.js planError checks it). */

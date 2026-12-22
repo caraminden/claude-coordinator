@@ -10,7 +10,7 @@ import { progressTrack, waitClock, waitLate, waitNow, waitTrack } from './wait.j
 import { waitTail } from './wait-tail.js';
 import { EMPTY_TRACK } from './threadstate.js';
 import { stepMark } from './ui/chat.js';
-import { firstSentence, ticketActionRef } from './chattext.js';
+import { firstSentence, ticketActionRef, turnRequestLine } from './chattext.js';
 import { actionCut } from './eventcut.js';
 import { failedLine, loadingLine } from './ui/state.js';
 import { drawTimeLog, readLog, timeLogPanel } from './time-log-ui.js';
@@ -310,15 +310,8 @@ export function renderProgress() {
   const scrollTop = prevDetail?.scrollTop ?? 0;
   // The wait in full, its words uncut, with a landing's whole track above it.
   const waitLine = w ? h('div', { class: 'wait-line' }, waitTrack(w), h('p', { class: 'wait-full' }, waitNow(w, true), ' · ', waitClock(w))) : '';
-  const req = view.turnRequest;
-  const request = req?.length
-    ? h(
-        'p',
-        { class: 'request' },
-        h('span', { class: 'muted' }, running ? 'Working on ' : 'Last worked on '),
-        req.flatMap((m, n) => [n ? ' and ' : '', `${m.author}'s request: `, h('q', {}, firstSentence(m.text, 160))]),
-      )
-    : '';
+  const req = view.turnRequest?.length ? turnRequestLine(view.turnRequest) : null;
+  const request = req ? h('p', { class: 'request' }, h('span', { class: 'muted' }, running ? 'Working on ' : 'Last worked on '), `${req.lead}: `, h('q', {}, req.quote)) : '';
   if (view.ui.open && !isCoordinator(view.ticket)) {
     // The log's element stays where it is, so a redraw takes no focus, scroll or half-made click from it.
     const log = timeLogPanel();

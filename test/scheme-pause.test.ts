@@ -292,7 +292,10 @@ test('a minion waiting on a limit, the network or a retry goes on after Resume, 
     [true, true, false],
   );
 
-  resumeScheme(store, runner, project.id, 'Alex', null);
+  const { event } = resumeScheme(store, runner, project.id, 'Alex', null)!;
+  const note = JSON.parse(store.getEvent(event!)!.data);
+  assert.deepEqual(note.catchup.resumes.map((m: { title: string }) => m.title).sort(), ['Limited', 'Offline'], 'the catch-up names them');
+  assert.match(note.text, /2 minions ready to carry on/);
   await until('both to go on', () => promptCount() === before + 4);
   await Promise.all(all.map(idle));
   assert.deepEqual(

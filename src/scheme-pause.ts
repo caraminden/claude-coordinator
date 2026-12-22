@@ -27,15 +27,15 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** The catch-up in one line, for the note's text (what a Taskmaster reads, and a page from before the card existed shows). */
 export function catchUpLine(c: CatchUp): string {
   const n = c.messages.reduce((sum, m) => sum + m.count, 0);
-  const held = [c.runs.length && `${plural(c.runs.length, 'schedule')} missed a run`, n && `${plural(n, 'message')} held`, c.cards.length && `${plural(c.cards.length, 'card')} waiting again`, c.kit && 'a kit sync held'].filter(Boolean);
+  const held = [c.runs.length && `${plural(c.runs.length, 'schedule')} missed a run`, n && `${plural(n, 'message')} held`, c.cards.length && `${plural(c.cards.length, 'card')} waiting again`, c.resumes.length && `${plural(c.resumes.length, 'minion')} ready to carry on`, c.kit && 'a kit sync held'].filter(Boolean);
   return `${c.by} resumed this scheme. ${c.pausedBy} paused it ${pacific(c.from)}. ${held.length ? `Meanwhile: ${held.join(', ')}.` : 'Nothing was held.'}`;
 }
 
 /** What the switch needs from the runner. */
 export interface PauseRunner {
   emit(ticketId: number, kind: string, data: object): unknown;
-  /** What waits unread since `since`, by minion. */
-  pausedMail(projectId: number, since: number): { ticketId: number; items: { author: string; text: string; at: number }[] }[];
+  /** What waits since `since`, by minion: unread messages, and whether its automatic resume does. */
+  pausedMail(projectId: number, since: number): { ticketId: number; resumes: boolean; items: { author: string; text: string; at: number }[] }[];
   /** Queue what was held in every scheme that isn't paused, and start its turns. */
   releasePaused(): void;
 }
@@ -60,16 +60,18 @@ export function resumeScheme(store: Store, runner: PauseRunner, projectId: numbe
     const t = store.getTicket(id)!;
     return { number: t.kind === 'coordinator' ? null : t.number, title: t.kind === 'coordinator' ? 'Taskmaster' : t.title };
   };
+  const waiting = runner.pausedMail(projectId, pause.at);
   const catchUp: CatchUp = {
     from: pause.at,
     to: now,
     pausedBy: pause.by,
     by,
-    messages: runner.pausedMail(projectId, pause.at).map(({ ticketId, items }) => ({ ...name(ticketId), count: items.length, items: items.slice(-QUOTED) })),
+    messages: waiting.filter((w) => w.items.length).map(({ ticketId, items }) => ({ ...name(ticketId), count: items.length, items: items.slice(-QUOTED) })),
     cards: store
       .openCards(projectId)
       .filter((e) => store.getTicket(e.ticket_id)?.state !== 'parked' && !store.getSetting(sleepKey(e.ticket_id)))
       .map((e) => ({ ...name(e.ticket_id), event: e.id, at: e.created_at, ...(JSON.parse(e.data).to ? { to: JSON.parse(e.data).to as string } : {}) })),
+    resumes: waiting.filter((w) => w.resumes).map((w) => name(w.ticketId)),
     kit: kitAt !== null && kitAt > pause.at,
     runs: store.schedules.passPause(projectId, ONE_OFF_GAP_MS, now),
   };

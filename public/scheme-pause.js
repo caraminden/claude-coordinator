@@ -191,7 +191,8 @@ export function catchUpCard(eventId, c) {
   /** @param {string} title @param {import('./base.js').Child[]} items @param {string} noun @param {string} [why] */
   const group = (title, items, noun, why) => (items.length ? h('section', { class: 'recap-group' }, h('h4', {}, title), why ? h('p', { class: 'muted small' }, why) : null, showFirst({ key: `catchup:${eventId}:${noun}`, items, noun })) : null);
   const repeats = c.runs.some((r) => !r.once);
-  const nothing = !c.runs.length && !n && !c.cards.length && !c.kit;
+  const nothing = !c.runs.length && !n && !c.cards.length && !c.resumes.length && !c.kit;
+  const project = /** @type {NonNullable<typeof view>} */ (view).projectId;
   return h(
     'div',
     { class: 'recap catchup' },
@@ -209,13 +210,13 @@ export function catchUpCard(eventId, c) {
       'schedules',
       repeats ? 'Repeating ones wait for their next time, so they don’t all start at once.' : undefined,
     ),
-    group('Arrived meanwhile, read now', c.messages.map(heldFor), 'chats'),
+    group('Messages that arrived, delivered on Resume', c.messages.map(heldFor), 'chats'),
     group(
       'Cards that wait on people again',
       c.cards.map((card) =>
         h(
           'a',
-          { class: 'catchup-card', href: `#/p/${/** @type {NonNullable<typeof view>} */ (view).projectId}${card.number == null ? '' : `/t/${card.number}`}?e=${card.event}` },
+          { class: 'catchup-card', href: `#/p/${project}${card.number == null ? '' : `/t/${card.number}`}?e=${card.event}` },
           h('b', {}, card.number == null ? card.title : `#${card.number} ${card.title}`),
           card.to ? h('span', { class: 'muted' }, `for ${card.to}`) : null,
           card.at > c.from ? toneChip('info', 'New') : null, // asked during the pause; the rest waited before it
@@ -224,6 +225,13 @@ export function catchUpCard(eventId, c) {
       ),
       'cards',
     ),
-    c.kit ? h('p', { class: 'muted small' }, 'A kit sync was held too: it comes with the next one.') : null,
+    group(
+      'Also held',
+      [
+        ...c.resumes.map((m) => hueRow({ hue: 'running' }, m.number == null ? h('b', {}, m.title) : h('a', { href: `#/p/${project}/t/${m.number}` }, `#${m.number} ${m.title}`), h('span', { class: 'pause-why' }, 'Its wait or retry came due during the pause, so it carries on now.'))),
+        ...(c.kit ? [hueRow({ hue: 'held' }, h('b', {}, 'Kit sync'), h('span', { class: 'pause-why' }, 'New shared skills arrive with the next sync.'))] : []),
+      ],
+      'held things',
+    ),
   );
 }

@@ -496,7 +496,7 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .catchup-card > b { min-width: 0; overflow-wrap: anywhere; }
 .catchup-card > :is(.cui-chip, .muted) { flex: none; }
 .catchup-card > .icon { flex: none; margin-left: auto; color: var(--muted); }
-@media (max-width: 800px) { .catchup-held > summary, .catchup-card { min-height: var(--citadel-control-h); } }
+@media (max-width: 800px) { .catchup-held > summary, .catchup-card { min-height: var(--control-h); } }
 /* What it waits on (#544, public/wait.js): one line under the meter that opens to a landing's track. */
 /* The readout line's "now" part (#551): what's running, or what it waits on (#544), whose bar takes the meter's place. */
 .progress-line .doing { color: var(--muted); }

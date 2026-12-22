@@ -118,12 +118,13 @@ function runsAs(s) {
 /** A compact row: name and status chip, then when it runs and when next. */
 /** @param {Schedule} s */
 function listRow(s) {
-  const [tone, word, tip] = status(s);
+  const waits = !s.paused && !!pausedScheme(view?.projectId); // the scheme's pause holds it
+  const [tone, word, tip] = waits && !s.last_error ? ['violet', 'Held', 'Held while the scheme is paused'] : status(s);
   return h(
     'a',
-    { class: `schedule-item${s.id === current ? ' active' : ''}${s.paused ? ' paused' : ''}`, href: href(s.id), 'data-hue': s.paused ? 'held' : HUE[tone], 'aria-current': s.id === current ? 'page' : null },
+    { class: `schedule-item${s.id === current ? ' active' : ''}${s.paused ? ' paused' : ''}`, href: href(s.id), 'data-hue': s.paused || waits ? 'held' : HUE[tone], 'aria-current': s.id === current ? 'page' : null },
     h('span', { class: 'schedule-item-top' }, h('span', { class: 'schedule-item-name' }, s.name), chip(tone, word, tip)),
-    h('span', { class: 'schedule-item-sub' }, s.when, s.trigger_count != null ? ` or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused ? '' : pausedScheme(view?.projectId) ? ' · held' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
+    h('span', { class: 'schedule-item-sub' }, s.when, s.trigger_count != null ? ` or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused || waits ? '' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
   );
 }
 
@@ -258,10 +259,11 @@ function overview(schedules) {
   const live = schedules.filter((s) => !s.paused);
   const next = nextSchedule(live);
   const failed = schedules.filter((s) => s.last_error).length;
+  const held = !!pausedScheme(view?.projectId);
   return [
     statTiles(
-      [String(live.length), 'on a timer', 'running'],
-      pausedScheme(view?.projectId) ? ['–', 'held until the scheme resumes', 'held'] : [next ? soon(next.next_run_at) : '–', next ? `next · ${next.name}` : 'nothing due', 'teal'],
+      [String(live.length), held ? 'held until the scheme resumes' : 'on a timer', held ? 'held' : 'running'],
+      held ? null : [next ? soon(next.next_run_at) : '–', next ? `next · ${next.name}` : 'nothing due', 'teal'],
       [String(schedules.length - live.length), 'paused or done', 'held'],
       failed ? [String(failed), "didn't start", 'danger'] : null,
     ),

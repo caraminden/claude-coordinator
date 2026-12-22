@@ -33,6 +33,8 @@ export interface CatchUp {
   messages: HeldFor[];
   /** Cards that wait on people again, by the minion they are on; `at` is when each was asked. */
   cards: { number: number | null; title: string; event: number; at: number; to?: string }[];
+  /** Minions whose wait (a usage limit, the network, a retry) ended meanwhile: they carry on now. */
+  resumes: { number: number | null; title: string }[];
   /** A kit change went out to other schemes meanwhile; this one gets it with the next. */
   kit: boolean;
 }

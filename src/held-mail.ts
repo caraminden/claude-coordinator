@@ -139,12 +139,13 @@ export class HeldMail {
     return true;
   }
 
-  /** What waits unread since a scheme's pause at `since` (#2803), by minion, as its chat shows each message: what the pause held, and mail left meanwhile. */
-  pausedMail(projectId: number, since: number): { ticketId: number; items: { author: string; text: string; at: number }[] }[] {
+  /** What waits since a scheme's pause at `since` (#2803), by minion: its unread messages, as its chat shows them, and `resumes`, whether its automatic resume does. */
+  pausedMail(projectId: number, since: number): { ticketId: number; resumes: boolean; items: { author: string; text: string; at: number }[] }[] {
     return this.d.store
       .listTickets(projectId)
       .map((t) => ({
         ticketId: t.id,
+        resumes: !!this.d.queue.get(t.id).resumeHeld,
         items: [...(this.d.queue.get(t.id).paused ?? []), ...this.d.queue.heldMail(t.id)].flatMap((m) => {
           const e = m.id ? this.d.store.getEvent(m.id) : undefined;
           if (!e || e.created_at < since) return [];
@@ -152,7 +153,7 @@ export class HeldMail {
           return [{ author: String(d.author ?? m.author), text: clip(String(d.text ?? '')), at: e.created_at }];
         }),
       }))
-      .filter((x) => x.items.length);
+      .filter((x) => x.items.length || x.resumes);
   }
 
   /**

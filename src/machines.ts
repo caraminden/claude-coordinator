@@ -36,6 +36,7 @@ import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import { noFolder } from './folder-asks.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
 import { mannersOf } from './owner-busy.ts';
+import { readScope } from './read-scope.ts';
 import { ToolInstalls } from './tool-install.ts';
 import { boxView } from './test-box.ts';
 import type { MachineNotices } from './machine-notices.ts';
@@ -713,10 +714,9 @@ export class MachineRelay {
 
   /** Every computer as people see it: a VM is inside its host's view (vms), never a machine of its own (Build 10 H4). */
   list() {
-    return this.store
-      .listMachines()
-      .filter((m) => !isVm(m))
-      .map((m) => this.view(m));
+    const own = this.store.listMachines().filter((m) => !isVm(m));
+    // In one read scope: a view asks for its machine's roles about six times.
+    return readScope(this.store.db, () => own.map((m) => this.view(m)));
   }
 
   /** Machines connected right now, with the servers a starting turn in any scheme should get. */

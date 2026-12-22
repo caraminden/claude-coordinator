@@ -55,6 +55,16 @@ const reads = {
     );
   },
 
+  /** The most each agent's pool folder held each day from `since` on (friends' PCs F3's default disk cap, #2528), for CiLoad.readPeaks. */
+  poolPeaks(db: DatabaseSync, { since }: { since: number }): { machine_id: number; os: string; day: number; bytes: number }[] {
+    return db.prepare("SELECT machine_id, json_extract(data, '$.os') AS os, at / 86400000 AS day, max(json_extract(data, '$.pool_bytes')) AS bytes FROM runner_load WHERE at >= ? AND json_extract(data, '$.pool_bytes') IS NOT NULL GROUP BY 1, 2, 3").all(since) as {
+      machine_id: number;
+      os: string;
+      day: number;
+      bytes: number;
+    }[];
+  },
+
   /** Minions' task lists replayed from all their events, for rebuildPlans (src/turn-progress.ts). */
   plans(db: DatabaseSync, { ids }: { ids: number[] }): { id: number; saved: SavedPlan }[] {
     const store = { db, planEvents: eventQueries.planEvents } as Store;

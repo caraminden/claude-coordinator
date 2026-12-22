@@ -239,6 +239,8 @@ import { checkpointOffThread } from './src/checkpoint.ts';
 import { warmDatabase } from './src/db-warmer.ts';
 import { writeOffThread } from './src/db-writer.ts';
 import { busySource, settled } from './src/settled.ts';
+import { soon } from './src/soon.ts';
+import { readScope } from './src/read-scope.ts';
 import { moveToNoCow } from './src/db-nocow.ts';
 import { Presence } from './src/presence.ts';
 
@@ -783,7 +785,8 @@ function liveOn(head: string | null, booted = false) {
 }
 // A minion waiting on a scheme's folder hears once it is there (#2599, src/folder-asks.ts); set once the app is.
 let folderWatch: (() => void) | null = null;
-const machines = new MachineRelay(store, () => {
+/** Every change to a machine, told once per 100 ms however many agents dial in at once (src/soon.ts). */
+const machinesChanged = soon('the machines list to pages', 100, () => {
   broadcast({ type: 'machines', machines: machines.list() });
   try {
     folderWatch?.();
@@ -791,6 +794,7 @@ const machines = new MachineRelay(store, () => {
     console.error('[folder-asks] checking waiting folders failed:', err);
   }
 });
+const machines = new MachineRelay(store, machinesChanged);
 // Each Windows runner agent's last MSVC word from its stored samples (#2390): the pool's first looks after a restart read the
 // stored load too, so without this a Rust build could go to a PC without MSVC before its next sample. Oldest first, the newest wins.
 for (const [id, msvc] of msvcWords(store.runnerLoadSince(Date.now() - 15 * 60_000))) machines.runnerMsvc.set(id, msvc);
@@ -817,7 +821,8 @@ function settleCard(card: { ticket: number; question: string }, by: string, line
 const sendPool = () =>
   machines.sendPool((id) => {
     const m = store.getMachine(id);
-    return !!m && store.listProjects().some((p) => lendsCi(store, m, p));
+    // In one read scope: its roles are read once, not once per scheme.
+    return !!m && readScope(store.db, () => store.listProjects().some((p) => lendsCi(store, m, p)));
   });
 if (!BOOT_CHECK) {
   sendPool();
@@ -1052,7 +1057,7 @@ const workers = new WorkerJoin({
   info: workerInfo,
   ships: (id) => machines.shipsAtWorker(id),
   claude: serverClaude,
-  changed: () => broadcast({ type: 'machines', machines: machines.list() }),
+  changed: machinesChanged,
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
   now: Date.now,
 });
@@ -1085,7 +1090,7 @@ machines.roleSetups = new RoleSetups({
     },
   },
   shotDir: join(DATA_DIR, 'role-shots'),
-  changed: () => broadcast({ type: 'machines', machines: machines.list() }),
+  changed: machinesChanged,
   now: Date.now,
 });
 if (!BOOT_CHECK) every('role setups', 5000, () => machines.roleSetups?.tick());
@@ -2763,7 +2768,7 @@ const diskSaid = (id: number): DiskSaid => ({
   linux: ciLoad.fresh(id, 'linux'),
   worker_gb: workers.diskGb(id),
   worker_cap_gb: workers.diskCapGb(id),
-  peaks: { windows: ciLoad.poolPeak(id, 'windows'), linux: ciLoad.poolPeak(id, 'linux') },
+  peaks: ciLoad.peaksRead && { windows: ciLoad.poolPeak(id, 'windows'), linux: ciLoad.poolPeak(id, 'linux') },
 });
 const sendDisk = () =>
   machines.sendDisk((id, os) => {
@@ -2771,8 +2776,10 @@ const sendDisk = () =>
     return ci?.on ? diskBudget(diskSaid(id), ci.caps.disk_gb, os) : null;
   });
 if (!BOOT_CHECK) {
-  sendDisk();
-  every('runner disk budget', 5 * 60_000, sendDisk);
+  // Agents that connect before the peaks are read are told no default cap yet, then the real one here.
+  const readPeaks = () => ciLoad.readPeaks().then(sendDisk, (err) => console.error("Reading the pool folders' peaks failed; tried again in 5 minutes:", err));
+  void readPeaks();
+  every('runner disk budget', 5 * 60_000, () => (ciLoad.peaksRead ? sendDisk() : readPeaks()));
 }
 // Friends' PCs F2 (src/machine-notices.ts): each machine's owner hears by push and a Home line when their PC needs them,
 // and each switched-on role's self-test runs once a day at an idle moment. Never through a scheme or its Taskmaster.

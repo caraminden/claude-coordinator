@@ -15,6 +15,7 @@ import type { PcUse, RunnerCpu } from './runner-pool.ts';
 import { repoSlug } from './prlinks.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
+import { readOff } from './off-thread-reads.ts';
 
 const MIN = 60_000;
 export const KEEP_MS = 14 * 24 * 3600_000;
@@ -430,8 +431,10 @@ export class CiLoad {
   // Each agent's newest sample since the server started, by `<machine id>:<os>` (one PC's row can have a Windows and a Linux
   // runner agent, Build 7 M2b): which repos have runners on its PC (runnerRepos).
   private latest = new Map<string, Sample>();
-  /** The most each agent's pool folder held each day, by `<machine id>:<os>` then day: poolPeak; null until its first call. */
-  private peaks: Map<string, Map<number, number>> | null = null;
+  /** The most each agent's pool folder held each day, by `<machine id>:<os>` then day: poolPeak. This run's samples until readPeaks adds the books'. */
+  private peaks = new Map<string, Map<number, number>>();
+  /** readPeaks is done: before it, poolPeak misses what earlier runs measured, and a cap sized from it would delete warm slots. */
+  peaksRead = false;
 
   constructor(store: Store, deps: CiLoadDeps) {
     this.store = store;
@@ -471,7 +474,7 @@ export class CiLoad {
     this.latest.set(`${machineId}:${sample.os}`, sample);
     this.pending.push({ machine: machineId, at: now, data });
     if (this.pcSeen) this.notePc(machineId, sample, now);
-    if (this.peaks && sample.pool_bytes != null) this.notePeak(`${machineId}:${sample.os}`, Math.floor(now / DAY_MS), sample.pool_bytes);
+    if (sample.pool_bytes != null) this.notePeak(`${machineId}:${sample.os}`, Math.floor(now / DAY_MS), sample.pool_bytes);
     if (this.recent) {
       this.recent.push({ machine: machineId, at: now, s: JSON.parse(data) });
       if (this.recent.length > 1 && this.recent.at(-2)!.at > now) this.recent.sort((a, b) => a.at - b.at);
@@ -545,24 +548,25 @@ export class CiLoad {
   /**
    * The most one agent's pool folder held over the last KEEP_MS (#2528): every slot its schemes kept warm there, each at its
    * fullest, which a slot deleted for the cap still counts in; a slot unused that long is gone by DISK.unusedDays anyway.
-   * Read from the books on first use; null: never measured.
+   * null: never measured, or not read from the books yet (peaksRead).
    */
   poolPeak(machineId: number, os: 'windows' | 'linux', now = Date.now()): number | null {
-    if (!this.peaks) {
-      this.flush();
-      this.peaks = new Map();
-      for (const r of this.store.runnerPoolPeaks(now - KEEP_MS)) this.notePeak(`${r.machine_id}:${r.os}`, r.day, r.bytes);
-    }
     const from = Math.floor((now - KEEP_MS) / DAY_MS);
     const days = [...(this.peaks.get(`${machineId}:${os}`) ?? [])].filter(([d]) => d >= from).map(([, b]) => b);
     return days.length ? Math.max(...days) : null;
   }
 
+  /** The books' peaks, read on a worker thread: 0.8 to 1.5 s of JSON over 230,000 samples, which held everyone after each deploy (#2832). */
+  async readPeaks(now = Date.now()) {
+    for (const r of await readOff(this.store.db, 'poolPeaks', { since: now - KEEP_MS })) this.notePeak(`${r.machine_id}:${r.os}`, r.day, r.bytes);
+    this.peaksRead = true;
+  }
+
   private notePeak(key: string, day: number, bytes: number) {
-    const days = this.peaks!.get(key) ?? new Map<number, number>();
+    const days = this.peaks.get(key) ?? new Map<number, number>();
     days.set(day, Math.max(days.get(day) ?? 0, bytes));
     for (const d of days.keys()) if (d < day - KEEP_MS / DAY_MS) days.delete(d);
-    this.peaks!.set(key, days);
+    this.peaks.set(key, days);
   }
 
   private notePc(machineId: number, s: Sample, at: number) {

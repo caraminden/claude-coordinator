@@ -469,7 +469,7 @@ test("fresh: a stopped agent's last sample stops speaking for its PC after STALE
   assert.equal(load.newest(desk.id, 'windows')?.disk_free, 14e9);
 });
 
-test("poolPeak: the most an agent's pool folder held over the last 14 days, read from the books once, then kept as samples come in (#2528)", () => {
+test("poolPeak: the most an agent's pool folder held over the last 14 days, read from the books once, then kept as samples come in (#2528)", async () => {
   const store = new Store(join(root, 'peak.db'));
   const desk = store.createMachine('desk', '', 'Cara', owner(store));
   const DAY = 24 * 60 * MIN;
@@ -479,6 +479,18 @@ test("poolPeak: the most an agent's pool folder held over the last 14 days, read
   first.add(desk.id, sample(0, { pool_bytes: 0.3e9 }), NOW - DAY);
   first.stop();
   const load = new CiLoad(store, { jobs: () => [], hosts: () => [], mandate: async () => true });
+  // The books' JSON is read on a worker, never on the server's thread (#2832): a statement on it here would be the freeze again.
+  const prepare = store.db.prepare;
+  const read: string[] = [];
+  store.db.prepare = (sql: string) => (read.push(sql), prepare.call(store.db, sql));
+  assert.equal(load.poolPeak(desk.id, 'windows', NOW), null);
+  const reading = load.readPeaks(NOW);
+  load.add(desk.id, sample(0, { pool_bytes: 21e9 }), NOW - 2 * DAY);
+  assert.equal(load.peaksRead, false, 'said as not known until the books are in');
+  await reading;
+  assert.equal(load.peaksRead, true);
+  store.db.prepare = prepare;
+  assert.deepEqual(read, []);
   assert.equal(load.poolPeak(desk.id, 'windows', NOW), 22e9, 'the 15-day-old 30 GB is past the window');
   assert.equal(load.poolPeak(desk.id, 'linux', NOW), null);
   load.add(desk.id, sample(0, { pool_bytes: 25e9 }), NOW);

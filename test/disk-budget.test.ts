@@ -89,6 +89,13 @@ test('the default is at least the old floor, but never passes a share of the dri
   assert.equal(diskUse({ ...tight, windows: { ...tight.windows, disk_free: 1 * GB, pool_bytes: 2 * GB }, worker_gb: 3 }, undefined).cap_gb, 0, 'never under 0');
 });
 
+test("until a restarted server has read the peaks, agents are told no default cap, so no warm slot is deleted for one that's too low (#2832)", () => {
+  const unread = { ...laptop(0.3, 22.8), peaks: false as const };
+  assert.equal(diskUse(unread, undefined).cap_gb, null);
+  assert.equal(diskBudget(unread, undefined, 'windows').cap_gb, null);
+  assert.equal(diskBudget(unread, 40, 'windows').cap_gb, 40, "the owner's own cap needs no peaks");
+});
+
 test("an owner's typed cap stays theirs, whatever the need", () => {
   const use = diskUse(laptop(0.3, 22.8), 40);
   assert.deepEqual([use.cap_gb, use.cap_own], [40, true]);

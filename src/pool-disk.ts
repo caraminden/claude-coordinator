@@ -70,8 +70,8 @@ export interface DiskSaid {
   worker_gb: number | null;
   /** The disk cap the worker holds itself to (src/worker-join.ts diskCapGb): it may grow to it, so the default leaves it that. */
   worker_cap_gb?: number | null;
-  /** Each OS's pool folder at its fullest these 14 days (src/ci-load.ts poolPeak), in bytes. */
-  peaks?: { windows: number | null; linux: number | null };
+  /** Each OS's pool folder at its fullest these 14 days (src/ci-load.ts poolPeak), in bytes; false: not read yet after a restart, so the default cap isn't known either. */
+  peaks?: { windows: number | null; linux: number | null } | false;
 }
 
 /** One PC's DiskUse: the drive Windows' agent sits on when it has one (WSL's own disk reads as its virtual size), every pool folder and the worker. */
@@ -80,14 +80,14 @@ export function diskUse(said: DiskSaid, ownerCap: number | undefined): DiskUse {
   const parts = [said.windows?.pool_bytes, said.linux?.pool_bytes].filter((b): b is number => typeof b === 'number').map((b) => b / GB);
   if (said.worker_gb !== null) parts.push(said.worker_gb);
   const used_gb = parts.length ? Math.round(parts.reduce((a, b) => a + b, 0) * 10) / 10 : null;
-  const pools = (['windows', 'linux'] as const).map((os) => Math.max(said[os]?.pool_bytes ?? 0, said.peaks?.[os] ?? 0) / GB).reduce((a, b) => a + b, 0);
+  const pools = (['windows', 'linux'] as const).map((os) => Math.max(said[os]?.pool_bytes ?? 0, (said.peaks && said.peaks[os]) || 0) / GB).reduce((a, b) => a + b, 0);
   const need_gb = pools * DISK.headroom + Math.max(said.worker_gb ?? 0, said.worker_cap_gb ?? 0);
   const free = drive?.disk_free ?? null;
   const cut = [said.windows, said.linux].flatMap((s) => s?.pool_cut ?? []).map((c) => ({ folder: c.folder, gb: Math.round(c.bytes / 1e8) / 10, at: c.at }));
   return {
     free,
     used_gb,
-    cap_gb: diskCap(ownerCap, drive?.disk_total ?? null, need_gb > 0 ? { need_gb, used_gb: used_gb ?? 0, free } : undefined),
+    cap_gb: diskCap(ownerCap, said.peaks === false ? null : (drive?.disk_total ?? null), need_gb > 0 ? { need_gb, used_gb: used_gb ?? 0, free } : undefined),
     cap_own: ownerCap !== undefined,
     cut: cut.sort((a, b) => b.at - a.at),
   };

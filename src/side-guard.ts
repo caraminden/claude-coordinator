@@ -159,6 +159,19 @@ export function sideGuard(input: { tool_name?: unknown; tool_input?: Record<stri
   return `${READ_ONLY}, so ${tool || 'that tool'} is off. Answer from what you can read, or say what the minion would need to do.`;
 }
 
+/** Why the shell might build words the checks below never see: they read the lexer's, which drops how each was quoted. */
+function quotingWrites(command: string): string | null {
+  // Quoted text, comments and reflog selectors (`@{1}`) become a Q, so what's left is what the shell still expands.
+  let dollarQuoted = false;
+  const bare = command.replace(/\\.|\$'(?:\\.|[^'\\])*'|\$"|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^ \t\n;|&<>])#[^\n]*|@\{[^ \t\n{},.]*\}/gs, (m) => {
+    if (m.startsWith('$')) dollarQuoted = true;
+    return 'Q';
+  });
+  if (dollarQuoted) return '`$\'…\'` and `$"…"` quoting is refused here.';
+  // A heredoc body's quotes are only text, and would hide what follows: with one, look at the whole command.
+  return /\{[^ \t\n]*(,|\.\.)[^ \t\n]*\}/.test(command.includes('<<') ? command : bare) ? 'an unquoted `{a,b}` or `{1..3}` is refused here.' : null;
+}
+
 /** Why this shell command might change something, or null when every part of it is a known read. */
 export function bashWrites(command: string): string | null {
   let toks: ReturnType<typeof lex>;
@@ -167,8 +180,8 @@ export function bashWrites(command: string): string | null {
   } catch {
     return 'the command could not be read, so it is refused.';
   }
-  // Brace expansion makes words the checks below never see (`{-XDELETE,x}`). The lexer drops quoting, so blank the quoted text here.
-  if (/\{\S*(,|\.\.)\S*\}/.test(command.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gs, 'Q'))) return 'an unquoted `{a,b}` or `{1..3}` is refused here.';
+  const quoting = quotingWrites(command);
+  if (quoting) return quoting;
   let seg: { words: string[]; redirects: { op: string; target: string }[] } = { words: [], redirects: [] };
   const segs = [seg];
   for (let i = 0; i < toks.length; i++) {

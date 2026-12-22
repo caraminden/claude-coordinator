@@ -210,8 +210,8 @@ export async function addFolder(app: App, fa: FolderCard): Promise<void> {
       );
     const a = await machines.folderEdits.clone(fa.id, fa.scheme.name, fa.repo);
     if (!a.ok) {
-      // The agent's own no: nothing of Citadel's is there. Without its word, the clone may yet finish.
-      if (!a.lost) setBegun(app, k, null);
+      // The agent's own no to a first try: nothing of Citadel's is there. Without its word the clone may yet finish, and an earlier try may have listed the folder.
+      if (!a.lost && !prior) setBegun(app, k, null);
       return fail(a.error);
     }
     const name = a.name!;

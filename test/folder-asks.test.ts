@@ -229,6 +229,18 @@ test("a clone whose answer was lost is still Citadel's add; one its owner listed
   );
 });
 
+test("a retry the agent refuses (its config is broken just then) doesn't lose the add: the try after it still adds the tasks", async () => {
+  const w = world();
+  w.state.taskAnswer = { ok: false, error: "the machine's agent disconnected", lost: true };
+  folderNeeded(w.app, w.machine.id, w.project.id, w.a.id);
+  await addFolder(w.app, w.cards(w.a)[0].folderAdd);
+  w.state.taskAnswer = { ok: true };
+  w.state.cloneAnswer = { ok: false, error: "machine-agent.json isn't valid JSON: fix it by hand first" };
+  assert.deepEqual(await retry(w), ['clone']);
+  w.state.cloneAnswer = LISTED;
+  assert.deepEqual(await retry(w), ['clone', 'run', 'build']);
+});
+
 test('after a clone the agent refused, a folder its owner then listed by hand gets no tasks', async () => {
   const w = world();
   w.state.cloneAnswer = { ok: false, error: 'This computer has no GitHub login that can read caraminden/peek-auras' };

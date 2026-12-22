@@ -224,9 +224,15 @@ export function lookBookPage() {
               )} in ${count(every.length, 'round')}`,
             ),
           ),
-          every
-            .slice(0, every.length - rest)
-            .map(([round, pieces]) => [h('p', { class: 'look-round' }, h('a', { href: round.href }, round.title), ` · ${pacificDate(round.at)}`, round.number ? [' · ', h('a', { href: `#/p/${projectId}/t/${round.number}` }, `#${round.number}`)] : ''), h('div', { class: 'look-grid' }, pieces.map(card))]),
+          h(
+            'div',
+            { class: 'look-rounds' },
+            every
+              .slice(0, every.length - rest)
+              .map(([round, pieces]) =>
+                h('div', { class: 'look-group' }, h('p', { class: 'look-round' }, h('a', { href: round.href }, round.title), ` · ${pacificDate(round.at)}`, round.number ? [' · ', h('a', { href: `#/p/${projectId}/t/${round.number}` }, `#${round.number}`)] : ''), h('div', { class: 'look-grid' }, pieces.map(card))),
+              ),
+          ),
           rest ? h('button', { type: 'button', class: 'secondary look-older', onclick: () => (older.add(name), draw()) }, `Show ${count(rest, 'older round')}`) : '',
         );
       }),
@@ -236,13 +242,16 @@ export function lookBookPage() {
   };
 
   let guideOpen = false;
+  let editing = false; // a rule saved meanwhile must not redraw the box someone is typing in
   const drawGuide = () => {
+    if (editing) return;
     guideBox.hidden = !rounds.length && guide.text === null;
     const rules = (guide.text ?? '').match(/^[-*] /gm)?.length ?? 0;
     /** @param {string} path */
     const local = (path) => (isLocalPath(path) ? joinPath('', path.split('#')[0]) : null);
     const body = h('div', { class: 'look-guide' });
-    const read = () =>
+    const read = () => {
+      editing = false;
       body.replaceChildren(
         guide.text === null
           ? h('p', { class: 'muted' }, 'Press “Make this a rule” on a note below, or write the first rule here.')
@@ -256,9 +265,11 @@ export function lookBookPage() {
             ),
         h('button', { type: 'button', class: 'secondary', onclick: () => edit(guide.text ?? '# Style guide\n\n') }, guide.text === null ? 'Write it' : 'Edit'),
       );
+    };
     /** @param {string} text */
     const edit = (text) => {
       const base = guide;
+      editing = true;
       const box = h('textarea', { class: 'cui-input look-guide-text', rows: 18, 'aria-label': 'Style guide, in Markdown' });
       box.value = text;
       const save = () => {
@@ -278,11 +289,11 @@ export function lookBookPage() {
           },
         );
       };
-      body.replaceChildren(box, h('div', { class: 'look-acts' }, h('button', { type: 'button', onclick: save }, 'Save'), h('button', { type: 'button', class: 'secondary', onclick: read }, 'Cancel')));
+      body.replaceChildren(box, h('div', { class: 'look-acts' }, h('button', { type: 'button', onclick: save }, 'Save'), h('button', { type: 'button', class: 'secondary', onclick: () => (read(), drawGuide()) }, 'Cancel')));
       box.focus();
     };
     read();
-    const [row] = settingsRow({ icon: 'doc', hue: 'violet', title: 'Style guide', summary: guide.text === null ? 'No rules yet' : `${count(rules, 'rule')} · minions read it before making art`, open: guideOpen }, body);
+    const [row] = settingsRow({ icon: 'doc', hue: 'accent', title: 'Style guide', summary: guide.text === null ? 'No rules yet' : `${count(rules, 'rule')} · minions are told to read it first`, open: guideOpen }, body);
     row.addEventListener('toggle', () => {
       guideOpen = row.open;
     });

@@ -1,25 +1,40 @@
 /* The look book (#2843): art by subject, newest round first. */
+.look-main .stat-tiles { margin-bottom: 0.75rem; }
 .look-main .settings-back { display: inline-flex; }
+.look-main .stat-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 800px) {
+  .look-main .ticket-head > .row { flex-wrap: nowrap; }
+  .look-main .ticket-head > .row > h2:is(h2, .row:has(> .close-view) > h2) { flex: 1 1 auto; }
+}
 .look-tools { flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0.75rem 0; }
 .look-tools .range-pick { flex-wrap: wrap; margin: 0; }
 .look-tools .range-pick button { width: auto; padding: 0 0.8rem; }
-.look-tools select { min-height: var(--control-h, 2.25rem); max-width: 100%; }
+.look-tools select { width: auto; min-height: var(--control-h, 2.25rem); max-width: 100%; }
 .look-subject { margin-bottom: 1.75rem; }
 .look-subject .count { color: var(--muted); font-weight: normal; font-size: 0.85em; }
 .look-round { margin: 0.75rem 0 0.4rem; color: var(--muted); font-size: 0.9em; overflow-wrap: anywhere; }
-.look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; align-items: start; }
-.look-card { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.look-list { container-type: inline-size; }
+/* Rounds of one or two pieces sit side by side; a longer round takes the width. */
+.look-rounds { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: flex-start; }
+.look-group { min-width: 0; max-width: 100%; }
+.look-grid { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-start; }
+.look-round { max-width: 24rem; }
+.look-card { box-sizing: border-box; width: calc((100cqw - 1.5rem) / 3); display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .look-card[data-tone=loved] { border-color: color-mix(in srgb, var(--done) 55%, var(--line)); }
 .look-card[data-tone=back] { border-color: color-mix(in srgb, var(--waiting-tint) 55%, var(--line)); }
 .look-card p { margin: 0; }
 .look-pic { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: var(--bg); overflow: hidden; cursor: zoom-in; }
-.look-pic :is(img, video) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
+.look-pic :is(img, video) { display: block; width: 100%; max-height: 18rem; aspect-ratio: auto 16 / 9; object-fit: contain; }
 .look-main .pixel, .look-dialog .pixel { image-rendering: pixelated; }
 .look-gone { display: grid; place-items: center; aspect-ratio: 4 / 3; color: var(--muted); font-size: 0.85em; }
 .look-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; overflow-wrap: anywhere; }
 .look-note { margin: 0; padding: 0.3rem 0.6rem; border-left: 3px solid var(--accent); font-size: 0.9em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .look-who { color: var(--muted); font-size: 0.82em; }
 .look-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: auto; }
+.look-card .look-acts button { font-size: 0.85em; }
+@media (min-width: 721px) {
+  .look-card .look-acts button { min-height: 1.75rem; padding: 0 0.6rem; }
+}
 .look-acts button[aria-pressed=true] { border-color: var(--accent); font-weight: 600; }
 .look-older { margin-top: 0.75rem; }
 .look-comparing { position: sticky; top: 0.5rem; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.5rem 0; padding: 0.4rem 0.75rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); }
@@ -36,3 +51,10 @@
 .look-rule-foot { display: flex; justify-content: flex-end; margin-top: 0.75rem; }
 .look-guide .doc img { max-width: min(100%, 20rem); }
 .look-guide textarea { width: 100%; font-family: var(--mono, monospace); }
+@container (max-width: 42rem) {
+  .look-card { width: calc((100cqw - 0.75rem) / 2); }
+}
+@container (max-width: 26rem) {
+  .look-card { width: 100cqw; }
+}
+.look-guide > :is(.look-acts, button) { margin-top: 0.6rem; }

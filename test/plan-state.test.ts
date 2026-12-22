@@ -166,7 +166,10 @@ test("lists outdated by new task-list rules are replayed off the server's thread
   const t = newTicket();
   const gone = newTicket();
   for (const { id } of [t, gone]) {
-    feed(restart(), id, HISTORY.slice(0, HISTORY.indexOf(result) + 1));
+    feed(restart(), id, HISTORY.slice(0, 6));
+    // Other minions' events in between: more ids than the replay reads at a time.
+    store.db.prepare('UPDATE events SET id = id + 120000 WHERE id = (SELECT MAX(id) FROM events)').run();
+    feed(restart(), id, HISTORY.slice(6, HISTORY.indexOf(result) + 1));
     store.setSetting(planKey(id), { ...store.getSetting<Saved>(planKey(id))!, rules: 'older' });
   }
   store.updateTicket(t.id, { last_activity: 'Paused at: the older words' });

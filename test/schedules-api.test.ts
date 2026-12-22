@@ -119,6 +119,8 @@ test("the Taskmaster's schedule tools", async () => {
   // Its model and effort follow the template until the scheme sets its own, and null goes back (#2821).
   const row = async () => (await call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === aid);
   assert.match(await tool('update_schedule', { schedule_id: aid, model: 'claude-sonnet-5-6' }), /model claude-sonnet-5-6 \(set here; the template's is claude-opus-5-6\), effort medium \(the template's\);/);
+  await tool('update_schedule', { schedule_id: aid, template: 'test-audit', notes: 'vitest and pytest.' });
+  assert.equal((await row()).model, 'claude-sonnet-5-6', 'naming its template again keeps its own model');
   assert.match(await tool('update_schedule', { schedule_id: aid, model: null }), /model claude-opus-5-6 \(the template's\), effort medium \(the template's\);/);
   assert.deepEqual([(await row()).model, (await row()).defaults], [null, { model: 'claude-opus-5-6', effort: 'medium', from: 'template' }]);
   assert.match(await tool('update_schedule', { schedule_id: aid, model: 'gpt-4' }), /must be one of/);
@@ -126,6 +128,7 @@ test("the Taskmaster's schedule tools", async () => {
   await tool('update_schedule', { schedule_id: aid, effort: 'low' });
   assert.match(await tool('update_schedule', { schedule_id: aid, brief: 'My own audit.' }), /type research, model claude-opus-5-6, effort low; (?!.*standard audit)/);
   assert.match(await tool('update_schedule', { schedule_id: aid, effort: null }), /always names its model and effort/);
+  assert.equal((await call(`/api/schedules/${aid}`, { method: 'PATCH', body: { model: '' } })).status, 400, 'an empty model is no way round it');
   assert.equal(await brief(), 'My own audit.');
   assert.match(await tool('update_schedule', { schedule_id: aid, notes: 'again' }), /notes go with a standard audit: pass template too/);
   // Swapping a hand-written copy back keeps its pause.

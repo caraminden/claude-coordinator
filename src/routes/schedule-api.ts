@@ -50,7 +50,7 @@ export function scheduleFields(app: App, projectId: number, body: Record<string,
   // What each run starts with (#698): a custom schedule always names it. The Taskmaster gives both; a person's create without them gets the table's pick for the type.
   // A standard audit has its template's to fall back on (#2821), so there null clears the row's own.
   if (!templated && taskmaster && all && (body.model == null || body.effort == null)) throw new HttpError(400, MODEL_REQUIRED('schedule_minion'));
-  if (!templated && !all && (body.model === null || body.effort === null)) throw new HttpError(400, 'A schedule always names its model and effort: pass one from the model table instead of null');
+  if (!templated && !all && [body.model, body.effort].some((v) => v === null || v === '')) throw new HttpError(400, 'A schedule always names its model and effort: pass one from the model table instead of null');
   const table = all && !templated ? pickFor(out.type) : null;
   if (all || body.model !== undefined) out.model = oneOf(body.model ?? table?.model ?? null, MODELS, 'Model');
   if (all || body.effort !== undefined) out.effort = oneOf(body.effort ?? table?.effort ?? null, EFFORTS, 'Effort');
@@ -117,7 +117,9 @@ export function scheduleTemplate(app: App, project: Pick<Project, 'id' | 'name'>
   if (body.template === undefined) return { body, templated: true, extra: { notes: kept, brief: renderTemplate(t, kept, vars) } };
   const { template, notes: n, brief, ...fields } = templateFields(t, project, kept, vars);
   // Attaching an existing row keeps its pause and last run; the template's fields replace its own unless the body names them.
-  return { body: { ...fields, brief, ...Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'template' && k !== 'notes')) }, templated: true, extra: { template, notes: n } };
+  // Its own model and effort stay when it was already on this template: only null clears them.
+  const own = row?.template === t.slug ? { model: row.model, effort: row.effort } : {};
+  return { body: { ...fields, brief, ...own, ...Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'template' && k !== 'notes')) }, templated: true, extra: { template, notes: n } };
 }
 
 /** A schedule for the API: its cron in words and its last run's minion number. */

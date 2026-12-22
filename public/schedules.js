@@ -111,8 +111,8 @@ function auditsCheck(audits) {
 /** @param {Schedule} s */
 function runsAs(s) {
   const [model, effort] = [modelName(s.model ?? s.defaults.model), `${s.effort ?? s.defaults.effort} effort`];
-  const whose = (/** @type {string | null | undefined} */ own) => (own ? 'set here' : 'from the kit');
-  const both = s.defaults.from !== 'template' ? `${model}, ${effort}` : !s.model === !s.effort ? `${model}, ${effort} · ${whose(s.model)}` : `${model} (${whose(s.model)}), ${effort} (${whose(s.effort)})`;
+  const whose = (/** @type {string | null | undefined} */ own) => (own ? 'set here' : 'kit');
+  const both = s.defaults.from !== 'template' ? `${model}, ${effort}` : !s.model === !s.effort ? `${model}, ${effort} · ${s.model ? 'set here' : 'from the kit'}` : `${model} (${whose(s.model)}), ${effort} (${whose(s.effort)})`;
   return h('span', { title: 'What each run starts with' }, both);
 }
 

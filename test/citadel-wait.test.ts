@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { until } from './helpers.ts';
+import { until } from './wait.ts';
 
 // tools/citadel-wait (#481): the one blocking command a minion waits with, since Claude Code refuses `sleep N; check`.
 const bin = join(import.meta.dirname, '..', 'tools', 'citadel-wait');
@@ -150,7 +150,7 @@ test('cmd: a process the test leaves running does not hold the wait', async () =
   const r = await wait(['cmd', `{ for i in $(seq 100); do [ -e '${go}' ] && break; sleep 0.2; done; echo > '${ended}'; } & true`], 60);
   const held = existsSync(ended);
   writeFileSync(go, '');
-  await until(() => existsSync(ended));
+  await until('the left process ended', () => existsSync(ended));
   assert.equal(r.code, 0, r.err);
   assert.equal(held, false, 'the wait ended while the process still ran');
 });

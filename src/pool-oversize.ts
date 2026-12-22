@@ -2,7 +2,7 @@
 // runner pool keeps the kinds and the OS each machine runs (src/runner-pool.ts oversize); CI health makes the problem
 // (src/ci-problems.ts oversizeProblems); the rule people follow is kit/skills/ci-store, "Size each job to fit beside another".
 import type { ToolId } from './ci-tools.ts';
-import { needsOf, type Os, POOL, type PoolPc, sizeOfKind } from './pool-place.ts';
+import { isTestVm, needsOf, type Os, pcsFirst, POOL, type PoolPc, sizeOfKind } from './pool-place.ts';
 import { links } from './runner-fallback.ts';
 
 /**
@@ -49,8 +49,7 @@ export function oversizeOf(scheme: { id: number; name: string; rust?: boolean; t
     if (needs.only !== undefined || needs.os === null || needs.session) continue;
     const os = needs.os;
     const can = lent.filter((m) => (m.hosts.length > 0 ? m.os.includes(os) : !!ran.get(m.id)?.has(os)) && links(m, needs));
-    const pcs = can.filter((m) => !(m.vm ?? m.session));
-    const lenders = pcs.length ? pcs : can;
+    const lenders = pcsFirst(can, { screen: false, vm: isTestVm, holds: () => true }).can;
     if (!lenders.length) continue;
     const threads = (m: PoolPc) => m.cap ?? m.limit;
     // Its CI room as the placer counts a PC's (most), less what its owner keeps; the steady share, not a busy owner's

@@ -428,6 +428,32 @@ export const SCREENS_AHEAD = "its scheme's desktop jobs ahead of it in line get 
 /** Why a job in a run GitHub still lists as pending waits (#2364). */
 export const PENDING_WHY = "GitHub still has its run pending (its workflow's concurrency group holds it), so no runner can take it; it starts once GitHub starts the run";
 
+/** Whether a machine is a test-box VM. */
+export const isTestVm = (m: Pick<PoolMachine, 'vm' | 'session'>): boolean => !!(m.vm ?? m.session);
+
+/**
+ * The test VM rule, for every placer and count: a test-box VM takes only jobs that need its screen while a PC could fit the
+ * job, on now or not. A VM has no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its
+ * host's CPU anyway (#2363). `fits` are the machines that could run it; `pcs`, the PCs that keep it off the VMs; `can`, who may take it.
+ */
+export function pcsFirst<M>(fits: M[], o: { screen: boolean; vm(m: NoInfer<M>): boolean; holds(m: NoInfer<M>): boolean }): { pcs: M[]; can: M[] } {
+  const pcs = o.screen ? [] : fits.filter((m) => !o.vm(m) && o.holds(m));
+  return { pcs, can: pcs.length ? pcs : fits };
+}
+
+/** The threads a job books: the old rules' size (Needs.books) where the profile model doesn't judge it, as on a test-box VM (#2672: "Test VMs stay as they are"), else its own. */
+export const bookedSize = (old: boolean, n: Pick<Needs, 'size' | 'books'>): number => (old ? (n.books ?? n.size) : n.size);
+
+/** The job a machine's next runner for this one is sized as: its set's next biggest there (swapSets()), runners before it cover bigger ones; undefined: itself. */
+const nextOf = (job: PoolJob, machine: number, runners: ReadonlyMap<string, number>) => job.swap?.jobs[runners.get(`${machine}:${job.swap.set}`) ?? 0];
+
+/** The threads a job is held to a machine's CI limit at: its steady level there where the model judges it, else its booked size; never over the PC's share. */
+export function limitSize(job: PoolJob, m: PoolMachine, runners: ReadonlyMap<string, number>, fitJob: PlaceIn['fitJob']): number {
+  const as = nextOf(job, m.id, runners);
+  const judged = !!m.fit && !job.needs.session;
+  return Math.min(judged && fitJob ? steadyOn(fitJob(job, as), m.fit!.place.id) : bookedSize(!judged, as ?? job.needs), m.most ?? Infinity);
+}
+
 /**
  * Where each job in line starts now, and why each other one waits. A job goes to a machine that lends its scheme CI, runs
  * its OS (and session), isn't off, and has its size free; among those the owner's order, then the warm one, then the most
@@ -453,13 +479,9 @@ export function place(i: PlaceIn): Placed[] {
     const out = (machine: number | null, why: string | null, sized?: number): Placed => ({ job, place: k + 1, step, machine, why, ...(sized === undefined ? {} : { size: sized }) });
     const n = job.needs;
     const free = job.watched ? seen : real;
-    // Its runner is its set's next on a machine, sized as the next biggest job (swapSets()): runners before it cover bigger ones.
-    const after = (m: PoolMachine) => job.swap?.jobs[runners.get(`${m.id}:${job.swap.set}`) ?? 0];
+    const after = (m: PoolMachine) => nextOf(job, m.id, runners);
     // Where the model doesn't judge the job (no `fit`, or a desktop or perf job) it keeps the old rules' size (Needs.books).
-    const size = (m: PoolMachine) => {
-      const a = after(m);
-      return !m.fit || n.session ? (a ? (a.books ?? a.size) : (n.books ?? n.size)) : (a?.size ?? n.size);
-    };
+    const size = (m: PoolMachine) => bookedSize(!m.fit || n.session, after(m) ?? n);
     const behind = (m: PoolMachine, a = after(m)) => (a && a.size !== n.size ? `; starts after "${a.name}" (job ${a.id}), the next biggest of the jobs GitHub may hand its runner` : '');
     // A job above the PC's share waits for all of it, not for room the share never leaves (it would hold the machine for ever).
     const need = (m: PoolMachine) => Math.min(size(m), m.most ?? Infinity);
@@ -476,8 +498,6 @@ export function place(i: PlaceIn): Placed[] {
     const runs = lent.filter((m) => m.os.includes(n.os!) && (!n.session || m.session));
     const fits = runs.filter((m) => links(m, n));
     if (runs.length && !fits.length) return out(null, toolsWhy(runs, n));
-    // A test-box VM takes only desktop and perf jobs while a PC of the job's OS lending its scheme CI could fit it: a VM has
-    // no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its host's CPU anyway (#2363).
     // On a machine the model places on (PoolMachine.fit), fits() is the one answer on CPU room, asked of the job its runner
     // there is sized for (`after`); its limit is asked of that job's steady level.
     const fjs = new Map<number, FitJob>();
@@ -496,9 +516,8 @@ export function place(i: PlaceIn): Placed[] {
       asked.set(m.id, f);
       return f;
     };
-    const sizeOn = (m: PoolMachine) => (fjOn(m) ? Math.min(steadyOn(fjOn(m)!, m.fit?.place.id), m.most ?? Infinity) : need(m));
-    const pcs = n.session ? [] : fits.filter((m) => !(m.vm ?? m.session) && (m.cap ?? m.limit) >= sizeOn(m));
-    const can = pcs.length ? pcs : fits;
+    const sizeOn = (m: PoolMachine) => limitSize(job, m, runners, i.fitJob);
+    const { pcs, can } = pcsFirst(fits, { screen: n.session, vm: isTestVm, holds: (m) => (m.cap ?? m.limit) >= sizeOn(m) });
     const away = pcs.length < fits.length && pcs.length ? ` (test-box VMs take only desktop and perf jobs while ${pcs.map((m) => m.name).join(', ')} can run it)` : '';
     if (!can.length) return out(null, n.session ? "no test-box VM lending its scheme CI is signed in on Windows (a desktop job never runs on a person's own screen)" : `no machine lending its scheme CI runs ${OS_WORD[n.os]}`);
     const on = can.filter((m) => !m.off);

@@ -27,12 +27,16 @@ import { lowDisk } from './pool-disk.ts';
 import type { PoolBackup } from './pool-backup.ts';
 import { giveWay, STANDBY, standbyJob, type StandbySet, standbySets, standbyTag } from './pool-standby.ts';
 import {
+  bookedSize,
   countedRuns,
+  isTestVm,
   learnedSize,
+  limitSize,
   type Measured,
   type Needs,
   needsOf,
   type Os,
+  pcsFirst,
   PENDING_WHY,
   percentile,
   place,
@@ -178,8 +182,8 @@ export class RunnerPool {
   private slotRefused = new Map<string, { n: number; why: string; at: number; trying?: true }>();
   /** Each machine whose last desktop start was refused for no console session (#2594): when that began, and the newest refusal. */
   private noConsole = new Map<number, { since: number; at: number }>();
-  /** Each scheme's queued jobs' needs at the last look, for able(). */
-  private queued = new Map<number, Needs[]>();
+  /** Each scheme's queued jobs at the last look, for able(): their needs, and the size place() held each to a machine's CI limit at. */
+  private queued = new Map<number, { needs: Needs; sizes: ReadonlyMap<number, number> }[]>();
   /** Each scheme's queued jobs whose labels name no runner the pool serves, at the last look (#2385). */
   private strandedJobs = new Map<number, { job: string; labels: string[] }[]>();
   /** Each job kind's measured runs (threads), newest first, at most POOL.measure.runs (#2333): its size where the model doesn't judge (Needs.books). */
@@ -261,10 +265,9 @@ export class RunnerPool {
     const s = this.d.scheme(repo.toLowerCase());
     if (!s) return null;
     const n = needsOf([label], s.name, s.rust, s.tools);
-    // As able(): lending it CI, not off or refusing starts (#2320); a plain job counts a test-box VM only when no PC of its OS lends it CI (#2363).
-    const lent = this.withoutSession(this.d.machines(), (id) => this.signedOut(id)).filter((m) => m.schemes.includes(s.id));
-    const pcFor = !n.session && lent.some((m) => !(m.vm ?? m.session) && n.os !== null && m.os.includes(n.os) && links(m, n) && (m.cap ?? m.limit) >= n.size);
-    const able = lent.filter((m) => !m.off && !this.refusing(s.id, m.id)).filter((m) => n.os !== null && m.os.includes(n.os) && links(m, n) && (n.session ? m.session : !(m.vm ?? m.session) || !pcFor));
+    // A label names no job, so its spec size decides whether a PC keeps it off the test VMs; once one does, every PC counts, as a job's measured size may fit any.
+    const { runs, pcs } = this.takers(this.lent(s.id), s.id, n, () => n.size);
+    const able = runs.filter((m) => (!pcs.length || !isTestVm(m)) && !m.off && !this.refusing(s.id, m.id));
     return { able: able.length, free: able.filter((m) => !this.busyOn(m.id)).length };
   }
 
@@ -273,12 +276,21 @@ export class RunnerPool {
    * such machine (its OS, or a signed-in session for a desktop job). For CI health's "fine" (no standing runner is there to be online).
    */
   able(scheme: number): string[] {
-    const lent = this.withoutSession(this.d.machines(), (id) => this.signedOut(id)).filter((m) => m.schemes.includes(scheme));
-    const can = lent.filter((m) => !m.off && !this.refusing(scheme, m.id));
-    // As place(): a plain job counts a test-box VM only when no PC of its OS lends the scheme CI (#2363).
-    const pcFor = (n: Needs) => !n.session && lent.some((m) => !(m.vm ?? m.session) && m.os.includes(n.os!) && links(m, n) && (m.cap ?? m.limit) >= n.size);
-    const fits = (n: Needs) => n.os !== null && can.some((m) => m.os.includes(n.os!) && links(m, n) && (n.session ? m.session : !(m.vm ?? m.session) || !pcFor(n)));
-    return (this.queued.get(scheme) ?? []).every(fits) ? can.map((m) => m.name) : [];
+    const lent = this.lent(scheme);
+    const on = (m: PoolPc) => !m.off && !this.refusing(scheme, m.id);
+    const fits = (j: { needs: Needs; sizes: ReadonlyMap<number, number> }) => this.takers(lent, scheme, j.needs, (m) => j.sizes.get(m.id) ?? j.needs.size).can.some(on);
+    return (this.queued.get(scheme) ?? []).every(fits) ? lent.filter(on).map((m) => m.name) : [];
+  }
+
+  /** The machines lending the scheme CI now, a VM nobody is signed in on with no session. */
+  private lent(scheme: number): PoolPc[] {
+    return this.withoutSession(this.d.machines(), (id) => this.signedOut(id)).filter((m) => m.schemes.includes(scheme));
+  }
+
+  /** As place() has them, on or not: which of `lent` run a job with these needs, and by the test VM rule which may take it. */
+  private takers(lent: PoolPc[], scheme: number, n: Needs, sizeOn: (m: PoolPc) => number) {
+    const runs = lent.filter((m) => !this.badSlot(scheme, m.id) && n.os !== null && m.os.includes(n.os) && (!n.session || m.session) && links(m, n));
+    return { runs, ...pcsFirst(runs, { screen: n.session, vm: isTestVm, holds: (m) => (m.cap ?? m.limit) >= sizeOn(m) }) };
   }
 
   /** The scheme's queued jobs whose labels name no Windows or Linux runner: no machine could ever take them (#2385). */
@@ -456,7 +468,7 @@ export class RunnerPool {
     const waiting: PoolJob[] = [];
     const pending: PoolJob[] = [];
     const listed = new Set<string>();
-    const queued = new Map<number, Needs[]>();
+    const queued = new Map<number, { needs: Needs; sizes: ReadonlyMap<number, number> }[]>();
     const schemes = new Map(sight.jobs.map((j) => [j.repo, this.d.scheme(j.repo)]));
     for (const j of sight.jobs) if (schemes.get(j.repo) && j.status !== 'completed') listed.add(`${j.repo}#${j.id}`);
     // Each running job's runner sample, once per sample, taken after the job was seen starting (#2333): read before a job
@@ -475,9 +487,8 @@ export class RunnerPool {
       o.runner = runner;
       o.ranOn = machineOfRunner(runner, pcs);
       o.startedAt = now;
-      // A test-box VM books the old rules' size (Needs.books, #2672: "Test VMs stay as they are").
       const on = pcs.find((m) => m.id === o.ranOn);
-      if (o.books !== undefined && on && (on.vm ?? on.session)) o.size = Math.max(o.size, o.books);
+      o.size = Math.max(o.size, bookedSize(!!on && isTestVm(on), o));
       look.ran.push({ repo: o.repo, job_id: o.id, runner, ran_on: o.ranOn, started_at: now, size: o.size });
       this.lastStart.set(o.scheme, now);
       if (o.ranOn !== null) this.warm.set(o.scheme, o.ranOn);
@@ -551,7 +562,6 @@ export class RunnerPool {
       // from a job that can run; it is shown and logged with why (#2364).
       if (j.pending) pending.push(job);
       else {
-        queued.set(s.id, [...(queued.get(s.id) ?? []), needs]);
         waiting.push(job);
       }
     }
@@ -628,9 +638,8 @@ export class RunnerPool {
       runners.set(set, n + 1);
       const mine = new Set(r.labels.map((l) => l.toLowerCase()));
       const may = waiting.filter((j) => j.repo === r.repo && j.needs.only === undefined && labelsOf(j.repo, j.id).every((l) => mine.has(l.toLowerCase())));
-      // A test-box VM books the old rules' size (Needs.books, #2672).
       const on = pcs.find((m) => m.id === r.machine);
-      const sizeOf = (j: PoolJob) => (on && (on.vm ?? on.session) ? (j.needs.books ?? j.needs.size) : j.needs.size);
+      const sizeOf = (j: PoolJob) => bookedSize(!!on && isTestVm(on), j.needs);
       const as = may.sort((a, b) => sizeOf(b) - sizeOf(a))[n];
       // A standby keeps its set's biggest size: GitHub may hand it a bigger job of its set that no list shows.
       if (!r.standby) r.size = as ? sizeOf(as) : r.size;
@@ -684,7 +693,7 @@ export class RunnerPool {
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
       // Every PC lending CI; a test-box VM never (its jobs count on its PC, guestsOf).
-      if (!model || (m.vm ?? m.session)) return undefined;
+      if (!model || isTestVm(m)) return undefined;
       const on = (id: number): FitRunning[] => [
         ...[...open.values()].filter((o) => o.runner && o.ranOn === id && !this.gone.has(o.runner.toLowerCase())).map((o) => runningAs(fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), o.startedAt ?? now, now)),
         // A runner not on its job yet: the job's whole run is still ahead of it.
@@ -719,6 +728,7 @@ export class RunnerPool {
     swapSets(waiting, (j) => labelsOf(j.repo, j.id));
     // A runner sized for a bigger job of its swap set is drawn as that job: GitHub may hand it that one.
     const fitJob = (j: PoolJob, as?: { id: number; name: string; size: number }) => fitJobOf(j.repo, as?.name ?? j.name, j.needs.os, as?.id ?? j.id, as?.size ?? j.needs.size);
+    for (const j of waiting) queued.set(j.scheme, [...(queued.get(j.scheme) ?? []), { needs: j.needs, sizes: new Map(machines.map((m) => [m.id, limitSize(j, m, runners, model ? fitJob : undefined)])) }]);
     const lineJobs = waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`));
     let placed = place({ jobs: [...lineJobs, ...spares.map((x) => x.job)], machines, now, lastStart: this.lastStart, warm: this.warm, runners, ...(model ? { fitJob } : {}) });
     // A seen job that would start in an idle standby's room stops the standby (#2639): it starts the next look.

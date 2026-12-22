@@ -16,7 +16,7 @@ import type { SchedKind } from './books.ts';
 import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, holdsNothing, steadyOn, waitWords } from './job-profile.ts';
 import { rank } from './machine-rank.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
-import { POOL, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
+import { pcsFirst, POOL, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
 import { type Has, lacks } from './machine-needs.ts';
 
 /** The scheduler's numbers, in one place: starting values, changed only here. */
@@ -473,7 +473,6 @@ export function place(i: PlaceIn): Answer[] {
       const why = gone.length ? `no machine lending its scheme ${word} has ${gone.join(', ')}` : `${lacking[0].l.why}: ${names(built)}`;
       return lacking.every(({ l }) => l.never) ? { state: 'refused', why } : { state: 'waiting', why };
     }
-    // A test VM takes only jobs that need its screen while a PC could fit the job: a VM has no build tools and shares its host's CPU anyway (#2363).
     // On a place the model places on (Place.fit), fits() is the one answer on a CI job's CPU room; its limit is asked of the job's steady level.
     const fj = a.kind === 'ci' && !window ? a.job : undefined;
     const asked = new Map<Room, Fit>();
@@ -487,8 +486,7 @@ export function place(i: PlaceIn): Answer[] {
     };
     const roomOn = (r: Room, f: Fit) => Math.max(0.1, r.p.fit!.place.share * r.p.fit!.place.threads - f.steady);
     const sizeOn = (r: Room) => (r.p.fit && fj ? steadyOn(fj, r.p.fit.place.id) : size);
-    const pcs = window || a.kind === 'screen' ? [] : fits.filter((r) => r.p.type === 'machine' && !vm(r) && limitOf(r, a.kind) >= needOf(r, sizeOn(r)));
-    const can = pcs.length ? pcs : fits;
+    const { pcs, can } = pcsFirst(fits, { screen: window || a.kind === 'screen', vm, holds: (r) => r.p.type === 'machine' && limitOf(r, a.kind) >= needOf(r, sizeOn(r)) });
     const away = can === pcs && pcs.length < fits.length ? ` (test-box VMs take only desktop and perf jobs while ${names(pcs)} can run it)` : '';
     if (!can.length) {
       if (window) return { state: 'refused', why: `no test-box VM lending its scheme ${word} is signed in on Windows (a desktop job never runs on a person's own screen)` };

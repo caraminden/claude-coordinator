@@ -30,8 +30,8 @@ notice() {
     /^at / { next }
     tolower($0) ~ /error|exception|fatal|no such|not found|denied|refused|cannot|can.t|unable|failed|missing|invalid/ { like = $0 }
     END { print substr(named != "" ? named : like != "" ? like : last, 1, 240) }' | iconv -c -f UTF-8 -t UTF-8)
-  [ -n "$cw_line" ] || return 0
   cw_error=$cw_line
+  [ -n "$cw_line" ] || return 0
   [ "$cw_notices" = 0 ] || { [ "${cw_line//[0-9]/}" != "$cw_said" ] && [ "$cw_notices" -lt 3 ]; } || return 0
   cw_said=${cw_line//[0-9]/} cw_notices=$((cw_notices + 1))
   say "the test printed an error, so it may never come true: $cw_line"
@@ -53,7 +53,7 @@ case $kind in
     what="$arg to exist" ;;
   # Bounded by what's left, so a test that hangs can't outlast the limit.
   # While its wait may be handed over, by the next time that is asked too: a test that takes minutes is one to hand over.
-  # Its errors go through a reader that keeps the first 256 KB and last 64 KB, in a file with no name (nothing to clean
+  # Its errors go through a reader that keeps the first 256 writes (1 KB each at most) and the last 64 KB, in a file with no name (nothing to clean
   # up): a noisy test can't fill the disk, and a full disk can't fail a test. dd writes at once, as head does not.
   cmd) cw_errs=
     if cw_tmp=$(mktemp 2>/dev/null) && exec {cw_fd}<>"$cw_tmp"; then cw_errs=/proc/self/fd/$cw_fd; fi

@@ -128,6 +128,13 @@ test('cmd: a noisy test that comes true later still exits 0', async () => {
   assert.match(r.err, /done waiting for/);
 });
 
+test('cmd: an error the later checks no longer print is not called the last one', async () => {
+  const seen = join(root, 'once');
+  const r = await wait(['cmd', `[ -e '${seen}' ] || { echo > '${seen}'; echo 'connection refused' >&2; }; false`], 5);
+  assert.equal(notices(r.err).length, 1, r.err);
+  assert.match(r.err, /run it again to keep waiting\n$/);
+});
+
 test('cmd: an error that only changes its numbers is said once, and one that keeps changing three times at most', async () => {
   const numbers = await wait(['cmd', nth('numbers', 3, 'refused after $n ms')], 60);
   assert.equal(numbers.code, 0, numbers.err);

@@ -53,10 +53,11 @@ export function env(name: string): string {
 
 /**
  * Where to call Citadel. Read CITADEL_URL; never type Citadel's address. The one fallback is for a local dev run:
- * with NODE_ENV=development it is the dev default, anywhere else a missing CITADEL_URL throws.
+ * with NODE_ENV=development it is the address the turn was given (COORDINATOR_API: a connected machine has its own),
+ * else the dev default; anywhere else a missing CITADEL_URL throws.
  */
 export function citadelUrl(): string {
   if (process.env.CITADEL_URL) return process.env.CITADEL_URL.replace(/\/$/, '');
-  if (process.env.NODE_ENV === 'development') return 'http://127.0.0.1:8573';
+  if (process.env.NODE_ENV === 'development') return process.env.COORDINATOR_API ?? 'http://127.0.0.1:8573';
   return env('CITADEL_URL');
 }

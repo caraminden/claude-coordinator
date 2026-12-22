@@ -644,6 +644,18 @@ test('a turn placed on a machine starts, streams, steers, survives a server rest
   assert.equal((await direct(token, `Bearer ${home.id}.x.y`)).status, 403, 'a turn that is not on a machine');
   assert.equal((await direct(token, `Bearer ${ticket.id}.x.y`)).status, 401, "a forged turn token is the main route's to refuse");
 
+  // Citadel UI's files need no turn's token (#2850): a browser page in a dev copy there loads them from COORDINATOR_API, and nothing else.
+  for (const path of ['theme.css', 'ui/base.css']) {
+    const file = await fetch(`${first.api}/apps/_citadel/${path}`);
+    assert.equal(file.status, 200, `${path} with no token`);
+    assert.match(file.headers.get('content-type') ?? '', /text\/css/);
+    assert.equal(await file.text(), readFileSync(join(import.meta.dirname, '../public', path), 'utf8'));
+  }
+  assert.equal((await fetch(`${first.api}/apps/_citadel/theme.css`, { method: 'HEAD' })).status, 200, 'HEAD too');
+  for (const path of ['api/projects', `api/tickets/${ticket.id}`, 'apps/_citadel/api/mine', 'apps/_citadel/ui/..%2f..%2f..%2fapi%2fprojects', 'index.html', 'apps/_citadel/theme.css/x']) assert.equal((await fetch(`${first.api}/${path}`)).status, 403, `${path} still needs a turn's token`);
+  assert.equal((await fetch(`${first.api}/apps/_citadel/theme.css`, { method: 'POST', body: 'x' })).status, 403, 'reads only');
+  assert.equal((await fetch(`${srv.base}/api/machines/turn-call/apps/_citadel/theme.css`, { headers: { Authorization: 'Bearer nope' } })).status, 401, "the machine's own token is still checked");
+
   // A steer goes down to claude's stdin there.
   await call(`/api/tickets/${ticket.id}/messages`, { text: 'steer it' });
   await until('the steer to reach claude on the machine', () => lines(heard).length === 2);

@@ -26,8 +26,11 @@ hand-built one is checked after the fact ([references/component-checks.md](refer
 
 Every file is under `/apps/_citadel/`, on your app's own host as on Citadel's. No login,
 `Cache-Control: no-cache` with an ETag: a page load costs a 304 until Citadel deploys, and a fix
-reaches you on Citadel's next deploy. Dev copies fetch them from the live Citadel on
-`http://127.0.0.1:8573/apps/_citadel/…`; a bundler marks `/apps/_citadel/*` external.
+reaches you on Citadel's next deploy. A bundler marks `/apps/_citadel/*` external.
+
+A dev copy's server passes `/apps/_citadel/…` on to `${COORDINATOR_API:-http://127.0.0.1:8573}/apps/_citadel/…`.
+Every turn has `COORDINATOR_API`, on perigee and on a connected machine, where nothing listens on 8573 and the
+port differs. The files in the table below need no token there; anything else on a connected machine answers 403.
 
 | File | What | How, and the details |
 |---|---|---|

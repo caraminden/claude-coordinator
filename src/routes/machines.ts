@@ -26,6 +26,7 @@ import type { Session } from '../auth.ts';
 import { hostReach, startedLine } from '../host-reach.ts';
 import { cleanCaps, isRole, ROLE_NAMES, ROLES, type Role, type RoleRow, roleCannot } from '../machine-roles.ts';
 import { pausedRoles, setPaused, unpause } from '../machine-pause.ts';
+import { KIT_FILE } from '../front.ts';
 import { HttpError, json, publicOrigin, ownWrites, readJson, str, type App, type Ctx, type Route } from '../http.ts';
 import { uploadsDir } from './files.ts';
 import { ensureCoordinatorFor } from './projects.ts';
@@ -319,15 +320,18 @@ const agent = (method: string | readonly string[], path: string, handler: (ctx: 
  * A tool call home from a turn on a machine (Build 7 T2): its tool server's request, passed on by the machine's agent
  * with the machine's token, the turn's own in X-Turn-Authorization. Only for a turn placed on that machine and still
  * running; then it goes to this server's own address as the turn's request, where the turn's token is checked as ever.
+ * Citadel UI's files, which need no login anywhere, need no turn either (#2850): a browser page there sends no token.
  */
 async function turnCall({ req, res, url, params, app }: Ctx, machine: Machine) {
   const bearer = String(req.headers['x-turn-authorization'] ?? '');
   const ticketId = Number(/^Bearer (\d+)\./.exec(bearer)?.[1]);
   const dir = ticketId ? app.runner.turnDir(ticketId) : null;
-  if (!dir || (await placedNow(dir))?.id !== machine.id) throw new HttpError(403, 'Not a turn running on this machine');
-  const headers: Record<string, string> = { authorization: bearer };
+  const get = req.method === 'GET' || req.method === 'HEAD';
+  const uiFile = get && KIT_FILE.test(`/${params.rest}`);
+  if (!uiFile && (!dir || (await placedNow(dir))?.id !== machine.id)) throw new HttpError(403, 'Not a turn running on this machine');
+  const headers: Record<string, string> = uiFile ? {} : { authorization: bearer };
   for (const h of ['content-type', 'content-length', 'accept', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id']) if (typeof req.headers[h] === 'string') headers[h] = req.headers[h];
-  const reads = req.method !== 'GET' && readsDisk(params.rest);
+  const reads = dir && !get && readsDisk(params.rest);
   // Its own id from an earlier try, so the wait goes on where it was; not one from the future, which every later ask would come after.
   const since = Number(req.headers[FILES_COMING]);
   const late = reads ? await askCheckpoint(dir, reads === 'must' ? (since > 0 && since <= Date.now() ? { since } : {}) : { most: 15_000 }) : null;
@@ -434,7 +438,7 @@ export const agentRoutes: Route[] = [
   agent('GET', '/api/machines/turn-folder', async ({ res, url }, machine) => {
     if (!(await sendFolder(machine.id, url.searchParams.get('dir'), res))) throw new HttpError(404, 'Not a turn placed on this machine');
   }),
-  agent(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], '/api/machines/turn-call/*rest', turnCall),
+  agent(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'], '/api/machines/turn-call/*rest', turnCall),
   // A placed turn's worktree, session and folders, down before it and home at each checkpoint (Build 7 T3, src/machine-sync.ts).
   agent(['GET', 'POST'], '/api/machines/state/*rest', async ({ req, res, url, params, app }, machine) => {
     if (params.rest === 'script') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end((await syncScript()).text);

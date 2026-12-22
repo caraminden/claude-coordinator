@@ -17,7 +17,7 @@
 //
 // It reuses this worktree's dev copy (citadel-dev-copy; started here if none runs, and left running for the
 // next shot) and first makes it re-read public/, which the server otherwise keeps as it was at boot, so the
-// shot shows the CSS and JS on disk now. A change to server.ts or src/ still needs `citadel-dev-copy start`
+// shot shows the CSS and JS on disk now (30 s at most; --reload-timeout <s> or UI_RELOAD_MS for longer). A change to server.ts or src/ still needs `citadel-dev-copy start`
 // again: it warns when one changed after the copy booted. A scheme route (#/p/<n>/...) the copy has no scheme for,
 // is skipped with one line naming the seed that fills it (seedsFor), and a Machines page with no machines warns so (#2534).
 // --url and --cookie (or $DEV_URL and $DEV_COOKIE) point it at another server instead, with no reload.
@@ -64,7 +64,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { findChrome, launch, openPage, reloadPublic, shot } from '../kit/skills/critique/scripts/ui-measure.mjs';
+import { findChrome, launch, openPage, reloadPublic, seconds, shot } from '../kit/skills/critique/scripts/ui-measure.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 
@@ -88,6 +88,8 @@ interface Opts {
   stubs: { path: string; json: string }[];
   wait?: string;
   timeout: number;
+  /** ms to wait for public/ to be re-read; unset, reloadPublic's default. */
+  reloadTimeout?: number;
   anon: boolean;
   url?: string;
   cookie?: string;
@@ -195,7 +197,8 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     else if (a === '--timeout') {
       o.timeout = Number(val()) * 1000;
       if (!(o.timeout > 0)) throw new Error('--timeout takes seconds, like 5');
-    } else if (a === '--anon') o.anon = true;
+    } else if (a === '--reload-timeout') o.reloadTimeout = seconds(a, val());
+    else if (a === '--anon') o.anon = true;
     else if (a === '--url') o.url = val();
     else if (a === '--cookie') o.cookie = val();
     else if (a === '--out') o.out = resolve(val());
@@ -358,7 +361,7 @@ function devCopy(): Server {
 }
 
 /** Make the server re-read public/ and wait until it says it has; the front end's version. */
-const freshAssets = (s: Server): Promise<string> => reloadPublic({ pid: s.pid!, log: s.log! });
+const freshAssets = (s: Server, timeout?: number): Promise<string> => reloadPublic({ pid: s.pid!, log: s.log!, timeout });
 
 /** A load or step that never settles (a promise in the page that never resolves) fails instead of hanging the run. */
 async function within<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -440,7 +443,7 @@ async function serverFor(o: Opts): Promise<{ server: Server; note: string }> {
     }
   })();
   const server: Server = o.url && o.url !== own ? { url: o.url, cookie: o.cookie } : devCopy();
-  const version = server.pid ? await freshAssets(server) : null;
+  const version = server.pid ? await freshAssets(server, o.reloadTimeout) : null;
   return { server, note: version ? `Serving public/ as it is now (front end ${version}) at ${server.url}; ready in ${Date.now() - t0} ms` : `Shooting ${server.url} as it is (not this worktree's dev copy, so nothing is reloaded)` };
 }
 

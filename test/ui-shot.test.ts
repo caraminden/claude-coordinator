@@ -27,6 +27,9 @@ test('arguments: defaults, the front door, and refusals', () => {
   assert.throws(() => parseArgs(['--cookie', 'x'], {}), /name=value/);
   assert.equal(parseArgs(['--timeout', '2.5']).timeout, 2500);
   assert.throws(() => parseArgs(['--timeout', 'soon']), /seconds/);
+  assert.equal(parseArgs([]).reloadTimeout, undefined);
+  assert.equal(parseArgs(['--reload-timeout', '60']).reloadTimeout, 60_000);
+  assert.throws(() => parseArgs(['--reload-timeout', 'soon']), /seconds/);
 });
 
 test('steps: one a line, comments skipped, type splits at " | "', () => {

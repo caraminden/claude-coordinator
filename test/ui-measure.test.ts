@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from './browser.ts';
-import { launch, openPage, shot } from '../kit/skills/critique/scripts/ui-measure.mjs';
+import { launch, openPage, reloadPublic, shot } from '../kit/skills/critique/scripts/ui-measure.mjs';
 import { measure } from '../kit/skills/critique/scripts/ui-measure.mjs';
 
 const bin = chromium();
@@ -274,4 +276,58 @@ test('the command line exits 2 with the sign-in message', async (t) => {
   const r = await new Promise<{ code: number | null; stderr: string }>((done) => execFile(process.execPath, [script, '--chrome', bin!, '--settle', '100', base + '/signin'], { encoding: 'utf8' }, (e, _out, stderr) => done({ code: e ? ((e as { code?: number }).code ?? null) : 0, stderr })));
   assert.equal(r.code, 2, r.stderr);
   assert.match(r.stderr, SIGN_IN);
+});
+
+/** A stand-in dev copy: it logs a boot line, then does `onHup` on the reload signal. */
+async function standIn(t: { after(fn: () => void): void }, onHup: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'ui-reload-'));
+  const log = join(dir, 'server.log');
+  writeFileSync(log, 'booted fine\n');
+  const proc = spawn(process.execPath, ['-e', `process.on('SIGHUP', () => { ${onHup} }); setInterval(() => {}, 1000); process.stdout.write('up')`], { stdio: ['ignore', 'pipe', openSync(log, 'a')] });
+  t.after(() => {
+    proc.kill('SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await once(proc.stdout!, 'data');
+  return { proc, copy: { pid: proc.pid!, log } };
+}
+
+test('a reload that never reports says how long it waited, whether the box is loaded, and the end of the log (#2799)', async (t) => {
+  const { copy } = await standIn(t, "console.error('still thinking')");
+  await assert.rejects(reloadPublic({ ...copy, timeout: 400 }), (e: Error) => {
+    assert.match(e.message, /did not re-read public\/ within 0\.4 s/);
+    assert.match(e.message, /box load: \d+\.\d on \d+ cores/);
+    assert.match(e.message, /--reload-timeout/);
+    assert.match(e.message, /booted fine\nstill thinking$/);
+    return true;
+  });
+});
+
+test('UI_RELOAD_MS sets the reload wait, and a bad value is refused', async (t) => {
+  const { copy } = await standIn(t, '');
+  const was = process.env.UI_RELOAD_MS;
+  t.after(() => {
+    if (was === undefined) delete process.env.UI_RELOAD_MS;
+    else process.env.UI_RELOAD_MS = was;
+  });
+  process.env.UI_RELOAD_MS = '200';
+  await assert.rejects(reloadPublic(copy), /within 0\.2 s/);
+  process.env.UI_RELOAD_MS = 'soon';
+  await assert.rejects(reloadPublic(copy), /UI_RELOAD_MS takes milliseconds/);
+});
+
+// The timeouts below are long on purpose: each error has to come from what happened, not from the wait running out.
+test('a server the signal kills, or one already gone, is named at once with its log (#2780 read as a slow reload)', async (t) => {
+  const { proc, copy } = await standIn(t, "require('fs').writeSync(2, 'last words'); process.exit(1)");
+  const gone = /is not running, so it can't re-read public\/[\s\S]*booted fine\nlast words$/;
+  await assert.rejects(reloadPublic({ ...copy, timeout: 60_000 }), gone);
+  if (proc.exitCode === null) await once(proc, 'exit');
+  await assert.rejects(reloadPublic({ ...copy, timeout: 60_000 }), gone);
+});
+
+test("a reload the server says failed is reported as that, in server.ts's own words", async (t) => {
+  // As server.ts's SIGHUP handler logs it; the tool once looked for other words, and a failed reload read as a slow one.
+  const said = 'Reloading on SIGHUP failed (re-pinning turn files or public/); still serving the old commit, so deploy.sh restarts:';
+  const { copy } = await standIn(t, `console.error(${JSON.stringify(said)}, 'SyntaxError: boom')`);
+  await assert.rejects(reloadPublic({ ...copy, timeout: 60_000 }), /could not re-read public\/:[\s\S]*boom/);
 });

@@ -17,7 +17,7 @@
 // pipe, so it opens no port. Usage: node ui-measure.mjs --help
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { cpus, homedir, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const HELP = `node ui-measure.mjs <url> [<url>...] [options]
@@ -38,8 +38,16 @@ const HELP = `node ui-measure.mjs <url> [<url>...] [options]
   --min-tap <px>         phone tap height (default: the page's --citadel-control-h, else --control-h, else 40)
   --dark                 prefers-color-scheme: dark
   --sign-in-ok           measure a sign-in page on purpose (by default one is refused: pass --cookie instead)
+  --reload-timeout <s>   wait this long for a dev copy to re-read public/ (default 30, or $UI_RELOAD_MS in ms)
   --chrome <path>        the browser (default: newest chrome-headless-shell in $PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright)
   --out <file>           write the JSON there instead of stdout`;
+
+/** A flag's value in seconds, as ms. */
+export function seconds(flag, value) {
+  const ms = Number(value) * 1000;
+  if (!(ms > 0)) throw new Error(`${flag} takes seconds, like 5`);
+  return ms;
+}
 
 function args(argv) {
   const o = { urls: [], widths: [1440, 390], settle: 400, cookies: [], headers: [], ignore: [], dark: false };
@@ -63,6 +71,7 @@ function args(argv) {
     else if (a === '--min-tap') o.minTap = Number(val());
     else if (a === '--dark') o.dark = true;
     else if (a === '--sign-in-ok') o.signInOk = true;
+    else if (a === '--reload-timeout') o.reloadTimeout = seconds(a, val());
     else if (a === '--chrome') o.chrome = val();
     else if (a === '--out') o.out = resolve(val());
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
@@ -145,20 +154,46 @@ export function launch(bin, wrap = []) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** How long a dev copy gets to re-read public/: $UI_RELOAD_MS, else 30 s (0.1 s on an idle box, 8 s seen on a crowded core, #2799). */
+function reloadMs() {
+  const v = process.env.UI_RELOAD_MS;
+  if (!v) return 30_000;
+  if (!(Number(v) > 0)) throw new Error('UI_RELOAD_MS takes milliseconds, like 60000');
+  return Number(v);
+}
+
+const running = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Make a dev copy re-read public/ (it keeps what it read at boot) and wait until it says it has; the front end's version.
- * `copy` is its pid and log, as `citadel-dev-copy` keeps them in $TMPDIR/dev-copy/state.json.
+ * `copy` is its pid and log, as `citadel-dev-copy` keeps them in $TMPDIR/dev-copy/state.json; `timeout` is in ms.
+ * An error says why: the server is gone, the reload failed, or it is slow (and whether the box is loaded), with the log's end.
+ * @param {{ pid: number, log: string, timeout?: number }} copy
  */
-export async function reloadPublic({ pid, log }) {
+export async function reloadPublic({ pid, log, timeout = reloadMs() }) {
   const from = statSync(log).size;
+  const logEnd = () => `The end of its log, ${log}:\n${readFileSync(log, 'utf8').trimEnd().split('\n').slice(-15).join('\n').slice(-1500)}`;
+  const gone = () => new Error(`the dev copy's server (pid ${pid}) is not running, so it can't re-read public/: citadel-dev-copy stop, then start. ${logEnd()}`);
+  if (!running(pid)) throw gone();
   process.kill(pid, 'SIGHUP');
-  for (const end = Date.now() + 10_000; Date.now() < end; await sleep(50)) {
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) {
+    const alive = running(pid); // before the log, so a last line it wrote still counts
     const tail = readFileSync(log).subarray(from).toString();
     const done = /Reloaded public\/ on SIGHUP: front end \S+ → (\S+)/.exec(tail);
     if (done) return done[1];
-    if (/Reloading public\/ on SIGHUP failed/.test(tail)) throw new Error(`the dev copy could not re-read public/:\n${tail.slice(-1500)}`);
+    if (/Reloading (public\/ )?on SIGHUP failed/.test(tail)) throw new Error(`the dev copy could not re-read public/:\n${tail.slice(-1500)}`);
+    if (!alive) throw gone();
   }
-  throw new Error(`the dev copy did not re-read public/ within 10 s; see its log, ${log}`);
+  const load = loadavg()[0];
+  const cores = cpus().length;
+  const why = load > cores ? `box load: ${load.toFixed(1)} on ${cores} cores, so it may only be slow` : `not box load: ${load.toFixed(1)} on ${cores} cores`;
+  throw new Error(`the dev copy did not re-read public/ within ${timeout / 1000} s (${why}; --reload-timeout <s> or UI_RELOAD_MS waits longer). ${logEnd()}`);
 }
 
 /** This turn's running dev copy, when `url` is on it ({ pid, log }), else null: measuring another server reloads nothing. */
@@ -747,7 +782,7 @@ export async function measure(o) {
   if (o.shots) mkdirSync(o.shots, { recursive: true });
   // A dev copy keeps the public/ it read at boot: a measure of it re-reads first, as ui-shot does.
   const copy = o.urls.length ? devCopyFor(o.urls[0]) : null;
-  if (copy) console.error(`ui-measure: dev copy re-read public/ (front end ${await reloadPublic(copy)})`);
+  if (copy) console.error(`ui-measure: dev copy re-read public/ (front end ${await reloadPublic({ ...copy, timeout: o.reloadTimeout })})`);
   const browser = launch(bin);
   const pages = [];
   try {

@@ -28,7 +28,9 @@ Description=Citadel and its turns
 
 [Slice]
 MemoryHigh=19G
-# Passes the server's floor down (priority.conf MemoryLow=3G, #1458): a child's floor holds only up to its parent's.
+# Pass the server's floors down (priority.conf, #1458): a child's floor holds only up to its parent's. MemoryMin is the
+# server's alone; MemoryLow is split with citadel-turns.slice and citadel-taskmasters.slice when the reclaim starts above.
+MemoryMin=3G
 MemoryLow=3G
 MemoryMax=22G
 MemorySwapMax=12G

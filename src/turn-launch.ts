@@ -188,6 +188,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     'citadel-stop.ts',
     // The box a Taskmaster's commands run in (#2834).
     'command-box',
+    'box/git',
   ]) {
     const source = join(import.meta.dirname, '..', 'tools', tool);
     if (existsSync(source)) cpSync(source, join(MCP_DIR, 'bin', tool));
@@ -721,7 +722,7 @@ export function coordinatorAccess(
           ...(minionsMemory ? [`Edit(/${minionsMemory}/**)`] : []),
           ...(kit ? modelTierRules(kit) : []),
           ...(boxed ? [] : readGit).flatMap((d) => READ_ONLY_GIT.map((c) => `Bash(git -C ${d} ${c})`)),
-          ...(repoDir && !boxed ? GIT_FETCH.map((c) => `Bash(git -C ${repoDir} ${c})`) : []),
+          ...(repoDir ? GIT_FETCH.map((c) => `Bash(git -C ${repoDir} ${c})`) : []),
         ],
       },
       ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
@@ -1114,7 +1115,11 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     settings.autoCompactWindow = TASKMASTER_COMPACT_WINDOW;
   }
   settings.permissions.allow = [...(settings.permissions.allow ?? []), ...Object.keys(servers).map((name) => `mcp__${name}`)];
-  if (boxed) settings.env = { CLAUDE_CODE_SHELL_PREFIX: launcher };
+  if (boxed) {
+    settings.env = { CLAUDE_CODE_SHELL_PREFIX: launcher };
+    // Its scripts can write its working folder, .claude/settings.json included, whose env and hook switch would reach the turn's own hooks, outside the box.
+    args.push('--setting-sources', 'user');
+  }
   // As a file: the Taskmaster's git rules (one per worktree) outgrew Linux's 128 KiB cap on one argument (E2BIG).
   const settingsText = JSON.stringify(settings);
   // Past Claude Code's cap the turn dies at launch with a bare "Settings file exceeds the 2MiB limit" (#661): say why instead.
@@ -1160,7 +1165,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   }
   env = { ...env, ...(await androidEnvLater(homedir(), env.PATH)) };
   // mise's shims last (#1147): an approved host tool runs by name, and never shadows one the turn had before.
-  env = { ...env, ...facts.env.heavy, PATH: [...(pins.PIN_HAS.heavy ? [join(pin, 'bin', 'heavy')] : []), join(pin, 'bin'), env.PATH, join(homedir(), '.local/share/mise/shims')].filter(Boolean).join(':') };
+  env = { ...env, ...facts.env.heavy, PATH: [...(pins.PIN_HAS.heavy ? [join(pin, 'bin', 'heavy')] : []), ...(boxed ? [join(pin, 'bin', 'box')] : []), join(pin, 'bin'), env.PATH, join(homedir(), '.local/share/mise/shims')].filter(Boolean).join(':') };
   // The server's host tools list (#1147), which propose_host_tool names; the live checkout is in every container too.
   env.COORDINATOR_HOST_TOOLS = LIVE_MANIFEST;
   // For plugins and hooks: the folders the prompt names (Delve's mod writes its retro log there).

@@ -481,6 +481,8 @@
     "host",
     "--permission-prompt-tool",
     "mcp__coordinator__approve",
+    "--setting-sources",
+    "user",
     "--settings",
     "<ROOT>/run/turns/3-<TIME>/settings.json",
     "--add-dir",
@@ -510,7 +512,7 @@
    ],
    "cwd": "<ROOT>/ticket-3",
    "env": {
-    "PATH": "<ROOT>/run/turns/3-<TIME>/pin/bin/heavy:<ROOT>/run/turns/3-<TIME>/pin/bin:<ROOT>/bin:<PATH>:<ROOT>/home/.local/share/mise/shims",
+    "PATH": "<ROOT>/run/turns/3-<TIME>/pin/bin/heavy:<ROOT>/run/turns/3-<TIME>/pin/bin/box:<ROOT>/run/turns/3-<TIME>/pin/bin:<ROOT>/bin:<PATH>:<ROOT>/home/.local/share/mise/shims",
     "HOME": "<ROOT>/home",
     "CLAUDE_CONFIG_DIR": "<ROOT>/host-claude",
     "XDG_RUNTIME_DIR": "/run/user/1000",
@@ -624,6 +626,13 @@
      "Edit(/<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory/**)",
      "Bash(node \"<ROOT>/run/turns/3-<TIME>/pin/kit/skills/briefing/../../model-tiers.ts\")",
      "Bash(node \"<ROOT>/run/turns/3-<TIME>/pin/kit/skills/subagents/../../model-tiers.ts\")",
+     "Bash(git -C <ROOT>/repo fetch)",
+     "Bash(git -C <ROOT>/repo fetch -q)",
+     "Bash(git -C <ROOT>/repo fetch origin)",
+     "Bash(git -C <ROOT>/repo fetch -q origin)",
+     "Bash(git -C <ROOT>/repo fetch --all)",
+     "Bash(git -C <ROOT>/repo fetch --prune)",
+     "Bash(git -C <ROOT>/repo fetch origin --prune)",
      "mcp__coordinator"
     ]
    },
@@ -658,7 +667,6 @@
    }
   },
   "files": [
-   "box-secrets.json 644",
    "box.json 644",
    "codex-tripwire.json 444",
    "mcp.json 644",
@@ -706,6 +714,8 @@
     "host",
     "--permission-prompt-tool",
     "mcp__coordinator__approve",
+    "--setting-sources",
+    "user",
     "--settings",
     "<ROOT>/run/turns/4-<TIME>/settings.json",
     "--add-dir",
@@ -734,7 +744,7 @@
    ],
    "cwd": "<ROOT>/ticket-4",
    "env": {
-    "PATH": "<ROOT>/run/turns/4-<TIME>/pin/bin/heavy:<ROOT>/run/turns/4-<TIME>/pin/bin:<ROOT>/bin:<PATH>:<ROOT>/home/.local/share/mise/shims",
+    "PATH": "<ROOT>/run/turns/4-<TIME>/pin/bin/heavy:<ROOT>/run/turns/4-<TIME>/pin/bin/box:<ROOT>/run/turns/4-<TIME>/pin/bin:<ROOT>/bin:<PATH>:<ROOT>/home/.local/share/mise/shims",
     "HOME": "<ROOT>/home",
     "CLAUDE_CONFIG_DIR": "<ROOT>/host-claude",
     "XDG_RUNTIME_DIR": "/run/user/1000",

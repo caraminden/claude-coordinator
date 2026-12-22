@@ -196,7 +196,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/mcp-lookup.ts` | MCP tools that look things up: definitions and handlers (searches, artifacts, machines and their jobs, usage) |
 | `src/mcp-types.ts` | Types only: the API answers and requests `src/mcp.ts`'s tools read (#1799) |
 | `src/approvals.ts` | Approval rules, plugin folders, and the Approve / Deny cards |
-| `src/command-box.ts`, `tools/command-box` | The box a Taskmaster's shell commands run in (Landlock): what it may read and write, the hook's answer, and the launcher (#2834, ADR 0057) |
+| `src/command-box.ts`, `tools/command-box`, `tools/box/` | The box a Taskmaster's shell commands run in (Landlock): what it may read and write, the hook's answer, the launcher, and the `git` its commands see, whose fetch goes to a helper outside (#2834, ADR 0057) |
 | `src/taskmaster-cards.ts` | A Taskmaster's approval cards: the 2-minute hold, the cards it carried on without, and Allow always |
 | `src/inbox.ts`, `public/inbox.js` | The Needs-you inbox: a scheme's open cards and ready/try minions, as a strip at the top of the minions list |
 | `src/memory.ts` | Semantic memory (#331): the memory_chunks table, the background indexer (each person's message with the final reply, and minions' titles and notes; never tool output or person notes) and search by meaning behind `/api/projects/:project/memory` and the `search_memory` MCP tool |

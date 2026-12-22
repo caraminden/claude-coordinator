@@ -148,6 +148,15 @@ describe('the smoke pass through the turn tools, the file viewer and the launch 
     writeFileSync(join(checkout, file), text.replace(from, to));
     return checkout;
   }
+  /** A Taskmaster whose commands don't run in the box (Codex, a machine) still has a git rule per worktree in its settings. */
+  function unboxed(checkout: string): string {
+    const file = join(checkout, 'src', 'turn-launch.ts');
+    const text = readFileSync(file, 'utf8');
+    const from = "const boxed = ticket.kind === 'coordinator' && ";
+    assert.ok(text.includes(from), 'src/turn-launch.ts no longer says who is boxed that way');
+    writeFileSync(file, text.replace(from, `${from}false && `));
+    return checkout;
+  }
   const bootCheck = (checkout: string) =>
     promisify(execFile)(process.execPath, [join(repo, 'tools', 'boot-check.ts'), checkout, db], { timeout: 190_000 }).then(
       ({ stderr }) => ({ ok: true, out: `${stderr}` }),
@@ -158,8 +167,8 @@ describe('the smoke pass through the turn tools, the file viewer and the launch 
     const run = await bootCheck(repo);
     assert.ok(run.ok, run.out.slice(0, 2000));
     assert.match(run.out, /the Taskmaster of scheme 2, with 70 open minions and every scheme's reads \(5 open minions in other schemes\)/);
-    // The repo, the live checkout, 71 worktrees (with the boot check's own minion), the other scheme's repo and its 5 open minions'.
-    assert.match(run.out, new RegExp(`Taskmaster turn started \\(\\d+ tools; read_ticket #${long.number}; largest argument \\d+ bytes; settings.json \\d+ bytes, git rules for 79 folders\\)`));
+    // Its commands run in the box, so only the repo's fetch rules are left.
+    assert.match(run.out, new RegExp(`Taskmaster turn started \\(\\d+ tools; read_ticket #${long.number}; largest argument \\d+ bytes; settings.json \\d+ bytes, git rules for 1 folders\\)`));
   });
 
   // #2003: on a busy box the server answers a read its readers are slow on with a 503 to ask again. The page and the turn
@@ -207,7 +216,7 @@ describe('the smoke pass through the turn tools, the file viewer and the launch 
   // #661: git rules for every minion's worktree, closed ones included, took the Citadel Taskmaster's every-scheme
   // settings.json past Claude Code's 2 MiB cap. Put back for other schemes, the 700 closed minions above pass the 1 MiB budget.
   test('a launch file that grows with closed minions fails it', { timeout: 200_000 }, async () => {
-    const checkout = brokenCheckout('closed-minions', 'src/runner.ts', ".filter((t) => t.status !== 'closed' && t.cwd)", '.filter((t) => t.cwd)');
+    const checkout = unboxed(brokenCheckout('closed-minions', 'src/runner.ts', ".filter((t) => t.status !== 'closed' && t.cwd)", '.filter((t) => t.cwd)'));
     const run = await bootCheck(checkout);
     assert.equal(run.ok, false);
     assert.match(run.out, /A Taskmaster turn started, but: The launch's settings\.json is \d+ bytes, over the 1024 KiB budget for a launch file \(Claude Code refuses a settings file past 2 MiB\)/);
@@ -217,7 +226,7 @@ describe('the smoke pass through the turn tools, the file viewer and the launch 
   // them. Put back inline, the 70 open minions' worktrees in this database take it past the cap in the copy,
   // and its spawn fails as it did live (the test above holds the 100 KiB line; without the mirror this one passes).
   test('a launch argument that grows with the worktrees fails it', { timeout: 200_000 }, async () => {
-    const checkout = brokenCheckout('inline-settings', 'src/turn-launch.ts', "  args.push('--settings', join(dir, 'settings.json'));", "  args.push('--settings', JSON.stringify(settings));");
+    const checkout = unboxed(brokenCheckout('inline-settings', 'src/turn-launch.ts', "  args.push('--settings', join(dir, 'settings.json'));", "  args.push('--settings', JSON.stringify(settings));"));
     const run = await bootCheck(checkout);
     assert.equal(run.ok, false);
     assert.match(run.out, /A Taskmaster turn could not start \([^)]*\): Could not start claude: spawn E2BIG/);

@@ -2,7 +2,8 @@
 // Here: what the box lets a command read and write, and the hook's answer. The rules it replaces matched a command's text,
 // so they had to card every loop and script; the box holds whatever the text says, so only what leaves the machine asks.
 import { execFile } from 'node:child_process';
-import { rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { HookResult } from './pre-tool-hook.ts';
@@ -18,12 +19,13 @@ export interface CommandBox {
   system: string[];
   /** Readable but for `closed` and the secret files under them (.env, contraption.key, .credentials). */
   read: string[];
-  /** The command that finds those files. */
+  /** The outermost of `read`, and the command that finds those files in them. */
+  roots: string[];
   search: string[];
   closed: string[];
   write: string[];
-  /** Its scheme's repo's .git: `git fetch` may add objects and remote branches there. */
-  git: string | null;
+  /** Its scheme's repo, where a helper outside the box runs its plain `git fetch`es. */
+  repo: string | null;
   /** Where Claude Code keeps sessions: this one's own kept output is readable. */
   sessions: string;
   /** Tools' caches go in its temp folder: ~/.cache is closed. */
@@ -44,25 +46,25 @@ export interface BoxFolders {
 }
 
 const SYSTEM = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc', '/opt', '/proc', '/sys', '/dev', '/var/log'];
-/** Beside its closed folders: the databases with logins (coordinator.db) and transcripts (state.db) in them, which `citadel-db` reads, hiding secrets; and people's own folders. */
-const CLOSED = [...['coordinator.db', 'state.db'].flatMap((n) => ['', '-wal', '-shm'].map((s) => n + s)), 'people'];
+/** Beside its closed folders: the databases with logins (coordinator.db) and transcripts (state.db) in them, which `citadel-db` reads, hiding secrets; people's own folders; and every turn's folder, with its transcript (its own pin is in `system`). */
+const CLOSED = ['people', 'run/turns', ...['coordinator.db', 'state.db'].flatMap((n) => ['', '-wal', '-shm'].map((s) => n + s))];
 
-/**
- * shortcut: not in node_modules, .git or target, which double the walk; add them if a real key ever sits in one.
- */
-const search = (dirs: string[]) => ['find', '-H', ...dirs.filter((d) => !dirs.some((o) => o !== d && under(d, o))), ...'( -name node_modules -o -name .git -o -name target ) -prune -o ( -name .env -o -name .env.* -o -name contraption.key -o -name .credentials* ) -print0'.split(' ')];
+/** shortcut: not in node_modules, .git or target, which double the walk; add them if a real key ever sits in one. */
+const search = (dirs: string[]) => ['find', '-H', ...dirs, ...'( -name node_modules -o -name .git -o -name target ) -prune -o ( -name .env -o -name .env.* -o -name contraption.key -o -name .credentials* ) -print0'.split(' ')];
 
 export function commandBox(f: BoxFolders): CommandBox {
   const home = (p: string) => join(homedir(), p);
   const read = [...new Set(f.reads.dirs)];
+  const roots = read.filter((d) => !read.some((o) => o !== d && under(d, o)));
   return {
     landlock: 9,
     system: [...SYSTEM, f.pin, ...['.local/bin', '.local/share/claude', '.local/share/mise', '.config/mise', '.local/state/mise', '.gitconfig', '.config/git'].map(home), ...['shell-snapshots', 'rm-guard'].map((d) => join(f.configDir, d))],
     read,
-    search: search(read),
+    roots,
+    search: search(roots),
     closed: [...f.reads.closed, ...CLOSED.map((n) => join(f.data, n))],
     write: [...new Set([...f.own, f.tmp].filter((d): d is string => !!d))],
-    git: f.repo && join(f.repo, '.git'),
+    repo: f.repo,
     sessions: join(f.configDir, 'projects'),
     cache: join(f.tmp, '.cache'),
   };
@@ -109,24 +111,54 @@ export async function boxResult(stdin: string, launcher: string): Promise<HookRe
   return works ? { stdout: boxed } : {};
 }
 
-/** How long one search serves the turns that start after it: it walks some 2 million files, 5 s warm and 30 s cold. */
+/** How old a folder's list may be before a turn's start has it looked through again: some 2 million files, 5 s warm and over a minute cold. */
 const SEARCH_MS = 10 * 60_000;
-const searches = new Map<string, { at: number; files: Promise<string[]> }>();
+/** Each folder's secret files, as last found; kept in <data>/run/box-secrets.json too, so a restart doesn't forget them. */
+const found = new Map<string, { at: number; files: string[] }>();
+const looking = new Map<string, Promise<void>>();
 
-/** Leave the secret files' list in the turn's folder, for its box to close. The launch doesn't wait: with no list yet, a command looks for itself. */
-export async function listSecrets(dir: string, box: CommandBox): Promise<void> {
-  const key = box.search.join('\n');
-  let last = searches.get(key);
-  if (!last || Date.now() - last.at > SEARCH_MS) {
-    const files = new Promise<string[]>((done, fail) => {
+const replace = async (file: string, value: unknown) => {
+  const part = `${file}.${randomUUID()}`;
+  await writeFile(part, JSON.stringify(value));
+  await rename(part, file);
+};
+
+function look(root: string, kept: string): Promise<void> {
+  let run = looking.get(root);
+  if (!run) {
+    run = new Promise<string[]>((done, fail) => {
       // It exits 1 for a folder that went meanwhile; only one cut short or never started has no list.
-      execFile('nice', box.search, { timeout: 120_000, maxBuffer: 1 << 26 }, (err, out) => (err && (err.killed || err.code !== 1) ? fail(err) : done(out.split('\0').filter(Boolean))));
-    });
-    last = { at: Date.now(), files };
-    searches.set(key, last);
-    files.catch(() => searches.delete(key));
+      execFile('nice', search([root]), { timeout: 300_000, maxBuffer: 1 << 26 }, (err, out) => (err && (err.killed || err.code !== 1) ? fail(err) : done(out.split('\0').filter(Boolean))));
+    })
+      .then((files) => {
+        found.set(root, { at: Date.now(), files });
+        return replace(kept, [...found]);
+      })
+      .finally(() => looking.delete(root));
+    looking.set(root, run);
   }
-  const file = join(dir, 'box-secrets.json');
-  await writeFile(`${file}.new`, JSON.stringify(await last.files));
-  await rename(`${file}.new`, file);
+  return run;
+}
+
+/**
+ * Leave the secret files' list in the turn's folder, for its box to close: the last one at once, a fresh one when that is
+ * old. The launch doesn't wait; a command that comes before any list (a folder never looked through) looks for itself.
+ */
+export async function listSecrets(dir: string, box: CommandBox): Promise<void> {
+  const kept = join(dir, '../../box-secrets.json');
+  if (!found.size) {
+    const last = JSON.parse(await readFile(kept, 'utf8').catch(() => '[]')) as [string, { at: number; files: string[] }][];
+    for (const [root, list] of last) if (!found.has(root)) found.set(root, list);
+  }
+  const leave = () =>
+    replace(
+      join(dir, 'box-secrets.json'),
+      box.roots.flatMap((r) => found.get(r)?.files ?? []),
+    );
+  const fresh = (r: string) => Date.now() - (found.get(r)?.at ?? 0) < SEARCH_MS;
+  for (const r of box.roots) if (!found.has(r)) await look(r, kept);
+  await leave();
+  if (box.roots.every(fresh)) return;
+  for (const r of box.roots) if (!fresh(r)) await look(r, kept);
+  await leave();
 }

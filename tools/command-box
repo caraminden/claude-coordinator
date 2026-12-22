@@ -11,6 +11,7 @@ command as its one argument. Nothing is mounted and nothing is left on disk; wha
 
     command-box '<command>'   run it boxed (one of the turn's own hook commands: as it is)
     command-box --probe       exit 0 when boxes can be made here, else 1
+    command-box --fetch …     in a box: `git …` whose arguments name a fetch (tools/box/git)
 
 Whether they can is settled once a turn, in <turn>/box-state. "off": commands run unboxed, and the turn's cards decide which
 (src/command-box.ts answers the hook). "on": a command whose box fails is not run at all, so none it let through ever runs loose.
@@ -20,6 +21,9 @@ import ctypes
 import json
 import os
 import re
+import select
+import shlex
+import socket
 import subprocess
 import sys
 
@@ -85,8 +89,10 @@ def around(root, closed):
         yield root, READ
         return
     yield root, READ_DIR
-    for name in os.listdir(root):
-        yield from around(os.path.join(root, name), inside)
+    for path in (os.path.join(root, name) for name in os.listdir(root)):
+        # A rule on a link opens what it leads to, wherever that is; following one here needs no rule of its own.
+        if not os.path.islink(path):
+            yield from around(path, inside)
 
 
 def apply(box, closed):
@@ -120,16 +126,6 @@ def apply(box, closed):
     for path in box["write"]:
         allow(path, (READ | WRITE | RESOLVE_UNIX) & ~(MAKE_CHAR | MAKE_BLOCK))
     allow("/run/systemd/resolve", READ | RESOLVE_UNIX)
-    # `git fetch` in its scheme's repo: new objects and remote branches, never the index, HEAD, a branch or the config.
-    git = box.get("git")
-    if git and os.path.isdir(git):
-        head = os.path.join(git, "FETCH_HEAD")
-        remotes = [os.path.join(git, d) for d in ("refs/remotes", "logs/refs/remotes")]
-        for d in remotes:
-            os.makedirs(d, exist_ok=True)
-        os.close(os.open(head, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o644))
-        for path in [head, os.path.join(git, "objects"), os.path.join(git, "refs/tags"), *remotes]:
-            allow(path, READ | WRITE)
     # What this session's own long outputs were kept in; the other sessions' transcripts beside it stay closed.
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if re.fullmatch(r"[\w-]+", session):
@@ -141,28 +137,107 @@ def apply(box, closed):
     os.close(ruleset)
 
 
-def own_hooks():
-    """The turn's own hook commands, as its settings and its kit write them: they come through here too, and keep their notes in its folder."""
-    found = set()
+def is_own(command):
+    """Whether it is one of the turn's own hook commands or tool servers, as its settings, its kit and its mcp.json write them:
+    Claude Code starts those through here too, and they need the turn's folder and the server."""
     kit = os.path.join(TURN, "pin", "kit")
-    for path in (os.path.join(TURN, "settings.json"), os.path.join(kit, "hooks", "hooks.json")):
+
+    def read(*path):
         try:
-            with open(path) as f:
-                events = json.load(f).get("hooks", {})
+            with open(os.path.join(TURN, *path)) as f:
+                return json.load(f)
         except (OSError, ValueError):
-            continue
-        for groups in events.values():
-            for command in (h.get("command", "") for g in groups for h in g.get("hooks", [])):
-                found.update((command, command.replace("${CLAUDE_PLUGIN_ROOT}", kit)))
-    return found
+            return {}
+
+    for events in (read("settings.json").get("hooks", {}), read("pin", "kit", "hooks", "hooks.json").get("hooks", {})):
+        for hook in (h.get("command", "") for groups in events.values() for g in groups for h in g.get("hooks", [])):
+            if command in (hook, hook.replace("${CLAUDE_PLUGIN_ROOT}", kit)):
+                return True
+    servers = [[s["command"], *s.get("args", [])] for name in ("mcp.json", "mcp-stdio.json") for s in read(name).get("mcpServers", {}).values() if "command" in s]
+    try:
+        return shlex.split(command) in servers
+    except ValueError:
+        return False
 
 
-def git_config(settings):
-    """Git settings for the command, after any the turn's env has: a fetch must not try what the box refuses."""
-    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
-    for i, (key, value) in enumerate(settings, n):
-        os.environ[f"GIT_CONFIG_KEY_{i}"], os.environ[f"GIT_CONFIG_VALUE_{i}"] = key, value
-    os.environ["GIT_CONFIG_COUNT"] = str(n + len(settings))
+# What a fetch here may say: it adds what the repo's own remotes have, where its config puts it.
+FETCH_FLAGS = {"-q", "--quiet", "-v", "--verbose", "-p", "--prune", "--no-prune", "-t", "--tags", "--no-tags", "--all"}
+
+
+def fetch(repo, asked):
+    """One fetch for the box, run outside it: None when it is no plain fetch in the scheme's repo."""
+    where, args = os.path.realpath(asked["dir"]), asked["args"]
+    names = [a for a in args if a not in FETCH_FLAGS]
+    git = ["git", "-C", repo]
+    if where != repo and not where.startswith(repo + "/"):
+        return None
+    if names and (names[0] not in subprocess.run([*git, "remote"], capture_output=True, text=True).stdout.split() or not all(re.fullmatch(r"\w[\w./-]*", n) for n in names)):
+        return None
+    done = subprocess.run([*git, "fetch", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return {"code": done.returncode, "out": done.stdout.decode(errors="replace")}
+
+
+def serve_fetches(box):
+    """Leave a helper outside the box while this command runs. Its scheme's .git is read-only to a script, which could empty
+    its objects or move origin/main if it could write there; so the box's `git fetch` asks this helper to do it."""
+    tmp, name = os.path.dirname(box["cache"]), f".fetch-{os.getpid()}"
+    me = os.pidfd_open(os.getpid())
+    server = socket.socket(socket.AF_UNIX)
+    back = os.open(".", os.O_PATH)
+    # By its short name: a socket's path holds 107 bytes.
+    os.chdir(tmp)
+    if os.path.lexists(name):
+        os.unlink(name)
+    server.bind(name)
+    os.fchdir(back)
+    os.close(back)
+    server.listen(16)
+    if os.fork():
+        server.close()
+        os.close(me)
+        return os.path.join(tmp, name)
+    try:
+        null = os.open("/dev/null", os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        while server in select.select([server, me], [], [])[0]:
+            link, _ = server.accept()
+            link.settimeout(5)
+            with link, link.makefile("rw") as f:
+                try:
+                    f.write(json.dumps(fetch(box["repo"], json.loads(f.readline()))))
+                    f.flush()
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+        os.unlink(os.path.join(tmp, name))
+    finally:
+        os._exit(0)
+
+
+def ask_fetch(args):
+    """`git <args>` in the box, a fetch among them: the helper runs one in the scheme's repo; anything else is plain git's."""
+    at, i = os.getcwd(), 0
+    while args[i : i + 1] in (["-C"], ["--no-pager"]) and len(args) > i + 1:
+        at, i = (os.path.join(at, args[i + 1]), i + 2) if args[i] == "-C" else (at, i + 1)
+    answer = None
+    if args[i] == "fetch":
+        path, back = os.environ["BOX_FETCH"], os.open(".", os.O_PATH)
+        try:
+            with socket.socket(socket.AF_UNIX) as link:
+                os.chdir(os.path.dirname(path))
+                link.connect(os.path.basename(path))
+                with link.makefile("rw") as f:
+                    f.write(json.dumps({"dir": at, "args": args[i + 1 :]}) + "\n")
+                    f.flush()
+                    answer = json.loads(f.readline() or "null")
+        except (OSError, ValueError):
+            pass
+        os.fchdir(back)
+    if answer:
+        sys.stderr.write(answer["out"])
+        sys.exit(answer["code"])
+    del os.environ["BOX_FETCH"]
+    os.execvp("git", ["git", *args])
 
 
 def boxes(box):
@@ -182,10 +257,12 @@ def boxes(box):
 
 
 def main():
+    if sys.argv[1:2] == ["--fetch"]:
+        ask_fetch(sys.argv[2:])
     if len(sys.argv) != 2:
         sys.exit("command-box: one command, as one argument")
     command = sys.argv[1]
-    if command != "--probe" and command in own_hooks():
+    if command != "--probe" and is_own(command):
         os.execv("/bin/sh", ["sh", "-c", command])
     # The shell Claude Code took its snapshot of, which the command starts by reading.
     shell = "zsh" if "/snapshot-zsh-" in command else "bash"
@@ -198,12 +275,17 @@ def main():
         if command == "--probe":
             sys.exit(0 if on else 1)
         if on:
-            apply(box, [*box["closed"], *secret_files(box["search"])])
+            closed = [*box["closed"], *secret_files(box["search"])]
+            if box["repo"]:
+                box["repo"] = os.path.realpath(box["repo"])
+                os.environ["BOX_FETCH"] = serve_fetches(box)
+            apply(box, closed)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
         sys.exit(f"command-box: the box could not start, so the command was not run ({err})")
     if on:
-        git_config([("fetch.prune", "false"), ("gc.auto", "0"), ("maintenance.auto", "false")])
         os.environ["XDG_CACHE_HOME"] = box["cache"]
+        # Where zsh keeps a heredoc's text: /tmp, unless told.
+        os.environ["TMPPREFIX"] = os.path.join(os.path.dirname(box["cache"]), "zsh")
     os.execvp(shell, [shell, "-c", command])
 
 

@@ -1,0 +1,12 @@
+#!/bin/sh
+# `git` for a Taskmaster whose commands run in the box (tools/command-box, #2834): this folder is on its turn's PATH before
+# the real one. In the box, a fetch goes to the box's helper, which may write in the scheme's repo; the rest is plain git.
+[ -z "$BOX_FETCH" ] || for a; do [ "$a" != fetch ] || exec /usr/bin/python3 -ISWignore "$(dirname "$0")/../command-box" --fetch "$@"; done
+IFS=:
+for d in $PATH; do
+  # Not another turn's either: a turn started inside a turn has both.
+  case $d in */bin/box) continue ;; esac
+  [ ! -x "$d/git" ] || exec "$d/git" "$@"
+done
+echo 'git: command not found' >&2
+exit 127

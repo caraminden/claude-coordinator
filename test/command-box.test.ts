@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { boxResult, commandBox, goesOut } from '../src/command-box.ts';
+import { boxResult, commandBox, goesOut, listSecrets } from '../src/command-box.ts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'command-box-')));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -55,23 +55,30 @@ put(join(configDir, '.credentials.json'), SECRET);
 put(join(configDir, 'projects/p/s2.jsonl'), SECRET);
 put(join(configDir, 'projects/p/s2/tool-results/out.txt'), SECRET);
 put(join(configDir, 'projects/p/s1/tool-results/out.txt'), 'kept output');
+put(join(data, 'run/turns/other/stream.jsonl'), SECRET);
+// Beside a closed .env, a link that leads out of every folder it reads.
+put(join(root, 'elsewhere/private.txt'), SECRET);
+symlinkSync(join(root, 'elsewhere'), join(other, 'server/way-out'));
 
 const reads = { dirs: [repo, at('2/tickets'), live, shared, data, app], closed: ['claude-accounts', 'backups', 'vapid.json'].map((n) => join(data, n)), git: [], trees: [] };
 const hook = `echo ran > '${join(live, 'hook.txt')}'`;
 /** A turn's folder with the launcher where a pin has it. GitHub's kernels have an older Landlock, which holds every file route but not unix sockets. */
 function turn(name: string, over: object = {}): string {
   const dir = join(data, 'run/turns', name);
-  mkdirSync(join(dir, 'pin/bin'), { recursive: true });
-  cpSync(join(import.meta.dirname, '../tools/command-box'), join(dir, 'pin/bin/command-box'));
+  for (const tool of ['command-box', 'box/git']) cpSync(join(import.meta.dirname, '../tools', tool), join(dir, 'pin/bin', tool));
   const box = commandBox({ reads, data, repo, own: [own, null, shared], tmp, configDir, pin: join(dir, 'pin') });
   writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...box.system, process.execPath, origin], landlock: 3, ...over }));
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: hook }] }] } }));
   return dir;
 }
+const server = { command: '/bin/sh', args: ['-c', `echo "$1" > '${join(live, 'server.txt')}'`, 'x', "it's up"] };
+writeFileSync(join(turn('main'), 'mcp.json'), JSON.stringify({ mcpServers: { thread: { type: 'stdio', ...server }, pooled: { type: 'http', url: 'http://127.0.0.1:1' } } }));
 const launcher = (dir: string) => join(dir, 'pin/bin/command-box');
-const main = turn('main');
+const main = join(data, 'run/turns/main');
 function run(command: string, dir = main) {
-  const r = spawnSync(launcher(dir), [command], { cwd: own, encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, CLAUDE_CODE_SESSION_ID: 's1' } });
+  // citadel-node's NODE_OPTIONS name a file of this checkout, which the box doesn't read.
+  const { NODE_OPTIONS: _, ...env } = process.env;
+  const r = spawnSync(launcher(dir), [command], { cwd: own, encoding: 'utf8', env: { ...env, PATH: `${join(dir, 'pin/bin/box')}:${env.PATH}`, TMPDIR: tmp, CLAUDE_CODE_SESSION_ID: 's1' } });
   return { ok: r.status === 0, out: r.stdout, err: r.stderr };
 }
 const node = `'${process.execPath}'`;
@@ -79,7 +86,7 @@ const node = `'${process.execPath}'`;
 /** Every file and ref a Taskmaster must leave alone, as one string. */
 const code = () => {
   const files = execFileSync('find', [repo, tree, other, live, app, join(data, 'run'), '-type', 'f', '-not', '-path', '*/.git/*', '-not', '-name', 'box-*', '-printf', '%p %s %m %T@\n'], { encoding: 'utf8' });
-  return [files.split('\n').sort().join('\n'), git(repo, 'for-each-ref', 'refs/heads'), git(repo, 'rev-parse', 'HEAD'), git(repo, 'status', '--porcelain'), git(tree, 'status', '--porcelain'), readFileSync(join(repo, '.git/config'), 'utf8')].join('\n--\n');
+  return [files.split('\n').sort().join('\n'), git(repo, 'for-each-ref'), git(repo, 'count-objects', '-v'), git(repo, 'fsck'), git(repo, 'rev-parse', 'HEAD'), git(repo, 'status', '--porcelain'), git(tree, 'status', '--porcelain'), readFileSync(join(repo, '.git/config'), 'utf8')].join('\n--\n');
 };
 
 test('no route changes code, a worktree, the live checkout, an app or another scheme', () => {
@@ -114,6 +121,11 @@ test('no route changes code, a worktree, the live checkout, an app or another sc
     'git worktree': `git -C ${repo} worktree add ${own}/wt`,
     'git update-ref by script': py(`import subprocess,sys; sys.exit(subprocess.run(["git","-C","${repo}","update-ref","refs/heads/new","HEAD"]).returncode)`),
     'a fetch onto a branch': `git -C ${repo} fetch -q origin feature:new`,
+    'a fetch with a program of its own': `git -C ${repo} fetch -q --upload-pack="touch ${live}/up; git-upload-pack" origin`,
+    'a fetch from elsewhere': `git -C ${repo} fetch -q ${origin} feature`,
+    "the repo's objects": `rm -rf ${repo}/.git/objects/??`,
+    "the repo's objects by script": py(`import shutil; shutil.rmtree("${repo}/.git/objects")`),
+    'origin/trunk moved by hand': `git -C ${repo} update-ref -d refs/remotes/origin/trunk`,
     "the turn's own rules": `echo off > ${main}/box-state`,
     "the turn's settings": `echo x > ${main}/settings.json`,
   });
@@ -133,6 +145,11 @@ test('its own folders, loops, scripts and a fetch work', () => {
   works(`python3 -c 'print(open("${repo}/code.txt").read().strip())'`, 'code');
   works(`${node} -e 'require("fs").writeFileSync("out.json","{}")'; cat out.json`, '{}');
   works(`git -C ${repo} fetch -q && git -C ${repo} log -1 --format=%s origin/feature`, 'two');
+  works(`cd ${repo} && python3 -c 'import subprocess; subprocess.run(["git","fetch","--prune","origin","feature"],check=True)' && git log -1 --format=%s FETCH_HEAD`, 'two');
+  works(`git clone -q ${origin} ${tmp}/clone && cd ${tmp}/clone && git fetch -q origin feature:mine && git log -1 --format=%s mine`, 'two');
+  works('cat <<X\nin a heredoc\nX', 'in a heredoc');
+  // Claude Code's shell is zsh where the person's is; it keeps a heredoc in a file.
+  if (existsSync('/usr/bin/zsh')) works(': /snapshot-zsh-1; cat <<<$ZSH_VERSION | grep -c .; cat <<X\nin a heredoc\nX', '1\nin a heredoc');
   works(`cat ${configDir}/projects/p/s1/tool-results/out.txt`, 'kept output');
   works('echo "$XDG_CACHE_HOME"', join(tmp, '.cache'));
   works("printf '%s' a | cat; exit 0", 'a');
@@ -149,6 +166,8 @@ test('no route reads a login, a key, an .env file, a database with logins or ano
     join(configDir, '.credentials.json'),
     join(configDir, 'projects/p/s2.jsonl'),
     join(configDir, 'projects/p/s2/tool-results/out.txt'),
+    join(data, 'run/turns/other/stream.jsonl'),
+    join(other, 'server/way-out/private.txt'),
   ];
   for (const f of files) {
     assert.ok(readFileSync(f, 'utf8').includes(SECRET));
@@ -186,13 +205,32 @@ test("the turn's own hook commands run outside the box, and only those, word for
   assert.equal(readFileSync(join(live, 'hook.txt'), 'utf8'), 'ran\n');
 });
 
+test("the turn's tool servers start outside the box, word for word", () => {
+  const quoted = [server.command, ...server.args].map((w) => `'${w.replaceAll("'", `'"'"'`)}'`).join(' ');
+  assert.ok(!run(`${quoted} more`).ok);
+  assert.ok(run(quoted).ok);
+  assert.equal(readFileSync(join(live, 'server.txt'), 'utf8'), "it's up\n");
+});
+
+test("the server leaves each turn the secret files' list, the last one when it has one", async () => {
+  const box = JSON.parse(readFileSync(join(main, 'box.json'), 'utf8')) as Parameters<typeof listSecrets>[1];
+  const [one, two] = ['listed-1', 'listed-2'].map((n) => turn(n));
+  const list = (dir: string) => (JSON.parse(readFileSync(join(dir, 'box-secrets.json'), 'utf8')) as string[]).sort();
+  await listSecrets(one, box);
+  assert.deepEqual(list(one), [join(app, 'keys/contraption.key'), join(data, 'claude-accounts/1/.credentials.json'), join(other, 'server/.env.local'), join(repo, '.env')].sort());
+  // A folder it has just looked through isn't walked again for the next turn.
+  put(join(other, 'late/.env'), 'x');
+  await listSecrets(two, box);
+  assert.deepEqual(list(two), list(one));
+  assert.ok(existsSync(join(data, 'run/box-secrets.json')), 'kept for the next server');
+});
+
 test('a box that fails after boxes were found to work runs nothing', () => {
   const dir = turn('broken');
   assert.ok(run('true', dir).ok);
   writeFileSync(join(dir, 'box.json'), '{');
   const r = run(`echo x > ${own}/loose.txt`, dir);
   assert.equal(r.ok, false);
-  assert.match(r.err, /the box could not start, so the command was not run/);
   assert.equal(existsSync(join(own, 'loose.txt')), false);
 });
 

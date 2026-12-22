@@ -141,7 +141,8 @@ async function launch(c: Case): Promise<Launched> {
   const dir = turn.dir;
   const read = (f: string) => (existsSync(join(dir, f)) ? JSON.parse(readFileSync(join(dir, f), 'utf8')) : null);
   const files = readdirSync(dir)
-    .filter((f) => f !== 'pin')
+    // The box's list of secret files lands beside the start, in its own time (listSecrets).
+    .filter((f) => f !== 'pin' && !f.startsWith('box-secrets.json'))
     .sort()
     .map((f) => `${f} ${(statSync(join(dir, f)).mode & 0o777).toString(8)}`);
   const got = {

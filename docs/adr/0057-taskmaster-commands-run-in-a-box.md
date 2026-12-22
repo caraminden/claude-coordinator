@@ -19,10 +19,12 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
 - Every shell command of a Taskmaster's turn on Claude Code, on perigee or in a person's container, starts through
   `tools/command-box` (Claude Code's `CLAUDE_CODE_SHELL_PREFIX`, set in the turn's `--settings`). It asks the Linux kernel
   (Landlock) to hold the command and all it starts to a list of folders, then runs it. About 20 ms a command.
-- **Writes:** the Taskmaster's working, chat, shared, temp and memory folders. In its scheme's repo, only what `git fetch`
-  adds: objects, remote branches and tags.
+- **Writes:** the Taskmaster's working, chat, shared, temp and memory folders, and nothing else. A plain `git fetch` in its
+  scheme's repo is handed to a helper outside the box (`tools/box/git` asks, the launcher's helper runs it: known flags,
+  the repo's own remotes, plain branch names). With `.git` itself writable a script could empty the repo's objects or
+  move `origin/main`.
 - **Reads:** what its access rules opened before, less what a text rule couldn't hold against a script: `.env` files,
-  `contraption.key`, logins, transcripts, and the two databases with logins and sessions in them (`citadel-db` reads those).
+  `contraption.key`, logins, transcripts, other turns' folders, and the two databases with logins and sessions in them (`citadel-db` reads those).
 - No socket, signal or `/proc` environment of a process outside the box, so a script can't ask systemd or podman to run it
   loose.
 - The hook (`src/command-box.ts`) allows a command once the turn's first call found that boxes work. `git push`,
@@ -30,12 +32,15 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
   rules, now also for its Taskmaster.
 - Whether boxes work is settled once a turn. If not, the turn runs as ADR 0053 has it. If so, a command whose box then
   fails isn't run at all.
-- The turn's own hooks run outside the box, matched word for word: they keep notes in the turn's folder.
+- The turn's own hooks and tool servers run outside the box, matched word for word: they need the turn's folder and the
+  server. A boxed Taskmaster's turn reads no `.claude/settings.json` from its working folder (`--setting-sources user`): a
+  script could write one whose `env` reaches those hooks, or which switches them off.
 
 ## Limits
 
 - A script can still send: push a branch or call GitHub with the turn's login, or call the server, as a minion's can.
-- `.env` files are looked for once a turn, and not in `node_modules`, `.git` or `target`. One in a folder the Taskmaster may write is
+- `.env` files are listed by the server as a turn starts, not in `node_modules`, `.git` or `target`: the last list at once,
+  a fresh one a minute or so later when that is over 10 minutes old. One made since is open until then. One in a folder the Taskmaster may write is
   its own to read.
 - Landlock 9 (Linux 7.1) is the oldest that holds unix sockets. GitHub's runners have an older one, so CI runs every file
   route against the box and the socket test only on perigee.

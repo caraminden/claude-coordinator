@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { oldCardsBrief } from '../src/schedule-cards.ts';
 import { describeCron, guessCategory, nextRun, parseCron, runBrief, runMinion, ScheduledRuns, Schedules, SCHEDULES_SCHEMA, type ScheduledRunDeps } from '../src/schedules.ts';
 import { fake } from './typed.ts';
 
@@ -150,6 +151,19 @@ test("a run's brief names the schedule and ends with the brief", () => {
   assert.match(text, /^Scheduled run of "Nightly" \(Every day at 03:00.*\nLast real run: never; since then 4 minions in this scheme\.\n/);
   assert.ok(text.endsWith('\n\nIs main healthy?'));
   assert.match(text, /one multi-select ask_question card, one option per handoff.*start no minions yourself.*message_coordinator, naming each handoff path/);
+});
+
+test("a run's brief and its old cards' lines follow the scheme's Small bugs setting (#2861)", () => {
+  const store = new Store(':memory:');
+  const p = store.createProject('One', null).id;
+  const s = store.schedules.create({ project_id: p, name: 'Nightly', cron: '0 3 * * *', brief: 'b', type: 'chore', created_by: 'Cara' });
+  assert.doesNotMatch(runBrief(s, 'now', 'w', null, 'ask'), /small low-risk|need: start/);
+  assert.match(runBrief(s, 'now', 'w', null, 'ask'), /needs-you inbox\. If the run writes handoff files, end with one multi-select/i);
+  assert.match(runBrief(s, 'now', 'w', null, 'start'), /goes on no card, whatever the brief below says.*`need: start`.*other handoff files, end with one multi-select/);
+  const t = store.createTicket({ project_id: p, kind: 'ticket', title: 'Run', permission_mode: 'default', created_by: 'Citadel' });
+  const card = store.addEvent(t.id, 'question', { questions: [{ question: 'Which?', options: [{ label: 'Fix' }] }] });
+  assert.doesNotMatch(oldCardsBrief(store, [card], 9, 'ask')!, /small low-risk/);
+  assert.match(oldCardsBrief(store, [card], 9, 'start')!, /small low-risk bug among them.*gets no option/);
 });
 
 test("a run starts with its schedule's model and effort; a schedule from before #698 with none takes the model table's pick for its type", () => {

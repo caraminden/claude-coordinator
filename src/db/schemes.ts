@@ -133,6 +133,7 @@ export const schemeQueries = {
         | 'builds'
         | 'grill'
         | 'gh_runners'
+        | 'small_bugs'
         | 'shot_widths'
         | 'shot_themes'
         | 'shots_required'

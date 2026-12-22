@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { cleanMsgSettings, cleanNeverHold } from './msg-settings.ts';
 import { cleanPluginDirs, cleanRules, cleanShotNote, cleanShotThemes, cleanShotWidths, cleanWorkflows, lines } from './approvals.ts';
 import type { Session } from './auth.ts';
-import { BUILDS_MODES, EFFORTS, FABLE_OKS, GH_RUNNERS_MODES, GRILL_MODES, LAND_MODES, MAX_INSTRUCTIONS, ONBOARDING, ONBOARDING_MODES, type Project } from './db.ts';
+import { BUILDS_MODES, EFFORTS, FABLE_OKS, GH_RUNNERS_MODES, GRILL_MODES, LAND_MODES, MAX_INSTRUCTIONS, ONBOARDING, ONBOARDING_MODES, SMALL_BUGS_MODES, type Project } from './db.ts';
 import { adminAskRefusal, adminOwned } from './access.ts';
 import { GO_FROM, label, SHIP_PATHS, shippingGate, TRY_FIRST, values } from '../public/shipping.js';
 import { KIT_DIR, listSkills, offSkills } from './skills.ts';
@@ -31,6 +31,7 @@ export const SETTING_FIELDS = [
   'builds',
   'grill',
   'gh_runners',
+  'small_bugs',
   'shot_widths',
   'shot_themes',
   'shots_required',
@@ -68,6 +69,7 @@ export type SettingsPatch = Partial<
     | 'builds'
     | 'grill'
     | 'gh_runners'
+    | 'small_bugs'
     | 'shot_widths'
     | 'shot_themes'
     | 'shots_required'
@@ -104,6 +106,7 @@ export async function planSettings(body: Body, project: Project, store: Store, s
   if (body.builds !== undefined) settings.builds = required(body.builds, BUILDS_MODES, 'builds') as Project['builds'];
   if (body.grill !== undefined) settings.grill = required(body.grill, GRILL_MODES, 'grill') as Project['grill'];
   if (body.gh_runners !== undefined) settings.gh_runners = required(body.gh_runners, GH_RUNNERS_MODES, 'gh_runners') as Project['gh_runners'];
+  if (body.small_bugs !== undefined) settings.small_bugs = required(body.small_bugs, SMALL_BUGS_MODES, 'small_bugs') as Project['small_bugs'];
   // Fast mode is the kit's land.sh's LAND_FAST (#1017): a land.sh without it would land every change on the full gate.
   if (settings.land_mode === 'fast' && project.land_mode !== 'fast') {
     const land = project.repo_dir ? await readFile(join(project.repo_dir, 'tools', 'land.sh'), 'utf8').catch(() => '') : '';

@@ -89,8 +89,8 @@ Reply with:
   form, so cases can be counted across schemes;
 - the fix, and the twin or the past fix it replaces, if any.
 
-A fix that is a small low-risk bug gets no card (Citadel-wide card rule): write its handoff and start it as
-below, and name it in your reply. For any other fix, one `ask_question` card, written for someone who didn't follow the case: the cause in one
+Where your prompt says small low-risk bugs start without a card, a fix that is one gets none: write its
+handoff, start it as below and name it in your reply. For any other fix, one `ask_question` card, written for someone who didn't follow the case: the cause in one
 plain sentence, the fix in one, and three options: **Build it** (recommended), **Not now**, and
 **The cause is wrong** (its description asks what they saw). On Build it, write a handoff in the
 shared folder's `handoffs/` (why, with the timeline's evidence; the fix; done when the turn point

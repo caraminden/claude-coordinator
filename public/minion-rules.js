@@ -573,7 +573,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     });
 
   /** A row that is one pick of a few, saved at once (#1045): `pick` is the project field, `opts` its [value, label] choices. */
-  /** @param {RowMeta} meta @param {Child} help @param {'fable_ok' | 'builds' | 'grill' | 'gh_runners'} field @param {string[][]} opts @param {string} fallback @param {string} label */
+  /** @param {RowMeta} meta @param {Child} help @param {'fable_ok' | 'builds' | 'grill' | 'gh_runners' | 'small_bugs'} field @param {string[][]} opts @param {string} fallback @param {string} label */
   const choice = (meta, help, field, opts, fallback, label) =>
     live(meta, help, (mount) => {
       const cur = stored()[field] ?? fallback;
@@ -632,6 +632,21 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
       ],
       'ask',
       'GitHub runners',
+    );
+  const smallBugs = () =>
+    choice(
+      { icon: 'spark', hue: 'running', title: 'Small bugs' },
+      settingsHelp(
+        'Whether a small, low-risk bug a minion finds gets fixed without asking you.',
+        'Small means plainly broken, with a known cause, low risk and about $10 or less. Start by themselves: the Taskmaster starts the fix at once and says so in its reply. Ask first: you get a card. Features, saved data, logins, permissions and undoing something a person picked get a card either way.',
+      ),
+      'small_bugs',
+      [
+        ['start', 'Start by themselves'],
+        ['ask', 'Ask first'],
+      ],
+      'ask',
+      'Small bugs',
     );
 
   /**
@@ -984,7 +999,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     return row;
   };
 
-  return { approvals, taskmasterAllows, plugins, listGroups, ci, needs, effort, fable, builds, grill, ghRunners, messages, shots, ship, go, tryFirst, autoDeploy, data, refreshAll };
+  return { approvals, taskmasterAllows, plugins, listGroups, ci, needs, effort, fable, builds, grill, ghRunners, smallBugs, messages, shots, ship, go, tryFirst, autoDeploy, data, refreshAll };
 }
 
 /** Link rows to pages that live elsewhere (N9). */

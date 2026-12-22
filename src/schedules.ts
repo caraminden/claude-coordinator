@@ -867,11 +867,16 @@ export function describeTrigger(s: Pick<Schedule, 'trigger_kind' | 'trigger_coun
 }
 
 /** The first message of a run's minion: what it is, its window, how to file itself away when there is nothing to report, then the brief. */
-export function runBrief(s: Schedule, when: string, window: string, old: string | null = null): string {
+export function runBrief(s: Schedule, when: string, window: string, old: string | null = null, smallBugs: Project['small_bugs'] = 'ask'): string {
+  // The scheme's Small bugs setting (#2861) wins over a saved brief written before it.
+  const small =
+    smallBugs === 'start'
+      ? " A small low-risk bug (your prompt's rule for them) goes on no card, whatever the brief below says: send its handoff to your Taskmaster with `need: start` and name it in your reply; a run that found only those files itself away as above, naming them. If the run writes other handoff files,"
+      : ' If the run writes handoff files,';
   return [
     `Scheduled run of "${s.name}" (${describeCron(s.cron)}, this run ${when}). A schedule started this minion, not a person, and nobody is watching it live.`,
     window,
-    'Do the brief below. If you find nothing a person needs to see or act on, file the run away quietly: set only the note (e.g. "nothing to report"), leaving state null, since state ready pings people; call close_self; end your turn with one line on what you checked. If you do find something, leave the minion open in state ready with a short report: that pings people and shows in the Needs-you inbox. A small low-risk bug never goes on a card, whatever the brief below says (Citadel-wide card rule): send its handoff to your Taskmaster with `need: start` and name it in your reply; a run that found only those needs no person. If the run writes other handoff files, end with one multi-select ask_question card, one option per handoff (or per item when one file holds several), the option for each handoff with its `start` so a plain pick starts that minion by itself, your recommendation marked, and start no minions yourself. A handoff for another scheme\'s repo gets no option: send its path to your Taskmaster and leave the file. Once a person answers (if every pick started, you hear it as held mail), keep the picked handoffs (or items), delete the others the card offered, and send the picks that did not start to your Taskmaster with message_coordinator, naming each handoff path.',
+    `Do the brief below. If you find nothing a person needs to see or act on, file the run away quietly: set only the note (e.g. "nothing to report"), leaving state null, since state ready pings people; call close_self; end your turn with one line on what you checked. If you do find something, leave the minion open in state ready with a short report: that pings people and shows in the Needs-you inbox.${small} end with one multi-select ask_question card, one option per handoff (or per item when one file holds several), the option for each handoff with its \`start\` so a plain pick starts that minion by itself, your recommendation marked, and start no minions yourself. A handoff for another scheme's repo gets no option: send its path to your Taskmaster and leave the file. Once a person answers (if every pick started, you hear it as held mail), keep the picked handoffs (or items), delete the others the card offered, and send the picks that did not start to your Taskmaster with message_coordinator, naming each handoff path.`,
     '',
     s.brief,
     ...(old ? ['', old] : []),
@@ -1042,7 +1047,7 @@ export class ScheduledRuns {
       store.usage.used('schedule', s.name);
       const why = triggered ? `, early: ${s.trigger_kind === 'ships' ? ships : minions} ${s.trigger_kind} since its last run` : '';
       runner.emit(id, 'note', { text: `Started by the schedule "${s.name}" (${describeCron(s.cron)}${why}).` });
-      const message = (s.type === 'bug' ? bugLine(project) : '') + runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number));
+      const message = (s.type === 'bug' ? bugLine(project) : '') + runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number, project.small_bugs), project.small_bugs);
       const opts = { brief: true, schedule: s.name };
       const send = () => runner.send(id, by, message, [], opts);
       // The minion exists either way; while the box is starved its brief waits (up to 10 minutes) as a sealed row.

@@ -3,7 +3,7 @@
 // unanswered; a run that starts over one anyway is told to take it in, and its own card replaces it (docs/adr/0057).
 import { APP_NAME } from './appname.ts';
 import { cardHref, cardLabel } from './card-links.ts';
-import type { EventRow, Store } from './db.ts';
+import type { EventRow, Project, Store } from './db.ts';
 import type { App } from './http.ts';
 import { pacific } from './pacific.ts';
 import { deciding, planKind } from './plan-cards.ts';
@@ -43,7 +43,7 @@ export function findingsCard(kind: string, data: Record<string, unknown>): boole
 }
 
 /** What a run's brief says about earlier runs' unanswered cards (`old`), or null with none. `number`: the run's own minion. */
-export function oldCardsBrief(store: Pick<Store, 'getTicket'>, old: EventRow[], number: number): string | null {
+export function oldCardsBrief(store: Pick<Store, 'getTicket'>, old: EventRow[], number: number, smallBugs: Project['small_bugs'] = 'ask'): string | null {
   if (!old.length) return null;
   const line = (e: EventRow) => {
     const t = store.getTicket(e.ticket_id)!;
@@ -54,7 +54,8 @@ export function oldCardsBrief(store: Pick<Store, 'getTicket'>, old: EventRow[], 
   return [
     'Earlier runs of this schedule still have cards nobody has answered. People get one card for it, not several to compare, so yours takes these in, whatever the brief above says about ending with no card:',
     ...old.map(line),
-    'Read each one with read_minion, and the report and handoff files it names. Re-check every finding on them against main as it is now. Put what still holds on your one card beside your own findings, reusing its handoff file (bring it up to date if it went stale), and say on the card what you dropped and why: fixed, or no longer true. Where two runs disagree, your newer check wins, and the card says so. A small low-risk bug among them gets no option (Citadel-wide card rule): send its handoff to your Taskmaster with `need: start`, and the card only says it was started.',
+    'Read each one with read_minion, and the report and handoff files it names. Re-check every finding on them against main as it is now. Put what still holds on your one card beside your own findings, reusing its handoff file (bring it up to date if it went stale), and say on the card what you dropped and why: fixed, or no longer true. Where two runs disagree, your newer check wins, and the card says so.' +
+      (smallBugs === 'start' ? " A small low-risk bug among them (your prompt's rule) gets no option: send its handoff to your Taskmaster with `need: start`, and the card only says it was started." : ''),
     `The moment you post a question card, a choices page or a plan, those cards close as "Replaced by #${number}", so post one only once it is whole, never a question halfway. If you found nothing new, still post it for what holds. If nothing holds any more, post a card saying what you dropped and why, so the old ones close too. If you post no card, they stay open.`,
   ].join('\n');
 }

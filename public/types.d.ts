@@ -209,6 +209,7 @@ export interface Scheme {
   builds: string;
   grill: string;
   gh_runners: string;
+  small_bugs: string;
   shot_widths: string;
   shot_themes: string;
   shots_required: number;

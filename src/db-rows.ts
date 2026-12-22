@@ -105,6 +105,7 @@ export interface Project {
   grill: GrillMode;
   /** CI on GitHub's own runners (#1045; free on a public repo, may cost Actions minutes on a private one or larger runners): ask a person first, ok to use, or never. */
   gh_runners: GhRunnersMode;
+  small_bugs: SmallBugsMode;
   /** Screenshot widths in px, comma-separated, for a minion's UI checks (#1044); ui-shot's default. */
   shot_widths: string;
   /** Themes shot, comma-separated, light and/or dark (#1044). */
@@ -275,6 +276,9 @@ export const GRILL_MODES = ['design', 'all', 'never'] as const;
 export type GrillMode = (typeof GRILL_MODES)[number];
 export const GH_RUNNERS_MODES = ['ask', 'ok', 'never'] as const;
 export type GhRunnersMode = (typeof GH_RUNNERS_MODES)[number];
+/** A small low-risk bug: ask with a card first, or start by itself (#2861; src/prompts.ts minionRulesLines holds the rule). */
+export const SMALL_BUGS_MODES = ['ask', 'start'] as const;
+export type SmallBugsMode = (typeof SMALL_BUGS_MODES)[number];
 /** A scheme's Shipping settings (#1043): their values and labels are public/shipping.js's, shared with the page. */
 export type ShipPath = 'citadel' | 'pr-auto' | 'pr-minion' | 'pr-person';
 export type GoFrom = 'never' | 'auto' | 'high' | 'medium' | 'all';

@@ -179,6 +179,7 @@ export interface ProjectView {
   builds: unknown;
   grill: unknown;
   gh_runners: unknown;
+  small_bugs: unknown;
   shot_widths: unknown;
   shot_themes: unknown;
   kit_sync_hold?: boolean | number;

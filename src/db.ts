@@ -180,6 +180,10 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['projects', 'builds', "ALTER TABLE projects ADD COLUMN builds TEXT NOT NULL DEFAULT 'suggest'"],
   ['projects', 'grill', "ALTER TABLE projects ADD COLUMN grill TEXT NOT NULL DEFAULT 'design'"],
   ['projects', 'gh_runners', "ALTER TABLE projects ADD COLUMN gh_runners TEXT NOT NULL DEFAULT 'ask'"],
+  // Whether a small low-risk bug starts without a card (#2861). The schemes already here when the column arrives start them, but
+  // Threadspace, Genesis Tree and SpellAutoCombat (Cara, 2026-12-22: "leave it off for the schemes I dont own"); a later one asks
+  // until its setup answers. With the column, so it runs once and never undoes a later pick, a rollback included.
+  ['projects', 'small_bugs', "ALTER TABLE projects ADD COLUMN small_bugs TEXT NOT NULL DEFAULT 'ask'; UPDATE projects SET small_bugs = 'start' WHERE id NOT IN (4, 9, 13)"],
   ['projects', 'shot_widths', "ALTER TABLE projects ADD COLUMN shot_widths TEXT NOT NULL DEFAULT '1440,390'"],
   ['projects', 'shot_themes', "ALTER TABLE projects ADD COLUMN shot_themes TEXT NOT NULL DEFAULT 'light'"],
   ['projects', 'shots_required', 'ALTER TABLE projects ADD COLUMN shots_required INTEGER NOT NULL DEFAULT 1'],
@@ -400,6 +404,7 @@ export const SCHEMA_HISTORY = [
   [146, "schedules: a standard audit's row holding a model and effort copied from its template names neither, so its runs take the template's (#2821)"],
   [147, "schedules.over_card, held_at; schedule_runs.takes: an audit waits for its last card's answer, and a run over it takes that card in (#2842)"],
   [148, "scheduled runs' own pins taken off once, the old rows in settings.pins_before_2845 (#2845)"],
+  [149, 'projects.small_bugs: whether a small low-risk bug starts without a card, per scheme (#2861)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

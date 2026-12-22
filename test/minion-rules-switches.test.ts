@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Project, Ticket } from '../src/db.ts';
 import { tableText } from '../public/model-table.js';
 import { fake } from './typed.ts';
-import { BUILDS_LINE, CABALS_LINE, minionRulesLines, systemPrompt } from '../src/prompts.ts';
+import { BUILDS_LINE, CABALS_LINE, minionRulesLines, onboardingPrompt, systemPrompt } from '../src/prompts.ts';
 
 // Minion rules switches (#1045): each value of a per-scheme setting changes one prompt line.
 
@@ -47,4 +47,18 @@ test("GitHub's runners: each value has its own line", () => {
   assert.match(line('ok'), /needs no one/);
   assert.match(line('never'), /never use them/);
   assert.match(prompt({ ...base, gh_runners: 'never' }, minion), /never use them/);
+});
+
+test('Small bugs: start states the rule for minions and the Taskmaster, ask adds nothing (#2861)', () => {
+  const on = { ...base, small_bugs: 'start' as const };
+  for (const t of [minion, taskmaster]) {
+    assert.match(prompt(on, t), /Small low-risk bugs start without a card.*`need: start`.*the Taskmaster starts it at once.*Still a card: features, saved data, logins, permissions/);
+    assert.equal(prompt({ ...base, small_bugs: 'ask' }, t), prompt(base, t));
+    assert.doesNotMatch(prompt({ ...base, small_bugs: 'ask' }, t), /start without a card/);
+  }
+});
+
+test('the setup interview asks what to do with small bugs', () => {
+  const text = onboardingPrompt(fake<Project>({ ...base, onboarding: 'interview', onboarding_mode: 'first-run' }), '/p');
+  assert.match(text, /start the fix by itself \(recommended\) · ask first with a card\. Sets small_bugs/);
 });

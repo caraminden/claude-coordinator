@@ -61,6 +61,7 @@ const PROJECT = {
   fable_ok: 'on',
   grill: 'design',
   gh_runners: 'ask',
+  small_bugs: 'start',
   shot_widths: '1440,390',
   shot_themes: 'light',
   shots_required: 1,

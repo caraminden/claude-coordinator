@@ -906,7 +906,7 @@ export function approvalsEditor() {
     settingsSection('Approvals', rules.approvals(), rules.taskmasterAllows()),
     settingsSection('Shipping', rules.ship(), rules.go(), fastModeRow(p), rules.autoDeploy(), rules.tryFirst(), rules.builds(), rules.ghRunners()),
     // Plugins load code from any folder on the server, so only an admin changes them.
-    settingsSection('Minions', rules.listGroups(), rules.effort(), rules.needs(), rules.fable(), rules.grill()),
+    settingsSection('Minions', rules.listGroups(), rules.effort(), rules.needs(), rules.fable(), rules.grill(), rules.smallBugs()),
     settingsSection('Messages', ...rules.messages()),
     settingsSection('Plugins', rules.plugins()),
     settingsSection('Checks', rules.shots()),

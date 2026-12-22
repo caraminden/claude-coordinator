@@ -147,7 +147,7 @@ test("a run's brief names the schedule and ends with the brief", () => {
   const store = new Store(':memory:');
   const p = store.createProject('One', null).id;
   const s = store.schedules.create({ project_id: p, name: 'Nightly', cron: '0 3 * * *', brief: 'Is main healthy?', type: 'chore', created_by: 'Cara' });
-  const text = runBrief(s, 'Oct 29, 2026, 3:00 AM', 'Last real run: never; since then 4 minions in this scheme.');
+  const text = runBrief(s, 'Oct 29, 2026, 3:00 AM', 'Last real run: never; since then 4 minions in this scheme.', null, 'ask');
   assert.match(text, /^Scheduled run of "Nightly" \(Every day at 03:00.*\nLast real run: never; since then 4 minions in this scheme\.\n/);
   assert.ok(text.endsWith('\n\nIs main healthy?'));
   assert.match(text, /one multi-select ask_question card, one option per handoff.*start no minions yourself.*message_coordinator, naming each handoff path/);
@@ -271,7 +271,7 @@ test("a run's brief reads its start time in Pacific with the zone, whatever the 
       const t = store.createTicket({ project_id: project.id, title: m.title, permission_mode: 'bypassPermissions', created_by: by });
       return { id: t.id, number: t.number! };
     },
-    runner: { emit: () => {}, send: (_id: number, _by: string, text: string) => sent.push(text), limitWait: () => null, netWait: () => null } as any,
+    runner: { emit: () => {}, send: (_id: number, _by: string, text: string) => sent.push(text), limitWait: () => null, netWait: () => null, killWait: () => null, failWait: () => null } as any,
     broadcast: () => {},
     by: 'Citadel',
     dataDir: '/data',
@@ -279,6 +279,10 @@ test("a run's brief reads its start time in Pacific with the zone, whatever the 
   const s = store.schedules.create({ project_id: p.id, name: 'Nightly', cron: '0 3 * * *', brief: 'Is main healthy?', type: 'chore', created_by: 'Cara' });
   await runs.run(s, Date.UTC(2026, 10, 20, 11, 0)); // 03:00 PST
   assert.match(sent[0], /Nov 20, 03:00 PST/);
+  assert.doesNotMatch(sent[0], /goes on no card/);
+  store.setProjectSettings(p.id, { small_bugs: 'start' });
+  await runs.run(store.schedules.get(s.id)!, Date.UTC(2026, 10, 21, 11, 0));
+  assert.match(sent[1], /goes on no card/, "the run reads its scheme's Small bugs setting");
 });
 
 // C3 (#1406): a server killed after a run made its minion and before the slot's "ran" mark left the slot due. The next

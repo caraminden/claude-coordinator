@@ -43,7 +43,7 @@ export function findingsCard(kind: string, data: Record<string, unknown>): boole
 }
 
 /** What a run's brief says about earlier runs' unanswered cards (`old`), or null with none. `number`: the run's own minion. */
-export function oldCardsBrief(store: Pick<Store, 'getTicket'>, old: EventRow[], number: number, smallBugs: Project['small_bugs'] = 'ask'): string | null {
+export function oldCardsBrief(store: Pick<Store, 'getTicket'>, old: EventRow[], number: number, smallBugs: Project['small_bugs']): string | null {
   if (!old.length) return null;
   const line = (e: EventRow) => {
     const t = store.getTicket(e.ticket_id)!;

@@ -867,7 +867,7 @@ export function describeTrigger(s: Pick<Schedule, 'trigger_kind' | 'trigger_coun
 }
 
 /** The first message of a run's minion: what it is, its window, how to file itself away when there is nothing to report, then the brief. */
-export function runBrief(s: Schedule, when: string, window: string, old: string | null = null, smallBugs: Project['small_bugs'] = 'ask'): string {
+export function runBrief(s: Schedule, when: string, window: string, old: string | null, smallBugs: Project['small_bugs']): string {
   // The scheme's Small bugs setting (#2861) wins over a saved brief written before it.
   const small =
     smallBugs === 'start'

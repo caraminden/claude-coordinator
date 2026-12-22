@@ -404,6 +404,9 @@ details.orders-group[open] > summary::after { content: '▾'; }
 .schedule-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; flex: none; }
 .schedule-actions button { padding: 0.25rem 0.7rem; font-size: 0.85em; }
 .schedules-main > .stat-tiles { margin-bottom: 0.75rem; }
+/* A run waiting for an answer (#2842): on the schedule's page and in the waiting minion's head, where a phone puts the button under the line. */
+.schedule-waits { margin: 0.5rem 0 0; }
+@media (max-width: 480px) { .schedule-waits .hue-row { flex-wrap: wrap; } .schedule-waits .hue-row-meta { flex-basis: 100%; } .schedule-waits button { min-height: var(--citadel-control-h); width: 100%; } }
 .schedule-summary { margin: 0.5rem 0 0.9rem; max-width: 46rem; font-size: 1rem; line-height: 1.5; color: var(--ink); }
 .schedule-runs-box { display: grid; gap: 0.5rem; }
 .schedule-strip { display: flex; gap: 3px; align-items: flex-end; height: 1.5rem; }

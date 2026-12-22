@@ -23,7 +23,7 @@ import { renderBranch, renderTicketHead } from './thread-head.js';
 import { replaceHash } from './navstack.js';
 import { onPropertiesChanged, onViewsChanged } from './properties.js';
 import { countsIfOwed, holdAnswered, inboxEvent, inboxOtherTicket, inboxTicket, onSeenItems, otherReleasesMoved } from './inbox.js';
-import { onSchedulesChanged } from './schedules.js';
+import { onSchedulesChanged, onScheduleTicket } from './schedules.js';
 import { onReviewsChanged } from './reviews.js';
 import { onHiddenChanged } from './hidden.js';
 import { schedulePaintRefs, watchRefs } from './refstate.js';
@@ -487,6 +487,7 @@ function connectStream(catchUp = false) {
     if (msg.type === 'ticket') {
       onTicketUpdate(msg.ticket);
       onClaimHolder(msg.ticket);
+      onScheduleTicket(msg.ticket);
     }
     if (msg.type === 'person_note') onPersonNote(msg);
     if (msg.type === 'ticket_pin') onTicketPin(msg);

@@ -10,6 +10,7 @@ import { composerPlaceholder, renderModelPicker } from './composer.js';
 import { renderSidebar } from './sidebar.js';
 import { refreshInbox } from './inbox.js';
 import { asleepChat, composerHint, heldLine } from './heldmsg.js';
+import { waitsRow } from './schedules.js';
 import { pausedScheme } from './scheme-pause.js';
 import { jobOf, SHIP, workingBy } from './threadstate.js';
 import { propertyChip } from './properties.js';
@@ -312,6 +313,7 @@ export function renderTicketHead() {
         phone ? close : '',
       ),
       coord ? (openView().project ? onboardingStrip(openView().project) : '') : personNoteLine(t),
+      t.schedule_waits ? waitsRow(t.schedule_waits, renderTicketHead) : '',
       coord && openView().merged?.mode === 'mine' ? tmBanner() : '',
       phone ? h('div', { class: 'head-line' }, stateLabel, openView().progressEl, main ?? '') : '',
       sub,

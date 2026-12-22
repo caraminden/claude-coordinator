@@ -47,9 +47,10 @@ export function cardTwin(store: Store, ticket: TicketFields, card: { questions: 
 function findTwin(store: Store, ticket: TicketFields, card: { questions: Q[]; to?: string | null }, now = Date.now()): string | null {
   if (!card.questions.length) return null;
   const to = card.to?.toLowerCase() ?? null;
+  const taken = new Set(store.schedules.takenBy(ticket.id)); // an audit's new card replaces these (#2842), so repeating them is the point
   const open = new Set(store.openCards(ticket.project_id).map((e) => e.id));
   for (const e of store.recentCards(ticket.project_id, 200).reverse()) {
-    if (e.kind !== 'question') continue;
+    if (e.kind !== 'question' || taken.has(e.id)) continue;
     const data = JSON.parse(e.data);
     if (!data.questions?.length || data.settled) continue;
     const theirTo = typeof data.to === 'string' ? data.to.toLowerCase() : null;

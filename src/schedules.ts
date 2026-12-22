@@ -18,6 +18,7 @@ import { inLine } from './turn-line.ts';
 import { readOff } from './off-thread-reads.ts';
 import { thrown } from './thrown.ts';
 import { cardHeld } from './card-wait.ts';
+import { oldCardsBrief, waitLine } from './schedule-cards.ts';
 
 /** What an activity trigger counts (#1798): ships to main, or minions made. */
 export type TriggerKind = 'ships' | 'minions';
@@ -68,6 +69,10 @@ export interface Schedule {
   media: number;
   /** A trigger's floor: never runs within this many hours of the last real run; null is a day. */
   trigger_gap_hours: number | null;
+  /** While an earlier run's card is unanswered (#2842): 0 its slots wait for the answer, 1 it runs anyway, 2 someone pressed Run anyway (back to 0 at its next slot). */
+  over_card: 0 | 1 | 2;
+  /** When its first slot since the last run was held for an unanswered card; null when none is. */
+  held_at: number | null;
   created_by: string;
   created_at: number;
 }
@@ -99,6 +104,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   trigger_gap_hours INTEGER,
   machines TEXT NOT NULL DEFAULT '',
   media INTEGER NOT NULL DEFAULT 0,
+  over_card INTEGER NOT NULL DEFAULT 1,
+  held_at INTEGER,
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
@@ -108,7 +115,8 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
   schedule_id INTEGER NOT NULL,
   at INTEGER NOT NULL,
   ticket_id INTEGER,
-  skip TEXT
+  skip TEXT,
+  takes TEXT
 );
 CREATE INDEX IF NOT EXISTS schedule_runs_by_schedule ON schedule_runs (schedule_id, at);
 `;
@@ -120,6 +128,8 @@ export interface ScheduleRun {
   at: number;
   ticket_id: number | null;
   skip: string | null;
+  /** The earlier runs' cards its brief named (chat event ids, JSON): its own card replaces them (#2842). */
+  takes: string | null;
 }
 
 const ALIASES: Record<string, string> = { '@hourly': '0 * * * *', '@daily': '0 0 * * *', '@nightly': '0 0 * * *', '@weekly': '0 0 * * 0' };
@@ -477,8 +487,14 @@ export class Schedules {
       trigger_gap_hours: 'INTEGER',
       machines: "TEXT NOT NULL DEFAULT ''",
       media: 'INTEGER NOT NULL DEFAULT 0',
+      over_card: 'INTEGER NOT NULL DEFAULT 1',
+      held_at: 'INTEGER',
     };
     for (const [c, ddl] of Object.entries(added)) if (!cols.includes(c)) db.exec(`ALTER TABLE schedules ADD COLUMN ${c} ${ddl}`);
+    // From before audits waited for an answer (schema 147, #2842): the standard ones wait from now on, people's own don't.
+    if (!cols.includes('over_card')) db.exec('UPDATE schedules SET over_card = 0 WHERE template IS NOT NULL');
+    const runCols = (db.prepare('PRAGMA table_info(schedule_runs)').all() as { name: string }[]).map((c) => c.name);
+    if (!runCols.includes('takes')) db.exec('ALTER TABLE schedule_runs ADD COLUMN takes TEXT');
     // A database from before triggers (schema 115, #1798): its standard audits take their template's, this once.
     if (!cols.includes('trigger_count')) {
       try {
@@ -515,12 +531,12 @@ export class Schedules {
   }
 
   create(
-    s: Pick<Schedule, 'project_id' | 'name' | 'cron' | 'brief' | 'type' | 'created_by'> & Partial<Pick<Schedule, 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media'>> & { once?: boolean },
+    s: Pick<Schedule, 'project_id' | 'name' | 'cron' | 'brief' | 'type' | 'created_by'> & Partial<Pick<Schedule, 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media' | 'over_card'>> & { once?: boolean },
     now = Date.now(),
   ): Schedule {
     const r = this.db
       .prepare(
-        'INSERT INTO schedules (project_id, name, cron, brief, type, model, effort, min_minions, gate_scope, once, template, notes, category, trigger_kind, trigger_count, trigger_gap_hours, machines, media, next_run_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO schedules (project_id, name, cron, brief, type, model, effort, min_minions, gate_scope, once, template, notes, category, trigger_kind, trigger_count, trigger_gap_hours, machines, media, over_card, next_run_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
         s.project_id,
@@ -541,6 +557,7 @@ export class Schedules {
         s.trigger_count == null ? null : (s.trigger_gap_hours ?? null),
         s.machines ?? '',
         s.media ?? 0,
+        s.over_card ?? (s.template ? 0 : 1),
         this.next(s.cron, now),
         s.created_by,
         now,
@@ -555,21 +572,46 @@ export class Schedules {
    */
   update(
     id: number,
-    patch: Partial<Pick<Schedule, 'name' | 'cron' | 'brief' | 'type' | 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media' | 'created_by'>> & { paused?: boolean; once?: boolean },
+    patch: Partial<Pick<Schedule, 'name' | 'cron' | 'brief' | 'type' | 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media' | 'over_card' | 'created_by'>> & { paused?: boolean; once?: boolean },
     now = Date.now(),
   ): Schedule {
     const old = this.get(id);
     if (!old) throw new ScheduleError('No such schedule');
     const detach = old.template && patch.brief !== undefined && patch.notes === undefined;
     const s = { ...old, ...patch, ...(detach ? { template: null, notes: '' } : {}), cron: (patch.cron ?? old.cron).trim(), paused: patch.paused === undefined ? old.paused : Number(patch.paused), once: patch.once === undefined ? old.once : Number(patch.once) };
+    // A row that becomes a standard audit waits for its card, as a new one does.
+    if (s.template && !old.template && patch.over_card === undefined) s.over_card = 0;
     // A paused schedule's new cron is checked too, or the typo only shows at resume.
     if (patch.cron !== undefined) this.next(s.cron, now);
     const next = s.paused ? null : patch.cron !== undefined || (old.paused && !s.paused) ? this.next(s.cron, now) : old.next_run_at;
     this.db
       .prepare(
-        'UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, machines = ?, media = ?, paused = ?, next_run_at = ?, created_by = ? WHERE id = ?',
+        'UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, machines = ?, media = ?, over_card = ?, paused = ?, next_run_at = ?, created_by = ? WHERE id = ?',
       )
-      .run(s.name, s.cron, s.brief, s.type, s.model, s.effort, s.min_minions, s.gate_scope, s.once, s.template, s.notes, s.category, s.trigger_count == null ? null : s.trigger_kind, s.trigger_count, s.trigger_count == null ? null : s.trigger_gap_hours, s.machines, s.media, s.paused, next, s.created_by, id);
+      .run(
+        s.name,
+        s.cron,
+        s.brief,
+        s.type,
+        s.model,
+        s.effort,
+        s.min_minions,
+        s.gate_scope,
+        s.once,
+        s.template,
+        s.notes,
+        s.category,
+        s.trigger_count == null ? null : s.trigger_kind,
+        s.trigger_count,
+        s.trigger_count == null ? null : s.trigger_gap_hours,
+        s.machines,
+        s.media,
+        s.over_card,
+        s.paused,
+        next,
+        s.created_by,
+        id,
+      );
     return this.get(id)!;
   }
 
@@ -636,9 +678,9 @@ export class Schedules {
   /**
    * Record a slot: the minion it started, why it didn't start, or why the activity gate skipped it. Either way the next
    * run counts from now. Only a started minion moves last_run_at, so a skip leaves the gate's window growing; a one-off
-   * pauses after it.
+   * pauses after it. `takes`: the earlier runs' cards the brief names; `held`: the slot waits for an answer (#2842).
    */
-  ran(id: number, outcome: { ticketId: number; triggered?: boolean } | { error: string } | { skip: string }, now = Date.now()) {
+  ran(id: number, outcome: { ticketId: number; triggered?: boolean; takes?: number[] } | { error: string } | { skip: string; held?: boolean }, now = Date.now()) {
     const s = this.get(id);
     if (!s) return;
     let next: number | null = null;
@@ -651,18 +693,19 @@ export class Schedules {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       if ('ticketId' in outcome || 'skip' in outcome) {
-        this.db.prepare('INSERT INTO schedule_runs (schedule_id, at, ticket_id, skip) VALUES (?, ?, ?, ?)').run(id, now, 'ticketId' in outcome ? outcome.ticketId : null, 'skip' in outcome ? outcome.skip : null);
+        this.db.prepare('INSERT INTO schedule_runs (schedule_id, at, ticket_id, skip, takes) VALUES (?, ?, ?, ?, ?)').run(id, now, 'ticketId' in outcome ? outcome.ticketId : null, 'skip' in outcome ? outcome.skip : null, 'ticketId' in outcome && outcome.takes?.length ? JSON.stringify(outcome.takes) : null);
       }
       if ('ticketId' in outcome) {
         const done = !!s.once;
-        this.db.prepare('UPDATE schedules SET last_run_at = ?, last_ticket_id = ?, last_error = NULL, last_skip = NULL, paused = ?, next_run_at = ? WHERE id = ?').run(now, outcome.ticketId, done ? 1 : s.paused, done ? null : next, id);
+        this.db.prepare('UPDATE schedules SET last_run_at = ?, last_ticket_id = ?, last_error = NULL, last_skip = NULL, held_at = NULL, paused = ?, next_run_at = ? WHERE id = ?').run(now, outcome.ticketId, done ? 1 : s.paused, done ? null : next, id);
       } else if ('skip' in outcome) {
         // The gate was reached, so an older "didn't start" is stale.
-        this.db.prepare('UPDATE schedules SET last_skip = ?, last_error = NULL, next_run_at = ? WHERE id = ?').run(outcome.skip, next, id);
+        this.db.prepare('UPDATE schedules SET last_skip = ?, last_error = NULL, held_at = ?, next_run_at = ? WHERE id = ?').run(outcome.skip, outcome.held ? (s.held_at ?? now) : null, next, id);
       } else {
         // Never earlier than it was: a triggered run's error keeps the slot that run took.
         this.db.prepare('UPDATE schedules SET last_error = ?, next_run_at = ? WHERE id = ?').run(outcome.error, next == null ? null : Math.max(next, s.next_run_at ?? 0), id);
       }
+      if (s.over_card === 2) this.db.prepare('UPDATE schedules SET over_card = 0 WHERE id = ?').run(id); // a Run anyway counts for this slot alone
       this.db.exec('COMMIT');
     } catch (err) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK');
@@ -691,6 +734,28 @@ export class Schedules {
   /** Run a schedule at the next look (within half a minute), as its slot would. */
   runSoon(id: number, now = Date.now()) {
     this.db.prepare('UPDATE schedules SET next_run_at = ? WHERE id = ? AND paused = 0').run(now, id);
+  }
+
+  /** Run anyway (#2842): its next look, within half a minute, starts a run over the unanswered card. One that always runs keeps its switch. */
+  runAnyway(id: number, now = Date.now()) {
+    this.db.prepare('UPDATE schedules SET next_run_at = ?, over_card = CASE over_card WHEN 1 THEN 1 ELSE 2 END WHERE id = ? AND paused = 0').run(now, id);
+  }
+
+  /** An activity trigger's run waits for an answer (#2842). No slot passed, so no history row; the hourly look tries again. */
+  hold(id: number, now = Date.now()) {
+    this.db.prepare('UPDATE schedules SET held_at = ? WHERE id = ? AND held_at IS NULL').run(now, id);
+  }
+
+  /** The schedule whose next run waits for an answer on this run's minion (a held slot, #2842), for the line in its chat. */
+  heldBy(ticketId: number): Schedule | null {
+    const row = this.db.prepare('SELECT id FROM schedules WHERE held_at IS NOT NULL AND paused = 0 AND over_card != 1 AND id IN (SELECT schedule_id FROM schedule_runs WHERE ticket_id = ?) LIMIT 1').get(ticketId) as { id: number } | undefined;
+    return row ? this.get(row.id) : null;
+  }
+
+  /** The earlier runs' cards the brief of the run that made `ticketId` named (chat event ids, #2842). */
+  takenBy(ticketId: number): number[] {
+    const row = this.db.prepare('SELECT takes FROM schedule_runs WHERE ticket_id = ? AND takes IS NOT NULL').get(ticketId) as { takes: string } | undefined;
+    return row ? JSON.parse(row.takes) : [];
   }
 
   /**
@@ -784,13 +849,14 @@ export function describeTrigger(s: Pick<Schedule, 'trigger_kind' | 'trigger_coun
 }
 
 /** The first message of a run's minion: what it is, its window, how to file itself away when there is nothing to report, then the brief. */
-export function runBrief(s: Schedule, when: string, window: string): string {
+export function runBrief(s: Schedule, when: string, window: string, old: string | null = null): string {
   return [
     `Scheduled run of "${s.name}" (${describeCron(s.cron)}, this run ${when}). A schedule started this minion, not a person, and nobody is watching it live.`,
     window,
     'Do the brief below. If you find nothing a person needs to see or act on, file the run away quietly: set only the note (e.g. "nothing to report"), leaving state null, since state ready pings people; call close_self; end your turn with one line on what you checked. If you do find something, leave the minion open in state ready with a short report: that pings people and shows in the Needs-you inbox. If the run writes handoff files, end with one multi-select ask_question card, one option per handoff (or per item when one file holds several), the option for each handoff with its `start` so a plain pick starts that minion by itself, your recommendation marked, and start no minions yourself. A handoff for another scheme\'s repo gets no option: send its path to your Taskmaster and leave the file. Once a person answers (if every pick started, you hear it as held mail), keep the picked handoffs (or items), delete the others the card offered, and send the picks that did not start to your Taskmaster with message_coordinator, naming each handoff path.',
     '',
     s.brief,
+    ...(old ? ['', old] : []),
   ].join('\n');
 }
 
@@ -798,7 +864,7 @@ export interface ScheduledRunDeps {
   store: Store;
   /** server.ts's newMinion: a minion with its worktree, not started yet. */
   newMinion: (project: Project, m: ReturnType<typeof runMinion>, by: string) => Promise<{ id: number; number: number }>;
-  runner: Pick<Runner, 'emit' | 'send' | 'limitWait' | 'netWait' | 'killWait' | 'failWait'> & Partial<Pick<Runner, 'jobs'>>;
+  runner: Pick<Runner, 'emit' | 'send' | 'limitWait' | 'netWait' | 'killWait' | 'failWait'> & Partial<Pick<Runner, 'jobs' | 'broadcastTicket'>>;
   broadcast: (msg: object) => void;
   /** Who a run's minion says started it. */
   by: string;
@@ -895,10 +961,20 @@ export class ScheduledRuns {
         return triggered ? undefined : store.schedules.ran(s.id, { skip }, now);
       }
     }
+    // An earlier run's card still waits for its answer (#2842): another run on top would only stack a second one.
+    const waiting = s.over_card === 0 ? store.openCardsOfRuns(s.id) : [];
+    if (waiting.length) {
+      const line = waitLine(store, waiting);
+      console.log(`Schedule ${s.id} "${s.name}": ${line}`);
+      if (triggered) store.schedules.hold(s.id, now);
+      else store.schedules.ran(s.id, { skip: `Skipped ${pacific(now)}: ${line}`, held: true }, now);
+      if (s.held_at === null) for (const id of new Set(waiting.map((e) => e.ticket_id))) runner.broadcastTicket?.(id); // its chat says so too
+      return;
+    }
     let memoryDir: { dir: string; notes: number } | null | undefined;
     // The memory curator (#1111) skips, as free, a scheme with no notes or with last week's tidy still waiting on a member.
     if (s.template === 'memory-curator') {
-      const open = store.memoryProposals.open(s.project_id);
+      const open = s.over_card === 0 ? store.memoryProposals.open(s.project_id) : null;
       memoryDir = await this.d.memoryTarget?.(s.project_id);
       const why = open ? `a tidy${open.ticket_id === null ? '' : ` from #${store.getTicket(open.ticket_id)?.number}`} still waits on a member` : !memoryDir?.notes ? 'no memory notes to tidy' : null;
       if (why) {
@@ -940,12 +1016,14 @@ export class ScheduledRuns {
       const pinnedFor = pinForOwner(store, id);
       if (pinnedFor) this.d.broadcast({ type: 'ticket_pin', name: pinnedFor, projectId: project.id, ticketId: id, pinned: true });
       await faultPoint('schedule-started'); // a drill's kill between the minion's start and the slot's ran mark (C3)
-      store.schedules.ran(s.id, { ticketId: id, triggered }, now);
+      const old = store.openCardsOfRuns(s.id).filter((e) => e.ticket_id !== id);
+      store.schedules.ran(s.id, { ticketId: id, triggered, takes: old.map((e) => e.id) }, now);
       marked = true;
+      for (const t of new Set(old.map((e) => e.ticket_id))) runner.broadcastTicket?.(t); // their chats stop saying it waits
       store.usage.used('schedule', s.name);
       const why = triggered ? `, early: ${s.trigger_kind === 'ships' ? ships : minions} ${s.trigger_kind} since its last run` : '';
       runner.emit(id, 'note', { text: `Started by the schedule "${s.name}" (${describeCron(s.cron)}${why}).` });
-      const message = runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered));
+      const message = runBrief(s, pacific(now), runWindow(s, last?.number ?? null, minions, ships, triggered), oldCardsBrief(store, old, number));
       const opts = { brief: true, schedule: s.name };
       const send = () => runner.send(id, by, message, [], opts);
       // The minion exists either way; while the box is starved its brief waits (up to 10 minutes) as a sealed row.

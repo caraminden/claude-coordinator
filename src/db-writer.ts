@@ -117,6 +117,8 @@ export const WRITES = [
   'schedules.ran',
   'schedules.heldNote',
   'schedules.runSoon',
+  'schedules.runAnyway',
+  'schedules.hold',
   'memory.deleteTicket',
   'saveTimeLogExplain',
   'poolLook',

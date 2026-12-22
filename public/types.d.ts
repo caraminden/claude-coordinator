@@ -144,6 +144,7 @@ export interface Ticket {
   approvals: number;
   parked_for: string | null;
   start_hold: { usd: number } | null;
+  schedule_waits: { schedule: number; text: string; starting: boolean } | null;
   held_brief: { text: string; from: string; leader: number; when: 'live' | 'merged'; is: string } | null;
   wakes_on: string | null;
   outbox_waits: unknown[];

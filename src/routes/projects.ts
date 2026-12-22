@@ -35,6 +35,7 @@ import { countedSightings, flakeTable } from '../flake-fixes.ts';
 import { HELPERS_SWITCH, helpersOn, type SweepNight, sweepsKey } from '../cloud-flakes.ts';
 import { OUTSIDE_SWITCH, outsideOn } from '../sched-outside.ts';
 import { LAND_REDS_MS, landReds, readRetro } from '../land-reds.ts';
+import { tellWaiting } from '../schedule-cards.ts';
 import { askerName, scheduleFields, scheduleTemplate, scheduleView } from './schedule-api.ts';
 import { turnEnv, turnPins } from '../turn-launch.ts';
 import { byteSize } from '../prompts.ts';
@@ -1596,6 +1597,7 @@ export const projectRoutes: Route[] = [
       if (rewritten || (s.paused && body.paused === false)) patch.created_by = askerName(app.store, s.project_id, caller, session.name);
       const updated = app.store.schedules.update(s.id, patch);
       app.broadcast({ type: 'schedules', projectId: s.project_id });
+      if (s.held_at !== null) tellWaiting(app, s.id); // paused, resumed or switched: its waiting minions' line changes
       return json(res, 200, await scheduleView(app, updated));
     },
   },
@@ -1604,8 +1606,10 @@ export const projectRoutes: Route[] = [
     path: '/api/schedules/:schedule',
     who: PEOPLE_AND_TASKMASTER,
     handler({ res, app, schedule: s }) {
+      const waiting = s.held_at !== null ? new Set(app.store.openCardsOfRuns(s.id).map((e) => e.ticket_id)) : [];
       app.store.schedules.remove(s.id);
       app.broadcast({ type: 'schedules', projectId: s.project_id });
+      for (const id of waiting) app.runner.broadcastTicket(id); // nothing waits on them any more
       return json(res, 200, { deleted: s.id });
     },
   },

@@ -1,5 +1,6 @@
 // The scheme-wide pause (#2803): its switch, and running a schedule the pause made miss its slot.
 import { HttpError, json, readJson, type Route } from '../http.ts';
+import { tellWaiting } from '../schedule-cards.ts';
 import { kitRoundAt, pauseEnd, pauseScheme, resumeScheme, schemePause, setPauseEnd } from '../scheme-pause.ts';
 
 export const schemePauseRoutes: Route[] = [
@@ -25,13 +26,17 @@ export const schemePauseRoutes: Route[] = [
   },
   {
     // Run a schedule's missed slot now, from the catch-up: the scheduler takes it within half a minute, with its usual checks.
+    // `anyway` (#2842): over an unanswered card of an earlier run, which the new run takes in.
     method: 'POST',
     path: '/api/schedules/:schedule/run',
     who: ['person'],
-    handler({ res, app, schedule }) {
+    async handler({ req, res, app, schedule }) {
+      const { anyway } = req.headers['content-type'] ? await readJson(req) : {}; // the catch-up's Run now sends no body
       if (schemePause(app.store, schedule.project_id)) throw new HttpError(409, 'This scheme is paused: resume it first');
       if (schedule.paused) throw new HttpError(409, 'This schedule is paused: resume it first');
-      app.store.schedules.runSoon(schedule.id);
+      if (anyway === true) app.store.schedules.runAnyway(schedule.id);
+      else app.store.schedules.runSoon(schedule.id);
+      tellWaiting(app, schedule.id);
       app.broadcast({ type: 'schedules', projectId: schedule.project_id });
       return json(res, 200, { running: schedule.id });
     },

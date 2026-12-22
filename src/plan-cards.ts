@@ -2,6 +2,7 @@
 // (src/routes/tickets.ts). Its own module so any route can post one without importing the tickets routes.
 import { randomBytes } from 'node:crypto';
 import type { App } from './http.ts';
+import { replaceOldCards } from './schedule-cards.ts';
 
 /** Plan cards (by event id) a person is answering right now: a second answer to the same card is refused (#1287 F3), and a newer card doesn't supersede it mid-answer, or its answer would overwrite "superseded". */
 export const deciding = new Set<number>();
@@ -41,6 +42,7 @@ export function postPlan(
     runner.emit(id, 'plan_result', { id: old.id, status: 'superseded' });
   }
   const event = runner.emit(id, 'plan', { id: randomBytes(6).toString('hex'), ...card, status: 'pending' });
+  if (kind(card) === 'plan') replaceOldCards(app, id);
   runner.broadcastTicket(id);
   app.notify(id, { kind: 'plan', summary: card.summary, eventId: event.id, ...(typeof card.to === 'string' ? { to: card.to } : {}) });
   return event;

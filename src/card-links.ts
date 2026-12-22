@@ -68,7 +68,7 @@ export interface CardData {
   status?: string;
   by?: string;
   at?: number;
-  settled?: { at: number; by?: string; dismissed?: boolean; sent?: boolean } | null;
+  settled?: { at: number; by?: string; dismissed?: boolean; sent?: boolean; into?: number } | null;
 }
 
 /** What card `kind` posted with chat event data `data` asks for (CardWhat). */
@@ -126,6 +126,8 @@ export interface CardResult {
 export function settledHow(kind: string, data: CardData | null | undefined, reply: CardReply | null | undefined, result: CardResult | null | undefined, dismissed: number | null, clock: (ms: number) => string): string {
   const answers = (reply?.answer?.answers ?? []).flatMap((a) => [...(a?.selected ?? []), ...(a?.other ? [a.other] : [])]);
   if (reply?.answer) return `answered by ${reply.author} at ${clock(reply.at)}${answers.length ? `: ${clip(answers.join('; '))}` : ''}`;
+  const into = data?.settled?.into ?? (data?.status === 'superseded' ? data.into : null);
+  if (into) return `replaced by #${into}`;
   if (kind === 'plan' && data?.status && data.status !== 'pending') return `${data.status}${data.by ? ` by ${data.by}` : ''}${data.at ? ` at ${clock(data.at)}` : ''}`;
   if (result?.state === 'expired') return `expired at ${clock(result.at)}${result.reason ? ` (${result.reason})` : ''}`;
   if (result?.via) return `allowed on ${result.by}'s go "${clip(result.via.text)}" at ${clock(result.at)}`;

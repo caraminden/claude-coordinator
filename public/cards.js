@@ -9,8 +9,8 @@
  * @typedef {{ state: string, by?: string, reason?: string, always?: string, via?: { scheme: number, message?: number, ticket?: number | null, to?: number | null, text?: string } }} ApprovalResult
  * @typedef {{ id: string, kind?: string, job?: number, kitSync?: string, notice?: string, memory?: unknown }} DismissCard
  * @typedef {{ name: string, owner?: string | null }} Owned
- * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], why?: string, page: string }, folderAdd?: Owned & { repo: string }, diff?: { op: string, text?: string }[], by?: string, at?: number }} PlanCard
- * @typedef {{ by?: string, dismissed?: boolean, saved?: boolean, sent?: boolean }} Settled
+ * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], why?: string, page: string }, folderAdd?: Owned & { repo: string }, diff?: { op: string, text?: string }[], by?: string, at?: number, into?: number }} PlanCard
+ * @typedef {{ by?: string, dismissed?: boolean, saved?: boolean, sent?: boolean, into?: number }} Settled
  * @typedef {{ label: string, description?: string, recommended?: boolean, image?: string }} Opt
  * @typedef {{ what: string, cost?: string, when: string, tier?: string, scheme?: string }} RosterRow
  * @typedef {{ question: string, header?: string, multiSelect?: boolean, options: Opt[], roster?: RosterRow[] }} Q
@@ -308,6 +308,9 @@ function planOutcome(r, machine) {
   return machine ? 'Superseded by a newer proposal' : 'Superseded by a newer plan';
 }
 
+/** "Replaced by #14", the number a link to that minion: a schedule's newer run took this card in (#2842). @param {number} into */
+const replacedBy = (into) => threadRefs(`Replaced by #${into}`);
+
 /** A machine lending card (#1638): each change as a + or − line, what it lends after, why, and the machine on the Machines page. */
 /** @param {PlanCard} card */
 function lendBody(card) {
@@ -560,7 +563,7 @@ export function planCard(ticketId, card, opts = {}) {
   const handle = {
     el,
     status: card.status,
-    settle(/** @type {{ status: string, by?: string, at?: number }} */ r) {
+    settle(/** @type {{ status: string, by?: string, at?: number, into?: number }} */ r) {
       // The stored card already has its latest outcome, so replayed older results are ignored.
       if ((PLAN_RANK[r.status] ?? 0) <= rank) return;
       rank = PLAN_RANK[r.status];
@@ -570,7 +573,7 @@ export function planCard(ticketId, card, opts = {}) {
       el.classList.add('answered', `p-${r.status}`);
       why.hidden = true;
       approve.hidden = revise.hidden = drop.hidden = dismiss.hidden = true;
-      status.textContent = ins ? insOutcome(r) : planOutcome(r, fixed);
+      status.replaceChildren(...(r.into ? replacedBy(r.into) : [ins ? insOutcome(r) : planOutcome(r, fixed)]));
       if (r.by) head.done(`${r.status === 'approved' ? 'approved' : r.status === 'dismissed' ? 'dismissed' : 'sent back'} by ${r.by}`);
     },
   };
@@ -1059,8 +1062,8 @@ export function questionCard(ticketId, card, opts = {}) {
       sendBtn.hidden = true;
       dismiss.hidden = true;
       attach.hidden = true;
-      status.textContent = settled?.dismissed ? `Dismissed by ${settled.by}` : 'Answered in the chat';
-      head.done(settled?.dismissed ? `dismissed by ${settled.by}` : 'settled in the chat');
+      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.dismissed ? `Dismissed by ${settled.by}` : 'Answered in the chat']));
+      head.done(settled?.into ? `replaced by #${settled.into}` : settled?.dismissed ? `dismissed by ${settled.by}` : 'settled in the chat');
       if (pictures) refreshViewerBar();
     },
   };
@@ -1237,8 +1240,8 @@ function docCard(ticketId, card, opts) {
       open.classList.add('secondary');
       open.textContent = 'Open the page';
       dismiss.hidden = true;
-      status.textContent = settled?.dismissed ? `Dismissed by ${settled.by}` : settled?.sent ? `Picks sent by ${settled.by}` : 'Answered in the chat';
-      head.done(settled?.dismissed ? `dismissed by ${settled.by}` : settled?.sent ? `picks sent by ${settled.by}` : 'settled in the chat');
+      status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.dismissed ? `Dismissed by ${settled.by}` : settled?.sent ? `Picks sent by ${settled.by}` : 'Answered in the chat']));
+      head.done(settled?.into ? `replaced by #${settled.into}` : settled?.dismissed ? `dismissed by ${settled.by}` : settled?.sent ? `picks sent by ${settled.by}` : 'settled in the chat');
     },
   };
   openView().cards.set(card.id, handle);

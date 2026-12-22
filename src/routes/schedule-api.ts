@@ -4,6 +4,7 @@ import { APP_NAME } from '../appname.ts';
 import { EFFORTS, MODELS, type Project } from '../db.ts';
 import { HttpError, machinePicks, mediaSwitch, oneOf, str, type App } from '../http.ts';
 import { describeCron, describeTrigger, loadTemplates, renderTemplate, runsOn, scheduleDefaults, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
+import { WAITING, waiting } from '../schedule-cards.ts';
 import { pickFor } from '../../public/model-table.js';
 
 /** The refusal when a Taskmaster's create names no model or effort (#698). */
@@ -41,6 +42,7 @@ export function scheduleFields(app: App, projectId: number, body: Record<string,
     trigger_gap_hours?: number | null;
     machines?: string;
     media?: number;
+    over_card?: 0 | 1;
   } = {};
   if (all || body.name !== undefined) out.name = str(body.name, 'Name', 80);
   if (all || body.cron !== undefined) out.cron = str(body.cron, 'cron', 100);
@@ -79,6 +81,11 @@ export function scheduleFields(app: App, projectId: number, body: Record<string,
   // The machines and media tools each run's minion names (#2351), checked as create_ticket checks them.
   if (body.machines !== undefined) out.machines = machinePicks(app.store, { kind: 'ticket', project_id: projectId }, body.machines);
   if (body.media !== undefined) out.media = mediaSwitch(body.media);
+  // Whether it runs while an earlier run's card is unanswered (#2842); left out of a create, only a custom schedule does.
+  if (body.over_card !== undefined) {
+    if (typeof body.over_card !== 'boolean') throw new HttpError(400, 'over_card must be true or false');
+    out.over_card = body.over_card ? 1 : 0;
+  }
   // Its group on the Schedules page (#1083); '' is Other, and left out of a create it is guessed from the name.
   if (body.category !== undefined && body.category !== null) {
     if (typeof body.category !== 'string') throw new HttpError(400, 'category must be text');
@@ -133,10 +140,11 @@ export async function scheduleView(app: App, s: Schedule) {
   // A standard audit's run renders its kit template fresh, so its page shows that text, not the copy from its last run (#1083).
   const t = s.template ? loadTemplates().get(s.template) : null;
   const brief = t ? renderTemplate(t, s.notes, templateVars(app.store, app.dataDir, s.project_id)) : s.brief;
-  const runs = app.store.schedules.runs(s.id).map((r) => ({ at: r.at, skip: r.skip, ...(run(r.ticket_id) ?? {}) }));
+  const runs = app.store.schedules.runs(s.id).map((r) => ({ at: r.at, skip: r.skip, waited: !!r.skip?.includes(WAITING), ...(run(r.ticket_id) ?? {}) }));
   return {
     ...s,
     brief,
+    over_card: s.over_card === 1, // a Run anyway in hand (2) is not the switch: `waits.starting` says it
     // What a run takes for a model or effort the row doesn't name, and where from; the row's own are `model` and `effort`.
     defaults: scheduleDefaults(s, t),
     when: describeCron(s.cron),
@@ -146,6 +154,8 @@ export async function scheduleView(app: App, s: Schedule) {
     last_note: last?.note ?? null,
     last_cost: last?.cost ?? null,
     runs,
+    // A slot was held for an unanswered card and it still is (#2842): what the page says, null when nothing waits.
+    waits: waiting(app.store, s),
     skips14: app.store.schedules.skipsSince(s.id, Date.now() - 14 * 864e5),
     // Its trigger's count since the last real run (#1798), what the hourly check compares with trigger_count.
     trigger_text: describeTrigger(s),

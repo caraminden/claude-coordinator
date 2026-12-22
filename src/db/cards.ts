@@ -30,6 +30,11 @@ export const cardQueries = {
     return [...scoped(this.db, `open-cards:${ticketId}`, () => this.openCardsWhere('e.ticket_id = ?', ticketId))];
   },
 
+  /** The open cards of every minion a schedule's runs started (#2842), oldest first. */
+  openCardsOfRuns(this: Store, scheduleId: number): EventRow[] {
+    return this.openCardsWhere('e.ticket_id IN (SELECT ticket_id FROM schedule_runs WHERE schedule_id = ?)', scheduleId);
+  },
+
   /** When the oldest of a minion's open cards (openCards) was posted, or null with none. */
   openCardAt(this: Store, ticketId: number): number | null {
     return this.openCardsOf(ticketId)[0]?.created_at ?? null;

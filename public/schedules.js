@@ -1,8 +1,9 @@
 // The scheme's scheduled minions (src/schedules.ts), under Orders → Schedules (#1083, Josh picked "List in the panel,
 // page on the right"): the panel lists them, standard audits then the scheme's own, each split by category, and a
 // row opens its page in the main pane at #/p/N/schedules/ID. The page leads with what it does, then its status.
-/** @import { View } from './types.js' */
+/** @import { Ticket, View } from './types.js' */
 import { ago, api, h, icon, keepView, view } from './base.js';
+import { threadRefs } from './core.js';
 import { modelName } from './composer.js';
 import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
 import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
@@ -14,11 +15,11 @@ import { loadingLine } from './ui/state.js';
 
 /** @import { Child } from './base.js' */
 /** @import { ScheduleRow } from './schedule-text.js' */
-/** @typedef {{ at: number, skip?: boolean, status?: string, state?: string, number?: number | null, note?: string, cost?: number }} ScheduleRun */
+/** @typedef {{ at: number, skip?: boolean, waited?: boolean, status?: string, state?: string, number?: number | null, note?: string, cost?: number }} ScheduleRun */
 /** @typedef {{ name: string, template?: boolean | string, rows: { name: string, template?: unknown }[], state: string, slug: string }} Audit */
 /**
  * A schedule as src/schedules.ts lists it: the fields this page reads.
- * @typedef {ScheduleRow & { name: string, project_id: number, when: string, cron: string, brief: string, type: string, once?: boolean | number, notes?: string, model?: string | null, effort?: string | null, defaults: { model: string, effort: string, from: 'template' | 'table' }, last_error?: string | null, last_run_at?: number | null, last_status?: string, last_state?: string, last_number?: number | null, last_cost?: number, last_skip?: string, skips14?: number, runs?: ScheduleRun[], trigger_count?: number | null, trigger_kind?: string | null, trigger_so_far?: number, trigger_gap_hours?: number | null, min_minions?: number | null, gate_scope?: string }} Schedule
+ * @typedef {ScheduleRow & { name: string, project_id: number, when: string, cron: string, brief: string, type: string, once?: boolean | number, notes?: string, model?: string | null, effort?: string | null, defaults: { model: string, effort: string, from: 'template' | 'table' }, last_error?: string | null, last_run_at?: number | null, last_status?: string, last_state?: string, last_number?: number | null, last_cost?: number, last_skip?: string, over_card?: boolean, waits?: { schedule: number, text: string, starting: boolean } | null, skips14?: number, runs?: ScheduleRun[], trigger_count?: number | null, trigger_kind?: string | null, trigger_so_far?: number, trigger_gap_hours?: number | null, min_minions?: number | null, gate_scope?: string }} Schedule
  */
 /** @typedef {{ projectId: number, schedules: Schedule[], audits: Audit[], error?: string }} PageData */
 
@@ -51,7 +52,7 @@ function outcome(status, state) {
  * @returns {[string, string, string]}
  */
 function status(s) {
-  return s.paused ? ['warn', 'Paused', 'It starts nothing until resumed'] : s.last_error ? ['danger', 'Failed', "Its last run didn't start"] : s.last_run_at ? outcome(s.last_status, s.last_state) : ['neutral', 'New', 'It has not run yet'];
+  return s.paused ? ['warn', 'Paused', 'It starts nothing until resumed'] : s.last_error ? ['danger', 'Failed', "Its last run didn't start"] : s.waits ? ['warn', s.waits.starting ? 'Starting' : 'Waiting', s.waits.text] : s.last_run_at ? outcome(s.last_status, s.last_state) : ['neutral', 'New', 'It has not run yet'];
 }
 
 /** @param {string} tone @param {string} word @param {string} [tip] */
@@ -63,7 +64,7 @@ function chip(tone, word, tip) {
 
 /** @param {Schedule} s @param {ScheduleRun} r */
 function runLine(s, r) {
-  if (r.skip) return hueRow({ hue: 'held', lead: '–', meta: ago(r.at) }, h('span', { class: 'muted' }, 'skipped by the gate'));
+  if (r.skip) return hueRow({ hue: 'held', lead: '–', meta: ago(r.at) }, h('span', { class: 'muted' }, r.waited ? 'waited for your answer' : 'skipped by the gate'));
   const [tone, word] = outcome(r.status, r.state);
   return hueRow({ hue: HUE[tone], meta: ago(r.at) }, r.number != null ? h('a', { href: `#/p/${s.project_id}/t/${r.number}` }, `#${r.number}`) : 'a deleted minion', ' ', toneChip(tone, word), r.note ? ` ${r.note}` : '', r.cost ? [' · ', h('span', { class: 'tnum' }, money(r.cost))] : '');
 }
@@ -217,6 +218,7 @@ function schedulePage(s) {
         h('button', { type: 'button', class: 'secondary small danger', onclick: () => confirm(`Delete the schedule "${s.name}"? Minions it already started stay.`) && remove(s) }, 'Delete'),
       ),
     ),
+    s.waits ? waitsRow(s.waits, draw) : '',
     // Josh (2026-11-19, on the choices page): "have a short summary of what it does as the first thing".
     h('p', { class: 'schedule-summary' }, briefSummary(s.brief) || 'No brief.'),
     statTiles(
@@ -234,7 +236,7 @@ function schedulePage(s) {
           h(
             'div',
             { class: 'schedule-strip', 'aria-hidden': 'true' },
-            [...runs].reverse().map((r) => h('i', { 'data-hue': r.skip ? 'held' : HUE[outcome(r.status, r.state)[0]], class: r.skip ? 'skip' : null, title: `${when(r.at)}: ${r.skip ? 'skipped' : outcome(r.status, r.state)[1]}` })),
+            [...runs].reverse().map((r) => h('i', { 'data-hue': r.skip ? 'held' : HUE[outcome(r.status, r.state)[0]], class: r.skip ? 'skip' : null, title: `${when(r.at)}: ${r.waited ? 'waited for your answer' : r.skip ? 'skipped' : outcome(r.status, r.state)[1]}` })),
           ),
           showFirst({ key: `schedule-runs:${s.id}`, items: runs.map((r) => runLine(s, r)), n: 5, noun: 'runs' }),
         )
@@ -268,7 +270,13 @@ function schedulePage(s) {
         ),
       )[0],
       settingsRow(
-        { key: `schedule-gate:${s.id}`, icon: 'shield', hue: 'waiting', title: 'When it skips', summary: s.min_minions != null ? [toneChip('warn', `Under ${s.min_minions}`), `minions since its last run${s.gate_scope === 'all' ? ', all schemes' : ''}`] : [toneChip('ok', 'Always runs'), s.last_skip ?? ''] },
+        {
+          key: `schedule-gate:${s.id}`,
+          icon: 'shield',
+          hue: 'waiting',
+          title: 'When it skips',
+          summary: s.min_minions != null ? [toneChip('warn', `Under ${s.min_minions}`), `minions since its last run${s.gate_scope === 'all' ? ', all schemes' : ''}`] : s.over_card ? [toneChip('ok', 'Always runs'), s.last_skip ?? ''] : [toneChip('info', 'Waits'), 'while its last card is unanswered'],
+        },
         gateFields(s),
         s.last_skip ? h('p', { class: 'look-prose' }, 'Last skip: ', s.last_skip) : '',
       )[0],
@@ -400,6 +408,34 @@ export function onSchedulesChanged(projectId) {
   if ((pageEl?.isConnected || paneEl?.isConnected) && view?.projectId === projectId) load(projectId);
 }
 
+/** A minion's card was answered or closed: a schedule that waited on it says so no more. @param {Ticket} t */
+export function onScheduleTicket(t) {
+  if (!t.schedule_waits && data?.schedules?.some((s) => s.waits && new RegExp(`#${t.number}\\b`).test(s.waits.text))) onSchedulesChanged(data.projectId);
+}
+
+/**
+ * "Waiting for your answer to #12; the next run starts after it", with Run anyway (#2842): on the schedule's page and in
+ * the waiting minion's chat. `redraw` draws where it stands. A paused scheme starts nothing, so it has no button there.
+ * @param {{ schedule: number, text: string, starting: boolean }} w @param {() => void} redraw
+ */
+export function waitsRow(w, redraw) {
+  const set = (/** @type {boolean} */ on) => {
+    w.starting = on;
+    redraw();
+  };
+  const go = h(
+    'button',
+    {
+      type: 'button',
+      class: 'secondary small',
+      title: 'Start the next run now. Its one card takes this one in and replaces it',
+      onclick: () => optimistic({ key: `schedule-anyway:${w.schedule}`, apply: () => set(true), send: () => api(`api/schedules/${w.schedule}/run`, { method: 'POST', body: { anyway: true } }), undo: () => set(false), label: 'start the run' }),
+    },
+    'Run anyway',
+  );
+  return h('div', { class: 'schedule-waits', role: 'status' }, hueRow({ hue: 'waiting', meta: w.starting ? 'Starting its next run' : pausedScheme(view?.projectId) ? null : go }, threadRefs(w.text)));
+}
+
 /**
  * The activity gate and one-off (#745): "Skip unless N minions since the last run" (blank always runs), whose minions
  * it counts once N is set, and Run once. Each change shows at once and saves behind.
@@ -434,6 +470,12 @@ function gateFields(s) {
     h('label', { title: 'Each due slot checks first: with fewer minions made since its last real run, it skips at no cost' }, 'Skip unless ', n, ' minions since the last run'),
     s.min_minions != null ? scope : '',
     h('label', { title: 'Pause after its first real run, for a one-off' }, h('input', { type: 'checkbox', checked: !!s.once, onchange: (/** @type {Event} */ e) => save(s, { once: /** @type {HTMLInputElement} */ (e.target).checked }) }), ' Run once'),
+    h(
+      'label',
+      { title: 'Off, a due run waits until the card its last run left is answered. On, it starts anyway, and its one card takes the older one in' },
+      h('input', { type: 'checkbox', checked: !!s.over_card, onchange: (/** @type {Event} */ e) => save(s, { over_card: /** @type {HTMLInputElement} */ (e.target).checked }) }),
+      ' Run even while its last card waits',
+    ),
   );
 }
 

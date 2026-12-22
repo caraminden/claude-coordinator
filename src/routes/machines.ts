@@ -616,7 +616,8 @@ function folderAway(app: App, project: Project, askers: number[], usable: Readon
     if (!schemeFolder(here ? v.workspaces : ticked.map((name) => ({ name, path: name })), ticked, project, schemes)) return [];
     if (!here) return Date.now() - (m.last_seen_at ?? 0) < FOLDER_AWAY_MS ? [`${m.name} is offline`] : [];
     if (app.machines.signedOut(m.id)) return [`${m.name} is at the Windows sign-in screen: desktop jobs wait until someone signs in`];
-    return [`${m.name} is ${app.ownerBusy?.held(m.id) ?? 'not open to this turn'}`];
+    // Held by its owner's manners, or its owner's own PC, back since this turn started (TurnState.owned is set at the start).
+    return [`${m.name} is ${app.ownerBusy?.lendsNow(m, askers) === false ? app.ownerBusy.held(m.id) : "back, but only your next turn can open it: end this one when you've done what doesn't need Windows"}`];
   });
 }
 
@@ -655,7 +656,7 @@ function pickWindows(app: App, caller: Ticket, project: Project | undefined, ser
   });
   // A PC lent here that has the folder but can't take this now is waited for (#2808): only when no PC has one does an owner get the card to clone it.
   const away = ready.length ? [] : folderAway(app, project, askers, new Set(signedIn.map((m) => m.id)), schemes);
-  if (away.length) throw new HttpError(503, `${away.join('; ')}. The Windows tools wait for ${away.length === 1 ? 'that PC, which has' : 'those PCs, which have'} the folder for ${project.name}: try again shortly`, true);
+  if (away.length) throw new HttpError(503, `${away.join('; ')}. The Windows tools wait for ${away.length === 1 ? 'that PC, which has' : 'those PCs, which have'} the folder for ${project.name}: try again shortly, or in a later turn if that doesn't help`, true);
   if (signedIn.length && !ready.length)
     throw new HttpError(
       409,

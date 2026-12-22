@@ -349,3 +349,21 @@ test('a PC at the sign-in screen that has the folder is waited for too, not clon
   assert.match(got.text, /win-locked is at the Windows sign-in screen/);
   assert.equal((await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').length, 0);
 });
+
+test("the asker's own PC with the folder, back only after the turn started, is left for the next turn, not cloned around (#2808)", async () => {
+  const p = await call('/api/projects', { name: 'Ownpc' }, 'POST');
+  await call(`/api/projects/${p.id}`, { repo_url: 'https://github.com/caraminden/ownpc' }, 'PATCH');
+  const before = turns().length;
+  const minion = await call(`/api/projects/${p.id}/tickets`, { message: 'hello' }, 'POST');
+  const { token } = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  const own = await windowsMachine('win-own', [p.id], true, false, true);
+  const lacks = await windowsMachine('win-spare', [], true, false, true);
+  for (const role of ['screen', 'tools']) {
+    await call(`/api/machines/${own.id}/roles`, { role, on: true, projects: [p.id], everyone: false }, 'PATCH');
+    await call(`/api/machines/${lacks.id}/roles`, { role, on: true, projects: [p.id], everyone: true }, 'PATCH');
+  }
+  const got = await pooled(token);
+  assert.equal(got.status, 503, JSON.stringify(got));
+  assert.match(got.text, /win-own is back, but only your next turn can open it/);
+  assert.equal((await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').length, 0);
+});

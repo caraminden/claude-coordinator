@@ -27,6 +27,8 @@ export interface JoinLine {
   href?: string;
   button?: string;
   download?: string;
+  /** The owner's name, on a line only they can fix: shown as a chip where the fix would be. */
+  waits?: string;
 }
 
 /** lines: your own; waiting: what members wait on you for, as the scheme's owner. */
@@ -109,7 +111,7 @@ async function githubLine(app: JoinDeps, project: Project, slug: string, user: U
   const row = stored?.slug.toLowerCase() === slug.toLowerCase() ? stored : undefined;
   const who = owner?.name ?? "the scheme's owner";
   const waits = (why: string, fix: Pick<JoinLine, 'href' | 'button' | 'sub'>) => ({
-    line: line({ done: false, sub: `Waiting on ${who}: ${why}` }),
+    line: line({ done: false, sub: why, waits: who }),
     problem: { key: `github:${user.id}`, title: `${user.name} can't use ${slug} yet`, done: false, ...fix },
   });
   if (row?.state === 'invited') return { line: line({ done: false, sub: 'Citadel invited you. Accept it on GitHub.', href: `https://github.com/${slug}/invitations`, button: 'Accept the invite' }) };

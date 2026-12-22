@@ -90,7 +90,7 @@ test('only the owner can fix it: the owner gets the fix, the member is told who 
   linked.add(u.id);
   invite(u, 'failed', 'GitHub said no (422)');
   const v = await joinView(deps, repo, u);
-  assert.match(v!.lines[0].sub, /^Waiting on Own/);
+  assert.equal(v!.lines[0].waits, 'Own');
   assert.equal(v!.lines[0].href, undefined);
   const o = await joinView(deps, repo, owner);
   assert.deepEqual(o?.lines, [], 'the owner was never added, so has no lines of their own');
@@ -109,7 +109,8 @@ test("a limited link without the app on the repo is the owner's to install", asy
   repos = ['other/repo'];
   const v = await joinView(deps, repo, u);
   assert.equal(v?.done, false);
-  assert.match(v!.lines[0].sub, /Waiting on Own/);
+  assert.equal(v!.lines[0].waits, 'Own');
+  assert.match(v!.lines[0].sub, /isn't installed/);
 });
 
 test('an old repo, a silent GitHub and an owner without the app never read as done', async () => {

@@ -9,7 +9,7 @@ import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settin
 import { ceilingFields, reviewBox } from './ai-use.js';
 import { hideButton } from './hidden.js';
 import { openJoin } from './join-check.js';
-import { meter } from './look.js';
+import { meter, toneChip } from './look.js';
 import { copyText } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 import { loadingLine } from './ui/state.js';
@@ -127,7 +127,7 @@ export function membersPage() {
       ...members.map((m) =>
         personRow(
           `m:${m.id}`,
-          { icon: 'user', hue: m.owner ? 'held' : 'accent', title: m.name, summary: `${m.login}${m.owner ? ' · owner' : ''}${m.left ? ` · ${m.left} left` : ''}` },
+          { icon: 'user', hue: m.owner ? 'held' : 'accent', title: m.name, summary: h('span', {}, `${m.login}${m.owner ? ' · owner' : ''} `, m.left ? toneChip('warn', `${m.left} left`) : '') },
           githubLine(m) || h('p', { class: 'muted small' }, m.owner ? 'Owns this scheme.' : 'No GitHub push access set up for them here.'),
           owns &&
             !m.owner &&
@@ -178,6 +178,7 @@ export function membersPage() {
     h('h3', { class: 'settings-section' }, `In ${p.name}`),
     list,
     addRow,
+    account?.admin && settingsHelp('To add someone new to Citadel, invite them under People first.'),
     h('h3', { class: 'settings-section' }, 'Just for you'),
     h(
       'div',
@@ -193,7 +194,6 @@ export function membersPage() {
         h('button', { type: 'button', class: 'secondary small', onclick: () => openJoin(p.id) }, 'Show the checklist'),
       )[0],
     ),
-    account?.admin && settingsHelp('To add someone new to Citadel, invite them under People first.'),
   );
 }
 

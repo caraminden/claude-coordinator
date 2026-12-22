@@ -2,10 +2,11 @@
 // your Taskmaster's chat there, and for its owner what members wait on them for. It reuses the welcome panel's look
 // (public/thread.css). Lines tick from what the server knows, looked at on each mount and focus.
 import { api, h, view } from './base.js';
+import { toneChip } from './look.js';
 import { toast } from './ui/status.js';
 
 /** @import { Ticket } from './types.js' */
-/** @typedef {{ key: string, title: string, sub: string, done: boolean, href?: string, button?: string, download?: string }} Line */
+/** @typedef {{ key: string, title: string, sub: string, done: boolean, href?: string, button?: string, download?: string, waits?: string }} Line */
 /** @typedef {{ lines: Line[], waiting: Line[], done: boolean }} Join */
 
 /** The last answer for each scheme, so a remount draws with the chat and nothing pops in late. */
@@ -14,6 +15,9 @@ const seen = new Map();
 /** A request on its way, by scheme: a second look waits for it rather than overtaking it. */
 /** @type {Map<number, Promise<void>>} */
 const asking = new Map();
+/** Panels folded or opened by hand, by scheme. A phone starts folded, so the chat stays readable. */
+/** @type {Map<number, boolean>} */
+const folds = new Map();
 /** Counts the dismissals sent: a read that began before one is older than it and is dropped. */
 let dismissed = 0;
 /** Schemes whose last read failed with nothing to show. */
@@ -83,7 +87,13 @@ function row(pid, l) {
       },
       l.button ?? 'Fix',
     );
-  const el = h('div', { class: `welcome-step${l.done ? ' ticked' : ''}` }, h('span', { class: 'welcome-box', 'aria-hidden': 'true' }, '✓'), h('span', { class: 'welcome-text' }, h('b', {}, l.title), h('span', { class: 'welcome-step-sub muted' }, l.sub)), fix || '');
+  const el = h(
+    'div',
+    { class: `welcome-step${l.done ? ' ticked' : ''}` },
+    h('span', { class: 'welcome-box', 'aria-hidden': 'true' }, '✓'),
+    h('span', { class: 'welcome-text' }, h('b', {}, l.title), h('span', { class: 'welcome-step-sub muted' }, l.sub)),
+    (!l.done && l.waits ? toneChip('warn', `Waiting on ${l.waits}`) : fix) || '',
+  );
   return el;
 }
 
@@ -114,15 +124,27 @@ function draw(pid) {
       toast("Couldn't dismiss the checklist. It's back for now.", { tone: 'danger' });
     });
   };
+  const folded = folds.get(pid) ?? matchMedia('(max-width: 800px)').matches;
+  const fold = h('button', { type: 'button', class: 'small secondary welcome-fold', 'aria-expanded': String(!folded) }, folded ? 'Show' : 'Hide');
+  fold.onclick = () => {
+    folds.set(pid, !folded);
+    draw(pid);
+  };
+  const body = h(
+    'div',
+    { class: 'join-body', hidden: folded },
+    j.lines.length ? h('div', { class: 'welcome-steps' }, ...j.lines.map((l) => row(pid, l))) : '',
+    j.waiting.length ? h('div', { class: 'welcome-steps' }, j.lines.length ? h('p', { class: 'join-waiting muted' }, 'Waiting on you') : '', ...j.waiting.map((l) => row(pid, l))) : '',
+  );
   el.replaceChildren(
     h(
       'div',
       { class: 'welcome-head' },
       h('div', { class: 'welcome-title' }, h('h3', {}, j.lines.length ? `Before you work in ${name}` : `Waiting on you in ${name}`), h('span', { class: 'welcome-sub muted' }, j.done ? "You're set. This panel goes away now." : j.lines.length ? `${left} left` : `${j.waiting.length} to fix`)),
+      fold,
       close,
     ),
-    j.lines.length ? h('div', { class: 'welcome-steps' }, ...j.lines.map((l) => row(pid, l))) : '',
-    j.waiting.length ? h('div', { class: 'welcome-steps' }, j.lines.length ? h('p', { class: 'join-waiting muted' }, 'Waiting on you') : '', ...j.waiting.map((l) => row(pid, l))) : '',
+    body,
   );
 }
 

@@ -58,6 +58,23 @@ function dead(pid: number): boolean {
 }
 
 /**
+ * Whether `pid` is gone or on its way out: one TERM to a test's whole group reaches the server too, which on a busy box was
+ * done leaving before its test had died, and took it for alive (#2872). The signal (TERM or KILL) is pending until the process
+ * takes it, then its flags say killed (PF_SIGNALED, 0x400) or exiting (PF_EXITING, 0x4), so they are read in that order; the
+ * instant between the two shows neither (18 of 137,640 reads of dying processes).
+ */
+async function dying(pid: number): Promise<boolean> {
+  try {
+    const status = await readFile(`/proc/${pid}/status`, 'utf8');
+    if ([...status.matchAll(/^(?:Sig|Shd)Pnd:\s*(\w+)/gm)].some((m) => BigInt(`0x${m[1]}`) & 0x4100n)) return true;
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+    return (Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[6]) & 0x404) !== 0;
+  } catch (err) {
+    return ['ENOENT', 'ESRCH'].includes((err as NodeJS.ErrnoException).code ?? ''); // gone meanwhile
+  }
+}
+
+/**
  * Does nothing unless CITADEL_EXIT_WITH_PARENT is set: the test's pid, or 1 for whatever the parent is. `check(name, ms, fn)`
  * is the server's `every`. Returns what to await before any other exit: a TERM to the test's whole group (a suite stopped at
  * its limit) is a restart to the server, which leaves its turns for a next server that never comes (#1900).
@@ -69,7 +86,7 @@ export function exitWithParent(dataDir: string, check: (name: string, ms: number
   // The pid too: a server still booting when its test was killed had init for a parent from the start (#1900).
   const orphaned = () => process.ppid !== parent || (named > 1 && dead(named));
   const leave = async () => {
-    if (going || orphaned()) await (going ??= killNaming(dataDir));
+    if (going || orphaned() || (await dying(parent)) || (named > 1 && (await dying(named)))) await (going ??= killNaming(dataDir));
   };
   check('test parent check', 1000, () => {
     if (!going && orphaned()) void leave().finally(() => exit(0));

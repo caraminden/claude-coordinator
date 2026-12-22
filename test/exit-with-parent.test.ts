@@ -69,7 +69,8 @@ test('a test process killed from outside leaves no server and no turn supervisor
 });
 
 // tools/run-tests.sh's limit (`timeout`) and a cancelled job's TERM reach the whole group: the server takes it for a restart
-// and left its turns running, for a next server that never came (#1900).
+// and left its turns running, for a next server that never came (#1900). The test process is held stopped, its TERM waiting, as
+// on a busy box, where the server was done leaving before its test had died and took it for alive (#2872).
 test('a test process and its server stopped together by one TERM leave no turn supervisor behind', async () => {
   const root = tmp.path('termed');
   const data = join(root, 'data');
@@ -78,9 +79,16 @@ test('a test process and its server stopped together by one TERM leave no turn s
   await listeningPort(parent);
   const pid = await pidFrom(tmp.path('termed.pid'));
   await until('the stand-in supervisor to run', async () => procsUnder([root]).size >= 1);
-  process.kill(-parent.pid!, 'SIGTERM');
-  await until('the server to go', async () => !alive(pid));
-  await gone(root, 'the supervisor to go with it');
+  parent.kill('SIGSTOP');
+  await until('the test process to stop', () => /^State:\s*T/m.test(readFileSync(`/proc/${parent.pid}/status`, 'utf8')));
+  try {
+    process.kill(-parent.pid!, 'SIGTERM');
+    // Not alive(): its stopped parent can't reap it, so its pid stays.
+    await until('the server to go', () => !procsUnder([join(REPO, 'server.ts')]).has(pid));
+    await gone(root, 'the supervisor to go with it');
+  } finally {
+    parent.kill('SIGCONT'); // now it dies of its TERM
+  }
 });
 
 test('leaving stops what names the data folder when the test is gone, and nothing while it lives (a test restarting its server)', async () => {

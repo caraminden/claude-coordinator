@@ -159,7 +159,7 @@ export function holdBlock(projectId, redraw) {
       undo: () => loadClaims(projectId, redraw),
       label: `ship #${s.number}`,
     });
-  const ships = hold.ships.map((s) => hueRow({ hue: 'held', lead: `#${s.number}`, meta: h('button', { type: 'button', class: 'secondary small', 'aria-label': `Ship #${s.number} now`, onclick: () => shipNow(s) }, 'Ship now') }, s.title));
+  const ships = hold.ships.map((s) => hueRow({ hue: 'held', lead: `#${s.number}`, meta: h('button', { type: 'button', class: 'secondary small', 'aria-label': `Ship #${s.number} now`, onclick: () => shipNow(s) }, 'Ship now') }, h('a', { href: `#/p/${projectId}/t/${s.number}`, title: 'Open its chat' }, s.title)));
   const [row] = settingsRow(
     { key: `ship-hold:${projectId}`, icon: 'lock', hue: 'waiting', open: true, title: 'High-risk ships', summary: [toneChip('warn', ships.length ? `${ships.length} waiting` : 'On hold'), hold.line] },
     ships.length ? h('div', { class: 'hue-rows' }, ...ships) : '',

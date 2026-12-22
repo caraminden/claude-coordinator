@@ -536,6 +536,27 @@ test('citadel-wait: a wait typed on its own hands over, then happens in the job'
   await t.close();
 });
 
+test('citadel-wait: a wait handed over with a test that prints an error repeats it beside "End your turn" (#2805)', async () => {
+  const w = real();
+  w.hold = 0;
+  const t = await turn(w);
+  const snap = join(w.tmp, 'shell-snapshots.sh');
+  writeFileSync(snap, `${JSON.stringify(join(tools, 'citadel-wait'))} cmd '[ -e ${w.tmp}/ci-done ] || { echo "no such column: x" >&2; false; }'; echo code $?\n`);
+  const claude = join(w.tmp, 'claude.sh');
+  writeFileSync(claude, `export CLAUDE_PID=$$\nbash ${snap}\nexit 0\n`);
+  const child = spawn('bash', [claude], { env: t.env, cwd: mkdtempSync(join(root, 'cwd-')), stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (b) => (out += b));
+  child.stderr.on('data', (b) => (out += b));
+  await new Promise((r) => child.on('close', r));
+  assert.match(out, /End your turn now.*last error was: no such column: x; if the test is wrong, fix it.*code 75/s);
+  w.live = false;
+  writeFileSync(join(w.tmp, 'ci-done'), '');
+  await until('the wake', pumped(w));
+  assert.match(w.woken[0].text, /What you waited for has happened/);
+  await t.close();
+});
+
 test('citadel-wait: outside a turn, in a job, or with a short limit it asks nobody', async () => {
   const w = real();
   w.hold = 0;

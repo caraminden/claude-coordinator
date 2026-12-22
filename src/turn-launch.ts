@@ -23,6 +23,7 @@ import { isTaskmasterOwn } from './memory-files.ts';
 import type { TripwireConfig } from './tripwire.ts';
 import { COPIES } from './tripwire-base.ts';
 import { hookRunMatchers, type HookRunConfig } from './hook-run.ts';
+import type { ReadPlaces } from './taskmaster-reads.ts';
 import { SCHEME_REFS_MATCHER, SIDE_GUARD_MATCHER, TRIPWIRE_MATCHER, WORDING_MATCHER } from './hook-matchers.ts';
 import { offSkills, skillDenies } from './skills.ts';
 import { CHECKOUT, machineServers, type TurnMachine } from './prompts.ts';
@@ -644,7 +645,7 @@ const modelTierRules = (kit: string) => ['briefing', 'subagents'].map((skill) =>
  * Given the turn's kit, it also runs the model table's script (modelTierRules).
  * `git -C <dir> <read-only command>` is allowed per folder; each rule pins the exact folder as a prefix,
  * since `*` in a rule would also match `git -C x commit -m "fix log"`. Anything else that would ask
- * for approval gets a card in its chat (#2762; test/coordinator-access.test.ts replays the calls these rules settle).
+ * for approval gets a card in its chat (#2762), unless src/taskmaster-reads.ts knows it for a read (`reads`, #2814; test/coordinator-access.test.ts replays the calls these rules settle).
  * Two more folders are added with no deny rule: the project's shared folder, which acceptEdits then
  * lets the coordinator write, and the repo's Claude Code memory. `memoryDir` is the Taskmaster's auto-memory: its own
  * folder nested in the minions' one once the scheme's notes are split, else the minions' (#2652, memory-files.ts). Claude Code treats files
@@ -662,7 +663,7 @@ export function coordinatorAccess(
   everyScheme: EveryScheme | null = null,
   openTickets: string[] | null = null,
   kit: string | null = null,
-): { addDirs: string[]; settings: { permissions: { deny: string[]; allow: string[] }; autoMemoryDirectory?: string } } {
+): { addDirs: string[]; reads: ReadPlaces; settings: { permissions: { deny: string[]; allow: string[] }; autoMemoryDirectory?: string } } {
   const subdirs = (dir: string) => {
     try {
       return readdirSync(dir, { withFileTypes: true })
@@ -682,10 +683,20 @@ export function coordinatorAccess(
   const writable = [sharedDir, minionsMemory].filter((d): d is string => !!d);
   // Other schemes' folders sit in the data folder, already in readDirs; the contraptions' are read here (#656).
   const apps = everyScheme?.apps ?? [];
-  const readGit = [...gitDirs, ...(everyScheme?.gitDirs ?? []), ...apps];
+  const others = everyScheme?.gitDirs ?? [];
+  const readGit = [...gitDirs, ...others, ...apps];
+  // Another scheme's worktrees are the subfolders of its `tickets`. Only its folders go by that name: this checkout may itself be a worktree.
+  const inTickets = (d: string) => basename(dirname(d)) === 'tickets';
   return {
     // Adding the parent tickets/ folder also covers worktrees made after the turn starts.
     addDirs: [...roots, ...writable],
+    // The same folders for the check that lets a read run where no rule can (src/taskmaster-reads.ts, #2814).
+    reads: {
+      dirs: [...roots, ...writable, ...readDirs, ...apps, ...HEALTH_FILES.map((f) => f.replace(/\/\*\*$/, ''))],
+      closed: readDirs.flatMap((d) => ['claude-accounts', 'backups', 'vapid.json'].map((n) => join(d, n))),
+      git: [repoDir, liveDir, ...others.filter((d) => !inTickets(d)), ...apps].filter((d): d is string => !!d),
+      trees: [...new Set([...(repoDir ? [ticketsDir] : []), ...others.filter(inTickets).map((d) => dirname(d))])],
+    },
     settings: {
       permissions: {
         // `//` makes the path absolute. Edit rules also cover Write, NotebookEdit and Bash commands that write there.
@@ -1000,6 +1011,10 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // A minion's copies of its scheme's apps' data (src/app-copy.ts) are its own to change.
   const copies = ticket.kind !== 'coordinator' && facts.homeContraptions.length ? { copies: join(dir, COPIES) } : {};
   const kit = pins.PIN_HAS.kit ? pinned(pins.KIT) : null;
+  const access =
+    ticket.kind === 'coordinator'
+      ? coordinatorAccess(project.repo_dir, facts.folders.tickets, sharedDir, memoryDir, project.id === GLOBAL_OWNER ? CHECKOUT : null, [facts.folders.data, join(homedir(), '.local/share/mise/installs')], project.id === GLOBAL_OWNER ? (facts.everyScheme ?? null) : null, facts.folders.openTickets ?? null, kit)
+      : null;
   // Every PreToolUse check in one process (#1296); the kit's big-read guard rides it, so hooks.json leaves it out.
   const preToolUse = hookRunHooks(
     {
@@ -1009,6 +1024,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
       schemeRefs: { refs: refsFile, sent: join(dir, 'scheme-refs-sent') },
       ...(kit ? { kit } : {}),
       ...(facts.cloudHelpers ? { cloud: true } : {}),
+      ...(access ? { reads: access.reads } : {}),
     },
     pinned(pins.HOOK_RUN),
   );
@@ -1036,18 +1052,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     permissions: { deny },
   };
   if (rules.length) settings.permissions.ask = rules;
-  if (ticket.kind === 'coordinator') {
-    const access = coordinatorAccess(
-      project.repo_dir,
-      facts.folders.tickets,
-      sharedDir,
-      memoryDir,
-      project.id === GLOBAL_OWNER ? CHECKOUT : null,
-      [facts.folders.data, join(homedir(), '.local/share/mise/installs')],
-      project.id === GLOBAL_OWNER ? (facts.everyScheme ?? null) : null,
-      facts.folders.openTickets ?? null,
-      kit,
-    );
+  if (access) {
     addDirs.push(...access.addDirs.filter((d) => !addDirs.includes(d)));
     const { permissions, ...rest } = access.settings;
     Object.assign(settings, rest);

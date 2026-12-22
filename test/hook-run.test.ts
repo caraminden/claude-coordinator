@@ -150,7 +150,7 @@ test("the runner keeps the tripwire's block on failure (#817), and pins every fi
   // A side question's fork: one entry, every tool, blocking.
   const [only, ...rest] = setup(true, 'shape-side').runner;
   assert.deepEqual([only.matcher, only.hooks[0].onFailure, rest.length], ['.*', 'block', 0]);
-  for (const f of ['hook-run.ts', 'hook-matchers.ts', 'pre-tool-hook.ts', 'tripwire.ts', 'side-guard.ts', 'wording.ts', 'scheme-refs.ts']) assert.ok(readFileSync(join(pins.MCP_DIR, f)), f);
+  for (const f of ['hook-run.ts', 'hook-matchers.ts', 'pre-tool-hook.ts', 'tripwire.ts', 'side-guard.ts', 'wording.ts', 'scheme-refs.ts', 'taskmaster-reads.ts']) assert.ok(readFileSync(join(pins.MCP_DIR, f)), f);
 });
 
 test("a check that can't load blocks or passes as its own hook did: the tripwire and side guard block, the rest pass", () => {
@@ -219,4 +219,18 @@ test('merging: a refusal wins, a deny beats an ask, one answer goes out as it is
   assert.equal(reason(mergeResults([{ stdout: deny('w') }, { stdout: deny('r') }]).stdout!), 'w\n\nr');
   assert.deepEqual(mergeResults([{ stderr: '[tripwire] skipped: x\n' }, {}]), { stderr: '[tripwire] skipped: x\n' });
   assert.deepEqual(mergeResults([]), {});
+});
+
+test("a Taskmaster's read is allowed by the hook, and the allow loses to any ask, deny or block (#2814)", async () => {
+  const says = (permissionDecision: string) => ({ stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason: permissionDecision } }) });
+  const merged = (...all: string[]) => JSON.parse(mergeResults(all.map(says)).stdout!).hookSpecificOutput.permissionDecision;
+  assert.deepEqual([merged('allow', 'ask'), merged('ask', 'allow'), merged('allow', 'deny')], ['ask', 'ask', 'deny']);
+  assert.equal(mergeResults([says('allow'), { stderr: 'no', code: 2 }]).code, 2);
+  const shared = join(root, 'tm');
+  mkdirSync(shared, { recursive: true });
+  const cfg: HookRunConfig = { tripwire: tripwireCfg, wording: { shared: [], sent: join(shared, 'sent') }, schemeRefs: { refs: refsFile, sent: join(shared, 'refs-sent') }, reads: { dirs: [shared], closed: [], git: [], trees: [] } };
+  // The runner skips a soft check once its process is 6 s old, which this file's is on a busy box.
+  const call = (command: string) => hookRun(JSON.stringify({ tool_name: 'Bash', cwd: shared, tool_input: { command } }), cfg, Infinity);
+  assert.match((await call(`sed -n 5p ${shared}/a.md | head -2`)).stdout ?? '', /"allow"/);
+  assert.equal((await call(`sed -n 5p ${shared}/a.md > /dev/null; python3 x.py`)).stdout, undefined);
 });

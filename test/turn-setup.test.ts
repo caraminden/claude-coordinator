@@ -270,7 +270,7 @@ test("a Taskmaster may search and fetch the web without a prompt nobody can answ
   assert.ok(!minion.args.includes('--allowedTools'));
 });
 
-test("only Citadel's own Taskmaster may read the live checkout, never write it, and every Taskmaster is told git -C, and that cd shows a card", async () => {
+test("only Citadel's own Taskmaster may read the live checkout, never write it, and every Taskmaster is told git -C, and what shows a card", async () => {
   while (!store.getProject(GLOBAL_OWNER)) store.createProject(`P${Math.random()}`, null);
   const checkout = CHECKOUT;
   const own = await turn('coordinator', 'connected', {}, undefined, GLOBAL_OWNER);
@@ -284,7 +284,7 @@ test("only Citadel's own Taskmaster may read the live checkout, never write it, 
     assert.ok(!JSON.stringify(other.settings.permissions).includes(checkout));
     assert.doesNotMatch(other.system, /The live checkout, the code this server runs/);
   }
-  for (const tm of [own, await turn('coordinator', 'connected')]) assert.match(tm.system, /Read-only shell commands [^\n]*`git -C <folder> [^\n]*Anything else \(`cd … &&`, loops, [^\n]*shows people a card/);
+  for (const tm of [own, await turn('coordinator', 'connected')]) assert.match(tm.system, /Read-only commands [^\n]*`git -C <folder> [^\n]*after one `cd <folder>`\. Anything else \(loops, [^\n]*shows people a card/);
 });
 
 test("minion and Taskmaster turns both keep the Read tool out of the logins and state.db by file; keys and the env file's folder are the tripwire's (#185, #485)", async () => {

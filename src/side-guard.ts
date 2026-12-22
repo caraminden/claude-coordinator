@@ -202,7 +202,7 @@ export function bashWrites(command: string): string | null {
 }
 
 /** Why one simple command (its words, name first) might write, or null. */
-function commandWrites(words: string[]): string | null {
+export function commandWrites(words: string[]): string | null {
   const [name, ...args] = words;
   if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(name)) return 'setting variables before a command is refused.';
   if (!READERS.has(name)) return `\`${name}\` isn't on the side question's list of read-only commands.`;
@@ -247,15 +247,21 @@ function sedWrites(args: string[]): string | null {
     else if (a.startsWith('-')) return `\`sed ${a}\` is refused here (only -n, -E and -e).`;
     else if (!scripts.length) scripts.push(a);
   }
-  const line = /^(\d+|\$|\/[^/]*\/)(,(\d+|\$|\/[^/]*\/|\+\d+))?\s*[pd=]$|^(\d+|\$)?q$/;
-  const sub = /^((\d+|\$|\/[^/]*\/)(,(\d+|\$|\/[^/]*\/))?)?s(.)((?:(?!\5).)*)\5((?:(?!\5).)*)\5[gpiI0-9]*$/;
-  for (const s of scripts
-    .flatMap((x) => x.split(/[;\n]/))
-    .map((x) => x.trim())
-    .filter(Boolean)) {
-    if (!line.test(s) && !sub.test(s)) return `the sed script \`${s}\` isn't a plain print or substitute.`;
-  }
-  return null;
+  const bad = scripts.find((x) => !plainSed(x));
+  return bad === undefined ? null : `the sed script \`${bad}\` isn't a plain print or substitute.`;
+}
+
+// An escaped delimiter (`s/a\/b/c/`) stays inside its part, as sed reads it: taken for the end, a later `w` hid behind it (#2814).
+const SED_AT = String.raw`(?:\d+|\$|\/(?:\\.|[^/\\\n])*\/)`;
+const SED_ADDRESS = String.raw`(?:${SED_AT}(?:,(?:${SED_AT}|\+\d+))?)?`;
+const SED_PART = String.raw`(?:\\.|(?!\1)[^\\\n])*`;
+const SED_COMMAND = new RegExp(String.raw`[ \t\n;]*${SED_ADDRESS}[ \t]*(?:[pd=]|q|s([^\w\s\\;])${SED_PART}\1${SED_PART}\1[gpiI0-9]*)[ \t]*(?:[;\n]|$)`, 'y');
+/** Whether a sed script only prints, deletes from its output or substitutes: sed's `w` and `e` write and run. */
+export function plainSed(script: string): boolean {
+  const all = script.replace(/[ \t\n;]+$/, '');
+  SED_COMMAND.lastIndex = 0;
+  while (SED_COMMAND.lastIndex < all.length) if (!SED_COMMAND.test(all)) return false;
+  return true;
 }
 
 function gitWrites(args: string[]): string | null {
@@ -273,7 +279,8 @@ function gitWrites(args: string[]): string | null {
   if (sub === 'branch' && rest.every((a) => /^(-a|-r|-v|-vv|--list|--all|--remotes|--show-current|--contains|--merged|--no-merged|--sort=.*|--format=.*)$/.test(a) || !a.startsWith('-')) && (rest.includes('--list') || rest.some((a) => /^--(contains|merged|no-merged)$/.test(a)) || !plain.length)) return null;
   if (sub === 'tag' && (!rest.length || rest.includes('-l') || rest.includes('--list'))) return null;
   if (sub === 'worktree' && plain[0] === 'list') return null;
-  if (sub === 'stash' && (plain[0] === 'list' || plain[0] === 'show')) return null;
+  // `stash -m list` is a push with that message (#2814).
+  if (sub === 'stash' && (rest[0] === 'list' || rest[0] === 'show')) return null;
   if (sub === 'remote' && (!plain.length || plain[0] === 'show' || plain[0] === 'get-url')) return null;
   if (sub === 'reflog' && (!plain.length || plain[0] === 'show')) return null;
   if (sub === 'config' && rest.some((a) => /^(--get|--get-all|--get-regexp|--list|-l)$/.test(a))) return null;

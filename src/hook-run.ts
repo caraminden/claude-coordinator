@@ -18,14 +18,16 @@
  * Their answers merge: any exit 2 blocks with the blockers' messages and every deny's reason after them (Claude Code
  * showed only one of the two when they were separate hooks, so a refusal wording had recorded as sent could go
  * unseen); otherwise one JSON answer is written as it is, a deny beats an ask, and several denies become one deny
- * with every reason. The checks load with dynamic imports, so a Read call never loads the wording check. Node
- * built-ins only, besides the pinned files beside it.
+ * with every reason. The Taskmaster's read check (#2814) is soft too, and its allow loses to any deny or ask. The checks
+ * load with dynamic imports, so a Read call never loads the wording check. Node built-ins only, besides the pinned files
+ * beside it.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BIG_READ_MATCHER, SCHEME_REFS_MATCHER, SIDE_GUARD_MATCHER, TRIPWIRE_MATCHER, WORDING_MATCHER } from './hook-matchers.ts';
 import { emit, hookResult, type HookResult } from './pre-tool-hook.ts';
+import type { ReadPlaces } from './taskmaster-reads.ts';
 
 /** The runner's one argument: each check's own config, as its standalone hook took it. */
 export interface HookRunConfig {
@@ -38,6 +40,8 @@ export interface HookRunConfig {
   kit?: string;
   /** The Cloud helpers switch is on for this minion's turn: the heavy nudge names citadel-cloud (#2667). */
   cloud?: boolean;
+  /** A Taskmaster's turn: a Bash call that only reads these runs without a card (#2814). */
+  reads?: ReadPlaces;
 }
 
 /** A check and the tools it reads. A hard one's `run` lets a load failure throw, so the runner dies and the hook's onFailure blocks the call; a soft one's catches it. */
@@ -85,7 +89,9 @@ function checks(stdin: string, cfg: HookRunConfig, softUntil: number): Check[] {
     { matcher: WORDING_MATCHER, run: () => soft(async () => hookResult((await import('./wording.ts')).checkCall, stdin, JSON.stringify(cfg.wording))) },
     { matcher: SCHEME_REFS_MATCHER, run: () => soft(async () => hookResult((await import('./scheme-refs.ts')).checkCall, stdin, JSON.stringify(cfg.schemeRefs))) },
   );
-  const kit = cfg.kit;
+  const { kit, reads } = cfg;
+  // Soft: when it can't answer, the turn's rules and a card do.
+  if (reads) list.push({ matcher: '^Bash$', run: () => soft(async () => (await import('./taskmaster-reads.ts')).readsResult(stdin, reads)) });
   if (kit) {
     list.push({
       matcher: BIG_READ_MATCHER,
@@ -139,7 +145,7 @@ export function mergeResults(results: HookResult[]): HookResult {
     const reason = denies.map((s) => JSON.parse(s).hookSpecificOutput.permissionDecisionReason).join('\n\n');
     return { ...out, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) };
   }
-  return { ...out, stdout: answers.find((s) => decision(s) === 'ask') ?? answers[0] };
+  return { ...out, stdout: answers.find((s) => decision(s) === 'ask') ?? answers.find((s) => decision(s) === 'allow') ?? answers[0] };
 }
 
 /** The runner's answer to one raw call: every check whose matcher takes the call's tool, in order, merged. A hard check that failed to load throws once the rest have run. */

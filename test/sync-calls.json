@@ -285,6 +285,12 @@
  "src/side-guard.ts": {
   "(module)": ["boot",1,"hook child process (readFileSync stdin)"]
  },
+ "src/taskmaster-reads.ts": {
+  "holdsSecret": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
+  "real": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
+  "expand": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
+  "isFolder": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"]
+ },
  "src/skills.ts": {
   "read": ["rare",1,"Skills page, review page, usage list (listSkills)"],
   "itemsIn": ["rare",1,"Skills page, review page, usage list (listSkills)"]

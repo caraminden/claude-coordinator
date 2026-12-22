@@ -363,3 +363,21 @@ test("#661: the Citadel Taskmaster's every-scheme settings.json stays under 1 Mi
   );
   assert.equal(SETTINGS_CAP, 2 * 1024 * 1024);
 });
+
+test('the hook that lets reads run gets the folders the rules open, less the logins and backups (#2814)', () => {
+  const { reads } = coordinatorAccess(repo, tickets, null, null, null, [data], null, [join(tickets, '8')]);
+  assert.deepEqual(reads.git, [repo]);
+  assert.deepEqual(reads.trees, [tickets]);
+  assert.ok([repo, tickets, data].every((d) => reads.dirs.includes(d)));
+  assert.deepEqual(
+    reads.closed,
+    ['claude-accounts', 'backups', 'vapid.json'].map((n) => join(data, n)),
+  );
+  assert.deepEqual(coordinatorAccess(null, tickets).reads.git, []);
+  // A live checkout that sits in some `tickets` folder is one checkout; another scheme's worktree stands for its whole folder.
+  const live = join(root, 'elsewhere', 'tickets', '1');
+  const every = { gitDirs: ['/d/projects/3/repo', '/d/projects/3/tickets/4'], apps: ['/d/apps/x'], data: '/d', keysDir: '/d/k' };
+  const wide = coordinatorAccess(repo, tickets, null, null, live, [data], every).reads;
+  assert.deepEqual(wide.git, [repo, live, '/d/projects/3/repo', '/d/apps/x']);
+  assert.deepEqual(wide.trees, [tickets, '/d/projects/3/tickets']);
+});

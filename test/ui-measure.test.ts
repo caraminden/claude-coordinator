@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -293,7 +293,8 @@ async function standIn(t: { after(fn: () => void): void }, onHup: string) {
 }
 
 test('a reload that never reports says how long it waited, whether the box is loaded, and the end of the log (#2799)', async (t) => {
-  const { copy } = await standIn(t, "console.error('still thinking')");
+  const { copy } = await standIn(t, '');
+  appendFileSync(copy.log, 'still thinking\n');
   await assert.rejects(reloadPublic({ ...copy, timeout: 400 }), (e: Error) => {
     assert.match(e.message, /did not re-read public\/ within 0\.4 s/);
     assert.match(e.message, /box load: \d+\.\d on \d+ cores/);

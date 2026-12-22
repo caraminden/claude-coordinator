@@ -375,3 +375,17 @@ a.button.attn-act.secondary { background: transparent; color: var(--ink); border
 .account-card .link-install { display: flex; flex-direction: column; align-items: flex-start; gap: 0.6rem; margin: 0.5rem 0; }
 .account-card .link-install .install-app { color: var(--accent); font-weight: 600; border-color: color-mix(in srgb, var(--accent) 55%, var(--control-line)); background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .account-card .link-install p { margin: 0; }
+
+/* The paused bar takes the settings grid's first row, so the menu starts one lower. */
+@media (min-width: 801px) {
+  .artifacts-main.scheme-is-paused > .pause-bar:first-child { grid-column: 1 / -1; }
+  .scheme-is-paused > .ticket-head > .settings-tabs { grid-row: 3 / -1; }
+}
+/* Settings → Pause (#2803, scheme-pause.js): the switch on top, then what it holds and what keeps going. */
+.pause-page { display: flex; flex-direction: column; gap: 0.6rem; }
+.pause-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.75rem; padding: 0.9rem 1rem; border: 1px solid color-mix(in srgb, var(--h) 35%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--h) 8%, var(--panel)); }
+.pause-hero-text { display: flex; flex-direction: column; gap: 0.15rem; flex: 1 1 14rem; min-width: 0; }
+.pause-hero-text b { font-size: 1.1em; }
+.pause-hero-text span { color: var(--muted); font-size: 0.9em; }
+.pause-why { display: block; color: var(--muted); font-size: 0.9em; }
+@media (max-width: 800px) { .pause-hero > button { flex: 1 1 100%; } }

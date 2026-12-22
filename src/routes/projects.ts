@@ -16,6 +16,7 @@ import { MAX_INSTRUCTIONS, MAX_PERSONAL_INSTRUCTIONS, onboardingOpen, type Proje
 import { setClaimQueue } from '../armed-handoff.ts';
 import { adminAskRefusal, askedCitadelKey, CITADEL_REPLY_MS, taskmasterTargets } from '../access.ts';
 import { savePersonTz } from '../machine-notices.ts';
+import { schemePause } from '../scheme-pause.ts';
 import { homeBuckets, homeSince, homeView, inboxItems, inboxWaiting, minionCount } from '../inbox.ts';
 import { readScope } from '../read-scope.ts';
 import { deployingCount, isWorking, releaseTickets } from '../../public/schemecounts.js';
@@ -437,6 +438,7 @@ export const projectRoutes: Route[] = [
                 owner: store.getUser(p.owner_id ?? -1)?.name ?? null,
                 tickets: tickets.filter((t) => t.kind === 'ticket').length,
                 hidden: hidden.has(p.id),
+                paused: schemePause(store, p.id), // for everyone (#2803)
                 member: member.has(p.id),
                 inbox,
                 fresh: !!seen && waiting.some((i) => !seen.has(i.key)),

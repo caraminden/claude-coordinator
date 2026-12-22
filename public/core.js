@@ -503,7 +503,7 @@ function connectStream(catchUp = false) {
     if (msg.type === 'schedules') onSchedulesChanged(msg.projectId);
     if (msg.type === 'reviews') onReviewsChanged(msg.projectId);
     if (msg.type === 'views') onViewsChanged(msg.projectId, msg.name);
-    if (msg.type === 'hidden') onHiddenChanged(msg.name);
+    if (msg.type === 'hidden' || msg.type === 'scheme_pause') onHiddenChanged(msg);
     if (msg.type === 'claims') onClaims(msg);
     if (msg.type === 'cabal') onCabalNews(msg);
     if (msg.type === 'releases')

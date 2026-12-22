@@ -10,6 +10,7 @@ import { composerPlaceholder, renderModelPicker } from './composer.js';
 import { renderSidebar } from './sidebar.js';
 import { refreshInbox } from './inbox.js';
 import { asleepChat, composerHint, heldLine } from './heldmsg.js';
+import { pausedScheme } from './scheme-pause.js';
 import { jobOf, SHIP, workingBy } from './threadstate.js';
 import { propertyChip } from './properties.js';
 import { chainLink } from './chains.js';
@@ -157,7 +158,8 @@ export function renderTicketHead() {
     }
     const hint = /** @type {HTMLElement | null} */ (form.querySelector('.parked-hint'));
     if (hint) {
-      const text = coord ? null : composerHint(t);
+      const paused = !!pausedScheme(openView().projectId);
+      const text = coord && !paused ? null : composerHint(t, paused);
       hint.hidden = !text;
       hint.replaceChildren(text ? h('span', { 'aria-hidden': 'true' }, asleepChat(t) && !text.includes('sealed') ? '🌙 ' : '⏸ ') : '', text ?? '');
     }
@@ -587,7 +589,7 @@ function shipLine(t) {
  */
 /** @param {Bubble} bubble @param {Ticket} ticket @param {boolean} [last] */
 export function markHeld(bubble, ticket, last = true) {
-  const line = heldLine(bubble.heldData, Number(bubble.dataset.event), ticket);
+  const line = heldLine(bubble.heldData, Number(bubble.dataset.event), ticket, !!pausedScheme(openView().projectId));
   if (!line) return;
   bubble.classList.add('held-msg');
   bubble.classList.toggle('held-waiting', line.waiting);

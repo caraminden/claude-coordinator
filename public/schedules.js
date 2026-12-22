@@ -5,6 +5,7 @@
 import { ago, api, h, icon, keepView, view } from './base.js';
 import { modelName } from './composer.js';
 import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
+import { pausedScheme } from './scheme-pause.js';
 import { settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { optimistic } from './ui/optimistic.js';
 import { briefSkills, briefSummary, groupSchedules, nextSchedule, soon, when } from './schedule-text.js';
@@ -122,7 +123,7 @@ function listRow(s) {
     'a',
     { class: `schedule-item${s.id === current ? ' active' : ''}${s.paused ? ' paused' : ''}`, href: href(s.id), 'data-hue': s.paused ? 'held' : HUE[tone], 'aria-current': s.id === current ? 'page' : null },
     h('span', { class: 'schedule-item-top' }, h('span', { class: 'schedule-item-name' }, s.name), chip(tone, word, tip)),
-    h('span', { class: 'schedule-item-sub' }, s.when, s.trigger_count != null ? ` or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused ? '' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
+    h('span', { class: 'schedule-item-sub' }, s.when, s.trigger_count != null ? ` or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused ? '' : pausedScheme(view?.projectId) ? ' · held' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
   );
 }
 
@@ -258,7 +259,12 @@ function overview(schedules) {
   const next = nextSchedule(live);
   const failed = schedules.filter((s) => s.last_error).length;
   return [
-    statTiles([String(live.length), 'on a timer', 'running'], [next ? soon(next.next_run_at) : '–', next ? `next · ${next.name}` : 'nothing due', 'teal'], [String(schedules.length - live.length), 'paused or done', 'held'], failed ? [String(failed), "didn't start", 'danger'] : null),
+    statTiles(
+      [String(live.length), 'on a timer', 'running'],
+      pausedScheme(view?.projectId) ? ['–', 'held until the scheme resumes', 'held'] : [next ? soon(next.next_run_at) : '–', next ? `next · ${next.name}` : 'nothing due', 'teal'],
+      [String(schedules.length - live.length), 'paused or done', 'held'],
+      failed ? [String(failed), "didn't start", 'danger'] : null,
+    ),
     h('div', { class: 'schedules-pick' }, emptyCard('Pick a schedule', 'Its page shows what it does, the skills it uses, its runs, and its pause and delete.', { mark: '◷', hue: 'muted' })),
     // A phone has no panel beside it: the list sits here, and a tap opens the page full screen.
     h('div', { class: 'schedules-narrow-list' }, auditsCheck(/** @type {PageData} */ (data).audits), scheduleList(schedules)),

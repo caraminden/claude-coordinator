@@ -9,6 +9,7 @@ import type { planTrack } from './progress.js';
 import type { chatView } from './thread.js';
 import type { Progress, ProgressTask, SessionState } from './types/chat.js';
 import type { ArtifactFile, SharedFile } from './types/files.js';
+import type { SchemePause } from './types/pause.js';
 import type { BuildHeader, CabalCard } from './types/list.js';
 import type { RunsOnMark } from './machine-types.js';
 export type * from './machine-types.js'; // the machines' shapes (Build 7)
@@ -232,6 +233,8 @@ export interface SchemeListed extends Scheme {
   /** How many minions it has. */
   tickets: number;
   hidden: boolean;
+  /** Paused for everyone (#2803): who by, and when (ms). */
+  paused?: SchemePause | null;
   member: boolean;
   inbox: number;
   fresh: boolean;

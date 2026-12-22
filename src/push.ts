@@ -6,6 +6,7 @@ import { createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomByte
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Store, PushSubscriptionRow, Ticket } from './db.ts';
+import { schemePause } from './scheme-pause.ts';
 import { thrown } from './thrown.ts';
 
 /** The app's VAPID key pair: the public key as browsers want it (raw P-256 point, base64url). */
@@ -204,6 +205,7 @@ export class Pusher {
    * Taskmaster, an unassigned minion) everyone in it. A spend alert (#723) also reaches the turn's own person. Resolves once every push service has answered.
    */
   async notify(ticket: Ticket, trigger: PushTrigger, except: string | null = null): Promise<void> {
+    if (schemePause(this.store, ticket.project_id)) return; // a paused scheme pings no one (#2803)
     const project = this.store.getProject(ticket.project_id);
     const msg = notificationFor(ticket, trigger, project?.name);
     if (!msg) return;

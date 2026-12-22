@@ -78,6 +78,23 @@ button.nav-item.add { width: 100%; text-align: left; background: none; border: 0
 .hidden-schemes { margin-top: 0.25rem; }
 .hidden-schemes > summary { cursor: pointer; padding: max(0.3rem, var(--tap-pad)) 0.5rem; color: var(--muted); font-size: 0.85em; }
 .hidden-schemes .nav-item { color: var(--muted); }
+/* A paused scheme (#2803, scheme-pause.js): its line under its row in the scheme list, and the bar on top of its pages. */
+.nav-item.is-paused > :is(.scheme-icon, .name) { opacity: 0.6; }
+.scheme-paused { display: flex; align-items: center; gap: 0.35rem; margin: 0.1rem 0 0.2rem; padding: 0 0.15rem 0 0.6rem; color: var(--held); font-size: 0.8em; }
+.scheme-paused > .icon { flex: none; width: 0.9rem; height: 0.9rem; }
+.scheme-paused > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scheme-paused > .scheme-hide { color: var(--held); font-size: 1em; font-weight: 600; }
+/* The pages' own headers stick below it: they already leave --banner-h. */
+.scheme-is-paused { --banner-h: 2.5rem; }
+.pause-bar { position: sticky; top: var(--top-inset); z-index: 5; display: flex; align-items: center; gap: 0.5rem; box-sizing: border-box; height: 2.5rem; margin: -0.6rem 0 0.6rem; padding: 0 0.4rem 0 0.75rem; border: 1px solid color-mix(in srgb, var(--held) 35%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--held) 10%, var(--panel)); box-shadow: 0 0 0 3px var(--bg); font-size: 0.9em; }
+.pause-bar > .icon { flex: none; color: var(--held); }
+.pause-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pause-bar-text .wide-only { color: var(--muted); }
+.pause-bar > button { flex: none; min-height: 0; padding-block: 0.2rem; }
+@media (max-width: 800px) { .scheme-is-paused { --banner-h: 3rem; } .pause-bar { height: 3rem; } .pause-bar > button { min-height: var(--control-h); } }
+@media (display-mode: window-controls-overlay) {
+  .pause-bar { top: 0; margin-right: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) - 0.5rem)); app-region: drag; }
+}
 .hidden-note { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.5rem; padding: 0.35rem 0.7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 0.85em; }
 .hidden-note[hidden] { display: none; }
 .hidden-note button.link { padding: 0; min-height: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }

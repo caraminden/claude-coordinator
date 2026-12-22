@@ -102,6 +102,7 @@ import { makeMinion, type NewMinionSpec } from './src/new-minion.ts';
 import { createTicketDir, mainSync, projectDir, projectSharedDir, syncMain } from './src/workspace.ts';
 import { depsNote, installDeps, installsRunning, NPM_CACHE_CAP, npmCacheDir } from './src/worktree-deps.ts';
 import { ScheduledRuns } from './src/schedules.ts';
+import { kitSyncSchemes } from './src/scheme-pause.ts';
 import { EffortRetros, TroubleRetros } from './src/effort-retros.ts';
 import { HeldStarts } from './src/held-starts.ts';
 import { curatorTarget } from './src/memory-curator.ts';
@@ -580,6 +581,7 @@ if (!BOOT_CHECK) {
   void runner.warmCards();
   if (!homeWarm) void warmHome(store).catch((err) => console.error("Reading Home's ship notes failed:", err));
   runner.recover();
+  runner.releasePaused(); // a crash in the middle of a Resume (#2803)
 }
 if (runner.units && !BOOT_CHECK) {
   execFile('systemctl', ['--user', 'show', '-p', 'MemoryMax', '--value', 'citadel.slice'], (err, out) => {
@@ -1244,7 +1246,7 @@ const kitSync = new KitSync({
   jobs: kitSyncJobs,
   load: () => store.getSetting<KitSyncState>('kit-sync') ?? undefined,
   save: (state) => store.setSetting('kit-sync', state),
-  projects: () => store.listProjects(),
+  projects: () => kitSyncSchemes(store),
   home: () => ownScheme()?.id ?? null,
   chat: async (id) => {
     const project = store.getProject(id);

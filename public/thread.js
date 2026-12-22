@@ -5,6 +5,7 @@
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
 import { account, api, baseName, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
 import { mergedView, TM_VIEW } from './mine.js';
+import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { toast } from './ui/status.js';
 import { cachedEvents, catchUpEvents, chatScroller, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
@@ -673,7 +674,8 @@ function drawEvent(event, scroll) {
       if (data.author === me && !data.comment) bubble.sent = { text: data.text ?? '', images: data.images ?? [], files: data.files ?? [] };
       stamped(bubble, event);
       if (data.steered) /** @type {Element} */ (bubble.querySelector('.who')).append(h('span', { class: 'msg-tag', title: 'Sent into the turn that was running: Claude read it between steps' }, 'into the running turn'));
-      if (data.mail) {
+      // A paused scheme holds any message no person wrote (#2803), mail or not.
+      if (data.mail || (pausedScheme(openView().projectId) && openView().ticket?.held_ids?.includes(event.id))) {
         bubble.heldData = data;
         markHeld(bubble, /** @type {Ticket} */ (openView().ticket));
       }
@@ -803,6 +805,8 @@ function drawEvent(event, scroll) {
     const struck = strikeNote(data);
     const short = struck ? null : shortNote(data.text);
     if (struck) nodes.push(struck);
+    else if (data.catchup)
+      nodes.push(catchUpCard(event.id, data.catchup)); // a resumed scheme's catch-up (#2803)
     // A note with output under it (a CI runner add or remove, #339) keeps it collapsed, line breaks and all.
     else if (short != null && data.detail) nodes.push(h('details', { class: 'note detail', 'data-note': event.id }, h('summary', {}, threadRefs(short)), h('pre', {}, threadRefs(data.detail))));
     else if (short != null && pushNote(data.text)) nodes.push(pushLine(data.text));

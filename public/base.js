@@ -503,6 +503,8 @@ const ICONS = {
   lock: 'M3 7h10v7h-10zM5.2 7V5a2.8 2.8 0 0 1 5.6 0v2',
   vault: 'M2 2.5h12v11h-12zM5.6 8a2.4 2.4 0 1 0 4.8 0a2.4 2.4 0 1 0 -4.8 0M8 5.6V4.4M10.4 8h1.2',
   check: 'm3 8.5 3.2 3L13 4.5',
+  pause: 'M5.5 3.5v9M10.5 3.5v9',
+  play: 'M5 3l8 5-8 5z',
 };
 /** A line icon in the text colour. Drawn on its own centre, so it sits dead centre in its button, as a font's glyph doesn't. @param {string | undefined} name */
 export function icon(name) {

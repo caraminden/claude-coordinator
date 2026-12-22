@@ -5,12 +5,13 @@
 import { account, api, h, me, schemeIcon, view } from './base.js';
 import { gloss } from './help-words.js';
 import { schemeSwitchHash } from './scheme-switch.js';
-import { schemeCount } from './inbox.js';
+import { refreshInbox, schemeCount } from './inbox.js';
 import { rememberHomeLine } from './home.js';
 import { openNewScheme } from './sidebar.js';
 import { optimistic } from './ui/optimistic.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
 import { releaseRows } from './releases.js';
+import { pausedLine, redrawPause } from './scheme-pause.js';
 import { ciChip, releasesChip, statusChip } from './ci.js';
 
 /** @import { Scheme, SchemeListed, View } from './types.js' */
@@ -56,10 +57,11 @@ export function setHidden(p, hidden) {
   ); // a failure already said so in its toast
 }
 
-/** A hide changed for someone (this tab or another of theirs): only theirs redraws. */
-/** @param {string} name */
-export function onHiddenChanged(name) {
-  if (name === me) refreshSchemes();
+/** A hide changed for someone (only theirs redraws), or a scheme was paused or resumed for everyone (#2803). */
+/** @param {{ type: string, name?: string }} msg */
+export function onHiddenChanged({ type, name }) {
+  if (type === 'scheme_pause') refreshInbox();
+  if (type === 'scheme_pause' || name === me) refreshSchemes();
 }
 
 /** @type {ReturnType<typeof setTimeout> | 0} */
@@ -82,8 +84,9 @@ export async function refreshSchemes() {
   redrawHidden();
 }
 
-function redrawHidden() {
+export function redrawHidden() {
   if (view?.kind !== 'project') return;
+  redrawPause();
   renderSchemesShelf();
   renderHiddenNote();
   document.getElementById('hide-scheme')?.replaceWith(hideButton(/** @type {View} */ (view).project));
@@ -102,7 +105,7 @@ const row = (p, button = null, quiet = p.hidden) =>
     h(
       'a',
       {
-        class: `nav-item${p.id === /** @type {View} */ (view).projectId && !(/** @type {View} */ (view).home) ? ' active' : ''}`,
+        class: `nav-item${p.paused ? ' is-paused' : ''}${p.id === /** @type {View} */ (view).projectId && !(/** @type {View} */ (view).home) ? ' active' : ''}`,
         href: schemeSwitchHash(location.hash, p.id, !!account?.admin),
         title: p.name,
         // The hash at the click, not at the draw: the page may have changed since the shelf was drawn.
@@ -169,7 +172,11 @@ export function renderSchemesShelf() {
   // Press and hold (or drag with a mouse) a scheme to move it; its release lines move with it.
   dragReorder(el, {
     items: () => [.../** @type {NodeListOf<HTMLElement>} */ (el.querySelectorAll(':scope > .scheme-row'))],
-    carry: (row) => (row.nextElementSibling?.classList.contains('rel-rows') ? [/** @type {HTMLElement} */ (row.nextElementSibling)] : []),
+    carry: (row) => {
+      const under = [];
+      for (let el = row.nextElementSibling; el?.matches('.scheme-paused, .rel-rows'); el = el.nextElementSibling) under.push(/** @type {HTMLElement} */ (el));
+      return under;
+    },
     onDrop: reorderSchemes,
   });
   const shown = /** @type {View} */ (view).projects.filter(onShelf);
@@ -181,7 +188,7 @@ export function renderSchemesShelf() {
         'details',
         { class: 'hidden-schemes other-schemes', open: othersOpen || others.some((p) => p.id === /** @type {View} */ (view).projectId) },
         h('summary', { title: "Schemes you can open but aren't a member of" }, `Other schemes (${others.length})`),
-        others.map((p) => row(p, null, true)),
+        others.flatMap((p) => [row(p, null, true), pausedLine(p)]),
       )
     : null;
   elsewhere?.addEventListener('toggle', () => (othersOpen = elsewhere.open));
@@ -206,7 +213,7 @@ export function renderSchemesShelf() {
     // A finding kept as it was (#2026): with under two schemes home is null, which replaceChildren writes as the text "null".
     /** @type {Node} */ (home),
     // Each scheme's targets sit under its row (#626): what it ships and how far the next release is.
-    ...shown.flatMap((p) => [row(p), releaseRows(p.id)]),
+    ...shown.flatMap((p) => [row(p), ...(p.paused ? [/** @type {Node} */ (pausedLine(p))] : []), releaseRows(p.id)]),
     h('button', { type: 'button', class: 'nav-item add', onclick: openNewScheme }, '+ New scheme'),
     ...(elsewhere ? [elsewhere] : []),
     ...(folded ? [folded] : []),

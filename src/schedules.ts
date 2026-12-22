@@ -10,6 +10,8 @@ import type { Runner } from './runner.ts';
 import { HttpError } from './http.ts';
 import { pickFor } from '../public/model-table.js';
 import { pacific } from './pacific.ts';
+import { justResumed, schemePause } from './scheme-pause.ts';
+import type { MissedRun } from '../public/types/pause.d.ts';
 import { projectSharedDir } from './workspace.ts';
 import { faultPoint } from './fault-points.ts';
 import { inLine } from './turn-line.ts';
@@ -606,6 +608,29 @@ export class Schedules {
   }
 
   /**
+   * A scheme's pause ended (#2803): a slot that passed meanwhile isn't run late. A repeating schedule waits for its next
+   * slot, and a one-off, which has no other, starts now, each `gap` after the one before. What was missed, for the catch-up.
+   */
+  passPause(projectId: number, gap: number, now = Date.now()): MissedRun[] {
+    let ones = 0;
+    return this.due(now)
+      .filter((s) => s.project_id === projectId)
+      .map((s) => {
+        let next: number | null = null;
+        try {
+          next = s.once ? now + gap * ones++ : nextRun(s.cron, now);
+        } catch {}
+        this.db.prepare('UPDATE schedules SET next_run_at = ? WHERE id = ?').run(next, s.id);
+        return { id: s.id, name: s.name, due: s.next_run_at!, next, once: !!s.once };
+      });
+  }
+
+  /** Run a schedule at the next look (within half a minute), as its slot would. */
+  runSoon(id: number, now = Date.now()) {
+    this.db.prepare('UPDATE schedules SET next_run_at = ? WHERE id = ? AND paused = 0').run(now, id);
+  }
+
+  /**
    * The minion a run made for this slot before a kill cut its start off, ahead of the slot's ran mark (C3, #1406): made
    * by Citadel (`by`) under the schedule's name since the slot came due. A run that got its ran mark moved next_run_at
    * past its own minion's making, so an older run's minion never matches. Two schedules sharing a name in one scheme
@@ -751,13 +776,17 @@ export class ScheduledRuns {
   /** Start each schedule whose trigger count was hit since its last real run, once its gap has passed. */
   async runTriggered(now = Date.now()) {
     const { store, by } = this.d;
+    const trickled = new Set<number>(); // schemes just resumed (#2803) that had their one start of this look
     for (const s of store.schedules.triggerable(now)) {
       try {
+        if (schemePause(store, s.project_id) || trickled.has(s.project_id)) continue;
         const count = s.trigger_kind === 'ships' ? await store.schedules.shipsSince(s) : store.schedules.minionsSince(s, by);
         if (count < s.trigger_count!) continue;
         // Looked at again: it may have been paused, edited or run while the count was read.
         const still = store.schedules.triggerable(now).find((x) => x.id === s.id);
-        if (still && isDeepStrictEqual(still, s)) await this.run(s, now, true);
+        if (!still || !isDeepStrictEqual(still, s) || schemePause(store, s.project_id)) continue;
+        if (justResumed(store, s.project_id, now)) trickled.add(s.project_id);
+        await this.run(s, now, true);
       } catch (err) {
         console.error(`Schedule ${s.id} "${s.name}": its trigger check failed:`, err); // the rest are still checked
       }
@@ -872,7 +901,8 @@ export class ScheduledRuns {
     if (this.scheduling) return;
     this.scheduling = true;
     try {
-      for (const s of this.d.store.schedules.due(now)) await this.run(s, now);
+      // A paused scheme's stay due until its Resume (#2803), which moves them on (passPause).
+      for (const s of this.d.store.schedules.due(now)) if (!schemePause(this.d.store, s.project_id)) await this.run(s, now);
       if (now - this.triggersAt >= HOUR) {
         this.triggersAt = now;
         await this.runTriggered(now);

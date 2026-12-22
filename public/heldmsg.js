@@ -14,13 +14,14 @@ export const TRACKING = /^\(for your tracking; nothing to do\)\s*/;
  * shows, `text` on its tag), or read, with the read bubble's tag. */
 /**
  * @typedef {{ mail?: boolean, startHold?: unknown, parked?: unknown }} HeldData
- * @param {HeldData | null | undefined} data @param {number} eventId @param {Ticket} ticket
+ * @param {HeldData | null | undefined} data @param {number} eventId @param {Ticket} ticket @param {boolean} [schemePaused]
  */
-export function heldLine(data, eventId, ticket) {
-  if (!data?.mail) return null;
+export function heldLine(data, eventId, ticket, schemePaused = false) {
   const held = !!ticket?.held_ids?.includes(eventId);
+  // A paused scheme (#2803) holds what was never mail too.
+  if (!data?.mail && !(schemePaused && held)) return null;
   const queued = held && ticket.status === 'running';
-  return { waiting: held && !queued, queued, text: 'Not sent yet: held mail, read on its next turn.', ...heldTag(data) };
+  return { waiting: held && !queued, queued, text: schemePaused ? 'Not sent yet: this scheme is paused, so this is read on Resume.' : 'Not sent yet: held mail, read on its next turn.', ...heldTag(data ?? {}) };
 }
 
 // A start card's wait (#1757) isn't a seal, so its held messages say so.
@@ -29,11 +30,12 @@ const heldTag = (data) =>
   data.startHold ? { tag: 'left before it started', title: 'Left while it waited for its start card, read when a person started it' } : data.parked ? { tag: 'left while sealed', title: 'Left while it was sealed, read when it was unsealed' } : { tag: 'held mail', title: 'Held for its next turn, read then' };
 
 /** The one-line hint over the composer while the open minion is parked (a message waits), or null. */
-/** @param {Ticket} t */
-export function composerHint(t) {
+/** @param {Ticket} t @param {boolean} [schemePaused] */
+export function composerHint(t, schemePaused = false) {
   if (parkedChat(t)) return "This minion is sealed: messages wait until it's unsealed.";
   // Not sealed (#1757), but nothing runs until a person answers its start card.
   if (t.start_hold && t.kind !== 'coordinator' && t.status !== 'closed') return 'This minion waits for a go on its start card: messages wait until it starts.';
+  if (schemePaused && t.status !== 'closed') return 'This scheme is paused: a message here still gets its answer, and the scheme stays paused.';
   return asleepChat(t) ? "This minion is asleep: a message or a card's answer wakes it." : null;
 }
 

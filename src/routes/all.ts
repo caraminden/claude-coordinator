@@ -30,6 +30,7 @@ import { unitRoutes } from './units.ts';
 import { contraptionRoutes } from './contraptions.ts';
 import { skillRoutes } from './skills.ts';
 import { urgentRoutes } from './urgent.ts';
+import { schemePauseRoutes } from './scheme-pause.ts';
 import { workerRoutes } from './workers.ts';
 import { roleSetupRoutes } from './role-setup.ts';
 import { lendRoutes } from './machine-lend.ts';
@@ -71,4 +72,5 @@ export const apiRoutes = [
   ...machineFolderRoutes,
   ...machineTaskRoutes,
   ...urgentRoutes,
+  ...schemePauseRoutes,
 ];

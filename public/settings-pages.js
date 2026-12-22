@@ -45,7 +45,15 @@ export const ORDERS_GROUPS = [
 
 /** @type {PageGroup[]} */
 export const SETTINGS_GROUPS = [
-  ['Scheme', 'running', [row('members', 'Members', 'users', 'Who works in this scheme', 'people.js', 'membersPage'), row('orders', 'Orders', 'rows', 'Instructions, rules, skills, memory, properties: the tab beside Minions', 'settings.js', 'settingsHome', { own: true })]],
+  [
+    'Scheme',
+    'running',
+    [
+      row('members', 'Members', 'users', 'Who works in this scheme', 'people.js', 'membersPage'),
+      row('pause', 'Pause', 'pause', 'Stop everything that starts by itself here', 'scheme-pause.js', 'pausePage'),
+      row('orders', 'Orders', 'rows', 'Instructions, rules, skills, memory, properties: the tab beside Minions', 'settings.js', 'settingsHome', { own: true }),
+    ],
+  ],
   [
     'You',
     'held',

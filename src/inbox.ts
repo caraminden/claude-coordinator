@@ -9,6 +9,7 @@ import { loopHolds } from './minion-relay.ts';
 import { openSpend, type SpendState } from './spend-alert.ts';
 import { pacificDay } from './pacific.ts';
 import { SLEEP_PREFIX } from './needs.ts';
+import { schemePause } from './scheme-pause.ts';
 import { drain, pace } from './breathe.ts';
 
 export interface InboxItem {
@@ -35,9 +36,11 @@ const forPerson = (card: { to?: string }, person: string) => !card.to || card.to
  * minions assigned to them or to no one (#197); the Taskmaster is no one's. A sealed minion waits on
  * something else by design, so its cards and replies wait too (#344; Josh, 2026-11-05: "Sealed minions
  * shouldnt add to the inbox badge count"); only an approval, which a running turn is stuck on, still shows. An asleep
- * minion (#1636) is left out the same way, its cards to one person too; approvals still show.
+ * minion (#1636) is left out the same way, its cards to one person too; approvals still show. A paused scheme (#2803) asks
+ * no one for anything: nothing of it is listed, approvals too, until its Resume.
  */
 export function inboxItems(store: Store, approvals: Approvals, projectId: number, person: string): InboxItem[] {
+  if (schemePause(store, projectId)) return [];
   const all = store.listTickets(projectId, true);
   // One read for every open minion's properties in a request's read scope (src/read-scope.ts, #1527), for minionPerson and requester.
   store.props.warmTargets(
@@ -131,7 +134,7 @@ export function directCards(store: Store, projectId: number, person: string): In
   if (!user) return [];
   const items: InboxItem[] = [];
   for (const pid of store.memberSchemes(user.id)) {
-    if (pid === projectId || store.hiddenProjects(user.id).has(pid)) continue;
+    if (pid === projectId || schemePause(store, pid) || store.hiddenProjects(user.id).has(pid)) continue;
     const scheme = store.getProject(pid)?.name ?? '';
     for (const e of store.openCards(pid)) {
       const card = JSON.parse(e.data);

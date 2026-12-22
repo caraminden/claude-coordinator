@@ -1,0 +1,227 @@
+// Pause a scheme for everyone (#2803; Cara, 2026-12-21: "One Pause/Resume switch per scheme that holds its schedules, kit
+// syncs and cards, with a catch-up on resume"): its Settings page, the bar on every page of a paused scheme, the line under
+// it in the scheme list, and the catch-up card a resume leaves in the Taskmaster's chat. The server's half: src/scheme-pause.ts.
+import { api, h, icon, me, pacificDate, pacificStamp, view } from './base.js';
+import { redrawHidden, refreshSchemes } from './hidden.js';
+import { emptyCard, hueRow, showFirst, statTiles } from './look.js';
+import { settingsTabs, settingsTitle } from './settings.js';
+import { threadRefs } from './core.js';
+import { optimistic } from './ui/optimistic.js';
+
+/** @import { SchemeListed } from './types.js' */
+/** @import { CatchUp, HeldFor, MissedRun } from './types/pause.js' */
+
+const DAY = 86_400_000;
+const plural = (/** @type {number} */ n, /** @type {string} */ word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** @param {number} projectId */
+const listed = (projectId) => view?.projects?.find((p) => p.id === projectId);
+/** Who paused a scheme and when, or null while it runs. @param {number | null | undefined} projectId */
+export const pausedScheme = (projectId) => (projectId == null ? null : (listed(projectId)?.paused ?? null));
+
+/** How long, in one unit: "18 days", "3 hours", "5 minutes". @param {number} ms */
+const lasted = (ms) => (ms >= DAY ? plural(Math.floor(ms / DAY), 'day') : ms >= 3_600_000 ? plural(Math.floor(ms / 3_600_000), 'hour') : plural(Math.max(1, Math.floor(ms / 60_000)), 'minute'));
+
+/** Pause or resume a scheme: it shows at once everywhere here; a resume then opens on its catch-up. @param {Pick<SchemeListed, 'id' | 'name'>} p @param {boolean} on */
+function setPaused(p, on) {
+  const before = pausedScheme(p.id);
+  /** @param {SchemeListed['paused']} to */
+  const show = (to) => {
+    const row = listed(p.id);
+    if (row) row.paused = to;
+    redrawHidden();
+  };
+  optimistic({
+    sets: `scheme-paused:${p.id}`,
+    apply: () => show(on ? { at: Date.now(), by: me ?? '' } : null),
+    send: () => api(`api/projects/${p.id}/pause`, { method: 'PUT', body: { paused: on } }),
+    undo: () => show(before),
+    label: `${on ? 'pause' : 'resume'} ${p.name}`,
+  }).then(
+    (/** @type {{ event: number | null }} */ { event }) => {
+      refreshSchemes();
+      if (event) location.hash = `#/p/${p.id}?e=${event}`;
+    },
+    () => {},
+  ); // a failure already said so in its toast
+}
+
+const resumeButton = (/** @type {Pick<SchemeListed, 'id' | 'name'>} */ p, /** @type {string} */ cls) => h('button', { type: 'button', class: cls, title: `Start ${p.name} again for everyone, and see what it missed`, onclick: () => setPaused(p, false) }, 'Resume');
+
+/** The line under a paused scheme in the scheme list, or null. @param {SchemeListed} p */
+export const pausedLine = (p) => p.paused && h('div', { class: 'scheme-paused' }, icon('pause'), h('span', { title: pacificStamp(p.paused.at) }, `Paused by ${p.paused.by}, ${pacificDate(p.paused.at)}`), resumeButton(p, 'scheme-hide'));
+
+/** Some pages (Skills, Jobs, Chains) redraw their whole panel, bar and all: this puts it back before the next frame. */
+const redrawn = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => !document.querySelector('#app > .split > section > .pause-bar') && paintPauseBar());
+
+/** Put the paused bar on top of a scheme page's main panel, or take it off. */
+export function paintPauseBar() {
+  redrawn?.disconnect();
+  const section = /** @type {HTMLElement | null} */ (document.querySelector('#app > .split > section'));
+  if (!section || view?.kind !== 'project') return;
+  // Home's own page is about every scheme, and the Pause page says it bigger.
+  const p = view.main === 'home' || view.main === 'pause' ? null : listed(/** @type {number} */ (view.projectId));
+  const pause = p?.paused;
+  section.querySelector(':scope > .pause-bar')?.remove();
+  section.classList.toggle('scheme-is-paused', !!pause);
+  if (p && pause)
+    section.prepend(
+      h('div', { class: 'pause-bar', role: 'status' }, icon('pause'), h('span', { class: 'pause-bar-text', title: pacificStamp(pause.at) }, h('b', {}, `Paused by ${pause.by}, ${pacificDate(pause.at)}`), h('span', { class: 'wide-only' }, ' · nothing starts by itself here')), resumeButton(p, 'secondary small')),
+    );
+  if (pause) redrawn?.observe(section, { childList: true });
+}
+
+/** What a pause holds and what it leaves alone, as [hue, title, words]. */
+const HOLDS = [
+  ['held', 'Schedules and run triggers', 'None start. A repeating one skips to its next time after Resume; a one-off starts then.'],
+  ['held', 'Messages from minions, apps and GitHub', 'They wait, and are read on Resume.'],
+  ['held', 'Cards, Needs you and notifications', 'Nothing here counts or pings anyone. The cards stay where they are.'],
+  ['held', 'Kit syncs', 'New shared skills reach it with the first sync after Resume.'],
+];
+const KEEPS = [
+  ['running', 'Turns and ships already going', 'They finish what they are doing.'],
+  ['running', 'What you write', 'A message from a person still gets its answer, and the scheme stays paused.'],
+  ['running', 'What was paused or sealed before', 'It stays that way after Resume.'],
+];
+
+/** Settings → Pause: the switch, and what it does before you press it. */
+export function pausePage() {
+  const project = /** @type {NonNullable<typeof view>} */ (view).project;
+  const body = h('div', { class: 'pause-page', id: 'pause-page' });
+  /** @type {{ paused: number, next_run_at: number | null }[] | null} */
+  let schedules = null;
+  const draw = () => {
+    const pause = pausedScheme(project.id);
+    const live = schedules?.filter((s) => !s.paused);
+    const missed = pause ? (live?.filter((s) => s.next_run_at != null && s.next_run_at < Date.now()).length ?? 0) : 0;
+    body.replaceChildren(
+      h(
+        'div',
+        { class: 'pause-hero', 'data-hue': pause ? 'held' : 'running' },
+        h('span', { class: 'settings-tile' }, icon(pause ? 'pause' : 'play')),
+        h(
+          'div',
+          { class: 'pause-hero-text' },
+          h('b', {}, pause ? `Paused by ${pause.by}, ${pacificDate(pause.at)}` : `${project.name} is running`),
+          h('span', {}, pause ? 'Nothing starts by itself here until someone presses Resume.' : 'Pausing stops everything that starts by itself here, for everyone, until someone presses Resume.'),
+        ),
+        pause ? resumeButton(project, 'cui-btn cui-primary') : h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: () => setPaused(project, true) }, 'Pause scheme'),
+      ),
+      // A replaceChildren writes null as text, so the tiles come as a list.
+      ...(pause && live ? [statTiles([lasted(Date.now() - pause.at), 'paused so far', 'held'], [String(live.length), `${live.length === 1 ? 'schedule' : 'schedules'} held`, 'held'], [String(missed), `${missed === 1 ? 'run' : 'runs'} missed so far`, missed ? 'waiting' : 'done'])] : []),
+      h('h3', { class: 'settings-section', 'data-hue': 'held' }, pause ? 'Held now' : 'What a pause holds'),
+      h('div', { class: 'hue-rows' }, ...HOLDS.map(([hue, title, words]) => hueRow({ hue }, h('b', {}, title), h('span', { class: 'pause-why' }, words)))),
+      h('h3', { class: 'settings-section', 'data-hue': 'running' }, 'What keeps going'),
+      h('div', { class: 'hue-rows' }, ...KEEPS.map(([hue, title, words]) => hueRow({ hue }, h('b', {}, title), h('span', { class: 'pause-why' }, words)))),
+    );
+  };
+  pageDraw = draw;
+  draw();
+  api(`api/projects/${project.id}/schedules`).then(
+    (r) => {
+      schedules = r.schedules;
+      draw();
+    },
+    () => {}, // the tiles are extra: without them the page still says and does everything
+  );
+  return h('section', { class: 'artifacts-main' }, h('div', { class: 'ticket-head' }, h('div', { class: 'row' }, ...settingsTitle()), settingsTabs(), h('div', { class: 'meta' }, 'Stop a scheme for a while, without touching its schedules or minions one by one.')), body);
+}
+/** @type {(() => void) | null} */
+let pageDraw = null;
+
+/** The pause changed, here or in another tab: redraw the bar, and the Pause page when it is open. */
+export function redrawPause() {
+  paintPauseBar();
+  if (document.getElementById('pause-page')) pageDraw?.();
+}
+
+/** Missed runs started from a catch-up here: `<note's event>:<schedule>`. @type {Set<string>} */
+const started = new Set();
+
+/** @param {MissedRun} r @param {number} eventId @param {boolean} fresh */
+function missedRow(r, eventId, fresh) {
+  const key = `${eventId}:${r.id}`;
+  const slot = h('span', { class: 'catchup-act' });
+  const draw = () =>
+    slot.replaceChildren(
+      started.has(key)
+        ? h('span', { class: 'muted' }, 'Starting')
+        : h(
+            'button',
+            {
+              type: 'button',
+              class: 'secondary small',
+              title: 'Run it once now; its usual times stay',
+              onclick: () =>
+                optimistic({
+                  apply: () => {
+                    started.add(key);
+                    draw();
+                  },
+                  send: () => api(`api/schedules/${r.id}/run`, { method: 'POST' }),
+                  undo: () => {
+                    started.delete(key);
+                    draw();
+                  },
+                  label: `run "${r.name}"`,
+                }).catch(() => {}), // its toast said so
+            },
+            'Run now',
+          ),
+    );
+  // A one-off starts by itself, and an old catch-up's slots are long gone.
+  if (!r.once && fresh) draw();
+  const then = r.next == null ? '' : r.once ? ` · starts ${pacificStamp(r.next)}` : ` · next ${pacificStamp(r.next)}`;
+  return hueRow({ hue: 'waiting', meta: slot }, h('b', {}, r.name), h('span', { class: 'pause-why' }, `was due ${pacificStamp(r.due)}${then}`));
+}
+
+/** @param {HeldFor} m */
+const heldFor = (m) =>
+  h(
+    'details',
+    { class: 'catchup-held' },
+    h('summary', {}, h('b', {}, m.number == null ? m.title : `#${m.number} ${m.title}`), h('span', { class: 'muted' }, plural(m.count, 'message'))),
+    m.count > m.items.length ? h('p', { class: 'muted small' }, `The newest ${m.items.length}:`) : null,
+    m.items.map((i) => h('p', {}, h('b', {}, i.author), ' ', h('span', { class: 'muted' }, pacificStamp(i.at)), h('span', { class: 'catchup-words' }, threadRefs(i.text)))),
+  );
+
+/** The card a resume opens on: what the pause held, and what arrived meanwhile. @param {number} eventId @param {CatchUp} c */
+export function catchUpCard(eventId, c) {
+  const n = c.messages.reduce((sum, m) => sum + m.count, 0);
+  /** @param {string} title @param {import('./base.js').Child[]} items @param {string} noun @param {string} [why] */
+  const group = (title, items, noun, why) => (items.length ? h('section', { class: 'recap-group' }, h('h4', {}, title), why ? h('p', { class: 'muted small' }, why) : null, showFirst({ key: `catchup:${eventId}:${noun}`, items, noun })) : null);
+  const repeats = c.runs.some((r) => !r.once);
+  const nothing = !c.runs.length && !n && !c.cards.length && !c.kit;
+  return h(
+    'div',
+    { class: 'recap catchup' },
+    h('div', { class: 'recap-head' }, h('b', {}, 'While this scheme was paused'), h('span', { class: 'muted' }, `${lasted(c.to - c.from)} · ${c.pausedBy} paused it ${pacificStamp(c.from)}, ${c.by} resumed it ${pacificStamp(c.to)}`)),
+    nothing
+      ? emptyCard('Nothing was held', 'No run came due and nobody wrote, so it carries on where it was.')
+      : statTiles(
+          [String(c.runs.length), `${c.runs.length === 1 ? 'run' : 'runs'} missed`, c.runs.length ? 'waiting' : 'done'],
+          [String(n), `${n === 1 ? 'message' : 'messages'} held`, n ? 'held' : 'done'],
+          [String(c.cards.length), `${c.cards.length === 1 ? 'card waits' : 'cards wait'} again`, c.cards.length ? 'accent' : 'done'],
+        ),
+    group(
+      'Missed runs',
+      c.runs.map((r) => missedRow(r, eventId, Date.now() - c.to < DAY)),
+      'runs',
+      repeats ? 'Repeating ones wait for their next time, so they don’t all start at once.' : undefined,
+    ),
+    group('Arrived meanwhile, read now', c.messages.map(heldFor), 'chats'),
+    group(
+      'Cards that wait on people again',
+      c.cards.map((card) =>
+        h(
+          'a',
+          { class: 'catchup-card', href: `#/p/${/** @type {NonNullable<typeof view>} */ (view).projectId}${card.number == null ? '' : `/t/${card.number}`}?e=${card.event}` },
+          h('b', {}, card.number == null ? card.title : `#${card.number} ${card.title}`),
+          card.to ? h('span', { class: 'muted' }, `for ${card.to}`) : null,
+          icon('forward'),
+        ),
+      ),
+      'cards',
+    ),
+    c.kit ? h('p', { class: 'muted small' }, 'A kit sync was held too: it comes with the next one.') : null,
+  );
+}

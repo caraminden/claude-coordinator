@@ -11,8 +11,9 @@ import type { ChangeBy } from './db/wait-records.ts';
 import type { Lanes } from './lanes.ts';
 import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
 import { startHoldKey, START_HOLD_PREFIX, startNote } from './minion-budget.ts';
-import type { MinionQueue } from './minion-queue.ts';
+import { type MinionQueue, QUEUE_PREFIX } from './minion-queue.ts';
 import { sleepKey, type Sleep } from './needs.ts';
+import { schemePause } from './scheme-pause.ts';
 import type { QueuedMessage } from './turn-messages.ts';
 
 /** How many of a thread's newest replies and messages strike_text searches for the quote (#622). */
@@ -134,6 +135,34 @@ export class HeldMail {
     return true;
   }
 
+  /** What waits unread since a scheme's pause at `since` (#2803), by minion, as its chat shows each message: what the pause held, and mail left meanwhile. */
+  pausedMail(projectId: number, since: number): { ticketId: number; items: { author: string; text: string; at: number }[] }[] {
+    return this.d.store
+      .listTickets(projectId)
+      .map((t) => ({
+        ticketId: t.id,
+        items: [...(this.d.queue.get(t.id).paused ?? []), ...this.d.queue.heldMail(t.id)].flatMap((m) => {
+          const e = m.id ? this.d.store.getEvent(m.id) : undefined;
+          if (!e || e.created_at < since) return [];
+          const d = JSON.parse(e.data);
+          return [{ author: String(d.author ?? m.author), text: clip(String(d.text ?? '')), at: e.created_at }];
+        }),
+      }))
+      .filter((x) => x.items.length);
+  }
+
+  /** Queue what a pause held in every scheme that isn't paused any more: at its Resume, and at boot, where a crash cut that off. */
+  releasePaused() {
+    for (const { key, value } of this.d.store.settingsWithPrefix<{ paused?: unknown }>(QUEUE_PREFIX)) {
+      const id = Number(key.slice(QUEUE_PREFIX.length));
+      const t = value.paused ? this.d.store.getTicket(id) : undefined;
+      if (!t || schemePause(this.d.store, t.project_id)) continue;
+      this.d.queue.unshelve(id);
+      this.d.next(id, true);
+      this.d.broadcastTicket(id);
+    }
+  }
+
   /**
    * Mail held for a cold session wakes it once the first has waited COLD_HOLD_MAX_MS, or at once if the
    * session went fresh meanwhile (nothing left to re-read), but never a dismissed minion. A person's
@@ -144,7 +173,7 @@ export class HeldMail {
     for (const p of this.d.store.listProjects()) {
       for (const t of this.d.store.listTickets(p.id)) {
         const since = this.d.queue.get(t.id).coldAt;
-        if (!since || (t.session_id && now - since < msgSettings(p).holdH * 3_600_000)) continue;
+        if (!since || schemePause(this.d.store, p.id) || (t.session_id && now - since < msgSettings(p).holdH * 3_600_000)) continue;
         // A sealed minion's mail waits for its unseal or wake, however long (#718).
         if (this.parked(t)) continue;
         if (this.d.isRunning(t.id) || this.d.lanes.busy(t.id)) continue;
@@ -158,6 +187,9 @@ export class HeldMail {
    * Never a dismissed minion's, nor while its Claude can't run a turn (#468 S03-6). Returns how many messages went.
    */
   releaseMail(t: TicketFields, p: Project, by = ''): number {
+    // A person's Deliver reaches past the scheme's pause (#2803), what the pause itself held included.
+    const paused = !!by && !!schemePause(this.d.store, p.id);
+    if (paused && t.status !== 'closed') this.d.queue.shelfToHeld(t.id);
     let mail = this.d.queue.heldMail(t.id);
     // A dismissed minion isn't reopened by the cap: its mail waits for a person's message, or its dismissal's cleanup notes it.
     if (!mail.length || t.status === 'closed') {
@@ -172,7 +204,7 @@ export class HeldMail {
     const hours = msgSettings(p).holdH;
     const text = by ? `${by} delivered the held mail, so it runs now.` : t.session_id ? `Held mail has waited ${hours} hours, so it runs now.` : 'Held mail runs now: the session is fresh, so waking it is cheap.';
     this.d.emit(t.id, 'note', { text });
-    this.d.queue.release(t.id);
+    this.d.queue.release(t.id, paused);
     this.d.next(t.id, true);
     return mail.length;
   }

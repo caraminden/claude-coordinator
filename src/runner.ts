@@ -105,6 +105,7 @@ import { describeActivity, guessWindow, pushKind, slimEvent } from './stream-eve
 import { type LoadedCommands, type MessageFile, type MessageImage, type QueuedMessage, type Usage } from './turn-messages.ts';
 import { contextKey, windowKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
 import { sleepKey, type Sleep } from './needs.ts';
+import { schemePause } from './scheme-pause.ts';
 import { argInProc, claudePidNow } from './wrapper-alive.ts';
 import { TurnCpu } from './turn-cpu.ts';
 
@@ -1373,7 +1374,7 @@ export class Runner {
       ...ticket,
       replies: ticket.replies ? (JSON.parse(ticket.replies) as string[]) : [],
       queued: this.queued(ticket.id),
-      held_ids: this.queue.heldMail(ticket.id).flatMap((m) => m.id ?? []),
+      held_ids: [...(this.queue.get(ticket.id).paused ?? []), ...this.queue.heldMail(ticket.id)].flatMap((m) => m.id ?? []),
       queued_ids: this.queue.msgs(ticket.id).flatMap((m) => m.id ?? []),
       ...shown,
       // The status from the live turn and the row together, never the row alone: the row's write waits in the queue
@@ -2225,7 +2226,7 @@ export class Runner {
     const otherPerson = !!(person && turn && ((turn.person !== undefined && turn.person !== person) || (turn.asker !== undefined && turn.asker !== asker) || (extra.typed && turn.typedBy && turn.typedBy !== person)));
     // Nor a Taskmaster's fresh-start step: what's said now goes to the fresh session. Nor a stopped turn, still dying: it would drop it.
     // Nor a low-effort turn (#951) something other than a success notice: it waits for a turn at the minion's own effort.
-    const steers = !!(steer && live && turn && !turn.result && !turn.fresh && !turn.keepalive && !turn.stopped && !turn.card && !otherPerson && !(turn.light && !light) && !turn.cloud && !live.ending);
+    const steers = !!(steer && live && turn && !turn.result && !turn.fresh && !turn.keepalive && !turn.stopped && !turn.card && !otherPerson && !(turn.light && !light) && !turn.cloud && !live.ending && (extra.typed || 'answer' in extra || !schemePause(this.store, ticket!.project_id)));
     // A minion waiting on its start card (#1674) holds everything, wakes and its chained brief too, until a person answers it.
     const parked = !!(!live && ticket && ((hold && this.parked(ticket)) || (!('answer' in extra) && this.store.getSetting(startHoldKey(ticketId)))));
     // A person's words to a minion waiting on a kept card stand in for its answer (#1916). A question card's answer isn't about it.
@@ -2361,7 +2362,15 @@ export class Runner {
     this.relays.leaveMail(to, author, text);
   }
 
-  // Held mail, seals, sleep and start cards: src/held-mail.ts.
+  // Held mail, seals, sleep and start cards, and what a scheme's pause held: src/held-mail.ts.
+
+  pausedMail(projectId: number, since: number) {
+    return this.held.pausedMail(projectId, since);
+  }
+
+  releasePaused() {
+    this.held.releasePaused();
+  }
 
   parked(t: TicketFields): boolean {
     return this.held.parked(t);
@@ -2700,6 +2709,12 @@ export class Runner {
    * holds the messages for its resume: only `now` (a message or a release arriving) starts a turn that takes them sooner.
    */
   private next(ticketId: number, now = false) {
+    // In a paused scheme (#2803) only a person's own words start a turn; the rest is shelved until its Resume.
+    const scheme = this.store.getTicket(ticketId)?.project_id;
+    if (scheme !== undefined && schemePause(this.store, scheme)) {
+      if (this.queue.shelve(ticketId)) this.broadcastTicket(ticketId);
+      if (!this.queue.size(ticketId)) return;
+    }
     if (!this.queue.size(ticketId) && !this.fresh.freshStep(ticketId) && !this.keepalivePending.has(ticketId)) return;
     // Waiting for the usage limit to reset: the messages go into the resume, not a turn that would fail at once.
     if (this.limitWait(ticketId)) return;

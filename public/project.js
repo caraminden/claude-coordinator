@@ -38,6 +38,8 @@ import * as contraptions from './contraptions.js';
 import * as units from './units.js';
 import * as unused from './unused.js';
 import * as reviews from './reviews.js';
+import * as schemePause from './scheme-pause.js';
+import { paintPauseBar } from './scheme-pause.js';
 import * as help from './help.js';
 import { gloss } from './help-words.js';
 import { toast } from './ui/status.js';
@@ -58,6 +60,7 @@ const PAGE_MODULES = {
   'units.js': units,
   'unused.js': unused,
   'reviews.js': reviews,
+  'scheme-pause.js': schemePause,
   'help.js': help,
   'properties.js': properties,
 };
@@ -106,6 +109,7 @@ export async function showReleases(projectId, to) {
   });
   renderCrumbs({ kind: 'releases' });
   mainPane().replaceWith(releasesShell());
+  paintPauseBar();
   // On phones the panels sit above the page; collapse them away as switchChat does.
   if (matchMedia('(max-width: 800px)').matches) for (const el of /** @type {NodeListOf<HTMLDetailsElement>} */ (document.querySelectorAll('#app .panels > details:not(.citadel-drawer)'))) el.open = false;
   renderShelf();
@@ -465,6 +469,7 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
   // Home's list keeps its scroll from one scheme's chat to another's (#1140).
   const homeScroll = main.home ? (document.querySelector('#app .sidebar.home-mode')?.scrollTop ?? 0) : 0;
   app.replaceChildren(h('div', { class: 'split' }, h('div', { class: 'panels' }, shelf, sidebar), section));
+  paintPauseBar();
   if (homeScroll) sidebar.scrollTop = homeScroll;
   renderUsage();
   renderCost();
@@ -624,6 +629,7 @@ async function switchChat(main, seq) {
   else openView().tickets.set(ticket.id, ticket);
   renderCrumbs(main);
   mainPane().replaceWith(chatSection(chatId, ticket));
+  paintPauseBar();
   // On phones the panels sit above the chat; collapse them away as a fresh load would.
   if (matchMedia('(max-width: 800px)').matches) for (const el of /** @type {NodeListOf<HTMLDetailsElement>} */ (document.querySelectorAll('#app .panels > details:not(.citadel-drawer)'))) el.open = false;
   renderShelf();

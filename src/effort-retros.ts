@@ -8,6 +8,7 @@ import { movedKey } from './properties.ts';
 import type { Runner } from './runner.ts';
 import { pickFor } from '../public/model-table.js';
 import { pacific } from './schedules.ts';
+import { schemePause } from './scheme-pause.ts';
 import { judge, judged, type JudgeMode } from './judges.ts';
 import { budgetKey, family, type BudgetState } from './minion-budget.ts';
 import { thrown } from './thrown.ts';
@@ -208,6 +209,7 @@ export class EffortRetros {
       return r.at ?? Number.POSITIVE_INFINITY;
     };
     for (const project of store.listProjects()) {
+      if (schemePause(store, project.id)) continue; // looked at again once it is resumed (#2803)
       const rows = store.props.minionsWith(project.id, EFFORT_KEY);
       if (!rows.length) continue;
       const effortOf = new Map(rows.map((r) => [r.id, r.value]));
@@ -352,6 +354,7 @@ export class TroubleRetros {
       mode,
     );
     for (const project of store.listProjects()) {
+      if (schemePause(store, project.id)) continue; // looked at again once it is resumed (#2803)
       for (const t of store.listTickets(project.id)) {
         // Trouble comes before closing, so a minion closed before the trigger began has none to chase (and the scan stays small).
         if (t.kind === 'coordinator' || t.status !== 'closed' || (t.closed_at ?? 0) < since || family(t.model ?? t.last_model) == null) continue;

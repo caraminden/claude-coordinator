@@ -32,6 +32,8 @@ export interface QueueRecord {
   msgs?: QueuedMessage[];
   /** Held mail (#405, #413, #718): waits for the next turn something else starts, or a release (unseal, cold cap). */
   held?: QueuedMessage[];
+  /** Held by the scheme's pause (#2803): in no turn until its Resume, which puts them back in msgs. */
+  paused?: QueuedMessage[];
   /** When the first mail held for a cold session was held (#413), for the cap. */
   coldAt?: number;
   /** The batch a turn took: it stays here until that turn is durably done, so a restart can give it back. */
@@ -67,6 +69,7 @@ export class MinionQueue {
     const r: QueueRecord = {};
     if (next.msgs?.length) r.msgs = next.msgs;
     if (next.held?.length) r.held = next.held;
+    if (next.paused?.length) r.paused = next.paused;
     if (next.held?.length && next.coldAt) r.coldAt = next.coldAt;
     if (next.taken?.length) r.taken = next.taken;
     if (next.steered?.length) r.steered = next.steered;
@@ -176,17 +179,46 @@ export class MinionQueue {
     });
   }
 
-  /** Move held mail into the queue (an unseal, the cold cap): how many moved. */
-  release(id: number): number {
+  /** Move held mail into the queue (an unseal, the cold cap): how many moved. `go`: a person sent it, so a paused scheme lets it through (shelve). */
+  release(id: number, go = false): number {
     const r = this.get(id);
     const n = r.held?.length ?? 0;
     if (n || r.coldAt)
       this.edit(id, (r) => {
-        r.msgs = [...(r.msgs ?? []), ...(r.held ?? [])];
+        r.msgs = [...(r.msgs ?? []), ...(r.held ?? []).map((m) => (go ? { ...m, go: true as const } : m))];
         delete r.held;
         delete r.coldAt;
       });
     return n;
+  }
+
+  /** The scheme is paused (#2803): what no person wrote or let through leaves the queue until Resume, a cut-off turn's own batch apart. Whether anything did. */
+  shelve(id: number): boolean {
+    const held = (m: QueuedMessage) => !m.own && !m.rerun && !m.go;
+    if (!this.get(id).msgs?.some(held)) return false;
+    this.edit(id, (r) => {
+      r.paused = [...(r.paused ?? []), ...r.msgs!.filter(held)];
+      r.msgs = r.msgs!.filter((m) => !held(m));
+    });
+    return true;
+  }
+
+  /** What a pause held goes back in the queue, ahead of what came since. */
+  unshelve(id: number) {
+    if (this.get(id).paused)
+      this.edit(id, (r) => {
+        r.msgs = [...r.paused!, ...(r.msgs ?? [])];
+        delete r.paused;
+      });
+  }
+
+  /** A person delivers a minion's held mail while its scheme is paused: what the pause held goes with it. */
+  shelfToHeld(id: number) {
+    if (this.get(id).paused)
+      this.edit(id, (r) => {
+        r.held = [...r.paused!, ...(r.held ?? [])];
+        delete r.paused;
+      });
   }
 
   owed(id: number): OwedResume | undefined {
@@ -253,11 +285,12 @@ export class MinionQueue {
   /** Take the queued and held messages `gone` picks out of the queue (a disabled person's, #1509): what went. */
   dropWhere(id: number, gone: (m: QueuedMessage) => boolean): QueuedMessage[] {
     const r = this.get(id);
-    const out = [...(r.msgs ?? []), ...(r.held ?? [])].filter(gone);
+    const out = [...(r.msgs ?? []), ...(r.held ?? []), ...(r.paused ?? [])].filter(gone);
     if (out.length)
       this.edit(id, (r) => {
         r.msgs = r.msgs?.filter((m) => !gone(m));
         r.held = r.held?.filter((m) => !gone(m));
+        r.paused = r.paused?.filter((m) => !gone(m));
       });
     return out;
   }
@@ -274,7 +307,7 @@ export class MinionQueue {
   /** A closed minion's queue goes: what was still waiting in it (queued, and held unless `keepHeld`), for the chat line that says so. */
   clear(id: number, keepHeld = false): QueuedMessage[] {
     const r = this.get(id);
-    const left = [...(r.msgs ?? []), ...(keepHeld ? [] : (r.held ?? []))];
+    const left = [...(r.paused ?? []), ...(r.msgs ?? []), ...(keepHeld ? [] : (r.held ?? []))];
     if (Object.keys(r).length) this.save(id, keepHeld && r.held?.length ? { held: r.held } : {});
     return left;
   }

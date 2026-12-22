@@ -115,7 +115,9 @@ export async function namesWarning(text: string, ctx: NamesContext): Promise<str
     const besideFile = spans.some((s) => isPath(s) && files?.has(bare(s)));
     for (const span of spans) {
       if (isPath(span)) {
-        if (files && !files.has(bare(span))) missing.add(span);
+        // "`x` in the Peek repo" or "in owner/name" is another repo's file.
+        const elsewhere = sentence.split(`\`${span}\``)[1]?.match(/^\s+in\s+(?:the\s+[\w' -]+?\s+repo\b|[\w-]+\/[\w-]+)/);
+        if (files && !files.has(bare(span)) && !elsewhere) missing.add(span);
         continue;
       }
       // A function, only beside a file that is there, and only when nothing in the repo has the name.
@@ -124,12 +126,11 @@ export async function namesWarning(text: string, ctx: NamesContext): Promise<str
       const tool = SNAKE.exec(span)?.[1];
       if (!tool || mine.has(tool)) continue;
       const parts = tool.split('_');
-      const called = new RegExp(`\`${tool}\`\\s+tool\\b|\\btool\\s+\`${tool}\``, 'i').test(sentence);
-      if (theirs.has(tool)) {
-        // A tool only another kind of turn has is often the code a brief is about: flag it only where the minion is told to use it.
-        const told = new RegExp(`(?:^\\W*|\\b(?:then|and|please|you)\\s+)(?:use|call|ask|send|tell|report)\\b[^\`.]{0,30}\`${tool}\``, 'i').test(sentence);
-        if (called || told) missing.add(span);
-      } else if ((called || (verbs.has(parts[0]) && nouns.has(parts.at(-1)!))) && !(await inRepo(tool, ':(exclude)test'))) missing.add(span);
+      if (theirs.has(tool)) missing.add(span);
+      else {
+        const called = new RegExp(`\`${tool}\`\\s+tool\\b|\\btool\\s+\`${tool}\``, 'i').test(sentence);
+        if ((called || (verbs.has(parts[0]) && nouns.has(parts.at(-1)!))) && !(await inRepo(tool, ':(exclude)test'))) missing.add(span);
+      }
     }
   }
   for (const span of made) missing.delete(span);

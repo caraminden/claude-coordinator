@@ -48,7 +48,8 @@ test("another scheme's folders, a build branch, and adding to a file that isn't 
 
 test('what the work makes, a code subject and a fenced block are quiet; no repo checks tools only', async () => {
   assert.equal(await namesWarning('Create `src/new.ts`, then wire `src/new.ts` in.', { repo }), null, 'made here');
-  assert.equal(await namesWarning('A minion started by `create_ticket` reads `session_id`.\n```\ncat `src/no.ts`\n```', { repo }), null);
+  assert.equal(await namesWarning('The column is `session_id`; see `docs/x.md` in the Peek Auras repo.\n```\ncat `src/no.ts`\n```', { repo }), null);
+  assert.match((await namesWarning('Send a `message_taskmaster` fyi once it is live.', { repo }))!, /message_taskmaster/);
   assert.equal(await namesWarning('Fix `src/no-such.ts`.', { repo: null }), null);
   assert.match((await namesWarning('Use the `message_taskmaster` tool.', { repo: null }))!, /^Names check .*`message_taskmaster`, which isn't there/);
   assert.equal(await namesWarning('Use `message_taskmaster`.', { repo: null, lead: true }), null, 'an Overseer has it');

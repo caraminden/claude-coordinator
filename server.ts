@@ -2253,7 +2253,7 @@ const ciHealth = new CiHealth(store, {
       if (!sent) return false;
       if (!wake) return true;
       // The chat entry the wake became (the CI page links to it, #992); true if it can't be found.
-      return store.eventsOfKinds(to[0].id, ['user_message']).at(-1)?.id ?? true;
+      return store.lastMessageId(to[0].id) ?? true;
     },
     () => true,
     judgeNote((project) => project.id),

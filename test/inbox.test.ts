@@ -454,6 +454,22 @@ test('recentCards reads each card row once, and a card changed or deleted after 
   assert.deepEqual(ids(), ['p-1', 'q-2', 'a-1'], "a deleted minion's cards go, and a new card on a deleted one's id is read fresh");
 });
 
+test("lastMessageId is the chat's newest user_message, or undefined when it has none (#2862)", () => {
+  const store = new Store(join(root, 'last-message.sqlite'));
+  store.typedHandlesUpTo = 0;
+  const p = store.createProject('Citadel', null).id;
+  const minion = (title: string) => store.createTicket({ project_id: p, title, permission_mode: 'bypassPermissions', created_by: 'Cara' }).id;
+  const t = minion('t');
+  const other = minion('other');
+  store.addEvent(t, 'claude', { type: 'assistant' });
+  assert.equal(store.lastMessageId(t), undefined);
+  store.addEvent(t, 'user_message', { text: 'first' });
+  const newest = store.addEvent(t, 'user_message', { text: 'second' });
+  store.addEvent(t, 'claude', { type: 'assistant' });
+  store.addEvent(other, 'user_message', { text: "another chat's" });
+  assert.equal(store.lastMessageId(t), newest.id);
+});
+
 test('eventsOfKinds reads only those kinds, after an id, oldest first (#759)', () => {
   const store = new Store(join(root, 'kinds.sqlite'));
   store.typedHandlesUpTo = 0;

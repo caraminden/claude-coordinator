@@ -66,6 +66,11 @@ export const eventQueries = {
     return (this.db.prepare("SELECT data FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind = 'user_message' ORDER BY id LIMIT 1").get(ticketId) as { data: string } | undefined)?.data;
   },
 
+  /** The id of a chat's newest user_message, or undefined: from the index alone, never the messages (#2862). */
+  lastMessageId(this: Store, ticketId: number): number | undefined {
+    return (this.db.prepare("SELECT id FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind = 'user_message' ORDER BY id DESC LIMIT 1").get(ticketId) as { id: number } | undefined)?.id;
+  },
+
   /** The event the chat's last counted turn ended at, or 0: the running turn's come after it. */
   lastTurnEvent(this: Store, ticketId: number): number {
     return (this.db.prepare('SELECT event_id FROM turns WHERE ticket_id = ? AND event_id IS NOT NULL AND side IS NULL ORDER BY id DESC LIMIT 1').get(ticketId) as { event_id: number } | undefined)?.event_id ?? 0;

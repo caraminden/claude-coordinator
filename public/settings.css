@@ -82,6 +82,11 @@
 .settings-home { --settings-w: 48rem; }
 .settings-home > nav { max-width: var(--settings-w); }
 .settings-home .settings-section:first-child { margin-top: 0.5rem; }
+/* Orders' folding group (#2841): the heading is a tap target with a triangle. */
+.settings-home .orders-records > summary.settings-section { display: flex; align-items: center; gap: 0.3rem; min-height: var(--control-h); margin: 0.75rem 0 0 0.15rem; cursor: pointer; list-style: none; }
+.orders-records > summary::-webkit-details-marker { display: none; }
+.orders-records > summary::after { content: '▸'; }
+.orders-records[open] > summary::after { content: '▾'; }
 a.settings-page-link { display: flex; align-items: center; gap: 0.7rem; min-height: 3.4rem; box-sizing: border-box; padding: 0.5rem 0.75rem; color: var(--ink); text-decoration: none; }
 a.settings-page-link:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--h) 6%, var(--panel)); }
 a.settings-page-link .settings-row-title { display: inline-flex; align-items: center; gap: 0.4rem; }

@@ -9,9 +9,10 @@
 //   own    the page has its own route and breadcrumb (Orders' list, Schedules with its one-schedule page): the
 //          generic route, breadcrumb and dispatch skip it, but its menu entry and scheme switch still come from here.
 //   item   a page whose URL can name one item (a memory file): switching scheme opens that page's list.
-// A group: [label, hue, rows, adminOnly?]. Admin-only groups are hidden from, and refused to, non-admins.
+// A group: [label, hue, rows, adminOnly?, folds?]. Admin-only groups are hidden from, and refused to, non-admins.
+// A folding group is collapsed in the Orders menus until opened, or while one of its pages is showing (#2841).
 /** @typedef {{ kind: string, label: string, icon: string, blurb: string, module: string, page: string, crumb?: string, own?: boolean, item?: boolean }} PageRow */
-/** @typedef {[string, string, PageRow[], boolean?]} PageGroup */
+/** @typedef {[string, string, PageRow[], boolean?, boolean?]} PageGroup */
 
 /**
  * @param {string} kind
@@ -27,20 +28,21 @@ const row = (kind, label, icon, blurb, module, page, extra = {}) => ({ kind, lab
 
 /** @type {PageGroup[]} */
 export const ORDERS_GROUPS = [
+  ['What minions read', 'running', [row('instructions', 'Instructions', 'doc', 'What every minion reads', 'settings.js', 'instructionsEditor'), row('approvals', 'Minion rules', 'shield', 'Approvals, plugins, list groups and CI', 'settings.js', 'approvalsEditor')]],
+  ['How work runs', 'teal', [row('properties', 'Properties', 'tag', 'Type, stage and your own keys', 'properties.js', 'propertiesPage'), row('schedules', 'Schedules', 'rows', 'Minions that start on a timer', 'schedules.js', 'schedulesPage', { own: true })]],
   [
-    'What minions read',
-    'running',
+    'Records',
+    'held',
     [
-      row('instructions', 'Instructions', 'doc', 'What every minion reads', 'settings.js', 'instructionsEditor'),
-      row('approvals', 'Minion rules', 'shield', 'Approvals, plugins, list groups and CI', 'settings.js', 'approvalsEditor'),
       row('skills', 'Skills', 'spark', 'What minions know how to do, and when', 'skills.js', 'skillsPage', { item: true }),
       row('memory', 'Memory', 'doc', 'What the Taskmaster and minions remember', 'memory.js', 'memoryPage', { item: true }),
       row('reviews', 'Reviewers and critics', 'check', 'What judges work: critics, reviewers, audits', 'reviews.js', 'reviewsPage', { item: true }),
       row('decisions', 'Decisions', 'check', "Who decided what, and what's reversed", 'decisions.js', 'decisionsPage', { item: true }),
       row('ideas', 'Ideas', 'spark', 'Every idea shown, its pick, handoff and minion', 'ideas.js', 'ideasPage'),
     ],
+    false,
+    true,
   ],
-  ['How work runs', 'teal', [row('properties', 'Properties', 'tag', 'Type, stage and your own keys', 'properties.js', 'propertiesPage'), row('schedules', 'Schedules', 'rows', 'Minions that start on a timer', 'schedules.js', 'schedulesPage', { own: true })]],
 ];
 
 /** @type {PageGroup[]} */

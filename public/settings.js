@@ -13,6 +13,7 @@ import { hueRow, meter, pips, statTiles, toneChip } from './look.js';
 import { elsewhereRows, pickers } from './minion-rules.js';
 import { gloss } from './help-words.js';
 import { HOME_SCHEME } from './schemes.js';
+import { paneGroup, listGroup } from './orders-fold.js';
 import { ORDERS_GROUPS, SETTINGS_GROUPS, isOrdersPage } from './settings-pages.js';
 import { GO_FROM, SHIP_PATHS, TRY_FIRST, label as optionLabel } from './shipping.js';
 import { cloudHelpersField, cloudSessionsField, schedOutsideField, schedPerigeeField } from './settings-cloud.js';
@@ -528,36 +529,31 @@ export function settingsTabs() {
   return nav;
 }
 
-/** The Minions panel's Orders tab (#1071): its pages in two groups; each opens in the main pane. */
+/** The Minions panel's Orders tab (#1071): its pages in groups; each opens in the main pane. */
 export function ordersMenu() {
   return h(
     'nav',
     { class: 'orders-pane', 'aria-label': 'Orders' },
-    ORDERS_GROUPS.map(([label, hue, items]) =>
-      h(
-        'div',
-        { class: 'orders-group', 'data-hue': hue },
-        h('span', { class: 'orders-group-label' }, label),
-        items.map(({ kind, label: text, icon: ic, blurb: sum }) =>
-          h(
-            'a',
-            {
-              class: /** @type {View} */ (view).main === kind ? 'active' : '',
-              href: `#/p/${/** @type {View} */ (view).projectId}/${kind}`,
-              title: sum,
-              'aria-current': /** @type {View} */ (view).main === kind ? 'page' : null,
-              // Back from the schedules list to this menu changes no route, so Schedules again only shows the list (#1083).
-              onclick:
-                kind === 'schedules'
-                  ? (/** @type {Event} */ e) => {
-                      if (/** @type {View} */ (view).main === 'schedules') /** @type {Element} */ (e.currentTarget).closest('.sidebar')?.classList.add('show-schedules');
-                    }
-                  : null,
-            },
-            icon(ic),
-            h('span', { class: 'label' }, text),
-            propsCount(kind),
-          ),
+    ORDERS_GROUPS.map((group) =>
+      paneGroup(group, ({ kind, label: text, icon: ic, blurb: sum }) =>
+        h(
+          'a',
+          {
+            class: /** @type {View} */ (view).main === kind ? 'active' : '',
+            href: `#/p/${/** @type {View} */ (view).projectId}/${kind}`,
+            title: sum,
+            'aria-current': /** @type {View} */ (view).main === kind ? 'page' : null,
+            // Back from the schedules list to this menu changes no route, so Schedules again only shows the list (#1083).
+            onclick:
+              kind === 'schedules'
+                ? (/** @type {Event} */ e) => {
+                    if (/** @type {View} */ (view).main === 'schedules') /** @type {Element} */ (e.currentTarget).closest('.sidebar')?.classList.add('show-schedules');
+                  }
+                : null,
+          },
+          icon(ic),
+          h('span', { class: 'label' }, text),
+          propsCount(kind),
         ),
       ),
     ),
@@ -586,22 +582,17 @@ export function settingsHome(orders = false) {
     h(
       'nav',
       { 'aria-label': title },
-      (orders ? ORDERS_GROUPS : settingsGroups()).flatMap(([label, hue, items]) => [
-        h('h3', { class: 'settings-section', 'data-hue': hue }, label),
-        h(
-          'div',
-          { class: 'settings-rows' },
-          items.map(({ kind, label: text, icon: ic, blurb: sum }) =>
-            h(
-              'a',
-              { class: 'settings-row settings-page-link', 'data-hue': hue, href: `#/p/${/** @type {View} */ (view).projectId}/${kind}` },
-              h('span', { class: 'settings-tile' }, icon(ic)),
-              h('span', { class: 'settings-row-text' }, h('span', { class: 'settings-row-title' }, text, propsCount(kind)), h('span', { class: 'settings-row-sum' }, sum)),
-              h('span', { class: 'settings-row-chev' }, icon('forward')),
-            ),
+      (orders ? ORDERS_GROUPS : settingsGroups()).map((group) =>
+        listGroup(group, ({ kind, label: text, icon: ic, blurb: sum }, hue) =>
+          h(
+            'a',
+            { class: 'settings-row settings-page-link', 'data-hue': hue, href: `#/p/${/** @type {View} */ (view).projectId}/${kind}` },
+            h('span', { class: 'settings-tile' }, icon(ic)),
+            h('span', { class: 'settings-row-text' }, h('span', { class: 'settings-row-title' }, text, propsCount(kind)), h('span', { class: 'settings-row-sum' }, sum)),
+            h('span', { class: 'settings-row-chev' }, icon('forward')),
           ),
         ),
-      ]),
+      ),
     ),
   );
 }

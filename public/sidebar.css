@@ -17,6 +17,11 @@
 .orders-group { display: flex; flex-direction: column; gap: 0.1rem; }
 .orders-group-label { padding: 0.9rem 0.55rem 0.3rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--h); }
 .orders-group:first-child .orders-group-label { padding-top: 0.2rem; }
+/* The folding group (#2841): its heading is the thing you tap. */
+details.orders-group > summary { display: flex; align-items: center; gap: 0.3rem; min-height: var(--control-h); box-sizing: border-box; padding-block: 0; margin-top: 0.5rem; cursor: pointer; list-style: none; }
+details.orders-group > summary::-webkit-details-marker { display: none; }
+details.orders-group > summary::after { content: '▸'; }
+details.orders-group[open] > summary::after { content: '▾'; }
 .orders-pane a { display: flex; align-items: center; gap: 0.55rem; min-height: var(--control-h); box-sizing: border-box; padding: 0 0.55rem; border-radius: var(--radius-sm);
   color: var(--ink); text-decoration: none; transition: background var(--motion); }
 .orders-pane a .icon { flex: none; width: 1rem; height: 1rem; color: var(--h); }

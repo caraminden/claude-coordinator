@@ -60,7 +60,7 @@ test('the picked-because line names who chose (#1061)', async () => {
   assert.match(pickReason('step-up', null, 'claude-opus-5-5', 'medium'), /^changed by the Taskmaster/);
 });
 
-test('the Taskmaster prompt: no tier is on Fable, Taskmasters run at medium, and the cap is told to whoever asks (ADR 0054)', () => {
+test('the Taskmaster prompt: no tier is on Fable, Taskmasters run at medium, and the cap is told to whoever asks (ADR 0055)', () => {
   const project = fake<Project>({ id: 2, name: 'Citadel', instructions: '', approval_rules: '', onboarding: 'done', repo_dir: '/repo', fable_ok: 'on' });
   const t = fake<Ticket>({ id: 1, number: null, title: 'Taskmaster', kind: 'coordinator' });
   const args: [Project, Ticket, string, string, string, string, [], boolean, string, null, [], null, boolean, null, null, boolean, null, []] = [project, t, '/s', '/p', '/t', '/m', [], true, '', null, [], null, false, null, null, false, null, []];
@@ -73,7 +73,7 @@ test('the Taskmaster prompt: no tier is on Fable, Taskmasters run at medium, and
   assert.match(over, /Fable use is over the weekly cap[^.]*tell a person who asks for Fable/);
 });
 
-test('medium is the Opus default; art stays high (ADR 0054)', () => {
+test('medium is the Opus default; art stays high (ADR 0055)', () => {
   for (const type of ['feature', 'design', 'ideation', 'research']) assert.deepEqual(pickFor(type), { model: 'claude-opus-5-6', effort: 'medium' }, type);
   assert.deepEqual(pickFor('art'), { model: 'claude-opus-5-6', effort: 'high' });
 });

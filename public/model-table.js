@@ -2,11 +2,11 @@
 // the Taskmaster's prompt (src/prompts.ts), create_ticket's and schedule_minion's descriptions (src/mcp.ts),
 // the server's own starts (schedules, a start with no model: src/routes/projects.ts, src/schedules.ts)
 // read it. Cara, 2026-11-14: "we should ALWAYS make an intentional choice
-// about model". TIERS is the model rule's one home (src/rule-homes.ts, #1162): citadel:subagents and citadel:briefing carry tierSummary()'s line, held to it by test/model-table.test.ts (#1574), and citadel:subagents ("Minions, Taskmasters and schedules too") points here, moved from the Citadel-wide Settings (#1576). Josh, 2026-11-13, on Fable: "can we tighten the fable usage a bit, maybe use it about half as often? only for really complex or high risk things?" No tier is on Fable (Cara, 2026-12-21, "Retire it from the defaults"; ADR 0054): a session starts one only when a person asks. The "every Taskmaster on Opus medium" rule lives in the Taskmaster's prompt beside tableText().
+// about model". TIERS is the model rule's one home (src/rule-homes.ts, #1162): citadel:subagents and citadel:briefing carry tierSummary()'s line, held to it by test/model-table.test.ts (#1574), and citadel:subagents ("Minions, Taskmasters and schedules too") points here, moved from the Citadel-wide Settings (#1576). Josh, 2026-11-13, on Fable: "can we tighten the fable usage a bit, maybe use it about half as often? only for really complex or high risk things?" No tier is on Fable (Cara, 2026-12-21, "Retire it from the defaults"; ADR 0055): a session starts one only when a person asks. The "every Taskmaster on Opus medium" rule lives in the Taskmaster's prompt beside tableText().
 
 /** The Claude models a person can pick, with the names people read. @type {[string, string][]} */
 export const CLAUDE_MODELS = [
-  // Opus 5.6 and Sonnet 5.6 are the picks (#2763, #2766; ADR 0052). Fable is by hand only (ADR 0054). The 5.5 rows stay so minions, schedules and rows already on
+  // Opus 5.6 and Sonnet 5.6 are the picks (#2763, #2766; ADR 0052). Fable is by hand only (ADR 0055). The 5.5 rows stay so minions, schedules and rows already on
   // them keep launching and keep their names.
   ['claude-opus-5-6', 'Opus 5.6'],
   ['claude-opus-5-5', 'Opus 5.5'],
@@ -48,7 +48,7 @@ export const TIERS = [
     effort: 'low',
     then: 'medium, then high',
   },
-  // Medium is the Opus default, high is for risky work and the hardest (Cara, 2026-12-21, "Medium, except risky work"; ADR 0054).
+  // Medium is the Opus default, high is for risky work and the hardest (Cara, 2026-12-21, "Medium, except risky work"; ADR 0055).
   {
     work: 'features, design, ideation, new screens or data models, multi-file refactors, research',
     model: 'claude-opus-5-6',

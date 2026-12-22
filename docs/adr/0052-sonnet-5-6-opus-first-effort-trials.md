@@ -3,7 +3,7 @@
 Date: 2026-12-21. Minion #2766, from the Taskmaster's cards the same day. Replaces the Sonnet half of
 [ADR 0051](0051-opus-5-6-sonnet-5-6-trial.md) ("Opus now, Sonnet on trial").
 
-Partly replaced by [ADR 0054](0054-opus-medium-default-fable-by-hand.md): the Fable step and Fable review row, the
+Partly replaced by [ADR 0055](0055-opus-medium-default-fable-by-hand.md): the Fable step and Fable review row, the
 half-of-features medium trial and "Taskmasters stay high". The Sonnet pick and the two low-effort trials stand.
 
 ## Their words

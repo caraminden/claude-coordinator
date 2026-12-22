@@ -1,4 +1,4 @@
-# 0054: Opus 5.6 medium by default, high for risky work, Fable only by hand
+# 0055: Opus 5.6 medium by default, high for risky work, Fable only by hand
 
 Status: accepted, 2026-12-21. Minion #2812, from the Taskmaster's card the same day. Replaces these parts of
 [ADR 0052](0052-sonnet-5-6-opus-first-effort-trials.md): the ladder's Fable step, the high-risk reviews' Fable row, the

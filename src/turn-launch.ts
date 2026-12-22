@@ -719,7 +719,7 @@ export const SONNET_MODEL = 'claude-sonnet-5-6';
 
 /**
  * Model and effort for a ticket's turns: its own choice (composer or update_ticket) first, then the
- * Taskmaster pin (Opus 5.6 at medium (Cara, 2026-12-21, "Medium for all"; ADR 0054) by its full id, so a change in Claude Code's defaults never moves it; the bare `opus` alias
+ * Taskmaster pin (Opus 5.6 at medium (Cara, 2026-12-21, "Medium for all"; ADR 0055) by its full id, so a change in Claude Code's defaults never moves it; the bare `opus` alias
  * still meant Opus 5.5 in Claude Code 2.1.347: #2763), then the
  * scheme's default effort. Null leaves it to Claude Code.
  */

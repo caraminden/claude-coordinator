@@ -21,21 +21,26 @@ symlinkSync(`${scheme}/shared/project`, `${own}/link`);
 const cfg: TripwireConfig = { home, data, checkout: `${home}/claude-coordinator`, project: 2, claudeConfig: `${home}/.claude`, ask: true, env: { TMPDIR: own, HOME: home, PATH: '/usr/bin:/bin' } };
 
 const GUARDED: [string, string][] = [
-  ['O=$TMPDIR/out; rm -rf $O/*', 'O=$TMPDIR/out; rm -rf ${O:?}/*'],
-  ['O=$TMPDIR/out; rm -rf "$O"/* "${O}/x"', 'O=$TMPDIR/out; rm -rf "${O:?}"/* "${O:?}/x"'],
+  // the variable in the rm, and the one its value is made of
+  ['O=$TMPDIR/out; rm -rf $O/*', 'O=${TMPDIR:?}/out; rm -rf ${O:?}/*'],
+  ['O=$TMPDIR/out; rm -rf "$O"/* "${O}/x"', 'O=${TMPDIR:?}/out; rm -rf "${O:?}"/* "${O:?}/x"'],
+  ['export O=$TMPDIR/out J=$O/logs; rm -rf $J/a', 'export O=${TMPDIR:?}/out J=${O:?}/logs; rm -rf ${J:?}/a'],
   ['rm -rf $TMPDIR/*', 'rm -rf ${TMPDIR:?}/*'],
   ['N=out; rm -rf "$TMPDIR/$N"', 'N=out; rm -rf "${TMPDIR:?}/${N:?}"'],
-  // only the rm's own words: not the same name elsewhere, in '…', in a script it writes, or behind a backslash
-  ["D=$TMPDIR/a; echo $D '$D'; rm -rf $D/x; ls $D", "D=$TMPDIR/a; echo $D '$D'; rm -rf ${D:?}/x; ls $D"],
-  ["D=$TMPDIR/a; cat > $D/go.sh <<'E'\nrm -rf $D/x\nE\nrm -f $D/y", "D=$TMPDIR/a; cat > $D/go.sh <<'E'\nrm -rf $D/x\nE\nrm -f ${D:?}/y"],
-  ['D=$TMPDIR/a; rm -f $D/\\$D', 'D=$TMPDIR/a; rm -f ${D:?}/\\$D'],
-  ['O=$TMPDIR/work/out; for j in c e; do for v in old new; do rm -rf $O/$j-$v; ./run.sh $j; done; done', 'O=$TMPDIR/work/out; for j in c e; do for v in old new; do rm -rf ${O:?}/${j:?}-${v:?}; ./run.sh $j; done; done'],
-  ['D=$TMPDIR/a; [ -n "$X" ] && D=$TMPDIR/b; rm -rf $D/*', 'D=$TMPDIR/a; [ -n "$X" ] && D=$TMPDIR/b; rm -rf ${D:?}/*'],
-  ['cd $TMPDIR/a && for j in b c; do rm -rf $j/*; done', 'cd $TMPDIR/a && for j in b c; do rm -rf ${j:?}/*; done'],
-  // the rest of the call is for the rules and the tripwire to judge, as before
-  ['O=$TMPDIR/out; rm -rf $O/* && git push', 'O=$TMPDIR/out; rm -rf ${O:?}/* && git push'],
+  // nowhere else: not the same name in another command, in '…' or in a script it writes
+  ["D=$TMPDIR/a; echo $D '$D'; rm -rf $D/x; ls $D", "D=${TMPDIR:?}/a; echo $D '$D'; rm -rf ${D:?}/x; ls $D"],
+  ["D=$TMPDIR/a; cat > $D/go.sh <<'E'\nrm -rf $D/x\nE\nrm -f $D/y", "D=${TMPDIR:?}/a; cat > $D/go.sh <<'E'\nrm -rf $D/x\nE\nrm -f ${D:?}/y"],
+  ['O=$TMPDIR/work/out; for j in c e; do for v in old new; do rm -rf $O/$j-$v; ./run.sh $j; done; done', 'O=${TMPDIR:?}/work/out; for j in c e; do for v in old new; do rm -rf ${O:?}/${j:?}-${v:?}; ./run.sh $j; done; done'],
+  // set on a step that may not run: either value is in scratch, and with neither the shell stops
+  ['D=$TMPDIR/a; [ -n "$X" ] && D=$TMPDIR/b; rm -rf $D/*', 'D=${TMPDIR:?}/a; [ -n "$X" ] && D=${TMPDIR:?}/b; rm -rf ${D:?}/*'],
+  ['[ -n "$X" ] && D=$TMPDIR/a; rm -rf $D/*', '[ -n "$X" ] && D=${TMPDIR:?}/a; rm -rf ${D:?}/*'],
+  ['cd $TMPDIR && python3 mk.py && O=$TMPDIR/a; rm -rf $O/x', 'cd $TMPDIR && python3 mk.py && O=${TMPDIR:?}/a; rm -rf ${O:?}/x'],
+  // the rest of the call, another rm too, is for the rules, Claude Code's caution and the tripwire to judge, as before
+  ['O=$TMPDIR/out; rm -rf $O/* && git push', 'O=${TMPDIR:?}/out; rm -rf ${O:?}/* && git push'],
+  [`D=${data}; rm -rf $TMPDIR/a; rm -rf $D/backups/x`, `D=${data}; rm -rf \${TMPDIR:?}/a; rm -rf $D/backups/x`],
+  ['j=src; rm -rf $TMPDIR/a; cd $TMPDIR/a; rm -rf $j/*', 'j=src; rm -rf ${TMPDIR:?}/a; cd $TMPDIR/a; rm -rf $j/*'],
 ];
-for (const [command, want] of GUARDED) test(`guards: ${command}`, () => assert.equal(guardedRm(command, worktree, cfg), want));
+for (const [command, want] of GUARDED) test(`guards: ${command}`, () => assert.equal(guardedRm(command, cfg), want));
 
 /** Calls it leaves as they were, for the tripwire, the rules, Claude Code's own caution and a card. */
 const LEFT = [
@@ -46,7 +51,6 @@ const LEFT = [
   'rm -rf "$TMPDIR/"',
   'D=$TMPDIR; rm -rf $D',
   `D=${scheme}/tmp; rm -rf $D/*`,
-  `D=${data}; rm -rf $TMPDIR/a; rm -rf $D/backups/x`,
   `D=${scheme}/shared/9; rm -rf $D/*`,
   'for f in keep x; do rm -f $f; done',
   // out by .. or by a link, one the command makes itself too
@@ -73,15 +77,32 @@ const LEFT = [
   // file names, which may hold a space
   'for f in $TMPDIR/a/*; do rm -rf $f; done',
   'P="$TMPDIR/a/*"; for f in $P; do rm -rf $f; done',
-  // a folder that isn't sure to be the one it cds to
-  'j=src; echo x | cd $TMPDIR/a; rm -rf $j/*',
-  'j=src; cd $TMPDIR/a && ls & rm -rf $j/*',
+  // a path that isn't full, wherever a cd went: it may have failed, or its folder be gone
+  'cd $TMPDIR/a && for j in b c; do rm -rf $j/*; done',
   'j=src; (cd $TMPDIR/a); rm -rf $j/*',
-  'j=src; rm -rf $TMPDIR/a; cd $TMPDIR/a; rm -rf $j/*',
-  'cd $TMPDIR/a; j=src; for i in 1 2; do rm -rf $j; cd /; done',
-  'j=src; env cd $TMPDIR/a && rm -rf $j/*',
+  'j=src; ! cd $TMPDIR/a && rm -rf $j/*',
+  'rm -rf $TMPDIR/$j $PWD/x keep',
+  // set by a command, in an expression, or where one of its values may be another
+  'D=$TMPDIR/a; for i in 1 2; do rm -rf $D; read D < f; done',
+  'for TMPDIR in /c1 /c2; do O=$TMPDIR/out; rm -rf $O; done',
+  'O=$TMPDIR/out; read TMPDIR < f; O=$TMPDIR/out; rm -rf $O',
+  'D=$TMPDIR/a; [[ -n x && D=1 -eq 1 ]]; rm -rf $D',
+  'D=$TMPDIR/a; printf "%n" D; rm -rf $D',
+  'D=$TMPDIR/a; : ${D:=/c1}; rm -rf $D',
+  'D=$TMPDIR/a; export $(cat .env); rm -rf $D',
+  'D=$TMPDIR/a; trap "$X" DEBUG; rm -rf $D',
+  "D=$TMPDIR/a; trap 'D=/c1' DEBUG; rm -rf $D",
+  'D=$TMPDIR/a; declare -n E=D; E=/c1; rm -rf $D',
+  'D=$TMPDIR/a; D=(/c1 /c2); rm -rf $D',
+  'D=$TMPDIR/a; D=/c1 true; rm -rf $D',
+  'D=$TMPDIR/$"a"; rm -rf $D',
+  'D=$TMPDIR/`cat f`; rm -rf $D',
   // what only zsh does (the Bash tool's shell where that is the person's)
-  'cd $TMPDIR/a; j=src; echo x | cd /; rm -rf $j/*',
+  'path=$TMPDIR/a; PATH=/c1; rm -rf $path',
+  'PS1=$TMPDIR/a; prompt=/c1; rm -rf $PS1',
+  'D=$TMPDIR/a; N=D; : ${(P)N::=/c1}; rm -rf $D',
+  'D=$TMPDIR/a; if [ 1 ] { eval "$X" }; rm -rf $D',
+  'D=$TMPDIR/a; noglob eval "$X"; rm -rf $D',
   'D=$TMPDIR/a; echo src | read D; rm -rf $D',
   'D=$TMPDIR/a; E=$D[1]; rm -rf $E',
   'D=$TMPDIR/a; E=$D:h; rm -rf $E',
@@ -94,35 +115,28 @@ const LEFT = [
   'rm -rf $TMPDIR/$X',
   'rm -rf $TMPDIR/a $X/*',
   'rm -rf $TMPDIR/$(cat x)',
-  '[ -n "$X" ] && D=$TMPDIR/a; rm -rf $D/*',
-  'cd $TMPDIR/nope && D=$TMPDIR/a; rm -rf $D/*',
-  'cd $TMPDIR && python3 mk.py && O=$TMPDIR/a; rm -rf $O/x',
   'D=$TMPDIR/a; read D < f; rm -rf $D/x',
   'D=$TMPDIR/a/b; while true; do rm -rf $D/x; D=${D%/*}; done',
   'D="$TMPDIR/a /"; rm -rf $D',
   'TMPDIR=/; rm -rf $TMPDIR/a',
   'D=$TMPDIR/a; unset D; rm -rf $D/*',
   'IFS=/; rm -rf $TMPDIR/a',
-  // a folder it may not be in
-  'j=a; cd $TMPDIR/nope; rm -rf $j/*',
-  'j=a; cd $TMPDIR/nope || rm -rf $j/*',
   // words it can't see
   'D=$TMPDIR/a; eval "D=/"; rm -rf $D/*',
   'D=$TMPDIR/a; . ./env; rm -rf $D/*',
   'D=$TMPDIR/a; echo x | xargs rm -rf $D',
   'sudo rm -rf $TMPDIR/a',
-  "bash -c 'rm -f keep'; rm -rf $TMPDIR/a",
   'f() { rm -rf $TMPDIR/$1; }; f a',
   "rm -rf $TMPDIR/$'\\056\\056'/77",
-  'rm -rf -- $TMPDIR/a -x',
+  'D=$TMPDIR/a; rm -f $D/\\$D',
   // nothing to guard
   'cd $TMPDIR && rm -rf a/*',
   'ls $TMPDIR',
 ];
-for (const command of LEFT) test(`left as it was: ${command}`, () => assert.equal(guardedRm(command, worktree, cfg), null));
+for (const command of LEFT) test(`left as it was: ${command}`, () => assert.equal(guardedRm(command, cfg), null));
 
 test("only where TMPDIR is this scheme's own <data>/projects/<n>/tmp/<minion>", () => {
-  const at = (TMPDIR: string | undefined) => guardedRm('rm -rf $TMPDIR/a', worktree, { ...cfg, env: { TMPDIR } }) !== null;
+  const at = (TMPDIR: string | undefined) => guardedRm('rm -rf $TMPDIR/a', { ...cfg, env: { TMPDIR } }) !== null;
   assert.equal(at(own), true);
   for (const t of [undefined, '', '/tmp', scheme, `${scheme}/tmp`, `${own}/a`, `${data}/projects/3/tmp/9`, `${data}/tmp/9`]) assert.equal(at(t), false, String(t));
 });
@@ -162,8 +176,8 @@ const REPLAY: [string, 'told' | 'guarded' | 'asks' | 'as before', string][] = [
   ['#2698, 12 of 12', 'told', `${verifier}cat > frz.sh <<'EOF'\nrm -rf locks/* out-*\nEOF\nchmod +x frz.sh; ./frz.sh`],
 
   ['scheme 4 #37, 3 of 5', 'guarded', 'cd $TMPDIR/work && O=$TMPDIR/work/out; NEW=$(git -C $TMPDIR/a rev-parse HEAD); for j in a c; do rm -rf $O/$j-re; ./run.sh $NEW $j $O/$j-re >/dev/null; python3 -c "print(1)"; done'],
-  // O is only set if the python step worked: without it this is `rm -rf /e-new`.
-  ['scheme 4 #37, 4 of 5', 'as before', "cd $TMPDIR/work && python3 - <<'E'\nprint(1)\nE\npython3 mk.py && O=$TMPDIR/work/out; for j in e f; do rm -rf $O/$j-new; done"],
+  // O is only set if the python step worked: without it this was `rm -rf /e-new`, and now the shell stops.
+  ['scheme 4 #37, 4 of 5', 'guarded', "cd $TMPDIR/work && python3 - <<'E'\nprint(1)\nE\npython3 mk.py && O=$TMPDIR/work/out; for j in e f; do rm -rf $O/$j-new; done"],
   ['scheme 4 #37, 5 of 5: eval', 'as before', 'cd $TMPDIR/work && O=$TMPDIR/work/out; for j in c e; do rm -rf $O/$j; eval C=\\$${j^^}; ./run.sh $C $j; done'],
   ['scheme 4 #23: a folder named by $3', 'as before', 'cd $TMPDIR; for x in "a b c-before"; do set -- $x; rm -f "$TMPDIR/$3"/*.png; ./run.sh $1; done'],
 
@@ -180,7 +194,8 @@ const REPLAY: [string, 'told' | 'guarded' | 'asks' | 'as before', string][] = [
   ['scheme 4 #10: the shared folder', 'as before', `git worktree remove "$TMPDIR/a"\nrm ${scheme}/shared/project/x.md; ls "$TMPDIR"`],
   ['scheme 4 #45, 1 of 2: the shared folder', 'as before', `O=${scheme}/shared/9/shots; rm -f "$O"/*.png-*.png; cd $TMPDIR/a && cp x $O/x.png`],
   ['scheme 4 #45, 2 of 2: the shared folder', 'as before', `G=${scheme}/shared/9; python3 - <<'EOF'\nprint(1)\nEOF\ncd $G && convert a.png -append sheet1.png`],
-  ['scheme 4 #48: the shared folder', 'as before', `rm -f "$TMPDIR/build.py"; rm -rf ${scheme}/shared/9/*`],
+  // its own file is guarded; the literal shared folder beside it goes on as before
+  ['scheme 4 #48: the shared folder', 'guarded', `rm -f "$TMPDIR/build.py"; rm -rf ${scheme}/shared/9/*`],
 
   ['#1268: a unit setting', 'asks', 'systemctl --user set-property --runtime probe.service CPUQuota='],
   ['#1338: a unit setting', 'asks', 'systemctl --user set-property --runtime probe.slice MemoryLow=1G'],
@@ -193,7 +208,7 @@ const REPLAY: [string, 'told' | 'guarded' | 'asks' | 'as before', string][] = [
 test('the real calls that put a card up: which are told, guarded, still ask, or go on as before', () => {
   const got = REPLAY.map(([name, , command]) => {
     const v = tripwire({ tool_name: 'Bash', tool_input: { command, description: 'What it does and why' }, cwd: worktree }, cfg);
-    return [name, v ? (v.ask ? 'asks' : 'told') : guardedRm(command, worktree, cfg) ? 'guarded' : 'as before'];
+    return [name, v ? (v.ask ? 'asks' : 'told') : guardedRm(command, cfg) ? 'guarded' : 'as before'];
   });
   assert.deepEqual(
     got,

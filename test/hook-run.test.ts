@@ -248,7 +248,7 @@ test("a minion's rm in its own scratch goes on guarded, keeps the other checks' 
     return r.code === 2 ? 'blocked' : JSON.parse(r.stdout ?? '{}').hookSpecificOutput;
   };
   const clear = 'O=$TMPDIR/out; rm -rf $O/*';
-  const guarded = 'O=$TMPDIR/out; rm -rf ${O:?}/*';
+  const guarded = 'O=${TMPDIR:?}/out; rm -rf ${O:?}/*';
   assert.deepEqual(await call(clear), { hookEventName: 'PreToolUse', updatedInput: { command: guarded, description } });
   const noted = await call(`${clear}; npm test`);
   assert.match(noted.additionalContext, /^\[citadel heavy\]/);

@@ -820,10 +820,12 @@ turn's own hook reads the whole call, and allows it when every part of a pipe or
 tool gets the same check, so a Taskmaster opens long output its own session saved without a card.
 
 An `rm` in a minion's own scratch folder doesn't put a card up either (#2828, `src/scratch.ts`). Claude Code asks
-about `rm -rf $O/$j` every time, because a variable may be empty. When every `rm` in the call stays in that minion's
-`$TMPDIR`, the turn's hook rewrites it to `rm -rf ${O:?}/${j:?}`, which stops on an empty one and isn't asked about.
-It allows nothing itself: the ask and deny rules judge the rewritten call, and a tripwire block still wins. What it
-can't follow (a variable that may be unset, `eval`, a link, `..`) goes on as it was.
+about `rm -rf $O/$j` every time, because a variable may be empty. When that path is a full one in the minion's `$TMPDIR`
+for every value the call gives those variables, the turn's hook rewrites it to `rm -rf ${O:?}/${j:?}` (and the variables
+those values are made of), which stops on an empty one and isn't asked about. It allows nothing itself: the ask and deny
+rules judge the rewritten call, and a tripwire block still wins. What it can't tell goes on as it was: a path that counts
+on a `cd`, a variable set any other way than `D=x` or `for D in x` (`read D`, `D+=x`), a call with `eval`, `source` or
+`ln`, a link that is there already, and `..`.
 
 **Tripwire.** Every turn, Taskmaster or minion in any scheme, gets a `PreToolUse`
 hook (`src/tripwire.ts`) in its `--settings`, alongside the repo's own hooks. It

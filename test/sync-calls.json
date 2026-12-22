@@ -277,9 +277,6 @@
   "writeBack": ["boot",6,"session worker thread only"],
   "(module)": ["boot",2,"session worker thread only"]
  },
- "src/scratch.ts": {
-  "walk": ["boot",3,"a minion turn's PreToolUse hook child process only (hook-run.ts)"]
- },
  "src/ship-stop.ts": {
   "descendants": ["proc",2,"walks /proc/<pid>/stat for signalling a ship"],
   "stopInLine": ["rare",1,"stop-ship from Status page or stopping a minion with a ship"],

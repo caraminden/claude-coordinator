@@ -800,7 +800,7 @@ export interface Segment {
 }
 /** What the command has done so far: its folder, and the variables it set, with the values they can take where known (a loop variable takes several). */
 // saves: the diffs the hook writes before the call runs, when the whole call passes (#1716).
-export interface State {
+interface State {
   cwd: string | null;
   vars: Set<string>;
   values: Map<string, string[]>;
@@ -853,7 +853,7 @@ const SYSTEMD_RUN_LONG = [
 ];
 const systemdRunValue = (opt: string) => /^-[^-HMCupE]*[HMCupE]$/.test(opt) || (/^--[a-z-]+$/.test(opt) && SYSTEMD_RUN_LONG.some((o) => `--${o}`.startsWith(opt)));
 export const KEYWORDS = new Set(['!', '{', '}', 'then', 'do', 'else', 'if', 'while', 'until', 'elif', 'fi', 'done', 'esac']);
-export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
 // Commands that only read, search or print their words: a runner's name among them doesn't run it (`grep -n node src/server.ts`, #1317).
 const READERS = /^(git|cat|head|tail|less|more|wc|diff|ls|stat|file|sed|awk|sort|uniq|cut|tr|bat|jq)$/;
 // node, tsx, bun and deno options known to take no value; any other may take the next word as its value (#468 S01-11 review).
@@ -893,7 +893,7 @@ function valueOf(name: string, st: State, cfg: TripwireConfig): string[] | undef
 }
 
 /** The word with the variables it can fill in filled in, once per value they take; a word that stays unknown keeps the rest marked. */
-export function expand(w: Word, st: State, cfg: TripwireConfig): Word[] {
+function expand(w: Word, st: State, cfg: TripwireConfig): Word[] {
   if (!w.unknown || w.tmpl === undefined) return [w];
   let alts = [''];
   for (const part of w.tmpl.split(/(\0[A-Za-z_]\w*\0)/)) {
@@ -1073,7 +1073,7 @@ const SCRATCH =
   'Read the live database with `citadel-db "<SQL>"` (or `sqlite3 -readonly`); for a copy to work on, copy it in one step to a new file in your TMPDIR (it does not overwrite one): `sqlite3 -readonly <db> "VACUUM INTO \'$TMPDIR/copy.db\'"` (a `.backup` restarts on every live write and can run for minutes).';
 
 /** A NAME=value word: the name, and the values it can take when they can be known. */
-export function assignment(w: Word, st: State, cfg: TripwireConfig): [string, string[] | undefined] {
+function assignment(w: Word, st: State, cfg: TripwireConfig): [string, string[] | undefined] {
   const eq = w.text.indexOf('=');
   if (eq < 0) return [w.text, undefined];
   const ws = expand({ text: w.text.slice(eq + 1), unknown: w.unknown, tmpl: w.tmpl?.slice(eq + 1) }, st, cfg);

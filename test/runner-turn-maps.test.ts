@@ -34,7 +34,7 @@ const OTHER: Record<string, string> = {
   refsLast: 'a throttle by scheme; every turn writes its own snapshot at its start',
   mainModels: "the context window keeps its last turn's value until the next init event",
   strayWaits: 'a poll on a turn wrapper nothing here follows; liveTurn finds the stray turn folder again after a restart (#1464)',
-  launching: 'a launch in flight on this server; its batch stays owed (queue.owe) until the turn is saved as running, so recover() runs it again after a crash mid-launch (#1808)',
+  launching: 'a launch in flight on this server; its batch and retry counts stay owed (queue.owe) until the turn is saved as running, so recover() runs it again after a crash mid-launch (#1808, #2844)',
   lineMoved: 'the minions whose worker line place moved, for the next 200 ms broadcast; a page that reconnects reads the line itself (#1868)',
   strays: 'rebuilt at boot by noteStrays from the turn folders the last server left (#1808)',
   refsSeq: "a refresh counter by scheme; a restart starts every scheme's snapshot afresh (#1808)",
@@ -43,8 +43,8 @@ const OTHER: Record<string, string> = {
 const IN_FLIGHT = new Set(['strayWaits']);
 
 test('every per-minion Map or Set in the runner is saved with its turn, rebuilt, or dropped on purpose', () => {
-  // DeployWaits is a Set<number> that also keeps each entry in settings (#2312).
-  const fields = [...src.matchAll(/^\s+(?:private |readonly )*(\w+)(?: = new (?:Map|Set)<number\b|: DeployWaits;)/gm)].map((m) => m[1]);
+  // DeployWaits is a Set<number> that also keeps each entry in settings (#2312); StartingTurns is a Map by minion id (#2844).
+  const fields = [...src.matchAll(/^\s+(?:private |readonly )*(\w+)(?: = new (?:(?:Map|Set)<number\b|StartingTurns\()|: DeployWaits;)/gm)].map((m) => m[1]);
   assert.ok(fields.length > 10, `found the fields (${fields.join(', ')})`);
   const unnamed = fields.filter((f) => !(f in SAVED) && !(f in OTHER));
   assert.deepEqual(unnamed, [], 'a per-minion Map or Set a restart would lose: add it to TurnState through saveTurn and restore it in recover(), or say here why it may go');

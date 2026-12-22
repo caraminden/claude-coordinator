@@ -266,6 +266,11 @@ const BLOCKED: [string, string?][] = [
   ['git stash'],
   ['git stash pop'],
   ['git stash push -u -m wip'],
+  // #2828: a `list` or `show` that isn't the subcommand still stashes
+  ['git stash -m list'],
+  ['git stash -u -- list'],
+  ['git stash --keep-index -- show'],
+  ['git -C . stash -m show'],
   ['git restore src/x.ts'],
   ['git restore --staged --worktree src/x.ts'],
   ['git checkout -- src/x.ts'],
@@ -696,6 +701,31 @@ for (const command of ASKS) {
 for (const command of ALLOWED) {
   test(`allows: ${command}`, () => assert.equal(bash(command), null));
 }
+
+// #2828: 21 cards in 30 days were a minion's scratch path typed without its projects/<scheme> part.
+test('a scratch address without its projects/<scheme> part is refused and told the right folder, never carded', () => {
+  const own = `${data}/projects/2/tmp/9`;
+  for (const [command, right] of [
+    [`mkdir -p ${data}/tmp/9/verifier && echo ok`, `${own}/verifier`],
+    [`S=${data}/tmp/9/shots; rm -rf "$S"; node tools/shots.ts "$S"`, `${own}/shots`],
+    [`rm -rf ${data}/tmp/9`, own],
+    [`rm -f ${data}/tmp/9/out-$X`, own],
+    [`cd ${data}/tmp/9/verifier; rm -rf locks/*`, `${own}/verifier/locks/*`],
+    [`echo x > ${data}/tmp/9/x`, `${own}/x`],
+    [`rm -rf ${data}/tmp/77/x`, own],
+    [`rm -rf ${data}/tmp`, own],
+  ]) {
+    const v = verdict(command);
+    assert.equal(v?.ask, false, `${command}: told, not carded`);
+    assert.ok(v.reason.includes(right), `${command}: names ${right}\n${v.reason}`);
+    assert.ok(!v.reason.includes(`${own}/77`) && !v.reason.includes('/tmp/9/x/'), command);
+  }
+  const write = tripwire({ tool_name: 'Write', tool_input: { file_path: `${data}/tmp/9/a.md` }, cwd: worktree }, { ...cfg, ask: true });
+  assert.ok(write?.reason.includes(`${own}/a.md`));
+  // The rest of the live data folder is as it was: a card, or a hard block.
+  assert.equal(verdict(`rm -rf ${data}/backups/x`)?.ask, true);
+  assert.equal(verdict(`rm -rf ${data}/tmpx/9`)?.ask, true);
+});
 
 test('every kill-by-name refusal names a way to stop your own server that the tripwire allows (Mandate #86)', () => {
   for (const no of ['pkill -f dev.ts', 'killall node', 'kill $(pgrep -f dev.ts)', 'kill $(ss -ltnp | grep ":$P " | grep -o "pid=[0-9]*" | cut -d= -f2)']) {

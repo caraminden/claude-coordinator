@@ -1,0 +1,370 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import type { Armed } from '../src/armed-handoff.ts';
+import { armedKey, ciReadKey, SWITCHED_KEY } from '../src/db-keys.ts';
+import { Store } from '../src/db.ts';
+import type { App } from '../src/http.ts';
+import { LastGreen } from '../src/last-green.ts';
+import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, ShipHolds, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
+import { git } from './git.ts';
+import { addReview, agentToken, bootServer, type Booted, lines, releaseFake, stopProcs, tempRoot, until } from './helpers.ts';
+import { fake as stand } from './typed.ts';
+
+// #2848 (Cara, 2026-12-22, "everything autoships unless we are hitting certain thresholds of issues with deployments and
+// then autoships are held until the deployment pipeline cleans up"): a high-risk change ships with no card while ships and
+// main are healthy, waits while either is in trouble, and always asks for the kinds she named.
+const tmp = tempRoot('ship-hold-');
+const root = tmp.dir;
+const MIN = 60_000;
+after(() => tmp.teardown());
+
+let dbs = 0;
+/** A scheme on `auto` with a green on record, GitHub read just now, and a clock. `own`: this server runs its code. */
+function holds(own = false) {
+  const store = new Store(join(root, `u-${++dbs}.db`));
+  const scheme = store.createProject('Peek', null);
+  const clock = { now: Date.parse('2026-12-22T20:00:00Z') };
+  const at = { reds: [] as { at: number }[], fixes: [] as { project: number; ticket: number }[], newest: clock.now - 60 * MIN, worse: [] as string[], told: [] as string[] };
+  store.setSetting(`last-green:${scheme.id}`, { sha: 'a'.repeat(40), at: clock.now });
+  const read = () => store.setSetting(ciReadKey(scheme.id), clock.now);
+  read();
+  const h = new ShipHolds({
+    store,
+    fastReds: () => at.reds,
+    redFixes: () => at.fixes,
+    server: () => (own ? { newest: at.newest, worse: (_at, names) => names.filter((n) => at.worse.includes(n)) } : null),
+    bootAt: 0,
+    now: () => clock.now,
+    changed: () => {},
+    tell: (_id, text) => void at.told.push(text),
+  });
+  /** `ms` later, with GitHub read again. */
+  const later = (ms: number) => {
+    clock.now += ms;
+    read();
+  };
+  const red = (file = 'tests.yml') => store.setSetting(`ci-health:red:${scheme.id}`, { [file]: { run: 1, at: new Date(clock.now).toISOString(), file } });
+  return { store, id: scheme.id, h, clock, at, later, red, green: () => store.setSetting(`ci-health:red:${scheme.id}`, {}) };
+}
+
+test('main red for 30 minutes holds, one note is left, and green tests end it', () => {
+  const { h, id, red, green, later, at } = holds();
+  assert.equal(h.check(id), null);
+  red();
+  later(RED_HOLD_MS - 1);
+  assert.equal(h.check(id), null, 'a red just under 30 minutes is no trouble yet');
+  later(1);
+  assert.equal(h.check(id)?.why, 'tests are red on main');
+  assert.deepEqual(h.view(id), { state: 'held', line: 'Held since 12:30 PM PST: tests are red on main. Ends when they pass.' });
+  later(MIN);
+  h.check(id);
+  assert.equal(at.told.length, 1, 'one note as it starts');
+  assert.match(at.told[0], /Low and medium ones ship as usual/);
+  green();
+  assert.equal(h.check(id), null);
+  assert.equal(h.view(id)?.state, 'healthy');
+  assert.equal(at.told.length, 1);
+});
+
+test("a red pinned by fast mode counts, and a flake proof's red doesn't", () => {
+  const { h, id, red, later, at, clock } = holds();
+  red('flake-proof.yml');
+  later(RED_HOLD_MS);
+  assert.equal(h.check(id), null);
+  at.reds.push({ at: clock.now - RED_HOLD_MS });
+  assert.equal(h.check(id)?.why, 'tests are red on main');
+});
+
+test('a new red during a hold keeps it, however young', () => {
+  const { h, id, red, later } = holds();
+  h.deployEnded(id, 'web', false, null);
+  const first = h.check(id)!;
+  assert.equal(first.why, 'the last deploy of web failed');
+  h.deployEnded(id, 'web', true, null);
+  red();
+  later(MIN);
+  const next = h.check(id)!;
+  assert.equal(next.why, 'tests are red on main');
+  assert.equal(next.since, first.since, 'the same hold');
+});
+
+test('a failed deploy holds until one of the same thing works', () => {
+  const { h, id } = holds();
+  h.deployEnded(id, 'web', false, 7);
+  h.deployEnded(id, 'api', true, null);
+  assert.equal(h.check(id)?.why, 'the last deploy of web failed');
+  assert.ok(h.fixing(id, 7), 'the minion whose deploy failed passes');
+  assert.ok(!h.fixing(id, 8));
+  h.deployReported(id, 'web', 7, true, 'Nothing to deploy');
+  assert.ok(h.check(id), 'a report of nothing deployed proves nothing');
+  h.deployReported(id, 'web', 7, true, 'Deployed abc1234');
+  assert.equal(h.check(id), null);
+});
+
+test('a rolled-back app holds until its fix is live', () => {
+  const { h, id, store } = holds();
+  const green = new LastGreen(store);
+  green.pin(id, 'app:web', { sha: 'b'.repeat(40), from: 'c'.repeat(40) } as Parameters<LastGreen['pin']>[2]);
+  assert.equal(h.check(id)?.why, 'web was rolled back');
+  green.unpin(id, 'app:web');
+  assert.equal(h.check(id), null);
+});
+
+test('here, a confirmed rise holds until the readings are down and the newest deploy has run clean for 20 minutes', () => {
+  const { h, id, at, clock, later } = holds(true);
+  at.newest = clock.now - 5 * MIN;
+  assert.equal(h.check(id), null, 'a young deploy alone starts no hold');
+  h.gotWorse(id, { at: at.newest, names: ['server errors'], tickets: [9] });
+  assert.equal(h.check(id)?.why, 'server errors went up after a deploy');
+  assert.ok(h.fixing(id, 9));
+  at.newest = clock.now;
+  later(CLEAN_MS - 1);
+  assert.ok(h.check(id), 'the fix is still proving itself');
+  at.worse = ['server errors'];
+  later(1);
+  assert.equal(h.check(id)?.why, 'server errors went up after a deploy');
+  at.worse = [];
+  assert.equal(h.check(id), null);
+});
+
+test('here, a red that goes green still waits for the newest deploy to run clean', () => {
+  const { h, id, at, clock, later, red, green } = holds(true);
+  red();
+  later(RED_HOLD_MS);
+  assert.ok(h.check(id));
+  green();
+  at.newest = clock.now;
+  assert.match(h.view(id)!.line, /red on main/);
+  const proving = h.check(id)!;
+  assert.match(proving.why, /newest deploy is proving itself/);
+  assert.equal(proving.ends, 'at 12:50 PM PST if it runs clean');
+  later(CLEAN_MS);
+  assert.equal(h.check(id), null);
+});
+
+test('readings still up a day later are the new normal', () => {
+  const { h, id, at, clock, later } = holds(true);
+  h.gotWorse(id, { at: clock.now, names: ['stalls'], tickets: [] });
+  at.worse = ['stalls'];
+  assert.ok(h.check(id));
+  later(WORSE_MAX_MS);
+  assert.equal(h.check(id), null);
+});
+
+test("GitHub that can't be read counts as held, and says so", () => {
+  const { h, id, clock, later } = holds();
+  clock.now += UNREAD_MS;
+  assert.match(h.check(id)!.why, /GitHub can't be read/);
+  later(0);
+  assert.equal(h.check(id), null);
+});
+
+test('a red on main lets its own fix minion through', () => {
+  const { h, id, at } = holds();
+  at.fixes = [{ project: id, ticket: 5 }];
+  assert.ok(h.fixing(id, 5));
+  assert.ok(!h.fixing(id + 1, 5), "another scheme's");
+});
+
+test('the view: null where high risk always asks, asking with no green run on record', () => {
+  const { h, id, store } = holds();
+  store.deleteSetting(`last-green:${id}`);
+  assert.equal(h.view(id)?.state, 'asking');
+  store.setProjectSettings(id, { go_from: 'high' });
+  assert.equal(h.view(id), null);
+});
+
+test('schemes that asked on high risk and ship through Citadel move once, and each is told; others keep theirs', () => {
+  const { h, id, store, at } = holds();
+  store.setProjectSettings(id, { go_from: 'high' });
+  const kept = (['medium', 'never', 'all'] as const).map((go_from) => {
+    const p = store.createProject(go_from, null);
+    store.setProjectSettings(p.id, { go_from });
+    return p.id;
+  });
+  const pr = store.createProject('PR', null).id;
+  store.setProjectSettings(pr, { ship_path: 'pr-auto', go_from: 'high' });
+  store.shipByItself();
+  assert.equal(store.getProject(id)?.go_from, 'auto');
+  assert.deepEqual(
+    [...kept, pr].map((p) => store.getProject(p)?.go_from),
+    ['medium', 'never', 'all', 'high'],
+  );
+  assert.deepEqual(store.getSetting(SWITCHED_KEY), [id]);
+  h.tellSwitched();
+  h.tellSwitched();
+  assert.equal(at.told.length, 1, 'told once');
+  assert.match(at.told[0], /now ship by themselves.*A member can switch back/);
+});
+
+test("CLAUDE.md's by-file list ends at its first full stop, and folders keep their slash", () => {
+  const md = '- **UI:** `public/`.\n- **High risk by file (self-review):** auth (`src/auth.ts`); deploy\n  (`tools/land.sh` and its parts in `tools/land/`, `turnPerson` in `src/runner.ts`). `src/db.ts` is judged by what it does.\n- **Next:** `src/x.ts`';
+  assert.deepEqual(riskFiles(md), ['src/auth.ts', 'tools/land.sh', 'tools/land/', 'src/runner.ts']);
+  assert.deepEqual(riskFiles('# no such line'), []);
+});
+
+test('the kinds Cara named always ask, one with no kind asks, and here a listed file asks too', async () => {
+  const { store, id, h } = holds(true);
+  const cwd = join(root, 'files');
+  mkdirSync(join(cwd, 'src'), { recursive: true });
+  writeFileSync(join(cwd, 'CLAUDE.md'), '- **High risk by file (self-review):** auth (`src/auth.ts`).\n');
+  git(cwd, 'init', '-q', '-b', 'main');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'init');
+  git(cwd, 'checkout', '-q', '-b', 'ticket/1-m');
+  writeFileSync(join(cwd, 'src', 'x.ts'), 'x\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'x');
+  const t = store.createTicket({ project_id: id, title: 'M', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(t.id, cwd, 'ticket/1-m');
+  const app = stand<App>({ store, shipHolds: h });
+  const why = (kind: unknown) => asksAnyway(app, store.getTicket(t.id)!, kind);
+  for (const kind of ['data', 'ship', 'signin', 'access', 'guards']) assert.ok(await why(kind), kind);
+  assert.match((await why(undefined))!, /what kind of risk/);
+  assert.match((await why('toString'))!, /what kind of risk/);
+  assert.equal(await why('other'), null);
+  writeFileSync(join(cwd, 'src', 'auth.ts'), 'x\n');
+  writeFileSync(join(cwd, 'CLAUDE.md'), 'its own branch took the list away\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'auth');
+  assert.match((await why('other'))!, /src\/auth\.ts/);
+  assert.equal(await asksAnyway(stand<App>({ store, shipHolds: holds().h }), store.getTicket(t.id)!, 'other'), null, 'another scheme is judged by the kind it names');
+  store.deleteSetting(`last-green:${id}`);
+  assert.match((await why('other'))!, /no passing test run on main/);
+});
+
+// On a server, in schemes that aren't Citadel's.
+const fake = releaseFake(root);
+const LIVE = 'land: main is now at abc1234 "#9: change"\ndeploy: live now: the server reloaded the front end (v2); open tabs reload when idle. No restart.\n';
+let srv: Booted;
+let store: Store;
+let projectId = 0;
+let schemes = 0;
+
+before(async () => {
+  mkdirSync(join(root, 'data'), { recursive: true });
+  const seed = new Store(join(root, 'data', 'coordinator.db'));
+  seed.setSetting('turn-pool', { size: 1, at: 0, fixed: { size: 1, by: 'test' } });
+  srv = await bootServer({ root, env: { CLAUDE_BIN: fake.fake, CITADEL_SHIP_HOLDS_EVERY_MS: '200' } });
+  fake.setRelease('ok');
+  store = new Store(join(srv.data, 'coordinator.db'));
+});
+beforeEach(async () => {
+  projectId = (await srv.call('/api/projects', { name: `Other scheme ${++schemes}` })).data.id;
+  store.setSetting(`last-green:${projectId}`, { sha: 'a'.repeat(40), at: Date.now() });
+});
+after(() => stopProcs([srv.proc]));
+
+/** A minion with a reviewed commit; its land.sh notes the ship in one list. */
+const shipped = join(root, 'shipped');
+function minion() {
+  const t = store.createTicket({ project_id: projectId, title: 'M', permission_mode: 'default', created_by: 'Cara' });
+  const cwd = join(srv.data, 'projects', String(projectId), 'tickets', String(t.id));
+  mkdirSync(join(cwd, 'tools'), { recursive: true });
+  writeFileSync(join(cwd, 'tools', 'land.sh'), `[ "$1" = --check ] && exit 0\necho ${t.id} >> '${shipped}'\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
+  git(cwd, 'init', '-q', '-b', 'main');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'init');
+  git(cwd, 'checkout', '-q', '-b', `ticket/${t.number}-m`);
+  writeFileSync(join(cwd, 'a.txt'), 'x\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'change');
+  store.setTicketDir(t.id, cwd, `ticket/${t.number}-m`);
+  addReview(store, t.id);
+  const handOff = (extra: object = {}) => srv.as({ token: agentToken(srv.data, t.id) })(`/api/tickets/${t.id}/land/handoff`, { summary: 'Change', risk: 'high', risk_reason: 'the sync loop', risk_kind: 'other', learned: 'nothing', ...extra });
+  const texts = () => store.listEvents(t.id).map((e) => String(JSON.parse(e.data).text ?? ''));
+  const closed = () => store.getTicket(t.id)!.status === 'closed';
+  const line = () => texts().find((x) => x.startsWith('Shipped abc1234')) ?? '';
+  return { id: t.id, cwd, handOff, texts, closed, line, state: () => store.getTicket(t.id)! };
+}
+type Minion = ReturnType<typeof minion>;
+/** Main has been red for over 30 minutes; and green again. */
+const red = () => store.setSetting(`ci-health:red:${projectId}`, { 'tests.yml': { run: 1, at: new Date(Date.now() - RED_HOLD_MS).toISOString(), file: 'tests.yml' } });
+const green = () => store.setSetting(`ci-health:red:${projectId}`, {});
+async function held(m: Minion) {
+  const r = await m.handOff();
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  assert.match(String(r.data.armed), /^Armed, not started\. High-risk ships wait in this scheme now\. Held since .*: tests are red on main\. Ends when they pass\./);
+  assert.equal(store.getSetting<Armed>(armedKey(m.id))?.when, 'healthy');
+  assert.match(m.state().note!, /^held since .*: tests are red on main$/);
+}
+
+test('healthy: a high-risk change ships with nobody asked, and its line says so', async () => {
+  const m = minion();
+  const r = await m.handOff();
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  await until('it ships', m.closed);
+  assert.match(m.line(), /Risk high: the sync loop\. Shipped by itself: nobody was asked\./);
+});
+
+test('one that names no kind, or a kind that always asks, is refused without a go; with one it ships', async () => {
+  const m = minion();
+  const bare = await m.handOff({ risk_kind: undefined });
+  assert.equal(bare.status, 400);
+  assert.match(bare.data.error, /risk_kind: data, ship, signin, access, guards, other/);
+  const data = await m.handOff({ risk_kind: 'data' });
+  assert.equal(data.status, 400);
+  assert.match(data.data.error, /deletes or moves saved data/);
+  assert.equal((await m.handOff({ risk_kind: 'data', go: 'Cara, 3:05 PM PST' })).status, 202);
+  await until('it ships', m.closed);
+  assert.doesNotMatch(m.line(), /nobody was asked/);
+});
+
+test('with no green run on record it still asks', async () => {
+  store.deleteSetting(`last-green:${projectId}`);
+  const r = await minion().handOff();
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /no passing test run on main on record/);
+});
+
+test('on hold, high-risk ships wait and then go in order with no turn, while low, medium and one with a go ship', async () => {
+  red();
+  const [a, b, low, medium, went] = [minion(), minion(), minion(), minion(), minion()];
+  await held(a);
+  await held(b);
+  const view = await srv.call(`/api/projects/${projectId}/claims`);
+  assert.equal(view.data.hold.state, 'held');
+  assert.deepEqual(
+    view.data.hold.ships.map((s: { id: number }) => s.id),
+    [a.id, b.id],
+  );
+  assert.equal((await low.handOff({ risk: 'low' })).status, 202);
+  assert.equal((await medium.handOff({ risk: 'medium' })).status, 202);
+  assert.equal((await went.handOff({ go: 'Cara, 3:05 PM PST' })).status, 202);
+  await until('those three ship', () => low.closed() && medium.closed() && went.closed());
+  assert.ok(!a.closed() && !b.closed(), 'the held ones wait');
+  const turns = fake.turnsRun();
+  green();
+  await until('the held ones ship', () => a.closed() && b.closed());
+  const order = lines(shipped).map(Number);
+  assert.ok(order.indexOf(a.id) < order.indexOf(b.id), 'in the order they were handed off');
+  assert.match(a.line(), /nobody was asked/);
+  assert.equal(fake.turnsRun(), turns, 'no turn');
+});
+
+test('Ship now ships a held one as that person, and says so when it is no longer held', async () => {
+  red();
+  const m = minion();
+  await held(m);
+  assert.equal((await srv.call(`/api/tickets/${m.id}/ship-now`, {})).status, 200);
+  await until('it ships', m.closed);
+  assert.ok(m.texts().some((x) => /pressed Ship now/.test(x)));
+  assert.match(m.line(), /by Ship now/);
+  assert.doesNotMatch(m.line(), /nobody was asked/);
+  assert.equal((await srv.call(`/api/tickets/${m.id}/ship-now`, {})).status, 409);
+});
+
+test('a branch that moved while it was held is handed back with why, never shipped', async () => {
+  red();
+  const m = minion();
+  await held(m);
+  writeFileSync(join(m.cwd, 'b.txt'), 'x\n');
+  git(m.cwd, 'add', '.');
+  git(m.cwd, 'commit', '-qm', 'more');
+  green();
+  await until('the wake', () => m.texts().some((x) => x.startsWith("Your high-risk ship was on hold, and it didn't ship by itself")));
+  assert.equal(store.getSetting(armedKey(m.id)) ?? null, null);
+  assert.ok(!m.closed());
+});

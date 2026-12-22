@@ -3561,7 +3561,7 @@ if (!BOOT_CHECK && !PREVIEW) {
   wakeCutOff(app);
   shipHolds.tellSwitched();
   // A hold starts, ends and lets its ships go here (#2848).
-  every('ship holds', 60_000, () => checkHolds(app));
+  every('ship holds', config.shipHoldsEveryMs, () => checkHolds(app));
 }
 // Decisions (#1064): a reversal made in a repo commit reaches its Taskmaster without anyone opening the page. Off the boot's hot path, then daily.
 if (!BOOT_CHECK && !PREVIEW) {

@@ -1132,6 +1132,7 @@ test('a high bug fix with fix_proof ships without a go and its line says so; wit
   try {
     const store = new Store(join(srv.data, 'coordinator.db'));
     const project = store.createProject('Peek', null);
+    store.setProjectSettings(project.id, { go_from: 'high' });
     const minion = store.createTicket({ project_id: project.id, title: 'Fix the guard', permission_mode: 'default', created_by: 'Cara' });
     const cwd = join(srv.root, 'wt');
     mkdirSync(join(cwd, 'tools'), { recursive: true });

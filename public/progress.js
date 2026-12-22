@@ -1093,7 +1093,8 @@ export function planEstimate(p, running, now = Date.now(), ratio = 1) {
   // The whole plan's working time so far (#630) starts at planSince: the steps done, then this one.
   const doneMs = p.tasks.filter((t) => t.status === 'completed' || (t.kind && t.status === 'in_progress' && t !== current)).reduce((s, t) => s + (t.work ?? (t.estimate ?? 0) * 60_000 * scale), 0);
   const planSince = since - doneMs;
-  return { since, usual, left: Math.ceil(leftS / 60), planSince };
+  // Held on a card (#2817), the clocks stand still: `ended` tells the page's ticker so.
+  return { since, usual, left: Math.ceil(leftS / 60), planSince, ...(p.waits.length ? { ended: now } : {}) };
 }
 
 /**

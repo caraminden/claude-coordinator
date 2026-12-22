@@ -293,9 +293,14 @@ export function renderProgress() {
   // underway, a landing's stages or the wait's bar; after the turn, a wait drops the plan (as the list row's rowBar does).
   const meter = progressTrack({ track: total && (running || !w) ? planTrack(p, { running: live, ratio: view.ticket.step_ratio }) : running && !w ? EMPTY_TRACK : null, since: est?.since, usual: est?.usual, wait: w || null }, 'big') || h('progress', { class: 'meter blank', max: 1, value: 0 });
   // Which time is which (#630, Cara's pick "1"): the step's against its guess under the bar's left, the whole plan's at its end.
-  const stepClock = est && waitClock({ since: est.since, usual: est.usual }, `wait-time${waitLate(est) ? ' late' : ''}`);
+  const stepClock = est && waitClock({ since: est.since, usual: est.usual, ended: est.ended }, `wait-time${waitLate(est) ? ' late' : ''}`);
   const caption = est
-    ? h('div', { class: 'progress-cap' }, h('span', { class: 'cap-step' }, 'This step: ', stepClock), h('span', { class: 'cap-plan' }, h('b', {}, h('span', { class: 'wide' }, 'Whole plan:'), h('span', { class: 'narrow' }, 'Plan')), ' ', h('span', { class: 'wide' }, waitClock({ since: est.planSince }), ' in · '), left))
+    ? h(
+        'div',
+        { class: 'progress-cap' },
+        h('span', { class: 'cap-step' }, 'This step: ', stepClock),
+        h('span', { class: 'cap-plan' }, h('b', {}, h('span', { class: 'wide' }, 'Whole plan:'), h('span', { class: 'narrow' }, 'Plan')), ' ', h('span', { class: 'wide' }, waitClock({ since: est.planSince, ended: est.ended }), ' in · '), left),
+      )
     : // Until a step with a guess is underway, its caption's line is held empty, so the head doesn't grow when it starts (#696).
       running && !w
       ? h('div', { class: 'progress-cap blank', 'aria-hidden': 'true' }, h('span', { class: 'cap-step' }, '\u00a0'))

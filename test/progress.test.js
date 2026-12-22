@@ -396,3 +396,20 @@ test('the plan tool (#1275) drives the readout as TaskCreate and TaskUpdate do: 
     [['Next thing', 'pending']],
   );
 });
+
+test("a step's time stands still while its turn waits on an approval card, and goes on from the answer (#2817)", () => {
+  const p = createProgress();
+  const min = 60_000;
+  applyEvent(p, 'claude', { type: 'system', subtype: 'init' }, 1 * min);
+  applyEvent(p, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'mcp__thread__plan', input: { steps: [{ n: 1, step: 'Build', kind: 'build', minutes: 10 }] } }] } }, 1 * min);
+  applyEvent(p, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Edit', input: { file_path: 'a.ts' } }] } }, 1 * min);
+  const spent = (now) => {
+    const est = planEstimate(p, true, now);
+    return [((est.ended ?? now) - est.since) / min, est.ended ?? null, est.left];
+  };
+  assert.deepEqual(spent(4 * min), [3, null, 7]);
+  applyEvent(p, 'approval', { id: 'c' }, 4 * min);
+  assert.deepEqual(spent(500 * min), [3, 500 * min, 7]);
+  applyEvent(p, 'approval_result', { id: 'c', state: 'allowed' }, 600 * min);
+  assert.deepEqual(spent(601 * min), [4, null, 6]);
+});

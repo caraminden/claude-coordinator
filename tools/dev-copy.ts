@@ -35,8 +35,7 @@ const HELP = `${USAGE}
 
 start picks a free random port below 32768 itself and prints it: connect only to that one, and stop the copy when done.
 Ports for any other dev server, scratch server or browser --remote-debugging-port: citadel:contraption-ui,
-"Ports for dev servers and browsers" (a free random port checked with ss -ltn; never 8573; outside 8000-8999
-unless a person needs Tailscale).`;
+"Ports for dev servers and browsers".`;
 
 interface State {
   pid: number;

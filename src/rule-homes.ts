@@ -119,7 +119,7 @@ export const RULE_HOMES: RuleHome[] = [
     title: 'Ports for dev servers and browsers',
     home: { kind: 'repo', file: 'kit/skills/contraption-ui/SKILL.md', section: 'Ports for dev servers and browsers' },
     pointer: 'the ports rule (citadel:contraption-ui, "Ports for dev servers and browsers")',
-    phrases: ['free random port', 'never 8573', 'outside 8000 8999', 'unless a person needs tailscale', 'connect only to the port your process reported'],
+    phrases: ['let the system pick the port', 'never 8573', 'not 8000 8999', 'unless a person needs tailscale', 'connect only to the port your process reported'],
   },
   {
     id: 'images-by-code',

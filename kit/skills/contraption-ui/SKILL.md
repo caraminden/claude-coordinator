@@ -75,7 +75,7 @@ your own.
 
 ### Ports for dev servers and browsers
 
-Many minions run at once: for every dev copy, scratch server and browser `--remote-debugging-port`, pick a free random port (check `ss -ltn`; never 8573, and outside 8000-8999 unless a person needs Tailscale), connect only to the port your process reported, and stop it when done.
+Many minions run at once: for every dev copy, scratch server and browser `--remote-debugging-port`, let the system pick the port (listen on port 0 and read it back), or check `ss -ltn` when you must choose the number; never 8573, and not 8000-8999 unless a person needs Tailscale. A command you hand to a person picks its port the same way. Connect only to the port your process reported, and stop it when done.
 
 ## Tokens (`theme.css`)
 

@@ -71,7 +71,7 @@ It is sorted by kind (`handoffs/`, `reports/`, `specs/`, `mockups/`, plus what t
 - Links are clickable (Cara, 2026-11-09: "no reason to have a link you cant click"; Josh, 2026-11-10, extended it to documents). Any URL, DOI or reference to another page or item that a UI shows is a real link, never plain text or only a tooltip; external ones open in a new tab; text from data is linkified on render (contraption-ui rule 6). The same holds for documents written for people: every URL, console page or external doc is a markdown link `[name](https://…)`, never in backticks or a bare domain.
 
 ## Ports for dev servers and browsers
-Many minions run at once: for every dev copy, scratch server and browser `--remote-debugging-port`, pick a free random port (check `ss -ltn`; never 8573, and outside 8000-8999 unless a person needs Tailscale), connect only to the port your process reported, and stop it when done.
+Many minions run at once: for every dev copy, scratch server and browser `--remote-debugging-port`, let the system pick the port (listen on port 0 and read it back), or check `ss -ltn` when you must choose the number; never 8573, and not 8000-8999 unless a person needs Tailscale. A command you hand to a person picks its port the same way. Connect only to the port your process reported, and stop it when done.
 
 ## Usage, effort and models
 - Cost is model calls times context size: keep big jobs in small contexts, don't redo work, and keep noisy work out of the session (Sonnet is the cheaper model). Quality and throughput come first: no cap on minions at once, no slimming memory to save money, only waste cut.

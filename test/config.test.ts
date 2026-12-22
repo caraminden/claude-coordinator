@@ -21,6 +21,7 @@ test('an empty environment gives every default', () => {
     dbWriteDelayMs: 0,
     password: '',
     sessionSecret: '',
+    shipHoldsEveryMs: 60_000,
     adminName: 'Cara',
     githubClientId: '',
     githubClientSecret: '',

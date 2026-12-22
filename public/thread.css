@@ -532,7 +532,7 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .progress .seg-track.big { margin: 0.35rem 0.2rem 0; }
 .progress .seg-track.big .wait-bar { height: 5px; }
 /* A phone gives the line to the running call: the step is in the opened readout. A wait keeps the state before it, unless that only says it waits. */
-@media (max-width: 800px) { .progress-line .text.now-first > :is(.stepname, .arrow), .progress-line .text:has(.doing) .rest { display: none; } }
+@media (max-width: 800px) { .progress-line .text.now-first > :is(.stepname, .arrow), .progress-line .text:has(.doing) .rest { display: none; } .progress-line .text.now-first > .doing { color: var(--ink); } }
 /* Which time is which (#630): the step's time against its guess, amber with its bar, then what's left of the whole plan. In the line, or on a phone in the opened part (#2859). */
 .step-clocks { color: var(--muted); font-variant-numeric: tabular-nums; }
 .step-clocks .wait-time:not(.in-plan) { color: var(--running); }

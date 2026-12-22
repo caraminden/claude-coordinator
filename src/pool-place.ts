@@ -97,7 +97,7 @@ export interface RunnerCpu {
   /** owner/name, lowercase; '' when its agent couldn't read it. */
   repo: string;
   name: string;
-  /** Its folder: a pool slot's ends `<repo name>/slot-<n>`. */
+  /** Its folder: a pool slot's ends `<repo name>/slot-<n>`, or `desktop-<n>` for one in a signed-in session (runner-slot.ps1). */
   dir: string;
   /** Threads it used, on average since the sample before. */
   threads: number;
@@ -107,6 +107,9 @@ export interface RunnerCpu {
   at: number;
 }
 
+/** How a pool slot's folder can end: a service's `slot-<n>`, or `desktop-<n>` in a signed-in session (a test VM's, #2825). A slot number runs one job at a time, so only one of them is in a sample. */
+export const slotTails = (repo: string, slot: string): string[] => ['slot', 'desktop'].map((kind) => `/${repo.toLowerCase().split('/').at(-1)}/${kind}-${slot}`);
+
 /**
  * The sample of the runner a job ran on: a pool runner's by its slot's folder (the agent reads a folder's runner name
  * once, and a slot's next runner has another), any other runner's by name and repo (one PC's runners of two repos can
@@ -114,13 +117,12 @@ export interface RunnerCpu {
  */
 export function runnerCpuOf(runner: string, repo: string, cpu: readonly RunnerCpu[]): RunnerCpu | null {
   const slot = /^pool-m\d+-([wl])(\d+)-/i.exec(runner);
-  const r = repo.toLowerCase();
   if (slot) {
     const os: Os = slot[1].toLowerCase() === 'l' ? 'linux' : 'windows';
-    const tail = `${r.split('/').at(-1)}/slot-${slot[2]}`;
-    return cpu.find((c) => c.os === os && c.dir.replaceAll('\\', '/').toLowerCase().endsWith(`/${tail}`)) ?? null;
+    const tails = slotTails(repo, slot[2]);
+    return cpu.find((c) => c.os === os && tails.some((t) => c.dir.replaceAll('\\', '/').toLowerCase().endsWith(t))) ?? null;
   }
-  return cpu.find((c) => c.name.toLowerCase() === runner.toLowerCase() && c.repo === r) ?? null;
+  return cpu.find((c) => c.name.toLowerCase() === runner.toLowerCase() && c.repo === repo.toLowerCase()) ?? null;
 }
 
 /** The nearest-rank percentile `p` (0 to 1) of `xs`; null for none. */

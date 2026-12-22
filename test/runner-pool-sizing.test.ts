@@ -8,7 +8,7 @@ import { CiLoad } from '../src/ci-load.ts';
 import { Store } from '../src/db.ts';
 import { BusyWatch, busyShare, memNeedGb, offWords } from '../src/owner-busy.ts';
 import { countedRuns, learnedSize, percentile, POOL, runnerCpuOf, type RunnerCpu, sizeOfKind } from '../src/runner-pool.ts';
-import { books, job, MIN, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
+import { books, deskPc, job, MIN, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
 
 // #2333 (Cara, 2026-11-28, #2275's card: "Shouldnt the idea with a single pool be that we can better manage resources on the
 // machine as to not overrun ourselves and mange load better?"): room counts what CI really uses, and each job kind its own size.
@@ -109,6 +109,29 @@ test("a runner's sample: a pool slot's by its folder, on Windows too; a standing
   assert.equal(runnerCpuOf('pool-m1-l2-j99', 'caraminden/peek-auras', cpu), null, 'slot-12 is not slot-2');
   assert.equal(runnerCpuOf('pool-m1-l1-j99', 'caraminden/mandate', cpu), null);
   assert.equal(runnerCpuOf('DESKTOP-G248IJ8-2', 'caraminden/peek-auras', cpu), null);
+});
+
+// #2825 (Dec 21): Peek's windows, capture and e2e ran on the test VMs for weeks with no trace: their samples were never matched.
+test("a desktop job on a test VM is measured: its slot's folder is desktop-<n>, and its run ends with a trace", () => {
+  const vm = deskPc({ id: 14, name: 'cara-desktop-box', vm: true, host: 1, hosts: ['CITADEL-BOX'] });
+  const w = poolWorld({ more: [vm] });
+  const sample = (threads: number, dir = 'C:\\citadel-pool\\peek-auras\\desktop-1'): RunnerCpu => ({ os: 'windows', repo: 'caraminden/peek-auras', name: 'pool-m14-w1-j7', dir, threads, mem: 0.2 * 1024 ** 3, at: w.now() - 1 });
+  const running = [w.j(w.peek, 8, { name: 'windows', status: 'in_progress', runner: 'pool-m14-w1-j8' })];
+  w.pool.pass(w.sight(running));
+  for (const threads of [3.3, 1.9, 0.3, 0.1]) {
+    w.tick(30_000);
+    vm.cpu = [sample(9, 'C:\\citadel-pool\\peek-auras\\desktop-12'), sample(threads)];
+    w.pool.pass(w.sight(running));
+  }
+  w.tick(POOL.pollMs);
+  vm.cpu = [];
+  w.pool.pass(w.sight([]));
+  const row = w.store.rows.find((r) => r.job_id === 8)!;
+  assert.equal(row.cores, 3.3);
+  assert.deepEqual(
+    JSON.parse(row.trace!).map((s: number[]) => s[0]),
+    [3.3, 1.9, 0.3, 0.1, 0.1],
+  );
 });
 
 test("a learned size is the 90th percentile of its runs, rounded up to a whole thread; a Windows job's never under the spec's number, none over the most a machine lends (#2333)", () => {

@@ -15,6 +15,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { type FitRunning, fits, PROFILE, type Profile, profileOf, type TraceSample, traceOf, windowsFactor } from '../src/job-profile.ts';
 import { fitPlaceOf, osOfRunner } from '../src/pool-fit.ts';
+import { slotTails } from '../src/pool-place.ts';
 import { kindOf as watchKind, kwinReadings, PWATCH, profilesOf, type TraceRow } from '../src/pool-watch.ts';
 import { learnedSize, type Os, percentile, place, POOL, type PoolJob, type PoolMachine, poolRoom, type RunnerCpu } from '../src/runner-pool.ts';
 
@@ -221,10 +222,10 @@ const r1 = (x: number | null) => (x === null ? null : Math.round(x * 10) / 10);
 function samplesOf(j: BookJob): TraceSample[] {
   const m = /^pool-m(\d+)-([wl])(\d+)-/i.exec(j.runner ?? '');
   if (!m || j.started_at === null || j.ended_at === null) return [];
-  const tail = `/${j.repo.toLowerCase().split('/').at(-1)}/slot-${m[3]}`;
+  const tails = slotTails(j.repo, m[3]);
   const rows = (m[2].toLowerCase() === 'l' ? data.wsl : data.pc).get(Number(m[1])) ?? [];
   const out: TraceSample[] = [];
-  for (let i = lower(rows, j.started_at); i < rows.length && rows[i].at <= j.ended_at + 20_000; i++) for (const [dir, v] of rows[i].slots) if (dir.endsWith(tail)) out.push({ at: rows[i].at, threads: v.threads, mem: v.mem });
+  for (let i = lower(rows, j.started_at); i < rows.length && rows[i].at <= j.ended_at + 20_000; i++) for (const [dir, v] of rows[i].slots) if (tails.some((t) => dir.endsWith(t))) out.push({ at: rows[i].at, threads: v.threads, mem: v.mem });
   return out;
 }
 

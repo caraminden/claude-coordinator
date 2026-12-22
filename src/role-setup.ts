@@ -253,7 +253,8 @@ export class RoleSetups {
       const also = this.waitingOnAdmin(machine.id, role);
       // The elevate script installs a waiting worker too, with Minion turns' own caps.
       const turnsCaps = also.includes('turns') ? (({ ticks: _t, ...c }) => c)(this.d.store.machineRoles(machine.id).find((r) => r.role === 'turns')?.caps ?? {}) : null;
-      if (!this.d.send(machine.id, { setup: { id: run.id, role, kind, ...(role === 'turns' || role === 'builds' ? { caps: own } : {}), ...(turnsCaps ? { turns_caps: turnsCaps } : {}), ...(images ? { builds: images } : {}), ...(also.length ? { also } : {}) } })) this.finish(a, false, `${machine.name} went offline`);
+      if (!this.d.send(machine.id, { setup: { id: run.id, role, kind, ...(person.name === CHECK_BY ? { daily: true } : {}), ...(role === 'turns' || role === 'builds' ? { caps: own } : {}), ...(turnsCaps ? { turns_caps: turnsCaps } : {}), ...(images ? { builds: images } : {}), ...(also.length ? { also } : {}) } }))
+        this.finish(a, false, `${machine.name} went offline`);
     } else if (phase === 'test' && role === 'ci') void this.ciTest(a, machine);
     else if (phase === 'test') this.startTest(a, machine);
     else if (role === 'tools') void this.tools(a);

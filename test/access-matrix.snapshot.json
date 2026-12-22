@@ -4749,6 +4749,16 @@
   "m1": "200",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/ship-now": {
+  "anon": "401 Not logged in",
+  "person": "409 #1 is not on hold any more",
+  "member": "409 #1 is not on hold any more",
+  "outsider": "404 No such minion",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/tickets/:minion1/ship-risk": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -5886,6 +5896,16 @@
   "outsider": "403 Only the minion itself can settle its question cards",
   "tmA": "200",
   "tmB": "403 Only the minion itself can settle its question cards",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/ship-now": {
+  "anon": "401 Not logged in",
+  "person": "409 #null is not on hold any more",
+  "member": "409 #null is not on hold any more",
+  "outsider": "404 No such minion",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

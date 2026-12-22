@@ -25,6 +25,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'dropEarlyPeekAurasBuilds',
       'dropLeakedTestJobs',
       'shippingFromRules',
+      'shipByItself',
       'lendingLists',
       'machineRoleTables',
       'machineOwners',

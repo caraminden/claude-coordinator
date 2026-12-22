@@ -180,7 +180,7 @@ export class ShipHolds {
     return hold ? { state: 'held', line: holdLine(hold, this.now()) } : { state: 'healthy', line: 'Healthy: tests pass on main and deploys work.' };
   }
 
-  /** Once after schema 147: each scheme it moved hears what changed. */
+  /** Once: each scheme shipByItself moved hears what changed. */
   tellSwitched() {
     const { store } = this.d;
     for (const id of store.getSetting<number[]>(SWITCHED_KEY) ?? []) {

@@ -142,7 +142,7 @@ test('PATCH /api/projects/:id saves the watched CI workflows, cleaned like the q
 
 test('PATCH Shipping keeps the merge approval and the go threshold agreeing, and refuses a pr-person go below every change (#1043)', async () => {
   const { data: p } = await call('/api/projects', { method: 'POST', body: { name: 'Shipping' } });
-  assert.deepEqual([p.ship_path, p.go_from, p.try_first], ['citadel', 'high', 'never'], "today's behaviour by default");
+  assert.deepEqual([p.ship_path, p.go_from, p.try_first], ['citadel', 'auto', 'never'], 'a new scheme ships high risk by itself while healthy (#2848)');
   assert.equal((await call(`/api/projects/${p.id}`, { method: 'PATCH', body: { ship_path: 'by-hand' } })).status, 400);
   const all = await call(`/api/projects/${p.id}`, { method: 'PATCH', body: { ship_path: 'pr-auto', go_from: 'all', approval_rules: 'Edit(CLAUDE.md)' } });
   assert.equal(all.status, 200);

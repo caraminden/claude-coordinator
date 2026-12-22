@@ -1,6 +1,6 @@
 // Schemes: their rows, settings and order, and the layers of instructions (app, scheme, personal) (#1313: src/db.ts by area).
 import { type AppInstructions, type PersonalLayer, type Project, type Ticket, onboardingOpen } from '../db-rows.ts';
-import { APP_INSTRUCTIONS } from '../db-keys.ts';
+import { APP_INSTRUCTIONS, SWITCHED_KEY } from '../db-keys.ts';
 import { scheduleFirstWeek } from '../first-week.ts';
 import { copyRow, scoped } from '../read-scope.ts';
 import { thrown } from '../thrown.ts';
@@ -22,6 +22,16 @@ export const schemeQueries = {
     const id = Number(r.lastInsertRowid);
     for (const u of this.listUsers()) if (u.id === ownerId || this.canSee({ uid: u.id, admin: !!u.admin }, id)) this.lendToJoined(u.id);
     return this.getProject(Number(r.lastInsertRowid))!;
+  },
+
+  /** Cara, 2026-12-22, "All that ask on high risk": each such scheme that ships through Citadel moves to `auto` once, and its Taskmaster is told (ShipHolds.tellSwitched). */
+  shipByItself(this: Store) {
+    const moved = this.db.prepare("UPDATE projects SET go_from = 'auto' WHERE go_from = 'high' AND ship_path = 'citadel' RETURNING id").all() as { id: number }[];
+    if (moved.length)
+      this.setSetting(
+        SWITCHED_KEY,
+        moved.map((p) => p.id),
+      );
   },
 
   setProjectRepoDir(this: Store, id: number, dir: string) {

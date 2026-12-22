@@ -43,7 +43,7 @@ import { cabalQueries } from './db/cabals.ts';
 import { waitRecordQueries } from './db/wait-records.ts';
 import { viewQueries } from './db/views.ts';
 
-import { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey, SWITCHED_KEY, WAITS_SINCE_KEY } from './db-keys.ts';
+import { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey, WAITS_SINCE_KEY } from './db-keys.ts';
 import { scoped } from './read-scope.ts';
 import { CHAT, attachEventsForWrite, cardFatesTrigger, eventsHome, eventsMoved, eventsPath, eventsSchema, moveEvents } from './events-db.ts';
 export { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey };
@@ -504,7 +504,7 @@ export class Store {
     this.everySchemeLends();
     this.retiredRunnerRows();
     if ((this.getSetting<number>('schema_version') ?? 0) < 146) this.schedules.followTemplates();
-    this.shipByItself();
+    if ((this.getSetting<number>('schema_version') ?? 0) < 147) this.shipByItself();
     this.noteSchemaVersion();
   }
 
@@ -613,17 +613,6 @@ export class Store {
       WHERE instr(char(10) || approval_rules || char(10), char(10) || 'Bash(gh pr merge:*)' || char(10)) > 0
         AND instr(char(10) || approval_rules || char(10), char(10) || 'mcp__*__merge_pull_request' || char(10)) > 0`)
       .run();
-  }
-
-  /** Cara, 2026-12-22, "All that ask on high risk": each such scheme that ships through Citadel moves to `auto`, and its Taskmaster is told (ShipHolds.tellSwitched). Once, before 147. */
-  private shipByItself() {
-    if ((this.getSetting<number>('schema_version') ?? 0) >= 147) return;
-    const moved = this.db.prepare("UPDATE projects SET go_from = 'auto' WHERE go_from = 'high' AND ship_path = 'citadel' RETURNING id").all() as { id: number }[];
-    if (moved.length)
-      this.setSetting(
-        SWITCHED_KEY,
-        moved.map((p) => p.id),
-      );
   }
 
   /**

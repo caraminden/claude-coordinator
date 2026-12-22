@@ -91,8 +91,8 @@ test('a scheme whose merges already waited for a person starts on pr-person once
       return [p.ship_path, p.go_from, p.try_first];
     };
     assert.deepEqual(got(waits.id), ['pr-person', 'all', 'never']);
-    assert.deepEqual(got(half.id), ['citadel', 'high', 'never'], 'only both merge rules mean every merge waits');
-    assert.deepEqual(got(plain.id), ['citadel', 'high', 'never']);
+    assert.deepEqual(got(half.id), ['citadel', 'auto', 'never'], 'only both merge rules mean every merge waits');
+    assert.deepEqual(got(plain.id), ['citadel', 'auto', 'never']);
     // Once only: a scheme moved off it afterwards stays where people put it.
     store.setProjectSettings(waits.id, { ship_path: 'pr-auto', go_from: 'all' });
     store.db.close();

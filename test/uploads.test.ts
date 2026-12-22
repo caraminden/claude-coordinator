@@ -42,6 +42,17 @@ test('names keep their look but cannot leave the folder, hide, look like a flag 
   for (const bad of ['', '.', '..', '../x', 'a/b', '.hidden', '-x', 'a\0b', 'a[1].png']) assert.ok(!isUploadName(bad), bad);
 });
 
+test('a long non-English name is cut to fit the disk, which counts bytes', async () => {
+  const dir = join(root, 'long');
+  const name = `${'あ'.repeat(146)}.png`; // 150 letters, 442 bytes; a filename may be 255
+  const first = await saveUpload(dir, name, chunks('a'));
+  const second = await saveUpload(dir, name, chunks('b')); // room left for " (2)"
+  assert.ok(first.name.startsWith('あああ') && first.name.endsWith('.png'));
+  assert.ok(second.name.endsWith(' (2).png'));
+  assert.ok(isUploadName(first.name) && isUploadName(second.name));
+  assert.ok(Buffer.byteLength(second.name) <= 255);
+});
+
 test('an upload never overwrites, and one over the cap leaves nothing behind', async () => {
   const dir = join(root, 'unit');
   const a = await saveUpload(dir, 'sprite.png', chunks('one'));

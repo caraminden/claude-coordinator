@@ -6,6 +6,8 @@ import { thrown } from './thrown.ts';
 
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 export const MAX_UPLOADS = 20;
+/** A filename on disk may be 255 bytes (a Japanese letter is 3); the rest is room for " (1000)". */
+const MAX_NAME_BYTES = 240;
 
 /** Kept close to the original, but safe on disk, in a shell and in a Markdown link: no slashes, dots up front or brackets. */
 export function safeFileName(raw: string): string {
@@ -15,14 +17,12 @@ export function safeFileName(raw: string): string {
     .replace(/\s+/g, ' ')
     .replace(/^[\s.-]+|\s+$/g, '');
   if (!base) return 'file';
-  const ext = extname(base).slice(0, 20);
   const chars = Array.from(base); // by code point, so a cut never splits a letter in two
-  return chars.length <= 150
-    ? base
-    : chars
-        .slice(0, 150 - Array.from(ext).length)
-        .join('')
-        .trimEnd() + ext;
+  if (chars.length <= 150 && Buffer.byteLength(base) <= MAX_NAME_BYTES) return base;
+  const ext = Array.from(extname(base)).slice(0, 20).join('');
+  const stem = chars.slice(0, 150 - Array.from(ext).length);
+  while (Buffer.byteLength(stem.join('') + ext) > MAX_NAME_BYTES) stem.pop();
+  return stem.join('').trimEnd() + ext;
 }
 
 /**

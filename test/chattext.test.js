@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setView } from '../public/base.js';
-import { pushNote, pushRun, pushRunParts, firstSentence, machineAuthor, senderTone, shortDuration, shortNote, ticketActionRef } from '../public/chattext.js';
+import { noteParts, pushNote, pushRun, pushRunParts, firstSentence, machineAuthor, senderTone, sentFoldLabel, sentNote, sentText, shortDuration, shortNote, ticketActionRef } from '../public/chattext.js';
 import { elapsedText } from '../public/wait.js';
 
 test('ticketActionRef links the minion a Taskmaster tool created, messaged or updated, from its result', () => {
@@ -246,4 +246,33 @@ test('push notes: back-to-back identical ones count up, anything else ends the r
   assert.deepEqual(pushRun(r.run, "Opened a pull request as @caraminden (Cara's GitHub)"), { run: null, joined: false });
   assert.deepEqual(pushRun(r.run, null), { run: null, joined: false });
   assert.deepEqual(pushRun(pushRun(null, a).run, a).run.count, 2);
+});
+
+test('sent notes: who got each, what never folds, and the line over a run of them (#2846)', () => {
+  assert.deepEqual(sentNote('Sent the Taskmaster of Delve: hi'), { who: 'taskmaster', name: 'Delve', held: false });
+  assert.deepEqual(sentNote("Left held mail for the Taskmaster of Delve (Josh's): hi"), { who: 'taskmaster', name: 'Delve', held: false });
+  assert.deepEqual(sentNote('Sent the Taskmaster: hi'), { who: 'taskmaster', name: '', held: false });
+  assert.deepEqual(sentNote('Unsealed and sent to #12 A: title: hi'), { who: 'minion', name: '#12', held: false });
+  for (const text of ['Held by the loop guard: the message to the Taskmaster of Delve: hi', 'Left for #12 Title: hi']) assert.equal(sentNote(text)?.held, true, text);
+  for (const text of ['Sent to the cloud session x; waiting', 'The loop guard held the message that unsealed it, so it stays sealed.', 'Relay to #3 sent: abc']) assert.equal(sentNote(text), null, text);
+
+  const tm = (name) => ({ who: 'taskmaster', name });
+  assert.equal(sentFoldLabel([tm('Delve'), tm('Mandate'), tm('')]), 'Sent 3 Taskmasters a message: Delve, Mandate, this scheme');
+  assert.equal(sentFoldLabel([tm('Delve'), tm('Delve')]), 'Sent the Taskmaster of Delve 2 messages');
+  assert.equal(
+    sentFoldLabel([
+      { who: 'minion', name: '#1' },
+      { who: 'minion', name: '#2' },
+    ]),
+    'Sent 2 minions a message: #1, #2',
+  );
+  assert.equal(sentFoldLabel([tm(''), { who: 'minion', name: '#2' }]), 'Sent 2 messages: the Taskmaster, #2');
+});
+
+test('sent notes: a stored cut ends on a word, and server paths show by name (#2846)', () => {
+  assert.deepEqual(sentText('Read /home/c/projects/2/shared/project/a.md and /home/c/proje…\nWith a file, copied to /home/c/projects/3/shared/project/inbox/x/b.md'), {
+    body: 'Read /home/c/projects/2/shared/project/a.md and …',
+    file: '/home/c/projects/3/shared/project/inbox/x/b.md',
+  });
+  assert.deepEqual(noteParts('See /home/c/a.md, then [the card](#/p/1/t/2?e=3) or [PR](https://x.test/home/c) (/tmp/b.txt).'), ['See ', { name: 'a.md', path: '/home/c/a.md' }, ', then ', { name: 'the card', href: '#/p/1/t/2?e=3' }, ' or [PR](https://x.test/home/c) (', { name: 'b.txt', path: '/tmp/b.txt' }, ').']);
 });

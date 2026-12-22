@@ -3,7 +3,7 @@
 /** @import { NarrationSorter } from './types/chat.js' */
 /** @typedef {NonNullable<View['merged']>} Merged */
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
-import { account, api, baseName, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
+import { account, api, baseName, fileHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
 import { mergedView, TM_VIEW } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { toast } from './ui/status.js';
@@ -18,7 +18,7 @@ import { narrationSorter } from './narration.js';
 import { gist, groupTitle, gruntName, gruntOf } from './grunts.js';
 import { stepMark } from './ui/chat.js';
 import { replyStartsOpen } from './cardreply.js';
-import { pushNote, pushRun, pushRunParts, senderTone, shortDuration, shortNote } from './chattext.js';
+import { noteParts, pushNote, pushRun, pushRunParts, senderTone, sentFoldLabel, sentNote, sentText, shortDuration, shortNote } from './chattext.js';
 import { ultraCard, ultraResult } from './ultrareview.js';
 import { payerLine } from './payer.js';
 import { sideEvent } from './sidethread.js';
@@ -810,6 +810,7 @@ function drawEvent(event, scroll) {
     // A note with output under it (a CI runner add or remove, #339) keeps it collapsed, line breaks and all.
     else if (short != null && data.detail) nodes.push(h('details', { class: 'note detail', 'data-note': event.id }, h('summary', {}, threadRefs(short)), h('pre', {}, threadRefs(data.detail))));
     else if (short != null && pushNote(data.text)) nodes.push(pushLine(data.text));
+    else if (short != null && sentNote(data.text)) nodes.push(sentLine(data.text, event.ticket_id));
     else if (short != null) nodes.push(h('div', { class: 'note', title: short === data.text ? null : data.text }, threadRefs(short)));
   } else if (event.kind === 'fresh') {
     // A Taskmaster's or a minion's fresh Claude session (#406, #937), with the handoff it starts from behind the toggle.
@@ -914,6 +915,7 @@ function drawEvent(event, scroll) {
   }
   if (event.kind === 'claude' && data.type === 'result') flushFolds();
   mergePushNotes(log);
+  foldSentNotes(log);
   renderTyping();
   if (scroll && event.kind === 'user_message' && data.author === me) releaseReply(); // only your own message ends the hold (T9)
   if (scroll && spoke && (followChat || replyHold)) holdReply(spoke);
@@ -1239,6 +1241,62 @@ setInterval(() => {
 /** @param {string} text */
 function pushLine(text) {
   return h('div', { class: 'note', 'data-push': text, 'data-count': '1' }, text);
+}
+
+/** A note's text with each server path and markdown link shown by name (#2846). */
+/** @param {string} text @param {number} ticketId */
+function noteNodes(text, ticketId) {
+  return noteParts(text).flatMap((p) => (typeof p === 'string' ? threadRefs(p) : [fileOrPageLink(p, ticketId)]));
+}
+
+/** @param {{ name: string, path?: string, href?: string }} p @param {number} ticketId */
+function fileOrPageLink({ name, path, href }, ticketId) {
+  // Another scheme's shared folder (where a sent file is copied) can't be read from this chat: its name alone.
+  const scheme = /\/projects\/(\d+)\/shared\/project\//.exec(path ?? '')?.[1];
+  if (scheme && Number(scheme) !== openView().ticket?.project_id) return h('span', { class: 'sent-file' }, name);
+  return h('a', { class: 'sent-file', href: href ?? fileHref(ticketId, /** @type {string} */ (path)) }, name);
+}
+
+/**
+ * A message this chat sent (#2846): one line, cut at a word, that opens to the text. One that reached nobody yet
+ * (the loop guard, a sealed minion) stays in full.
+ */
+/** @param {string} text @param {number} ticketId */
+function sentLine(text, ticketId) {
+  const sent = /** @type {NonNullable<ReturnType<typeof sentNote>>} */ (sentNote(text));
+  const { body, file } = sentText(text);
+  const attached = file ? [' ', fileOrPageLink({ name: baseName(file), path: file }, ticketId)] : [];
+  if (sent.held) return h('div', { class: 'note' }, ...noteNodes(body, ticketId), ...attached);
+  const line = h('span', { class: 'sent-line' }, ...noteNodes(body, ticketId));
+  cutLines.observe(line);
+  return h('details', { class: 'note sent', 'data-sent': JSON.stringify(sent) }, h('summary', {}, line, h('span', { class: 'sent-more', 'aria-hidden': 'true' }, '…'), ...attached));
+}
+
+// The closed line keeps whole words only (CSS line-clamp splits one to fit its dots), so the dots are ours.
+const cutLines = new ResizeObserver((entries) => {
+  for (const { target } of entries) target.classList.toggle('cut', target.scrollHeight > target.clientHeight + 1);
+});
+
+/** Sent messages in a row go under one line (#2846), by mergePushNotes' idea of a row. */
+/** @param {HTMLElement} log */
+function foldSentNotes(log) {
+  for (const el of /** @type {NodeListOf<HTMLElement>} */ (log.querySelectorAll('.note.sent'))) {
+    if (el.parentElement?.matches('.sent-list')) continue;
+    let prev = /** @type {HTMLElement | null} */ (el.previousElementSibling);
+    while (prev?.matches('.narration')) prev = /** @type {HTMLElement | null} */ (prev.previousElementSibling);
+    if (!prev?.matches('.note.sent, .note.sent-fold') || prev.dataset.session !== el.dataset.session) continue;
+    if (prev.matches('.sent')) {
+      const fold = h('details', { class: 'note sent-fold' }, h('summary', {}), h('div', { class: 'sent-list' }));
+      if (prev.dataset.session != null) fold.dataset.session = prev.dataset.session;
+      prev.before(fold);
+      /** @type {Element} */ (fold.lastElementChild).append(prev);
+      prev = fold;
+    }
+    const list = /** @type {Element} */ (prev.lastElementChild);
+    list.append(el);
+    const sent = [...list.children].map((c) => JSON.parse(/** @type {string} */ (/** @type {HTMLElement} */ (c).dataset.sent)));
+    /** @type {Element} */ (prev.firstElementChild).replaceChildren(...threadRefs(sentFoldLabel(sent)));
+  }
 }
 
 /**

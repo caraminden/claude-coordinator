@@ -98,6 +98,58 @@ export function pushNote(text) {
 }
 
 /**
+ * A note that says this chat sent a message (#2846), as who got it: a Taskmaster (by its scheme, '' for this one's) or a
+ * minion ("#12"). `held`: it reached nobody yet (the loop guard, a sealed minion), so it never folds. null for other notes.
+ */
+/** @param {string | null | undefined} text */
+export function sentNote(text) {
+  const m = /^(Sent|Left held mail for|Unsealed and sent to|Left for|Held by the loop guard: the message to) (?:the Taskmaster(?: of ([^:]+?))?(?: \([^)]*'s\))?:|(#\d+) )/.exec(text ?? '');
+  if (!m) return null;
+  return { who: m[3] ? 'minion' : 'taskmaster', name: m[3] ?? m[2] ?? '', held: m[1] === 'Left for' || m[1].startsWith('Held') };
+}
+
+/**
+ * A sent note's text in two parts: the message, and the file that went with it. The server stores only its first 200
+ * characters, so a cut one loses its last part-word (often half a path) here.
+ */
+/** @param {string} text */
+export function sentText(text) {
+  const [, body = text, file = null] = /^([\s\S]*?)\nWith a file, copied to (.+)$/.exec(text) ?? [];
+  return { body: body.replace(/(\s)\S*…$/, '$1…'), file };
+}
+
+/**
+ * Text with its server paths and markdown links picked out, each to show by name: strings, and { name, path } for a
+ * file or { name, href } for a page.
+ */
+/** @param {string} text @returns {(string | { name: string, path?: string, href?: string })[]} */
+export function noteParts(text) {
+  const parts = [];
+  let at = 0;
+  for (const m of text.matchAll(/\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w.:/~-])\/(?:home|Users|tmp)\/[^\s"'`()<>[\]]*[^\s"'`()<>[\].,:;!?…]/g)) {
+    const [all, label, target] = m;
+    const to = target ?? all;
+    // A web address is left as written: the chat links it itself, and shows where it goes.
+    if (label && !/^[#/]/.test(to)) continue;
+    parts.push(text.slice(at, m.index), to.startsWith('#') ? { name: label, href: to } : { name: label ?? /** @type {string} */ (to.split('/').filter(Boolean).pop()), path: to });
+    at = m.index + all.length;
+  }
+  parts.push(text.slice(at));
+  return parts.filter((p) => p !== '');
+}
+
+/** The one line over sent notes in a row: how many, and to whom. */
+/** @param {{ who: string, name: string }[]} sent */
+export function sentFoldLabel(sent) {
+  const to = [...new Set(sent.map((s) => (s.who === 'minion' ? s.name : s.name || 'this scheme')))];
+  const kinds = new Set(sent.map((s) => s.who));
+  const one = (/** @type {string} */ name) => (kinds.has('minion') ? name : name === 'this scheme' ? 'the Taskmaster' : `the Taskmaster of ${name}`);
+  if (kinds.size > 1) return `Sent ${sent.length} messages: ${[...new Set(sent.map((s) => (s.who === 'minion' ? s.name : s.name ? `the Taskmaster of ${s.name}` : 'the Taskmaster')))].join(', ')}`;
+  if (to.length === 1) return `Sent ${one(to[0])} ${sent.length} messages`;
+  return `Sent ${to.length} ${kinds.has('minion') ? 'minions' : 'Taskmasters'} a message: ${to.join(', ')}`;
+}
+
+/**
  * Back-to-back push notes show as one line with a count (#996). `run` is the line so far ({ text, count }) or null;
  * `text` is the next note. Returns the run after it and whether the note joined the line (true) or starts one (false).
  * Anything that isn't a push note (a message, the minion's words, another note) ends the run: pass `null` text.

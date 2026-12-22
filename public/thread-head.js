@@ -211,7 +211,7 @@ export function renderTicketHead() {
   // Sleep (#1636) took Leave's place (Cara, 2026-11-22, "Replace Leave with Sleep"); /leave itself stays for the Taskmaster's routing.
   if (!coord && t.status !== 'closed') actions.unshift(sleepButton(t));
   actions.unshift(ultraButton(t));
-  // Shown only while there's no progress line, which says it otherwise (#2859; thread.css), so what's queued is added here.
+  // The progress line says the state (#2859). Only the file viewer's chat on a phone, which has no room for that line, shows this label.
   const state = headState(t) + (t.queued ? ` · ${t.queued} queued` : '');
   // Titled too, since a narrow line may cut it short. While it works (its turn or the server, #727),
   // a cut-short state shows dots that count up instead of "Thi…".
@@ -262,7 +262,6 @@ export function renderTicketHead() {
   const sub = h(
     'div',
     { class: 'head-sub', hidden: phone && !menuOpen, 'data-open': !phone && menuFor === t.id ? '' : null, 'data-part': phone ? null : 'minion-menu', 'data-part-opener': phone ? 'minion-menu' : 'minion-more' },
-    phone ? '' : stateLabel,
     shipLine(t),
     coord ? '' : personNoteButton(t),
     coord ? '' : pinButton(t),
@@ -324,7 +323,7 @@ export function renderTicketHead() {
   );
   fitHead(el);
   stateFit?.disconnect();
-  if (working) stateFit?.observe(/** @type {Element} */ (el.querySelector('.head-state')));
+  if (working && phone) stateFit?.observe(/** @type {Element} */ (el.querySelector('.head-state')));
   if (had?.isConnected && document.activeElement !== had) had.focus({ preventScroll: true });
   renderTyping();
   syncHeldBrief();

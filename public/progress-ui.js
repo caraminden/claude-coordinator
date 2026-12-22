@@ -204,7 +204,24 @@ function looseWork(acts, running, onlyWork) {
   const body = [openView().turnNote ? stepNote(/** @type {string} */ (openView().turnNote)) : '', phaseRows(acts, running, onlyWork ? 'loose-work' : 'loose-other')];
   // With no plan it is all there is to show: one list, with nothing to open first (#2859).
   if (onlyWork) return h('div', { class: 'step loose only' }, body);
-  const el = h('details', { class: 'step loose', open: openView().ui.looseOpen || null }, h('summary', {}, h('span', { class: 'icon' }, '⋯'), h('span', { class: 'subject' }, 'Other work this turn')), body);
+  const el = h(
+    'details',
+    { class: 'step loose', open: openView().ui.looseOpen || null },
+    h(
+      'summary',
+      {},
+      h('span', { class: 'icon' }, '⋯'),
+      h('span', { class: 'subject' }, 'Other work this turn'),
+      h(
+        'span',
+        { class: 'recap' },
+        workPhases(acts, running)
+          .map((ph) => ph.text)
+          .join(' → '),
+      ),
+    ),
+    body,
+  );
   el.addEventListener('toggle', () => (openView().ui.looseOpen = el.open));
   return el;
 }
@@ -225,17 +242,12 @@ export function renderProgress() {
   // A new minion not parked on start_after reads as working while its first turn sets up, as its list row does (#696);
   // a Taskmaster that hasn't run yet is only waiting for a message.
   const running = (view.ticket.status === 'running' && !view.ticket.worker_wait) || (view.ticket.status === 'new' && !view.ticket.worker_wait?.machine && !view.ticket.parked_for && !view.ticket.start_hold && view.ticket.state !== 'parked' && !isCoordinator(view.ticket));
-  // A minion that has ever worked always has its line, the way into its time log (Josh, 2026-11-25: "Always show the line").
+  // Always shown (Josh, 2026-11-25: "Always show the line"), a chat that never ran included, so nothing moves when its first turn starts.
   const line = progressLine(p, running, view.sawInit && !isCoordinator(view.ticket));
   // One line (#551, Josh's pick): the step › what's happening now · steps done · time. While it waits on
   // something (#544: the land line, a heavy slot, the restart), the wait takes the "now" part and its time,
   // and its bar replaces the meter. A wait shows after the turn has ended too (outside, pending-deploy).
   const w = view.ticket.status !== 'closed' && view.ticket.wait;
-  if (!line && !w) {
-    progressEl.replaceChildren();
-    progressEl.hidden = true;
-    return;
-  }
   const live = running && initSeen();
   const { total, done, current } = stepInfo(p, running);
   const planned = total && (current || done < total);
@@ -249,10 +261,12 @@ export function renderProgress() {
   // While its turn runs, a wait takes the step's place.
   const step = server ? '' : view.ticket.worker_wait ? workerWaitLabel(view.ticket.worker_wait, view.ticket.start_now) : idle || alert ? headState(view.ticket) : w ? '' : view.ticket.starting ? 'Starting…' : live ? stepName(p, running) : stripped;
   // What the last turn came to, after an idle chat's state.
-  const rest = !idle || w || view.ticket.worker_wait || !stripped || stripped === 'Finished' || stripped === 'Waiting on you' || (p.turnFailed && view.ticket.status === 'error') ? '' : ` · ${stripped}`;
+  const rest = !idle || view.ticket.worker_wait || !stripped || stripped === 'Finished' || stripped === 'Waiting on you' || (p.turnFailed && view.ticket.status === 'error') ? '' : ` · ${stripped}`;
   const doing = !w && live ? nowDoing(view.turnActions, Date.now()) : '';
-  // A phone shows only the "now" part when there is one, so an alert there stands alone.
+  // On a phone an alert stands alone.
   const now = alert && narrow.matches ? '' : w ? waitNow(w) : doing;
+  // A phone gives the line to the running call, or to the wait a state only says there is (the words after it say which).
+  const nowFirst = !!now && (!!doing || (idle && (view.ticket.state === 'outside' || view.ticket.state === 'pending-deploy')));
   // The step count sits in its own chip, so a phone's cut-off text never hides it; the turn's action
   // count shows only when no plan is underway.
   const count = stripped !== line ? `${done}/${total}` : !planned && live && p.turnActions ? `${p.turnActions} action${p.turnActions === 1 ? '' : 's'}` : '';
@@ -263,7 +277,8 @@ export function renderProgress() {
   const stepClock = est && waitClock({ since: est.since, usual: est.usual, ended: est.ended }, `wait-time${waitLate(est) ? ' late' : ''}`);
   // The turn's clock is neither, so it gives way to them.
   const time = w ? waitClock(w, 'time wait-time of-wait') : est ? (narrow.matches ? '' : h('span', { class: 'time step-clocks', title: 'This step, then the whole plan' }, stepClock, ' · ', left)) : running && view.ticket.turnStartedAt ? waitClock({ since: view.ticket.turnStartedAt }, 'time wait-time') : '';
-  const clocks = est && narrow.matches ? h('p', { class: 'step-clocks' }, 'This step ', stepClock, ' · plan ', left) : '';
+  const inPlan = est && waitClock({ since: est.planSince, ended: est.ended }, 'wait-time in-plan');
+  const clocks = est ? h('p', { class: 'step-clocks' }, ...(narrow.matches ? ['This step ', stepClock, ' · plan ', inPlan, ' in, ', left] : ['Whole plan so far: ', inPlan])) : '';
   const queued = queuedCount(view.ticket);
 
   const bar = h(
@@ -283,16 +298,20 @@ export function renderProgress() {
     // No dot of its own: the title's dot just above says the same (Josh, 2026-11-13: "we've duplicated the dots").
     h(
       'span',
-      { class: 'text' },
-      server ? h('span', { class: 'stepname' }, h('b', { class: 'f-work' }, 'Server'), w ? '' : ' · shipping…') : step ? h('span', { class: 'stepname' }, step, rest && h('span', { class: 'rest' }, rest)) : '',
+      { class: `text${nowFirst ? ' now-first' : ''}` },
+      server
+        ? h('span', { class: 'stepname' }, h('b', { class: 'f-work' }, 'Server'), w ? '' : ' · shipping…')
+        : step
+          ? h('span', { class: 'stepname', title: view.ticket.status === 'closed' && view.ticket.closed_at ? `Dismissed ${/** @type {{ full: string }} */ (dismissedWhen(view.ticket.closed_at)).full}` : `${step}${rest}` }, step, rest && h('span', { class: 'rest' }, rest))
+          : '',
       (step || server) && now ? h('span', { class: 'arrow', 'aria-hidden': 'true' }, ' › ') : '',
       now ? h('span', { class: 'doing', 'data-doing': doing }, now) : '',
     ),
     // Beside the words, not in them, so a phone's cut-off line still shows it.
-    h('span', { class: 'ran' }, doing ? runningFor(view.turnActions, Date.now()) : ''),
+    h('span', { class: 'ran' }, doing && now ? runningFor(view.turnActions, Date.now()) : ''),
     queued ? h('span', { class: 'queued', title: queuedTitle(queued) }, `✉ ${queued}`) : '',
     time,
-    count ? h('span', { class: `count${count.includes('/') ? '' : ' acts'}`, title: count.includes('/') ? `${done} of ${total} steps done` : '' }, count) : '',
+    count ? h('span', { class: `count${running && isCoordinator(view.ticket) && !count.includes('/') ? ' acts' : ''}`, title: count.includes('/') ? `${done} of ${total} steps done` : '' }, count) : '',
     h('span', { class: 'chev' }, view.ui.open ? '▴' : '▾'),
   );
   // With no plan the meter keeps its room, hidden, so a plan arriving doesn't push the chat (rule 13); while it works, an
@@ -304,6 +323,8 @@ export function renderProgress() {
   const scrollTop = prevDetail?.scrollTop ?? 0;
   // The wait in full, its words uncut, with a landing's whole track above it.
   const waitLine = w ? h('div', { class: 'wait-line' }, waitTrack(w), h('p', { class: 'wait-full' }, waitNow(w, true), ' · ', waitClock(w))) : '';
+  // A heavy run's last lines come and go by themselves, so they show in the opened part, where they push no chat (#2859).
+  const tail = w && view.ui.open ? waitTail(view.ticket.id, w) : '';
   const req = view.turnRequest?.length ? turnRequestLine(view.turnRequest) : null;
   /** @type {HTMLElement | ''} */
   const request = req ? h('p', { class: 'request' }, h('span', { class: 'muted' }, running ? 'Working on ' : 'Last worked on '), `${req.lead}: `, h('q', {}, req.quote)) : '';
@@ -319,11 +340,11 @@ export function renderProgress() {
     if (cmds) cmds.dataset.sig = sig;
     const refocus = cmds !== old && old?.querySelector(':scope > summary') === document.activeElement;
     for (const c of [...detail.children]) if (c !== log && c !== cmds) c.remove();
-    detail.prepend(...[request, clocks, waitLine].filter(Boolean));
+    detail.prepend(...[request, clocks, waitLine, tail].filter(Boolean));
     if (cmds && cmds !== old) detail.append(cmds);
     if (refocus) /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (cmds)?.firstChild).focus({ preventScroll: true });
     for (const c of [...progressEl.children]) if (c !== detail) c.remove();
-    progressEl.prepend(...[bar, meter, w ? waitTail(view.ticket.id, w) : ''].filter(Boolean));
+    progressEl.prepend(bar, meter);
     if (detail.parentElement !== progressEl) progressEl.append(detail);
     progressEl.hidden = false;
     drawTimeLog();
@@ -359,6 +380,7 @@ export function renderProgress() {
       request,
       clocks,
       waitLine,
+      tail,
       section('Done', groups.completed),
       section(running && current ? 'Now' : 'Stopped at', groups.in_progress),
       section('Up next', groups.pending),
@@ -366,7 +388,7 @@ export function renderProgress() {
       !p.tasks.length && !loose.length ? h('p', { class: 'muted empty' }, 'Nothing has run yet.') : '',
     );
   }
-  progressEl.replaceChildren(bar, meter, w ? waitTail(view.ticket.id, w) : '', detail);
+  progressEl.replaceChildren(bar, meter, detail);
   if (detail) detail.scrollTop = scrollTop;
   progressEl.hidden = false;
 }

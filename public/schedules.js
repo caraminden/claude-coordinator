@@ -131,7 +131,10 @@ function runsOnField(s, key) {
     'select',
     { class: 'small', 'aria-label': key === 'model' ? 'Model' : 'Effort', onchange: (/** @type {Event} */ e) => save(s, { [key]: /** @type {HTMLSelectElement} */ (e.target).value || null }) },
     h('option', { value: '', selected: !own }, `The kit template’s (${name(def)})`),
-    [...new Set([...all, ...(own ? [own] : [])])].map((v) => h('option', { value: v, selected: v === own }, name(v))),
+    [...new Set([...all, ...(own ? [own] : [])])].map((v) => {
+      const noFable = view?.project?.fable_ok === 'off' && /fable/.test(v) && v !== own; // as the composer's picker
+      return h('option', { value: v, selected: v === own, disabled: noFable, title: noFable ? 'Fable is off in this scheme (Minion rules)' : null }, name(v));
+    }),
   );
 }
 

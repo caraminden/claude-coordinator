@@ -23,7 +23,7 @@ const STUB = pageStub(
   const chat = (id) => ({ id: 100 + id, project_id: id, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: now, created_at: now });
   window.needs = ['alpha', 'beta', 'gamma'];
   window.mine = { everywhere: { text: 'old' }, scheme: { text: '' } };
-  window.schedule = { id: 5, project_id: 1, name: 'Nightly', brief: 'Look.', when: 'daily', cron: '0 0 * * *', category: 'Ops', type: 'chore', paused: 0, next_run_at: now + 1e6, min_minions: 3, gate_scope: 'scheme', once: 0, runs: [], trigger_kind: null };
+  window.schedule = { id: 5, project_id: 1, name: 'Nightly', brief: 'Look.', when: 'daily', cron: '0 0 * * *', category: 'Ops', type: 'chore', model: null, effort: null, defaults: { model: 'claude-sonnet-5-6', effort: 'medium', from: 'table' }, paused: 0, next_run_at: now + 1e6, min_minions: 3, gate_scope: 'scheme', once: 0, runs: [], trigger_kind: null };
   window.skill = { kind: 'skill', name: 'own-skill', slug: 'own-skill', source: 'kit', trigger: 'when asked', what: 'Does a thing' };
   window.registry = { globalOwner: 2, keys: [{ key: 'area', label: 'Area', value_kind: 'enum', multi: false, status: 'active', reviewed: true, scope: 'scheme', created_by: 'cara', description: '', values: [{ value: 'ui', aliases: [], status: 'proposed', reviewed: false, created_by: 'josh', description: '' }] }] };
   const node = (key, number, col) => ({ key, id: number, number, project: 1, col, status: 'idle', state: null, title: 'Minion ' + number });

@@ -1,18 +1,17 @@
 // One minion's (or Taskmaster's) chat and state: what people, its Taskmaster and the minion itself
 // may do to it. Who may call each route is its `who` (src/http.ts).
 import { answerableCard, answerText } from '../card-answer.ts';
+import { choicesDoc, cleanQuestions, type SecretAsk, secretAsk, setWarning } from '../card-questions.ts';
 import { azureSpeech } from '../azure-speech.ts';
 import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../minion-budget.ts';
 import { parseSpend } from '../outside-spend.ts';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { handoffSetWarning } from '../brief-lint.ts';
 import { isAbsolute, join, sep } from 'node:path';
 import { cleanPluginPicks, lines } from '../approvals.ts';
 import { adminAskRefusal } from '../access.ts';
 import { APP_NAME } from '../appname.ts';
 import { AGENT_NAME, type Session } from '../auth.ts';
-import { choicesPage, commentMessage, optionImageProblem, pageTitle } from '../artifacts.ts';
+import { commentMessage } from '../artifacts.ts';
 import { cardLabel } from '../card-links.ts';
 import { cardTwin } from '../card-twins.ts';
 import { checkNeed } from '../needs.ts';
@@ -34,7 +33,7 @@ import { landArgs } from '../land.ts';
 import { checkHandoff, isShipOption, prepareHandoff, shipOnClick, startHandoff } from '../ship-handoff.ts';
 import { shipPrepKey, type ShipPrep } from '../waits-on.ts';
 import { holdHandoff, laneHandoff, triggerHandoff } from '../armed-handoff.ts';
-import { cleanStart, leftForPeople, resolveAfters, startPicked, type CardStart } from '../card-starts.ts';
+import { leftForPeople, startPicked } from '../card-starts.ts';
 import { reviewRefusal } from '../review-gate.ts';
 import { criticRefusal } from '../critic-gate.ts';
 import { parseLearned, queueLesson, touchedFiles } from '../ship-lessons.ts';
@@ -49,7 +48,7 @@ import { sendIdOf, sendOnce } from '../send-ids.ts';
 import { SIDE_MAX_CHARS } from '../side-ask.ts';
 import { chatCommands } from '../slash-commands.ts';
 import { afterAllWrites, buildNumber, HttpError, isRecord, json, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView } from '../http.ts';
-import { SECRET_ENV_PREFIX, secretName, secretValue, type SecretScope } from '../secrets.ts';
+import { SECRET_ENV_PREFIX, secretValue } from '../secrets.ts';
 import { fileUploadsDir, messageFiles, resolveTicketFile, saveImages, ticketRoots } from './files.ts';
 import { deciding, postPlan } from '../plan-cards.ts';
 
@@ -200,143 +199,6 @@ const hasGithub = (app: App, uid: number) => {
 
 /** The setting holding the last deploy report that failed (server.ts shows it in the ship line). */
 export const DEPLOY_FAILURE = 'deploy-failure';
-
-// A label Claude ended with "(Recommended)" (or "(rec.)") itself; the card adds those words to the flagged option.
-const SAYS_RECOMMENDED = /\s*\((recommended|rec\.?)\)\s*$/i;
-// A description that opens with "Recommended." flags its option when none is flagged (#481); the words go, the card shows them.
-const DESCRIBED_RECOMMENDED = /^\s*recommended(?:\s*[.:;,!\u2013\u2014-]+\s*|\s*$)/i;
-
-interface SecretAsk {
-  name: string;
-  scope: SecretScope;
-  why?: string;
-}
-
-/** A question card's option as stored, once cleanQuestions has checked it. */
-interface CardOption {
-  label: string;
-  description?: string;
-  image?: string;
-  recommended?: true;
-  /** A pick starts this minion with no turn (#2050, src/card-starts.ts). */
-  start?: CardStart;
-}
-/** A question card's question as stored. */
-interface CardQuestion {
-  question: string;
-  header?: string;
-  multiSelect: boolean;
-  options: CardOption[];
-}
-/** An option or a question as the ask sends it, before the checks. */
-interface RawOption {
-  label?: unknown;
-  description?: unknown;
-  image?: unknown;
-  recommended?: unknown;
-  start?: unknown;
-}
-interface RawQuestion {
-  question?: unknown;
-  header?: unknown;
-  multiSelect?: unknown;
-  options?: unknown;
-}
-
-/** A secret card's ask (#838): the name it saves under, whose it is (the answerer's own unless "scheme"), and why. */
-function secretAsk(v: unknown): SecretAsk {
-  if (!v || typeof v !== 'object') throw new HttpError(400, 'secret must be an object with a name');
-  const raw: { scope?: unknown; name?: unknown; why?: unknown } = v;
-  const scope = oneOf(raw.scope ?? 'person', ['person', 'scheme'], 'secret.scope') as SecretScope;
-  return { name: secretName(raw.name), scope, ...(raw.why ? { why: str(raw.why, 'secret.why', 300) } : {}) };
-}
-
-/**
- * A question card from Claude: 1 to 4 questions, each with 2 to 6 options, one of them recommended
- * (any number on a pick-any question), so people always see what Claude would pick. An option's
- * image must be a picture or video the ticket may show, so a card can't reach files outside its folders.
- */
-/** The shells a command block on a card (or in a reply) is tagged with: the Citadel-wide "Commands people run" rule. */
-const SHELL_TAGS = ['powershell', 'powershell-admin', 'wsl', 'fish', 'bash', 'cmd'];
-/** Whether a card's text opens a fenced block with no tag. A block closes on a bare fence at least as long as its opener, so fences inside a longer one (````md around ```bash) are its text. */
-export function untaggedFence(text: string): boolean {
-  let open = 0;
-  for (const line of text.split('\n')) {
-    const m = /^\s*(`{3,})(.*)$/.exec(line);
-    if (!m) continue;
-    if (!open) {
-      if (!m[2].trim()) return true;
-      open = m[1].length;
-    } else if (m[1].length >= open && !m[2].trim()) open = 0;
-  }
-  return false;
-}
-
-async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw: unknown) {
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 4) throw new HttpError(400, 'questions must be a list of 1 to 4 questions');
-  const questions = raw.map((q: RawQuestion, i: number) => {
-    const n = `Question ${i + 1}`;
-    if (!q || typeof q !== 'object') throw new HttpError(400, `${n} must be an object`);
-    if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 6) throw new HttpError(400, `${n} needs 2 to 6 options`);
-    const flagged = q.options.some((o: RawOption | null | undefined) => o?.recommended === true || o?.recommended === 'true');
-    const options = q.options.map((o: RawOption | null | undefined, j: number): CardOption => {
-      const says = typeof o?.label === 'string' && SAYS_RECOMMENDED.test(o.label);
-      const described = !flagged && typeof o?.description === 'string' && DESCRIBED_RECOMMENDED.test(o.description);
-      const description = described ? (o!.description as string).replace(DESCRIBED_RECOMMENDED, '') : o?.description;
-      return {
-        label: str(says ? (o!.label as string).replace(SAYS_RECOMMENDED, '') : o?.label, `${n} option ${j + 1} label`, 80),
-        ...(description ? { description: str(description, `${n} option ${j + 1} description`, 300) } : {}),
-        ...(o?.image ? { image: str(o.image, `${n} option ${j + 1} image`, 1000) } : {}),
-        ...(o?.recommended === true || o?.recommended === 'true' || says || described ? { recommended: true } : {}),
-        ...(o?.start != null ? { start: o.start as CardStart } : {}),
-      };
-    });
-    if (new Set(options.map((o) => o.label)).size !== options.length) throw new HttpError(400, `${n} has duplicate option labels`);
-    const recommended = options.filter((o) => o.recommended).length;
-    if (!recommended) throw new HttpError(400, `${n} needs a recommended option: set "recommended": true on the one you would pick (exactly one; any number on a multiSelect question)`);
-    if (recommended > 1 && q.multiSelect !== true) throw new HttpError(400, `${n} recommends ${recommended} options; mark just one`);
-    const question = str(q.question, n, 500);
-    const untagged = [question, ...options.map((o) => o.description ?? '')].some(untaggedFence);
-    if (untagged)
-      throw new HttpError(
-        400,
-        `${n} has a code block with no tag. A command people run goes in a fenced block tagged with where it runs (${SHELL_TAGS.map((t) => '```' + t).join(', ')}): the card draws it with that header and a Copy button, as a reply does, and every value in it is filled in, no <placeholder> but a secret. Tag anything else \`\`\`text`,
-      );
-    return {
-      question,
-      ...(q.header ? { header: str(q.header, `${n} header`, 24) } : {}),
-      multiSelect: q.multiSelect === true,
-      options,
-    };
-  });
-  for (const [i, q] of questions.entries()) {
-    for (const [j, o] of q.options.entries()) {
-      // Checked here, not in the map above: it reads the file system (#2050).
-      if (o.start) o.start = await cleanStart(app, ticket.project_id, o.start, `Question ${i + 1} option ${j + 1}`);
-      const problem = o.image && (await optionImageProblem(o.image, ticket.cwd, ticketRoots(app, ticket)));
-      if (problem) throw new HttpError(400, `Question ${i + 1} option ${j + 1} image ${problem}`);
-    }
-  }
-  resolveAfters(questions);
-  return questions;
-}
-
-/** The handoff-set check (src/brief-lint.ts) on a card's start options: their handoffs read once cleanStart has placed them in the shared folder. */
-async function setWarning(questions: { options: { start?: CardStart }[] }[]): Promise<string | null> {
-  const paths = [...new Set(questions.flatMap((q) => q.options.flatMap((o) => (o.start ? [o.start.handoff] : []))))];
-  if (paths.length < 2) return null;
-  const files = await Promise.all(paths.map(async (path) => ({ path, text: await readFile(path, 'utf8').catch(() => '') })));
-  return handoffSetWarning(files);
-}
-
-/** The page a choices card opens (#804): a mock kit page with pick bars in the minion's folders, whose Send dock answers the card. */
-async function choicesDoc(app: App, ticket: Ticket | TicketView, raw: unknown): Promise<{ path: string; title: string }> {
-  const found = await resolveTicketFile(app, ticket, str(raw, 'doc', 1000));
-  if (found?.type.kind !== 'html') throw new HttpError(400, 'doc must be an HTML page in your working directory or shared folder');
-  const html = await readFile(found.file, 'utf8');
-  if (!choicesPage(html)) throw new HttpError(400, 'doc must be a mock kit page with pick bars (it loads mockkit.js and calls mock.picks or mock.boards): its Send dock is what answers the card (citadel:docs-and-mocks skill)');
-  return { path: found.abs, title: pageTitle(html, found.abs) };
-}
 
 /** The minion a close's `into` names, where the closing one's ask moved; refused before anything closes. */
 function movedInto(app: App, ticket: Ticket | TicketView, body: Record<string, unknown>): Ticket | null {

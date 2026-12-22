@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { Auth } from '../src/auth.ts';
 import { Store } from '../src/db.ts';
 import { closeSelfResult, handOffResult } from '../src/mcp.ts';
-import { untaggedFence } from '../src/routes/tickets.ts';
+import { untaggedFence } from '../src/card-questions.ts';
 import { bootServer, PASSWORD, SECRET, tempRoot, type Booted } from './helpers.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
 

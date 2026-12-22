@@ -250,12 +250,10 @@ export class GithubLink {
     return { login: u.login, id: u.id, name: u.name };
   }
 
-  /** The account page's view of this person's link, checking it with GitHub now and then. */
-  async status(uid: number) {
-    const error = this.errors.get(uid) ?? null;
-    this.errors.delete(uid);
+  /** Ask GitHub whether it still takes this person's link, unless asked in the last `every` ms; one it refuses is marked failed. */
+  async check(uid: number, every = CHECK_MS) {
     const c = this.creds.get<GithubMeta>(uid, 'github');
-    if (c?.secret && !c.failed && Date.now() - (this.checked.get(uid) ?? 0) > CHECK_MS) {
+    if (c?.secret && !c.failed && Date.now() - (this.checked.get(uid) ?? 0) >= every) {
       try {
         if (!(await this.user(c.secret))) this.creds.fail(uid, 'github');
         this.checked.set(uid, Date.now());
@@ -263,6 +261,13 @@ export class GithubLink {
         // GitHub unreachable: say nothing either way.
       }
     }
+  }
+
+  /** The account page's view of this person's link, checking it with GitHub now and then. */
+  async status(uid: number) {
+    const error = this.errors.get(uid) ?? null;
+    this.errors.delete(uid);
+    await this.check(uid);
     const now = this.creds.get<GithubMeta>(uid, 'github');
     return {
       configured: this.configured,

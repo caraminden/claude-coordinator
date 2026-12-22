@@ -1,6 +1,6 @@
 # Kit files sync themselves
 
-Status: accepted, 2026-11-19 (#1100, option C of #601's spec on top of option A; evidence in the shared folder's
+Status: accepted, 2026-11-19; syncs ship without a card since 2026-12-22 (#2833) (#1100, option C of #601's spec on top of option A; evidence in the shared folder's
 `reports/scheme-onboarding-review-2026-11.md`, section 3).
 
 Every scheme copies four of the kit's scheme-setup templates: `land.sh` byte for byte, and `guard.sh`, `pre-push` and
@@ -21,17 +21,22 @@ The server makes the syncs itself (`src/kit-sync.ts`), with no minion turns:
   copy, else the closest by lines (a tie goes to the older one, so an unplaceable kit change shows as a conflict). A merge
   that gives back the scheme's file is nothing to do, so no skip list is needed; a conflict makes no branch for that
   scheme and leaves held mail for its Taskmaster. Schemes with no `tools/land.sh` (they ship by pull request) are listed
-  on the card only.
+  in the round's line in Citadel's chat only.
 - **The check.** In a worktree of its own (`projects/<n>/kit-sync`, branch `kit-sync/<kit short>`, not `land/…`, which
   land.sh uses for CI scratch): `bash -n tools/land.sh`, `tools/guard.sh --self-test` when guard.sh changed, then the
   scheme's `SMOKE_CMD`, else its `CHECK`, as a host job. The quick check, not the full one: land.sh runs CHECK and CI
   again on the ship, and FuckSpamTexts' CHECK is a full gradle build. A red check leaves held mail with the tail for that
   scheme's Taskmaster.
-- **One go on Citadel's side.** Josh, 2026-11-19, on the card asking one go or one per scheme: "One go on Citadel's side",
-  and "If you can, do it on citadels side, but if you cant (like genesis tree) then send a message to the taskmaster".
-  One ship card in Citadel's Taskmaster chat lists every scheme behind; the server answers it itself (like a machine
-  job's go card, not an approval, which a turn's end expires). Ship it ships each green scheme through its own
-  `tools/land.sh`, one after another, pushed as the person who clicked (their GitHub link, as a minion's land is, #911).
+- **They ship by themselves, on a standing go** (#2833). Cara, 2026-12-22, right after answering "Ship it" on a kit sync
+  card: "Can we just auto ship the kit syncs? im never going to say no". Once a round's checks ended, each green scheme
+  ships through its own `tools/land.sh`, one after another, pushed as the person who gave that go (their GitHub link, as a
+  minion's land is, #911). `STANDING_GO` in `src/kit-sync.ts` is the one place that names them. Citadel's Taskmaster chat
+  gets one line per round: which schemes ship, and which don't and why. This replaces Josh's pick of 2026-11-19, "One go on
+  Citadel's side"; the rest of that answer holds: "If you can, do it on citadels side, but if you cant (like genesis tree)
+  then send a message to the taskmaster".
+- **When that login doesn't work** (unlinked, refused by GitHub, the account off), nothing is pushed as anyone else:
+  Citadel's Taskmaster chat is told, and one ship card there asks, pushed as whoever answers. It is asked again before each
+  ship, so a link that breaks mid-round puts what is left on that card, and one that works again settles the card and ships.
 - **Where that login can't push** (Genesis Tree pushes to awlego's repo, Genesis Tree #15), checked first with GitHub's
   `permissions.push`: that scheme's Taskmaster gets held mail and the scheme gets a ship card of its own, which any of
   its members answers, pushed as them.
@@ -44,7 +49,7 @@ The server makes the syncs itself (`src/kit-sync.ts`), with no minion turns:
   case it holds the fix. All ship on the go already given, at most 3 times,
   with at most 6 CI checks of main (12 local ones); past that a person gets a card. A card recommends Try again only
   when something changed or the cause passes by itself (room on the runners, GitHub down).
-- deploy.sh's drift step now says "sync waiting on your go" and asks for no minions.
+- deploy.sh's drift step says the server syncs and ships them by itself, and asks for no minions.
 
 ## Not done
 

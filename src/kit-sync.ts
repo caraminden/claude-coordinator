@@ -2,8 +2,9 @@
  * Kit files sync themselves (#1100, option C of #601's spec on top of option A). Every scheme copies four of the kit's
  * scheme-setup templates (and, where it uses the CI store, the ci-store skill's scripts): land.sh byte for byte, and guard.sh, pre-push and ponytail.md adapted to the scheme (its
  * protected branch names, ponytail's paths and "In this repo" section). When a deploy changes one, the server makes the
- * sync itself in each scheme whose copy is behind, runs that scheme's quick check on it, and posts one ship card in
- * Citadel's Taskmaster chat; its go ships every green one through that scheme's own tools/land.sh. No sync minions.
+ * sync itself in each scheme whose copy is behind, runs that scheme's quick check on it, and ships every green one through
+ * that scheme's own tools/land.sh on a standing go (STANDING_GO, #2833), with one line in Citadel's Taskmaster chat. A ship
+ * card asks there only while that person's GitHub link doesn't work. No sync minions.
  *
  * The sync is a 3-way merge, so a scheme's own edits survive: the base is the kit version the scheme's copy came from
  * (a `Kit-Sync: <kit commit>` trailer on the last commit that touched it, which every sync writes; before the first
@@ -16,6 +17,8 @@ import { access, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { User } from './db.ts';
+import type { GithubLink } from './github-link.ts';
 import type { HostJobs } from './host-job.ts';
 import { outputTail } from './land.ts';
 import { repoSlug } from './repo-slug.ts';
@@ -292,7 +295,9 @@ export interface SchemeSync {
   /** The sync's commit, on branch `kit-sync/<kit short>` in the worktree projects/<n>/kit-sync. */
   commit?: string;
   /** Who said ship it: their GitHub login pushes. */
-  by?: { id: number; name: string };
+  by?: Person;
+  /** `by` is the standing go's (#2833), not someone's answer to a card. */
+  standing?: true;
   /** Its own card, when the go's login couldn't push to it. */
   card?: Card;
   /** Its Taskmaster was mailed about an 'elsewhere' card; carried to the next round while that card is open, so it hears once (#2568). */
@@ -308,6 +313,10 @@ export interface SchemeSync {
   /** Ships kit sync started by itself after a passing failure (#2538), since the last person's go; `at` the next one's time. */
   retry?: { n: number; at: number };
 }
+export interface Person {
+  id: number;
+  name: string;
+}
 export interface Card {
   ticket: number;
   question: string;
@@ -317,11 +326,11 @@ export interface Round {
   blobs: Record<string, string | null>;
   at: number;
   schemes: SchemeSync[];
-  /** Citadel's card, once every check ended and one is green. */
+  /** Citadel's card, when every check ended, one is green and there is no standing go to ship it on. */
   card?: Card;
   /** A person answered Citadel's card, so a later pause (#2665) leaves it as they answered it. */
   answered?: true;
-  /** With nothing green, Citadel's chat was told where each stands instead. */
+  /** Citadel's chat was told where each stands: what ships by itself, or that nothing is green. */
   told?: true;
 }
 export interface KitSyncState {
@@ -347,6 +356,8 @@ export interface KitSyncDeps {
   home(): number | null;
   /** A scheme's Taskmaster chat (made if it has none yet). */
   chat(project: number): Promise<number | null>;
+  /** The standing go (#2833), or why its login can't push now. Without one, a card asks. */
+  go?(): Promise<Person | { broken: string }>;
   /** The environment for a job: the host's, plus that person's GitHub login when one is given. */
   env(person: number | null): Record<string, string>;
   /** Whether that environment's GitHub login can push to the repo whose origin is `repo`'s. */
@@ -390,7 +401,22 @@ export const NOT_NOW = 'Not now';
 export const TRY_AGAIN = 'Try again';
 
 /**
- * The pre-card check: syntax, the guard's self-test when it changed, then the scheme's own tools/land-test.sh when land.sh changed (KIT_SYNC_LAND, if it has one), then the scheme's quick check (its SMOKE_CMD, else
+ * The standing go every kit sync ships on, pushed as this person (#2833). Its one home: to hand it to another member, change
+ * the login and quote their words.
+ */
+export const STANDING_GO = { login: 'cara', said: 'Cara, 2026-12-22: "Can we just auto ship the kit syncs? im never going to say no"' };
+
+/** STANDING_GO's person, or why nothing can be pushed as them now: their link is asked of GitHub, never another login's. */
+export async function standingGo(users: User[], link: Pick<GithubLink, 'check' | 'token' | 'login'>): Promise<Person | { broken: string }> {
+  const person = users.find((u) => u.login === STANDING_GO.login);
+  if (!person || person.disabled_at) return { broken: `${STANDING_GO.login}'s account is off or gone` };
+  await link.check(person.id, 0);
+  if (link.token(person)) return { id: person.id, name: person.name };
+  return { broken: link.login(person.id) ? `${person.name}'s GitHub link stopped working` : `${person.name} hasn't linked GitHub` };
+}
+
+/**
+ * The check before a ship: syntax, the guard's self-test when it changed, then the scheme's own tools/land-test.sh when land.sh changed (KIT_SYNC_LAND, if it has one), then the scheme's quick check (its SMOKE_CMD, else
  * its CHECK, land.sh's default when land.local.sh sets neither), in a fresh worktree, so packages are installed first.
  * KIT_SYNC_CMD, when set, is the command instead: the one a failed ship's land.sh ran, rerun on main (#2476).
  */
@@ -670,7 +696,7 @@ export class KitSync {
     return true;
   }
 
-  /** Move checks and ships on, post the card once every check ended, and start the next ship in line. */
+  /** Move checks and ships on, release what passed once every check ended, and start the next ship in line. */
   private async advance(s: KitSyncState) {
     const round = s.round!;
     let changed = false;
@@ -772,18 +798,18 @@ export class KitSync {
       round.card = undefined;
       round.told = true;
     }
-    if (round.schemes.every((x) => x.state !== 'checking') && !round.card && round.schemes.some((x) => x.state === 'green')) {
-      const home = this.d.home();
-      const chat = home === null ? null : await this.d.chat(home);
-      if (chat) {
-        round.card = { ticket: chat, question: this.d.postCard(chat, { questions: [cardQuestion(round)], kind: 'merge', kitSync: round.kit }) };
+    changed = (await this.lapsed(round)) || changed;
+    if (round.schemes.every((x) => x.state !== 'checking') && !round.answered && round.schemes.some((x) => x.state === 'green')) {
+      // Saved before the first ship starts, so a restart finds what was queued and told, and does neither again.
+      if (await this.release(round)) {
+        this.d.save(s);
         changed = true;
       }
     } else if (round.schemes.every((x) => x.state !== 'checking') && !round.card && !round.schemes.every((x) => x.state === 'none' || x.state === 'dropped') && !round.told) {
       // Nothing green: no card, one line in Citadel's chat saying where each stands.
       const home = this.d.home();
       const chat = home === null ? null : await this.d.chat(home);
-      if (chat) this.d.note(chat, `${cardQuestion(round).question}\nNothing is ready to ship, so there is no card.`);
+      if (chat) this.d.note(chat, `Kit sync: the kit's shared scheme files changed, and nothing is ready to ship. ${await this.notShipping(round)}`);
       round.told = true;
       changed = true;
     }
@@ -797,19 +823,81 @@ export class KitSync {
     if (changed) this.d.save(s);
   }
 
+  /** Where the schemes that don't ship stand, for a line in Citadel's chat; paused ones are in no round, so they are named here. */
+  private async notShipping(round: Round): Promise<string> {
+    const held = this.held();
+    const home = this.d.home();
+    const paused = (
+      await schemeRepos(
+        this.d.projectsDir,
+        [...held].filter((id) => id !== home),
+      )
+    ).map((r) => r.project);
+    const names = this.d.projects().filter((p) => paused.includes(p.id));
+    return [...standings(round), ...(names.length ? [`Paused, so left out: ${names.map((p) => p.name).join(', ')}.`] : [])].join(' ');
+  }
+
+  /**
+   * Every check ended and some passed (#2833): on the standing go they are queued, those its login can't push to get their own
+   * card, and Citadel's chat gets one line. A card still unanswered, from before the standing go or while its link was broken,
+   * settles. With no go to ship on, that card asks. Returns whether anything changed.
+   */
+  private async release(round: Round): Promise<boolean> {
+    const home = this.d.home();
+    const chat = home === null ? null : await this.d.chat(home);
+    if (!chat) return false;
+    const go = await this.d.go?.();
+    if (!go || 'broken' in go) {
+      if (round.card) return false;
+      if (go) this.d.note(chat, `Kit sync: ${go.broken}, so the kit syncs can't ship by themselves and a card asks instead. They ship by themselves again once it is linked in Settings → Your account.`);
+      round.card = { ticket: chat, question: this.d.postCard(chat, { questions: [cardQuestion(round, go?.broken)], kind: 'merge', kitSync: round.kit }) };
+      return true;
+    }
+    const green = round.schemes.filter((x) => x.state === 'green');
+    const env = this.d.env(go.id);
+    const can = await Promise.all(green.map((x) => this.d.canPush(x.repo, env)));
+    if (round.card) this.d.settle(round.card, `Ships by itself, pushed as ${go.name}: kit syncs no longer wait for a go (${STANDING_GO.said})`);
+    round.card = undefined;
+    for (const x of green) Object.assign(x, { state: 'queued', by: go, standing: true, retry: undefined });
+    const theirs = green.filter((_x, i) => !can[i]);
+    for (const x of theirs) await this.elsewhere(round, x);
+    const ships = green.filter((x) => x.state === 'queued').map((x) => x.name);
+    const lines = [
+      ships.length ? `Shipping by themselves, one after another, pushed as ${go.name}: ${ships.join(', ')}.` : 'Nothing ships from here.',
+      theirs.length ? `Waiting on a card in the scheme's own chat, as ${go.name}'s GitHub login can't push there: ${theirs.map((x) => x.name).join(', ')}.` : '',
+      await this.notShipping(round),
+    ];
+    this.d.note(chat, `Kit sync: the kit's shared scheme files changed. ${lines.filter(Boolean).join(' ')}`);
+    round.told = true;
+    return true;
+  }
+
+  /** The standing go's link broke mid-round (#2833): what it hasn't shipped yet goes back to ready, for a card to ask. */
+  private async lapsed(round: Round): Promise<boolean> {
+    if (round.schemes.some((x) => x.state === 'shipping')) return false;
+    const queued = round.schemes.filter((x) => x.state === 'queued' && x.standing);
+    if (!queued.length) return false;
+    const go = await this.d.go?.();
+    if (go && !('broken' in go)) return false;
+    for (const x of queued) Object.assign(x, { state: 'green', by: undefined, standing: undefined });
+    return true;
+  }
+
   /**
    * A ship's end: shipped, or failed with a card where its go was given (#2378), saying what broke when known (#2476). The
    * card recommends Try again only when another try can pass as things stand (`canPass`, #2824).
    */
   private async shipEnded(round: Round, x: SchemeSync, code: number, tail: string, why?: string, canPass = false) {
     x.state = code === 0 ? 'shipped' : 'failed';
+    // On the standing go the round's one line said it ships (#2833): only one whose trouble was told gets a line that it's over.
+    const quiet = x.standing && code === 0 && !x.wait && !x.retry;
     x.wait = undefined;
     x.retry = undefined;
     const home = this.d.home();
     const homeChat = home === null ? null : await this.d.chat(home);
     const line = x.state === 'shipped' ? `Kit sync: ${x.name} shipped ${list(x.files)}, pushed as ${x.by?.name}.` : `Kit sync: ${x.name}'s ship failed (land.sh exit ${code}${code === 75 ? ': CI gave no verdict' : ''}).${why ? ` ${why}` : ''}`;
-    if (homeChat) this.d.note(homeChat, line);
-    if (x.card) this.d.note(x.card.ticket, line);
+    if (homeChat && !quiet) this.d.note(homeChat, line);
+    if (x.card && !quiet) this.d.note(x.card.ticket, line);
     const chat = await this.d.chat(x.project);
     // A Try again where the go was given (#2378): the scheme's own card's chat, else Citadel's.
     const at = x.card?.ticket ?? homeChat;
@@ -1042,25 +1130,27 @@ export class KitSync {
     return !!(await tryGit(x.repo, ['log', '-1', '--format=%H', since, '-E', `--grep=^${TRAILER}: ${round.kit}$`, 'HEAD']))?.trim();
   }
 
+  /** The go's login can't push to this scheme: a card of its own asks its members. */
+  private async elsewhere(round: Round, x: SchemeSync) {
+    x.state = 'elsewhere';
+    const chat = await this.d.chat(x.project);
+    if (!chat) return;
+    // Its own card's go couldn't push either: the card goes up again for a member whose login can.
+    if (x.card) this.d.note(chat, `Kit sync: ${x.by!.name}'s GitHub login can't push to this repo either, so nothing shipped. The card is up again for a member whose login can.`);
+    else if (!x.told) {
+      x.told = true;
+      this.d.mail(
+        chat,
+        `Kit sync (kit ${short(round.kit)}): the sync of ${list(x.files)} is ready and its check passed. Citadel's go (${x.by!.name}) couldn't push to this repo, so it waits on this scheme's own card: any member can ship it, and the push goes out as them. Nothing for you to do but point a member at it. Newer kit changes replace that card with one for the newest kit; you won't be mailed again until it ships or is dropped.`,
+      );
+    }
+    x.card = { ticket: chat, question: this.d.postCard(chat, { questions: [schemeQuestion(round, x)], kind: 'merge', kitSync: round.kit }) };
+  }
+
   /** Start one scheme's ship as the person who said go, or hand it to its own card when their login can't push there. */
   private async ship(round: Round, x: SchemeSync) {
     const env = this.d.env(x.by!.id);
-    if (!(await this.d.canPush(x.repo, env))) {
-      x.state = 'elsewhere';
-      const chat = await this.d.chat(x.project);
-      if (!chat) return;
-      // Its own card's go couldn't push either: the card goes up again for a member whose login can.
-      if (x.card) this.d.note(chat, `Kit sync: ${x.by!.name}'s GitHub login can't push to this repo either, so nothing shipped. The card is up again for a member whose login can.`);
-      else if (!x.told) {
-        x.told = true;
-        this.d.mail(
-          chat,
-          `Kit sync (kit ${short(round.kit)}): the sync of ${list(x.files)} is ready and its check passed. Citadel's go (${x.by!.name}) couldn't push to this repo, so it waits on this scheme's own card: any member can ship it, and the push goes out as them. Nothing for you to do but point a member at it. Newer kit changes replace that card with one for the newest kit; you won't be mailed again until it ships or is dropped.`,
-        );
-      }
-      x.card = { ticket: chat, question: this.d.postCard(chat, { questions: [schemeQuestion(round, x)], kind: 'merge', kitSync: round.kit }) };
-      return;
-    }
+    if (!(await this.d.canPush(x.repo, env))) return this.elsewhere(round, x);
     x.state = 'shipping';
     this.d.jobs.start({
       dir: this.jobDir(x.project, 'ship'),
@@ -1077,7 +1167,7 @@ export class KitSync {
    * A person's answer to a kit sync card (Citadel's, or a scheme's own): Ship it queues every green scheme on it, Not now
    * drops their branches. Returns the line for the chat, or throws when the card is no longer live.
    */
-  decide(card: Card, choice: string, by: { id: number; name: string }): Promise<string> {
+  decide(card: Card, choice: string, by: Person): Promise<string> {
     return this.serial(async () => {
       const s = this.d.load();
       const round = s?.round;
@@ -1090,7 +1180,7 @@ export class KitSync {
       if (!mine.length && paused.length) throw new Error(`Kit sync is paused for ${list(paused.map((x) => x.name))}, so nothing ships`);
       if (!round || !mine.length) throw new Error('This kit sync is no longer waiting: a newer kit change replaced it, or it already shipped');
       for (const x of mine) {
-        if (choice === SHIP || choice === TRY_AGAIN) Object.assign(x, { state: 'queued', by, retry: undefined });
+        if (choice === SHIP || choice === TRY_AGAIN) Object.assign(x, { state: 'queued', by, standing: undefined, retry: undefined });
         else {
           x.state = 'dropped';
           await this.drop(x);
@@ -1113,7 +1203,7 @@ function list(items: string[]): string {
   return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
-// Where each scheme stands, as the card groups them (people read it: no paths or hashes).
+// Where each scheme stands, as the card and the round's line group them (people read it: no paths or hashes).
 const STANDING: [SchemeState, string][] = [
   ['green', 'Ready'],
   ['red', 'Check failed (its Taskmaster has the output)'],
@@ -1122,15 +1212,19 @@ const STANDING: [SchemeState, string][] = [
   ['failed', 'The sync could not be made (see the server log)'],
 ];
 
-/** Citadel's card: every scheme that is behind and where it stands. */
-export function cardQuestion(round: Round) {
-  const groups = STANDING.map(([state, label]) => [label, round.schemes.filter((x) => x.state === state).map((x) => x.name)] as const)
+/** Each group of schemes in one sentence. A failed one with a commit is a failed ship, which has its own line and card. */
+function standings(round: Round): string[] {
+  return STANDING.map(([state, label]) => [label, round.schemes.filter((x) => x.state === state && !(state === 'failed' && x.commit)).map((x) => x.name)] as const)
     .filter(([, names]) => names.length)
     .map(([label, names]) => `${label}: ${names.join(', ')}.`);
+}
+
+/** Citadel's card: every scheme that is behind and where it stands. `broken`: why the standing go can't ship them (#2833). */
+export function cardQuestion(round: Round, broken?: string) {
   const green = round.schemes.filter((x) => x.state === 'green').length;
   return {
     header: 'Kit sync',
-    question: `The kit's shared scheme files changed. The server merged the change into every scheme that was behind, keeping each one's own edits, and ran its quick check. ${groups.join(' ')} Ship the ${green} ready one${green === 1 ? '' : 's'}, pushed as you?`,
+    question: `The kit's shared scheme files changed. The server merged the change into every scheme that was behind, keeping each one's own edits, and ran its quick check. ${broken ? `These ship by themselves as a rule, but ${broken}. ` : ''}${standings(round).join(' ')} Ship the ${green} ready one${green === 1 ? '' : 's'}, pushed as you?`,
     options: [
       { label: SHIP, description: "Ships each ready scheme through its own land script, one after another; one you can't push to gets a card of its own", recommended: true },
       { label: NOT_NOW, description: 'Drops the sync branches; the next kit change makes new ones' },

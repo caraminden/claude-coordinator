@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { until } from './wait.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import type { CiRun, KitCi } from '../src/kit-sync-ci.ts';
-import { type KitSyncDeps, type KitSyncState, byHandNote, CHECK_SCRIPT, dupCaseLabels, failedCheck, KIT_FILES, lineDistance, merge3, pickBase, planScheme, schemeRepos, templateHistory, TRAILER, whatBroke } from '../src/kit-sync.ts';
+import { type KitSyncDeps, type KitSyncState, byHandNote, CHECK_SCRIPT, dupCaseLabels, failedCheck, KIT_FILES, lineDistance, merge3, pickBase, planScheme, schemeRepos, STANDING_GO, standingGo, templateHistory, TRAILER, whatBroke } from '../src/kit-sync.ts';
 
 const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 });
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
@@ -645,8 +645,10 @@ async function failingSync(root: string, jobs: KitSyncDeps['jobs'], code = 1, sa
   });
   const state = () => box.saved?.round?.schemes[0]?.state;
   const polled = (what: string, ok: () => boolean) => until(what, async () => (await ks.poll(), ok()));
-  await polled('the check ends and the card is posted', () => box.cards.length > 0);
-  await ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'Cara' });
+  if (!deps.go) {
+    await polled('the check ends and the card is posted', () => box.cards.length > 0);
+    await ks.decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 1, name: 'Cara' });
+  }
   await polled('the ship fails', () => ['failed', 'retrying', 'waiting', 'rechecking'].includes(state() ?? ''));
   // A check on main is a job here; one in CI is the test's fake, moved on by its own polls.
   if (!deps.ci) await polled('the check on main ends', () => state() !== 'rechecking');
@@ -1527,4 +1529,250 @@ test("a scheme paused while its main's CI runs is dropped and leaves no scratch 
   } finally {
     await tidy(jobs, root);
   }
+});
+
+// #2833: Cara, 2026-12-22: "Can we just auto ship the kit syncs? im never going to say no".
+const CARA = { id: 1, name: 'Cara' };
+/** A kit one version ahead of its schemes, by project id; a ship waits while <log>.hold exists. `mk` is a server start: the saved round and nothing else. */
+function goRound(root: string, schemes: Record<number, { name: string; smoke?: string; land?: string | null }>) {
+  const land1 = `${RECORDING_LAND}while [ -e "$KIT_TEST_LOG.hold" ]; do sleep 0.05; done\n${lines(12).replaceAll('line', '# line')}`;
+  const kit = repo(root, 'kit');
+  const guard = (v: number) => `# guard v${v}\n`;
+  const first = commit(kit, { [LAND.template]: land1, [GUARD.template]: guard(1) }, 'v1');
+  const projectsDir = join(root, 'projects');
+  for (const [n, x] of Object.entries(schemes)) {
+    const s = repo(projectsDir, `${n}/repo`);
+    // One that ships by pull request has no land.sh, only a guard that is behind.
+    const land = x.land === null ? { [GUARD.path]: guard(1) } : { [LAND.path]: x.land ?? land1 };
+    commit(s, { ...land, 'tools/land.local.sh': `SMOKE_CMD='${x.smoke ?? 'true'}'\n` }, `setup\n\n${TRAILER}: ${first}`);
+    if (x.land !== null) {
+      git(s, ['update-index', '--chmod=+x', LAND.path]);
+      git(s, [...ID, 'commit', '-q', '-m', 'exec']);
+    }
+  }
+  const bump = (n: number) => commit(kit, { [LAND.template]: land1.replace('# v1', `# v${n}: a kit fix`), [GUARD.template]: guard(n) }, `v${n}`);
+  bump(2);
+  const log = join(root, 'shipped.log');
+  writeFileSync(log, '');
+  const box = {
+    saved: undefined as KitSyncState | undefined,
+    cards: [] as { ticket: number; question: string }[],
+    settled: [] as [string, string][],
+    notes: [] as [number, string][],
+    mails: [] as [number, string][],
+    held: new Set<number>(),
+    go: CARA as Awaited<ReturnType<NonNullable<KitSyncDeps['go']>>> | undefined,
+    mostShipping: 0,
+  };
+  const mk = async (jobs: KitSyncDeps['jobs']) => {
+    const { KitSync } = await import('../src/kit-sync.ts');
+    return new KitSync({
+      kitDir: kit,
+      projectsDir,
+      runDir: join(root, 'run'),
+      jobs,
+      load: () => box.saved && JSON.parse(JSON.stringify(box.saved)),
+      save: (x) => {
+        box.saved = JSON.parse(JSON.stringify(x));
+        box.mostShipping = Math.max(box.mostShipping, x.round?.schemes.filter((y) => y.state === 'shipping').length ?? 0);
+      },
+      projects: () => [{ id: 2, name: 'Citadel' }, ...Object.entries(schemes).map(([id, x]) => ({ id: Number(id), name: x.name, kit_sync_hold: box.held.has(Number(id)) ? 1 : 0 }))],
+      home: () => 2,
+      chat: async (p) => 100 + p,
+      ...(box.go ? { go: async () => box.go! } : {}),
+      env: (person) => ({ ...jobEnv(root), KIT_TEST_LOG: log, KIT_TEST_WHO: String(person) }),
+      canPush: async (dir) => !dir.includes('/5/'),
+      postCard: (ticket, card) => (box.cards.push({ ticket, question: card.questions[0].question }), `q${box.cards.length}`),
+      settle: (card, line) => box.settled.push([card.question, line]),
+      note: (t, text) => box.notes.push([t, text]),
+      mail: (t, text) => box.mails.push([t, text]),
+      ask: (t, text) => box.mails.push([t, text]),
+    });
+  };
+  const states = () => Object.fromEntries((box.saved?.round?.schemes ?? []).map((x) => [x.name, x.state]));
+  /** Who each ship ran as, in order. */
+  const shippedAs = () =>
+    readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => l.split(' ')[1]);
+  const home = () => box.notes.filter(([t]) => t === 102).map(([, text]) => text);
+  return { box, mk, states, shippedAs, home, log, bump };
+}
+async function withGo(name: string, schemes: Parameters<typeof goRound>[1], body: (t: ReturnType<typeof goRound> & { jobs: KitSyncDeps['jobs']; restarted: (what: string, ok: () => boolean) => Promise<void> }) => Promise<void>) {
+  const { HostJobs } = await import('../src/host-job.ts');
+  const root = mkdtempSync(join(tmpdir(), `kit-sync-${name}-`));
+  const jobs = new HostJobs(() => false);
+  try {
+    const t = goRound(root, schemes);
+    // Every look is by a server that just started, so each step also stands for a restart there.
+    await body({ ...t, jobs, restarted: async (what, ok) => void (await until(what, async () => (await (await t.mk(jobs)).poll(), ok()))) });
+  } finally {
+    await tidy(jobs, root);
+  }
+}
+
+test('a round ships what passed on the standing go with no card, one at a time and once each through restarts, and Citadel gets one line (#2833)', () =>
+  withGo(
+    'auto',
+    { 3: { name: 'One' }, 4: { name: 'Red', smoke: 'echo broke; exit 3' }, 5: { name: 'Genesis' }, 6: { name: 'ByPull', land: null }, 7: { name: 'Resting' }, 8: { name: 'Clash', land: RECORDING_LAND.replace('# v1', '# its own') + lines(12).replaceAll('line', '# line') }, 9: { name: 'Two' } },
+    async (t) => {
+      t.box.held.add(7);
+      await t.restarted('both ship', () => t.states().One === 'shipped' && t.states().Two === 'shipped');
+      assert.deepEqual(t.states(), { One: 'shipped', Red: 'red', Genesis: 'elsewhere', ByPull: 'pr', Clash: 'conflict', Two: 'shipped' });
+      assert.deepEqual(t.shippedAs(), ['1', '1'], 'each shipped once, as the standing go');
+      assert.equal(t.box.mostShipping, 1);
+      assert.deepEqual(
+        t.box.cards.map((c) => c.ticket),
+        [105],
+        "the only card is the scheme's own, where that login can't push",
+      );
+      assert.deepEqual(t.box.mails.map(([n]) => n).sort(), [104, 105, 108], 'the red, the unpushable and the clashing schemes hear as before');
+      await (await t.mk(t.jobs)).poll();
+      assert.equal(t.home().length, 1, t.home().join('\n'));
+      const [line] = t.home();
+      assert.match(line, /pushed as Cara: One, Two\. Waiting on a card in the scheme's own chat, as Cara's GitHub login can't push there: Genesis\./);
+      assert.match(line, /Check failed[^.]*: Red\. Clashes[^.]*: Clash\. Ships by pull request[^.]*: ByPull\. Paused, so left out: Resting\./);
+    },
+  ));
+
+test('a round with nothing ready says so in one line, asks nothing and ships nothing (#2833)', () =>
+  withGo('none', { 4: { name: 'Red', smoke: 'exit 3' } }, async (t) => {
+    await t.restarted('the check fails', () => t.states().Red === 'red');
+    await (await t.mk(t.jobs)).poll();
+    assert.equal(t.box.cards.length, 0);
+    assert.equal(t.home().length, 1);
+    assert.match(t.home()[0], /nothing is ready to ship\. Check failed[^.]*: Red\.$/);
+  }));
+
+test("a standing go whose link is broken pushes nothing: Citadel's chat is told and a card asks; a working link settles it and ships (#2833)", () =>
+  withGo('broken', { 3: { name: 'One' } }, async (t) => {
+    t.box.go = { broken: "Cara's GitHub link stopped working" };
+    await t.restarted('the card is posted', () => t.box.cards.length > 0);
+    await (await t.mk(t.jobs)).poll();
+    assert.deepEqual([t.states().One, t.box.cards.length, t.shippedAs().length], ['green', 1, 0]);
+    assert.equal(t.box.cards[0].ticket, 102);
+    assert.match(t.box.cards[0].question, /but Cara's GitHub link stopped working\. Ready: One\. Ship the 1 ready one, pushed as you\?/);
+    assert.equal(t.home().length, 1, 'said once');
+    assert.match(t.home()[0], /Cara's GitHub link stopped working, so the kit syncs can't ship by themselves/);
+    t.box.go = CARA;
+    await t.restarted('it ships', () => t.states().One === 'shipped');
+    assert.deepEqual(t.shippedAs(), ['1']);
+    assert.deepEqual(
+      t.box.settled.map(([q]) => q),
+      ['q1'],
+    );
+  }));
+
+test("a link that breaks mid-round puts what hasn't shipped on a card, whose answer ships as the one who gave it (#2833)", () =>
+  withGo('lapsed', { 3: { name: 'One' }, 9: { name: 'Two' } }, async (t) => {
+    writeFileSync(`${t.log}.hold`, '');
+    await t.restarted('the first ship runs', () => t.states().One === 'shipping');
+    // A newer kit change waits for the round while a ship runs.
+    const kit = t.box.saved!.round!.kit;
+    t.bump(3);
+    await (await t.mk(t.jobs)).poll();
+    assert.equal(t.box.saved!.round!.kit, kit);
+    t.bump(2);
+    t.box.go = { broken: "Cara's GitHub link stopped working" };
+    rmSync(`${t.log}.hold`);
+    await t.restarted('the second is asked about', () => t.box.cards.length > 0);
+    assert.deepEqual(t.states(), { One: 'shipped', Two: 'green' });
+    assert.match(t.box.cards[0].question, /Ready: Two\. Ship the 1 ready one/);
+    await (await t.mk(t.jobs)).decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 2, name: 'Josh' });
+    await t.restarted('the second ships', () => t.states().Two === 'shipped');
+    assert.deepEqual(t.shippedAs(), ['1', '2']);
+  }));
+
+test('a scheme paused while it waits its turn on the standing go is not shipped (#2833)', () =>
+  withGo('paused', { 3: { name: 'One' }, 9: { name: 'Two' } }, async (t) => {
+    writeFileSync(`${t.log}.hold`, '');
+    await t.restarted('the first ship runs', () => t.states().One === 'shipping');
+    t.box.held.add(9);
+    await (await t.mk(t.jobs)).poll();
+    rmSync(`${t.log}.hold`);
+    await t.restarted('the first ships', () => t.states().One === 'shipped');
+    assert.equal(t.states().Two, 'dropped');
+    assert.deepEqual(t.shippedAs(), ['1']);
+  }));
+
+test('a round saved with its card unanswered ships on the standing go and settles the card; an answered one keeps its answer (#2833)', async () => {
+  const saved = (name: string, body: Parameters<typeof withGo>[2]) =>
+    withGo(name, { 3: { name: 'One' }, 9: { name: 'Two' } }, async (t) => {
+      t.box.go = undefined; // the server before this change: a card asks
+      await t.restarted('the card is posted', () => t.box.cards.length > 0);
+      await body(t);
+    });
+  await saved('old-open', async (t) => {
+    t.box.go = CARA;
+    await t.restarted('both ship', () => t.states().Two === 'shipped');
+    assert.deepEqual(t.shippedAs(), ['1', '1']);
+    assert.equal(t.box.settled.length, 1);
+    assert.equal(t.box.settled[0][0], 'q1');
+    assert.match(t.box.settled[0][1], /no longer wait for a go \(Cara, 2026-12-22: "Can we just auto ship the kit syncs\? im never going to say no"\)/);
+    assert.equal(t.box.cards.length, 1);
+  });
+  await saved('old-no', async (t) => {
+    await (await t.mk(t.jobs)).decide({ ticket: 102, question: 'q1' }, 'Not now', { id: 2, name: 'Josh' });
+    t.box.go = CARA;
+    await (await t.mk(t.jobs)).poll();
+    assert.deepEqual(t.states(), { One: 'dropped', Two: 'dropped' });
+    assert.deepEqual([t.shippedAs(), t.box.settled, t.home()], [[], [], []]);
+  });
+  await saved('old-yes', async (t) => {
+    await (await t.mk(t.jobs)).decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 2, name: 'Josh' });
+    t.box.go = CARA;
+    await t.restarted('both ship', () => t.states().Two === 'shipped');
+    assert.deepEqual(t.shippedAs(), ['2', '2'], 'as the one who answered');
+    assert.deepEqual(t.box.settled, []);
+  });
+});
+
+test("a failed ship on the standing go gets its card, or its Taskmaster's fix, as one on a person's go does (#2833)", async () => {
+  const { HostJobs } = await import('../src/host-job.ts');
+  for (const [name, says] of [
+    ['refused', REFUSED],
+    ['red', undefined],
+  ] as const) {
+    const root = mkdtempSync(join(tmpdir(), `kit-sync-go-${name}-`));
+    const jobs = new HostJobs(() => false);
+    try {
+      const t = await failingSync(root, jobs, 1, says, { go: async () => CARA });
+      if (says) {
+        assert.equal(t.state(), 'failed');
+        assert.deepEqual(
+          t.box.cards.map((c) => [c.ticket, c.card.questions[0].options?.[0].label]),
+          [[102, 'Try again']],
+        );
+        continue;
+      }
+      assert.deepEqual([t.state(), t.box.cards.length, t.box.asks.length], ['waiting', 0, 1]);
+      rmSync(`${t.log}.fail`);
+      const wt = join(t.projectsDir, '6/kit-sync');
+      git(wt, [...ID, 'commit', '-q', '--allow-empty', '-m', 'the fix']);
+      await t.polled('the fixed sync ships', () => t.state() === 'shipped');
+      assert.match(t.box.notes.filter(([n]) => n === 102).at(-1)![1], /Theory shipped/, 'a ship whose trouble was told says it is over');
+    } finally {
+      await tidy(jobs, root);
+    }
+  }
+});
+
+test('the standing go is one person, only while GitHub takes their own link (#2833)', async () => {
+  const user = (over = {}) => ({ id: 1, login: STANDING_GO.login, name: 'Cara', disabled_at: null, ...over }) as Parameters<typeof standingGo>[0][number];
+  const link = (kept: boolean, takes: boolean) => {
+    const works = kept && takes;
+    let asked = false;
+    return {
+      check: async () => void (asked = true),
+      token: () => (asked && works ? { secret: 's', login: 'gh', limited: false } : null),
+      login: () => (kept ? { login: 'gh', failed: !works } : null),
+    };
+  };
+  const other = user({ id: 2, login: 'josh', name: 'Josh' });
+  assert.deepEqual(await standingGo([other, user()], link(true, true)), CARA);
+  assert.deepEqual(await standingGo([user()], link(true, false)), { broken: "Cara's GitHub link stopped working" });
+  assert.deepEqual(await standingGo([user()], link(false, false)), { broken: "Cara hasn't linked GitHub" });
+  for (const users of [[other], [other, user({ disabled_at: 5 })]]) assert.ok('broken' in (await standingGo(users, link(true, true))), 'never someone else');
 });

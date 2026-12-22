@@ -98,14 +98,14 @@ test('a deploy that changes the template tells the Taskmaster once, as the deplo
     assert.equal(quiet.stderr, '', 'a range without the template says nothing');
     assert.equal(srv.seen.length, 0);
     const r = await w.deploy(a, c, who);
-    assert.match(r.stderr, /the kit's scheme files changed; sync waiting on your go\. Schemes whose tools\/land\.sh differ: 3 o\/synced; 4 o\/drifted/);
+    assert.match(r.stderr, /the kit's scheme files changed; the server syncs and ships them by itself\. Schemes whose tools\/land\.sh differ: 3 o\/synced; 4 o\/drifted/);
     assert.equal(srv.seen.length, 1);
     const [m] = srv.seen;
     assert.equal(m.url, '/api/tickets/7/coordinator');
     assert.equal(m.auth, 'Bearer tok-secret');
     const text: string = JSON.parse(m.body).text;
     assert.match(text, /\n- 3 o\/synced\n- 4 o\/drifted$/);
-    assert.match(text, /sync waiting on your go\. The server makes the syncs itself/);
+    assert.match(text, /the server syncs and ships them by itself[\s\S]*on the standing go/);
     assert.match(text, /Start no sync minions/);
     // Run by hand (no minion): it only prints.
     const hand = await w.deploy(a, c);

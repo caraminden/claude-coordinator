@@ -195,7 +195,7 @@ import { ensureCoordinatorFor } from './src/routes/projects.ts';
 import { homeBuckets, warmHome } from './src/inbox.ts';
 import { warmUp } from './src/warm-up.ts';
 import { rebuildPlans } from './src/turn-progress.ts';
-import { KitSync, type KitSyncState } from './src/kit-sync.ts';
+import { KitSync, type KitSyncState, standingGo } from './src/kit-sync.ts';
 import { ghCi, ghCiLog, ghKitUi } from './src/kit-sync-ci.ts';
 import { KitUiCheck, registerKitUi } from './src/kit-ui-check.ts';
 import { llamaEmbed, MemoryIndexer } from './src/memory.ts';
@@ -1282,7 +1282,7 @@ if (!BOOT_CHECK && !PREVIEW) every('long heavy jobs', 60_000, () => longJobs.pum
 // Contraption turns and app deploys run as the server's children: a restart waits for them. Ultra reviews
 // run in units of their own as landings do; only ones that fell back to a child count.
 // Kit files sync themselves (#1100): a change to the scheme-setup templates schemes copy is merged into each scheme
-// that is behind, checked there, and shipped on one go from Citadel's Taskmaster chat, pushed as whoever said go.
+// that is behind, checked there, and shipped on the standing go (#2833), pushed as whoever gave it.
 const kitSyncJobs = new HostJobs(() => runner.units);
 const kitSync = new KitSync({
   kitDir: import.meta.dirname,
@@ -1297,6 +1297,7 @@ const kitSync = new KitSync({
     const project = store.getProject(id);
     return project ? (store.getCoordinator(id) ?? (await ensureCoordinatorFor(app, project, null))).id : null;
   },
+  go: () => standingGo(store.listUsers(), githubLink),
   // Pushes and gh calls go out as the person who said go, with their own GitHub link (as a minion's land does, #911).
   env: (person) => ({
     ...turnEnv(process.env),

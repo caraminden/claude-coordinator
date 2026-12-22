@@ -158,7 +158,7 @@ report_me() {
 # A deploy whose range (<from> <to>) changes a kit template schemes copy (land.sh, guard.sh, pre-push, ponytail.md)
 # tells the Taskmaster in one message, as the deploying minion (a deploy run by hand only prints it), with the schemes
 # whose tools/land.sh now differ (tools/kit-land-drift.sh, #602). The server syncs them itself (src/kit-sync.ts, #1100):
-# the message only says a sync card is coming. Sent once the tests and the boot check passed. Best effort: it never
+# and ships them on a standing go (#2833), so the message only says that is coming. Sent once the tests and the boot check passed. Best effort: it never
 # stops a deploy.
 # shortcut: a restart that is then rolled back has still sent it; the list is only ever read as "sync these".
 kit_land_drift() {
@@ -172,9 +172,9 @@ kit_land_drift() {
     return 0
   fi
   [ -n "$list" ] || list='(none; the change is in the files schemes adapt)'
-  say "the kit's scheme files changed; sync waiting on your go. Schemes whose tools/land.sh differ: $(tr '\n' ';' <<<"$list" | sed 's/;$//; s/;/; /g')"
+  say "the kit's scheme files changed; the server syncs and ships them by itself. Schemes whose tools/land.sh differ: $(tr '\n' ';' <<<"$list" | sed 's/;$//; s/;/; /g')"
   [ -n "${COORDINATOR_TICKET:-}" ] && [ -n "${COORDINATOR_TOKEN:-}" ] || return 0
-  text="tools/deploy.sh: $(short "$2") changes the kit's scheme files (kit/skills/scheme-setup/templates/: land.sh, guard.sh, pre-push or ponytail.md): sync waiting on your go. The server makes the syncs itself (#1100): within 10 minutes it merges the change into every scheme that is behind, keeping each scheme's own edits, runs each one's quick check, and posts one kit sync card in Citadel's Taskmaster chat. Its Ship it ships every green one, pushed as whoever clicks. Start no sync minions. Schemes whose tools/land.sh differ now (project number, repo):
+  text="tools/deploy.sh: $(short "$2") changes the kit's scheme files (kit/skills/scheme-setup/templates/: land.sh, guard.sh, pre-push or ponytail.md): the server syncs and ships them by itself (#1100, #2833). Within 10 minutes it merges the change into every scheme that is behind, keeping each scheme's own edits, runs each one's quick check, and ships every green one through its own land script on the standing go, with one line in Citadel's Taskmaster chat saying which ship and which don't. A card comes only where a person is needed. Start no sync minions. Schemes whose tools/land.sh differ now (project number, repo):
 $(sed 's/^/- /' <<<"$list")"
   body=$(node -e 'console.log(JSON.stringify({text:process.argv[1]}))' "$text")
   curl -fsS -o /dev/null --max-time "$REPORT_WAIT" -X POST "${COORDINATOR_API:-$URL}/api/tickets/$COORDINATOR_TICKET/coordinator" \

@@ -406,7 +406,7 @@ test('many lookups of one account read its .claude.json once, until that read is
   await until('an aged read is read again', () => size() === 20);
 });
 
-test('a sign-in through Citadel shows the new organization and size at once, not after accountReadMs (#2801)', async () => {
+test('a sign-in through Citadel shows the new organization and size at once, not after accountReadMs (#2801)', async (t) => {
   const run: RunCmd = async () => ({ code: 0, stdout: JSON.stringify({ loggedIn: true, email: 'new@x' }), stderr: '' });
   const { link, uid } = linkedPerson([acct(1)], 1, run);
   const dir = link.configDir(uid, 1)!;
@@ -421,7 +421,9 @@ test('a sign-in through Citadel shows the new organization and size at once, not
   await link.link(uid, 1);
   await until('the sign-in link', () => link.status(uid).state === 'waiting for code');
   signIn('default_claude_max_20x');
+  t.mock.timers.enable({ apis: ['setTimeout'] }); // code()'s one-minute give-up timer would hold this file open
   await link.code(uid, 'abc');
+  t.mock.timers.reset();
   await until('the new size', () => size() === 20);
 });
 

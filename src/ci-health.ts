@@ -238,6 +238,8 @@ export interface CiHealthDeps {
   tell?: (project: Project, text: string, wake?: boolean, people?: number[]) => boolean | number;
   /** The scheme whose Taskmaster hears problems that aren't one scheme's (#983): the live checkout's. */
   home?: () => Project | undefined;
+  /** Whether the kit check (#2830) already told the scheme's Taskmaster of what this red run of workflow `file` fails on: marked red as any, with no second wake. */
+  kitHeard?: (p: Project, file: string, run: number) => Promise<boolean>;
   /** The server's outbox: waits on runners are rows in it (ADR 0021, step 4); without one they stay in the old key. */
   outbox?: Outbox;
   /** Each poll's runs of a scheme (all branches, newest first) with its default branch, for its last green (src/last-green.ts, #1016). */
@@ -270,6 +272,9 @@ export function taskmastersFor(store: Pick<Store, 'getOverlord' | 'coordinatorFo
   const all = found.length ? found : [store.getOverlord(projectId)].filter((t): t is Ticket => !!t);
   return all.filter((t, i) => all.findIndex((u) => u.id === t.id) === i);
 }
+
+/** The run a scheme's Taskmaster was woken about since `since`, for the workflow at `path` red on main. */
+export const redTold = (store: Pick<Store, 'getSetting'>, project: number, path: string, since: number): number | null => Object.values(store.getSetting<Record<string, RedMark>>(`ci-health:red:${project}`) ?? {}).find((m) => m.file === path.split('/').at(-1) && (m.told ?? 0) >= since)?.run ?? null;
 
 export class CiHealth {
   private store: Store;
@@ -926,8 +931,13 @@ export class CiHealth {
       const text = this.texts.get(r.id) ?? (await this.runText(p, slug, r, as, 'watch'));
       this.texts.set(r.id, text);
       if (this.texts.size > 200) this.texts.delete(this.texts.keys().next().value!);
-      red[String(w)] = { run: r.id, at: r.created_at, sha: r.head_sha, told: now, where: await this.failedAt(slug, r, as), ...(perInput.has(String(w)) && { title: r.display_title }) };
+      const heard = await this.deps.kitHeard?.(p, workflowFile(r), r.id).catch(() => false);
+      red[String(w)] = { run: r.id, at: r.created_at, sha: r.head_sha, told: now, file: workflowFile(r), where: await this.failedAt(slug, r, as), ...(perInput.has(String(w)) && { title: r.display_title }) };
       save(); // before sending, so a restart can't send it twice
+      if (heard) {
+        this.texts.delete(r.id);
+        continue;
+      }
       if (!this.say(p, r.id, between.has(String(w)) ? `${text}\n${between.get(String(w))}` : text, true, (e) => this.wokeAt(`${p.id}:red:${w}`, p.id, e))) {
         delete red[String(w)]; // no Taskmaster yet: the next poll tries again
         save();

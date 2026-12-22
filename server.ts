@@ -102,7 +102,7 @@ import { makeMinion, type NewMinionSpec } from './src/new-minion.ts';
 import { createTicketDir, mainSync, projectDir, projectSharedDir, syncMain } from './src/workspace.ts';
 import { depsNote, installDeps, installsRunning, NPM_CACHE_CAP, npmCacheDir } from './src/worktree-deps.ts';
 import { ScheduledRuns } from './src/schedules.ts';
-import { endPauses, kitSyncSchemes } from './src/scheme-pause.ts';
+import { endPauses, kitSyncSchemes, schemePause } from './src/scheme-pause.ts';
 import { EffortRetros, TroubleRetros } from './src/effort-retros.ts';
 import { HeldStarts } from './src/held-starts.ts';
 import { curatorTarget } from './src/memory-curator.ts';
@@ -172,7 +172,7 @@ import { GrowthStop } from './src/growth-stop.ts';
 import { ArtifactSweep } from './src/artifact-sweep.ts';
 import { registerFileWake } from './src/file-wake.ts';
 import { seedPeekTest } from './src/pool-accepted.ts';
-import { CiHealth, taskmastersFor, type Run } from './src/ci-health.ts';
+import { CiHealth, redTold, taskmastersFor, type Run } from './src/ci-health.ts';
 import { addRunnerWaiter, registerRunnersBack, runnerWaiters } from './src/runners-back.ts';
 import { poolMachineName } from './src/ci-view.ts';
 import type { PoolWhy } from './src/ship-jobs.ts';
@@ -195,7 +195,8 @@ import { homeBuckets, warmHome } from './src/inbox.ts';
 import { warmUp } from './src/warm-up.ts';
 import { rebuildPlans } from './src/turn-progress.ts';
 import { KitSync, type KitSyncState } from './src/kit-sync.ts';
-import { ghCi } from './src/kit-sync-ci.ts';
+import { ghCi, ghCiLog, ghKitUi } from './src/kit-sync-ci.ts';
+import { KitUiCheck, registerKitUi } from './src/kit-ui-check.ts';
 import { llamaEmbed, MemoryIndexer } from './src/memory.ts';
 import { MinionIndexer } from './src/minion-index.ts';
 import { setLabels } from './src/routes/tickets.ts';
@@ -628,6 +629,11 @@ if (!BOOT_CHECK && !PREVIEW && runner.units) {
 const outbox = new Outbox(store, runner, { author: APP_NAME, log: (msg) => console.error(msg) });
 const timedWakes = new TimedWakes(store, outbox);
 registerRunnersBack(store, outbox);
+registerKitUi(outbox, (project, text) => {
+  const tm = store.getOverlord(project);
+  if (tm) runner.send(tm.id, APP_NAME, text, [], runner.isOverlord(tm) ? { everyone: true } : {});
+  return !!tm;
+}); // a scheme's tests broke on a change to the live UI kit
 registerFileWake(store, outbox, DATA_DIR); // wake_when_file: a file lands in the scheme's shared folder
 registerCiArmed(() => app, store, outbox); // armed for CI (#715, ADR 0021 step 5)
 // News of a minion's test-box job (#1425, machines.watchBoxes below): its start, its end with the exit code and last lines.
@@ -739,6 +745,19 @@ deployWatch = new DeployWatch({
   note: (id, text) => runner.emit(id, 'note', { text }),
   files: gitFiles(import.meta.dirname),
 });
+// The kit check (#2830): ticked, and told of each deploy, below.
+const kitUi = new KitUiCheck({
+  store,
+  outbox,
+  dir: import.meta.dirname,
+  schemes: () => store.listProjects().filter((p) => p.id !== ownScheme()?.id),
+  paused: (p) => !!schemePause(store, p.id),
+  env: (p) => githubOf(p.repo_dir!),
+  ci: ghKitUi,
+  log: ghCiLog,
+  who: (d) => deployWatch!.suspects({ ...d, due: [], len: 0 }),
+  alerted: (id, path, since) => redTold(store, id, path, since),
+});
 // The last run was stopped by systemd's watchdog: a health event, with the last stall it recorded before (#1135).
 const watchdogAt = takeMark(DATA_DIR);
 if (watchdogAt) {
@@ -779,6 +798,7 @@ function liveOn(head: string | null, booted = false) {
     for (const id of await waiters.pendingLive()) runner.deployLive(id);
     await passLiveClaims();
     // Last, so nothing above waits on it; after waiters.check, which moves the head that says whose code is live.
+    if (!BOOT_CHECK && !runner.noTurns) await kitUi.live(head);
     await citadelServer.live(head);
     await releases.pollA();
   })().catch((err) => console.error('Checking waiters after a deploy failed:', err));
@@ -1299,26 +1319,7 @@ const kitSync = new KitSync({
   },
   ci: ghCi,
   held: (repo, run) => app.pool?.holds(repo, run) ?? false,
-  // A red CI run's failed jobs (#2538): GitHub's --log-failed lines are "<job>\t<step>\t<time> <line>".
-  ciLog: (repo, run, env) =>
-    new Promise((done) =>
-      execFile('gh', ['run', 'view', String(run), '-R', repo, '--log-failed'], { env: { ...process.env, ...env }, timeout: 60_000, maxBuffer: 32 << 20 }, (err, out) => {
-        const lines = err ? [] : String(out).split('\n').filter(Boolean);
-        if (!lines.length) return done(null);
-        done({
-          job: lines[0].split('\t')[0],
-          text: lines
-            .map((l) =>
-              l
-                .split('\t')
-                .slice(2)
-                .join('\t')
-                .replace(/^\S+Z ?/, ''),
-            )
-            .join('\n'),
-        });
-      }),
-    ),
+  ciLog: ghCiLog,
 });
 if (!BOOT_CHECK && !PREVIEW) {
   // The templates are looked at every 10 minutes (a kit-only deploy may not restart the server), and a running round every 20 s.
@@ -1331,6 +1332,8 @@ if (!BOOT_CHECK && !PREVIEW) {
     await kitSync.poll();
   });
 }
+// A deploy that changed the live UI kit (public/ui/) runs the CI of each scheme whose tests load it (#2830).
+if (!BOOT_CHECK && !runner.noTurns) every('kit check', 30_000, () => kitUi.tick());
 runner.hostJobs = () => landings.running() + contraptionTurns.running() + services.jobs() + ultrareviews.running() + sideAsks.running() + kitSyncJobs.running() + hostToolInstalls();
 // Whose turn a message starts: a person by name, or for a relay the person of the turn that sent it.
 runner.personOf = messagePerson(store);
@@ -2227,6 +2230,7 @@ const ciHealth = new CiHealth(store, {
   mandate: (from, person, key, title, quiet, link, parts) => mandateAlert('CI health', from, person, key, title, link, quiet, parts),
   wake: (ticketId, text, fyi, run) => dispatchedRun(ticketId, text, fyi, run),
   home: () => store.getProject(alertScheme(0)),
+  kitHeard: (p, file, run) => kitUi.heard(p, file, run),
   // Wakes (a red on main, any trigger, #774/#968; a problem that rings, #983) or held mail (back to green) for the scheme's Taskmaster.
   // The CI-red judge's one act (#1503): log-only turns every Taskmaster wake and mail from CI health into a retro-log line.
   tell: judged<[Project, string, boolean | undefined, number[] | undefined], boolean | number>(

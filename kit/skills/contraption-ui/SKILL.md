@@ -297,6 +297,9 @@ finding (`citadel:self-review`, "UI findings"). Its "UI checks for every front e
   spend, relay, media): `fake-citadel/fake-citadel.ts` in this skill's folder, `startFakeCitadel({ app })`. Copy
   it into your repo's test folder; don't write your own. Citadel's `test/fake-citadel-contract.test.ts` checks it
   against the real API.
+- Tests that load the real Citadel UI: fetch it from `$CITADEL_URL/apps/_citadel/ui/` in a test or test-runner config
+  that names both. When a deploy changes the library, Citadel then runs your repo's CI on main once, and your
+  Taskmaster hears if it broke.
 - Your server's plumbing (`readJson` with a size limit and `unknown` typing, `HttpError`, `json`, `env`, `citadelUrl`):
   copy `new-app/template/src/http.ts` rather than writing your own. Read `CITADEL_URL`; never type Citadel's address
   (a dev-only fallback is in `citadelUrl()`); `BASE_PATH` likewise comes from the environment.

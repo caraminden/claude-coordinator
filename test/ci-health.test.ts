@@ -40,6 +40,7 @@ import {
   landStep,
   newLandState,
   RED_FIX_MS,
+  redTold,
   type LandState,
   runMinion,
 } from '../src/ci-health.ts';
@@ -1201,6 +1202,23 @@ test('a run a minion dispatched on its branch wakes it once with its result, red
   await health.tick(NOW + 5 * MIN);
   await new CiHealth(w.store, w.outside).tick(NOW + 10 * MIN);
   assert.equal(w.woken.length, 2, 'not again, nor after a restart');
+});
+
+test('a red on main whose break the kit check already told the Taskmaster of is marked red with no second wake; any other wakes it (#2830)', async () => {
+  for (const heard of [true, false]) {
+    const w = outsideWorld();
+    w.quietDelve();
+    const asked: [string, number][] = [];
+    const health = new CiHealth(w.store, { ...w.outside, kitHeard: async (_p, file, run) => (asked.push([file, run]), heard) });
+    w.gh.mainRuns = [runOf({ id: 8001, event: 'push', name: 'Desktop', workflow_id: 7, path: '.github/workflows/desktop.yml', conclusion: 'failure', created_at: iso(40 * MIN), updated_at: iso(30 * MIN) })];
+    await health.tick(NOW);
+    await health.tick(NOW + MIN);
+    assert.equal(w.told.length, heard ? 0 : 1);
+    assert.deepEqual(asked, [['desktop.yml', 8001]], 'asked once a streak');
+    assert.equal(redTold(w.store, w.peek.id, '.github/workflows/desktop.yml', NOW), 8001, 'the kit check reads the mark too');
+    assert.equal(redTold(w.store, w.peek.id, '.github/workflows/desktop.yml', NOW + 1), null);
+    assert.equal(redTold(w.store, w.peek.id, '.github/workflows/other.yml', NOW), null);
+  }
 });
 
 test('every workflow but a quiet one is watched: a red on main from any trigger wakes the Taskmaster once per streak and says back to green as held mail; ci_quiet silences, ci_watch overrides it (#774, #968)', async () => {

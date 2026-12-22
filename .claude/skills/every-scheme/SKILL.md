@@ -31,6 +31,7 @@ Everything else, and every doubt, is every scheme. A part of a feature can be Ci
 - **Rules for agents**: Citadel-wide instructions (Settings, `edit_instructions` scope `citadel`) reach every scheme; scheme instructions reach one. A rule about running a scheme goes Citadel-wide.
 - **Skills**: `kit/skills/` and `kit/agents/` load in every scheme (and a kit skill names no repo's paths); `.claude/skills/` and `.claude/rules/` load in Citadel's repo only. A skill about running a scheme goes in the kit (this one is repo-local only because it is about building Citadel's code).
 - **Tool and prompt text**: `src/mcp.ts` and `src/mcp-*.ts` descriptions and `src/prompts.ts` are every scheme's. Words like "Citadel's" or a Citadel path in them mislead other schemes' minions.
+- **Defaults that rows copy**: a new default reaches only new rows. Count the saved rows still on the old value in every scheme (`citadel-db`), and move them in the change or list them as left. Held mail to a scheme's Taskmaster isn't read until it next has a turn (#2763: "everywhere" left 69 schedules on the old model).
 - **Pages**: `public/` shows a scheme's pages from its own data. A control behind `own`, `buildPreviews` or a scheme name is a Citadel-only control: §1 must name it.
 
 *Done when* a grep of your diff for `'Citadel'`, `ownScheme`, `CITADEL_TARGET` and `GLOBAL_OWNER` finds only uses §1 names.

@@ -1128,9 +1128,8 @@ export class WorkspaceHost {
           sweeping = this.sweep(this.screenLock, ['-Before', '-Who', who, '-What', `task ${name} in ${w.name}`, '-Mark', `${SCREEN_MARK}=${screen.token}`, '-HolderPid', String(process.pid)])
             .catch((err) => [`Could not look for leftover windows: ${err.message}`])
             .then((lines) => {
-              if (done) return; // stopped meanwhile
               say(lines);
-              start();
+              if (!done) start(); // or it was stopped meanwhile
             });
           return;
         }

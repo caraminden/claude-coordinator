@@ -148,6 +148,8 @@ function Clear-Leftover($Rec, [string]$By, [int]$WaitMs = 3000) {
     if ($owners.ContainsKey([int]$w.By)) { continue }
     $o = Get-Owner $w.By $Rec.mark
     $owners[[int]$w.By] = if ($o) { $o } else { [pscustomobject]@{ Name = 'a program that has ended'; Marked = $false } }
+    # A test that restarts Explorer hands it the mark, and it is the box's taskbar all the same.
+    if ($o.Name -eq 'explorer') { $o.Marked = $false }
   }
   $mine = @($new | Where-Object { $owners[[int]$_.By].Marked })
   if ($mine.Count) {

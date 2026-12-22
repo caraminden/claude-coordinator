@@ -71,6 +71,11 @@ test("a console left in Windows Terminal is its program's: that is ended, not th
   assert.deepEqual(r.out, ['ask 7', 'end 71', 'This job left 1 window(s) open, closed now: cmd.']);
 });
 
+test('an Explorer the job restarted carries its mark and is still never closed', { skip }, () => {
+  const r = sweep([{ key: '7:70', name: 'explorer', marked: true }], [], clear);
+  assert.deepEqual(r.out, ['This job has 1 new window(s) still open, not provably its own or not closing: explorer.']);
+});
+
 test('a window that would not close is not called closed', { skip }, () => {
   const r = sweep([{ key: '7:70', name: 'stuck', marked: true, stuck: true }], [], clear);
   assert.deepEqual(r.out, ['ask 7', 'end 70', 'This job has 1 new window(s) still open, not provably its own or not closing: stuck.']);
@@ -166,7 +171,7 @@ test('a stop while the first sweep still runs waits it out before the last one, 
     seen.push(`${args[0]} begins`);
     if (args[0] === '-Before') await first;
     seen.push(`${args[0]} ends`);
-    return [];
+    return [`${args[0]} said`];
   };
   const host = new WorkspaceHost({ configFile: config, jobsDir: join(root, 'jobs'), linePollMs: 30, sweep: sweeps });
   const call = (tool: string, args: object) => host.call(tool, args, '#18 in Cantrips', async () => '');
@@ -174,7 +179,9 @@ test('a stop while the first sweep still runs waits it out before the last one, 
   const stopping = call('stop_job', { id: started.text.match(/job (\w+)\)/)![1] });
   assert.equal((await call('workspaces', {})).text.includes('Screen: busy'), true, 'it holds the screen until both are done');
   release();
-  assert.doesNotMatch((await stopping).text, /ran/);
+  const { text } = await stopping;
+  assert.doesNotMatch(text, /ran/);
+  assert.match(text, /-Before said[\s\S]*-After said/);
   assert.deepEqual(seen, ['-Before begins', '-Before ends', '-After begins', '-After ends']);
   assert.equal(existsSync(lock), false);
 });

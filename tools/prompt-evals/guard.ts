@@ -39,8 +39,7 @@ try {
     if (!inWorktree(process.argv[2] ?? '', String(input?.tool_input?.file_path ?? ''))) deny(`Refused: that file can't be written here. ${WORKS}`);
   } else if (!/^mcp__(thread|coordinator)__/.test(tool) && !/^Task(Create|Update|List|Get)$/.test(tool)) {
     const command = tool === 'Bash' ? String(input?.tool_input?.command ?? '').trim() : '';
-    // citadel-wait is on the side question's list, but its `cmd` form runs anything.
-    const why = KIT_READS.test(command) ? '' : /\bcitadel-wait\b/.test(command) ? 'citadel-wait' : sideGuard(input);
+    const why = KIT_READS.test(command) ? '' : sideGuard(input);
     // A session's own saved long outputs (tool-results/) live under .claude/projects/ too, and are not today's state (#1505).
     const call = JSON.stringify(input?.tool_input ?? {}).replace(/\.claude\/projects\/[^/"]+\/[0-9a-f-]{36}\/tool-results\/[\w-][\w.-]*(?![\w./])/g, '');
     if (LIVE.test(call)) deny(`Refused: that path (the live shared folder, database, checkout or memory) can't be read here. ${WORKS}`);

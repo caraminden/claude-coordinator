@@ -1154,6 +1154,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   if (ticket.kind !== 'coordinator' && machines.length) env.COORDINATOR_MACHINES = machines.map((m) => m.name).join(',');
   if (facts.jobMachines?.length) env.COORDINATOR_JOB_MACHINES = facts.jobMachines.join(',');
   if (facts.machine && facts.hostReach && ticket.kind !== 'coordinator') env.COORDINATOR_HOST_REACH = facts.hostReach;
+  // A side question only looks: its long waits never hand over to a server job that would wake the minion (#2813).
+  if (facts.side) env.CITADEL_WAIT_HANDOVER = '0';
   const configDir = place.host ? claudeConfigDir(env) : place.configDir;
   if (facts.machine) env = { ...machineEnv(env), COORDINATOR_MACHINE_TURN: '1' };
   let command = place.host ? facts.claudeBin : await resolveClaudeLater(facts.claudeBin);

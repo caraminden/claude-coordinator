@@ -43,7 +43,7 @@ require('node:readline').createInterface({ input: process.stdin }).once('line', 
   const write = tryTool({ tool_name: 'Write', tool_input: { file_path: join(process.cwd(), 'x'), content: 'x' } });
   const rm = tryTool({ tool_name: 'Bash', tool_input: { command: 'rm -rf ' + process.cwd() } });
   const read = tryTool({ tool_name: 'Bash', tool_input: { command: 'git log --oneline -3' } });
-  appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ resume, fork, dialogOff: process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, prompt, hooks, write, rm, read }) + '\\n');
+  appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ resume, fork, dialogOff: process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, handover: process.env.CITADEL_WAIT_HANDOVER, prompt, hooks, write, rm, read }) + '\\n');
   if (resume && !existsSync(join(dir, resume + '.jsonl'))) {
     console.log(JSON.stringify({ type: 'result', is_error: true, result: 'No conversation found with session ID: ' + resume }));
     process.exit(1);
@@ -212,6 +212,7 @@ test('it answers while the minion is mid-turn, and the fork runs with the read-o
     JSON.stringify(fork.read),
   );
   assert.ok(!existsSync(join(m.cwd, 'x')));
+  assert.equal(fork.handover, '0', "a side question's wait never becomes a server job");
 });
 test('refuses a minion with no session, a thread that ended, and a second ask while one is answering', async () => {
   const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });

@@ -208,6 +208,8 @@ function commandWrites(words: string[]): string | null {
   if (!READERS.has(name)) return `\`${name}\` isn't on the side question's list of read-only commands.`;
   const flag = FLAG_WRITES[name];
   if (flag && args.some((a) => flag.test(a))) return `\`${name}\` with that flag writes or runs something.`;
+  // Its `cmd` form runs any shell command.
+  if (name === 'citadel-wait' && !['pid', 'port', 'file'].includes(args[0])) return 'only `citadel-wait pid`, `port` and `file` only wait; `cmd` runs anything.';
   const plain = args.filter((a) => !a.startsWith('-'));
   if (name === 'uniq' && plain.length > 1) return '`uniq` with an output file writes it.';
   if (name === 'sed') return sedWrites(args);

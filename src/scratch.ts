@@ -57,10 +57,12 @@ interface Block {
   sure: boolean;
   /** Names sure to be set from here to the end of the block. */
   set: Set<string>;
-  /** Names set in this chain of `&&`, and whether they are sure to be set after it too; null past a `||`. */
-  chain: Map<string, boolean> | null;
+  /** Names set in this chain of `&&`, and whether they are sure to be set after it too. */
+  chain: Map<string, boolean>;
+  /** Past a `||`, where what is set may not be. */
+  or: boolean;
 }
-const block = (kind: string, set: string[] = []): Block => ({ kind, words: [], redir: false, op: '', sure: true, set: new Set(set), chain: new Map() });
+const block = (kind: string, set: string[] = []): Block => ({ kind, words: [], redir: false, op: '', sure: true, set: new Set(set), chain: new Map(), or: false });
 
 /** The command with each variable that ends up in an `rm` of the turn's own scratch as `${NAME:?}`; null when there is nothing to guard. */
 export function guardedRm(command: string, cfg: TripwireConfig): string | null {
@@ -115,15 +117,20 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     }
     top = blocks[blocks.length - 1];
     const sets = assigned(words);
+    // An `export` reads all its words before it sets any, so in `export O=x J=$O` that `$O` is the old one.
+    const exported: string[] = [];
     for (const w of words) {
       const text = spelling(w);
-      const eq = sets?.includes(w) ? text.indexOf('=') : -1;
       for (const { 1: k, index } of text.matchAll(/\0__at(\d+)\0/g)) {
-        const leads = index === eq + 1 && text[index + k.length + 6] === '/';
-        if (leads || blocks.some((b) => b.set.has(names[Number(k)]) || b.chain?.has(names[Number(k)]))) safe.add(Number(k));
+        const name = names[Number(k)];
+        const leads = words[0].text === 'rm' && index === 0 && text[k.length + 6] === '/';
+        if (leads || blocks.some((b) => b.set.has(name) || (b.chain.has(name) && !exported.includes(name)))) safe.add(Number(k));
       }
       // In a pipe it is set in a shell of its own.
-      if (eq > 0 && !/^\|&?$/.test(top.op) && !/^\|&?$/.test(t.text)) top.chain?.set(text.slice(0, eq), top.sure);
+      if (!sets?.includes(w) || top.or || /^\|&?$/.test(top.op) || /^\|&?$/.test(t.text)) continue;
+      const name = text.slice(0, text.indexOf('='));
+      if (words[0].text === 'export' && !top.chain.has(name)) exported.push(name);
+      top.chain.set(name, top.sure);
     }
     if (words[0]?.text === 'for' && words[1]) top.set.add(words[1].text);
     if (words.length) segs.push(words);
@@ -138,9 +145,16 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     } else {
       top.op = t.text;
       if (t.text === '&&') continue;
-      if (t.text !== '&') for (const [name, sure] of top.chain ?? []) if (sure) top.set.add(name);
-      top.chain = t.text === '||' ? null : /^\|/.test(t.text) ? top.chain : new Map();
-      top.sure = !/^\|/.test(t.text);
+      top.sure = !t.text.startsWith('|');
+      if (t.text === '||') {
+        top.or = true;
+        top.chain = new Map([...top.chain].filter(([, sure]) => sure));
+      }
+      if (!top.sure) continue;
+      // The chain ends. With `&` all of it ran in a shell of its own.
+      if (t.text !== '&') for (const [name, sure] of top.chain) if (sure) top.set.add(name);
+      top.chain = new Map();
+      top.or = false;
       // The next pattern of a `case`.
       if (/^(\)|;[;&|])/.test(t.text)) top.set.clear();
     }

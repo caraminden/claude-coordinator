@@ -24,7 +24,9 @@ const GUARDED: [string, string][] = [
   // the variable in the rm, and the one its value is made of
   ['O=$TMPDIR/out; rm -rf $O/*', 'O=${TMPDIR:?}/out; rm -rf ${O:?}/*'],
   ['O=$TMPDIR/out; rm -rf "$O"/* "${O}/x"', 'O=${TMPDIR:?}/out; rm -rf "${O:?}"/* "${O:?}/x"'],
-  ['export O=$TMPDIR/out J=$O/logs; rm -rf $J/a', 'export O=${TMPDIR:?}/out J=${O:?}/logs; rm -rf ${J:?}/a'],
+  ['export O=$TMPDIR/out; export J=$O/logs K=x; rm -rf $J/a', 'export O=${TMPDIR:?}/out; export J=${O:?}/logs K=x; rm -rf ${J:?}/a'],
+  ['O=$TMPDIR/out J=$O/logs; rm -rf $J/a', 'O=${TMPDIR:?}/out J=${O:?}/logs; rm -rf ${J:?}/a'],
+  ['D=$TMPDIR/a && mkdir -p $D || exit; rm -rf "$D"', 'D=${TMPDIR:?}/a && mkdir -p $D || exit; rm -rf "${D:?}"'],
   ['rm -rf $TMPDIR/*', 'rm -rf ${TMPDIR:?}/*'],
   ['N=out; rm -rf "$TMPDIR/$N"', 'N=out; rm -rf "${TMPDIR:?}/${N:?}"'],
   // nowhere else: not the same name in another command, in '…' or in a script it writes
@@ -137,6 +139,14 @@ const LEFT = [
   'D=$TMPDIR/a & rm -rf "$D"; echo next',
   'D=$TMPDIR/a | true; rm -rf "$D"; echo next',
   '[ -n "$X" ] && S=-b; rm -rf "$TMPDIR/out$S"; echo next',
+  '[ -d nope ] && O=$(mktemp -d); D=$O/x; if [ -n "$O" ]; then rm -rf "$D"; fi; echo next',
+  '[ -d nope ] && P=pkg; F=$P/out; rm -rf "$TMPDIR/$F"; echo next',
+  '[ -d nope ] && O=$TMPDIR/b; for j in $O/x; do [ -d "$j" ] && rm -rf "$j"; done; echo next',
+  'D=$TMPDIR/a && mkdir -p $D && node s.js | tee $D/log & sleep 1; rm -rf "$D"; echo next',
+  'D=$TMPDIR/a || true & rm -rf "$D"; echo next',
+  // both shells read all of an export before they set any of it: J is /logs here
+  'export O=$TMPDIR/out J=$O; rm -rf "$J"; echo next',
+  'export O=$TMPDIR/out J=$O/logs; rm -rf $J/a',
   // guarded already
   'rm -rf "${TMPDIR:?}/a"',
   // a zsh number glob, which reads as two redirects, and a list too long to spell out

@@ -356,7 +356,8 @@ def run_hook(command):
     for d in NOTES:
         os.makedirs(d, exist_ok=True)
     if on:
-        outside(box, [(TURN, READ), *((p, READ) for tail in ("", ".jsonl") for p in session_files(box, tail)), *((d, READ | WRITE) for d in NOTES)])
+        # Every folder to list: the tripwire looks for .env files where a command points.
+        outside(box, [("/", READ_DIR), (TURN, READ), *((p, READ) for tail in ("", ".jsonl") for p in session_files(box, tail)), *((d, READ | WRITE) for d in NOTES)])
     # Unset, so that its own git takes boxed_git's box.
     del os.environ["BOX"]
     os.execv("/bin/sh", ["sh", "-c", command])

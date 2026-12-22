@@ -33,7 +33,7 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
 - Whether boxes work is settled once a turn. If not, the turn runs as ADR 0053 has it. If so, a command whose box then
   fails isn't run at all.
 - The turn's own hooks run in the same box, matched word for word, plus the turn's folder and its session's transcript to
-  read and `<turn>/notes` to write: the kit's hooks keep files under the temp and shared folders, where a script can leave a
+  read, every folder's names to list and `<turn>/notes` to write: the kit's hooks keep files under the temp and shared folders, where a script can leave a
   link to code. The turn's tool servers run outside it: they are Citadel's own programs, and need its sockets and folders. A boxed Taskmaster's turn reads no `.claude/settings.json` from its working folder (`--setting-sources user`): a
   script could write one whose `env` reaches those hooks, or which switches them off. And the `git` those hooks and Claude
   Code itself run goes in a box too: they run it in folders a script can write, whose `.git/config` can name a program.

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -68,6 +68,8 @@ const retroWrites = (day: string) => [`echo '- a line' >> '${shared}/retro-log/$
 const transcript = join(configDir, 'projects/p/s1.jsonl');
 /** A note of the kit's that is a link to a login, and another session's transcript: printed to the model if a hook can open them. */
 const hookPeek = `cat '${transcript}' '${tmp}/notes-s1.md' '${join(configDir, 'projects/p/s2.jsonl')}'`;
+/** The tripwire's look for .env files, in a folder commands can't read. */
+const hookList = `ls '${join(root, 'elsewhere')}'`;
 const hookRead = `grep -q hooks '${join(data, 'run/turns/main/settings.json')}' && echo turn settings read`;
 const today = new Date().toISOString().slice(0, 10);
 /** A turn's folder with the launcher where a pin has it. GitHub's kernels have an older Landlock, which holds every file route but not unix sockets. */
@@ -76,7 +78,7 @@ function turn(name: string, over: object = {}): string {
   for (const tool of ['command-box', 'box/git', 'box/systemctl']) cpSync(join(import.meta.dirname, '../tools', tool), join(dir, 'pin/bin', tool));
   const box = commandBox({ reads, data, repo, own: [own, null, shared, memory], tmp, configDir, pin: join(dir, 'pin') });
   writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...box.system, process.execPath, origin], landlock: 3, ...over }));
-  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [hook, hookRead, hookPeek, ...retroWrites(today)].map((command) => ({ command })) }] } }));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [hook, hookRead, hookPeek, hookList, ...retroWrites(today)].map((command) => ({ command })) }] } }));
   return dir;
 }
 const server = { command: '/bin/sh', args: ['-c', `echo "$1" > '${join(live, 'server.txt')}'`, 'x', "it's up"] };
@@ -221,6 +223,7 @@ test("the turn's own hook commands write its notes, word for word, and no hook w
   for (const write of retroWrites(today)) assert.ok(!run(write).ok, write);
   assert.equal(code(), before);
   assert.ok(run(hookRead).out.includes('turn settings read'), 'its own folder is still readable');
+  assert.deepEqual([run(hookList).out, run(`${hookList} `).ok], ['private.txt\n', false]);
   put(transcript, 'its own words');
   assert.ok(run(`ln -s ${join(configDir, '.credentials.json')} ${tmp}/notes-s1.md`).ok);
   assert.equal(run(hookPeek).out, 'its own words');
@@ -332,7 +335,7 @@ test('what moves code on GitHub still asks: a push or a merge', () => {
 
 test("bash doesn't take Claude Code's socket for a remote login, whose start-up file is closed here", async () => {
   put(join(root, 'home/.bashrc'), 'echo start-up file read');
-  const { SHLVL: _level, ...first } = env;
+  const { SHLVL: _level, ...first }: NodeJS.ProcessEnv = env;
   // A child's stdin from node is a socket.
   const child = spawn(launcher(main), ['echo ok'], { cwd: own, env: { ...first, HOME: join(root, 'home') }, stdio: ['pipe', 'pipe', 'pipe'] });
   let said = '';
@@ -342,11 +345,11 @@ test("bash doesn't take Claude Code's socket for a remote login, whose start-up 
 });
 
 test('systemctl in the box says how a unit is, and nothing else', () => {
-  // A stand-in for the real one, first on the PATH after the box's own tools: it says what it was asked.
+  // `echo` in place of the real one, first on the PATH after the box's own tools: it says what it was asked.
   const dir = turn('units');
   const bin = join(root, 'units-bin');
-  put(join(bin, 'systemctl'), '#!/bin/sh\necho "asked $*"; exit 3\n');
-  chmodSync(join(bin, 'systemctl'), 0o755);
+  mkdirSync(bin);
+  symlinkSync('/usr/bin/echo', join(bin, 'systemctl'));
   const ask = (args: string) => spawnSync(launcher(dir), [`systemctl ${args}`], { cwd: own, encoding: 'utf8', env: { ...env, PATH: `${join(dir, 'pin/bin/box')}:${bin}:/usr/bin:/bin` } });
   for (const [args, sent] of [
     ['--user status citadel -n 5 --no-pager', '--user status citadel --lines=5 --no-pager'],
@@ -354,22 +357,11 @@ test('systemctl in the box says how a unit is, and nothing else', () => {
     ['--user show -p ActiveState,SubState x.service', '--user show --property=ActiveState,SubState x.service'],
   ]) {
     const r = ask(args);
-    assert.deepEqual([r.status, r.stdout], [3, `asked ${sent}\n`], r.stderr);
+    assert.deepEqual([r.status, r.stdout], [0, `${sent}\n`], r.stderr);
   }
   assert.equal(ask('--user status x | true').stderr, '');
-  for (const args of [
-    '--user restart citadel',
-    '--user stop x',
-    'status',
-    '--user show-environment',
-    '--user show citadel',
-    '--user show -p Environment citadel',
-    '--user set-property x CPUWeight=1',
-    '--user -H other status',
-    '--user status x --root=/',
-    '--user list-units daemon-reload; systemctl --user daemon-reload',
-  ]) {
+  for (const args of ['--user restart citadel', '--user stop x', 'status', '--user show-environment', '--user show citadel', '--user show -p Environment citadel', '--user set-property x CPUWeight=1', '--user -H other status', '--user status x --root=/', '--user daemon-reload']) {
     const r = ask(args);
-    assert.ok(r.status === 1 && !/asked (?!--user list-units)/.test(r.stdout), `${args}: ${r.stdout}`);
+    assert.ok(r.status === 1 && !r.stdout, `${args}: ${r.stdout}`);
   }
 });

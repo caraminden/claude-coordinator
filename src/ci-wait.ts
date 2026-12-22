@@ -12,7 +12,7 @@ import type { GithubEnv } from './scheme-repo.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
 import { every } from './every.ts';
 import { thrown } from './thrown.ts';
-import { rateLimited } from './gh-api.ts';
+import { LoginPauses, rateLimited } from './gh-api.ts';
 import type { GhRun, GhRunsBody } from './gh-bodies.ts';
 import { shipJobs, workedUsuals, type PoolWhy, type ShipCi } from './ship-jobs.ts';
 import type { KnownRef } from './pool-backup.ts';
@@ -203,7 +203,7 @@ export class CiRuns {
   private shown = new Map<number, string>();
   /** Run id → its suite's test files done, of how many, as its own job last sent them (#1368), and when. */
   private tests = new Map<string, TestCounts & { at: number }>();
-  private pausedUntil = 0;
+  private pauses = new LoginPauses();
   private busy = false;
   private said = new Set<string>();
   private d: CiRunsDeps;
@@ -309,25 +309,25 @@ export class CiRuns {
 
   async tick() {
     const now = this.now();
-    if (this.busy || now < this.pausedUntil) return;
+    if (this.busy) return;
     this.busy = true;
     this.queues.clear();
     try {
       const inFlight = [...this.watches.values(), ...this.shipWatches.values()].reduce((n, w) => n + (w.ended ? 0 : Math.max(1, w.runs.length)), 0);
       for (const w of [...this.shipWatches.values()]) {
-        if (inFlight > BUSY && now - w.lastAt < SLOW_MS) continue;
+        if (this.pauses.paused(w.as, now) || (inFlight > BUSY && now - w.lastAt < SLOW_MS)) continue;
         w.lastAt = now;
-        if (!(await this.pollOne(w))) return;
+        await this.pollOne(w);
       }
       for (const [id, w] of [...this.watches]) {
         if (w.ended) {
           if (now - w.ended >= KEEP_MS && !w.early) this.drop(id);
-          else if (w.branch && !w.early && (await this.reformed(w))) w.lastAt = now;
+          else if (w.branch && !w.early && !this.pauses.paused(w.as, now) && (await this.reformed(w))) w.lastAt = now;
           continue;
         }
-        if (inFlight > BUSY && now - w.lastAt < SLOW_MS) continue;
+        if (this.pauses.paused(w.as, now) || (inFlight > BUSY && now - w.lastAt < SLOW_MS)) continue;
         w.lastAt = now;
-        if (!(await this.pollOne(w))) return;
+        await this.pollOne(w);
         if (this.watches.get(id) === w) this.check(id);
       }
     } finally {
@@ -335,19 +335,18 @@ export class CiRuns {
     }
   }
 
-  /** One watch's poll; false when GitHub's rate limit paused every wait. */
-  private async pollOne(w: Watch): Promise<boolean> {
+  /** One watch's poll; GitHub's rate limit pauses the waits read as its login. */
+  private async pollOne(w: Watch) {
     try {
       await this.poll(w);
     } catch (err) {
       if (isRateLimited(err)) {
-        this.pausedUntil = this.now() + RATE_LIMITED_MS;
-        console.error('GitHub rate limit reached; pausing CI waits.');
-        return false;
+        this.pauses.pause(w.as, this.now() + RATE_LIMITED_MS);
+        console.error('GitHub rate limit reached; pausing CI waits on that login.');
+        return;
       }
       this.sayOnce(`${w.slug}:${thrown(err).message}`, `CI wait poll of ${w.slug} failed (said once until a restart): ${thrown(err).message ?? err}`);
     }
-    return true;
   }
 
   /** A landing's red run, replaced by a newer one on land/<branch> (a train re-formed after the red): take it up afresh. */

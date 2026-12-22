@@ -3,7 +3,7 @@
 // PC running one makes room for it in its minion workers (src/machines.ts shipsThere). The ship squeeze
 // that once sent each PC's runner agents its ships (#1268, #1934) retired with the runner pool (#2426): ships go first
 // in the pool's line instead.
-import { type GhGet, ghGet, RateLimited, rateLimited } from './gh-api.ts';
+import { type GhGet, ghGet, LoginPauses, RateLimited, rateLimited } from './gh-api.ts';
 import type { GithubEnv } from './scheme-repo.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
@@ -110,7 +110,7 @@ export class ShipWatch {
   private last = new Map<string, { ships: Ship[]; at: number }>();
   // Each pool repo's runs to follow: those its lists named last look, and those read since with a job not yet ended (#2386).
   private follow = new Map<string, Map<number, { head: string | null; listed: number; pending: boolean }>>();
-  private pausedUntil = 0;
+  private pauses = new LoginPauses();
   private busy = false;
   private timer: Job | null = null;
   private said = '';
@@ -132,31 +132,42 @@ export class ShipWatch {
     this.timer = null;
   }
 
-  /** One look: the runners on a ship's job now, sent on. Nothing is sent while GitHub says to wait. */
+  /** One look: the runners on a ship's job now, sent on. A repo whose login GitHub told to wait isn't read meanwhile. */
   async tick(now = Date.now()): Promise<Ship[] | null> {
-    if (this.busy || now < this.pausedUntil) return null;
+    if (this.busy) return null;
+    const repos = new Set(this.deps.repos().map((r) => r.toLowerCase()));
+    /** The login to read a repo as now; null when no scheme reads it, or GitHub told that login to wait. */
+    const reader = (repo: string) => {
+      const as = this.deps.as(repo);
+      return as === null || this.pauses.paused(as, now) ? null : as;
+    };
+    const waiting = () => [...repos].filter((r) => this.deps.as(r) !== null && reader(r) === null);
+    const allWaiting = () => waiting().length > 0 && ![...repos].some((r) => reader(r) !== null);
+    if (allWaiting()) return null;
     this.busy = true;
     const used = new Set<string>();
     let failed = false;
     try {
-      const repos = new Set(this.deps.repos().map((r) => r.toLowerCase()));
       for (const repo of [...this.last.keys()]) if (!repos.has(repo)) this.last.delete(repo);
       for (const repo of repos) {
-        const as = this.deps.as(repo);
+        const as = reader(repo);
         if (as === null) continue;
         try {
           this.last.set(repo, { ships: await this.ships(repo, as, used), at: now });
         } catch (err) {
-          if (err instanceof RateLimited) throw err;
+          if (err instanceof RateLimited) {
+            this.limited(as, now);
+            continue;
+          }
           failed = true;
           if (now - (this.last.get(repo)?.at ?? now) >= KEEP_FAILED_MS) this.last.delete(repo);
           this.say(`Ship watch: ${repo}: ${thrown(err).message ?? err}`);
         }
       }
-      if (this.deps.pool) {
+      if (this.deps.pool && !allWaiting()) {
         const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set(), hosted: [], begun: new Set() };
         for (const repo of repos) {
-          const as = this.deps.as(repo);
+          const as = reader(repo);
           if (as === null) continue;
           try {
             await this.waiting(repo, as, used, sight);
@@ -167,33 +178,38 @@ export class ShipWatch {
             // A repo off the pool is read as having no jobs: any the pool still had open for it end, never stay open for good.
             sight.repos.add(repo);
           } catch (err) {
-            if (err instanceof RateLimited) throw err;
+            if (err instanceof RateLimited) {
+              this.limited(as, now);
+              continue;
+            }
             this.say(`Ship watch: ${repo}'s queued jobs: ${thrown(err).message ?? err}`);
           }
         }
         await this.deps.backup?.endLook(now);
         this.deps.pool(sight);
       }
-      for (const path of this.runRead.keys()) if (!used.has(path)) this.runRead.delete(path);
-      for (const path of this.cache.keys()) if (!used.has(path)) this.cache.delete(path);
+      // A waiting repo's ships go now, so no PC keeps making room for one that may have ended; its ETags stay, as 304s cost no quota.
+      const held = waiting();
+      for (const repo of held) this.last.delete(repo);
+      const stale = (path: string) => !used.has(path) && !held.some((r) => path.startsWith(`repos/${r}/`));
+      for (const path of this.runRead.keys()) if (stale(path)) this.runRead.delete(path);
+      for (const path of this.cache.keys()) if (stale(path)) this.cache.delete(path);
       const first = this.deps.first?.()?.toLowerCase();
       // Citadel's own ships carry first: true, so shipsOn can tell them from another scheme's.
       const ships = [...this.last.values()].flatMap((l) => l.ships).map((s) => (first && s.repo === first ? { ...s, first: true as const } : s));
       this.deps.onShips(ships);
-      if (!failed) this.said = '';
+      if (allWaiting()) return null;
+      if (!failed && !held.length) this.said = '';
       return ships;
-    } catch (err) {
-      if (!(err instanceof RateLimited)) throw err;
-      this.pausedUntil = now + RATE_LIMITED_MS;
-      // An empty list now, so no PC keeps making room for a ship that may have ended.
-      this.last.clear();
-      this.deps.onShips([]);
-      this.say('Ship watch: GitHub says to slow down; looking again in 5 minutes.');
-      return null;
     } finally {
       [this.missSaid, this.missNow] = [this.missNow, new Set()];
       this.busy = false;
     }
+  }
+
+  private limited(as: GithubEnv, now: number) {
+    this.pauses.pause(as, now + RATE_LIMITED_MS);
+    this.say('Ship watch: GitHub says to slow down; looking again in 5 minutes.');
   }
 
   private async ships(repo: string, as: GithubEnv, used: Set<string>): Promise<Ship[]> {

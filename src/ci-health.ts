@@ -135,12 +135,13 @@ export {
   itemKey,
 } from './ci-problems.ts';
 import { runningWhy } from './ci-why.ts';
-import { branchTips, type CiView, fallbackStreak, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTiers, shipTimes, viewRun } from './ci-view.ts';
+import { branchTips, type CiView, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTiers, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
+import { keptStreak, toldRuns } from './ci-told.ts';
 export { type CiView, type Job, type Run, type Runner, runKind, runMinion, runningNow, type ViewRun } from './ci-view.ts';
 import { type LandSeen, type LandState, newLandState, landStep, landProblems, ownFallbackProblems } from './ci-land-gate.ts';
 export { LAND_STREAK, LAND_SLOW_MS, type LandSeen, type LandState, newLandState, landStep, landProblems } from './ci-land-gate.ts';
-import { type GhGet, ghGet, ghPost, RateLimited, rateLimited, GhError } from './gh-api.ts';
+import { type GhGet, ghGet, ghPost, LoginPauses, RateLimited, rateLimited, GhError } from './gh-api.ts';
 export { type GhAnswer, type GhGet, ghGet, ghPost } from './gh-api.ts';
 
 const POLL_MS = 5 * 60_000;
@@ -150,7 +151,9 @@ export const LOST_MS = 15 * 60_000;
 /** The soonest a fresh start reads GitHub, so a restart (or a test's short-lived server) doesn't ask at once. */
 export const START_DELAY_MS = 45_000;
 const LAST_TICK = 'ci-health:lastTick';
+/** When the first scheme may be read again (0: now), for a start's first tick; PAUSES holds each login's own pause. */
 const PAUSED_UNTIL = 'ci-health:pausedUntil';
+const PAUSES = 'ci-health:pauses';
 /** #1005: when a start's first read comes. The last read and the rate-limit pause survive restarts, so lands that restart the server every few minutes can't push reads later than one poll past the previous. */
 export function firstTickDelay(lastTick: number | null | undefined, pausedUntil: number | undefined, now: number): number {
   return Math.max(START_DELAY_MS, (lastTick ?? 0) + POLL_MS - now, (pausedUntil ?? 0) - now);
@@ -284,7 +287,7 @@ export class CiHealth {
   // Finished runs' jobs and annotations don't change.
   private jobsOf = new Map<string, Job[]>();
   private reasons = new Map<number, string | null>();
-  private pausedUntil = 0;
+  private pauses = new LoginPauses();
   private busy = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private said = new Set<string>();
@@ -305,7 +308,7 @@ export class CiHealth {
   /** The first look comes at firstTickDelay (not at once), then every poll. */
   start() {
     if (this.timer) return;
-    this.pausedUntil = Math.max(this.pausedUntil, this.store.getSetting<number>(PAUSED_UNTIL) ?? 0);
+    this.pauses = new LoginPauses(this.store.getSetting<Record<string, number>>(PAUSES));
     const arm = (ms: number) => {
       this.timer = setTimeout(async () => {
         await this.tick().catch(() => {});
@@ -313,7 +316,7 @@ export class CiHealth {
       }, ms);
       this.timer.unref?.();
     };
-    arm(firstTickDelay(this.store.getSetting<number>(LAST_TICK), this.pausedUntil, Date.now()));
+    arm(firstTickDelay(this.store.getSetting<number>(LAST_TICK), this.store.getSetting<number>(PAUSED_UNTIL) ?? 0, Date.now()));
   }
 
   stop() {
@@ -322,19 +325,20 @@ export class CiHealth {
   }
 
   async tick(now = Date.now()) {
-    if (this.busy || now < this.pausedUntil) return;
+    const schemes = this.store.listProjects().filter((p) => repoSlug(p.repo_url));
+    if (this.busy || (schemes.length && schemes.every((p) => this.paused(p, now)))) return;
     this.busy = true;
     try {
       for (const p of this.store.listProjects()) {
         const slug = repoSlug(p.repo_url);
-        if (!slug) continue;
+        if (!slug || this.paused(p, now)) continue;
         try {
           await this.check(p, slug, now);
         } catch (err) {
           if (err instanceof RateLimited) {
-            this.pausedUntil = now + RATE_LIMITED_MS;
-            console.error('GitHub rate limit reached; pausing CI health checks.');
-            break;
+            this.pauses.pause(this.deps.as(p), now + RATE_LIMITED_MS);
+            console.error(`GitHub rate limit reached reading ${p.name}; pausing CI health checks on that login.`);
+            continue;
           }
           this.sayOnce(`fail:${p.id}:${thrown(err).message}`, `CI health check of ${p.name} failed (said once until a restart): ${thrown(err).message ?? err}`);
         }
@@ -344,8 +348,13 @@ export class CiHealth {
     } finally {
       this.busy = false;
       this.store.setSetting(LAST_TICK, now);
-      this.store.setSetting(PAUSED_UNTIL, this.pausedUntil);
+      this.store.setSetting(PAUSES, this.pauses.saved);
+      this.store.setSetting(PAUSED_UNTIL, schemes.length ? Math.min(...schemes.map((p) => this.pauses.until(this.deps.as(p)))) : 0);
     }
+  }
+
+  private paused(p: Project, now: number) {
+    return this.pauses.paused(this.deps.as(p), now);
   }
 
   /** One scheme: what's wrong now, kept for the one alert, and the quiet items an older build sent cleared. A round that throws keeps the last. */
@@ -539,7 +548,7 @@ export class CiHealth {
           .filter((r): r is number => !!r);
         const said = await Promise.all(
           runs.map(async (run) => {
-            const jobs = await this.guarded(Date.now(), () => this.jobs(slug, { id: run } as Run, this.deps.as(p)));
+            const jobs = await this.guarded(p, Date.now(), () => this.jobs(slug, { id: run } as Run, this.deps.as(p)));
             const j = jobs?.find((x) => x.conclusion === 'failure');
             const step = (j?.steps as { name?: string; conclusion?: string }[] | undefined)?.find((x) => x.conclusion === 'failure')?.name;
             return `https://github.com/${slug}/actions/runs/${run}: ${j ? `${j.name}${step ? ` › ${step}` : ''} failed${j.runner_name ? ` on ${j.runner_name}` : ''}` : 'no failed job'}`;
@@ -603,7 +612,7 @@ export class CiHealth {
     // #2231: the ship script's fallbacks off GitHub, a streak of them rings; each ship's push-to-verdict goes to the Numbers tab.
     // The retro log comes in whole UTC days: only the window's lines count.
     const fallbacks = fallbacksOf(((await this.deps.retro?.(p, now - WINDOW_MS, now).catch(() => [])) ?? []).filter((l) => l.at >= now - WINDOW_MS)).map((f) => ({ ...f, minion: runMinion(f.branch, '', tickets, new Map()) }));
-    out.push(...ownFallbackProblems(fallbackStreak(runs, all, fallbacks), now));
+    out.push(...ownFallbackProblems(keptStreak(this.store, p.id, runs, all, fallbacks), now));
     const times = shipTimes(runs, all, fallbacks, now);
     const moved = movedRuns(runs, fallbacks);
     const kept =
@@ -734,8 +743,8 @@ export class CiHealth {
    */
   async workflowRuns(p: Project, workflow: string, branch: string, now = Date.now()): Promise<Run[] | null> {
     const slug = repoSlug(p.repo_url);
-    if (!slug || now < this.pausedUntil) return null;
-    return this.guarded(now, async () => (await this.read(`repos/${slug}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(branch)}&per_page=20`, this.deps.as(p), true))?.workflow_runs ?? null);
+    if (!slug || this.paused(p, now)) return null;
+    return this.guarded(p, now, async () => (await this.read(`repos/${slug}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(branch)}&per_page=20`, this.deps.as(p), true))?.workflow_runs ?? null);
   }
 
   /**
@@ -744,9 +753,9 @@ export class CiHealth {
    */
   async runsSince(p: Project, since: number, pages = 5, now = Date.now()): Promise<{ runs: Run[]; partial: boolean } | null> {
     const slug = repoSlug(p.repo_url);
-    if (!slug || now < this.pausedUntil) return null;
+    if (!slug || this.paused(p, now)) return null;
     const from = new Date(Math.floor(since / 3_600_000) * 3_600_000).toISOString().replace('.000Z', 'Z');
-    return this.guarded(now, async () => {
+    return this.guarded(p, now, async () => {
       const all: Run[] = [];
       for (let page = 1; page <= pages; page++) {
         // Not quiet: a 403 or 404 throws, so the tab reads "not read", never a short day as a whole one.
@@ -761,22 +770,22 @@ export class CiHealth {
   /** A run's jobs (a finished run's are kept), or null as workflowRuns. */
   async runJobs(p: Project, run: Run, now = Date.now()): Promise<Job[] | null> {
     const slug = repoSlug(p.repo_url);
-    if (!slug || now < this.pausedUntil) return null;
-    return this.guarded(now, () => this.jobs(slug, run, this.deps.as(p)));
+    if (!slug || this.paused(p, now)) return null;
+    return this.guarded(p, now, () => this.jobs(slug, run, this.deps.as(p)));
   }
 
   /** The files a run uploaded (the release monitor's download links), or null as workflowRuns. */
   async runArtifacts(p: Project, run: Run, now = Date.now()): Promise<{ id: number; name: string; expired: boolean; expires_at?: string | null }[] | null> {
     const slug = repoSlug(p.repo_url);
-    if (!slug || now < this.pausedUntil) return null;
-    return this.guarded(now, async () => (await this.read(`repos/${slug}/actions/runs/${run.id}/artifacts?per_page=100`, this.deps.as(p), true))?.artifacts ?? null);
+    if (!slug || this.paused(p, now)) return null;
+    return this.guarded(p, now, async () => (await this.read(`repos/${slug}/actions/runs/${run.id}/artifacts?per_page=100`, this.deps.as(p), true))?.artifacts ?? null);
   }
 
-  private async guarded<T>(now: number, read: () => Promise<T>): Promise<T | null> {
+  private async guarded<T>(p: Project, now: number, read: () => Promise<T>): Promise<T | null> {
     try {
       return await read();
     } catch (err) {
-      if (err instanceof RateLimited) this.pausedUntil = now + RATE_LIMITED_MS;
+      if (err instanceof RateLimited) this.pauses.pause(this.deps.as(p), now + RATE_LIMITED_MS);
       return null;
     }
   }
@@ -820,7 +829,7 @@ export class CiHealth {
     const dispatched = (await this.read(`repos/${slug}/actions/runs?event=workflow_dispatch&per_page=50`, as))?.workflow_runs;
     const listed: Run[] = Array.isArray(dispatched) ? dispatched : [];
     const key = `ci-health:scheduled:${p.id}`;
-    const told = new Set(this.store.getSetting<number[]>(key) ?? []);
+    const told = toldRuns(this.store.getSetting<(number | string)[]>(key) ?? [], listed);
     const redKey = `ci-health:red:${p.id}`;
     // Workflow → the red run its Taskmaster was told of, until a newer green one.
     const red = this.store.getSetting<Record<string, RedMark>>(redKey) ?? {};
@@ -844,21 +853,22 @@ export class CiHealth {
     const clearedName = (w: string, title: string | null | undefined) => (title == null ? w : `${w}:${title}`);
     const save = () => {
       // Ids GitHub no longer lists are dropped, but only when the list was read, so a bad answer can't forget them.
-      this.store.setSetting(key, Array.isArray(dispatched) ? [...told].filter((id) => listed.some((r) => r.id === id)) : [...told]);
+      this.store.setSetting(key, told.kept(Array.isArray(dispatched)));
       this.store.setSetting(redKey, red);
     };
+    if (told.upgraded) save();
     // Aged by when it ended, so a run that sat queued for most of a day still counts.
     const ended = (r: Run) => at(r.updated_at ?? r.created_at);
     const done = listed.filter((r) => r.status === 'completed' && r.conclusion && now - ended(r) <= WINDOW_MS).sort((a, b) => at(a.created_at) - at(b.created_at));
     const open = this.deps.wake ? this.store.listTickets(p.id).filter((t) => t.status !== 'closed') : [];
-    const pruned = Array.isArray(dispatched) && [...told].some((id) => !listed.some((r) => r.id === id));
+    const pruned = Array.isArray(dispatched) && told.gone();
     for (const r of done) {
-      if (told.has(r.id) || ended(r) < since || r.head_branch === branch) continue;
+      if (told.has(r) || ended(r) < since || r.head_branch === branch) continue;
       // Branch names repeat across schemes (ticket/12-… in each), so only this scheme's open minions.
       const minion = open.find((t) => t.branch === r.head_branch);
       if (!minion || !this.deps.wake) continue;
       const text = await this.runText(p, slug, r, as, 'minion');
-      told.add(r.id);
+      told.add(r);
       save(); // before sending, so a restart can't send it twice
       try {
         this.deps.wake(minion.id, text, r.conclusion === 'success', r);
@@ -946,7 +956,11 @@ export class CiHealth {
       this.texts.delete(r.id);
     }
     for (const [w, mark] of Object.entries(red)) await this.noteRed(p, slug, branch, mark, own(w, mark), as, save);
-    for (const [w, mark] of Object.entries(red)) await this.rerun(p, slug, branch, Number(w), mark, own(w, mark), titleOf(w, mark) != null, as, now, save);
+    for (const [w, mark] of Object.entries(red)) {
+      if ((await this.rerun(p, slug, branch, Number(w), mark, own(w, mark), titleOf(w, mark) != null, as, now, save)) !== 'deleted') continue;
+      delete red[w];
+      save();
+    }
     if (pruned) save();
     const out: Problem[] = [];
     for (const [w, mark] of Object.entries(red)) {
@@ -1205,12 +1219,12 @@ export class CiHealth {
     const look = async () => {
       const p = this.store.getProject(projectId);
       const slug = p && repoSlug(p.repo_url);
-      if (!p || !slug || this.busy || Date.now() < this.pausedUntil) return;
+      if (!p || !slug || this.busy || this.paused(p, Date.now())) return;
       this.busy = true;
       try {
         await this.check(p, slug, Date.now());
       } catch (err) {
-        if (err instanceof RateLimited) this.pausedUntil = Date.now() + RATE_LIMITED_MS;
+        if (err instanceof RateLimited) this.pauses.pause(this.deps.as(p), Date.now() + RATE_LIMITED_MS);
       } finally {
         this.busy = false;
       }
@@ -1293,7 +1307,15 @@ ${text}`,
     if (same && re?.resent && !there) return; // lost twice: a person starts it, whatever lands on top
     const red = runs.find((r) => r.id === mark.run) ?? ({ id: mark.run, workflow_id: w } as Run);
     // A red that couldn't start has no jobs to read its runners from: the newest run that has some stands in.
-    let jobs = there || inputs ? [] : await this.jobs(slug, red, as);
+    // A red run someone deleted on GitHub: its mark goes, or this read would skip the scheme's every round.
+    let jobs =
+      there || inputs
+        ? []
+        : await this.jobs(slug, red, as).catch((err: unknown) => {
+            if (runs.includes(red) || !(err instanceof GhError && err.status === 404)) throw err;
+            return null;
+          });
+    if (!jobs) return 'deleted';
     if (!there && !inputs) for (const r of runs.slice(0, 10)) jobs = jobs.length ? jobs : await this.jobs(slug, r, as);
     // CI_RUNNER=github moves a workflow onto GitHub's runners (the kit's convention), which the red's own jobs can't show.
     const toGithub = !there && !inputs && String((await this.read(`repos/${slug}/actions/variables/CI_RUNNER`, as, true))?.value ?? '').toLowerCase() === 'github';

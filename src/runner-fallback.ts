@@ -127,27 +127,29 @@ type GhRun = { id?: unknown; path?: unknown; head_branch?: unknown; head_sha?: u
  * before the old one is cancelled (the ship scripts follow the newest run). Nothing is cancelled when the restart can't
  * be made, so a refused one leaves the job waiting, never failed (billing blocked hosted CI on Oct 30 and Nov 5).
  */
-export async function restartOnGithub(gh: Gh, repo: string, run: number, wait: (ms: number) => Promise<unknown> = (ms) => sleep(ms, undefined, { ref: false })): Promise<{ ok: boolean; why: string }> {
+export async function restartOnGithub(gh: Gh, repo: string, run: number, wait: (ms: number) => Promise<unknown> = (ms) => sleep(ms, undefined, { ref: false })): Promise<{ ok: boolean; why: string; again?: true }> {
+  // again: GitHub didn't answer and nothing was started, so it is worth another try.
   const r = await gh('GET', `repos/${repo}/actions/runs/${run}`);
   const b = (r.body ?? {}) as GhRun;
-  if (r.status !== 200 || typeof b.path !== 'string' || typeof b.head_branch !== 'string' || typeof b.head_sha !== 'string') return { ok: false, why: `GitHub answered ${r.status} for its run` };
+  if (r.status !== 200 || typeof b.path !== 'string' || typeof b.head_branch !== 'string' || typeof b.head_sha !== 'string') return { ok: false, why: `GitHub answered ${r.status} for its run`, again: true };
   if (b.status === 'completed') return { ok: false, why: 'its run had already ended' };
   // shortcut: a dispatched run's inputs aren't in GitHub's answer, so only a push's run (a ship's land/ branch, a main push) is started again the same way.
   if (b.event !== 'push') return { ok: false, why: `its run came from a ${String(b.event)}, which can't be started again the same way, so it waits for a machine` };
   // Cancelling takes the whole run: never while one of its jobs runs (a sibling on a machine, or this one, picked up meanwhile).
   const js = await gh('GET', `repos/${repo}/actions/runs/${run}/jobs?filter=latest&per_page=100`);
   const jobs = (js.body as { jobs?: { status?: unknown }[] } | null)?.jobs;
-  if (js.status !== 200 || !Array.isArray(jobs)) return { ok: false, why: `GitHub answered ${js.status} for its run's jobs` };
+  if (js.status !== 200 || !Array.isArray(jobs)) return { ok: false, why: `GitHub answered ${js.status} for its run's jobs`, again: true };
   if (jobs.some((j) => j.status === 'in_progress')) return { ok: false, why: 'a job of its run is running now, so the run is left as it is' };
   const path = b.path.replace(/@.*$/, '');
   const branch = b.head_branch;
   const ref = await gh('GET', `repos/${repo}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`);
   const tip = (ref.body as { object?: { sha?: unknown } } | null)?.object?.sha;
-  if (ref.status !== 200 || tip !== b.head_sha) return { ok: false, why: `its branch ${branch} has moved past the run's commit, so a restart would test another commit` };
+  if (ref.status !== 200) return { ok: false, why: `GitHub answered ${ref.status} for its branch ${branch}`, again: true };
+  if (tip !== b.head_sha) return { ok: false, why: `its branch ${branch} has moved past the run's commit, so a restart would test another commit` };
   const file = path.split('/').pop()!;
   const d = await gh('POST', `repos/${repo}/actions/workflows/${encodeURIComponent(file)}/dispatches`, { ref: branch, inputs: { route: 'github' } });
   if (d.status === 422) return { ok: false, why: `its workflow ${file} takes no \`route\` input yet (the kit's windows.yml and starter ci.yml have it), so it waits for a machine` };
-  if (d.status !== 204) return { ok: false, why: `GitHub refused to start ${file} again (${d.status}), so it waits for a machine` };
+  if (d.status !== 204) return { ok: false, why: `GitHub refused to start ${file} again (${d.status}), so it waits for a machine`, again: true };
   for (let waited = 0; waited <= FALLBACK.confirmMs; waited += FALLBACK.confirmPollMs) {
     // A read that fails (gh unreachable for a moment) is one more poll, not a lost restart.
     const l = await gh('GET', `repos/${repo}/actions/runs?head_sha=${b.head_sha}&event=workflow_dispatch&per_page=20`).catch(() => null);
@@ -291,7 +293,7 @@ export interface FallbackDeps {
   /** The repo owner's Actions minutes this month. Read at most once per FALLBACK.readMs. */
   minutes(repo: string): Promise<Minutes>;
   /** Cancel and start again on GitHub's runners (restartOnGithub with the repo's login). */
-  github(repo: string, run: number): Promise<{ ok: boolean; why: string }>;
+  github(repo: string, run: number): Promise<{ ok: boolean; why: string; again?: true }>;
   /** Perigee's own runner for one job (perigeeRunner); left out, private Linux jobs wait. `quiet`: its load is low now. */
   perigee?: { quiet(): boolean; start(job: PoolJob, labels: readonly string[]): Promise<{ ok: boolean; why: string; done: Promise<unknown> }> };
   /** One message to the scheme's Taskmaster. */
@@ -322,7 +324,7 @@ export interface FallbackLook {
 
 /** A run's Taskmaster hears of it again after this long, if it is still stuck (#2375). */
 const TELL_AGAIN_MS = 2 * 60 * 60_000;
-type Track = { repo: string; run: number; ship: boolean; since: number; told: boolean; route: Route | null; why: string | null; held?: boolean };
+type Track = { repo: string; run: number; ship: boolean; since: number; told: boolean; route: Route | null; why: string | null; held?: boolean; retryAt?: number };
 type Sent = { key: string; job: PoolJob; labels: readonly string[]; t: Track; tries?: number };
 
 export class Fallbacks {
@@ -367,6 +369,11 @@ export class Fallbacks {
         g.names.push(job.name);
         for (const r of reasons) if (!g.reasons.includes(r)) g.reasons.push(r);
         again.set(run, g);
+      }
+      // GitHub didn't answer: routed again after FALLBACK.afterMs.
+      if (t.retryAt && now >= t.retryAt) {
+        t.told = false;
+        delete t.retryAt;
       }
       // Held off GitHub (S6) while it had no room: it goes once GitHub has room.
       if (t.held && !this.d.githubBusy?.(t.repo, t.ship)) t.told = t.held = false;
@@ -457,7 +464,8 @@ export class Fallbacks {
     const had = this.read.get(key);
     if (had && this.d.now() - had.at < FALLBACK.readMs) return had.value as T;
     const value = await get();
-    this.read.set(key, { at: this.d.now(), value });
+    // A null is GitHub not saying: asked again next time, not kept for the hour.
+    if (value !== null) this.read.set(key, { at: this.d.now(), value });
     return value;
   }
 
@@ -468,10 +476,12 @@ export class Fallbacks {
     let route: Route;
     let why: string;
     let outcome = '';
+    let failed = false;
     try {
       const pub = await this.cached(`pub:${job.repo.toLowerCase()}`, () => this.d.isPublic(job.repo));
       const minutes = !pub && job.needs.os === 'windows' && !job.needs.session ? await this.cached(`min:${owner}`, () => this.d.minutes(job.repo)) : null;
       ({ route, why } = routeOf(job.needs, pub, minutes));
+      failed = pub === null;
       if (route === 'perigee' && !this.d.perigee) ({ route, why } = { route: 'wait', why: "its repo is private, and perigee's own runner isn't set up, so it waits for a machine" });
       // A machine took it while the reads above ran: its track was dropped, and nothing is sent on.
       if (sent.every((s) => this.track.get(s.key) !== s.t)) return;
@@ -484,6 +494,7 @@ export class Fallbacks {
         if (r.ok && minutes && !('error' in minutes)) this.read.delete(`min:${owner}`); // the next read counts this one
         outcome = r.ok ? `: ${r.why}` : `, but it couldn't be: ${r.why}`;
         if (!r.ok) route = 'wait';
+        failed = !!r.again;
       } else if (route === 'perigee') {
         for (const s of sent) {
           this.perigeeLine.push(s.key);
@@ -493,16 +504,18 @@ export class Fallbacks {
         outcome = ahead ? `; ${ahead} ahead of it there` : '';
       }
     } catch (e) {
+      failed = true;
       ({ route, why } = { route: 'wait', why: `Citadel couldn't send it on (${e instanceof Error ? e.message : String(e)}), so it waits for a machine` });
     }
-    for (const s of sent) Object.assign(s.t, { route, why });
+    for (const s of sent) Object.assign(s.t, { route, why, ...(failed && { retryAt: this.d.now() + FALLBACK.afterMs }) });
     this.announce(
       job,
       sent.map((s) => s.job.name),
       reasons,
       why,
       outcome,
-      sent.some((s) => s.t.held),
+      // A failed try is its own kind of tell too, so the retry that works is heard.
+      failed || sent.some((s) => s.t.held),
     );
     this.d.log(`Runner pool fallback: ${job.repo}#${job.run} (${sent.length} job${sent.length > 1 ? 's' : ''}) → ${route}${outcome}`);
     this.perigeeTick();

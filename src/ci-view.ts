@@ -357,10 +357,15 @@ export async function branchTips(dir: string | null | undefined): Promise<Map<st
  * #2231: the fallbacks off GitHub since the last ship run on GitHub that reached its own verdict, oldest first: the streak the
  * CI page rings on (ownFallbackProblems), as the perigee one rings on the land gate's. A ship still running clears nothing.
  */
-export function fallbackStreak(runs: Run[], jobs: Job[], fallbacks: Fallback[]): Fallback[] {
+export function fallbackStreak(runs: Run[], jobs: Job[], fallbacks: Fallback[], cleared = clearedAt(runs, jobs, fallbacks)): Fallback[] {
+  return fallbacks.filter((f) => f.to === 'own' && f.at > cleared);
+}
+
+/** When the newest of those ship runs in `runs` was created; -Infinity with none. */
+export function clearedAt(runs: Run[], jobs: Job[], fallbacks: Fallback[]): number {
   const onGithub = runs.filter((r) => r.head_branch.startsWith('land/') && runShape(r, jobs).where === 'github').sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const moved = movedRuns(runs, fallbacks);
   let since = -Infinity;
   for (const r of onGithub) if (r.status === 'completed' && (r.conclusion === 'success' || RED_JOB.has(r.conclusion ?? '')) && !moved.has(r.id)) since = Date.parse(r.created_at);
-  return fallbacks.filter((f) => f.to === 'own' && f.at > since);
+  return since;
 }

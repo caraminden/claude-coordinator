@@ -321,6 +321,24 @@ export async function ghSend(method: 'POST' | 'DELETE', path: string, as: Github
 
 export class RateLimited extends Error {}
 
+/** GitHub's rate limits are a login's own: one pauses what reads as it (schemes sharing the login together), no one else. */
+export class LoginPauses {
+  /** Login (loginKey's hash) → when it may ask again; plain data, so a caller can keep it across restarts. */
+  readonly saved: Record<string, number>;
+  constructor(saved: Record<string, number> | null = null) {
+    this.saved = { ...saved };
+  }
+  pause(as: GithubEnv, until: number) {
+    this.saved[loginKey(as)] = until;
+  }
+  until(as: GithubEnv): number {
+    return this.saved[loginKey(as)] ?? 0;
+  }
+  paused(as: GithubEnv, now: number): boolean {
+    return now < this.until(as);
+  }
+}
+
 /** Whether GitHub's answer says to slow down: a 429, or a 403 whose message names the rate limit. */
 export function rateLimited(r: { status: number; body: unknown }): boolean {
   return r.status === 429 || (r.status === 403 && /rate limit/i.test(String((r.body as { message?: unknown } | null)?.message ?? '')));

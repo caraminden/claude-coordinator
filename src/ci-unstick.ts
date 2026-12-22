@@ -44,6 +44,8 @@ export interface Unstuck {
   at: number;
   /** cancelled: waiting for GitHub to finish the cancel; rerun / dispatched: started again; failed: told to people; moved: GitHub started it first. */
   step: 'cancelled' | 'rerun' | 'dispatched' | 'failed' | 'moved';
+  /** The attempt a re-run or dispatch was asked for on: a restart can't have heard the answer, so the next look checks. */
+  asking?: number;
   why?: string;
   /** Told because PER_HOUR was hit: never cancelled, so it doesn't count toward it. */
   limited?: true;
@@ -103,7 +105,15 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
   // Pending past the wait with its group free, by the poll's list alone (a re-run keeps its run's created_at).
   const stuckNow = new Set(stuckRuns(runs, [], now).map((r) => r.id));
   for (const rec of records) {
-    if (rec.step === 'cancelled') await restart(slug, rec, now, deps, save);
+    // Saved while asking: if the run is as it was, with nothing newer, a restart lost the request. Told, never asked twice.
+    if (rec.asking !== undefined) {
+      const r = await deps.read<Run>(`repos/${slug}/actions/runs/${rec.run}`).catch(() => null);
+      if (!r) continue;
+      const lost = r.status === 'completed' && r.conclusion === 'cancelled' && (r.run_attempt ?? 1) === rec.asking && !runs.some((x) => x.workflow_id === rec.workflow && x.head_branch === rec.branch && x.id > rec.run);
+      delete rec.asking;
+      if (lost) fail(rec, 'a restart came while Citadel was starting it again', deps, save);
+      else save();
+    } else if (rec.step === 'cancelled') await restart(slug, rec, now, deps, save);
     // Its re-run sits pending again past the wait: told, never cancelled twice.
     else if (rec.step === 'rerun' && stuckNow.has(rec.run) && now - rec.at >= STUCK_MS) {
       fail(rec, 'its re-run sat pending again', deps, save);
@@ -157,25 +167,29 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
 
 /** A cancelled run, started again once GitHub has finished the cancel: re-run, else dispatched on its branch, else told. */
 async function restart(slug: string, rec: Unstuck, now: number, deps: UnstickDeps, save: () => void) {
-  let done = false;
+  let done: Run | null = null;
   for (let i = 0; i < 5 && !done; i++) {
     if (i) await (deps.wait ?? ((ms) => sleep(ms, undefined, { ref: false })))(3000);
-    done = (await deps.read<Run>(`repos/${slug}/actions/runs/${rec.run}`).catch(() => null))?.status === 'completed';
+    const r = await deps.read<Run>(`repos/${slug}/actions/runs/${rec.run}`).catch(() => null);
+    if (r?.status === 'completed') done = r;
   }
   if (!done) {
     if (now - rec.at >= CANCEL_MS) fail(rec, "GitHub didn't finish cancelling it", deps, save);
     return; // the next poll looks again
   }
   rec.step = 'rerun';
+  rec.asking = done.run_attempt ?? 1;
   save(); // before the re-run, so a restart can't start it twice
   const rerun = await deps.post(`repos/${slug}/actions/runs/${rec.run}/rerun`).catch(() => ({ status: 0 }));
   if (rerun.status >= 200 && rerun.status < 300) {
+    delete rec.asking;
     deps.log(`re-ran run ${rec.run} (${rec.name} on ${rec.branch})`);
     return;
   }
   rec.step = 'dispatched';
   save();
   const sent = await deps.post(`repos/${slug}/actions/workflows/${rec.workflow}/dispatches`, { ref: rec.branch }).catch(() => ({ status: 0 }));
+  delete rec.asking;
   if (sent.status >= 200 && sent.status < 300) {
     deps.log(`GitHub refused to re-run run ${rec.run} (HTTP ${rerun.status}); started ${rec.name} on ${rec.branch} again by workflow_dispatch`);
     return;

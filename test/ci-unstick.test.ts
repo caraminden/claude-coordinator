@@ -187,3 +187,19 @@ test('a re-run held again by a run legitimately going in its group is not told a
   assert.equal((await unstick(SLUG, [s, going], kept, NOW, g.deps))[0].step, 'rerun');
   assert.equal((await unstick(SLUG, [s], kept, NOW, gh([s]).deps))[0].step, 'failed');
 });
+
+test('a restart between cancelling and hearing back on the re-run is told, and a re-run GitHub took is left alone (#2837)', async () => {
+  for (const took of [false, true]) {
+    const s = stuck();
+    const g = gh([s]);
+    await unstick(SLUG, [s], [], NOW, g.deps);
+    // The records as last saved before the re-run's POST: what a restart reads.
+    const saved = g.saves.at(-1)!;
+    Object.assign(s, { status: 'completed', conclusion: 'cancelled', run_attempt: took ? 2 : 1 });
+    const after = gh([s]);
+    const kept = await unstick(SLUG, [s], structuredClone(saved), NOW + MIN, after.deps);
+    assert.deepEqual(after.posts, [], 'never asked twice');
+    assert.equal(kept[0].step, took ? 'rerun' : 'failed');
+    assert.equal(unstuckProblems('Peek', kept, [s]).length, took ? 0 : 1);
+  }
+});

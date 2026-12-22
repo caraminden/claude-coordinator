@@ -2802,3 +2802,71 @@ test('a run GitHub leaves pending past STUCK_MS with its concurrency group free 
     ['unstick:46726867362'],
   );
 });
+
+test("a rate limit on one scheme's login pauses that login only (#2837)", async () => {
+  const w = world({ delve: true });
+  const get = w.deps.get;
+  let limited = true;
+  const health = new CiHealth(w.store, {
+    ...w.deps,
+    as: (p) => ({ GH_TOKEN: p.name }),
+    get: async (path: string, etag: string | null) => (limited && path.startsWith('repos/caraminden/peek-auras') ? { status: 429, etag: null, body: {} } : get(path, etag)),
+  });
+  await health.tick(NOW);
+  assert.ok(
+    w.gh.calls.some((p) => p.startsWith('repos/caraminden/delve')),
+    'Delve is still read',
+  );
+  limited = false;
+  w.gh.calls.length = 0;
+  await health.tick(NOW + 5 * MIN);
+  assert.ok(w.gh.calls.some((p) => p.startsWith('repos/caraminden/delve')));
+  assert.ok(!w.gh.calls.some((p) => p.startsWith('repos/caraminden/peek-auras')), 'Peek stays paused');
+});
+
+test('a dispatched run re-run after it was told wakes its minion again with how the second try went (#2837)', async () => {
+  const w = outsideWorld();
+  const mine = w.minion(w.peek.id, 'ticket/12-stress');
+  const health = new CiHealth(w.store, w.outside);
+  await health.tick(NOW - HOUR);
+  const first = { id: 5001, head_branch: 'ticket/12-stress', conclusion: 'failure' as const };
+  w.gh.dispatched = [dispatched(first)];
+  await health.tick(NOW);
+  w.gh.dispatched = [dispatched({ ...first, run_attempt: 2, status: 'in_progress', conclusion: null })];
+  await health.tick(NOW + 5 * MIN);
+  w.gh.dispatched = [dispatched({ ...first, run_attempt: 2, conclusion: 'success' })];
+  await health.tick(NOW + 10 * MIN);
+  await health.tick(NOW + 15 * MIN);
+  assert.deepEqual(
+    w.woken.map(([id, , fyi]) => [id, fyi]),
+    [
+      [mine.id, false],
+      [mine.id, true],
+    ],
+  );
+  // A bare id from before attempts were kept is told for the attempt now listed, and only a later one is news.
+  w.store.setSetting(`ci-health:scheduled:${w.peek.id}`, [5001]);
+  await health.tick(NOW + 20 * MIN);
+  assert.equal(w.woken.length, 2);
+  w.gh.dispatched = [dispatched({ ...first, run_attempt: 3, conclusion: 'success' })];
+  await health.tick(NOW + 25 * MIN);
+  assert.equal(w.woken.length, 3);
+});
+
+test("a red run someone deleted clears its mark, and the scheme's CI health goes on (#2837)", async () => {
+  const w = outsideWorld();
+  w.quietDelve();
+  const deps = { ...w.outside, tell: () => true, post: async () => ({ status: 204 }), shipped: async () => 'tip1', held: () => {}, dismiss: () => {} };
+  const run = runOf({ id: 9201, event: 'schedule', name: 'tests', workflow_id: 7, path: '.github/workflows/desktop.yml', head_sha: 'bad0001fff', conclusion: 'failure', created_at: iso(30 * MIN), updated_at: iso(20 * MIN) });
+  w.gh.mainHead = 'bad0001fff';
+  w.gh.mainRuns = [run];
+  await new CiHealth(w.store, deps).tick(NOW);
+  const fix = w.minion(w.peek.id, 'ticket/2-fix');
+  w.store.addEvent(fix.id, 'user_message', { text: 'Fix the red tests run 9201 on main' });
+  w.gh.mainRuns = [];
+  w.gh.mainHead = 'fix0001fff';
+  w.gh.hidden = /runs\/9201\b/;
+  // A new instance, as after a restart: the run's jobs aren't remembered.
+  await new CiHealth(w.store, deps).tick(NOW + 5 * MIN);
+  assert.deepEqual(w.store.getSetting(`ci-health:red:${w.peek.id}`), {});
+});

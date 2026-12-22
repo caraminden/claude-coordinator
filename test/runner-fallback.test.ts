@@ -655,3 +655,34 @@ test("the pool hands every waiting job's reason on for the long-wait tell, its c
     ],
   );
 });
+
+test("a job whose repo GitHub couldn't name public or private, or whose move failed on GitHub's side, is routed again 10 minutes on (#2837)", async () => {
+  let now = NOW;
+  let pub: boolean | null = null;
+  let moves = 0;
+  const told: string[] = [];
+  const f = new Fallbacks({
+    now: () => now,
+    isPublic: async () => pub,
+    minutes: async () => ({ error: 'no' }),
+    github: async () => (++moves === 1 ? { ok: false, why: 'GitHub answered 502 for its run', again: true } : { ok: true, why: 'started again on GitHub as run 77' }),
+    tell: (_r, text) => told.push(text),
+    log: () => {},
+  });
+  const go = async () => {
+    f.look([look(job(), true)]);
+    now += FALLBACK.afterMs;
+    f.look([look(job(), true)]);
+    await new Promise((r) => setImmediate(r));
+  };
+  await go();
+  assert.equal(moves, 0, 'visibility unknown: it waits');
+  pub = true;
+  await go();
+  assert.equal(moves, 1, 'asked again, and moved');
+  await go();
+  assert.equal(moves, 2, 'the failed move is tried again');
+  assert.match(told.at(-1)!, /started again on GitHub as run 77/);
+  await go();
+  assert.equal(moves, 2, 'a move that worked is not repeated');
+});

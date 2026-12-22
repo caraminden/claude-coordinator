@@ -194,3 +194,21 @@ test("a watch with no pool hook never reads queued runs, and a failed read of th
   assert.deepEqual(await w.tick(0), [{ repo, runner: 'desk' }], 'the 404 on queued runs leaves the ship');
   assert.deepEqual([sights[0].jobs, [...sights[0].repos]], [[], []], 'and the pool is not told the repo has no jobs');
 });
+
+test("a rate limit on one login leaves the other logins' repos read, their ships sent and their jobs placed (#2837)", async () => {
+  const gh = github({
+    [runs('a/b')]: 403,
+    'repos/c/d/actions/runs?status=queued&per_page=20': { workflow_runs: [] },
+    [runs('c/d')]: { workflow_runs: [{ id: 1, head_branch: 'land/1' }] },
+    [jobs('c/d', 1)]: { jobs: [{ status: 'in_progress', labels: ['self-hosted'], runner_name: 'r1' }] },
+  });
+  const sights: PoolSight[] = [];
+  const sent: Ship[][] = [];
+  const w = new ShipWatch({ repos: () => ['a/b', 'c/d'], as: (r) => ({ GH_TOKEN: r }), onShips: (s) => sent.push(s), pool: (s) => sights.push(s), get: gh.get, log: () => {} });
+  assert.deepEqual(await w.tick(0), [{ repo: 'c/d', runner: 'r1' }]);
+  assert.deepEqual([...sights[0].repos], ['c/d'], "the waiting repo stays out, so the pool doesn't end its jobs");
+  gh.asked.length = 0;
+  await w.tick(15_000);
+  assert.ok(gh.asked.length > 0 && !gh.asked.some((p) => p.startsWith('repos/a/b/')));
+  assert.equal(sights.length, 2);
+});

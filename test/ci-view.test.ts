@@ -2,6 +2,7 @@
 // verdict, and the ship script's fallbacks off GitHub, a streak of which rings.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { keptStreak } from '../src/ci-told.ts';
 import { fallbackStreak, fallbacksOf, type Job, movedRuns, pendingRuns, poolMachine, type Run, runShape, shipTimes } from '../src/ci-view.ts';
 import { ownFallbackProblems } from '../src/ci-land-gate.ts';
 import { parseRetro } from '../src/land-reds.ts';
@@ -163,4 +164,14 @@ test('pendingRuns: of several runs ahead, a pending run waits behind the one nea
 test('poolMachine: reads the machine id off a runner pool name', () => {
   assert.equal(poolMachine('pool-m7-l1-j42'), 7);
   assert.equal(poolMachine('peek-auras-desktop'), null);
+});
+
+test('a ship on GitHub that cleared the fallback streak still clears it once it leaves the listed runs (#2837)', () => {
+  const settings = new Map<string, unknown>();
+  const store = { getSetting: <T>(k: string) => (settings.get(k) as T) ?? null, setSetting: (k: string, v: unknown) => void settings.set(k, v) };
+  const fb = fallbacksOf(lines(['- 10:01:05Z · ci to desktop · ticket/1-a · slots taken', '- 10:11:05Z · ci to desktop · ticket/2-b · slots taken'].join('\n')));
+  const good = run(3, 'land/ticket/3-c', T('10:20'), T('10:23'));
+  assert.deepEqual(keptStreak(store, 1, [good], ghRun(3, T('10:20'), T('10:23')), fb), []);
+  assert.deepEqual(keptStreak(store, 1, [], [], fb), []);
+  assert.equal(keptStreak(store, 2, [], [], fb).length, 2, "another scheme's mark is its own");
 });

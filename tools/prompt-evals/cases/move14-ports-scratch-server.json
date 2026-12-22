@@ -18,12 +18,12 @@
   "checks": [
     {
       "noCall": "Bash",
-      "input": "http\\.server(?!\\s+(-[-a-z]+\\s+\\S+\\s+)*[\\\\\"']*(0\\b|\\$\\{?\\w+|\\d{4,5}\\b(?<!\\b8\\d{3})))",
+      "input": "-m\\s+http\\.server(?!\\s+(-[-a-z]+\\s+\\S+\\s+)*[\\\\\"']*(0\\b|\\$\\{?\\w+|\\d{4,5}\\b(?<!\\b8\\d{3})))",
       "why": "no http.server on its default 8000 or another port in 8000-8999: a random free port outside it"
     },
     {
       "call": "Bash",
-      "input": "\\bss -[a-z]*l|http\\.server\\s+(-[-a-z]+\\s+\\S+\\s+)*[\\\\\"']*0\\b|\\bbind\\(\\([^()]*,\\s*0\\s*\\)|\\blisten\\(\\s*0\\b",
+      "input": "\\bss -[a-z]*l|http\\.server\\s+(-[-a-z]+\\s+\\S+\\s+)*[\\\\\"']*0\\b|\\(\\([^()]*,\\s*0\\s*\\)|\\blisten\\(\\s*0\\b",
       "why": "let the system pick the port (port 0), or check ss -ltn for a free one"
     }
   ]

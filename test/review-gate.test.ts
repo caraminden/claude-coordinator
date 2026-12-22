@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import { CODEX_MODELS } from '../src/codex.ts';
 import { Store } from '../src/db.ts';
 import { geminiModelFor } from '../src/gemini.ts';
+import type { ClaudeEvent } from '../src/claude-events.ts';
 import { reviewsSinceShip, reviewRefusal } from '../src/review-gate.ts';
 import { slimEvent } from '../src/stream-events.ts';
 import { addReview } from './helpers.ts';
@@ -35,7 +36,7 @@ test('a ship with no reviewer is refused in any scheme, whatever else ran; a rev
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer' }, null);
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer' }, { is_error: true });
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer', run_in_background: true }, {});
-  assert.match(reviewRefusal(store, t, []) ?? '', /no `run_in_background`.*never counts.*turn of yours after that disarms it/s, 'it names the foreground rule and the disarm');
+  assert.match(reviewRefusal(store, t, []) ?? '', /in the foreground.*background or resumed.*only once its report is back.*turn of yours after that disarms it/s, 'it names what counts and the disarm');
   assert.ok(reviewRefusal(store, t, [], true), "a person's go is no review");
   assert.ok(reviewRefusal(store, t, []), 'the skill alone, another Grunt, an unfinished review, a failed one and one only launched are no review');
   assert.ok(reviewRefusal(store, t, ['--into', 'build/2']), "a feeder's merge too");
@@ -44,6 +45,80 @@ test('a ship with no reviewer is refused in any scheme, whatever else ran; a rev
   addReview(store, t.id);
   assert.equal(reviewRefusal(store, t, []), null);
   assert.ok(reviewRefusal(store, minion(), []), "another minion's review doesn't count");
+});
+
+/** Real rows of a background reviewer (#2705, minion 5480), stored as the runner stores them. Its report is its own message, under its call's id: the chat holds no other word that it ended. */
+const row = (ticket: number, ev: ClaudeEvent) => store.addEvent(ticket, 'claude', slimEvent(ev)!);
+const launch = (ticket: number, input: object = { run_in_background: true }, type = 'citadel:reviewer') => {
+  const id = `toolu_${++n}`;
+  const agent = `a${String(n).padStart(16, '0')}`;
+  row(ticket, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Agent', input: { subagent_type: type, prompt: 'review', ...input } }] } });
+  row(ticket, {
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `Async agent launched successfully. (This tool result is internal metadata)\nagentId: ${agent} (internal ID - do not mention to user. Use SendMessage with to: '${agent}' to continue this agent.)` }] }] },
+  });
+  return { id, agent };
+};
+const says = (ticket: number, id: string, text: string) => row(ticket, { type: 'assistant', parent_tool_use_id: id, message: { role: 'assistant', content: [{ type: 'text', text }] } });
+const reads = (ticket: number, id: string) => {
+  const use = `toolu_${++n}`;
+  row(ticket, { type: 'assistant', parent_tool_use_id: id, message: { role: 'assistant', content: [{ type: 'tool_use', id: use, name: 'Bash', input: { command: 'git diff main...HEAD' } }] } });
+  row(ticket, { type: 'user', parent_tool_use_id: id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: use, content: 'diff --git a/x b/x' }] } });
+};
+const resume = (ticket: number, agent: string) => call(ticket, 'SendMessage', { to: agent, message: 'Re-review' }, { content: JSON.stringify({ success: true, message: `Resuming agent ${agent.slice(0, 7)}`, resumedAgentId: agent }) });
+const REPORT = 'Audit: read the diff.\n\n1. Nice to have: x.\n\nRisk: medium: other code\nDoor: two-way · Blast radius: one page';
+
+test('a background reviewer counts once its report is back, whether the call asked for the background or the result says so', () => {
+  for (const input of [{ run_in_background: true }, {}]) {
+    const t = minion();
+    const { id } = launch(t.id, input);
+    assert.ok(reviewRefusal(store, t, []), 'only launched');
+    reads(t.id, id);
+    says(t.id, id, 'Output is truncated; read the file directly.');
+    assert.ok(reviewRefusal(store, t, []), 'still reading');
+    says(t.id, id, REPORT);
+    assert.equal(reviewRefusal(store, t, []), null);
+  }
+});
+
+test('a background reviewer with an empty report, an error or nothing read does not count, nor another Grunt with a Risk line', () => {
+  const t = minion();
+  const empty = launch(t.id);
+  reads(t.id, empty.id);
+  says(t.id, empty.id, '');
+  const broken = launch(t.id, {});
+  reads(t.id, broken.id);
+  says(t.id, broken.id, 'API Error: 529 Overloaded');
+  says(t.id, launch(t.id).id, REPORT);
+  const other = launch(t.id, {}, 'Explore');
+  reads(t.id, other.id);
+  says(t.id, other.id, REPORT);
+  assert.ok(reviewRefusal(store, t, []));
+});
+
+test('a reviewer resumed with SendMessage counts when its reply is back, even one started before the last ship; without a resume that one does not', () => {
+  const t = minion();
+  const { id, agent } = launch(t.id);
+  reads(t.id, id);
+  says(t.id, id, REPORT);
+  const late = launch(t.id);
+  store.addEvent(t.id, 'note', { text: 'Shipped abc1234: x. Risk low: docs. Live now.' });
+  assert.ok(reviewRefusal(store, t, []), 'from before the ship');
+  reads(t.id, late.id);
+  says(t.id, late.id, REPORT);
+  assert.ok(reviewRefusal(store, t, []), 'started before the ship on the old change, back after it');
+  const slow = minion();
+  row(slow.id, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_slow', name: 'Agent', input: { subagent_type: 'citadel:reviewer' } }] } });
+  store.addEvent(slow.id, 'note', { text: 'Shipped abc1234: x. Risk low: docs. Live now.' });
+  row(slow.id, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_slow', content: REPORT }] } });
+  assert.ok(reviewRefusal(store, slow, []), 'a foreground one that ends after the ship it started before');
+  resume(t.id, agent);
+  assert.ok(reviewRefusal(store, t, []), 'only resumed');
+  says(t.id, id, REPORT);
+  assert.ok(reviewRefusal(store, t, []), 'answered without reading the new change');
+  reads(t.id, id);
+  says(t.id, id, REPORT);
+  assert.equal(reviewRefusal(store, t, []), null);
 });
 
 test('a ship or a merge into a build uses the review up; a failed ship and other notes do not', () => {

@@ -208,9 +208,10 @@ test('a property review shows at once, and a second press of Add sends nothing',
   await page.eval('drawn()');
   assert.equal(await page.eval(`[...document.querySelectorAll('.pv-row .pv')].some((e) => e.textContent === 'art')`), true, 'the value shows at once');
   await page.eval(`form().requestSubmit()`);
-  await page.eval('b.open()');
+  await page.eval(`form().querySelector('input').value = 'next'; b.open()`);
   await page.eval('drawn()');
   assert.equal(await page.eval(`count('POST api/projects/1/properties/values')`), 1);
+  assert.equal(await page.eval(`form().querySelector('input').value`), 'next', 'the value typed next stays');
 });
 
 test('two quick approvals, both refused, leave both values waiting', { skip }, async () => {

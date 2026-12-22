@@ -592,7 +592,8 @@ async function renderPropertiesPage(now) {
             const values = r.keys.find((x) => x.key === k.key)?.values;
             if (values && !values.some((v) => v.value === name)) values.push(/** @type {RegValue} */ ({ value: name, aliases: also, status: 'active', reviewed: true, created_by: 'you', description: '' }));
           },
-          () => form.reset(),
+          // Not over the next value, typed while this one was saving.
+          () => value.value.trim() === name && form.reset(),
         );
         warn.replaceChildren(...(warnings ? [h('span', {}, warnings.join(' ')), btn('Add anyway', 'It really is different', () => add(true))] : []));
       };
@@ -666,7 +667,7 @@ async function renderPropertiesPage(now) {
         (r) => {
           if (!r.keys.some((x) => x.key === made.key)) r.keys.push(/** @type {RegKey} */ (/** @type {unknown} */ ({ ...made, status: 'active', scope: made.global ? 'global' : 'scheme', values: [], created_by: 'you' })));
         },
-        () => form.reset(),
+        () => key.value.trim() === made.key && form.reset(),
       );
       warn.replaceChildren(...(warnings ? [h('span', {}, warnings.join(' ')), btn('Add anyway', 'It really is different', () => add(true))] : []));
     };

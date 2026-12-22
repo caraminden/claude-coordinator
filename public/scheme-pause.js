@@ -80,7 +80,13 @@ export function paintPauseBar() {
         'div',
         { class: 'pause-bar', role: 'status' },
         icon('pause'),
-        h('span', { class: 'pause-bar-text', title: pacificStamp(pause.at) }, h('b', {}, pausedBy(pause)), h('span', { class: 'pause-until' }, pause.until ? [h('span', { class: 'dot' }, ' · '), `until ${pacificDate(pause.until)}`] : null), h('span', { class: 'wide-only' }, ' · nothing starts by itself here')),
+        h(
+          'span',
+          { class: 'pause-bar-text', title: pacificStamp(pause.at) },
+          h('b', {}, pausedBy(pause)),
+          h('span', { class: 'pause-until' }, pause.until ? [h('span', { class: 'pause-sep' }, '\u00a0· '), `until ${pacificDate(pause.until)}`] : null),
+          h('span', { class: 'wide-only' }, ' · nothing starts by itself here'),
+        ),
         resumeButton(p, 'secondary small'),
       ),
     );
@@ -107,10 +113,25 @@ export function pausePage() {
   const body = h('div', { class: 'pause-page', id: 'pause-page' });
   /** @type {{ paused: number, next_run_at: number | null }[] | null} */
   let schedules = null;
-  const end = /** @type {HTMLInputElement} */ (h('input', { type: 'date', min: pacificIso(Date.now() + DAY), title: 'It ends at 8 AM Pacific that day', onchange: () => pausedScheme(project.id) && end.value && setPaused(project, true, end.value) }));
+  const end = /** @type {HTMLInputElement} */ (h('input', { type: 'date', min: pacificIso(Date.now() + DAY), title: 'It ends at 8 AM Pacific that day', oninput: () => offer() }));
+  const saved = () => {
+    const until = pausedScheme(project.id)?.until;
+    return until ? pacificIso(until) : '';
+  };
+  // A button saves it: a date being typed passes through days nobody meant.
+  const setEnd = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', class: 'secondary small', onclick: () => setPaused(project, true, end.value !== saved() && end.value ? end.value : null) }));
+  const offer = () => {
+    const picked = !!end.value && end.value !== saved();
+    setEnd.textContent = picked ? 'Set end date' : 'No end date';
+    setEnd.hidden = !pausedScheme(project.id) || (!picked && !saved());
+  };
+  let was = false;
   const draw = () => {
     const pause = pausedScheme(project.id);
-    if (pause) end.value = pause.until ? pacificIso(pause.until) : '';
+    const typing = document.activeElement === end;
+    if ((pause || was) && !typing) end.value = saved(); // a pause that ended takes its date along
+    was = !!pause;
+    offer();
     const live = schedules?.filter((s) => !s.paused);
     const missed = pause ? (live?.filter((s) => s.next_run_at != null && s.next_run_at < Date.now()).length ?? 0) : 0;
     body.replaceChildren(
@@ -133,8 +154,7 @@ export function pausePage() {
           ),
         ),
         pause ? resumeButton(project, 'cui-btn cui-primary') : h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: () => setPaused(project, true, end.value || undefined) }, 'Pause scheme'),
-        h('label', { class: 'pause-end' }, h('span', {}, pause ? 'Ends by itself on' : 'End by itself on (optional)'), end),
-        pause?.until ? h('button', { type: 'button', class: 'secondary small', onclick: () => setPaused(project, true, null) }, 'No end date') : null,
+        h('div', { class: 'pause-end' }, h('label', {}, h('span', {}, pause ? 'Ends by itself on' : 'End by itself on (optional)'), end), setEnd),
       ),
       // A replaceChildren writes null as text, so the tiles come as a list.
       ...(pause && live ? [statTiles([lasted(Date.now() - pause.at), 'paused so far', 'held'], [String(live.length), `${live.length === 1 ? 'schedule' : 'schedules'} held`, 'held'], [String(missed), `${missed === 1 ? 'schedule' : 'schedules'} missed a run`, missed ? 'waiting' : 'done'])] : []),
@@ -143,6 +163,7 @@ export function pausePage() {
       h('h3', { class: 'settings-section', 'data-hue': 'running' }, 'What keeps going'),
       h('div', { class: 'hue-rows' }, ...KEEPS.map(([hue, title, words]) => hueRow({ hue }, h('b', {}, title), h('span', { class: 'pause-why' }, words)))),
     );
+    if (typing) end.focus();
   };
   pageDraw = draw;
   draw();

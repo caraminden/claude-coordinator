@@ -64,7 +64,7 @@ export function setPauseEnd(store: Store, runner: PauseRunner, projectId: number
   if (!pause || (pause.until ?? null) === until) return;
   store.setSetting(pauseKey(projectId), { at: pause.at, by: pause.by, ...(until ? { until } : {}) } satisfies SchemePause);
   const home = store.getOverlord(projectId);
-  if (home) runner.emit(home.id, 'note', { text: `${by} changed when this pause ends. ${endsWords(until ?? undefined)}` });
+  if (home) runner.emit(home.id, 'note', { everyone: true, text: `${by} changed when this pause ends. ${endsWords(until ?? undefined)}` });
 }
 
 /** Resume every scheme whose pause reached its end date: which. Run every minute, so one that passed while the server was down ends at its next start. */

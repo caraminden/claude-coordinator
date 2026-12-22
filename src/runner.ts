@@ -808,7 +808,7 @@ export class Runner {
       { get: (p) => store.getSetting<Go[]>(goesKey(p)) ?? [], set: (p, goes) => store.setSetting(goesKey(p), goes) },
     );
     this.cardWaits = keptCards(store);
-    this.taskmasterCards = new TaskmasterCards({ store, approvals: this.approvals, queue: this.queue, now: () => this.now(), personOf: (id) => store.getSetting<TurnState>(turnKey(id))?.person ?? null, wake: (id) => !this.isRunning(id) && this.next(id, true) });
+    this.taskmasterCards = new TaskmasterCards({ store, approvals: this.approvals, queue: this.queue, now: () => this.now(), personOf: (id) => store.getSetting<TurnState>(turnKey(id))?.person ?? null, wake: (id) => !this.isRunning(id) && this.next(id, true), changed: (id) => this.broadcastTicket(id) });
     this.approvals.keptAnswered = (id, card, allow, by) => {
       this.taskmasterCards.answered(id, card, allow, by);
       this.cardAnswered(id, card, allow, by);
@@ -1317,7 +1317,7 @@ export class Runner {
       activity: this.activityOf(ticket.id),
       // The running turn's unanswered spend alert (#723), for the list row's badge.
       spend_alert: this.spendAlert(ticket),
-      approvals: this.approvals.waiting(ticket.id),
+      approvals: this.cardsHolding(ticket.id),
       // Its approval cards waiting on people, which open_cards lists among its stored cards.
       asks: closed
         ? []
@@ -2431,9 +2431,15 @@ export class Runner {
     };
   }
 
+  /** Its approval cards waiting on a person, less those a Taskmaster's turn carried on without (#2762). */
+  cardsHolding(ticketId: number): number {
+    const waiting = this.approvals.waiting(ticketId);
+    return waiting && waiting - this.taskmasterCards.carriedOn(ticketId);
+  }
+
   /** Waiting on a person (an approval or a card): its silence is theirs, not the turn's. */
   private waitsOnPerson(ticketId: number) {
-    return this.approvals.waiting(ticketId) || this.store.openCardAt(ticketId) !== null;
+    return this.cardsHolding(ticketId) || this.store.openCardAt(ticketId) !== null;
   }
 
   /** Since when the turn has been quiet (src/quiet.ts), or null. */

@@ -4,7 +4,7 @@
  * @import { PlanMemo } from './types/chat.js'
  * @import { QuestionCard, Ticket } from './types.js'
  * @import { CardAttachments } from './composer.js'
- * @typedef {{ pr?: { number: number, title: string, url?: string, head?: string, base?: string, additions: number, deletions: number, files: number, commits: number, checks?: string, state?: string, draft?: boolean }, target?: string | null, repo?: string, method?: string, auto?: boolean, admin?: boolean, moved?: boolean }} MergeInfo
+ * @typedef {{ pr?: { number: number, title: string, url?: string, head?: string, oid?: string, base?: string, additions: number, deletions: number, files: number, commits: number, checks?: string, state?: string, draft?: boolean }, target?: string | null, repo?: string, method?: string, auto?: boolean, admin?: boolean, moved?: boolean }} MergeInfo
  * @typedef {{ id: string, tool: string, input?: Record<string, unknown>, merge?: MergeInfo, tripwire?: { reason: string }, to?: string, always?: string | null }} ApprovalCard
  * @typedef {{ state: string, by?: string, reason?: string, always?: string, via?: { scheme: number, message?: number, ticket?: number | null, to?: number | null, text?: string } }} ApprovalResult
  * @typedef {{ id: string, kind?: string, job?: number, kitSync?: string, notice?: string, memory?: unknown }} DismissCard
@@ -110,6 +110,8 @@ export function approvalCard(ticketId, card) {
   const status = h('span', { class: 'muted', role: 'status' });
   const m = card.merge;
   const approve = h('button', { type: 'button', class: m ? 'go' : 'small' }, m ? (intoBuild(m) ? 'Merge into the build' : 'Ship It') : card.always === undefined ? 'Approve' : 'Allow once');
+  // The server's rule (callOf, src/card-wait.ts).
+  const runsLater = !('truncated' in input) && (!m || !!m.pr?.oid);
   const always = h('button', { type: 'button', class: 'small secondary', hidden: !card.always }, 'Allow always');
   const deny = h('button', { type: 'button', class: 'small secondary' }, 'Deny');
   const desc = typeof input.description === 'string' ? h('div', { class: 'desc' }, card.tripwire ? `Why: ${input.description}` : input.description) : '';
@@ -119,7 +121,15 @@ export function approvalCard(ticketId, card) {
     { class: `qcard acard${m ? ' mcard' : ''}` },
     ...(m ? mergeHead(m, desc, call) : [asSpeaker(h('div', { class: 'who' }, speaker('asks to run')), speakerKind()), h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, card.tripwire ? 'Tripwire' : 'Needs approval'), toolTitle(card.tool)), desc, ...call]),
     card.tripwire ? h('div', { class: 'anote' }, `Blocked because: ${card.tripwire.reason}`) : '',
-    h('div', { class: 'anote' }, card.always === undefined ? `Approve runs this one call once. If the turn is stopped first, it expires and doesn't run.` : 'Runs this one call once. The Taskmaster waits 2 minutes, then carries on without it; allowing it later wakes the Taskmaster to run it.'),
+    h(
+      'div',
+      { class: 'anote' },
+      card.always === undefined
+        ? `Approve runs this one call once. If the turn is stopped first, it expires and doesn't run.`
+        : runsLater
+          ? 'Runs this one call once. The Taskmaster waits up to 2 minutes, then carries on without it; allowing it later wakes the Taskmaster to run it.'
+          : "Runs this one call once. The Taskmaster waits up to 2 minutes, then this card expires: it can't show enough of the call to run it later.",
+    ),
     card.always ? h('div', { class: 'anote' }, "Allow always also lets this scheme's Taskmaster run every ", h('code', {}, `${card.always} …`), ' without asking. Take it back under ', h('a', { href: `#/p/${view?.projectId}/approvals` }, 'Minion rules'), '.') : '',
     h('div', { class: 'row' }, status, h('span', { class: 'spacer' }), deny, always, approve),
   );

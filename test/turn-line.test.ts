@@ -1232,6 +1232,7 @@ test("within its hold a Taskmaster's card is waited on, and its answer goes to t
   const asked = ask(id);
   assert.ok('id' in asked);
   assert.equal((await runner.taskmasterCards.wait(store.getTicket(id)!, asked.id, 1)).state, 'pending');
+  assert.equal(runner.view(store.getTicket(id)!).approvals, 1);
   const waited = runner.taskmasterCards.wait(store.getTicket(id)!, asked.id, 60_000);
   runner.approvals.decide(id, asked.id, true, 'Josh');
   assert.deepEqual(await waited, { state: 'allowed', by: 'Josh' });
@@ -1244,6 +1245,7 @@ test("within its hold a Taskmaster's card is waited on, and its answer goes to t
 test("past its hold a Taskmaster's turn goes on; the card outlives it, and an Approve wakes it to run that call once", async () => {
   const { id, card, before } = await lateCard();
   assert.ok(runner.isRunning(id), 'the turn is not ended');
+  assert.equal(runner.view(store.getTicket(id)!).approvals, 0, 'and its row says working, not waiting');
   assert.match(runner.taskmasterCards.waiting(store.getTicket(id)!, callOf({ id: '', tool: 'Bash', input: CALL }, root)) ?? '', /already waits/);
   await endedTurn(id);
   assert.equal(runner.approvals.waiting(id), 1, 'still open');
@@ -1260,8 +1262,12 @@ test('an Approve mid-turn is told next, and its pass goes with the turn that was
   const { id, card, before } = await lateCard();
   runner.approvals.decide(id, card, true, 'Josh');
   assert.equal(turnsOf(id).length, before);
+  assert.equal(usePass(id), null, 'the turn still running was not told, so it cannot run it as well');
+  const waiting = () => runner.taskmasterCards.waiting(store.getTicket(id)!, callOf({ id: '', tool: 'Bash', input: CALL }, root));
+  assert.match(waiting() ?? '', /Josh approved this exact call already/);
   await endedTurn(id);
   await until('the next turn', () => turnsOf(id).length > before);
+  assert.equal(waiting(), null, 'the told turn may make it');
   await endedTurn(id);
   assert.equal(usePass(id), null);
 });

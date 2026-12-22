@@ -6,43 +6,52 @@ import { callOf, CARD_HOLD_MS, sameCall, type CardCall, type KeptCard } from './
 import type { WaitStore } from './resumes.ts';
 import type { QueuedMessage } from './turn-messages.ts';
 
-// Programs that run what they are given, so a kind of theirs would allow anything, and ones that only delete.
-const NO_KIND = new Set('sudo doas env xargs parallel timeout nohup nice ionice setsid ssh npx pnpx bunx uvx uv eval exec command builtin source time watch find perl ruby awk systemd-run citadel-heavy citadel-job citadel-cloud rm rmdir shred dd unlink truncate'.split(' '));
+// Programs that run what they or a project's file are given, so a kind of theirs would allow anything, and ones that only delete.
+const NO_KIND = new Set(
+  (
+    'sudo doas su runuser setpriv sg env xargs parallel timeout nohup nice ionice setsid stdbuf flock ssh eval exec command builtin source time watch at batch crontab ' +
+    'npm npx pnpm pnpx yarn bunx uv uvx make just mise direnv nix find perl ruby awk systemd-run podman docker busybox tmux screen script strace ltrace gdb unshare nsenter chroot ' +
+    'citadel-heavy citadel-job citadel-cloud citadel-wait rm rmdir shred dd unlink truncate'
+  ).split(' '),
+);
 const INTERPRETERS = /^(?:ba|z|fi|da)?sh$|^python[\d.]*$|^node$|^bun$|^deno$|^pwsh$/;
-/** Tools whose command is two words after their name, as in `gh run rerun`. */
-const TWO_DEEP = new Set(['gh', 'npm', 'pnpm', 'yarn']);
 const WORD = /^[a-z][a-z-]*$/;
+/** Subcommands with no kind: what reaches main is a person's OK each time, deletes too, and the rest run commands they are given. */
+const NO_KIND_SUB = /^gh pr merge$|^gh (?:api|alias|extension) |^git (?:push|send-pack|subtree|bisect|submodule|config|rebase|filter-branch|difftool|mergetool|clean)$| (?:delete|remove|rm|prune|purge)$/;
 
 /** What an approval rule for Bash asks about, up to its first wildcard: '' asks about every command, null about none. */
 const rulePrefix = (rule: string) => (rule === 'Bash' ? '' : /^Bash\((.*)\)$/s.test(rule) ? rule.slice(5, -1).split(/:?\*/)[0].trim() : null);
 
 /**
  * The kind of command "Allow always" covers, as its first words (`gh run rerun`), or null when it has none: more than one
- * plain command, a program that runs another, or one the scheme's approval rules say a person OKs each time.
+ * plain command, a program that runs another, a script outside the scheme's repo (the Taskmaster could rewrite it), or one
+ * the scheme's approval rules say a person OKs each time.
  * Saved kinds are compared with this whole, never as a prefix, so nothing chained onto a command rides along.
  */
-export function kindOf(command: unknown, approvalRules: string): string | null {
+export function kindOf(command: unknown, approvalRules: string, repoDir: string | null): string | null {
   if (typeof command !== 'string') return null;
   // Quoted text that the shell leaves alone counts as one plain word.
   const plain = command.trim().replace(/'[^']*'|"[^"$`\\]*"/g, "''");
   if (/[;&|<>`$()\\"\r\n{}]/.test(plain) || (plain.match(/'/g) ?? []).length % 2) return null;
-  const [program, ...args] = plain.split(/\s+/);
-  if (!/^[\w./-]+$/.test(program) || program.startsWith('-') || program.endsWith('/')) return null;
+  const [typed, ...args] = plain.split(/\s+/);
+  const program = typed.replace(/^\/(?:usr\/)?bin\//, '');
+  const inRepo = (path: string) => !!repoDir && path.startsWith(`${repoDir}/`) && /^[\w./-]+[\w-]$/.test(path) && !path.split('/').includes('..');
+  if (program.includes('/') ? !inRepo(program) : !/^\w[\w.-]*$/.test(program)) return null;
   const name = program.slice(program.lastIndexOf('/') + 1);
   if (NO_KIND.has(name)) return null;
+  const [first = '', second = ''] = args;
   let words = [program];
   if (INTERPRETERS.test(name)) {
-    if (!/^[\w./-]+\.(?:py|[cm]?[jt]s|sh|ps1)$/.test(args[0] ?? '') || args[0].startsWith('-')) return null;
-    words = [program, args[0]];
-  } else if (TWO_DEEP.has(name)) {
-    if (!WORD.test(args[0] ?? '') || !WORD.test(args[1] ?? '')) return null;
-    words = [program, args[0], args[1]];
-  } else if (WORD.test(args[0] ?? '')) words = [program, args[0]];
-  // A flag first can hide which command it is (`git -C <dir> push`); a script by its path does one job.
-  else if (args[0]?.startsWith('-') && !program.includes('/')) return null;
+    if (!inRepo(first)) return null;
+    words = [program, first];
+  } else if (name === 'gh') {
+    if (!WORD.test(first) || !WORD.test(second)) return null;
+    words = [program, first, second];
+  } else if (WORD.test(first)) words = [program, first];
+  // A flag, a quote or a wildcard first can hide which command it is (`git -C <dir> push`); a script by its path does one job.
+  else if (!program.includes('/') && (name === 'git' || (first && !/^[\w./][\w./:@=-]*$/.test(first)))) return null;
   const kind = words.join(' ');
-  // What reaches main is a person's OK each time.
-  if (kind === 'gh pr merge' || kind === 'git push') return null;
+  if (NO_KIND_SUB.test(kind)) return null;
   const asks = lines(approvalRules).map(rulePrefix);
   return asks.some((p) => p !== null && (!p || `${kind} `.startsWith(`${p} `) || p.startsWith(`${kind} `))) ? null : kind;
 }
@@ -62,6 +71,8 @@ interface Deps {
   personOf: (ticketId: number) => number | null;
   /** Start a turn with what waits, unless one runs. */
   wake: (ticketId: number) => void;
+  /** Its row changed: a card stopped holding its turn. */
+  changed: (ticketId: number) => void;
 }
 
 const LATE = 'taskmaster_cards:';
@@ -88,10 +99,22 @@ export class TaskmasterCards {
     return `${chatHref(ticket)}${event == null ? '' : `?e=${event}`}`;
   }
 
-  /** Why a call gets no second card: the same one waits in the chat already. */
+  /** How many of its cards wait on a person without holding its turn. */
+  carriedOn(ticketId: number): number {
+    return this.late(ticketId).filter((k) => !k.answer).length;
+  }
+
+  /** Whether an approved card's message still waits for the turn it starts. */
+  private untold(ticketId: number, card: string) {
+    return this.d.queue.msgs(ticketId).some((m) => m.card === card);
+  }
+
+  /** Why a call gets no second card: the same one waits in the chat already, or its Approve is on its way. */
   waiting(ticket: { id: number; project_id: number; kind: string; number: number | null }, call: CardCall | null): string | null {
-    const same = call && this.late(ticket.id).find((k) => !k.answer && sameCall(k.call, call));
-    return same ? `This exact call already waits on a person, on its card in this chat: ${this.href(ticket, same.id)}. It was not run. Carry on with anything that does not need it; an Approve wakes you to run it.` : null;
+    const same = call && this.late(ticket.id).find((k) => sameCall(k.call, call) && (!k.answer || this.untold(ticket.id, k.id)));
+    if (!same) return null;
+    if (same.answer) return `${same.answer.by} approved this exact call already, and the message that says so starts your next turn. It was not run. Make it again then, not in this turn.`;
+    return `This exact call already waits on a person, on its card in this chat: ${this.href(ticket, same.id)}. It was not run. Carry on with anything that does not need it; an Approve wakes you to run it.`;
   }
 
   /**
@@ -114,6 +137,7 @@ export class TaskmasterCards {
     }
     this.save(ticket.id, [...late, { ticket: ticket.id, id, call, person: this.d.personOf(ticket.id), at: card.at }]);
     approvals.keep(id);
+    this.d.changed(ticket.id);
     return { state: 'late', href: this.href(ticket, id) };
   }
 
@@ -147,9 +171,9 @@ export class TaskmasterCards {
     this.d.approvals.expire(id, 'This request is no longer waiting.');
   }
 
-  /** Spend a late card's Approve on this call, or null when none covers exactly it. */
+  /** Spend a late card's Approve on this call, or null when none covers exactly it. The turn it was told to has it, so the call never runs twice. */
   usePass(ticketId: number, call: CardCall): { id: string; by: string } | null {
-    const kept = this.late(ticketId).find((k) => k.answer?.allow && sameCall(k.call, call));
+    const kept = this.late(ticketId).find((k) => k.answer?.allow && sameCall(k.call, call) && !this.untold(ticketId, k.id));
     if (!kept) return null;
     this.forget(ticketId, kept.id);
     return { id: kept.id, by: kept.answer!.by };
@@ -157,8 +181,7 @@ export class TaskmasterCards {
 
   /** An Approve lasts for the turn that was told of it. shortcut: a turn cut off and resumed asks again; save it with the retry if that happens often. */
   turnEnded(ticketId: number) {
-    const told = new Set(this.d.queue.msgs(ticketId).map((m) => m.card));
-    for (const k of this.late(ticketId)) if (k.answer && !told.has(k.id)) this.forget(ticketId, k.id);
+    for (const k of this.late(ticketId)) if (k.answer && !this.untold(ticketId, k.id)) this.forget(ticketId, k.id);
   }
 
   /** After a server restart: late cards wait on, and one answered as the last server died has its answer. */

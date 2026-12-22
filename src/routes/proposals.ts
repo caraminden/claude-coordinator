@@ -401,7 +401,7 @@ export const proposalRoutes: Route[] = [
       const judged = await judge({ tool_name: tool, tool_input: input, cwd: ticket.cwd }, cfg);
       if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
       if ('failed' in judged) return json(res, 200, { refused: `The tripwire couldn't check this call (${judged.failed}), so it was not run. Try it once more; if it fails again, hand the commands to a person.` });
-      const always = taskmaster && tool === 'Bash' && !merge ? kindOf(input.command, project.approval_rules) : taskmaster ? null : undefined;
+      const always = taskmaster && tool === 'Bash' && !merge ? kindOf(input.command, project.approval_rules, project.repo_dir) : taskmaster ? null : undefined;
       const shown = merge ? { ...merge, pr } : undefined;
       if (taskmaster && !judged.verdict) {
         if (always && runner.taskmasterCards.allows(project.id).some((a) => a.kind === always)) return json(res, 200, { allowed: true });

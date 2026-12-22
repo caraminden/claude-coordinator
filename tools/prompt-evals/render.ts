@@ -80,7 +80,7 @@ function tools(dir: string, role: Spec['role']): Promise<object[]> {
     COORDINATOR_PROJECT: '2',
     COORDINATOR_TICKET: '0',
     COORDINATOR_DEPLOYS: '1',
-    COORDINATOR_APPROVALS: role === 'minion' ? '1' : '',
+    COORDINATOR_APPROVALS: '1',
     COORDINATOR_CONTAINER: '1',
     COORDINATOR_APP_INSTRUCTIONS: role === 'taskmaster' ? '1' : '',
   };

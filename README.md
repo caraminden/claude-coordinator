@@ -318,7 +318,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/minion-create.ts` | `createMinion` (#2677, moved out of `src/routes/projects.ts`): a new minion from a person, a Taskmaster, a card pick or `cabal_start`, with the start checks, proof context and look-alike notes it runs. |
 | `src/cabal-start.ts` | A cabal lead's hands (#2091): the forming card whose go approves the roster, `cabal_start` from an approved row, the width and its next-up starts when a member merges, closes or is sealed, and `cabal_member` (unseal, stop, reseal its own members) |
 | `tools/doc-map.sh`, `tools/who-touches`, `tools/handoff-overlap`, `tools/who-uses`, `tools/stale-docs`, `tools/handoffs-sweep.ts`, `tools/commit-titles.sh`, `tools/open-requests.ts`, `tools/ship-numbers.ts`, `tools/review-escapes/`, `tools/tier-scorecard.ts`, `tools/stall-split.ts`, `tools/typing-lag.ts`, `tools/has-cost.ts`, `tools/advisor-trial.ts`, `tools/watchdog*`, `tools/memory-cap-trial.sh`, `tools/taskmaster-room-trial.sh`, `tools/prompt-hold-readout.ts`, `tools/events-unsplit.ts`, `tools/codex-login-check.ts`, `tools/parse-check.ts`, `tools/win-test-box/`, `tools/android/`, `tools/plugins/`, `tools/drills`, `tools/jobs-runner/` | Helpers and measurements: map a doc's sections, see who touches a file, which files a set of handoffs shares with no order, who uses a file or symbol and which tests reach it, find stale docs, sweep handoffs, count requests and typing lag, ship numbers and review escapes, the trials, Windows test box setup, Android and plugin helpers, the fault drills and the host jobs runner |
-| `tools/dev-copy.ts`, `tools/fmt`, `biome.json`, `test/format.test.ts`, `test/format-own.test.ts`, `tools/dev-seeds.ts`, `tools/dev-seeds-flow.ts`, `tools/dev-seeds-cabal.ts`, `tools/dev-seeds-testbox.ts`, `tools/dev-seeds-requests.ts`, `tools/ui-shot.ts`, `tools/citadel-shot`, `tools/citadel-shot.ts`, `tools/ui-sweep.ts`, `tools/app-ui-gate.ts`, `tools/boot-check-claude.ts`, `tools/progress-reporter.ts`, `tools/failed-files-reporter.ts`, `tools/fix-replay.ts`, `tools/judge-replay.ts`, `tools/judge-replays/`, `tools/prompt-eval`, `tools/prompt-evals/`, `tools/skill-evals/`, `tools/skill-trigger-eval` | Dev copies and their seeded states, screenshots, marked shots of a live page for a person's step (any scheme's turn), the whole-app UI sweep, the app UI gate, the test reporters, and the replays and evals for fixes, judges, prompts and skills |
+| `tools/dev-copy.ts`, `tools/fmt`, `biome.json`, `test/format.test.ts`, `test/format-own.test.ts`, `tools/dev-seeds.ts`, `tools/dev-seeds-flow.ts`, `tools/dev-seeds-cabal.ts`, `tools/dev-seeds-testbox.ts`, `tools/dev-seeds-requests.ts`, `tools/dev-seeds-taskmaster.ts`, `tools/ui-shot.ts`, `tools/citadel-shot`, `tools/citadel-shot.ts`, `tools/ui-sweep.ts`, `tools/app-ui-gate.ts`, `tools/boot-check-claude.ts`, `tools/progress-reporter.ts`, `tools/failed-files-reporter.ts`, `tools/fix-replay.ts`, `tools/judge-replay.ts`, `tools/judge-replays/`, `tools/prompt-eval`, `tools/prompt-evals/`, `tools/skill-evals/`, `tools/skill-trigger-eval` | Dev copies and their seeded states, screenshots, marked shots of a live page for a person's step (any scheme's turn), the whole-app UI sweep, the app UI gate, the test reporters, and the replays and evals for fixes, judges, prompts and skills |
 
 ## Running
 
@@ -764,8 +764,8 @@ a run (the defaults are set for perigee; each script's comments say more):
 Headless turns can't show a permission prompt, so every minion runs in
 `bypassPermissions`: full access as the service user. What would still prompt
 goes to the `approve` tool (below), which shows a card only for a tripwire ask
-or a scheme's approval rules and denies anything else. The Taskmaster's prompts
-are denied (`--permission-prompts none`).
+or a scheme's approval rules and denies anything else. A Taskmaster runs under access
+rules instead, and what they don't settle shows a card in its chat (#2762, ADR 0053).
 
 **Needs approval (Minion rules).** A scheme can list Claude Code permission rules, such as
 `Bash(gh pr merge:*)` or `mcp__*__merge_pull_request`, in the "Needs approval" list on the "Minion rules"
@@ -833,8 +833,8 @@ doesn't reach the prompt tool), and refuses the card without a description of at
 least 20 characters, while another tripwire card from that minion is waiting, or
 after one was denied that turn. Everything else stays a hard block: credentials,
 the live checkout, the env file, other schemes, restarts, `server.ts` on live data,
-and clobbering the live database file. A Taskmaster's turn can't show cards, so its
-asks are blocks.
+and clobbering the live database file. For a Taskmaster those asks are blocks too:
+its cards are only for calls its access rules don't settle.
 
 **Plugin folders.** Every turn of every scheme, the Taskmaster's too, loads the
 Citadel kit (`kit/`, see its README) from a copy pinned when the server started. A

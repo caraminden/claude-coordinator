@@ -19,11 +19,17 @@ Date: 2026-12-21. Minion #2762.
 - After 2 minutes, or at once while an earlier card is unanswered, the turn carries on and the card stays open. Allowing it
   then wakes the Taskmaster to run exactly that call, once. A late Deny is mail for its next turn.
 - Allow always saves a kind of command per scheme (`gh run rerun`), checked by the server on each prompt, not written as a
-  Claude Code rule: removing it on Minion rules works at once, and nothing chained onto the command rides along. No kind for
-  a merge, a push, a program that runs another, or what the scheme's approval rules name.
+  Claude Code rule: removing it on Minion rules works at once, and nothing chained onto the command rides along.
+- No kind for a merge, a push, a delete, a command with a flag or a quote where its subcommand goes, a program that runs
+  another or what a project's file says (`npm`, `make`), a script outside the scheme's repo (the Taskmaster could rewrite
+  it), or what the scheme's approval rules name. Those can still be allowed once.
+- A card the turn carried on without doesn't count as holding it: the chat's row reads as working or idle, and Needs you
+  lists the card.
+- An Approve is for the turn its message starts. A turn still running can't spend it, so the call never runs twice.
 
 ## Limits
 
 - "Your click is the check" covers a script too: Claude Code's edit rules don't see what a script or `git commit` writes, so
   an allowed one could change the repo.
+- The programs with no kind are a list of known ones, not a sandbox: it guards against a careless click, not a hostile one.
 - An Approve lasts for the turn it wakes; one cut off before the call asks again.

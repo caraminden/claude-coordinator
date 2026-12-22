@@ -404,12 +404,12 @@ export const projectRoutes: Route[] = [
     handler: async ({ res, app: { store, runner, releases }, session }) => {
       const hidden = store.hiddenProjects(session.uid ?? -1);
       const member = store.memberSchemes(session.uid);
-      const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.approvals.waiting(t.id), server_work: runner.serverWork(t.id) });
+      const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.cardsHolding(t.id), server_work: runner.serverWork(t.id) });
       const seenItems = store.seenItems(session.name);
       // The green count: the minions its list shows under Deploying (#2553), dismissed ones whose release isn't live yet included.
       const deploying = (id: number, tickets: Ticket[]) =>
         deployingCount(
-          tickets.filter((t) => t.kind === 'ticket').map((t) => ({ id: t.id, status: runner.shownStatus(t), state: t.state, approvals: runner.approvals.waiting(t.id), server_work: t.status === 'closed' ? null : runner.serverWork(t.id), ship: runner.ship(t.id) })),
+          tickets.filter((t) => t.kind === 'ticket').map((t) => ({ id: t.id, status: runner.shownStatus(t), state: t.state, approvals: runner.cardsHolding(t.id), server_work: t.status === 'closed' ? null : runner.serverWork(t.id), ship: runner.ship(t.id) })),
           releaseTickets(releases.view((s) => s === id)[0]),
         );
       // In the order they dragged the shelf into (#649); one they haven't placed goes at the end.
@@ -462,7 +462,7 @@ export const projectRoutes: Route[] = [
       await homeBuckets.ready(store);
       // The browser's time zone, for the night hold on their machine notices (friends' PCs F2); one the clock doesn't know is left out.
       savePersonTz(store, session.name, url.searchParams.get('tz'));
-      const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.approvals.waiting(t.id), server_work: runner.serverWork(t.id) });
+      const busy = (t: Ticket) => isWorking({ status: runner.shownStatus(t), approvals: runner.cardsHolding(t.id), server_work: runner.serverWork(t.id) });
       const home = homeView(store, runner.approvals, session, busy, homeSince(store, session.name, Date.now()), Date.now(), homeBuckets);
       // The waiting minions as a scheme's list draws them (#1217: Josh, 2026-11-20, "the normal minion list render"), and when this person last opened each.
       const ids = [...new Set(home.items.map((i) => i.ticketId))];

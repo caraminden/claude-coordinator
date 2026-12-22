@@ -32,6 +32,7 @@ import { flowSeed } from './dev-seeds-flow.ts';
 import { cabalSeeds } from './dev-seeds-cabal.ts';
 import { testBoxSeed } from './dev-seeds-testbox.ts';
 import { requestCardsSeed } from './dev-seeds-requests.ts';
+import { taskmasterCardSeed } from './dev-seeds-taskmaster.ts';
 
 export interface SeedCtx {
   store: Store;
@@ -69,7 +70,7 @@ export function minion(c: SeedCtx, title: string, fields: Parameters<Store['upda
 }
 
 /** The Seeded scheme's Taskmaster, made once. */
-function taskmaster(c: SeedCtx): Ticket {
+export function taskmaster(c: SeedCtx): Ticket {
   let tm = c.store.getCoordinator(c.project.id);
   if (!tm) {
     tm = c.store.createTicket({ project_id: c.project.id, kind: 'coordinator', title: 'Coordinator', permission_mode: 'bypassPermissions', created_by: 'Taskmaster' });
@@ -371,30 +372,7 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
       return route(c, t, e);
     },
   },
-  'taskmaster-card': {
-    about: "approval cards in Seeded's Taskmaster chat (#2762): one with Allow always, one without, one allowed for good; and two kinds always allowed, for the Settings page's row",
-    seed(c) {
-      const t = taskmaster(c);
-      const w = chat(c, t, 14);
-      w.asked('The Linux job on the release run died again, get it going.');
-      w.init();
-      const card = (command: string, description: string, always: string | null) => {
-        const id = hex();
-        w.put('approval', { id, tool: 'Bash', input: { command, description }, always });
-        return id;
-      };
-      const settled = card('gh workflow run nightly.yml --repo example/seeded', 'Start the nightly by hand, since its timer was skipped', 'gh workflow run');
-      w.put('approval_result', { id: settled, state: 'allowed', by: c.who, always: 'gh workflow run' });
-      card('for id in 4101 4102; do gh run view $id --json conclusion; done', 'See how both release runs ended', null);
-      const e = w.put('approval', { id: hex(), tool: 'Bash', input: { command: 'gh run rerun 4102 --failed --repo example/seeded', description: 'The Linux job died on a runner timeout: rerun only what failed' }, always: 'gh run rerun' });
-      w.done('The rerun and the check of both runs wait on the cards above.');
-      c.store.setSetting(
-        `taskmaster_allows:${c.project.id}`,
-        ['gh workflow run', 'tools/promote.sh'].map((kind, i) => ({ kind, by: c.who, at: Date.now() - i * 86_400_000 })),
-      );
-      return `#/p/${c.project.id}?e=${e}`;
-    },
-  },
+  'taskmaster-card': taskmasterCardSeed,
   'feeder-card': {
     about: "a Build 5 feeder's go card (kind merge, stamped into: 5): its chip and option read Merge, not Ship It",
     seed(c) {

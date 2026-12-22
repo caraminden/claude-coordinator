@@ -9,7 +9,7 @@ import { until } from './wait.ts';
 
 const DESK = 7;
 /** Cara (person 1) owns the desk; Josh (2) has no PC. `size`: perigee's workers. */
-function world(size: number, o: { sched?: false; room?: (id: number) => string | null; exempt?: number[]; refuses?: number[] } = {}) {
+function world(size: number, o: { sched?: false; room?: (id: number) => string | null; exempt?: number[]; refuses?: number[]; mark?: (id: number) => number | null } = {}) {
   const saved: Record<string, unknown> = {};
   const person = new Map<number, number>();
   const asked: { machine: number; key: string; person: number }[] = [];
@@ -29,7 +29,7 @@ function world(size: number, o: { sched?: false; room?: (id: number) => string |
     detached: false,
     pools: {
       machines: () => [desk],
-      mark: () => null,
+      mark: (id) => o.mark?.(id) ?? null,
       nameOf: () => 'cara-desktop',
       // A machine runs only its owner's turns; `refuses`: what MachinePools.refuses says no to (a repo pinned with mise on a PC without it, #2456).
       takes: (_m, id) => ((person.get(id) ?? 1) !== 1 ? { why: "it runs only Cara's turns", never: true } : (o.refuses ?? []).includes(id) ? { why: 'mise is not installed there', never: true } : null),
@@ -156,5 +156,27 @@ test('a waiting turn the line admits to a PC is booked there first', async () =>
   await until('it starts on her PC', () => !w.turns.has(2));
   assert.equal(w.at(2), DESK, 'room opened there: it starts, booked');
   assert.deepEqual(w.released, []);
+  w.turns.stop();
+});
+
+test("a turn marked for a PC that has a free worker but no threads says it waits for threads, not that it's next there", () => {
+  let why: string | null = 'room on cara-desktop: needs 3 threads, 1 free';
+  const w = world(4, { mark: () => DESK, room: () => why });
+  assert.equal(w.turns.enter(1), false);
+  assert.deepEqual(w.turns.wait(1)?.machine, { name: 'cara-desktop', why });
+  assert.equal(w.turns.wait(1)?.held, `it runs only on cara-desktop: ${why}`);
+  why = null;
+  assert.equal(w.turns.enter(1), true, 'the threads are free: it starts there');
+  assert.equal(w.at(1), DESK);
+  w.turns.stop();
+});
+
+test('a turn sent home to perigee as it launches frees its booking on the PC at once', () => {
+  const w = world(4);
+  w.fill(1, 3, 1);
+  assert.equal(w.turns.enter(4), true);
+  assert.equal(w.at(4), DESK);
+  assert.equal(w.turns.comeHome(4), true);
+  assert.deepEqual([w.at(4), w.released], [0, [w.turns.bookKey(4)]]);
   w.turns.stop();
 });

@@ -255,6 +255,31 @@ test('a runner booked for one job that took another: the booking moves to the jo
   );
 });
 
+test('a runner that took another job moves its booking once: the job left waiting keeps the booking it gets next', () => {
+  const moves: string[][] = [];
+  const gate = {
+    ask: (asks: readonly GateAsk[]) => new Map(asks.map((a) => [a.key, null])),
+    release: () => {},
+    moved: (_kind: string, from: string, to: string) => void moves.push([from, to]),
+    held: () => {},
+    screensHeld: () => new Set<number>(),
+  };
+  const w = poolWorld({ gate });
+  w.pool.pass(w.sight([w.j(w.peek, 71)]));
+  const [first] = w.names;
+  // GitHub hands its runner job 72; 71 goes back in line and is booked again, on a runner of its own.
+  for (let look = 0; look < 3; look++) {
+    w.tick(POOL.pollMs);
+    w.pool.pass(w.sight([w.j(w.peek, 71), w.j(w.peek, 72, { status: 'in_progress', runner: first })]));
+  }
+  assert.deepEqual(
+    w.starts.map((s) => s.job),
+    [71, 71],
+    '71 got a second booking and runner',
+  );
+  assert.deepEqual(moves, [['caraminden/peek-auras#71', 'caraminden/peek-auras#72']], 'moved once, never the second booking');
+});
+
 test("a runner booked for a 12-thread build that took a 4-thread job: the booking moves at the job's own size, as the pool books it (#2536)", () => {
   const w = world();
   assert.equal(w.gate.ask([ci('r#1', { size: 12 })]).get('r#1'), null);

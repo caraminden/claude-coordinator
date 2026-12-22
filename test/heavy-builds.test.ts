@@ -10,7 +10,7 @@ import type { SchedJob } from '../src/books.ts';
 import { SchedGate } from '../src/sched-gate.ts';
 import { SCHED } from '../src/scheduler.ts';
 import type { WatchPlace } from '../src/sched-watch.ts';
-import { type AgentJobMessage, type BuildKind, DEFAULT_SETTINGS, type JobKind, MachineJobs } from '../src/machine-jobs.ts';
+import { type AgentJobMessage, type BuildKind, DEFAULT_SETTINGS, hoursOpen, type JobKind, MachineJobs } from '../src/machine-jobs.ts';
 import { kindOf } from '../tools/heavy-builds.ts';
 import { tempRoot } from './helpers.ts';
 
@@ -205,6 +205,40 @@ test('a build waits queued while its machine has no room, and starts when it has
   w.state.room = true;
   w.jobs.pump(w.box);
   assert.equal(w.store.getMachineJob(id)!.state, 'starting');
+});
+
+test("Run now on a queued build tries it first and starts it as a build, for the machine's owner", () => {
+  const w = world({ room: false });
+  const [ahead, id] = [w.build(), w.build()];
+  const owner = { uid: w.owner.id, name: 'Owner', admin: false };
+  w.asked.length = 0;
+  assert.equal(w.jobs.runNow(id, owner).state, 'queued', 'still no room for it');
+  assert.deepEqual(w.asked, [`build:${id}`], 'it is asked for first');
+  assert.equal(w.store.getMachineJob(id)!.go, 'builds');
+  w.state.room = true;
+  assert.equal(w.jobs.runNow(id, owner).state, 'starting');
+  assert.deepEqual(
+    w.sent.flatMap((s) => (s.type === 'job.start' ? [s.id] : [])),
+    [id, ahead],
+  );
+  assert.equal(w.store.getMachineJob(id)!.go, 'builds');
+  w.jobs.report(w.m(), { id, state: 'done', run_s: 5, exit_code: 0 });
+  assert.deepEqual([w.done, w.woke], [[id], []], 'it ends as a build: its room is freed and nobody is woken');
+});
+
+test('a build paused and resumed outside job hours stays a build, so its end frees its room', () => {
+  const w = world();
+  const owner = { uid: w.owner.id, name: 'Owner', admin: false };
+  // NOW is 4 AM Pacific.
+  const settings = { ...DEFAULT_SETTINGS, start: '10:00', end: '11:00' };
+  w.store.updateMachine(w.box, { job_settings: JSON.stringify(settings) });
+  assert.equal(hoursOpen(settings, NOW), false, 'outside job hours');
+  const id = w.build();
+  w.jobs.report(w.m(), { id, state: 'running', run_s: 0 });
+  w.jobs.pause(id, owner);
+  assert.deepEqual([w.jobs.resume(id, owner).state, w.store.getMachineJob(id)!.go], ['running', 'builds']);
+  w.jobs.report(w.m(), { id, state: 'done', run_s: 5, exit_code: 0 });
+  assert.deepEqual([w.done, w.woke], [[id], []]);
 });
 
 test('a build whose machine switched its Builds role off is refused, not started', () => {

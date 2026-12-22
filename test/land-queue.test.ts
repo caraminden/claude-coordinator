@@ -412,6 +412,40 @@ test('a waiter further back still gives up on time when nothing moves (#1545)', 
 // The Releases page's server lists in .order only the tickets marked "order" (src/waits.ts setOrder): a landing from an
 // older branch waits for every lower ticket, so ranking it ahead of one would leave the two waiting on each other.
 // Citadel's only.
+// The gap train's flake (Nov 28, Dec 21): the full train ahead stopped while its quick train's front was between reading its
+// place and looking at who is ahead. Its plan, ticket and lock go right there here, each time.
+test('a quick train whose plan goes as it looks at the line goes back behind the ships ahead of it, not on to the lock (#2831)', () => {
+  const state = queueState();
+  mkdirSync(join(state, 'queue'), { recursive: true });
+  const res = spawnSync(
+    'bash',
+    [
+      '-euc',
+      `. "$1"
+q=$2/queue live=$(queue_proc $PPID) looks=0
+echo 4 >"$q/.seq"
+echo "base top 0000000005 ticket/5-x - planner" >"$2/quick-train"
+queue_write "$q/0000000002" "$live" 1 ticket/2-x testing
+queue_write "$q/0000000003" "$live" 0 ticket/3-x waiting
+eval "real_$(declare -f queue_order)"
+queue_order() {
+  real_queue_order "$@"
+  [ $((looks += 1)) != 2 ] || rm "$1/../quick-train" "$q/0000000002" # the first call is from before the wait's first look
+}
+queue_wait_check() { echo "waits behind$(cd "$q" && printf ' %s' 0*)"; QUEUE_TRAIN=train; rm "$q/0000000003"; }
+QUEUE_TRAIN=quick
+queue_lock "$2" ticket/5-x
+echo "has the lock"`,
+      'bash',
+      queueLib,
+      state,
+    ],
+    { encoding: 'utf8', env: { ...env, DEPLOY_QUEUE_POLL: '0.05' }, timeout: 30_000 },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, 'waits behind 0000000003 0000000005\nhas the lock\n');
+});
+
 test('a landing from a branch before .order keeps its arrival order, and nobody waits on it forever', { timeout: 60_000 }, async () => {
   const state = queueState();
   const a = waiter(state, 'a', `until [ -e '${state}/go' ]; do sleep 0.05; done`);

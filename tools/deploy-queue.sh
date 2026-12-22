@@ -273,6 +273,11 @@ queue_lock() {
     if [ "$ahead" = 0 ]; then
       # A short blocking wait, not a poll: the lockers outside the line block in the kernel, and a poller would lose to every one of them.
       if flock -w "$QUEUE_POLL" 9; then
+        # Its place, read again now nobody can let go of the lock: the full train ahead, stopping, takes its quick train's plan
+        # away just before its ticket and the lock, so a look between the two saw a first place that was gone (#2831).
+        queue_order "$q"
+        queue_key "$n" key
+        [ "$key" = "$mine" ] || { flock -u 9; continue; }
         [ -z "$said" ] || echo "queue: got the deploy lock" >&2
         queue_write "$DEPLOY_QUEUE_TICKET" "$me" "$(date +%s)" "$label" starting
         return 0

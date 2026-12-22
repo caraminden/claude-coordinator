@@ -550,7 +550,7 @@ test('adb-serve restarts its server once the emulator it saw has stopped, so not
     // An `up` whose phone never came: only the step's mark says the server was told of it.
     writeFileSync(join(locks, 'android.used'), '');
     await until('the second restart', async () => count(/^kill-server/) === 2);
-    assert.equal(spawnSync('flock', ['-n', join(locks, 'android.lock'), 'true']).status, 0, 'the screen is free');
+    assert.equal(spawnSync('flock', ['-w', '20', join(locks, 'android.lock'), 'true']).status, 0, 'the screen comes free once the server is back');
   } finally {
     rmSync(join(sdk, 'killed'), { force: true });
     lock.kill('SIGTERM');

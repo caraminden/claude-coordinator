@@ -537,7 +537,7 @@ export class Runner {
   /** What filling a turn's folder takes from the Runner (src/turn-folder.ts). */
   private folderDeps: TurnFolderDeps;
   private refs: TurnRefs;
-  private turnProgress: TurnProgress;
+  readonly turnProgress: TurnProgress;
   private turnSpend: TurnSpend;
   readonly planUsage: PlanUsage;
   private altThreads: AltThreads;

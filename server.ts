@@ -193,6 +193,7 @@ import { ErrorDigest, RESTART_WINDOW_MS } from './src/contraption-errors.ts';
 import { ensureCoordinatorFor } from './src/routes/projects.ts';
 import { homeBuckets, warmHome } from './src/inbox.ts';
 import { warmUp } from './src/warm-up.ts';
+import { rebuildPlans } from './src/turn-progress.ts';
 import { KitSync, type KitSyncState } from './src/kit-sync.ts';
 import { llamaEmbed, MemoryIndexer } from './src/memory.ts';
 import { MinionIndexer } from './src/minion-index.ts';
@@ -261,7 +262,7 @@ const LOCAL_HOST = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST;
 // A deploy's warm handover (#1170, src/handover.ts): a copy the running server started has loaded its code by here,
 // warms its slowest caches read-only (src/warm-up.ts, #2119) and waits for the old one to let go before it does anything
 // else. Null in a server started any other way, which warms nothing here.
-let warmed: Store | null = null;
+let warmed = null as Awaited<ReturnType<typeof warmUp>>;
 const handover = await standby(SCHEMA_VERSION, process.env, 4, async () => (warmed = await warmUp(join(DATA_DIR, 'coordinator.db'))));
 // The environment as this server got it, for the next one's handover: secrets and systemd's variables leave process.env below.
 const bootEnv = { ...process.env };
@@ -421,10 +422,16 @@ const store = new Store(join(DATA_DIR, 'coordinator.db'));
 // Home's ship notes, read before "ready", move to this Store, and warmHome below is left out.
 const homeWarm = !!warmed;
 if (warmed) {
-  homeBuckets.adopt(warmed, store);
-  (warmed as Store).db.close();
-  warmed = null;
+  homeBuckets.adopt(warmed.reader, store);
+  warmed.reader.db.close();
 }
+// Task lists a changed public/progress.js outdated (#2806): the handover's, or replayed now, beside the rest of the boot.
+const plansRebuilt = BOOT_CHECK
+  ? Promise.resolve([])
+  : Promise.resolve(warmed?.plans ?? rebuildPlans(store)).catch((err) => {
+      console.error('Rebuilding the task lists failed, so each is rebuilt when first shown:', err);
+      return [];
+    });
 // First in line for a core (#1561): on live by default, off in dev copies and tests unless the realtime_priority setting is true.
 if (!BOOT_CHECK) startRealtime({ enabled: () => store.getSetting<boolean>('realtime_priority') ?? DATA_DIR === DEFAULT_DATA_DIR });
 // Writes on a worker of their own: the first after a checkpoint fsyncs the WAL's header, held up to 14.3 s (#795).
@@ -575,6 +582,8 @@ if (BOOT_CHECK) {
   runner.turnLine.clear();
   runner.startNow.clear();
 }
+// Before anything shows a task list. A slow disk holds the boot 10 s at most: lists later than that are still taken.
+await Promise.race([plansRebuilt.then((plans) => runner.turnProgress.adopt(plans)), sleep(10_000, undefined, { ref: false })]);
 if (!BOOT_CHECK) {
   // Before any recover() below, so a job lost across the restart is recorded too (#1325).
   jobLost.hear = (_dir, detail) => store.addHealthEvent('job-killed', Date.now(), null, detail);

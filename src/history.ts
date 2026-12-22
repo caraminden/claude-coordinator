@@ -1,7 +1,8 @@
 // A minion's chat history a page at a time, so opening a long one costs about the same as a short one.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { pagePlanKey, type Store } from './db.ts';
+import type { Store } from './db.ts';
+import { pagePlanKey } from './db-keys.ts';
 import { applyEvent, createProgress, planPlace } from '../public/progress.js';
 import { cutEvent } from '../public/eventcut.js';
 
@@ -15,12 +16,24 @@ const PLAN_RULES = createHash('sha256')
 /** A task-list state as saved in settings (planKey, pagePlanKey): it holds every event up to `upTo`. */
 export const packPlan = (p: Progress, upTo: number) => ({ rules: PLAN_RULES, upTo, p: { ...p, pendingCreates: [...p.pendingCreates], finished: undefined } });
 
-type SavedPlan = { rules?: unknown; upTo: number; p: Omit<Progress, 'pendingCreates' | 'finished'> & { pendingCreates: [unknown, unknown][] } };
+export type SavedPlan = { rules?: unknown; upTo: number; p: Omit<Progress, 'pendingCreates' | 'finished'> & { pendingCreates: [unknown, unknown][] } };
 
 /** A saved state back (packPlan), or null when it's missing, malformed or from other task-list rules. */
 export function unpackPlan(saved: SavedPlan | null): { upTo: number; p: Progress } | null {
   const usable = saved?.rules === PLAN_RULES && Number.isInteger(saved.upTo) && Array.isArray(saved.p?.tasks) && Array.isArray(saved.p.pendingCreates);
   return usable ? { upTo: saved.upTo, p: { ...saved.p, pendingCreates: new Map(saved.p.pendingCreates), finished: null } } : null;
+}
+
+/** Event ids per read of replayPlan: a Taskmaster's 50,000 events are never all in memory at once. */
+const REPLAY_IDS = 50_000;
+
+/** A minion's task list replayed from all its events so far, packed as it is saved. Seconds for a long one: off the server's thread (#2806). */
+export function replayPlan(store: Pick<Store, 'db' | 'planEvents'>, ticketId: number): SavedPlan {
+  const { first, last } = store.db.prepare('SELECT MIN(id) AS first, MAX(id) AS last FROM events WHERE ticket_id = ?').get(ticketId) as { first: number | null; last: number | null };
+  const p = createProgress();
+  if (first === null || last === null) return packPlan(p, 0);
+  for (let after = first - 1; after < last; after += REPLAY_IDS) for (const row of store.planEvents(ticketId, Math.min(after + REPLAY_IDS, last) + 1, after)) applyEvent(p, row.kind, JSON.parse(row.data), row.created_at);
+  return packPlan(p, last);
 }
 
 export const PAGE_EVENTS = 200;

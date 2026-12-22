@@ -8,6 +8,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { eventQueries } from './db/events.ts';
 import type { Store } from './db.ts';
 import { attachEventsIfThere } from './events-db.ts';
+import { replayPlan, type SavedPlan } from './history.ts';
 
 const reads = {
   /** When `name` last wrote or clicked in a scheme, from its events, or 0 for never. */
@@ -52,6 +53,12 @@ const reads = {
           .get(first, since, ...args) as { n: number }
       ).n,
     );
+  },
+
+  /** Minions' task lists replayed from all their events, for rebuildPlans (src/turn-progress.ts). */
+  plans(db: DatabaseSync, { ids }: { ids: number[] }): { id: number; saved: SavedPlan }[] {
+    const store = { db, planEvents: eventQueries.planEvents } as Store;
+    return ids.map((id) => ({ id, saved: replayPlan(store, id) }));
   },
 };
 

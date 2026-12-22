@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { planKey, Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
+import { rebuildPlans } from '../src/turn-progress.ts';
 import { applyEvent, createProgress, progressLine, stepInfo } from '../public/progress.js';
 import { testPins } from './helpers.ts';
 testPins();
@@ -159,6 +160,43 @@ test("a plan rebuilt by new task-list rules re-words the row's stored line, so a
   assert.equal(shown.last_activity, line, 'the view that rebuilt it shows the new line with the new track');
   assert.equal(store.getTicket(t.id)!.last_activity, line);
   assert.equal(store.getTicket(t.id)!.updated_at, touched, 'not counted as new activity');
+});
+
+test("lists outdated by new task-list rules are replayed off the server's thread, and the server reads only the events since (#2806)", async () => {
+  const t = newTicket();
+  const gone = newTicket();
+  for (const { id } of [t, gone]) {
+    feed(restart(), id, HISTORY.slice(0, HISTORY.indexOf(result) + 1));
+    store.setSetting(planKey(id), { ...store.getSetting<Saved>(planKey(id))!, rules: 'older' });
+  }
+  store.updateTicket(t.id, { last_activity: 'Paused at: the older words' });
+  const planEvents = store.planEvents.bind(store);
+  const read: number[] = [];
+  store.planEvents = (...args: Parameters<Store['planEvents']>) => {
+    const rows = planEvents(...args);
+    read.push(...rows.map((r) => r.id));
+    return rows;
+  };
+  try {
+    const plans = await rebuildPlans(store);
+    assert.deepEqual(read, [], 'nothing replayed on this thread');
+    const upTo = plans.find((p) => p.id === t.id)!.saved.upTo;
+    // What the old server still wrote while the new one replayed, and a minion deleted meanwhile.
+    store.addEvent(t.id, 'claude', say('More.'));
+    store.deleteTicket(gone.id);
+    const live = restart();
+    live.turnProgress.adopt(plans);
+    assert.ok(read.length > 0 && read.every((id) => id > upTo), `read ${read}, all after ${upTo}`);
+    assert.equal(store.getSetting(planKey(gone.id)), null, 'a deleted minion gets no list back');
+    read.length = 0;
+    assert.deepEqual(live.view(store.getTicket(t.id)!).steps, { done: 1, total: 2 });
+    assert.deepEqual(read, [], 'the first view replays nothing');
+    assert.deepEqual(plain(live.turnProgress.progressFor(t.id)), plain(fullReplay(t.id)));
+    assert.equal(store.getTicket(t.id)!.last_activity, 'Paused at: Build · 1 of 2 done', 're-worded (#2201)');
+    assert.deepEqual(await rebuildPlans(store), [], 'and saved: nothing is outdated any more');
+  } finally {
+    store.planEvents = planEvents;
+  }
 });
 
 test('rewriting the stored events, or deleting the minion, drops the saved state', () => {

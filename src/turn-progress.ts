@@ -3,7 +3,8 @@
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `TurnProgressDeps`.
 import { planKey, type FinishedStep, type Store, type Ticket } from './db.ts';
 import { applyEvent, createProgress, progressLine, stepInfo } from '../public/progress.js';
-import { packPlan, unpackPlan } from './history.ts';
+import { packPlan, unpackPlan, type SavedPlan } from './history.ts';
+import { readOff } from './off-thread-reads.ts';
 import { turnKey } from './turn-keys.ts';
 import type { TurnState } from './runner.ts';
 
@@ -29,6 +30,29 @@ export function shipTickInput(p: ReturnType<typeof createProgress>): { steps: { 
     .map((t: { n?: number; id: string }) => ({ n: t.n ?? Number(t.id), status: 'done' as const }))
     .filter((s: { n: number }) => Number.isInteger(s.n) && s.n >= 1);
   return steps.length ? { steps } : null;
+}
+
+export type RebuiltPlans = { id: number; saved: SavedPlan }[];
+
+/**
+ * The open minions' task lists saved by other task-list rules, replayed by these on a worker thread. A deploy that changes
+ * public/progress.js outdates every saved list at once, and rebuilt as each was first shown, the Taskmaster's 53,000 events
+ * held the server 2.4 s (#2806). One never saved is left to progressFor: it's a new minion's few events.
+ */
+export async function rebuildPlans(store: Store): Promise<RebuiltPlans> {
+  const ids = store
+    .listProjects()
+    .flatMap((p) => store.listTickets(p.id, true))
+    .map((t) => t.id)
+    .filter((id) => {
+      const saved = store.getSetting<SavedPlan>(planKey(id));
+      return saved !== null && !unpackPlan(saved);
+    });
+  if (!ids.length) return [];
+  const start = performance.now();
+  const plans = await readOff(store.db, 'plans', { ids });
+  console.log(`Task lists rebuilt by new rules: ${ids.length} minions in ${Math.round(performance.now() - start)} ms, off the server's thread.`);
+  return plans;
 }
 
 export class TurnProgress {
@@ -58,20 +82,21 @@ export class TurnProgress {
    * turn ended plus the events since, or from all its events when nothing usable is saved (#530: a
    * Taskmaster's 6,000 events took 0.6 s to read cold, on the first scheme open after every restart).
    */
-  progressFor(ticketId: number, ticket?: Ticket) {
+  progressFor(ticketId: number, ticket?: Ticket, rebuilt?: SavedPlan) {
     let p = this.progress.get(ticketId);
     if (!p) {
       const saved = unpackPlan(this.d.store.getSetting(planKey(ticketId)));
       const usable = saved != null;
-      p = saved?.p ?? createProgress();
-      const rows = this.d.store.planEvents(ticketId, undefined, saved?.upTo ?? 0);
+      const from = saved ?? unpackPlan(rebuilt ?? null);
+      p = from?.p ?? createProgress();
+      const rows = this.d.store.planEvents(ticketId, undefined, from?.upTo ?? 0);
       for (const row of rows) applyEvent(p, row.kind, JSON.parse(row.data), row.created_at);
       // Steps finishing from here on are recorded (#571); those before were, live or by backfillStepTimes.
       p.finished = [];
       this.progress.set(ticketId, p);
       // The full replay is paid once: an idle minion would otherwise pay it after every restart.
       if (!usable) {
-        this.savePlan(ticketId, p, rows.at(-1)?.id ?? 0);
+        this.savePlan(ticketId, p, rows.at(-1)?.id ?? from?.upTo ?? 0);
         // Rebuilt by new task-list rules, so the row's stored line, kept until its next event, says what they say
         // (#2201), and so does the caller's copy of the row, which view() shows with the rebuilt track.
         const t = ticket ?? this.d.store.getTicket(ticketId);
@@ -83,6 +108,14 @@ export class TurnProgress {
       }
     }
     return p;
+  }
+
+  /**
+   * Take rebuildPlans' lists: each is finished with the events since and saved. One built meanwhile stays as it is, and one whose
+   * saved list is gone (its events rewritten, or the minion deleted) is left out.
+   */
+  adopt(plans: RebuiltPlans) {
+    for (const { id, saved } of plans) if (this.d.store.getSetting(planKey(id)) !== null) this.progressFor(id, undefined, saved);
   }
 
   /** An Approve / Deny card asked or answered stops or restarts the step's clock (#2817). A list not built yet reads it from the store. */

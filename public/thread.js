@@ -1270,7 +1270,7 @@ function sentLine(text, ticketId) {
   // In a fold the line leads with who got it, so a phone's one line doesn't end before the name.
   const [prefix] = /** @type {RegExpExecArray} */ (/^[^:]*?(?:#\d+ |: )/.exec(body) ?? ['']);
   const to = sent.who === 'taskmaster' ? `${sent.name || 'This scheme'}: ` : '';
-  const line = h('span', { class: 'sent-line' }, ...(to ? [h('span', { class: 'sent-to' }, to), h('span', { class: 'sent-pre' }, prefix), ...noteNodes(body.slice(prefix.length), ticketId)] : noteNodes(body, ticketId)));
+  const line = h('span', { class: 'sent-line' }, ...(to ? [h('span', { class: 'sent-to', 'data-to': to }), h('span', { class: 'sent-pre' }, prefix), ...noteNodes(body.slice(prefix.length), ticketId)] : noteNodes(body, ticketId)));
   const summary = h('summary', {}, line, h('span', { class: 'sent-more', 'aria-hidden': 'true' }, '…'), ...attached);
   cutLines.observe(summary);
   return h('details', { class: 'note sent', 'data-sent': JSON.stringify(sent) }, summary);

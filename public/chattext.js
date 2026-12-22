@@ -109,13 +109,15 @@ export function sentNote(text) {
 }
 
 /**
- * A sent note's text in two parts: the message, and the file that went with it. Most senders store only the first 200
- * characters, so a cut one loses its last part-word (often half a path) here.
+ * A sent note's text in two parts: the message, and the file that went with it. To a Taskmaster only the first 200
+ * characters are stored, so a cut one loses its last part-word (often half a path) here.
  */
 /** @param {string} text */
 export function sentText(text) {
   const [, body = text, file = null] = /^([\s\S]*?)\nWith a file, copied to (.+)$/.exec(text) ?? [];
-  return { body: body.length > 200 ? body.replace(/(\s)\S*…$/, '$1…') : body, file };
+  // A message to a minion is stored whole.
+  const cut = body.length > 200 && !/^(Sent|Left held mail for|Unsealed and sent to|Left for) #/.test(body);
+  return { body: cut ? body.replace(/(\s)\S*…$/, '$1…') : body, file };
 }
 
 /**
@@ -147,7 +149,8 @@ export function sentFoldLabel(sent) {
   const one = (/** @type {string} */ name) => (kinds.has('minion') ? name : name === 'this scheme' ? 'the Taskmaster' : `the Taskmaster of ${name}`);
   if (kinds.size > 1) return `Sent ${sent.length} messages: ${[...new Set(sent.map((s) => (s.who === 'minion' ? s.name : s.name ? `the Taskmaster of ${s.name}` : 'the Taskmaster')))].join(', ')}`;
   if (to.length === 1) return `Sent ${one(to[0])} ${sent.length} messages`;
-  return `Sent ${to.length} ${kinds.has('minion') ? 'minions' : 'Taskmasters'} a message: ${to.join(', ')}`;
+  const what = sent.length > to.length ? `${sent.length} messages` : 'a message';
+  return `Sent ${to.length} ${kinds.has('minion') ? 'minions' : 'Taskmasters'} ${what}: ${to.join(', ')}`;
 }
 
 /**

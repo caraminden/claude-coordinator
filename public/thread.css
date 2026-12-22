@@ -593,6 +593,7 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .note.sent[open] > summary { flex-wrap: wrap; justify-content: flex-start; }
 .note.sent[open] .sent-line { order: 1; flex-basis: 100%; width: auto !important; }
 .sent-list > .note { font-size: 1em; }
+.sent-to::before { content: attr(data-to); } /* not text, so find in chat counts the name once */
 .sent-to, .sent-list > .note[open] .sent-to { display: none; }
 .sent-list > .note:not([open]) .sent-to { display: inline; }
 .sent-list > .note:not([open]) .sent-pre { display: none; }

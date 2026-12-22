@@ -260,6 +260,7 @@ test('sent notes: who got each, what never folds, and the line over a run of the
   const tm = (name) => ({ who: 'taskmaster', name });
   assert.equal(sentFoldLabel([tm('Delve'), tm('Mandate'), tm('')]), 'Sent 3 Taskmasters a message: Delve, Mandate, this scheme');
   assert.equal(sentFoldLabel([tm('Delve'), tm('Delve')]), 'Sent the Taskmaster of Delve 2 messages');
+  assert.equal(sentFoldLabel([tm('Delve'), tm('Delve'), tm('Mandate')]), 'Sent 2 Taskmasters 3 messages: Delve, Mandate');
   assert.equal(
     sentFoldLabel([
       { who: 'minion', name: '#1' },
@@ -272,7 +273,9 @@ test('sent notes: who got each, what never folds, and the line over a run of the
 
 test('sent notes: a stored cut ends on a word, and server paths show by name (#2846)', () => {
   assert.equal(sentText('Sent #2 T: not sure yet, wait…').body, 'Sent #2 T: not sure yet, wait…');
-  const long = `Sent #2 T: ${'word '.repeat(40)}hal…`;
+  const whole = `Sent #2 T: ${'word '.repeat(40)}wait…`;
+  assert.equal(sentText(whole).body, whole);
+  const long = `Sent the Taskmaster: ${'word '.repeat(40)}hal…`;
   assert.match(sentText(long).body, /word …$/);
   assert.deepEqual(noteParts('at /home/c/a.ts:42 in **/home/c/b.md** (https://h.test/o?path=/home/c/y.md)'), ['at ', { name: 'a.ts', path: '/home/c/a.ts' }, ':42 in **', { name: 'b.md', path: '/home/c/b.md' }, '** (https://h.test/o?path=/home/c/y.md)']);
   assert.deepEqual(sentText(`Read /home/c/projects/2/shared/project/a.md and ${'x '.repeat(90)}/home/c/proje…\nWith a file, copied to /home/c/projects/3/shared/project/inbox/x/b.md`), {

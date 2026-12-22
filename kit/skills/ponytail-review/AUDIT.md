@@ -106,6 +106,7 @@ When Grunts reviewed or checked for you:
   with its reason.
 
 Nothing found: `What this repo does:`, then `Healthy. Nothing to fix.` and
-one line on what you checked.
+one line on what you checked. With Grunts, their report links and the dropped
+list still go in.
 
 One-shot report, changes no code.

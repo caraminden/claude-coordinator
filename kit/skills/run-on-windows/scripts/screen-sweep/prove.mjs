@@ -23,6 +23,8 @@ writeFileSync(
   `param([string]$Title)
 Add-Type -AssemblyName System.Windows.Forms
 $f = New-Object Windows.Forms.Form -Property @{ Text = $Title; Width = 500; Height = 300; TopMost = $true }
+# Windows applies a hidden start to the first show only.
+$f.Show(); $f.Hide()
 [void]$f.ShowDialog()
 `,
 );
@@ -33,7 +35,7 @@ writeFileSync(
 if ($Shot) { Start-Sleep 3 }
 . '${sweep}'
 Add-WindowType
-Get-ScreenWindow | ForEach-Object { "window: $($_.Pid) $((Get-Process -Id $_.Pid).ProcessName) [$($_.Class)] $($_.Title)" }
+Get-ScreenWindow | ForEach-Object { "window: $($_.By) $((Get-Process -Id $_.By).ProcessName) [$($_.Class)] $($_.Title)" }
 if (-not $Shot) { exit }
 "toasts: $((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications').ToastEnabled)"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -51,9 +53,13 @@ $push = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications'
 Set-ItemProperty $push ToastEnabled 1 -Type DWord; Get-Service WpnUserService* | Restart-Service -Force; Start-Sleep 2
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
+$id = 'HKCU:\\Software\\Classes\\AppUserModelId\\Citadel.SweepProof'
+New-Item $id -Force | New-ItemProperty -Name DisplayName -Value 'Sweep proof' | Out-Null
 $x = New-Object Windows.Data.Xml.Dom.XmlDocument
 $x.LoadXml('<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>Left by the first task</text></binding></visual><actions><action content="OK" arguments="ok"/></actions></toast>')
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show((New-Object Windows.UI.Notifications.ToastNotification $x))
+$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Citadel.SweepProof')
+"toast setting: $($n.Setting)"
+$n.Show((New-Object Windows.UI.Notifications.ToastNotification $x))
 Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "${form}" -Title LeftForm'
 Start-Process notepad.exe
 Start-Process cmd.exe -ArgumentList '/k title LeftConsole'
@@ -105,7 +111,12 @@ try {
   );
   // A window the sweep missed is ended by its pid, as the last look listed it, so the proof leaves the screen as it found it.
   for (const [, pid, line] of (next || first).matchAll(/^window: (\d+) (.*)$/gm)) if (LEFT.some((w) => line.includes(w)) && !already.includes(` ${pid} `)) spawnSync('taskkill.exe', ['/f', '/pid', pid]);
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  spawnSync('reg.exe', ['delete', 'HKCU\\Software\\Classes\\AppUserModelId\\Citadel.SweepProof', '/f']);
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (err) {
+    console.log(`Left ${dir}: ${err.message}`);
+  }
 }
 console.log(bad.length ? `\nFAILED: ${bad.join('; ')}` : '\nPROVEN: the next task started clean, and the window from before is still there.');
 process.exit(bad.length ? 1 : 0);

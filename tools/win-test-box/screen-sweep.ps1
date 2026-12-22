@@ -28,10 +28,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public static class CitadelSweep {
-    public class Win { public long Hwnd; public int Pid; public string Class; public string Title; }
+    public class Win { public long Hwnd; public int Pid, By; public string Class; public string Title; }
     delegate bool EnumProc(IntPtr hwnd, IntPtr param);
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr param);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint which);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -41,18 +42,33 @@ public static class CitadelSweep {
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
     // Every window a person could see: visible, not cloaked (store apps keep hidden ones), and with a size.
+    // By is whose it is: its own process, or for a Windows Terminal window (one process for everybody's) the console
+    // program in it, which Windows gives a hidden window owned by the terminal's. With several tabs it stays the terminal.
     public static List<Win> All() {
         var found = new List<Win>();
+        var inside = new Dictionary<IntPtr, List<int>>();
         EnumWindows(delegate (IntPtr h, IntPtr p) {
             RECT r; int cloaked; uint pid;
+            var cls = new StringBuilder(200);
+            GetClassName(h, cls, 200);
+            GetWindowThreadProcessId(h, out pid);
+            if (cls.ToString() == "PseudoConsoleWindow") {
+                IntPtr terminal = GetWindow(h, 4);
+                if (!inside.ContainsKey(terminal)) inside[terminal] = new List<int>();
+                inside[terminal].Add((int)pid);
+                return true;
+            }
             if (!IsWindowVisible(h) || !GetWindowRect(h, out r) || r.Right <= r.Left || r.Bottom <= r.Top) return true;
             if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
-            GetWindowThreadProcessId(h, out pid);
-            var title = new StringBuilder(200); var cls = new StringBuilder(200);
-            GetWindowText(h, title, 200); GetClassName(h, cls, 200);
-            found.Add(new Win { Hwnd = h.ToInt64(), Pid = (int)pid, Class = cls.ToString(), Title = title.ToString() });
+            var title = new StringBuilder(200);
+            GetWindowText(h, title, 200);
+            found.Add(new Win { Hwnd = h.ToInt64(), Pid = (int)pid, By = (int)pid, Class = cls.ToString(), Title = title.ToString() });
             return true;
         }, IntPtr.Zero);
+        foreach (var w in found) {
+            List<int> programs;
+            if (inside.TryGetValue(new IntPtr(w.Hwnd), out programs) && programs.Count == 1) w.By = programs[0];
+        }
         return found;
     }
     [StructLayout(LayoutKind.Sequential)] struct PBI { public IntPtr A, Peb, B, C, D, E; }
@@ -115,7 +131,7 @@ function Write-Json([string]$Path, $Value) { [IO.File]::WriteAllText($Path, (Con
 
 function Write-Left([string]$Did, $Rec, $Windows, $Owners) {
   $at = (Get-Date).ToUniversalTime().ToString('o')
-  $lines = @($Windows | ForEach-Object { "$at $Did, by $($Rec.what) for $($Rec.who): $($Owners[[int]$_.Pid].Name) pid $($_.Pid) [$($_.Class)] `"$($_.Title -replace '[\x00-\x1f]', ' ')`"" })
+  $lines = @($Windows | ForEach-Object { "$at $Did, by $($Rec.what) for $($Rec.who): $($Owners[[int]$_.By].Name) pid $($_.By) [$($_.Class)] `"$($_.Title -replace '[\x00-\x1f]', ' ')`"" })
   try {
     if ((Test-Path $leftLog) -and (Get-Item $leftLog).Length -gt 1MB) { Move-Item -Force $leftLog "$leftLog.old" }
     Add-Content -Path $leftLog -Value $lines -Encoding UTF8
@@ -129,11 +145,11 @@ function Clear-Leftover($Rec, [string]$By, [int]$WaitMs = 3000) {
   if (-not $new.Count) { return }
   $owners = @{}
   foreach ($w in $new) {
-    if ($owners.ContainsKey([int]$w.Pid)) { continue }
-    $o = Get-Owner $w.Pid $Rec.mark
-    $owners[[int]$w.Pid] = if ($o) { $o } else { [pscustomobject]@{ Name = 'a program that has ended'; Marked = $false } }
+    if ($owners.ContainsKey([int]$w.By)) { continue }
+    $o = Get-Owner $w.By $Rec.mark
+    $owners[[int]$w.By] = if ($o) { $o } else { [pscustomobject]@{ Name = 'a program that has ended'; Marked = $false } }
   }
-  $mine = @($new | Where-Object { $owners[[int]$_.Pid].Marked })
+  $mine = @($new | Where-Object { $owners[[int]$_.By].Marked })
   if ($mine.Count) {
     # Asked first, so an app can save its state; then ended, since "Save changes?" would only be another window.
     foreach ($w in $mine) { Close-ScreenWindow $w.Hwnd }
@@ -147,13 +163,13 @@ function Clear-Leftover($Rec, [string]$By, [int]$WaitMs = 3000) {
   $closed = @($mine | Where-Object { (Get-Key $_) -notin $open })
   $rest = @($new | Where-Object { (Get-Key $_) -in $open })
   if ($closed.Count) {
-    Write-Output "$By left $($closed.Count) window(s) open, closed now: $(Get-Label ($closed | ForEach-Object { $owners[[int]$_.Pid].Name }))."
+    Write-Output "$By left $($closed.Count) window(s) open, closed now: $(Get-Label ($closed | ForEach-Object { $owners[[int]$_.By].Name }))."
     Write-Left 'closed' $Rec $closed $owners
   }
   if ($rest.Count) {
-    Write-Output "$By has $($rest.Count) new window(s) still open, not provably its own or not closing: $(Get-Label ($rest | ForEach-Object { $owners[[int]$_.Pid].Name }))."
+    Write-Output "$By has $($rest.Count) new window(s) still open, not provably its own or not closing: $(Get-Label ($rest | ForEach-Object { $owners[[int]$_.By].Name }))."
     Write-Left 'left open' $Rec $rest $owners
-    $left = @(@(Read-Json $leftFile) | Where-Object { $_ }) + @($rest | ForEach-Object { [pscustomobject]@{ key = (Get-Key $_); name = $owners[[int]$_.Pid].Name; who = $Rec.who; what = $Rec.what } })
+    $left = @(@(Read-Json $leftFile) | Where-Object { $_ }) + @($rest | ForEach-Object { [pscustomobject]@{ key = (Get-Key $_); name = $owners[[int]$_.By].Name; who = $Rec.who; what = $Rec.what } })
     Write-Json $leftFile $left
   }
 }

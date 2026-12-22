@@ -18,7 +18,7 @@ const root = mkdtempSync(join(tmpdir(), 'screen-sweep-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 const skip = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? false : 'no pwsh on PATH';
 
-type Win = { key: string; name: string; marked?: boolean; stuck?: boolean };
+type Win = { key: string; name: string; by?: number; marked?: boolean; stuck?: boolean };
 
 /** A box with these windows open, a job whose record lists `before`, and the script's lines and files after `calls`. */
 function sweep(windows: Win[], before: string[], calls: string) {
@@ -27,11 +27,11 @@ function sweep(windows: Win[], before: string[], calls: string) {
   const script = `
 . '${join(dir, 'screen-sweep.ps1')}'
 $script:open = '${JSON.stringify(windows)}' | ConvertFrom-Json
-function Get-ScreenWindow { $script:open | ForEach-Object { $h, $p = $_.key -split ':'; [pscustomobject]@{ Hwnd = [long]$h; Pid = [int]$p; Class = 'Win'; Title = 'secret title' } } }
-function Get-Owner([int]$Id, [string]$Mark) { $w = $script:open | Where-Object { $_.key -like "*:$Id" } | Select-Object -First 1; if ($w.name) { [pscustomobject]@{ Name = $w.name; Marked = [bool]$w.marked -and $Mark -eq 'M=1'; Id = $Id } } }
+function Get-ScreenWindow { $script:open | ForEach-Object { $h, $p = $_.key -split ':'; [pscustomobject]@{ Hwnd = [long]$h; Pid = [int]$p; By = $(if ($_.by) { [int]$_.by } else { [int]$p }); Class = 'Win'; Title = 'secret title' } } }
+function Get-Owner([int]$Id, [string]$Mark) { $w = $script:open | Where-Object { $_.key -like "*:$Id" -or $_.by -eq $Id } | Select-Object -First 1; if ($w.name) { [pscustomobject]@{ Name = $w.name; Marked = [bool]$w.marked -and $Mark -eq 'M=1'; Id = $Id } } }
 function Close-ScreenWindow([long]$Hwnd) { Write-Host "ask $Hwnd" }
 function Test-Ended($Owner) { $false }
-function Stop-Owner($Owner) { Write-Host "end $($Owner.Id)"; $script:open = @($script:open | Where-Object { $_.stuck -or $_.key -notlike "*:$($Owner.Id)" }) }
+function Stop-Owner($Owner) { Write-Host "end $($Owner.Id)"; $script:open = @($script:open | Where-Object { $_.stuck -or ($_.key -notlike "*:$($Owner.Id)" -and $_.by -ne $Owner.Id) }) }
 $rec = [pscustomobject]@{ who = '#18 in Cantrips'; what = 'task run in cantrips'; mark = 'M=1'; windows = @(${before.map((k) => `'${k}'`).join(',')}) }
 ${calls}`;
   const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' });
@@ -64,6 +64,11 @@ test('windows from before the job are never touched, its own mark or not, nor an
   const r = sweep([...before, ...box, { key: '9:99', name: '' }], ['1:10', '2:60'], clear);
   assert.deepEqual(r.out, ['This job has 6 new window(s) still open, not provably its own or not closing: a program that has ended, build-app, explorer, node, Runner.Listener, tailscale-ipn.']);
   assert.match(r.log, /left open, by task run in cantrips for #18 in Cantrips: build-app/);
+});
+
+test("a console left in Windows Terminal is its program's: that is ended, not the terminal everyone's consoles share", { skip }, () => {
+  const r = sweep([{ key: '7:70', by: 71, name: 'cmd', marked: true }], [], clear);
+  assert.deepEqual(r.out, ['ask 7', 'end 71', 'This job left 1 window(s) open, closed now: cmd.']);
 });
 
 test('a window that would not close is not called closed', { skip }, () => {
@@ -130,7 +135,7 @@ test('a screen task is swept around while it holds the screen, its minion reads 
     seen.push(
       `${args
         .join(' ')
-        .replace(/JOB=\w+/, 'JOB' + '=<token>')
+        .replace(/JOB=\w+/, 'JOB=<token>')
         .replace(/HolderPid \d+/, 'HolderPid <agent>')} | held by ${JSON.parse(readFileSync(lock, 'utf8')).who}`,
     );
     if (fail) throw new Error('no PowerShell');

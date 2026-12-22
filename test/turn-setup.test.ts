@@ -10,6 +10,7 @@ import { APPROVAL_TIMEOUT_MS } from '../src/approvals.ts';
 import { buildOwnerKey, Store } from '../src/db.ts';
 import { GLOBAL_OWNER } from '../src/properties.ts';
 import { tempRoot, testPins } from './helpers.ts';
+import { until } from './wait.ts';
 
 // The server pins its MCP servers under its data dir when it starts (pinTurnFiles), sweeping copies of dead servers.
 const tmp = tempRoot('turn-setup-');
@@ -566,7 +567,9 @@ test("a turn whose init lists plugin or MCP server load errors says so in the ch
     assert.equal(store.getTicket(t.id)!.note, "Load errors: 2 in this turn's init", 'the note outlasts the good end of the turn that lacked them');
     rmSync(file, { force: true });
     runner.send(t.id, 'Cara', 'again');
-    while (runner.isRunning(t.id)) await wait(20);
+    // Sent as the first turn ends, it waits in the queue a moment with nothing running: wait for its own result.
+    const results = () => store.listEvents(t.id).filter((e) => e.kind === 'claude' && JSON.parse(e.data).type === 'result').length;
+    await until('the second turn ends', () => results() === 2 && !runner.isRunning(t.id));
     assert.equal(store.getTicket(t.id)!.note, null, 'the next good turn, with its tools back, clears it');
   } finally {
     rmSync(file, { force: true });

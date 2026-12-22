@@ -488,7 +488,7 @@ test("a turn that carries on on the next account keeps its asker's machines and 
     runner.send(id, 'Fixer', 'go', [], { from: relay });
     await until('the turn on account 2', () => turnsRun() === before + 2 && !runner.isRunning(id));
     assert.deepEqual(seen, [[pat.id], [pat.id]]);
-    assert.equal(runner['turnFrom'].get(id), relay);
+    assert.equal(runner.relayedBy(id), relay);
   } finally {
     noAccounts();
     runner.machines = () => [];

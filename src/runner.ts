@@ -1886,6 +1886,7 @@ export class Runner {
                 this.takeQueue(ticketId);
                 this.queue.giveBack(ticketId, true);
                 if (ticket.note === NET_NOTE) this.store.updateTicket(ticketId, { note: null });
+                this.broadcastTicket(ticketId);
               }
               this.queue.owe(ticketId, null);
               return;

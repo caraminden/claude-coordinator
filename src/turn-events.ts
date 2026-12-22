@@ -413,10 +413,10 @@ export class TurnEvents {
   }
 
   /** A start warning on the minion's note, which the same turn's good end leaves there (TurnState.startNote). */
-  private startNote(ticketId: number, note: string) {
+  private startNote(ticketId: number, note: string, dir = this.d.turns.get(ticketId)?.dir) {
     this.d.setFailNote(ticketId, { note: note.slice(0, 60) });
-    // checkBuilt reads a file first, so its turn may be over: a patch then would save a record of no turn.
-    if (this.d.turns.has(ticketId)) this.d.saveTurn(ticketId, { startNote: true });
+    // checkBuilt reads a file first, so its turn may be over, or another be running: neither is marked.
+    if (dir && this.d.turns.get(ticketId)?.dir === dir) this.d.saveTurn(ticketId, { startNote: true });
   }
 
   /**
@@ -439,7 +439,7 @@ export class TurnEvents {
     const text = `This turn started with MCP servers Citadel didn't give it: ${extra.join(', ')}. A turn should get only the machines and tools on its list; tell the Citadel Taskmaster.`;
     console.error(`Ticket ${ticketId}: ${text}`);
     const event = this.d.emit(ticketId, 'error', { text });
-    this.startNote(ticketId, `Unlisted tools: ${extra.join(', ')}`);
+    this.startNote(ticketId, `Unlisted tools: ${extra.join(', ')}`, dir);
     this.d.onTurnError(ticketId, text, event.id);
   }
 

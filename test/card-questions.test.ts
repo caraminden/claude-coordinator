@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { cleanQuestions, secretAsk } from '../src/card-questions.ts';
 import type { Ticket } from '../src/db.ts';
 import { type App, HttpError } from '../src/http.ts';
@@ -7,6 +8,8 @@ import { type App, HttpError } from '../src/http.ts';
 // The checks on a question card, called with no server (#2875). Only an image or a start reads these.
 const app = { dataDir: '/nowhere', sharedDir: () => '/nowhere/shared' } as Partial<App> as App;
 const ticket = { id: 1, project_id: 1, cwd: '/nowhere/work' } as Ticket;
+// A real picture outside the minion's folders, so only the folder check can refuse it.
+const outside = fileURLToPath(new URL('../public/icon-192.png', import.meta.url));
 const ok = [{ label: 'Tabs', recommended: true }, { label: 'List' }];
 const card = (options: unknown, more: object = {}) => [{ question: 'Which?', options, ...more }];
 const says = (status: number, text: RegExp) => (e: unknown) => e instanceof HttpError && e.status === status && text.test(e.message);
@@ -25,7 +28,7 @@ test('a card that fails a check is refused with why', async () => {
     ['untagged block in the question', [{ question: '```\nls\n```', options: ok }], /code block with no tag/],
     ['untagged block in a description', card([{ ...ok[0], description: '```\nls\n```' }, ok[1]]), /code block with no tag/],
     ['an image that is no picture', card([{ ...ok[0], image: 'a.txt' }, ok[1]]), /Question 1 option 1 image must be an image/],
-    ['an image outside its folders', card([ok[0], { ...ok[1], image: '/etc/a.png' }]), /Question 1 option 2 image must be a file in your working directory/],
+    ['an image outside its folders', card([ok[0], { ...ok[1], image: outside }]), /Question 1 option 2 image must be a file in your working directory/],
   ];
   for (const [name, raw, text] of table) await assert.rejects(cleanQuestions(app, ticket, raw), says(400, text), name);
 });
@@ -41,6 +44,7 @@ test('what is stored', async () => {
     { multiSelect: true, header: 'Layout' },
   );
   assert.equal(many.header, 'Layout');
+  assert.equal(many.multiSelect, true);
   assert.deepEqual(
     many.options.map((o) => o.recommended),
     [true, true],

@@ -91,7 +91,17 @@ async function windowsMachine(name: string, schemes: number[], toolsLent = true,
   await call(`/api/machines/${machine.id}/roles`, { role: 'screen', on: true, projects: schemes, everyone: true }, 'PATCH');
   // Its Tools role (its folders and tasks, which the pooled tools run) is what list_machines reads as "minions get it".
   if (toolsLent) await call(`/api/machines/${machine.id}/roles`, { role: 'tools', on: true, projects: schemes, everyone: true }, 'PATCH');
-  return { id: machine.id as number, start, ...started };
+  return { id: machine.id as number, token: token as string, start, ...started };
+}
+
+/** Backdate when a machine was last seen, as a long connection or a long absence leaves it. */
+function lastSeen(id: number, at: number) {
+  const db = new DatabaseSync(join(srv.data, 'coordinator.db'), { timeout: 30_000 });
+  try {
+    db.prepare('UPDATE machines SET last_seen_at = ? WHERE id = ?').run(at, id);
+  } finally {
+    db.close();
+  }
 }
 
 /** Open the pooled tools' session as this minion's turn: which machine it got, and the one it left. */
@@ -321,12 +331,7 @@ test("a scheme's PC that has its folder and can't take it now is waited for, bef
   await until('win-lacks back again', async () => (await call('/api/machines')).find((m: { name: string; workspaces: unknown[] }) => m.name === 'win-lacks').workspaces.length);
 
   // Offline for over a day: it no longer counts, and the owner gets the one card.
-  const db = new DatabaseSync(join(srv.data, 'coordinator.db'), { timeout: 30_000 });
-  try {
-    db.prepare('UPDATE machines SET last_seen_at = ? WHERE id = ?').run(Date.now() - 25 * 3_600_000, has.id);
-  } finally {
-    db.close();
-  }
+  lastSeen(has.id, Date.now() - 25 * 3_600_000);
   const asked = await pooled(token);
   assert.equal(asked.status, 409, JSON.stringify(asked));
   assert.match(asked.text, /win-lacks has no folder for Dropped yet/);
@@ -366,4 +371,13 @@ test("the asker's own PC with the folder, back only after the turn started, is l
   assert.equal(got.status, 503, JSON.stringify(got));
   assert.match(got.text, /win-own is back, but only your next turn can open it/);
   assert.equal((await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').length, 0);
+});
+
+test('a PC connected for days still reads as just seen, so a server crash, which sees no drop, leaves it waited for (#2808)', async () => {
+  const pc = await windowsMachine('win-days', []);
+  lastSeen(pc.id, Date.now() - 72 * 3_600_000);
+  const r = await fetch(`${srv.base}/api/machines/send`, { method: 'POST', headers: { Authorization: `Bearer ${pc.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ beat: true }) });
+  assert.ok(r.ok, String(r.status));
+  const seen = (await call('/api/machines')).find((m: { id: number }) => m.id === pc.id).last_seen_at;
+  assert.ok(seen > Date.now() - 3_600_000, `last seen ${seen}`);
 });

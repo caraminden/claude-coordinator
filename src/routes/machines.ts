@@ -404,6 +404,8 @@ export const agentRoutes: Route[] = [
     // A beat, { beat: true }, says the agent is awake (src/machines.ts BEAT_LOST_MS), and a test box's `screen` who has it (#1422); 409 if its stream is gone.
     if (body.beat === true) {
       if (!app.machines.beat(machine, body.screen)) throw new HttpError(409, 'Connect first');
+      // Connecting and dropping stamp it too, but a server that crashed saw no drop: hourly, so a PC up for days isn't taken for one long gone (folderAway).
+      if (Date.now() - (machine.last_seen_at ?? 0) > 3_600_000) app.store.updateMachine(machine.id, { last_seen_at: Date.now() });
       return json(res, 202, {});
     }
     if (typeof body.session !== 'string') throw new HttpError(400, 'session is required');

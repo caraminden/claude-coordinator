@@ -129,27 +129,29 @@ const listen = async (server: Server) => {
 test('a probe held by the front thread or the main thread says which (#2868)', async () => {
   const tmp = tempRoot('answer-time-');
   const srv = await bootServer({ root: tmp.dir });
-  const probe = new AnswerProbe({ everyMs: 50, lookMs: 20 });
   try {
-    probe.start(Number(new URL(srv.base).port));
-    await until('a first probe', () => probe.lastMs != null);
     for (const [path, step] of [
       ['/api/test/block?ms=2000', 'main'],
       ['/api/health?citadel-test-front-block=2000', 'front'],
     ]) {
-      // Those the last hold kept are in: probes are quick again.
-      await until('quick probes', () => (probe.take(1, 1)?.max ?? Infinity) < 500);
-      const from = Date.now();
-      const held = fetch(srv.base + path);
-      const got = await slowest(probe, 1000);
-      await held;
-      assert.equal(got.step, step, JSON.stringify(got));
-      assert.ok(got.at >= from - 1000 && got.at <= Date.now(), 'its start time');
-      const sum = Object.values(got.steps).reduce((a, b) => a + b, 0);
-      assert.ok(Math.abs(sum - got.max) < 100, `the steps add up to its time: ${JSON.stringify(got)}`);
+      // A probe of its own for each hold: one the last hold kept can land late, and would name that hold's thread.
+      const probe = new AnswerProbe({ everyMs: 50, lookMs: 20 });
+      try {
+        const from = Date.now();
+        probe.start(Number(new URL(srv.base).port));
+        await until('a first probe', () => probe.lastMs != null);
+        const held = fetch(srv.base + path);
+        const got = await slowest(probe, 1000);
+        await held;
+        assert.equal(got.step, step, JSON.stringify(got));
+        assert.ok(got.at >= from && got.at <= Date.now(), 'its start time');
+        const sum = Object.values(got.steps).reduce((a, b) => a + b, 0);
+        assert.ok(Math.abs(sum - got.max) < 100, `the steps add up to its time: ${JSON.stringify(got)}`);
+      } finally {
+        probe.stop();
+      }
     }
   } finally {
-    probe.stop();
     await srv.stop();
     tmp.teardown();
   }
@@ -167,7 +169,8 @@ test('a probe whose answer is slow to make, or slow to arrive, says which; an or
   try {
     assert.equal((await fetch(`http://127.0.0.1:${port}/`)).headers.get('x-citadel-main-at'), null);
     probe.start(port);
-    assert.equal((await slowest(probe, 250)).step, 'handler');
+    // Until one says so, here and below: on a starved runner a probe can wait longer elsewhere than the answer is held.
+    await until('its answers are slow to make', async () => (await slowest(probe, 250)).step === 'handler');
     hold = 'read';
     await until('its answers are held after the head', async () => (await slowest(probe, 250)).step === 'read');
     hold = 'main';

@@ -730,7 +730,7 @@ export class Runner {
       resume: (id, via, retries, onCodex) => self.resume(id, via, retries, onCodex),
       killResumeFailed: (id) => self.killResumeFailed(id),
       failRetryLost: (id, error) => self.failRetryLost(id, error),
-      lined: (id) => self.turnLine.has(id),
+      lined: (id) => self.turnLine.has(id) || !!self.queue.get(id).resumeHeld,
     });
     this.broadcast = broadcast;
     // Saved queues and waits from before #1378 move into each minion's one queue on the first boot, never dropped.
@@ -849,6 +849,7 @@ export class Runner {
       refused: (id, person) => this.refused(id, person),
       turnPerson: (t, p, waiting) => this.turnPerson(t, p, waiting),
       next: (id, now) => this.next(id, now),
+      again: (id) => this.resumes.again(id),
       send: (id, author, text, images, extra, steer) => this.send(id, author, text, images, extra, steer),
     });
     this.keepaliveRun = new KeepaliveRun({
@@ -1842,6 +1843,7 @@ export class Runner {
     const ours = () => !!token && this.limitStarting.get(ticketId) === token;
     // Someone's message got in first; its turn took the queue, and that is resume enough.
     if (this.isRunning(ticketId)) return void (ours() && this.resumes.cancelLimitWait(ticketId));
+    if ((via === 'limit' || via === 'net' || failLine) && this.held.pauseHolds(ticketId, true)) return;
     // No worker free: it waits in the line, its wait or debt kept, and startLined starts it (#1868).
     if (!this.turnLine.enter(ticketId, via)) return;
     // After the last turn's save, if that is still under way: no turn here starts before it is in (#259). Nor beside a
@@ -2147,7 +2149,7 @@ export class Runner {
     const answered: KeptCard = { ...kept, answer: { allow, by } };
     // Queued before the card is marked answered: a crash between the two queues it twice, never not at all (restoreCards).
     // shortcut: runs as the ended turn's person but without their own saved secrets, as every resume; keep secretPerson if one ever needs them.
-    this.queue.put(ticketId, { author: 'System', text: answerPrompt(answered), images: [], asker: kept.person, card: id }, true);
+    this.queue.put(ticketId, { author: 'System', text: answerPrompt(answered), images: [], asker: kept.person, card: id, go: true }, true);
     this.cardWaits.put(answered);
     if (!this.isRunning(ticketId)) this.next(ticketId, true);
     this.broadcastTicket(ticketId);
@@ -2200,13 +2202,14 @@ export class Runner {
     author: string,
     text: string,
     images: MessageImage[] = [],
-    extra: { comment?: { about: string; path?: string }; from?: number; typed?: boolean; asker?: number | null; fyi?: boolean; light?: boolean; quick?: boolean; hold?: boolean; brief?: boolean; everyone?: boolean; ask?: object; answer?: object } & object = {},
+    extra: { comment?: { about: string; path?: string }; from?: number; typed?: boolean; asker?: number | null; fyi?: boolean; light?: boolean; quick?: boolean; hold?: boolean; brief?: boolean; everyone?: boolean; ask?: object; answer?: object; go?: true } & object = {},
     steer = false,
     files: MessageFile[] = [],
   ): { event: EventRow; parked?: true } {
     // Whose ask it is, when that isn't its author's or relay's now: a contraption's person, or a held relay's asker.
-    const { asker: askedBy, fyi, light, quick, hold, ...shown } = extra;
+    const { asker: askedBy, fyi, light, quick, hold, go: sent, ...shown } = extra;
     extra = shown;
+    const go = !!(sent || extra.comment); // a person's click: a paused scheme lets it through (#2803)
     if (!fyi) this.onMessage?.(ticketId);
     const ticket = this.store.getTicket(ticketId);
     const refused = ticket && this.refuseTurn?.(ticket, author, extra.from, askedBy);
@@ -2226,12 +2229,12 @@ export class Runner {
     const otherPerson = !!(person && turn && ((turn.person !== undefined && turn.person !== person) || (turn.asker !== undefined && turn.asker !== asker) || (extra.typed && turn.typedBy && turn.typedBy !== person)));
     // Nor a Taskmaster's fresh-start step: what's said now goes to the fresh session. Nor a stopped turn, still dying: it would drop it.
     // Nor a low-effort turn (#951) something other than a success notice: it waits for a turn at the minion's own effort.
-    const steers = !!(steer && live && turn && !turn.result && !turn.fresh && !turn.keepalive && !turn.stopped && !turn.card && !otherPerson && !(turn.light && !light) && !turn.cloud && !live.ending && (extra.typed || 'answer' in extra || !schemePause(this.store, ticket!.project_id)));
+    const steers = !!(steer && live && turn && !turn.result && !turn.fresh && !turn.keepalive && !turn.stopped && !turn.card && !otherPerson && !(turn.light && !light) && !turn.cloud && !live.ending && (extra.typed || 'answer' in extra || go || !schemePause(this.store, ticket!.project_id)));
     // A minion waiting on its start card (#1674) holds everything, wakes and its chained brief too, until a person answers it.
     const parked = !!(!live && ticket && ((hold && this.parked(ticket)) || (!('answer' in extra) && this.store.getSetting(startHoldKey(ticketId)))));
     // A person's words to a minion waiting on a kept card stand in for its answer (#1916). A question card's answer isn't about it.
     const replied = person && !extra.from && !('answer' in extra) && cardHeld(this.store, ticketId) ? this.dropCard(ticketId, `${author} replied instead, so this was not run.`) : null;
-    if (replied) this.queue.put(ticketId, { author: 'System', text: repliedPrompt(replied, author), images: [] });
+    if (replied) this.queue.put(ticketId, { author: 'System', text: repliedPrompt(replied, author), images: [], go: true });
     // The message goes into the queue (or steer file) first, then its chat line (#1378): a crash between the two leaves a
     // message the next turn reads, never a line in the chat that no turn gets. Its id is the line's, handed out now.
     // The chat shows it masked; the turn still gets it as typed, for a key someone hands over on purpose.
@@ -2261,6 +2264,7 @@ export class Runner {
       ...(extra.from ? { from: extra.from } : {}),
       ...(extra.typed ? { typed: true } : {}),
       ...(extra.typed || 'answer' in extra ? { own: true } : {}),
+      ...(go ? { go: true as const } : {}),
       ...(fyi ? { fyi: true } : {}),
       ...(light ? { light: true as const } : {}),
       ...(quick === undefined ? {} : { quick }),
@@ -2709,12 +2713,7 @@ export class Runner {
    * holds the messages for its resume: only `now` (a message or a release arriving) starts a turn that takes them sooner.
    */
   private next(ticketId: number, now = false) {
-    // In a paused scheme (#2803) only a person's own words start a turn; the rest is shelved until its Resume.
-    const scheme = this.store.getTicket(ticketId)?.project_id;
-    if (scheme !== undefined && schemePause(this.store, scheme)) {
-      if (this.queue.shelve(ticketId)) this.broadcastTicket(ticketId);
-      if (!this.queue.size(ticketId)) return;
-    }
+    if (this.held.pauseHolds(ticketId)) return;
     if (!this.queue.size(ticketId) && !this.fresh.freshStep(ticketId) && !this.keepalivePending.has(ticketId)) return;
     // Waiting for the usage limit to reset: the messages go into the resume, not a turn that would fail at once.
     if (this.limitWait(ticketId)) return;

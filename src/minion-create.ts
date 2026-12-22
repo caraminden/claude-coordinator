@@ -300,7 +300,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
     runner.broadcastTicket(id);
     notes.push(`Sealed: it starts by itself once #${leader.number}'s work ${chainIs(when, leader.build, leader.build != null && store.getSetting<number>(buildOwnerKey(leader.project_id, leader.build)) === leader.id)}. Messages to it are held for that start; message_ticket with \`unpark\` starts it now.`);
   } else {
-    runner.send(id, session.name, brief0, [], { brief: true });
+    runner.send(id, session.name, brief0, [], { brief: true, ...(session.agent === undefined ? { go: true as const } : {}) }); // a person's new minion starts in a paused scheme too (#2803)
   }
   if (repeat.length) {
     const tier = stepped ? { from: tierWas, to: tierLabel(model, effort) } : null;

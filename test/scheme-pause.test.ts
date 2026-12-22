@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { APP_NAME } from '../src/appname.ts';
 import { Store } from '../src/db.ts';
 import { inboxItems } from '../src/inbox.ts';
+import { startHoldKey } from '../src/minion-budget.ts';
 import { Runner } from '../src/runner.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
 import { kitSyncSchemes, ONE_OFF_GAP_MS, pauseScheme, resumeScheme, schemePause } from '../src/scheme-pause.ts';
@@ -60,7 +61,7 @@ function scheme(name = 'Genesis Tree') {
   });
   const schedule = (title: string, extra: object = {}, projectId = project.id) => store.schedules.create({ project_id: projectId, name: title, cron: '0 9 * * *', brief: 'Look', type: 'chore', created_by: 'Cara', model: 'claude-sonnet-5-6', effort: 'low', ...extra } as Parameters<typeof store.schedules.create>[0]);
   const due = (id: number, at: number) => store.db.prepare('UPDATE schedules SET next_run_at = ? WHERE id = ?').run(at, id);
-  const queue = (id: number) => store.getSetting<{ msgs?: unknown[]; held?: unknown[]; paused?: unknown[] }>(`minion-queue:${id}`) ?? {};
+  const queue = (id: number) => store.getSetting<{ msgs?: unknown[]; held?: unknown[]; paused?: unknown[]; resumeHeld?: true }>(`minion-queue:${id}`) ?? {};
   const idle = (id: number) => until('the turn to end', async () => !runner.isRunning(id));
   const notes = () =>
     store
@@ -254,4 +255,101 @@ test('the switch and Run now over HTTP: the list says who paused it, and Run now
   assert.equal(await listed(), null);
   assert.equal((await run(live.id)).status, 200);
   assert.equal((await run(off.id)).status, 409, 'a schedule paused by itself stays paused');
+});
+
+test('a minion waiting on a limit, the network or a retry goes on after Resume, not during the pause', async () => {
+  const { store, runner, project, tm, ticket, queue, idle } = scheme();
+  const [limited, offline, failed] = ['Limited', 'Offline', 'Failed'].map((n) => ticket(n).id);
+  Object.assign(runner, { limitGapMs: 0, limitProvenGapMs: 0, netProbeMs: 5, resumeGapMs: 0, netProbe: async () => true });
+  store.setSetting('limit-resumes', [{ ticket: limited, at: Date.now(), tries: 1 }]);
+  store.setSetting('net-resumes', [{ ticket: offline, tries: 1 }]);
+  store.setSetting('fail-resumes', [{ ticket: failed, at: Date.now(), retries: {}, error: 'overloaded' }]);
+  pauseScheme(store, runner, project.id, 'Alex');
+  const before = promptCount();
+  const all = [limited, offline, failed];
+  runner.recover();
+  await until('all three held', () => all.every((id) => queue(id).resumeHeld));
+  const said = (id: number) => store.listEvents(id).filter((e) => e.kind === 'note' && /goes on after Resume/.test(e.data)).length;
+  runner.recover(); // a restart looks again
+  runner.send(tm.id, 'Alex', 'still paused?', [], { typed: true });
+  await until('the answer', () => promptCount() === before + 1);
+  assert.match(lastPrompt(), /still paused/);
+  await idle(tm.id);
+  assert.deepEqual(all.map(said), [1, 1, 1], 'each says so once');
+  assert.ok(runner.limitWait(limited) && runner.netWait(offline) && runner.failWait(failed), 'the waits are kept');
+
+  // A person's words to one of them start it now, and the other two stay.
+  runner.send(failed, 'Alex', 'carry on please', [], { typed: true });
+  await until('its turn', () => promptCount() === before + 2);
+  await idle(failed);
+  assert.equal(runner.failWait(failed), null);
+  assert.deepEqual(
+    all.map((id) => !!queue(id).resumeHeld),
+    [true, true, false],
+  );
+
+  resumeScheme(store, runner, project.id, 'Alex', null);
+  await until('both to go on', () => promptCount() === before + 4);
+  await Promise.all(all.map(idle));
+  assert.deepEqual(
+    all.map((id) => !!queue(id).resumeHeld),
+    [false, false, false],
+  );
+  assert.ok(!runner.limitWait(limited) && !runner.netWait(offline));
+});
+
+test("a person's click gets through a pause: a file comment, a sent go, an Unseal", async () => {
+  const { store, runner, project, ticket, idle } = scheme();
+  const [a, b, c] = ['A', 'B', 'C'].map((n) => ticket(n).id);
+  store.updateTicket(c, { state: 'parked' });
+  pauseScheme(store, runner, project.id, 'Alex');
+  const before = promptCount();
+  runner.send(a, 'Alex', 'this line is wrong', [], { comment: { about: 'notes.md' }, hold: true });
+  runner.send(b, 'Alex', 'Tune up this scheme', [], { go: true });
+  assert.ok(runner.unpark(c, 'Alex', 'Alex'));
+  await until('all three turns', () => promptCount() === before + 3);
+  await Promise.all([a, b, c].map(idle));
+});
+
+test('a pause that lands while a scheduled run is being started makes no minion', async () => {
+  const { store, runner, project, made, runs, schedule, due } = scheme();
+  const t0 = Date.now();
+  const s = schedule('Daily');
+  due(s.id, t0 - 1000);
+  const real = store.schedules.shipsSince.bind(store.schedules);
+  store.schedules.shipsSince = async (x) => {
+    pauseScheme(store, runner, project.id, 'Alex', t0);
+    return real(x);
+  };
+  await runs.runDue(t0);
+  assert.deepEqual(made, []);
+  assert.equal(store.schedules.get(s.id)!.last_ticket_id, null);
+});
+
+test('no trigger starts a run while its scheme is paused', async () => {
+  const { store, runner, project, made, runs, schedule, ticket } = scheme();
+  const t0 = Date.now();
+  schedule('T', { trigger_kind: 'minions', trigger_count: 1, trigger_gap_hours: 1 });
+  pauseScheme(store, runner, project.id, 'Alex', t0);
+  ticket('Made meanwhile');
+  await runs.runTriggered(t0 + 2 * HOUR);
+  assert.deepEqual(made, []);
+  resumeScheme(store, runner, project.id, 'Alex', null, t0 + 2 * HOUR);
+  await runs.runTriggered(t0 + 2 * HOUR);
+  assert.deepEqual(made, ['T'], 'the count it hit meanwhile starts it after Resume');
+});
+
+test('a Deliver that is refused leaves the message for Resume, and a finished minion with one stays open', async () => {
+  const { store, runner, project, ticket, queue } = scheme();
+  const a = ticket('A').id;
+  pauseScheme(store, runner, project.id, 'Alex');
+  runner.send(a, APP_NAME, 'the build is live');
+  store.setSetting(startHoldKey(a), { usd: 30, card: 'x' });
+  assert.equal(runner.releaseMail(store.getTicket(a)!, project, 'Alex'), 0);
+  assert.equal(queue(a).paused?.length, 1);
+  store.deleteSetting(startHoldKey(a));
+  store.updateTicket(a, { state: 'complete', note: 'read the report' });
+  await store.markSeen('Alex', a);
+  assert.equal(runner.closeIfSeen(a, 'Alex'), false);
+  assert.equal(queue(a).paused?.length, 1);
 });

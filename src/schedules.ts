@@ -858,6 +858,7 @@ export class ScheduledRuns {
       const maker = store.findUser('name', s.created_by);
       // Counted before the minion exists: it is read on a worker, and a restart or failure then leaves no minion without its brief.
       const ships = await store.schedules.shipsSince(s);
+      if (schemePause(store, s.project_id)) return; // paused during that read (#2803): the slot is a missed one
       const made = await this.d.newMinion(project, runMinion(s, maker), by);
       await this.begin(s, project, made, last, { minions, ships }, now, triggered);
     } catch (err) {

@@ -164,7 +164,7 @@ export class TaskmasterCards {
     const kept = list.find((k) => k.id === id && !k.answer);
     if (!kept) return;
     const input = JSON.stringify(kept.call.input);
-    const msg = (text: string): QueuedMessage => ({ author: 'System', text, images: [], asker: kept.person, card: id });
+    const msg = (text: string): QueuedMessage => ({ author: 'System', text, images: [], asker: kept.person, card: id, go: true });
     // Queued before the list is saved, as Runner.cardAnswered: a crash between the two tells it twice, never not at all.
     if (allow) {
       this.d.queue.put(ticketId, msg(`${by} approved the ${kept.call.tool} call you carried on without. It has not run yet. If it is still wanted, make exactly that call again in this turn: it runs without another card, once. A changed input asks again. Its input, as JSON:\n${input}`), true);

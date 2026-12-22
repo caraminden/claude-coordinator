@@ -34,6 +34,8 @@ export interface QueueRecord {
   held?: QueuedMessage[];
   /** Held by the scheme's pause (#2803): in no turn until its Resume, which puts them back in msgs. */
   paused?: QueuedMessage[];
+  /** An automatic resume (a limit reset, the network, a retry) came due while the scheme was paused (#2803): it goes after Resume. */
+  resumeHeld?: true;
   /** When the first mail held for a cold session was held (#413), for the cap. */
   coldAt?: number;
   /** The batch a turn took: it stays here until that turn is durably done, so a restart can give it back. */
@@ -70,6 +72,7 @@ export class MinionQueue {
     if (next.msgs?.length) r.msgs = next.msgs;
     if (next.held?.length) r.held = next.held;
     if (next.paused?.length) r.paused = next.paused;
+    if (next.resumeHeld) r.resumeHeld = true;
     if (next.held?.length && next.coldAt) r.coldAt = next.coldAt;
     if (next.taken?.length) r.taken = next.taken;
     if (next.steered?.length) r.steered = next.steered;
@@ -199,6 +202,16 @@ export class MinionQueue {
     this.edit(id, (r) => {
       r.paused = [...(r.paused ?? []), ...r.msgs!.filter(held)];
       r.msgs = r.msgs!.filter((m) => !held(m));
+    });
+    return true;
+  }
+
+  /** An automatic resume waits for the scheme's Resume (#2803), or goes after all: whether that changed. */
+  holdResume(id: number, on: boolean): boolean {
+    if (!!this.get(id).resumeHeld === on) return false;
+    this.edit(id, (r) => {
+      if (on) r.resumeHeld = true;
+      else delete r.resumeHeld;
     });
     return true;
   }

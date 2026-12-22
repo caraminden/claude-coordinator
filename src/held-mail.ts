@@ -44,7 +44,9 @@ export interface HeldMailDeps {
   refused: (ticketId: number, person: number | null) => boolean;
   turnPerson: (ticket: TicketFields, project: Project, waiting: { msgs: QueuedMessage[]; held: QueuedMessage[] }) => number | null;
   next: (ticketId: number, now?: boolean) => void;
-  send: (ticketId: number, author: string, text: string, images?: [], extra?: { from?: number; hold?: boolean; quick?: boolean; asker?: number | null }, steer?: boolean) => unknown;
+  /** Its automatic resume, held back by the scheme's pause, is due again; false when none waits any more. */
+  again: (ticketId: number) => boolean;
+  send: (ticketId: number, author: string, text: string, images?: [], extra?: { from?: number; hold?: boolean; quick?: boolean; asker?: number | null; go?: true }, steer?: boolean) => unknown;
 }
 
 export class HeldMail {
@@ -73,7 +75,7 @@ export class HeldMail {
    */
   startHeld(ticketId: number, author: string, how: string) {
     this.d.dropDisabled(ticketId);
-    this.d.send(ticketId, author, `${how} Your brief, and anything left for you while you waited, follow.`);
+    this.d.send(ticketId, author, `${how} Your brief, and anything left for you while you waited, follow.`, [], { go: true });
     this.d.broadcastTicket(ticketId);
   }
 
@@ -128,7 +130,7 @@ export class HeldMail {
       const n = this.heldCount(ticketId);
       const held = n ? `${n === 1 ? 'The message' : `The ${n} messages`} left for you while you were sealed ${n === 1 ? 'follows' : 'follow'}.` : 'Nothing was left for you while you were sealed.';
       // Queued before the state clears (#1378): a crash between the two leaves a turn to start, not held mail nothing releases.
-      this.d.send(ticketId, author, `${author === by ? 'Unsealed' : `${by} unsealed`} you. ${held} Pick up where you left off.`, [], { quick: false });
+      this.d.send(ticketId, author, `${author === by ? 'Unsealed' : `${by} unsealed`} you. ${held} Pick up where you left off.`, [], { quick: false, ...(author === by ? { go: true as const } : {}) });
     }
     this.d.store.updateTicket(ticketId, { state: null }, unsealedBy(by, author));
     this.d.broadcastTicket(ticketId);
@@ -151,14 +153,35 @@ export class HeldMail {
       .filter((x) => x.items.length);
   }
 
+  /**
+   * Whether a paused scheme (#2803) keeps this minion's turn from starting: only a person's own words, or what one let
+   * through, start one, and the rest is shelved until Resume. `resume`: it was waiting (on a usage limit, the network, a
+   * retry), and its wait stays saved. A turn cut off while it worked isn't asked about here: the pause lets those finish.
+   */
+  pauseHolds(ticketId: number, resume = false): boolean {
+    const scheme = this.d.store.getTicket(ticketId)?.project_id;
+    if (scheme === undefined || !schemePause(this.d.store, scheme)) return false;
+    const { queue } = this.d;
+    let changed = queue.shelve(ticketId);
+    const holds = !queue.size(ticketId);
+    if (holds && resume && queue.holdResume(ticketId, true)) {
+      this.d.emit(ticketId, 'note', { text: 'Ready to carry on, but the scheme is paused: it goes on after Resume. A message here starts it sooner.' });
+      changed = true;
+    }
+    if (!holds && !resume && queue.holdResume(ticketId, false)) this.d.again(ticketId); // a person's words start what it held back
+    if (changed) this.d.broadcastTicket(ticketId);
+    return holds;
+  }
+
   /** Queue what a pause held in every scheme that isn't paused any more: at its Resume, and at boot, where a crash cut that off. */
   releasePaused() {
-    for (const { key, value } of this.d.store.settingsWithPrefix<{ paused?: unknown }>(QUEUE_PREFIX)) {
+    for (const { key, value } of this.d.store.settingsWithPrefix<{ paused?: unknown; resumeHeld?: true }>(QUEUE_PREFIX)) {
       const id = Number(key.slice(QUEUE_PREFIX.length));
-      const t = value.paused ? this.d.store.getTicket(id) : undefined;
+      const t = value.paused || value.resumeHeld ? this.d.store.getTicket(id) : undefined;
       if (!t || schemePause(this.d.store, t.project_id)) continue;
       this.d.queue.unshelve(id);
-      this.d.next(id, true);
+      // A resume it held back takes the messages along.
+      if (!this.d.queue.holdResume(id, false) || !this.d.again(id)) this.d.next(id, true);
       this.d.broadcastTicket(id);
     }
   }
@@ -189,8 +212,8 @@ export class HeldMail {
   releaseMail(t: TicketFields, p: Project, by = ''): number {
     // A person's Deliver reaches past the scheme's pause (#2803), what the pause itself held included.
     const paused = !!by && !!schemePause(this.d.store, p.id);
-    if (paused && t.status !== 'closed') this.d.queue.shelfToHeld(t.id);
-    let mail = this.d.queue.heldMail(t.id);
+    const waits = () => [...(paused ? (this.d.queue.get(t.id).paused ?? []) : []), ...this.d.queue.heldMail(t.id)];
+    let mail = waits();
     // A dismissed minion isn't reopened by the cap: its mail waits for a person's message, or its dismissal's cleanup notes it.
     if (!mail.length || t.status === 'closed') {
       this.d.queue.warm(t.id);
@@ -198,12 +221,13 @@ export class HeldMail {
     }
     if (this.startHold(t.id)) return 0; // only its start card's answer starts it (#1757)
     // A disabled person's held mail never runs, on their login or anyone else's (#1270 C3, #1509).
-    if (this.d.dropDisabled(t.id)) mail = this.d.queue.heldMail(t.id);
+    if (this.d.dropDisabled(t.id)) mail = waits();
     if (!mail.length) return 0;
     if (this.d.refused(t.id, this.d.turnPerson(t, p, { msgs: [], held: mail }))) return 0; // keeps the cold time, so the cap still fires
     const hours = msgSettings(p).holdH;
     const text = by ? `${by} delivered the held mail, so it runs now.` : t.session_id ? `Held mail has waited ${hours} hours, so it runs now.` : 'Held mail runs now: the session is fresh, so waking it is cheap.';
     this.d.emit(t.id, 'note', { text });
+    if (paused) this.d.queue.shelfToHeld(t.id); // only now: a Deliver refused above leaves them for Resume
     this.d.queue.release(t.id, paused);
     this.d.next(t.id, true);
     return mail.length;

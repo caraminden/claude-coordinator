@@ -423,6 +423,16 @@ export class Resumes {
     this.armFailTimer();
   }
 
+  /** A resume a scheme's pause held back (#2803) is due again: its wait's timer goes on. False when no wait is left. */
+  again(ticketId: number): boolean {
+    this.host.limitStarting.delete(ticketId);
+    this.failStarted.delete(ticketId);
+    this.armLimitTimer();
+    this.armNetProbe();
+    this.armFailTimer();
+    return !!(this.limit.get(ticketId) || this.net.get(ticketId) || this.fail.get(ticketId));
+  }
+
   /** Start the minion's retry, if it waits for one; false if not. A start that took no turn and left the wait ends it (failRetryLost). */
   startFail(ticketId: number): boolean {
     const h = this.host;

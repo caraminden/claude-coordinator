@@ -883,7 +883,7 @@ export const projectRoutes: Route[] = [
       if (onboardingOpen(app.store.getProject(project.id)!)) throw new HttpError(409, 'A tune-up is under way already');
       app.store.setProjectSettings(project.id, { onboarding: 'interview', onboarding_mode: 'tune-up' });
       await ownWrites(); // the Taskmaster's turn and the reply read the row back (#1244)
-      app.runner.send(coordinator.id, session.name, 'Tune up this scheme: onboarding is on again, in tune-up mode.');
+      app.runner.send(coordinator.id, session.name, 'Tune up this scheme: onboarding is on again, in tune-up mode.', [], { go: true });
       const saved = app.store.getProject(project.id)!;
       app.broadcast({ type: 'project', project: saved });
       return json(res, 200, saved);

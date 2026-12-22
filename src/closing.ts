@@ -388,7 +388,7 @@ export class Closing {
   closeIfSeen(ticketId: number, name: string): boolean {
     const t = this.d.store.getTicket(ticketId);
     if (!t || t.state !== 'complete' || t.status === 'closed' || t.status === 'running' || this.d.isRunning(ticketId) || this.d.store.cabalOpenWork(ticketId).length) return false;
-    if (this.d.queue.size(ticketId) || this.d.turnLine.has(ticketId) || this.d.store.openCardAt(ticketId) !== null || this.d.approvals.waiting(ticketId)) return false;
+    if (this.d.queue.size(ticketId) || this.d.queue.get(ticketId).paused || this.d.turnLine.has(ticketId) || this.d.store.openCardAt(ticketId) !== null || this.d.approvals.waiting(ticketId)) return false;
     if (this.d.store.seenAt(name, ticketId) < t.updated_at) return false;
     void this.close(ticketId, `Closed: ${name} saw its result`);
     return true;

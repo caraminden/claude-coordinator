@@ -65,6 +65,63 @@ test('nothing that could carry another command has a kind', () => {
     assert.equal(kindOf(command, ''), null, String(command));
 });
 
+test('a flag that could run another program leaves no kind, however it is written', () => {
+  for (const command of [
+    "git fetch --upload-pack='touch /tmp/x' origin",
+    'git fetch --upload-p=x origin',
+    "git fetch '--upload-pack=x' origin",
+    "git fetch '--upload'-pack=x origin",
+    'git fetch "--upload-pack" x origin',
+    "git fetch ''--upload-pack=x origin",
+    'git fetch origin *',
+    'git pull --upload-pack=foo y',
+    'git pull -s x',
+    'git pull --rebase=interactive',
+    'git clone -c core.sshCommand=x a b',
+    'git clone -u x a b',
+    'git clone -qu x a b',
+    'git clone --template=/tmp/x a b',
+    'git commit -S -m x',
+    'git commit -aem x',
+    'git add -p',
+    'gh repo clone a/b -- -u x',
+    "gh repo clone a/b '--' -u x",
+    'tar xf a.tar --to-command=sh',
+    'tar xIf sh a.tar',
+    'rsync src dest -e sh',
+    "rsync src dest '-e' sh",
+    'sort data --compress-program=sh',
+    'sed 1eid data',
+    "sqlite3 x.db '.shell id'",
+  ])
+    assert.equal(kindOf(command, ''), null, command);
+});
+
+test('an ordinary flag or none keeps the kind', () => {
+  for (const [command, kind] of [
+    ['git fetch origin', 'git fetch'],
+    ['git fetch --all --prune -q', 'git fetch'],
+    ['git fetch origin --depth 1', 'git fetch'],
+    ['git pull', 'git pull'],
+    ['git pull --ff-only origin main', 'git pull'],
+    ['git pull --rebase', 'git pull'],
+    ['git clone https://github.com/a/b.git /tmp/b', 'git clone'],
+    ['git clone --depth=1 -b main https://github.com/a/b.git', 'git clone'],
+    ['git add -A', 'git add'],
+    ["git add -- 'docs/*.md'", 'git add'],
+    ["git add '*.md'", 'git add'],
+    ["git commit -m '...'", 'git commit'],
+    ["git commit -am 'Fix it\n\n- one --upload-pack=x'", 'git commit'],
+    ['git commit --message="Fix it" --quiet', 'git commit'],
+    ['gh run rerun 123', 'gh run rerun'],
+    ['tar xf a.tar', 'tar xf'],
+    ['rsync src dest', 'rsync src'],
+    ['sort data', 'sort data'],
+    ['/srv/aura/tools/promote.sh --any thing', '/srv/aura/tools/promote.sh'],
+  ] as const)
+    assert.equal(kindOf(command, ''), kind, command);
+});
+
 test("a script has a kind only in the scheme's repo, where the Taskmaster can't edit it", () => {
   for (const command of ['tools/promote.sh', './x.sh', '/tmp/x.sh', 'python3 peek.py', 'bash /tmp/x.sh', '/srv/aura/../x.sh', 'node /srv/aura/../x.js', '/srv/aura-2/x.sh', '/usr/local/bin/gh run rerun 1', '/srv/aura/.venv/bin/python3 -c 1']) assert.equal(kindOf(command, ''), null, command);
   assert.equal(kindIn('/srv/aura/tools/promote.sh', '', null), null, 'a scheme with no repo');

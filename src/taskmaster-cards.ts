@@ -10,14 +10,23 @@ import type { QueuedMessage } from './turn-messages.ts';
 const NO_KIND = new Set(
   (
     'sudo doas su runuser setpriv sg env xargs parallel timeout nohup nice ionice setsid stdbuf flock ssh eval exec command builtin source time watch at batch crontab ' +
-    'npm npx pnpm pnpx yarn bunx uv uvx make just mise direnv nix find perl ruby awk systemd-run podman docker busybox tmux screen script strace ltrace gdb unshare nsenter chroot ' +
+    'npm npx pnpm pnpx yarn bunx uv uvx make just mise direnv nix find perl ruby php lua awk sed sqlite3 systemd-run podman docker busybox tmux screen script strace ltrace gdb unshare nsenter chroot ' +
     'citadel-heavy citadel-job citadel-cloud citadel-wait rm rmdir shred dd unlink truncate'
   ).split(' '),
 );
 const INTERPRETERS = /^(?:ba|z|fi|da)?sh$|^python[\d.]*$|^node$|^bun$|^deno$|^pwsh$/;
 const WORD = /^[a-z][a-z-]*$/;
-/** The git subcommands with a kind: the rest can delete, rewrite, push or run what they are given. */
-const GIT = new Set(['fetch', 'pull', 'clone', 'add', 'commit']);
+/**
+ * The git subcommands with a kind (the rest can delete, rewrite, push or run what they are given), each with the flags that
+ * keep it. A list of the safe ones, as git takes a flag that runs a program shortened too (`--upload-p`): any other flag asks.
+ */
+const GIT = new Map([
+  ['fetch', /^(?:-[aptnqv]+|-j\d*|--(?:all|append|depth|deepen|dry-run|jobs|multiple|no-tags|progress|prune|prune-tags|quiet|shallow-since|tags|unshallow|verbose)(?:=.*)?)$/s],
+  ['pull', /^(?:-[aptqv]+|-j\d*|--(?:all|autostash|depth|ff|ff-only|jobs|no-autostash|no-edit|no-ff|no-rebase|no-tags|progress|prune|quiet|tags|unshallow|verbose)(?:=.*)?|--rebase(?:=(?:true|false|merges))?)$/s],
+  ['clone', /^(?:-[nqv]+|-[bjo].*|--(?:bare|branch|depth|filter|jobs|mirror|no-checkout|no-single-branch|no-tags|origin|progress|quiet|recurse-submodules|shallow-since|shallow-submodules|single-branch|sparse|verbose)(?:=.*)?)$/s],
+  ['add', /^(?:-[ANnuv]+|--(?:all|dry-run|intent-to-add|renormalize|update|verbose))$/],
+  ['commit', /^(?:-[aqsv]*(?:[mF].*)?|--(?:all|allow-empty|amend|author|date|dry-run|file|message|no-edit|quiet|signoff|verbose)(?:=.*)?)$/s],
+]);
 /** Subcommands with no kind: what reaches main and deletes are a person's OK each time, and the rest run commands they are given. */
 const NO_KIND_SUB = /^gh pr merge$|^gh (?:api|alias|extension) |[ -](?:delete|remove|rm|prune|purge)(?:-|$)/;
 
@@ -26,7 +35,7 @@ const rulePrefix = (rule: string) => (rule === 'Bash' ? '' : /^Bash\((.*)\)$/s.t
 
 /**
  * The kind of command "Allow always" covers, as its first words (`gh run rerun`), or null when it has none: more than one
- * plain command, a program that runs another, a script outside the scheme's repo (the Taskmaster could rewrite it), or one
+ * plain command, a program that runs another, a flag that could make it run one, a script outside the scheme's repo (the Taskmaster could rewrite it), or one
  * the scheme's approval rules say a person OKs each time.
  * Saved kinds are compared with this whole, never as a prefix, so nothing chained onto a command rides along.
  */
@@ -41,17 +50,25 @@ export function kindOf(command: unknown, approvalRules: string, repoDir: string 
   if (program.includes('/') ? !inRepo(program) : !/^\w[\w.-]*$/.test(program)) return null;
   const name = program.slice(program.lastIndexOf('/') + 1);
   if (NO_KIND.has(name)) return null;
+  // Each argument as the program gets it, quotes gone: a quoted flag is still a flag, and so is a file a leading wildcard finds.
+  const given = (command.trim().match(/(?:'[^']*'|"[^"]*"|[^\s'"])+/g) ?? []).slice(1).map((w) => w.replace(/'([^']*)'|"([^"]*)"/g, '$1$2'));
+  const flags = given.filter((w, i) => w.startsWith('-') || /^(?:'')*[*?[]/.test(args[i]));
   const [first = '', second = ''] = args;
   let words = [program];
   if (INTERPRETERS.test(name)) {
     if (!inRepo(first)) return null;
     words = [program, first];
   } else if (name === 'gh') {
-    if (!WORD.test(first) || !WORD.test(second)) return null;
+    // What follows `--` goes to the program gh runs (`gh repo clone a/b -- -u x`).
+    if (!WORD.test(first) || !WORD.test(second) || flags.includes('--')) return null;
     words = [program, first, second];
   } else if (name === 'git') {
-    if (!GIT.has(first)) return null;
+    const safe = GIT.get(first);
+    if (!safe || !flags.every((f) => f === '--' || safe.test(f))) return null;
     words = [program, first];
+  } else if (!program.includes('/') && (flags.length || (name === 'tar' && !WORD.test(first)))) {
+    // Any other program's flags are unknown here, and many can name a program to run; tar takes its own with no dash (`tar xIf sh`).
+    return null;
   } else if (WORD.test(first)) words = [program, first];
   // A flag, a quote or a wildcard first can hide which command it is (`git -C <dir> push`); a script by its path does one job.
   else if (!program.includes('/') && first && !/^[\w./][\w./:@=-]*$/.test(first)) return null;

@@ -812,7 +812,7 @@ call once, Deny is mail for its next turn. While a card is unanswered, later one
 don't hold. "Allow always" saves the kind of command (its first words, like
 `gh run rerun`) for that scheme, checked by the server at each prompt and listed
 under Settings, "Minion rules", "Taskmaster runs without asking"; a chain, a `$(…)`,
-a program that runs another, a merge and whatever the scheme's approval rules name
+a program that runs another, a flag that could make it run one, a merge and whatever the scheme's approval rules name
 never get one. The scheme's list above doesn't otherwise apply to it, a deny rule
 still denies, and a tripwire block is refused, never carded.
 A shell call that only reads never gets that far (#2814, `src/taskmaster-reads.ts`): the

@@ -21,7 +21,7 @@ Date: 2026-12-21. Minion #2762.
 - Allow always saves a kind of command per scheme (`gh run rerun`), checked by the server on each prompt, not written as a
   Claude Code rule: removing it on Minion rules works at once, and nothing chained onto the command rides along.
 - No kind for a merge, a push, a delete, any git command but `fetch`, `pull`, `clone`, `add` and `commit`, a command with a flag or a quote where its subcommand goes, a program that runs
-  another or what a project's file says (`npm`, `make`), a script outside the scheme's repo (the Taskmaster could rewrite
+  another, a flag that could make it run one (git keeps a list of safe flags, `gh` refuses what follows `--`, any other program has no kind with a flag; a repo's script keeps its kind), or what a project's file says (`npm`, `make`), a script outside the scheme's repo (the Taskmaster could rewrite
   it), or what the scheme's approval rules name. Those can still be allowed once.
 - A card the turn carried on without doesn't count as holding it: the chat's row reads as working or idle, and Needs you
   lists the card.

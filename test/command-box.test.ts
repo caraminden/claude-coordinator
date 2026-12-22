@@ -1,4 +1,4 @@
-// The box a Taskmaster's shell commands run in (#2834, ADR 0057): every way a command or a script could change code or
+// The box a Taskmaster's shell commands run in (#2834, ADR 0059): every way a command or a script could change code or
 // another scheme, run for real through tools/command-box, then read back from the disk.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';

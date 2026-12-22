@@ -196,7 +196,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/mcp-lookup.ts` | MCP tools that look things up: definitions and handlers (searches, artifacts, machines and their jobs, usage) |
 | `src/mcp-types.ts` | Types only: the API answers and requests `src/mcp.ts`'s tools read (#1799) |
 | `src/approvals.ts` | Approval rules, plugin folders, and the Approve / Deny cards |
-| `src/command-box.ts`, `tools/command-box`, `tools/box/` | The box a Taskmaster's shell commands run in (Landlock): what it may read and write, the hook's answer, the launcher, and the `git` its commands see, whose fetch goes to a helper outside (#2834, ADR 0057) |
+| `src/command-box.ts`, `tools/command-box`, `tools/box/` | The box a Taskmaster's shell commands run in (Landlock): what it may read and write, the hook's answer, the launcher, and the `git` its commands see, whose fetch goes to a helper outside (#2834, ADR 0059) |
 | `src/taskmaster-cards.ts` | A Taskmaster's approval cards: the 2-minute hold, the cards it carried on without, and Allow always |
 | `src/inbox.ts`, `public/inbox.js` | The Needs-you inbox: a scheme's open cards and ready/try minions, as a strip at the top of the minions list |
 | `src/memory.ts` | Semantic memory (#331): the memory_chunks table, the background indexer (each person's message with the final reply, and minions' titles and notes; never tool output or person notes) and search by meaning behind `/api/projects/:project/memory` and the `search_memory` MCP tool |
@@ -775,7 +775,7 @@ Headless turns can't show a permission prompt, so every minion runs in
 goes to the `approve` tool (below), which shows a card only for a tripwire ask
 or a scheme's approval rules and denies anything else. A Taskmaster runs under access
 rules instead, and what they don't settle shows a card in its chat (#2762, ADR 0053);
-its shell commands run in a box and mostly don't ask (#2834, ADR 0057).
+its shell commands run in a box and mostly don't ask (#2834, ADR 0059).
 
 **Needs approval (Minion rules).** A scheme can list Claude Code permission rules, such as
 `Bash(gh pr merge:*)` or `mcp__*__merge_pull_request`, in the "Needs approval" list on the "Minion rules"
@@ -817,7 +817,7 @@ under Settings, "Minion rules", "Taskmaster runs without asking"; a chain, a `$(
 a program that runs another, a flag that could make it run one, a merge and whatever the scheme's approval rules name
 never get one. Without the box below, the scheme's list above doesn't otherwise apply to it; a deny rule
 still denies, and a tripwire block is refused, never carded.
-A Taskmaster's shell command mostly never gets that far (#2834, ADR 0057): each runs in a box the kernel keeps
+A Taskmaster's shell command mostly never gets that far (#2834, ADR 0059): each runs in a box the kernel keeps
 (`tools/command-box`, Landlock), which writes only in the Taskmaster's own folders, whatever a script does, and reads no
 login, key or `.env` file the server's last search found (its limits are in the ADR). So the turn's hook (`src/command-box.ts`) allows loops, scripts and `$(…)` as they
 are; `git push`, a pull request merge (either one through `gh api` too) and what the scheme's approval rules name still ask. `git fetch` works in

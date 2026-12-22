@@ -7,7 +7,7 @@ export BOX=off
 case $1 in --probe) exit 1 ;; --git) shift && exec git "$@" ;; *snapshot-zsh-*) exec zsh -c "$1" ;; esac
 exec bash -c "$1"
 '''
-"""A Taskmaster's shell commands, each in a box the Linux kernel keeps (Landlock; #2834, ADR 0057): it writes only in the
+"""A Taskmaster's shell commands, each in a box the Linux kernel keeps (Landlock; #2834, ADR 0059): it writes only in the
 folders its turn's box.json names, whatever a script does. Claude Code runs this as CLAUDE_CODE_SHELL_PREFIX, with the
 command as its one argument. Nothing is mounted and nothing is left on disk; what it starts stays in the box too.
 

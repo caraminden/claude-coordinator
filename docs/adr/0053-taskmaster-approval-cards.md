@@ -1,7 +1,7 @@
 # 0053: A Taskmaster's prompted call shows an approval card
 
 Date: 2026-12-21. Minion #2762. A Taskmaster's shell commands now run in a box and mostly don't ask:
-[ADR 0057](0057-taskmaster-commands-run-in-a-box.md).
+[ADR 0059](0059-taskmaster-commands-run-in-a-box.md).
 
 ## Their words
 

@@ -411,6 +411,9 @@ test('through the route, a call Claude Code only misread is allowed with no card
       assert.deepEqual(await ask(script), { allowed: true });
       // What the tripwire asks about still gets its card.
       assert.ok((await ask(`${script}\nsystemctl --user set-property --runtime probe.service CPUQuota=`)).id, 'the tripwire card');
+      mkdirSync(join(t.cwd, '.claude'), { recursive: true });
+      writeFileSync(join(t.cwd, '.claude/settings.local.json'), JSON.stringify({ permissions: { ask: ['Bash(npm publish:*)'] } }));
+      assert.equal((await ask(`${script}\nnpm publish`)).allowed, undefined, "a rule in the worktree's own settings");
       const twin = await ask(`${script}\nrm -rf "$TMPDIR/a"`);
       assert.ok(rules ? twin.id : twin.refused, JSON.stringify(twin));
     }

@@ -315,10 +315,11 @@ test("a turn's own ask rules come from its worktree and its login, and one that 
   const login = join(home, 'login');
   mkdirSync(join(dir, '.claude'), { recursive: true });
   mkdirSync(login);
-  assert.deepEqual(await askRules(dir, login), []);
+  const files = [join(dir, '.claude/settings.json'), join(dir, '.claude/settings.local.json'), join(login, 'settings.json')];
+  assert.deepEqual(await askRules(files), []);
   writeFileSync(join(dir, '.claude/settings.json'), JSON.stringify({ permissions: { ask: ['Bash(git push:*)'] } }));
   writeFileSync(join(login, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(npm publish)'] } }));
-  assert.deepEqual(await askRules(dir, login), ['Bash(git push:*)', 'Bash(npm publish)']);
+  assert.deepEqual(await askRules(files), ['Bash(git push:*)', 'Bash(npm publish)']);
   writeFileSync(join(dir, '.claude/settings.local.json'), '{ "permissions": ');
-  assert.equal(await askRules(dir, login), null);
+  assert.equal(await askRules(files), null);
 });

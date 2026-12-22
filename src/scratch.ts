@@ -313,9 +313,8 @@ export function misread(command: string, rules: string[]): boolean {
   });
 }
 
-/** The `ask` rules a turn also gets from its worktree's settings and its login's; null when one can't be read, so nobody can say what it asks about. */
-export async function askRules(cwd: string, claudeConfig: string): Promise<string[] | null> {
-  const files = [join(cwd, '.claude/settings.json'), join(cwd, '.claude/settings.local.json'), join(claudeConfig, 'settings.json')];
+/** The `ask` rules in the settings a turn runs with (its own as launched, its worktree's, its login's); null when one can't be read, so nobody can say what it asks about. */
+export async function askRules(files: string[]): Promise<string[] | null> {
   try {
     const asks = await Promise.all(
       files.map(async (f) => {

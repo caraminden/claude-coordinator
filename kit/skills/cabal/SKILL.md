@@ -104,7 +104,7 @@ Your build is `build/<n>`. In a container, each `tools/land.sh` below is the lan
    hashes), resolve, then `tools/land.sh --into build/<n> --full`. If it exits 75, no CI runner took its run: call
    `wake_when_runners_back`, set state sealed and end your turn.
 5. **Ship the build** once every member's row shows merged: take main in one last time, self-review the whole diff
-   against main with a claude-fable-5-2 reviewer at medium effort, label the build with the highest of its members'
+   against main with a claude-opus-5-6 reviewer at high effort, label the build with the highest of its members'
    labels and that review's, `git rm build-claims.md` and merge that into `build/<n>` (`--build` refuses while it is
    there), and post one go card (ask_question, kind merge) with the roster, the label and what wasn't verified,
    whatever the label, and the calls you made yourself from the spec and picks, so people can send any

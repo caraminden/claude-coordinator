@@ -14,8 +14,10 @@ Part of `citadel:subagents`, opened by name from its SKILL.md.
   run against $1.46 (#950, 2026-11-17, `reports/highrisk-review-ab-2026-11.md` in the shared folder).
 - The finding-checker is Opus on high-risk changes too: on 57 blind findings from those 8 diffs, at the
   same effort, Opus kept all 18 real ones and Fable 16, both threw out all 15 planted false ones, for
-  $0.37 a run against $0.83. A build's final review stays on Fable: those diffs were 90 to 500 lines and
-  a build is about 5,000, so it wasn't tested (#2767, 2026-12-21, `reports/opus-5-6-vs-fable-reviews-2026-12.md`).
+  $0.37 a run against $0.83 (#2767, 2026-12-21, `reports/opus-5-6-vs-fable-reviews-2026-12.md`).
+- A build's final review is Opus at high by Cara's pick (2026-12-21, "Switch it to Opus now"), not by a test: on
+  those 8 diffs Opus 5.6 at high caught 13 of the 18 and all 4 high-impact ones (Fable in November: 11 and 2), but they
+  were 90 to 500 lines and a build is about 5,000. If a bug a final review should have caught ships, look here first.
 - Turn count beats token price: the cheapest model took 2 to 3 times the turns on multi-step work
   in obra/superpowers' subagent-driven-development. Use `haiku` only when the brief holds
   everything the Grunt needs.

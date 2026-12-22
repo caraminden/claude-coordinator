@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import { adminCommand, cleanAdmin } from '../public/role-setup.js';
 import { Store } from '../src/db.ts';
 import { router } from '../src/http.ts';
+import { ROLES } from '../src/machine-roles.ts';
 import type { CheckResult } from '../src/machines.ts';
 import { agentRoutes } from '../src/routes/machines.ts';
 import { BUILD_IMAGES_FILE, buildImages, QUIET_MS, RoleSetups, storedRun, WORKER_WAIT_MS, type RoleSetupDeps } from '../src/role-setup.ts';
@@ -118,6 +119,34 @@ test('an unknown role or kind is refused; CI on a Mac, or Test with no runner ag
   assert.throws(() => t.setups.start(t.machine(), 'ci', 'test', t.josh), /No runner agent is connected to josh-pc: press Set up/);
   assert.throws(() => t.setups.start(t.machine(), 'disk', 'setup', t.josh), /role must be/);
   assert.throws(() => t.setups.start(t.machine(), 'tools', 'go', t.josh), /kind must be/);
+});
+
+test('Set up on each OS: every role it can run starts, and one it cannot is refused at once with nothing kept', () => {
+  const refusals = (os: 'windows' | 'linux' | 'macos') =>
+    Object.fromEntries(
+      ROLES.flatMap((role) => {
+        const t = world({ os });
+        t.deps.buildImages = JSON.stringify({ images: Object.fromEntries(['android', 'node', 'rust'].map((k) => [k, { image: `ghcr.io/caraminden/citadel-build-${k}@${digest('a')}` }])) });
+        try {
+          t.setups.start(t.machine(), role, 'setup', t.josh);
+        } catch (err) {
+          assert.equal(t.run(role), null, `${role} on ${os} keeps no run`);
+          return [[role, (err as Error).message]];
+        }
+        assert.ok(t.run(role), `${role} on ${os} started`);
+        return [];
+      }),
+    );
+  // The report names no GPU: its Set up is what looks for one, so only a Mac is refused.
+  assert.deepEqual(refusals('windows'), {});
+  assert.deepEqual(refusals('linux'), { screen: 'The Windows screen needs a Windows PC, and josh-pc runs Ubuntu 24.04' });
+  assert.deepEqual(refusals('macos'), {
+    screen: 'The Windows screen needs a Windows PC, and josh-pc runs Ubuntu 24.04',
+    ci: 'CI runners need Windows or Linux',
+    turns: 'Minion turns need Linux, or Windows with WSL.',
+    gpu: 'GPU jobs need Linux or WSL with an NVIDIA GPU',
+    builds: 'Builds need Linux, or Windows with WSL',
+  });
 });
 
 test('an agent from before Set up is asked to Update; the screen needs Windows; offline refuses', () => {

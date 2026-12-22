@@ -18,7 +18,7 @@ import type { Machine, Project, Store } from './db.ts';
 import { HttpError } from './http.ts';
 import { IMAGE } from './machine-jobs.ts';
 import { storedReport } from './machine-join.ts';
-import { ROLE_NAMES, type Role } from './machine-roles.ts';
+import { ROLE_NAMES, type Role, roleCannot } from './machine-roles.ts';
 import type { CheckResult } from './machines.ts';
 import type { SelfTest } from './worker-join.ts';
 
@@ -216,12 +216,14 @@ export class RoleSetups {
     } else if (role === 'turns') {
       const w = this.d.workers;
       if (!w) throw new HttpError(503, 'No worker machines here');
+      const cannot = roleCannot(report, role);
+      if (cannot) throw new HttpError(409, cannot);
       if (w.here(machine.id)) {
         this.canTest(machine);
         phase = 'test';
       } else if (kind === 'test') throw new HttpError(409, `${machine.name}'s worker isn't running: press Set up`);
       // Windows: the agent runs the worker's installer. Linux: it writes the elevate script that does (H2).
-      else if (report?.os !== 'macos' && fresh && online) phase = 'agent';
+      else if (fresh && online) phase = 'agent';
       else {
         phase = 'worker';
         workerInstall = true;

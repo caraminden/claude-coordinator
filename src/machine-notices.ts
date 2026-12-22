@@ -16,7 +16,7 @@
 // Every number here is a starting value (the brief's "2 h and 5-in-30-min are starting values in one place"): tune them here.
 import type { BrokenRow } from './ci-health.ts';
 import type { Machine, Store } from './db.ts';
-import { ROLE_NAMES, type Role } from './machine-roles.ts';
+import { ROLE_NAMES, type Role, type RoleRow } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
 import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
@@ -230,6 +230,8 @@ export const forgetNotices = (store: Pick<Store, 'deleteSetting'>, machineId: nu
 const checkFailed = (run: Run | null) => !!run && run.by === CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run);
 /** Why only a Set up brings its Builds back, or null: a ship changed the images, or a Test found one missing. */
 const needsImages = (run: Run | null) => (imagesChanged(run) ? 'changed' : imagesMissing(run) ? 'missing' : null);
+/** Tools with nothing ticked: its Test could only fail. Ticks nobody has set (null, before_ticks) are an older agent's, which picks its own. */
+const nothingTicked = ({ role, caps: { ticks } }: RoleRow) => role === 'tools' && !!ticks && !ticks.before_ticks && !ticks.server && !ticks.workspaces.length;
 
 export interface NoticeDeps {
   store: Store;
@@ -299,7 +301,8 @@ export class MachineNotices {
   facts(m: Machine, now: number, was?: Spells): NoticeFacts {
     const roles = this.d.store.machineRoles(m.id);
     const on = roles.filter((r) => r.on).map((r) => r.role);
-    const failed = on.filter(isSetupRole).flatMap((role) => {
+    const checked = roles.filter((r) => r.on && !nothingTicked(r)).map((r) => r.role);
+    const failed = checked.filter(isSetupRole).flatMap((role) => {
       const run = storedRun(this.d.store, m.id, role);
       return checkFailed(run) ? [{ role, why: run!.why }] : [];
     });
@@ -355,7 +358,7 @@ export class MachineNotices {
     // At the sign-in screen the Windows screen's test can only fail, and its failure would keep its jobs off once they sign in.
     if (!this.d.idle(m.id) || this.d.signedOut(m.id)) return;
     for (const r of this.d.store.machineRoles(m.id)) {
-      if (!r.on || !isSetupRole(r.role)) continue;
+      if (!r.on || !isSetupRole(r.role) || nothingTicked(r)) continue;
       const run = storedRun(this.d.store, m.id, r.role);
       // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat.
       // Nor one that lacks its build images: a Test can't pull them.

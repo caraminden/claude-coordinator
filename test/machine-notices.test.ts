@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { MachineRelay } from '../src/machines.ts';
 import { type Case, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
+import type { Ticks } from '../src/machine-roles.ts';
 import type { PushMessage } from '../src/push.ts';
 import { buildImages, CHECK_BY, RoleSetups, type RoleSetupDeps, type Run } from '../src/role-setup.ts';
 import { boxKey, setBoxStatus } from '../src/test-box.ts';
@@ -280,6 +281,30 @@ test("a role whose Set up failed, or one never set up, isn't checked", async () 
   w.store.setMachineRole(w.m.id, 'screen', { on: true });
   await w.notices.sweep();
   assert.deepEqual(w.tests, []);
+});
+
+test('Tools with nothing ticked gets no daily check, and unticking everything clears a failed one; an agent from before ticks is still checked', async () => {
+  const w = world();
+  w.s.here = true;
+  const tools = (ticks: Ticks, o: Partial<Run> = {}) => w.store.setMachineRole(w.m.id, 'tools', { on: true, caps: { ticks }, setup: { run: run({ role: 'tools', done: w.s.now - 25 * HOUR, ...o }) } });
+  tools({ server: null, workspaces: [] });
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, []);
+  for (const ticks of [{ server: 'godot', workspaces: [] }, { server: null, workspaces: ['game'] }, null, { server: null, workspaces: [], before_ticks: true as const }]) {
+    tools(ticks);
+    await w.notices.sweep();
+    assert.deepEqual(w.tests.splice(0), [{ role: 'tools', by: CHECK_BY }], JSON.stringify(ticks));
+  }
+  // Its server fails the check for long enough to tell the owner, who then unticks it.
+  const failed = { by: CHECK_BY, ok: false, why: 'A server failed to list its tools: its line says why.' };
+  tools({ server: 'godot', workspaces: [] }, failed);
+  await w.notices.sweep();
+  w.s.now += NOTICE.graceMs.check;
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 1);
+  tools({ server: null, workspaces: [] }, failed);
+  await w.notices.sweep();
+  assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
 });
 
 test('no daily check at the sign-in screen: the Windows screen test would only fail there', async () => {

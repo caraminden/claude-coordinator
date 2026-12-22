@@ -64,6 +64,7 @@ before(async () => {
   };
 });
 after(() => tmp.teardown());
+// sync-ok: the adb stand-in only has to be listening; nothing waits for this process to answer
 const run = (who: string, ...args: string[]) => spawnSync(helper, args, { env: { ...env, CITADEL_HEAVY_WHO: who }, encoding: 'utf8' });
 
 test('usage errors exit 2 without touching the emulator', () => {
@@ -117,6 +118,7 @@ test('an adb server a step starts does not keep the screen locked after the step
   for (const f of [join(sdk, 'killed'), pids]) rmSync(f, { force: true });
   try {
     // down is where it happened (#496): its wait for the emulator to go ran adb after the service, and its server, had gone.
+    // sync-ok: the adb stand-in only has to be listening; nothing waits for this process to answer
     const r = spawnSync(helper, ['down'], { env: { ...env, CITADEL_HEAVY_DIR: locks, CITADEL_HEAVY_WHO: 'a', ADB_STUB_SERVER: '1' }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(existsSync(pids), 'the stub started a server');
@@ -325,6 +327,7 @@ test('sms goes through serve to the console with the host token, and serve refus
     await until('the kill call', async () => got.includes('kill'), undefined, serveState);
     assert.deepEqual(got.slice(0, 2), ['auth sekrit', 'kill']);
     // The stub console stops nothing, so down would wait on; the stub emulator going ends it.
+    // sync-ok: the adb stand-in only has to be listening; nothing waits for this process to answer
     spawnSync(join(sdk, 'platform-tools', 'adb'), ['emu', 'kill'], { env });
     assert.equal(await new Promise((res) => d.on('close', res)), 0);
   } finally {
@@ -531,6 +534,7 @@ test("the desktop key's script on perigee answers its two questions and nothing 
 });
 
 // The explicit lease (#1128): lease / release / status.
+// sync-ok: the adb stand-in only has to be listening; nothing waits for this process to answer
 const runIn = (locks: string, who: string, ...args: string[]) => spawnSync(helper, args, { env: { ...env, CITADEL_HEAVY_DIR: locks, CITADEL_HEAVY_WHO: who }, encoding: 'utf8' });
 
 test('a lease keeps the screen from another caller until it is released, then they go one after the other', async () => {

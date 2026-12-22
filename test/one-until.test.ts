@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { SYNC_OK, syncSpawns } from './sync-spawn.ts';
 
 const dir = import.meta.dirname;
 const COPY = /^\s*(?:export\s+)?(?:async\s+)?function\s+until\b|^\s*(?:export\s+)?const\s+until\s*=\s*async\b/;
@@ -56,6 +57,38 @@ test('the inline-poll guard flags sleep loops and leaves look-alikes alone', () 
   // a single fixed sleep, a loop that asserts on timeout, a block body, and a marked deliberate poll
   assert.deepEqual(inlinePolls('a.ts', 'await new Promise((r) => setTimeout(r, 200));\nfor (const end = 1; !ok(); await new Promise((r) => setTimeout(r, 50))) assert.ok(Date.now() < end);\nfor (let i = 0; i < 9; i++) {\n  await new Promise((r) => setTimeout(r, 5));\n}\nfor (const f of fs) await run(f);'), []);
   assert.deepEqual(inlinePolls('a.ts', `// poll-ok: nothing should happen\n${poll}\n${poll} // poll-ok: still nothing`), []);
+});
+
+// A sync child that needs an answer from this process freezes the test (test/sync-spawn.ts has the scan). The escapes
+// are counted like `timing-ok`, so a new one shows up here.
+const SYNC_OKS: Record<string, number> = { 'citadel-android.test.ts': 4 };
+
+test('no test runs a sync child against a server in its own process', () => {
+  const files = readdirSync(dir).filter((f) => /\.(ts|js)$/.test(f));
+  const hits = files.flatMap((f) => syncSpawns(readFileSync(join(dir, f), 'utf8')).map((line) => `${f}:${line}`));
+  assert.deepEqual(hits, [], `${hits.join(', ')}: use \`spawn\` and await it: this process serves what the child loads. A child that never waits on it takes // sync-ok: <why> on the row or the row above.`);
+  const marks = files.flatMap((f) => {
+    const n = readFileSync(join(dir, f), 'utf8')
+      .split('\n')
+      .filter((row) => /^\s*\/\/\s*sync-ok:/.test(row) && SYNC_OK.test(row)).length;
+    return n ? [[f, n] as const] : [];
+  });
+  assert.deepEqual(Object.fromEntries(marks), SYNC_OKS, 'the count of // sync-ok marks changed: put the new count in SYNC_OKS, in one-until.test.ts');
+});
+
+test('the sync-spawn guard sees the freezing shapes and leaves the rest alone', () => {
+  const server = 'const app = await serve(handler);\nconst base = app.base;\n';
+  // ui-measure's command-line test: as it froze, and as it is
+  assert.deepEqual(syncSpawns(`${server}const r = spawnSync(process.execPath, [script, base + '/signin']);`), [3]);
+  assert.deepEqual(syncSpawns(`${server}execFile(process.execPath, [script, base + '/signin'], done);`), []);
+  // through a port, an env object, a template and a helper
+  assert.deepEqual(syncSpawns("const s = createServer(h).listen(0);\nconst env = {\n  ...process.env,\n  URL: `http://x:${(s.address() as AddressInfo).port}`,\n};\nexecFileSync('sh', ['-c', 'x'], { env: { ...env } });"), [6]);
+  assert.deepEqual(syncSpawns(`${server}const run = (...a: string[]) => spawnSync('node', a);\nrun(base);`), [4]);
+  // no address handed over, a server in its own process, a name from another block, and a marked call
+  assert.deepEqual(syncSpawns(`${server}spawnSync('git', ['init']);`), []);
+  assert.deepEqual(syncSpawns("const srv = await bootServer();\nspawnSync('curl', [srv.base]);"), []);
+  assert.deepEqual(syncSpawns("test('a', async () => {\n  const url = (await serve(h)).base;\n  const { base } = await serve(h);\n});\ntest('b', () => {\n  const base = 'main';\n  spawnSync('git', [base]);\n});"), []);
+  assert.deepEqual(syncSpawns(`${server}// sync-ok: the child only prints it\nspawnSync('echo', [base]);`), []);
 });
 
 // ---- Flake-prone patterns (#1442): counted per file, never allowed to rise ----

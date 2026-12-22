@@ -18,6 +18,7 @@ import { type BugBrief as BugRow, releaseQueries } from './db/releases.ts';
 import { attachEventsIfThere } from './events-db.ts';
 import { subjectTicket } from './deploy-watch.ts';
 import { nextStep } from '../public/model-table.js';
+import { offSkills } from './skills.ts';
 
 const git = promisify(execFile);
 
@@ -156,10 +157,15 @@ export function flagBlock(matches: RepeatMatch[]): string {
 
 /** What every other bug minion's brief starts with (#2864): Sonnet opens a skill its message names, not one only described. */
 export const BUG_LINE = 'This is a bug: open the `citadel:bug-fixing` skill before you touch any code.\n\n';
+/** The line a new bug minion's brief in `project` starts with: none when the scheme switched the skill off. */
+export const bugLine = (project: Pick<Project, 'skills_off'>): string => (offSkills(project).includes('bug-fixing') ? '' : BUG_LINE);
+
+/** A message without that line: a person didn't write it. */
+export const withoutBugLine = (text: string): string => (text.startsWith(BUG_LINE) ? text.slice(BUG_LINE.length) : text);
 
 /** A brief's own words, its first 1,000 characters: the bug line and a flagged brief's block (other minions' titles and numbers) are left out. */
 export function ownBrief(text: string): string {
-  if (text.startsWith(BUG_LINE)) text = text.slice(BUG_LINE.length);
+  text = withoutBugLine(text);
   const cut = text.startsWith(FLAG_HEAD) ? text.indexOf(FLAG_RULE) : -1;
   return (cut < 0 ? text : text.slice(cut + FLAG_RULE.length)).slice(0, 1000);
 }

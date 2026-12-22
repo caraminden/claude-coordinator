@@ -27,6 +27,7 @@ import { helpersOn } from './cloud-flakes.ts';
 import { CLOUD_HELPER_LINE, promptParts, promptText, type PromptSections, type TurnMachine } from './prompts.ts';
 import type { ServerTool } from './server-tools.ts';
 import { offSkills, pruneKit } from './skills.ts';
+import { withoutBugLine } from './repeat-bugs.ts';
 import { copyPinned, launchPlan, turnPins, turnSettings, wrapperSpec, type EveryScheme } from './turn-launch.ts';
 import { secretEnv } from './secrets.ts';
 import { appFolder } from './app-services.ts';
@@ -240,7 +241,7 @@ export class TurnLaunches {
       // Phase 3: people's recorded verdicts, and the minion's ask for entries that read the requester's words.
       const verdicts = this.d.store.reviews.verdicts(project.id);
       const reviewFiles = new Map<string, string>();
-      const reviewOn = renderSet(reviews, reviewDir, verdicts, reviews.some((e) => e.enabled && e.context.requester) ? this.d.store.reviews.requesterWords(ticket.id) : null, reviewFiles);
+      const reviewOn = renderSet(reviews, reviewDir, verdicts, reviews.some((e) => e.enabled && e.context.requester) ? ownWords(this.d.store.reviews.requesterWords(ticket.id)) : null, reviewFiles);
       // A scheme with no reviewers on gets no review-set line; the kit line says only what it changed from the kit's defaults.
       parts.turn.reviewSet = [reviewOn ? reviewSetLine(reviewDir, reviewOn, reviews) : '', kitLine(reviews, join(dir, 'review-kit'), verdicts, this.d.store.reviews.lessons(project.id), reviewFiles)].filter(Boolean);
       for (const [file, text] of reviewFiles) {
@@ -413,3 +414,6 @@ export class TurnLaunches {
     return { dir, configDir: plan.configDir, cwd: ticket.cwd, account: place.account ?? 1, container: place.host ? null : place.container };
   }
 }
+
+/** The requester's words without the line Citadel put in front of a bug's brief. */
+const ownWords = (r: { author: string; text: string } | null | undefined) => r && { ...r, text: withoutBugLine(r.text) };

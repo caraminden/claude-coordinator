@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { BY_TYPE, nextStep, tierLabel } from '../public/model-table.js';
 import { Store } from '../src/db.ts';
-import { BUG_LINE, findRepeats, flagBlock, ownBrief, repeats, steppedTier, termCounts, type BugBrief, type EarlierBug } from '../src/repeat-bugs.ts';
+import { BUG_LINE, bugLine, findRepeats, flagBlock, ownBrief, repeats, steppedTier, termCounts, type BugBrief, type EarlierBug } from '../src/repeat-bugs.ts';
 import { bootServer, stopProcs, stopTurns } from './helpers.ts';
 
 const HOUR = 3_600_000;
@@ -56,6 +56,8 @@ test('the block lists each earlier minion, what it shipped, and says diagnose fi
   assert.match(block, /run `citadel:diagnosing-bugs`/);
   assert.equal(ownBrief(`${block}\n\n---\n\nThe real ask.`), 'The real ask.', 'a later check reads the brief, not the block');
   assert.equal(ownBrief(`${BUG_LINE}The real ask.`), 'The real ask.', 'nor the bug line');
+  assert.equal(bugLine({ skills_off: '' }), BUG_LINE);
+  assert.equal(bugLine({ skills_off: 'grilling bug-fixing' }), '', 'a scheme with the skill off is not told to open it');
 });
 
 test("the step-up applies only to the table's own pick", () => {

@@ -124,6 +124,12 @@ export function isAuthFailure(text: string): boolean {
   return /\b401\b|authentication_error|invalid (x-)?api[ -]key|invalid bearer token|oauth token (has )?(expired|revoked)|token (has )?expired|please run \/login|failed to authenticate|cannot be renewed|reached its time limit|claude auth login/i.test(text);
 }
 
+/** Where a turn whose sign-in or key stopped working moves on to, if anywhere, and when the person's own usage ceiling lifts if that is what stops it (#2791). */
+export interface SignInLost {
+  next: { n: number; label: string } | null;
+  ceilingUntil: number | null;
+}
+
 /** Most Claude accounts one person may link (#779): each is its own config folder, so its own sign-in. */
 export const MAX_ACCOUNTS = 3;
 
@@ -600,16 +606,18 @@ export class ClaudeLink {
       const a = set.accounts.find((x) => x.n === n);
       if (a) a.limitedUntil = until;
       const p = this.pick(uid, set);
-      if (p?.n === API_ACCOUNT) {
-        set.inUse = p.nextUp;
-        return { n: API_ACCOUNT, linkedAt: api?.meta.since ?? 0 };
-      }
-      const next = p && set.accounts.find((x) => x.n === p.n);
-      // Past the person's own ceiling (#2597) is no room to move to: the turn waits, and its limit resume holds it there.
-      if (!p || p.why === 'ceiling' || !next || !accountReady(next)) return null;
-      set.inUse = p.nextUp;
+      const next = this.moveTo(uid, set, p);
+      if (!next || (next.n !== API_ACCOUNT && !accountReady(next))) return null; // the turn waits, and its limit resume holds it there
+      set.inUse = p!.nextUp;
       return next;
     });
+  }
+
+  /** Where pick `p` lets a turn that can't go on where it ran move: an account or the API key, never one past the person's own ceiling (#2597). */
+  private moveTo(uid: number, set: AccountSet, p: Pick | null): ClaudeAccount | null {
+    if (!p || p.why === 'ceiling') return null;
+    if (p.n === API_ACCOUNT) return { n: API_ACCOUNT, linkedAt: this.apiCred(uid)?.meta.since ?? 0 };
+    return set.accounts.find((a) => a.n === p.n) ?? null;
   }
 
   /** An account as the chat names it: its email, or the server login's own. */
@@ -956,11 +964,17 @@ export class ClaudeLink {
    * Account `n`'s sign-in went bad mid-turn: say so until they link it again, and move turns on to another.
    * The person reads as expired (their messages wait) only once every account has.
    */
-  expire(uid: number, n = 1) {
-    if (n === API_ACCOUNT) return this.credentials.fail(uid, 'claude_api');
-    this.withAccounts(uid, (set) => {
-      for (const a of set.accounts) if (a.n === n) a.expired = Date.now();
-    });
+  expire(uid: number, n = 1): SignInLost {
+    if (n === API_ACCOUNT) this.credentials.fail(uid, 'claude_api');
+    else
+      this.withAccounts(uid, (set) => {
+        for (const a of set.accounts) if (a.n === n) a.expired = Date.now();
+      });
+    const set = this.accounts(uid);
+    const p = set && this.pick(uid, set);
+    // Unlike limited(), one still at its limit will do: the turn waits out that limit there, with nothing for the person to do.
+    const next = set && this.moveTo(uid, set, p);
+    return { next: next && { n: next.n, label: this.label(uid, next) }, ceilingUntil: p?.why === 'ceiling' ? p.until! : null };
   }
 
   /** The lowest account number free for a new link, or null at MAX_ACCOUNTS. */

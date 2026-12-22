@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { after, test } from 'node:test';
-import { accountUsageKey, type Meter } from '../src/account-pick.ts';
+import { accountUsageKey, API_ACCOUNT, type Meter } from '../src/account-pick.ts';
 import { setAiUse } from '../src/ai-use.ts';
+import { ClaudeLink } from '../src/claude-link.ts';
 import { codexUsageKey } from '../src/codex.ts';
+import { Containers } from '../src/containers.ts';
+import { Credentials } from '../src/credentials.ts';
 import { geminiUsageKey } from '../src/gemini.ts';
 import { Store, type Ticket } from '../src/db.ts';
 import type { LimitResume } from '../src/resumes.ts';
@@ -522,6 +525,161 @@ test('accounts that keep hitting the limit stop switching after RETRIES.switch.c
     runner.stop(id);
   } finally {
     noAccounts();
+  }
+});
+
+// The runner wired to a real ClaudeLink, as server.ts wires it (#2791): a server login's person, whose accounts past 1 and API key run on the host.
+let linkedN = 0;
+function linkedRunner(accounts: { n: number; expired?: number }[], results: Record<number, string>, inUse = accounts[0].n) {
+  const who = store.createUser({ name: `Lin ${++linkedN}`, login: `lin2791-${linkedN}`, server_login: true });
+  store.addMember(project.id, who.id);
+  store.setSetting(`claude_accounts:${who.id}`, { accounts: accounts.map((a) => ({ linkedAt: 1, ...a })), inUse });
+  const link = new ClaudeLink(store, new Credentials(store, 'x'.repeat(40)), join(root, 'data'), fake, new Containers(async () => ({ code: 0, stdout: '', stderr: '' })), `citadel-claude-ul${linkedN}-`);
+  const ran: number[] = [];
+  runner.personOf = (author) => (author === who.name ? who.id : null);
+  runner.placeFor = (uid, warm) => {
+    const p = link.place(uid!, warm, false, undefined, true);
+    if (!p?.host) return { refused: 'no account' };
+    const n = p.account ?? 1;
+    ran.push(n);
+    return { ...p, env: { ...p.env, FAKE_RESULT: results[n] } };
+  };
+  runner.claudeAccounts = (uid) => link.accountList(uid);
+  runner.onLimit = (uid, n, until) => link.limitedView(uid, n, until);
+  runner.onAuthFailure = (uid, n) => link.expire(uid, n);
+  runner.onCleared = (uid, n) => link.cleared(uid, n);
+  const week = (n: number, utilization: number) => store.setSetting(accountUsageKey(null, n), { weekly: { utilization, resetsAt: Date.now() + 86_400_000 }, session: null } satisfies Meter);
+  const done = () => {
+    noAccounts();
+    runner.onAuthFailure = undefined;
+    link.removeApiKey(who.id);
+    for (const n of [1, 2, API_ACCOUNT]) store.deleteSetting(accountUsageKey(null, n));
+    pushes.length = 0;
+  };
+  return { who, link, ran, week, done };
+}
+const API_KEY = `sk-ant-api03-${'k'.repeat(40)}`;
+const AUTH = 'API Error: 401 authentication_error: OAuth token has expired';
+const go = async (id: number, who: string) => {
+  runner.send(id, who, 'go');
+  await until('the turn to end', () => events(id, 'user_message').length > 0 && !runner.isRunning(id) && store.getTicket(id)!.status !== 'running');
+};
+
+test("a turn that ends well on the API key leaves the plan's waiters waiting for their own reset (#2791)", async () => {
+  const waiting = minion();
+  await turn(waiting, LIMIT);
+  const at = runner.limitWait(waiting)!.at;
+  const c = linkedRunner([{ n: 1 }], { [API_ACCOUNT]: 'ok' });
+  try {
+    c.link.setApiKey(c.who.id, API_KEY, 50);
+    c.week(1, 0.99);
+    // The key's own mark from an earlier limit goes: only the plan's waiters are left alone.
+    const cleared: number[] = [];
+    runner.onCleared = (_p, n) => void cleared.push(n);
+    const before = turnsRun();
+    const id = minion();
+    await go(id, c.who.name);
+    assert.deepEqual(c.ran.at(-1), API_ACCOUNT);
+    assert.equal(store.getTicket(id)!.status, 'idle');
+    assert.deepEqual(cleared, [API_ACCOUNT]);
+    await holds('the waiter stays put', () => turnsRun() === before + 1 && runner.limitWait(waiting)?.at === at, { ms: 200 });
+    assert.equal(runner.limitWait(waiting)?.at, at, 'still waiting for its own reset');
+  } finally {
+    c.done();
+    runner.stop(waiting);
+  }
+});
+
+test('a model changed mid-turn: the turn that ends well frees the minions waiting on the model it ran on, not on the new pick (#2791)', async () => {
+  const on = async (model: string | null) => {
+    const id = minion();
+    store.updateTicket(id, { model });
+    await turn(id, LIMIT);
+    return id;
+  };
+  const [opus, sonnet] = [await on('opus'), await on('sonnet')];
+  const at = runner.limitWait(sonnet)!.at;
+  const before = turnsRun();
+  setRelease(null);
+  const id = minion();
+  store.updateTicket(id, { model: 'opus' });
+  runner.send(id, 'Cara', 'go');
+  await until('the turn to be running', () => store.getTicket(id)!.status === 'running');
+  store.updateTicket(id, { model: 'sonnet' });
+  setRelease('ok');
+  await until('the Opus minion to resume', () => turnsRun() === before + 2 && !runner.isRunning(id) && !runner.isRunning(opus));
+  assert.equal(runner.limitWait(opus), null);
+  assert.equal(store.getTicket(opus)!.state, null);
+  assert.equal(runner.limitWait(sonnet)?.at, at, 'no Sonnet turn got through');
+  runner.stop(sonnet);
+});
+
+test("a sign-in that dies mid-turn doesn't move the turn onto an account past its person's own ceiling (#2791)", async () => {
+  const c = linkedRunner([{ n: 1 }, { n: 2 }], { 1: 'ok', 2: AUTH }, 2);
+  try {
+    c.week(1, 0.85);
+    c.week(2, 0.1);
+    setAiUse(store, c.who.id, { ai: 'claude', week: 80 });
+    const id = minion();
+    const before = turnsRun();
+    await go(id, c.who.name);
+    await holds('no turn on account 1', () => turnsRun() === before + 1, { ms: 200 });
+    assert.equal(turnsRun(), before + 1);
+    const notes = events(id, 'note').join('\n');
+    assert.doesNotMatch(notes, /Carrying on with/);
+    assert.match(notes, /Lin \d+'s Claude sign-in expired, and their other Claude accounts are past the usage ceiling they set, so this turn stops here\. One is back under it at /);
+    assert.equal(store.getTicket(id)!.status, 'error');
+  } finally {
+    c.done();
+  }
+});
+
+test("an API key that dies mid-turn doesn't move the turn onto a plan past its person's own ceiling (#2791)", async () => {
+  const c = linkedRunner([{ n: 1 }], { 1: 'ok', [API_ACCOUNT]: 'Credit balance is too low' });
+  try {
+    c.link.setApiKey(c.who.id, API_KEY, 50);
+    c.week(1, 0.85);
+    setAiUse(store, c.who.id, { ai: 'claude', week: 80 });
+    const id = minion();
+    const before = turnsRun();
+    await go(id, c.who.name);
+    await holds('no turn on the plan', () => turnsRun() === before + 1, { ms: 200 });
+    assert.equal(turnsRun(), before + 1);
+    assert.match(events(id, 'note').join('\n'), /Lin \d+'s API key stopped working, and their Claude accounts are past the usage ceiling they set/);
+  } finally {
+    c.done();
+  }
+});
+
+test('a plan sign-in that dies mid-turn carries on on the API key when no other plan has room (#2791)', async () => {
+  const c = linkedRunner([{ n: 1 }, { n: 2 }], { 1: LIMIT, 2: AUTH, [API_ACCOUNT]: 'ok' }, 2);
+  try {
+    c.link.setApiKey(c.who.id, API_KEY, 50);
+    c.week(1, 0.99);
+    c.week(2, 0.1);
+    const id = minion();
+    const before = turnsRun();
+    runner.send(id, c.who.name, 'go');
+    await until('the turn on the key', () => turnsRun() === before + 2 && !runner.isRunning(id));
+    assert.equal(c.ran.at(-1), API_ACCOUNT);
+    assert.equal(store.getTicket(id)!.status, 'idle');
+    assert.match(events(id, 'note').join('\n'), /sign-in expired: link it again[^\n]*\nCarrying on with your API key …kkkk/);
+  } finally {
+    c.done();
+  }
+});
+
+test('a plan sign-in that dies mid-turn still moves to an account waiting out a limit, and waits there (#2791)', async () => {
+  const c = linkedRunner([{ n: 1 }, { n: 2 }], { 1: LIMIT, 2: AUTH }, 2);
+  try {
+    c.link.limited(c.who.id, 1, Date.now() + 3600_000);
+    const id = minion();
+    runner.send(id, c.who.name, 'go');
+    await until('the wait', () => store.getTicket(id)!.state === 'limited' && !runner.isRunning(id));
+    assert.match(events(id, 'note').join('\n'), /Carrying on with [^\n]*\(account 1\)/);
+    runner.stop(id);
+  } finally {
+    c.done();
   }
 });
 

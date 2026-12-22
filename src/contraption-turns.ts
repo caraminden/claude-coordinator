@@ -1020,7 +1020,8 @@ export class ContraptionTurns {
     // stops, and the turn goes back to a plan while nothing has gone out.
     if (!alt && place.account === API_ACCOUNT && (isAuthFailure(why) || ACCOUNT_ERROR.test(why))) {
       this.claude.expire(req.person, API_ACCOUNT);
-      if (canRetry() && !live.stopped) return { outcome: 'retry', usage, retry: true };
+      // Never onto a plan past the person's own ceiling (#2791), as no turn starts there (above).
+      if (canRetry() && !live.stopped && !this.claude.ceilingWait?.(req.person)) return { outcome: 'retry', usage, retry: true };
       return error('no_plan', `This person's API key stopped working (${why.split('\n')[0].slice(0, 200)}): it's off until they add it again in Citadel (Settings → Your account → Claude)`);
     }
     // A Codex or Gemini turn's 401 is OpenAI's or Google's: it says nothing about the Claude sign-in.

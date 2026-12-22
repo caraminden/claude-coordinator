@@ -186,6 +186,8 @@ export interface TurnState {
   person?: number | null;
   /** Which of that person's Claude accounts it runs on (#779); absent on a Codex turn. */
   account?: number;
+  /** The model it was launched on, null for the default: its minion's pick may change while it runs (#2791). Absent on a Codex turn or a row saved before. */
+  model?: string | null;
   /** Who asked for it (Store.turnAsker), which a non-member's relay keeps apart from `person`. */
   asker?: number | null;
   /** What it was launched with (#878), its Claude Code version added from the init event; saved with its row in turns. */
@@ -554,8 +556,8 @@ export class Runner {
   codexPlaceFor?: (person: number) => TurnPlace | null;
   /** Start the server login's Codex container if it isn't running, for its host turns' Codex reviews (#398). */
   wakeCodex?: (person: number) => void;
-  /** A turn's Claude sign-in was refused, so that person has to link that account again. */
-  onAuthFailure?: (person: number, account?: number) => void;
+  /** A turn's Claude sign-in or API key was refused, so that person has to link it again: where the turn moves on to (ClaudeLink.expire). */
+  onAuthFailure?: (person: number, account?: number) => import('./claude-link.ts').SignInLost;
   /**
    * A person's Claude accounts (#779), in order, with the one turns run on now; null when they have none.
    * The ClaudeLink's, set by the server.
@@ -3323,7 +3325,7 @@ export class Runner {
       ...(secretPerson ? { secretPerson } : {}),
       ...(github ? { github: github.login } : {}),
       ...(place.host || worker ? {} : { container: place.container }),
-      ...(codex || gemini ? {} : { account: claudePlace.account ?? 1 }),
+      ...(codex || gemini ? {} : { account: claudePlace.account ?? 1, model }),
       ...(machines.some((m) => m.owner_id !== null) ? { owned: machines.filter((m) => m.owner_id !== null).map((m) => m.id) } : {}),
       ...(keepalive ? { keepalive: true as const } : {}),
       ...(fp ? { fp, fpParts: fpParts! } : {}),
@@ -3739,7 +3741,8 @@ export class Runner {
     const ranIn = ran && this.store.getProject(ran.project_id);
     if (cleared && !turn?.codex && !turn?.gemini && ran && ranIn) {
       if (turn?.person && turn.account) this.onCleared?.(turn.person, turn.account);
-      this.limitCleared(this.payerOf(turn?.person), turnSettings(ran, ranIn).model);
+      // The API key's turn says nothing of the plan's limit (#2791).
+      if (turn?.account !== API_ACCOUNT) this.limitCleared(this.payerOf(turn?.person), turn?.model !== undefined ? turn.model : turnSettings(ran, ranIn).model);
     }
     // Checked again here: the turn may have posted a card or set try/ready after close_self.
     // A notice that needs no action (the PR it just merged, #619) doesn't count as a new message; it stays in the chat, unrun.
@@ -3841,14 +3844,14 @@ export class Runner {
    */
   private endFailed(ticketId: number, live: LiveTurn, turn: TurnState | null, end: TurnEnd, out: Outcome, stderr: string, code: number | null): Outcome {
     // A container's sign-in that stopped working: their messages wait until they link again.
-    if (out.authFailed) this.onAuthFailure?.(turn!.person!, turn!.account);
+    const lost = (out.authFailed && this.onAuthFailure?.(turn!.person!, turn!.account)) || null;
     const payer = this.payerOf(turn?.person);
     const usage = this.store.getSetting<Usage>(accountUsageKey(payer, turn?.account));
     const codexReset = turn?.codex && turn.person ? codexResetAt(this.store.getSetting<CodexUsage>(codexUsageKey(turn.person))) : turn?.gemini ? null : undefined; // Gemini's reset time isn't known (#2583)
     const limit = !!out.reason && USAGE_LIMIT.test(out.reason);
     let pick: ReturnType<Runner['pickAccount']> = null;
     if (out.askAccount) {
-      pick = this.pickAccount(turn!, out.reason, usage, limit);
+      pick = limit ? this.pickAccount(turn!, out.reason!, usage) : (lost?.next ?? null);
       out = outcome({ ...end, account: pick ? ('resetAt' in pick ? 'all-limited' : 'ready') : null });
     }
     if (out.kind === 'switch-account' && out.retry && pick && !('resetAt' in pick)) {
@@ -3861,7 +3864,14 @@ export class Runner {
       return out;
     }
     if (out.switchesSpent) this.emit(ticketId, 'note', { text: `It has already switched Claude accounts ${out.switchesSpent} times in a row, so it stops switching.` });
-    if (out.authFailed) this.emit(ticketId, 'note', { text: `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${turn!.account === API_ACCOUNT ? 'API key stopped working' : 'Claude sign-in expired'}. Link Claude again in Settings → Your account → Claude; their messages wait until then.` });
+    if (out.authFailed) {
+      const key = turn!.account === API_ACCOUNT;
+      const what = `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${key ? 'API key stopped working' : 'Claude sign-in expired'}`;
+      const text = lost?.ceilingUntil
+        ? `${what}, and their ${key ? '' : 'other '}Claude accounts are past the usage ceiling they set, so this turn stops here. One is back under it at ${clockTime(lost.ceilingUntil)}: send a message then to carry on, or ${key ? 'add the key' : 'link the account'} again in Settings → Your account → Claude.`
+        : `${what}. Link Claude again in Settings → Your account → Claude; their messages wait until then.`;
+      this.emit(ticketId, 'note', { text });
+    }
     // Killed from outside before it finished: the server resumes it once (#1364); a second kill in a row stops.
     if (out.kind === 'killed' && out.retry) this.waitForKillResume(ticketId, live, out.retry.retries, out.killed!);
     else this.turnFailed(ticketId, out, stderr, code, usage, codexReset, pick && 'resetAt' in pick ? pick : undefined);
@@ -3941,25 +3951,20 @@ export class Runner {
   }
 
   /**
-   * The account pick for a Claude turn on one of its person's accounts that hit that account's usage limit (`limit`),
-   * or else lost its sign-in (#779): the account is marked, and another that is ready is named. Else, on a limit with
-   * several accounts, when the first of them resets; null otherwise.
+   * The account pick for a Claude turn on one of its person's accounts that hit that account's usage limit (#779): the
+   * account is marked, and another that is ready is named. Else, with several accounts, when the first of them resets;
+   * null otherwise. A lost sign-in's pick is onAuthFailure's.
    */
-  private pickAccount(turn: TurnState, reason: string | null, usage: Usage | null, limit: boolean): { n: number; label: string } | AllLimited | null {
+  private pickAccount(turn: TurnState, reason: string, usage: Usage | null): { n: number; label: string } | AllLimited | null {
     const person = turn.person!;
     const several = (this.claudeAccounts?.(person)?.accounts.length ?? 0) > 1;
-    if (limit) {
-      const r = this.onLimit?.(person, turn.account!, this.limitResetAt(reason!, usage));
-      if (!r) return null;
-      if (r.next) return r.next;
-      if (!several) return null;
-      const kind = /weekly/i.test(reason!) ? 'weekly' : /(\d+)-hour/i.exec(reason!)?.[0].toLowerCase();
-      const accounts = (r.limits ?? []).map((l) => ({ ...l, ...(l.n === turn.account ? { here: true, ...(kind ? { kind } : {}) } : {}) }));
-      return { resetAt: r.resetAt, accounts };
-    }
-    const acc = this.claudeAccounts?.(person);
-    const n = acc?.inUse;
-    return (n && n !== turn.account ? acc!.accounts.find((a) => a.n === n) : null) ?? null;
+    const r = this.onLimit?.(person, turn.account!, this.limitResetAt(reason, usage));
+    if (!r) return null;
+    if (r.next) return r.next;
+    if (!several) return null;
+    const kind = /weekly/i.test(reason) ? 'weekly' : /(\d+)-hour/i.exec(reason)?.[0].toLowerCase();
+    const accounts = (r.limits ?? []).map((l) => ({ ...l, ...(l.n === turn.account ? { here: true, ...(kind ? { kind } : {}) } : {}) }));
+    return { resetAt: r.resetAt, accounts };
   }
 
   /** The secrets of `ticketId`'s running turn: as launched, or (a turn followed after a restart) read now. */

@@ -772,4 +772,9 @@ test("a Claude turn waits at its own person's ceiling only: the same usage under
   setAiUse(store, cara.uid, { ai: 'claude', week: 80 });
   assert.equal(cara.link.limitedView(cara.uid, 1, Date.now() + 60_000)?.next, null);
   assert.equal(josh.link.limitedView(josh.uid, 1, Date.now() + 60_000)?.next?.n, 2, 'under his own ceiling, it moves');
+  // Nor does a sign-in that dies (#2791).
+  const lost = cara.link.expire(cara.uid, 1);
+  assert.equal(lost.next, null);
+  assert.ok(lost.ceilingUntil && Math.abs(lost.ceilingUntil - (Date.now() + 10 * H)) < 60_000);
+  assert.deepEqual([josh.link.expire(josh.uid, 1).next?.n, josh.link.expire(josh.uid, 2)], [2, { next: null, ceilingUntil: null }]);
 });

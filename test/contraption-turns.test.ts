@@ -903,6 +903,21 @@ test('an API key whose credit runs out stops, and the app turn carries on on a p
   link.removeApiKey(josh.id);
 });
 
+test("an app turn whose API key dies stops there when every plan is past the person's own ceiling (#2791)", async () => {
+  link.setApiKey(josh.id, KEY.replace('JOSH', 'JOS3'), 10);
+  joshOnKey = true;
+  places.ceilingWait = () => (joshOnKey ? null : Date.now() + 3600_000); // the key had room until it died
+  try {
+    const evs = await turn(mandate, { person: josh.id, session: 'credit-ceiling', prompt: 'on the key credit gone' });
+    assert.equal(errorOf(evs), 'no_plan');
+    assert.ok(lastExec().includes('ANTHROPIC_API_KEY'), 'no turn ran on a plan after the key');
+  } finally {
+    delete places.ceilingWait;
+    joshOnKey = false;
+    link.removeApiKey(josh.id);
+  }
+});
+
 // A blind turn (VoiceAnalyzer #26): nothing in what the model is started with names the person, the login, the home or the app.
 // The test's own temp folder (root) may sit under any home, so it's masked: the server's real config dir is the one thing a blind turn keeps, for its sign-in.
 const leaks = (what: object, names: string[]) => names.filter((n) => JSON.stringify(what).replaceAll(root, '<root>').includes(n));

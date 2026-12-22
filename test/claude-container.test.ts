@@ -299,7 +299,10 @@ test('a sign-in Anthropic refuses mid-turn marks the link expired and says so', 
   const id = newTicket();
   const r = runner(inContainer);
   const expired: number[] = [];
-  r.onAuthFailure = (p) => expired.push(p);
+  r.onAuthFailure = (p) => {
+    expired.push(p);
+    return { next: null, ceilingUntil: null };
+  };
   r.send(id, 'Josh', 'expired');
   await until('notes(id).some((n) => /sign-in expired/.test(n))', () => notes(id).some((n) => /sign-in expired/.test(n)));
   assert.deepEqual(expired, [josh.id]);

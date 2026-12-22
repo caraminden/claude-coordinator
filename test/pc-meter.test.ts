@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { dayBounds, endedDays, PcMeter, type ReplayAsk, type ReplayJob, type ReplayMachine, type ReplayResult, replay, savedBy, spellsOf, totalOf } from '../src/pc-meter.ts';
+import { FALLBACK } from '../src/runner-fallback.ts';
 import { pacificDayStart } from '../src/pacific.ts';
 
 const MIN = 60_000;
@@ -56,6 +57,13 @@ test('spells split where the samples stop for more than 90 seconds', () => {
 
 const root = mkdtempSync(join(tmpdir(), 'pc-meter-'));
 after(() => rmSync(root, { recursive: true, force: true }));
+
+test('a plain job kept off a test VM for a PC that is off falls back after the usual wait, as in the live pool (#2882)', () => {
+  const vm = machine(2, { vm: true, session: true });
+  const off = run([job(1)], [machine(1, { spells: [] }), vm], null);
+  assert.equal(totalOf(off.wait), FALLBACK.afterMs, "GitHub's runners take it");
+  assert.equal(totalOf(run([job(1)], [machine(1, { spells: [] }), vm], 1).wait), 0, 'with that PC left out, the VM takes it at once');
+});
 
 test('the nightly books and replay write machine_days for good, and the card reads them, empty state included', async () => {
   const db = join(root, 'coordinator.db');

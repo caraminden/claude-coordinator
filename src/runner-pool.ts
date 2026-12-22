@@ -876,8 +876,11 @@ export class RunnerPool {
     const fallen = placed.filter((p) => p.machine === null && !p.job.watched && p.job.needs.only === undefined && !(p.job.ship && p.job.first) && !heavyKind(labelsOf(p.job.repo, p.job.id).map((l) => l.toLowerCase())));
     this.d.fallback?.look(
       fallen.map(({ job }) => {
-        const none = !covered.has(`${job.repo}#${job.id}`) && noMachine(job, machines);
-        return { job, labels: labelsOf(job.repo, job.id), none, reasons: none ? machineReasons(job, machines) : [] };
+        // Its own size on each machine, not that of a bigger job a runner there may be handed (#2522).
+        const own = { ...job, swap: undefined };
+        const sizeOn = (m: PoolMachine) => limitSize(own, m, runners, model ? fitJob : undefined);
+        const none = !covered.has(`${job.repo}#${job.id}`) && noMachine(job, machines, sizeOn);
+        return { job, labels: labelsOf(job.repo, job.id), none, reasons: none ? machineReasons(job, machines, sizeOn) : [] };
       }),
       sight.repos,
     );

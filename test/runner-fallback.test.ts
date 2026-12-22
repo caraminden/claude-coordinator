@@ -29,6 +29,23 @@ test('"no room" is not "no machine": only no machine can lead to a fallback', ()
   assert.equal(none(job({ needs: { os: 'windows', session: true, size: 4 } }), [pc({ session: false })]), true, 'nobody signed in for a desktop job');
 });
 
+// #2882: the placer keeps a plain job off the test VMs while a PC could fit it, on now or not (pcsFirst, #2363), so a VM
+// that is on is no reason to go on waiting for a PC that is off.
+test('a plain job whose only fitting PC is off has no machine, though a test VM is on', () => {
+  const off = pc({ session: false, off: 'is paused' });
+  const vm = pc({ id: 12, name: 'citadel-test-vm', vm: true });
+  assert.equal(noMachine(job(), [off, vm]), true, 'the PC keeps it off the VM, and the PC is off');
+  assert.equal(noMachine(job(), [pc({ session: false, free: 0 }), vm]), false, 'the PC is on but busy: no room');
+  assert.equal(noMachine(job({ needs: { os: 'windows', session: true, size: 4 } }), [off, vm]), false, 'a desktop job runs on the signed-in VM');
+  assert.equal(noMachine(job(), [pc({ session: false, off: 'is paused', cap: 2 }), vm]), false, 'no PC could ever fit it, so the VM takes it');
+  assert.equal(
+    noMachine(job(), [pc({ session: false, off: 'is paused', cap: 2 }), vm], (m) => (m.name === 'cara-desktop' ? 2 : 4)),
+    true,
+    "the placer's own size for it on each machine decides whether the PC fits",
+  );
+  assert.deepEqual(machineReasons(job(), [off, vm]), ['cara-desktop is paused', 'citadel-test-vm is a test VM, which takes only desktop and perf jobs while a PC could fit the job (cara-desktop)']);
+});
+
 test("why each machine couldn't take it, one line each", () => {
   const machines = [pc({ name: 'cara-desktop', off: 'is offline' }), pc({ id: 2, name: 'josh-wsl', os: ['linux'] }), pc({ id: 3, name: 'tiny', limit: 2 }), pc({ id: 4, name: 'dragonbox', schemes: [99] })];
   assert.deepEqual(machineReasons(job(), machines), ['cara-desktop is offline', "josh-wsl doesn't run Windows", 'tiny lets CI use 2 threads at most, and it needs 4']);

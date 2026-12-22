@@ -376,11 +376,13 @@ for (const [what, pool, onPc, takes] of [
   test(`CI health agrees with place() on a job kind measured ${what}`, () => {
     const vm: PoolPc = { id: 12, name: 'citadel-test-vm', priority: null, os: ['windows'], session: true, vm: true, schemes: [PEEK], limit: 8, off: null, hosts: ['VM'] };
     const flatly = (steady: number): Profile => ({ runs: [[steady]], steady, peak: steady, burstSec: 0, burstAt: 0, memGb: null });
-    const w = poolWorld({ limit: 4, more: [vm], model: () => ({ profile: () => ({ ...flatly(pool), on: new Map([[1, flatly(onPc)]]) }), kwin: () => 1, risk: () => 0.05 }) });
+    const none: boolean[] = [];
+    const w = poolWorld({ limit: 4, more: [vm], fallback: { look: (jobs) => none.push(...jobs.map((f) => f.none)) }, model: () => ({ profile: () => ({ ...flatly(pool), on: new Map([[1, flatly(onPc)]]) }), kwin: () => 1, risk: () => 0.05 }) });
     Object.assign(w.desk, { session: false, off: 'is paused', pc: { threads: 32, used: 0 } });
     const [placed] = w.pool.pass(w.sight([w.j(w.peek, 31)])).line;
     assert.equal(w.starts.length, takes ? 1 : 0, placed.why ?? 'placed');
     assert.deepEqual(w.pool.able(PEEK), takes ? ['citadel-test-vm'] : []);
+    assert.deepEqual(none, [!takes], 'kept for a PC that is off, it counts towards the fallback (#2882)');
   });
 
 test("CI health and the ship scripts agree with place() that a test VM takes a plain job while the only PC keeps refusing the scheme's starts", async () => {

@@ -15,6 +15,7 @@
 // newest, which the kit's script would read as a run with no verdict and start again itself.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { lacking, toolName } from './ci-tools.ts';
+import { isTestVm, pcsFirst } from './pool-place.ts';
 import type { Needs, PoolJob, PoolMachine } from './runner-pool.ts';
 
 /** P5's numbers, starting values (#2264), changed only here. */
@@ -84,30 +85,41 @@ export function toolsWhy(runs: readonly Pick<PoolMachine, 'name' | 'msvc' | 'too
   return `it needs ${n.tools.map(toolName).join(', ')} (its scheme's CI tools), and no machine lending its scheme CI has them: ${runs.map((m) => toolsMissing(m, n)).join('; ')}`;
 }
 
-/** Why each machine couldn't take the job, one line each ("cara-desktop is offline"). */
+/** What the fallback reads of a machine. */
 type Lender = Pick<PoolMachine, 'name' | 'os' | 'session' | 'vm' | 'schemes' | 'limit' | 'cap' | 'off' | 'msvc' | 'tools'>;
 
 /**
  * No machine could take the job at all, as against waiting for room on one that could (Cara: "if a machine doesnt have
  * room, we can wait and load balance"): none lends its scheme CI, runs its OS (a session too, for one that needs it), is
- * on, and has a CI limit it fits before minion turns take their share. Jobs ahead of it in line don't count either.
+ * on, and has a CI limit it fits before minion turns take their share. Jobs ahead of it in line don't count either. A test
+ * VM that is on doesn't count while a PC could fit the job, on or not: the placer keeps it for that PC (pcsFirst, #2882).
+ * `sizeOn`: the threads the placer holds it to a machine's limit at (limitSize), its booked size when left out.
  */
-export function noMachine(job: Pick<PoolJob, 'scheme' | 'needs'>, machines: readonly Lender[]): boolean {
-  const n = job.needs;
-  return !machines.some((m) => m.schemes.includes(job.scheme) && n.os !== null && m.os.includes(n.os) && (!n.session || m.session) && links(m, n) && !m.off && (m.cap ?? m.limit) >= n.size);
+export function noMachine<M extends Lender>(job: Pick<PoolJob, 'scheme' | 'needs'>, machines: readonly M[], sizeOn: (m: M) => number = () => job.needs.size): boolean {
+  return !takers(job, machines, sizeOn).can.some((m) => !m.off && (m.cap ?? m.limit) >= sizeOn(m));
 }
 
-export function machineReasons(job: Pick<PoolJob, 'scheme' | 'needs'>, machines: readonly Lender[]): string[] {
+/** As place() has them, on or not: the PCs that keep the job off the test VMs, and the machines that may take it. */
+function takers<M extends Lender>(job: Pick<PoolJob, 'scheme' | 'needs'>, machines: readonly M[], sizeOn: (m: M) => number) {
+  const n = job.needs;
+  const fits = machines.filter((m) => m.schemes.includes(job.scheme) && n.os !== null && m.os.includes(n.os) && (!n.session || m.session) && links(m, n));
+  return pcsFirst(fits, { screen: n.session, vm: isTestVm, holds: (m) => (m.cap ?? m.limit) >= sizeOn(m) });
+}
+
+/** Why each machine couldn't take the job, one line each ("cara-desktop is offline"); `sizeOn` as noMachine's. */
+export function machineReasons<M extends Lender>(job: Pick<PoolJob, 'scheme' | 'needs'>, machines: readonly M[], sizeOn: (m: M) => number = () => job.needs.size): string[] {
   const lent = machines.filter((m) => m.schemes.includes(job.scheme));
   if (!lent.length) return ['no machine lends CI to its scheme'];
   const n = job.needs;
+  const { pcs } = takers(job, machines, sizeOn);
   return lent.map((m) => {
     if (n.os && !m.os.includes(n.os)) return `${m.name} doesn't run ${OS_WORD[n.os]}`;
     if (n.session && !m.session) return `${m.name} has nobody signed in`;
     const missing = toolsMissing(m, n);
     if (missing) return missing;
+    if (pcs.length && isTestVm(m)) return `${m.name} is a test VM, which takes only desktop and perf jobs while a PC could fit the job (${pcs.map((p) => p.name).join(', ')})`;
     if (m.off) return `${m.name} ${m.off}`;
-    if ((m.cap ?? m.limit) < n.size) return `${m.name} lets CI use ${m.cap ?? m.limit} threads at most, and it needs ${n.size}`;
+    if ((m.cap ?? m.limit) < sizeOn(m)) return `${m.name} lets CI use ${m.cap ?? m.limit} threads at most, and it needs ${Math.ceil(sizeOn(m))}`;
     return `${m.name} could take it`;
   });
 }

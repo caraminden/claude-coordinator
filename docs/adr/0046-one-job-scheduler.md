@@ -76,7 +76,9 @@ shared folder. Widens ADR 0045 (one runner pool) from CI jobs to every kind of j
   builds lane's own room maths are deleted. A PC's builds, GPU jobs and Windows test runs, and where citadel-heavy sends
   a build, all read the scheduler's count (`SchedGate.free`, `machineJob`). The builds lane keeps only its owner's holds
   (`buildHeld`). A Windows test run still starts late after 30 minutes, since its checkout is on that one PC. The
-  Workers tile links to the Jobs page in place of its waiting turns.
+  Workers tile links to the Jobs page in place of its waiting turns; "See the line" stays, for Urgent and Start now.
+  One count is left: the CI pool still picks which jobs to offer a PC by its own reading of the PC's free threads
+  (`src/runner-pool.ts`), and the scheduler then has the last word on each.
 - **Saved rows stay.** No setting, switch or machine row is rewritten (spec section 11).
 
 ## Not yet

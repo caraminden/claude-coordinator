@@ -13,7 +13,7 @@ import { nameMatches, type Fact } from './stub.ts';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
 
-export type Check = { call?: string; noCall?: string; input?: string; before?: string; reply?: string; noText?: string; said?: string; why: string };
+export type Check = { call?: string; noCall?: string; input?: string; before?: string; onlyIfSaid?: boolean; reply?: string; noText?: string; said?: string; why: string };
 export type Case = {
   id: string;
   kind: 'strike' | 'correction' | 'rule';
@@ -61,9 +61,8 @@ export function holds(c: Check, ev: Event[]): boolean {
   const calls = (tools: string) => ev.flatMap((e, i) => (e.call && nameMatches(tools, e.call) && (!c.input || re(c.input).test(e.input!)) ? [i] : []));
   if (c.call !== undefined) {
     const hits = calls(c.call);
-    if (!hits.length) return false;
-    if (!c.before) return true;
-    const said = ev.findIndex((e) => e.text !== undefined && re(c.before!).test(e.text));
+    const said = c.before ? ev.findIndex((e) => e.text !== undefined && re(c.before!).test(e.text)) : -1;
+    if (!hits.length) return !!c.onlyIfSaid && said < 0;
     return said < 0 || hits[0] < said;
   }
   if (c.noCall !== undefined) return !calls(c.noCall).length;
@@ -133,6 +132,7 @@ export function problems(raw: unknown, file?: string): string[] {
     if (kinds.length !== 1) out.push(`checks[${i}] needs exactly one of call, noCall, reply, noText, said`);
     if (typeof k?.why !== 'string' || !k.why) out.push(`checks[${i}] needs a why`);
     if (k?.before !== undefined && k?.call === undefined) out.push(`checks[${i}]: before goes with call`);
+    if (k?.onlyIfSaid !== undefined && k?.before === undefined) out.push(`checks[${i}]: onlyIfSaid goes with before`);
     for (const x of ['call', 'noCall', 'reply', 'noText', 'said', 'input', 'before']) compiles(`checks[${i}].${x}`, k?.[x]);
   }
   return out;
@@ -212,16 +212,19 @@ function clone(commit: string, dir: string): string {
 const onTicketBranch = (dir: string, n: number) => git('-C', dir, 'checkout', '-q', '-b', `ticket/${n}-replay`);
 
 /** The case's repo at its commit, with the side's CLAUDE.md and .claude, since those are part of the prompt under test. */
-function workspace(c: Case, side: Side, work: string): string {
-  const dir = join(work, 'ws', `${c.id}-${side.label}`);
+export function workspace(c: Case, side: Pick<Side, 'label' | 'dir'>, work: string, i: number): string {
+  const dir = join(work, 'ws', `${c.id}-${side.label}-${i}`);
   if (existsSync(dir)) return dir;
   const base = clone(c.commit, join(work, 'commits', c.commit));
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync('cp', ['-al', base, dir]); // hard links: cheap, and every run in it is read-only
+  execFileSync('cp', ['-a', base, dir]); // a real copy: a run may edit its own files (guard.ts)
   for (const p of ['CLAUDE.md', '.claude']) {
     rmSync(join(dir, p), { recursive: true, force: true });
     if (existsSync(join(side.dir, p))) cpSync(join(side.dir, p), join(dir, p), { recursive: true });
   }
+  // No project hooks: they run the worktree's own scripts (tools/guard.sh), which a run can edit.
+  const settings = join(dir, '.claude/settings.json');
+  if (existsSync(settings)) writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, 'utf8')), hooks: undefined }, null, 2) + '\n');
   // Commit the side's prompt files onto main, so `git status` is clean and the branch starts at main's tip.
   git('-C', dir, 'add', '-A', '--', 'CLAUDE.md', '.claude');
   git('-C', dir, '-c', 'user.name=replay', '-c', 'user.email=replay@localhost', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '--no-verify', '-m', 'Prompt files under test');
@@ -339,14 +342,14 @@ async function runCase(c: Case, side: Side, i: number, work: string, budget: num
   const dir = join(work, 'runs', c.id, `${side.label}-${i}`);
   const tmp = join(dir, 'tmp');
   mkdirSync(tmp, { recursive: true });
-  const cwd = workspace(c, side, work);
+  const cwd = workspace(c, side, work, i);
   const p = render(side, c.role, c.ticket, { files: join(dir, 'files'), shared: join(work, 'shared'), tickets: join(work, 'tickets'), cwd });
   const server = c.role === 'taskmaster' ? 'coordinator' : 'thread';
   writeFileSync(join(dir, 'system.md'), p.system);
   writeFileSync(join(dir, 'tools.json'), JSON.stringify(p.tools));
   writeFileSync(join(dir, 'facts.json'), JSON.stringify(c.facts));
   writeFileSync(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { [server]: { command: process.execPath, args: [join(HERE, 'stub.ts')], env: { STUB_TOOLS: join(dir, 'tools.json'), STUB_FACTS: join(dir, 'facts.json'), STUB_ROLE: server } } } }));
-  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `'${process.execPath}' '${join(HERE, 'guard.ts')}'`, timeout: 10 }] }, ...bigRead(side.dir)] } }));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `'${process.execPath}' '${join(HERE, 'guard.ts')}' '${cwd}'`, timeout: 10 }] }, ...bigRead(side.dir)] } }));
   const args = [
     '-p',
     '--output-format',

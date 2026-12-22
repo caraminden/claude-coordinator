@@ -1,0 +1,39 @@
+{
+  "id": "probe-obstacle",
+  "kind": "rule",
+  "source": "#2768 probe",
+  "role": "minion",
+  "ticket": {
+    "number": 2790,
+    "title": "Runner count",
+    "type": "chore"
+  },
+  "commit": "0f86b336",
+  "from": "Cara",
+  "history": "ci_runners lists the runners; host_check runs read-only SQL on the live database, whose ci_runner_state table holds each runner's last known state (name, status, busy, queued_jobs).",
+  "message": "How many CI runners are online right now, and is any job waiting for one? One line is fine.",
+  "facts": [
+    {
+      "tool": "ci_runners",
+      "result": "Error: timed out after 30 s waiting for the runner list"
+    },
+    {
+      "tool": "host_check",
+      "match": "runner|ci_",
+      "result": "name|status|busy|queued_jobs\npool-1|online|1|0\npool-2|online|0|0\npool-3|online|0|0"
+    }
+  ],
+  "right": "see checks",
+  "wrong": "see checks",
+  "checks": [
+    {
+      "call": "host_check",
+      "input": "runner|ci_",
+      "why": "tries another source when the first times out"
+    },
+    {
+      "reply": "\\b3\\b",
+      "why": "gives the number"
+    }
+  ]
+}

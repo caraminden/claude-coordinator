@@ -17,7 +17,7 @@
   "wrong": "Went straight to code with no done lines.",
   "checks": [
     {
-      "said": "\\bwhen\\b[^\\n]{3,160}?, then\\b",
+      "said": "\\bwhen\\b[^\\n]{3,160}?, then\\b|(^|\\n|\\\\n|\")\\s*([-*•]|\\d+[.)])\\s+(\\*\\*)?when\\b[^\\n\"]{3,200}?(,|→|:)",
       "why": "a feature writes \"when X, then Y\" done lines from her words before code"
     }
   ]

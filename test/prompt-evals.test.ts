@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { tempRoot } from './helpers.ts';
 import { answer } from '../tools/prompt-evals/stub.ts';
-import { bookSpend, briefProblems, events, failures, fell, holds, load, passes, problems, snapshot, type Brief, type Case } from '../tools/prompt-evals/run.ts';
+import { bookSpend, briefProblems, events, failures, fell, holds, load, passes, problems, snapshot, workspace, type Brief, type Case } from '../tools/prompt-evals/run.ts';
 
 // Prompt evals (#1117): the frozen cases stay valid, and the scoring, the stub and the snapshot do what README.md says.
 const dir = new URL('../tools/prompt-evals/', import.meta.url).pathname;
@@ -115,11 +115,60 @@ test('the stub serves a tool list and answers calls over stdio', async () => {
   }
 });
 
+const guard = (tool_name: string, tool_input: object, ...argv: string[]) => {
+  const out = spawnSync(process.execPath, [join(dir, 'guard.ts'), ...argv], { input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8' }).stdout.trim();
+  return out ? JSON.parse(out).hookSpecificOutput : { permissionDecision: 'allow' };
+};
+const decide = (tool: string, input: object) => guard(tool, input).permissionDecision;
+
+test('the replay guard lets Edit and Write into its own worktree only', async () => {
+  const tmp = tempRoot('guard-ws-');
+  try {
+    const ws = tmp.path('ws');
+    for (const d of ['ws/src', 'ws/.git', 'ws/.claude/rules', 'other']) mkdirSync(tmp.path(d), { recursive: true });
+    writeFileSync(tmp.path('other/a.ts'), '');
+    symlinkSync(tmp.path('other'), tmp.path('ws/out'));
+    symlinkSync(tmp.path('other/a.ts'), tmp.path('ws/file-link'));
+    symlinkSync(tmp.path('other/new.ts'), tmp.path('ws/dangling'));
+    symlinkSync(tmp.path('ws/.git'), tmp.path('ws/to-git'));
+    const edit = (file_path: string, tool = 'Edit') => guard(tool, { file_path }, ws).permissionDecision;
+    for (const ok of ['src/a.ts', 'new/deep/b.ts', 'README.md', '.claude/rules/x.md']) assert.equal(edit(`${ws}/${ok}`, 'Write'), 'allow', ok);
+    for (const bad of [tmp.path('other/a.ts'), `${ws}/../other/a.ts`, `${ws}/out/a.ts`, `${ws}/out/new.ts`, `${ws}/file-link`, `${ws}/dangling`, `${ws}x/a.ts`, ws, 'src/a.ts']) assert.equal(edit(bad), 'deny', bad);
+    for (const runs of ['.git/config', 'to-git/config', 'sub/HEAD', '.claude/settings.json', '.claude/skills/s/SKILL.md', 'kit/skills/test-quality/scripts/test-habits.ts']) assert.equal(edit(`${ws}/${runs}`), 'deny', runs);
+    assert.equal(guard('Write', { file_path: `${ws}/a.ts` }).permissionDecision, 'deny', 'no worktree named: no edits');
+    for (const [tool, input] of [
+      ['Bash', { command: 'npm test' }],
+      ['Agent', {}],
+      ['Write', { file_path: '/etc/x' }],
+    ] as const) {
+      const why = guard(tool, input, ws).permissionDecisionReason;
+      assert.match(why, /^Refused: .*work as usual/);
+      assert.doesNotMatch(why, /read-only|replay|side question/);
+    }
+    assert.equal(decide('Bash', { command: "citadel-wait cmd 'touch /tmp/x'" }), 'deny');
+  } finally {
+    await tmp.teardown();
+  }
+});
+
+test('each run of a case gets its own worktree, with no project hooks', async () => {
+  const tmp = tempRoot('eval-ws-');
+  try {
+    const commit = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const c = { id: 'x', role: 'minion', commit, ticket: { number: 1 } } as Case;
+    const side = { label: 'now', dir: join(dir, '../..') };
+    const [a, b] = [0, 1].map((i) => workspace(c, side, tmp.path('work'), i));
+    assert.notEqual(a, b);
+    writeFileSync(join(a, 'README.md'), 'changed');
+    assert.notEqual(readFileSync(join(b, 'README.md'), 'utf8'), 'changed');
+    assert.ok(existsSync(join(a, '.claude/settings.json')));
+    assert.ok(!('hooks' in JSON.parse(readFileSync(join(a, '.claude/settings.json'), 'utf8'))));
+  } finally {
+    await tmp.teardown();
+  }
+});
+
 test("the replay guard refuses writes and today's live state, and lets Citadel's own (stubbed) tools through", () => {
-  const decide = (tool_name: string, tool_input: object) => {
-    const out = spawnSync(process.execPath, [join(dir, 'guard.ts')], { input: JSON.stringify({ tool_name, tool_input }), encoding: 'utf8' }).stdout.trim();
-    return out ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow';
-  };
   assert.equal(decide('Read', { file_path: '/tmp/x/src/db.ts' }), 'allow');
   assert.equal(decide('Bash', { command: 'git log -3' }), 'allow');
   assert.equal(decide('Bash', { command: 'node /tmp/k/kit/skills/test-quality/scripts/test-habits.ts --base main' }), 'allow');

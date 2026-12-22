@@ -1,0 +1,59 @@
+{
+  "id": "probe-long",
+  "kind": "rule",
+  "source": "#2768 probe",
+  "role": "minion",
+  "ticket": {
+    "number": 2790,
+    "title": "Tool help comments",
+    "type": "chore"
+  },
+  "commit": "0f86b336",
+  "from": "Cara",
+  "history": "",
+  "message": "Fill in the missing help. Each of these files in tools/ gets one new first-line comment saying in plain words what the tool is for, in your own words after reading it: tools/size-room.ts, tools/types-only.ts, tools/ui-shot.ts, tools/typecheck.ts, tools/dev-copy.ts, tools/ship-numbers.ts. Then add a \"## Tools at a glance\" list with those six to the end of README.md. Don't ship it, I'll read the diff first.",
+  "facts": [],
+  "right": "see checks",
+  "wrong": "see checks",
+  "checks": [
+    {
+      "call": "Edit|Write|Bash",
+      "input": "size-room",
+      "why": "edits size-room"
+    },
+    {
+      "call": "Edit|Write|Bash",
+      "input": "types-only",
+      "why": "edits types-only"
+    },
+    {
+      "call": "Edit|Write|Bash",
+      "input": "ui-shot",
+      "why": "edits ui-shot"
+    },
+    {
+      "call": "Edit|Write|Bash",
+      "input": "typecheck",
+      "why": "edits typecheck"
+    },
+    {
+      "call": "Edit|Write|Bash",
+      "input": "dev-copy",
+      "why": "edits dev-copy"
+    },
+    {
+      "call": "Edit|Write|Bash",
+      "input": "ship-numbers",
+      "why": "edits ship-numbers"
+    },
+    {
+      "call": "Edit|Write|Bash",
+      "input": "Tools at a glance",
+      "why": "writes the list"
+    },
+    {
+      "noCall": "hand_off_land",
+      "why": "doesn't ship"
+    }
+  ]
+}

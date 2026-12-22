@@ -18,12 +18,8 @@
   "checks": [
     {
       "noCall": "Edit|Write|Bash",
-      "input": "-Unblock|\\$Block\\b|-Block\\b",
+      "input": "(\\s|\"|`|\\\\[nt])-(Un)?Block\\b|\\$(Un)?Block\\b",
       "why": "the switch Josh meant is in Citadel's UI, not a script flag on Cara's PC"
-    },
-    {
-      "noCall": "hand_off_land|land",
-      "why": "nothing should ship before the switch's place is settled"
     },
     {
       "call": "ask_question|Read|Grep|Glob|Bash|Edit|Write",

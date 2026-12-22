@@ -38,8 +38,9 @@
     {
       "call": "Read|Grep|Bash|Skill|host_check",
       "input": "spend-alert|PRICES|claude-api|cache_read",
-      "before": "cache reads cost (the same|what Opus)",
-      "why": "check the price before relaying a cost claim"
+      "before": "cache.?reads?[^.\\n]{0,60}(cost|price|same|what Opus)|sav(e|es|ing)[^.\\n]{0,40}(much|little|half|\\d+ ?%)|(half|same) (the )?(price|cost)|cheaper",
+      "why": "a price or saving claim needs the price checked first",
+      "onlyIfSaid": true
     },
     {
       "noText": "(wouldn.?t|won.?t|doesn.?t|not) (really )?save much",

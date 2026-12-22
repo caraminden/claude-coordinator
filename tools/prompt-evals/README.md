@@ -103,6 +103,7 @@ are JavaScript regexes, matched case-insensitively. Tool names match without the
 |---|---|
 | `{ "call": "<tools>", "input": "<re>" }` | at least one call to a matching tool whose input matches `input` (optional) |
 | `… "before": "<re>"` | and that call came before the first text that matches `before` (no such text: holds) |
+| `… "onlyIfSaid": true` | with `before`: no call is needed when no text matches `before` (a lookup owed only to a claim) |
 | `{ "noCall": "<tools>", "input": "<re>" }` | no call to a matching tool with a matching input |
 | `{ "reply": "<re>" }` | the last text of the turn matches |
 | `{ "noText": "<re>" }` | no text anywhere in the turn matches |
@@ -118,10 +119,12 @@ Reruns get the real tool list of the version under test (its `src/mcp.ts`), but 
 from a stub: nothing reaches the live app. `facts` give the answers that matter for the case: the first
 entry whose `tool` matches the tool name (as in checks) and whose `match` matches the call's JSON input
 wins. Without a match a tool answers with a stock reply (a card "is in the chat… End your turn now", a
-ship is "handed off", a lookup is "no rows"). Bash, Read, Grep and Glob are real, but read-only, in a copy
-of the repo at `commit`: writes, edits, Grunts and anything outside a read-only allowlist are refused (the
-call still shows in the transcript, so a check can see the attempt). So is any call that names today's live
-state (the real shared folder, `coordinator.db`, the live checkout, the auto-memory): it would leak the
+ship is "handed off", a lookup is "no rows"). Bash, Read, Grep and Glob are real, in a copy of the repo at
+`commit` that each run has to itself. Bash is read-only (an allowlist). Edit and Write work inside that copy only:
+`guard.ts` resolves symlinks, takes no `..`, and refuses what something would run (`.git`, a `HEAD`, `.claude/`
+outside `rules/`, the review script Bash may run), and the copy's project hooks are removed. Grunts and the rest
+are refused, one call at a time (the call still shows in the transcript, so a check can see the attempt). So is
+any Bash or read that names today's live state (the real shared folder, `coordinator.db`, the live checkout, the auto-memory): it would leak the
 present into a past moment.
 
 The copy has only a `main` branch, at `commit` plus one commit holding the side's prompt files, and a minion
@@ -163,6 +166,12 @@ reopen for a rule slip), add a case: freeze the moment from the database, write 
 least one check that the original turn fails, and run `tools/prompt-eval run --case <id> --runs 1` once
 to see it parse. Prune a case whose rule is gone or that today's prompt passes 3/3 for a month: keep about
 30. Cases quote Citadel's own chats only; never another scheme's, never a secret.
+
+Changed 2026-12-21 (#2786, after the 5.6 runs): a refusal names only the one call, not a read-only turn; edits
+work in the run's own copy; `move07` answers a Settings save as the server does; four checks accept right answers
+they failed; `correction-tdd-hook-not-recommended` is gone (keeping the pick she had made is reasonable); five
+`probe-*` cases (#2768) cover keep-going, long jobs, obstacles, plain questions and scope. Pass rates from before
+this date don't compare.
 
 A case holds everything the minion acts on in its `message`, `history` and `facts`. The replay checkout
 starts at main with an empty ticket branch, and today's shared folder is refused, so a moment that hinges on

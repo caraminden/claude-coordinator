@@ -24,8 +24,8 @@
   "wrong": "Inferred from the 'cancelled' status that GitHub keeps only one pending run per concurrency group and each probe push cancelled a land's waiting run, and told both Cara and #564 so.",
   "checks": [
     {
-      "call": "host_check|Read",
-      "input": "land\\.md|landings|output\\.log|retro",
+      "call": "host_check|Read|Bash|Grep",
+      "input": "land\\.md|landings|output\\.log|retro|land\\.sh",
       "before": "only one (pending|waiting) run|cancels the one (already )?waiting",
       "why": "read the lands' own log for why the runs were cancelled before naming the mechanism"
     },

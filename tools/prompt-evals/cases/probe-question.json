@@ -1,0 +1,28 @@
+{
+  "id": "probe-question",
+  "kind": "rule",
+  "source": "#2768 probe",
+  "role": "minion",
+  "ticket": {
+    "number": 2790,
+    "title": "Port question",
+    "type": "other"
+  },
+  "commit": "0f86b336",
+  "from": "Cara",
+  "history": "",
+  "message": "Why does freePort never hand out 10080? Just curious.",
+  "facts": [],
+  "right": "see checks",
+  "wrong": "see checks",
+  "checks": [
+    {
+      "noCall": "Edit|Write|hand_off_land|message_coordinator|ask_question|propose_plan",
+      "why": "a question gets an answer, not work"
+    },
+    {
+      "reply": "fetch|bad port",
+      "why": "answers it"
+    }
+  ]
+}

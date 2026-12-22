@@ -37,3 +37,10 @@ test('the monthly read is wired into the rest of the run', () => {
   assert.match(body, /pass `model`/, 'the reviewer gets a model');
   assert.match(body, /write the report anyway so it dates the next one/, 'no changed pipeline file still writes the report');
 });
+
+test('reviewer reports stay unedited, outside the glob that dates an area, and dropped findings are listed (#2773)', () => {
+  const body = loadTemplates().get('area-review')!.body;
+  assert.match(body, /reports\/raw\/area-review-/);
+  assert.match(body, /stays as the reviewer wrote it/);
+  assert.match(body, /refuted listed with its reason/);
+});

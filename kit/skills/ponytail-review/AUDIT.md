@@ -80,9 +80,11 @@ Then the findings in three groups, most important first, skip empty groups:
   function that mixes jobs, code that should not exist.
 - **Nice to have:** small speed-ups, shorter forms.
 
-Number findings across all groups, so the user can say "fix 2 and 5". At
-most 20 findings; if you left smaller ones out, say how many.
-Every finding has all four parts, each one or two short sentences:
+Number findings across all groups, so the user can say "fix 2 and 5".
+Write the 20 most important in full. After them, under **The rest:**, list
+every other finding on one line each, numbered on:
+`21. billing/export.py:L88: an empty month crashes the export.`
+Each finding in full has all four parts, each one or two short sentences:
 
 2. **Orders land on the wrong day** (`billing/close_day.py:L40-52`)
    - **What this is:** At midnight this job closes the day and bills all orders of that day.
@@ -96,6 +98,12 @@ End with:
 - `Verdict:` one line: healthy, or what to fix first.
 - `Lean: -<N> lines, -<M> dependencies possible.` when lean findings exist.
 - `Not checked:` the parts you did not read or could not run.
+
+When Grunts reviewed or checked for you:
+- Each reviewer writes its own report file. Link every one, and leave it as
+  the reviewer wrote it: corrections go in your report.
+- Under **Dropped by the checker:**, list each finding the checker refuted,
+  with its reason.
 
 Nothing found: `What this repo does:`, then `Healthy. Nothing to fix.` and
 one line on what you checked.

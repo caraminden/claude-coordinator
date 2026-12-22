@@ -168,6 +168,13 @@ export function phaseRows(acts, running, key = null) {
   ];
 }
 
+/** "Now: trying it out", from the kind of work underway; '' when none is. */
+/** @param {ReturnType<typeof workPhases>} phases */
+function nowLine(phases) {
+  const ph = phases.find((p) => p.ongoing);
+  return ph ? `Now: ${ph.text.toLowerCase()}` : '';
+}
+
 /**
  * One step of Claude's plan: its title, one plain line about it, and on opening, how the work went. `held`: worked on,
  * kept open while the work goes on past it (#1923, #2201); `beside`: underway beside the step the minion is on, as a
@@ -184,7 +191,7 @@ function planStep(t, acts, running, held, beside) {
   if (t.status === 'completed') line = t.outcome || (t.note && firstSentence(t.note)) || t.description || phases.map((ph) => ph.text).join(', ');
   else if (held) line = 'Done so far, kept open until the work after it is checked';
   else if (beside) line = 'A grunt is still working on it';
-  else if (now) line = live ? (phases.length ? `Now: ${phases[phases.length - 1].text.toLowerCase()}` : 'Just started') : 'Paused here when the turn ended';
+  else if (now) line = live ? nowLine(phases) || 'Just started' : 'Paused here when the turn ended';
   else line = t.description || 'Not started yet';
   const el = h(
     'details',
@@ -204,24 +211,8 @@ function looseWork(acts, running, onlyWork) {
   const body = [openView().turnNote ? stepNote(/** @type {string} */ (openView().turnNote)) : '', phaseRows(acts, running, onlyWork ? 'loose-work' : 'loose-other')];
   // With no plan it is all there is to show: one list, with nothing to open first (#2859).
   if (onlyWork) return h('div', { class: 'step loose only' }, body);
-  const el = h(
-    'details',
-    { class: 'step loose', open: openView().ui.looseOpen || null },
-    h(
-      'summary',
-      {},
-      h('span', { class: 'icon' }, '⋯'),
-      h('span', { class: 'subject' }, 'Other work this turn'),
-      h(
-        'span',
-        { class: 'recap' },
-        workPhases(acts, running)
-          .map((ph) => ph.text)
-          .join(' → '),
-      ),
-    ),
-    body,
-  );
+  const phases = workPhases(acts, running);
+  const el = h('details', { class: 'step loose', open: openView().ui.looseOpen || null }, h('summary', {}, h('span', { class: 'icon' }, '⋯'), h('span', { class: 'subject' }, 'Other work this turn'), h('span', { class: 'recap' }, nowLine(phases) || phases.map((ph) => ph.text).join(', '))), body);
   el.addEventListener('toggle', () => (openView().ui.looseOpen = el.open));
   return el;
 }

@@ -204,6 +204,43 @@ function describeCommand(command) {
   return parts.length > 2 ? `${shown} and more` : shown;
 }
 
+// Programs that only look, and ones that say nothing either way (echo, cd, a loop's own words).
+const READ_PROG_RE = /^(?:ls|cat|head|tail|less|bat|grep|egrep|rg|ag|find|fd|tree|wc|stat|file|du|df|diff|ps|pgrep|ss|lsof|journalctl|sqlite3 -readonly|citadel-db|who-touches|who-uses|sed -n|sed(?! .*-\w*i)|awk|jq)(?=\s|$)/;
+const READ_SUB_RE =
+  /^(?:git (?:status|log|diff|show|blame|grep|ls-files|ls-tree|ls-remote|rev-parse|rev-list|merge-base|describe|cat-file|for-each-ref|worktree list|remote(?: -v)?$|branch(?! .*-[dDmMcCfu]))|gh (?:pr|issue|run|release|repo|workflow) (?:view|list|checks|diff|status)|systemctl (?:--?\S+ )*(?:show|status|cat|is-active|is-enabled|list-\S+))(?=\s|$)/;
+const NEUTRAL_RE = /^(?:cd|echo|printf|true|false|test|\[\[?|read|for|done|fi|sort|uniq|cut|tr|column|date|id|pwd|basename|dirname|\w+=\S*)(?=\s|$)/;
+
+/** Whether every program in a command only reads, so words in its patterns and paths ("git commit", a.test.ts) mean nothing. */
+/** @param {string} command */
+function onlyReads(command) {
+  // Quoted text goes, except the $(…) a double-quoted string runs. A cut-down command may end inside a quote.
+  let c = command.replace(/\\[\s\S]|'[^']*(?:'|$)|"((?:\\[\s\S]|[^"\\])*)(?:"|$)/g, (_, inner = '') => `_${(inner.match(/\$\([^()]*\)/g) ?? []).join('')}`);
+  c = c.replace(/\d?>&\d|[&\d]?>>?\s*\/dev\/null/g, '');
+  if (/>|<<|`/.test(c)) return false;
+  /** @type {string[]} */
+  const inner = [];
+  for (let was = ''; was !== c; ) {
+    was = c;
+    c = c.replace(/\$\(([^()]*)\)/g, (_, cmd) => {
+      inner.push(cmd);
+      return '_';
+    });
+  }
+  let reads = false;
+  for (const part of [c, ...inner].flatMap((t) => t.split(/[\n;|&]+/))) {
+    const seg = part
+      .trim()
+      .replace(/^(?:(?:do|then|else|if|while|until|!|[({])\s+)+/, '')
+      .replace(WRAPPER_RE, '')
+      .replace(/^xargs(?:\s+-\S+(?:\s+\d+)?)*\s+/, '');
+    if (!seg || /^[)}]$/.test(seg) || NEUTRAL_RE.test(seg)) continue;
+    if (/^(?:find|fd)\b.* -(?:delete|(?:exec|ok)(?:dir)? (?!(?:grep|ls|cat|head|wc|stat)\b))/.test(seg)) return false;
+    if (!READ_PROG_RE.test(seg) && !READ_SUB_RE.test(seg)) return false;
+    reads = true;
+  }
+  return reads;
+}
+
 /**
  * What kind of work a shell command is, as a phase of the job: looking around, changing things,
  * checking they work, or saving them to git. Uses the command itself, then Claude's description.
@@ -212,15 +249,16 @@ function describeCommand(command) {
 function commandPhase(command, description = '') {
   // git's options before the subcommand don't change which subcommand it is.
   const c = bareGit(String(command ?? ''));
-  if (/\bgit (commit|merge|push|pull|rebase|cherry-pick)\b|\bgh pr\b/.test(c)) return 'save';
+  if (onlyReads(c)) return 'explore';
+  if (/\bgit (commit|merge|push|pull|rebase|cherry-pick)\b(?!-)|\bgh pr (?!view|list|checks|diff|status)/.test(c)) return 'save';
   if (/\bsed -i|\bperl -[a-z]*i|\.write\(|writeFile|\bgit (add|checkout|restore|stash)\b|\b(mv|cp|rm|mkdir|touch|ln)\s|\b(npm|pnpm|yarn|pip3?|uv) (i|install|add)\b/.test(c) || WRITE_RE.test(c)) return 'change';
   if (/(^|\W)(npm|pnpm|yarn|bun) (run )?test|pytest|jest|vitest|go test|cargo test|node --test|--check\b|\btsc\b|eslint|\bcurl\b|\bwget\b|systemctl|journalctl|screenshot|\b(node|python3?|deno|bun) (?!-e)\S+\.(m?js|ts|py)\b/.test(c)) return 'verify';
   if (/^\s*(cd \S+ && )?(git (status|log|diff|show|branch|blame|grep|ls-files|rev-parse|remote)|ls|cat|head|tail|less|grep|rg|find|tree|wc|sed -n|stat|file)\b/.test(c)) return 'explore';
   const d = description.toLowerCase();
   if (/\b(commit|merge|push|deploy)/.test(d)) return 'save';
-  if (/^(run|test|check|verify|start|restart|try|build)/.test(d)) return 'verify';
+  if (/^(run|test|verify|start|restart|try|build)/.test(d)) return 'verify';
   if (/^(create|write|edit|update|add|remove|delete|install|fix|rename|move|copy|apply)/.test(d)) return 'change';
-  if (/^(read|show|list|look|inspect|find|search|view|see|count|compare|print)/.test(d)) return 'explore';
+  if (/^(check|read|show|list|look|inspect|find|search|view|see|count|compare|print)/.test(d)) return 'explore';
   return 'other';
 }
 
@@ -241,11 +279,15 @@ const TOOL_PHASE = {
   Workflow: 'delegate',
 };
 
+// The Taskmaster's tools that only read.
+const CONSULT_RE = /^mcp__coordinator__(?:(?:list|search|get|read)_\w+|live_facts|check_machine|host_check|job_status|usage_split|ci_files|ship_risk|cabal_board|contraption_read|artifact_data)$/;
+
 /** Which phase of the work a tool call belongs to (see PHASES). */
 /** @param {ToolBlock} block */
 export function actionPhase(block) {
   const i = block.input || {};
   if (block.name === 'Bash') return commandPhase(i.command, i.description);
+  if (CONSULT_RE.test(block.name)) return 'consult';
   if (block.name.startsWith('mcp__coordinator__')) return 'coordinate';
   return TOOL_PHASE[block.name] ?? 'other';
 }
@@ -338,6 +380,7 @@ const PHASES = {
   save: { done: 'Saved the work in git', now: 'Saving the work in git' },
   research: { done: 'Looked things up online', now: 'Looking things up online' },
   delegate: { done: 'Had grunts work on parts of it', now: 'Working with grunts' },
+  consult: { done: 'Checked on minions', now: 'Checking on minions' },
   coordinate: { done: 'Updated other minions', now: 'Updating other minions' },
   other: { done: 'Ran some other commands', now: 'Running commands' },
 };
@@ -358,8 +401,8 @@ function phaseText(phase, files, done) {
 
 /**
  * Group a run of tool calls into the phases of the work, e.g. "Looked through the code" →
- * "Changed app.js, style.css" → "Tried it out". Back-to-back calls of the same kind merge, so a
- * long session reads as a few conceptual chunks. The last phase is worded as ongoing when `running`.
+ * "Changed app.js, style.css" → "Tried it out". Each kind is one phase, in the order it first
+ * appeared, so a long session reads as a few rows. The newest call's phase is worded as ongoing when `running`.
  */
 /** @param {Act[]} actions @param {boolean} [running] */
 export function workPhases(actions, running = false) {
@@ -367,16 +410,17 @@ export function workPhases(actions, running = false) {
   const phases = [];
   for (const a of actions) {
     const phase = actionPhase(a.block);
-    let last = phases[phases.length - 1];
-    if (last?.phase !== phase) phases.push((last = { phase, count: 0, failed: 0, files: [], actions: [] }));
-    last.count++;
-    last.actions.push(a);
-    if (a.result?.is_error) last.failed++;
+    let row = phases.find((ph) => ph.phase === phase);
+    if (!row) phases.push((row = { phase, count: 0, failed: 0, files: [], actions: [] }));
+    row.count++;
+    row.actions.push(a);
+    if (a.result?.is_error) row.failed++;
     const file = describeAction(a.block).object;
-    if (file && phase === 'change' && !last.files.includes(file)) last.files.push(file);
+    if (file && phase === 'change' && !row.files.includes(file)) row.files.push(file);
   }
-  return phases.map((ph, n) => {
-    const ongoing = running && n === phases.length - 1;
+  const newest = actions.at(-1);
+  return phases.map((ph) => {
+    const ongoing = running && ph.actions.at(-1) === newest;
     return { ...ph, text: phaseText(ph.phase, ph.files.length ? listNames(ph.files) : '', !ongoing), ongoing };
   });
 }

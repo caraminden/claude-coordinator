@@ -224,7 +224,7 @@ test('the activity line says what the work underway is, naming the file being ch
 // A session in four phases: look, change two files (one twice), test (once failing), commit.
 const session = [act(read('/r/src/a.js')), act({ name: 'Grep', input: { pattern: 'x' } }), act(edit('/r/src/a.js')), act(edit('/r/src/b.js')), act(edit('/r/src/a.js')), failed(bash('npm test')), act(bash('npm test')), act(bash('git commit -m "x"'))];
 
-test('back-to-back calls of the same kind merge into one phase, told as done', () => {
+test('calls of the same kind merge into one phase, told as done', () => {
   const phases = workPhases(session);
   assert.deepEqual(
     phases.map((ph) => [ph.phase, ph.text, ph.count, ph.failed, ph.ongoing]),
@@ -239,7 +239,7 @@ test('back-to-back calls of the same kind merge into one phase, told as done', (
   assert.equal(phases[2].actions[0], session[5]);
 });
 
-test('while the turn runs, only the last phase reads as ongoing', () => {
+test('while the turn runs, only the phase underway reads as ongoing', () => {
   const phases = workPhases(session, true);
   assert.deepEqual(
     phases.map((ph) => [ph.text, ph.ongoing]),
@@ -257,16 +257,57 @@ test('while the turn runs, only the last phase reads as ongoing', () => {
   );
 });
 
-test('the same kind of work after something else is a new phase', () => {
-  const phases = workPhases([act(read('/r/a.js')), act(edit('/r/a.js')), act(read('/r/b.js'))]);
+test('the same kind of work after something else adds to its one row, in first-seen order', () => {
+  const acts = [act(read('/r/a.js')), act(edit('/r/a.js')), failed(read('/r/b.js')), act(edit('/r/b.js')), failed(bash('npm test')), act(read('/r/c.js'))];
   assert.deepEqual(
-    phases.map((ph) => [ph.phase, ph.count]),
+    workPhases(acts).map((ph) => [ph.text, ph.count, ph.failed, ph.ongoing]),
     [
-      ['explore', 1],
-      ['change', 1],
-      ['explore', 1],
+      ['Looked through the code', 3, 1, false],
+      ['Changed a.js, b.js', 2, 0, false],
+      ['Tried it out and checked it works', 1, 1, false],
     ],
   );
+  // While running, the kind underway is the ongoing row, wherever it sits.
+  assert.deepEqual(
+    workPhases(acts, true).map((ph) => [ph.text, ph.ongoing]),
+    [
+      ['Looking through the code', true],
+      ['Changed a.js, b.js', false],
+      ['Tried it out and checked it works', false],
+    ],
+  );
+});
+
+test('a command that only reads is looking around, whatever words it holds', () => {
+  const cases = [
+    // The two rows Cara's picture had wrong (2026-12-22).
+    ["B=/sys/fs; find $B -type d \\( -name 'a*' -o -name 'b*' \\) | while read d; do echo \"${d#$B} min=$(cat $d/memory.min)\"; done; cd /r && git log -3 --format='%h %s'; git merge-base --is-ancestor 783c4da HEAD && echo has-it; systemctl --user show x.service -p MemoryMin", 'Check the memory floor', 'explore'],
+    ['who-touches src/a.ts test/a.test.ts; git log -4 -- src/a.ts; sed -n 1,9p src/a.ts; wc -l src/a.ts', 'Check for overlapping work', 'explore'],
+    ['U=$(id -u); for p in /a /b; do echo "$p $(cat $p/x 2>&1)"; done; grep -rn mem /etc 2>/dev/null | head', 'Check whether it is there', 'explore'],
+    ['git merge-base HEAD main', '', 'explore'],
+    ['grep -rn "git commit" src | head', '', 'explore'],
+    ["rg 'npm test' docs", '', 'explore'],
+    ['gh pr view 12', '', 'explore'],
+    ['journalctl --user -u x', '', 'explore'],
+    ['citadel-db "select 1 > 0"', 'Check the rows', 'explore'],
+    ['jj st', 'Check what changed', 'explore'],
+    // One real change, save or run in it still counts.
+    ['git log -3; git merge topic', '', 'save'],
+    ['git diff && git commit -m "x"', '', 'save'],
+    ['git diff > out.patch', '', 'change'],
+    ['find . -name "*.tmp" -exec rm {} +', '', 'change'],
+    ['cat a.js; npm test', '', 'verify'],
+    ['systemctl --user restart x', '', 'verify'],
+    ['cat $(npm test)', '', 'verify'],
+    ['echo done', '', 'other'],
+  ];
+  for (const [command, description, phase] of cases) assert.equal(actionPhase(bash(command, description)), phase, `${command} / ${description}`);
+});
+
+test("the Taskmaster's tools that only read are not updates to other minions", () => {
+  for (const t of ['read_ticket', 'live_facts', 'list_tickets', 'search_minions', 'search_decisions', 'get_project_settings', 'job_status']) assert.equal(actionPhase({ name: `mcp__coordinator__${t}`, input: {} }), 'consult', t);
+  for (const t of ['create_ticket', 'message_ticket', 'update_ticket', 'close_ticket', 'ask_question']) assert.equal(actionPhase({ name: `mcp__coordinator__${t}`, input: {} }), 'coordinate', t);
+  assert.equal(workPhases([act({ name: 'mcp__coordinator__read_ticket', input: {} })])[0].text, 'Checked on minions');
 });
 
 test('a change phase names three files at most, then counts the rest', () => {

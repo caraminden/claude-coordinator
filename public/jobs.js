@@ -5,6 +5,7 @@
 // bar on the running one. The server's routes are in src/routes/jobs.ts; live views come as `machine_job` events.
 import { account, api, formatSize, h, sharedHref, pacificClock, pacificStamp, pacificZone, pacificMinutes } from './base.js';
 import { optimistic } from './ui/optimistic.js';
+import { toast } from './ui/status.js';
 
 /** @import { JobKindView, JobSettings, JobState, JobView } from './types/jobs.js' */
 /** @typedef {{ hash: string; name: string; allowed_by: string; at: number }} AllowedKind a standing go (src/db/machines.ts jobKinds) */
@@ -215,13 +216,13 @@ function body(v) {
   const facts = (...items) => h('div', { class: 'jc-facts' }, ...items.filter(Boolean));
   /** @param {string} text */
   const b = (text) => h('b', {}, text);
-  const goText = v.go === 'now' ? 'run now' : v.go === 'standing' ? 'always allowed' : v.go === 'builds' ? 'start when there is room' : 'run in job hours';
+  const goText = v.go === 'now' ? 'run now' : v.go === 'standing' ? 'always allowed' : 'run in job hours';
   if (v.state === 'needs-go') {
     out.push(h('p', { class: 'jc-why' }, v.when === 'now' ? `Asks to run now: ${v.reason}` : 'Asks to run in job hours'));
     out.push(h('p', { class: 'jc-why muted' }, `Asked ${pacific(v.created_at)} · limit ${limitText(v.limit_s)} · reads ${v.kind.reads.join(', ') || 'none of your folders'} · GPU ${v.kind.gpu ? 'on' : 'off'}, network ${v.kind.network ? 'on' : 'off'}`));
   } else if (v.state === 'queued' || v.state === 'starting') {
     out.push(h('p', { class: 'jc-why' }, v.state === 'starting' ? `Starting on ${v.machine}` : `Waiting: ${v.waits ?? 'next in line'}`));
-    out.push(h('p', { class: 'jc-why muted' }, `${v.go_by ? `${v.go_by}'s go` : 'Go'}: ${goText} · limit ${limitText(v.limit_s)}`));
+    out.push(h('p', { class: 'jc-why muted' }, `${v.go === 'builds' ? 'Starts when there is room' : `${v.go_by ? `${v.go_by}'s go` : 'Go'}: ${goText}`} · limit ${limitText(v.limit_s)}`));
   } else if (ACTIVE.includes(v.state)) {
     const run = elapsed(v);
     const pct = Math.min(100, (run / v.limit_s) * 100);
@@ -379,6 +380,7 @@ export function act(v, action) {
       known.set(v.id, out);
       redraw(v.id);
       for (const fn of listeners) fn(out);
+      if (action === 'run-now' && out.state === 'queued') toast(`Job #${v.id} can't start yet: ${out.waits ?? 'next in line'}`);
       return out;
     },
     undo: () => {

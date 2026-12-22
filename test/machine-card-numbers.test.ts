@@ -20,11 +20,11 @@ test('withMeter gives every row its meter, null when the PC has none', () => {
   assert.equal(withMeter([{ id: 5 }], undefined)[0].meter, null);
 });
 
-test('GET /api/machines and the live stream both send rows with their meter', { timeout: 60_000 }, async () => {
+test('GET /api/machines and the live stream both send rows with their meter', { timeout: 60_000 }, async (t) => {
   const srv = await bootServer();
   const ctl = new AbortController();
   try {
-    const stream = await fetch(`${srv.base}/api/stream`, { headers: { Cookie: srv.cookie, Accept: 'text/event-stream' }, signal: ctl.signal });
+    const stream = await fetch(`${srv.base}/api/stream`, { headers: { Cookie: srv.cookie, Accept: 'text/event-stream' }, signal: AbortSignal.any([ctl.signal, t.signal]) });
     const made = await srv.call('/api/machines', { name: 'metered-pc' });
     assert.equal(made.status, 201);
     let got = '';

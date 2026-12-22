@@ -53,7 +53,7 @@ test('the task is added for that person, left alone when it is already theirs an
       [
         `$env:CITADEL_AGENT_FILE = 'C:\\a\\machine-agent.mjs'; $env:CITADEL_PERSON_SID = '${SID}'`,
         // Windows' SID lookup and Task Scheduler, stood in for.
-        `function New-Object { $o = [pscustomobject]@{}; $o | Add-Member -PassThru ScriptMethod Translate { [pscustomobject]@{ Value = 'SAMS-PC\\sam' } } }`,
+        `function New-Object { param($Type, $Sid) $o = [pscustomobject]@{ sid = $Sid }; $o | Add-Member -PassThru ScriptMethod Translate { [pscustomobject]@{ Value = if ($this.sid -eq '${SID}') { 'SAMS-PC\\sam' } else { 'SAMS-PC\\someone-else' } } } }`,
         `function Task($name, $a, $user, $logon) { [pscustomobject]@{ TaskName = $name; Actions = @([pscustomobject]@{ Execute = 'node.exe'; Arguments = $a; WorkingDirectory = 'C:\\a' }); Principal = [pscustomobject]@{ UserId = $user; LogonType = $logon } } }`,
         `function Get-ScheduledTask { param($TaskName) if ($TaskName) { if ($c.old) { Task $TaskName $c.old.args $c.old.user $c.old.logon } } elseif ($c.logon) { Task 'agent' $c.logon 'sam' 'Interactive' } }`,
         `function New-ScheduledTaskAction { param($Execute, $Argument, $WorkingDirectory) $Argument }`,
@@ -69,6 +69,8 @@ test('the task is added for that person, left alone when it is already theirs an
     { encoding: 'utf8' },
   );
   assert.equal(r.status, 0, r.stderr);
+  // With no SID the script asks Windows who runs it, a .NET call that throws off Windows: only its text can be checked.
+  assert.match(BOOT_TASK_PS, /else \{ \[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name \}/);
   const added = ['added agent at boot', `agent at boot|SAMS-PC\\sam S4U Limited|${run} --boot`];
   assert.deepEqual(JSON.parse(r.stdout.trim()), {
     'no logon task': ['none', ''],

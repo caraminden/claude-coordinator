@@ -16,8 +16,10 @@ const NO_KIND = new Set(
 );
 const INTERPRETERS = /^(?:ba|z|fi|da)?sh$|^python[\d.]*$|^node$|^bun$|^deno$|^pwsh$/;
 const WORD = /^[a-z][a-z-]*$/;
-/** Subcommands with no kind: what reaches main is a person's OK each time, deletes too, and the rest run commands they are given. */
-const NO_KIND_SUB = /^gh pr merge$|^gh (?:api|alias|extension) |^git (?:push|send-pack|subtree|bisect|submodule|config|rebase|filter-branch|difftool|mergetool|clean)$| (?:delete|remove|rm|prune|purge)$/;
+/** The git subcommands with a kind: the rest can delete, rewrite, push or run what they are given. */
+const GIT = new Set(['fetch', 'pull', 'clone', 'add', 'commit']);
+/** Subcommands with no kind: what reaches main and deletes are a person's OK each time, and the rest run commands they are given. */
+const NO_KIND_SUB = /^gh pr merge$|^gh (?:api|alias|extension) |[ -](?:delete|remove|rm|prune|purge)(?:-|$)/;
 
 /** What an approval rule for Bash asks about, up to its first wildcard: '' asks about every command, null about none. */
 const rulePrefix = (rule: string) => (rule === 'Bash' ? '' : /^Bash\((.*)\)$/s.test(rule) ? rule.slice(5, -1).split(/:?\*/)[0].trim() : null);
@@ -47,13 +49,18 @@ export function kindOf(command: unknown, approvalRules: string, repoDir: string 
   } else if (name === 'gh') {
     if (!WORD.test(first) || !WORD.test(second)) return null;
     words = [program, first, second];
+  } else if (name === 'git') {
+    if (!GIT.has(first)) return null;
+    words = [program, first];
   } else if (WORD.test(first)) words = [program, first];
   // A flag, a quote or a wildcard first can hide which command it is (`git -C <dir> push`); a script by its path does one job.
-  else if (!program.includes('/') && (name === 'git' || (first && !/^[\w./][\w./:@=-]*$/.test(first)))) return null;
+  else if (!program.includes('/') && first && !/^[\w./][\w./:@=-]*$/.test(first)) return null;
   const kind = words.join(' ');
   if (NO_KIND_SUB.test(kind)) return null;
+  // A rule may name a repo's script by its path in the repo.
+  const named = [kind, kind.replaceAll(`${repoDir}/`, '')];
   const asks = lines(approvalRules).map(rulePrefix);
-  return asks.some((p) => p !== null && (!p || `${kind} `.startsWith(`${p} `) || p.startsWith(`${kind} `))) ? null : kind;
+  return asks.some((p) => p !== null && (!p || named.some((k) => `${k} `.startsWith(`${p} `) || p.startsWith(`${k} `)))) ? null : kind;
 }
 
 export interface AllowedKind {
@@ -110,11 +117,21 @@ export class TaskmasterCards {
   }
 
   /** Why a call gets no second card: the same one waits in the chat already, or its Approve is on its way. */
-  waiting(ticket: { id: number; project_id: number; kind: string; number: number | null }, call: CardCall | null): string | null {
+  private waiting(ticket: { id: number; project_id: number; kind: string; number: number | null }, call: CardCall | null): string | null {
     const same = call && this.late(ticket.id).find((k) => sameCall(k.call, call) && (!k.answer || this.untold(ticket.id, k.id)));
     if (!same) return null;
     if (same.answer) return `${same.answer.by} approved this exact call already, and the message that says so starts your next turn. It was not run. Make it again then, not in this turn.`;
     return `This exact call already waits on a person, on its card in this chat: ${this.href(ticket, same.id)}. It was not run. Carry on with anything that does not need it; an Approve wakes you to run it.`;
+  }
+
+  /**
+   * A call's answer without a new card. A card of its own comes before the saved kinds: an Allow always on a late card has
+   * a message on its way that runs the call, so allowing it here too would run it twice.
+   */
+  settled(ticket: { id: number; project_id: number; kind: string; number: number | null }, call: CardCall | null, kind: string | null): { refused: string } | { allowed: true } | null {
+    const refused = this.waiting(ticket, call);
+    if (refused) return { refused };
+    return kind && this.allows(ticket.project_id).some((a) => a.kind === kind) ? { allowed: true } : null;
   }
 
   /**

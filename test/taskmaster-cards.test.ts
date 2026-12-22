@@ -52,6 +52,9 @@ test('nothing that could carry another command has a kind', () => {
     'podman run x',
     'gh api graphql',
     'git config x',
+    'git branch -D old',
+    'git worktree add x',
+    'git merge x',
     "git 'push'",
     'git pus? origin',
     'git',
@@ -73,6 +76,10 @@ test("a merge or a push, and what the scheme's approval rules name, is a person'
   assert.equal(kindOf('/usr/bin/git push origin main', ''), null);
   assert.equal(kindOf('/usr/bin/gh release create v1', 'Bash(gh release:*)'), null);
   assert.equal(kindOf('gh repo delete a/b --yes', ''), null, 'a delete');
+  assert.equal(kindOf('gh release delete-asset v1 f', ''), null);
+  assert.equal(kindOf('gh project item-delete 1', ''), null);
+  assert.equal(kindOf('/srv/aura/tools/promote.sh x', 'Bash(tools/promote.sh:*)'), null, 'a rule by its path in the repo');
+  assert.equal(kindOf('python3 /srv/aura/tools/peek.py', 'Bash(python3 tools/peek.py)'), null);
   assert.equal(kindOf('gh release create v1', 'Bash(gh release:*)'), null);
   assert.equal(kindOf('gh release create v1', 'WebFetch\nBash(gh release create v2)'), null, 'a rule for one of its commands');
   assert.equal(kindOf('gh release create v1', 'Bash'), null, 'a rule for every command');

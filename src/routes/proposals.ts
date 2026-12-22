@@ -404,9 +404,9 @@ export const proposalRoutes: Route[] = [
       const always = taskmaster && tool === 'Bash' && !merge ? kindOf(input.command, project.approval_rules, project.repo_dir) : taskmaster ? null : undefined;
       const shown = merge ? { ...merge, pr } : undefined;
       if (taskmaster && !judged.verdict) {
-        if (always && runner.taskmasterCards.allows(project.id).some((a) => a.kind === always)) return json(res, 200, { allowed: true });
-        const refused = runner.taskmasterCards.waiting(ticket, callOf({ id: '', tool, input, merge: shown }, ticket.cwd));
-        if (refused) return json(res, 200, { refused });
+        // Before the saved kinds: an Allow always on a late card has a message on its way that runs the call.
+        const now = runner.taskmasterCards.settled(ticket, callOf({ id: '', tool, input, merge: shown }, ticket.cwd), always ?? null);
+        if (now) return json(res, 200, now);
       }
       const r = runner.approvals.ask(id, tool, input, ticket.cwd, cfg, rules, shown, target, retry, use, judged, always);
       return json(res, 'id' in r ? 201 : 200, r);

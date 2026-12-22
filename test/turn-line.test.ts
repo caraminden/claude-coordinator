@@ -1225,6 +1225,8 @@ const endedTurn = async (id: number) => {
   await idle(id);
   unend(id);
 };
+/** What a Taskmaster's call gets with no new card. */
+const settledCall = (id: number, kind: string | null = null) => JSON.stringify(runner.taskmasterCards.settled(store.getTicket(id)!, callOf({ id: '', tool: 'Bash', input: CALL }, root), kind));
 const usePass = (id: number, input: object = CALL) => runner.approvals.usePass(id, callOf({ id: '', tool: 'Bash', input }, root)!);
 
 test("within its hold a Taskmaster's card is waited on, and its answer goes to that turn", async () => {
@@ -1246,7 +1248,7 @@ test("past its hold a Taskmaster's turn goes on; the card outlives it, and an Ap
   const { id, card, before } = await lateCard();
   assert.ok(runner.isRunning(id), 'the turn is not ended');
   assert.equal(runner.view(store.getTicket(id)!).approvals, 0, 'and its row says working, not waiting');
-  assert.match(runner.taskmasterCards.waiting(store.getTicket(id)!, callOf({ id: '', tool: 'Bash', input: CALL }, root)) ?? '', /already waits/);
+  assert.match(settledCall(id), /already waits/);
   await endedTurn(id);
   assert.equal(runner.approvals.waiting(id), 1, 'still open');
   assert.equal(usePass(id), null, 'no pass before an answer');
@@ -1263,11 +1265,11 @@ test('an Approve mid-turn is told next, and its pass goes with the turn that was
   runner.approvals.decide(id, card, true, 'Josh');
   assert.equal(turnsOf(id).length, before);
   assert.equal(usePass(id), null, 'the turn still running was not told, so it cannot run it as well');
-  const waiting = () => runner.taskmasterCards.waiting(store.getTicket(id)!, callOf({ id: '', tool: 'Bash', input: CALL }, root));
-  assert.match(waiting() ?? '', /Josh approved this exact call already/);
+  runner.taskmasterCards.allow(store.getTicket(id)!.project_id, 'a kind', 'Josh');
+  assert.match(settledCall(id, 'a kind'), /Josh approved this exact call already/, 'nor as an always allowed kind');
   await endedTurn(id);
   await until('the next turn', () => turnsOf(id).length > before);
-  assert.equal(waiting(), null, 'the told turn may make it');
+  assert.equal(settledCall(id), 'null', 'the told turn may make it');
   await endedTurn(id);
   assert.equal(usePass(id), null);
 });

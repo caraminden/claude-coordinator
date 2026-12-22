@@ -88,9 +88,12 @@ cloudVm = require('node:child_process').spawnSync('sh', ['-c', 'test -f "$(dirna
 // citadel-db (#2539) runs from the pin: with no arguments, its usage.
 db = require('node:child_process').spawnSync('citadel-db', [], { encoding: 'utf8' });
 }
+// The box a Taskmaster's commands run in (#2834).
+const boxFile = args.includes('--settings') && require('node:path').join(require('node:path').dirname(args[args.indexOf('--settings') + 1]), 'box.json');
+const box = boxFile && require('node:fs').existsSync(boxFile) ? JSON.parse(readFileSync(boxFile, 'utf8')) : null;
 // The kit's skills as this turn sees them, read while its folder still exists (#1062).
 const kitSkills = args.includes('--plugin-dir') ? require('node:fs').readdirSync(require('node:path').join(args[args.indexOf('--plugin-dir') + 1], 'skills')) : null;
-writeFileSync(${JSON.stringify(join(root, 'turn'))}, JSON.stringify({ bin: process.argv[1], args, env: process.env, settings, system, message, mcp, heavy, wait, devCopy, ciFailures, cargo, kitSkills, replay: replay && { status: replay.status, stderr: replay.stderr }, where: where && { status: where.status, stdout: where.stdout }, cloudHelper: cloudHelper && { status: cloudHelper.status, stderr: cloudHelper.stderr }, cloudVm, db: db && { status: db.status, stderr: db.stderr } }));
+writeFileSync(${JSON.stringify(join(root, 'turn'))}, JSON.stringify({ bin: process.argv[1], args, env: process.env, settings, box, system, message, mcp, heavy, wait, devCopy, ciFailures, cargo, kitSkills, replay: replay && { status: replay.status, stderr: replay.stderr }, where: where && { status: where.status, stdout: where.stdout }, cloudHelper: cloudHelper && { status: cloudHelper.status, stderr: cloudHelper.stderr }, cloudVm, db: db && { status: db.status, stderr: db.stderr } }));
 const status = readFileSync(${JSON.stringify(join(root, 'mcp-status'))}, 'utf8');
 const role = process.env.COORDINATOR_ROLE;
 const initErrors = require('node:fs').existsSync(${JSON.stringify(join(root, 'init-errors'))}) ? JSON.parse(readFileSync(${JSON.stringify(join(root, 'init-errors'))}, 'utf8')) : {};
@@ -231,7 +234,7 @@ test("a scheme's off kit skills (#1062) are left out of its turns' kit copy and 
   assert.doesNotMatch(plain.system, /Kit skills turned off/);
 });
 
-test("a minion asks before merging through a GitHub MCP server, beside its scheme's approval rules; a Taskmaster doesn't", async () => {
+test("a minion asks before merging through a GitHub MCP server, beside its scheme's approval rules; so does a Taskmaster, whose box asks about nothing else (#2834)", async () => {
   const p = store.createProject(`Asks ${Math.random()}`, null);
   store.setProjectSettings(p.id, { approval_rules: 'Bash(gh pr merge:*)\nmcp__*__merge_pull_request' });
   const minion = await turn('ticket', 'connected', {}, undefined, p.id);
@@ -239,7 +242,7 @@ test("a minion asks before merging through a GitHub MCP server, beside its schem
   const plain = await turn('ticket', 'connected');
   assert.deepEqual(plain.settings.permissions.ask, ['mcp__*__merge_pull_request', 'mcp__*__enable_pr_auto_merge']);
   const tm = await turn('coordinator', 'connected', {}, undefined, p.id);
-  assert.equal(tm.settings.permissions.ask, undefined);
+  assert.deepEqual(tm.settings.permissions.ask, minion.settings.permissions.ask);
 });
 
 test("minion and Taskmaster turns both leave out unused built-in tools and the account's claude.ai skills and connectors", async () => {
@@ -271,21 +274,23 @@ test("a Taskmaster may search and fetch the web without a prompt nobody can answ
   assert.ok(!minion.args.includes('--allowedTools'));
 });
 
-test("only Citadel's own Taskmaster may read the live checkout, never write it, and every Taskmaster is told git -C, and what shows a card", async () => {
+test("only Citadel's own Taskmaster may read the live checkout, never write it, and every Taskmaster is told what its box refuses, and what shows a card", async () => {
   while (!store.getProject(GLOBAL_OWNER)) store.createProject(`P${Math.random()}`, null);
   const checkout = CHECKOUT;
   const own = await turn('coordinator', 'connected', {}, undefined, GLOBAL_OWNER);
   const addDirs = own.args.slice(own.args.indexOf('--add-dir') + 1);
   assert.ok(addDirs.includes(checkout));
   assert.ok(own.settings.permissions.deny.includes(`Edit(/${checkout}/**)`));
-  assert.ok(own.settings.permissions.allow.includes(`Bash(git -C ${checkout} log:*)`));
+  // Its commands read it in their box (#2834), which can't write it.
+  assert.ok(own.box.read.includes(checkout));
+  assert.ok(!own.box.write.some((d: string) => `${checkout}/`.startsWith(`${d}/`) || d.startsWith(`${checkout}/`)), own.box.write.join(' '));
   assert.ok(own.system.includes(`The live checkout, the code this server runs right now, is at ${checkout}`));
   for (const other of [await turn('coordinator', 'connected'), await turn('ticket', 'connected', {}, undefined, GLOBAL_OWNER)]) {
     assert.ok(!other.args.includes(checkout));
-    assert.ok(!JSON.stringify(other.settings.permissions).includes(checkout));
+    assert.ok(!JSON.stringify([other.settings.permissions, other.box]).includes(checkout));
     assert.doesNotMatch(other.system, /The live checkout, the code this server runs/);
   }
-  for (const tm of [own, await turn('coordinator', 'connected')]) assert.match(tm.system, /Read-only commands [^\n]*`git -C <folder> [^\n]*after one `cd <folder>`\. Anything else \(loops, [^\n]*shows people a card/);
+  for (const tm of [own, await turn('coordinator', 'connected')]) assert.match(tm.system, /Shell commands run without asking, [^\n]*in a box that writes only in your own folders [^\n]*the live checkout or another scheme fails [^\n]*`git push`, a pull request merge [^\n]*show people a card/);
 });
 
 test("minion and Taskmaster turns both keep the Read tool out of the logins and state.db by file; keys and the env file's folder are the tripwire's (#185, #485)", async () => {
@@ -331,6 +336,13 @@ test("a minion's thread server may stay silent as long as a card can wait; Claud
   assert.equal((await turn('coordinator', 'connected')).mcp.mcpServers.coordinator.timeout, undefined, 'a Taskmaster posts no cards');
 });
 
+/** A scheme whose turns can't make their temp folder: its Taskmaster gets no box (#2834), so its git rules, one per worktree, are back. */
+const noBox = (project: number) => {
+  const tmpRoot = runner.tmpRoot(project);
+  mkdirSync(dirname(tmpRoot), { recursive: true });
+  writeFileSync(tmpRoot, '');
+};
+
 test("a Taskmaster's settings travel as a file, so hundreds of worktrees stay under Linux's 128 KiB argument cap", async () => {
   // Citadel's Taskmaster stopped starting (spawn E2BIG) once ~90 worktrees put its inline --settings over 128 KiB.
   // Open minions' worktrees: only those get git rules (closed ones outgrew the 2 MiB settings cap).
@@ -341,16 +353,23 @@ test("a Taskmaster's settings travel as a file, so hundreds of worktrees stay un
     mkdirSync(wt, { recursive: true });
     store.setTicketDir(store.createTicket({ project_id: p.id, title: `M${i}`, permission_mode: 'bypassPermissions', created_by: 'Cara' }).id, wt, null);
   }
+  const rule = `Bash(git -C ${join(scheme, 'tickets', '300')} log:*)`;
+  noBox(p.id);
   const t = await turn('coordinator', 'connected', {}, join(scheme, 'repo'), p.id);
+  assert.equal(t.box, null);
   assert.deepEqual(t.events, []);
   for (const arg of t.args) assert.ok(Buffer.byteLength(arg) < 32 * 1024, `argument of ${Buffer.byteLength(arg)} bytes`);
-  assert.ok(t.settings.permissions.allow.includes(`Bash(git -C ${join(scheme, 'tickets', '300')} log:*)`));
+  assert.ok(t.settings.permissions.allow.includes(rule));
   assert.ok(t.settings.hooks.PreToolUse);
+  rmSync(runner.tmpRoot(p.id));
+  const boxed = await turn('coordinator', 'connected', {}, join(scheme, 'repo'), p.id);
+  assert.ok(boxed.box && !boxed.settings.permissions.allow.includes(rule), 'in its box it needs no rule per worktree');
 });
 
 test("a Taskmaster launch past Claude Code's 2 MiB settings cap doesn't start, and the chat says why with the counts (#661)", async () => {
   const p = store.createProject('Huge scheme', null);
   store.setProjectRepoDir(p.id, join(root, 'huge-repo'));
+  noBox(p.id);
   // Never made: the rules are built from the open minions' paths.
   for (let i = 0; i < 1000; i++) store.setTicketDir(store.createTicket({ project_id: p.id, title: `M${i}`, permission_mode: 'bypassPermissions', created_by: 'Cara' }).id, join(root, 'w'.repeat(100), String(i)), null);
   const tm = store.createTicket({ project_id: p.id, title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara', kind: 'coordinator' });

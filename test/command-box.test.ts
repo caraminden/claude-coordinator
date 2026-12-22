@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { boxResult, commandBox, goesOut, listSecrets } from '../src/command-box.ts';
+import { fakeSystemd } from './helpers.ts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'command-box-')));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -350,19 +351,18 @@ test("bash doesn't take Claude Code's socket for a remote login, whose start-up 
 });
 
 test('systemctl in the box says how a unit is, and nothing else', () => {
-  // `echo` in place of the real one, first on the PATH after the box's own tools: it says what it was asked.
   const dir = turn('units');
   const bin = join(root, 'units-bin');
-  mkdirSync(bin);
-  symlinkSync('/usr/bin/echo', join(bin, 'systemctl'));
+  const real = fakeSystemd(bin);
   const ask = (args: string) => spawnSync(launcher(dir), [`systemctl ${args}`], { cwd: own, encoding: 'utf8', env: { ...env, PATH: `${join(dir, 'pin/bin/box')}:${bin}:/usr/bin:/bin` } });
-  for (const [args, sent] of [
+  const sent = [
     ['--user status citadel -n 5 --no-pager', '--user status citadel --lines=5 --no-pager'],
     ["--user list-units 'coordinator-*' --all", '--user list-units coordinator-* --all'],
     ['--user show -p ActiveState,SubState x.service', '--user show --property=ActiveState,SubState x.service'],
-  ]) {
+  ];
+  for (const [args] of sent) {
     const r = ask(args);
-    assert.deepEqual([r.status, r.stdout], [0, `${sent}\n`], r.stderr);
+    assert.deepEqual([r.status, /ActiveState=inactive/.test(r.stdout)], [0, args.includes(' show ')], r.stderr);
   }
   assert.equal(ask('--user status x | true').stderr, '');
   for (const args of [
@@ -383,4 +383,6 @@ test('systemctl in the box says how a unit is, and nothing else', () => {
     const r = ask(args);
     assert.ok(r.status === 1 && !r.stdout, `${args}: ${r.stdout}`);
   }
+  // What reached the real one: the piped status too, none of the refused.
+  assert.deepEqual(real.calls(), [...sent.map(([, call]) => call), '--user status x']);
 });

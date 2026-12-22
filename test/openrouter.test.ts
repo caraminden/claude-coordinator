@@ -203,7 +203,7 @@ test('OpenRouter refusing the key marks it failed; its own limit reads as the ca
   assert.equal(or.connected(cara.id), true);
 
   ({ or, ctx } = await setup({ answer: { '/images': () => Response.json({ error: { message: 'Slow down' } }, { status: 429 }) } }));
-  await assert.rejects(or.tool('generate_image', { prompt: 'x', out: 'x.png', resolution: '1K' }, ctx), (e: HttpError) => e.status === 429);
+  await assert.rejects(or.tool('generate_image', { prompt: 'x', out: 'x.png', resolution: '1K' }, ctx), (e: HttpError) => e.status === 429 && mediaCode(e) === 'failed');
   assert.deepEqual(
     rows().map((r) => [r.status, r.cost_usd]),
     [['failed', 0]],

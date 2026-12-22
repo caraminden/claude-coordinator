@@ -412,10 +412,10 @@ test('every tag shape gives a Topic header a push service takes (RFC 8030: at mo
   const keys = loadVapidKeys(root);
   const topic = async (tag: string) => {
     let header = '';
-    const fakeFetch = (async (_url: string, init: { headers: Record<string, string> }) => {
-      header = init.headers.Topic;
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      header = new Headers(init?.headers).get('Topic') ?? '';
       return new Response('', { status: 201 });
-    }) as unknown as typeof fetch;
+    };
     await postPush(sub, { title: 't', body: 'b', tag, url: '/c/' }, keys, 'https://app.example', fakeFetch);
     return header;
   };

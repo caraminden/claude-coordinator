@@ -12,7 +12,10 @@ Part of `citadel:subagents`, opened by name from its SKILL.md.
 - The high-risk reviewer is Opus at high, not Fable: on 8 past high-risk diffs Opus caught 10 of
   18 real medium-or-high findings and Fable 11, each missing some the other caught, for $1.02 a
   run against $1.46 (#950, 2026-11-17, `reports/highrisk-review-ab-2026-11.md` in the shared folder).
-  The checker stays on Fable: it wasn't tested.
+- The finding-checker is Opus on high-risk changes too: on 57 blind findings from those 8 diffs, Opus 5.6
+  medium kept all 18 real ones and Fable 5.2 medium 16, both threw out all 15 planted false ones, for
+  $0.37 a run against $0.83. A build's final review stays on Fable: those diffs were 90 to 500 lines and
+  a build is about 5,000, so it wasn't tested (#2767, 2026-12-21, `reports/opus-5-6-vs-fable-reviews-2026-12.md`).
 - Turn count beats token price: the cheapest model took 2 to 3 times the turns on multi-step work
   in obra/superpowers' subagent-driven-development. Use `haiku` only when the brief holds
   everything the Grunt needs.

@@ -89,8 +89,8 @@ checks it (the lenses' "Fix proofs"), and the base check in
 - **Fresh eyes:** any feature (the minion's `type`, or the kind the brief names), even with the pre-ship review off: the reference says which are small enough to skip.
 
 
-**Deep only:** start a `citadel:finding-checker` Grunt, again with `run_in_background: false` (its pinned Opus at medium; on a high-risk change set `model: fable`, `effort: medium` on the call: dropping a
-real finding in risky code is the expensive miss), briefed with the Grunt line, the same branch
+**Deep only:** start a `citadel:finding-checker` Grunt, again with `run_in_background: false` (its pinned Opus at medium, on a
+high-risk change too), briefed with the Grunt line, the same branch
 and worktree, and the numbered Must and Should findings, without the reviewer's reasoning (and
 without the lessons: it judges from the code alone). It returns `N: CONFIRMED|REFUTED: <evidence>`,
 each REFUTED line with a kind and a why. Drop what it refutes, and record the refutes in the same

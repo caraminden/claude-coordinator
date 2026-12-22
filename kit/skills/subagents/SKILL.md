@@ -40,7 +40,6 @@ scheme with Fable off gets them without Fable):
 | `citadel:reviewer` on a high-risk change | opus | high |
 | `citadel:reviewer` on a build's final review | fable | medium |
 | `citadel:finding-checker` | opus | medium |
-| `citadel:finding-checker` on a high-risk change | fable | medium |
 | `citadel:investigator` | sonnet | medium |
 | `citadel:scout` | sonnet | medium |
 | `citadel:fresh-eyes` | opus | high |
@@ -49,8 +48,8 @@ scheme with Fable off gets them without Fable):
 | `citadel:critic` | from the rubric | from the rubric |
 
 - A call's `model` takes an alias (`sonnet`, `opus`, `haiku`, `fable`), and a call's `model` and
-  `effort` beat the definition's: a high-risk review passes `opus` and `high` to the reviewer
-  and `fable` and `medium` to the finding-checker, over their own pins. The `citadel:critic` gets
+  `effort` beat the definition's: a high-risk review passes `opus` and `high` to the reviewer,
+  over its own pin. The `citadel:critic` gets
   both from its rubric (`citadel:critique`).
 - Effort left unset (where the hook doesn't fill it from a row) is an accident either way: a Grunt on the session's model runs at the
   session's level (high), and one on any other model at that model's default, medium. Nothing

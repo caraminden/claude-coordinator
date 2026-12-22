@@ -1124,9 +1124,9 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // Saved secrets (#838): CITADEL_SECRET_<NAME>, and CITADEL_SECRET_NAMES listing them.
   if (facts.env.secrets) env = { ...env, ...facts.env.secrets };
   // Grunts on a Fable turn default to Opus, not Fable (#705, Cara 2026-11-14: "No Fable for helper Grunts"):
-  // general-purpose Grunts were most of a week's $691 of Fable Grunts. An Agent call's own `model` (self-review's
-  // `fable` finding-checkers and build reviewers) and an agent definition's `model:`, `inherit` included, still win.
-  // Not CLAUDE_CODE_SUBAGENT_MODEL_FORCE: that would drop the explicit `fable` on a high-risk review too.
+  // general-purpose Grunts were most of a week's $691 of Fable Grunts. An Agent call's own `model` (a build's
+  // final review on `fable`) and an agent definition's `model:`, `inherit` included, still win.
+  // Not CLAUDE_CODE_SUBAGENT_MODEL_FORCE: that would drop the explicit `fable` on a build's final review too.
   // A backstop now (#947): the kit's grunt-model hook sends back Agent calls with no model, so few Grunts reach it.
   if (model && /fable/i.test(model)) env.CLAUDE_CODE_SUBAGENT_MODEL = OPUS_MODEL;
   // The `opus` alias (#2763): Claude Code 2.1.347 still reads it as Opus 5.5, so a Grunt's `model: opus` (high-risk reviews,

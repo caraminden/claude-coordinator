@@ -11,9 +11,10 @@
 // its slot is free and asks place() again each minute meanwhile. --here, light and priority jobs never ask.
 // Pure but for BuildPlacer's reads.
 import { HEAVY_SIZES } from './heavy-place.ts';
-import { type MachineBalancer, rank } from './machine-balancer.ts';
+import { rank } from './machine-rank.ts';
 import type { BuildKind } from './machine-jobs.ts';
-import { POOL, type PcUse } from './runner-pool.ts';
+import type { PcUse } from './runner-pool.ts';
+import { fitsIn, type FreeOn } from './scheduler.ts';
 
 export const HEAVY_KINDS = ['apk', 'cargo', 'suite', 'other'] as const;
 export type HeavyKind = (typeof HEAVY_KINDS)[number];
@@ -70,19 +71,20 @@ export function buildRecipe(o: { kind: HeavyKind; image: string; size: number; d
 
 export const isHeavyKind = (v: unknown): v is HeavyKind => typeof v === 'string' && (HEAVY_KINDS as readonly string[]).includes(v);
 
-/** A machine that may take the job, as placing sees it: its owner's order and its free threads now. */
-export interface Spot {
+/** A machine that may take the job, as placing sees it: its owner's order and its room now, as the scheduler counts it. */
+export interface Spot extends FreeOn {
   id: number;
   name: string;
   priority: number | null;
-  /** Threads free there now, after its plan (ships, CI waiting, turns, heavy jobs held). */
-  free: number;
 }
 
-/** The machines that may take a job of `size` threads, best first; empty: perigee's line (take B). */
+/**
+ * The machines that may take a job of `size` threads, best first; empty: perigee's line (take B). One bigger than the
+ * share of a PC new jobs may use still goes there while it is quiet, never to a PC with fewer threads than it needs.
+ */
 export function place<T extends Spot>(size: number, spots: readonly T[], warm: number | null = null): T[] {
   return rank(
-    spots.filter((s) => s.free >= size),
+    spots.filter((s) => size <= s.threads && fitsIn(s, size)),
     { warm },
   );
 }
@@ -92,8 +94,8 @@ export interface PlaceDeps {
   machines: () => { id: number; name: string; priority: number | null }[];
   /** Its Builds role is on, lent to this scheme, and its last Set up is green for the images this release ships. */
   builds: (machineId: number, projectId: number) => boolean;
-  /** Threads free there now for a build (the balancer's, under the Builds role's threads cap), or null where it has no say yet. */
-  free: (machineId: number) => number | null;
+  /** The room there now for a build (SchedGate.free, less the builds queued there), or null where its threads aren't known yet. */
+  free: (machineId: number) => FreeOn | null;
   /** The machine that last ran this scheme's container job of this kind, for the warm tie-break. */
   warm: (projectId: number, kind: HeavyKind) => number | null;
 }
@@ -117,7 +119,7 @@ export class BuildPlacer {
     const spots = this.d.machines().flatMap((m) => {
       if (!this.d.builds(m.id, ask.projectId)) return [];
       const free = this.d.free(m.id);
-      return free === null ? [] : [{ ...m, free }];
+      return free === null ? [] : [{ ...m, ...free }];
     });
     return place(size, spots, this.d.warm(ask.projectId, ask.kind));
   }
@@ -135,35 +137,17 @@ export function buildsReady(setup: Record<string, unknown> | null, shipped: Reco
 }
 
 /**
- * The whole PC's say on a build there (#2333; Cara, 2026-11-28, "Hold builds for the fix"): the balancer's room counts
- * no one's own use of the PC, so a build also waits as the runner pool's jobs do.
+ * What holds a build on a PC besides room, which is the scheduler's (src/sched-gate.ts; #2333, Cara, 2026-11-28, "Hold
+ * builds for the fix"): its owner, and a reading too old to count room by.
  */
 export interface BuildPc {
   /** Its owner's pause or busy spell, in offWords' words; null: neither. */
   off: string | null;
-  /** The whole PC's CPU (src/ci-load.ts pcThreads); null: no fresh reading, so nothing starts; left out: no runner agent there to measure it, so the balancer's room stands. */
+  /** The whole PC's CPU (src/ci-load.ts pcThreads); null: no fresh reading; left out: no runner agent there to measure it. */
   use?: PcUse | null;
-  /** The share of the PC new jobs stay under: busyShare's while its owner is busy; left out, POOL.pcShare. */
+  /** The share of the PC new jobs stay under: busyShare's while its owner is busy; left out, it isn't busy. */
   share?: number;
-  /** Threads of the builds started there too lately for a reading to show them (POOL.unseenMs). */
-  unseen: number;
 }
 
-/**
- * May a heavy job start on a machine now (the balancer's ask()), a build also kept under its Builds role's threads
- * `cap`: place() only read the room, and two jobs placed at once must not both start past it. A build bigger than the
- * cap starts when no other build runs there, so it never waits for ever. A build waits too while its owner paused the
- * PC or is short of memory, and while the whole PC, with it added, would pass POOL.pcShare of its threads (BUSY.ciShare
- * while its owner is otherwise busy; one bigger than that share counts as the share, so it still starts on a quiet PC).
- */
-export function buildRoom(balancer: Pick<MachineBalancer, 'ask' | 'holding'>, machineId: number, job: { key: string; label: string; size: number; first?: boolean }, cap: number | null, pc?: BuildPc): 'start' | 'late' | 'wait' {
-  if (pc) {
-    // Busy with no reading to narrow the room by (no runner agent there): it steps back, as every busy spell once did.
-    if (pc.off !== null || pc.use === null || (pc.share !== undefined && !pc.use)) return 'wait';
-    const most = pc.use ? Math.floor(pc.use.threads * (pc.share ?? POOL.pcShare)) : null;
-    if (pc.use && most !== null && Math.round(pc.use.used) + pc.unseen + Math.min(job.size, most) > most) return 'wait';
-  }
-  const held = cap === null || !job.key.startsWith('build:') ? 0 : balancer.holding(machineId, 'build:');
-  if (cap !== null && held > 0 && held + job.size > cap) return 'wait';
-  return balancer.ask(machineId, job);
-}
+/** Whether a build waits there whatever the room: paused or short of memory, no fresh reading, or its owner is busy with no reading to narrow the room by. */
+export const buildHeld = (pc: BuildPc): boolean => pc.off !== null || pc.use === null || (pc.share !== undefined && !pc.use);

@@ -16,7 +16,7 @@
 import type { BookRow, SchedJob, SchedKind } from './books.ts';
 import type { FitJob, FitPlace, FitRunning } from './job-profile.ts';
 import { type GuestVm, guestsOf } from './pool-fit.ts';
-import { type Answer, type Ask, type Place, place, SCHED } from './scheduler.ts';
+import { type Answer, type Ask, type FreeOn, freeOn, type Place, place, SCHED } from './scheduler.ts';
 import { placeOf, type WatchPlace } from './sched-watch.ts';
 
 /** One placer's start on a machine, asked of the gate. */
@@ -103,11 +103,7 @@ export class SchedGate {
     const now = this.d.now();
     const rows = this.d.open();
     const byId = new Map(rows.map((r) => [id(r.kind, r.key), r]));
-    for (const [k, l] of this.leases) {
-      const r = byId.get(k);
-      // The books have it running there (its row books it now), or ended (no open row: the gate books one as it leases), or it never started in time: the lease is done.
-      if (now - l.at >= SCHED.leaseMs || !r || (r.started_at !== null && placeOf(r) === l.place)) this.leases.delete(k);
-    }
+    this.sweepLeases(now, byId);
     for (const [k] of this.said) if (!byId.has(k)) this.said.delete(k);
     this.sweepOwners(now, byId);
     const places = this.board(now, rows, new Set(asks.map((a) => id(a.kind, a.key))), model || undefined);
@@ -154,6 +150,14 @@ export class SchedGate {
     }
     if (books.length) this.d.book(books);
     return out;
+  }
+
+  /** Drops the leases that are done: the books have it running there (its row books it now), or ended (no open row: the gate books one as it leases), or it never started in time. */
+  private sweepLeases(now: number, byId: ReadonlyMap<string, SchedJob>) {
+    for (const [k, l] of this.leases) {
+      const r = byId.get(k);
+      if (now - l.at >= SCHED.leaseMs || !r || (r.started_at !== null && placeOf(r) === l.place)) this.leases.delete(k);
+    }
   }
 
   /** Drops the owners' claims whose turn started or ended, or that weren't asked again in SCHED.ownerHoldMs. */
@@ -216,6 +220,14 @@ export class SchedGate {
     return place({ asks: [ask], places: this.board(now, rows, new Set([id(ask.kind, ask.key)])), now })[0]!;
   }
 
+  /** A machine's room for one more job of a kind now, every job booked there counted; null: no such place, or it hasn't said its threads. Books nothing. */
+  free(machine: number, kind: SchedKind): FreeOn | null {
+    const now = this.d.now();
+    const rows = this.d.open();
+    this.sweepLeases(now, new Map(rows.map((r) => [id(r.kind, r.key), r])));
+    return freeOn(this.board(now, rows, new Set()), `m${machine}`, kind);
+  }
+
   /**
    * A machine job's start (src/machine-jobs.ts room(): its key `build:<id>` or `gpu:<id>`): booked, or false to wait. Its
    * books key is the job's id, for either kind.
@@ -224,7 +236,7 @@ export class SchedGate {
     if (!mj) return false;
     const build = job.key.startsWith('build:');
     const key = String(mj.id);
-    // A build over the machine's builds cap starts there only alone (src/heavy-builds.ts buildRoom): it books the cap, or the scheduler refuses it forever.
+    // A build over the machine's builds cap starts there only alone: it books the cap, or the scheduler refuses it forever.
     const most = build ? this.d.places().find((p) => p.id === `m${machine}`)?.takes.build?.threads : undefined;
     const size = most ? Math.min(job.size, most) : job.size;
     return this.ask([{ kind: build ? 'build' : 'gpu', key, machine, scheme: mj.project_id, size, since: mj.created_at, first: !!job.first, needs: build ? {} : { gpu: true }, seq: mj.id }]).get(key) === null;

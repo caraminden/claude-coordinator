@@ -53,10 +53,9 @@ export interface HeavyNowJob {
   waiting: string | null;
 }
 
-/** What each lent PC has booked, and the turns waiting with the scheduler's reason (src/booked-now.ts). */
+/** What each lent PC has booked (src/booked-now.ts). */
 export interface BookedNow {
   machines: { id: number; name: string; threads: number | null; booked: number; measured: number | null; turns: number; jobs: { scheme: string; what: string; threads: number; starting: boolean }[] }[];
-  waiting: { scheme: string; who: string; why: string; since: number }[];
 }
 
 export interface HeavyNow {

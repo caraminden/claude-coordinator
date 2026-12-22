@@ -28,6 +28,11 @@ shared folder. Widens ADR 0045 (one runner pool) from CI jobs to every kind of j
   3. The per-machine switch: "Delete once 84 explained" (the card said it turns the scheduler on for every machine,
      other people's too).
   4. GitHub and cloud (`sched-outside`): "Keep it off for now".
+- Cara, 2026-12-21, ~5:52 PM PST, on #2709's card after two weeks of watching perigee:
+  1. Perigee's builds (`sched-perigee`): "Leave it off for now".
+  2. The old counts: "Ship them now" (the card said: "Only the scheduler counts room on PCs; the Workers tile's turn
+     line becomes a Jobs link. Unwatched for PC builds. Deletes live placement code."). This replaces this ADR's own
+     rule that they go only once `sched-perigee` is on.
 
 ## Decision
 
@@ -67,16 +72,19 @@ shared folder. Widens ADR 0045 (one runner pool) from CI jobs to every kind of j
   threads; builds and CI there keep the room rule. A quick-lane turn in its first minutes is beside that count.
 - **A build is judged where its turn runs.** A build's ask names its turn's place, so the watcher no longer sends a
   perigee build to a PC.
+- **Only the scheduler counts room on PCs (Dec 21).** The per-machine balancer (`src/machine-balancer.ts`) and the
+  builds lane's own room maths are deleted. A PC's builds, GPU jobs and Windows test runs, and where citadel-heavy sends
+  a build, all read the scheduler's count (`SchedGate.free`, `machineJob`). The builds lane keeps only its owner's holds
+  (`buildHeld`). A Windows test run still starts late after 30 minutes, since its checkout is on that one PC. The
+  Workers tile links to the Jobs page in place of its waiting turns.
 - **Saved rows stay.** No setting, switch or machine row is rewritten (spec section 11).
 
 ## Not yet
 
-- `sched-perigee` (builds and the turn line on perigee) stays off until a day of watching shows the watcher agrees with
-  the builds lane now that builds name their place. Then the builds lane's room maths, the balancer's build counts,
-  the turn line's own size and the Workers tile's turn line can go, and `COST.turn` leaves the turn line. `sched-outside`
-  stays off (Cara's pick 4).
-- The CI page's runner pool shows a count and a link to the Jobs page; the Workers tile keeps its turn line while
-  perigee's line still decides.
+- `sched-perigee` (perigee's builds) stays off (Cara, 2026-12-21). Since ship 2, all 86 of perigee's builds started at
+  once under the file slots, while the scheduler would have held 33 of them at the 80% line: switched on, they would
+  wait more. Perigee's builds keep citadel-heavy's slots, and its turns their turn line's count. `sched-outside` stays
+  off too (Cara, 2026-12-08, pick 4).
 - Deploys keep citadel-heavy's file locks on purpose: a deploy restarts the server it would ask. The ship script's
   checks, the CI fallback runner and apps' builds through citadel-heavy still take the file locks too, and count as
   builds on perigee; moving them onto the ask call needs citadel-heavy (a pipeline file) to ask without a minion's token.

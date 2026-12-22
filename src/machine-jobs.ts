@@ -5,7 +5,7 @@
 // job.start without a go for that job: its owner's click on its card, or a standing go for the recipe's exact hash,
 // which covers job hours only.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { HEAVY } from './machine-balancer.ts';
+import { HEAVY } from './heavy-place.ts';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -306,14 +306,10 @@ export interface JobDeps {
   placed?(job: MachineJob, stage: JobStage, view: JobView): void;
   /** Where a job's results go: the scheme's shared folder's jobs/<id>/ for a minion's, the app's DATA_DIR/jobs/<id>/ for a contraption's. */
   resultsDir(job: MachineJob): string | null;
-  /** The machine's balancer (Build 7 M6): may a job of this size start there now ('late': it waited 30 minutes and goes anyway). Left out, it may. */
-  room?(machineId: number, job: { key: string; label: string; size: number; first?: boolean }): 'start' | 'late' | 'wait';
-  /** None of the machine's jobs holds or waits for room but `keep`'s (its key, or null). */
-  freed?(machineId: number, keep: string | null): void;
-  /** A build job (H2's builds lane) ended or stopped waiting: its key's room is free (the balancer's done()). */
-  heavyDone?(key: string): void;
-  /** A build job the agent still runs holds its room again (the balancer's hold(), after a server restart). */
-  heavyHeld?(machineId: number, job: { key: string; label: string; size: number }): void;
+  /** Whether a job of this size may start there now: the scheduler booked its room (src/sched-gate.ts machineJob). Left out, it may. */
+  room?(machineId: number, job: { key: string; size: number; first?: boolean }): boolean;
+  /** A build job (H2's builds lane) ended or stopped waiting: its room is free, and the next one there may start. */
+  buildDone?(id: number, machineId: number): void;
   /** A build job may still start on its machine: its Builds role is on, lent to its scheme and set up green (the role's switch is its go). */
   buildsMay?(job: MachineJob): boolean;
   /** Which of its owner's manners hold a new GPU job back (src/owner-busy.ts heldWords: lending hours, battery, metered), or null; `runNow`: its owner's "Run now", which passes hours. Left out, none. A running job is never held by them. */
@@ -678,8 +674,8 @@ export class MachineJobs {
     this.changed(id);
     if (job.go === 'builds') {
       // citadel-heavy in the minion's turn reads how it ended, so nobody is woken; the machine's room is free again.
-      // The balancer's done() tells the server, which pumps the machine again for the next one.
-      this.d.heavyDone?.(`build:${id}`);
+      // The server hears of it and pumps the machine again for the next one.
+      this.d.buildDone?.(id, job.machine_id);
       return;
     }
     if (job.ticket_id !== null && !quiet) {
@@ -723,11 +719,9 @@ export class MachineJobs {
           .machineJobs({ machine: machineId, states: ['queued'] }, 1000)
           .reverse()
           .find((j) => j.go !== null && j.go !== 'builds' && (j.go === 'now' || open) && !this.d.held?.(machineId, j.go === 'now'));
-    const key = next && `gpu:${next.id}`;
-    this.d.freed?.(machineId, key ?? null);
     if (!next) return;
-    // A heavy job waits for its size to be free (Josh, 2026-11-25, "Its size to be free"); no new turn starts there meanwhile.
-    if (this.d.room?.(machineId, { key: key!, label: `GPU job ${next.id}`, size: HEAVY.gpu }) === 'wait') return;
+    // A heavy job waits for its size to be free (Josh, 2026-11-25, "Its size to be free").
+    if (this.d.room?.(machineId, { key: `gpu:${next.id}`, size: HEAVY.gpu }) === false) return;
     this.startJob(next);
   }
 
@@ -737,8 +731,8 @@ export class MachineJobs {
   }
 
   /**
-   * The builds lane (H2): build jobs start in the order they came (release APKs first), each once the balancer has its size free there (it
-   * holds no turn back past 30 minutes of waiting, as any heavy job). No job hours, no card: the Builds role's switch
+   * The builds lane (H2): build jobs start in the order they came (release APKs first), each once its size is
+   * free there. No job hours, no card: the Builds role's switch
    * is the go, checked again at the start.
    */
   private pumpBuilds(machineId: number) {
@@ -751,7 +745,7 @@ export class MachineJobs {
         this.ended(next.id, '');
         continue;
       }
-      if (this.d.room?.(machineId, { key: `build:${next.id}`, label: `${next.kind_name} build ${next.id}`, size: buildThreads(next), first: next.contraption_id !== null }) === 'wait') return;
+      if (this.d.room?.(machineId, { key: `build:${next.id}`, size: buildThreads(next), first: next.contraption_id !== null }) === false) return;
       this.startJob(next);
       // Not sent (the agent went): the rest wait for it to come back.
       if (this.store.getMachineJob(next.id)?.state === 'queued') return;
@@ -946,8 +940,6 @@ export class MachineJobs {
         if (!(ENDED as readonly string[]).includes(state as JobState)) this.d.send(m.id, { type: 'job.stop', id });
         continue;
       }
-      // A build still running there holds its threads again (the balancer's holds are lost on a server restart).
-      if (j.go === 'builds' && (j.state === 'running' || j.state === 'starting')) this.d.heavyHeld?.(m.id, { key: `build:${j.id}`, label: `${j.kind_name} build ${j.id}`, size: buildThreads(j) });
       // A stop asked while it was offline (stopJob and the limit set error), or a pause: tell it again.
       if (j.error && !(ENDED as readonly string[]).includes(state as JobState)) this.d.send(m.id, { type: 'job.stop', id });
       else if (j.state === 'paused' && (state === 'running' || state === 'starting')) this.d.send(m.id, { type: 'job.pause', id });

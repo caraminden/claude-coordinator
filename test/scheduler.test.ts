@@ -297,6 +297,12 @@ const turnOf = (person: number, key = `t${person}`, more: Partial<Ask> = {}): As
 const running = (n: number, person: number): Place['jobs'] => Array.from({ length: n }, () => ({ kind: 'turn' as const, size: 1, person }));
 const where = (out: Answer[]) => Object.fromEntries(out.map((a) => [a.ask.key, a.place ?? `${a.state}: ${a.why}`]));
 
+test("perigee's turns start up to its turn line's count, however full its threads are (Cara, 2026-12-08, \"Turn line's count decides\")", () => {
+  const full = { kind: 'ci' as const, size: 500 };
+  for (let n = 0; n < 8; n++) assert.deepEqual(where(place({ asks: [turnOf(2)], places: [perigee(8, [...running(n, 1), full])], now: NOW })), { t2: 'perigee' }, `${n} of 8 running`);
+  assert.deepEqual(where(place({ asks: [turnOf(2)], places: [perigee(8, [...running(8, 1), full])], now: NOW })), { t2: 'waiting: room on perigee: it runs 8 turns, the most it takes' });
+});
+
 test('a turn starts on perigee while it has clear room, and on its own PC once perigee fills or fills with other people', () => {
   // Clear room: perigee, even for a person with a PC.
   assert.deepEqual(where(place({ asks: [turnOf(1)], places: [perigee(8, running(2, 1)), desktop()], now: NOW })), { t1: 'perigee' });

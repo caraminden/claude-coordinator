@@ -29,7 +29,8 @@ import type { Store } from './db.ts';
 import type { PressureReading } from './pressure.ts';
 import { limitsOf, MACHINE_LIMITS, refuse, LIMIT_INFO, spillsAt, type LimitKey, type PoolBox, type PoolLimits, type SavedLimits } from './turn-limits.ts';
 import type { Block, MachineHost, MachinePlace } from './machine-pools.ts';
-import { COST, rank } from './machine-balancer.ts';
+import { rank } from './machine-rank.ts';
+import { SCHED } from './scheduler.ts';
 import { CLOUD_PLACE } from './cloud-pool.ts';
 import type { RetryKind } from './turn-outcome.ts';
 import type { WorkerWait } from './worker-wait.ts';
@@ -796,7 +797,7 @@ export class TurnLine {
     return this.host.pools?.home?.(ticketId, via) ?? null;
   }
 
-  /** The machines a turn may start on now, best first (src/machine-balancer.ts rank): its owner's order, then where it last ran, then the most room. */
+  /** The machines a turn may start on now, best first (src/machine-rank.ts): its owner's order, then where it last ran, then the most room. */
   private ranked(me: LineEntry, via = me.via): MachinePlace[] {
     const pools = this.host.pools;
     if (!pools || this.bound(me.ticket, me.via)) return [];
@@ -983,7 +984,7 @@ export class TurnLine {
       if (place > 0) this.warm.set(ticketId, place);
       else this.warm.delete(ticketId);
       const now = Date.now();
-      this.book({ key: g.key, ticket_id: ticketId, person_id: asks.person, rank: asks.rank, ...placeRow(place), asked_at: key ? null : since, started_at: key ? null : now, over: over ?? (lane && past ? 'lane' : past && !key ? 'over' : null), size: place === CLOUD_PLACE ? null : COST.turn });
+      this.book({ key: g.key, ticket_id: ticketId, person_id: asks.person, rank: asks.rank, ...placeRow(place), asked_at: key ? null : since, started_at: key ? null : now, over: over ?? (lane && past ? 'lane' : past && !key ? 'over' : null), size: place === CLOUD_PLACE ? null : SCHED.sizes.turn });
     }
     this.unlist(ticketId);
     this.roomWhy.delete(ticketId);

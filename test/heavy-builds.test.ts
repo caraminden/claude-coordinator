@@ -5,25 +5,40 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { BuildPlacer, type BuildPc, buildRoom, buildsReady, KIND_SIZE, place, SCRIPT } from '../src/heavy-builds.ts';
-import { balance, MachineBalancer } from '../src/machine-balancer.ts';
+import { BuildPlacer, buildHeld, buildsReady, KIND_SIZE, place, SCRIPT } from '../src/heavy-builds.ts';
+import type { SchedJob } from '../src/books.ts';
+import { SchedGate } from '../src/sched-gate.ts';
+import { SCHED } from '../src/scheduler.ts';
+import type { WatchPlace } from '../src/sched-watch.ts';
 import { type AgentJobMessage, type BuildKind, DEFAULT_SETTINGS, type JobKind, MachineJobs } from '../src/machine-jobs.ts';
 import { kindOf } from '../tools/heavy-builds.ts';
 import { tempRoot } from './helpers.ts';
 
 // H2: where a heavy job runs (place(), perigee last) and the Builds role's lane on a machine's job queue.
-const none = { workers: null, turnThreads: null, ciThreads: null };
 const NOW = Date.parse('2026-11-26T12:00:00Z');
 
-/** Cara's desktop (her order 1) and Josh's PC, 16 threads each, with `turns` minion turns running on each (3 threads a turn). */
-function two(turns: { cara: number; josh: number }, opts: { online?: number[]; cap?: number | null; warm?: number | null } = {}) {
-  const ids = { cara: 1, josh: 2 };
-  const balancer = new MachineBalancer({
-    machines: () => [1, 2],
-    input: (id) => ({ threads: 16, caps: none, ship: false, ciWaiting: 0, running: id === 1 ? turns.cara : turns.josh }),
-    changed() {},
-    now: () => NOW,
+/** The scheduler's gate over these PCs, its books in memory: a build it books runs until `end`. */
+function gateOver(places: () => WatchPlace[]) {
+  let now = NOW;
+  const rows: SchedJob[] = [];
+  const gate = new SchedGate({
+    places,
+    open: () => rows,
+    book: (rs) => {
+      for (const b of rs) if (!rows.some((r) => r.kind === b.kind && r.key === b.key)) rows.push({ kind: b.kind, key: b.key, machine_id: b.machine_id, place: 'machine', project_id: 1, person_id: null, size: b.size, started_at: null } as SchedJob);
+    },
+    now: () => now,
   });
+  const start = (machine: number, id: number, size = 8, kind = 'build') => gate.machineJob(machine, { key: `${kind}:${id}`, size }, { id, project_id: 1, created_at: now });
+  const end = (id: number) => (rows.splice(0, rows.length, ...rows.filter((r) => r.key !== String(id))), gate.release('build', String(id)));
+  return { gate, rows, start, end, tick: (ms: number) => (now += ms) };
+}
+const pcPlace = (id: number, o: Partial<WatchPlace> = {}): WatchPlace => ({ id: `m${id}`, type: 'machine', name: `pc${id}`, threads: 16, takes: { build: { schemes: 'all' }, gpu: { schemes: 'all', jobs: 1 } }, gpu: true, ...o });
+
+/** Cara's desktop (her order 1) and Josh's PC, 16 threads each (12 of them for Citadel, SCHED.share), with that many threads in use on each. */
+function two(used: { cara: number; josh: number }, opts: { online?: number[]; cap?: number; warm?: number | null } = {}) {
+  const build = { schemes: 'all' as const, ...(opts.cap === undefined ? {} : { threads: opts.cap }) };
+  const g = gateOver(() => [pcPlace(1, { measured: used.cara, takes: { build } }), pcPlace(2, { measured: used.josh, takes: { build } })]);
   const online = opts.online ?? [1, 2];
   const placer = new BuildPlacer({
     machines: () =>
@@ -32,19 +47,19 @@ function two(turns: { cara: number; josh: number }, opts: { online?: number[]; c
         { id: 2, name: "Josh's PC", priority: 1 },
       ].filter((m) => online.includes(m.id)),
     builds: () => true,
-    free: (id) => balancer.free(id, opts.cap ?? null, 'build:'),
+    free: (id) => g.gate.free(id, 'build'),
     warm: () => opts.warm ?? null,
   });
-  return { ids, balancer, placer, ask: (kind: 'cargo' | 'apk' = 'cargo') => placer.place({ projectId: 1, kind }).map((s) => s.name) };
+  return { ...g, placer, ask: (kind: 'cargo' | 'apk' = 'cargo') => placer.place({ projectId: 1, kind }).map((s) => s.name) };
 }
 
 test("Cara's desktop full and Josh's idle: a cargo job goes to Josh's", () => {
-  const { ask } = two({ cara: 4, josh: 0 });
+  const { ask } = two({ cara: 12, josh: 0 });
   assert.deepEqual(ask(), ["Josh's PC"]);
 });
 
 test("both full: nobody takes it, so it goes to perigee's line (an empty answer)", () => {
-  assert.deepEqual(two({ cara: 4, josh: 4 }).ask(), []);
+  assert.deepEqual(two({ cara: 12, josh: 12 }).ask(), []);
 });
 
 test("both away: nobody takes it, so it waits in perigee's line", () => {
@@ -52,35 +67,41 @@ test("both away: nobody takes it, so it waits in perigee's line", () => {
 });
 
 test('with room on both: the most room first at the same order, and a warm machine before more room', () => {
-  assert.deepEqual(two({ cara: 1, josh: 0 }).ask(), ["Josh's PC", "Cara's desktop"]);
-  assert.deepEqual(two({ cara: 1, josh: 0 }, { warm: 1 }).ask(), ["Cara's desktop", "Josh's PC"]);
+  assert.deepEqual(two({ cara: 3, josh: 0 }).ask(), ["Josh's PC", "Cara's desktop"]);
+  assert.deepEqual(two({ cara: 3, josh: 0 }, { warm: 1 }).ask(), ["Cara's desktop", "Josh's PC"]);
 });
 
-test("the Builds role's threads cap counts its own builds there, held or waiting", () => {
-  const { balancer, ask } = two({ cara: 0, josh: 4 }, { cap: 10 });
+test("the Builds role's threads cap counts its own builds there, booked or running", () => {
+  const { gate, rows, start, end, ask } = two({ cara: 0, josh: 12 }, { cap: 10 });
   assert.deepEqual(ask(), ["Cara's desktop"]);
-  assert.equal(balancer.ask(1, { key: 'build:7', label: 'cargo build 7', size: 8 }), 'start');
-  assert.equal(balancer.free(1, 10, 'build:'), 2, 'the cap less the build it holds');
+  assert.equal(start(1, 7), true);
+  assert.equal(gate.free(1, 'build')!.free, 2, 'the cap less the build booked');
   assert.deepEqual(ask(), [], 'no room left under the cap for another cargo job');
-  balancer.done('build:7');
+  rows[0].started_at = NOW;
+  assert.equal(gate.free(1, 'build')!.free, 2, 'running, it counts once: its booking gives way to its row');
+  end(7);
   assert.deepEqual(ask(), ["Cara's desktop"]);
 });
 
 test('place() keeps only machines with room for the whole job, best first', () => {
   const spots = [
-    { id: 1, name: 'a', priority: 2, free: 20 },
-    { id: 2, name: 'b', priority: 1, free: 7 },
-    { id: 3, name: 'c', priority: 1, free: 9 },
+    { id: 1, name: 'a', priority: 2, free: 20, most: 25, threads: 32 },
+    { id: 2, name: 'b', priority: 1, free: 7, most: 25, threads: 32 },
+    { id: 3, name: 'c', priority: 1, free: 9, most: 25, threads: 32 },
   ];
   assert.deepEqual(
     place(8, spots).map((s) => s.name),
     ['c', 'a'],
   );
   assert.equal(KIND_SIZE.cargo, 8);
+  const small = (free: number, threads: number) => [{ id: 4, name: 'd', priority: 1, free, most: Math.floor(threads * SCHED.share), threads }];
+  assert.equal(place(8, small(6, 8)).length, 1, 'a quiet 8-thread PC takes an 8-thread build, over the share new jobs may use');
+  assert.equal(place(8, small(5, 8)).length, 0, 'only while it is quiet');
+  assert.equal(place(8, small(3, 4)).length, 0, 'a PC with fewer threads than it needs never does');
 });
 
 test('a machine whose Builds role is off, not lent or not set up is never placed on', () => {
-  const placer = new BuildPlacer({ machines: () => [{ id: 1, name: 'x', priority: null }], builds: () => false, free: () => 16, warm: () => null });
+  const placer = new BuildPlacer({ machines: () => [{ id: 1, name: 'x', priority: null }], builds: () => false, free: () => ({ free: 16, most: 16, threads: 20 }), warm: () => null });
   assert.deepEqual(placer.place({ projectId: 1, kind: 'apk' }), []);
   assert.equal(placer.buildsMay(1, 1), false);
 });
@@ -104,7 +125,7 @@ test("a command's kind is its first word past env settings and wrappers", () => 
   assert.equal(kindOf(['citadel-test', 'test/x.test.ts']), null, "Citadel's own tools aren't in a build image");
 });
 
-// The lane on a machine's job queue: no go card, its room from the balancer, apart from the one GPU slot.
+// The lane on a machine's job queue: no go card, its room from the scheduler, apart from the one GPU slot.
 const tmp = tempRoot('heavy-builds');
 const stores: Store[] = [];
 after(async () => {
@@ -112,7 +133,7 @@ after(async () => {
   await tmp.teardown();
 });
 let n = 0;
-function world(opts: { room?: 'start' | 'wait'; may?: boolean } = {}) {
+function world(opts: { room?: boolean; may?: boolean } = {}) {
   const dir = tmp.path(`w${n++}`);
   mkdirSync(dir);
   const store = new Store(join(dir, 'coordinator.db'));
@@ -124,9 +145,8 @@ function world(opts: { room?: 'start' | 'wait'; may?: boolean } = {}) {
   const woke: string[] = [];
   const cards: object[] = [];
   const asked: string[] = [];
-  const done: string[] = [];
-  const held: string[] = [];
-  const state = { room: opts.room ?? 'start', may: opts.may ?? true };
+  const done: number[] = [];
+  const state = { room: opts.room ?? true, may: opts.may ?? true };
   const jobs = new MachineJobs({
     store,
     send: (_m, msg) => (sent.push(msg), true),
@@ -138,8 +158,7 @@ function world(opts: { room?: 'start' | 'wait'; may?: boolean } = {}) {
     note() {},
     resultsDir: (j) => join(dir, 'jobs', String(j.id)),
     room: (_id, job) => (asked.push(job.key), state.room),
-    heavyDone: (key) => void done.push(key),
-    heavyHeld: (_id, job) => void held.push(job.key),
+    buildDone: (id) => void done.push(id),
     buildsMay: () => state.may,
     now: () => NOW,
   });
@@ -160,10 +179,10 @@ function world(opts: { room?: 'start' | 'wait'; may?: boolean } = {}) {
     lane: 'builds',
   };
   const build = () => jobs.queueBuild({ machine: m(), projectId: p.id, ticketId: ticket, askedBy: '#1 asker', kind, inputs: [{ name: 'snapshot.tgz', size: 1, sha256: 'b'.repeat(64), path: join(dir, 'snapshot.tgz') }], limitS: 7200, reason: 'cargo build' }).id;
-  return { store, jobs, sent, woke, cards, asked, done, held, state, m, build, box, p, ticket, owner };
+  return { store, jobs, sent, woke, cards, asked, done, state, m, build, box, p, ticket, owner };
 }
 
-test('a build starts once its machine has room for it, with no go card, and says done to the balancer when it ends', () => {
+test('a build starts once its machine has room for it, with no go card, and says so when it ends', () => {
   const w = world();
   const id = w.build();
   assert.deepEqual(w.asked, [`build:${id}`]);
@@ -174,22 +193,22 @@ test('a build starts once its machine has room for it, with no go card, and says
   assert.equal(w.store.getMachineJob(id)!.state, 'starting');
   w.jobs.report(w.m(), { id, state: 'running', run_s: 0 });
   w.jobs.report(w.m(), { id, state: 'done', run_s: 5, exit_code: 0 });
-  assert.deepEqual(w.done, [`build:${id}`]);
+  assert.deepEqual(w.done, [id]);
   assert.equal(w.woke.length, 0, 'citadel-heavy follows it itself: no wake');
 });
 
-test('a build waits queued while its machine has no room, and starts when the balancer has some', () => {
-  const w = world({ room: 'wait' });
+test('a build waits queued while its machine has no room, and starts when it has some', () => {
+  const w = world({ room: false });
   const id = w.build();
   assert.equal(w.store.getMachineJob(id)!.state, 'queued');
   assert.equal(w.jobs.view(w.store.getMachineJob(id)!).waits, 'waiting for room');
-  w.state.room = 'start';
+  w.state.room = true;
   w.jobs.pump(w.box);
   assert.equal(w.store.getMachineJob(id)!.state, 'starting');
 });
 
 test('a build whose machine switched its Builds role off is refused, not started', () => {
-  const w = world({ room: 'wait' });
+  const w = world({ room: false });
   const id = w.build();
   w.state.may = false;
   w.jobs.pump(w.box);
@@ -198,16 +217,15 @@ test('a build whose machine switched its Builds role off is refused, not started
 });
 
 test("two builds placed at once don't both start past the Builds role's threads cap, and one bigger than the cap still starts alone", () => {
-  const { balancer } = two({ cara: 0, josh: 0 });
-  const job = (id: number, size = 8) => ({ key: `build:${id}`, label: `cargo build ${id}`, size });
-  assert.equal(buildRoom(balancer, 1, job(1), 10), 'start');
-  assert.equal(buildRoom(balancer, 1, job(2), 10), 'wait', '8 + 8 is past the cap of 10');
-  assert.equal(buildRoom(balancer, 1, { key: 'gpu:3', label: 'GPU job 3', size: 4 }, null), 'start', 'not a build: no cap');
-  balancer.done('build:1');
-  assert.equal(buildRoom(balancer, 1, job(4, 12), 10), 'start', 'bigger than the cap, with no other build there');
+  const { start, end } = gateOver(() => [pcPlace(1, { threads: 32, takes: { build: { schemes: 'all', threads: 10 }, gpu: { schemes: 'all', jobs: 1 } } })]);
+  assert.equal(start(1, 1), true);
+  assert.equal(start(1, 2), false, '8 + 8 is past the cap of 10');
+  assert.equal(start(1, 3, 4, 'gpu'), true, 'not a build: no cap');
+  end(1);
+  assert.equal(start(1, 4, 12), true, 'bigger than the cap, with no other build there');
 });
 
-test('after a server restart a build still running holds its threads again, and a builds-only list loses only builds', () => {
+test('after a server restart a build still running goes on, and a builds-only list loses only builds', () => {
   const w = world();
   const id = w.build();
   w.jobs.report(w.m(), { id, state: 'running', run_s: 0 });
@@ -218,7 +236,7 @@ test('after a server restart a build still running holds its threads again, and 
   const gpu = w.store.addMachineJob({ ...row, kind_name: 'k', go: 'now', state: 'running' });
   w.store.updateMachineJob(gpu.id, { started_at: 1 });
   w.jobs.reconcile(w.m(), null, NOW, [{ id, state: 'running' }]);
-  assert.ok(w.held.includes(`build:${id}`), 'held again');
+  assert.equal(w.store.getMachineJob(id)!.state, 'running', 'the agent still has it');
   assert.equal(w.store.getMachineJob(lost)!.state, 'failed', 'a build the agent lost');
   assert.equal(w.store.getMachineJob(gpu.id)!.state, 'running', "a GPU job isn't judged by a builds-only list");
 });
@@ -368,45 +386,48 @@ test('no answer to its start: it may run there, so it never falls back to perige
 });
 
 test("a release APK queued by Citadel (a contraption's build job) goes ahead of the builds already waiting", () => {
-  const w = world({ room: 'wait' });
+  const w = world({ room: false });
   const first = w.build();
   const kind = JSON.parse(w.store.getMachineJob(first)!.kind) as BuildKind;
   const c = w.store.createContraption({ name: 'reader', title: 'Reader', icon: null, port: 9, home_scheme: w.p.id, open_paths: '[]', relay_paths: '[]', repo: null, branch: null, folder: null, default_model: null, turn_cap: null, identity_public: 'x', identity_private: 'x', key_hash: 'h', keys_at: 0 });
   const release = w.jobs.queueBuild({ machine: w.m(), projectId: w.p.id, ticketId: null, contraptionId: c.id, askedBy: 'Reader APK build', kind, inputs: [], limitS: 7200, reason: 'release' }).id;
-  w.state.room = 'start';
+  w.state.room = true;
   w.asked.length = 0;
   w.jobs.pump(w.box);
   assert.deepEqual(w.asked, [`build:${release}`, `build:${first}`]);
 });
 
-test('a release build is next for the room even when an older build already holds a place in the wait', () => {
-  const job = (key: string, since: number, first?: boolean) => ({ key, label: key, size: 8, since, first });
-  const plan = balance({ threads: 8, caps: { workers: null, turnThreads: null, ciThreads: null }, ship: false, ciWaiting: 0, running: 0, heavy: [job('build:1', 1), job('build:2', 2, true)], now: 3 });
-  assert.deepEqual(plan.start, ['build:2']);
+test("a build waits for the whole PC's room as the runner pool's jobs do: its owner's own use counts (#2333)", () => {
+  let pc: Partial<WatchPlace> = {};
+  const { start, end, tick, rows } = gateOver(() => [pcPlace(1, { threads: 32, ...pc })]);
+  // Cara's own programs use 20 of 32 threads and no CI runs: 80% of 32 is 25.
+  pc = { measured: 20 };
+  assert.equal(start(1, 2), false, '20 + 8 is past 25');
+  assert.equal(start(1, 3, 4), true, '20 + 4 fits');
+  assert.equal(start(1, 4, 4), false, 'a build just booked counts until a reading shows it');
+  rows.find((r) => r.key === '3')!.started_at = NOW;
+  assert.equal(start(1, 4, 4), false, 'and just started, too');
+  tick(SCHED.unseenMs);
+  assert.equal(start(1, 4, 4), true, 'a reading has it by now: it counts in the 20');
+  end(3);
+  end(4);
+  pc = { threads: 16, measured: 0 };
+  assert.equal(start(1, 5, 14), true, 'bigger than 80% of a 16-thread PC: it counts as 12, so a quiet PC takes it');
+  end(5);
+  // Busy (a game): the busy share, 70% of 32 is 22, so 15 in use leaves room for a 4-thread build and not an 8-thread one (the usual 25 would take both).
+  pc = { measured: 15, share: 0.7 };
+  assert.equal(start(1, 10), false);
+  assert.equal(start(1, 11, 4), true);
 });
 
-test("a build waits for the whole PC's room as the runner pool's jobs do: its owner's own use counts, and a pause or busy spell holds it (#2333)", () => {
-  const { balancer } = two({ cara: 0, josh: 0 });
-  const job = (id: number, size = 8) => ({ key: `build:${id}`, label: `cargo build ${id}`, size });
-  const pc = (used: number, o: Partial<BuildPc> = {}): BuildPc => ({ off: null, use: { threads: 32, used }, unseen: 0, ...o });
-  // Cara's own programs use 20 of 32 threads and no CI runs: the balancer has its room, the PC hasn't (25 is 80% of 32).
-  assert.equal(buildRoom(balancer, 1, job(1), null), 'start', 'the balancer alone counts none of her use');
-  balancer.done('build:1');
-  assert.equal(buildRoom(balancer, 1, job(2), null, pc(20)), 'wait', '20 + 8 is past 25');
-  assert.equal(buildRoom(balancer, 1, job(3, 4), null, pc(20)), 'start', '20 + 4 fits');
-  balancer.done('build:3');
-  assert.equal(buildRoom(balancer, 1, job(4, 4), null, pc(20, { unseen: 4 })), 'wait', 'a build just started counts until a reading shows it');
-  assert.equal(buildRoom(balancer, 1, job(5, 14), null, pc(0, { use: { threads: 16, used: 0 } })), 'start', 'bigger than 80% of a 16-thread PC: it counts as 12, so a quiet PC takes it');
-  balancer.done('build:5');
-  assert.equal(buildRoom(balancer, 1, job(6), null, pc(0, { off: 'is paused until resumed' })), 'wait');
-  // Busy (a game): the busy share, 70% of 32 is 22, so 15 in use leaves room for a 4-thread build and not an 8-thread one (the usual 25 would take both).
-  assert.equal(buildRoom(balancer, 1, job(10, 8), null, pc(15, { share: 0.7 })), 'wait');
-  assert.equal(buildRoom(balancer, 1, job(11, 4), null, pc(15, { share: 0.7 })), 'start');
-  balancer.done('build:11');
-  assert.equal(buildRoom(balancer, 1, job(7), null, pc(0, { use: null })), 'wait', 'no fresh reading: it cannot tell quiet from full');
-  // A Builds-only machine with no runner agent sends no readings: the balancer's room stands, and only a pause holds it.
-  assert.equal(buildRoom(balancer, 1, job(8), null, { off: null, unseen: 0 }), 'start', 'no runner agent: not measured, not held');
-  balancer.done('build:8');
-  assert.equal(buildRoom(balancer, 1, job(9), null, { off: 'is paused', unseen: 0 }), 'wait');
-  assert.equal(buildRoom(balancer, 1, job(12), null, { off: null, share: 0.7, unseen: 0 }), 'wait', 'busy there, with no reading to leave her room by: it waits');
+test('a pause, a busy spell with no reading, or a reading gone stale holds a build whatever the room', () => {
+  const use = { threads: 32, used: 0 };
+  assert.equal(buildHeld({ off: null, use }), false);
+  assert.equal(buildHeld({ off: 'is paused until resumed', use }), true);
+  assert.equal(buildHeld({ off: null, use, share: 0.7 }), false, "busy with a reading: the scheduler's share narrows the room instead");
+  assert.equal(buildHeld({ off: null, use: null }), true, 'no fresh reading: it cannot tell quiet from full');
+  // A Builds-only machine with no runner agent sends no readings: the books stand, and only a pause or a busy spell holds it.
+  assert.equal(buildHeld({ off: null }), false);
+  assert.equal(buildHeld({ off: 'is paused' }), true);
+  assert.equal(buildHeld({ off: null, share: 0.7 }), true, 'busy there, with no reading to leave her room by: it waits');
 });

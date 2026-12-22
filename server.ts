@@ -38,7 +38,7 @@ import { startContainerRelief, victimText } from './src/container-relief.ts';
 import { readGrowth } from './src/growth-alarm.ts';
 import type { Delivery } from './src/db/deliveries.ts';
 import type { MachineJob, Ticket } from './src/db-rows.ts';
-import type { Ask } from './src/scheduler.ts';
+import { type Ask, fitsIn, SCHED } from './src/scheduler.ts';
 import { Reaper, shownCommand, type ReaperStore } from './src/reaper.ts';
 import { StandingChecks } from './src/standing-checks.ts';
 import { updateClaude } from './src/claude-update.ts';
@@ -71,9 +71,8 @@ import { MachineCopies, wireCopies } from './src/machine-away.ts';
 import { awayTick, machineAsks, machineLink, workerInfo } from './src/machine-turn.ts';
 import { imageFile, WorkerJoin } from './src/worker-join.ts';
 import { RoleSetups, shippedImages } from './src/role-setup.ts';
-import { queuedOn, shipsOn, ShipWatch } from './src/ci-ships.ts';
+import { shipsOn, ShipWatch } from './src/ci-ships.ts';
 import { actionsStatus, PoolBackup } from './src/pool-backup.ts';
-import { COST, MachineBalancer } from './src/machine-balancer.ts';
 import { agentManifest, storedReport } from './src/machine-join.ts';
 import { DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
 import { LongJobs } from './src/long-jobs.ts';
@@ -113,7 +112,7 @@ import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
 import { BooksIngest } from './src/books-ingest.ts';
 import { HeavyBook, PERIGEE, perigeeBuildThreads, PERIGEE_SWITCH, PerigeeMeter, SWITCH_FILE } from './src/heavy-book.ts';
-import { HeavyPlacer } from './src/heavy-place.ts';
+import { HEAVY, HeavyPlacer } from './src/heavy-place.ts';
 import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, type PcUse, type PoolPc, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
@@ -124,7 +123,7 @@ import { holds } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
-import { BuildPlacer, type BuildPc, buildRoom, buildsReady } from './src/heavy-builds.ts';
+import { BuildPlacer, type BuildPc, buildHeld, buildsReady } from './src/heavy-builds.ts';
 import { bookedNow } from './src/booked-now.ts';
 import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
@@ -798,43 +797,6 @@ function settleCard(card: { ticket: number; question: string }, by: string, line
 }
 // Jobs on a person's own machine (#857): the queue of record, its go cards in the asking minion's chat (a
 // contraption's in its home scheme's Taskmaster chat), and results in the scheme's shared folder or the app's DATA_DIR.
-// One balancer per machine (Build 7 M6, src/machine-balancer.ts): each connected machine's threads split across its ships,
-// waiting CI, heavy jobs and minion workers. Perigee is never one of them (Josh, "Machines only for now").
-let ciQueued = new Map<string, number>();
-const ciWaitingAt = (id: number) => {
-  const pcs = ciLoad.runnersByPc();
-  for (let host = workers.host(id); host; host = host.slice(0, Math.max(0, host.lastIndexOf('-')))) {
-    const n = queuedOn(host, ciQueued, pcs);
-    if (n) return n;
-  }
-  return 0;
-};
-const balancer = new MachineBalancer({
-  machines: () => store.listMachines().flatMap((m) => (m.owner_id !== null ? [m.id] : [])),
-  input: (id) => {
-    const m = store.getMachine(id);
-    const threads = m ? (storedReport(m)?.threads ?? 0) : 0;
-    if (!m || !threads) return null;
-    const caps = (role: 'turns' | 'ci') => store.machineRoles(id).find((r) => r.role === role)?.caps ?? {};
-    const [turns, ci] = [caps('turns'), caps('ci')];
-    return {
-      threads,
-      caps: { workers: turns.workers ?? null, turnThreads: turns.threads ?? null, ciThreads: ci.threads ?? null },
-      ship: machines.shipsAtWorker(id),
-      ciWaiting: ciWaitingAt(id),
-      running: runner.turnLine.used(id),
-    };
-  },
-  // After the step that moved it, never inside it: a GPU job's pump frees room and asks again.
-  changed: (ids) =>
-    setImmediate(() => {
-      runner.turnLine.pump();
-      for (const id of ids) jobs.pump(id);
-    }),
-  log: (line) => console.log(line),
-  now: Date.now,
-});
-if (!BOOT_CHECK) every('machine balancer', MachineBalancer.TICK_MS, () => balancer.tick());
 // Whether a scheme uses each machine for CI: its runner agent fetches and updates the runner copy only then.
 const sendPool = () =>
   machines.sendPool((id) => {
@@ -851,6 +813,7 @@ machines.agentFiles = () => AGENT_MANIFEST;
 runnerFilesChanged = () => (machines.pushRunnerFiles(), machines.pushAgentFiles());
 // Where citadel-heavy sends a job whose files come back, or in a scheme with no CI (H2, src/heavy-builds.ts): a machine's Builds role, else perigee's line.
 const buildsRole = (id: number) => store.machineRoles(id).find((r) => r.role === 'builds');
+const ciRole = (id: number) => store.machineRoles(id).some((r) => r.role === 'ci' && r.on);
 const buildPlacer = new BuildPlacer({
   machines: () =>
     store
@@ -863,7 +826,12 @@ const buildPlacer = new BuildPlacer({
     const role = buildsRole(id);
     return !!(m && p && role?.on && lendsRole(store, m, 'builds', p) && buildsReady(role.setup, shippedImages()));
   },
-  free: (id) => balancer.free(id, buildsRole(id)?.caps.threads ?? null, 'build:'),
+  // Less the builds already queued there, so a second one doesn't line up behind a waiting one while perigee or another PC could take it.
+  free: (id) => {
+    const room = schedGate.free(id, 'build');
+    const queued = store.machineJobs({ machine: id, states: ['queued'] }, 200).filter((j) => j.go === 'builds');
+    return room && { ...room, free: Math.max(0, room.free - queued.reduce((n, j) => n + buildThreads(j), 0)) };
+  },
   warm: (projectId, kind) => store.machineJobs({ project: projectId, kindName: kind, states: ['done'] }, 1)[0]?.machine_id ?? null,
 });
 // The one job scheduler, placing (Plot 13 S3): every machine books its CI jobs, builds, GPU jobs and screen sessions here first.
@@ -874,13 +842,14 @@ const schedGate = new SchedGate({
   screen: (row) => schedScreen(row),
   book: (rows) => store.bookJobs(rows),
   // citadel-heavy's slots held by file lock (its fallback, priority jobs, callers with no minion's token) are builds on perigee too (Plot 13 S5).
+  // A PC's Windows test runs take its room, but not its builds' limit or its one GPU job's place (`beside`).
   extra: (place) =>
     place === 'perigee'
       ? heavySnapshot
           .get()
           .holders.filter((h) => (h.slot ?? 0) <= PERIGEE.slotBase)
           .map(() => ({ kind: 'build' as const, size: PERIGEE.buildThreads }))
-      : [],
+      : heavyPlacer.on(Number(place.slice(1))).flatMap((r) => (r.startedAt === null ? [] : [{ kind: 'gpu' as const, size: HEAVY.windows, beside: true, seen: Date.now() - r.startedAt >= SCHED.unseenMs }])),
   now: Date.now,
 });
 // Perigee joins the scheduler (Plot 13 S5, src/heavy-book.ts): its room measured live, the server's share set aside, and
@@ -918,7 +887,7 @@ if (!BOOT_CHECK && !PREVIEW)
 runner.turnLine.sched = {
   room: (machine, t) => {
     const ticket = store.getTicket(t.ticket);
-    return schedGate.ask([{ kind: 'turn', key: t.key, machine, scheme: ticket?.project_id ?? null, person: t.person, size: COST.turn, since: t.since, needs: ticket ? turnNeeds(ticket, t.person) : {} }]).get(t.key) ?? null;
+    return schedGate.ask([{ kind: 'turn', key: t.key, machine, scheme: ticket?.project_id ?? null, person: t.person, size: SCHED.sizes.turn, since: t.since, needs: ticket ? turnNeeds(ticket, t.person) : {} }]).get(t.key) ?? null;
   },
   release: (key) => schedGate.release('turn', key),
 };
@@ -937,32 +906,23 @@ function schedScreen(row: { key: string; project_id: number | null }): boolean {
   const labels = p && store.poolLabels(row.key);
   return !!(p && labels && needsOf(JSON.parse(labels) as string[], p.name).session);
 }
-/**
- * A build or GPU job's start on a machine: the lane's own checks first, as when off (owner busy, the
- * balancer, its threads cap), then the scheduler's booking; one it refuses stays held as waiting in the balancer.
- */
-function schedRoom(id: number, job: { key: string; label: string; size: number; first?: boolean }, lane: 'start' | 'late' | 'wait'): 'start' | 'late' | 'wait' {
-  if (lane === 'wait' || schedGate.machineJob(id, job, store.getMachineJob(Number(job.key.slice(job.key.indexOf(':') + 1))))) return lane;
-  balancer.wait(id, job);
-  return 'wait';
-}
 const jobs = new MachineJobs({
   store,
   broadcast,
-  room: (id, job) => {
-    const lane = job.key.startsWith('build:') ? buildRoom(balancer, id, job, buildsRole(id)?.caps.threads ?? null, buildPc(id, job.size)) : buildRoom(balancer, id, job, null);
-    return schedRoom(id, job, lane);
-  },
-  heavyDone: (key) => {
-    balancer.done(key);
+  // A build's own holds first (its owner's pause or busy spell, no fresh reading), then the scheduler's booking.
+  room: (id, job) => !(job.key.startsWith('build:') && buildHeld(buildPc(id, job.size))) && schedGate.machineJob(id, job, store.getMachineJob(Number(job.key.slice(job.key.indexOf(':') + 1)))),
+  buildDone: (id, machine) => {
     // A booked build that never started (stopped while starting): its lease frees now (a GPU job's frees as its row ends).
-    if (key.startsWith('build:')) schedGate.release('build', key.slice(6));
+    schedGate.release('build', String(id));
+    // After the step that ended it, never inside it: a pump may end a build itself.
+    setImmediate(() => {
+      jobs.pump(machine);
+      runner.turnLine.pump();
+    });
   },
-  heavyHeld: (id, job) => balancer.hold(id, job),
   buildsMay: (job) => buildPlacer.buildsMay(job.machine_id, job.project_id),
   // Its owner's lending hours, battery and metered connection (F4) hold new GPU jobs; their own "Run now" passes the hours.
   held: (id, runNow) => ownerBusy.held(id, runNow),
-  freed: (id, keep) => balancer.release(id, 'gpu:', keep),
   send: (id, msg) => machines.sendJob(id, msg),
   online: (id) => machines.isOnline(id),
   removing: (id) => machineCopies.removing(id),
@@ -2551,13 +2511,26 @@ const asScheme = (repo: string) => {
   const p = schemeOf(repo);
   return p ? githubOf(p.repo_dir!) : null;
 };
-// Windows test runs' room on a PC, and whether a PC lending a repo CI has a suite's room (src/heavy-place.ts, #2120).
+// Windows test runs' room on a PC, and whether a quiet PC lending a repo CI has a suite's room (src/heavy-place.ts, #2120).
 const heavyPlacer = new HeavyPlacer({
-  balancer,
-  machines: (repo) => {
+  fits: (id, size) => {
+    // Its whole count: no limit of a kind's applies to one asked as a GPU job.
+    const room = schedGate.free(id, 'gpu');
+    return room && fitsIn(room, size);
+  },
+  quiet: (repo) => {
     const p = schemeOf(repo);
+    if (!p) return [];
     const ids = new Set([...machines.runnerMachines('windows'), ...machines.runnerMachines('linux')].map((m) => m.id));
-    return p ? store.listMachines().filter((m) => ids.has(m.id) && balancer.current(m.id) && lendsCi(store, m, p)) : [];
+    // The schemes with a CI job waiting: it goes to a PC that serves its scheme before a helper's suite does.
+    const waiting = store
+      .schedJobs({ since: Date.now() - 86_400_000, kind: 'ci', open: true }, 5000)
+      .filter((r) => r.started_at === null)
+      .flatMap((r) => store.getProject(r.project_id ?? -1) ?? []);
+    return store
+      .listMachines()
+      .filter((m) => ids.has(m.id) && lendsCi(store, m, p) && !machines.shipsAtWorker(m.id) && !waiting.some((w) => lendsCi(store, m, w)))
+      .map((m) => m.id);
   },
   now: Date.now,
   log: (line) => console.log(line),
@@ -2588,17 +2561,14 @@ const shareOf = (use: OwnerUse | null) => {
 
 function buildPc(id: number, size: number): BuildPc {
   const now = Date.now();
-  // The pool's pass feeds the owner-busy watch only where CI is on: a Builds-only PC's game or busy spell is read here.
-  const ciOn = store.machineRoles(id).some((r) => r.role === 'ci' && r.on);
-  // Only a runner agent sends the PC's readings: a Builds-only machine without one keeps the balancer's room.
+  // Where CI is on the pool's pass feeds the owner-busy watch; a PC lending only builds is read again for this build's own memory.
+  // Only a runner agent sends the PC's readings: a Builds-only machine without one goes by the scheduler's books alone.
   const windows = !!machines.runnerHost(id, 'windows');
-  // The pool's just-started jobs count too, as builds count in the pool's room: each lane's new starts are unseen by the other's reading.
-  const use = ciOn ? ownerBusy.use(id) : ownerBusy.look(id, size * BUSY.memPerThreadGb);
+  const use = ciRole(id) ? ownerBusy.use(id) : ownerBusy.look(id, size * BUSY.memPerThreadGb);
   return {
     off: machineOff({ removing: machineCopies.removing(id), links: { agent: machines.isOnline(id) }, use }, 'build'),
     ...shareOf(use),
     ...(windows || machines.runnerHost(id, 'linux') ? { use: ciLoad.pcThreads(id, now, RUNNER_POOL.pcWindowMs, windows) } : {}),
-    unseen: buildsUnseen(id, now) + runnerPool.unseenOn(id, now),
   };
 }
 const ownerBusy = new OwnerBusy({
@@ -2616,6 +2586,20 @@ const ownerBusy = new OwnerBusy({
   // F4: its agent keeps the PC awake while a CI job, a build, a GPU job or a minion turn of Citadel's runs there.
   running: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0,
 });
+// A build or GPU job waiting for room is asked again this often, and so is the turn line: room opens as CI, turns and the owner's own use end.
+const ROOM_AGAIN_MS = 10_000;
+if (!BOOT_CHECK)
+  every('waiting machine jobs', ROOM_AGAIN_MS, () => {
+    const queued = store.machineJobs({ states: ['queued'] }, 1000);
+    // The pool's pass feeds the owner-busy watch only where CI is on: a PC lending only builds is read here, or a spell would never end.
+    for (const m of store.listMachines()) {
+      if (m.owner_id === null || !buildsRole(m.id)?.on || ciRole(m.id)) continue;
+      const sizes = queued.filter((j) => j.go === 'builds' && j.machine_id === m.id).map(buildThreads);
+      ownerBusy.look(m.id, Math.max(RUNNER_POOL.sizes.ci, ...sizes) * BUSY.memPerThreadGb);
+    }
+    for (const id of new Set(queued.map((j) => j.machine_id))) jobs.pump(id);
+    runner.turnLine.pump();
+  });
 machines.held = (id) => ownerBusy.held(id);
 machines.selfCheck = (id) => poolWatch.check(id);
 // Through the scheduler, a minion's Windows tools hold a VM's screen from their first call (Plot 13 S3); a call
@@ -2798,7 +2782,7 @@ function poolPcs(): PoolPc[] {
     const lends = ciSchemes(store, m, projects, roles);
     const next = runnerPool.view().line.find((j) => !j.starting && lends.includes(j.scheme));
     // shortcut: a job new since the last pass is checked against a plain CI job's need for that one pass; a per-job memory fit in place() is the upgrade.
-    const look = ownerBusy.look(m.id, memNeedGb(next ?? { size: COST.ci, measured: null }));
+    const look = ownerBusy.look(m.id, memNeedGb(next ?? { size: RUNNER_POOL.sizes.ci, measured: null }));
     const use = lends.length ? look : null;
     return [
       {
@@ -2951,7 +2935,8 @@ function schedPlaces(): WatchPlace[] {
       ...(ci ? { os: ci.os, session: ci.session, msvc: ci.msvc ?? null, tools: ci.tools ?? null } : {}),
       threads: pc?.threads ?? storedReport(m)?.threads ?? null,
       measured: pc?.used ?? null,
-      ...(ci?.share === undefined ? {} : { share: ci.share }),
+      // A PC lending no CI has the busy share too, from the last look.
+      ...(ci ? (ci.share === undefined ? {} : { share: ci.share }) : shareOf(ownerBusy.use(m.id))),
       off: ci?.off ?? machineOff({ removing: machineCopies.removing(m.id), links: { agent: machines.isOnline(m.id) } }),
     });
   }
@@ -3061,9 +3046,6 @@ const shipWatch = new ShipWatch({
       console.error(`Runner pool: ${thrown(err).message ?? err}`);
     }
     if (!BOOT_CHECK && !PREVIEW) poolWatch.tick(runnerPool.view(), poolPcs());
-  },
-  queued: (byRepo) => {
-    ciQueued = byRepo;
   },
 });
 if (!BOOT_CHECK) shipWatch.start();
@@ -3444,7 +3426,7 @@ const app: App = {
       owns,
       machines: store.listMachines(),
       jobs: store.machineJobs({ states: ['queued', 'starting', 'running'] }, 200).reverse(),
-      balanced: (id) => balancer.jobsOn(id),
+      windows: (id) => heavyPlacer.on(id),
       waits: (job) => jobs.waits(job),
       scheme: (id) => store.getProject(id)?.name ?? '',
     }),

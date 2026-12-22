@@ -63,7 +63,7 @@ function tile(app: Pick<App, 'runner' | 'store' | 'minionJobs' | 'heavyNow' | 'b
       (id) => app.store.canSee(session, id),
       (id) => !!session.admin || app.store.getMachine(id)?.owner_id === session.uid,
     ) ?? { home: [], machines: [] },
-    booked: app.bookedNow?.((id) => app.store.canSee(session, id)) ?? { machines: [], waiting: [] },
+    booked: app.bookedNow?.((id) => app.store.canSee(session, id)) ?? { machines: [] },
     machines: places,
     min,
     max,

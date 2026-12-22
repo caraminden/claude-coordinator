@@ -9,8 +9,8 @@ import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 import type { MachineJob } from '../src/db-rows.ts';
 import { DEFAULT_SETTINGS, hoursOpen, kindHash, MachineJobs, notTaken, pacificClock, STARTING_TIMEOUT_S, type JobKind } from '../src/machine-jobs.ts';
+import { SchedGate } from '../src/sched-gate.ts';
 import { writeOffThread } from '../src/db-writer.ts';
-import { MachineBalancer } from '../src/machine-balancer.ts';
 import { thrown } from '../src/thrown.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 import { bootServer, jsonLines, SECRET, stopProcs, stopTurns, until, holds, ok, zoneLabel, type Booted } from './helpers.ts';
@@ -877,26 +877,28 @@ test('a GPU job with its go waits for its size on a busy machine, starts as turn
     const t = store.createTicket({ project_id: p.id, title: 'a minion', permission_mode: 'default', created_by: 'owner' });
     const id0 = store.createMachine('gpu-box', 'x', 'Owner', owner.id).id;
     store.updateMachine(id0, { jobs: JSON.stringify({ folders: [], max_limit_h: 12, max_disk_gb: null, gpu: true }) });
-    let running = 4;
-    const freed: number[][] = [];
-    const none = { workers: null, turnThreads: null, ciThreads: null };
-    // 12 threads: four turns of 3 fill it; the GPU job's 4 are free once two end.
-    const b = new MachineBalancer({ machines: () => [id0], input: () => ({ threads: 12, caps: none, ship: false, ciWaiting: 0, running }), changed: (ids) => void freed.push(ids), now: () => Date.now() });
-    const jobs = new MachineJobs({ store, send: () => true, online: () => true, broadcast() {}, postCard: () => null, settleCard() {}, wake() {}, note() {}, resultsDir: (j) => join(dir, 'jobs', String(j.id)), room: (m, job) => b.ask(m, job), freed: (m, keep) => b.release(m, 'gpu:', keep) });
+    let used = 12;
+    // 15 threads, 12 of them for Citadel's jobs: turns use them all, and the GPU job's 4 are free once some end.
+    const gate = new SchedGate({
+      places: () => [{ id: `m${id0}`, type: 'machine', name: 'gpu-box', gpu: true, threads: 15, measured: used, takes: { gpu: { schemes: 'all', jobs: 1 } } }],
+      open: () => store.schedJobs({ open: true }),
+      book: (rows) => store.bookJobs(rows),
+      now: () => Date.now(),
+    });
+    const jobs = new MachineJobs({ store, send: () => true, online: () => true, broadcast() {}, postCard: () => null, settleCard() {}, wake() {}, note() {}, resultsDir: (j) => join(dir, 'jobs', String(j.id)), room: (m, job) => gate.machineJob(m, job, store.getMachineJob(Number(job.key.slice(4)))) });
     const m = () => store.getMachine(id0)!;
     const kind: JobKind = { name: 'k', image: `docker.io/x/y@sha256:${'a'.repeat(64)}`, command: ['run'], reads: [], gpu: true, network: false, resumable: true, max_limit_s: 3600 };
     const j = jobs.queue({ machine: m(), projectId: p.id, ticketId: t.id, contraptionId: null, askedBy: 'test', kind, inputs: [], limitS: 600, when: 'now', reason: 'now' });
-    assert.equal(jobs.decide(j.id, 'now', who).state, 'queued', 'four turns hold the threads');
-    assert.equal(b.plan(id0)!.workers, 2, 'no new turn while it waits: its 4 threads kept');
-    running = 2;
+    const free = () => gate.free(id0, 'gpu')!.free;
+    assert.equal(jobs.decide(j.id, 'now', who).state, 'queued', 'the turns hold the threads');
+    used = 6;
     jobs.pump(id0);
     assert.equal(store.getMachineJob(j.id)!.state, 'starting');
+    assert.equal(free(), 2, 'booked, it holds its 4 threads');
     jobs.report(m(), { id: j.id, state: 'running', run_s: 1 });
-    assert.equal(b.plan(id0)!.workers, 2, 'running, it holds its 4 threads');
+    assert.equal(free(), 2, 'running, it still does, once');
     jobs.report(m(), { id: j.id, state: 'done', run_s: 2 });
-    jobs.pump(id0);
-    assert.equal(b.plan(id0)!.workers, 4, 'its size is free again');
-    assert.deepEqual(freed.at(-1), [id0]);
+    assert.equal(free(), 6, 'its size is free again');
   } finally {
     store.db.close();
   }

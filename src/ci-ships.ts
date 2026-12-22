@@ -1,6 +1,6 @@
 // Every SHIP_POLL_MS this asks GitHub for every repo's queued and running CI jobs, for the runner pool's line
 // (src/runner-pool.ts), and which ship runs (a `land/…` branch) are going and which runner each of their jobs is on, so a
-// PC running one makes room for it in its minion workers (src/machines.ts shipsThere, the balancer). The ship squeeze
+// PC running one makes room for it in its minion workers (src/machines.ts shipsThere). The ship squeeze
 // that once sent each PC's runner agents its ships (#1268, #1934) retired with the runner pool (#2426): ships go first
 // in the pool's line instead.
 import { type GhGet, ghGet, RateLimited, rateLimited } from './gh-api.ts';
@@ -8,7 +8,6 @@ import type { GithubEnv } from './scheme-repo.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
 import type { GhJob, GhJobsBody, GhRun, GhRunsBody } from './gh-bodies.ts';
-import { heavyKind } from './heavy-place.ts';
 import { POOL } from './runner-pool.ts';
 import type { HostedJob } from './sched-outside.ts';
 import type { PoolBackup } from './pool-backup.ts';
@@ -17,8 +16,6 @@ export const SHIP_POLL_MS = POOL.pollMs;
 const RATE_LIMITED_MS = 5 * 60_000;
 /** How long a repo whose reads fail keeps its last ships, so a ship that ended unseen stops holding its PC's room. */
 const KEEP_FAILED_MS = 2 * 60_000;
-/** Queued runs read for their jobs each look, the newest first: the rest wait behind them anyway. */
-const QUEUED_RUNS = 5;
 /** A repo's newest runs, unfiltered: GitHub's status lists can leave out runs this one has (#2629). */
 const plainRuns = (repo: string) => `repos/${repo}/actions/runs?per_page=50`;
 /** A ship run's branch: what every scheme's land.sh pushes (Cara, 2026-11-20: "No, ship branches only"). */
@@ -48,17 +45,6 @@ export function pcOf(ship: Pick<Ship, 'repo' | 'runner'>, pcs: Pcs): string | un
 export function shipsOn(host: string, ships: Ship[], pcs: Pcs): Ship[] {
   const here = ships.filter((s) => pcOf(s, pcs) === host.toLowerCase());
   return here.some((s) => s.first) ? here.filter((s) => s.first) : here;
-}
-
-/** The CI jobs waiting for the PC `host`'s runners: each repo's queued jobs, shared evenly among the PCs with runners for it (rounded up). */
-export function queuedOn(host: string, byRepo: Map<string, number>, pcs: Pcs): number {
-  let n = 0;
-  for (const [repo, jobs] of byRepo) {
-    if (!jobs) continue;
-    const serving = [...pcs].filter(([, runners]) => [...runners].some((r) => r.startsWith(`${repo.toLowerCase()}/`))).map(([h]) => h);
-    if (serving.includes(host.toLowerCase())) n += Math.ceil(jobs / serving.length);
-  }
-  return n;
 }
 
 /** A self-hosted job queued or running, as the runner pool reads it (Build 11 P1, src/runner-pool.ts). */
@@ -104,9 +90,7 @@ export interface ShipWatchDeps {
   onShips: (ships: Ship[]) => void;
   /** owner/name, lowercase, of the repo whose ships go first (Citadel's own); null when unknown. */
   first?: () => string | null;
-  /** Each repo's CI jobs queued for self-hosted runners (Build 7 M6: waiting CI shrinks the workers); left out, they aren't read. */
-  queued?: (byRepo: Map<string, number>) => void;
-  /** Every queued and running self-hosted job, for the runner pool (Build 11 P1); read only with `queued`. */
+  /** Every queued and running self-hosted job, for the runner pool (Build 11 P1); left out, they aren't read. */
   pool?: (sight: PoolSight) => void;
   /** The runs the pool's books hold open jobs in, followed from the first look after a restart (#2386). */
   openRuns?: (repo: string) => number[];
@@ -169,30 +153,26 @@ export class ShipWatch {
           this.say(`Ship watch: ${repo}: ${thrown(err).message ?? err}`);
         }
       }
-      if (this.deps.queued) {
-        const queued = new Map<string, number>();
+      if (this.deps.pool) {
         const sight: PoolSight = { jobs: [], runs: new Set(), known: new Set(), repos: new Set(), hosted: [], begun: new Set() };
         for (const repo of repos) {
           const as = this.deps.as(repo);
           if (as === null) continue;
           try {
-            queued.set(repo, await this.waiting(repo, as, used, sight));
-            if (this.deps.pool) {
-              await this.running(repo, as, used, sight, now);
-              await this.pending(repo, as, used, sight);
-              if (this.deps.backup) await this.known(repo, as, used, now);
-              await this.dropped(repo, as, used, sight, now);
-            }
+            await this.waiting(repo, as, used, sight);
+            await this.running(repo, as, used, sight, now);
+            await this.pending(repo, as, used, sight);
+            if (this.deps.backup) await this.known(repo, as, used, now);
+            await this.dropped(repo, as, used, sight, now);
             // A repo off the pool is read as having no jobs: any the pool still had open for it end, never stay open for good.
-            if (this.deps.pool) sight.repos.add(repo);
+            sight.repos.add(repo);
           } catch (err) {
             if (err instanceof RateLimited) throw err;
             this.say(`Ship watch: ${repo}'s queued jobs: ${thrown(err).message ?? err}`);
           }
         }
         await this.deps.backup?.endLook(now);
-        this.deps.queued(queued);
-        this.deps.pool?.(sight);
+        this.deps.pool(sight);
       }
       for (const path of this.runRead.keys()) if (!used.has(path)) this.runRead.delete(path);
       for (const path of this.cache.keys()) if (!used.has(path)) this.cache.delete(path);
@@ -208,7 +188,6 @@ export class ShipWatch {
       // An empty list now, so no PC keeps making room for a ship that may have ended.
       this.last.clear();
       this.deps.onShips([]);
-      this.deps.queued?.(new Map());
       this.say('Ship watch: GitHub says to slow down; looking again in 5 minutes.');
       return null;
     } finally {
@@ -233,36 +212,23 @@ export class ShipWatch {
     return out;
   }
 
-  /** Jobs waiting for a self-hosted runner in the repo's queued runs. shortcut: a queued job inside a run already going isn't counted; read in_progress runs' jobs too if workers grow over waiting CI. */
-  // Heavy jobs (#2120) aren't counted as waiting CI: the pool places them by their size.
-  private async waiting(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight): Promise<number> {
-    const runs = await this.listed(repo, 'queued', 20, as, used);
-    let n = 0;
-    const pooled = !!this.deps.pool;
-    if (pooled) for (const r of runs) if (Number.isInteger(r?.id)) sight.runs.add(`${repo}#${r.id}`);
-    // The pool reads every listed run's jobs, the oldest first in its line (a 304 costs nothing); the counts keep the newest QUEUED_RUNS.
-    const ids = runs.filter((r) => Number.isInteger(r?.id));
-    for (const [k, r] of (pooled ? ids : ids.slice(0, QUEUED_RUNS)).entries()) {
+  /** The jobs of the repo's queued runs, into the pool's look: every listed run's, the oldest first in its line (a 304 costs nothing). */
+  private async waiting(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight) {
+    const runs = (await this.listed(repo, 'queued', 20, as, used)).filter((r) => Number.isInteger(r?.id));
+    for (const r of runs) sight.runs.add(`${repo}#${r.id}`);
+    for (const r of runs) {
       const jobs = ((await this.read(`repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`, as, used)) as GhJobsBody | null)?.jobs ?? [];
-      if (pooled) sight.known.add(`${repo}#${r.id}`);
+      sight.known.add(`${repo}#${r.id}`);
       for (const j of jobs) {
-        if (pooled) hostedJob(repo, r, j, sight);
+        hostedJob(repo, r, j, sight);
         if (!Array.isArray(j?.labels) || !j.labels.includes('self-hosted')) continue;
-        // A running or finished job of a run GitHub still lists as queued: the pool's books need its runner (#2386), and
-        // running() skips this run as read.
-        if (j.status !== 'queued') {
-          const seen = pooled && (j.status === 'in_progress' || j.status === 'completed') ? seenJob(repo, r, j) : null;
-          if (seen) sight.jobs.push(seen);
-          continue;
-        }
-        const asks = j.labels.filter((l) => typeof l === 'string');
-        const seen = pooled ? seenJob(repo, r, j) : null;
+        // A running or finished job of a run GitHub still lists as queued counts too: the pool's books need its runner
+        // (#2386), and running() skips this run as read.
+        if (j.status !== 'queued' && j.status !== 'in_progress' && j.status !== 'completed') continue;
+        const seen = seenJob(repo, r, j);
         if (seen) sight.jobs.push(seen);
-        if (k >= QUEUED_RUNS) continue;
-        if (!heavyKind(asks)) n++;
       }
     }
-    return n;
   }
 
   /**

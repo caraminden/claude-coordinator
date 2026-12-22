@@ -27,19 +27,8 @@ export interface BookedMachine {
   jobs: BookedHolder[];
 }
 
-export interface BookedWait {
-  scheme: string;
-  /** Who asked: a minion's #N, in the books' words. */
-  who: string;
-  /** The scheduler's own reason (wait_why). */
-  why: string;
-  since: number;
-}
-
 export interface BookedNow {
   machines: BookedMachine[];
-  /** Turns the scheduler holds back, with its reason; a waiting row names no machine, so they list together. */
-  waiting: BookedWait[];
 }
 
 export interface BookedNowInput {
@@ -53,7 +42,6 @@ export interface BookedNowInput {
 }
 
 export function bookedNow(i: BookedNowInput): BookedNow {
-  const seen = (r: SchedJob) => r.project_id === null || i.canSee(r.project_id);
   const name = (r: SchedJob) => (r.project_id !== null && i.canSee(r.project_id) ? i.scheme(r.project_id) : '');
   const machines = i.places
     .filter((p) => /^m\d+$/.test(p.id))
@@ -73,8 +61,5 @@ export function bookedNow(i: BookedNowInput): BookedNow {
           .map((r) => ({ scheme: name(r), what: r.project_id !== null && !i.canSee(r.project_id) ? (r.kind === 'screen' ? 'A screen session' : 'A CI job') : (r.label ?? (r.kind === 'screen' ? 'A screen session' : 'A CI job')), threads: size(r), starting: r.started_at === null })),
       };
     });
-  const waiting = i.rows
-    .flatMap((r) => (r.kind === 'turn' && !r.exempt && r.started_at === null && r.wait_why && !i.leased.has(`turn\0${r.key}`) ? [seen(r) ? { scheme: name(r), who: r.asker ?? '', why: r.wait_why, since: r.asked_at } : { scheme: '', who: 'Another scheme', why: 'a minion waits for room', since: r.asked_at }] : []))
-    .sort((a, b) => a.since - b.since);
-  return { machines, waiting };
+  return { machines };
 }

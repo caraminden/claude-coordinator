@@ -18,16 +18,16 @@ test('each place lists its heavy jobs, running first, with what a waiting one wa
       { id: 1, name: "Josh's PC" },
       { id: 2, name: 'idle' },
     ],
-    jobs: [job(10, { state: 'queued', reason: 'cargo build' }), job(11, {}), job(12, { go: 'now', kind_name: 'train', project_id: 6 })],
-    balanced: (id) =>
-      id === 1
-        ? [
-            { key: 'build:11', label: 'cargo build 11', size: 8, since: 1, running: true },
-            { key: 'gpu:12', label: 'GPU job 12', size: 4, since: 2, running: true },
-            { key: 'ci:o/r:9', label: 'APK build in o/r', size: 6, since: 3 },
-          ]
-        : [],
-    waits: () => 'waiting for room',
+    jobs: [
+      job(10, { state: 'queued', reason: 'cargo build' }),
+      job(11, {}),
+      job(12, { go: 'now', kind_name: 'train', project_id: 6 }),
+      job(13, { go: 'now', kind_name: 'bake', state: 'queued' }),
+      job(14, { go: 'now', kind_name: 'later', state: 'queued' }),
+      job(15, { go: null, kind_name: 'no go yet', state: 'queued' }),
+    ],
+    windows: (id) => (id === 1 ? [{ machine: 1, label: 'Windows test run: npm test', since: 3, startedAt: null, until: 9 }] : []),
+    waits: (j) => (j.id === 14 ? 'behind job #13' : j.go === 'builds' ? 'waiting for room' : null),
     canSee: () => true,
     owns: () => true,
     scheme: (id) => (id === 5 ? 'Peek Auras' : 'Delve'),
@@ -44,7 +44,8 @@ test('each place lists its heavy jobs, running first, with what a waiting one wa
         { scheme: 'Peek Auras', what: 'cargo test', threads: 8, waiting: null },
         { scheme: 'Delve', what: 'train (GPU job)', threads: 4, waiting: null },
         { scheme: 'Peek Auras', what: 'cargo build', threads: 8, waiting: 'no room yet' },
-        { scheme: '', what: 'APK build in o/r', threads: 6, waiting: 'no room yet' },
+        { scheme: 'Peek Auras', what: 'bake (GPU job)', threads: 4, waiting: 'no room yet' },
+        { scheme: '', what: 'Windows test run: npm test', threads: 4, waiting: 'no room yet' },
       ],
     },
   ]);
@@ -55,10 +56,7 @@ test("a hidden scheme's machine job says neither its scheme nor its command (#21
     perigee: { holders: [], waiters: [] },
     machines: [{ id: 1, name: 'PC' }],
     jobs: [job(10, { reason: 'cargo test --secret' }), job(12, { go: 'now', kind_name: 'train' })],
-    balanced: () => [
-      { key: 'gpu:12', label: 'GPU job 12', size: 4, since: 2, running: true },
-      { key: 'win:run1', label: 'Secret window tests', size: 4, since: 3, running: true },
-    ],
+    windows: () => [{ machine: 1, label: 'Secret window tests', since: 3, startedAt: 4, until: 9 }],
     waits: () => null,
     canSee: () => false,
     owns: () => false,
@@ -80,7 +78,7 @@ test("a queued build says its machine's own reason, offline or being removed, an
       perigee: { holders: [], waiters: [] },
       machines: [{ id: 1, name: 'PC' }],
       jobs: [job(10, { state: 'queued', reason: 'cargo build' })],
-      balanced: () => [],
+      windows: () => [],
       waits: () => why,
       canSee: () => true,
       owns: () => true,

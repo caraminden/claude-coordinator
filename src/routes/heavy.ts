@@ -30,7 +30,7 @@ export const heavyRoutes: Route[] = [
       if (!machine) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
       const body = (await readJson(req, 2_000)) ?? {};
       if (typeof body.key !== 'string' || !KEY.test(body.key)) throw new HttpError(400, 'Send {op: ask or done, key, label?}: key a job id');
-      // An older server, or one with no balancer for this PC, lets it start: a run never waits on Citadel's absence.
+      // An older server, or one that knows no room for this PC, lets it start: a run never waits on Citadel's absence.
       if (!app.heavy) return json(res, 200, { go: 'start' });
       if (body.op === 'done') {
         app.heavy.agentDone(machine.id, body.key);

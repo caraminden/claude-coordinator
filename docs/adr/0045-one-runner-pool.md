@@ -67,4 +67,4 @@ gates. The early next train and a ship's own check go as they did with `hold-off
 ## Left alone
 
 tests.yml's concurrency groups, Citadel's 20-shard ship run on GitHub's runners (ADR 0043), and the minion-worker half
-of `src/machine-balancer.ts`.
+of `src/machine-balancer.ts` (deleted 2026-12-21 with the balancer: ADR 0046).

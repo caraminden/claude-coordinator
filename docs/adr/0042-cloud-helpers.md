@@ -29,7 +29,7 @@ Picked on #2200's card, 2026-11-27 (all four as recommended):
   use cloud sessions when a free github runner would do the same task". The minion still calls the helper, which picks
   before it starts anything (`pickPlace`, `src/cloud-helper.ts`). The server answers what a turn can't see
   (`GET /api/tickets/:ticket/cloud-helpers/place`: the switch, and whether a machine lending the scheme CI has room for a
-  suite with no ship or CI waiting there, by its balancer); the helper adds whether the repo is public (`gh api`) and the
+  suite with no ship or CI waiting there, as the scheduler counts it); the helper adds whether the repo is public (`gh api`) and the
   command's cloud runs over its perigee runs in citadel-heavy's history. A command job runs in the first place that
   passes: a connected machine with room, then GitHub's free runners on a public repo (citadel-heavy with
   `CITADEL_HEAVY_GITHUB=1`), then a cloud session unless its runs were 3× slower or worse, then perigee's small slot

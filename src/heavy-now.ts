@@ -1,12 +1,12 @@
 // What heavy jobs each place holds or has waiting now, for the Workers tile (#2109): perigee's from citadel-heavy's slot
-// and wait files, a machine's from its Builds jobs and the balancer (which also holds its CI, Windows and GPU jobs).
+// and wait files, a machine's from its Builds and GPU jobs and its Windows test runs.
 import { schemeOfWho, type AppOwners } from './host-load.ts';
-import type { HeavyJob as Balanced } from './machine-balancer.ts';
+import { type AgentJob, HEAVY } from './heavy-place.ts';
 import type { MachineJob } from './db.ts';
 import type { HeavyJobs } from './waits.ts';
 
 export interface HeavyNowJob {
-  /** '' for a job the balancer names by itself ("APK build in owner/repo"). */
+  /** '' for a Windows test run, which names itself. */
   scheme: string;
   what: string;
   /** Its size on the machine; perigee's slot jobs carry none. */
@@ -28,9 +28,10 @@ export interface HeavyNowInput {
   perigee: HeavyJobs;
   owners?: AppOwners;
   machines: { id: number; name: string }[];
-  /** Builds jobs queued, starting or running, and any GPU job the balancer names. */
+  /** Builds and GPU jobs queued, starting or running. */
   jobs: MachineJob[];
-  balanced: (machineId: number) => readonly Balanced[];
+  /** Its Windows test runs, waiting or running (HeavyPlacer.on). */
+  windows: (machineId: number) => readonly AgentJob[];
   /** Why a queued job waits (MachineJobs.waits). */
   waits: (job: MachineJob) => string | null;
   scheme: (projectId: number) => string;
@@ -50,15 +51,11 @@ export function heavyNow(i: HeavyNowInput): HeavyNow {
   const threads = (j: MachineJob) => Number((JSON.parse(j.kind) as { threads?: number }).threads) || null;
   const named = (j: MachineJob, what: string) => (i.canSee(j.project_id) ? { scheme: i.scheme(j.project_id), what } : { scheme: '', what: "Another scheme's job" });
   const machines = i.machines.flatMap(({ id, name }) => {
-    const held = i.balanced(id);
     const builds = i.jobs.filter((j) => j.machine_id === id && j.go === 'builds').map((j): HeavyNowJob => ({ ...named(j, j.reason), threads: threads(j), waiting: j.state === 'queued' ? ((w) => (w?.startsWith('machine ') ? w : 'no room yet'))(i.waits(j)) : null }));
-    const others = held
-      .filter((h) => !h.key.startsWith('build:'))
-      .map((h): HeavyNowJob => {
-        const gpu = h.key.startsWith('gpu:') ? i.jobs.find((j) => `gpu:${j.id}` === h.key) : undefined;
-        return { ...(gpu ? named(gpu, `${gpu.kind_name} (GPU job)`) : { scheme: '', what: i.owns(id) ? h.label : h.key.startsWith('ci:') ? 'A CI job' : 'Another machine job' }), threads: h.size, waiting: h.running ? null : 'no room yet' };
-      });
-    const jobs = [...builds, ...others].sort((a, b) => Number(a.waiting !== null) - Number(b.waiting !== null));
+    // A GPU job with its go: running, or waiting only for its size (one held by job hours or its place in the queue isn't waiting for room).
+    const gpus = i.jobs.filter((j) => j.machine_id === id && j.go !== null && j.go !== 'builds' && (j.state !== 'queued' || i.waits(j) === null)).map((j): HeavyNowJob => ({ ...named(j, `${j.kind_name} (GPU job)`), threads: HEAVY.gpu, waiting: j.state === 'queued' ? 'no room yet' : null }));
+    const tests = i.windows(id).map((r): HeavyNowJob => ({ scheme: '', what: i.owns(id) ? r.label : 'Another machine job', threads: HEAVY.windows, waiting: r.startedAt === null ? 'no room yet' : null }));
+    const jobs = [...builds, ...gpus, ...tests].sort((a, b) => Number(a.waiting !== null) - Number(b.waiting !== null));
     return jobs.length ? [{ id, name, jobs }] : [];
   });
   return { home, machines };

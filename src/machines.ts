@@ -1208,7 +1208,7 @@ export class MachineRelay {
   }
 
   /**
-   * The runners on a ship run's job now (#1268) on one PC (by hostname, #1934), for shipsThere: the balancer's minion workers
+   * The runners on a ship run's job now (#1268) on one PC (by hostname, #1934), for shipsThere: minion workers there
    * make room for a ship's tests. No longer sent to the runner agents: the ship squeeze retired with the runner pool (#2426).
    */
   private shipsFor: (host: string) => Ship[] = () => [];

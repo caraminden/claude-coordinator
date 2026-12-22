@@ -780,7 +780,7 @@ test('pick: with no machine first, after Urgent and Start now, the shares unchan
   assert.deepEqual(order([w(2, 8), own({ ...w(1, 7), forced: true })]), [1, 2]);
 });
 
-// Build 7 M6: one balancer per machine, and the owner's order across their machines. Josh, 2026-11-25: "if there is CI to
+// Build 7 M6: the owner's order across their machines. Josh, 2026-11-25: "if there is CI to
 // run, we use less workers", and "users with multiple machines should be able to prio them, like say put work on machine 1
 // before using machine 2"; the Taskmaster's pick the same day: the order beats the warm cache.
 function fleet(priority: [number | null, number | null]) {

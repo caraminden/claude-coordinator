@@ -56,6 +56,15 @@ function world(size: number, o: { sched?: false; room?: (id: number) => string |
   return { turns, person, asked, released, fill, desk, at: (id: number) => turns.placeOf(id) };
 }
 
+test("perigee's turns start up to its line's count and never ask the scheduler for room (Cara, 2026-12-08, \"Turn line's count decides\")", () => {
+  // Turns of a person with no PC here, and a scheduler that would refuse every one.
+  const w = world(4, { room: () => 'no room' });
+  w.fill(1, 4, 2);
+  w.person.set(5, 2);
+  assert.equal(w.turns.enter(5), false, 'the fifth waits: four is the size');
+  assert.deepEqual(w.asked, []);
+});
+
 test("perigee down to its last quarter: Cara's turn starts on her own PC, booked there; with no scheduler, at perigee", () => {
   const w = world(4);
   w.fill(1, 2, 1);

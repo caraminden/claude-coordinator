@@ -14,7 +14,7 @@
 import { lacking, type ToolId, type ToolsFound, toolName } from './ci-tools.ts';
 import type { SchedKind } from './books.ts';
 import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFits, steadyOn, waitWords } from './job-profile.ts';
-import { rank } from './machine-balancer.ts';
+import { rank } from './machine-rank.ts';
 import { SPILL, spillsAt } from './turn-limits.ts';
 import { POOL, runFirst, SCREENS_AHEAD, slackOf, type Os } from './runner-pool.ts';
 import { type Has, lacks } from './machine-needs.ts';
@@ -395,6 +395,37 @@ const needOf = (r: Room, size: number) => Math.min(size, r.most);
 const full = (r: Room, kind: SchedKind) => (r.kinds.get(kind)?.count ?? 0) >= (r.p.takes[kind]?.jobs ?? Infinity);
 /** The place's own use: what it uses that no job there accounts for. */
 const ownOf = (r: Room) => Math.max(0, r.pc - r.guests - [...r.kinds.keys()].reduce((n, k) => n + usedOf(r, k), 0));
+/** Every place's room with the jobs there booked. */
+function roomsOf(places: readonly Place[]): Room[] {
+  const rooms = places.map((p, k) => roomOf(p, /^m\d+$/.test(p.id) ? Number(p.id.slice(1)) : 1e9 + k));
+  // A PC and its VMs are one machine with one count: the PC's holds its VMs' books, under the one measure it takes of them all.
+  for (const r of rooms) r.up = r.p.host === undefined ? null : (rooms.find((x) => x !== r && x.p.id === r.p.host && x.p.host === undefined) ?? null);
+  for (const r of rooms) {
+    const vms = rooms.filter((v) => v.up === r);
+    if (!vms.length) continue;
+    const sum = (f: (v: Room) => number) => vms.reduce((n, v) => n + f(v), 0);
+    r.guests = sum((v) => v.books.seen + v.books.unseen);
+    r.pc = wholeOf({ seen: r.books.seen + sum((v) => v.books.seen), busy: booksOf(r).busy + sum((v) => booksOf(v).busy) }, r.p.measured) + r.books.unseen + sum((v) => v.books.unseen);
+  }
+  return rooms;
+}
+
+/** A place's room for one more job of a kind: its free threads now, the most the whole place may use, and all it has. */
+export interface FreeOn {
+  free: number;
+  most: number;
+  threads: number;
+}
+
+/** What place() would count as free there for one more job of `kind`; null: no such place, or it hasn't said its threads. */
+export function freeOn(places: readonly Place[], id: string, kind: SchedKind): FreeOn | null {
+  const r = roomsOf(places).find((x) => x.p.id === id);
+  return r && r.p.threads !== null ? { free: freeOf(r, kind), most: r.most, threads: r.p.threads } : null;
+}
+
+/** Whether a job of `size` fits in that room: one above the place's share waits for all of it, as place() has it (needOf). */
+export const fitsIn = (r: FreeOn, size: number) => r.free >= Math.min(size, r.most);
+
 /** What the share leaves once every job there ends: the place's own use taken off it, and for a VM no more than its PC would leave. */
 const leftOf = (r: Room): number => Math.min(r.most - ownOf(r), r.up ? leftOf(r.up) : Infinity);
 
@@ -406,16 +437,7 @@ type Try = { state: 'placed'; r: Room } | { state: 'waiting'; why: string; hold?
  * for thread room holds the place it waits for: no later job starts there in this look.
  */
 export function place(i: PlaceIn): Answer[] {
-  const rooms = i.places.map((p, k) => roomOf(p, /^m\d+$/.test(p.id) ? Number(p.id.slice(1)) : 1e9 + k));
-  // A PC and its VMs are one machine with one count: the PC's holds its VMs' books, under the one measure it takes of them all.
-  for (const r of rooms) r.up = r.p.host === undefined ? null : (rooms.find((x) => x !== r && x.p.id === r.p.host && x.p.host === undefined) ?? null);
-  for (const r of rooms) {
-    const vms = rooms.filter((v) => v.up === r);
-    if (!vms.length) continue;
-    const sum = (f: (v: Room) => number) => vms.reduce((n, v) => n + f(v), 0);
-    r.guests = sum((v) => v.books.seen + v.books.unseen);
-    r.pc = wholeOf({ seen: r.books.seen + sum((v) => v.books.seen), busy: booksOf(r).busy + sum((v) => booksOf(v).busy) }, r.p.measured) + r.books.unseen + sum((v) => v.books.unseen);
-  }
+  const rooms = roomsOf(i.places);
   const held = new Set<Room>();
   // Its owner's turn goes ahead of CI on their own PC (Cara, 2026-11-29, picked "Owner's turns first"): held from the gate's claims, and from turns this look.
   const ownerHeld = new Set(rooms.filter((r) => r.p.ownerTurn));

@@ -115,7 +115,7 @@ function world(outcomes: Outcome[], took = () => {}) {
       },
       stopJob: (id) => (stopped.push(id), jobs.get(id)!),
     },
-    placer: { place: () => (outcomes.length ? [{ id: 2, name: 'box', priority: null, free: 8 }] : []) },
+    placer: { place: () => (outcomes.length ? [{ id: 2, name: 'box', priority: null, free: 8, most: 12, threads: 16 }] : []) },
     online: () => !offline,
     resultsDir: results,
     image: () => 'ghcr.io/x/android@sha256:a',

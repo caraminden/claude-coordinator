@@ -36,7 +36,7 @@ function backupOf(known: KnownRef[], says: string | null = 'operational') {
 }
 
 function watchOf(gh: ReturnType<typeof github>, b: PoolBackup | undefined, repos: string[], on: (s: PoolSight) => void) {
-  return new ShipWatch({ repos: () => repos, as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, queued: () => {}, pool: on, ...(b ? { backup: b } : {}) });
+  return new ShipWatch({ repos: () => repos, as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, pool: on, ...(b ? { backup: b } : {}) });
 }
 
 test("a ship's run every list leaves out is found through the Checks API after 60 s, and the pool starts its job with its own label", async () => {

@@ -452,19 +452,6 @@ test("a job bigger than the PC's share waits for all of the share, not for room 
   );
 });
 
-test("the pool's jobs too new for a load reading count in the Builds lane's room, until a reading can show them (#2333 verifier)", () => {
-  const w = poolWorld();
-  w.pool.pass(w.sight([w.j(w.toc, 11), w.j(w.toc, 12)]));
-  assert.equal(w.pool.unseenOn(1, w.now()), 8, 'two runners starting, 4 threads each');
-  assert.equal(w.pool.unseenOn(2, w.now()), 0, 'another machine has none');
-  w.tick(POOL.pollMs);
-  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 12, { status: 'in_progress', runner: 'pool-m1-l2-j12' })]));
-  assert.equal(w.pool.unseenOn(1, w.now()), 8, 'just running: no reading shows them yet');
-  w.tick(POOL.unseenMs);
-  w.pool.pass(w.sight([w.j(w.toc, 11, { status: 'in_progress', runner: 'pool-m1-l1-j11' }), w.j(w.toc, 12, { status: 'in_progress', runner: 'pool-m1-l2-j12' })]));
-  assert.equal(w.pool.unseenOn(1, w.now()), 0, "past POOL.unseenMs the PC's reading has them");
-});
-
 test("a machine's booked CI threads on one OS: what its owner's own use is reckoned without, another runner's by its sample (#2382)", () => {
   const w = poolWorld();
   w.pool.pass(w.sight([w.j(w.toc, 11)]));

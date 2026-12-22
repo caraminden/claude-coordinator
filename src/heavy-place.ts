@@ -3,7 +3,11 @@
 // (src/runner-pool.ts), a heavy one by its `citadel-heavy-<kind>` label.
 // Windows test runs aren't CI jobs: the PC's agent asks for them itself (agentAsk, from public/machine-agent.mjs), and
 // they start late where they are after HEAVY_WAIT_MS, since a workspace's checkout is on that one PC.
-import { HEAVY, type MachineBalancer } from './machine-balancer.ts';
+
+/** Heavy jobs' sizes in threads when they don't say (an APK or desktop build 8, a Windows test run or a GPU job 4). */
+export const HEAVY = { apk: 8, desktop: 8, windows: 4, gpu: 4 } as const;
+/** A Windows test run that has waited this long starts anyway. */
+export const HEAVY_WAIT_MS = 30 * 60_000;
 
 /** The label a heavy job asks for, then its kind. */
 export const HEAVY_LABEL = 'citadel-heavy-';
@@ -19,63 +23,77 @@ export function heavyKind(labels: readonly string[]): { label: string; kind: str
 }
 
 export interface HeavyDeps {
-  balancer: Pick<MachineBalancer, 'ask' | 'release' | 'room'>;
-  /** The PCs that lend the repo's scheme CI now, with a balancer plan there. */
-  machines(repo: string): { id: number }[];
+  /** Whether a job of `size` threads fits on the PC now, as the scheduler counts its room (src/sched-gate.ts); null: no such place, or it hasn't said its threads. */
+  fits(machineId: number, size: number): boolean | null;
+  /** The PCs lending the repo's scheme CI now with no ship's tests on them and no CI job waiting for them. */
+  quiet(repo: string): number[];
   now(): number;
   log?: (line: string) => void;
 }
 
-interface AgentJob {
+/** A Windows test run on a PC, waiting or running. */
+export interface AgentJob {
   machine: number;
+  /** What its owner reads: the command's own words, from the agent. */
+  label: string;
+  since: number;
+  /** When it was told to start; null while it waits. */
+  startedAt: number | null;
+  /** It lets go unless its agent asks again by then. */
   until: number;
 }
 
 export class HeavyPlacer {
   private d: HeavyDeps;
-  private agentJobs = new Map<string, AgentJob>();
+  private runs = new Map<string, AgentJob>();
 
   constructor(d: HeavyDeps) {
     this.d = d;
   }
 
-  private say(line: string) {
-    this.d.log?.(`Heavy jobs: ${line}`);
+  /** Whether a quiet PC lending the repo CI has room for a full suite now (citadel-cloud's first place, #2200: "No overload machines that are running time sensitive jobs"). */
+  room(repo: string): boolean {
+    return this.d.quiet(repo).some((id) => this.d.fits(id, HEAVY_SIZES.suite) === true);
   }
 
-  /** Whether a PC lending the repo CI has room for a full suite now, with no ship or CI waiting there (citadel-cloud's first place, #2200). */
-  room(repo: string): boolean {
-    return this.d.machines(repo).some((m) => this.d.balancer.room(m.id, HEAVY_SIZES.suite));
+  /** The Windows test runs on a PC, oldest first. */
+  on(machineId: number): readonly AgentJob[] {
+    return [...this.runs.values()].filter((r) => r.machine === machineId).sort((a, b) => a.since - b.since);
   }
 
   /**
    * A Windows test run on a PC asks for its size (its agent, with the PC's token): 'start', 'late' (it waited
-   * HEAVY_WAIT_MS) or 'wait' (ask again within AGENT_LEASE_MS; meanwhile no new turn starts there). Each ask while it runs
-   * renews its lease.
+   * HEAVY_WAIT_MS) or 'wait' (ask again within AGENT_LEASE_MS). Each ask while it runs renews its lease.
    */
   agentAsk(machineId: number, key: string, label: string): 'start' | 'late' | 'wait' {
     const k = agentKey(machineId, key);
-    this.agentJobs.set(k, { machine: machineId, until: this.d.now() + AGENT_LEASE_MS });
-    return this.d.balancer.ask(machineId, { key: k, label, size: HEAVY.windows });
+    const now = this.d.now();
+    const run = this.runs.get(k) ?? { machine: machineId, label, since: now, startedAt: null, until: 0 };
+    run.until = now + AGENT_LEASE_MS;
+    this.runs.set(k, run);
+    if (run.startedAt !== null) return 'start';
+    // Those that asked before it and still wait there go first.
+    const ahead = this.on(machineId).filter((r) => r !== run && r.startedAt === null && r.since < run.since).length;
+    const fits = this.d.fits(machineId, HEAVY.windows * (ahead + 1)) ?? true;
+    const late = now - run.since >= HEAVY_WAIT_MS;
+    if (!fits && !late) return 'wait';
+    run.startedAt = now;
+    return fits ? 'start' : 'late';
   }
 
   agentDone(machineId: number, key: string) {
-    const k = agentKey(machineId, key);
-    this.agentJobs.delete(k);
-    this.d.balancer.release(machineId, k, null);
+    this.runs.delete(agentKey(machineId, key));
   }
 
-  /** Agent jobs whose lease ended (their agent stopped asking: it crashed, or went away) give their room back. */
+  /** Runs whose lease ended (their agent stopped asking: it crashed, or went away) give their room back. */
   expire() {
     const now = this.d.now();
-    for (const [k, j] of this.agentJobs) {
-      if (j.until > now) continue;
-      this.agentJobs.delete(k);
-      this.d.balancer.release(j.machine, k, null);
-      this.say(`a Windows test run on machine ${j.machine} let go of its room: its agent stopped asking for ${AGENT_LEASE_MS / 60_000} min`);
+    for (const [k, r] of this.runs) {
+      if (r.until > now) continue;
+      this.runs.delete(k);
+      this.d.log?.(`Heavy jobs: a Windows test run on machine ${r.machine} let go of its room: its agent stopped asking for ${AGENT_LEASE_MS / 60_000} min`);
     }
   }
 }
 
-// A trailing ';' so one key never starts another (MachineBalancer.release matches by prefix).
-const agentKey = (machineId: number, key: string) => `win:${machineId}:${key};`;
+const agentKey = (machineId: number, key: string) => `${machineId}:${key}`;

@@ -5,7 +5,7 @@ import { type Fit, type FitJob, type FitPlace, type FitRunning, fits as modelFit
 import type { OwnerUse } from './owner-busy.ts';
 import { runnerLabel } from './ci-runner.ts';
 import { HEAVY_SIZES, heavyKind } from './heavy-place.ts';
-import { COST, rank } from './machine-balancer.ts';
+import { rank } from './machine-rank.ts';
 import { type ToolId, type ToolsFound, jobTools } from './ci-tools.ts';
 import { links, toolsWhy } from './runner-fallback.ts';
 import type { DiskUse } from './pool-disk.ts';
@@ -65,7 +65,7 @@ export const POOL = {
   /** An ended job's row is kept this long, then pruned (once a day). */
   keepMs: 7 * 86_400_000,
   /** Threads a job counts as: a plain CI job, and a heavy kind by its `citadel-heavy-<kind>` label (an unknown kind as a build). */
-  sizes: { ci: COST.ci, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
+  sizes: { ci: 4, heavy: HEAVY_SIZES as Readonly<Record<string, number>>, heavyUnknown: HEAVY_SIZES.apk },
   /**
    * A job kind's (repo and job name) measured runs (#2333): each run's figure is this percentile of its runner's samples,
    * and the books keep each kind's last `runs` past keepMs. The pool sizes a CI job by its profile (sizeOfKind); these

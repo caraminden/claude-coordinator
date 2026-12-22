@@ -183,8 +183,6 @@ export function workersPanel(page) {
         : '',
     );
   };
-  /** The turns the scheduler holds back, with its own reason. */
-  const waitingLines = () => (w?.booked?.waiting.length ? h('ul', { class: 'st-heavy' }, ...w.booked.waiting.map((x) => h('li', { class: 'small', title: x.why }, h('span', { class: 'st-heavy-what' }, `${[x.scheme, x.who].filter(Boolean).join(' ')}: ${x.why}`), toneChip('warn', 'waiting')))) : '');
   /** @param {number} id */
   const heavyOn = (id) => w?.heavy.machines.find((m) => m.id === id)?.jobs ?? [];
   /** @param {WorkerPlace} p @param {HTMLElement | string | null} chip @param {(string | [string, string] | false | null | 0)[][]} notes @param {(HTMLElement | string)[] | false | null} controls */
@@ -299,13 +297,12 @@ export function workersPanel(page) {
       h('div', { class: 'st-sub muted' }, quickLane(w.lane)),
       h('div', { class: 'st-sub muted' }, waitsLine(w.waits), tooCold(w.waits) ? ' ' : '', tooCold(w.waits) ? toneChip('warn', 'over 10% cold') : ''),
       places ?? '',
-      waitingLines(),
+      view?.projectId ? h('div', { class: 'st-sub' }, h('a', { href: `#/p/${view.projectId}/jobs` }, 'See every job, by machine →')) : '',
       h(
         'div',
         { class: 'st-workers-act' },
         places ? '' : h('label', {}, 'Minion turns at once', sizePick(home)),
         button('line', w.waiting ? `See the line (${w.waiting})` : 'See the line', 'Who waits for a worker, next first, and who is Urgent', () => openLine()),
-        view?.projectId ? h('a', { class: 'cui-btn cui-small', href: `#/p/${view.projectId}/jobs`, title: 'Every job running or waiting, by machine' }, 'See every job') : '',
         ...(w.paused
           ? [button('resume', 'Resume minions', 'Waiting turns start again, and stopped ones carry on', () => pause(false)), w.paused.stop ? '' : button('stop', 'Stop running ones', 'Stop the running turns too; they carry on after Resume', () => pause('stop'))]
           : [button('pause', 'Pause new turns', 'Running turns finish; no new minion turn starts until Resume', () => pause(true)), button('stop', 'Pause and stop running ones', 'Running turns stop and carry on where they were after Resume', () => pause('stop'))]),

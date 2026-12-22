@@ -94,6 +94,27 @@ test("red CI names the commit and CI's first error line", async () => {
   }
 });
 
+test("red CI names the failed job log's first error with the run URL; a failed fetch keeps the watcher line", async () => {
+  for (const log of ['build\tRun tests\t2026-12-20T01:02:03.4Z not ok 3 - widget.test.ts renders\nbuild\tRun tests\t2026-12-20T01:02:04Z # fail 1\n', null]) {
+    const c = ciSetup(1, { builtin: true });
+    const shared = join(c.dir, 'shared');
+    try {
+      writeFileSync(join(c.ci, 'failed-steps'), '1 1\n');
+      writeFileSync(join(c.ci, 'runs.tsv'), '.github/workflows/slow.yml\t3\tcompleted\tfailure\thttps://ci.test/3\n');
+      if (log) writeFileSync(join(c.ci, 'failed-log'), log);
+      const a = c.land(1, { COORDINATOR_SHARED_DIR: shared });
+      const sha = await c.tip(a);
+      assert.equal(await a.exit, 1, a.stderr());
+      const [line] = reasons(join(shared, 'retro-log'));
+      const watcher = '\\S*slow\\.yml: completed failure https://ci\\.test/3';
+      const first = log ? 'not ok 3 - widget\\.test\\.ts renders · ' : '';
+      assert.match(line, new RegExp(`^ci red · ticket/1-x · ${sha} · ${first}${watcher}$`));
+    } finally {
+      c.stop();
+    }
+  }
+});
+
 test('the early check red on the rebase is a smoke line with its first error line', () => {
   const check = 'test ! -e red || { echo "Error: main broke the widget"; exit 1; }';
   const r = setup(check, { EARLY_CHECK: '1', CHECK_LIGHT: check });

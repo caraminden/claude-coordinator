@@ -1947,10 +1947,20 @@ ci_down_fresh() {
   down="CI gave no answer to a landing $((now - at)) s ago ($why), so this one doesn't wait for it and nothing landed; CI is asked again from $(date -d "@$((at + CI_DOWN))" +%H:%M)"
 }
 
+# ci_first_error: CI's first error line from the newest failed run's log ($cilog names it; gh, 30 s, 200 KB) and that run's line; else $cilog's last.
+ci_first_error() {
+  local l url e='' f
+  l=$(grep -aE ': (completed )?(failure|timed_out)' "$cilog" | tail -n 1) || true; url=$(grep -aoE 'https://[^ ]+' <<<"$l" | tail -n 1) || true
+  if [ -n "$slug" ] && [[ ${url##*/} =~ ^[0-9]+$ ]] && f=$(mktemp "${TMPDIR:-/tmp}/land-cilog.XXXXXX" 2>/dev/null); then
+    hub gh run view "${url##*/}" -R "$slug" --log-failed 2>/dev/null | head -c 200000 | cut -f3- | sed -E 's/^[0-9T:.Z-]+ //' >"$f" || true
+    [ ! -s "$f" ] || e=$(first_error <"$f"); rm -f "$f"
+  fi
+  if [ -n "$e" ] && [ "$e" != 'no output' ]; then echo "${e:0:200} · $l"; else first_error <"$cilog"; fi
+}
 # ci_red <what was red> [<its error line>, else CI's first]: $tip is refused (the head of a red batch bisects).
 ci_red() {
   say "$1"
-  blocked_log="ci red · $branch · ${tip:0:12} · ${2:-$(first_error <"$cilog")}"
+  blocked_log="ci red · $branch · ${tip:0:12} · ${2:-$(ci_first_error)}"
   [ "$Q_AHEAD" = 0 ] || say "that commit sits on $Q_PREDNAME's, which hasn't landed: waiting to see whether it does before giving up"
   blocked="$1 (above), so $BRANCH is untouched. Fix it, commit, then run this again"
   keep=${bare:-$tip} verdict=red T_gate=$SECONDS

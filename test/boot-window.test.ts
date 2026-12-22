@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { after, test } from 'node:test';
+import { reloadPublic } from '../kit/skills/critique/scripts/ui-measure.mjs';
 import { bootServer, tempRoot } from './helpers.ts';
 
 const tmp = tempRoot('boot-window-');
@@ -23,6 +24,8 @@ test('a request that comes in while the boot still awaits the warm-up is answere
     const health = await fetch(`${srv.base}/api/health`, { signal: AbortSignal.timeout(30_000) });
     assert.equal(health.status, 200);
     assert.doesNotMatch(readFileSync(log, 'utf8'), /before initialization/);
+    // ui-shot signals a dev copy the moment it answers, maybe inside this window: unhandled, the signal killed it (#2780).
+    await reloadPublic({ pid: srv.proc.pid!, log });
   } finally {
     writeFileSync(release, '');
     await srv.stop();

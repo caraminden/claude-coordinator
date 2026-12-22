@@ -3750,6 +3750,46 @@ server.requestTimeout = 30 * 60_000;
 // database that won't open) must still exit non-zero so systemd restarts it.
 server.on('listening', keepServing);
 
+// A kit/- or tools/-only deploy reaches turns that start from now on; running turns keep the pin they started with (#1416).
+// One at a time, so two quick SIGHUPs don't both re-pin; a failure rejects, so the SIGHUP leaves liveCommit alone and deploy.sh restarts.
+let repinning: Promise<void> = Promise.resolve();
+function repinIfChanged(head: string | null): Promise<void> {
+  const next = repinning
+    .catch(() => {})
+    .then(async () => {
+      if (!head || head === pinnedAt) return;
+      const changed = await new Promise<boolean>((done) => (!pinnedAt ? done(true) : execFile('git', ['diff', '--name-only', pinnedAt, head, '--', 'kit/', 'tools/'], { cwd: import.meta.dirname }, (err, out) => done(!!err || out.trim() !== ''))));
+      if (changed) {
+        pinTurnFiles(DATA_DIR); // about 20 ms (measured 2026-11-22): the copies are small, the 7 s stalls were per-turn copies under load
+        void fillPinSpares();
+        console.log(`Re-pinned turn files on SIGHUP at ${head.slice(0, 9)}`);
+      }
+      pinnedAt = head;
+    });
+  return (repinning = next);
+}
+
+// A front-end-only deploy: re-read public/ and tell open tabs, which reload once nobody is typing.
+// Registered before anything listens: the boot still awaits below while health answers, and an unhandled SIGHUP kills (#2780).
+process.on('SIGHUP', () => {
+  const before = ASSET_VERSION;
+  // Re-pin first (#1416): deploy.sh calls a SIGHUP live once health shows the new commit or front end.
+  repinIfChanged(checkoutHead())
+    .then(loadAssets)
+    .then(
+      () => {
+        console.log(`Reloaded public/ on SIGHUP: front end ${before} → ${ASSET_VERSION}`);
+        if (ASSET_VERSION !== before) broadcast({ type: 'hello', version: ASSET_VERSION });
+        // tools/deploy.sh sends SIGHUP only for a change to public/, light paths, test/ or (re-pinned) kit/ and tools/, so the checkout's
+        // HEAD is now live; deploy.sh waits for /api/health to report it.
+        app.liveCommit = checkoutHead();
+        if (!BOOT_CHECK) liveOn(app.liveCommit);
+        if (!BOOT_CHECK && !PREVIEW && app.liveCommit) recordLive(store, app.liveCommit, Date.now());
+      },
+      (err) => console.error('Reloading on SIGHUP failed (re-pinning turn files or public/); still serving the old commit, so deploy.sh restarts:', err),
+    );
+});
+
 // Under socket activation (deploy/claude-coordinator.socket) systemd holds the listening socket, fd 3,
 // across restarts: requests made while the server restarts wait for the next one instead of failing.
 // A warm handover's new server got the socket from the old one (src/handover.ts), and becomes systemd's main process once it listens.
@@ -3970,45 +4010,6 @@ process.on('SIGUSR2', () =>
     { schema: SCHEMA_VERSION, onSocket, env: bootEnv },
   ),
 );
-
-// A kit/- or tools/-only deploy reaches turns that start from now on; running turns keep the pin they started with (#1416).
-// One at a time, so two quick SIGHUPs don't both re-pin; a failure rejects, so the SIGHUP leaves liveCommit alone and deploy.sh restarts.
-let repinning: Promise<void> = Promise.resolve();
-function repinIfChanged(head: string | null): Promise<void> {
-  const next = repinning
-    .catch(() => {})
-    .then(async () => {
-      if (!head || head === pinnedAt) return;
-      const changed = await new Promise<boolean>((done) => (!pinnedAt ? done(true) : execFile('git', ['diff', '--name-only', pinnedAt, head, '--', 'kit/', 'tools/'], { cwd: import.meta.dirname }, (err, out) => done(!!err || out.trim() !== ''))));
-      if (changed) {
-        pinTurnFiles(DATA_DIR); // about 20 ms (measured 2026-11-22): the copies are small, the 7 s stalls were per-turn copies under load
-        void fillPinSpares();
-        console.log(`Re-pinned turn files on SIGHUP at ${head.slice(0, 9)}`);
-      }
-      pinnedAt = head;
-    });
-  return (repinning = next);
-}
-
-// A front-end-only deploy: re-read public/ and tell open tabs, which reload once nobody is typing.
-process.on('SIGHUP', () => {
-  const before = ASSET_VERSION;
-  // Re-pin first (#1416): deploy.sh calls a SIGHUP live once health shows the new commit or front end.
-  repinIfChanged(checkoutHead())
-    .then(loadAssets)
-    .then(
-      () => {
-        console.log(`Reloaded public/ on SIGHUP: front end ${before} → ${ASSET_VERSION}`);
-        if (ASSET_VERSION !== before) broadcast({ type: 'hello', version: ASSET_VERSION });
-        // tools/deploy.sh sends SIGHUP only for a change to public/, light paths, test/ or (re-pinned) kit/ and tools/, so the checkout's
-        // HEAD is now live; deploy.sh waits for /api/health to report it.
-        app.liveCommit = checkoutHead();
-        if (!BOOT_CHECK) liveOn(app.liveCommit);
-        if (!BOOT_CHECK && !PREVIEW && app.liveCommit) recordLive(store, app.liveCommit, Date.now());
-      },
-      (err) => console.error('Reloading on SIGHUP failed (re-pinning turn files or public/); still serving the old commit, so deploy.sh restarts:', err),
-    );
-});
 
 // The machines-only listener: every agent route (connect, send, info, upload) and the agents' scripts, nothing else.
 if (MACHINES_URL) {

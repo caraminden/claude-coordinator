@@ -679,7 +679,7 @@ export class ClaudeLink {
               if (a) a.sizeReported = read.size!;
             });
         },
-        () => void Object.assign(entry, { org: null, size: null }),
+        () => {}, // half-written: the last good read stands until the next
       )
       .finally(() => (entry.reading = false));
     return entry;

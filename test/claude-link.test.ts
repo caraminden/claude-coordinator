@@ -370,6 +370,19 @@ test("an account's plan size comes from its .claude.json's rate-limit tier, kept
   assert.throws(() => link.setSize(uid, 3, 5), /isn't linked/);
 });
 
+test('a half-written .claude.json keeps the organization last read (#2801)', async () => {
+  const { link, uid } = linkedPerson([acct(1)]);
+  const dir = link.configDir(uid, 1)!;
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, '.claude.json');
+  const usable = () => link.accountsThere(uid, [{ n: 1, org: 'org-other' }]).usable.length;
+  link.accountReadMs = 0;
+  writeFileSync(file, JSON.stringify({ oauthAccount: { organizationUuid: 'org-one' } }));
+  await until('the organization to be read', () => usable() === 0);
+  writeFileSync(file, '{"oauthAccount":{"organ');
+  await holds('the last good organization stands', () => usable() === 0, { ms: 200 });
+});
+
 /** Counts reads of .claude.json files while `run` runs. */
 async function readsDuring(run: () => Promise<void>): Promise<number> {
   const real = fsPromises.readFile;

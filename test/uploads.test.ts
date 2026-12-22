@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { promptMessage } from '../src/prompts.ts';
-import { isUploadName, safeFileName, saveUpload, UploadTooLarge } from '../src/uploads.ts';
+import { isUploadName, safeFileName, saveUpload, uploadFolder, UploadTooLarge } from '../src/uploads.ts';
 import { json, type ApiEvent } from './typed.ts';
 import { agentToken, bootServer, stopProcs, stopTurns } from './helpers.ts';
 
@@ -51,6 +51,8 @@ test('a long non-English name is cut to fit the disk, which counts bytes', async
   assert.ok(second.name.endsWith(' (2).png'));
   assert.ok(isUploadName(first.name) && isUploadName(second.name));
   assert.ok(Buffer.byteLength(second.name) <= 255);
+  const folder = 'あ'.repeat(81); // 243 bytes: fits on disk, so a folder of that name is not renamed
+  assert.deepEqual(uploadFolder(folder), [folder]);
 });
 
 test('an upload never overwrites, and one over the cap leaves nothing behind', async () => {

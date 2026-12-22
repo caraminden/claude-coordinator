@@ -10,7 +10,7 @@ export const MAX_UPLOADS = 20;
 const MAX_NAME_BYTES = 240;
 
 /** Kept close to the original, but safe on disk, in a shell and in a Markdown link: no slashes, dots up front or brackets. */
-export function safeFileName(raw: string): string {
+export function safeFileName(raw: string, maxBytes = MAX_NAME_BYTES): string {
   const base = basename(String(raw).replace(/\\/g, '/'))
     .normalize('NFC')
     .replace(/[^\p{L}\p{N}\p{M} ._()+,=@-]/gu, '_')
@@ -18,10 +18,10 @@ export function safeFileName(raw: string): string {
     .replace(/^[\s.-]+|\s+$/g, '');
   if (!base) return 'file';
   const chars = Array.from(base); // by code point, so a cut never splits a letter in two
-  if (chars.length <= 150 && Buffer.byteLength(base) <= MAX_NAME_BYTES) return base;
+  if (chars.length <= 150 && Buffer.byteLength(base) <= maxBytes) return base;
   const ext = Array.from(extname(base)).slice(0, 20).join('');
   const stem = chars.slice(0, 150 - Array.from(ext).length);
-  while (Buffer.byteLength(stem.join('') + ext) > MAX_NAME_BYTES) stem.pop();
+  while (Buffer.byteLength(stem.join('') + ext) > maxBytes) stem.pop();
   return stem.join('').trimEnd() + ext;
 }
 
@@ -37,7 +37,7 @@ export function uploadFolder(raw: string): string[] {
     .filter(Boolean);
   if (parts.some((p) => p.startsWith('.'))) throw new HttpError(400, "Folder names can't start with a dot");
   if (parts.length > 8) throw new HttpError(400, 'At most 8 folders deep');
-  return parts.map(safeFileName);
+  return parts.map((p) => safeFileName(p, 255)); // no " (2)" on a folder, and an existing long one keeps its name
 }
 
 /** Whether a name could have come from safeFileName (or its " (2)" de-duplicates): one plain name inside the folder. */

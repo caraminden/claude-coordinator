@@ -1116,24 +1116,27 @@ test('a restart waits for a starved box at most its hold, then goes anyway and s
   // out and gave up with nothing live.
   // The hold counts whole seconds, so a turn starts only once a stretch is over 1 s old: each stretch then counts at least 1.
   // Stretches of 0.25 s in a cycle near 0.5 s could all miss the second's tick: 6.6 s held counted as 0, and it gave up (#2863).
-  // A hold of 3 s is more than one such stretch counts, so only the stretches together reach it.
+  // A hold of 4 s is more than one such stretch counts, so only the stretches together reach it.
+  let brokenUp = 0;
   const flickering = (restarts: number, _n: number, c: { good: string; target: string }) => {
     const note = statSync(join(state('flicker'), 'hold'), { throwIfNoEntry: false });
-    const turn = restarts === 0 && note && Date.now() - note.mtimeMs > 1100;
-    return turn ? JSON.stringify({ ok: true, commit: c.good, interruptible: 1 }) : health(restarts, c);
+    if (restarts > 0 || !note || Date.now() - note.mtimeMs <= 1100) return health(restarts, c);
+    brokenUp++;
+    return JSON.stringify({ ok: true, commit: c.good, interruptible: 1 });
   };
   const flicker = await restartWith('flicker', flickering, {
     ...waiting,
     ...psi('flicker', 63),
-    DEPLOY_PRESSURE_HOLD: '3',
+    DEPLOY_PRESSURE_HOLD: '4',
     DEPLOY_IDLE_TRIES: '30',
     COORDINATOR_SHARED_DIR: shared('flicker'),
   });
   assert.equal(flicker.status, 0, flicker.stderr);
+  assert.ok(brokenUp > 0, 'a turn broke up the hold');
   assert.doesNotMatch(flicker.stderr, /Gave up/);
-  assert.match(flicker.stderr, /the box is still starved \(CPU pressure 63%\) after [3-9] s in all: restarting anyway/);
+  assert.match(flicker.stderr, /the box is still starved \(CPU pressure 63%\) after [4-9] s in all: restarting anyway/);
   assert.equal(flicker.restarts, 1);
-  assert.match(restartLine('flicker')[0], /· restart · live · held [3-9] s for a starved box, CPU pressure 63%, then went anyway$/);
+  assert.match(restartLine('flicker')[0], /· restart · live · held [4-9] s for a starved box, CPU pressure 63%, then went anyway$/);
 
   // Memory pressure at its line starves the box too.
   const mem = await restartWith('starved-mem', (restarts, _n, c) => health(restarts, c), { ...waiting, ...psi('starved-mem', 10, 25), DEPLOY_PRESSURE_HOLD: '1' });

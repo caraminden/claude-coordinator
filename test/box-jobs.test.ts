@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { ServerResponse } from 'node:http';
 import { test, type TestContext } from 'node:test';
+import { BoxJobs } from '../src/box-jobs.ts';
 import { Store } from '../src/db.ts';
 import { MachineRelay } from '../src/machines.ts';
 
@@ -12,11 +13,11 @@ const FULL = 'The screen on test-vm is busy: room on test-vm: needs 1 thread, 0 
 const JOB = '1a2b3c4d';
 const ENDED = `run in citadel succeeded (exit 0) after 3 s. Job ${JOB}; full log on that computer: C:\\jobs\\${JOB}.log\n--- last 1 lines ---\nall good`;
 
-type Sink = ServerResponse & { said: string[] };
+type Sink = EventEmitter & ServerResponse & { said: string[] };
 const sink = (): Sink => {
   const said: string[] = [];
-  const s = Object.assign(new EventEmitter(), { said, writableLength: 0, writeHead() {}, write: (d: string) => (said.push(d), true), end: () => void s.emit('close') });
-  return s as unknown as Sink;
+  const s = new EventEmitter() as Sink;
+  return Object.assign(s, { said, writableLength: 0, writeHead: () => s, write: (d: string) => (said.push(d), true), end: () => (s.emit('close'), s) });
 };
 const last = (s: Sink) => JSON.parse(s.said.at(-1)!.replace(/^data: /, ''));
 
@@ -24,7 +25,7 @@ const last = (s: Sink) => JSON.parse(s.said.at(-1)!.replace(/^data: /, ''));
 function world(t: TestContext) {
   const store = new Store(':memory:');
   const box = store.createMachine('test-vm', 'x', 'Cara', store.createUser({ name: 'Cara', login: 'cara' }).id);
-  const w = { store, box, busy: null as string | null, asks: 0, relay: null as unknown as MachineRelay, agent: sink() };
+  const w = { store, box, busy: null as string | null, asks: 0, relay: new MachineRelay(store, () => {}), agent: sink() };
   const start = () => {
     w.relay = new MachineRelay(store, () => {});
     w.agent = sink();
@@ -120,4 +121,30 @@ test('a job still in line for room or the screen, or still running, when its tur
       'its tools go back to the PC that has the job',
     );
   }
+});
+
+test("a job still running holds the screen for its minion again when it's read, unless another has it", (t) => {
+  const w = world(t);
+  const running = `run in citadel is still running after 50 s (job ${JOB}). Call job with id "${JOB}" to wait for it.\n--- latest output ---\n`;
+  const a = w.open(1, 1);
+  a.call('run_task', { workspace: 'citadel', task: 'run' }, running);
+  a.out.end();
+  const held = () => w.store.schedJobs({ kind: 'screen' }).filter((r) => r.ended_at === null).length;
+  w.busy = HELD;
+  const b = w.open(1, 1);
+  assert.equal(b.call('job', { id: JOB }, running).heard, running, 'read all the same');
+  assert.equal(held(), 0, 'another minion keeps the PC');
+  w.busy = null;
+  b.call('job', { id: JOB }, running);
+  assert.equal(held(), 1);
+  assert.equal(b.call('screenshot', {}).reached, true);
+});
+
+test("a busy PC's jobs never push out a quiet PC's", () => {
+  const jobs = new BoxJobs(new Store(':memory:'));
+  const ran = (machine: number, job: string) => jobs.started({ machine, ticket: machine, project: 1, workspace: 'w' }, { result: { content: [{ text: `run in w is still running after 50 s (job ${job}).` }] } });
+  ran(1, 'aa');
+  for (let i = 0; i < 100; i++) ran(2, `b${i.toString(16)}`);
+  const reads = (machine: number, id: string) => jobs.reads(machine, 1, { name: 'job', arguments: { id } });
+  assert.deepEqual([reads(1, 'aa'), reads(2, 'b63'), reads(2, 'b0')], [true, true, false]);
 });

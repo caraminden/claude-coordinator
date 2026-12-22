@@ -61,11 +61,11 @@ Citadel's `tools/win-test-box/README.md`. The loop below is the same through eit
    - `stop_job {id}` closes it and frees the screen. Always stop what you launched: until you do,
      it holds the screen for everyone, for up to 30 minutes.
 7. **Files the tests wrote** (their own screenshots, logs) come back with `fetch_file`.
-8. **Read a finished job at any time,** in a later turn too: `job {id}`, then `read_file`, `list_files` or `fetch_file` in the
-   workspace it ran in. For a job your scheme started, these answer at once even while another minion holds the PC or its
+8. **Read your finished job without waiting,** in a later turn too: `job {id}`, then `read_file`, `list_files` or `fetch_file` in the
+   workspace it ran in. These answer at once even while another minion holds the PC or its
    cores are busy, and hold nothing. Starting a task, `git_sync`, `screenshot` and `stop_job` still wait their turn.
-   `job` shows at most the last 400 lines (`lines: 400`), and the agent forgets a job when it restarts: for a longer or
-   lasting result, write it to a file in the workspace.
+   `job` shows at most the last 400 lines (`lines: 400`), and the agent forgets a job when it restarts or once 50 newer
+   ones have run: for a longer or lasting result, write it to a file in the workspace.
 
 **Leftovers (test boxes only).** When a screen task or a CI desktop job ends, the windows its own programs left open are closed. A new
 window it can't prove is the job's (Explorer's, a store app's) stays open: this job's output names it, and so does each later

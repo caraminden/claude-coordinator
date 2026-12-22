@@ -22,8 +22,8 @@ export const replyHead = (text: string): string => text.split('\n--- ')[0];
 export type ToolCall = { name?: string; arguments?: { task?: string; id?: unknown; workspace?: unknown } };
 type BoxJob = { machine: number; job: string; ticket: number; project: number; workspace: string };
 const BOX_JOBS = 'box-jobs';
-/** The newest kept: an agent remembers its last 50 jobs. */
-const KEEP = 500;
+/** The newest kept for each PC: its agent remembers its last 50. */
+const KEEP = 60;
 
 export class BoxJobs {
   private store: Pick<Store, 'getSetting' | 'setSetting'>;
@@ -40,7 +40,13 @@ export class BoxJobs {
     const head = replyHead(replyText(reply));
     const { room, queued, running, ended } = JOB_WORDS;
     const job = [room, queued, running, ended].map((r) => r.exec(head)?.[1]).find(Boolean);
-    if (job) this.store.setSetting(BOX_JOBS, [...this.all(), { ...at, job }].slice(-KEEP));
+    if (!job) return;
+    const all = [...this.all(), { ...at, job }];
+    const old = new Set(all.filter((j) => j.machine === at.machine).slice(0, -KEEP));
+    this.store.setSetting(
+      BOX_JOBS,
+      all.filter((j) => !old.has(j)),
+    );
   }
 
   /** Whether a call only reads what a job of this scheme left on that PC, so it needs no screen and no thread there. */

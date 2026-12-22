@@ -27,7 +27,7 @@ test('every scheme, not just Citadel, gets the check, its brief naming the schem
 test('the template is gated on activity, runs on Sonnet medium, reads only, and proposes on one card', () => {
   const t = loadTemplates().get('glossary-drift')!;
   assert.equal(t.min_minions, 3);
-  assert.equal(t.model, 'claude-sonnet-5-5');
+  assert.equal(t.model, 'claude-sonnet-5-6');
   assert.equal(t.effort, 'medium');
   assert.match(t.cron, /^\d+ \d+ \d+ \* \*$/, 'monthly');
   assert.match(t.body, /read-only/);

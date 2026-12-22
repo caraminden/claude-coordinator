@@ -40,7 +40,7 @@ test('people and the Taskmaster manage schedules; minions and other schemes cann
   assert.equal(mine.data.when, 'Every day at 03:00');
   assert.equal(mine.data.type, 'chore');
   // A person's schedule that names neither gets the model table's pick for its type (#698).
-  assert.deepEqual([mine.data.model, mine.data.effort], ['claude-sonnet-5-5', 'medium']);
+  assert.deepEqual([mine.data.model, mine.data.effort], ['claude-sonnet-5-6', 'medium']);
   // The Taskmaster's names both on purpose: leaving one out is refused.
   const weekly = { ...nightly, name: 'Weekly', cron: '0 9 * * 1', type: 'research' };
   const unpicked = await call(url, { method: 'POST', body: { ...weekly, model: 'claude-opus-5-5' }, as: page.coordinator.id });

@@ -1702,7 +1702,7 @@ test('Investigate on a red starts one Sonnet-medium bug minion in its scheme, br
   const first = await press({ workflow: 7 });
   assert.equal(first.status, 201);
   assert.equal(made.length, 1);
-  assert.deepEqual([made[0].props, made[0].model, made[0].effort], [{ type: 'bug' }, 'claude-sonnet-5-5', 'medium'], "a bug, on the model table's tier for one");
+  assert.deepEqual([made[0].props, made[0].model, made[0].effort], [{ type: 'bug' }, 'claude-sonnet-5-6', 'medium'], "a bug, on the model table's tier for one");
   const t = w.store.getTicketByNumber(peek.id, first.body.number)!;
   assert.equal(t.project_id, peek.id, "in the red's own scheme");
   assert.equal(t.person_id, josh.id, "its turns run on the presser's login");

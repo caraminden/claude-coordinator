@@ -243,7 +243,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   const cloud = typeof asked === 'string' ? null : asked;
   // The contraption asks it is for (#2604): checked before it is made, linked once it is.
   const asks = schemeAsks(body.asks, project.id, (a) => store.contraptionAsk(a));
-  const { id, notes } = await app.newMinion(project, { title, props, model, effort, build }, session.name);
+  const { id, notes } = await app.newMinion(project, { title, props, model, effort, build, picked: true }, session.name);
   for (const a of asks) store.linkContraptionAsk(a, id);
   if (runsOn) app.runner.runsOn.set(id, runsOn, session.name);
   if (cloud) app.runner.cloud.made(id, cloud, session.name);

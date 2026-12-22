@@ -1,8 +1,9 @@
 import type { Store, Project } from './db.ts';
 import { afterAllWrites, HttpError } from './http.ts';
 import { errorText } from './scheme-repo.ts';
+import { tierLabel } from '../public/model-table.js';
 
-export type NewMinionSpec = { title: string; props: Record<string, unknown>; model?: string | null; effort?: string | null; build?: number | null };
+export type NewMinionSpec = { title: string; props: Record<string, unknown>; model?: string | null; effort?: string | null; build?: number | null; picked?: boolean };
 
 /**
  * A new minion's row, properties and folder, not started yet. Its properties are checked before the row is made, and
@@ -16,7 +17,11 @@ export async function makeMinion(store: Store, project: Project, m: NewMinionSpe
   try {
     const { notes } = store.props.set('minion', id, project.id, m.props, by);
     store.props.startStage(id);
-    if (m.model || m.effort) store.updateTicket(id, { model: m.model ?? null, effort: m.effort ?? null });
+    if (m.model || m.effort) {
+      store.updateTicket(id, { model: m.model ?? null, effort: m.effort ?? null });
+      // The tier it started on, so tools/tier-scorecard.ts keeps a later step-up in that row (#2766). `picked`: the caller records its own.
+      if (!m.picked) store.addPick(id, m.model ?? null, m.effort ?? null, by, `started on ${tierLabel(m.model, m.effort)}`);
+    }
     // Its build before its worktree: a build with a branch is what it branches from (build branches).
     if (m.build) {
       store.updateTicket(id, { build: m.build });

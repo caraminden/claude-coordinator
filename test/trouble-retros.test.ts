@@ -52,7 +52,7 @@ test('a minion past four times its budget gets exactly one post-mortem once it h
   s.over(x.id);
   assert.equal((await s.retros.tick()).length, 1);
   assert.equal(s.made.length, 1);
-  assert.equal(s.made[0].model, 'claude-sonnet-5-5');
+  assert.equal(s.made[0].model, 'claude-sonnet-5-6');
   assert.equal(s.made[0].effort, 'medium');
   assert.match(s.made[0].title, new RegExp(`Post-mortem: #${x.number}`));
   assert.match(s.sent[0], /Expected cost: ~\$3/);

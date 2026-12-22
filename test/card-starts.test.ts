@@ -75,7 +75,7 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
     // A plain pick, by Josh: both picked options start; the owner and the Taskmaster hear it as held mail. Its state try
     // (a person trying something) keeps it open (#2175).
     assert.equal((await s.call(`/api/tickets/${owner.id}`, { state: 'try' }, 'PATCH')).status, 200);
-    const ok = await posted([opt('a', { model: 'claude-sonnet-5-5', effort: 'medium' }, true), opt('b', { handoff: 'handoffs/b.md' }), none]);
+    const ok = await posted([opt('a', { model: 'claude-sonnet-5-6', effort: 'medium' }, true), opt('b', { handoff: 'handoffs/b.md' }), none]);
     assert.equal(await asJosh(`/api/tickets/${owner.id}/answer`, { questionId: ok, answers: [{ selected: ['Start a', 'Start b'] }] }), 202);
     const db = new DatabaseSync(join(s.data, 'coordinator.db'), { readOnly: true, timeout: 30_000 });
     try {
@@ -86,7 +86,7 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
       assert.equal(a.parent, owner.number, "the card's owner is its parent");
       assert.notEqual(minion('Ideas')!.person_id, josh.id, "the card's owner is someone else's");
       assert.equal(a.person_id, josh.id, 'it runs on the login of the person who picked');
-      assert.deepEqual([a.model, a.effort], ['claude-sonnet-5-5', 'medium'], "the card's model");
+      assert.deepEqual([a.model, a.effort], ['claude-sonnet-5-6', 'medium'], "the card's model");
       assert.deepEqual([b.model, b.effort], ['claude-opus-5-6', 'high'], "left out: the table's pick for a feature");
       const brief = JSON.parse(((await s.call(`/api/tickets/${a.id}/events?after=0`)).data as Ev[]).find((e) => e.kind === 'user_message')!.data);
       assert.equal(brief.text, `Start from the handoff ${join(handoffs, 'a.md')}`);

@@ -183,9 +183,9 @@ test("a run starts with its schedule's model and effort; a schedule from before 
   const base = { project_id: p, name: 'Upstream check', cron: '0 9 1 * *', brief: 'b', type: 'chore', created_by: 'Cara' };
   const plain = store.schedules.create(base);
   assert.deepEqual([plain.model, plain.effort], [null, null]);
-  const cheap = store.schedules.create({ ...base, model: 'claude-sonnet-5-5', effort: 'medium' });
-  assert.deepEqual(runMinion(cheap, { name: 'Cara', disabled_at: null }), { title: 'Upstream check', model: 'claude-sonnet-5-5', effort: 'medium', props: { type: 'chore', assigned: 'Cara' } });
-  assert.deepEqual(runMinion(plain, undefined), { title: 'Upstream check', model: 'claude-sonnet-5-5', effort: 'medium', props: { type: 'chore' } });
+  const cheap = store.schedules.create({ ...base, model: 'claude-sonnet-5-6', effort: 'medium' });
+  assert.deepEqual(runMinion(cheap, { name: 'Cara', disabled_at: null }), { title: 'Upstream check', model: 'claude-sonnet-5-6', effort: 'medium', props: { type: 'chore', assigned: 'Cara' } });
+  assert.deepEqual(runMinion(plain, undefined), { title: 'Upstream check', model: 'claude-sonnet-5-6', effort: 'medium', props: { type: 'chore' } });
   assert.deepEqual(
     [runMinion({ ...plain, type: 'other' }, undefined)].map((m) => [m.model, m.effort]),
     [['claude-opus-5-6', 'medium']],
@@ -194,7 +194,7 @@ test("a run starts with its schedule's model and effort; a schedule from before 
   // A change to one leaves the other; null goes back to the default.
   assert.deepEqual(
     [store.schedules.update(cheap.id, { effort: 'low' })].map((s) => [s.model, s.effort]),
-    [['claude-sonnet-5-5', 'low']],
+    [['claude-sonnet-5-6', 'low']],
   );
   assert.deepEqual(
     [store.schedules.update(cheap.id, { model: null })].map((s) => [s.model, s.effort]),

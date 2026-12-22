@@ -23,7 +23,7 @@ import type { Wait } from './waits.ts';
 import { shipPrepKey, shipPrepRow } from './waits-on.ts';
 import { releaseEmulatorLease } from './emulator-lease.ts';
 import { track } from './settled.ts';
-import { claudeConfigDir, lastEffortLater, restoreAhead, saveSession, validSessionId } from './sessions.ts';
+import { claudeConfigDir, lastEffortLater, saveSession, validSessionId } from './sessions.ts';
 import { taskmasterMemory } from './memory-files.ts';
 import { Fresh, roleWord, type FreshState } from './fresh.ts';
 import { HeldMail } from './held-mail.ts';
@@ -48,6 +48,7 @@ import { killedSpend } from './turn-row.ts';
 import { previewKey } from './previews.ts';
 import { readScope } from './read-scope.ts';
 import { accountUsageKey, API_ACCOUNT, usageKey } from './account-pick.ts';
+import { type StartMark, StartingTurns } from './starting-turns.ts';
 import { type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
@@ -635,8 +636,14 @@ export class Runner {
   githubFor?: (person: number | null, turnDir: string, later?: boolean) => TurnGithub | null;
   /** The secrets a turn of `project` running as `person` gets (src/secrets.ts, #838): its env vars, and the values its output hides. */
   secretsFor?: (project: number, person: number | null) => Map<string, string>;
-  /** Minions whose turn is launching (startTurn), and whether stop() was asked for meanwhile (#1808). */
-  private launching = new Map<number, { stopped: boolean; keepalive?: true }>();
+  /** Minions whose turn is starting, from the line to its launch's end, and whether stop() was asked for meanwhile (#1808, #2844). */
+  private launching = new StartingTurns({
+    store: () => this.store,
+    noTurns: () => this.noTurns,
+    placeFor: (person, warm) => this.placeFor?.(person, warm) ?? { host: true },
+    broadcastTicket: (id) => this.broadcastTicket(id),
+    startedNone: (id, mark) => this.startedNone(id, mark),
+  });
   /** Each running turn's secrets, read once per turn (or once after a restart, on its next line). */
   private turnSecrets = new Map<number, Map<string, string>>();
   /** Minions with a keepalive asked for by keepaliveSweep, waiting for their lane (#862); a real message goes first and drops it. */
@@ -1155,12 +1162,7 @@ export class Runner {
     // the turns folder on the server's thread (#1808), and nothing between the queue's take and the send.
     if (!this.strays.has(ticketId)) return none();
     // Checked off the thread; it counts as launching meanwhile (isRunning), so a message sent now rides along.
-    const mark = { stopped: false };
-    this.launching.set(ticketId, mark);
-    const done = () => void (this.launching.get(ticketId) === mark && this.launching.delete(ticketId));
-    return this.strayTurnDir(ticketId)
-      .then((stray) => (mark.stopped ? undefined : stray ? (done(), this.waitStray(ticketId, stray)) : none()))
-      .finally(done);
+    return this.launching.during(ticketId, this.strayTurnDir(ticketId), (stray) => (stray ? this.waitStray(ticketId, stray) : none()));
   }
 
   /** Free the lane, and ask again once the stray turn in `stray` has ended. */
@@ -1302,7 +1304,8 @@ export class Runner {
       // Whether a turn of its own is running, which view() reports as its status (#1618): a hidden keepalive is not
       // one of those (it never shows as running, above), and a dismissed minion has nothing live.
       // A launching turn's token is minted already (#1808): it counts, unless it's a keepalive's.
-      turn_live: !closed && (this.turns.has(ticket.id) ? !this.keepalives.has(ticket.id) : !!this.launching.get(ticket.id) && !this.launching.get(ticket.id)!.keepalive),
+      turn_live: !closed && (this.turns.has(ticket.id) ? !this.keepalives.has(ticket.id) : this.launching.shows(ticket.id)),
+      starting: !closed && !this.turns.has(ticket.id) && this.launching.shows(ticket.id),
       // Its turn waits for a worker (#1868): it shows as working, and its activity line says where it stands.
       worker_wait: closed ? null : this.turnLine.wait(ticket.id),
       runs_on: closed ? null : this.runsOn.view(ticket.id),
@@ -1389,6 +1392,7 @@ export class Runner {
       // got 401s from it (#1618). Combined here, not in live(), so a reader's own fresh row still has the say once the
       // turn has ended (its copy of live() is posted on each broadcast, src/reader-live.ts).
       status: shown.turn_live || (shown.worker_wait && !away) ? 'running' : ticket.status,
+      ...(shown.starting ? { last_activity: 'Starting…' } : {}),
       ...(shown.machine_away ? { last_activity: shown.machine_away } : {}),
       // One that waits for the computer it is marked for is stuck outside: blocked, with what it waits for (Build 7 T4).
       ...(away && !shown.turn_live ? { state: 'blocked' as const, note: `Waiting for ${away.name}: ${away.why}` } : {}),
@@ -1660,7 +1664,9 @@ export class Runner {
           const rerun = back && !!this.queue.get(t.id).taken?.length;
           if (back) this.queue.giveBack(t.id, false, true);
           // The same rows as a watched turn's end (src/turn-outcome.ts), under the restart's own cap.
-          const out = outcome({ turn, exit: null, stderr: [], closing: false, ran: { unit: false, container: false }, cut: { rerun } });
+          // With no record, it died in its launch: the counts it started with are the owed resume's (R4, #2844).
+          const owes = turn ? undefined : this.queue.owed(t.id);
+          const out = outcome({ turn: owes ? { retries: owedRetries(owes) } : turn, exit: null, stderr: [], closing: false, ran: { unit: false, container: false }, cut: { rerun } });
           const resumed = out.kind !== 'stopped' && !out.followUps.includes('rerun') ? out.retry : undefined;
           // Owed before the turn's record goes, so a crash between finds one of them, with what the resume carries on (#1452).
           // A kill resume's count rides along (RETRIES), so a kill after the restart still counts as the second in a row.
@@ -1848,8 +1854,8 @@ export class Runner {
     // One limitResumeNext started: its wait stays saved until the turn takes it (startTurn), or this ends it below.
     const token = this.limitStarting.get(ticketId);
     const ours = () => !!token && this.limitStarting.get(ticketId) === token;
-    // Someone's message got in first; its turn took the queue, and that is resume enough.
-    if (this.isRunning(ticketId)) return void (ours() && this.resumes.cancelLimitWait(ticketId));
+    // Someone's message got in first; its turn took the queue, and that is resume enough. A keepalive starting took nothing: this waits behind it.
+    if (this.isRunning(ticketId) && !this.launching.get(ticketId)?.keepalive) return void (ours() && this.resumes.cancelLimitWait(ticketId));
     if ((via === 'limit' || via === 'net' || failLine) && this.held.pauseHolds(ticketId, true)) return;
     // No worker free: it waits in the line, its wait or debt kept, and startLined starts it (#1868).
     if (!this.turnLine.enter(ticketId, via)) return;
@@ -1857,7 +1863,7 @@ export class Runner {
     // turn still live by then (#1464): as above, that turn is resume enough.
     const step = () =>
       this.liveTurn(ticketId, () =>
-        this.afterRestore(
+        this.launching.afterRestore(
           ticketId,
           (ticket, project) => this.turnPerson(ticket, project, this.waiting(ticketId), !unstarted),
           () => {
@@ -1928,39 +1934,6 @@ export class Runner {
     // One that started no turn (dismissed, refused, a start that bailed) ends its wait here, as it did before it was kept.
     if (token) void ran.then(() => ours() && !this.turnLine.has(ticketId) && this.resumes.cancelLimitWait(ticketId));
     return ran;
-  }
-
-  /**
-   * Run a lane's turn step once the minion's stored session is back in the config dir its turn will use
-   * (restoreAhead: on a worker thread, as a 60 MB transcript held the event loop for seconds, #612). With nothing
-   * to restore, as on most turns, the step runs at once, so a turn still counts as running as soon as it starts.
-   * startTurn's own restore stays: it finds the files in place, and retries and reports a restore that failed here.
-   * `person` guesses whose turn it is; a wrong guess only leaves the work to startTurn's restore.
-   */
-  private afterRestore(ticketId: number, person: (ticket: Ticket, project: Project) => number | null, step: () => unknown): unknown {
-    let ahead: Promise<number> | null = null;
-    try {
-      const ticket = this.noTurns ? undefined : this.store.getTicket(ticketId);
-      const project = ticket && this.store.getProject(ticket.project_id);
-      // Nothing stored, nothing to restore: no need to ask whose Claude it runs on.
-      if (ticket && project && ticket.status !== 'closed' && (this.store.listClaudeState(project.id, ticket.id).length || this.store.listClaudeState(project.id, null).length)) {
-        const place = this.placeFor?.(person(ticket, project), warmKey(ticket)) ?? { host: true as const };
-        if (!('refused' in place)) ahead = restoreAhead(this.store, ticket, project, place.host ? (place.configDir ?? claudeConfigDir(process.env)) : place.configDir);
-      }
-    } catch (err) {
-      // The turn's start meets the same trouble itself, and says so.
-      console.error(`Ticket ${ticketId}: could not check its session files before the turn: ${thrown(err).message}`);
-    }
-    if (!ahead) return step();
-    return ahead
-      .then(
-        (n) => n && console.log(`Ticket ${ticketId}: restored the Claude session from the database off the event loop (${n} file${n === 1 ? '' : 's'}).`),
-        (err) => console.error(`Ticket ${ticketId}: restoring the session off the event loop failed, so the turn's start tries again: ${err.message}`),
-      )
-      .then(() => {
-        // Dismissed meanwhile, which a running turn would have refused: no turn; the dismissal's cleanup notes the queue.
-        if (this.store.getTicket(ticketId)?.status !== 'closed') return step();
-      });
   }
 
   /** What takeQueue would take, left where it is. */
@@ -2539,21 +2512,9 @@ export class Runner {
   private stopTurn(ticketId: number): boolean {
     const live = this.turns.get(ticketId);
     const card = this.dropCard(ticketId, 'The turn was stopped while this waited.');
-    const launching = this.launching.get(ticketId);
-    if (!live && launching) {
-      // Its launch is still writing its files (#1808): it starts no turn, and as with a turn, its queue goes too.
-      launching.stopped = true;
-      // A resume launching ends its wait too: it won't start now.
-      this.resumes.cancelKillWait(ticketId);
-      this.resumes.cancelNetWait(ticketId);
-      this.resumes.cancelLimitWait(ticketId);
-      this.resumes.cancelFailWait(ticketId);
-      this.queue.drop(ticketId);
-      this.wakeNow.delete(ticketId);
-      this.emit(ticketId, 'note', { text: 'Stopped by user.' });
-      this.broadcastTicket(ticketId);
-      return true;
-    }
+    // Still starting (#1808, #2844): it starts no turn (startedNone, startTurn), and as with a turn, its queue and its wait go too.
+    const starting = live ? undefined : this.launching.get(ticketId);
+    if (starting) starting.stopped = true;
     if (!live) {
       const lined = this.turnLine.leave(ticketId);
       this.runsOn.over(ticketId);
@@ -2586,7 +2547,7 @@ export class Runner {
       }
       // Waiting on the usage limit: a stop ends the wait, and as with a turn, its held messages go too.
       const limited = this.resumes.cancelLimitWait(ticketId);
-      if (!limited && !lined && !card) return false;
+      if (!limited && !lined && !card && !starting) return false;
       this.queue.drop(ticketId);
       if (!limited) {
         // Waiting for a worker (#1868): as a running turn's stop, and a cut-off one's batch is done with.
@@ -2753,60 +2714,61 @@ export class Runner {
     // Nor beside a turn still live (#1464): the queue waits until it ends, then asks again.
     const step = () =>
       this.liveTurn(ticketId, () =>
-        this.afterRestore(ticketId, person, () => {
-          // A real message came in meanwhile: it needs a worker, so the keepalive is dropped and the free lane asks again.
-          if (quiet && (this.queue.size(ticketId) || this.fresh.freshStep(ticketId))) return void this.keepalivePending.delete(ticketId);
-          const ticket = this.store.getTicket(ticketId);
-          const project = ticket && this.store.getProject(ticket.project_id);
-          if (!ticket || !project) return;
-          if (keepalive) return this.linedKeepalive(project, ticket);
-          // A Taskmaster's fresh-start step runs first and alone; the queue waits for the fresh session
-          // (but goes before a handoff Citadel asked for by itself: freshStep).
-          // The keepalive or the queue's turn: after a fresh start that ran no turn, or at once.
-          const rest = () => {
-            // A real message that came in meanwhile goes first, and the keepalive is dropped: that turn re-reads the cache anyway.
-            const skew = this.keepalivePending.get(ticketId);
-            if (this.keepalivePending.delete(ticketId) && !this.queue.size(ticketId) && !this.netWait(ticketId) && !this.killWait(ticketId) && this.keepaliveRun.wantsKeepalive(ticket, project, this.now() + skew!)) {
-              return this.ranTurn(this.startTurn(project, ticket, [{ author: 'System', text: KEEPALIVE_TEXT, images: [], keepalive: true }], this.turnPerson(ticket, project, [])));
-            }
-            // Everything queued while the last turn ran goes into one turn. Held mail alone wakes nothing, nor does a disabled person's message.
-            this.dropDisabled(ticketId);
-            if (!this.queue.size(ticketId)) return;
-            const person = this.turnPerson(ticket, project, this.waiting(ticketId));
-            if (this.refused(ticketId, person)) {
-              // What woke it is refused, as in send(); held mail stays for the next turn (#468 S03-6). Not kept as held mail:
-              // a refused person's message would pick them to pay for every later batch, and refuse it too (#1378 review).
-              this.queue.refuse(ticketId);
-              this.wakeNow.delete(ticketId);
-              this.broadcastTicket(ticketId);
-              return;
-            }
-            if (this.ceilingWait(ticket, project, person)) return void this.wakeNow.delete(ticketId);
-            if (this.startPlace(ticket, person) === 'wait') return;
-            const carriesOn = !this.queue.wakes(ticketId);
-            return this.ranTurn(this.startTurn(project, ticket, this.takeQueue(ticketId), person, {}, carriesOn));
-          };
-          const fresh = this.fresh.freshStep(ticketId);
-          if (!fresh) return rest();
-          // Its launch's stop mark (startTurn takes it on), so a stop before the turn is followed calls the fresh start off as a stop after does.
-          const mark = { stopped: false };
-          this.launching.set(ticketId, mark);
-          return this.startTurn(project, ticket, [fresh], this.turnPerson(ticket, project, []))
-            .catch((err) => {
-              // Thrown out of the step with the fresh start still pending, the freed lane would ask again at once, for ever: give up as below.
-              console.error(`Ticket ${ticketId}: its fresh start's turn could not start:`, err);
-            })
-            .then((started) => {
-              // The queue waits behind this turn as behind any.
-              if (this.isRunning(ticketId)) return started?.ended ?? this.turns.get(ticketId)?.ended;
-              // No turn started (a preview, a refused place, a stop): drop it, or the idle lane would ask again at once,
-              // and forget its size, or the idle check would ask again each minute.
-              this.store.deleteSetting(freshKey(ticketId));
-              this.store.deleteSetting(contextKey(ticketId));
-              this.emit(ticketId, 'note', { text: mark.stopped ? `The handoff turn was stopped, so the fresh start is off: the ${roleWord(ticket)} keeps its session.` : `The fresh start could not run a turn, so the ${roleWord(ticket)} keeps its session.` });
-              return rest();
-            });
-        }),
+        this.launching.afterRestore(
+          ticketId,
+          person,
+          () => {
+            // A real message came in meanwhile: it needs a worker, so the keepalive is dropped and the free lane asks again.
+            if (quiet && (this.queue.size(ticketId) || this.fresh.freshStep(ticketId))) return void this.keepalivePending.delete(ticketId);
+            const ticket = this.store.getTicket(ticketId);
+            const project = ticket && this.store.getProject(ticket.project_id);
+            if (!ticket || !project) return;
+            if (keepalive) return this.linedKeepalive(project, ticket);
+            // A Taskmaster's fresh-start step runs first and alone; the queue waits for the fresh session
+            // (but goes before a handoff Citadel asked for by itself: freshStep).
+            // The keepalive or the queue's turn: after a fresh start that ran no turn, or at once.
+            const rest = () => {
+              // A real message that came in meanwhile goes first, and the keepalive is dropped: that turn re-reads the cache anyway.
+              const skew = this.keepalivePending.get(ticketId);
+              if (this.keepalivePending.delete(ticketId) && !this.queue.size(ticketId) && !this.netWait(ticketId) && !this.killWait(ticketId) && this.keepaliveRun.wantsKeepalive(ticket, project, this.now() + skew!)) {
+                return this.ranTurn(this.startTurn(project, ticket, [{ author: 'System', text: KEEPALIVE_TEXT, images: [], keepalive: true }], this.turnPerson(ticket, project, [])));
+              }
+              // Everything queued while the last turn ran goes into one turn. Held mail alone wakes nothing, nor does a disabled person's message.
+              this.dropDisabled(ticketId);
+              if (!this.queue.size(ticketId)) return;
+              const person = this.turnPerson(ticket, project, this.waiting(ticketId));
+              if (this.refused(ticketId, person)) {
+                // What woke it is refused, as in send(); held mail stays for the next turn (#468 S03-6). Not kept as held mail:
+                // a refused person's message would pick them to pay for every later batch, and refuse it too (#1378 review).
+                this.queue.refuse(ticketId);
+                this.wakeNow.delete(ticketId);
+                this.broadcastTicket(ticketId);
+                return;
+              }
+              if (this.ceilingWait(ticket, project, person)) return void this.wakeNow.delete(ticketId);
+              if (this.startPlace(ticket, person) === 'wait') return;
+              const carriesOn = !this.queue.wakes(ticketId);
+              return this.ranTurn(this.startTurn(project, ticket, this.takeQueue(ticketId), person, {}, carriesOn));
+            };
+            const fresh = this.fresh.freshStep(ticketId);
+            if (!fresh) return rest();
+            // Its launch's stop mark (startTurn takes it on), so a stop before the turn is followed calls the fresh start off as a stop after does.
+            const mark = this.launching.begin(ticketId);
+            return this.startTurn(project, ticket, [fresh], this.turnPerson(ticket, project, []))
+              .catch((err) => {
+                // Thrown out of the step with the fresh start still pending, the freed lane would ask again at once, for ever: give up as below.
+                console.error(`Ticket ${ticketId}: its fresh start's turn could not start:`, err);
+              })
+              .then((started) => {
+                // The queue waits behind this turn as behind any.
+                if (this.isRunning(ticketId)) return started?.ended ?? this.turns.get(ticketId)?.ended;
+                // No turn started (a preview, a refused place, a stop).
+                this.freshOff(ticketId, mark.stopped);
+                return rest();
+              });
+          },
+          quiet || keepalive,
+        ),
       );
     this.lanes.run(ticketId, 'turn', quiet ? step : () => this.turnLine.hold(ticketId, step));
   }
@@ -3133,9 +3095,9 @@ export class Runner {
   private async startTurn(...args: Parameters<Runner['launchTurn']>): ReturnType<Runner['launchTurn']> {
     const id = args[1].id;
     // Stopped while its launch awaited its files (#1808): stop() marks it, and the launch starts no turn.
-    const mark = this.launching.get(id) ?? { stopped: false };
-    this.launching.set(id, mark);
-    if (args[2][0]?.keepalive) mark.keepalive = true;
+    const mark = this.launching.begin(id, !!args[2][0]?.keepalive);
+    // Owed until its turn is saved, so a restart in the launch keeps its counts: its wait went as its queue was taken (#2844).
+    if (Object.keys(args[4] ?? {}).length && !this.queue.owed(id)) this.queue.owe(id, owedOf('restart', args[4]!));
     // Shown running from the send, as when the launch was all one step: a launch that runs no turn puts it back.
     // A crash meanwhile leaves it running with no turn saved: recover gives the batch back and runs it as a plain turn.
     const was = this.store.getTicket(id)?.status;
@@ -3144,7 +3106,7 @@ export class Runner {
     try {
       return await track('turn launches', this.launchTurn(...args));
     } finally {
-      this.launching.delete(id);
+      this.launching.end(id, mark);
       if (!this.turns.has(id)) {
         if (shown && this.store.getTicket(id)?.status === 'running') this.setStatus(id, was);
         // A resume that couldn't start pays its debt too, so the freed lane doesn't try it again at once.
@@ -3152,15 +3114,41 @@ export class Runner {
         // A stop drops the taken batch, as it drops a running turn's queue: done, so neither recover nor the next take reruns it.
         if (mark.stopped) this.queue.done(id);
         else if (this.queue.giveBack(id, true).length) this.broadcastTicket(id);
-        // A dismissal or live deploy that waited for this launch (isRunning counts it). A keepalive's acts now, as at its
-        // end; a real launch that started no turn is a stopped or failed start, which leaves the minion open, as such a turn does.
-        const closeReason = this.closing.get(id) ?? null;
-        const closing = this.closing.delete(id);
-        const deployed = this.deployedMidTurn.delete(id);
-        this.actOnDeferred(id, closing, closeReason, deployed, mark.keepalive && !mark.stopped ? null : "its turn didn't start");
-        if (closing) this.broadcastTicket(id);
+        this.noTurnDeferred(id, mark);
       }
     }
+  }
+
+  /** A start that ended before its launch (StartingTurns.during): what a Stop leaves there goes, or the freed lane would start it again at once. */
+  private startedNone(id: number, mark: StartMark) {
+    if (mark.stopped) {
+      this.keepalivePending.delete(id);
+      if (this.fresh.freshStep(id)) this.freshOff(id, true);
+      this.queue.owe(id, null);
+    }
+    // Back in the line or still owed a turn: that one's end settles a dismissal that waits.
+    if (mark.stopped || !this.busy(id)) this.noTurnDeferred(id, mark);
+    this.broadcastTicket(id);
+  }
+
+  /** A fresh start whose handoff turn didn't run is dropped, or the idle lane would ask again at once; its size too, or the idle check would each minute. */
+  private freshOff(id: number, stopped: boolean) {
+    this.store.deleteSetting(freshKey(id));
+    this.store.deleteSetting(contextKey(id));
+    const keeps = `the ${roleWord(this.store.getTicket(id)!)} keeps its session.`;
+    this.emit(id, 'note', { text: stopped ? `The handoff turn was stopped, so the fresh start is off: ${keeps}` : `The fresh start could not run a turn, so ${keeps}` });
+  }
+
+  /**
+   * A dismissal or live deploy that waited for a start that ran no turn (isRunning counts it). A keepalive's acts now, as at
+   * its end; a real one's is a stopped or failed start, which leaves the minion open, as such a turn does.
+   */
+  private noTurnDeferred(id: number, mark: StartMark) {
+    const closeReason = this.closing.get(id) ?? null;
+    const closing = this.closing.delete(id);
+    const deployed = this.deployedMidTurn.delete(id);
+    this.actOnDeferred(id, closing, closeReason, deployed, mark.keepalive && !mark.stopped ? null : "its turn didn't start");
+    if (closing) this.broadcastTicket(id);
   }
 
   /** A lane's turn step: it holds the lane until the turn it started has ended (a stand-in startTurn may return anything). */
@@ -3171,7 +3159,7 @@ export class Runner {
   /**
    * Launch a turn: every file call awaited (#1808: on a busy disk a launch's sync calls held the server's thread ~1.2 s),
    * then, with nothing more to await, the minion's changes and follow() in one go. Until then it isn't running: a message
-   * waits for the next turn, as behind afterRestore's restore.
+   * waits for the next turn, as behind StartingTurns' restore.
    */
   private async launchTurn(project: Project, ticket: Ticket, batch: QueuedMessage[], person: number | null, retries: Retries = {}, carriesOn = false): Promise<{ ended: Promise<void> } | undefined> {
     // For the model and effort, an account switch alone isn't a resume: it carries on its person's own turn on another account.

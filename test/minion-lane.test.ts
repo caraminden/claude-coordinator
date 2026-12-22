@@ -8,7 +8,7 @@ import { Lanes } from '../src/lanes.ts';
 import { Runner, wrapperAlive } from '../src/runner.ts';
 import { busyNow } from '../src/settled.ts';
 import { projectSlug, saveSession } from '../src/sessions.ts';
-import { holds, lines, tempRoot, testPins, followed } from './helpers.ts';
+import { holds, lines, runnerInsides, tempRoot, testPins, followed } from './helpers.ts';
 import { until } from './wait.ts';
 testPins();
 
@@ -313,7 +313,7 @@ test("a memory note another login saved during this turn isn't pruned by this tu
   put('old.md', 'restored at the turn start, then deleted by it');
   writeFileSync(rm, join(memory, 'old.md'));
   r.send(id, 'Cara', 'go');
-  await until('the turn to start', () => r.isRunning(id));
+  await until('the turn to start', () => followed(r, id));
   assert.ok(existsSync(join(config, memory, 'old.md')), 'restored before the turn');
   // Another minion, on another person's Claude login, saves a new note while this turn runs.
   put('theirs.md', 'from another login');
@@ -360,7 +360,7 @@ for (const when of ['during the turn', 'during the save']) {
     const { id, cwd } = minion();
     r1.send(id, 'Cara', 'one');
     // The turn may first restore the earlier test's memory note off the event loop (#612): a message sent then rides along.
-    await until('the turn to start', () => r1.isRunning(id));
+    await until('the turn to start', () => followed(r1, id));
     if (when === 'during the turn') r1.send(id, 'Cara', `two, ${when}`);
     writeFileSync(go, '');
     await until('the turn to end and start saving', () => save.saves() === 1);
@@ -468,4 +468,93 @@ test('the boot sweep takes no lane and pumps no line for a dismissed minion, and
   assert.equal(laneRuns, 1, 'only the open minion takes a lane');
   assert.ok(pumps <= 1, `closed minions pump nothing (pumped ${pumps})`);
   assert.ok(timerFired, 'a timer set before the sweep fires before it ends');
+});
+
+/** A minion whose stored session is missing from the config dir, so its next turn restores it first, and what the chat noted. */
+function restores() {
+  const m = minion();
+  store.updateTicket(m.id, { session_id: 'stored' });
+  const text = '{"turn":1}\n';
+  store.putClaudeState({ path: join('projects', projectSlug(m.cwd), 'stored.jsonl'), project_id: project.id, ticket_id: m.id, size: text.length, mtime: Date.now(), data: gzipSync(text) });
+  const notes = () =>
+    store
+      .listEvents(m.id)
+      .filter((e) => e.kind === 'note')
+      .map((e) => (JSON.parse(e.data) as { text: string }).text);
+  return { ...m, notes, view: (r: Runner) => r.view(store.getTicket(m.id)!) };
+}
+
+test('Stop while the session is being restored stops that turn: it never starts, and what comes next runs without its messages (#2844)', async () => {
+  reset();
+  const r = makeRunner();
+  const m = restores();
+  // The restore held open until the stop is in.
+  const held = gate();
+  const { launching } = runnerInsides(r);
+  const { restore } = launching;
+  launching.restore = async (...args) => (await held.wait, restore(...args));
+  r.send(m.id, 'Cara', 'first words');
+  assert.equal(followed(r, m.id), false, 'still restoring');
+  assert.deepEqual([m.view(r).status, m.view(r).starting, m.view(r).last_activity], ['running', true, 'Starting…'], 'the list and the chat show it starting');
+  assert.equal(r.stop(m.id), true, 'there is a turn to stop');
+  assert.deepEqual(m.notes(), ['Stopped by user.']);
+  assert.equal(r.queued(m.id), 0);
+  assert.deepEqual([m.view(r).status, m.view(r).starting], ['new', false], 'stopped at once, the restore still open');
+  held.open();
+  await until('the start gave up', () => !r.busy(m.id));
+  assert.equal(followed(r, m.id), false);
+  assert.equal(turnsRun(), 0, 'no turn ran');
+  writeFileSync(go, '');
+  r.send(m.id, 'Cara', 'second words');
+  await until('the next turn ran', () => turnsRun() === 1 && !r.busy(m.id));
+  assert.match(readFileSync(prompts, 'utf8'), /second words/);
+  assert.doesNotMatch(readFileSync(prompts, 'utf8'), /first words/);
+});
+
+test('a restart while a resumed turn is launching keeps its retry counts (#2844)', () => {
+  const r = makeRunner();
+  // As the launch leaves it when the server dies in it: shown running, no turn saved, its resume still owed.
+  const at = (resumes: number) => {
+    const m = minion();
+    store.updateTicket(m.id, { session_id: 'cut', status: 'running' });
+    r.queue.owe(m.id, { resumes, killTries: 1 });
+    return m.id;
+  };
+  const once = at(1);
+  const spent = at(2);
+  r.turnLine.enter = () => false; // nothing starts here
+  r.recover();
+  assert.deepEqual(r.queue.owed(once), { resumes: 2, killTries: 1 });
+  assert.match(JSON.stringify(store.listEvents(spent).at(-1)), /interrupted/, 'at its cap it is left alone');
+});
+
+test('Stop while a restore holds up a kill resume, a fresh start or a dismissal ends each of them (#2844)', async () => {
+  reset();
+  const r = makeRunner();
+  const held = gate();
+  runnerInsides(r).launching.restore = async () => (await held.wait, 0);
+  // A handoff turn for a fresh start: the start is called off, not asked for again by the freed lane.
+  const fresh = restores();
+  r.requestFresh(fresh.id, 'Cara asked');
+  // A ship that ended meanwhile: the dismissal waits for the turn, and a stopped one leaves the minion open.
+  const shipped = restores();
+  r.send(shipped.id, 'Cara', 'go');
+  assert.equal(r.closeAfterTurn(shipped.id, 'Shipped.'), true);
+  // A kill resume: its row stops saying that it resumes by itself.
+  const killed = restores();
+  runnerInsides(r).resumes.putKill(killed.id, { kill: 1 });
+  runnerInsides(r).resumes.startKill(killed.id);
+  assert.equal(killed.view(r).starting, true);
+  const all = [fresh, shipped, killed];
+  for (const m of all) assert.equal(r.stop(m.id), true);
+  held.open();
+  await until('every start gave up', () => all.every((m) => !r.busy(m.id)));
+  assert.equal(store.getTicket(killed.id)!.note, 'Killed: stopped, send a message to carry on');
+  assert.ok(
+    fresh.notes().some((n) => /so the fresh start is off: the minion keeps its session/.test(n)),
+    fresh.notes().join(' | '),
+  );
+  assert.ok(shipped.notes().includes("Shipped. It stays open: its turn didn't start."), shipped.notes().join(' | '));
+  assert.equal(shipped.view(r).closing, false);
+  assert.equal(turnsRun(), 0);
 });

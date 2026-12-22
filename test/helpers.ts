@@ -16,6 +16,8 @@ import { until } from './wait.ts';
 import { holds } from './holds.ts';
 import { settled as settledInProcess } from '../src/settled.ts';
 import { isTurnNote } from '../src/codex.ts';
+import type { Resumes } from '../src/resumes.ts';
+import type { StartingTurns } from '../src/starting-turns.ts';
 import { dayZone, knownZone } from '../src/host-signals.ts';
 
 /**
@@ -578,7 +580,8 @@ touch "$d/$unit.active"; trap 'rm -f "$d/$unit.active"' EXIT
 /** A Runner's private turn maps, for tests that wait past a launch (#1808): `turns` holds a followed turn, `launching` one still launching. */
 interface RunnerInsides {
   turns: Map<number, { dir: string }>;
-  launching: Map<number, { stopped: boolean }>;
+  launching: StartingTurns;
+  resumes: Resumes;
 }
 export const runnerInsides = (runner: object) => runner as unknown as RunnerInsides;
 /** Whether minion `id`'s turn is past its launch and followed: a launch writes its files and mints its token before then. */

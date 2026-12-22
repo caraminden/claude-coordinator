@@ -75,7 +75,7 @@ export function poolSight({ store, machines, removing, load, owner, disk, pool, 
     return s ? { total: s.mem_total, free: s.mem_free } : null;
   }
 
-  /** A machine's whole-PC say on a build (#2333): its owner's pause or busy spell, its CPU, and the builds just started there. */
+  /** A machine's whole-PC say on a build (#2333): its owner's pause or busy spell, and its CPU. */
   function buildPc(id: number, size: number): BuildPc {
     // Where CI is on the pool's pass feeds the owner-busy watch; a PC lending only builds is read again for this build's own memory.
     const ci = store.machineRoles(id).some((r) => r.role === 'ci' && r.on);

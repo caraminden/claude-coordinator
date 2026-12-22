@@ -183,6 +183,14 @@ test('what its agents found there reaches the pool and the scheduler: MSVC, the 
   assert.deepEqual([w.pc(w.desk)!.msvc, w.pc(w.desk)!.tools, w.place(w.desk)!.msvc, w.place(w.desk)!.tools], [false, { msvc: false }, false, { msvc: false }]);
 });
 
+test("a build on a PC lending CI reads its owner's last use, and leaves the memory watch to the pool's own look", () => {
+  const w = world();
+  w.lend(w.desk, 'ci');
+  w.of(w.desk).use = busy();
+  assert.equal(w.sight.buildPc(w.desk, 6).share, share);
+  assert.deepEqual(w.looks, []);
+});
+
 test('a build just started counts on top of the reading; one the reading can show does not', () => {
   const w = world();
   w.lend(w.desk, 'ci');

@@ -184,6 +184,23 @@ test('a plan card is replaced too, and one a person is answering right now is le
   assert.deepEqual([data.status, data.into], ['superseded', two.number]);
 });
 
+test('Run anyway while that minion is mid-turn waits for the turn to end, then starts', async () => {
+  const { store, app, runs, sends, s, slot, now } = setup();
+  const one = (await slot())!;
+  postCard(app, one, q('Which?'));
+  await slot();
+  store.updateTicket(one.id, { status: 'running' });
+  const at = now().next_run_at! - 1000;
+  store.schedules.runAnyway(s.id, at);
+  await runs.runDue(at + 1000);
+  assert.equal(sends.length, 1);
+  assert.equal(now().last_error, null);
+  assert.equal(waiting(store, now())!.starting, true, 'the press is kept');
+  store.updateTicket(one.id, { status: 'idle' });
+  await runs.runDue(at + 2000);
+  assert.equal(sends.length, 2);
+});
+
 test('a new run that dies before its card leaves the old one open', async () => {
   const { store, app, s, slot, now, open } = setup();
   const one = (await slot())!;

@@ -931,12 +931,14 @@ export class ScheduledRuns {
     // Two runs at once would step on each other (and double the cost), so a slot is skipped while the last run works (its own job running on past its turn, #1890, included),
     // or waits to resume after a usage limit, an outage, a kill or a failed turn (#2258). Not state 'limited': a run that gave up keeps it for good.
     // A trigger just waits for the next hourly check, quietly: no slot of the calendar's was missed.
+    // A Run anyway (#2842) stays due until that minion is free: its button sits in the chat people are likely talking in.
+    const pressed = s.held_at !== null && s.over_card === 2;
     if (last && (last.status === 'running' || inLine(store, last.id) || runner.jobs?.running(last.id).length || runner.limitWait(last.id) || runner.netWait(last.id) || runner.killWait(last.id) || runner.failWait(last.id) || cardHeld(store, last.id)))
-      return triggered ? undefined : store.schedules.ran(s.id, { error: `#${last.number}, the run before, was still working, so this slot was skipped` }, now);
+      return triggered || pressed ? undefined : store.schedules.ran(s.id, { error: `#${last.number}, the run before, was still working, so this slot was skipped` }, now);
     // The activity gate (#745): a quiet stretch costs nothing, no minion and no note, and the window keeps growing. It
     // gates calendar slots; a trigger's own count was just met, or was when Run anyway was pressed over its held run (#2842).
     const minions = store.schedules.minionsSince(s, by);
-    if (!triggered && !(s.held_at !== null && s.over_card === 2) && s.min_minions != null && minions < s.min_minions) {
+    if (!triggered && !pressed && s.min_minions != null && minions < s.min_minions) {
       const skip = `Skipped ${pacific(now)}: ${minions} minion${minions === 1 ? '' : 's'} since ${pacific(store.schedules.since(s))} (needs ${s.min_minions})`;
       console.log(`Schedule ${s.id} "${s.name}": ${skip}`);
       return store.schedules.ran(s.id, { skip }, now);

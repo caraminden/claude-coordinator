@@ -3,7 +3,7 @@
 import { APP_NAME } from '../appname.ts';
 import { EFFORTS, MODELS, type Project } from '../db.ts';
 import { HttpError, machinePicks, mediaSwitch, oneOf, str, type App } from '../http.ts';
-import { describeCron, describeTrigger, loadTemplates, renderTemplate, runsOn, scheduleDefaults, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
+import { describeCron, describeTrigger, loadTemplates, overCard, renderTemplate, runsOn, scheduleDefaults, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
 import { WAITING, waiting } from '../schedule-cards.ts';
 import { pickFor } from '../../public/model-table.js';
 
@@ -144,7 +144,7 @@ export async function scheduleView(app: App, s: Schedule) {
   return {
     ...s,
     brief,
-    over_card: s.over_card === 1, // a Run anyway in hand (2) is not the switch: `waits.starting` says it
+    over_card: overCard(s) === 1, // a Run anyway in hand (2) is not the switch: `waits.starting` says it
     // What a run takes for a model or effort the row doesn't name, and where from; the row's own are `model` and `effort`.
     defaults: scheduleDefaults(s, t),
     when: describeCron(s.cron),

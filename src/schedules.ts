@@ -18,7 +18,7 @@ import { inLine } from './turn-line.ts';
 import { readOff } from './off-thread-reads.ts';
 import { thrown } from './thrown.ts';
 import { cardHeld } from './card-wait.ts';
-import { oldCardsBrief, waitLine } from './schedule-cards.ts';
+import { findingsCard, oldCardsBrief, waitLine } from './schedule-cards.ts';
 
 /** What an activity trigger counts (#1798): ships to main, or minions made. */
 export type TriggerKind = 'ships' | 'minions';
@@ -69,13 +69,16 @@ export interface Schedule {
   media: number;
   /** A trigger's floor: never runs within this many hours of the last real run; null is a day. */
   trigger_gap_hours: number | null;
-  /** While an earlier run's card is unanswered (#2842): 0 its slots wait for the answer, 1 it runs anyway, 2 someone pressed Run anyway (back to 0 at its next slot). */
-  over_card: 0 | 1 | 2;
+  /** While an earlier run's card is unanswered (#2842): 0 its slots wait for the answer, 1 it runs anyway, 2 someone pressed Run anyway (back to 0 at its next slot), null its kind's default (overCard). */
+  over_card: 0 | 1 | 2 | null;
   /** When its first slot since the last run was held for an unanswered card; null when none is. */
   held_at: number | null;
   created_by: string;
   created_at: number;
 }
+
+/** `over_card` with its default filled in: a standard audit waits for its card's answer, a person's own schedule runs over it. */
+export const overCard = (s: Pick<Schedule, 'over_card' | 'template'>) => s.over_card ?? (s.template ? 0 : 1);
 
 export const SCHEDULES_SCHEMA = `
 CREATE TABLE IF NOT EXISTS schedules (
@@ -104,7 +107,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   trigger_gap_hours INTEGER,
   machines TEXT NOT NULL DEFAULT '',
   media INTEGER NOT NULL DEFAULT 0,
-  over_card INTEGER NOT NULL DEFAULT 1,
+  over_card INTEGER,
   held_at INTEGER,
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL
@@ -487,12 +490,10 @@ export class Schedules {
       trigger_gap_hours: 'INTEGER',
       machines: "TEXT NOT NULL DEFAULT ''",
       media: 'INTEGER NOT NULL DEFAULT 0',
-      over_card: 'INTEGER NOT NULL DEFAULT 1',
+      over_card: 'INTEGER',
       held_at: 'INTEGER',
     };
     for (const [c, ddl] of Object.entries(added)) if (!cols.includes(c)) db.exec(`ALTER TABLE schedules ADD COLUMN ${c} ${ddl}`);
-    // From before audits waited for an answer (schema 147, #2842): the standard ones wait from now on, people's own don't.
-    if (!cols.includes('over_card')) db.exec('UPDATE schedules SET over_card = 0 WHERE template IS NOT NULL');
     const runCols = (db.prepare('PRAGMA table_info(schedule_runs)').all() as { name: string }[]).map((c) => c.name);
     if (!runCols.includes('takes')) db.exec('ALTER TABLE schedule_runs ADD COLUMN takes TEXT');
     // A database from before triggers (schema 115, #1798): its standard audits take their template's, this once.
@@ -557,7 +558,7 @@ export class Schedules {
         s.trigger_count == null ? null : (s.trigger_gap_hours ?? null),
         s.machines ?? '',
         s.media ?? 0,
-        s.over_card ?? (s.template ? 0 : 1),
+        s.over_card ?? null,
         this.next(s.cron, now),
         s.created_by,
         now,
@@ -578,9 +579,7 @@ export class Schedules {
     const old = this.get(id);
     if (!old) throw new ScheduleError('No such schedule');
     const detach = old.template && patch.brief !== undefined && patch.notes === undefined;
-    const s = { ...old, ...patch, ...(detach ? { template: null, notes: '' } : {}), cron: (patch.cron ?? old.cron).trim(), paused: patch.paused === undefined ? old.paused : Number(patch.paused), once: patch.once === undefined ? old.once : Number(patch.once) };
-    // A row that becomes a standard audit waits for its card, as a new one does.
-    if (s.template && !old.template && patch.over_card === undefined) s.over_card = 0;
+    const s = { ...old, ...(detach ? { over_card: overCard(old) } : {}), ...patch, ...(detach ? { template: null, notes: '' } : {}), cron: (patch.cron ?? old.cron).trim(), paused: patch.paused === undefined ? old.paused : Number(patch.paused), once: patch.once === undefined ? old.once : Number(patch.once) };
     // A paused schedule's new cron is checked too, or the typo only shows at resume.
     if (patch.cron !== undefined) this.next(s.cron, now);
     const next = s.paused ? null : patch.cron !== undefined || (old.paused && !s.paused) ? this.next(s.cron, now) : old.next_run_at;
@@ -738,7 +737,7 @@ export class Schedules {
 
   /** Run anyway (#2842): its next look, within half a minute, starts a run over the unanswered card. One that always runs keeps its switch. */
   runAnyway(id: number, now = Date.now()) {
-    this.db.prepare('UPDATE schedules SET next_run_at = ?, over_card = CASE over_card WHEN 1 THEN 1 ELSE 2 END WHERE id = ? AND paused = 0').run(now, id);
+    this.db.prepare('UPDATE schedules SET next_run_at = ?, over_card = CASE WHEN COALESCE(over_card, template IS NULL) = 1 THEN over_card ELSE 2 END WHERE id = ? AND paused = 0').run(now, id);
   }
 
   /** An activity trigger's run waits for an answer (#2842). No slot passed, so no history row; the hourly look tries again. */
@@ -748,7 +747,7 @@ export class Schedules {
 
   /** The schedule whose next run waits for an answer on this run's minion (a held slot, #2842), for the line in its chat. */
   heldBy(ticketId: number): Schedule | null {
-    const row = this.db.prepare('SELECT id FROM schedules WHERE held_at IS NOT NULL AND paused = 0 AND over_card != 1 AND id IN (SELECT schedule_id FROM schedule_runs WHERE ticket_id = ?) LIMIT 1').get(ticketId) as { id: number } | undefined;
+    const row = this.db.prepare('SELECT id FROM schedules WHERE held_at IS NOT NULL AND id IN (SELECT schedule_id FROM schedule_runs WHERE ticket_id = ?) LIMIT 1').get(ticketId) as { id: number } | undefined;
     return row ? this.get(row.id) : null;
   }
 
@@ -935,9 +934,9 @@ export class ScheduledRuns {
     if (last && (last.status === 'running' || inLine(store, last.id) || runner.jobs?.running(last.id).length || runner.limitWait(last.id) || runner.netWait(last.id) || runner.killWait(last.id) || runner.failWait(last.id) || cardHeld(store, last.id)))
       return triggered ? undefined : store.schedules.ran(s.id, { error: `#${last.number}, the run before, was still working, so this slot was skipped` }, now);
     // The activity gate (#745): a quiet stretch costs nothing, no minion and no note, and the window keeps growing. It
-    // gates calendar slots; a trigger's own count was just met.
+    // gates calendar slots; a trigger's own count was just met, or was when Run anyway was pressed over its held run (#2842).
     const minions = store.schedules.minionsSince(s, by);
-    if (!triggered && s.min_minions != null && minions < s.min_minions) {
+    if (!triggered && !(s.held_at !== null && s.over_card === 2) && s.min_minions != null && minions < s.min_minions) {
       const skip = `Skipped ${pacific(now)}: ${minions} minion${minions === 1 ? '' : 's'} since ${pacific(store.schedules.since(s))} (needs ${s.min_minions})`;
       console.log(`Schedule ${s.id} "${s.name}": ${skip}`);
       return store.schedules.ran(s.id, { skip }, now);
@@ -962,7 +961,7 @@ export class ScheduledRuns {
       }
     }
     // An earlier run's card still waits for its answer (#2842): another run on top would only stack a second one.
-    const waiting = s.over_card === 0 ? store.openCardsOfRuns(s.id) : [];
+    const waiting = overCard(s) === 0 ? store.openCardsOfRuns(s.id) : [];
     if (waiting.length) {
       const line = waitLine(store, waiting);
       console.log(`Schedule ${s.id} "${s.name}": ${line}`);
@@ -974,7 +973,7 @@ export class ScheduledRuns {
     let memoryDir: { dir: string; notes: number } | null | undefined;
     // The memory curator (#1111) skips, as free, a scheme with no notes or with last week's tidy still waiting on a member.
     if (s.template === 'memory-curator') {
-      const open = s.over_card === 0 ? store.memoryProposals.open(s.project_id) : null;
+      const open = overCard(s) === 0 ? store.memoryProposals.open(s.project_id) : null;
       memoryDir = await this.d.memoryTarget?.(s.project_id);
       const why = open ? `a tidy${open.ticket_id === null ? '' : ` from #${store.getTicket(open.ticket_id)?.number}`} still waits on a member` : !memoryDir?.notes ? 'no memory notes to tidy' : null;
       if (why) {
@@ -1016,10 +1015,11 @@ export class ScheduledRuns {
       const pinnedFor = pinForOwner(store, id);
       if (pinnedFor) this.d.broadcast({ type: 'ticket_pin', name: pinnedFor, projectId: project.id, ticketId: id, pinned: true });
       await faultPoint('schedule-started'); // a drill's kill between the minion's start and the slot's ran mark (C3)
-      const old = store.openCardsOfRuns(s.id).filter((e) => e.ticket_id !== id);
+      const waited = store.openCardsOfRuns(s.id).filter((e) => e.ticket_id !== id);
+      const old = waited.filter((e) => findingsCard(e.kind, JSON.parse(e.data)));
       store.schedules.ran(s.id, { ticketId: id, triggered, takes: old.map((e) => e.id) }, now);
       marked = true;
-      for (const t of new Set(old.map((e) => e.ticket_id))) runner.broadcastTicket?.(t); // their chats stop saying it waits
+      for (const t of new Set(waited.map((e) => e.ticket_id))) runner.broadcastTicket?.(t); // their chats stop saying it waits
       store.usage.used('schedule', s.name);
       const why = triggered ? `, early: ${s.trigger_kind === 'ships' ? ships : minions} ${s.trigger_kind} since its last run` : '';
       runner.emit(id, 'note', { text: `Started by the schedule "${s.name}" (${describeCron(s.cron)}${why}).` });

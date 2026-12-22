@@ -13,7 +13,7 @@ import { runsOnPullRequest, type PrSnapshot } from './github.ts';
 import { HttpError, type App } from './http.ts';
 import { NOTIFY_STATES } from './push.ts';
 import { ensureCoordinator } from './routes/projects.ts';
-import { replaceOldCards } from './schedule-cards.ts';
+import { findingsCard, replaceOldCards } from './schedule-cards.ts';
 import type { Prepared } from './ship-handoff.ts';
 
 /** One member on a cabal's forming card: what it does, its cost, when it starts (tier is drawn small and muted). */
@@ -96,7 +96,7 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
     ...(secret ? { secret } : {}),
     ...(asker ? { asker } : {}),
   });
-  if (mergeable || doc) replaceOldCards(app, ticket.id);
+  if (findingsCard('question', JSON.parse(event.data))) replaceOldCards(app, ticket.id);
   runner.broadcastTicket(ticket.id);
   app.notify(ticket.id, { kind: 'question', questions: notice ? [{ question: notice }] : doc ? [{ question: `Make your picks on “${doc.title}”` }] : secret ? [{ question: `Save a secret as ${secret.name}` }] : questions, eventId: event.id, ...(to ? { to } : {}) });
   return { id, href: cardHref(ticket, event.id) };

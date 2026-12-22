@@ -18,14 +18,17 @@ the same code with findings that disagreed.
 - The Schedules page and the waiting minion's chat say so once a slot was held, with **Run anyway**, which counts for
   one slot.
 - Each schedule has a switch, "Run even while its last card waits" (`schedules.over_card`). Standard audits start with
-  it off, people's own schedules with it on. Schema 147 set the existing rows the same way.
+  it off, people's own schedules with it on; an unset switch is read that way, so no existing row was changed.
 - A run that starts over open cards gets them named in its brief, re-checks each finding against main, and puts what
   holds on its own one card. The newer check wins where two disagree, and the card says what it dropped.
 - Posting that card closes the ones the brief named (`schedule_runs.takes`) as "Replaced by #N". Nothing else closes
-  them: a run that dies, or posts no card, leaves them open. A notice, a secret or a ship card is not that card.
+  them: a run that dies, or posts no card, leaves them open. Only findings
+  cards (a plain question, a choices page, a plan) replace or are replaced: a ship go, a secret, a job's go or a memory
+  tidy holds the slot too, but closes only its own way.
 
 ## Limits
 
 - Two different audits that overlap still each post their own card.
-- The scheme's pause comes first, then the quiet and activity gates, then this wait. Run anyway passes only this wait.
+- The scheme's pause comes first, then the quiet and activity gates, then this wait. Run anyway passes the wait and the
+  minion-count gate, which a held run had already earned.
 - A question the run asks halfway closes the old cards too. Its brief says to post one only once it is whole.

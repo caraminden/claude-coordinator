@@ -2,6 +2,7 @@
 // run started over one anyway takes it in, its own card closing the old ones as "Replaced by #N".
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { answerableCard } from '../src/card-answer.ts';
 import { cardTwin } from '../src/card-twins.ts';
 import { postCard } from '../src/ci-armed.ts';
 import { Store } from '../src/db.ts';
@@ -10,13 +11,13 @@ import { deciding, postPlan } from '../src/plan-cards.ts';
 import type { Runner } from '../src/runner.ts';
 import { waiting, waitingOn } from '../src/schedule-cards.ts';
 import { pauseScheme } from '../src/scheme-pause.ts';
-import { ScheduledRuns } from '../src/schedules.ts';
+import { overCard, ScheduledRuns } from '../src/schedules.ts';
 import { fake } from './typed.ts';
 
 const DAY = 24 * 3_600_000;
 const q = (question: string) => ({ questions: [{ question, multiSelect: false, options: [{ label: 'Fix the slow query' }, { label: 'Skip' }] }], mergeable: true as const });
 
-function setup(schedule: { template?: string | null; over_card?: 0 | 1; trigger_kind?: 'minions'; trigger_count?: number } = { over_card: 0 }) {
+function setup(schedule: { template?: string | null; over_card?: 0 | 1; trigger_kind?: 'minions'; trigger_count?: number; min_minions?: number } = { over_card: 0 }) {
   const store = new Store(':memory:');
   const project = store.createProject('Peek Auras', null);
   const sends: { id: number; text: string }[] = [];
@@ -24,8 +25,11 @@ function setup(schedule: { template?: string | null; over_card?: 0 | 1; trigger_
   const told: number[] = [];
   const runner = fake<Runner>({
     emit: ((id: number, kind: string, data: unknown) => store.addEvent(id, kind, data)) as Runner['emit'],
-    send: ((id: number, _from: string, text: string) => void sends.push({ id, text })) as unknown as Runner['send'],
-    leaveMail: ((id: number, _from: string, text: string) => void mail.push({ id, text })) as unknown as Runner['leaveMail'],
+    send: ((id: number, _from: string, text: string) => {
+      sends.push({ id, text });
+      return fake<ReturnType<Runner['send']>>({});
+    }) as Runner['send'],
+    leaveMail: ((id: number, _from: string, text: string) => void mail.push({ id, text })) as Runner['leaveMail'],
     broadcastTicket: (id: number) => void told.push(id),
     limitWait: () => null,
     netWait: () => null,
@@ -66,6 +70,7 @@ test('a due slot waits while the last run has an open card, and runs once it is 
   const card = postCard(app, first, q('Which of these two?'));
   assert.equal(waiting(store, now()), null, 'nothing to say until a slot is held');
 
+  told.length = 0;
   assert.equal(await slot(), null, 'no minion while the card is open');
   const line = `Waiting for your answer to #${first.number}; the next run starts after it`;
   assert.deepEqual(waiting(store, now()), { schedule: s.id, text: line, starting: false });
@@ -92,21 +97,27 @@ test('closing the minion lets the next slot run', async () => {
 });
 
 test("a standard audit waits by default, a person's own schedule doesn't, and one that becomes standard does", async () => {
-  assert.equal(setup({ template: 'code-health' }).now().over_card, 0);
+  assert.equal(overCard(setup({ template: 'code-health' }).now()), 0);
   const own = setup({});
-  assert.equal(own.now().over_card, 1);
+  assert.equal(overCard(own.now()), 1);
   const first = (await own.slot())!;
   postCard(own.app, first, q('Which?'));
   assert.ok(await own.slot(), 'the switch is on: it runs over the open card');
-  assert.equal(own.store.schedules.update(own.s.id, { template: 'code-health' }).over_card, 0);
+  own.store.schedules.runAnyway(own.s.id);
+  assert.equal(overCard(own.now()), 1, 'Run anyway leaves its switch on');
+  const audit = own.store.schedules.update(own.s.id, { template: 'code-health' });
+  assert.equal(overCard(audit), 0);
+  assert.equal(overCard(own.store.schedules.update(own.s.id, { brief: 'My own take on it.' })), 0, 'an audit someone rewrote still waits');
 });
 
 test('an activity trigger waits the same way, with no history row', async () => {
-  const { store, project, app, runs, sends, slot, now } = setup({ over_card: 0, trigger_kind: 'minions', trigger_count: 1 });
+  const { store, project, app, runs, sends, slot, now } = setup({ over_card: 0, trigger_kind: 'minions', trigger_count: 1, min_minions: 5 });
+  const work = () => store.createTicket({ project_id: project.id, title: 'work', permission_mode: 'bypassPermissions', created_by: 'Cara' });
+  for (let i = 0; i < 5; i++) work();
   const first = (await slot())!;
   postCard(app, first, q('Which?'));
   store.db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?').run(Date.now() - DAY, now().id);
-  store.createTicket({ project_id: project.id, title: 'work', permission_mode: 'bypassPermissions', created_by: 'Cara' });
+  work();
   const rows = store.schedules.runs(now().id).length;
   await runs.runTriggered(Date.now() + 2 * DAY);
   assert.equal(sends.length, 1, 'nothing started');
@@ -114,7 +125,7 @@ test('an activity trigger waits the same way, with no history row', async () => 
   assert.equal(store.schedules.runs(now().id).length, rows);
   store.schedules.runAnyway(now().id);
   await runs.runDue(Date.now() + 1000);
-  assert.equal(sends.length, 2, 'Run anyway starts it');
+  assert.equal(sends.length, 2, 'Run anyway starts it, though the calendar would want 5 minions');
 });
 
 test('a paused scheme holds the slot first: nothing says it waits for an answer', async () => {
@@ -187,4 +198,29 @@ test('a new run that dies before its card leaves the old one open', async () => 
   const three = store.createTicket({ project_id: one.project_id, title: 'someone else', permission_mode: 'bypassPermissions', created_by: 'Cara' });
   postCard(app, three, q('Unrelated?'));
   assert.equal(open(one.id), 1, "another minion's card replaces nothing");
+});
+
+test("a card with its own way out waits, but is never replaced: a ship go, a secret, a job's go, a memory tidy", async () => {
+  const { store, app, sends, slot, open } = setup({ over_card: 1 });
+  const one = (await slot())!;
+  const ask = q('Go?').questions;
+  postCard(app, one, { questions: ask, kind: 'merge' });
+  postCard(app, one, { questions: [], secret: { name: 'A_KEY', scope: 'person' } });
+  postCard(app, one, { questions: ask, job: 7 });
+  postPlan(app, one.id, { summary: 'Tidy', plan: 'Two notes.', memory: { proposal: 1 } });
+  postCard(app, one, q('Fix the slow query?'));
+  const two = (await slot())!;
+  assert.equal(store.schedules.takenBy(two.id).length, 1);
+  assert.doesNotMatch(sends.at(-1)!.text, /A_KEY|Tidy/);
+  postCard(app, two, { questions: ask, kind: 'merge' });
+  assert.equal(open(one.id), 5, 'a ship go is not the card that takes the others in');
+  // One held for CI is posted without `mergeable`, and is a findings card all the same.
+  postCard(app, two, { questions: q('What holds?').questions });
+  assert.equal(open(one.id), 4);
+  assert.equal(store.getTicket(one.id)!.state, null, 'it still waits on the rest');
+});
+
+test('answering a replaced card says which card replaced it', () => {
+  const card = { id: 1, data: JSON.stringify({ id: 'a', questions: [], settled: { at: 1, into: 14 } }) };
+  assert.throws(() => answerableCard({ eventsOfKinds: (_t, kinds) => (kinds[0] === 'question' ? [card] : []) }, 1, 'a'), /#14's card replaced this one/);
 });

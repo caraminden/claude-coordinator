@@ -6,8 +6,8 @@ import { cardHref, cardLabel } from './card-links.ts';
 import type { EventRow, Store } from './db.ts';
 import type { App } from './http.ts';
 import { pacific } from './pacific.ts';
-import type { Schedule } from './schedules.ts';
-import { deciding } from './plan-cards.ts';
+import { deciding, planKind } from './plan-cards.ts';
+import { overCard, type Schedule } from './schedules.ts';
 
 /** "#12 and #14": whose cards these are, each minion once. */
 const holders = (store: Pick<Store, 'getTicket'>, cards: EventRow[]) => [...new Set(cards.map((e) => e.ticket_id))].map((id) => `#${store.getTicket(id)?.number}`).join(' and ');
@@ -19,7 +19,7 @@ export const waitLine = (store: Pick<Store, 'getTicket'>, cards: EventRow[]) => 
 export type Waiting = { schedule: number; text: string; starting: boolean };
 /** A schedule whose slot was held for an answer still owed: its line, and whether Run anyway was pressed (its run starts within half a minute). */
 export function waiting(store: Pick<Store, 'getTicket' | 'openCardsOfRuns'>, s: Schedule): Waiting | null {
-  if (s.held_at === null || s.paused || s.over_card === 1) return null;
+  if (s.held_at === null || s.paused || overCard(s) === 1) return null;
   const cards = store.openCardsOfRuns(s.id);
   return cards.length ? { schedule: s.id, text: waitLine(store, cards), starting: s.over_card === 2 } : null;
 }
@@ -33,6 +33,13 @@ export function waitingOn(store: Store, ticketId: number): Waiting | null {
 /** The minions a schedule's run waits on, sent again: their chats show the line and Run anyway, or stop showing it. */
 export function tellWaiting({ store, runner }: Pick<App, 'store' | 'runner'>, scheduleId: number) {
   for (const id of new Set(store.openCardsOfRuns(scheduleId).map((e) => e.ticket_id))) runner.broadcastTicket(id);
+}
+
+/** What a plain question card or choices page holds; any other field (a ship go, a job, a secret, a start's cost) is a card with its own way out. */
+const PLAIN = new Set(['id', 'questions', 'doc', 'to', 'mergeable']);
+/** A card a run puts its findings on: a plain question card, a choices page or a plan. Only these take in, or give way to, another run's. */
+export function findingsCard(kind: string, data: Record<string, unknown>): boolean {
+  return kind === 'plan' ? planKind(data) === 'plan' : Object.keys(data).every((k) => PLAIN.has(k));
 }
 
 /** What a run's brief says about earlier runs' unanswered cards (`old`), or null with none. `number`: the run's own minion. */

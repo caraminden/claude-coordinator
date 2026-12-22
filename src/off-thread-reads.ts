@@ -6,6 +6,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { eventQueries } from './db/events.ts';
+import { releaseQueries } from './db/releases.ts';
 import type { Store } from './db.ts';
 import { attachEventsIfThere } from './events-db.ts';
 import { replayPlan, type SavedPlan } from './history.ts';
@@ -53,6 +54,11 @@ const reads = {
           .get(first, since, ...args) as { n: number }
       ).n,
     );
+  },
+
+  /** Store.shipNotesSince, for shipRisk (#2869). */
+  shipNotesSince(db: DatabaseSync, { since }: { since: number }): ReturnType<Store['shipNotesSince']> {
+    return releaseQueries.shipNotesSince.call({ db, eventIdAt: eventQueries.eventIdAt } as Store, since);
   },
 
   /** The most each agent's pool folder held each day from `since` on (friends' PCs F3's default disk cap, #2528), for CiLoad.readPeaks. */

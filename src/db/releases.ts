@@ -64,6 +64,24 @@ export const releaseQueries = {
     return rows.map((r) => ({ project_id: Number(r.project_id), created_at: Number(r.created_at), text: String(JSON.parse(r.data).text ?? '') }));
   },
 
+  /**
+   * Reads every note the first release poll looks through (lastShippedNote, shipNotes), so they come from memory then
+   * (src/warm-up.ts, #2869): those of the minions in each target's newest releases (PREVIOUS + 1 in src/releases.ts) and
+   * in the failed ships. Answers how many minions.
+   */
+  warmReleaseNotes(this: Store): number {
+    const ids = this.db
+      .prepare(`WITH shown(changes) AS (
+        SELECT changes FROM (SELECT changes, row_number() OVER (PARTITION BY project_id, target ORDER BY id DESC) AS n FROM releases) WHERE n <= 11
+        UNION ALL SELECT changes FROM (SELECT changes, row_number() OVER (PARTITION BY name ORDER BY id DESC) AS n FROM contraption_deploys) WHERE n <= 11
+        UNION ALL SELECT value FROM settings WHERE key LIKE 'ship-failures:%')
+      SELECT DISTINCT json_extract(c.value, '$.ticketId') AS id FROM shown, json_each(shown.changes) c WHERE json_extract(c.value, '$.ticketId') IS NOT NULL`)
+      .all() as { id: number }[];
+    const notes = this.db.prepare("SELECT sum(length(data)) FROM events WHERE ticket_id = ? AND kind = 'note'");
+    for (const { id } of ids) notes.get(id);
+    return ids.length;
+  },
+
   /** A minion's newest ship note ("Shipped …" or "Merged into …"), for its risk label on a cabal board (#2090). */
   lastShipNote(this: Store, ticketId: number): string | null {
     return this.shipNotes(ticketId).at(-1)?.text ?? null;

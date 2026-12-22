@@ -85,8 +85,10 @@ export class PrsInFlight {
   changes(projectId: number): Change[] {
     const now = (this.d.now ?? Date.now)();
     const changes: Change[] = [];
-    for (const x of this.d.store.listTickets(projectId)) {
-      const pr = x.kind === 'ticket' && x.status !== 'closed' && x.branch ? this.d.pr(x.id) : null;
+    // A dismissed minion isn't in the list below: forget when its PR reached each stage.
+    for (const id of new Set([...this.seen.keys()].map((k) => Number(k.split(':')[0])))) if ((this.d.store.getTicket(id)?.status ?? 'closed') === 'closed') this.forget(id);
+    for (const x of this.d.store.listTickets(projectId, true)) {
+      const pr = x.kind === 'ticket' && x.branch ? this.d.pr(x.id) : null;
       if (pr?.state !== 'OPEN' || pr.draft) {
         this.forget(x.id);
         continue;

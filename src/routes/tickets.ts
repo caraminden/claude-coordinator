@@ -764,9 +764,9 @@ export const ticketRoutes: Route[] = [
     method: 'GET',
     path: '/api/tickets/:ticket/ship-risk',
     who: ['person', 'taskmaster', 'minion'],
-    handler({ res, url, app, ticket }) {
+    async handler({ res, url, app, ticket }) {
       const weeks = Math.min(26, Math.max(1, Math.floor(Number(url.searchParams.get('weeks'))) || 4));
-      const r = shipRisk(app.store, ticket.project_id === GLOBAL_OWNER ? null : [ticket.project_id], weeks);
+      const r = await shipRisk(app.store, ticket.project_id === GLOBAL_OWNER ? null : [ticket.project_id], weeks);
       return json(res, 200, { ...r, text: shipRiskText(r) });
     },
   },

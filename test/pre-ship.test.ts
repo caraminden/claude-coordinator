@@ -147,6 +147,33 @@ test("a waiting minion's branch goes to pre/<branch> squashed onto main, main be
   assert.equal(w.sent.length, 1, 'told once');
 });
 
+test("a round reads the cards of open minions with a branch only: a Taskmaster's mean its whole chat (#2869)", async () => {
+  const minions: Minion[] = [
+    { id: 5, status: 'idle', branch: 'ticket/5-x', replies: null },
+    { id: 6, status: 'closed', branch: 'ticket/6-x', replies: null },
+    { id: 7, status: 'idle', branch: null, replies: null },
+  ];
+  const read: number[] = [];
+  const pre = new PreShip({
+    store: {
+      getSetting: () => null,
+      setSetting: () => {},
+      listProjects: () => [{ id: 2, name: 'Other', repo_url: 'https://github.com/someone/other', repo_dir: root, gh_runners: 'ask' }],
+      listTickets: (_p, open) => minions.filter((m) => !open || m.status !== 'closed'),
+      getTicket: (id) => minions.find((m) => m.id === id),
+      openCardsOf: (id) => (read.push(id), []),
+    },
+    as: () => undefined,
+    get: () => assert.fail('nothing waits, so GitHub is not asked'),
+    post: () => assert.fail('nothing waits, so GitHub is not asked'),
+    git: () => assert.fail('nothing waits, so git is not asked'),
+    send: () => {},
+    yielding: async () => false,
+  });
+  await pre.tick();
+  assert.deepEqual(read, [5]);
+});
+
 test('a green is held mail; a new commit cancels the older run and pushes again', async () => {
   const r = repo();
   const w = world(r);

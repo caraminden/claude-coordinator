@@ -324,10 +324,21 @@ export class Releases {
     return [...byScheme.values()].sort((a, b) => a.projectId - b.projectId);
   }
 
-  /** poll for the timers and events that only show the line: its files are read off the server's thread (#1980). */
-  async pollA() {
-    await this.d.lines?.();
-    this.poll(false);
+  private polling: Promise<void> | null = null;
+  /**
+   * poll for the timers and events that only show the line: its files are read off the server's thread (#1980). Asked
+   * for while one still reads those, it is that one: after a boot several came at once and each re-read everything (#2869).
+   */
+  pollA(): Promise<void> {
+    this.polling ??= (async () => {
+      try {
+        await this.d.lines?.();
+      } finally {
+        this.polling = null; // before the poll: what changes from here on needs another
+      }
+      this.poll(false);
+    })();
+    return this.polling;
   }
 
   /** Read again, and send each scheme whose part changed (an empty one when it has nothing any more). Whatever acts on the ship line polls `fresh`. */
@@ -531,7 +542,12 @@ export class CitadelServer implements Reader {
 
     const changes: Change[] = [];
     const inLine = new Set(line.flatMap((e) => (e.ticketId != null ? [e.ticketId] : [])));
-    const tickets = store.listTickets(p.id);
+    // Not every minion ever: this runs every 2 s (#2869).
+    const tickets = store.listTickets(p.id, true);
+    for (const id of inLine) {
+      const t = store.getTicket(id);
+      if (t?.status === 'closed') tickets.push(t);
+    }
     for (const t of tickets) {
       // A dismissed minion's ship stage isn't looked at again (ShipStatus.poll), so only open ones and the land line count.
       // shortcut: a minion dismissed after landing but before live drops out of next; read its stage afresh if that starts to happen.
@@ -577,8 +593,10 @@ export class CitadelServer implements Reader {
       // The ship holding the line: its land.sh lines say what happened so far (riders, flakes, the bisect).
       const holder = line.find((e) => e.holds)?.ticketId;
       if (holder != null && this.d.news) {
-        const names = new Map(tickets.flatMap((t) => (t.branch ? [[t.branch, `#${t.number ?? t.id}`] as const] : [])));
-        const news = this.d.news(holder, (b) => names.get(b) ?? b.replace(/^ticket\//, ''));
+        const news = this.d.news(holder, (b) => {
+          const t = store.ticketByBranch(b, p.id);
+          return t ? `#${t.number ?? t.id}` : b.replace(/^ticket\//, '');
+        });
         // The files failed so far, live from CI's job (POST /api/ci-tests) or perigee's run (its progress file), before land.sh hears of them.
         const failed = this.d.wait(holder)?.failed;
         if (failed?.length)
@@ -589,9 +607,13 @@ export class CitadelServer implements Reader {
               .map((f) => f.replace(/^.*\//, ''))
               .join(', ')}${failed.length > 3 ? ` +${failed.length - 3} more` : ''}`,
           });
-        const ids = new Map(tickets.map((t) => [`#${t.number ?? t.id}`, t.id]));
         for (const n of news) {
-          const refs = Object.fromEntries((n.text.match(/#\d+/g) ?? []).flatMap((r) => (ids.has(r) ? [[r, ids.get(r)!]] : [])));
+          const refs = Object.fromEntries(
+            (n.text.match(/#\d+/g) ?? []).flatMap((r) => {
+              const t = store.getTicketByNumber(p.id, Number(r.slice(1)));
+              return t ? [[r, t.id]] : [];
+            }),
+          );
           if (Object.keys(refs).length) n.refs = refs;
         }
         if (news.length) next.news = news.slice(-6); // land-news's SHOWN, with the live line counted (a value import would loop back here)

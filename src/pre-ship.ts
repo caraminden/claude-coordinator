@@ -17,6 +17,7 @@
 import { execFile } from 'node:child_process';
 import { readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { cardWhat } from './card-links.ts';
 import type { Store } from './db.ts';
 import type { EventRow, Project, Ticket } from './db-rows.ts';
@@ -68,7 +69,7 @@ export interface Git {
 export interface PreShipDeps {
   store: Pick<Store, 'getSetting' | 'setSetting' | 'openCardsOf'> & {
     listProjects(): Scheme[];
-    listTickets(project: number): Minion[];
+    listTickets(project: number, open?: boolean): Minion[];
     getTicket(id: number): Minion | undefined;
   };
   as: (p: Scheme) => GithubEnv;
@@ -143,7 +144,9 @@ export class PreShip {
     const waiting = new Set<number>();
     for (const p of projects.values()) {
       if (!repoSlug(p.repo_url) || !p.repo_dir || p.gh_runners === 'never') continue;
-      const ts = store.listTickets(p.id).filter((t) => waitsForGo(t, store.openCardsOf(t.id)));
+      await setImmediate(); // other work between schemes: every one's cards in one go held the server 0.5 s
+      // No branch, no go: a Taskmaster's cards mean reading its whole chat, up to 0.7 s each off a cold disk (#2869).
+      const ts = store.listTickets(p.id, true).filter((t) => t.branch && waitsForGo(t, store.openCardsOf(t.id)));
       if (!ts.length) continue;
       const ok = await this.eligible(p);
       if (!ok) {

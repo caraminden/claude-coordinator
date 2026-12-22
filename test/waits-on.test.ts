@@ -71,3 +71,17 @@ test('the release readers send a structured wait with every sentence: no bare wa
     assert.deepEqual(bare, [], `${f} sets waitingOn without waiting(...)`);
   }
 });
+
+test('a dismissed minion opened again starts its PR stage afresh, though the poll reads open minions only (#2869)', () => {
+  const { store, p, t, pr } = scheme();
+  let now = 1000;
+  const failed: PrSnapshot = { ...pr, checks: [{ name: 'test', status: 'failed', url: null }] };
+  const inFlight = new PrsInFlight({ store, pr: () => failed, now: () => now });
+  assert.equal(inFlight.changes(p.id)[0].since, 1000);
+  store.updateTicket(t.id, { status: 'closed' });
+  now = 2000;
+  assert.deepEqual(inFlight.changes(p.id), []);
+  store.updateTicket(t.id, { status: 'idle' });
+  now = 3000;
+  assert.equal(inFlight.changes(p.id)[0].since, 3000);
+});

@@ -2,6 +2,7 @@
 // LandHandoffs posts on a ship (src/land.ts), so this parses that fixed format. Only that format counts: ready notes and
 // run-backs say "high" too.
 import type { Store } from './db.ts';
+import { readOff } from './off-thread-reads.ts';
 import { ZONE } from './pacific.ts';
 
 export type Risk = 'low' | 'medium' | 'high';
@@ -110,14 +111,15 @@ export function shipRiskText(r: ShipRisk): string {
 }
 
 /** The route's answer: every scheme for a minion or Taskmaster of the Citadel scheme (and an admin's person), else its own scheme only. */
-export function shipRisk(store: Store, projectIds: number[] | null, weeks: number, now = Date.now()): ShipRisk {
+export async function shipRisk(store: Store, projectIds: number[] | null, weeks: number, now = Date.now()): Promise<ShipRisk> {
   const schemes = store
     .listProjects()
     .filter((p) => !projectIds || projectIds.includes(p.id))
     .map((p) => ({ id: p.id, name: p.name }));
   const since = new Date(`${pacificWeek(now)}T12:00:00Z`).getTime() - weeks * 7 * 86400000;
   return summarize(
-    store.shipNotesSince(since).map((n) => ({ scheme: n.project_id, at: n.created_at, text: n.text })),
+    // On a worker: weeks of notes off a cold disk held the server 3.4 s (#2869).
+    (await readOff(store.db, 'shipNotesSince', { since })).map((n) => ({ scheme: n.project_id, at: n.created_at, text: n.text })),
     schemes,
     weeks,
     now,

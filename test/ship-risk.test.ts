@@ -1,6 +1,10 @@
-import { test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pacificWeek, parseShipNote, shipRiskText, summarize } from '../src/ship-risk.ts';
+import { Store } from '../src/db.ts';
+import { pacificWeek, parseShipNote, shipRisk, shipRiskText, summarize } from '../src/ship-risk.ts';
 
 // The shapes src/land.ts:525 and :548 post.
 const SHIPPED = 'Shipped a1b2c3d "#1196: ship risk": One call counts ships. Risk low: only a read tool. Live now.';
@@ -48,4 +52,29 @@ test('summarize counts per scheme, week and kind, and names a scheme with no not
   const text = shipRiskText(r);
   assert.match(text, /week of 2026-11-16: low 1, medium 0, high 2; high share 67% \(1 with a go, 1 push failed\)/);
   assert.match(text, /No ship notes .*: Delve\./);
+});
+
+const root = mkdtempSync(join(tmpdir(), 'ship-risk-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+test("shipRisk reads the notes on a worker, never on the server's thread (#2869)", async () => {
+  const store = new Store(join(root, 'risk.db'));
+  const p = store.createProject('Citadel', 'https://github.com/o/citadel');
+  const t = store.createTicket({ project_id: p.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  store.addEvent(t.id, 'note', { text: SHIPPED });
+  store.addEvent(t.id, 'note', { text: 'Shipped is a word in this one' });
+  const prepare = store.db.prepare;
+  const read: string[] = [];
+  store.db.prepare = (sql: string) => (read.push(sql), prepare.call(store.db, sql));
+  const r = await shipRisk(store, null, 1);
+  store.db.prepare = prepare;
+  assert.deepEqual(
+    r.rows.map((x) => [x.scheme, x.kind, x.counts]),
+    [[p.id, 'shipped', { low: 1, medium: 0, high: 0 }]],
+  );
+  assert.deepEqual(
+    read.filter((sql) => /events/.test(sql)),
+    [],
+  );
+  store.db.close();
 });

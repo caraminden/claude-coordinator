@@ -8,6 +8,7 @@ import type { Ship } from '../src/branch.ts';
 import { Store } from '../src/db.ts';
 import { CITADEL_TARGET, CitadelServer, previewCopies, Releases } from '../src/releases.ts';
 import { Waits } from '../src/waits.ts';
+import { warmUp } from '../src/warm-up.ts';
 import { shipPrepKey } from '../src/waits-on.ts';
 import { git, gitAt, makeRepo } from './git.ts';
 
@@ -601,4 +602,68 @@ test("opening the database before 135 deletes only #2426's leaked 'ran here; exi
   assert.deepEqual(ids(), keep, 'the two leaked rows go, the lookalikes stay');
   assert.equal(gone.length, 3);
   assert.deepEqual(ids(), keep, 'a second opening changes nothing');
+});
+
+test('polls asked for while one reads the ship line off the thread are that one, and a later one reads again (#2869)', async () => {
+  const w = world();
+  let reads = 0;
+  let open = () => {};
+  const reader = { read: () => (reads++, []) };
+  const releases = new Releases({ store: w.store, readers: [reader], broadcast: () => {}, testCopies: () => new Map(), lines: () => new Promise<void>((r) => (open = r)) });
+  const three = [releases.pollA(), releases.pollA(), releases.pollA()];
+  open();
+  await Promise.all(three);
+  assert.equal(reads, 1);
+  const later = releases.pollA();
+  open();
+  await later;
+  assert.equal(reads, 2);
+});
+
+test('a failed read of the ship line fails its poll only: the next one reads again', async () => {
+  const w = world();
+  let fail = true;
+  let reads = 0;
+  const releases = new Releases({ store: w.store, readers: [{ read: () => (reads++, []) }], broadcast: () => {}, testCopies: () => new Map(), lines: async () => assert.ok(!fail, 'no line') });
+  await assert.rejects(releases.pollA(), /no line/);
+  fail = false;
+  await releases.pollA();
+  assert.equal(reads, 1);
+});
+
+test('the ship line reads open minions only, and still shows a dismissed one that is in it (#2869)', async () => {
+  const w = world(() => [{ tone: 'info', text: 'carries #2' } as never]);
+  const holder = w.minion('Holder');
+  const rider = w.minion('Dismissed');
+  w.minion('Old');
+  w.store.updateTicket(rider.id, { status: 'closed' });
+  w.store.updateTicket(3, { status: 'closed' });
+  w.land(1, holder.branch, 1, 'running the tests', 5);
+  w.land(2, rider.branch, 0, '', 5);
+  await w.waits.poll();
+  const list = w.store.listTickets.bind(w.store);
+  const asked: (boolean | undefined)[] = [];
+  w.store.listTickets = (id, open) => (asked.push(open), list(id, open));
+  const next = w.server.read()[0].next!;
+  assert.deepEqual(asked, [true]);
+  assert.deepEqual(
+    next.changes.map((c) => c.ticketId),
+    [holder.id, rider.id],
+  );
+  assert.deepEqual(next.news?.at(-1)?.refs, { '#2': rider.id }, 'a dismissed minion named in the news is still linked');
+});
+
+test("the incoming copy's warm-up reads every scheme's open cards and the notes the release cards look through (#2869)", async () => {
+  const w = world();
+  const shipped = w.minion();
+  const failed = w.minion();
+  const other = w.minion();
+  w.store.addRelease({ project_id: w.citadel.id, target: CITADEL_TARGET, version: 'v1', changes: JSON.stringify([{ ticketId: shipped.id, number: shipped.number, title: 'T' }]), started_at: now, live_at: now, outcome: 'live', stages: '{}' });
+  w.store.setSetting(`ship-failures:${w.citadel.id}`, [{ ticketId: failed.id, at: now }]);
+  assert.equal(w.store.warmReleaseNotes(), 2, 'the released minion and the failed one, not the third');
+  const card = w.store.addEvent(other.id, 'question', { id: 'q1', questions: [{ question: 'A?' }] });
+  w.store.addEvent(other.id, 'user_message', { author: 'Cara', text: 'yes', answer: { questionId: 'q1' } });
+  const { reader } = (await warmUp(w.store.db.location()!, () => {}))!;
+  assert.ok(reader.doneCards.has(card.id), 'the answered card was looked up, its chat read');
+  reader.db.close();
 });

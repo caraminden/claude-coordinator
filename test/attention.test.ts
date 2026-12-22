@@ -3,9 +3,11 @@ import { test } from 'node:test';
 import { attention, attentionItems, verdictOf, type Facts } from '../src/attention.ts';
 import { ciHold, itself } from '../src/waits-on.ts';
 import { join } from 'node:path';
+import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 import { front, HttpError } from '../src/http.ts';
 import { attentionRoutes } from '../src/routes/attention.ts';
+import { CITADEL_TARGET } from '../src/releases.ts';
 import { StatusPage } from '../src/status-page.ts';
 import { bootServer, ok, tempRoot } from './helpers.ts';
 
@@ -317,8 +319,21 @@ test('GET /api/attention behind the front thread never builds the Status page he
     const peek = store.createProject('Peek Auras', null);
     const [mia, max] = ['Mia', 'Max'].map((name) => store.createUser({ name, login: name.toLowerCase() }));
     for (const u of [mia, max]) store.addMember(peek.id, u.id);
+    // Scheme 2 is Citadel's, whose members see every scheme; the server ships from the third, with an app of its own.
+    store.createProject('Citadel', null);
+    const toc = store.createProject('Theory of Crafting', null);
+    const josh = store.createUser({ name: 'Josh', login: 'josh', admin: true });
+    const apps = new Contraptions(store, 's'.repeat(40), join(tmp.dir, 'keys'));
+    for (const [i, [name, home]] of (
+      [
+        ['peek-auras', peek.id],
+        ['toc', toc.id],
+        ['orphan', null],
+      ] as const
+    ).entries())
+      apps.register({ name, title: name, port: 9200 + i, icon: null, home_scheme: home, open_paths: '[]', default_model: null, turn_cap: null });
     let builds = 0;
-    const status = new StatusPage({ store, dataDir: tmp.dir, bootAt: NOW, commit: 'abc', ownScheme: () => null });
+    const status = new StatusPage({ store, dataDir: tmp.dir, bootAt: NOW, commit: 'abc', ownScheme: () => null, unitStates: async (units) => units.map((unit) => ({ unit, load: 'loaded', active: unit.includes('citadel-app') ? 'failed' : 'active', sub: '', enabled: '' })) });
     const build = status.build.bind(status);
     status.build = (...args) => (builds++, build(...args));
     let reads: (() => Facts['status'])[] = [];
@@ -326,14 +341,14 @@ test('GET /api/attention behind the front thread never builds the Status page he
     const app = {
       store,
       status,
-      releases: { view: () => [] },
+      releases: { view: () => [{ projectId: toc.id, targets: [{ target: { id: CITADEL_TARGET }, next: null, recent: [] }] }] },
       readerVerdicts: async (cookie?: string) => (cookies.push(cookie), reads.shift()!()),
     };
-    const get = async (path: string, uid: number) => {
+    const get = async (path: string, uid: number, admin = false) => {
       const route = attentionRoutes.find((r) => r.path === path)!;
       const out = { status: 0, body: '' };
       const res = { req: { headers: {} }, setHeader() {}, writeHead: (n: number) => ((out.status = n), res), end: (b: string) => void (out.body = String(b)) };
-      await route.handler({ req: { headers: { cookie: `c${uid}` } }, res, url: new URL(`http://x${path}`), app, session: { name: 'x', exp: 0, uid } } as never);
+      await route.handler({ req: { headers: { cookie: `c${uid}` } }, res, url: new URL(`http://x${path}`), app, session: { name: 'x', exp: 0, uid, admin } } as never);
       return { status: out.status, body: JSON.parse(out.body) };
     };
     const bad: Facts['status'] = [{ scheme: peek.id, name: 'peek-auras', target: 'app:peek-auras', verdict: { tone: 'bad', reasons: ['its service is failed'], tiles: ['service'] } as never, fixing: [] }];
@@ -356,10 +371,16 @@ test('GET /api/attention behind the front thread never builds the Status page he
     assert.equal(builds, 0);
     // CITADEL_FRONT=0, the off switch: no readers, so built here as before.
     front.on = false;
-    assert.equal((await get('/api/attention', max.id)).status, 200);
+    const items = (r: Awaited<ReturnType<typeof get>>) => (r.body.items as { id: string }[]).map((i) => i.id).filter((id) => id.includes('app:'));
+    assert.deepEqual(items(await get('/api/attention', max.id)), [`status:${peek.id}:app:peek-auras:service`]);
     assert.equal(builds, 1);
+    // Who sees which verdict, on a reader too (its `front.on` is false): a member their scheme's app alone, an admin every scheme's and the server's.
+    const rows = async (uid: number, admin?: boolean) => ((await get('/api/status/verdicts', uid, admin)).body as Facts['status']).map((r) => `${r.scheme} ${r.target}`).sort();
+    assert.deepEqual(await rows(mia.id), [`${peek.id} app:peek-auras`]);
+    assert.deepEqual(await rows(josh.id, true), [`${peek.id} app:peek-auras`, `${toc.id} app:toc`, `${toc.id} citadel`].sort());
+    store.db.close();
   } finally {
     front.on = was;
-    tmp.teardown();
+    await tmp.teardown();
   }
 });

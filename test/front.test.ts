@@ -649,18 +649,10 @@ test("a running turn, a queued message and an approval card: the readers' list, 
         const [r, m] = [sansNow(reader.body), sansNow(main.body)];
         assert.deepEqual(r, m, `${who} ${p}: ${differs(r, m).slice(0, 5).join(', ')}`);
       }
-    // The dots' verdicts (#2881) are a reader's alone, for each caller the ones their Status page shows; main refuses a hand-back.
+    // The dots' verdicts (#2881) are a reader's alone: main refuses one handed back. /api/attention, main's own answer, gets them (who sees which: test/attention.test.ts).
     assert.equal((await page('/api/status/verdicts', true)).status, 503);
     for (const [who, cookie] of Object.entries(callers)) {
-      const rows = JSON.parse((await fromReader(live, '/api/status/verdicts', cookie)).body) as { scheme: number; target: string; verdict: { tone: string } }[];
-      const apps = JSON.parse((await fromReader(live, '/api/status', cookie)).body).apps as { name: string; scheme: number | null; verdict: { tone: string } }[];
-      const brief = (r: { scheme: number | null; verdict: { tone: string } }, target: string) => `${r.scheme} ${target} ${r.verdict.tone}`;
-      assert.deepEqual(
-        rows.filter((r) => r.target !== 'citadel').map((r) => brief(r, r.target)),
-        apps.filter((a) => a.scheme !== null).map((a) => brief(a, `app:${a.name}`)),
-        who,
-      );
-      // And /api/attention, main's own answer, gets them.
+      assert.equal((await fromReader(live, '/api/status/verdicts', cookie)).status, 200, who);
       await until(`${who}'s attention`, async () => (await get(live, '/api/attention', cookie)).status === 200);
     }
   } finally {

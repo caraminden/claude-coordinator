@@ -21,6 +21,7 @@ function setRunsOn(t, on) {
   };
   optimistic({
     key: `runs-on:${t.id}`,
+    sets: `runs-on:${t.id}`,
     apply: () => show(() => (on === 'anywhere' ? null : { on, by: 'you', at: Date.now() })),
     send: () => api(`api/tickets/${t.id}/runs-on`, { method: 'PUT', body: { on } }),
     undo: () => show((o) => was.get(o) ?? null),

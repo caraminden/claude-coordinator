@@ -16,6 +16,7 @@
 // Actions that set one thing (a pin, a status) say so with the same `sets`: then a failure waits while a later
 // one is on its way, one that goes through drops the failures before it, and a failure with nothing after it
 // rolls them all back, newest first, to what the server last took (#399: pin fails, unpin fails ends unpinned).
+// One that goes through also takes the failures before it off the toast's Retry: sent again they would undo it (#2811).
 // The promise it returns settles once per action, Retries included: with the first send that goes through,
 // or with the last error once its failure toast goes without a Retry.
 
@@ -29,6 +30,7 @@ import { toast } from './status.js';
 const tails = new Map(); // key → a promise that settles when the key's last queued send does
 /** @type {Attempt[] | null} */
 let failed = null; // the attempts the showing failure toast's Retry would run again
+let hideFailed = () => {}; // sends that toast away
 /** @type {Map<string | number | undefined, { action: OptimisticAction, err?: unknown }[]>} */
 const open = new Map(); // sets → its actions not yet gone through or rolled back, oldest first: { action, err? }
 
@@ -65,14 +67,16 @@ function queue(key, send) {
 /** @param {unknown} err */
 const reason = (err) => (err instanceof Error ? err.message : err == null ? '' : String(err));
 
-/** @param {Attempt} attempt */
-function fail(attempt) {
-  const all = failed ? [...failed, attempt] : [attempt];
+/**
+ * Show one failure toast for `all`, in place of the one showing: an attempt that one had and `all` hasn't is final.
+ * @param {Attempt[]} all
+ */
+function showFailed(all) {
   failed = all;
   const why = reason(all[0].err);
   const text = `Couldn't ${all[0].action.label ?? 'do that'}${why ? `: ${why}` : ''}${all.length > 1 ? ` (and ${all.length - 1} more)` : ''}`;
   let retried = false;
-  toast(text, {
+  hideFailed = toast(text, {
     tone: 'danger',
     ms: 8000,
     action: {
@@ -94,7 +98,15 @@ function fail(attempt) {
       // Gone without a Retry, and not carried into a newer failure toast: these failures are final.
       if (!retried) for (const a of all) if (!failed?.includes(a)) a.settle.no(a.err);
     },
-  });
+  }).hide;
+}
+
+/** What `sets` names went through: its earlier failures leave the toast, which goes once none are left. @param {string | number} sets */
+function replaced(sets) {
+  const left = failed?.filter((a) => a.action.sets !== sets);
+  if (!left || left.length === failed?.length) return;
+  if (left.length) showFailed(left);
+  else hideFailed();
 }
 
 /**
@@ -119,6 +131,7 @@ function run(action, settle) {
   queue(action.key ?? action.sets, action.send).then(
     (value) => {
       forget(list.indexOf(mine) + 1); // it stands, so the failures before it need no rolling back
+      if (action.sets != null) replaced(action.sets);
       settle.ok(value);
     },
     (err) => {
@@ -129,7 +142,7 @@ function run(action, settle) {
         forget(list.length);
         for (const a of back) if ('err' in a) undo(a);
       }
-      fail({ action, settle, err });
+      showFailed([...(failed ?? []), { action, settle, err }]);
     },
   );
 }

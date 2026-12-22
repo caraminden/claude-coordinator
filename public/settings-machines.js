@@ -929,6 +929,7 @@ function patchMachine(m, fields, label, shown) {
   const set = (vals, ok) => shown(ok, Object.assign(now(), vals));
   optimistic({
     key: `machine:${m.id}`,
+    sets: `machine:${m.id}:${Object.keys(fields)}`,
     apply: () => set(fields, true),
     send: () => api(`api/machines/${m.id}`, { method: 'PATCH', body: fields }),
     undo: () => Object.entries(fields).every(([k, v]) => now()[k] === v) && set(was, false), // unless a later change replaced them

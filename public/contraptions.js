@@ -265,6 +265,7 @@ function card(c, people, replace) {
     for (const k of Object.keys(v)) if (v[k] === loaded[k]) delete v[k];
     optimistic({
       key: `contraption:${c.name}`,
+      sets: `contraption:${c.name}`,
       apply: () => {
         status.textContent = 'Saved.';
       },
@@ -315,6 +316,7 @@ function card(c, people, replace) {
                 };
                 optimistic({
                   key: `contraption-people:${c.name}:${u.id}`,
+                  sets: `contraption-people:${c.name}:${u.id}`,
                   apply: () => show(on),
                   send: () => api(`api/contraptions/${c.name}/people/${u.id}`, { method: 'PUT', body: { enabled: on } }),
                   undo: () => c.people.includes(u.id) === on && show(!on),

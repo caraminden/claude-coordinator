@@ -282,18 +282,20 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
       settingsHelp('Commands someone picked "Allow always" for on a card in the Taskmaster\'s chat.', 'Reading the repo, logs and GitHub never asks. Anything else shows a card there first. The tripwire still blocks what it blocks.'),
       box,
     );
-    /** @param {{ kind: string, by: string, at: number }[]} list */
+    /** @type {{ kind: string, by: string, at: number }[]} */
+    let now = [];
+    /** @param {typeof now} list */
     const draw = (list) => {
+      now = list;
       sum.textContent = list.length ? `${list.length} always allowed: ${list.map((a) => a.kind).join(', ')}` : 'Nothing extra';
       box.replaceChildren(
         ...list.map((a) => {
-          const rest = list.filter((x) => x !== a);
           const remove = () =>
             optimistic({
-              sets: `taskmaster-allows:${p.id}`,
-              apply: () => draw(rest),
+              key: `taskmaster-allows:${p.id}`, // no `sets`: each removes a kind of its own
+              apply: () => draw(now.filter((x) => x.kind !== a.kind)),
               send: () => api(`api/projects/${p.id}/taskmaster-allows?kind=${encodeURIComponent(a.kind)}`, { method: 'DELETE' }),
-              undo: () => draw(list),
+              undo: () => draw([...now.filter((x) => x.kind !== a.kind), a].sort((x, y) => x.at - y.at)),
               label: `stop always allowing ${a.kind}`,
             }).then(draw, () => {});
           return h('div', { class: 'rules-item' }, h('span', { class: 'rules-what' }, h('code', {}, `${a.kind} …`), h('span', { class: 'muted small' }, `${a.by}, ${ago(a.at)}`)), h('button', { type: 'button', class: 'small secondary', 'aria-label': `Remove ${a.kind}`, onclick: remove }, 'Remove'));

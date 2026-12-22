@@ -362,6 +362,7 @@ function changeUse(c, redraw, path, body, next, label) {
   const was = { use: c.use, off: c.off };
   optimistic({
     key: `ci-use:${c.id}`,
+    sets: `ci-use:${c.id}:${path}`,
     apply: () => {
       c.use = next(c.use ?? { pause: null, busy: null });
       // The chip and the line say it at once; the server's own words come with its answer.
@@ -475,9 +476,10 @@ function mannersPart(m, c, redraw, host = '') {
   const held = c?.use ? (c.use.held ?? null) : cur.held;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const save = (/** @type {Partial<Manners>} */ change, /** @type {string} */ label) => {
-    const was = { ...cur };
+    const was = Object.fromEntries(Object.keys(change).map((k) => [k, cur[/** @type {keyof Manners} */ (k)]]));
     optimistic({
       key: `machine-manners:${m.id}`,
+      sets: `machine-manners:${m.id}:${Object.keys(change)}`,
       apply: () => {
         m.manners = { ...cur, ...change };
         redraw();
@@ -488,7 +490,7 @@ function mannersPart(m, c, redraw, host = '') {
           redraw();
         }),
       undo: () => {
-        m.manners = was;
+        m.manners = { ...(m.manners ?? cur), ...was };
         redraw();
       },
       label: `${label} on ${m.name}`,

@@ -52,6 +52,7 @@ export function testBoxPart(m, redraw, { open = false, mine, update = null }) {
     const was = { ...t };
     optimistic({
       key: `test-box:${m.id}`,
+      sets: `test-box:${m.id}`,
       apply: () => {
         m.test_box = { ...t, on, status: on ? t.status : null };
         redraw();

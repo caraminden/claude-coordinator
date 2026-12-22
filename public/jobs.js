@@ -529,9 +529,10 @@ function newSection(machineId) {
   }
   /** @param {Partial<JobSettings>} fields @param {string} label */
   function patch(fields, label) {
-    const was = /** @type {JobSettings} */ ({ ...st.settings });
+    const was = Object.fromEntries(Object.keys(fields).map((k) => [k, st.settings?.[/** @type {keyof JobSettings} */ (k)]]));
     optimistic({
       key: `jobsettings:${machineId}`,
+      sets: `jobsettings:${machineId}:${Object.keys(fields)}`,
       label,
       apply: () => {
         st.settings = /** @type {JobSettings} */ ({ ...st.settings, ...fields });
@@ -542,7 +543,7 @@ function newSection(machineId) {
         drawSettings();
       },
       undo: () => {
-        st.settings = was;
+        st.settings = /** @type {JobSettings} */ ({ ...st.settings, ...was });
         drawSettings();
       },
     });

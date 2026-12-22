@@ -43,17 +43,18 @@ export function workersPanel(page) {
   const el = h('section', { class: 'st-tile wide st-lines st-workers', 'data-tile': 'workers' });
   /** @param {Record<string, unknown>} body @param {Partial<WorkersTile>} next @param {string} label */
   const set = (body, next, label) => {
-    const was = w;
+    const was = Object.fromEntries(Object.keys(next).map((k) => [k, w?.[/** @type {keyof WorkersTile} */ (k)]]));
     sent++;
     return optimistic({
       key: el,
+      sets: `workers:${body.place ?? 0}:${Object.keys(body.limits ?? body)}`,
       apply: () => {
         w = /** @type {WorkersTile} */ ({ ...w, ...next });
         draw();
       },
       send: () => api('api/workers', { method: 'PUT', body }),
       undo: () => {
-        w = was;
+        w = /** @type {WorkersTile} */ ({ ...w, ...was });
         draw();
       },
       label,

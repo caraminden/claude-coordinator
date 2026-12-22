@@ -85,7 +85,7 @@ function change(m, fields, send, label, redraw) {
     Object.assign(now(), vals);
     redraw();
   };
-  optimistic({ key: `machine-worker:${m.id}`, apply: () => set(fields), send, undo: () => set(was), label });
+  optimistic({ key: `machine-worker:${m.id}`, sets: `machine-worker:${m.id}:${Object.keys(fields)}`, apply: () => set(fields), send, undo: () => set(was), label });
 }
 
 /** @param {MachineRow} m @param {Redraw} redraw */

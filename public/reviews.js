@@ -738,6 +738,7 @@ function setAudit(slug, on) {
   };
   optimistic({
     key: `reviews:${s.projectId}:audit:${slug}`,
+    sets: `reviews:${s.projectId}:audit:${slug}`,
     apply: () => flip(on),
     send: () => api(path, { method: 'POST', body: { enabled: on } }),
     undo: () => flip(!on),
@@ -812,6 +813,7 @@ function setSwitch(slug, patch) {
   let landed = () => {};
   optimistic({
     key: `reviews:${s.projectId}:${slug}`,
+    sets: `reviews:${s.projectId}:${slug}:${Object.keys(patch)}`,
     apply: () => {
       // Said at the click, so Save waits for a switch still queued behind an earlier one too.
       s.switching.set(slug, new Promise((done) => (landed = () => done(undefined))));

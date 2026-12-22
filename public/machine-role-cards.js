@@ -324,6 +324,7 @@ export function orderLine(m, redraw) {
           const set = (/** @type {number | null} */ v) => ((current(m).priority = v), redraw());
           optimistic({
             key: `machine-order:${m.id}`,
+            sets: `machine-order:${m.id}`,
             apply: () => set(to),
             send: () => api(`api/machines/${m.id}`, { method: 'PATCH', body: { priority: to } }),
             undo: () => set(was),
@@ -487,6 +488,7 @@ export function pauseButton(m, redraw) {
           .map(([k]) => k);
         optimistic({
           key: `machine-pause:${m.id}`,
+          sets: `machine-pause:${m.id}`,
           apply: () => (paused ? set(null, (r) => r.on || back.includes(r.role)) : set([...back, .../** @type {MachineRoleKey[]} */ (on)], () => false)),
           send: () =>
             api(`api/machines/${m.id}/pause`, { method: 'POST', body: { pause: !paused } }).then((res) => {

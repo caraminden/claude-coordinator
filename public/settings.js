@@ -445,6 +445,7 @@ export function projectTitle(project) {
       const current = () => /** @type {View} */ (view).projects?.find((p) => p.id === project.id)?.name ?? /** @type {View} */ (view).project?.name;
       optimistic({
         key: `scheme-name:${project.id}`,
+        sets: `scheme-name:${project.id}`,
         apply: () => rename(name),
         send: () => api(`api/projects/${project.id}`, { method: 'PATCH', body: { name } }),
         undo: () => current() === name && rename(was), // unless a later rename changed it again
@@ -1429,6 +1430,7 @@ function githubOwnerField() {
     const mine = input.value.trim();
     optimistic({
       key: 'github-owner',
+      sets: 'github-owner',
       apply: () => {
         saved = mine;
         status.textContent = 'Saved.';

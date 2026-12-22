@@ -200,6 +200,7 @@ function changeRead(hooks, m, w, path, remove) {
 function setGitSync(hooks, m, w, on) {
   optimistic({
     key: `machine:${m.id}:folders`,
+    sets: `machine:${m.id}:git-sync:${w.name}`,
     apply: () => changeFolder(hooks, m, w.name, (x) => ({ ...x, git_sync: on })),
     send: () => api(at(m, w.name), { method: 'PATCH', body: { git_sync: on } }).then(took(hooks, m)),
     undo: () => changeFolder(hooks, m, w.name, (x) => ({ ...x, git_sync: !on })),
@@ -404,6 +405,7 @@ export function screenshotsSwitch(hooks, m) {
     const on = box.checked;
     optimistic({
       key: `machine:${m.id}:folders`,
+      sets: `machine:${m.id}:screenshots`,
       apply: () => hooks.change(m, (x) => (x.screenshots = on)),
       send: () => api(`api/machines/${m.id}/screenshots`, { method: 'PUT', body: { on } }).then(took(hooks, m)),
       undo: () => hooks.change(m, (x) => (x.screenshots = !on)),

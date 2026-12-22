@@ -160,6 +160,41 @@ test("one thing's failure waits for its later clicks, and its Retry counts as th
   await page.eval('ok(1), settle()');
 });
 
+test('a failure a newer save of the same thing replaced is no longer retried; the rest of its toast is', { skip }, async () => {
+  const page = await open();
+  const track = `window.out = {}; window.track = (name, p) => void p.then((v) => (out[name] = [...(out[name] ?? []), 'ok ' + v]), (e) => (out[name] = [...(out[name] ?? []), 'failed ' + e.message]));`;
+  // Alone in its toast: the toast goes, and the replaced save settles with its own error.
+  await page.eval(`${track} track('v1', set(1)); null`);
+  await page.eval('no(0), settle()');
+  assert.equal(await page.eval('toastText()'), "Couldn't set 1: nopeRetry");
+  await page.eval(`track('v2', set(2)); null`);
+  assert.equal(await page.eval('settle().then(toastText)'), "Couldn't set 1: nopeRetry", 'still on offer until the newer one goes through');
+  await page.eval('ok(1), settle()');
+  assert.equal(await page.eval('toastText()'), null, 'nothing left to retry');
+  assert.equal(await page.eval('value'), 2);
+  assert.deepEqual(await page.eval('out'), { v1: ['failed nope'], v2: ['ok 1'] });
+  // Beside others: they stay, one that only shares its key too, and Retry runs them alone.
+  await page.eval(`value = 0; reqs = []; out = {}; track('v1', set(1, 'k')); track('a', act('a', 'k')); track('b', act('b')); null`);
+  await page.eval('no(0), settle()');
+  await page.eval('no(2), no(1), settle()');
+  assert.match((await page.eval<string>('toastText()')) ?? '', /^Couldn't set 1: nope \(and 2 more\)/);
+  await page.eval(`track('v2', set(2, 'k')); null`);
+  await page.eval('ok(3), settle()');
+  assert.match((await page.eval<string>('toastText()')) ?? '', /^Couldn't reject [ab]: nope \(and 1 more\)Retry$/, 'the toast names what is left');
+  assert.deepEqual(await page.eval('out'), { v1: ['failed nope'], v2: ['ok 3'] }, 'the others still wait');
+  await click(page, '.cui-toast-action');
+  assert.deepEqual(await page.eval('settle().then(() => reqs.slice(4).map((r) => r.id).sort())'), ['a', 'b'], 'the replaced save is not sent again');
+  await page.eval('ok(4), ok(5), settle()');
+  assert.equal(await page.eval('value'), 2);
+  assert.deepEqual(await page.eval('Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length]))'), { v1: 1, v2: 1, a: 1, b: 1 }, 'each settles once');
+  // Failing while the newer one is on its way, then replaced by it.
+  await page.eval(`value = 0; reqs = []; out = {}; track('v1', set(1)); track('v2', set(2)); null`);
+  await page.eval('no(0), settle()');
+  await page.eval('ok(1), settle()');
+  assert.equal(await page.eval('toastText()'), null);
+  assert.deepEqual(await page.eval('[value, out]'), [2, { v1: ['failed nope'], v2: ['ok 1'] }]);
+});
+
 test('a send that throws, or no key, label or undo, still recovers; another toast makes a failure final', { skip }, async () => {
   const page = await open();
   await page.eval(`window.thrown = optimistic({ send: () => { throw new Error('boom'); } }).catch((e) => e.message); null`);

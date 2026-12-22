@@ -77,6 +77,7 @@ export function toolsBlock(s, member, redraw) {
     const next = t.catalog.map((c) => c.id).filter((x) => (x === id ? on : was.includes(x)));
     optimistic({
       key: `ci-tools:${s.id}`,
+      sets: `ci-tools:${s.id}`,
       label: `change ${s.name}'s CI tools`,
       apply: () => {
         t.picked = next;

@@ -150,6 +150,7 @@ export function claimsBlock(projectId, redraw) {
         ? claimBody(c, (order, label) =>
             optimistic({
               key: `claim:${projectId}/${c.name}`,
+              sets: `claim:${projectId}/${c.name}`,
               apply: () => {
                 claims.set(
                   projectId,
@@ -159,7 +160,10 @@ export function claimsBlock(projectId, redraw) {
               },
               send: () => api(`api/projects/${projectId}/claims/${encodeURIComponent(c.name)}/queue`, { method: 'PUT', body: { queue: order } }),
               undo: () => {
-                claims.set(projectId, list);
+                claims.set(
+                  projectId,
+                  (claims.get(projectId) ?? []).map((x) => (x.name === c.name ? c : x)),
+                );
                 redraw();
               },
               label,

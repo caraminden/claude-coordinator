@@ -125,12 +125,30 @@ export function needOne(args: Record<string, unknown>, fields: string[], tool: s
 
 // The same lists as MODELS and EFFORTS in db.ts; the server checks them again. Required on create (#698;
 // Cara, 2026-11-14: "we should ALWAYS make an intentional choice about model"): the table is in the Taskmaster's prompt.
-export const MODEL_IDS = ['claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen'];
+export const MODEL_IDS = [
+  'claude-opus-5-6',
+  'claude-opus-5-5',
+  'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
+  'claude-haiku-5-5',
+  'claude-fable-5-1',
+  'claude-fable-5-2',
+  'gpt-6-astra',
+  'gpt-6.1-sol',
+  'gpt-6-luna',
+  'gpt-6.3-astra',
+  'gpt-6.2-astra',
+  'gpt-6.2-sol',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-helium',
+  'gemini-4-hydrogen',
+];
 export const EFFORT_IDS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const MODEL = {
   type: 'string',
   enum: MODEL_IDS,
-  description: `The model for the minion's turns, from the model table in your prompt. Required. gpt-6-* are Codex, only on a person's ask.`,
+  description: `The model for the minion's turns, from the model table in your prompt. Required. gpt-* are Codex, only on a person's ask.`,
 };
 export const EFFORT = {
   type: 'string',

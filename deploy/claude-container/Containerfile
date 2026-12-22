@@ -22,7 +22,7 @@ RUN ln -s /usr/local/bin/node /usr/bin/node \
 # the person's own ChatGPT login, which they sign in to here themselves (~/.codex, in their volume).
 # Its managed requirements run Citadel's tripwire as the only hook (codex/citadel-hook.mjs). Changing
 # a file in codex/ rebuilds the image too: the tag hashes this whole folder.
-RUN npm install -g --no-audit --no-fund @openai/codex@0.166.0 && npm cache clean --force
+RUN npm install -g --no-audit --no-fund @openai/codex@0.179.0 && npm cache clean --force
 # The build folder's files can be 0600 (turns run with UMask=0077) and COPY keeps their mode, which
 # left Codex, running as the person, unable to read its requirements (#337). So set the modes here,
 # and fail the build unless a non-root user can read both files.

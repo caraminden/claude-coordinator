@@ -27,5 +27,7 @@ The Sonnet half of this (the one-in-three trial) is replaced by [ADR 0052](0052-
   their model (a change mid-run would break their prompt cache). Haiku stays 5.5.
 - **Gemini Helium (`gemini-helium`) is a pick**: `agy models` on Cara's login lists it, low to xhigh. Argon isn't
   listed there, so it isn't offered.
-- **GPT-6.2 and 6.3 aren't offered yet**: the container image pins Codex 0.166.0, whose catalogue has neither, and no
+- **GPT-6.2 and 6.3 weren't offered at first**: the container image pinned Codex 0.166.0, whose catalogue had neither, and no
   tool can run one line on a chosen Codex model before they're in the enum. Moving Codex up is an image change of its own.
+  #2764 made it: the image pins Codex 0.179.0, whose catalogue lists `gpt-6.3-astra`, `gpt-6.2-astra` and `gpt-6.2-sol`,
+  and all three are picks; any that a test minion on a person's login finds refused comes back out.

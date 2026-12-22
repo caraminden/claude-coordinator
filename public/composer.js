@@ -1211,7 +1211,10 @@ export function alertNote(text) {
 const MODELS = CLAUDE_MODELS;
 // Codex's (#337, src/codex.ts CODEX_MODELS): one-off picks, for people whose own container is signed in to Codex.
 const CODEX_MODELS = [
+  ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+  ['gpt-6.2-astra', 'GPT-6.2 Astra'],
   ['gpt-6-astra', 'GPT-6 Astra'],
+  ['gpt-6.2-sol', 'GPT-6.2 Sol'],
   ['gpt-6.1-sol', 'GPT-6.1 Sol'],
   ['gpt-6-luna', 'GPT-6 Luna'],
 ];

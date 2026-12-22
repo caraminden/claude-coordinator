@@ -329,7 +329,7 @@ if `webSearch` is `true`, ToolSearch if `toolSearch` is `true` (on Claude; Codex
 settings, CLAUDE.md, memory, skills or plugins. Each (contraption, person) gets an empty scratch
 folder as its working directory.
 
-**Models and Codex.** A Codex model id (`gpt-6-astra`, `gpt-6.1-sol`, `gpt-6-luna`) runs the turn on
+**Models and Codex.** A Codex model id (`gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-luna`) runs the turn on
 Codex in the person's container when they've linked Codex; otherwise the turn falls back to your
 `default_model` (or Claude Code's default if that's a Codex id too). A person who switched on
 "Enable Codex override" in Citadel's settings gets every turn on Codex, a Claude pick mapped by

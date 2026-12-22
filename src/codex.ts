@@ -3,13 +3,16 @@
 // runner, contraption turns and the turn shim (src/codex-turn.ts); no local imports, so it pins on its own.
 import { constants, copyFileSync, existsSync, writeFileSync } from 'node:fs';
 
-/** The Codex models a person can pick, best first, as [id, name]. Pinned with Codex 0.166.0 (deploy/claude-container). */
+/** The Codex models a person can pick, best first, as [id, name]. Pinned with Codex 0.179.0 (deploy/claude-container). */
 export const CODEX_MODELS = [
+  ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+  ['gpt-6.2-astra', 'GPT-6.2 Astra'],
   ['gpt-6-astra', 'GPT-6 Astra'],
+  ['gpt-6.2-sol', 'GPT-6.2 Sol'],
   ['gpt-6.1-sol', 'GPT-6.1 Sol'],
   ['gpt-6-luna', 'GPT-6 Luna'],
 ] as const;
-/** Codex's own default, for a turn with no model picked. */
+/** The model for a turn with no model picked, and for reviews and image runs (src/codex-review.ts). */
 export const CODEX_DEFAULT = 'gpt-6.1-sol';
 
 export const isCodexModel = (model: string | null | undefined): boolean => !!model && CODEX_MODELS.some(([id]) => id === model);

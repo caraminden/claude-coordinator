@@ -476,7 +476,7 @@ test('fast mode: when the early check never reached FAST_CHECK, it runs on the f
   const res = r.run({ LAND_FAST: '1', RUNS: runs });
   assert.match(res.stderr, /land_rebased failed/);
   assert.equal(res.status, 1, res.stderr);
-  assert.match(res.stderr, /smoke: FAST_CHECK hadn't passed on this branch yet, and FAST_CHECK fails on it rebased onto/);
+  assert.match(res.stderr, /smoke: FAST_CHECK hasn't passed on this branch yet, and FAST_CHECK fails on this branch rebased onto it/);
   assert.equal(readFileSync(runs, 'utf8'), 'run\n');
   assert.equal(git(r.main, 'rev-parse', 'main'), main);
 });

@@ -22,7 +22,8 @@
 # Opt-in live-app check: list the scheme's app names in LIVE_APPS below (or set GUARD_LIVE_APPS,
 # space separated). A path is live when it is ~/apps/<name>, ~/apps/.<name> or under either (Citadel's
 # deploy slots: ~/apps/<name> is a link to ~/apps/.<name>/a or /b), or when it leads there once links
-# are followed and then .. is resolved. Empty (the default), the check does nothing.
+# are followed and then .. is resolved. So is ~/apps itself, except as the working folder. Empty (the default), the
+# check does nothing.
 set -uo pipefail
 
 LIVE_APPS=()
@@ -62,6 +63,8 @@ live_glob() {
 
 # 0 when a path (or a command word holding one, as --opt=path or VAR=path) is a listed app's live
 # folder, see LIVE_APPS at the top. ~ and $HOME are expanded; links are followed, then .. resolved.
+# ~/apps itself holds it, so it counts too, but not as the working folder (a second argument).
+# shortcut: a word relative to a cd (cd ~ && rm -rf apps/x) isn't seen; ~ and / can't count, or `cd ~` would be refused.
 # Always 1 while LIVE_APPS is empty.
 is_live() {
   local slots p="${1//$'\035'/}" n real target
@@ -82,6 +85,7 @@ is_live() {
   # A glob over the apps folder (~/apps/x*, ~/apps/*) can name a live folder: refuse one that matches it.
   case "$p" in *[\*\?\[]*) live_glob "$p" && return 0 ;; esac
   real="$(realpath -m -- "$p" 2>/dev/null || printf '%s' "$p")"
+  [ -n "${2:-}" ] || case "$HOME/apps" in "$real"|"${p%/}") return 0 ;; esac
   for n in "${LIVE_APPS[@]}"; do
     [ -n "$n" ] || continue
     target="$(realpath -m -- "$HOME/apps/$n" 2>/dev/null)"
@@ -781,7 +785,7 @@ case "$mode" in
     [ "$(json_field tool_name)" = PowerShell ] && ps=1
     if [ "${#LIVE_APPS[@]}" -gt 0 ]; then
       # A shell can't be told reads from writes, so a command naming the live folder is refused.
-      if is_live "$cwd"; then
+      if is_live "$cwd" cwd; then
         block_live "$cwd (the working folder)"
       elif live_command "$cmd" "$ps"; then
         block_live "The command's ${live_word:-path}"

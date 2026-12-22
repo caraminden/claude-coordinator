@@ -1481,6 +1481,40 @@ $c
     cat "$(git rev-parse --path-format=absolute --git-common-dir)/info/attributes" 2>/dev/null
   } | grep -oE '(^|[[:space:]])merge=[^[:space:]]+' | sed 's/.*merge=//' | grep -xE '[A-Za-z0-9._-]+' | sort -u | grep -vxE 'land-regen|land-ship|citadel-regen|citadel-numbers')
 }
+# go_back [-f] <git checkout's arguments>: the worktree onto a branch. Uncommitted changes go along where git can take them,
+# as in any checkout; with -f, or where it can't, they are kept in a patch, so nothing a killed command half wrote is left
+# in the tree and nothing written by hand is lost.
+go_back() {
+  local kept=$gitdir/land-kept-$$.patch
+  if [ "$1" = -f ]; then shift; elif git checkout -q "$@" 2>/dev/null 9>&- 6>&-; then return 0; fi
+  git diff --binary HEAD >"$kept" || return 1
+  git checkout -q -f "$@" 9>&- 6>&- || return 1
+  if [ -s "$kept" ]; then say "$here is back on $branch; its uncommitted changes are kept in $kept (git apply --3way $kept)"; else rm -f "$kept"; fi
+}
+# A landing that was killed outright left this worktree on its detached commit, and the branch where it was.
+# Its third line names the landing that wrote it (pid and start time): while that one is alive, it is a landing still
+# running here, not a killed one, and is left alone (KT7, #1519). Before the trailers are read: the detached commit may sit
+# on another ship's, whose commands aren't this branch's (#2796).
+if [ -z "$check" ] && [ -z "$branch" ] && [ -s "$gitdir/land-branch" ]; then
+  { read -r branch; read -r left; read -r owner; } <"$gitdir/land-branch" || true
+  [ -z "$owner" ] || [ "$(queue_proc "${owner%% *}")" != "$owner" ] ||
+    refuse "a landing is still running in $here (pid ${owner%% *}) and has its HEAD detached on purpose, so this touched nothing. Wait for it to end, or stop it, then run this again"
+  git rebase --abort 2>/dev/null || true
+  # Anything committed here since would be lost with the detached commit, which may also hold other minions' unlanded work.
+  [ "$(git rev-parse HEAD)" = "$left" ] || refuse "an earlier landing was stopped mid-way and left $here on a detached commit (${left:0:12}), and HEAD has moved since. If you committed here, put those commits on $branch (git checkout $branch, then git cherry-pick each one of yours); otherwise just git checkout $branch. Then run this again"
+  go_back -f "$branch" || refuse "an earlier landing was stopped mid-way and $here could not go back onto $branch (above); a person needs to look"
+  say "an earlier landing here was stopped mid-way: $here is back on $branch as it was"
+fi
+# Untracked files a killed Regenerate command made: regen_run would take them for the branch's own and not ship them.
+# shortcut: a command that outlives its killed landing and writes after this isn't seen; note its process group if it bites.
+if [ -z "$check" ] && [ -e "$gitdir/land-regen-was" ]; then
+  owner=$(head -n 1 "$gitdir/land-regen-was")
+  [ -z "$owner" ] || [ "$(queue_proc "${owner%% *}")" != "$owner" ] ||
+    refuse "a landing is still running in $here (pid ${owner%% *}), making its Regenerate files, so this touched nothing. Wait for it to end, or stop it, then run this again"
+  left=$(comm -13 <(tail -n +2 "$gitdir/land-regen-was") <(git -c core.quotePath=false ls-files --others --exclude-standard | sort))
+  [ -z "$left" ] || refuse "a Regenerate command killed in an earlier try left files that wouldn't ship: ${left//$'\n'/, }. Delete them (the command makes them again), and commit or move any that are yours, then run this again. Nothing landed"
+fi
+[ -n "$check" ] || rm -f "$gitdir/land-branch" "$gitdir/land-regen-was"
 if [[ $mode = land || $mode = into ]] && [ -z "$verify" ]; then
   regen_from=$BRANCH
   [ "$mode" = land ] || regen_from=refs/heads/$build
@@ -1510,7 +1544,7 @@ if [[ $mode = land || $mode = into ]] && [ -z "$verify" ]; then
     [ "$mode" != land ] || Q_HOLD=1
   fi
 fi
-# --build ships the build whose tip the branch is at. After the recovery below, which may put the branch back.
+# --build ships the build whose tip the branch is at. After the recovery above, which may put the branch back.
 find_build() {
   build=$(git for-each-ref --points-at HEAD --format='%(refname:lstrip=2)' 'refs/heads/build/')
   [[ ! $build =~ ^build/[1-9][0-9]{0,5}$ ]] || return 0
@@ -1531,20 +1565,6 @@ if [ -n "$check" ]; then
   esac
   exit 0 # --full: no rebase, so nothing to check
 fi
-# A landing that was killed outright left this worktree on its detached commit, and the branch where it was.
-# Its third line names the landing that wrote it (pid and start time): while that one is alive, it is a landing still
-# running here, not a killed one, and is left alone (KT7, #1519).
-if [ -z "$branch" ] && [ -s "$gitdir/land-branch" ]; then
-  { read -r branch; read -r left; read -r owner; } <"$gitdir/land-branch" || true
-  [ -z "$owner" ] || [ "$(queue_proc "${owner%% *}")" != "$owner" ] ||
-    refuse "a landing is still running in $here (pid ${owner%% *}) and has its HEAD detached on purpose, so this touched nothing. Wait for it to end, or stop it, then run this again"
-  git rebase --abort 2>/dev/null || true
-  # Anything committed here since would be lost with the detached commit, which may also hold other minions' unlanded work.
-  [ "$(git rev-parse HEAD)" = "$left" ] || refuse "an earlier landing was stopped mid-way and left $here on a detached commit (${left:0:12}), and HEAD has moved since. If you committed here, put those commits on $branch (git checkout $branch, then git cherry-pick each one of yours); otherwise just git checkout $branch. Then run this again"
-  git checkout -q "$branch" || refuse "an earlier landing was stopped mid-way and $here could not go back onto $branch (above); a person needs to look"
-  say "an earlier landing here was stopped mid-way: $here is back on $branch as it was"
-fi
-rm -f "$gitdir/land-branch"
 { [ -n "$branch" ] && [ "$branch" != "$BRANCH" ]; } || refuse "run it from a minion's branch, not $BRANCH or a detached HEAD"
 if [ "$mode" = build ]; then
   find_build
@@ -2233,15 +2253,21 @@ note_branch() { printf '%s\n' "$branch" "$1" "$(queue_proc $$)" >"$gitdir/land-b
 # regen_run <command> <patterns...>: run a Regenerate command (above) on the branch just rebased and commit what it
 # changed, if anything. It may change only files the patterns (all the branch declared) name: when it fails or writes
 # elsewhere, the worktree is put back and it fails (1, hook_failed set). Its fds 6, 7 and 9 (the locks) are closed, so
-# a process it leaves behind can't hold the line.
+# a process it leaves behind can't hold the line. A Stop meanwhile (in the background, so it is heard at once) ends the
+# command and puts back what it wrote too.
 regen_run() {
-  local cmd=$1 log rc=0 was chk out=() bad=() new=() why n
+  local cmd=$1 log rc=0 was chk out=() bad=() new=() why n pid=''
   shift
-  was=$(git -c core.quotePath=false ls-files --others --exclude-standard)
+  was=$(git -c core.quotePath=false ls-files --others --exclude-standard | sort)
   log=$(mktemp "${TMPDIR:-/tmp}/land-regen.XXXXXX")
   say "making $* again on $(git rev-parse --short HEAD): $cmd"
-  (cd "$(git rev-parse --show-toplevel)" && timeout "${LAND_REGEN_TIMEOUT:-900}" bash -c "$cmd") </dev/null >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
-  mapfile -t new < <(comm -13 <(sort <<<"$was") <(git -c core.quotePath=false ls-files --others --exclude-standard | sort) | awk NF)
+  trap regen_stop TERM INT HUP
+  printf '%s\n' "$(queue_proc $$)" "$was" >"$gitdir/land-regen-was"
+  (cd "$(git rev-parse --show-toplevel)" && exec timeout "${LAND_REGEN_TIMEOUT:-900}" bash -c "$cmd") </dev/null >"$log" 2>&1 9>&- 7>&- 6>&- &
+  pid=$!
+  wait "$pid" || rc=$?
+  pid=''
+  regen_new
   mapfile -t out < <({ git -c core.quotePath=false diff --name-only HEAD; printf '%s\n' "${new[@]}"; } | awk 'NF && !seen[$0]++')
   if [ ${#out[@]} -gt 0 ]; then
     chk=$gitdir/land-regen-check.attributes
@@ -2249,8 +2275,8 @@ regen_run() {
     mapfile -t bad < <(printf '%s\n' "${out[@]}" | git -c "core.attributesFile=$chk" check-attr --stdin land-regen | awk -F': ' '$NF != "set" { print $1 }')
   fi
   if [ "$rc" != 0 ] || [ ${#bad[@]} -gt 0 ]; then
-    git reset -q --hard HEAD 9>&- 6>&-
-    [ ${#new[@]} -eq 0 ] || git --literal-pathspecs clean -fq -- "${new[@]}"
+    regen_back
+    trap - TERM INT HUP
     why=$(tail -n 5 "$log" | tr '\n' ' ')
     rm -f "$log"
     if [ "$rc" != 0 ]; then
@@ -2262,10 +2288,33 @@ regen_run() {
     return 1
   fi
   rm -f "$log"
-  [ ${#out[@]} -gt 0 ] || return 0
-  git --literal-pathspecs add -A -- "${out[@]}"
+  [ ${#out[@]} -eq 0 ] || git --literal-pathspecs add -A -- "${out[@]}"
   n=$(sed -nE 's#^ticket/([0-9]+)(-.*)?$#\1#p' <<<"$branch")
-  git diff --cached --quiet || git commit -q -m "${n:+#$n: }regenerated at ship time: $cmd" -m "Made again on the rebased branch by tools/land.sh (#1827)." 9>&- 6>&-
+  git diff --cached --quiet || git commit -q -m "${n:+#$n: }regenerated at ship time: $cmd" -m "Made again on the rebased branch by tools/land.sh (#1827)." 9>&- 6>&- || {
+    regen_back
+    trap - TERM INT HUP
+    hook_failed='the commit of what the Regenerate command made'
+    return 1
+  }
+  [ ! -e "$gitdir/land-branch" ] || note_branch "$(git rev-parse HEAD)"
+  rm -f "$gitdir/land-regen-was"
+  trap - TERM INT HUP
+}
+# In regen_run: the untracked files the command made, into new; those and its changes put back; a Stop (timeout leads the
+# command's own process group).
+regen_new() { mapfile -t new < <(comm -13 <(sort <<<"$was") <(git -c core.quotePath=false ls-files --others --exclude-standard | sort) | awk NF); }
+regen_back() {
+  git reset -q --hard HEAD 9>&- 6>&-
+  [ ${#new[@]} -eq 0 ] || git --literal-pathspecs clean -fq -- "${new[@]}"
+  rm -f "$gitdir/land-regen-was"
+}
+regen_stop() {
+  trap '' TERM INT HUP
+  [ -z "$pid" ] || { kill -KILL -- "-$pid" "$pid" 2>/dev/null; wait "$pid"; } || true
+  regen_new
+  regen_back
+  rm -f "$log"
+  exit 143
 }
 hook_failed=''
 # The Regenerate commands, then land.local.sh's land_rebased <base> <branch>, if it has one: on the branch just rebased onto
@@ -2282,7 +2331,6 @@ rebased_hook() {
   if [ ${#regen_cmds[@]} -gt 0 ]; then
     queue_phase "making the Regenerate files again"
     for c in "${regen_cmds[@]}"; do regen_run "$c" "${regen_pats[@]}" || return 1; done
-    [ ! -e "$gitdir/land-branch" ] || note_branch "$(git rev-parse HEAD)"
   fi
   if ! declare -F land_rebased >/dev/null; then
     [ "$(git rev-parse HEAD)" != "$bare" ] || bare=''
@@ -2328,22 +2376,23 @@ titles() {
 }
 
 # fast_recheck <commit>: a fast land's smoke checks again, each in its own shell, on this rebase onto <commit>: SMOKE_CMD
-# when <commit> isn't $BRANCH's tip as the smoke check began (smoke_on), FAST_CHECK when it isn't the one its rebase
-# was on (early_on, else smoke_on). Two ships that each pass alone can fail together: Peek Auras #1177 and #1179 each
+# when <commit> isn't $BRANCH's tip as the smoke check began (smoke_on), FAST_CHECK when it isn't the one it passed on
+# (fast_on; '' when it never got that far, #2796). Two ships that each pass alone can fail together: Peek Auras #1177 and #1179 each
 # added the same key, shipped 8 s apart, and main failed tsc until a fix (2026-12-01, Peek #1189). Unmoved, nothing
 # runs again. Each under SMOKE_TIMEOUT, as in the smoke check; 1 (blocked set) on a red, naming what moved $BRANCH.
 fast_recheck() {
-  local want=$1 on=${early_on:-$smoke_on} log c rc t1=$SECONDS moved n waived='' cmds=()
+  local want=$1 on=${fast_on:-$smoke_on} log c rc t1=$SECONDS moved n waived='' cmds=()
   [ -n "$FAST" ] && [ -n "$smoke_on" ] || return 0
-  [ -z "$FAST_CHECK" ] || [ "$want" = "$on" ] || cmds+=(FAST_CHECK)
+  [ -z "$FAST_CHECK" ] || [ "$want" = "$fast_on" ] || cmds+=(FAST_CHECK)
   if [ -n "$SMOKE_CMD" ] && [ "$SMOKE_CMD" != "$FAST_CHECK" ] && [ "$want" != "$smoke_on" ]; then cmds=(SMOKE_CMD "${cmds[@]}") on=$smoke_on; fi
   [ "${#cmds[@]}" != 0 ] || return 0
   n=$(git rev-list --no-merges --count "$on..$want")
   moved=$(git log --no-merges --format='%h "%s"' -n 3 "$on..$want" | sed ':a;N;$!ba;s/\n/, /g')
   [ "$n" -le 3 ] || moved+=" and $((n - 3)) more"
-  if [ "$n" = 0 ]; then moved="$BRANCH went back since the smoke check (on ${on:0:12}), to ${want:0:12}"
+  if [ "$want" = "$on" ]; then moved="FAST_CHECK hasn't passed on this branch yet"
+  elif [ "$n" = 0 ]; then moved="$BRANCH went back since the smoke check (on ${on:0:12}), to ${want:0:12}"
   else moved="$BRANCH moved since the smoke check (on ${on:0:12}), by $moved"; fi
-  queue_phase "re-running the smoke check: $BRANCH moved"
+  queue_phase "re-running the smoke check: $([ "$want" = "$on" ] && echo "FAST_CHECK hasn't passed yet" || echo "$BRANCH moved")"
   say "smoke again: $moved, so the smoke check runs on this rebase onto ${want:0:12}"
   log="$state/land-smoke-${branch//\//-}.log"
   for c in "${cmds[@]}"; do
@@ -2357,7 +2406,7 @@ fast_recheck() {
     tail -n 40 "$log" >&2
     keep=${bare:-$(git rev-parse HEAD)}
     blocked_log="smoke again · $branch · on ${want:0:12} · $(first_error <"$log")"
-    blocked="smoke: $moved, and $c fails on this branch rebased onto it (full log: $log), though the smoke check passed before, so $BRANCH is untouched. Rebase onto $BRANCH, fix the clash, re-test, commit, then run this again"
+    blocked="smoke: $moved, and $c fails on this branch rebased onto it (full log: $log), so $BRANCH is untouched. Rebase onto $BRANCH, fix the clash, re-test, commit, then run this again"
     return 1
   done
   [ -n "$waived" ] || say "smoke again: passed in $((SECONDS - t1)) s"
@@ -2429,26 +2478,25 @@ build() {
   # Not in --build mode (#1698): feeders' commits are already merged and their hashes can't be reworded, so a mix passes.
   [ "$mode" = build ] || titles "nothing landed and $branch is back where it was" "$want..HEAD"
 
-  # Its lane, over what it changes on $want, and that lane's check.
   lane=full lane_why='' chk=$CHECK
+  if [ -z "$FAST" ] && [ -n "$early_on" ] && [ "$want" = "$early_on" ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$early_tree" ]; then
+    # The early check passed this same rebase onto this same commit: its commit (with what land_rebased and the check made) is the build.
+    reuse=1
+    git checkout -q --detach "$early_tip" 9>&- 6>&-
+    bare=$early_bare
+    note_branch "$early_tip"
+  elif [ "$mode" = land ] && ! rebased_hook "$want"; then
+    blocked="$hook_failed failed on the rebased branch (above), so $BRANCH is untouched"
+    return 0
+  fi
+  # Its lane, over all it changes on $want, what was made just now included, and that lane's check.
   if [ -n "$LANES" ]; then
     read -r lane lane_why <<<"$(lane_of "$want" HEAD "refs/heads/$BRANCH")"
     say "lane $lane: $lane_why"
     case $lane in light) chk=$CHECK_LIGHT ;; full) ;; *) v=CHECK_${lane^^} && chk=${!v-$CHECK} ;; esac
   fi
   ci_lane=$lane
-  if [ -n "$chk" ] && [ -n "$early_on" ] && [ "$want" = "$early_on" ] && [ "$chk" = "$early_cmd" ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$early_tree" ]; then
-    reuse=1 # the early check's commit already holds what land_rebased made
-  elif [ "$mode" = land ] && ! rebased_hook "$want"; then
-    blocked="$hook_failed failed on the rebased branch (above), so $BRANCH is untouched"
-    return 0
-  fi
-  if [ -n "$reuse" ]; then
-    # The early check passed this same rebase onto this same commit: its commit (with any the check made) is the build.
-    git checkout -q --detach "$early_tip" 9>&- 6>&-
-    bare=$early_bare
-    note_branch "$early_tip"
-  fi
+  [ "$chk" = "$early_cmd" ] || reuse='' # another lane's check: it runs
   guards || return 0
   if [ -z "$chk" ]; then
     [ -n "$FAST" ] || say "lane $lane runs no check"
@@ -2820,14 +2868,14 @@ leave() {
     main=$(git rev-parse "refs/heads/$BRANCH")
     if [ "$(git rev-parse "refs/heads/$branch")" != "$pre" ]; then
       say "$branch moved while this ran, so it is left as it is now"
-      git checkout -q "$branch" 9>&-
+      go_back "$branch"
     elif [ -n "$keep" ] && { [ -n "$landed" ] || { [ "$mode" != build ] && { [ "$keep" = "$main" ] || [ "$base" = "$main" ]; }; }; }; then
-      git checkout -q -B "$branch" "$keep" 9>&-
+      go_back -B "$branch" "$keep"
     else
-      git checkout -q "$branch" 9>&-
+      go_back "$branch"
     fi
   fi
-  rm -f "$gitdir/land-branch"
+  [ -z "$(git branch --show-current)" ] || rm -f "$gitdir/land-branch" # still detached: the next run puts it back
   queue_done $landed
   exec 9>&- 6>&-
   if [ -n "$pushed$late_sha" ]; then
@@ -2853,7 +2901,7 @@ leave() {
 # The early check (EARLY_CHECK, the header's step 0): CHECK_LIGHT as early_cmd, or '' none: off, not a plain land, a
 # fast land, no CHECK_LIGHT, or a lane whose check is neither CHECK nor CHECK_LIGHT (none, or a CHECK_<LANE> of its
 # own). A merge into a build and a build itself never run it. A fast land runs FAST_CHECK there instead, EARLY_CHECK or not.
-early_cmd='' early_on='' early_tree='' early_tip='' early_bare='' smoke_on=''
+early_cmd='' early_on='' early_tree='' early_tip='' early_bare='' smoke_on='' fast_on=''
 early_plan() {
   local lane=full why v chk=$CHECK
   if [ -n "$FAST" ]; then early_cmd=$FAST_CHECK && return 0; fi
@@ -2910,7 +2958,7 @@ early_check() {
     timeout -k 30 "$limit" bash -c "$early_cmd" >"$log" 2>&1 9>&- 8>&- 7>&- 6>&-
   ) 8>"$state/land-early.lock" 7>"$state/land-check.lock" 9>&- 6>&- || rc=$?
   if [ "$rc" = 0 ]; then
-    early_on=$want early_tree=$(git rev-parse "$rb^{tree}") early_tip=$(git rev-parse HEAD) early_bare=$bare
+    fast_on=$want early_on=$want early_tree=$(git rev-parse "$rb^{tree}") early_tip=$(git rev-parse HEAD) early_bare=$bare
     early_back
     say "smoke: the check passed on the rebased branch in $((SECONDS - t1)) s"
     return 0
@@ -2923,6 +2971,7 @@ early_check() {
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     echo "land: the check ran past ${limit}s and was stopped: something in it hung" >>"$log" # the tail below shows it
   elif known_red "smoke: the check" <"$log"; then
+    fast_on=$want
     early_back
     return 1
   fi

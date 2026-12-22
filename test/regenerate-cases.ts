@@ -78,6 +78,19 @@ export function regenerateCases(side: Side) {
   const { git } = side;
   const show = (r: Repo, f: string) => git(r.main, 'show', `main:${f}`);
 
+  test(`${side.name}: what a declared command made that a commit hook refuses stops the ship`, () => {
+    const r = reformat(side, declare(FMT, '*.txt'));
+    const hooks = join(git(r.wt, 'rev-parse', '--absolute-git-dir'), 'refusing-hooks');
+    mkdirSync(hooks);
+    writeFileSync(join(hooks, 'pre-commit'), '#!/bin/sh\necho "the hook says no" >&2\nexit 1\n', { mode: 0o755 });
+    git(r.wt, 'config', 'core.hooksPath', hooks);
+    const res = r.run();
+    assert.notEqual(res.status, 0, res.stderr);
+    assert.match(res.stderr, /the hook says no/);
+    assert.equal(show(r, 'a.txt'), 'one\ntwo', 'nothing shipped');
+    assert.equal(git(r.wt, 'status', '--porcelain'), '', 'and nothing is left half made');
+  });
+
   test(`${side.name}: without a declaration, a reformat main's newer change conflicts with is refused, with the hint`, () => {
     const r = reformat(side);
     const res = r.run();

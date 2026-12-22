@@ -158,7 +158,8 @@ function stripTypes(code: string): string {
 
 const DIRECTIVE = /^[ \t]*(?:\/\/|\/\*+)[ \t]*@ts-(?:ignore|expect-error|nocheck)\b/gm;
 const TEXT = /\/\*[\s\S]*?\*\/|\/\/.*|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*'|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"/y;
-const WORD = /(?<![\w$])any(?![\w$])/g;
+// A field or parameter named any (`{ any: string }`) is no escape; `? any :` in a conditional type is.
+const WORD = /(?<![\w$])(?<![{,;(]\s*)any(?![\w$])|(?<![\w$])any(?![\w$])(?!\s*\??:)/g;
 // Brackets between don't hide it: `(x as unknown) as T`. `as any as` is left out: its `any` already counts.
 // shortcut: `f(x as unknown) as T` counts too; telling a call's bracket apart needs a parser.
 const DOUBLE = /(?<![\w$.])as\s+unknown(?:(?:\s*\))+\s*|\s+)as(?![\w$])/g;
@@ -310,8 +311,7 @@ export function scriptEscapes(code: string): number {
         }
         end = i + bare.length;
       }
-      // A field or parameter named any (`{ any: string }`) is no escape; `? any :` in a conditional type is.
-      n += blankTypeText(doc.slice(i, end)).match(/(?<![\w$])(?<![{,;(]\s*)any(?![\w$])|(?<![\w$])any(?![\w$])(?!\s*\??:)|\*/g)?.length ?? 0;
+      n += blankTypeText(doc.slice(i, end)).match(new RegExp(`${WORD.source}|\\*`, 'g'))?.length ?? 0;
       i = end;
     }
   }

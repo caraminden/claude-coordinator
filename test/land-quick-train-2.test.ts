@@ -161,6 +161,30 @@ test('gap train: a front whose rebase brings a new land.sh starts over in it sti
   l.done();
 });
 
+// Stopped just before its wait began, the ticker sat the whole wait out, and the ship with it; on bash 5.2 (CI's), one
+// stopped in its first instants ran the ship's own cleanup, which drops the quick train's plan.
+test("a phase ticker stopped as soon as it starts ends at once, and never runs the ship's cleanup (LS-2)", () => {
+  const res = spawnSync(
+    'bash',
+    [
+      '-euc',
+      `trap 'echo cleanup' EXIT
+ticker=''; queue_phase() { :; }
+eval "$(sed -n '/^phase_ticker() {/,/^}/p; /^phase_ticker_end() {/,/^}/p' tools/land/common.sh)"
+exec 9>/dev/null 7>/dev/null 6>/dev/null
+for ((i = 0; i < 300; i++)); do
+  phase_ticker x
+  for ((k = 0; k < i % 40 * 20; k++)); do :; done
+  phase_ticker_end
+done`,
+    ],
+    { cwd: join(import.meta.dirname, '..'), env: scriptEnv({ LAND_PHASE_EVERY: '600' }), encoding: 'utf8', timeout: 45_000 },
+  );
+  assert.equal(res.signal, null, 'it hung');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, 'cleanup\n', 'once, at the end');
+});
+
 test("gap train: a front's quick checks under the lock keep its phase moving, so the line behind doesn't give up on it (LS-2)", async () => {
   const gate = (d: string) => join(d, 'quick-gate');
   const l = await line(mixed, (d) => ({ ...quick(d), FAKE_QUICK_GATE: gate(d), FAKE_QUICK_OUT_1: 'light check: red: f6.txt', LAND_PHASE_EVERY: '0.2' }), on);
@@ -170,12 +194,12 @@ test("gap train: a front's quick checks under the lock keep its phase moving, so
       .filter((t) => /^\d+$/.test(t))
       .map((t) => readFileSync(join(l.state, 'queue', t), 'utf8').split('\n'))
       .find((t) => t[2] === 'ticket/5-x')?.[3] ?? '';
-  const ticks = /^waiting for its quick check on CI's side runner, \d+ min so far$/;
+  const ticks = /^waiting for its (second )?quick check.*, \d+ min so far$/;
   try {
     await until('the phase moving during its check', () => ticks.test(phase()));
     writeFileSync(`${gate(l.r.dir)}-1`, '');
     await until('the second check', () => quickCalls(l.r.dir).length === 2);
-    await until('the phase moving during the second check', () => ticks.test(phase()));
+    await until('the phase moving during the second check', () => /second quick check, /.test(phase()));
   } finally {
     for (const n of [1, 2]) writeFileSync(`${gate(l.r.dir)}-${n}`, '');
   }

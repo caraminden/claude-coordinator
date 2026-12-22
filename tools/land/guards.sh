@@ -88,11 +88,8 @@ preflight() {
       [ $((SECONDS - from)) -lt "${LAND_HOLD_MAX:-28800}" ] || refuse "held $(((SECONDS - from) / 60)) min while main failed the boot check (refusing since $since: $why), the most a ship holds, so it is refused and $untouched; $branch keeps the rebased work. Landings are blocked until main boots again: tell the Taskmaster"
     done
     say "back in line after $(((SECONDS - from) / 60)) min held: it starts over from its rebase at the front"
-    queue_wait_check() { { train_verdict && prep_check; } || true; }
-    QUEUE_KEEP=$DEPLOY_QUEUE_TICKET queue_lock "$state" "$branch" || { land_timing 1; exit 1; }
-    unset -f queue_wait_check
-    train_verdict held
-    LAND_REBASED=1 LAND_RETRY_NOW=1 LAND_PRE=$pre LAND_RETRIED=$retried LAND_FLAKE_KEPT=$flake_kept LAND_ASIDE=$aside exec bash "$tools/land.sh" "${args[@]}"
+    line_again
+    LAND_RETRY_NOW=1 land_again
   fi
   retro_log "preflight refusal · $label · refusing since $since ($why)"
   [ "$rc" != 124 ] && [ "$rc" != 137 ] || refuse "deploy has been refusing since $since: $why, and the boot check hung on $short here too (stopped after ${DEPLOY_BOOT_TIMEOUT:-600} s), so no CI run was spent and $untouched; $branch keeps the rebased work. A hang is not a verdict on the change: run it again, and if it hangs again tell the Taskmaster, since landings are blocked until that is fixed"

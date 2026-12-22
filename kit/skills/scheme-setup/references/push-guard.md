@@ -7,14 +7,15 @@ The template carries no `permissions.allow` list: minions run in bypassPermissio
 rules change nothing, and the prompts left (Claude Code's check on an `rm` it cannot resolve)
 ignore allow rules and hooks alike; the minion prompt teaches the `rm` habits that avoid them.
 If the scheme's main branch has a name other than `main` or `master`, add it to `is_protected`
-in `guard.sh`, to the `case` in `pre-push`, and to `BRANCH` in `land.local.sh`. Adapt the
+in `guard.sh` and to the `case` in `pre-push`. For any trunk not called `main` (`master` too), set `BRANCH` in
+`land.local.sh` and change `main` in the `REBASE` steps of `test/format.test.ts`, if the repo has it. Adapt the
 copies of `guard.sh`, `pre-push` and `ponytail.md` freely (`land.sh` stays byte for byte, below):
 when the kit changes one, Citadel's server merges the change into the scheme's copy, keeping the
 scheme's own edits, and ships it on a member's go (Citadel #1100).
 
 Opt-in live-app check: `guard.sh` carries an `is_live` helper that refuses a listed app's live folder
 (`~/apps/<name>`, `~/apps/.<name>`, anything under either, or whatever those links lead to, `..`
-resolved after links). It does nothing until the scheme lists its app: put the name in `LIVE_APPS=(name)`
+resolved after links), and `~/apps` itself, which holds them (working in it is fine). It does nothing until the scheme lists its app: put the name in `LIVE_APPS=(name)`
 near the top of its copy of `guard.sh`. The Bash hook then refuses a command that names the folder
 (reads too, a shell can't be told apart) or runs from it; for Write and Edit, add a `PreToolUse` entry
 with matcher `Write|Edit|MultiEdit|NotebookEdit` running `tools/guard.sh --hook files` to the scheme's

@@ -104,10 +104,9 @@ phase_ticker() {
   queue_phase "$1"
   (
     exec 9>&- 7>&- 6>&-
-    trap 'exit 0' TERM
     t0=$SECONDS
     while :; do
-      read -rt "${LAND_PHASE_EVERY:-300}" <> <(:) || [ $? -gt 128 ] || exit 0 # a sleep with no child left behind: only a timeout ticks
+      read -rt "${LAND_PHASE_EVERY:-300}" <> <(:) || [ $? -gt 128 ] || exit 0 # a childless sleep: only a timeout ticks
       kill -0 $$ 2>/dev/null || exit 0
       mapfile -t l 2>/dev/null <"${DEPLOY_QUEUE_TICKET:-/dev/null}" || exit 0
       [[ ${l[3]:-} == "$1"* ]] || exit 0
@@ -119,27 +118,32 @@ phase_ticker() {
 
 phase_ticker_end() {
   [ -n "$ticker" ] || return 0
-  kill "$ticker" 2>/dev/null || true
+  kill -KILL "$ticker" 2>/dev/null || true # TERM can wait its read out, or run our EXIT trap in it (bash 5.2)
   wait "$ticker" 2>/dev/null || true
   ticker=''
 }
 
-# <what it says once back>: this ship lets go of the lock, keeps its ticket and lets the next one go first; back at the
-# front it starts over from its rebase.
+# [yield]: in line on its ticket until it holds the lock.
+line_again() {
+  queue_wait_check() { { train_verdict && { prep_check; quick_wait; }; } || true; }
+  QUEUE_KEEP=$DEPLOY_QUEUE_TICKET QUEUE_YIELD=${1:-} queue_lock "$state" "$branch" || { land_timing 1; exit 1; }
+  unset -f queue_wait_check
+  train_verdict held
+  quick_at_lock
+}
+
+# <what it says once back>: this ship lets the next one go first; back at the front it starts over from its rebase.
 requeue() {
   train_drop
   train_release # none after pull_say, which hands them over
   top_done
   early_end # its background stack must not outlive this run's hold on the lock (#1864, LA6)
   ci_done
-  trap 'land_timing $? || true; queue_done' EXIT
-  queue_wait_check() { { train_verdict && prep_check; } || true; }
+  trap 'land_timing $? || true; quick_end; queue_done' EXIT
   flock -u 9
-  QUEUE_KEEP=$DEPLOY_QUEUE_TICKET QUEUE_YIELD=yield queue_lock "$state" "$branch" || { land_timing 1; exit 1; }
-  unset -f queue_wait_check
-  train_verdict held
+  line_again yield
   say "$1"
-  LAND_REBASED=1 LAND_RETRY_NOW=1 LAND_PRE=$pre LAND_RETRIED=$retried LAND_FLAKE_KEPT=$flake_kept LAND_ASIDE=$aside exec bash "$tools/land.sh" "${args[@]}"
+  LAND_RETRY_NOW=1 land_again
 }
 
 # A finished red run's facts, from GitHub: a call it doesn't answer is asked three times, as no answer says nothing

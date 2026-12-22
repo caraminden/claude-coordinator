@@ -1,12 +1,12 @@
 {
   "any-nudge": {
-    "hash": "4a7e64deb9a91dc0",
-    "at": "2026-11-26",
+    "hash": "4923c3c47457a587",
+    "at": "2026-12-22",
     "days": 3,
-    "inputs": "4486 TypeScript file changes in 972 commits",
-    "hits": 105,
+    "inputs": "354 TypeScript file changes in 98 commits",
+    "hits": 2,
     "real": 0,
-    "summary": "0 as before, 105 new, 0 gone"
+    "summary": "0 as before, 2 new, 0 gone"
   },
   "app-shots": {
     "hash": "06b527913fbf81dd",

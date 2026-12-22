@@ -105,6 +105,10 @@ land_self() {
   for f in "$tools/land.sh" "$tools"/land/*.sh; do [ ! -e "$f" ] || stat -c '%n %d:%i' "$f"; done
 }
 self=$(land_self)
+# This ship over again in the land.sh on disk, the lock kept on fd 9; the caller sets LAND_REDO or LAND_RETRY_NOW.
+land_again() {
+  LAND_REBASED=1 LAND_QUICK_KEPT=${quick_go:-},${quick_again:-},${quick_only:-} LAND_BUILD=$build LAND_PRE=$pre LAND_RETRIED=$retried LAND_FLAKE_KEPT=$flake_kept LAND_ASIDE=$aside exec bash "$tools/land.sh" "${args[@]}"
+}
 here=$(git rev-parse --show-toplevel)
 cd "$here" # the tests run from the worktree's top, wherever in it this was started
 branch=$(git branch --show-current)
@@ -135,7 +139,9 @@ resumed= redo=
 build_tip # tools/land/build.sh
 now_again=${LAND_RETRY_NOW:-}
 pre=${LAND_PRE:-} # the branch as it was before the rebase, from the copy that rebased (the prompt baseline, below)
-unset LAND_REBASED LAND_REDO LAND_BUILD LAND_RETRY_NOW LAND_RETRIED LAND_FLAKE_KEPT LAND_ASIDE LAND_PRE
+IFS=, read -r quick_go quick_again quick_only <<<"${LAND_QUICK_KEPT:-}" # a quick train's front still is one (tools/land/quick.sh)
+quick_pick=$quick_go
+unset LAND_REBASED LAND_REDO LAND_QUICK_KEPT LAND_BUILD LAND_RETRY_NOW LAND_RETRIED LAND_FLAKE_KEPT LAND_ASIDE LAND_PRE
 if [ -n "$check" ]; then
   under=$(under_of)
   case $mode in
@@ -239,7 +245,7 @@ land_rebase # tools/land/rebase.sh
 # Bash goes on reading the files it started from, so a rebase that replaced land.sh or a part would land with the old one
 # (#500): go on in the rebased one instead, which keeps the lock on fd 9 (and the build's on fd 6). Not --into: that
 # holds no deploy lock and only tests and moves a branch.
-[ "$mode" = into ] || [ -n "$quiet" ] || [ "$(land_self)" = "$self" ] || LAND_REBASED=1 LAND_REDO=${redo:+2} LAND_BUILD=$build LAND_PRE=$pre LAND_RETRIED=$retried LAND_FLAKE_KEPT=$flake_kept LAND_ASIDE=$aside exec bash "$tools/land.sh" "${args[@]}"
+[ "$mode" = into ] || [ -n "$quiet" ] || [ "$(land_self)" = "$self" ] || LAND_REDO=${redo:+2} land_again
 
 land_regen # tools/land/rebase.sh
 
@@ -278,7 +284,7 @@ if [ "$(git -C "$SOURCE" rev-parse main)" != "$old" ]; then
   train_drop
   flock -u 7
   exec 7>&-
-  LAND_REBASED=1 LAND_REDO=1 LAND_BUILD=$build LAND_PRE=$pre LAND_RETRIED=$retried LAND_FLAKE_KEPT=$flake_kept LAND_ASIDE=$aside exec bash "$tools/land.sh" "${args[@]}"
+  LAND_REDO=1 land_again
 fi
 
 ship_riders_left # tools/land/ship.sh

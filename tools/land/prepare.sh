@@ -237,15 +237,19 @@ conflict() {
 # <commit title> <command> <patterns...>: run a Regenerate command (land.sh's Regenerate comment) on the rebased branch and
 # commit what it changed. It may change only files the patterns name: else the worktree is put back and the land refused.
 # Its lock fds 6, 7 and 9 are closed, so a process it leaves behind can't hold the line. regen_why: a failure refuses with
-# it and the whole output.
+# it and the whole output. A Stop meanwhile (in the background, so it is heard at once) ends the command and puts back too.
 regen_run() {
-  local title=$1 cmd=$2 log rc=0 was chk out=() bad=() new=() why full
+  local title=$1 cmd=$2 log rc=0 was chk out=() bad=() new=() why full pid=''
   shift 2
   was=$(git -c core.quotePath=false ls-files --others --exclude-standard)
   log=$(mktemp "${TMPDIR:-/tmp}/land-regen.XXXXXX")
   [ -n "$quiet" ] || say "making ${*} again on main ($(git rev-parse --short HEAD)): $cmd"
-  (timeout "${LAND_REGEN_TIMEOUT:-900}" bash -c "$cmd") </dev/null >"$log" 2>&1 9>&- 7>&- 6>&- || rc=$?
-  mapfile -t new < <(comm -13 <(sort <<<"$was") <(git -c core.quotePath=false ls-files --others --exclude-standard | sort) | awk NF)
+  trap regen_stop TERM INT HUP
+  timeout "${LAND_REGEN_TIMEOUT:-900}" bash -c "$cmd" </dev/null >"$log" 2>&1 9>&- 7>&- 6>&- &
+  pid=$!
+  wait "$pid" || rc=$?
+  pid=''
+  regen_new
   mapfile -t out < <({ git -c core.quotePath=false diff --name-only HEAD; printf '%s\n' "${new[@]}"; } | awk 'NF && !seen[$0]++')
   if [ ${#out[@]} -gt 0 ]; then
     chk=$(git rev-parse --absolute-git-dir)/land-regen-check.attributes
@@ -253,8 +257,8 @@ regen_run() {
     mapfile -t bad < <(printf '%s\n' "${out[@]}" | git -c "core.attributesFile=$chk" check-attr --stdin citadel-regen | awk -F': ' '$NF != "set" { print $1 }')
   fi
   if [ "$rc" != 0 ] || [ ${#bad[@]} -gt 0 ]; then
-    git reset -q --hard HEAD
-    [ ${#new[@]} -eq 0 ] || git --literal-pathspecs clean -fq -- "${new[@]}"
+    regen_back
+    trap - TERM INT HUP
     why=$(tail -n 5 "$log" | tr '\n' ' ') full=$(cat "$log")
     rm -f "$log"
     [ "$rc" = 0 ] || [ "$rc" = 124 ] || [ -z "${regen_why:-}" ] || refuse "$regen_why:"$'\n'"$full"
@@ -262,9 +266,25 @@ regen_run() {
     refuse "the Regenerate command \`$cmd\` changed files outside Regenerate-files ($*): $(echo "${bad[@]}"), so nothing landed and they were put back. Add them to Regenerate-files: or stop the command writing them, then this again"
   fi
   rm -f "$log"
-  [ ${#out[@]} -gt 0 ] || return 0
-  git --literal-pathspecs add -A -- "${out[@]}"
-  git diff --cached --quiet || git commit -q -m "$title" -m "Made again on main ($(git rev-parse --short main)) by tools/land.sh (#1827)."
+  [ ${#out[@]} -eq 0 ] || git --literal-pathspecs add -A -- "${out[@]}"
+  git diff --cached --quiet || git commit -q -m "$title" -m "Made again on main ($(git rev-parse --short main)) by tools/land.sh (#1827)." ||
+    { regen_back; refuse "the commit of what the Regenerate command made failed (above), so nothing landed"; }
+  trap - TERM INT HUP
+}
+# In regen_run: the untracked files the command made, into new; those and its changes put back; a Stop (timeout leads
+# the command's own process group).
+regen_new() { mapfile -t new < <(comm -13 <(sort <<<"$was") <(git -c core.quotePath=false ls-files --others --exclude-standard | sort) | awk NF); }
+regen_back() {
+  git reset -q --hard HEAD
+  [ ${#new[@]} -eq 0 ] || git --literal-pathspecs clean -fq -- "${new[@]}"
+}
+regen_stop() {
+  trap '' TERM INT HUP
+  [ -z "$pid" ] || { kill -KILL -- "-$pid" "$pid" 2>/dev/null; wait "$pid"; } || true
+  regen_new
+  regen_back
+  rm -f "$log"
+  exit 143
 }
 
 # The undo guard (#677, after Peek Auras #361's tools/undo-guard.sh): prints, and exits 1 on, the commits among

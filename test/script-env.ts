@@ -9,6 +9,7 @@
 //   DEPLOY_TIMES                  land.sh -> deploy.sh: the file deploy.sh notes its "queued" and "live" times in (#565).
 //   DEPLOY_RIDERS                 land.sh -> deploy.sh: the file its train's riders wrote who to report to in (#1865).
 //   LAND_REDO                     land.sh -> the copy that starts over after main went back (unset again before any child, like LAND_REBASED).
+//   LAND_QUICK_KEPT               land.sh -> the copy that goes on or starts over: a quick train's front still is one (#2796; unset again before any child).
 //   LAND_RETRIED, LAND_RETRY_NOW, LAND_FLAKE_KEPT, LAND_ASIDE  land.sh -> the copy that goes again after a refusal by the pipeline (#1360; LAND_ASIDE: a pulled front stepping aside, #1918; unset again before any child).
 //   LAND_FIX                      a person -> land.sh: "this branch fixes the commit whose deploy was rolled back"; the suite a landing runs inherits it.
 //   LAND_URGENT                   a person -> land.sh -> deploy.sh: "this fixes shipping or an outage now": its restart skips the starved-box hold (#1417).
@@ -40,6 +41,7 @@ export const SCRIPT_ENV = [
   'CITADEL_HEAVY_WINDOWS',
   'LAND_REBASED',
   'LAND_REDO',
+  'LAND_QUICK_KEPT',
   'LAND_RETRIED',
   'LAND_RETRY_NOW',
   'LAND_FLAKE_KEPT',

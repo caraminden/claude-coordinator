@@ -236,7 +236,7 @@ quick_wait() {
   return 0
 }
 
-# Its check, still going, is stopped (and on the way out).
+# Its check stops, if it still runs.
 quick_stop() {
   [ -n "${quick_pid:-}" ] || return 0
   quick_kill "$quick_pid"
@@ -268,7 +268,7 @@ quick_pinned() {
 }
 
 # The quick front, holding the lock: whether it ships as a quick train. Sets quick_go and quick_only (its riders);
-# quick_again: some riders left it on a red, so land_gate checks what is left once more.
+# quick_again: some riders left it on a red, so land_gate checks the rest again.
 quick_at_lock() {
   local q_base q_top q_tn q_br q_riders q_by v x t pins left=''
   quick_go='' quick_again='' quick_only=''
@@ -281,14 +281,14 @@ quick_at_lock() {
     quick_void "main isn't at the top it was planned on"
     return 0
   fi
-  if [ -n "${quick_pid:-}" ]; then
-    queue_phase "waiting for its quick check on CI's side runner"
-    say "quick train: waiting for its quick check on CI's side runner"
-    wait "$quick_pid" 2>/dev/null || true
-    quick_pid=''
-  fi
+  x="waiting for its quick check on CI's side runner"
+  phase_ticker "$x"
+  say "quick train: $x"
+  [ -z "${quick_pid:-}" ] || wait "$quick_pid" 2>/dev/null || true
+  quick_pid=''
   read -r t v 2>/dev/null <"$state/quick-verdict" && [ "$t" = "$q_top" ] || v=''
   [ -n "$v" ] || v=$(quick_check_run "$q_top" "$q_base")
+  phase_ticker_end
   rm -f "$state/quick-verdict"
   case $v in
     green)
@@ -324,13 +324,15 @@ quick_at_lock() {
   return 0
 }
 
-# land_gate's side, train built: 0 with rc=quick when it ships on the quick check, else the full gate decides.
+# land_gate, train built: 0 with rc=quick when it ships on the quick check, else the full gate decides.
 quick_gate() {
   local q_base q_top q_tn q_br q_riders q_by v
   [ -n "${quick_go:-}" ] || return 1
   quick_read || [ -n "$quick_again" ] || return 1
   if [ -n "$quick_again" ]; then
+    phase_ticker "waiting for its second quick check"
     v=$(quick_check_run "$tip" "$old")
+    phase_ticker_end
     if [ "$v" != green ]; then
       say "quick train: checked again without the ships it pointed at, it wasn't green ($v), so CI runs on it as a full train"
       quick_forget "checked again, not green"

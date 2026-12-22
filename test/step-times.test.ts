@@ -150,6 +150,34 @@ test("a step's clock stops while its turn waits on Approve / Deny cards, live an
   assert.equal(step().workFrom, answered.created_at, 'on again from the answer');
 });
 
+test('a card waited on across a restart, or after its turn ended to free its memory, adds none of the wait (#2817)', () => {
+  const card = (id: number, kind: string, min: number) => store.db.prepare('INSERT INTO events (ticket_id, kind, data, created_at) VALUES (?, ?, ?, ?)').run(id, kind, JSON.stringify({ id: 'k' }), at(min));
+  const begin = (id: number) => {
+    event(id, { type: 'system', subtype: 'init', model: 'claude-opus-5-6' }, 0);
+    call(id, 'mcp__thread__plan', { steps: [{ n: 1, step: 'Build', kind: 'build', minutes: 12 }] }, 0);
+    call(id, 'Edit', { file_path: 'a.ts' }, 0);
+    card(id, 'approval', 5);
+  };
+  // As after a restart: the list built again from the state saved so far and the events since.
+  const rebuilt = (id: number) => {
+    runner['turnProgress'].progress.delete(id);
+    return runner['turnProgress'].progressFor(id).tasks[0];
+  };
+  const kept = minion().id;
+  begin(kept);
+  assert.deepEqual([rebuilt(kept).work, rebuilt(kept).workFrom], [5 * 60_000, null], 'still held after a restart');
+  const restarted = minion().id;
+  begin(restarted);
+  rebuilt(restarted);
+  card(restarted, 'approval_result', 5000);
+  assert.deepEqual([rebuilt(restarted).work, rebuilt(restarted).workFrom], [5 * 60_000, at(5000)], 'the same turn goes on from the answer');
+  event(kept, { type: 'result', is_error: false }, 15);
+  card(kept, 'approval_result', 5000);
+  assert.equal(rebuilt(kept).workFrom, null, 'an answer with no turn running starts nothing');
+  event(kept, { type: 'system', subtype: 'init', model: 'claude-opus-5-6' }, 5001);
+  assert.deepEqual([rebuilt(kept).work, rebuilt(kept).workFrom], [5 * 60_000, at(5001)], 'the resumed turn does');
+});
+
 test("the ratio is working over guessed minutes summed over the newest steps, the scheme's own once it has enough, and 1 below the least", () => {
   const fresh = new Store(join(root, 'ratio.db'));
   const a = fresh.createProject('A', null).id;

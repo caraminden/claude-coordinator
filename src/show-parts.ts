@@ -36,6 +36,7 @@ export const PARTS: Part[] = [
   { name: 'persons-go', label: "A person's go", page: RULES, where: 'Orders → Minion rules → Shipping', words: 'go approval high risk ship' },
   { name: 'try-it-first', label: 'Try it first', page: RULES, where: 'Orders → Minion rules → Shipping', words: 'preview try first' },
   { name: 'needs-approval', label: 'Needs approval', page: RULES, where: 'Orders → Minion rules → Approvals', words: 'approve deny permission tool calls' },
+  { name: 'taskmaster-allows', label: 'Taskmaster runs without asking', page: RULES, where: 'Orders → Minion rules → Approvals', words: 'allow always taskmaster approve permission commands' },
   { name: 'default-effort', label: 'Default effort', page: RULES, where: 'Orders → Minion rules → Minions', words: 'effort default' },
   { name: 'list-groups', label: 'List groups', page: RULES, where: 'Orders → Minion rules → Minions', words: 'groups list sidebar sort move' },
   { name: 'plugins', label: 'Plugins', page: RULES, where: 'Orders → Minion rules → Plugins', words: 'plugins folders devtools' },

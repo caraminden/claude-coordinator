@@ -251,6 +251,7 @@ function toolListAll() {
   const deploy = [...(C().APP_INSTRUCTIONS || C().HOME_CONTRAPTIONS.length ? [DEPLOY_CONTRAPTION()] : []), ...(C().HOME_CONTRAPTIONS.length ? [PUBLISH_RELEASE(), MAKE_RELEASE_KEY()] : [])];
   const memory = [...(C().MEMORY ? [SEARCH_MEMORY] : []), SEARCH_DECISIONS, SEARCH_MINIONS, IDEAS];
   const audit = C().HOME_CONTRAPTIONS.length && (C().ROLE !== 'thread' || C().APP_TURNS_RUN) ? [CONTRAPTION_TURNS()] : [];
+  const approve = C().APPROVALS ? [APPROVE] : [];
   if (C().ROLE !== 'thread')
     return C().APP_INSTRUCTIONS
       ? [
@@ -275,8 +276,9 @@ function toolListAll() {
           ...audit,
           ...memory,
           ...host,
+          ...approve,
         ]
-      : [...TOOLS(), WAKE_AT, WAKE_WHEN_FILE, CI_RUNNERS, CI_FILES, CI_ACCEPT_OVERSIZE, PUBLISH_DESKTOP, ORDER_SHIP_LINE, MARK_URGENT, ...APP_TOOLS, ...deploy, MANDATE_ITEM, REVIEW_SET, RECORD_VERDICT, CONTRAPTION_READ, ...audit, ...memory, ...host];
+      : [...TOOLS(), WAKE_AT, WAKE_WHEN_FILE, CI_RUNNERS, CI_FILES, CI_ACCEPT_OVERSIZE, PUBLISH_DESKTOP, ORDER_SHIP_LINE, MARK_URGENT, ...APP_TOOLS, ...deploy, MANDATE_ITEM, REVIEW_SET, RECORD_VERDICT, CONTRAPTION_READ, ...audit, ...memory, ...host, ...approve];
   return [
     ...THREAD_TOOLS(),
     RUNNER_PROBE,
@@ -304,7 +306,7 @@ function toolListAll() {
     ...memory,
     ...(C().MEDIA_TOOLS ? [...MEDIA_TOOL_LIST, CODEX_IMAGE_TOOL, GEMINI_IMAGE_TOOL] : []),
     ...host,
-    ...(C().APPROVALS ? [APPROVE] : []),
+    ...approve,
   ];
 }
 

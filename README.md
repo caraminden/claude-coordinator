@@ -195,6 +195,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/mcp-lookup.ts` | MCP tools that look things up: definitions and handlers (searches, artifacts, machines and their jobs, usage) |
 | `src/mcp-types.ts` | Types only: the API answers and requests `src/mcp.ts`'s tools read (#1799) |
 | `src/approvals.ts` | Approval rules, plugin folders, and the Approve / Deny cards |
+| `src/taskmaster-cards.ts` | A Taskmaster's approval cards: the 2-minute hold, the cards it carried on without, and Allow always |
 | `src/inbox.ts`, `public/inbox.js` | The Needs-you inbox: a scheme's open cards and ready/try minions, as a strip at the top of the minions list |
 | `src/memory.ts` | Semantic memory (#331): the memory_chunks table, the background indexer (each person's message with the final reply, and minions' titles and notes; never tool output or person notes) and search by meaning behind `/api/projects/:project/memory` and the `search_memory` MCP tool |
 | `src/schedules.ts`, `public/schedules.js` | Scheduled minions: cron parsing, the schedules table, and the panel the clock in the Minions header swaps in; the server's timer starts each due run as a fresh minion |
@@ -792,7 +793,20 @@ also denies. With the scheme's rules set, anything else that would prompt in
 
 Rules are guardrails against mistakes, not a sandbox: a Bash rule matches how a
 command starts, and a minion with full shell access could reach the same result
-another way. The Taskmaster is never affected.
+another way.
+
+**A Taskmaster's cards** (#2762, `src/taskmaster-cards.ts`). A Taskmaster's turn runs
+with its read-only access rules (`coordinatorAccess` in `src/turn-launch.ts`); any
+other call goes to the same `approve` tool on its `coordinator` server and shows a
+card in its chat, in every scheme. The turn holds 2 minutes, then carries on without
+the call and the card stays open: Approve wakes the Taskmaster to run exactly that
+call once, Deny is mail for its next turn. While a card is unanswered, later ones
+don't hold. "Allow always" saves the kind of command (its first words, like
+`gh run rerun`) for that scheme, checked by the server at each prompt and listed
+under Settings, "Minion rules", "Taskmaster runs without asking"; a chain, a `$(…)`,
+a program that runs another, a merge and whatever the scheme's approval rules name
+never get one. The scheme's list above doesn't otherwise apply to it, a deny rule
+still denies, and a tripwire block is refused, never carded.
 
 **Tripwire.** Every turn, Taskmaster or minion in any scheme, gets a `PreToolUse`
 hook (`src/tripwire.ts`) in its `--settings`, alongside the repo's own hooks. It

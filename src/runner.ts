@@ -29,6 +29,7 @@ import { Fresh, roleWord, type FreshState } from './fresh.ts';
 import { HeldMail } from './held-mail.ts';
 import { KeepaliveRun } from './keepalive-run.ts';
 import { Closing, DeployWaits } from './closing.ts';
+import { TaskmasterCards } from './taskmaster-cards.ts';
 import { TurnEvents } from './turn-events.ts';
 import { TurnLaunches } from './launch-build.ts';
 import { type TurnFolderDeps, writeTurnFolder } from './turn-folder.ts';
@@ -521,6 +522,8 @@ export class Runner {
   approvals: Approvals;
   /** Cards whose minion's process ended while they waited (#1916). */
   private cardWaits: WaitList<KeptCard>;
+  /** A Taskmaster's cards past their hold, and what it is always allowed (#2762). */
+  taskmasterCards: TaskmasterCards;
   private relays: Relay;
   private held: HeldMail;
   private keepaliveRun: KeepaliveRun;
@@ -805,8 +808,14 @@ export class Runner {
       { get: (p) => store.getSetting<Go[]>(goesKey(p)) ?? [], set: (p, goes) => store.setSetting(goesKey(p), goes) },
     );
     this.cardWaits = keptCards(store);
-    this.approvals.keptAnswered = (id, card, allow, by) => this.cardAnswered(id, card, allow, by);
+    this.taskmasterCards = new TaskmasterCards({ store, approvals: this.approvals, queue: this.queue, now: () => this.now(), personOf: (id) => store.getSetting<TurnState>(turnKey(id))?.person ?? null, wake: (id) => !this.isRunning(id) && this.next(id, true) });
+    this.approvals.keptAnswered = (id, card, allow, by) => {
+      this.taskmasterCards.answered(id, card, allow, by);
+      this.cardAnswered(id, card, allow, by);
+    };
     this.approvals.usePass = (id, call) => {
+      const late = this.taskmasterCards.usePass(id, call);
+      if (late) return late;
       const pass = this.store.getSetting<TurnState>(turnKey(id))?.pass;
       if (!pass) return null;
       this.saveTurn(id, { pass: undefined });
@@ -1573,6 +1582,7 @@ export class Runner {
       if (via || !(this.limitWait(t.id) || this.netWait(t.id) || this.killWait(t.id) || cardHeld(this.store, t.id))) this.turnLine.enter(t.id, via);
     };
     this.restoreCards();
+    this.taskmasterCards.restore();
     for (const p of this.store.listProjects()) {
       for (const t of this.store.listTickets(p.id)) {
         // A minion dismissed with messages still in its queue: its chat says so. Its held mail stays: mail sent after a
@@ -3701,6 +3711,7 @@ export class Runner {
     this.statuses.delete(ticketId);
     const stderr = (files.stderr ?? '').split('\n').filter(Boolean);
     this.approvals.endTurn(ticketId, stopped ? 'The turn was stopped while this waited.' : 'The turn ended while this waited.');
+    this.taskmasterCards.turnEnded(ticketId);
     const closing = this.closing.has(ticketId);
     const closeReason = this.closing.get(ticketId);
     this.closing.delete(ticketId);

@@ -266,14 +266,15 @@ export const APPROVE = {
  * than a person's Approve, including errors and expired cards, denies.
  */
 async function approve(args: Record<string, unknown>): Promise<string> {
-  let decision: { state: string; by?: string; reason?: string } | undefined;
+  let decision: { state: string; by?: string; reason?: string; href?: string } | undefined;
   try {
-    const { id, refused } = await call<{ id: string; refused?: string }>('POST', `/api/tickets/${C().TICKET}/approvals`, { tool_name: args.tool_name, input: args.input ?? {}, tool_use_id: args.tool_use_id });
+    const { id, refused, allowed } = await call<{ id: string; refused?: string; allowed?: true }>('POST', `/api/tickets/${C().TICKET}/approvals`, { tool_name: args.tool_name, input: args.input ?? {}, tool_use_id: args.tool_use_id });
     if (refused) return JSON.stringify({ behavior: 'deny', message: refused });
+    if (allowed) return JSON.stringify({ behavior: 'allow', updatedInput: args.input ?? {} });
     // Each request waits up to half a minute on the server; keep asking until the card is settled.
     for (let failures = 0; !decision || decision.state === 'pending'; ) {
       try {
-        decision = await call<{ state: string; by?: string; reason?: string }>('GET', `/api/tickets/${C().TICKET}/approvals?id=${encodeURIComponent(id)}`);
+        decision = await call<{ state: string; by?: string; reason?: string; href?: string }>('GET', `/api/tickets/${C().TICKET}/approvals?id=${encodeURIComponent(id)}`);
         failures = 0;
       } catch (err) {
         if (++failures >= 5) throw err;
@@ -284,6 +285,11 @@ async function approve(args: Record<string, unknown>): Promise<string> {
     decision = { state: 'expired', reason: `The approval card failed: ${thrown(err).message}` };
   }
   if (decision!.state === 'allowed') return JSON.stringify({ behavior: 'allow', updatedInput: args.input ?? {} });
+  if (decision!.state === 'late')
+    return JSON.stringify({
+      behavior: 'deny',
+      message: `Nobody has answered the approval card yet, so this was not run. The card stays open in this chat: ${decision!.href}. Carry on with everything that does not need this call, don't retry it or work around it, and link the card in your reply. An Approve wakes you to run it.`,
+    });
   const message =
     decision!.state === 'denied'
       ? `${decision!.by} denied this in the chat. It was not run. Do not retry it or work around it; say what you needed it for, carry on with anything that does not need it, and hand the commands it needed to a person in your reply.`

@@ -581,6 +581,8 @@ const READ_ONLY_COMMANDS = [
     'gh label list',
     // #1122: looks up a part of Citadel's UI and prints its link; reads nothing but its own list.
     'citadel-where',
+    'who-touches',
+    'ci-failures',
   ].map((c) => `Bash(${c}:*)`),
   ...['-s', '-sS', '-s -m 5'].flatMap((f) => ['127.0.0.1', 'localhost'].map((host) => `Bash(curl ${f} http://${host}:8573/api/health)`)),
 ];
@@ -642,13 +644,13 @@ const modelTierRules = (kit: string) => ['briefing', 'subagents'].map((skill) =>
  * Given the turn's kit, it also runs the model table's script (modelTierRules).
  * `git -C <dir> <read-only command>` is allowed per folder; each rule pins the exact folder as a prefix,
  * since `*` in a rule would also match `git -C x commit -m "fix log"`. Anything else that would ask
- * for approval is denied (test/coordinator-access.test.ts replays the calls that used to be).
+ * for approval gets a card in its chat (#2762; test/coordinator-access.test.ts replays the calls these rules settle).
  * Two more folders are added with no deny rule: the project's shared folder, which acceptEdits then
  * lets the coordinator write, and the repo's Claude Code memory. `memoryDir` is the Taskmaster's auto-memory: its own
  * folder nested in the minions' one once the scheme's notes are split, else the minions' (#2652, memory-files.ts). Claude Code treats files
  * under its config dir as sensitive: the auto-memory folder is writable as it is, and the minions' folder
  * around it only with an Edit allow rule as well as the added dir (Claude Code 2.1.335, tried with real
- * runs, 2026-12-03; the added dir alone asks, which a Taskmaster's turn can't answer).
+ * runs, 2026-12-03; the added dir alone asks).
  */
 export function coordinatorAccess(
   repoDir: string | null,
@@ -688,7 +690,7 @@ export function coordinatorAccess(
       permissions: {
         // `//` makes the path absolute. Edit rules also cover Write, NotebookEdit and Bash commands that write there.
         deny: [...roots.map((d) => `Edit(/${d}/**)`), 'Bash(git * --output*)', ...READ_ONLY_EXCEPTIONS, ...envDenies([...readDirs, ...apps]), ...(everyScheme ? [`Read(/${join(everyScheme.keysDir, '*/contraption.key')})`] : [])],
-        // The web tools ask by default, and nobody can answer a Taskmaster's prompts, so they were denied (#210).
+        // The web tools ask by default (#210).
         // readDirs (the live data folder, mise's installs) and the contraptions' folders are readable but not added, so acceptEdits can't write there.
         allow: [
           'WebSearch',
@@ -921,7 +923,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const pinned = (file: string) => join(pin, basename(file));
   const node = join(pin, 'bin', TURN_NODE);
   // Tool calls matching the merge asks or the project's approval rules wait for a person (threads only:
-  // a Taskmaster can't show cards, so an ask would be a silent deny there).
+  // a Taskmaster's access rules leave a merge to a card anyway, and an ask here would card its allowed reads too).
   const rules = ticket.kind === 'coordinator' ? [] : [...new Set([...MERGE_ASKS, ...lines(project.approval_rules)])];
   const args = [
     '-p',
@@ -938,9 +940,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
     // lent machines or a build never reached a running minion (#618). Unchanged text still reads from cache.
     '--system-prompt-snapshot',
     'off',
-    // A minion's tripwire asks and approval rules become Approve / Deny cards; nobody can answer a
-    // Taskmaster's prompts, so those are denied instead of waiting.
-    ...permissionArgs(ticket.kind !== 'coordinator'),
+    // A minion's tripwire asks and approval rules become Approve / Deny cards, and so does what a Taskmaster's access rules don't settle.
+    ...permissionArgs(ticket.kind === 'coordinator'),
     ...(EXCLUDE_DYNAMIC_PROMPT_SCHEMES.includes(project.id) ? ['--exclude-dynamic-system-prompt-sections'] : []),
   ];
   // Lets edit-only sessions write there too, not just in their working directory. The temp folder too:
@@ -1107,7 +1108,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   if (filesDir) env.COORDINATOR_FILES_DIR = filesDir;
   env.CITADEL_CODEX_TRIPWIRE = codexTripwire;
   // The thread's MCP server offers the approval tool, which holds its call open until someone clicks.
-  if (ticket.kind !== 'coordinator') env = { ...env, COORDINATOR_APPROVALS: '1', MCP_TOOL_TIMEOUT: String(APPROVAL_TIMEOUT_MS) };
+  // A Taskmaster's call waits 2 minutes at most (src/taskmaster-cards.ts), so its tools keep Claude Code's own timeout.
+  env = { ...env, COORDINATOR_APPROVALS: '1', ...(ticket.kind === 'coordinator' ? {} : { MCP_TOOL_TIMEOUT: String(APPROVAL_TIMEOUT_MS) }) };
   // The scheme's screenshot widths and themes (#1044): tools/ui-shot.ts's defaults when a minion passes none.
   if (ticket.kind !== 'coordinator' && project.shot_widths && project.shot_themes) Object.assign(env, { COORDINATOR_SHOT_WIDTHS: project.shot_widths, COORDINATOR_SHOT_THEMES: project.shot_themes });
   // The scheme's message numbers (#1059) for the tool text; unset at the defaults so the prompt hash stays put.

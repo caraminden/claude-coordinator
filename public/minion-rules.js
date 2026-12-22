@@ -5,7 +5,7 @@
 /** @import { Scheme, View } from './types.js' */
 /** @import { SchemeReleases } from './types/releases.js' */
 import { toast } from './ui/status.js';
-import { account, api, h, icon, listGroupsOf, view } from './base.js';
+import { account, ago, api, h, icon, listGroupsOf, view } from './base.js';
 import { optimistic } from './ui/optimistic.js';
 import { kindLabel, NEVER_HOLD_KINDS } from './heldmsg.js';
 import { GO_FROM, label, MERGE_RULES, shippingGate, SHIP_PATHS, TRY_FIRST } from './shipping.js';
@@ -271,6 +271,43 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
       area,
       actions,
     );
+  };
+
+  // What people chose "Allow always" for on a Taskmaster's approval card (#2762); only that card adds one.
+  const taskmasterAllows = () => {
+    const p = /** @type {View} */ (view).project;
+    const box = h('div', { class: 'rules-body' });
+    const [row, sum] = settingsRow(
+      { part: 'taskmaster-allows', icon: 'shield', hue: 'waiting', title: 'Taskmaster runs without asking' },
+      settingsHelp('Commands someone picked "Allow always" for on a card in the Taskmaster\'s chat.', 'Reading the repo, logs and GitHub never asks. Anything else shows a card there first. The tripwire still blocks what it blocks.'),
+      box,
+    );
+    /** @param {{ kind: string, by: string, at: number }[]} list */
+    const draw = (list) => {
+      sum.textContent = list.length ? `${list.length} always allowed: ${list.map((a) => a.kind).join(', ')}` : 'Nothing extra';
+      box.replaceChildren(
+        ...list.map((a) => {
+          const rest = list.filter((x) => x !== a);
+          const remove = () =>
+            optimistic({
+              sets: `taskmaster-allows:${p.id}`,
+              apply: () => draw(rest),
+              send: () => api(`api/projects/${p.id}/taskmaster-allows?kind=${encodeURIComponent(a.kind)}`, { method: 'DELETE' }),
+              undo: () => draw(list),
+              label: `stop always allowing ${a.kind}`,
+            }).then(draw, () => {});
+          return h('div', { class: 'rules-item' }, h('span', { class: 'rules-what' }, h('code', {}, `${a.kind} …`), h('span', { class: 'muted small' }, `${a.by}, ${ago(a.at)}`)), h('button', { type: 'button', class: 'small secondary', 'aria-label': `Remove ${a.kind}`, onclick: remove }, 'Remove'));
+        }),
+        list.length ? '' : h('p', { class: 'muted small' }, 'Nothing yet: pick Allow always on a card and it shows here.'),
+      );
+    };
+    const load = () =>
+      api(`api/projects/${p.id}/taskmaster-allows`).then(draw, () => {
+        sum.textContent = "Couldn't read";
+        box.replaceChildren(h('p', { class: 'muted small' }, "Couldn't read this list. ", h('button', { type: 'button', class: 'secondary', onclick: load }, 'Retry')));
+      });
+    load();
+    return row;
   };
 
   const plugins = () => {
@@ -900,7 +937,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     return row;
   };
 
-  return { approvals, plugins, listGroups, ci, needs, effort, fable, builds, grill, ghRunners, messages, shots, ship, go, tryFirst, autoDeploy, data, refreshAll };
+  return { approvals, taskmasterAllows, plugins, listGroups, ci, needs, effort, fable, builds, grill, ghRunners, messages, shots, ship, go, tryFirst, autoDeploy, data, refreshAll };
 }
 
 /** Link rows to pages that live elsewhere (N9). */

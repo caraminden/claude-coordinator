@@ -7,8 +7,9 @@ import { callOf, type CardCall, type ShownCard } from './card-wait.ts';
 import type { MergeCall, PrInfo } from './merge-card.ts';
 import { explanation, tripwire, type TripwireConfig, type Verdict } from './tripwire.ts';
 
-/** The thread MCP server's tool that Claude Code calls instead of showing a permission prompt. */
+/** The MCP tool that Claude Code calls instead of showing a permission prompt, for a minion's turn and a Taskmaster's. */
 export const APPROVAL_TOOL = 'mcp__thread__approve';
+export const TASKMASTER_APPROVAL_TOOL = 'mcp__coordinator__approve';
 // How long a thread's MCP tool calls may take before Claude Code gives up on them: a card can wait
 // overnight. A call that times out fails, so the tool does not run.
 export const APPROVAL_TIMEOUT_MS = 7 * 24 * 3600_000;
@@ -124,11 +125,11 @@ export function turnPluginDirs(project: { plugin_dirs: string; optional_plugin_d
  * Permission flags for a turn. A minion's prompts go to the approval tool: the tripwire's asks, and
  * the project's approval rules, which the runner adds as `ask` rules to the turn's settings (Claude
  * Code still checks those in bypassPermissions). The tool shows a card for those and refuses any
- * other prompt (Approvals.ask). A Taskmaster's turn denies anything that would prompt.
+ * other prompt (Approvals.ask). A Taskmaster's go there too (#2762): anything its access rules don't
+ * settle gets a card (src/taskmaster-cards.ts).
  */
-export function permissionArgs(cards: boolean): string[] {
-  if (!cards) return ['--permission-prompts', 'none'];
-  return ['--permission-prompts', 'host', '--permission-prompt-tool', APPROVAL_TOOL];
+export function permissionArgs(taskmaster: boolean): string[] {
+  return ['--permission-prompts', 'host', '--permission-prompt-tool', taskmaster ? TASKMASTER_APPROVAL_TOOL : APPROVAL_TOOL];
 }
 
 /** `--plugin-dir` for each of the project's plugin folders that exists: in this worktree, or at its absolute path. */
@@ -150,7 +151,8 @@ export type Decision =
   | { state: 'pending' }
   // via: the typed go that let it through, and the chat it was typed in (#260): scheme, and minion number or null for the Taskmaster.
   // to: for a go typed in the Taskmaster chat, the minion it covered (#939).
-  | { state: 'allowed' | 'denied'; by: string; via?: { message?: number; text: string; scheme: number; ticket: number | null; to?: number } }
+  // always: the kind of command the person also allowed from now on (#2762).
+  | { state: 'allowed' | 'denied'; by: string; always?: string; via?: { message?: number; text: string; scheme: number; ticket: number | null; to?: number } }
   | { state: 'expired'; reason: string };
 
 // A message that is only a go to land (#201): "land it", "yes land PR #191", "ship it", and the older "merge it" and
@@ -324,11 +326,11 @@ export class Approvals {
   }
 
   /** Post a card in the thread's chat for one tool call; returns its id. `merge` is the PR a `gh pr merge` names (src/merge-card.ts). */
-  request(ticketId: number, tool: string, input: unknown, tripwire?: { reason: string; explanation: string }, merge?: object, use?: string): string {
+  request(ticketId: number, tool: string, input: unknown, tripwire?: { reason: string; explanation: string }, merge?: object, use?: string, always?: string | null): string {
     const id = randomBytes(8).toString('hex');
     let shown = JSON.stringify(input ?? {});
     if (shown.length > MAX_INPUT) shown = JSON.stringify({ truncated: shown.slice(0, MAX_INPUT) });
-    const card = { id, tool, input: JSON.parse(shown), ...(tripwire ? { tripwire } : {}), ...(merge ? { merge } : {}), ...(use ? { use } : {}) };
+    const card = { id, tool, input: JSON.parse(shown), ...(tripwire ? { tripwire } : {}), ...(merge ? { merge } : {}), ...(use ? { use } : {}), ...(always !== undefined ? { always } : {}) };
     this.requests.set(id, { ticketId, tripwire: !!tripwire, decision: { state: 'pending' }, wake: new Set(), card, at: Date.now() });
     this.emit(ticketId, 'approval', card);
     return id;
@@ -341,9 +343,9 @@ export class Approvals {
    * tripwire card needs an explanation, shows the whole call, and is one at a time; after a deny, the
    * turn gets no more. Anything else gets a card only in a project with approval rules, as before.
    * The server passes `judged`, the verdict worked out in a worker (src/tripwire-judge.ts, #2151); left out, it's
-   * worked out here, on the caller's thread.
+   * worked out here, on the caller's thread. `always` is the kind of command an "Allow always" on the card would cover.
    */
-  ask(ticketId: number, tool: string, input: object, cwd: string, cfg: TripwireConfig, rules: boolean, merge?: object, target?: MergeTarget | null, retry?: { target: MergeTarget; command: string } | null, use?: string, judged?: { verdict: Verdict | null }): { id: string } | { refused: string } {
+  ask(ticketId: number, tool: string, input: object, cwd: string, cfg: TripwireConfig, rules: boolean, merge?: object, target?: MergeTarget | null, retry?: { target: MergeTarget; command: string } | null, use?: string, judged?: { verdict: Verdict | null }, always?: string | null): { id: string } | { refused: string } {
     // A throwaway saves list: the hook already saved what a file checkout throws away (#1716), so it passes here too.
     const verdict = judged ? judged.verdict : tripwire({ tool_name: tool, tool_input: input, cwd }, { ...cfg, ask: true }, []);
     if (verdict && !verdict.ask) return { refused: `The tripwire blocks this. ${verdict.reason}` };
@@ -351,6 +353,7 @@ export class Approvals {
     const pass = call && this.usePass(ticketId, call);
     if (pass) {
       // Its card was answered already: the asker reads that answer (get), and no second card is posted.
+      this.requests.delete(pass.id);
       this.ended.set(pass.id, { ticketId, decision: { state: 'allowed', by: pass.by } });
       return { id: pass.id };
     }
@@ -367,7 +370,7 @@ export class Approvals {
           refused: `${near.go.by}'s go to merge covers PR #${retry.target.number}, but only as a lone plain merge, so this was not run. Run exactly \`${retry.command}\` as its own Bash call, with nothing before or after it (no cd, 2>&1, pipe, $( ) or chained check); --match-head-commit with the full SHA written out, and --delete-branch, may go on it. Check the result in a separate call. If you need what this call added, run it again unchanged and it gets the approval card.`,
         };
       }
-      const id = this.request(ticketId, tool, input, undefined, merge, use);
+      const id = this.request(ticketId, tool, input, undefined, merge, use, always);
       // A person's go typed in any of the scheme's chats covers its PR until that merges or closes (#260).
       const found = target && this.goFor(scheme, target);
       const go = found?.go;
@@ -528,10 +531,10 @@ export class Approvals {
   }
 
   /** A person's click. Returns the card's outcome, which is the earlier one if it was already settled. */
-  decide(ticketId: number, id: string, allow: boolean, by: string): Decision {
+  decide(ticketId: number, id: string, allow: boolean, by: string, always?: string): Decision {
     const r = this.requests.get(id);
     if (!r || r.ticketId !== ticketId || r.decision.state !== 'pending') return this.get(ticketId, id);
-    this.settle(id, r, { state: allow ? 'allowed' : 'denied', by });
+    this.settle(id, r, { state: allow ? 'allowed' : 'denied', by, ...(always ? { always } : {}) });
     if (r.kept) this.keptAnswered(ticketId, id, allow, by);
     return r.decision;
   }

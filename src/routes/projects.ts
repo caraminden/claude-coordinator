@@ -1303,6 +1303,19 @@ export const projectRoutes: Route[] = [
     },
   },
 
+  // The kinds of command people chose "Allow always" for on a Taskmaster's card (#2762). Only that card adds one.
+  { method: 'GET', path: '/api/projects/:project/taskmaster-allows', who: ['person'], handler: ({ res, app, project }) => json(res, 200, app.runner.taskmasterCards.allows(project.id)) },
+  {
+    method: 'DELETE',
+    path: '/api/projects/:project/taskmaster-allows',
+    who: ['person'],
+    refuse: 'Only people change what the Taskmaster may run without asking',
+    handler({ res, app, project, url }) {
+      app.runner.taskmasterCards.disallow(project.id, url.searchParams.get('kind') ?? '');
+      return json(res, 200, app.runner.taskmasterCards.allows(project.id));
+    },
+  },
+
   // Saved views: each person's own named property filters above the minions list (#194).
   { method: 'GET', path: '/api/projects/:project/views', who: ['person'], handler: ({ res, app, session, project }) => json(res, 200, app.store.listViews(project.id, session.name)) },
   {

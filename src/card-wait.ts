@@ -80,6 +80,8 @@ export interface ShownCard {
   input?: unknown;
   tripwire?: { reason: string };
   merge?: object;
+  /** On a Taskmaster's card (#2762): the kind of command its Allow always covers, or null for none. */
+  always?: string | null;
 }
 
 /** All of a call that an approval stands for: its exact input, where it runs, why the tripwire asked, and the pull request it merges. */

@@ -911,7 +911,7 @@ export function approvalsEditor() {
       h('div', { class: 'meta' }, 'Minions in this scheme use these from their next turn. The Taskmaster reads Shipping too.'),
       rulesReviewBanner(),
     ),
-    settingsSection('Approvals', rules.approvals()),
+    settingsSection('Approvals', rules.approvals(), rules.taskmasterAllows()),
     settingsSection('Shipping', rules.ship(), rules.go(), fastModeRow(p), rules.autoDeploy(), rules.tryFirst(), rules.builds(), rules.ghRunners()),
     // Plugins load code from any folder on the server, so only an admin changes them.
     settingsSection('Minions', rules.listGroups(), rules.effort(), rules.needs(), rules.fable(), rules.grill()),

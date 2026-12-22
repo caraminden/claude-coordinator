@@ -11,8 +11,10 @@ import { originRepo } from '../github.ts';
 import { lineDiff } from '../instructions.ts';
 import { parseMerge, prInfo } from '../merge-card.ts';
 import { judge } from '../tripwire-judge.ts';
-import { tripwireConfig } from '../turn-launch.ts';
+import { tripwireConfig, turnPins } from '../turn-launch.ts';
 import { tmpDirFor } from '../turn-tmp.ts';
+import { callOf } from '../card-wait.ts';
+import { kindOf } from '../taskmaster-cards.ts';
 import { claudeConfigDir } from '../sessions.ts';
 import { HttpError, isRecord, json, ownWrites, readJson, str, ticketView, type Route } from '../http.ts';
 import { homeApp, makeKey } from './app.ts';
@@ -372,17 +374,20 @@ export const proposalRoutes: Route[] = [
       const input = isRecord(body.input) ? body.input : {};
       const use = typeof body.tool_use_id === 'string' ? body.tool_use_id.slice(0, 200) : undefined;
       const project = store.getProject(ticket.project_id)!;
-      const rules = lines(project.approval_rules).length > 0;
+      // A Taskmaster's access rules left this call open, so it always gets a card (#2762); a typed go covers minions' merges only.
+      const taskmaster = ticket.kind === 'coordinator';
+      const rules = taskmaster || lines(project.approval_rules).length > 0;
+      const goes = !taskmaster && rules && runner.approvals.hasGo(project.id);
       // A merge's card shows the PR, looked up once now as the turn's own GitHub login.
       const merge = rules && tool === 'Bash' && typeof input.command === 'string' ? parseMerge(input.command) : null;
       const env = merge && runner.turnGithubEnv(id);
       const pr = merge && env ? await prInfo(merge, ticket.cwd, env) : null;
       // With a person's typed go standing in the scheme (#201, #260), a plain merge's PR decides whether it skips the card.
-      const goCall = rules && runner.approvals.hasGo(project.id) ? (tool === 'Bash' ? (plainMerge(String(input.command), merge) ? merge : null) : mcpMerge(tool, input)) : null;
+      const goCall = goes ? (tool === 'Bash' ? (plainMerge(String(input.command), merge) ? merge : null) : mcpMerge(tool, input)) : null;
       const goEnv = goCall && goCall !== merge ? runner.turnGithubEnv(id) : null;
       const goPr = goCall === merge ? pr : goCall && goEnv ? await prInfo(goCall, ticket.cwd, goEnv) : null;
       // A merge in another shape (chained, a cd, no --repo) may be its PR's: then it's sent back once with the plain command (#209).
-      const near = rules && !goCall && merge && env && !merge.admin && merge.method !== 'rebase' && runner.approvals.hasGo(project.id) ? merge : null;
+      const near = goes && !goCall && merge && env && !merge.admin && merge.method !== 'rebase' ? merge : null;
       const schemeRepo = (goCall || near) && project.repo_dir ? await originRepo(project.repo_dir) : null;
       const target = goCall ? mergeTarget(goPr, schemeRepo) : null;
       // The card's lookup skips a moved shell's PR; a refusal runs nothing, so the worktree's answer does here.
@@ -391,12 +396,19 @@ export const proposalRoutes: Route[] = [
       const retry = nearTarget && { target: nearTarget, command: `gh pr merge ${nearTarget.number} --repo ${schemeRepo} ${near!.method === 'merge' ? '--merge' : '--squash'}${near!.auto ? ' --auto' : ''}` };
       if ((merge || goCall) && !runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
       // Judged with the turn's TMPDIR (src/turn-launch.ts), as its hook judged it, not the server's own.
-      const cfg = { ...tripwireConfig(project.id, claudeConfigDir(process.env), true), env: { ...process.env, TMPDIR: tmpDirFor(runner.tmpRoot(project.id), id) } };
+      const cfg = { ...tripwireConfig(project.id, claudeConfigDir(process.env), !taskmaster, [], taskmaster ? [turnPins().dataDir] : []), env: { ...process.env, TMPDIR: tmpDirFor(runner.tmpRoot(project.id), id) } };
       // The tripwire's verdict reads the disk and runs git: a worker works it out, so the server's thread never waits on it (#2151).
-      const judged = await judge({ tool_name: tool, tool_input: input, cwd: ticket.cwd }, { ...cfg, ask: true });
+      const judged = await judge({ tool_name: tool, tool_input: input, cwd: ticket.cwd }, cfg);
       if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
       if ('failed' in judged) return json(res, 200, { refused: `The tripwire couldn't check this call (${judged.failed}), so it was not run. Try it once more; if it fails again, hand the commands to a person.` });
-      const r = runner.approvals.ask(id, tool, input, ticket.cwd, cfg, rules, merge ? { ...merge, pr } : undefined, target, retry, use, judged);
+      const always = taskmaster && tool === 'Bash' && !merge ? kindOf(input.command, project.approval_rules) : taskmaster ? null : undefined;
+      const shown = merge ? { ...merge, pr } : undefined;
+      if (taskmaster && !judged.verdict) {
+        if (always && runner.taskmasterCards.allows(project.id).some((a) => a.kind === always)) return json(res, 200, { allowed: true });
+        const refused = runner.taskmasterCards.waiting(ticket, callOf({ id: '', tool, input, merge: shown }, ticket.cwd));
+        if (refused) return json(res, 200, { refused });
+      }
+      const r = runner.approvals.ask(id, tool, input, ticket.cwd, cfg, rules, shown, target, retry, use, judged, always);
       return json(res, 'id' in r ? 201 : 200, r);
     },
   },
@@ -410,7 +422,9 @@ export const proposalRoutes: Route[] = [
       const { id } = ticket;
       const { runner } = app;
       // The thread's MCP server waits here for the card's outcome, half a minute at a time.
-      return json(res, 200, await runner.approvals.wait(id, url.searchParams.get('id') ?? '', APPROVAL_POLL_MS));
+      const card = url.searchParams.get('id') ?? '';
+      if (ticket.kind === 'coordinator') return json(res, 200, await runner.taskmasterCards.wait(ticket, card, APPROVAL_POLL_MS));
+      return json(res, 200, await runner.approvals.wait(id, card, APPROVAL_POLL_MS));
     },
   },
   {
@@ -430,8 +444,11 @@ export const proposalRoutes: Route[] = [
       if (before.state === 'expired') throw new HttpError(409, 'This request expired; the turn that asked has ended');
       if (before.state !== 'pending') throw new HttpError(409, `${before.by} already ${before.state === 'allowed' ? 'approved' : 'denied'} this`);
       if (body.allow && runner.approvals.isTripwire(approvalId) && !session.admin) throw new HttpError(403, 'Only an admin can approve a tripwire card');
+      const always = body.always === true ? runner.approvals.cards(id).find((c) => c.id === approvalId)?.always || undefined : undefined;
+      if (body.always === true && (!body.allow || !always)) throw new HttpError(400, 'This card has no kind of command to always allow');
       runner.startNow.touch(id, session.uid);
-      return json(res, 200, runner.approvals.decide(id, approvalId, body.allow, session.name));
+      if (always) runner.taskmasterCards.allow(ticket.project_id, always, session.name);
+      return json(res, 200, runner.approvals.decide(id, approvalId, body.allow, session.name, always));
     },
   },
 ];

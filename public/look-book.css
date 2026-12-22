@@ -38,7 +38,8 @@
 }
 .look-acts button[aria-pressed=true] { border-color: var(--accent); font-weight: 600; }
 .look-older { margin-top: 0.75rem; }
-.look-comparing { position: sticky; bottom: 0.75rem; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.5rem 0; padding: 0.4rem 0.75rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel); }
+/* Docked to the bottom edge, so no card shows under it; 1rem is the page's side padding. */
+.look-comparing { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.5rem 0 0; padding: 0.6rem 1rem calc(0.6rem + env(safe-area-inset-bottom)); border-top: 2px solid var(--accent); background: var(--panel); }
 .look-comparing[hidden] { display: none; }
 .look-dialog { --cui-dialog-width: 80rem; }
 .look-dialog:has(.look-rule) { --cui-dialog-width: 44rem; }
@@ -64,6 +65,7 @@
 .look-stage { border-radius: 6px; background: var(--bg); }
 .look-stage .cui-lb { height: min(62dvh, 40rem); }
 @media (max-width: 800px) {
+  .look-comparing { margin-inline: -1rem; }
   .look-stage .cui-lb { height: 44dvh; }
   .look-pair .look-sides, .look-rule { grid-template-columns: 1fr; }
   .look-rule > :is(img, video) { max-height: 30dvh; object-fit: contain; }

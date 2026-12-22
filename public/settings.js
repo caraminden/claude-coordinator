@@ -682,7 +682,7 @@ function saveProject(p, mine, body, label, shown, draft) {
   const ours = () => /** @type {View} */ (view).project?.id === p.id && Object.entries(mine).every(([k, v]) => /** @type {View} */ (view).project[/** @type {keyof Scheme} */ (k)] === v);
   const result = optimistic({
     key: `scheme-settings:${p.id}`,
-    sets: `scheme-settings:${p.id}:${Object.keys(mine).sort()}`,
+    sets: `scheme-settings:${p.id}:${Object.keys(body).sort()}`, // what was pressed: `mine` also names what the gate moved with it
     apply: () => {
       was = Object.fromEntries(Object.keys(mine).map((k) => [k, /** @type {View} */ (view).project?.[/** @type {keyof Scheme} */ (k)]]));
       if (/** @type {View} */ (view).project?.id === p.id) Object.assign(/** @type {View} */ (view).project, mine);

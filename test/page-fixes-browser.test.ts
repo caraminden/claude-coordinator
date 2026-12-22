@@ -129,6 +129,15 @@ test('three quick removals of machine needs stay removed', { skip }, async () =>
   assert.deepEqual(await page.eval('needs'), []);
 });
 
+test('a shipping pick that went through takes an older refused one off Retry, whatever else each moved', { skip }, async () => {
+  const seg = '.rules-seg[aria-label="How a change ships"]';
+  const page = await open('#/p/1/approvals', `!!q('${seg}')`);
+  await page.eval(`failNext('PATCH api/projects/1'); window.pick = (text) => button(text, '${seg}').click(); pick('PR, a person merges')`); // also moves the go and an approval
+  await waitFor(page, 'the refusal', `!!q('.cui-toast-action')`);
+  await page.eval(`pick('PR, auto-merge')`);
+  await waitFor(page, 'the Retry gone', `count('PATCH api/projects/1') === 2 && !q('.cui-toast')?.matches(':popover-open')`);
+});
+
 test("a skill row's Tune brief stays with its scheme", { skip }, async () => {
   const page = await open('#/p/1/skills', `!!q('.sk-row')`);
   await page.eval(`q('.sk-row summary').click()`);

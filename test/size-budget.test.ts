@@ -124,7 +124,7 @@ export const SHIP_LIMITS = {
   // +2,000 for #2570's same red by test name, in tools/land/main-red.sh (Cara, 2026-12-01, on its ship card: "Ship it, raise the limit")
   // +1,100 for #2697's stand-ins for a repo's own merge drivers on Regenerate ships (Cara, 2026-12-15, on its ship card: "Ship it, raise the limit")
   // +600 for #2703's run of a repo's own merge drivers from its top in the early check (Cara, 2026-12-21, on its ship card: "Ship it, raise the limit")
-  // +600 for #2796's stops during Regenerate commands and quick trains that start over (asked on its ship card)
+  // +600 for #2796's stops during Regenerate commands and quick trains that start over (Cara, 2026-12-22, on its ship card: "Ship It")
   total: 268_300,
   longLines: 176,
 };

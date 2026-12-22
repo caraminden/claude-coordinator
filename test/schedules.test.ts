@@ -371,6 +371,7 @@ test("a run starts unpinned; the old self-pins come off once, a person's pin sta
   store.db.prepare('UPDATE ticket_pins SET pinned_at = pinned_at + 3600000 WHERE ticket_id = ?').run(later.id);
   store.schedules.unpinRuns();
   assert.deepEqual(store.pinnedTickets('Cara', p.id).sort(), [later.id, mine.id].sort());
+  assert.deepEqual(store.pinnedTickets('Josh', p.id), [run]);
   assert.deepEqual(
     store
       .getSetting<{ ticket_id: number }[]>('pins_before_2845')!

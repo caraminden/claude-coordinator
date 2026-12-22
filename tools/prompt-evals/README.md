@@ -40,8 +40,8 @@ A run of 30 cases × 3 takes a while: start it in the background and wait with `
 cache, so a 30 × 3 run is about $45 a side and a `--base` comparison about $90 (measured 2026-11-19).
 A brief rerun is capped at `--budget` ($10). Run it when it answers a real question, not by habit.
 
-**Instructions.** The Citadel-wide and scheme instructions live in the database, not the repo. A run in a turn
-uses that turn's own, so today's; outside one it uses `fixture/`, a snapshot from 2026-11-19 (refresh it with
+**Instructions.** The Citadel-wide and scheme instructions live in the database, not the repo. A run in a minion's
+turn uses that turn's own, so today's; anywhere else it uses `fixture/`, a snapshot from 2026-11-19 (refresh it with
 `snapshot`). The report's last line says which. `--app`/`--scheme` point the
 tested side at other files. `fixture/2026-11-11/` holds both as they were live at 2026-11-11 00:00 PST
 (`app_instruction_history` id 11, `instruction_history` id 49), with code at `268638ee`: the known-bad

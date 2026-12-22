@@ -29,7 +29,7 @@ Opus against Fable on reviews (#2767), our instructions tested on 5.6 (#2768) an
    - #2768 noticed and passed that day's text. #2774 and #2786 used the old copy. #2774 compared two sides on the same copy,
      so its answer (leave the line out) stands, for that text.
    - #2768 and #2787 both saw the stale copy. Only #2787 wrote it down, and nobody owned it.
-   - **Fix (shipped here):** a run in a turn now uses that turn's own instructions, and the report's last line says which.
+   - **Fix (shipped here):** a run in a minion's turn now uses that turn's own instructions, and the report's last line says which.
 3. **The big test run came before its tool was fixed.** The tool told the model "this turn is read-only" after one refused
    command, and Sonnet stopped there. #2774 read ten such failures and warned #2768 three minutes before it started. #2768
    still ran all 48 cases on both models first ($34.06), then found five more and reworded the tool[^e].

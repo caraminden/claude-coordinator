@@ -533,7 +533,7 @@ const HELP = `Prompt evals (#1117): rerun frozen corrections against a prompt ve
     --base <ref>         also run this version and list the cases that fell
     --model, --effort    the tier to test (default opus, high)
     --base-model, --base-effort   the base's tier (a tier question: same prompt, two tiers)
-    --app <file>, --scheme <file>  the Citadel-wide / scheme instructions (default: this turn's own, else fixture/; the base always takes the default)
+    --app <file>, --scheme <file>  the Citadel-wide / scheme instructions (default: this minion turn's own, else fixture/; the base always takes the default)
     --drop <file>        take text out of the tested side only: {"parts":[...],"lines":[...],"tools":[...]} (README, Ablation)
     --case <re>          only cases whose id matches
     --runs <n> (3)  --jobs <n> (3)  --budget <usd per run> (2)  --no-judge  --out <file>  --keep
@@ -545,7 +545,7 @@ const HELP = `Prompt evals (#1117): rerun frozen corrections against a prompt ve
 
 Each run is a real Claude turn on your login: run it in the background, not through citadel-heavy (it waits on Claude, not the CPU).`;
 
-/** The instructions a run uses with no --app/--scheme: the calling turn's own, so a tier or a prompt is judged on what turns read today; fixture/ outside a turn. */
+/** The instructions a run uses with no --app/--scheme: the calling minion turn's own, so a tier or a prompt is judged on what turns read today; fixture/ outside a turn. */
 export function instructions(refs = process.env.CITADEL_SCHEME_REFS): { app: string; scheme: string; from: string } {
   const live = refs && join(dirname(refs), 'system-prompt.md');
   if (live && existsSync(live)) return { ...snapshot(readFileSync(live, 'utf8')), from: "this turn's own (today's)" };
@@ -611,7 +611,7 @@ async function main(argv: string[]) {
         lines.push(`| ${b.id} | ${mine.filter((r) => r.ok).length}/${n}${mine.some((r) => r.error) ? ' (error)' : ''} | $${mine.reduce((a, r) => a + r.cost, 0).toFixed(2)} | ${b.right} |`);
       });
       const total = res.reduce((a, r) => a + r.cost, 0);
-      lines.push('', `${res.filter((r) => r.ok).length}/${res.length} runs green; $${total.toFixed(2)}.`);
+      lines.push('', `${res.filter((r) => r.ok).length}/${res.length} runs green; $${total.toFixed(2)}.`, '', `Instructions: ${today.from}.`);
       const text = lines.join('\n') + '\n';
       if (arg('--out')) writeFileSync(arg('--out')!, text);
       console.log(text);

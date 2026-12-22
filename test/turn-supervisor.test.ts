@@ -7,7 +7,7 @@ import { Store } from '../src/db.ts';
 import { Runner } from '../src/runner.ts';
 import { fallbacks } from '../src/fallbacks.ts';
 import { claimSpec } from '../src/turn-run.mjs';
-import { handTurn, readSupervisor } from '../src/supervisor-client.ts';
+import { ensureSupervisor, handTurn, readSupervisor } from '../src/supervisor-client.ts';
 import { lines, tempRoot, testPins, followed } from './helpers.ts';
 import { until } from './wait.ts';
 testPins(); // the turn files the runner and its supervisor run from
@@ -23,6 +23,9 @@ after(() => tmp.teardown()); // ends the supervisor's and turns' processes, whic
 process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
 process.env.CITADEL_SUPERVISOR_RETRY_MS = '100';
 process.env.CITADEL_SUPERVISOR_ADOPT_MS = '200';
+// A hand-off not answered in 500 ms goes to the turn's wrapper, by design: a stall that long, here or in the supervisor,
+// failed the tests of a turn it runs (#2880). They wait it out; the test of the short wait takes this off.
+process.env.CITADEL_SUPERVISOR_ANSWER_MS = '30000';
 
 const bin = join(root, 'bin');
 mkdirSync(bin);
@@ -144,18 +147,24 @@ async function finished(r: Runner, t: { id: number; dir: string }) {
   rmSync(join(t.dir, 'release'), { force: true });
 }
 
-/** A runner with its supervisor up: the first turn starts it (and runs in its wrapper meanwhile). */
+/** A runner with its supervisor up. After a test that killed it, that test's runner may be starting one too. */
 async function withSupervisor() {
   const r = server();
-  if (!readSupervisor(spec(r).dir)) {
-    const t = newTicket();
-    const dir = await started(r, t);
-    assert.equal(pidJson(dir).supervisor, undefined, 'none ran yet: the first turn has its wrapper');
-    await until('the supervisor is up', () => !!readSupervisor(spec(r).dir));
-    await finished(r, t);
-  }
+  await until('the supervisor is up', () => {
+    ensureSupervisor(spec(r));
+    return !!readSupervisor(spec(r).dir);
+  });
   return r;
 }
+
+test('the first turn finds no supervisor: it runs in its wrapper, and starts one', async () => {
+  const r = server();
+  const t = newTicket();
+  const dir = await started(r, t);
+  assert.equal(pidJson(dir).supervisor, undefined, 'none ran yet: the first turn has its wrapper');
+  await until('the supervisor is up', () => !!readSupervisor(spec(r).dir));
+  await finished(r, t);
+});
 
 test('a host turn runs in the shared supervisor, in a scope of its own named as its unit, with no wrapper of its own', async () => {
   const r = await withSupervisor();
@@ -245,14 +254,20 @@ test("a supervisor that doesn't answer in time: the runner starts the wrapper, a
   let late = 0;
   const hung = createServer(() => setTimeout(() => late++, 1_500));
   const port = await tmp.serve(hung);
-  await standIn(r, port, async () => {
-    assert.equal(await handTurn(spec(r), root, []), false);
-    assert.equal(late, 0, 'the hand-off gave up before a 1.5 s timer set when its request arrived: the wait for an answer is short');
-    const t = newTicket();
-    const dir = await started(r, t);
-    assert.equal(pidJson(dir).supervisor, undefined, 'its wrapper runs it');
-    await finished(r, t);
-  });
+  const waits = process.env.CITADEL_SUPERVISOR_ANSWER_MS;
+  delete process.env.CITADEL_SUPERVISOR_ANSWER_MS;
+  try {
+    await standIn(r, port, async () => {
+      assert.equal(await handTurn(spec(r), root, []), false);
+      assert.equal(late, 0, 'the hand-off gave up before a 1.5 s timer set when its request arrived: the wait for an answer is short');
+      const t = newTicket();
+      const dir = await started(r, t);
+      assert.equal(pidJson(dir).supervisor, undefined, 'its wrapper runs it');
+      await finished(r, t);
+    });
+  } finally {
+    process.env.CITADEL_SUPERVISOR_ANSWER_MS = waits;
+  }
   // Whoever renames spec.json first runs the turn; the other finds it gone.
   const dir = join(turnsDir, '99-1');
   mkdirSync(dir, { recursive: true });

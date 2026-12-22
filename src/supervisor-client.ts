@@ -125,13 +125,16 @@ function pruneOld(spec: SupervisorSpec, now: number) {
   }
 }
 
+/** How long a hand-off waits for the supervisor's answer. */
+const answerMs = () => Number(process.env.CITADEL_SUPERVISOR_ANSWER_MS) || 500;
+
 /**
  * Hand the turn in `dir` (its spec.json written) to the supervisor, to run in a scope from `scope`. True once it has
  * taken it; false, at once, when none runs (starting one for later turns), and within `timeoutMs` when it doesn't answer
  * or refuses: the runner then starts the turn's wrapper, and the spec.json claim lets only one of them run it. It answers
  * on loopback as soon as it has renamed spec.json, so a short wait is all a hung one costs a turn.
  */
-export async function handTurn(spec: SupervisorSpec, dir: string, scope: string[], timeoutMs = 500): Promise<boolean> {
+export async function handTurn(spec: SupervisorSpec, dir: string, scope: string[], timeoutMs = answerMs()): Promise<boolean> {
   // Its file is read off the server's thread (#2137); /proc's word on its pid stays on it (#1980).
   const s = await readFile(join(spec.dir, 'supervisor.json'), 'utf8').then(running, () => null);
   if (!s || s.version !== spec.version) {

@@ -294,6 +294,11 @@ test('a command that only reads is looking around, whatever words it holds', () 
     // One real change, save or run in it still counts.
     ['git log -3; git merge topic', '', 'save'],
     ['git diff && git commit -m "x"', '', 'save'],
+    ["cat a # don't\ngit commit -m x", '', 'save'],
+    ["ls # it's here\nrm -rf build", '', 'change'],
+    ['cat a # git commit', '', 'explore'],
+    ['make check', 'Check the build', 'verify'],
+    ['jj st', 'Check the affected tests pass', 'verify'],
     ['git diff > out.patch', '', 'change'],
     ['find . -name "*.tmp" -exec rm {} +', '', 'change'],
     ['cat a.js; npm test', '', 'verify'],
@@ -307,7 +312,7 @@ test('a command that only reads is looking around, whatever words it holds', () 
 test("the Taskmaster's tools that only read are not updates to other minions", () => {
   for (const t of ['read_ticket', 'live_facts', 'list_tickets', 'search_minions', 'search_decisions', 'get_project_settings', 'job_status']) assert.equal(actionPhase({ name: `mcp__coordinator__${t}`, input: {} }), 'consult', t);
   for (const t of ['create_ticket', 'message_ticket', 'update_ticket', 'close_ticket', 'ask_question']) assert.equal(actionPhase({ name: `mcp__coordinator__${t}`, input: {} }), 'coordinate', t);
-  assert.equal(workPhases([act({ name: 'mcp__coordinator__read_ticket', input: {} })])[0].text, 'Checked on minions');
+  assert.equal(workPhases([act({ name: 'mcp__coordinator__read_ticket', input: {} })])[0].text, 'Looked things up in Citadel');
 });
 
 test('a change phase names three files at most, then counts the rest', () => {

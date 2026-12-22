@@ -213,8 +213,8 @@ const NEUTRAL_RE = /^(?:cd|echo|printf|true|false|test|\[\[?|read|for|done|fi|so
 /** Whether every program in a command only reads, so words in its patterns and paths ("git commit", a.test.ts) mean nothing. */
 /** @param {string} command */
 function onlyReads(command) {
-  // Quoted text goes, except the $(…) a double-quoted string runs. A cut-down command may end inside a quote.
-  let c = command.replace(/\\[\s\S]|'[^']*(?:'|$)|"((?:\\[\s\S]|[^"\\])*)(?:"|$)/g, (_, inner = '') => `_${(inner.match(/\$\([^()]*\)/g) ?? []).join('')}`);
+  // Comments and quoted text go, except the $(…) a double-quoted string runs. A cut-down command may end inside a quote.
+  let c = command.replace(/(?<=^|\s)#[^\n]*|\\[\s\S]|'[^']*(?:'|$)|"((?:\\[\s\S]|[^"\\])*)(?:"|$)/g, (all, inner = '') => (all[0] === '#' ? '' : `_${(inner.match(/\$\([^()]*\)/g) ?? []).join('')}`));
   c = c.replace(/\d?>&\d|[&\d]?>>?\s*\/dev\/null/g, '');
   if (/>|<<|`/.test(c)) return false;
   /** @type {string[]} */
@@ -256,7 +256,8 @@ function commandPhase(command, description = '') {
   if (/^\s*(cd \S+ && )?(git (status|log|diff|show|branch|blame|grep|ls-files|rev-parse|remote)|ls|cat|head|tail|less|grep|rg|find|tree|wc|sed -n|stat|file)\b/.test(c)) return 'explore';
   const d = description.toLowerCase();
   if (/\b(commit|merge|push|deploy)/.test(d)) return 'save';
-  if (/^(run|test|verify|start|restart|try|build)/.test(d)) return 'verify';
+  // "Check the tests pass" tries something; "Check whether…" looks.
+  if (/^(run|test|verify|start|restart|try|build)|^check\b.*\b(tests?|builds?|lints?|types?|syntax|compiles?|pass(es)?|works?)\b/.test(d)) return 'verify';
   if (/^(create|write|edit|update|add|remove|delete|install|fix|rename|move|copy|apply)/.test(d)) return 'change';
   if (/^(check|read|show|list|look|inspect|find|search|view|see|count|compare|print)/.test(d)) return 'explore';
   return 'other';
@@ -380,7 +381,7 @@ const PHASES = {
   save: { done: 'Saved the work in git', now: 'Saving the work in git' },
   research: { done: 'Looked things up online', now: 'Looking things up online' },
   delegate: { done: 'Had grunts work on parts of it', now: 'Working with grunts' },
-  consult: { done: 'Checked on minions', now: 'Checking on minions' },
+  consult: { done: 'Looked things up in Citadel', now: 'Looking things up in Citadel' },
   coordinate: { done: 'Updated other minions', now: 'Updating other minions' },
   other: { done: 'Ran some other commands', now: 'Running commands' },
 };

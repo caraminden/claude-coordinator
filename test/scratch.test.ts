@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { guardedRm, misread, scratchResult } from '../src/scratch.ts';
+import { askRules, guardedRm, misread, scratchResult } from '../src/scratch.ts';
 import { tripwire } from '../src/tripwire.ts';
 import type { TripwireConfig } from '../src/tripwire-base.ts';
 
@@ -305,6 +305,20 @@ test('a call Claude Code only misread runs with no card, and one that may remove
     assert.equal(misread(`${command}\necho height`, ['Bash(gh pr merge:*)']), true, `${name}: "gh" inside a word is not the rule's`);
     for (const rule of ['Bash', 'Bash(*)', 'Bash(*prod*)']) assert.equal(misread(command, [rule]), false, `${name}, beside ${rule}`);
   }
+  assert.equal(misread('python3 manage.py migrate; echo $$(a)', ['Bash(python* manage.py migrate:*)']), false, 'a wildcard glued to the rule’s first word');
   // Nothing in it that Claude Code is known to misread, so why it asked isn't known: a card, as before.
-  for (const command of ['node x.js', 'echo $$ ${x} $(ls a)', "python3 - <<'E'\nprint(1)\nE"]) assert.equal(misread(command, []), false, command);
+  for (const command of ['echo $((n+1)) $(date)', `v=$(awk '{print "a", "b"}' f)`, 'node x.js', 'echo $$ ${x} $(ls a)', "python3 - <<'E'\nprint(1)\nE"]) assert.equal(misread(command, []), false, command);
+});
+
+test("a turn's own ask rules come from its worktree and its login, and one that can't be read is not taken for none (#2855)", async () => {
+  const dir = join(home, 'asks');
+  const login = join(home, 'login');
+  mkdirSync(join(dir, '.claude'), { recursive: true });
+  mkdirSync(login);
+  assert.deepEqual(await askRules(dir, login), []);
+  writeFileSync(join(dir, '.claude/settings.json'), JSON.stringify({ permissions: { ask: ['Bash(git push:*)'] } }));
+  writeFileSync(join(login, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash(npm publish)'] } }));
+  assert.deepEqual(await askRules(dir, login), ['Bash(git push:*)', 'Bash(npm publish)']);
+  writeFileSync(join(dir, '.claude/settings.local.json'), '{ "permissions": ');
+  assert.equal(await askRules(dir, login), null);
 });

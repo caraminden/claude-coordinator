@@ -13,6 +13,7 @@
 // is guarded only where it is sure to be set, or where the path would leave the scratch without it (`$D/x`); one that is
 // neither leaves its `rm` as it was. Not knowing costs a card, as before.
 // shortcut: a link out of scratch that the same call makes is followed, as it is for a path with no variable; `ln` is refused.
+import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { HookResult } from './pre-tool-hook.ts';
 import { under, type TripwireConfig, type Word } from './tripwire-base.ts';
@@ -289,7 +290,7 @@ export type ScratchCheck = typeof scratchResult;
  * JavaScript template, a page's own helper), zsh's `${(f)x}`, `${=x}` and `${${x}#y}`, sums in sums, and quoted names in a
  * `{…}` list inside `$(…)`. It then asks, in bypassPermissions too, as it "can't rule out a dangerous removal".
  */
-const MISREADS = /\$\$[{(]|\$\{[(=]|\$\{\$\{|\$\(\(.*\$\(|\$\([^)]*\{[^}\n]*"/;
+const MISREADS = [/\$\$[{(]/, /\$\{[(=]|\$\{\$\{/, /\$\(\((?:(?!\)\)).)*\$\(/, /\$\([^)]*\{(?=[^{}\n]*")(?:"[^"\n]*"|[^\s"'{},])*(?:,(?:"[^"\n]*"|[^\s"'{},])*)+\}/];
 /** A word that may remove something, wherever it stands: Claude Code's caution is about these. */
 const REMOVES = /(?<![\w.-])(rm|rmdir|unlink|shred|zf_\w+)(?!\w)|-delete\b|--(delete|remove)|\bgit\b.*\bclean\b/;
 /** Claude Code asks about these for a reason of their own. */
@@ -298,16 +299,33 @@ const PROTECTED = /\.(claude|git)\b/;
 /**
  * Is this prompt only Claude Code misreading a call that removes nothing (#2855)? Neither the prompt nor a hook is told why it
  * asks, and a hook's `allow` doesn't lift this one (real runs, Claude Code 2.1.355, 2026-12-22), so the prompt's answer does.
- * A call one of the scheme's approval `rules` may be about is never that: the rule's first word anywhere in it, or a rule with none.
+ * A call an `ask` rule may be about (the scheme's `rules`, and `askRules`) is never that: the rule's first word anywhere in it, or a rule with none.
  */
 export function misread(command: string, rules: string[]): boolean {
-  if (!MISREADS.test(command)) return false;
+  if (!MISREADS.some((r) => r.test(command))) return false;
   // As typed, and with the quotes and backslashes that can split a word (`r''m`) gone.
   const texts = [command, command.replace(/["'\\]/g, '')];
   if (texts.some((t) => REMOVES.test(t) || PROTECTED.test(t))) return false;
   return rules.every((rule) => {
     if (!/^(Bash\b|\*)/.test(rule)) return true;
-    const word = /^Bash\(([\w./-]+)/.exec(rule)?.[1];
-    return !!word && !texts.some((t) => new RegExp(`(?<![\\w.-])${word.replaceAll('.', '\\.')}(?!\\w)`).test(t));
+    const [, word, glob] = /^Bash\(([\w./-]+)(\*?)/.exec(rule) ?? [];
+    return !!word && !texts.some((t) => new RegExp(`(?<![\\w.-])${word.replaceAll('.', '\\.')}${glob ? '' : '(?!\\w)'}`).test(t));
   });
+}
+
+/** The `ask` rules a turn also gets from its worktree's settings and its login's; null when one can't be read, so nobody can say what it asks about. */
+export async function askRules(cwd: string, claudeConfig: string): Promise<string[] | null> {
+  const files = [join(cwd, '.claude/settings.json'), join(cwd, '.claude/settings.local.json'), join(claudeConfig, 'settings.json')];
+  try {
+    const asks = await Promise.all(
+      files.map(async (f) => {
+        const text = await readFile(f, 'utf8').catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? '{}' : Promise.reject(e)));
+        const { permissions } = JSON.parse(text) as { permissions?: { ask?: unknown } };
+        return Array.isArray(permissions?.ask) ? permissions.ask.map(String) : [];
+      }),
+    );
+    return asks.flat();
+  } catch {
+    return null;
+  }
 }

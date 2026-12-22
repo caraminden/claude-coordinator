@@ -833,7 +833,7 @@ the call), a variable set any other way than `D=x` or `for D in x` (`read D`, `D
 Nor does a call Claude Code only misread (#2855, `misread` in `src/scratch.ts`). Some text it can't follow, such as a price
 in a JavaScript template (`$${price}`) inside a quoted script, or zsh's `${(f)x}`, and it then asks in case the call removes
 something. Citadel answers yes itself when the call holds one of those shapes, no word that removes anything, nothing in a
-`.claude` or `.git` folder, and no command one of the scheme's approval rules names. Anything else gets the card, or the
+`.claude` or `.git` folder, and no command an approval rule names (the scheme's, or an `ask` rule in the repo's or the login's settings). Anything else gets the card, or the
 refusal in a scheme with no rules, as before.
 
 **Tripwire.** Every turn, Taskmaster or minion in any scheme, gets a `PreToolUse`

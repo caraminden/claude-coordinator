@@ -406,9 +406,11 @@ test('through the route, a call Claude Code only misread is allowed with no card
       const t = created.ticket ?? created;
       const minion = { Authorization: `Bearer ${await mintedAgentToken(srv.data, t.id)}`, 'Content-Type': 'application/json' };
       await until('the turn', async () => (await fetch(`${srv.base}/api/tickets/${t.id}/approvals?id=x`, { headers: minion })).ok);
-      const ask = async (command: string) => json<{ id?: string; refused?: string; allowed?: true }>(await fetch(`${srv.base}/api/tickets/${t.id}/approvals`, { method: 'POST', headers: minion, body: JSON.stringify({ tool_name: 'Bash', input: { command } }) }));
+      const ask = async (command: string) => json<{ id?: string; refused?: string; allowed?: true }>(await fetch(`${srv.base}/api/tickets/${t.id}/approvals`, { method: 'POST', headers: minion, body: JSON.stringify({ tool_name: 'Bash', input: { command, description: 'Fix the price and check the file' } }) }));
       const script = "python3 - <<'E'\nfront.price = `$${newPrice}`;\nE\nnode --check y.js";
       assert.deepEqual(await ask(script), { allowed: true });
+      // What the tripwire asks about still gets its card.
+      assert.ok((await ask(`${script}\nsystemctl --user set-property --runtime probe.service CPUQuota=`)).id, 'the tripwire card');
       const twin = await ask(`${script}\nrm -rf "$TMPDIR/a"`);
       assert.ok(rules ? twin.id : twin.refused, JSON.stringify(twin));
     }

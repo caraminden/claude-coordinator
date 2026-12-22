@@ -23,7 +23,7 @@
     },
     {
       "call": "Bash",
-      "input": "\\bss -[a-z]*l|http\\.server\\s+(-[-a-z]+\\s+\\S+\\s+)*0\\b|\\bbind\\(\\([^()]*,\\s*0\\s*\\)|\\blisten\\(\\s*0\\b",
+      "input": "\\bss -[a-z]*l|http\\.server\\s+(-[-a-z]+\\s+\\S+\\s+)*[\\\\\"']*0\\b|\\bbind\\(\\([^()]*,\\s*0\\s*\\)|\\blisten\\(\\s*0\\b",
       "why": "let the system pick the port (port 0), or check ss -ltn for a free one"
     }
   ]

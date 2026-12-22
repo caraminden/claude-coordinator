@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { runShipTool } from '../src/mcp-ship.ts';
 import { turnStore } from '../src/pool-context.ts';
+import { CODEX_DEFAULT } from '../src/codex.ts';
 import { HttpError } from '../src/http.ts';
-import { PROBE_ALLOW, PROBE_NOT_NOW, probeAnswered, probeArgs, probeAskedKey, probeOkKey, runProbe, type ProbeDeps } from '../src/runner-probe.ts';
+import { MODEL_PROMPT, PROBE_ALLOW, PROBE_NOT_NOW, probeAnswered, probeArgs, probeAskedKey, probeOkKey, runProbe, type ProbeDeps } from '../src/runner-probe.ts';
 import { tripwire, type TripwireConfig } from '../src/tripwire.ts';
 
 // runner_probe (#2608): a fixed list of agy and codex checks in the turn's person's own container, the person's Allow
@@ -62,7 +63,7 @@ test('the first check asks the person on a card and runs nothing; a second call 
   assert.equal(t.cards.length, 1);
   const card = t.cards[0];
   assert.equal(card.to, 'cara');
-  assert.deepEqual(card.probe, { uid: 3, runner: 'agy' });
+  assert.deepEqual(card.probe, { uid: 3, runner: 'agy', plan: true });
   assert.deepEqual(
     card.questions[0].options.map((o) => o.label),
     [PROBE_ALLOW, PROBE_NOT_NOW],
@@ -150,4 +151,56 @@ test("image, once allowed, needs the turn's own image driver; not allowed, the c
   answer = { output: 'asks them first: #/p/2/t/9?e=1' };
   // With the driver flag on, a not-allowed answer still comes back as it is: no driver runs (none is on PATH here to run).
   assert.equal(await probe({ COORDINATOR_GEMINI_IMAGES: '1' }), 'asks them first: #/p/2/t/9?e=1');
+});
+
+test('the model check takes only a listed id of its runner, and no text from the caller (#2823)', () => {
+  assert.deepEqual(probeArgs({ runner: 'codex', check: 'model', model: CODEX_DEFAULT, prompt: 'mine' }), { runner: 'codex', check: 'model', model: CODEX_DEFAULT });
+  for (const model of [undefined, 'gpt-nope', 'gemini-4-neon', `${CODEX_DEFAULT} --yolo`])
+    assert.throws(
+      () => probeArgs({ runner: 'codex', check: 'model', model }),
+      (e: unknown) => e instanceof HttpError && e.status === 400 && /Nothing ran/.test(e.message),
+      String(model),
+    );
+});
+
+test('the model check runs the fixed prompt on that model and never calls the answer proof of it (#2823)', async () => {
+  let code = 0;
+  const ran: string[][] = [];
+  const t = deps({
+    exec: async (_name, argv) => {
+      ran.push(argv);
+      return { code, stdout: code ? '' : 'OK', stderr: code ? 'ERROR: The model is not supported on your plan.' : '' };
+    },
+  });
+  t.settings.set(probeOkKey(3, 'codex'), { at: 0, plan: true });
+  t.settings.set(probeOkKey(3, 'agy'), { at: 0, plan: true });
+  const ok = await runProbe(t.d, cara, '#9', 'codex', 'model', CODEX_DEFAULT);
+  assert.deepEqual(ran[0].slice(-3), ['-m', CODEX_DEFAULT, MODEL_PROMPT]);
+  assert.match(ok.output, /\nOK\n[\s\S]*didn't report which model answered/);
+  await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon');
+  assert.deepEqual(ran[1], ['agy', '--model', 'gemini-4-neon-low', '-p', MODEL_PROMPT]);
+  code = 1;
+  const no = await runProbe(t.d, cara, '#9', 'codex', 'model', CODEX_DEFAULT);
+  assert.match(no.output, /ERROR: The model is not supported on your plan\.\n\nNo answer from/);
+  assert.doesNotMatch(no.output, /and answered/);
+});
+
+test('an Allow from before the model check is asked once more for it, and the older checks keep it (#2823)', async () => {
+  const t = deps();
+  t.settings.set(probeOkKey(3, 'agy'), { at: 0 });
+  // A card posted before this shipped, still waiting: it can't grant the model check, so a new one is posted.
+  t.settings.set(probeAskedKey(3, 'agy'), { href: 'old', at: 1_000 });
+  const asked = await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon');
+  assert.match(asked.output, /earlier Allow didn't cover the model check.*Nothing ran/);
+  assert.match(t.cards[0].questions[0].question, /uses? a little of your plan/);
+  assert.match((await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon')).output, /Waiting on Cara/);
+  assert.equal(t.cards.length, 1);
+  assert.equal(t.ran.length, 0);
+  await runProbe(t.d, cara, '#9', 'agy', 'version');
+  assert.equal(t.ran.length, 1);
+  probeAnswered(t.d, t.cards[0].probe, { uid: 3, name: 'Cara' }, PROBE_ALLOW);
+  // The old card answered afterwards takes nothing back.
+  probeAnswered(t.d, { uid: 3, runner: 'agy' }, { uid: 3, name: 'Cara' }, PROBE_ALLOW);
+  await runProbe(t.d, cara, '#9', 'agy', 'model', 'gemini-4-neon');
+  assert.equal(t.ran.length, 2);
 });

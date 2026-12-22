@@ -54,7 +54,7 @@ export interface Card {
   /** A cabal's forming card (#2091): the rows its go approves, each with the fields the card showed. */
   cabalForm?: { lead: number; width: number; rows: { id: number; sig: string }[] };
   /** A runner_probe card (#2608): whose container and which runner its Allow is for; only that person's pick counts. */
-  probe?: { uid: number; runner: string };
+  probe?: { uid: number; runner: string; plan?: boolean };
 }
 export interface Armed {
   sha: string;

@@ -7,6 +7,8 @@ import { pacificDay } from './pacific.ts';
 import type { UltraBatch, CiFile, CiJob, ShipLesson } from './mcp-types.ts';
 import { C, TICKET_ID, call, id, NOT_HERE } from './mcp-call.ts';
 import { codexImage, geminiImage } from './mcp-media.ts';
+import { CODEX_MODELS } from './codex.ts';
+import { GEMINI_MODELS } from './gemini.ts';
 import { callCwd, callEnv } from './pool-context.ts';
 
 /** runner_probe's one test image: small, plain and the same each time, so a failure is the CLI's and not the prompt's. */
@@ -116,12 +118,13 @@ export const HOST_CHECK = () => ({
 export const RUNNER_PROBE = {
   name: 'runner_probe',
   description:
-    'Run one fixed check of a coding CLI (agy, the Gemini CLI, or codex) in the Claude container of the person this turn runs for, for a live fact you\'d otherwise ask them to fetch by hand: check "version" (`--version`), "signin" (whether they\'re signed in: `agy models`, `codex login status`), "usage" (`agy -p /usage`; codex\'s usage windows) or "image" (one test PNG through the same driver as generate_image_codex or generate_image_gemini, written to your files folder). Nothing else runs: there\'s no free command, the CLI gets no terminal and no input, as in turns, and it never reads their login files. Your own podman call into a person\'s container stays refused. The first check of each CLI asks that person on a card: the tool returns its link, nothing runs, and their answer reaches you; then call again. Their Allow covers that CLI for all their minions from then on.',
+    'Run one fixed check of a coding CLI (agy, the Gemini CLI, or codex) in the Claude container of the person this turn runs for, for a live fact you\'d otherwise ask them to fetch by hand: check "version" (`--version`), "signin" (whether they\'re signed in: `agy models`, `codex login status`), "usage" (`agy -p /usage`; codex\'s usage windows) or "image" (one test PNG through the same driver as generate_image_codex or generate_image_gemini, written to your files folder) or "model" (one short fixed prompt to `model`, so a new model needs no test minion; returns the answer or the CLI\'s refusal word for word, and uses a little of their plan). Nothing else runs: there\'s no free command, the CLI gets no terminal and no input, as in turns, and it never reads their login files. Your own podman call into a person\'s container stays refused. The first check of each CLI asks that person on a card: the tool returns its link, nothing runs, and their answer reaches you; then call again. Their Allow covers that CLI for all their minions from then on (one given before "model" existed is asked once more for it).',
   inputSchema: {
     type: 'object',
     properties: {
       runner: { type: 'string', enum: ['agy', 'codex'], description: 'Which CLI' },
-      check: { type: 'string', enum: ['version', 'signin', 'usage', 'image'], description: 'Which check' },
+      check: { type: 'string', enum: ['version', 'signin', 'usage', 'image', 'model'], description: 'Which check' },
+      model: { type: 'string', enum: [...CODEX_MODELS, ...GEMINI_MODELS].map(([id]) => id), description: "With check model: the runner's model to try (gpt-… for codex, gemini-… for agy)" },
     },
     required: ['runner', 'check'],
   },
@@ -421,7 +424,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       return `The preview is up at ${url}. Post that link in your reply (the minion's view also shows an Open preview button) and set state try.`;
     }
     case 'runner_probe': {
-      const r = await call<{ output: string; go?: true }>('POST', `/api/tickets/${C().TICKET}/runner-probe`, { runner: args.runner, check: args.check });
+      const r = await call<{ output: string; go?: true }>('POST', `/api/tickets/${C().TICKET}/runner-probe`, { runner: args.runner, check: args.check, model: args.model });
       if (!r.go) return r.output;
       // image: allowed, so the turn's own image driver makes one PNG, as generate_image_codex or generate_image_gemini do.
       const codex = args.runner === 'codex';

@@ -19,7 +19,7 @@ export const runnerProbeRoutes: Route[] = [
     who: ['minion'],
     refuse: "Only the minion itself can check its own person's runner",
     async handler({ req, res, app, ticket }) {
-      const { runner, check } = probeArgs(await readJson(req));
+      const { runner, check, model } = probeArgs(await readJson(req));
       if (ticket.kind !== 'ticket' || !app.runner.isRunning(ticket.id)) throw new HttpError(409, "Only a running minion turn checks its person's runner");
       // Whose turn it is comes from the server's own record of the running turn, never from the call.
       const uid = app.store.getSetting<TurnState>(turnKey(ticket.id))?.person ?? null;
@@ -35,13 +35,13 @@ export const runnerProbeRoutes: Route[] = [
         limits: (argv: string[]) => appServerLimits(argv),
         ask: (card: Parameters<typeof postCard>[2]) => postCard(app, ticket, card).href,
       };
-      return json(res, 200, await runProbe(deps, person, `#${ticket.number}`, runner, check));
+      return json(res, 200, await runProbe(deps, person, `#${ticket.number}`, runner, check, model));
     },
   },
 ];
 
 /** A pick on a runner_probe card: kept as an Allow only when its own person made it; anyone else's is noted. */
-export function probeCardAnswered(app: App, ticketId: number, probe: { uid: number; runner: ProbeRunner }, session: Session, pick: string | undefined) {
+export function probeCardAnswered(app: App, ticketId: number, probe: { uid: number; runner: ProbeRunner; plan?: boolean }, session: Session, pick: string | undefined) {
   const other = probeAnswered(settings(app), probe, { uid: session.uid ?? null, name: session.name }, pick);
   if (other) app.runner.emit(ticketId, 'note', { text: other });
 }

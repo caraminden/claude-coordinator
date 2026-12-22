@@ -492,7 +492,7 @@ test('a box whose first build failed is finished on a later run before it joins,
   assert.equal(still.calls[0], 'new-test-box as it is');
   assert.ok(!still.calls.includes('relay'), 'still not joined');
   assert.deepEqual(still.made, failed.made);
-  assert.match(still.status.text, /isn't done after an hour/);
+  assert.match(still.status.text, /untick the test box and tick it again for a new one\. the guest isn't done after an hour/, 'the way out comes before the reason, which the card may cut');
   const done = runBox({ box: failed.made, was: 'failed', atBoot: 'Nothing' });
   assert.equal(done.calls[0], 'new-test-box as it is');
   assert.equal(done.calls.at(-1), 'relay', 'finished, so it goes on to join');

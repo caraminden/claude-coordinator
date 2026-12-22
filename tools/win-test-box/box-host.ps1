@@ -258,11 +258,15 @@ function Invoke-NewTestBox([string]$Name, [string[]]$More = @()) {
   $vm = Get-Box $Name
   if (-not $code) { Set-Made $Name $true; return $true }
   $why = ($said | Where-Object { $_ -match '^Stopped: ' } | Select-Object -Last 1) -replace '^Stopped: ', ''
-  if (-not $vm) {
-    try { Remove-LeftDisk $Name } catch { Write-Host "  could not remove the stopped build's disk: $_" }
-    Remove-Item $madeFile -ErrorAction SilentlyContinue
+  if (-not $why) { $why = "new-test-box.ps1 stopped; its log is in $kit" }
+  if ($vm) {
+    # A retry only waits: a guest-setup.ps1 that hit an error, or was cut off by a restart, isn't run again from here.
+    Write-Status 'failed' "The box's Windows setup didn't finish. Citadel looks again in 30 minutes; if it stays like this, untick the test box and tick it again for a new one. $why"
+    return $false
   }
-  Write-Status 'failed' "The box was not made: $(if ($why) { $why } else { 'new-test-box.ps1 stopped; its log is in ' + $kit })"
+  try { Remove-LeftDisk $Name } catch { Write-Host "  could not remove the stopped build's disk: $_" }
+  Remove-Item $madeFile -ErrorAction SilentlyContinue
+  Write-Status 'failed' "The box was not made: $why"
   $false
 }
 

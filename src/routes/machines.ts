@@ -331,6 +331,8 @@ async function turnCall({ req, res, url, params, app }: Ctx, machine: Machine) {
   if (!uiFile && (!dir || (await placedNow(dir))?.id !== machine.id)) throw new HttpError(403, 'Not a turn running on this machine');
   const headers: Record<string, string> = uiFile ? {} : { authorization: bearer };
   for (const h of ['content-type', 'content-length', 'accept', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id']) if (typeof req.headers[h] === 'string') headers[h] = req.headers[h];
+  // An unchanged file is a 304 there too.
+  if (uiFile && req.headers['if-none-match']) headers['if-none-match'] = req.headers['if-none-match'];
   const reads = dir && !get && readsDisk(params.rest);
   // Its own id from an earlier try, so the wait goes on where it was; not one from the future, which every later ask would come after.
   const since = Number(req.headers[FILES_COMING]);

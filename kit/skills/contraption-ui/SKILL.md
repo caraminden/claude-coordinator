@@ -30,7 +30,7 @@ reaches you on Citadel's next deploy. A bundler marks `/apps/_citadel/*` externa
 
 A dev copy's server passes `/apps/_citadel/…` on to `${COORDINATOR_API:-http://127.0.0.1:8573}/apps/_citadel/…`.
 Every turn has `COORDINATOR_API`, on perigee and on a connected machine, where nothing listens on 8573 and the
-port differs. The files in the table below need no token there; anything else on a connected machine answers 403.
+port differs. Citadel UI's files (this table's, and the ones `rail.js` loads) need no token there; Citadel's API still does.
 
 | File | What | How, and the details |
 |---|---|---|

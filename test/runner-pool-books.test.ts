@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import { Store } from '../src/db.ts';
 import { ciPoolRoutes } from '../src/routes/ci-pool.ts';
 import { agentBusy, line, machineOfRunner, noConsole, osOfLabel, place, POOL, type PoolPc, RECONNECT_MS, RunnerPool, settle } from '../src/runner-pool.ts';
+import type { Profile } from '../src/job-profile.ts';
 import { POOL_NAME } from '../src/runner-slots.ts';
 import type { GateAsk } from '../src/sched-gate.ts';
 import { books, CITADEL, deskPc, job, MANDATE, NOW, PEEK, poolWorld, TOC } from './pool-fixtures.ts';
@@ -364,6 +365,42 @@ test("a paused PC's plain jobs aren't fine because a test-box VM is on: the VM t
   w.desk.off = null;
   w.pool.pass(w.sight([w.j(w.peek, 31)]));
   assert.deepEqual(w.pool.able(PEEK), ['cara-desktop', 'citadel-test-vm']);
+});
+
+// One PC (CI limit 4) that is off, one test VM that is on, one plain job: the VM may take it only when the PC never could. CI
+// health and the ship scripts must say what place() does (#2877).
+for (const [what, pool, onPc, takes] of [
+  ['bigger across the pool than on the PC: it waits for the PC', 6, 3, false],
+  ['smaller across the pool than on the PC, over its limit there: the VM runs it', 3, 6, true],
+] as const)
+  test(`CI health agrees with place() on a job kind measured ${what}`, () => {
+    const vm: PoolPc = { id: 12, name: 'citadel-test-vm', priority: null, os: ['windows'], session: true, vm: true, schemes: [PEEK], limit: 8, off: null, hosts: ['VM'] };
+    const flatly = (steady: number): Profile => ({ runs: [[steady]], steady, peak: steady, burstSec: 0, burstAt: 0, memGb: null });
+    const w = poolWorld({ limit: 4, more: [vm], model: () => ({ profile: () => ({ ...flatly(pool), on: new Map([[1, flatly(onPc)]]) }), kwin: () => 1, risk: () => 0.05 }) });
+    Object.assign(w.desk, { session: false, off: 'is paused', pc: { threads: 32, used: 0 } });
+    const [placed] = w.pool.pass(w.sight([w.j(w.peek, 31)])).line;
+    assert.equal(w.starts.length, takes ? 1 : 0, placed.why ?? 'placed');
+    assert.deepEqual(w.pool.able(PEEK), takes ? ['citadel-test-vm'] : []);
+  });
+
+test("CI health and the ship scripts agree with place() that a test VM takes a plain job while the only PC keeps refusing the scheme's starts", async () => {
+  const vm: PoolPc = { id: 12, name: 'citadel-test-vm', priority: null, os: ['windows'], session: true, vm: true, schemes: [PEEK], limit: 8, off: null, hosts: ['VM'] };
+  const w = poolWorld({ more: [vm] });
+  w.desk.session = false;
+  for (let n = 0; n < POOL.refusedAfter; n++) {
+    w.pool.pass(w.sight([w.j(w.peek, 31)]));
+    w.answers.at(-1)!({ ok: false, output: 'refused: no such op\n' });
+    await new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle
+    w.tick(POOL.startAgainMs);
+  }
+  assert.deepEqual(
+    w.starts.map((s) => s.machine),
+    [1, 1, 1],
+  );
+  w.pool.pass(w.sight([w.j(w.peek, 31)]));
+  assert.equal(w.starts.at(-1)!.machine, 12, 'the VM takes it');
+  assert.deepEqual(w.pool.able(PEEK), ['citadel-test-vm']);
+  assert.deepEqual(w.pool.room(w.peek, 'peek-auras-ci'), { able: 1, free: 0 });
 });
 
 test("the ship scripts' room for a label: a pool scheme's machines that could take it, and those running no pool job; null when no scheme has the repo (#2305)", () => {

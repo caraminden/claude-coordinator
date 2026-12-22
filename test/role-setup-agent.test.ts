@@ -207,13 +207,13 @@ test('Windows screen Set up: screenshots on with a lock beside the config, a who
   assert.deepEqual(p.uploads.map(String), ['png of screen', 'png of Notepad']);
 });
 
-test('the daily screen check opens nothing: the whole-screen shot alone, and no word of Notepad; a pressed Test still opens it', async () => {
+test('the daily screen check opens nothing and sends no picture, with no word of Notepad; a pressed Test still opens it', async () => {
   const answers = { powershell: ok('closed 1') };
   const daily = pc({ role: 'screen', kind: 'test', platform: 'win32', ask: { daily: true }, answers });
   await daily.run();
   assert.deepEqual(daily.ran, [], 'no program started, not even the one that closes Notepad');
   assert.deepEqual(daily.done(), { ok: true, report: 'Screenshot 1920x1080' });
-  assert.deepEqual(daily.uploads.map(String), ['png of screen']);
+  assert.deepEqual(daily.uploads, [], "a picture of the owner's open windows never leaves their PC");
   assert.doesNotMatch(JSON.stringify(daily.said), /notepad/i);
   const locked = pc({ role: 'screen', kind: 'test', platform: 'win32', ask: { daily: true }, capture: async () => Promise.reject(new Error('BitBlt')) });
   await locked.run();
@@ -222,6 +222,7 @@ test('the daily screen check opens nothing: the whole-screen shot alone, and no 
   const pressed = pc({ role: 'screen', kind: 'test', platform: 'win32', answers });
   await pressed.run();
   assert.ok(pressed.ran.includes('start notepad.exe'));
+  assert.deepEqual(pressed.uploads.map(String), ['png of screen', 'png of Notepad']);
   assert.equal(pressed.done().ok, true);
 });
 

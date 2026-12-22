@@ -2,10 +2,17 @@ import assert from 'node:assert/strict';
 import { execFileSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { after, test } from 'node:test';
+import { createServer } from 'node:http';
+import { after, test, type TestContext } from 'node:test';
 import { bootServer, lines, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
-import { askCheckpoint, awayTimes, machineAsks, MachineTurn, machineLink, placeTurn, placedAt, sameClaude, syncTurns, workerInfo, type MachineLaunch } from '../src/machine-turn.ts';
+import { askCheckpoint, awayTimes, machineAsks, MachineTurn, machineLink, placeTurn, placedAt, sameClaude, syncTurns, type NotHome, workerInfo, type MachineLaunch } from '../src/machine-turn.ts';
+import { call as apiCall } from '../src/mcp-call.ts';
+import { turnStore } from '../src/pool-context.ts';
+import { type HttpError, json as sendJson, type Route, router } from '../src/http.ts';
+import { agentRoutes } from '../src/routes/machines.ts';
+import type { Machine } from '../src/db-rows.ts';
+import { fake } from './typed.ts';
 import { runningTurn, wrapperAlive } from '../src/running-turn.ts';
 import { machineEnv } from '../src/turn-launch.ts';
 import { containerArgs, needsThere, workerConfig, Worker } from '../public/machine-worker.mjs';
@@ -221,7 +228,7 @@ test('a checkpoint asked for here waits for the agent to finish it, and says why
   machineLink.online = () => true;
   assert.equal(await askCheckpoint(await placed(5)), null, 'a turn with no state to sync has nothing to wait for');
   const dir = await stateful(5);
-  let done: string | null | undefined;
+  let done: NotHome | null | undefined;
   const asked = askCheckpoint(dir).then((p) => (done = p));
   const r = await one(5, { dir });
   assert.ok(r.checkpoint! > 0);
@@ -235,13 +242,121 @@ test('a checkpoint asked for here waits for the agent to finish it, and says why
 
   const second = askCheckpoint(dir);
   await one(5, { dir, home: (await one(5, { dir })).checkpoint!, homeFailed: 'disk full' });
-  assert.equal(await second, 'disk full');
-  assert.match((await askCheckpoint(dir, 1))!, /did not send/);
+  assert.match((await second)!.problem, /ended with "disk full"\. Try once more; .*fixed first/);
   machineLink.online = () => false;
-  assert.match((await askCheckpoint(dir))!, /box-5.* is not connected/);
+  assert.match((await askCheckpoint(dir))!.problem, /box-5.* is not connected.*Try again once it is back/);
   // What the agent is sent of it: where its record goes, and what runs one at a time; not the server's paths.
   const start = (await syncTurns(5, {})).start.find((s) => s.dir === dir)!;
   assert.deepEqual(start.launch, { ...launch, sync: { at: join(root, 'unit', '.sync'), key: dir } });
+});
+
+/** A turn on machine `id` that reports every second, saying a sync runs there or not; time goes by with `pass`. */
+async function slowSyncs(t: TestContext, id: number) {
+  const was = { ...machineLink };
+  t.after(() => Object.assign(machineLink, was));
+  machineLink.online = () => true;
+  const dir = await stateful(id);
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() });
+  /** `syncing` undefined: the machine is not heard from. */
+  const pass = async (seconds: number, syncing?: boolean) => {
+    for (let i = 0; i < seconds; i++) {
+      if (syncing !== undefined) await one(id, { dir, ...(syncing ? { syncing } : {}) });
+      t.mock.timers.tick(1000);
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  const ask = async (since?: number) => {
+    const wait: { late?: NotHome | null } = {};
+    const over = askCheckpoint(dir, { since }).then((late) => (wait.late = late));
+    return { wait, over, id: (await one(id, { dir })).checkpoint! };
+  };
+  return { dir, pass, ask };
+}
+
+test('an ask ends once nothing syncs there or the machine is gone, and says which and whether to try again (#2822)', async (t) => {
+  const s = await slowSyncs(t, 8);
+  // One request's wait ends while a sync still runs; the next goes on with it.
+  const slow = await s.ask();
+  await s.pass(59, true);
+  assert.equal(slow.wait.late, undefined);
+  await s.pass(1, true);
+  await slow.over;
+  assert.match(slow.wait.late!.problem, /box-8 is still syncing.*Trying again helps/);
+  assert.equal(slow.wait.late!.since, slow.id);
+  machineLink.online = () => false;
+  const next = await s.ask(slow.id);
+  await s.pass(5);
+  assert.equal(next.wait.late, undefined, 'a link that dropped between the two requests');
+  machineLink.online = () => true;
+  assert.equal(next.id, slow.id, 'not a new sync to wait for');
+  await one(8, { dir: s.dir, home: slow.id });
+  await next.over;
+  assert.equal(next.wait.late, null);
+
+  const stuck = await s.ask();
+  await s.pass(60, false);
+  await stuck.over;
+  assert.match(stuck.wait.late!.problem, /box-8 is connected, but .* 60 seconds.*Trying again helps if .*a few times, that sync is stuck/);
+  assert.equal(stuck.wait.late!.since, undefined);
+
+  const gone = await s.ask();
+  machineLink.online = () => false;
+  await s.pass(20);
+  assert.equal(gone.wait.late, undefined, 'a dropped link comes back by itself');
+  await s.pass(12);
+  await gone.over;
+  assert.match(gone.wait.late!.problem, /box-8.* is not connected.*once it is back/);
+});
+
+test("a hand-off waits out two slow syncs in a row, another turn's and its own, past a minute, and runs once (#2822)", async (t) => {
+  const s = await slowSyncs(t, 7);
+  type Ctx = Parameters<Route['handler']>[0];
+  const ran: string[] = [];
+  const api = createServer((req, res) => void req.on('data', (d) => ran.push(String(d))).on('end', () => res.end('{"ran":true}')));
+  const apiPort = await tmp.serve(api);
+  const app = fake<Ctx['app']>({
+    machines: fake<Ctx['app']['machines']>({ authenticate: () => fake<Machine>({ id: 7 }) }),
+    runner: fake<Ctx['app']['runner']>({ turnDir: () => s.dir }),
+    turnApi: () => `http://127.0.0.1:${apiPort}`,
+  });
+  const agents = router(agentRoutes);
+  let tries = 0;
+  // The app's answers, as server.ts gives them; the machine's forwarder, which only passes headers on, is left out.
+  const front = createServer((req, res) => {
+    tries++;
+    req.headers['x-turn-authorization'] = req.headers.authorization;
+    agents(app, req, res, new URL(req.url!, 'http://x'), null).catch((err: HttpError) => sendJson(res, err.status, { error: err.message }));
+  });
+  const port = await tmp.serve(front);
+  t.after(() => [api, front].forEach((x) => x.close()));
+  const env = { COORDINATOR_API: `http://127.0.0.1:${port}/api/machines/turn-call`, COORDINATOR_TOKEN: '5.t' };
+  const handOff = () => turnStore.run({ env, cwd: root }, () => apiCall('POST', '/api/tickets/5/land/handoff', { summary: 's' }));
+  const checkpoint = async () => (await one(7, { dir: s.dir })).checkpoint;
+  const waiting = async (n: number) => {
+    await until(`try ${n}`, () => tries === n);
+    for (;;) {
+      const id = await checkpoint();
+      if (id) return id;
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+
+  const over = handOff();
+  const id = await waiting(1);
+  await s.pass(60, true); // the other turn's
+  assert.equal(await waiting(2), id, 'the same wait goes on');
+  await s.pass(30, true); // and its own
+  assert.deepEqual(ran, [], 'nothing ran on files that are not home');
+  await one(7, { dir: s.dir, home: id });
+  assert.deepEqual(await over, { ran: true });
+  assert.deepEqual([ran, tries], [['{"summary":"s"}'], 2]);
+
+  // One that can't go on is refused with why, and nothing runs.
+  const stuck = assert.rejects(handOff(), /files could not come home first: box-7 is connected, but/);
+  await waiting(3);
+  await s.pass(60, false);
+  await stuck;
+  assert.deepEqual([ran.length, tries], [1, 3]);
 });
 
 /** A worker holding one seeded turn, whose sync program answers from `say`. */
@@ -347,6 +462,26 @@ test('a checkpoint is made on a commit, when the server asks, and every couple o
   kept.w.checkpointIfDue(kept.t);
   await kept.idle();
   assert.equal(kept.w.report(kept.t).body.homeFailed, 'the worktree here moved');
+});
+
+test("a turn's report says a sync runs while its own does, or another turn's that it waits behind (#2822)", async () => {
+  let end = () => {};
+  const s = await seededWorker(() => new Promise((r) => (end = () => r({ ok: true }))));
+  const says = () => s.w.report(s.t).body.syncing;
+  assert.equal(says(), undefined);
+  const other = s.w.stateSync({ ...s.t, dir: '/data/turns/other' }, {});
+  await until("the other turn's sync", () => s.ran.length === 1);
+  s.t.asked = 5;
+  s.w.checkpointIfDue(s.t);
+  assert.equal(says(), true);
+  end();
+  await other;
+  await until('its own', () => s.ran.length === 2);
+  assert.equal(says(), true);
+  end();
+  await s.idle();
+  assert.equal(says(), undefined);
+  assert.equal(s.w.report(s.t).body.home, 5);
 });
 
 test('a steer reaches the turn after the pictures it may name', async () => {

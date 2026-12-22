@@ -34,6 +34,7 @@ import { thrown } from '../thrown.ts';
 import { request } from 'node:http';
 import { projectSharedDir } from '../workspace.ts';
 import { readsDisk, stateCall, syncScript, type StateDeps } from '../machine-sync.ts';
+import { FILES_COMING } from '../mcp-call.ts';
 import { askCheckpoint, AWAY_MS, endAway, forgetMachine, heardAt, liveOn, machineLink, owned, placedNow, sendFolder, syncTurns } from '../machine-turn.ts';
 import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES } from '../worker-join.ts';
@@ -327,8 +328,15 @@ async function turnCall({ req, res, url, params, app }: Ctx, machine: Machine) {
   const headers: Record<string, string> = { authorization: bearer };
   for (const h of ['content-type', 'content-length', 'accept', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id']) if (typeof req.headers[h] === 'string') headers[h] = req.headers[h];
   const reads = req.method !== 'GET' && readsDisk(params.rest);
-  const problem = reads ? await askCheckpoint(dir, reads === 'must' ? 60_000 : 15_000) : null;
-  if (problem && reads === 'must') throw new HttpError(503, `This turn's files could not come home first: ${problem}.`);
+  // Its own id from an earlier try, so the wait goes on where it was; not one from the future, which every later ask would come after.
+  const since = Number(req.headers[FILES_COMING]);
+  const late = reads ? await askCheckpoint(dir, reads === 'must' ? (since > 0 && since <= Date.now() ? { since } : {}) : { most: 15_000 }) : null;
+  // The turn stopped, or gave up, while this waited: nobody is there to hear what the call did.
+  if (res.destroyed) return;
+  if (late && reads === 'must') {
+    if (late.since) res.setHeader(FILES_COMING, String(late.since));
+    throw new HttpError(503, `This turn's files could not come home first: ${late.problem}.`, true);
+  }
   return new Promise<void>((done) => {
     const out = request(new URL(`/${params.rest}${url.search}`, app.turnApi()), { method: req.method, headers }, (back) => {
       res.writeHead(back.statusCode ?? 502, reads ? { ...back.headers, 'x-citadel-sync': dir } : back.headers);

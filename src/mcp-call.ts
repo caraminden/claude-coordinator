@@ -72,11 +72,15 @@ export const WHEN_CI_PASSES = {
     'true: hold it until CI passes on the commit you pushed (your HEAD), then the server posts it with no turn for you; the CI line reaches you as held mail. For a step that only relays green CI (a ship card, "ready to ship" to the Taskmaster) in a scheme whose PRs run CI. Leave it out when you must look at CI\'s results yourself first (screenshots, test counts), or the scheme ships with land.sh (no PR CI: refused). Push first. CI failing, a new push or a turn still running drops it, and you\'re woken as usual.',
 };
 
+/** On a refusal of a call from a turn on a PC: nothing ran, its files are still coming home (src/routes/machines.ts turnCall), and the call sent again with it goes on waiting. */
+export const FILES_COMING = 'x-citadel-files-coming';
+
 /** How long a call keeps trying while the app restarts: the turn outlives the server, its calls wait for the next one. */
 const RETRY_MS = 120_000;
 
 export async function call<T = Record<string, unknown>>(method: string, path: string, body?: object): Promise<T> {
-  const started = Date.now();
+  let started = Date.now();
+  let coming: string | null = null;
   let res!: Response;
   for (let wait = 500; ; wait = Math.min(wait * 2, 5000)) {
     // A refused connection never reached the app, so any call is safe to send again; one cut off
@@ -85,9 +89,15 @@ export async function call<T = Record<string, unknown>>(method: string, path: st
     try {
       res = await fetch(C().API + path, {
         method,
-        headers: { Authorization: `Bearer ${C().TOKEN}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Authorization: `Bearer ${C().TOKEN}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(coming ? { [FILES_COMING]: coming } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
+      coming = res.headers.get(FILES_COMING);
+      if (coming) {
+        await res.body?.cancel();
+        started = Date.now();
+        continue;
+      }
       retry = method === 'GET' && (res.status === 502 || res.status === 503);
     } catch (err) {
       if (!((thrown(err).cause as { code?: string } | undefined)?.code === 'ECONNREFUSED' || method === 'GET') || Date.now() - started > RETRY_MS) throw err;

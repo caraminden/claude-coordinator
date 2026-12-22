@@ -442,7 +442,19 @@ export class Worker {
     // Begun before this computer last started: its wrapper went with that boot, and what it had is home (settled).
     const lost = !alive && !!t.boot && !!this.boot && t.boot !== this.boot && !existsSync(join(t.local, 'exit.json'));
     const rescued = t.rescued ? { rescued: true, ...(t.rescued === true ? {} : { rescueFailed: t.rescued }) } : {};
-    const body = { dir: t.dir, append, put, steer: size(join(t.local, 'steer.jsonl')), signals: t.applied, alive, ...(lost ? { lost } : {}), ...rescued, ...(t.home ? { home: t.home } : {}), ...(t.homeFailed ? { homeFailed: t.homeFailed } : {}) };
+    const body = {
+      dir: t.dir,
+      append,
+      put,
+      steer: size(join(t.local, 'steer.jsonl')),
+      signals: t.applied,
+      alive,
+      ...(lost ? { lost } : {}),
+      ...rescued,
+      ...(t.home ? { home: t.home } : {}),
+      ...(t.homeFailed ? { homeFailed: t.homeFailed } : {}),
+      ...(t.launch.sync && this.lines.has(t.launch.sync.key) ? { syncing: true } : {}),
+    };
     return { turn: t, body, put };
   }
 

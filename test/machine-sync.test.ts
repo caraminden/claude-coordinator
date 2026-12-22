@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { Changed, Frames, Machine, frame, inside, reconcile, restore, snapshot, take } from '../public/machine-sync.mjs';
 import { HttpError, json } from '../src/http.ts';
 import { dropMachineRefs, readsDisk, stateCall, type StateDeps } from '../src/machine-sync.ts';
+import { keepTitles } from '../src/workspace.ts';
 import type { Project } from '../src/db.ts';
 import type { Placed } from '../src/machine-turn.ts';
 import { projectSlug } from '../src/sessions.ts';
@@ -241,6 +242,25 @@ test('a rebase stopped half way goes along and can be finished on the machine', 
   assert.equal(sh(s.cwd, 'log', '--format=%s', '-2'), 'ours\nmain moved');
   assert.equal(readFileSync(join(s.cwd, 'a.txt'), 'utf8'), 'fixed\n');
 });
+
+// #2822: the server's checkout sets a comment character so "#N: title" survives (#1489, keepTitles), and a machine's copy was left without it.
+for (const seeded of [false, true])
+  test(`a "#N" title survives a conflicted rebase on the machine, in a worktree ${seeded ? 'it already had without the setting' : 'new there'}`, async () => {
+    const s = await scheme();
+    if (seeded) await s.machine.sync({ start: true });
+    await keepTitles(s.repo);
+    const c = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=a', '-c', 'user.email=a@b', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_EDITOR: 'true' } }).trim();
+    put(join(s.cwd, 'a.txt'), 'ours\n');
+    c(s.cwd, 'commit', '-qam', '#7: the title');
+    put(join(s.repo, 'a.txt'), 'main\n');
+    c(s.repo, 'commit', '-qam', 'main moved');
+    await s.machine.sync({ start: true });
+    assert.throws(() => c(s.there, 'rebase', 'main'));
+    put(join(s.there, 'a.txt'), 'both\n');
+    c(s.there, 'add', 'a.txt');
+    c(s.there, 'rebase', '--continue');
+    assert.equal(sh(s.there, 'log', '--format=%s', '-2'), '#7: the title\nmain moved');
+  });
 
 test('a repo inside the worktree is left out, and the rest still goes', async () => {
   const s = await scheme();

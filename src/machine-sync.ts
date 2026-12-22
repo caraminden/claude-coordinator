@@ -158,7 +158,7 @@ function rootsOf(d: StateDeps, s: TurnState, t: Ticket, p: Project): StateRoot[]
 
 /** Settings a minion's git needs there, and no more: a remote's address without its login, none of this machine's helpers. */
 async function gitConfig(common: string): Promise<[string, string][]> {
-  const keep = /^(remote\.[^\n]+\.(url|fetch)|core\.hookspath|user\.(name|email)|branch\.[^\n]+)$/i;
+  const keep = /^(remote\.[^\n]+\.(url|fetch)|core\.(hookspath|commentchar)|user\.(name|email)|branch\.[^\n]+)$/i;
   const all = (await git(['--git-dir', common, 'config', '--local', '--list', '-z'])).split('\0').filter((l) => l.includes('\n'));
   return all
     .map((l): [string, string] => [l.slice(0, l.indexOf('\n')), l.slice(l.indexOf('\n') + 1)])

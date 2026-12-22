@@ -383,6 +383,8 @@ interface SyncTurn {
   /** The last checkpoint asked for here (askCheckpoint) that it finished, or why it couldn't. */
   home?: number;
   homeFailed?: string;
+  /** A sync runs there now, this turn's or one of another turn that it waits behind. */
+  syncing?: boolean;
   /** Its machine restarted under it: its wrapper is gone, and what it had is home. */
   lost?: boolean;
   /** A rescue (src/machine-away.ts) is done, or why it failed. */
@@ -393,28 +395,62 @@ interface SyncTurn {
 /** `script`: the sync program's id, of a turn whose state is synced; `checkpoint`: one asked for here. */
 type SyncReply = { gone: true } | { rescue: true } | { sizes: Record<string, number>; steer?: string; signals: string[]; script?: string; checkpoint?: number };
 
+/** A checkpoint waited for; `moved`: when a sync last ran, or waited its turn, in this turn's line there. */
+interface Ask {
+  id: number;
+  done: (late: NotHome | null) => void;
+  moved: number;
+}
 /** Checkpoints waited for, by turn folder. In memory: what waits is a request, which ends with this process. */
-const asked = new Map<string, { id: number; done: (problem: string | null) => void }[]>();
+const asked = new Map<string, Ask[]>();
 
-/** Bring home what the turn in `dir` has changed, for something here that is about to read it. Null once it is here, else why not. */
-export async function askCheckpoint(dir: string, timeout = 60_000): Promise<string | null> {
+/** Why a turn's files are not home. `since`: they are still coming, and the same wait goes on when asked with it. */
+export interface NotHome {
+  problem: string;
+  since?: number;
+}
+
+/** With no sync running there for this long, none is coming. An agent from before `syncing` never says one runs, so it gets this long in all. */
+const QUIET_MS = 60_000;
+/** One wait: the turn's fetch gives up 5 minutes after it asked, and the sync that follows the call is in that time too. */
+const WAIT_MS = 60_000;
+
+/**
+ * Bring home what the turn in `dir` has changed, for something here that is about to read it. Null once it is here, else why
+ * not. Its sync waits there for the ones before it, other turns' too, each up to a minute on a slow day (#2822): so this
+ * waits while they move, and ends when the machine is gone, when its syncs stop, or after `most`.
+ */
+export async function askCheckpoint(dir: string, { since, most = WAIT_MS }: { since?: number; most?: number } = {}): Promise<NotHome | null> {
   const at = await placedNow(dir);
   if (!at?.state) return null;
-  if (!machineLink.online(at.id)) return `${at.name}, where this turn runs, is not connected`;
+  const gone = { problem: `${at.name}, where this turn runs, is not connected. Try again once it is back` };
+  // One that goes on gets the grace below: its link may have dropped between two requests.
+  if (!since && !machineLink.online(at.id)) return gone;
   const waiting = asked.get(dir) ?? [];
   asked.set(dir, waiting);
-  const id = Math.max(Date.now(), (waiting.at(-1)?.id ?? 0) + 1);
+  const start = Date.now();
+  const id = since ?? Math.max(start, ...waiting.map((w) => w.id + 1));
+  let ask!: Ask;
   let timer: NodeJS.Timeout | undefined;
-  const problem = await new Promise<string | null>((done) => {
-    waiting.push({ id, done });
-    timer = setTimeout(() => done(`${at.name} did not send this turn's files within ${Math.round(timeout / 1000)} seconds`), timeout);
+  const late = await new Promise<NotHome | null>((done) => {
+    ask = { id, done, moved: start };
+    waiting.push(ask);
+    timer = setInterval(
+      () => {
+        const now = Date.now();
+        if (!machineLink.online(at.id) && now - heardAt(at.id) > BEAT_STALE_MS) done(gone);
+        else if (now - ask.moved >= QUIET_MS) done({ problem: `${at.name} is connected, but has not said for ${QUIET_MS / 1000} seconds that it is sending them. Trying again helps if its sync is only slow; if this comes back a few times, that sync is stuck` });
+        else if (now - start >= most) done({ problem: `${at.name} is still syncing, this turn's files or another minion's ahead of them. Trying again helps`, since: id });
+      },
+      Math.min(1000, most),
+    );
     machineLink.poke(at.id);
   });
-  clearTimeout(timer);
-  const left = (asked.get(dir) ?? []).filter((w) => w.id !== id);
+  clearInterval(timer);
+  const left = (asked.get(dir) ?? []).filter((w) => w !== ask);
   if (left.length) asked.set(dir, left);
   else asked.delete(dir);
-  return problem;
+  return late;
 }
 
 /** The folder is a turn placed on `machineId` that is still followed: an agent may only name its own. */
@@ -511,7 +547,10 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
 
 async function syncTurn(machineId: number, t: SyncTurn): Promise<SyncReply> {
   const { dir } = t;
-  for (const w of asked.get(dir) ?? []) if (typeof t.home === 'number' && t.home >= w.id) w.done(typeof t.homeFailed === 'string' ? t.homeFailed.slice(0, 300) : null);
+  for (const w of asked.get(dir) ?? []) {
+    if (t.syncing === true) w.moved = Date.now();
+    if (typeof t.home === 'number' && t.home >= w.id) w.done(typeof t.homeFailed === 'string' ? { problem: `the sync there ended with "${t.homeFailed.slice(0, 300)}". Try once more; if it says the same, that has to be fixed first` } : null);
+  }
   if (t.lost) await endAway(dir, (await stat(join(dir, 'beat')).catch(() => null))?.mtimeMs ?? Date.now(), false);
   const over = await there(join(dir, 'exit.json'));
   // Ended here while its machine was away (a stop, the clock, a restart there): the agent stops it, and sends what it did home aside.
@@ -544,7 +583,7 @@ async function syncTurn(machineId: number, t: SyncTurn): Promise<SyncReply> {
     .filter((s) => SIGNALS.test(s))
     .slice(Math.max(0, Number(t.signals) || 0));
   const at = await placedNow(dir);
-  const checkpoint = asked.get(dir)?.at(-1)?.id;
+  const checkpoint = Math.max(0, ...(asked.get(dir) ?? []).map((w) => w.id));
   return { sizes, ...(steer ? { steer } : {}), signals, ...(at?.state ? { script: (await syncScript()).hash } : {}), ...(checkpoint ? { checkpoint } : {}) };
 }
 

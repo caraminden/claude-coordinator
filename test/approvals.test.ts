@@ -418,6 +418,11 @@ test("a Taskmaster's prompted call shows a card in its chat: Allow runs it, Deny
     const first = asks(run);
     const one = await card(1);
     assert.deepEqual([one.input.command, one.always], [run, 'gh run rerun']);
+    const needs = (await srv.call(`/api/projects/${project.id}/inbox`)).data.items as { kind: string; ticketId: number }[];
+    assert.ok(
+      needs.some((i) => i.kind === 'approval' && i.ticketId === tm.id),
+      'it is in Needs you, so a card in a chat nobody has open is found',
+    );
     assert.equal((await click(one.id, { allow: true })).status, 200);
     assert.deepEqual(await first, { behavior: 'allow', updatedInput: { command: run } });
 

@@ -1259,17 +1259,13 @@ function modelPicker(chatId) {
   return settingsMenu(pickers);
 }
 
-const phone = matchMedia('(max-width: 800px)');
+/** Whether the pickers sit behind ⚙ (a narrow composer, composer.css): named rows there say "Default" and "Off". */
+const behindGear = () => !!document.getElementById('settings-picker')?.getClientRects?.().length;
 let closeSettings = () => {};
-// The phone texts differ ("Default", "Off"), so crossing the breakpoint refills them, and shuts the menu.
-phone.addEventListener('change', () => {
-  closeSettings();
-  renderModelPicker();
-});
 
 /**
- * Phones (#365): one settings button beside Send in place of the row of pickers, which it opens as a menu
- * of named rows. Desktop never shows the button, and the pickers stay inline as before (style.css).
+ * A narrow composer (#365): one settings button beside Send in place of the row of pickers, which it opens as a menu
+ * of named rows. A wide composer never shows the button, and the pickers stay inline (composer.css).
  */
 /** @param {HTMLElement} pickers */
 function settingsMenu(pickers) {
@@ -1297,6 +1293,12 @@ function settingsMenu(pickers) {
     }
   });
   closeSettings = close;
+  // The texts differ behind ⚙, so the composer widening or narrowing past it refills them, and shuts the menu.
+  if (typeof ResizeObserver === 'function')
+    new ResizeObserver(() => {
+      close();
+      renderModelPicker();
+    }).observe(button);
   return wrap;
 }
 
@@ -1375,8 +1377,8 @@ export function renderModelPicker() {
   const effort = /** @type {HTMLSelectElement | null} */ (document.getElementById('effort-picker'));
   if (!model || !effort || !view?.ticket) return;
   const t = view.ticket;
-  // On phones each picker sits beside its name, so a default with nothing to show says "Default".
-  const onPhone = phone.matches;
+  // Behind ⚙ each picker sits beside its name, so a default with nothing to show says "Default".
+  const onPhone = behindGear();
   const defModel = !t.model && t.last_model ? modelName(t.last_model) : onPhone ? 'Default' : 'Model';
   const blocked = codexBlocked();
   const gBlocked = geminiBlocked();

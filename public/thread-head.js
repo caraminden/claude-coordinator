@@ -259,7 +259,7 @@ export function renderTicketHead() {
   // ‹ › × sit right of Find (Josh, 2026-11-13); on phones × stays on the title's line.
   const sub = h(
     'div',
-    { class: 'head-sub', hidden: phone && !menuOpen, 'data-open': !phone && menuFor === t.id ? '' : null, 'data-part': phone ? null : 'minion-menu', 'data-part-opener': phone ? 'minion-menu' : null },
+    { class: 'head-sub', hidden: phone && !menuOpen, 'data-open': !phone && menuFor === t.id ? '' : null, 'data-part': phone ? null : 'minion-menu', 'data-part-opener': phone ? 'minion-menu' : 'minion-more' },
     phone ? '' : stateLabel,
     shipLine(t),
     coord ? '' : personNoteButton(t),
@@ -278,12 +278,16 @@ export function renderTicketHead() {
           {
             type: 'button',
             class: 'nav-btn head-fit-more',
+            'data-part': 'minion-more',
             title: 'More',
             'aria-label': 'More',
             'aria-expanded': String(menuFor === t.id),
-            onclick: () => {
+            onclick: (/** @type {MouseEvent} */ e) => {
               menuFor = menuFor === t.id ? null : t.id;
               renderTicketHead();
+              // The redraw swapped this button: keep the keyboard on it, or (opened by key) on the first control it showed.
+              const shown = e.detail || menuFor !== t.id ? null : [...el.querySelectorAll('.head-sub > button:not(.head-fit-more)')].find((b) => b.getClientRects().length);
+              /** @type {HTMLElement | null} */ (shown ?? el.querySelector('.head-fit-more'))?.focus();
             },
           },
           '⋯',

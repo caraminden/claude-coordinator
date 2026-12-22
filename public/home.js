@@ -366,7 +366,7 @@ function dayLabel(day) {
   return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-/** A time as people read it (Pacific, as the rest of Citadel shows it), e.g. "Tue 2:10 PM"; a week or more off, the date, "Dec 8". */
+/** A time as people read it (Pacific, as the rest of Citadel shows it), e.g. "Tue 2:10 PM"; six days or more off, the date, "Dec 8". */
 /** @param {number} at */
 function when(at) {
   return Math.abs(Date.now() - at) < 6 * 86_400_000 ? pacificWeekdayClock(at) : pacificMonthDay(at);

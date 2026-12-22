@@ -432,7 +432,7 @@ export const PENDING_WHY = "GitHub still has its run pending (its workflow's con
 export const isTestVm = (m: Pick<PoolMachine, 'vm' | 'session'>): boolean => !!(m.vm ?? m.session);
 
 /**
- * The test VM rule, for every placer and count: a test-box VM takes only jobs that need its screen while a PC could fit the
+ * The test VM rule, for both placers, CI health (able, room) and oversize: a test-box VM takes only jobs that need its screen while a PC could fit the
  * job, on now or not. A VM has no build tools (Peek's `bench` failed to link on one, 2026-11-29, no MSVC) and shares its
  * host's CPU anyway (#2363). `fits` are the machines that could run it; `pcs`, the PCs that keep it off the VMs; `can`, who may take it.
  */

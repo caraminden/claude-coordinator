@@ -15,7 +15,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './db.ts';
 import type { FlowRow } from './db/flow.ts';
 import { pacificDay, pacificDayStart } from './pacific.ts';
-import { safeguardAppLine, safeguardLine, type SafeguardOutcome } from './safeguards.ts';
+import { safeguardFact, type SafeguardOutcome } from './safeguards.ts';
 import { turnEnv } from './turn-launch.ts';
 
 export type Kind = 'feature' | 'bug' | 'chore' | 'research' | 'other';
@@ -61,7 +61,7 @@ export interface FlowSafeguard {
   number: number | null;
   app: string | null;
   outcome: SafeguardOutcome;
-  /** As the chat said it. */
+  /** What happened, in a line. */
   said: string;
 }
 
@@ -278,7 +278,7 @@ export class WorkFlow {
       git: !repo || named !== null,
       early: from < RECORDED,
       releases: rows.some((r) => r.live),
-      safeguards: this.store.safeguards(id, from, to).map((s) => ({ at: s.at, number: s.number, app: s.app, outcome: s.outcome, said: s.app && s.outcome === 'stopped' ? safeguardAppLine(s) : safeguardLine(s) })),
+      safeguards: this.store.safeguards(id, from, to).map((s) => ({ at: s.at, number: s.number, app: s.app, outcome: s.outcome, said: safeguardFact(s) })),
       uncounted: from < COUNTED,
     };
   }

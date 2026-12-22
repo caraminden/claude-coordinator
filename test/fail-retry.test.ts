@@ -118,7 +118,7 @@ test("a turn one of Claude's safeguards stopped is told in one line, counted, an
   await until('the stopped turn', () => turnsRun() === before + 1 && !runner.isRunning(id));
   assert.equal(runner.failWait(id), null, 'no retry waits');
   const t = store.getTicket(id)!;
-  assert.deepEqual([t.status, t.state, t.note], ['idle', 'blocked', "Stopped by Claude's safeguards: reword the ask"]);
+  assert.deepEqual([t.status, t.state, t.note], ['idle', null, "Stopped by Claude's safeguards: reword the ask"]);
   assert.deepEqual(events(id, 'error'), []);
   const said = events(id, 'note').filter((x) => /safeguard/.test(x));
   assert.equal(said.length, 1);

@@ -37,7 +37,8 @@ export interface PushMessage {
 export type PushTrigger =
   | { kind: 'question'; questions: { question: string }[]; eventId?: number; to?: string }
   | { kind: 'plan'; summary: string; eventId?: number; to?: string }
-  | { kind: 'error'; text: string; eventId?: number }
+  /** `refused`: one of Claude's safeguards stopped it, and `text` says so whole. */
+  | { kind: 'error'; text: string; eventId?: number; refused?: boolean }
   /** A running turn passed a spend stage (#723); `also` is the turn's person, who hears it on top of the usual people. */
   | { kind: 'spend'; text: string; eventId?: number; also?: string }
   | { kind: 'state'; state: string | null; note: string | null }
@@ -136,7 +137,7 @@ export function notificationFor(ticket: Ticket, trigger: PushTrigger, projectNam
   } else if (trigger.kind === 'plan') {
     body = clip(`Plan to approve: ${trigger.summary}`);
   } else if (trigger.kind === 'error') {
-    body = clip(`Turn failed: ${trigger.text.split('\n')[0]}`);
+    body = clip(trigger.refused ? trigger.text : `Turn failed: ${trigger.text.split('\n')[0]}`);
   } else if (trigger.kind === 'spend') {
     body = clip(trigger.text);
   } else if (trigger.kind === 'mention') {

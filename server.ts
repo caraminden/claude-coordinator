@@ -1341,7 +1341,7 @@ outsideSpend.onCap = (projectId, total, cap) => {
   runner.broadcastTicket(coordinator.id);
   notify(coordinator.id, { kind: 'state', state: 'blocked', note: text });
 };
-runner.onTurnError = (ticketId, text, eventId) => notify(ticketId, { kind: 'error', text, eventId });
+runner.onTurnError = (ticketId, text, eventId, refused) => notify(ticketId, { kind: 'error', text, eventId, refused });
 // A failed turn's one retry failed too (#2258): its owner's Taskmaster is woken. A Taskmaster's own failure has only its people's push.
 runner.onRetryFailed = (ticketId, text) => {
   const ticket = store.getTicket(ticketId);

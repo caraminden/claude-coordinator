@@ -557,9 +557,9 @@ function rowOf(id, m, most) {
 function safeguardsOf(id, shown) {
   const all = shown.safeguards;
   const n = (/** @type {string} */ outcome) => all.filter((s) => s.outcome === outcome).length;
-  const since = shown.uncounted ? ' Counted since Dec 22.' : '';
+  const since = shown.uncounted ? ' · counted since Dec 22' : '';
   const label = h('b', {}, "Claude's safeguards");
-  if (!all.length) return h('p', { class: 'flow-note' }, label, ' ', h('span', { class: 'muted' }, `none fired in these days.${since}`));
+  if (!all.length) return h('p', { class: 'flow-note' }, label, ' ', h('span', { class: 'muted' }, `none fired in these days${since}`));
   const counts = [n('stopped') && `${num(n('stopped'))} stopped`, n('switched') && `${num(n('switched'))} moved to another model`, n('cut') && `${num(n('cut'))} cut off and carried on`].filter(Boolean).join(' · ');
   return h(
     'details',

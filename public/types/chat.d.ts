@@ -181,6 +181,7 @@ export interface ClaudeEvent {
   subtype?: string;
   model?: unknown;
   is_error?: boolean;
+  stop_reason?: string | null;
   parent_tool_use_id?: string | null;
   turn_state?: string | null;
   message?: { content?: ChatBlock[] | string };

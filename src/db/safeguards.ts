@@ -15,7 +15,7 @@ export const safeguardQueries = {
       .prepare(`SELECT s.at, s.ticket_id, t.number, t.kind AS ticket_kind, c.title AS app, s.outcome, s.grunt, s.category, s.model, s.to_model AS "to"
         FROM safeguard_hits s LEFT JOIN tickets t ON t.id = s.ticket_id LEFT JOIN contraptions c ON c.id = s.contraption_id
         WHERE s.project_id = ? AND s.at >= ? AND s.at < ? ORDER BY s.at DESC, s.id DESC`)
-      .all(projectId, from, to) as unknown as (Omit<SafeguardRow, 'grunt'> & { grunt: number })[];
+      .all(projectId, from, to) as (Omit<SafeguardRow, 'grunt'> & { grunt: number })[];
     return rows.map((r) => ({ ...r, grunt: !!r.grunt }));
   },
 };

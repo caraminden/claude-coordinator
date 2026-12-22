@@ -105,8 +105,8 @@ export class SafeguardReader {
 const who = (c: string | null) => (c === null ? "Claude's safeguards" : `Claude's ${categoryName(c)} safeguard`);
 const on = (m: string | null) => (m ? ` on ${modelName(m)}` : '');
 
-/** The chat's one line. `stays`: no model is picked for the chat, so Claude Code keeps its session on the new one. */
-export function safeguardLine(h: SafeguardHit, stays = false): string {
+/** What happened, in a line. `stays`: no model is picked for the chat, so Claude Code keeps its session on the new one. */
+export function safeguardFact(h: SafeguardHit, stays = false): string {
   const to = h.to ? modelName(h.to) : 'another model';
   if (h.grunt) {
     if (h.outcome === 'stopped') return `${who(h.category)} stopped a Grunt${on(h.model)}. The turn went on without it.`;
@@ -114,8 +114,11 @@ export function safeguardLine(h: SafeguardHit, stays = false): string {
   }
   if (h.outcome === 'switched') return `${who(h.category)} flagged this turn${on(h.model)}, so ${to} took over${stays ? `. This chat stays on ${to} until someone picks a model.` : ' for the rest of it.'}`;
   if (h.outcome === 'cut') return `${who(h.category)} cut off a reply${on(h.model)}. The same model carried on without it.`;
-  return `${who(h.category)} stopped this turn${on(h.model)}, and no other model took over. Citadel won't retry it: reword the ask or pick another model, then send a message.`;
+  return `${who(h.category)} stopped this turn${on(h.model)}, and no other model took over.`;
 }
+
+/** The chat's one line: what happened and, when it ended the turn, what to do. */
+export const safeguardLine = (h: SafeguardHit, stays = false) => safeguardFact(h, stays) + (h.outcome === 'stopped' && !h.grunt ? " Citadel won't retry it: reword the ask or pick another model, then send a message." : '');
 
 /** What an app's turn error says, for the person using it. */
 export const safeguardAppLine = (h: SafeguardHit) => `${who(h.category)} stopped this reply${on(h.model)}, and no other model took over. Try asking it another way.`;

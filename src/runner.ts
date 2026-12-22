@@ -671,7 +671,7 @@ export class Runner {
     };
   }
   /** Called when a turn fails (not when someone stops it), with the error shown in the chat and its event, if it has one. */
-  onTurnError: (ticketId: number, text: string, eventId?: number) => void = () => {};
+  onTurnError: (ticketId: number, text: string, eventId?: number, refused?: boolean) => void = () => {};
   /** A failed turn's retry failed too, or couldn't start (#2258): the server wakes the owner's Taskmaster with `text`. */
   onRetryFailed: (ticketId: number, text: string) => void = () => {};
   /** A running turn passed a spend stage (#723): push it to the usual people and the turn's person. */
@@ -3873,8 +3873,8 @@ export class Runner {
 
   /** One of Claude's safeguards stopped the turn (#2815), and the chat says so already: a person has to reword it, so it waits for them. */
   private refusedTurn(ticketId: number, line: string) {
-    if (this.store.getTicket(ticketId)?.state !== 'pending-deploy') this.setFailNote(ticketId, { state: 'blocked', note: "Stopped by Claude's safeguards: reword the ask" });
-    this.onTurnError(ticketId, line);
+    if (this.store.getTicket(ticketId)?.state !== 'pending-deploy') this.setFailNote(ticketId, { note: "Stopped by Claude's safeguards: reword the ask" });
+    this.onTurnError(ticketId, line, undefined, true);
   }
 
   /** A turn ended well: the failure note goes, unless something (the agent, a person) has replaced it since. */

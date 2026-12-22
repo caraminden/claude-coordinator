@@ -34,6 +34,7 @@ export function createProgress() {
     pendingCreates: /** @type {Map<unknown, unknown>} */ (new Map()), // tool_use_id -> TaskCreate input, until its result tells us the task id
     turnActions: 0,
     turnFailed: false, // the last turn ended in an error event (no init since)
+    turnRefused: false, // one of Claude's safeguards stopped the last turn (#2815)
     turnOk: false, // the last turn sent a successful result, so a later error (a deploy report) isn't its failure
     lastAction: /** @type {string | null} */ (null),
     planMoved: true, // the task list changed since the last turn ended; until it does, a step left underway isn't this turn's
@@ -508,6 +509,7 @@ export function applyEvent(p, kind, data, at = null) {
   // A turn that finished well wasn't failed by an error on the way (its MCP server not connecting).
   if (data.type === 'result') {
     p.turnOk = !data.is_error;
+    p.turnRefused = data.stop_reason === 'refusal';
     if (p.turnOk) p.turnFailed = false;
     p.planMoved = false;
     // A close is the end only once its turn is over: an open card refuses it, and the replay sees no results.
@@ -519,6 +521,7 @@ export function applyEvent(p, kind, data, at = null) {
 
   if (data.type === 'system' && data.subtype === 'init') {
     p.turnFailed = false;
+    p.turnRefused = false;
     p.turnOk = false;
     p.turnActions = 0;
     p.lastAction = null;
@@ -1104,6 +1107,7 @@ function stageWords(p, current, words) {
 export function progressLine(p, running, worked = false) {
   const { total, done, current } = stepInfo(p, running);
   // A finished plan from an earlier turn says nothing about a turn that is running now.
+  if (!running && p.turnRefused) return "Stopped by Claude's safeguards: see the line below";
   if (!running && p.turnFailed) return 'Last turn failed: see the error below';
   if (total && !(running && !current && done === total)) {
     const count = `${done} of ${total} done`;

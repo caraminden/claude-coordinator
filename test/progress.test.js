@@ -146,6 +146,15 @@ test('a turn that died says so, not the Done of a plan an earlier turn finished'
   assert.equal(progressLine(p, false), '');
 });
 
+test("a turn one of Claude's safeguards stopped reads as neither failed nor finished, until the next one starts (#2815)", () => {
+  const p = plan('cccccc');
+  applyEvent(p, 'claude', { type: 'system', subtype: 'init' });
+  applyEvent(p, 'claude', { type: 'result', subtype: 'success', is_error: true, stop_reason: 'refusal' });
+  assert.equal(progressLine(p, false, true), "Stopped by Claude's safeguards: see the line below");
+  applyEvent(p, 'claude', { type: 'system', subtype: 'init' });
+  assert.equal(progressLine(p, false), '');
+});
+
 test('an error after a turn finished well (a deploy warning) or during one that then finished is not a failed turn', () => {
   const p = plan('cccccc');
   applyEvent(p, 'claude', { type: 'system', subtype: 'init' });

@@ -102,7 +102,7 @@ import { makeMinion, type NewMinionSpec } from './src/new-minion.ts';
 import { createTicketDir, mainSync, projectDir, projectSharedDir, syncMain } from './src/workspace.ts';
 import { depsNote, installDeps, installsRunning, NPM_CACHE_CAP, npmCacheDir } from './src/worktree-deps.ts';
 import { ScheduledRuns } from './src/schedules.ts';
-import { kitSyncSchemes } from './src/scheme-pause.ts';
+import { endPauses, kitSyncSchemes } from './src/scheme-pause.ts';
 import { EffortRetros, TroubleRetros } from './src/effort-retros.ts';
 import { HeldStarts } from './src/held-starts.ts';
 import { curatorTarget } from './src/memory-curator.ts';
@@ -1596,6 +1596,14 @@ if (!BOOT_CHECK && !PREVIEW) every('fresh sessions', 60_000, () => runner.freshS
 // Waiting minions' prompt caches stay warm in working hours (#862, src/keepalive.ts).
 if (!BOOT_CHECK && !PREVIEW) every('keepalives', 60_000, () => runner.keepaliveSweep());
 if (!BOOT_CHECK && !PREVIEW) every('cold mail', 60_000, () => runner.coldSweep());
+// Pauses with an end date (#2803; Cara, 2026-12-21, picked "Optional end date").
+if (!BOOT_CHECK && !PREVIEW)
+  every('pause ends', 60_000, () => {
+    for (const projectId of endPauses(store, runner)) {
+      broadcast({ type: 'scheme_pause', projectId });
+      broadcast({ type: 'schedules', projectId });
+    }
+  });
 // Dismissed minions' build output (#336) and worktrees (#660): those dismissed before clearing on dismissal, or whose clearing
 // failed. Off the boot's hot path, then daily. A preview's rows point at the live worktrees, so never there.
 if (!BOOT_CHECK && !PREVIEW) {

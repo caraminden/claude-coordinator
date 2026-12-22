@@ -3,7 +3,8 @@
 // never flips a schedule or a minion, so Resume can't wake one that was paused or sealed before.
 import type { Store } from './db.ts';
 import { sleepKey } from './needs.ts';
-import { pacific } from './pacific.ts';
+import type { KitSyncState } from './kit-sync.ts';
+import { pacific, pacificDayStart, pacificStamp } from './pacific.ts';
 import type { CatchUp, SchemePause } from '../public/types/pause.d.ts';
 
 const PAUSE_PREFIX = 'scheme-pause:';
@@ -28,7 +29,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function catchUpLine(c: CatchUp): string {
   const n = c.messages.reduce((sum, m) => sum + m.count, 0);
   const held = [c.runs.length && `${plural(c.runs.length, 'schedule')} missed a run`, n && `${plural(n, 'message')} held`, c.cards.length && `${plural(c.cards.length, 'card')} waiting again`, c.resumes.length && `${plural(c.resumes.length, 'minion')} ready to carry on`, c.kit && 'a kit sync held'].filter(Boolean);
-  return `${c.by} resumed this scheme. ${c.pausedBy} paused it ${pacific(c.from)}. ${held.length ? `Meanwhile: ${held.join(', ')}.` : 'Nothing was held.'}`;
+  return `${c.by ? `${c.by} resumed this scheme` : 'The pause reached its end date, so this scheme runs again'}. ${c.pausedBy} paused it ${pacific(c.from)}. ${held.length ? `Meanwhile: ${held.join(', ')}.` : 'Nothing was held.'}`;
 }
 
 /** What the switch needs from the runner. */
@@ -40,20 +41,47 @@ export interface PauseRunner {
   releasePaused(): void;
 }
 
-/** Pause a scheme as `by`; false when it already is, so a second press keeps the first one's name and date. */
-export function pauseScheme(store: Store, runner: PauseRunner, projectId: number, by: string, now = Date.now()): boolean {
+/** The morning a pause until `day` ("2026-12-28") ends, 8 AM Pacific; null for no such day. shortcut: an hour off on the two clock-change days, and the page shows the real time. */
+export const pauseEnd = (day: string): number | null => {
+  const start = pacificDayStart(day);
+  return start === null ? null : start + 8 * 3_600_000;
+};
+
+const endsWords = (until?: number) => (until ? `It ends by itself ${pacificStamp(until)}.` : 'It has no end date: it lasts until a member presses Resume.');
+
+/** Pause a scheme as `by`, `until` a time if they picked one; false when it already is, so a second press keeps the first one's name and date. */
+export function pauseScheme(store: Store, runner: PauseRunner, projectId: number, by: string, now = Date.now(), until?: number): boolean {
   if (schemePause(store, projectId)) return false;
-  store.setSetting(pauseKey(projectId), { at: now, by } satisfies SchemePause);
+  store.setSetting(pauseKey(projectId), { at: now, by, ...(until ? { until } : {}) } satisfies SchemePause);
   const home = store.getOverlord(projectId);
-  if (home) runner.emit(home.id, 'note', { everyone: true, text: `${by} paused this scheme for everyone. Nothing starts here and nothing asks for anyone until a member presses Resume.` });
+  if (home) runner.emit(home.id, 'note', { everyone: true, text: `${by} paused this scheme for everyone. Nothing starts here and nothing asks for anyone until a member presses Resume.${until ? ` ${endsWords(until)}` : ''}` });
   return true;
 }
+
+/** Move a paused scheme's end date, or take it off (null). */
+export function setPauseEnd(store: Store, runner: PauseRunner, projectId: number, by: string, until: number | null) {
+  const pause = schemePause(store, projectId);
+  if (!pause || (pause.until ?? null) === until) return;
+  store.setSetting(pauseKey(projectId), { at: pause.at, by: pause.by, ...(until ? { until } : {}) } satisfies SchemePause);
+  const home = store.getOverlord(projectId);
+  if (home) runner.emit(home.id, 'note', { text: `${by} changed when this pause ends. ${endsWords(until ?? undefined)}` });
+}
+
+/** Resume every scheme whose pause reached its end date: which. Run every minute, so one that passed while the server was down ends at its next start. */
+export const endPauses = (store: Store, runner: PauseRunner, now = Date.now()): number[] =>
+  store
+    .listProjects()
+    .map((p) => p.id)
+    .filter((id) => (schemePause(store, id)?.until ?? Infinity) <= now && resumeScheme(store, runner, id, null, kitRoundAt(store), now));
+
+/** When the open kit sync round began, for a catch-up's `kit`. */
+export const kitRoundAt = (store: Settings) => store.getSetting<KitSyncState>('kit-sync')?.round?.at ?? null;
 
 /** How many held messages a chat's part of the catch-up quotes. */
 const QUOTED = 5;
 
-/** End a scheme's pause as `by`, post its catch-up in the Taskmaster's chat and start what was held; null when it wasn't paused. */
-export function resumeScheme(store: Store, runner: PauseRunner, projectId: number, by: string, kitAt: number | null, now = Date.now()): { event: number | null } | null {
+/** End a scheme's pause as `by` (null: its end date came), post its catch-up in the Taskmaster's chat and start what was held; null when it wasn't paused. */
+export function resumeScheme(store: Store, runner: PauseRunner, projectId: number, by: string | null, kitAt: number | null, now = Date.now()): { event: number | null } | null {
   const pause = schemePause(store, projectId);
   if (!pause) return null;
   const name = (id: number) => {

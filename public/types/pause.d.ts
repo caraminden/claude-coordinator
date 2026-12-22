@@ -1,9 +1,10 @@
 // What a scheme's pause keeps and its catch-up (#2803), for the server (src/scheme-pause.ts) and the page (public/scheme-pause.js).
 
-/** Who paused a scheme, and when (ms). */
+/** Who paused a scheme, and when (ms); `until`: when it ends by itself, if they picked a day. */
 export interface SchemePause {
   at: number;
   by: string;
+  until?: number;
 }
 
 /** A schedule whose slot passed during the pause: a repeating one waits for `next`, a one-off starts at it. */
@@ -28,7 +29,8 @@ export interface CatchUp {
   from: number;
   to: number;
   pausedBy: string;
-  by: string;
+  /** Who pressed Resume; null when the pause reached its end date. */
+  by: string | null;
   runs: MissedRun[];
   messages: HeldFor[];
   /** Cards that wait on people again, by the minion they are on; `at` is when each was asked. */

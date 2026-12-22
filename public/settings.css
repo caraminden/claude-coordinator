@@ -388,4 +388,13 @@ a.button.attn-act.secondary { background: transparent; color: var(--ink); border
 .pause-hero-text b { font-size: 1.1em; }
 .pause-hero-text span { color: var(--muted); font-size: 0.9em; }
 .pause-why { display: block; color: var(--muted); font-size: 0.9em; }
-@media (max-width: 800px) { .pause-hero > button { flex: 1 1 100%; } }
+.pause-end { display: flex; align-items: center; gap: 0.5rem; order: 1; margin: 0; font-size: 0.9em; }
+.pause-end:last-child { flex-basis: 100%; }
+.pause-end > input { width: 11rem; margin: 0; }
+.pause-end + button { order: 2; margin: 0; }
+@media (max-width: 800px) {
+  .pause-hero > button { flex: 1 1 100%; }
+  .pause-end { flex: 1 1 10rem; flex-direction: column; align-items: stretch; gap: 0.25rem; }
+  .pause-end > input { width: 100%; min-height: var(--control-h); }
+  .pause-hero > .pause-end + button { flex: none; align-self: flex-end; }
+}

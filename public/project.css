@@ -91,7 +91,7 @@ button.nav-item.add { width: 100%; text-align: left; background: none; border: 0
 .pause-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pause-bar-text .wide-only { color: var(--muted); }
 .pause-bar > button { flex: none; min-height: 0; padding-block: 0.2rem; }
-@media (max-width: 800px) { .scheme-is-paused { --banner-h: 3.5rem; } .pause-bar { height: 3rem; } .pause-bar > button { min-height: var(--control-h); } }
+@media (max-width: 800px) { .scheme-is-paused { --banner-h: 3.5rem; } .pause-bar { height: 3rem; } .pause-bar > button { min-height: var(--control-h); } .pause-until:not(:empty) { display: block; font-size: 0.9em; line-height: 1.2; } .pause-until > .dot { display: none; } }
 @media (display-mode: window-controls-overlay) {
   .scheme-is-paused { --banner-h: 2.5rem; }
   .pause-bar { top: 0; margin-right: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) - 0.5rem)); app-region: drag; }

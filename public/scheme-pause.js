@@ -1,7 +1,7 @@
 // Pause a scheme for everyone (#2803; Cara, 2026-12-21: "One Pause/Resume switch per scheme that holds its schedules, kit
 // syncs and cards, with a catch-up on resume"): its Settings page, the bar on every page of a paused scheme, the line under
 // it in the scheme list, and the catch-up card a resume leaves in the Taskmaster's chat. The server's half: src/scheme-pause.ts.
-import { api, h, icon, me, pacificDate, pacificStamp, view } from './base.js';
+import { api, h, icon, me, pacificDate, pacificIso, pacificStamp, view } from './base.js';
 import { redrawHidden, refreshSchemes } from './hidden.js';
 import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { settingsTabs, settingsTitle } from './settings.js';
@@ -21,8 +21,19 @@ export const pausedScheme = (projectId) => (projectId == null ? null : (listed(p
 /** How long, in one unit: "18 days", "3 hours", "5 minutes". @param {number} ms */
 const lasted = (ms) => (ms >= DAY ? plural(Math.floor(ms / DAY), 'day') : ms >= 3_600_000 ? plural(Math.floor(ms / 3_600_000), 'hour') : plural(Math.max(1, Math.floor(ms / 60_000)), 'minute'));
 
-/** Pause or resume a scheme: it shows at once everywhere here; a resume then opens on its catch-up. @param {Pick<SchemeListed, 'id' | 'name'>} p @param {boolean} on */
-function setPaused(p, on) {
+/** "Paused by Cara, Dec 21". @param {NonNullable<SchemeListed['paused']>} pause */
+const pausedBy = (pause) => `Paused by ${pause.by}, ${pacificDate(pause.at)}`;
+/** " · until Dec 28", when it has an end date. @param {NonNullable<SchemeListed['paused']>} pause */
+const untilWords = (pause) => (pause.until ? ` · until ${pacificDate(pause.until)}` : '');
+/** About when a pause until `day` ends, for the page until the server's own answer. @param {string} day */
+const endOf = (day) => Date.parse(`${day}T16:00:00Z`);
+
+/**
+ * Pause a scheme (`until` a day, if one is picked), move a pause's end (`until` a day, or null for none), or resume it: it
+ * shows at once everywhere here; a resume then opens on its catch-up.
+ * @param {Pick<SchemeListed, 'id' | 'name'>} p @param {boolean} on @param {string | null} [until]
+ */
+function setPaused(p, on, until) {
   const before = pausedScheme(p.id);
   /** @param {SchemeListed['paused']} to */
   const show = (to) => {
@@ -32,10 +43,10 @@ function setPaused(p, on) {
   };
   optimistic({
     sets: `scheme-paused:${p.id}`,
-    apply: () => show(on ? { at: Date.now(), by: me ?? '' } : null),
-    send: () => api(`api/projects/${p.id}/pause`, { method: 'PUT', body: { paused: on } }),
+    apply: () => show(on ? { at: before?.at ?? Date.now(), by: before?.by ?? me ?? '', ...(until ? { until: endOf(until) } : {}) } : null),
+    send: () => api(`api/projects/${p.id}/pause`, { method: 'PUT', body: { paused: on, until } }),
     undo: () => show(before),
-    label: `${on ? 'pause' : 'resume'} ${p.name}`,
+    label: before && on ? `change when ${p.name}'s pause ends` : `${on ? 'pause' : 'resume'} ${p.name}`,
   }).then(
     (/** @type {{ event: number | null }} */ { event }) => {
       refreshSchemes();
@@ -48,7 +59,7 @@ function setPaused(p, on) {
 const resumeButton = (/** @type {Pick<SchemeListed, 'id' | 'name'>} */ p, /** @type {string} */ cls) => h('button', { type: 'button', class: cls, title: `Start ${p.name} again for everyone, and see what it missed`, onclick: () => setPaused(p, false) }, 'Resume');
 
 /** The line under a paused scheme in the scheme list, or null. @param {SchemeListed} p */
-export const pausedLine = (p) => p.paused && h('div', { class: 'scheme-paused' }, icon('pause'), h('span', { title: pacificStamp(p.paused.at) }, `Paused by ${p.paused.by}, ${pacificDate(p.paused.at)}`), resumeButton(p, 'scheme-hide'));
+export const pausedLine = (p) => p.paused && h('div', { class: 'scheme-paused' }, icon('pause'), h('span', { title: pausedBy(p.paused) + untilWords(p.paused) }, pausedBy(p.paused) + untilWords(p.paused)), resumeButton(p, 'scheme-hide'));
 
 /** Some pages (Skills, Jobs, Chains) redraw their whole panel, bar and all: this puts it back before the next frame. */
 const redrawn = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => !document.querySelector('#app > .split > section > .pause-bar') && paintPauseBar());
@@ -65,7 +76,13 @@ export function paintPauseBar() {
   section.classList.toggle('scheme-is-paused', !!pause);
   if (p && pause)
     section.prepend(
-      h('div', { class: 'pause-bar', role: 'status' }, icon('pause'), h('span', { class: 'pause-bar-text', title: pacificStamp(pause.at) }, h('b', {}, `Paused by ${pause.by}, ${pacificDate(pause.at)}`), h('span', { class: 'wide-only' }, ' · nothing starts by itself here')), resumeButton(p, 'secondary small')),
+      h(
+        'div',
+        { class: 'pause-bar', role: 'status' },
+        icon('pause'),
+        h('span', { class: 'pause-bar-text', title: pacificStamp(pause.at) }, h('b', {}, pausedBy(pause)), h('span', { class: 'pause-until' }, pause.until ? [h('span', { class: 'dot' }, ' · '), `until ${pacificDate(pause.until)}`] : null), h('span', { class: 'wide-only' }, ' · nothing starts by itself here')),
+        resumeButton(p, 'secondary small'),
+      ),
     );
   if (pause) redrawn?.observe(section, { childList: true });
 }
@@ -90,8 +107,10 @@ export function pausePage() {
   const body = h('div', { class: 'pause-page', id: 'pause-page' });
   /** @type {{ paused: number, next_run_at: number | null }[] | null} */
   let schedules = null;
+  const end = /** @type {HTMLInputElement} */ (h('input', { type: 'date', min: pacificIso(Date.now() + DAY), title: 'It ends at 8 AM Pacific that day', onchange: () => pausedScheme(project.id) && end.value && setPaused(project, true, end.value) }));
   const draw = () => {
     const pause = pausedScheme(project.id);
+    if (pause) end.value = pause.until ? pacificIso(pause.until) : '';
     const live = schedules?.filter((s) => !s.paused);
     const missed = pause ? (live?.filter((s) => s.next_run_at != null && s.next_run_at < Date.now()).length ?? 0) : 0;
     body.replaceChildren(
@@ -102,10 +121,20 @@ export function pausePage() {
         h(
           'div',
           { class: 'pause-hero-text' },
-          h('b', {}, pause ? `Paused by ${pause.by}, ${pacificDate(pause.at)}` : `${project.name} is running`),
-          h('span', {}, pause ? 'Nothing starts by itself here until someone presses Resume.' : 'Pausing stops everything that starts by itself here, for everyone, until someone presses Resume.'),
+          h('b', {}, pause ? pausedBy(pause) : `${project.name} is running`),
+          h(
+            'span',
+            {},
+            pause?.until
+              ? `It all starts again ${pacificStamp(pause.until)}, whether or not anyone is there, or sooner if someone presses Resume.`
+              : pause
+                ? 'Nothing starts by itself here until someone presses Resume.'
+                : 'Pausing stops everything that starts by itself here, for everyone, until someone presses Resume.',
+          ),
         ),
-        pause ? resumeButton(project, 'cui-btn cui-primary') : h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: () => setPaused(project, true) }, 'Pause scheme'),
+        pause ? resumeButton(project, 'cui-btn cui-primary') : h('button', { type: 'button', class: 'cui-btn cui-primary', onclick: () => setPaused(project, true, end.value || undefined) }, 'Pause scheme'),
+        h('label', { class: 'pause-end' }, h('span', {}, pause ? 'Ends by itself on' : 'End by itself on (optional)'), end),
+        pause?.until ? h('button', { type: 'button', class: 'secondary small', onclick: () => setPaused(project, true, null) }, 'No end date') : null,
       ),
       // A replaceChildren writes null as text, so the tiles come as a list.
       ...(pause && live ? [statTiles([lasted(Date.now() - pause.at), 'paused so far', 'held'], [String(live.length), `${live.length === 1 ? 'schedule' : 'schedules'} held`, 'held'], [String(missed), `${missed === 1 ? 'schedule' : 'schedules'} missed a run`, missed ? 'waiting' : 'done'])] : []),
@@ -198,7 +227,7 @@ export function catchUpCard(eventId, c) {
   return h(
     'div',
     { class: 'recap catchup' },
-    h('div', { class: 'recap-head' }, h('b', {}, 'While this scheme was paused'), h('span', { class: 'muted' }, `${lasted(c.to - c.from)} · ${c.pausedBy} paused it ${pacificStamp(c.from)}, ${c.by} resumed it ${pacificStamp(c.to)}`)),
+    h('div', { class: 'recap-head' }, h('b', {}, 'While this scheme was paused'), h('span', { class: 'muted' }, `${lasted(c.to - c.from)} · ${c.pausedBy} paused it ${pacificStamp(c.from)}, ${c.by ? `${c.by} resumed it` : 'it ended by itself'} ${pacificStamp(c.to)}`)),
     nothing
       ? emptyCard('Nothing was held', 'No run came due and nobody wrote, so it carries on where it was.')
       : statTiles(

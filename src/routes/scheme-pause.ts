@@ -1,20 +1,23 @@
 // The scheme-wide pause (#2803): its switch, and running a schedule the pause made miss its slot.
 import { HttpError, json, readJson, type Route } from '../http.ts';
-import type { KitSyncState } from '../kit-sync.ts';
-import { pauseScheme, resumeScheme, schemePause } from '../scheme-pause.ts';
+import { kitRoundAt, pauseEnd, pauseScheme, resumeScheme, schemePause, setPauseEnd } from '../scheme-pause.ts';
 
 export const schemePauseRoutes: Route[] = [
   {
     // Pause a scheme for everyone, or resume it: any member's to press. `event`: the catch-up a resume posted in the Taskmaster's chat.
+    // `until`: the day a pause ends by itself ("2026-12-28"), null for none; on a scheme already paused it only moves that.
     method: 'PUT',
     path: '/api/projects/:project/pause',
     who: ['person'],
     async handler({ req, res, app, session, project }) {
-      const { paused } = await readJson(req);
+      const { paused, until } = await readJson(req);
       if (typeof paused !== 'boolean') throw new HttpError(400, 'paused must be true or false');
+      const end = until == null ? null : typeof until === 'string' ? pauseEnd(until) : NaN;
+      if (paused && until != null && !(end! > Date.now())) throw new HttpError(400, 'Pick a day after today for the pause to end');
       const { store, runner } = app;
-      const kitAt = store.getSetting<KitSyncState>('kit-sync')?.round?.at ?? null;
-      const event = paused ? (pauseScheme(store, runner, project.id, session.name), null) : (resumeScheme(store, runner, project.id, session.name, kitAt)?.event ?? null);
+      let event: number | null = null;
+      if (!paused) event = resumeScheme(store, runner, project.id, session.name, kitRoundAt(store))?.event ?? null;
+      else if (!pauseScheme(store, runner, project.id, session.name, Date.now(), end ?? undefined) && until !== undefined) setPauseEnd(store, runner, project.id, session.name, end);
       app.broadcast({ type: 'scheme_pause', projectId: project.id });
       app.broadcast({ type: 'schedules', projectId: project.id });
       return json(res, 200, { paused: schemePause(store, project.id), event });

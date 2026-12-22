@@ -9,9 +9,10 @@ import { APP_NAME } from '../src/appname.ts';
 import { Store } from '../src/db.ts';
 import { inboxItems } from '../src/inbox.ts';
 import { startHoldKey } from '../src/minion-budget.ts';
+import { pacificStamp } from '../src/pacific.ts';
 import { Runner } from '../src/runner.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
-import { kitSyncSchemes, ONE_OFF_GAP_MS, pauseScheme, resumeScheme, schemePause } from '../src/scheme-pause.ts';
+import { endPauses, kitSyncSchemes, ONE_OFF_GAP_MS, pauseEnd, pauseScheme, resumeScheme, schemePause, setPauseEnd } from '../src/scheme-pause.ts';
 import type { CatchUp } from '../public/types/pause.d.ts';
 import { bootServer, fakeClaude, jsonLines, lines, tempRoot, testPins, until, withoutTurnNote } from './helpers.ts';
 import { json } from './typed.ts';
@@ -245,15 +246,20 @@ test('the switch and Run now over HTTP: the list says who paused it, and Run now
   store.db.close();
   const srv = await bootServer({ root: home });
   t.after(() => srv.stop());
-  const pause = (paused: unknown) => srv.call(`/api/projects/${p.id}/pause`, { paused }, 'PUT');
+  const pause = (paused: unknown, until?: unknown) => srv.call(`/api/projects/${p.id}/pause`, { paused, until }, 'PUT');
   const run = (id: number) => srv.call(`/api/schedules/${id}/run`, {}, 'POST');
-  const listed = async () => (await json<{ id: number; paused: { at: number; by: string } | null }[]>(await fetch(`${srv.base}/api/projects`, { headers: { Cookie: srv.cookie } }))).find((x) => x.id === p.id)!.paused;
+  const listed = async () => (await json<{ id: number; paused: { at: number; by: string; until?: number } | null }[]>(await fetch(`${srv.base}/api/projects`, { headers: { Cookie: srv.cookie } }))).find((x) => x.id === p.id)!.paused;
 
   assert.equal((await pause('yes')).status, 400);
   assert.equal(await listed(), null);
   assert.equal((await pause(true)).status, 200);
   assert.equal((await listed())!.by, 'Cara');
   assert.equal((await run(live.id)).status, 409, 'not while the scheme is paused');
+  for (const bad of ['2020-01-01', 'soon', 5]) assert.equal((await pause(true, bad)).status, 400, `${bad} is no end date`);
+  assert.equal((await pause(true, '2099-12-28')).status, 200);
+  assert.ok(Math.abs((await listed())!.until! - Date.UTC(2099, 11, 28, 16)) < 24 * HOUR, 'that day, in the zone the test gave the server');
+  assert.equal((await pause(true, null)).status, 200);
+  assert.equal((await listed())!.until, undefined);
   const back = await pause(false);
   assert.equal(back.status, 200);
   assert.equal(await listed(), null);
@@ -373,4 +379,35 @@ test('a Deliver that is refused leaves the message for Resume, and a finished mi
   await store.markSeen('Alex', a);
   assert.equal(runner.closeIfSeen(a, 'Alex'), false);
   assert.equal(queue(a).paused?.length, 1);
+});
+
+test('a pause with an end date ends by itself that morning, and one without waits for Resume', () => {
+  const { store, runner, project, notes } = scheme();
+  const other = scheme();
+  const t0 = Date.now();
+  const end = t0 + 5 * 24 * HOUR;
+  pauseScheme(store, runner, project.id, 'Alex', t0, end);
+  assert.match(notes().at(-1)!.text, /It ends by itself /);
+  assert.equal(pauseScheme(store, runner, project.id, 'Josh', t0 + 1, end + HOUR), false);
+  assert.deepEqual(schemePause(store, project.id), { at: t0, by: 'Alex', until: end }, "a second press doesn't move it");
+  assert.deepEqual(endPauses(store, runner, end - 1), []);
+
+  setPauseEnd(store, runner, project.id, 'Josh', null);
+  assert.deepEqual(schemePause(store, project.id), { at: t0, by: 'Alex' });
+  assert.match(notes().at(-1)!.text, /Josh changed when this pause ends\. It has no end date/);
+  assert.deepEqual(endPauses(store, runner, end + HOUR), [], 'only Resume ends it now');
+
+  setPauseEnd(store, runner, project.id, 'Josh', end);
+  pauseScheme(other.store, other.runner, other.project.id, 'Alex', t0);
+  assert.deepEqual(endPauses(store, runner, end + HOUR), [project.id], 'late, as after a server that was down');
+  assert.equal(schemePause(store, project.id), null);
+  assert.equal(notes().at(-1)!.catchup!.by, null);
+  assert.match(notes().at(-1)!.text, /^The pause reached its end date, so this scheme runs again\. Alex paused it/);
+  assert.deepEqual(endPauses(store, runner, end + 2 * HOUR), [], 'once');
+  assert.deepEqual(endPauses(other.store, other.runner, end + HOUR), []);
+});
+
+test('an end date is a real day, and ends at 8 AM there', () => {
+  assert.equal(pacificStamp(pauseEnd('2026-12-28')!), 'Dec 28, 8:00 AM PST');
+  assert.deepEqual([pauseEnd('2026-02-31'), pauseEnd('soon')], [null, null]);
 });

@@ -14,6 +14,7 @@ export interface GreenRun {
   status: string;
   conclusion: string | null;
   created_at: string;
+  head_branch?: string | null;
   /** Its workflow file, as ci_quiet lists it. */
   file: string;
 }

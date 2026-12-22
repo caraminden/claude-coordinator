@@ -183,7 +183,7 @@ async function fireNow(app: App, ticket: Ticket, armed: Armed, started: string, 
   const ship = () => shipPrepared(app, ticket, armed, { since: armed.event, what: 'you armed it', person: armed.person, by, still: wrote });
   try {
     let why = await ship();
-    const toLane = armed.when !== 'lane' && why !== null && typeof why !== 'string' && mine();
+    const toLane = armed.when !== 'lane' && why !== null && typeof why !== 'string' && 'lane' in why && mine();
     if (toLane && (holdsLane(app.store.claims, ticket) || takeFreeLane(app, ticket))) why = await ship();
     if (why === null) app.runner.emit(ticketId, 'note', { text: started });
     else if (typeof why === 'string') failed(why);
@@ -215,7 +215,7 @@ export function holdHandoff(app: App, ticket: Ticket, body: Record<string, unkno
   if (!hold) return null;
   if (!h.head) throw new HttpError(409, "Not handed off: git couldn't read your worktree's commit");
   armForHold(app, ticket, { args: body, head: h.head, person: null }, hold, { kind: 'minion' });
-  return `Armed, not started. High-risk ships wait in this scheme now. ${holdLine(hold)} The server ships yours then, with no turn of yours and no go needed. End your turn now and don't hand off again. If something rules the ship out then (someone wrote to you, a turn of yours runs, your branch moved, or a check refuses), you are woken with why.`;
+  return `Armed, not started. High-risk ships wait in this scheme now. ${holdLine(hold)} The server ships yours then, with no turn of yours and no go needed. Only if it is itself the fix for that trouble, hand it off again with outage: true and it goes now. Otherwise end your turn now and don't hand off again. If something rules the ship out then (someone wrote to you, a turn of yours runs, your branch moved, or a check refuses), you are woken with why.`;
 }
 
 /** The ships a scheme's hold keeps, in the order they were handed off. */
@@ -254,6 +254,7 @@ export async function checkHolds(app: App) {
   if (!app.shipHolds || looking) return;
   looking = true;
   try {
+    app.shipHolds.switchOver();
     for (const p of app.store.listProjects()) {
       const hold = p.go_from === 'auto' ? app.shipHolds.check(p.id) : null;
       for (const { ticket, armed } of heldShips(app, p.id)) {

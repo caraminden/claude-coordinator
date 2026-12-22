@@ -1,5 +1,6 @@
 // The MCP tools for shipping and CI (hand_off_land, wakes, the ship line, runners, CI files, ship lessons): definitions and handlers. mcp.ts keeps the tool lists and their order.
 import { join } from 'node:path';
+import { RISK_KINDS } from '../public/shipping.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
 import { thrown } from './thrown.ts';
@@ -324,9 +325,9 @@ export const HAND_OFF_LAND = () => ({
     properties: {
       summary: { type: 'string', maxLength: 300, description: 'What ships, in one line' },
       learned: { type: 'string', maxLength: 1000, description: 'Always pass it: up to three lines on what your brief or docs missed or fought you; "nothing" is fine' },
-      risk: { type: 'string', enum: ['low', 'medium', 'high'], description: "The self-review's label. Left out, it ships as high and needs go" },
-      risk_reason: { type: 'string', maxLength: 300, description: 'One line: why, plus what you chose not to fix' },
-      risk_kind: { type: 'string', description: 'High risk: its kind (self-review)' },
+      risk: { type: 'string', enum: ['low', 'medium', 'high'], description: "The self-review's label; left out: high, needs go" },
+      risk_reason: { type: 'string', maxLength: 300, description: 'Why, plus what you chose not to fix' },
+      risk_kind: { type: 'string', enum: Object.keys(RISK_KINDS), description: 'When high' },
       go: { type: 'string', maxLength: 200, description: 'At or above your go threshold, or with no risk: who gave the go and when, e.g. "Cara, 3:05 PM PST"' },
       fix_proof: { type: 'object', description: "A proven bug fix's proof, instead of go: {test, red_on, red_output, review} (self-review)" },
       stay_open: { type: 'boolean', description: 'Only for more pieces of your brief. Not to delete handoffs (they move on close) or tell a minion (relay_when_live, first)' },

@@ -600,7 +600,7 @@ export class CiHealth {
     const branch = (await this.read(`repos/${slug}`, as))?.default_branch ?? 'main';
     this.deps.green?.(
       p,
-      runs.filter((r) => !quietWorkflow(p, r)).map((r) => ({ head_sha: r.head_sha, workflow_id: r.workflow_id, status: r.status, conclusion: r.conclusion, created_at: r.created_at, file: workflowFile(r) })),
+      runs.filter((r) => !quietWorkflow(p, r)).map((r) => ({ head_sha: r.head_sha, head_branch: r.head_branch, workflow_id: r.workflow_id, status: r.status, conclusion: r.conclusion, created_at: r.created_at, file: workflowFile(r) })),
       branch,
     );
     const onMain = new Map<number, Run[]>();

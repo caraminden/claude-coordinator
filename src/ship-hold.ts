@@ -3,17 +3,18 @@
 // pipeline cleans up and tests are all happy and passing"). A scheme whose go threshold is `auto` (GO_FROM in
 // public/shipping.js) ships a high-risk change with no card, but for the kinds that always ask (asksAnyway). While ships or
 // main are in trouble its high-risk ships wait, armed (src/armed-handoff.ts, when 'healthy'), and go by themselves after.
-import { ALWAYS_ASKS } from '../public/shipping.js';
+import { ALWAYS_ASKS, RISK_KINDS } from '../public/shipping.js';
 import type { RedMark } from './ci-problems.ts';
 import type { Store, Ticket } from './db.ts';
 import { ciReadKey, SWITCHED_KEY } from './db-keys.ts';
 import { gitOut } from './git.ts';
 import type { App } from './http.ts';
 import type { Handoff } from './land.ts';
-import { LastGreen } from './last-green.ts';
+import { type GreenRun, LastGreen } from './last-green.ts';
 import { pacificClock, pacificDay, pacificStamp } from './pacific.ts';
 import { defaultBranch } from './release-targets.ts';
-import type { RedFix } from './urgent-fixes.ts';
+import { pipelineChanges } from './ship-lane.ts';
+import { ownRestartFailed, type RedFix, restartFailed } from './urgent-fixes.ts';
 
 const MIN = 60_000;
 /** Main red this long starts a hold. Over Nov 22 to Dec 21 the triggers would have held Citadel's ships 4% of the time. */
@@ -22,18 +23,10 @@ export const RED_HOLD_MS = 30 * MIN;
 export const CLEAN_MS = 20 * MIN;
 /** GitHub unread this long (four polls of CI health) counts as trouble: nobody can say main is green. */
 export const UNREAD_MS = 20 * MIN;
-/** Readings still up a day after the deploy are the new normal: the watch's own last check is then too. */
+/** Readings still up a day after the deploy are the new normal: the watch's own last check is then too. The hold's line says so. */
 export const WORSE_MAX_MS = 24 * 60 * MIN;
-
-/** What a high-risk change is, as its self-review names it (hand_off_land's risk_kind); a string: it always asks, as that. */
-export const RISK_KINDS = {
-  data: 'it deletes or moves saved data',
-  ship: 'it changes the ship, deploy or restart code',
-  signin: 'it changes sign-in',
-  access: 'it changes who can see what, or whose login a turn runs on',
-  guards: 'it changes the tripwire or the push guards',
-  other: null,
-} as const;
+/** The one-time move to `auto` waits this long after boot: a deploy that fails its health check is rolled back by then, and older code reads `auto` as "nothing needs a go". */
+export const SETTLED_MS = 10 * MIN;
 
 /** On the shipped line of a high-risk change nobody was asked about; its hand-off is known by it too (land.ts keeps `reason`). */
 export const AUTO_LINE = 'Shipped by itself: nobody was asked';
@@ -49,8 +42,15 @@ export interface Hold {
 
 /** Trouble CI health doesn't keep: deploys that failed, by target, and a rise the post-deploy watch confirmed. */
 interface Trouble {
-  deploys?: Record<string, { at: number; ticket: number | null }>;
+  deploys?: Record<string, { at: number; tickets: number[] }>;
   worse?: Worse;
+}
+/** What a scheme's runs say of its test suite, kept at each read of CI health. */
+interface Suite {
+  /** The workflows its ship branches (land/...) run: its tests. None seen yet: every workflow counts as one. */
+  files: string[];
+  /** The suite is still running on main's newest commit. */
+  going: boolean;
 }
 /** A confirmed rise: the deploy it followed (`at`), the readings, and the minions woken on it. */
 export interface Worse {
@@ -60,6 +60,7 @@ export interface Worse {
 }
 
 const holdKey = (projectId: number) => `ship-hold:${projectId}`;
+const suiteKey = (projectId: number) => `ship-suite:${projectId}`;
 const troubleKey = (projectId: number) => `ship-trouble:${projectId}`;
 
 /** "Held since 6:40 PM PST: tests are red on main. Ends when they pass." */
@@ -103,12 +104,22 @@ export class ShipHolds {
     const t = this.trouble(projectId);
     const { [name]: had, ...rest } = t.deploys ?? {};
     if (ok && !had) return;
-    this.d.store.setSetting(troubleKey(projectId), { ...t, deploys: ok ? rest : { ...rest, [name]: { at: had?.at ?? this.now(), ticket } } } satisfies Trouble);
+    this.d.store.setSetting(troubleKey(projectId), { ...t, deploys: ok ? rest : { ...rest, [name]: { at: had?.at ?? this.now(), tickets: [...new Set([...(had?.tickets ?? []), ...(ticket === null ? [] : [ticket])])] } } } satisfies Trouble);
   }
 
-  /** tools/deploy.sh's report on this server: a restart that worked clears its failure; "Nothing to deploy" says nothing of it. */
+  /** tools/deploy.sh's report on this server, once per minion in the restart: one that came up clears the failure; a report with no restart says nothing of it. */
   deployReported(projectId: number, name: string, ticket: number, ok: boolean, text: string) {
-    if (!ok || text.startsWith('Deployed ')) this.deployEnded(projectId, name, ok, ticket);
+    if (ok ? /^Deployed \S+: the server restarted/.test(text) : restartFailed(text)) this.deployEnded(projectId, name, ok, ownRestartFailed(text) ? ticket : null);
+  }
+
+  /** CI health read the scheme's runs, newest first; `tip` is main's newest commit. */
+  sawRuns(projectId: number, tip: string | null, runs: GreenRun[]) {
+    const { store } = this.d;
+    const had = store.getSetting<Suite>(suiteKey(projectId));
+    const files = [...new Set([...(had?.files ?? []), ...runs.filter((r) => r.head_branch?.startsWith('land/')).map((r) => r.file)])];
+    const watch = store.getProject(projectId)?.ci_watch ?? '';
+    const going = runs.some((r) => r.head_sha === tip && r.status !== 'completed' && inSuite(files, watch, r.file));
+    if (had?.going !== going || had.files.length !== files.length) store.setSetting(suiteKey(projectId), { files, going } satisfies Suite);
   }
 
   /** The post-deploy watch confirmed a rise: its readings name a file the deploy touched, or it held over a second window. */
@@ -124,7 +135,7 @@ export class ShipHolds {
   /** Whether this minion's change is the way out of the trouble, so its ship goes through the hold. */
   fixing(projectId: number, ticketId: number): boolean {
     const t = this.trouble(projectId);
-    return !!t.worse?.tickets.includes(ticketId) || Object.values(t.deploys ?? {}).some((x) => x.ticket === ticketId) || this.d.redFixes().some((r) => r.project === projectId && r.ticket === ticketId);
+    return !!t.worse?.tickets.includes(ticketId) || Object.values(t.deploys ?? {}).some((x) => x.tickets.includes(ticketId)) || this.d.redFixes().some((r) => r.project === projectId && r.ticket === ticketId);
   }
 
   /** What holds the scheme's ships now. `held`: it is on hold already, so it ends only on green tests and a deploy that has run clean. */
@@ -132,8 +143,9 @@ export class ShipHolds {
     const { store } = this.d;
     const now = this.now();
     const marks = Object.values(store.getSetting<Record<string, RedMark>>(`ci-health:red:${projectId}`) ?? {});
-    // A flake proof's red is its own change's, dispatched for it, not main's tests.
-    const reds = [...marks.filter((m) => m.file !== 'flake-proof.yml').map((m) => m.told ?? Date.parse(m.at)), ...this.d.fastReds(projectId).map((r) => r.at)];
+    const suite = store.getSetting<Suite>(suiteKey(projectId));
+    const watch = store.getProject(projectId)?.ci_watch ?? '';
+    const reds = [...marks.filter((m) => inSuite(suite?.files ?? [], watch, m.file)).map((m) => m.told ?? Date.parse(m.at)), ...this.d.fastReds(projectId).map((r) => r.at)];
     if (reds.some((at) => held || now - at >= RED_HOLD_MS)) return { why: 'tests are red on main', ends: 'when they pass' };
     const t = this.trouble(projectId);
     const failed = Object.keys(t.deploys ?? {});
@@ -144,10 +156,12 @@ export class ShipHolds {
     if (t.worse && server && now - t.worse.at < WORSE_MAX_MS) {
       const settling = now - server.newest < CLEAN_MS;
       const worse = settling ? t.worse.names : server.worse(t.worse.at, t.worse.names);
-      if (worse.length) return { why: `${worse.join(' and ')} went up after a deploy`, ends: 'when they are back down' };
+      if (worse.length) return { why: `${worse.join(' and ')} went up after a deploy`, ends: `when they are back down, or ${pacificStamp(t.worse.at + WORSE_MAX_MS)} at the latest` };
     }
     if (t.worse) store.setSetting(troubleKey(projectId), { deploys: t.deploys } satisfies Trouble);
-    if (now - Math.max(store.getSetting<number>(ciReadKey(projectId)) ?? 0, this.d.bootAt) >= UNREAD_MS) return { why: "GitHub can't be read, so nobody can say main's tests pass", ends: 'when it can' };
+    // A server just started hasn't read GitHub yet: that starts no hold, but it ends none either.
+    if (now - Math.max(store.getSetting<number>(ciReadKey(projectId)) ?? 0, held ? 0 : this.d.bootAt) >= UNREAD_MS) return { why: "GitHub can't be read, so nobody can say main's tests pass", ends: 'when it can' };
+    if (held && suite?.going) return { why: "main's newest commit is still being tested", ends: 'when its tests pass' };
     if (held && server && now - server.newest < CLEAN_MS) return { why: 'the trouble is fixed, and the newest deploy is proving itself', ends: `at ${pacificClock(server.newest + CLEAN_MS)} if it runs clean` };
     return null;
   }
@@ -156,7 +170,8 @@ export class ShipHolds {
   check(projectId: number): Hold | null {
     const { store } = this.d;
     const had = store.getSetting<Hold>(holdKey(projectId));
-    const cause = this.cause(projectId, !!had);
+    // With no green run on record its high-risk ships ask anyway (asksAnyway).
+    const cause = new LastGreen(store).get(projectId) ? this.cause(projectId, !!had) : null;
     if (!cause) {
       if (had) {
         store.deleteSetting(holdKey(projectId));
@@ -168,7 +183,11 @@ export class ShipHolds {
     if (had && had.why === hold.why && had.ends === hold.ends) return had;
     store.setSetting(holdKey(projectId), hold);
     this.d.changed(projectId);
-    if (!had) this.d.tell(projectId, `(nothing to do) High-risk ships wait. ${holdLine(hold, this.now())} Low and medium ones ship as usual, and so does a fix for the trouble. Held ships go by themselves after, in order; a person can press Ship now on the Releases page.`);
+    if (!had)
+      this.d.tell(
+        projectId,
+        `(nothing to do) High-risk ships wait. ${holdLine(hold, this.now())} Low and medium ones ship as usual, and so does a fix for the trouble (hand_off_land's outage: true when the server doesn't know it is one). Held ships go by themselves after, in order; a person can press Ship now on the Releases page.`,
+      );
     return hold;
   }
 
@@ -180,19 +199,23 @@ export class ShipHolds {
     return hold ? { state: 'held', line: holdLine(hold, this.now()) } : { state: 'healthy', line: 'Healthy: tests pass on main and deploys work.' };
   }
 
-  /** Once: each scheme shipByItself moved hears what changed. */
-  tellSwitched() {
+  /** Once, when the release that brings it has settled: every scheme that asked on high risk moves to `auto`, and hears what changed. */
+  switchOver() {
     const { store } = this.d;
-    for (const id of store.getSetting<number[]>(SWITCHED_KEY) ?? []) {
+    if (this.now() - this.d.bootAt < SETTLED_MS || store.getSetting(SWITCHED_KEY)) return;
+    for (const id of store.shipByItself()) {
       const asking = this.view(id)?.state === 'asking' ? ' This scheme has no passing test run on main on record, so it keeps asking until its first one.' : '';
       this.d.tell(
         id,
         `(nothing to do) High-risk changes here now ship by themselves while tests pass on main and deploys work (Cara, 2026-12-22, for every scheme that asked on high risk). They wait while either is in trouble, and go once it clears. ${ALWAYS_ASKS} always ask.${asking} A member can switch back under Orders, Minion rules, "A person's go".`,
       );
     }
-    store.deleteSetting(SWITCHED_KEY);
+    store.setSetting(SWITCHED_KEY, this.now());
   }
 }
+
+/** Whether a workflow file is one of the scheme's tests: its ship branches run it, or its members said to watch it (ci_watch). A flake proof is its own change's. */
+const inSuite = (files: string[], watch: string, file: string | undefined) => file !== 'flake-proof.yml' && (!files.length || !file || files.includes(file) || watch.split('\n').some((w) => w.trim() === file));
 
 /** The paths of CLAUDE.md's "High risk by file" line, up to its first full stop (what follows is judged by what it does); a folder ends in /. */
 export function riskFiles(claudeMd: string): string[] {
@@ -206,6 +229,9 @@ export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promi
   if (typeof kind !== 'string' || !Object.hasOwn(RISK_KINDS, kind)) return `it doesn't say what kind of risk it is (risk_kind: ${Object.keys(RISK_KINDS).join(', ')})`;
   const always = RISK_KINDS[kind as keyof typeof RISK_KINDS];
   if (always) return always;
+  // The ship scripts ask in every scheme, so a held ship never sits on the pipeline lane.
+  const pipeline = await pipelineChanges(ticket.cwd!);
+  if (pipeline?.length) return `it changes ${pipeline[0]}, part of how changes ship`;
   // Another scheme's list names app code Cara didn't ask to always wait.
   if (!app.shipHolds.ownCode(ticket.project_id)) return null;
   // Main's own list, so a branch can't take a file off it.
@@ -213,6 +239,7 @@ export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promi
   const files = await gitOut(['diff', '--name-only', '--no-renames', `${main}...HEAD`], ticket.cwd!);
   if (files === null) return "git couldn't read which files it changes";
   const listed = riskFiles((await gitOut(['show', `${main}:CLAUDE.md`], ticket.cwd!)) ?? '');
+  if (!listed.length) return 'main\'s CLAUDE.md has no "High risk by file" list to check it against';
   const hit = files.split('\n').find((f) => listed.some((p) => (p.endsWith('/') ? f.startsWith(p) : f === p)));
   return hit ? `it changes ${hit}, which CLAUDE.md lists as high risk by file` : null;
 }

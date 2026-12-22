@@ -22,6 +22,15 @@ export const GO_FROM = [
 ];
 /** The high-risk changes that wait for a person on `auto` too, healthy or not (Cara, 2026-12-22: "Those, plus sign-in and guards"); src/ship-hold.ts checks them. */
 export const ALWAYS_ASKS = 'High-risk changes that delete or move saved data, or touch the ship, deploy or restart code, sign-in, who sees what or whose login a turn runs on, or the tripwire or push guards';
+/** What a high-risk change is, as its self-review names it (hand_off_land's risk_kind); a string: it always asks, as that. */
+export const RISK_KINDS = {
+  data: 'it deletes or moves saved data',
+  ship: 'it changes the ship, deploy or restart code',
+  signin: 'it changes sign-in',
+  access: 'it changes who can see what, or whose login a turn runs on',
+  guards: 'it changes the tripwire or the push guards',
+  other: null,
+};
 /** @type {Options} */
 export const TRY_FIRST = [
   ['never', 'Ships when green'],

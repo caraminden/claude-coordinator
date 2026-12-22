@@ -20,6 +20,11 @@ export interface RedFix {
   ids?: string[];
 }
 
+/** tools/deploy.sh's report says it restarted and didn't come up, not that it gave up before. */
+export const restartFailed = (text: string) => /^Deploy of \S+ failed/.test(text);
+/** And it goes to the minion whose commit is the tip, not one "and the newer commits" passed. */
+export const ownRestartFailed = (text: string) => restartFailed(text) && !/ This restart was for your \S+ and the newer commits/.test(text);
+
 /** Each scheme's red workflows with the open minion CI health names as the fix, and a fast-mode red's: the minion whose change it was pinned on.
  * `quick`: a scheme whose reds behind a quick train are pinned the same way (#2244), whatever its land mode. */
 export function redFixes(store: Pick<Store, 'listProjects' | 'getSetting' | 'getTicketByNumber'>, fixTicket: (p: Project, mark: RedMark) => Ticket | null, fast: (projectId: number) => { ids: string[]; sha: string; n: number | null; at: number }[], quick: (projectId: number) => boolean = () => false): RedFix[] {
@@ -169,6 +174,6 @@ export class UrgentFixes {
    * tags, not one that gave up before; and of its minions the one whose commit is the tip, not those "and the newer commits" passed.
    */
   deployReported(app: string, ticketId: number, ok: boolean, text: string) {
-    if (ok || (/^Deploy of \S+ failed/.test(text) && !/ This restart was for your \S+ and the newer commits/.test(text))) this.deployEnded(app, ticketId, ok, `Its deploy of ${app} failed`);
+    if (ok || ownRestartFailed(text)) this.deployEnded(app, ticketId, ok, `Its deploy of ${app} failed`);
   }
 }

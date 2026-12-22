@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { Armed } from '../src/armed-handoff.ts';
 import { armedKey, ciReadKey, SWITCHED_KEY } from '../src/db-keys.ts';
-import { SCHEMA_HISTORY, Store } from '../src/db.ts';
+import { Store } from '../src/db.ts';
 import type { App } from '../src/http.ts';
 import { LastGreen } from '../src/last-green.ts';
-import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, ShipHolds, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
+import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, SETTLED_MS, ShipHolds, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
 import { git } from './git.ts';
 import { addReview, agentToken, bootServer, type Booted, lines, releaseFake, stopProcs, tempRoot, until } from './helpers.ts';
 import { fake as stand } from './typed.ts';
@@ -26,7 +26,7 @@ function holds(own = false) {
   const store = new Store(join(root, `u-${++dbs}.db`));
   const scheme = store.createProject('Peek', null);
   const clock = { now: Date.parse('2026-12-22T20:00:00Z') };
-  const at = { reds: [] as { at: number }[], fixes: [] as { project: number; ticket: number }[], newest: clock.now - 60 * MIN, worse: [] as string[], told: [] as string[] };
+  const at = { reds: [] as { at: number }[], fixes: [] as { project: number; ticket: number }[], newest: clock.now - 60 * MIN, worse: [] as string[], told: [] as string[], boot: 0 };
   store.setSetting(`last-green:${scheme.id}`, { sha: 'a'.repeat(40), at: clock.now });
   const read = () => store.setSetting(ciReadKey(scheme.id), clock.now);
   read();
@@ -35,7 +35,9 @@ function holds(own = false) {
     fastReds: () => at.reds,
     redFixes: () => at.fixes,
     server: () => (own ? { newest: at.newest, worse: (_at, names) => names.filter((n) => at.worse.includes(n)) } : null),
-    bootAt: 0,
+    get bootAt() {
+      return at.boot;
+    },
     now: () => clock.now,
     changed: () => {},
     tell: (_id, text) => void at.told.push(text),
@@ -46,7 +48,8 @@ function holds(own = false) {
     read();
   };
   const red = (file = 'tests.yml') => store.setSetting(`ci-health:red:${scheme.id}`, { [file]: { run: 1, at: new Date(clock.now).toISOString(), file } });
-  return { store, id: scheme.id, h, clock, at, later, red, green: () => store.setSetting(`ci-health:red:${scheme.id}`, {}) };
+  const boot = (ms: number) => void (at.boot = ms);
+  return { store, id: scheme.id, h, clock, at, later, boot, red, green: () => store.setSetting(`ci-health:red:${scheme.id}`, {}) };
 }
 
 test('main red for 30 minutes holds, one note is left, and green tests end it', () => {
@@ -77,6 +80,30 @@ test("a red pinned by fast mode counts, and a flake proof's red doesn't", () => 
   assert.equal(h.check(id)?.why, 'tests are red on main');
 });
 
+test("only the workflows its ship branches run count as a scheme's tests, and main's newest commit has to finish them", () => {
+  const { h, id, store, red, green, later } = holds();
+  const run = (branch: string, file: string, status: string, sha = 'a') => ({ head_sha: sha, head_branch: branch, workflow_id: 1, status, conclusion: null, created_at: '', file });
+  red('desktop.yml');
+  later(RED_HOLD_MS);
+  assert.ok(h.check(id), 'none seen yet: any red counts');
+  h.sawRuns(id, 'a', [run('land/ticket/1-x', 'ci.yml', 'completed'), run('main', 'desktop.yml', 'in_progress')]);
+  assert.equal(h.check(id), null, 'a packaging run is not its tests, red or still going');
+  store.setProjectSettings(id, { ci_watch: 'desktop.yml' });
+  assert.equal(h.check(id)?.why, 'tests are red on main', 'unless its members watch it');
+  store.setProjectSettings(id, { ci_watch: '' });
+  h.check(id);
+  red('ci.yml');
+  later(RED_HOLD_MS);
+  assert.equal(h.check(id)?.why, 'tests are red on main');
+  green();
+  h.sawRuns(id, 'b', [run('main', 'ci.yml', 'in_progress', 'b')]);
+  assert.match(h.check(id)!.why, /newest commit is still being tested/);
+  h.sawRuns(id, 'b', [run('main', 'ci.yml', 'completed', 'b')]);
+  assert.equal(h.check(id), null);
+  h.sawRuns(id, 'c', [run('main', 'ci.yml', 'queued', 'c')]);
+  assert.equal(h.check(id), null, 'a run under way starts no hold');
+});
+
 test('a new red during a hold keeps it, however young', () => {
   const { h, id, red, later } = holds();
   h.deployEnded(id, 'web', false, null);
@@ -99,8 +126,21 @@ test('a failed deploy holds until one of the same thing works', () => {
   assert.ok(!h.fixing(id, 8));
   h.deployReported(id, 'web', 7, true, 'Nothing to deploy');
   assert.ok(h.check(id), 'a report of nothing deployed proves nothing');
-  h.deployReported(id, 'web', 7, true, 'Deployed abc1234');
+  h.deployReported(id, 'web', 7, true, 'Deployed abc1234: front end only, no restart.');
+  assert.ok(h.check(id), 'nor does one with no restart');
+  h.deployReported(id, 'web', 7, true, 'Deployed abc1234: the server restarted and is healthy.');
   assert.equal(h.check(id), null);
+});
+
+test('a failed restart reported to each minion in it lets through the one whose commit is the tip, and one that gave up is no failure', () => {
+  const { h, id } = holds();
+  h.deployReported(id, 'citadel', 7, false, 'Gave up after 20 min waiting for the turns a restart would cut off');
+  assert.equal(h.check(id), null);
+  h.deployReported(id, 'citadel', 7, false, 'Deploy of abc1234 failed: no health.');
+  h.deployReported(id, 'citadel', 8, false, 'Deploy of abc1234 failed: no health. This restart was for your def5678 and the newer commits up to abc1234.');
+  assert.ok(h.check(id));
+  assert.ok(h.fixing(id, 7));
+  assert.ok(!h.fixing(id, 8));
 });
 
 test('a rolled-back app holds until its fix is live', () => {
@@ -148,7 +188,7 @@ test('readings still up a day later are the new normal', () => {
   const { h, id, at, clock, later } = holds(true);
   h.gotWorse(id, { at: clock.now, names: ['stalls'], tickets: [] });
   at.worse = ['stalls'];
-  assert.ok(h.check(id));
+  assert.equal(h.check(id)?.ends, 'when they are back down, or Dec 23, 12:00 PM PST at the latest');
   later(WORSE_MAX_MS);
   assert.equal(h.check(id), null);
 });
@@ -159,6 +199,25 @@ test("GitHub that can't be read counts as held, and says so", () => {
   assert.match(h.check(id)!.why, /GitHub can't be read/);
   later(0);
   assert.equal(h.check(id), null);
+});
+
+test('a restart ends no hold for an unread GitHub, and starts none', () => {
+  const { h, id, clock, boot } = holds();
+  clock.now += UNREAD_MS;
+  boot(clock.now);
+  assert.equal(h.check(id), null, 'just started: not read yet');
+  boot(0);
+  assert.ok(h.check(id));
+  boot(clock.now);
+  assert.match(h.check(id)!.why, /GitHub can't be read/);
+});
+
+test('a scheme with no green run on record is never put on hold: its high-risk ships ask', () => {
+  const { h, id, store, clock, at } = holds();
+  store.deleteSetting(`last-green:${id}`);
+  clock.now += UNREAD_MS;
+  assert.equal(h.check(id), null);
+  assert.deepEqual(at.told, []);
 });
 
 test('a red on main lets its own fix minion through', () => {
@@ -176,8 +235,8 @@ test('the view: null where high risk always asks, asking with no green run on re
   assert.equal(h.view(id), null);
 });
 
-test('schemes that asked on high risk and ship through Citadel move once, and each is told; others keep theirs', () => {
-  const { h, id, store, at } = holds();
+test('schemes that asked on high risk and ship through Citadel move once the release has settled, and each is told; others keep theirs', () => {
+  const { h, id, store, at, clock, boot, later } = holds();
   store.setProjectSettings(id, { go_from: 'high' });
   const kept = (['medium', 'never', 'all'] as const).map((go_from) => {
     const p = store.createProject(go_from, null);
@@ -186,33 +245,22 @@ test('schemes that asked on high risk and ship through Citadel move once, and ea
   });
   const pr = store.createProject('PR', null).id;
   store.setProjectSettings(pr, { ship_path: 'pr-auto', go_from: 'high' });
-  store.shipByItself();
+  boot(clock.now);
+  h.switchOver();
+  assert.equal(store.getProject(id)?.go_from, 'high', 'a release that just started may still be rolled back');
+  later(SETTLED_MS);
+  h.switchOver();
   assert.equal(store.getProject(id)?.go_from, 'auto');
   assert.deepEqual(
     [...kept, pr].map((p) => store.getProject(p)?.go_from),
     ['medium', 'never', 'all', 'high'],
   );
-  assert.deepEqual(store.getSetting(SWITCHED_KEY), [id]);
-  h.tellSwitched();
-  h.tellSwitched();
-  assert.equal(at.told.length, 1, 'told once');
+  assert.equal(at.told.length, 1);
   assert.match(at.told[0], /now ship by themselves.*A member can switch back/);
-});
-
-test('the move runs once, on the first boot of the release that brings it', () => {
-  const [mine] = SCHEMA_HISTORY.find(([, what]) => what.includes('(#2848)'))!;
-  const file = join(root, 'moves.db');
-  const open = (version: number) => {
-    const db = new Store(file);
-    const p = db.listProjects()[0] ?? db.createProject('P', null);
-    const goFrom = p.go_from;
-    db.setProjectSettings(p.id, { go_from: 'high' });
-    db.setSetting('schema_version', version);
-    return goFrom;
-  };
-  open(mine - 1);
-  assert.equal(open(mine), 'auto', 'from the release before it: moved');
-  assert.equal(open(mine), 'high', 'after it: a scheme a member set back stays there');
+  store.setProjectSettings(id, { go_from: 'high' });
+  h.switchOver();
+  assert.equal(store.getProject(id)?.go_from, 'high', 'one a member set back stays there');
+  assert.equal(at.told.length, 1);
 });
 
 test("CLAUDE.md's by-file list ends at its first full stop, and folders keep their slash", () => {
@@ -298,7 +346,10 @@ function minion() {
 type Minion = ReturnType<typeof minion>;
 /** Main has been red for over 30 minutes; and green again. */
 const red = () => store.setSetting(`ci-health:red:${projectId}`, { 'tests.yml': { run: 1, at: new Date(Date.now() - RED_HOLD_MS).toISOString(), file: 'tests.yml' } });
-const green = () => store.setSetting(`ci-health:red:${projectId}`, {});
+const green = () => {
+  store.setSetting(`ci-health:red:${projectId}`, {});
+  store.setSetting(ciReadKey(projectId), Date.now());
+};
 async function held(m: Minion) {
   const r = await m.handOff();
   assert.equal(r.status, 202, JSON.stringify(r.data));
@@ -383,4 +434,28 @@ test('a branch that moved while it was held is handed back with why, never shipp
   await until('the wake', () => m.texts().some((x) => x.startsWith("Your high-risk ship was on hold, and it didn't ship by itself")));
   assert.equal(store.getSetting(armedKey(m.id)) ?? null, null);
   assert.ok(!m.closed());
+});
+
+test('on hold, the fix for the trouble ships with no go: the minion whose deploy failed, and one that says it is the outage', async () => {
+  const [owner, outage, other] = [minion(), minion(), minion()];
+  store.setSetting(`ship-trouble:${projectId}`, { deploys: { web: { at: Date.now(), tickets: [owner.id] } } });
+  assert.equal((await other.handOff()).status, 202);
+  assert.equal((await owner.handOff()).status, 202);
+  assert.equal((await outage.handOff({ outage: true })).status, 202);
+  await until('both fixes ship', () => owner.closed() && outage.closed());
+  assert.match(owner.line(), /nobody was asked/);
+  assert.ok(!other.closed(), 'the rest wait');
+  assert.match(other.state().note!, /^held since .*: the last deploy of web failed$/);
+});
+
+test('one armed on something going live joins the hold when that comes during one, and takes no pipeline lane', async () => {
+  const leader = store.createTicket({ project_id: projectId, title: 'Leader', permission_mode: 'default', created_by: 'Cara' });
+  const m = minion();
+  assert.match(String((await m.handOff({ when: { live: `#${leader.number}` } })).data.armed), /^Armed/);
+  red();
+  await srv.call(`/api/tickets/${leader.id}/status`, { status: 'closed' });
+  await until('it is on hold', () => store.getSetting<Armed>(armedKey(m.id))?.when === 'healthy');
+  assert.equal(store.claims.get(projectId, 'pipeline-lane'), undefined);
+  green();
+  await until('it ships', m.closed);
 });

@@ -29,6 +29,7 @@ function setup() {
   const woken: { id: number; text: string }[] = [];
   const mailed: { id: number; text: string }[] = [];
   const noted: { id: number; text: string }[] = [];
+  const confirmed: { names: string[]; tickets: number[] }[] = [];
   // The files each commit touched, by sha; any other commit touched public/app.js, which the default error names.
   const touched: Record<string, string[]> = {};
   let head: string | null = null;
@@ -40,6 +41,7 @@ function setup() {
       wake: (id, text) => woken.push({ id, text }),
       mail: (id, text) => mailed.push({ id, text }),
       note: (id, text) => noted.push({ id, text }),
+      confirmed: (_at, names, tickets) => confirmed.push({ names, tickets }),
       files: async (shas) => shas.flatMap((s) => touched[s] ?? ['public/app.js']),
       scheme: () => scheme,
       head: () => head,
@@ -56,7 +58,7 @@ function setup() {
   const errors = (n: number, at: number, detail = 'TypeError: x is undefined (/app.js:12)') => {
     for (let i = 0; i < n; i++) store.addHealthEvent('client-error', at + i, head, detail);
   };
-  return { file, store, scheme, tm, a, b, clock, woken, mailed, noted, touched, w, watch, deploy, errors };
+  return { file, store, scheme, tm, a, b, clock, woken, mailed, noted, confirmed, touched, w, watch, deploy, errors };
 }
 
 const sha = (c: string) => c.repeat(40);
@@ -528,7 +530,7 @@ test('turns that ended "Not logged in" are not failed turns, and turnOutcomes na
 // #2049: most wakes ended "not mine". A minion is woken only when the readings name a file its commits touched, or the
 // rise holds over a second 20-minute window; otherwise it gets a note (no turn) and the Taskmaster held mail.
 test("a regression naming none of the change's files notes the minion and mails the Taskmaster, waking no one when it passes", async () => {
-  const { a, tm, clock, woken, mailed, noted, touched, w, deploy, errors } = setup();
+  const { a, tm, clock, woken, mailed, noted, confirmed, touched, w, deploy, errors } = setup();
   deploy(sha('0'));
   clock.now += 60 * MIN;
   errors(1, clock.now - 10 * MIN);
@@ -556,11 +558,12 @@ test("a regression naming none of the change's files notes the minion and mails 
   clock.now = at + 25 * 60 * MIN;
   await w.tick();
   assert.deepEqual(woken, []);
+  assert.deepEqual(confirmed, [], 'nor a hold on high-risk ships (#2848)');
   assert.equal(noted.length, 1);
 });
 
 test('a rise that holds over the next 20 minutes wakes the minions it only noted', async () => {
-  const { a, clock, woken, mailed, noted, touched, w, deploy, errors } = setup();
+  const { a, clock, woken, mailed, noted, confirmed, touched, w, deploy, errors } = setup();
   deploy(sha('0'));
   clock.now += 60 * MIN;
   errors(1, clock.now - 10 * MIN);
@@ -581,6 +584,7 @@ test('a rise that holds over the next 20 minutes wakes the minions it only noted
     woken.map((x) => x.id),
     [a.id],
   );
+  assert.deepEqual(confirmed, [{ names: ['front-end errors'], tickets: [a.id] }]);
   assert.match(woken[0].text, /held over the next 20 minutes/);
   assert.match(woken[0].text, /front-end errors went from 1 to 9/);
   assert.match(mailed.at(-1)!.text, new RegExp(`held.*Woke #${a.number}`));
@@ -590,7 +594,7 @@ test('a rise that holds over the next 20 minutes wakes the minions it only noted
 });
 
 test("a stall whose frames name a file one shipper's commits touched wakes that minion at once and only notes the other", async () => {
-  const { store, a, b, clock, woken, noted, touched, w, deploy } = setup();
+  const { store, a, b, clock, woken, noted, confirmed, touched, w, deploy } = setup();
   deploy(sha('0'));
   clock.now += 60 * MIN;
   const at = clock.now;
@@ -606,6 +610,10 @@ test("a stall whose frames name a file one shipper's commits touched wakes that 
   assert.deepEqual(
     woken.map((x) => x.id),
     [a.id],
+  );
+  assert.deepEqual(
+    confirmed.map((c) => c.tickets),
+    [[a.id]],
   );
   assert.match(woken[0].text, /name src\/runner\.ts, which your change touched/);
   assert.deepEqual(

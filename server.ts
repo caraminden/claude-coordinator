@@ -160,6 +160,7 @@ import { sweepOrphanTmp } from './src/tmp-sweep.ts';
 import { sweepKept } from './src/replay-keep.ts';
 import { sweepAppCopies } from './src/app-copy.ts';
 import { loadDecisions, memoryLogins } from './src/decisions-load.ts';
+import { gitOut } from './src/git.ts';
 import { GithubLink, schemeGithub } from './src/github-link.ts';
 import { RepoAccess } from './src/repo-access.ts';
 import { ciSchemes, lendsCi, RunnerJobs, RunnerTokens, runnerLabel, runnerManifests } from './src/ci-runner.ts';
@@ -1841,7 +1842,8 @@ const urgentFixes = new UrgentFixes({
 // High-risk ships that go by themselves wait while ships or main are in trouble (#2848).
 const shipHolds = new ShipHolds({
   store,
-  fastReds: (id) => fastMode.view(id).reds,
+  // A ledger left from fast mode holds nothing once the mode is off (as redFixes reads it).
+  fastReds: (id) => (store.getProject(id)?.land_mode === 'fast' || fastMode.quick(id) ? fastMode.view(id).reds : []),
   redFixes: mainRedFixes,
   server: (id) =>
     ownScheme()?.id === id && deployWatch
@@ -2250,6 +2252,7 @@ const ciHealth = new CiHealth(store, {
   as: (p) => (p.repo_dir ? githubOf(p.repo_dir) : undefined),
   // shortcut: compares against the clone's local branch, so a scheme whose clone lags GitHub's main gets its last green late; read origin's ref too if one does.
   green: (p, runs, branch) => {
+    if (p.repo_dir) void gitOut(['rev-parse', `refs/heads/${branch}`], p.repo_dir).then((tip) => shipHolds.sawRuns(p.id, tip, runs));
     if (p.repo_dir)
       lastGreen.note(p.id, p.repo_dir, `refs/heads/${branch}`, runs).then(
         () => showReleases(),
@@ -3559,7 +3562,6 @@ armedProof = (id, run, text) => fireProof(app, id, run, text);
 waiters.armed = () => fireLive(app);
 if (!BOOT_CHECK && !PREVIEW) {
   wakeCutOff(app);
-  shipHolds.tellSwitched();
   // A hold starts, ends and lets its ships go here (#2848).
   every('ship holds', config.shipHoldsEveryMs, () => checkHolds(app));
 }

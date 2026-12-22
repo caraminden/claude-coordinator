@@ -3875,7 +3875,7 @@ export class Runner {
   private refusedTurn(ticketId: number, line: string) {
     if (this.store.getTicket(ticketId)?.state !== 'pending-deploy') this.setFailNote(ticketId, { note: "Stopped by Claude's safeguards: reword the ask" });
     this.onTurnError(ticketId, line, undefined, true);
-    this.onRetryFailed(ticketId, `${line}\nIts chat has what it was asked. If the flag looks like a mistake, ask for the work in other words; if not, leave it to a person.`);
+    this.onRetryFailed(ticketId, `Not retried: if the flag looks like a mistake, ask for the work in other words; if not, leave it to a person. ${line}`);
   }
 
   /** A turn ended well: the failure note goes, unless something (the agent, a person) has replaced it since. */

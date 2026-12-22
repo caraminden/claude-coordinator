@@ -131,7 +131,7 @@ test("a turn one of Claude's safeguards stopped is told in one line, counted, an
   );
   const told = alerts.filter((a) => a.ticket === id);
   assert.equal(told.length, 1, 'its Taskmaster hears of it once');
-  assert.match(told[0].text, /stopped this turn on Opus 5\.6[\s\S]*in other words/);
+  assert.match(told[0].text, /^Not retried: .*in other words.*stopped this turn on Opus 5\.6/);
   const [row] = store.safeguards(project.id, 0, Date.now() + 1);
   assert.deepEqual({ ...row, at: 0 }, { at: 0, number: t.number, ticket_kind: t.kind, app: null, outcome: 'stopped', grunt: false, category: null, model: 'claude-opus-5-6', to: null });
   // A person's next message runs as ever, and its end clears the note.

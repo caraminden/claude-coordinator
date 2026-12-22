@@ -34,7 +34,8 @@ function ask(pid, body = null) {
       (/** @type {{ join: Join | null }} */ r) => {
         if (!body && at !== dismissed) return;
         failed.delete(pid);
-        seen.set(pid, r.join);
+        // Only a checklist is kept: anything else would throw on the next mount and stop the chat drawing.
+        seen.set(pid, Array.isArray(r.join?.lines) ? r.join : null);
         draw(pid);
       },
       (/** @type {Error} */ err) => {

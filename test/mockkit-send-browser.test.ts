@@ -61,6 +61,11 @@ before(async () => {
       const boards = `<script>window.ctl = mock.boards('#takes', { boards: [{ id: 'a', title: 'A' }], state: { t: 0 }, render: (b, s) => '<button data-on="click:noop">Toggle</button><div style="height:2500px">tick ' + s.t + '</div>', on: { noop: () => {} } });</script>`;
       return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE.replace('</main>', '<div id="takes"></div></main>') + boards);
     }
+    if (path === '/why') {
+      const cards = '<div class="mk-options"><div class="mk-option rec" data-pick="c">C</div><div class="mk-option" data-pick="d" data-why-not="Slower">D</div><div class="mk-option" data-pick="e">E</div></div><div id="takes"></div>';
+      const boards = `<script>mock.boards('#takes', { boards: [{ id: 'now', pick: false }, { id: 'f', rec: true }, { id: 'g', why_not: 'Costs more' }], render: () => '' })</script>`;
+      return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE.replace('</main>', `${cards}</main>`).replace('<script>mock.picks', `${boards}<script>mock.picks`));
+    }
     if (path === '/') return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
     if (path === '/mockkit.js' || path === '/mockkit.css') {
       return void res.writeHead(200, { 'content-type': path.endsWith('js') ? 'text/javascript' : 'text/css' }).end(readFileSync(join(starter, path)));
@@ -88,6 +93,17 @@ const posts = (page: Page) => page.eval<string[]>('window.posts');
 const send = (page: Page) => click(page, '.mk-dock > button');
 const label = (page: Page) => page.eval<string>('document.querySelector(".mk-dock > button").textContent');
 const disabled = (page: Page) => page.eval<boolean>('document.querySelector(".mk-dock > button").disabled');
+
+// #2879: a take beside a recommended one says why it isn't.
+test("a take that isn't recommended shows why, and says so when the page gives no reason", { skip }, async () => {
+  const page = await browser.page(`${base}why`);
+  await waitFor(page, 'the pick bars', `document.querySelectorAll('.mk-why-not').length >= 3`);
+  const why = (sel: string) => page.eval<string | null>(`document.querySelector('${sel} .mk-why-not')?.textContent ?? null`);
+  assert.equal(await why('[data-pick="d"]'), 'Why not: Slower');
+  assert.match((await why('[data-pick="e"]')) ?? '', /gives no reason/);
+  assert.equal(await why('#board-g'), 'Why not: Costs more');
+  for (const none of ['[data-pick="a"]', '[data-pick="c"]', '#board-now', '#board-f']) assert.equal(await why(none), null, none);
+});
 
 test('pressing Send again for the same picks posts nothing more, and the button stays Sent and disabled', { skip }, async () => {
   const page = await browser.page(base);

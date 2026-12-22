@@ -215,8 +215,9 @@ export function pinTurnFiles(dataDir: string): TurnPins {
   if (existsSync(REPLAY_BIN)) cpSync(REPLAY_BIN, join(MCP_DIR, 'bin', 'citadel-replay'));
   // citadel-where (#1122): "show me where" links; its shim runs the pinned show-parts.ts beside it.
   pinnedCopy('show-parts.ts');
-  // A cloud turn's driver (#2153), run in claude's place by the turn's wrapper.
+  // A cloud turn's driver (#2153), run in claude's place by the turn's wrapper, and the card rule it imports.
   pinnedCopy('cloud-turn.mjs');
+  pinnedCopy('why-not.ts');
   const WHERE_BIN = join(import.meta.dirname, '..', 'tools', 'citadel-where');
   if (existsSync(WHERE_BIN)) cpSync(WHERE_BIN, join(MCP_DIR, 'bin', 'citadel-where'));
   // citadel-cloud (#2200): a step in a cloud session; its shim (in the tool list below) runs the pinned cloud-helper.ts, which runs cloud-turn.mjs and sends cloud-run-vm.mjs.

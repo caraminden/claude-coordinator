@@ -1,6 +1,7 @@
 // The checks on what a minion asks with: a question card's questions, a secret card's ask and a choices card's page (#2875).
 // No server, so a table test reaches them. The answer side is src/card-answer.ts.
 import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { choicesPage, optionImageProblem, pageTitle } from './artifacts.ts';
 import { handoffSetWarning } from './brief-lint.ts';
 import { cleanStart, resolveAfters, type CardStart } from './card-starts.ts';
@@ -150,5 +151,8 @@ export async function choicesDoc(app: App, ticket: Ticket | TicketView, raw: unk
   const html = await readFile(found.file, 'utf8');
   if (!choicesPage(html)) throw new HttpError(400, 'doc must be a mock kit page with pick bars (it loads mockkit.js and calls mock.picks or mock.boards): its Send dock is what answers the card (citadel:docs-and-mocks skill)');
   if (pageLacksWhyNot(html)) throw new HttpError(400, "doc marks a recommended take but not why the others aren't: give each other take its reason, why_not: '…' on a mock.boards board or data-why-not=\"…\" on an mk-option (copy the kit's current mockkit.js and mockkit.css beside the page: they draw it)");
+  // A page beside a kit copy from before reasons would hold them and show none.
+  const kit = /\bwhy[-_]not\b/.test(html) ? await readFile(join(dirname(found.file), 'mockkit.js'), 'utf8').catch(() => null) : null;
+  if (kit != null && !kit.includes('mk-why-not')) throw new HttpError(400, "the mockkit.js beside doc is too old to show its reasons: copy the kit's current mockkit.js and mockkit.css over it (citadel:docs-and-mocks skill)");
   return { path: found.abs, title: pageTitle(html, found.abs) };
 }

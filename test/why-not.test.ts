@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { cleanQuestions } from '../src/card-questions.ts';
 import type { Ticket } from '../src/db.ts';
 import type { App } from '../src/http.ts';
-import { pageLacksWhyNot, saysWhy, whyNotProblem } from '../src/why-not.ts';
+import { withReasons } from '../src/cloud-turn.mjs';
+import { pageLacksWhyNot, saysWhy, WHY_NOT_MAX, whyNotProblem } from '../src/why-not.ts';
 
 // Why an option isn't the recommended one (#2879).
 const app = {} as Partial<App> as App;
@@ -56,4 +57,24 @@ test('a choices page that recommends a take says why not the others', () => {
     assert.equal(pageLacksWhyNot(kit(file).replace(attr, '')), true, `${file} without its reason`);
   }
   assert.equal(pageLacksWhyNot(`<div data-pick="a"></div><script>mock.picks({ options: ['keep', 'cut'] })</script>`), false, 'verdicts on items recommend nothing');
+});
+
+test('a choices page is judged group by group, and a baseline board owes no reason', () => {
+  const card = (cls: string, more = '') => `<div class="mk-option ${cls}" data-pick="x" ${more}></div>`;
+  const group = (...cards: string[]) => `<div class="mk-options">${cards.join('')}</div>`;
+  assert.equal(pageLacksWhyNot(group(card('rec'), card('', 'data-why-not="Slower"')) + group(card(''), card(''))), false, 'the second group recommends nothing');
+  assert.equal(pageLacksWhyNot(group(card(''), card('')) + group(card('rec'), card(''))), true);
+  assert.equal(pageLacksWhyNot(group(card('rec'), card('', 'data-title="a > b" data-why-not="Over 5 > 4"'))), false, 'a > inside an attribute');
+  const boards = (more: string) => `<script>mock.boards('#t', { boards: [{ id: 'now', pick: false }, { id: 'a', rec: true }${more}] })</script>`;
+  assert.equal(pageLacksWhyNot(boards('')), false, 'only Today beside it');
+  assert.equal(pageLacksWhyNot(boards(", { id: 'b' }")), true);
+  assert.equal(pageLacksWhyNot(boards(", { id: 'b', why_not: 'Slower' }")), false);
+});
+
+test("a cloud session's card always has reasons the server takes", async () => {
+  const given = [undefined, 'Not recommended', 'x'.repeat(300), ' Slower '].map((why_not, i) => ({ label: `O${i}`, why_not }));
+  const [q] = await cleanQuestions(app, ticket, withReasons([{ question: 'Which?', options: [rec, ...given] }]));
+  const said = q.options.map((o) => o.why_not);
+  assert.deepEqual([said[0], said[1], said[2], said[4]], [undefined, "The cloud session didn't say why.", "The cloud session didn't say why.", 'Slower']);
+  assert.equal(said[3]?.length, WHY_NOT_MAX);
 });

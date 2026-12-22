@@ -93,6 +93,11 @@ test('two asks in one turn make one card, answered in one message; other kinds, 
     stored.filter((c: { id: string; questions: unknown[] }) => c.id === first.id).map((c) => c.questions.length),
     [3],
   );
+  assert.deepEqual(
+    stored.find((c: { id: string }) => c.id === first.id)?.questions.map((c: { options: { why_not?: string }[] }) => c.options[1].why_not),
+    ['Slower', 'Slower', 'Slower'],
+    'a merged card keeps its reasons',
+  );
   assert.equal((await call<Event[]>(`/api/tickets/${ticket.id}/events?after=0`)).filter((e) => e.kind === 'question_more').length, 1);
   // A doc-less merge card, a to, and when_ci_passes never join it.
   const merge = await ask(q('m'), { kind: 'merge' });

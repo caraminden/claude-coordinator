@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { reasonOr } from './why-not.ts';
 
 export const RESULT = '.citadel/result.json';
 export const BEGIN = 'CITADEL-RESULT-BEGIN';
@@ -352,7 +353,7 @@ export async function teleport(job, session) {
 }
 
 /**
- * A cloud session's card with a stand-in where it gave no reason against an option (#2879), so the server takes the card: the
+ * A cloud session's card with reasons the server takes (#2879): a stand-in where it gave none against an option, a long one cut. The
  * session can't be asked again, and one read off its screen never has them.
  * @param {unknown[]} questions @returns {unknown[]}
  */
@@ -360,7 +361,7 @@ export function withReasons(questions) {
   return questions.map((q) => {
     const { options } = /** @type {{ options?: unknown }} */ (q ?? {});
     if (!Array.isArray(options)) return q;
-    return { .../** @type {object} */ (q), options: options.map((o) => (!o || typeof o !== 'object' || o.recommended || String(o.why_not ?? '').trim() ? o : { ...o, why_not: "The cloud session didn't say why." })) };
+    return { .../** @type {object} */ (q), options: options.map((o) => (!o || typeof o !== 'object' || o.recommended ? o : { ...o, why_not: reasonOr(o.why_not, "The cloud session didn't say why.") })) };
   });
 }
 

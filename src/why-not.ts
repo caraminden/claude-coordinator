@@ -43,15 +43,35 @@ export function whyNotProblem(questions: { options: Option[] }[]): string | null
   );
 }
 
+/** An asker's reason as a card takes it: a long one cut, and a stand-in for one that says nothing, for an asker that can't be asked again. */
+export function reasonOr(reason: unknown, standIn: string): string {
+  if (!saysWhy(reason)) return standIn;
+  const said = reason.trim();
+  return said.length > WHY_NOT_MAX ? `${said.slice(0, WHY_NOT_MAX - 1).trimEnd()}…` : said;
+}
+
 /**
  * Whether a choices page marks a recommended take but leaves out why the others aren't. The page's own HTML is read, not
- * run: an option card (mk-option) is checked one by one, boards only for having any `why_not` at all.
- * shortcut: a board that alone lacks its reason passes here; mockkit.js says so on the take itself.
+ * run: option cards (mk-option) are checked one by one, each against its own mk-options group as mockkit.js does.
+ * shortcut: boards only for having any `why_not` at all, so one board alone without its reason passes; mockkit.js says so on the take itself.
  */
 export function pageLacksWhyNot(html: string): boolean {
   const page = html.replace(/<!--[\s\S]*?-->/g, '');
-  const cards = [...page.matchAll(/<[a-z]+\b[^>]*\bclass\s*=\s*["']([^"']*\bmk-option\b(?!s)[^"']*)["'][^>]*>/gi)].map((m) => ({ tag: m[0], rec: /(^|\s)rec(\s|$)/.test(m[1]) }));
-  const bare = (tag: string) => /\bdata-pick\s*=/.test(tag) && !saysWhy(/\bdata-why-not\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag)?.slice(1).find(Boolean));
-  if (cards.some((c) => c.rec) && cards.some((c) => !c.rec && bare(c.tag))) return true;
-  return /\bmock\.boards\s*\(/.test(page) && /\brec['"]?\s*:\s*true\b/.test(page) && !/\bwhy_not\b/.test(page);
+  const attr = (tag: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(1).find(Boolean) ?? '';
+  const groups: { rec: boolean; bare: boolean }[] = [{ rec: false, bare: false }];
+  for (const [tag] of page.matchAll(/<[a-z]+\s(?:"[^"]*"|'[^']*'|[^>"'])*>/gi)) {
+    const classes = attr(tag, 'class').split(/\s+/);
+    if (classes.includes('mk-options')) groups.push({ rec: false, bare: false });
+    if (!classes.includes('mk-option')) continue;
+    const group = groups[groups.length - 1];
+    if (classes.includes('rec')) group.rec = true;
+    else if (/\sdata-pick\s*=/.test(tag) && !saysWhy(attr(tag, 'data-why-not'))) group.bare = true;
+  }
+  if (groups.some((g) => g.rec && g.bare)) return true;
+  if (!/\bmock\.boards\s*\(/.test(page) || /\bwhy_not\b/.test(page)) return false;
+  const count = (re: RegExp) => page.match(re)?.length ?? 0;
+  const recs = count(/\brec['"]?\s*:\s*true\b/g);
+  // A board nobody can pick ("Today") is no rejected take.
+  const unpickable = count(/\bpick['"]?\s*:\s*false\b/g);
+  return recs > 0 && !(unpickable > 0 && count(/\bid['"]?\s*:/g) <= recs + unpickable);
 }

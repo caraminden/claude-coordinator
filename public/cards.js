@@ -925,7 +925,7 @@ export function questionCard(ticketId, card, opts = {}) {
         },
         h('span', { class: 'label' }, o.label, o.recommended ? h('span', { class: 'rec' }, ' (Recommended)') : ''),
         o.description ? h('span', { class: 'desc' }, cardText(o.description, ticketId)) : '',
-        o.why_not && !o.recommended ? h('span', { class: 'why-not' }, h('b', {}, 'Why not: '), o.why_not) : '',
+        o.why_not && !o.recommended ? h('span', { class: 'why-not' }, h('b', {}, 'Why not: '), cardText(o.why_not, ticketId)) : '',
       );
     // With pictures, the options are a gallery of tiles, each a thumbnail over its label.
     const gallery = q.options.some((o) => o.image);

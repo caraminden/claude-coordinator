@@ -13,7 +13,7 @@ import { pageStub } from './page-stub.ts';
 const bin = chromium();
 const skip = !bin && skipMessage;
 
-const opts = (n: number) => ['Garden', 'Forest', 'Desert'].slice(0, n).map((label, i) => ({ label, description: `${label} palette`, image: `takes/${label.toLowerCase()}.svg`, recommended: i === 0 }));
+const opts = (n: number) => ['Garden', 'Forest', 'Desert'].slice(0, n).map((label, i) => ({ label, description: `${label} palette`, image: `takes/${label.toLowerCase()}.svg`, recommended: i === 0, ...(i ? { why_not: `${label} is darker` } : {}) }));
 // Each card is one minion's chat: 7 a picture card, 8 the same answered, 9 text only, 10 pictures with a second question.
 const CARDS: Record<number, { questions: unknown[]; answered?: string[] }> = {
   7: { questions: [{ header: 'Palette', question: 'Which direction?', options: opts(3) }] },
@@ -27,6 +27,18 @@ const CARDS: Record<number, { questions: unknown[]; answered?: string[] }> = {
   },
   11: { questions: [{ header: 'Palette', question: 'Which direction?', options: [...opts(2), { label: 'Garden, darker', image: 'takes/garden.svg' }] }] },
   12: { questions: [{ header: 'Palette', question: 'Which ones?', multiSelect: true, options: opts(2) }] },
+  13: {
+    questions: [
+      {
+        header: 'Tool',
+        question: 'Which tool?',
+        options: [
+          { label: 'New', recommended: true },
+          { label: 'Old', why_not: 'Needs this first:\n```bash\nls\n```' },
+        ],
+      },
+    ],
+  },
 };
 
 // Runs before app.js: a fake server for the API. Answers are recorded in `sent` and never answered, as a
@@ -170,6 +182,15 @@ test('an answered picture card still opens its pictures, read-only', { skip }, a
   await waitFor(page, 'Forest', `${title} === 'Forest'`);
   assert.equal(await page.eval(`document.querySelector('.gallery-controls .picked')?.textContent`), '✓ Picked');
   assert.equal(await page.eval('sent.length'), 0);
+});
+
+// #2879; Cara, 2026-12-22: a card "should include an explaination of why it is not recommended".
+test("an option that isn't recommended shows why, apart from its description; an old card without one still draws", { skip }, async () => {
+  const why = `[...document.querySelectorAll('.qcard .opt')].map((b) => b.querySelector(':scope > .why-not')?.textContent ?? null)`;
+  assert.deepEqual(await (await chat(7)).eval(why), [null, 'Why not: Forest is darker', 'Why not: Desert is darker']);
+  assert.deepEqual(await (await chat(9)).eval(why), [null, null], 'posted before reasons');
+  const linked = await chat(13);
+  assert.equal(await linked.eval(`!!document.querySelector('.qcard .why-not pre')`), true, 'a command in a reason draws as one');
 });
 
 // Cara, 2026-11-14: one-pick cards "Wait for Send", so text typed after the click goes with it.

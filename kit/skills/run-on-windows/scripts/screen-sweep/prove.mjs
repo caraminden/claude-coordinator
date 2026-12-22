@@ -2,7 +2,8 @@
 //   node kit/skills/run-on-windows/scripts/screen-sweep/prove.mjs [folder for the pictures]
 // This checkout's machine agent runs two screen tasks with a lock of their own, inside the screen this job holds. The
 // first turns notifications on, shows a toast that stays, and leaves four windows; the second lists what it finds. A
-// window from before the first must still be there. Exit 1 when anything is wrong.
+// window from before the first must still be there. Its own toast must be refused. Windows lists no window for a toast,
+// so look at the two pictures too: one in the first, none in the second. Exit 1 when anything is wrong.
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,12 +46,10 @@ $i = New-Object Drawing.Bitmap $b.Width, $b.Height
 $i.Save($Shot)
 `,
 );
-const leave = join(dir, 'leave.ps1');
+const toast = join(dir, 'toast.ps1');
 writeFileSync(
-  leave,
+  toast,
   `
-$push = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications'
-Set-ItemProperty $push ToastEnabled 1 -Type DWord; Get-Service WpnUserService* | Restart-Service -Force; Start-Sleep 2
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
 $id = 'HKCU:\\Software\\Classes\\AppUserModelId\\Citadel.SweepProof'
@@ -60,6 +59,15 @@ $x.LoadXml('<toast scenario="reminder"><visual><binding template="ToastGeneric">
 $n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Citadel.SweepProof')
 "toast setting: $($n.Setting)"
 $n.Show((New-Object Windows.UI.Notifications.ToastNotification $x))
+`,
+);
+const leave = join(dir, 'leave.ps1');
+writeFileSync(
+  leave,
+  `
+$push = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications'
+Set-ItemProperty $push ToastEnabled 1 -Type DWord; Get-Service WpnUserService* | Restart-Service -Force; Start-Sleep 2
+& '${toast}'
 Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "${form}" -Title LeftForm'
 Start-Process notepad.exe
 Start-Process cmd.exe -ArgumentList '/k title LeftConsole'
@@ -69,8 +77,11 @@ Start-Sleep 5
 `,
 );
 
+const next = join(dir, 'next.ps1');
+writeFileSync(next, `& '${toast}'\n& '${look}' '${join(shots, '2-next-task.png')}'\n`);
+
 const config = join(dir, 'agent.json');
-writeFileSync(config, JSON.stringify({ screen_lock: join(dir, 'screen.lock'), workspaces: { proof: { path: dir, tasks: { leave: { run: [...ps, leave] }, next: { run: [...ps, look, join(shots, '2-next-task.png')] } } } } }));
+writeFileSync(config, JSON.stringify({ screen_lock: join(dir, 'screen.lock'), workspaces: { proof: { path: dir, tasks: { leave: { run: [...ps, leave] }, next: { run: [...ps, next] } } } } }));
 const host = new WorkspaceHost({ configFile: config, jobsDir: join(dir, 'jobs') });
 const task = async (name) => {
   const began = Date.now();
@@ -81,22 +92,22 @@ const task = async (name) => {
 
 const kept = spawn('powershell.exe', [...ps.slice(1), form, '-Title', 'KeptForm'], { stdio: 'ignore', windowsHide: true });
 let bad = [];
-let [first, next] = ['', ''];
+let [first, then] = ['', ''];
 const LEFT = ['LeftForm', 'charmap', 'Notepad', 'LeftConsole'];
 // Windows already there, so the clean-up below never ends one of those.
 const already = spawnSync(ps[0], [...ps.slice(1), look], { encoding: 'utf8' }).stdout;
 try {
   await new Promise((r) => setTimeout(r, 4000));
   first = await task('leave');
-  next = await task('next');
+  then = await task('next');
   const has = (text, what) => text.split(/\r?\n/).some((l) => l.startsWith('window:') && l.includes(what));
   bad = [
-    ...LEFT.flatMap((w) => [!has(first, w) && `${w} never opened`, has(next, w) && `${w} was still there for the next task`]),
-    !has(next, 'KeptForm') && 'the window from before was closed',
-    !has(first, 'New notification') && 'the toast never showed',
-    has(next, 'New notification') && 'the toast was still up for the next task',
+    ...LEFT.flatMap((w) => [!has(first, w) && `${w} never opened`, has(then, w) && `${w} was still there for the next task`]),
+    !has(then, 'KeptForm') && 'the window from before was closed',
+    !/toast setting: Enabled/.test(first) && 'the first task could not show a toast',
+    !/toast setting: Disabled/.test(then) && 'the next task could still show a toast',
     !/toasts: 1/.test(first) && 'the first task never turned notifications on',
-    !/toasts: 0/.test(next) && 'notifications were still on for the next task',
+    !/toasts: 0/.test(then) && 'notifications were still on for the next task',
   ].filter(Boolean);
 } finally {
   kept.kill();
@@ -110,7 +121,7 @@ try {
     })()}`,
   );
   // A window the sweep missed is ended by its pid, as the last look listed it, so the proof leaves the screen as it found it.
-  for (const [, pid, line] of (next || first).matchAll(/^window: (\d+) (.*)$/gm)) if (LEFT.some((w) => line.includes(w)) && !already.includes(` ${pid} `)) spawnSync('taskkill.exe', ['/f', '/pid', pid]);
+  for (const [, pid, line] of (then || first).matchAll(/^window: (\d+) (.*)$/gm)) if (LEFT.some((w) => line.includes(w)) && !already.includes(` ${pid} `)) spawnSync('taskkill.exe', ['/f', '/pid', pid]);
   spawnSync('reg.exe', ['delete', 'HKCU\\Software\\Classes\\AppUserModelId\\Citadel.SweepProof', '/f']);
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

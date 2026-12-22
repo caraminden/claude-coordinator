@@ -1,0 +1,59 @@
+// The jobs minions started with a PC's workspace tools, and whose they are (#2856). The pooled Windows tools book the
+// PC's screen at a session's first call; reading a finished job needs neither the screen nor a thread, so such a call
+// goes through without booking, for a job (or its folder) this server saw the same scheme start. The PC's agent knows no
+// schemes, so any other job's read still waits for the screen as new work does. Kept in a setting: a job outlives a restart.
+import type { Store } from './db.ts';
+
+/** The agent's words (public/machine-agent.mjs report()) for a job waiting, running, ended, or forgotten by a restart. */
+export const JOB_WORDS = {
+  room: /waiting for room on this computer \(job ([0-9a-f]+)\)/,
+  queued: /waiting in line for the screen \(job ([0-9a-f]+)\)/,
+  running: /still running after \d+ s \(job ([0-9a-f]+)\)/,
+  ended: /\. Job ([0-9a-f]+); full log/,
+  gone: /^No job \S+ here/,
+};
+/** A JSON-RPC reply from a machine's MCP server, as far as Citadel reads it. */
+export type RpcReply = { id?: unknown; result?: { content?: { type?: string; text?: unknown }[]; tools?: { name?: unknown }[] }; error?: { message?: string } } | null | undefined;
+export const replyText = (reply: RpcReply): string => String(reply?.result?.content?.[0]?.text ?? reply?.error?.message ?? '');
+/** A job reply's head, without the output tail, which can quote any of JOB_WORDS. */
+export const replyHead = (text: string): string => text.split('\n--- ')[0];
+
+/** A tools/call's name and the arguments read here. */
+export type ToolCall = { name?: string; arguments?: { task?: string; id?: unknown; workspace?: unknown } };
+type BoxJob = { machine: number; job: string; ticket: number; project: number; workspace: string };
+const BOX_JOBS = 'box-jobs';
+/** The newest kept: an agent remembers its last 50 jobs. */
+const KEEP = 500;
+
+export class BoxJobs {
+  private store: Pick<Store, 'getSetting' | 'setSetting'>;
+  constructor(store: Pick<Store, 'getSetting' | 'setSetting'>) {
+    this.store = store;
+  }
+
+  private all(): BoxJob[] {
+    return this.store.getSetting<BoxJob[]>(BOX_JOBS) ?? [];
+  }
+
+  /** The PC answered a minion's run_task: the job it started, if it says one. A refusal can name another's job ("busy: … (job …)"), so only the report's own words count. */
+  started(at: Omit<BoxJob, 'job'>, reply: RpcReply) {
+    const head = replyHead(replyText(reply));
+    const { room, queued, running, ended } = JOB_WORDS;
+    const job = [room, queued, running, ended].map((r) => r.exec(head)?.[1]).find(Boolean);
+    if (job) this.store.setSetting(BOX_JOBS, [...this.all(), { ...at, job }].slice(-KEEP));
+  }
+
+  /** Whether a call only reads what a job of this scheme left on that PC, so it needs no screen and no thread there. */
+  reads(machine: number, project: number | null, call: ToolCall | undefined): boolean {
+    const { id, workspace } = call?.arguments ?? {};
+    if (call?.name === 'workspaces') return true;
+    if (call?.name === 'job') return this.all().some((j) => j.machine === machine && j.project === project && j.job === id);
+    if (!['read_file', 'list_files', 'fetch_file'].includes(call?.name ?? '')) return false;
+    return this.all().some((j) => j.machine === machine && j.project === project && j.workspace === workspace);
+  }
+
+  /** The PC a minion last started a job on. */
+  lastMachine(ticket: number): number | null {
+    return this.all().findLast((j) => j.ticket === ticket)?.machine ?? null;
+  }
+}

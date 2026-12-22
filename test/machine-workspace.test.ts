@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { until } from './wait.ts';
 import { WorkspaceHost, expand, joinScreenLine, leaveScreenLine, loadConfig, screenLine, screenState, workspaceReply } from '../public/machine-agent.mjs';
-import { JOB_WORDS } from '../src/machines.ts';
+import { JOB_WORDS } from '../src/box-jobs.ts';
 
 // The parts of the agent's answers these tests read.
 type Answered = { result: { tools: { name: string }[]; isError: boolean } };

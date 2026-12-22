@@ -23,15 +23,19 @@ const order = (m: { priority: number | null }) => m.priority ?? Infinity;
 /**
  * Which machine a minion's pooled Windows tools use. The one it last used while that one is still eligible, even with
  * its screen busy (that may be the minion's own job), so its checkout stays warm; else, as M6 ranks machines, the
- * owner's first in order with its screen free, then the shortest screen line, then the lowest id. shortcut: the sticky
- * choice lives in the server's memory, so a restart forgets it; keep it in a setting if a minion losing its warm checkout
- * after a deploy matters.
+ * owner's first in order with its screen free, then the shortest screen line, then the lowest id. The sticky
+ * choice lives in the server's memory; after a restart, `before` says where the minion last ran a job (src/box-jobs.ts),
+ * so it can still read that job.
  */
 export class WindowsPool {
   private last = new Map<number, number>();
+  private before: (ticketId: number) => number | null;
+  constructor(before: (ticketId: number) => number | null = () => null) {
+    this.before = before;
+  }
 
   pick(ticketId: number, eligible: readonly ScreenMachine[]): { machine: ScreenMachine; movedFrom: number | null } | null {
-    const was = this.last.get(ticketId) ?? null;
+    const was = this.last.get(ticketId) ?? this.before(ticketId);
     const stay = eligible.find((m) => m.id === was);
     const machine = stay ?? [...eligible].sort((a, b) => Number(a.busy > 0) - Number(b.busy > 0) || order(a) - order(b) || a.busy - b.busy || a.id - b.id)[0];
     if (!machine) return null;

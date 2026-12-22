@@ -32,6 +32,7 @@ import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
+import { BoxJobs, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall } from './box-jobs.ts';
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import { noFolder } from './folder-asks.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
@@ -334,8 +335,8 @@ interface Session {
   res: ServerResponse;
   /** Its GPU_TASK calls waiting on the agent's answer, by JSON-RPC id, to learn the job's id. */
   gpuAsks?: Set<unknown>;
-  /** A minion's run_task, job and stop_job calls waiting on the agent's answer, by JSON-RPC id: a job waiting for the screen gets a box watch (#1425). */
-  jobAsks?: Set<unknown>;
+  /** A minion's run_task, job and stop_job calls waiting on the agent's answer, by JSON-RPC id: a job waiting for the screen gets a box watch (#1425). A run_task's with its workspace (src/box-jobs.ts). */
+  jobAsks?: Map<unknown, string | null>;
   /** The pooled Windows tools' session on a screen machine: a screen job in the books (Plot 13 S0). */
   screen?: true;
   /** Its screen job is in the books: from its first call, through the scheduler (Plot 13 S3); from its opening in a test with no scheduler. */
@@ -359,19 +360,7 @@ const WATCH_ASK_MS = 90_000;
 const WATCH_RETRY_MS = 15_000;
 /** Past the line's worst case (CI's 40 minute take and 30 minute holds) and a 30 minute run: Citadel stops and says so, taking a job still in line out of it. */
 const WATCH_MAX_MS = 12 * 60 * 60_000;
-/** The agent's words (public/machine-agent.mjs report()) for a job waiting, running, ended, or forgotten by a restart. */
-export const JOB_WORDS = {
-  queued: /waiting in line for the screen \(job ([0-9a-f]+)\)/,
-  running: /still running after \d+ s \(job ([0-9a-f]+)\)/,
-  ended: /\. Job ([0-9a-f]+); full log/,
-  gone: /^No job \S+ here/,
-};
 const { queued: QUEUED_JOB, running: RUNNING_JOB, ended: ENDED_JOB, gone: NO_JOB } = JOB_WORDS;
-/** A JSON-RPC reply from a machine's MCP server, as far as Citadel reads it. */
-type RpcReply = { id?: unknown; result?: { content?: { type?: string; text?: unknown }[]; tools?: { name?: unknown }[] }; error?: { message?: string } } | null | undefined;
-const replyText = (reply: RpcReply): string => String(reply?.result?.content?.[0]?.text ?? reply?.error?.message ?? '');
-/** A job reply's head, without the output tail, which can quote any of JOB_WORDS. */
-const replyHead = (text: string): string => text.split('\n--- ')[0];
 const watchKey = (w: Pick<BoxWatch, 'machine' | 'job'>) => `${w.machine}:${w.job}`;
 
 function cleanWatches(v: unknown): BoxWatch[] {
@@ -491,6 +480,8 @@ export class MachineRelay {
   private gpuJobs = new Map<number, Set<string>>();
   /** Test-box jobs waiting for the screen that Citadel follows for their minions (#1425), by machine and job. */
   private watches = new Map<string, LiveWatch>();
+  /** The jobs minions started, so reading one's result books no screen (#2856). */
+  private boxJobs: BoxJobs;
   /** How a box watch reaches its minion's chat; null (a preview, a test that doesn't ask) follows no jobs. */
   private wake: ((ticketId: number, text: string) => void) | null = null;
   /** Checks running now, by machine: one at a time each (#437). */
@@ -504,6 +495,7 @@ export class MachineRelay {
 
   constructor(store: Store, onChange: () => void) {
     this.store = store;
+    this.boxJobs = new BoxJobs(store);
     this.onChange = onChange;
     // No session outlives the server that held its stream: one the books still have open was cut by a restart.
     store.booksSweep('screen', [], Date.now());
@@ -754,7 +746,7 @@ export class MachineRelay {
   private redials = new Map<number, number[]>();
 
   /** Which Windows machine each minion's pooled tools use (Build 7 M5), so it stays on one while it can. */
-  readonly windows = new WindowsPool();
+  readonly windows = new WindowsPool((ticketId) => this.boxJobs.lastMachine(ticketId));
 
   /**
    * How busy a machine's screen is for this minion's pooled Windows tools (Build 7 M5): jobs holding or waiting in line
@@ -1608,6 +1600,8 @@ export class MachineRelay {
         if (now && storedLend(this.store, now)?.gpu_off) this.stopGpuJob(s.machineId, job);
       }
     }
+    const ran = s.jobAsks?.get(reply?.id);
+    if (ran && s.ticketId !== null && s.projectId !== null) this.boxJobs.started({ machine: s.machineId, ticket: s.ticketId, project: s.projectId, workspace: ran }, reply);
     const message = s.jobAsks?.delete(reply?.id) ? this.heardJob(s, reply) : body.message;
     s.res.write(`data: ${JSON.stringify({ message })}\n\n`);
     return true;
@@ -1645,7 +1639,7 @@ export class MachineRelay {
   fromSession(sessionId: string, holder: SessionHolder, message: unknown): boolean {
     const s = this.sessions.get(sessionId);
     if (!s || s.holder !== holderKey(holder)) return false;
-    const call = message as { id?: unknown; method?: string; params?: { name?: string; arguments?: { task?: string } } } | null | undefined;
+    const call = message as { id?: unknown; method?: string; params?: ToolCall } | null | undefined;
     if (s.server === 'ws' && call?.method === 'tools/call' && call.params?.name === 'run_task' && call.params?.arguments?.task === GPU_TASK) {
       const machine = this.store.getMachine(s.machineId);
       if (machine && (storedLend(this.store, machine)?.gpu_off || (s.projectId !== null && !this.store.roleGrants(machine.id, 'gpu', s.projectId)))) {
@@ -1655,7 +1649,8 @@ export class MachineRelay {
       }
       (s.gpuAsks ??= new Set()).add(call.id);
     }
-    if (s.screen && !s.booked && call?.method === 'tools/call') {
+    // Reading a job's result books nothing (#2856): it never waits for the screen or takes it from its holder.
+    if (s.screen && !s.booked && call?.method === 'tools/call' && !this.boxJobs.reads(s.machineId, s.projectId, call.params)) {
       const text = this.screens ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
       if (text) {
         s.res.write(`data: ${JSON.stringify({ message: { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text }], isError: true } } })}\n\n`);
@@ -1663,7 +1658,7 @@ export class MachineRelay {
       }
       this.bookScreen(s, sessionId);
     }
-    if (s.server === 'ws' && s.ticketId !== null && call?.method === 'tools/call' && ['run_task', 'job', 'stop_job'].includes(call.params?.name as string)) (s.jobAsks ??= new Set()).add(call.id);
+    if (s.server === 'ws' && s.ticketId !== null && call?.method === 'tools/call' && ['run_task', 'job', 'stop_job'].includes(call.params?.name as string)) (s.jobAsks ??= new Map()).set(call.id, call.params?.name === 'run_task' ? String(call.params.arguments?.workspace) : null);
     const agent = this.agents.get(s.machineId);
     if (!agent) return false;
     if (agent.res.writableLength > MAX_BACKLOG) {

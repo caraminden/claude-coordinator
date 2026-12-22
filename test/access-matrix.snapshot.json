@@ -1819,6 +1819,16 @@
   "m1": "401 Unknown machine token; make a new one in the Machines panel",
   "m2": "401 Unknown machine token; make a new one in the Machines panel"
  },
+ "HEAD /api/machines/turn-call/x": {
+  "anon": "401",
+  "person": "401",
+  "member": "401",
+  "outsider": "401",
+  "tmA": "401",
+  "tmB": "401",
+  "m1": "401",
+  "m2": "401"
+ },
  "PATCH /api/machines/turn-call/x": {
   "anon": "401 Unknown machine token; make a new one in the Machines panel",
   "person": "401 Unknown machine token; make a new one in the Machines panel",

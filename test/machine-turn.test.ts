@@ -649,7 +649,7 @@ test('a turn placed on a machine starts, streams, steers, survives a server rest
     const file = await fetch(`${first.api}/apps/_citadel/${path}`);
     assert.equal(file.status, 200, `${path} with no token`);
     assert.match(file.headers.get('content-type') ?? '', /text\/css/);
-    assert.equal(await file.text(), readFileSync(join(import.meta.dirname, '../public', path), 'utf8'));
+    assert.equal(await file.text(), await (await fetch(`${srv.base}/apps/_citadel/${path}`)).text(), 'the same file Citadel serves');
   }
   assert.equal((await fetch(`${first.api}/apps/_citadel/theme.css`, { method: 'HEAD' })).status, 200, 'HEAD too');
   for (const path of ['api/projects', `api/tickets/${ticket.id}`, 'apps/_citadel/api/mine', 'apps/_citadel/ui/..%2f..%2f..%2fapi%2fprojects', 'index.html', 'apps/_citadel/theme.css/x']) assert.equal((await fetch(`${first.api}/${path}`)).status, 403, `${path} still needs a turn's token`);

@@ -427,3 +427,24 @@ test('every tag shape gives a Topic header a push service takes (RFC 8030: at mo
   const own = Object.keys(NOTICE.graceMs).map((kind) => `machine:123456:${kind}`);
   assert.equal(new Set(await Promise.all(own.map(topic))).size, own.length);
 });
+
+test('a paused scheme pings no one (#2860)', async () => {
+  const store = new Store(join(root, 'paused.db'));
+  const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const project = store.createProject('P', null, cara.id);
+  const t = store.createTicket({ project_id: project.id, title: 'Fix it', permission_mode: 'default', created_by: 'Cara' });
+  const phone = browser('https://push.example/cara');
+  store.savePushSubscription('Cara', phone.endpoint, phone.p256dh, phone.auth);
+  const sent: string[] = [];
+  const pusher = new Pusher(store, loadVapidKeys(root), (async (url: string) => {
+    sent.push(url);
+    return new Response('', { status: 201 });
+  }) as typeof fetch);
+  pusher.subject = 'https://app.example';
+  const state = { kind: 'state', state: 'ready', note: 'Merged' } as const;
+  await pusher.notify(t, state);
+  assert.equal(sent.length, 1);
+  store.setSetting(`scheme-pause:${project.id}`, { at: 1, by: 'Cara' });
+  await pusher.notify(t, state);
+  assert.equal(sent.length, 1);
+});

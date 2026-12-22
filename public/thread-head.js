@@ -636,15 +636,20 @@ function shipLine(t) {
 /** @param {Bubble} bubble @param {Ticket} ticket @param {boolean} [last] */
 export function markHeld(bubble, ticket, last = true) {
   const line = heldLine(bubble.heldData, Number(bubble.dataset.event), ticket, !!pausedScheme(openView().projectId));
-  if (!line) return;
+  // The button sits where it shows without opening anything: in the summary of a collapsed bubble or of the group row it's in.
+  const host = bubble.parentElement?.closest('details.mcopies') ?? (bubble.matches('details') ? bubble : null);
+  for (const old of /** @type {NodeListOf<HTMLElement>} */ ((host ?? bubble).querySelectorAll('.held-act'))) if (old.dataset.for === String(bubble.dataset.event)) old.remove();
+  if (!line) {
+    // A pause held it and has ended (#2860): no dashed look left behind.
+    bubble.classList.remove('held-msg', 'held-waiting', 'held-queued');
+    for (const old of bubble.querySelectorAll(':scope > .held-line, .who .held-tag')) old.remove();
+    return;
+  }
   bubble.classList.add('held-msg');
   bubble.classList.toggle('held-waiting', line.waiting);
   bubble.classList.toggle('held-queued', line.queued);
   let row = bubble.querySelector(':scope > .held-line');
-  // The button sits where it shows without opening anything: in the summary of a collapsed bubble or of the group row it's in.
-  const host = bubble.parentElement?.closest('details.mcopies') ?? (bubble.matches('details') ? bubble : null);
   const act = host?.querySelector(':scope > summary') ?? row;
-  for (const old of /** @type {NodeListOf<HTMLElement>} */ ((host ?? bubble).querySelectorAll('.held-act'))) if (old.dataset.for === String(bubble.dataset.event)) old.remove();
   if (line.waiting) {
     bubble.querySelector('.who .held-tag')?.remove();
     if (!row) bubble.append((row = h('div', { class: 'held-line', role: 'status' })));

@@ -241,3 +241,16 @@ test('an effort mostly one led cabal gets no effort retro once its lead wrote th
   assert.ok(store.getSetting(doneKey(peek.id, 'Led')));
   assert.equal(store.getSetting(doneKey(peek.id, 'Waiting')), null, 'not due yet: checked again later');
 });
+
+test('a paused scheme gets no effort retro until it is resumed (#2860)', async () => {
+  const store = new Store(':memory:');
+  const peek = store.createProject('Peek', null);
+  for (let i = 0; i < 3; i++) {
+    const x = store.createTicket({ project_id: peek.id, title: 'part', permission_mode: 'default', created_by: 'Cara' });
+    store.props.set('minion', x.id, peek.id, { [EFFORT_KEY]: 'Overlay rewrite' }, 'test');
+    store.updateTicket(x.id, { status: 'closed' });
+  }
+  store.setSetting(`scheme-pause:${peek.id}`, { at: Date.now(), by: 'Cara' });
+  const retros = new EffortRetros({ store, by: 'Citadel', now: () => Date.now() + QUIET_MS + H, newMinion: () => assert.fail('a minion was made'), runner: {} as ConstructorParameters<typeof EffortRetros>[0]['runner'], note: () => {}, mode: 'act' });
+  assert.deepEqual(await retros.tick(), []);
+});

@@ -279,3 +279,20 @@ test("a tidy moves a note to the Taskmaster's notes, which the Memory page shows
   assert.equal(existsSync(join(tm, 'b.md')), false);
   await idle();
 });
+
+test("a newer tidy's word to an older run waits out a pause: it is no one's click (#2860)", async () => {
+  const older = ticket;
+  await propose([{ action: 'flag', file: 'a.md', reason: 'older' }]);
+  const store = new Store(join(srv.data, 'coordinator.db'));
+  const repo = store.db.prepare('SELECT repo_dir FROM projects WHERE id = ?').get(project.id) as { repo_dir: string };
+  store.db.prepare('UPDATE projects SET repo_dir = NULL WHERE id = ?').run(project.id); // `before` points it at no git repo
+  const newer: { id: number } = await call('Cara', `/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'tidy again' } });
+  await until("the newer run's turn", async () => (await call('Cara', `/api/tickets/${newer.id}`)).ticket.status !== 'running');
+  store.db.prepare('UPDATE projects SET repo_dir = ? WHERE id = ?').run(repo.repo_dir, project.id);
+  await call('Cara', `/api/projects/${project.id}/pause`, { method: 'PUT', body: { paused: true } });
+  const n = turns().length;
+  ticket = newer;
+  await propose([{ action: 'flag', file: 'b.md', reason: 'newer' }]);
+  assert.equal(store.getSetting<{ paused?: unknown[] }>(`minion-queue:${older.id}`)?.paused?.length, 1);
+  assert.equal(turns().length, n);
+});

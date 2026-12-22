@@ -37,7 +37,7 @@ function settleCard(app: App, p: Proposal, status: 'approved' | 'rejected' | 'su
     app.store.setEventData(found.id, { ...found.card, ...result });
     app.runner.emit(p.ticket_id, 'plan_result', { id: found.card.id, ...result });
   }
-  if (text !== null && app.store.getTicket(p.ticket_id)?.status !== 'closed') deliverAnswer(app, p.ticket_id, by, text, { memoryProposal: { id: p.id, status } });
+  if (text !== null && app.store.getTicket(p.ticket_id)?.status !== 'closed') deliverAnswer(app, p.ticket_id, by, text, { memoryProposal: { id: p.id, status }, ...(status === 'superseded' && { go: undefined }) }); // a newer tidy is no one's click
 }
 
 /** What the card's Approve all covers: every change but the flags, which change nothing. Deletes too (Cara, 2026-11-24, on #1803's card: "Include deletes",

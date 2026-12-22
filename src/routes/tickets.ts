@@ -378,10 +378,11 @@ const bearer = (req: Ctx['req']) => String(req.headers.authorization).replace(/^
  * Hand a person's answer to a card back to the asking chat: it runs now, as a typed message does, whoever answers
  * and whether or not the card was addressed (`to`), so a cold asker wakes too (Cara, 2026-11-14: "normal cards in
  * your own minions should initiate a response from that minion"; #702 undid #687's held mail for answers).
+ * It is a person's click, so a paused scheme lets it through (#2803); a caller that isn't one passes `go: undefined`.
  */
 export function deliverAnswer(app: App, ticketId: number, author: string, text: string, extra: object, images: Awaited<ReturnType<typeof saveImages>> = [], files: Awaited<ReturnType<typeof messageFiles>> = []) {
   // A card's answer wakes a sealed minion too (#718): answering is as deliberate as Unseal.
-  app.runner.send(ticketId, author, text, images, { ...extra, quick: true }, false, files);
+  app.runner.send(ticketId, author, text, images, { go: true, ...extra, quick: true }, false, files);
 }
 
 /**

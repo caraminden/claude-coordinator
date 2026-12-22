@@ -208,3 +208,17 @@ test('admins register, edit, enable and rotate; everyone else is refused, and li
     assert.equal((await srv.call(path, body, method)).status, status, `${method} ${path} ${JSON.stringify(body)}`);
   assert.equal((await srv.call('/api/contraptions')).data[0].title, 'Mandate!', 'a refused edit changes nothing');
 });
+
+test("an app's requests waiting on a paused scheme leave the rail's count (#2860)", async () => {
+  const pia = store.createUser({ name: 'Pia', login: 'pia' });
+  const scheme = store.createProject('Waits', null, cara.id);
+  store.addMember(scheme.id, pia.id);
+  store.setContraptionUser(mandate.id, pia.id, true, cara.id);
+  const t = store.createTicket({ project_id: scheme.id, title: 'Ask', permission_mode: 'default', created_by: 'Cara' });
+  store.addAppRequest({ id: 'r1', project_id: scheme.id, ticket_id: t.id, contraption: 'mandate', request: 'go', title: 'Go', args: '{}', why: 'why', asked: pia.id, created_at: 1 });
+  store.setAppRequestWaiting('r1', '/x', null, null);
+  const requests = async () => (await c.mine(pia.id))[0].requests;
+  assert.equal(await requests(), 1);
+  store.setSetting(`scheme-pause:${scheme.id}`, { at: 1, by: 'Cara' });
+  assert.equal(await requests(), undefined);
+});

@@ -162,3 +162,11 @@ test('log-only notes the post-mortem it would start; acting later starts it (#17
   await act.tick();
   assert.equal(s.made.length, 1);
 });
+
+test('a paused scheme gets no post-mortem until it is resumed (#2860)', async () => {
+  const s = setup();
+  s.over(s.minion().id);
+  s.store.setSetting(`scheme-pause:${s.peek.id}`, { at: T0, by: 'Cara' });
+  assert.deepEqual(await s.retros.tick(), []);
+  assert.equal(s.made.length, 0);
+});

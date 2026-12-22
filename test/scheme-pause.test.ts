@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { APP_NAME } from '../src/appname.ts';
 import { Store } from '../src/db.ts';
-import { inboxItems } from '../src/inbox.ts';
+import { directCards, inboxItems } from '../src/inbox.ts';
+import type { App } from '../src/http.ts';
+import { deliverAnswer } from '../src/routes/tickets.ts';
 import { startHoldKey } from '../src/minion-budget.ts';
 import { pacificStamp } from '../src/pacific.ts';
 import { Runner } from '../src/runner.ts';
@@ -410,4 +412,45 @@ test('a pause with an end date ends by itself that morning, and one without wait
 test('an end date is a real day, and ends at 8 AM there', () => {
   assert.equal(pacificStamp(pauseEnd('2026-12-28')!), 'Dec 28, 8:00 AM PST');
   assert.deepEqual([pauseEnd('2026-02-31'), pauseEnd('soon')], [null, null]);
+});
+
+test("a card's verdict, dismissal and secret reach the minion in a paused scheme (#2860)", async () => {
+  const { store, runner, project, ticket, idle, queue } = scheme();
+  const ids = ['Plan', 'Dismiss', 'Secret'].map((n) => ticket(n).id);
+  pauseScheme(store, runner, project.id, 'Alex');
+  const before = promptCount();
+  const app = { runner } as App;
+  deliverAnswer(app, ids[0], 'Alex', 'Plan approved: build it this way', { plan: 'c1' });
+  deliverAnswer(app, ids[1], 'Alex', 'Alex dismissed your card', {});
+  deliverAnswer(app, ids[2], 'Alex', 'I typed the secret', { answer: { questionId: 'q', secret: 'KEY' } });
+  await until('all three turns', () => promptCount() === before + 3);
+  await Promise.all(ids.map(idle));
+  assert.deepEqual(
+    ids.map((id) => queue(id).paused?.length ?? 0),
+    [0, 0, 0],
+  );
+  assert.ok(schemePause(store, project.id), 'and the scheme stays paused');
+});
+
+test('the catch-up lists the open cards and a kit sync the pause held', () => {
+  const { store, runner, project, ticket, notes } = scheme();
+  const t0 = Date.now();
+  pauseScheme(store, runner, project.id, 'Alex', t0);
+  const a = ticket('Asks').id;
+  store.addEvent(a, 'question', { id: 'q', questions: [] });
+  resumeScheme(store, runner, project.id, 'Alex', t0 + 1, t0 + HOUR);
+  const { catchup } = notes().at(-1)!;
+  assert.equal(catchup!.cards.length, 1);
+  assert.equal(catchup!.kit, true);
+});
+
+test("another scheme's card to a person leaves their list while that scheme is paused", () => {
+  const { store, runner, project, ticket } = scheme();
+  const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const home = store.createProject('Delve', null, cara.id);
+  store.addMember(project.id, cara.id);
+  store.addEvent(ticket('Asks Cara').id, 'question', { id: 'q', questions: [], to: 'Cara' });
+  assert.equal(directCards(store, home.id, 'Cara').length, 1);
+  pauseScheme(store, runner, project.id, 'Alex');
+  assert.equal(directCards(store, home.id, 'Cara').length, 0);
 });

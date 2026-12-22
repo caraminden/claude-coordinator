@@ -65,6 +65,7 @@ const PATHS = [
   `/api/tickets/${MB.id}`,
   '/api/tickets/9999',
   '/api/status',
+  '/api/status/verdicts',
   '/api/box-capacity',
   // Slice 3 (#1628): the rest of people's GETs that read only the database and the snapshot.
   ...['commands', 'ship-risk', 'time-log'].flatMap((r) => [`/api/tickets/${M1.id}/${r}`, `/api/tickets/${MB.id}/${r}`, `/api/tickets/9999/${r}`]),
@@ -82,7 +83,7 @@ const PATHS = [
   '/api/units',
 ];
 // What differs between two servers' boots (its start time, the answer probe, the machine's load), or ends now (a time log), is compared on one server instead.
-const BOOT_BOUND = new Set(['/api/status', '/api/box-capacity', ...[M1.id, MB.id].map((id) => `/api/tickets/${id}/time-log`)]);
+const BOOT_BOUND = new Set(['/api/status', '/api/status/verdicts', '/api/box-capacity', ...[M1.id, MB.id].map((id) => `/api/tickets/${id}/time-log`)]);
 // The clock a body carries, the one field that differs between two asks of the same answer.
 const unclocked = (body: string) => body.replace(/"(at|now)":\d+/g, '"$1":0');
 
@@ -648,6 +649,20 @@ test("a running turn, a queued message and an approval card: the readers' list, 
         const [r, m] = [sansNow(reader.body), sansNow(main.body)];
         assert.deepEqual(r, m, `${who} ${p}: ${differs(r, m).slice(0, 5).join(', ')}`);
       }
+    // The dots' verdicts (#2881) are a reader's alone, for each caller the ones their Status page shows; main refuses a hand-back.
+    assert.equal((await page('/api/status/verdicts', true)).status, 503);
+    for (const [who, cookie] of Object.entries(callers)) {
+      const rows = JSON.parse((await fromReader(live, '/api/status/verdicts', cookie)).body) as { scheme: number; target: string; verdict: { tone: string } }[];
+      const apps = JSON.parse((await fromReader(live, '/api/status', cookie)).body).apps as { name: string; scheme: number | null; verdict: { tone: string } }[];
+      const brief = (r: { scheme: number | null; verdict: { tone: string } }, target: string) => `${r.scheme} ${target} ${r.verdict.tone}`;
+      assert.deepEqual(
+        rows.filter((r) => r.target !== 'citadel').map((r) => brief(r, r.target)),
+        apps.filter((a) => a.scheme !== null).map((a) => brief(a, `app:${a.name}`)),
+        who,
+      );
+      // And /api/attention, main's own answer, gets them.
+      await until(`${who}'s attention`, async () => (await get(live, '/api/attention', cookie)).status === 200);
+    }
   } finally {
     await live.stop();
   }

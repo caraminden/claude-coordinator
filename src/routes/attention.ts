@@ -3,7 +3,7 @@
 // is src/attention.ts's.
 import { managesMachine } from '../access.ts';
 import { attention, type Facts } from '../attention.ts';
-import { HttpError, json, type Route } from '../http.ts';
+import { front, HttpError, json, type Route } from '../http.ts';
 import { pausedRoles } from '../machine-pause.ts';
 import { ROLE_NAMES } from '../machine-roles.ts';
 import { CITADEL_TARGET } from '../releases.ts';
@@ -13,7 +13,23 @@ type Ctx = Parameters<Route['handler']>[0];
 /** Each person's last Status read, for when the next one fails. */
 const lastStatus = new Map<string, Facts['status']>();
 
-async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: number | null): Promise<Facts> {
+/** The viewer's Status verdicts, each on its scheme. Builds the whole Status page, so behind the front thread only a reader runs it (#2881). */
+async function verdicts({ app, session }: Pick<Ctx, 'app' | 'session'>): Promise<Facts['status']> {
+  const { store } = app;
+  // Citadel-only (every-scheme §1, CITADEL_TARGET): the server's own Status verdict sits on the scheme that ships it.
+  const server = app.releases.view(() => true).find((s) => s.targets.some((tv) => tv.target.id === CITADEL_TARGET))?.projectId ?? null;
+  // The viewer's whole scope, as /api/status reads it: Status caches its read by key, so a narrower one would leave schemes out of theirs.
+  const st = await app.status?.read({ canSee: (id) => store.canSee(session, id), admin: !!session.admin, key: String(session.uid) });
+  // The tiles an open minion is on (#1273's looks): their readings move by themselves.
+  const fixing = (v: { tiles: string[] }, looks: Record<string, { minion: { closed: boolean } | null }>) => v.tiles.filter((k) => looks[k]?.minion && !looks[k].minion.closed);
+  const full: Facts['status'] = [];
+  if (st && server !== null && store.canSee(session, server)) full.push({ scheme: server, name: 'Citadel', target: 'citadel', verdict: st.citadel.verdict, fixing: fixing(st.citadel.verdict, st.citadel.looks) });
+  for (const a of st?.apps ?? []) if (a.scheme !== null) full.push({ scheme: a.scheme, name: a.title, target: `app:${a.name}`, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
+  return full;
+}
+
+/** Null when the Status verdicts can't be read and this person has no last ones. */
+async function facts({ app, session, req }: Pick<Ctx, 'app' | 'session' | 'req'>, only: number | null): Promise<Facts | null> {
   const { store } = app;
   const now = Date.now();
   const canSee = (id: number) => store.canSee(session, id) && (only === null || id === only);
@@ -24,23 +40,18 @@ async function facts({ app, session }: Pick<Ctx, 'app' | 'session'>, only: numbe
 
   const views = app.releases.view(canSee);
   const releases = views.flatMap((s) => s.targets.map((tv) => ({ target: tv.target, next: tv.next })));
-  // Citadel-only (every-scheme §1, CITADEL_TARGET): the server's own Status verdict sits on the scheme that ships it.
-  const server = app.releases.view(() => true).find((s) => s.targets.some((tv) => tv.target.id === CITADEL_TARGET))?.projectId ?? null;
-
   const ci = (app.ciHealth?.snapshot(canSee) ?? []).map((s) => ({ scheme: s.id, problems: s.problems }));
 
-  let full: Facts['status'] = [];
+  const who = String(session.uid ?? session.name);
+  let full: Facts['status'];
   try {
-    // The viewer's whole scope, as /api/status reads it: Status caches its read by key, so a narrower one would leave schemes out of theirs.
-    const st = await app.status?.read({ canSee: (id) => store.canSee(session, id), admin: !!session.admin, key: String(session.uid) });
-    // The tiles an open minion is on (#1273's looks): their readings move by themselves.
-    const fixing = (v: { tiles: string[] }, looks: Record<string, { minion: { closed: boolean } | null }>) => v.tiles.filter((k) => looks[k]?.minion && !looks[k].minion.closed);
-    if (st && server !== null && store.canSee(session, server)) full.push({ scheme: server, name: 'Citadel', target: 'citadel', verdict: st.citadel.verdict, fixing: fixing(st.citadel.verdict, st.citadel.looks) });
-    for (const a of st?.apps ?? []) if (a.scheme !== null) full.push({ scheme: a.scheme, name: a.title, target: `app:${a.name}`, verdict: a.verdict, fixing: fixing(a.verdict, a.looks) });
-    lastStatus.set(String(session.uid ?? session.name), full);
+    full = front.on ? await app.readerVerdicts!(req.headers.cookie) : await verdicts({ app, session });
+    lastStatus.set(who, full);
   } catch {
     // Status's read failing keeps this person's last one, as its pill kept its last colour, rather than reading all clear.
-    full = lastStatus.get(String(session.uid ?? session.name)) ?? [];
+    const last = lastStatus.get(who);
+    if (!last) return null;
+    full = last;
   }
   const status = full.filter((s) => canSee(s.scheme));
 
@@ -102,11 +113,25 @@ export const attentionRoutes: Route[] = [
     path: '/api/attention',
     who: ['person'],
     refuse: 'Only people read what needs them',
-    handler: async ({ res, url, app, session }) => {
+    handler: async ({ req, res, url, app, session }) => {
       const raw = url.searchParams.get('scheme');
       const only = raw === null ? null : Number(raw);
       if (only !== null && (!Number.isSafeInteger(only) || !app.store.getProject(only) || !app.store.canSee(session, only))) throw new HttpError(404, 'No such scheme');
-      json(res, 200, { ...attention(await facts({ app, session }, only)), now: Date.now() });
+      const f = await facts({ app, session, req }, only);
+      // Never "all clear" from a read that failed: the page asks again (public/base.js).
+      if (!f) return json(res, 503, { error: 'The Status verdicts are not ready: try again in a moment', retry: true });
+      json(res, 200, { ...attention(f), now: Date.now() });
+    },
+  },
+  // What the route above asks a reader thread for. One a reader hands back is refused here, never built on the main thread.
+  {
+    method: 'GET',
+    path: '/api/status/verdicts',
+    who: ['person'],
+    refuse: 'Only people read what needs them',
+    handler: async ({ res, app, session }) => {
+      if (front.on) throw new HttpError(503, 'A reader thread answers this one: try again in a moment', true);
+      json(res, 200, await verdicts({ app, session }));
     },
   },
 ];

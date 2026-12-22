@@ -78,6 +78,7 @@ import type { SideAsks } from './side-ask.ts';
 import type { Outbox } from './outbox.ts';
 import type { Chain, LiveWaiters, TimedWakes } from './wake.ts';
 import type { ClientErrors, DeployWatch } from './deploy-watch.ts';
+import type { Facts } from './attention.ts';
 import type { StatusPage } from './status-page.ts';
 import { cleanMachineNames, machineNamesFor, namedTools } from './turn-tools.ts';
 
@@ -440,6 +441,8 @@ export interface App {
   ciHealth?: Pick<CiHealth, 'snapshot' | 'redBrief' | 'named' | 'runsSince' | 'broken' | 'acceptOversize' | 'undoOversize'>;
   /** The Status page's data and perigee's memory and disk sampler (#1123); absent in tests that don't need it. */
   status?: StatusPage;
+  /** The Status verdicts from a reader thread, for the person `cookie` signs in (src/routes/attention.ts); set where the front thread runs. */
+  readerVerdicts?: (cookie: string | undefined) => Promise<Facts['status']>;
   /** Big uploads in chunks, for the shared folder and contraptions (src/chunked-uploads.ts, #832). */
   chunked: ChunkedUploads;
   /** CI output the schemes' runners upload, kept per scheme and swept by rule (src/ci-store.ts, #658). */

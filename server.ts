@@ -3391,6 +3391,12 @@ const app: App = {
   landings,
   minionJobs,
   status,
+  readerVerdicts: async (cookie) => {
+    // Through the front thread, which hands it to a reader and answers within 4 x READER_ANSWER_MS when none is free.
+    const res = await fetch(`${app.turnApi()}/api/status/verdicts`, { headers: cookie ? { Cookie: cookie } : {}, signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) throw new Error(`Status verdicts: ${res.status}`);
+    return (await res.json()) as Awaited<ReturnType<NonNullable<App['readerVerdicts']>>>;
+  },
   kitSync,
   services,
   ultrareviews,

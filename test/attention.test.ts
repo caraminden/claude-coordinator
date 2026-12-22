@@ -4,7 +4,10 @@ import { attention, attentionItems, verdictOf, type Facts } from '../src/attenti
 import { ciHold, itself } from '../src/waits-on.ts';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
-import { bootServer, ok } from './helpers.ts';
+import { front, HttpError } from '../src/http.ts';
+import { attentionRoutes } from '../src/routes/attention.ts';
+import { StatusPage } from '../src/status-page.ts';
+import { bootServer, ok, tempRoot } from './helpers.ts';
 
 const NOW = Date.parse('2026-11-28T20:00:00Z');
 const PEEK = 5,
@@ -303,5 +306,60 @@ test('GET /api/attention answers every scheme the person sees with a verdict, an
     await srv.settled();
   } finally {
     await srv.stop();
+  }
+});
+
+test('GET /api/attention behind the front thread never builds the Status page here: a reader gives the verdicts, a failed read keeps the last ones, and a first one that fails is asked again', async () => {
+  const tmp = tempRoot('attention-');
+  const was = front.on;
+  try {
+    const store = new Store(join(tmp.dir, 'a.db'));
+    const peek = store.createProject('Peek Auras', null);
+    const [mia, max] = ['Mia', 'Max'].map((name) => store.createUser({ name, login: name.toLowerCase() }));
+    for (const u of [mia, max]) store.addMember(peek.id, u.id);
+    let builds = 0;
+    const status = new StatusPage({ store, dataDir: tmp.dir, bootAt: NOW, commit: 'abc', ownScheme: () => null });
+    const build = status.build.bind(status);
+    status.build = (...args) => (builds++, build(...args));
+    let reads: (() => Facts['status'])[] = [];
+    const cookies: (string | undefined)[] = [];
+    const app = {
+      store,
+      status,
+      releases: { view: () => [] },
+      readerVerdicts: async (cookie?: string) => (cookies.push(cookie), reads.shift()!()),
+    };
+    const get = async (path: string, uid: number) => {
+      const route = attentionRoutes.find((r) => r.path === path)!;
+      const out = { status: 0, body: '' };
+      const res = { req: { headers: {} }, setHeader() {}, writeHead: (n: number) => ((out.status = n), res), end: (b: string) => void (out.body = String(b)) };
+      await route.handler({ req: { headers: { cookie: `c${uid}` } }, res, url: new URL(`http://x${path}`), app, session: { name: 'x', exp: 0, uid } } as never);
+      return { status: out.status, body: JSON.parse(out.body) };
+    };
+    const bad: Facts['status'] = [{ scheme: peek.id, name: 'peek-auras', target: 'app:peek-auras', verdict: { tone: 'bad', reasons: ['its service is failed'], tiles: ['service'] } as never, fixing: [] }];
+    const down = () => {
+      throw new Error('no reader');
+    };
+    front.on = true;
+    reads = [() => bad, down, down];
+    const first = await get('/api/attention', mia.id);
+    assert.equal(first.body.items[0].what, 'peek-auras: its service is failed');
+    const second = await get('/api/attention', mia.id);
+    const whats = (r: { body: { items: { id: string; what: string }[] } }) => r.body.items.map((i) => [i.id, i.what]); // `since` is each answer's own clock
+    assert.deepEqual(whats(second), whats(first), 'the last verdicts, not all clear');
+    const never = await get('/api/attention', max.id);
+    assert.equal(never.status, 503);
+    assert.equal(never.body.retry, true, 'the page asks again (public/base.js)');
+    assert.deepEqual(cookies, [`c${mia.id}`, `c${mia.id}`, `c${max.id}`], "each read is made with the person's own sign-in");
+    // Handed back by a reader, the verdicts' own route refuses here too.
+    await assert.rejects(get('/api/status/verdicts', mia.id), (e) => e instanceof HttpError && e.status === 503);
+    assert.equal(builds, 0);
+    // CITADEL_FRONT=0, the off switch: no readers, so built here as before.
+    front.on = false;
+    assert.equal((await get('/api/attention', max.id)).status, 200);
+    assert.equal(builds, 1);
+  } finally {
+    front.on = was;
+    tmp.teardown();
   }
 });

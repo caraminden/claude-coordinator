@@ -120,6 +120,8 @@ test('a redraw keeps a half-typed upload cap and its focus, and waits while a dr
   await wait('the redraw after a pick', `!document.contains(window.sel)`);
   // Two roles' caps editors open at once: no id repeats, and CI's disk field has the id the disk warning's button looks up (#2693).
   ok(await srv.call(`/api/machines/${id}/roles`, { role: 'ci', on: true, projects: [projectId] }, 'PATCH'));
+  await wait('the choose button', `!!${row('my-pc')}.querySelector('.mcard-choose-open')`);
+  await page.eval(`(() => { const b = ${row('my-pc')}.querySelector('.mcard-choose-open'); if (b.textContent !== 'Done choosing') b.click(); })()`);
   await wait('both change links', `document.querySelectorAll('#machine-list .role-caps button').length >= 2`);
   await page.eval(`(() => { document.querySelector('#machine-list .mcard-manners').open = true; document.querySelectorAll('#machine-list .role-caps button').forEach((b) => b.click()); })()`);
   await wait('the CI disk field', `!!document.getElementById('role-cap-${id}-ci-disk_gb') && !!document.getElementById('role-cap-${id}-turns-disk_gb')`);

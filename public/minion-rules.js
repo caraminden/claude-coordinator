@@ -780,8 +780,9 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
         const chip = { healthy: toneChip('ok', 'Healthy'), held: toneChip('warn', 'On hold'), asking: toneChip('info', 'Still asking') };
         if (hold) line.replaceChildren(chip[hold.state], ` ${hold.line}`);
         else line.remove();
-        if (hold?.watched) mount.querySelector('.hue-rows')?.append(hueRow({ hue: 'waiting' }, 'Errors, stalls or failed turns are up after a deploy, until its fix has run clean for 20 minutes'));
-        if (hold && hold.state !== 'healthy' && line.isConnected) mount.closest('.settings-row')?.querySelector('.settings-row-sum')?.prepend(chip[hold.state].cloneNode(true));
+        if (!hold || !line.isConnected) return;
+        if (hold.watched) mount.querySelector('.hue-rows')?.append(...['Errors, stalls or failed turns are up after a deploy', 'After any of these, until the newest deploy has run clean for 20 minutes'].map((t) => hueRow({ hue: 'waiting' }, t)));
+        if (hold.state !== 'healthy') mount.closest('.settings-row')?.querySelector('.settings-row-sum')?.prepend(chip[hold.state].cloneNode(true));
       },
       () => line.replaceChildren("Couldn't read how ships are now. The Releases page shows a hold."),
     );

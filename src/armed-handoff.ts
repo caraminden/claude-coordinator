@@ -233,7 +233,8 @@ export function heldShips(app: App, projectId: number): { ticket: Ticket; armed:
     .sort((a, b) => a.armed.event - b.armed.event);
 }
 
-const handBack = (app: App, ticketId: number, why: string) => app.runner.send(ticketId, APP_NAME, `Your high-risk ship was on hold, and it didn't ship by itself: ${why}. Hand it off again once it's ready.`);
+/** A sealed minion stays sealed: it reads this in its next turn. */
+const handBack = (app: App, ticketId: number, why: string) => app.runner.send(ticketId, APP_NAME, `Your high-risk ship was on hold, and it didn't ship by itself: ${why}. Hand it off again once it's ready.`, [], { hold: true });
 
 /** Ship what a hold kept. Why it didn't, once its minion is woken with that; else null. */
 async function shipHeld(app: App, ticket: Ticket, armed: Armed, started: string, by?: ChangeBy): Promise<string | null> {
@@ -263,12 +264,14 @@ export async function checkHolds(app: App) {
     for (const p of app.store.listProjects()) {
       const hold = p.go_from === 'auto' ? app.shipHolds.check(p.id) : null;
       for (const { ticket, armed } of heldShips(app, p.id)) {
+        // Read again: an earlier one's ship took seconds, and a Ship now or a new hand-off may have come for this one.
+        if (waitingArmed(app, ticket.id)?.event !== armed.event) continue;
         const wrote = hold && !app.runner.busy(ticket.id) && wroteSince(app, ticket.id, armed.event);
         if (!hold) await shipHeld(app, ticket, armed, `Ships are healthy again, so ${APP_NAME} started this one with no turn.`);
         else if (wrote) {
           // Handed back once its turn is over, not when the hold ends: until it hands off again the Releases page must not promise it.
           app.store.deleteSetting(armedKey(ticket.id));
-          app.store.updateTicket(ticket.id, { state: null, note: null }, { kind: 'server' });
+          if (isArmedNote(app.store.getTicket(ticket.id)?.note)) app.store.updateTicket(ticket.id, { state: null, note: null }, { kind: 'server' });
           app.broadcast({ type: 'claims', projectId: p.id });
           handBack(app, ticket.id, wrote);
         } else if (isArmedNote(ticket.note) && ticket.note !== holdNote(hold)) {

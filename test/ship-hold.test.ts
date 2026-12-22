@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { Armed } from '../src/armed-handoff.ts';
@@ -340,11 +340,12 @@ after(() => stopProcs([srv.proc]));
 
 /** A minion with a reviewed commit; its land.sh notes the ship in one list. */
 const shipped = join(root, 'shipped');
-function minion() {
+/** `gate`: its `land.sh --check` waits until that file is there, and says so in `.on`. */
+function minion(gate?: string) {
   const t = store.createTicket({ project_id: projectId, title: 'M', permission_mode: 'default', created_by: 'Cara' });
   const cwd = join(srv.data, 'projects', String(projectId), 'tickets', String(t.id));
   mkdirSync(join(cwd, 'tools'), { recursive: true });
-  writeFileSync(join(cwd, 'tools', 'land.sh'), `[ "$1" = --check ] && exit 0\necho ${t.id} >> '${shipped}'\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
+  writeFileSync(join(cwd, 'tools', 'land.sh'), `if [ "$1" = --check ]; then ${gate ? `while [ ! -e '${gate}' ]; do touch '${gate}.on'; sleep 0.05; done; ` : ''}exit 0; fi\necho ${t.id} >> '${shipped}'\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
   git(cwd, 'init', '-q', '-b', 'main');
   git(cwd, 'add', '.');
   git(cwd, 'commit', '-qm', 'init');
@@ -448,6 +449,37 @@ test('a message to a held one hands it back once its turn is over, while the hol
   await until('the wake', () => m.texts().some((x) => /it didn't ship by itself: .* wrote to you after you armed it\. Hand it off again/.test(x)));
   assert.deepEqual((await srv.call(`/api/projects/${projectId}/claims`)).data.hold.ships, [], 'the page no longer promises it');
   assert.ok(!m.closed());
+});
+
+test('a sealed minion with a held ship stays sealed when a message rules the ship out', async () => {
+  red();
+  const m = minion();
+  await held(m);
+  store.updateTicket(m.id, { state: 'parked', note: 'until Monday' });
+  assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text: 'leave this until Monday' })).status, 202);
+  await until('it is off hold', () => !store.getSetting(armedKey(m.id)));
+  await until('the note is kept for its next turn', () => m.texts().some((x) => /it didn't ship by itself: .* wrote to you/.test(x)));
+  assert.equal(m.state().state, 'parked');
+  assert.equal(m.state().note, 'until Monday');
+});
+
+test('Ship now on one while the ships before it start ships it once, with that go', async () => {
+  red();
+  const gate = join(root, 'gate');
+  const [a, b] = [minion(gate), minion()];
+  writeFileSync(gate, '');
+  await held(a);
+  rmSync(gate);
+  rmSync(`${gate}.on`, { force: true });
+  await held(b);
+  green();
+  await until("the first one's checks run", () => existsSync(`${gate}.on`));
+  assert.equal((await srv.call(`/api/tickets/${b.id}/ship-now`, {})).status, 200);
+  writeFileSync(gate, '');
+  await until('both ship', () => a.closed() && b.closed());
+  assert.match(b.line(), /by Ship now/);
+  assert.equal(lines(shipped).filter((x) => Number(x) === b.id).length, 1);
+  assert.ok(!b.texts().some((x) => /didn't ship by itself/.test(x)));
 });
 
 test('a branch that moved while it was held is handed back with why, never shipped', async () => {

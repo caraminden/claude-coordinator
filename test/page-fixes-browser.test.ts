@@ -135,7 +135,9 @@ test('a shipping pick that went through takes an older refused one off Retry, wh
   await page.eval(`failNext('PATCH api/projects/1'); window.pick = (text) => button(text, '${seg}').click(); pick('PR, a person merges')`); // also moves the go and an approval
   await waitFor(page, 'the refusal', `!!q('.cui-toast-action')`);
   await page.eval(`pick('PR, auto-merge')`);
-  await waitFor(page, 'the Retry gone', `count('PATCH api/projects/1') === 2 && !q('.cui-toast')?.matches(':popover-open')`);
+  await waitFor(page, 'the second pick sent', `count('PATCH api/projects/1') === 2`);
+  await page.eval('drawn()');
+  assert.equal(await page.eval(`q('.cui-toast').matches(':popover-open')`), false, 'gone at once, not when its time ran out');
 });
 
 test("a skill row's Tune brief stays with its scheme", { skip }, async () => {

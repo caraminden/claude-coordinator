@@ -62,7 +62,14 @@ const end = async () => {
   // Ended: idle, or a queued message's turn already began.
   await until('the turn to end', async () => turns().length > n || (await call(`/api/tickets/${ticket.id}`)).ticket.status !== 'running');
 };
-const q = (text: string, n = 1) => Array.from({ length: n }, (_, i) => ({ question: `${text}${i}?`, options: [{ label: 'A', recommended: true }, { label: 'B' }] }));
+const q = (text: string, n = 1) =>
+  Array.from({ length: n }, (_, i) => ({
+    question: `${text}${i}?`,
+    options: [
+      { label: 'A', recommended: true },
+      { label: 'B', why_not: 'Slower' },
+    ],
+  }));
 const ask = (questions: unknown[], extra: object = {}) => call(`/api/tickets/${ticket.id}/questions`, { method: 'POST', token: live(), body: { questions, ...extra } });
 
 before(async () => {

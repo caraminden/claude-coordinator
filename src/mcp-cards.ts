@@ -36,15 +36,15 @@ export const ASK_QUESTION = () => ({
               items: {
                 type: 'object',
                 properties: {
-                  label: { type: 'string', maxLength: 80, description: 'The choice, 1 to 5 words' },
-                  description: { type: 'string', maxLength: 300, description: 'What picking it means, or its trade-off' },
+                  label: { type: 'string', maxLength: 80, description: '1 to 5 words' },
+                  description: { type: 'string', maxLength: 300, description: 'What picking it means' },
                   image: {
                     type: 'string',
                     maxLength: 1000,
-                    description: 'Optional picture: a path in your working directory or shared folder to a png, jpg, gif, webp, avif, svg, mp4, webm or mov, shown as a thumbnail; pictured options show as a gallery.',
+                    description: 'Optional picture: a path in your working directory or shared folder to an image, mp4, webm or mov; pictured options show as a gallery.',
                   },
-                  recommended: { type: 'boolean', description: 'true on the option you recommend, listed first; the card labels it "(Recommended)". Leave the words out of the label.' },
-                  why_not: { type: 'string', maxLength: 200, description: "Required on every option you don't recommend: the real reason why not, shown on it." },
+                  recommended: { type: 'boolean', description: 'true on the option you recommend, listed first; the card labels it "(Recommended)".' },
+                  why_not: { type: 'string', maxLength: 200, description: 'Required unless recommended: the reason why not' },
                   start: {
                     type: 'object',
                     description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?}.',

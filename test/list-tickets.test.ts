@@ -117,7 +117,16 @@ test("the scheme's list counts an open minion's steps and leaves a dismissed one
 });
 
 test('a question card asked with kind merge reads as a ship card on the list; an unknown kind is refused (#575)', async () => {
-  const q = [{ question: 'Ship this high-risk change?', header: 'Ship It', options: [{ label: 'Ship It', recommended: true }, { label: 'Hold' }] }];
+  const q = [
+    {
+      question: 'Ship this high-risk change?',
+      header: 'Ship It',
+      options: [
+        { label: 'Ship It', recommended: true },
+        { label: 'Hold', why_not: 'Slower' },
+      ],
+    },
+  ];
   const asked = await tool('ask_question', { questions: q, kind: 'merge' });
   assert.equal(asked.error, false, asked.text);
   const { data: scheme } = await srv.call(`/api/projects/${A.id}`);
@@ -153,7 +162,16 @@ test("a feeder's go card says merge, a build owner's and a plain minion's say sh
   store.updateTicket(owner.id, { build: 5 });
   store.setSetting(buildOwnerKey(C.id, 5), owner.id);
   const plain = store.createTicket({ project_id: C.id, kind: 'ticket', title: 'Plain', permission_mode: 'default', created_by: 'Cara' });
-  const q = [{ question: 'Go?', header: 'Go', options: [{ label: 'Go', recommended: true }, { label: 'Hold' }] }];
+  const q = [
+    {
+      question: 'Go?',
+      header: 'Go',
+      options: [
+        { label: 'Go', recommended: true },
+        { label: 'Hold', why_not: 'Slower' },
+      ],
+    },
+  ];
   for (const t of [feeder, owner, plain]) {
     const r = await fetch(`${srv.base}/api/tickets/${t.id}/questions`, { method: 'POST', headers: { Authorization: `Bearer ${tokens.agentToken(t.id)}`, 'content-type': 'application/json' }, body: JSON.stringify({ questions: q, kind: 'merge' }) });
     assert.equal(r.status, 201, await r.text());

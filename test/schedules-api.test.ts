@@ -150,7 +150,21 @@ test('the switch for an unanswered card, and Run anyway over one (#2842)', async
 
   const { data: run } = await call(`/api/projects/${p.id}/tickets`, { method: 'POST', body: { message: 'hi', properties: { type: 'chore' } } });
   await mintedAgentToken(join(root, 'data'), run.id);
-  const asked = await call(`/api/tickets/${run.id}/questions`, { method: 'POST', body: { questions: [{ question: 'Which fix?', options: [{ label: 'One', recommended: true }, { label: 'Two' }] }] }, as: run.id });
+  const asked = await call(`/api/tickets/${run.id}/questions`, {
+    method: 'POST',
+    body: {
+      questions: [
+        {
+          question: 'Which fix?',
+          options: [
+            { label: 'One', recommended: true },
+            { label: 'Two', why_not: 'Slower' },
+          ],
+        },
+      ],
+    },
+    as: run.id,
+  });
   assert.equal(asked.status, 201, JSON.stringify(asked.data));
   // A held slot, as the scheduler leaves it.
   const db = new DatabaseSync(join(root, 'data', 'coordinator.db'), { timeout: 30_000 });
@@ -196,7 +210,17 @@ test("a member who rewrites another's schedule takes over whose login it runs on
   // then is Cara's ask, though the Taskmaster is Josh's.
   const his = (await josh(`/api/tickets/${page.coordinator.id}/messages`, { text: 'hello' }, 'POST')).data.id;
   assert.notEqual(his, page.coordinator.id);
-  const card = { questions: [{ question: 'Retune it?', options: [{ label: 'Yes', recommended: true }, { label: 'No' }] }] };
+  const card = {
+    questions: [
+      {
+        question: 'Retune it?',
+        options: [
+          { label: 'Yes', recommended: true },
+          { label: 'No', why_not: 'Slower' },
+        ],
+      },
+    ],
+  };
   assert.equal((await call(`/api/tickets/${his}/questions`, { method: 'POST', body: card, as: his })).status < 300, true);
   const asked = (await call(`/api/tickets/${his}/events?after=0`)).data.find((e: { kind: string }) => e.kind === 'question');
   assert.equal(await patch({ brief: 'Post my notes again.' }), 'Josh');

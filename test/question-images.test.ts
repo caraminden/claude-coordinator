@@ -90,7 +90,13 @@ const askWith = (options: object[], multiSelect = false) =>
   });
 
 test('every question on a card recommends an option', async () => {
-  await assert.rejects(askWith([{ label: 'Tabs' }, { label: 'List' }]), /400 Question 1 needs a recommended option/);
+  await assert.rejects(
+    askWith([
+      { label: 'Tabs', why_not: 'Slower' },
+      { label: 'List', why_not: 'Slower' },
+    ]),
+    /400 Question 1 needs a recommended option/,
+  );
   await assert.rejects(
     askWith([
       { label: 'Tabs', recommended: true },
@@ -98,11 +104,24 @@ test('every question on a card recommends an option', async () => {
     ]),
     /400 Question 1 recommends 2 options; mark just one/,
   );
-  await askWith([{ label: 'Tabs', recommended: true }, { label: 'List', recommended: true }, { label: 'Both' }], true);
+  await askWith(
+    [
+      { label: 'Tabs', recommended: true },
+      { label: 'List', recommended: true },
+      { label: 'Both', why_not: 'Slower' },
+    ],
+    true,
+  );
   // A label that says "(Recommended)" itself becomes the flag, so the card doesn't show the words twice.
-  const { id } = await askWith([{ label: 'Tabs' }, { label: 'List (Recommended)' }]);
+  const { id } = await askWith([
+    { label: 'Tabs', why_not: 'Slower' },
+    { label: 'List (Recommended)', why_not: 'Slower' },
+  ]);
   const card = (await call<Event[]>(`/api/tickets/${ticket.id}/events?after=0`)).find((e) => e.kind === 'question' && JSON.parse(e.data).id === id)!;
-  assert.deepEqual(JSON.parse(card.data).questions[0].options, [{ label: 'Tabs' }, { label: 'List', recommended: true }]);
+  assert.deepEqual(JSON.parse(card.data).questions[0].options, [
+    { label: 'Tabs', why_not: 'Slower' },
+    { label: 'List', recommended: true },
+  ]);
 });
 
 test('a comment on a file is a chat message from the person that wakes the thread', async () => {

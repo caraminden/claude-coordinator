@@ -125,7 +125,18 @@ test("the Overlord's cards are for everyone, a person's own Taskmaster's aren't;
     const res = await fetch(`${srv.base}/api/tickets/${ticketId}/questions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${agentToken(data, ticketId)}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ not_duplicate: true, questions: [{ question: 'Who takes the pipeline lane next?', options: [{ label: 'Josh', recommended: true }, { label: 'Cara' }] }] }),
+      body: JSON.stringify({
+        not_duplicate: true,
+        questions: [
+          {
+            question: 'Who takes the pipeline lane next?',
+            options: [
+              { label: 'Josh', recommended: true },
+              { label: 'Cara', why_not: 'Slower' },
+            ],
+          },
+        ],
+      }),
     });
     assert.equal(res.status, 201);
     return ((await res.json()) as { id: string }).id;
@@ -162,7 +173,19 @@ test('a person\'s Taskmaster asks for everyone: the card sits with the Overlord,
     fetch(`${srv.base}/api/tickets/${ticketId}/questions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${agentToken(data, ticketId)}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ questions: [{ question: 'Freeze lands over the weekend?', options: [{ label: 'Yes', recommended: true }, { label: 'No' }] }], for_everyone: true, ...extra }),
+      body: JSON.stringify({
+        questions: [
+          {
+            question: 'Freeze lands over the weekend?',
+            options: [
+              { label: 'Yes', recommended: true },
+              { label: 'No', why_not: 'Slower' },
+            ],
+          },
+        ],
+        for_everyone: true,
+        ...extra,
+      }),
     });
   const res = await ask(ownJosh.id);
   assert.equal(res.status, 201);
@@ -211,7 +234,18 @@ test("dismissing a Taskmaster's card for everyone tells the Taskmaster that aske
   const posted = await fetch(`${srv.base}/api/tickets/${ownJosh.id}/questions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${agentToken(data, ownJosh.id)}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ questions: [{ question: 'Pause the nightly sweep?', options: [{ label: 'Yes', recommended: true }, { label: 'No' }] }], for_everyone: true }),
+    body: JSON.stringify({
+      questions: [
+        {
+          question: 'Pause the nightly sweep?',
+          options: [
+            { label: 'Yes', recommended: true },
+            { label: 'No', why_not: 'Slower' },
+          ],
+        },
+      ],
+      for_everyone: true,
+    }),
   });
   const { id } = (await posted.json()) as { id: string };
   const res = await fetch(`${srv.base}/api/tickets/${overlord.id}/dismiss`, { method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ cardId: id }) });

@@ -48,7 +48,22 @@ before(async () => {
   await idle(ticket.id);
 });
 
-const ask = (q: string) => call(`/api/tickets/${ticket.id}/questions`, { method: 'POST', token: live(), body: { questions: [{ question: q, options: [{ label: 'A', recommended: true }, { label: 'B' }] }] } });
+const ask = (q: string) =>
+  call(`/api/tickets/${ticket.id}/questions`, {
+    method: 'POST',
+    token: live(),
+    body: {
+      questions: [
+        {
+          question: q,
+          options: [
+            { label: 'A', recommended: true },
+            { label: 'B', why_not: 'Slower' },
+          ],
+        },
+      ],
+    },
+  });
 const settle = (questionId?: string) => call(`/api/tickets/${ticket.id}/settle`, { method: 'POST', token: live(), body: { questionId: questionId ?? null } });
 const inbox = async () => (await call(`/api/projects/${ticket.project_id}/inbox`)).items.filter((i: { kind: string }) => i.kind === 'question');
 
@@ -99,7 +114,10 @@ test('a card answer reaches the minion as the pick plus the text typed with it, 
 });
 
 test('a card addressed to one person (#687): to must be a member; a notice takes Got it and sends nothing back; an answer wakes the asker, cold or not (#702)', async () => {
-  const opts = [{ label: 'A', recommended: true }, { label: 'B' }];
+  const opts = [
+    { label: 'A', recommended: true },
+    { label: 'B', why_not: 'Slower' },
+  ];
   const post = (body: unknown) => call(`/api/tickets/${ticket.id}/questions`, { method: 'POST', token: live(), body });
   await assert.rejects(post({ to: 'nobody', questions: [{ question: 'Who?', options: opts }] }), /400 to must be a member of this scheme: cara/);
   await assert.rejects(post({ notice: 'no one to tell' }), /400 questions must be a list/);

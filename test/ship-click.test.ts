@@ -21,7 +21,10 @@ const fake = releaseFake(root);
 const LIVE = 'land: main is now at abc1234 "#9: usage bar"\ndeploy: live now: the server reloaded the front end (v2); open tabs reload when idle. No restart.\n';
 const HAND_OFF = { summary: 'Usage bar', risk: 'high', risk_reason: 'ship path', learned: 'nothing' };
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHnOcQAAAAABJRU5ErkJggg==';
-const OPTIONS = [{ label: 'Ship It', recommended: true }, { label: 'Hold' }];
+const OPTIONS = [
+  { label: 'Ship It', recommended: true },
+  { label: 'Hold', why_not: 'Slower' },
+];
 
 let srv: Booted;
 let store: Store;
@@ -237,7 +240,13 @@ test('what rules the server out sends the answer to the minion with why', async 
   git(repo, 'branch', 'build/8');
   store.setProjectRepoDir(projectId, repo);
   store.updateTicket(feeder.id, { build: 8 });
-  const merge = { question: 'Merge this high-risk change into Build 8?', options: [{ label: 'Merge', recommended: true }, { label: 'Hold' }] };
+  const merge = {
+    question: 'Merge this high-risk change into Build 8?',
+    options: [
+      { label: 'Merge', recommended: true },
+      { label: 'Hold', why_not: 'Slower' },
+    ],
+  };
   assert.match(String((await feeder.post(HAND_OFF)).data.error), /not a build's card/);
   await fellBack(feeder, await feeder.card({ questions: [merge] }), null, { selected: ['Merge'] });
 });
@@ -348,7 +357,20 @@ test('a hand_off the ship would refuse is refused with the card, and so is one i
   assert.match(await why({ ...HAND_OFF, into: 'build/2' }), /takes no into/);
   assert.match(await why('ship'), /hand_off is an object/);
   assert.match(await why(HAND_OFF, { kind: undefined, questions: [{ question: 'A plain one?', options: OPTIONS }] }), /kind ship/);
-  assert.match(await why(HAND_OFF, { questions: [{ question: 'Go?', options: [{ label: 'Yes', recommended: true }, { label: 'No' }] }] }), /labelled "Ship It"/);
+  assert.match(
+    await why(HAND_OFF, {
+      questions: [
+        {
+          question: 'Go?',
+          options: [
+            { label: 'Yes', recommended: true },
+            { label: 'No', why_not: 'Slower' },
+          ],
+        },
+      ],
+    }),
+    /labelled "Ship It"/,
+  );
   writeFileSync(join(m.cwd, 'src', 'a.ts'), 'edited\n');
   assert.match(await why(HAND_OFF), /uncommitted changes/);
   git(m.cwd, 'checkout', '--', 'src/a.ts');

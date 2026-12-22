@@ -70,7 +70,17 @@ test('a close that its turn’s stop calls off leaves no word for whoever closes
 
 test('a close refused because a card waits saves no word', async () => {
   const m = await minion();
-  const asked = await srv.as({ token: m.token })(`/api/tickets/${m.id}/questions`, { questions: [{ question: 'Keep it?', options: [{ label: 'A', recommended: true }, { label: 'B' }] }] });
+  const asked = await srv.as({ token: m.token })(`/api/tickets/${m.id}/questions`, {
+    questions: [
+      {
+        question: 'Keep it?',
+        options: [
+          { label: 'A', recommended: true },
+          { label: 'B', why_not: 'Slower' },
+        ],
+      },
+    ],
+  });
   assert.ok(asked.status < 300, JSON.stringify(asked.data));
   assert.equal((await close(m, { as: 'done' })).status, 409);
   assert.equal((await get(m.id)).properties.closedAs, undefined);

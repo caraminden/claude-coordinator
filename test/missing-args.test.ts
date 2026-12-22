@@ -195,14 +195,17 @@ test('"needs a recommended option": a recommendation written into the label or d
   const card = (options: object[]) => tool(Minion, 'thread', 'ask_question', { questions: [{ question: 'Which?', options }], not_duplicate: true }); // the same question each time on purpose (#1508's twin check)
   for (const options of [
     [
-      { label: 'Stitched (rec.)', description: 'Free.' },
-      { label: 'Written', description: 'Costs.' },
+      { label: 'Stitched (rec.)', description: 'Free.', why_not: 'Slower' },
+      { label: 'Written', description: 'Costs.', why_not: 'Slower' },
     ],
     [
-      { label: 'Exe', description: 'Recommended. Built here.' },
-      { label: 'CI', description: 'Slower.' },
+      { label: 'Exe', description: 'Recommended. Built here.', why_not: 'Slower' },
+      { label: 'CI', description: 'Slower.', why_not: 'Slower' },
     ],
-    [{ label: 'Exe', recommended: 'true' }, { label: 'CI' }],
+    [
+      { label: 'Exe', recommended: 'true' },
+      { label: 'CI', why_not: 'Slower' },
+    ],
   ]) {
     const r = await card(options);
     assert.ok(!r.isError, `${JSON.stringify(options)}: ${r.text}`);
@@ -215,7 +218,13 @@ test('"needs a recommended option": a recommendation written into the label or d
   );
   assert.deepEqual(q.questions[0].options[0], { label: 'Exe', description: 'Built here.', recommended: true });
   // An explicit flag wins over the words; with neither, it is still refused.
-  refused(await card([{ label: 'A' }, { label: 'B', description: 'Recommended for big ones' }]), /needs a recommended option/);
+  refused(
+    await card([
+      { label: 'A', why_not: 'Slower' },
+      { label: 'B', description: 'Recommended for big ones', why_not: 'Slower' },
+    ]),
+    /needs a recommended option/,
+  );
 });
 
 test('a brief naming a shared file that does not exist yet is refused; one asking for it to be written passes', async () => {

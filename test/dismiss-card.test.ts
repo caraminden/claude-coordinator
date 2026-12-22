@@ -29,7 +29,23 @@ const idle = () => until('the turn to end', async () => (await call(`/api/ticket
 const events = async () => (await call(`/api/tickets/${ticket.id}/events?after=0`)) as { kind: string; data: string }[];
 const data = async (kind: string) => (await events()).filter((e) => e.kind === kind).map((e) => JSON.parse(e.data));
 const dismiss = (cardId: string, token?: string) => call(`/api/tickets/${ticket.id}/dismiss`, { method: 'POST', token, body: { cardId } });
-const ask = (question: string, extra: object = {}) => call(`/api/tickets/${ticket.id}/questions`, { method: 'POST', token: live(), body: { questions: [{ question, options: [{ label: 'A', recommended: true }, { label: 'B' }] }], ...extra } });
+const ask = (question: string, extra: object = {}) =>
+  call(`/api/tickets/${ticket.id}/questions`, {
+    method: 'POST',
+    token: live(),
+    body: {
+      questions: [
+        {
+          question,
+          options: [
+            { label: 'A', recommended: true },
+            { label: 'B', why_not: 'Slower' },
+          ],
+        },
+      ],
+      ...extra,
+    },
+  });
 const lastPrompt = async (before: number) => withoutTurnNote((await until('the dismissal turn', () => turns().length > before && turns())).at(-1).prompt.message.content)[0].text;
 
 before(async () => {

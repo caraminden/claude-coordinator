@@ -48,7 +48,10 @@ const ok = (r: { isError?: boolean; text: string }) => {
   assert.ok(!r.isError, r.text);
   return r.text;
 };
-const opts = [{ label: 'Tabs' }, { label: 'List', recommended: true }];
+const opts = [
+  { label: 'Tabs', why_not: 'Slower' },
+  { label: 'List', recommended: true },
+];
 
 test('ask_question: a plain card says to end the turn, how to link it ("below", "above"), and that later cards join it', async () => {
   const said = ok(await tool(newMinion('Cards'), 'ask_question', { questions: [{ question: 'Tabs or a list?', options: opts }] }));
@@ -56,7 +59,23 @@ test('ask_question: a plain card says to end the turn, how to link it ("below", 
   assert.match(said, /\[the card below\]\(#\/p\/\d+\/t\/\d+\?e=\d+\)/);
   assert.match(said, /joins it \(up to 8 questions in all\)/);
   // A ship card never joins another, so it doesn't say so.
-  assert.doesNotMatch(ok(await tool(newMinion('Ship card'), 'ask_question', { questions: [{ question: 'Ship it?', options: [{ label: 'Ship', recommended: true }, { label: 'Wait' }] }], kind: 'ship' })), /joins it/);
+  assert.doesNotMatch(
+    ok(
+      await tool(newMinion('Ship card'), 'ask_question', {
+        questions: [
+          {
+            question: 'Ship it?',
+            options: [
+              { label: 'Ship', recommended: true },
+              { label: 'Wait', why_not: 'Slower' },
+            ],
+          },
+        ],
+        kind: 'ship',
+      }),
+    ),
+    /joins it/,
+  );
 });
 
 test('ask_question: doc or secret with questions is refused, saying to pass it alone', async () => {
@@ -71,13 +90,39 @@ test("ask_question: a secret card's answer says the value is used without printi
 });
 
 test('ask_question: a missing recommendation says exactly one, any number on multiSelect', async () => {
-  refused(await tool(Minion, 'ask_question', { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] }), /needs a recommended option: set "recommended": true on the one you would pick \(exactly one; any number on a multiSelect question\)/);
+  refused(
+    await tool(Minion, 'ask_question', {
+      questions: [
+        {
+          question: 'Which?',
+          options: [
+            { label: 'A', why_not: 'Slower' },
+            { label: 'B', why_not: 'Slower' },
+          ],
+        },
+      ],
+    }),
+    /needs a recommended option: set "recommended": true on the one you would pick \(exactly one; any number on a multiSelect question\)/,
+  );
 });
 
 test('ask_question: a command block with no shell tag is refused with the tags and the no-placeholder rule; a tagged one posts', async () => {
   const bare = 'Run this?\n```\nsystemctl --user restart x\n```';
   refused(await tool(Minion, 'ask_question', { questions: [{ question: bare, options: opts }] }), /code block with no tag\. A command people run goes in a fenced block tagged with where it runs \(```powershell, ```powershell-admin, ```wsl, ```fish, ```bash, ```cmd\).*Copy button.*no <placeholder> but a secret/);
-  refused(await tool(Minion, 'ask_question', { questions: [{ question: 'Which?', options: [{ label: 'A', description: '```\nls\n```', recommended: true }, { label: 'B' }] }] }), /Question 1 has a code block with no tag/);
+  refused(
+    await tool(Minion, 'ask_question', {
+      questions: [
+        {
+          question: 'Which?',
+          options: [
+            { label: 'A', description: '```\nls\n```', recommended: true },
+            { label: 'B', why_not: 'Slower' },
+          ],
+        },
+      ],
+    }),
+    /Question 1 has a code block with no tag/,
+  );
   ok(await tool(newMinion('Tagged'), 'ask_question', { questions: [{ question: 'Run this?\n```fish\nsystemctl --user restart x\n```', options: opts }] }));
 });
 

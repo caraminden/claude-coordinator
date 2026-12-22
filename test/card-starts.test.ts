@@ -44,8 +44,8 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
     mkdirSync(handoffs, { recursive: true });
     for (const n of ['a', 'b', 'c', 'd', 'my e']) writeFileSync(join(handoffs, `${n}.md`), `# Handoff ${n}\n\n## Goal\nDo ${n}.\n`);
     const card = (opts: object[], extra: object = {}) => asOwner(`/api/tickets/${owner.id}/questions`, { questions: [{ question: 'Which to start?', multiSelect: true, options: opts }], not_duplicate: true, ...extra });
-    const opt = (n: string, start: object, recommended = false) => ({ label: `Start ${n}`, ...(recommended ? { recommended: true } : {}), start: { handoff: join(handoffs, `${n}.md`), title: `Do ${n}`, type: 'feature', ...start } });
-    const none = { label: 'None of these' };
+    const opt = (n: string, start: object, recommended = false) => ({ label: `Start ${n}`, ...(recommended ? { recommended: true } : { why_not: 'Slower' }), start: { handoff: join(handoffs, `${n}.md`), title: `Do ${n}`, type: 'feature', ...start } });
+    const none = { label: 'None of these', why_not: 'Slower' };
     const posted = async (opts: object[]) => {
       const r = await card(opts);
       assert.equal(r.status, 201, JSON.stringify(r.data));
@@ -153,22 +153,38 @@ test("a card's options chain on each other: A first, B after A merged, C after A
       return { status: r.status, data: await json<{ id: string; error?: string }>(r) };
     };
     // Refused when posted: an unknown sibling, a loop, when with no after.
-    assert.equal((await post([{ label: 'A', start: start('a', { after: 'Nope' }) }, { label: 'None' }])).status, 400);
     assert.equal(
       (
         await post([
-          { label: 'A', start: start('a', { after: 'B' }) },
-          { label: 'B', start: start('b', { after: 'A' }) },
+          { label: 'A', recommended: true, start: start('a', { after: 'Nope' }) },
+          { label: 'None', why_not: 'Slower' },
         ])
       ).status,
       400,
     );
-    assert.equal((await post([{ label: 'A', start: start('a', { when: 'merged' }) }, { label: 'None' }])).status, 400);
+    assert.equal(
+      (
+        await post([
+          { label: 'A', recommended: true, start: start('a', { after: 'B' }) },
+          { label: 'B', why_not: 'Slower', start: start('b', { after: 'A' }) },
+        ])
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await post([
+          { label: 'A', recommended: true, start: start('a', { when: 'merged' }) },
+          { label: 'None', why_not: 'Slower' },
+        ])
+      ).status,
+      400,
+    );
 
     const card = await post([
       { label: 'A', recommended: true, start: start('a') },
-      { label: 'B', start: start('b', { after: 'A', when: 'merged' }) },
-      { label: 'C', start: start('c', { after: 'A' }) }, // listed after, picked in any order
+      { label: 'B', why_not: 'Slower', start: start('b', { after: 'A', when: 'merged' }) },
+      { label: 'C', why_not: 'Slower', start: start('c', { after: 'A' }) }, // listed after, picked in any order
     ]);
     assert.equal(card.status, 201, JSON.stringify(card.data));
     assert.equal((await s.call(`/api/tickets/${owner.id}/answer`, { questionId: card.data.id, answers: [{ selected: ['C', 'B', 'A'] }] })).status, 202);
@@ -198,7 +214,7 @@ test("a card's options chain on each other: A first, B after A merged, C after A
     writeFileSync(join(handoffs, 'd.md'), '# Handoff d\n\n## Goal\nDo d.\n');
     const solo = await post([
       { label: 'A2', recommended: true, start: start('a', { title: 'Do a2', handoff: join(handoffs, 'a.md') }) },
-      { label: 'D', start: start('d', { after: 'A2' }) },
+      { label: 'D', why_not: 'Slower', start: start('d', { after: 'A2' }) },
     ]);
     assert.equal(solo.status, 201, JSON.stringify(solo.data));
     assert.equal((await s.call(`/api/tickets/${owner.id}/answer`, { questionId: solo.data.id, answers: [{ selected: ['D'] }] })).status, 202);
@@ -231,7 +247,21 @@ test('an all-started pick dismisses its owner when nothing is left for people, a
     const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
     mkdirSync(handoffs, { recursive: true });
     for (const n of ['a', 'b']) writeFileSync(join(handoffs, `${n}.md`), `# Handoff ${n}\n\n## Goal\nDo ${n}.\n`);
-    const card = async (n: string) => (await asOwner(`/api/tickets/${owner.id}/questions`, { questions: [{ question: `Start ${n}?`, options: [{ label: `Start ${n}`, recommended: true, start: { handoff: join(handoffs, `${n}.md`), title: `Do ${n}`, type: 'feature' } }, { label: 'No' }] }], not_duplicate: true })).id;
+    const card = async (n: string) =>
+      (
+        await asOwner(`/api/tickets/${owner.id}/questions`, {
+          questions: [
+            {
+              question: `Start ${n}?`,
+              options: [
+                { label: `Start ${n}`, recommended: true, start: { handoff: join(handoffs, `${n}.md`), title: `Do ${n}`, type: 'feature' } },
+                { label: 'No', why_not: 'Slower' },
+              ],
+            },
+          ],
+          not_duplicate: true,
+        })
+      ).id;
     const pick = (q: string, label: string) => s.call(`/api/tickets/${owner.id}/answer`, { questionId: q, answers: [{ selected: [label] }] });
     const view = async () => (await s.call(`/api/tickets/${owner.id}`)).data.ticket as { status: string; held_mail: Held };
     const notes = async () => ((await s.call(`/api/tickets/${owner.id}/events?after=0`)).data as Ev[]).filter((e) => e.kind === 'note').map((e) => String(JSON.parse(e.data).text));

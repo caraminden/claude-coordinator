@@ -166,7 +166,20 @@ test('pushes go out for questions, results, blockers and failed turns, to everyo
 
   // The thread asks a question: everyone.
   let n = received.length;
-  const asked = await call(`agent:${t.id}`, `/api/tickets/${t.id}/questions`, { method: 'POST', body: { questions: [{ question: 'Tabs or list?', options: [{ label: 'Tabs', recommended: true }, { label: 'List' }] }] } });
+  const asked = await call(`agent:${t.id}`, `/api/tickets/${t.id}/questions`, {
+    method: 'POST',
+    body: {
+      questions: [
+        {
+          question: 'Tabs or list?',
+          options: [
+            { label: 'Tabs', recommended: true },
+            { label: 'List', why_not: 'Slower' },
+          ],
+        },
+      ],
+    },
+  });
   let got = await pushes(n, 3);
   // Clicking it opens the chat at the card (#236).
   // An event's own row can still be in the server's write queue when its push arrives (src/db-writer.ts), so wait for it.
@@ -211,7 +224,20 @@ test('pushes go out for questions, results, blockers and failed turns, to everyo
   // Josh mutes the project on his browser; the coordinator's question then reaches only Cara.
   assert.deepEqual(await call('Josh', '/api/push/subscription', { method: 'PATCH', body: { endpoint: browsers.josh.endpoint, projectId: project.id, muted: true } }), { subscribed: true, muted: [project.id], everything: [project.id], onlyPinned: false });
   n = received.length;
-  await call(`agent:${coordinator.id}`, `/api/tickets/${coordinator.id}/questions`, { method: 'POST', body: { questions: [{ question: 'Which first?', options: [{ label: 'A', recommended: true }, { label: 'B' }] }] } });
+  await call(`agent:${coordinator.id}`, `/api/tickets/${coordinator.id}/questions`, {
+    method: 'POST',
+    body: {
+      questions: [
+        {
+          question: 'Which first?',
+          options: [
+            { label: 'A', recommended: true },
+            { label: 'B', why_not: 'Slower' },
+          ],
+        },
+      ],
+    },
+  });
   got = await pushes(n, 1);
   assert.deepEqual(got.cara, { title: 'P Taskmaster', body: 'Which first?', tag: `thread-${coordinator.id}`, url: `/c/#/p/${project.id}?e=${await eventOf(coordinator.id, 'question')}` });
 });

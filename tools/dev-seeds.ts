@@ -519,8 +519,8 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
 <script src="mockkit.js"></script><script>
 mock.boards('#takes', { boards: [
   { id: 'A', title: 'Title left, chips right', note: 'Today\\'s order with the chips pulled right.', rec: true },
-  { id: 'B', title: 'Two rows', note: 'Title on top, chips under it.' },
-  { id: 'C', title: 'Chips in a menu', note: 'One line; chips behind a button.' },
+  { id: 'B', title: 'Two rows', note: 'Title on top, chips under it.', why_not: 'Takes a second row off every chat, which a phone feels most.' },
+  { id: 'C', title: 'Chips in a menu', note: 'One line; chips behind a button.', why_not: 'The status chips are what people look for, and this hides them.' },
 ], render: (b) => '<div style="padding:12px;border:1px solid #8884;border-radius:8px">' + mock.esc(b.title) + '</div>' });
 </script></body></html>`,
       );

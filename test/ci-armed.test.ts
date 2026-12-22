@@ -19,7 +19,19 @@ after(() => rmSync(root, { recursive: true, force: true }));
 
 const check = (name: string, status: Check['status']): Check => ({ name, status, url: `https://ci/${name}` });
 const pr = (headSha: string, fields: Partial<PrSnapshot> = {}): PrSnapshot => ({ number: 12, url: 'https://github.com/o/r/pull/12', state: 'OPEN', headSha, closedAt: null, closedBy: null, checks: [check('build', 'passed')], remarks: [], ...fields });
-const card = { questions: [{ question: 'Merge PR #12?', multiSelect: false, options: [{ label: 'Merge it', recommended: true }, { label: 'Wait' }] }], kind: 'merge' as const };
+const card = {
+  questions: [
+    {
+      question: 'Merge PR #12?',
+      multiSelect: false,
+      options: [
+        { label: 'Merge it', recommended: true },
+        { label: 'Wait', why_not: 'Slower' },
+      ],
+    },
+  ],
+  kind: 'merge' as const,
+};
 
 /** A minion on a branch in a repo whose CI runs on pull requests (`prCi`), with a fake runner that records what it's told. */
 function setup(name: string, prCi = true) {

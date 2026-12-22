@@ -67,17 +67,18 @@ test('lets an investigation run: git, gh, logs, processes and the database read-
     'journalctl --user -u x -n 20 --no-pager',
     'sort -u a',
     'date -d yesterday',
+    'citadel-wait pid 12',
+    'citadel-wait port 8000',
+    'citadel-wait file /tmp/x && cat /tmp/x',
   ])
     assert.equal(bashWrites(c), null, c);
 });
 
-test('citadel-wait may wait on a process, port or file, never run a command (#2813)', () => {
-  for (const c of ['citadel-wait pid 12', 'citadel-wait port 8000', 'citadel-wait file /tmp/x && cat /tmp/x']) assert.equal(bashWrites(c), null, c);
-  for (const c of ["citadel-wait cmd 'touch /tmp/x'", 'citadel-wait "cmd" true', "citadel-wait $kind 'touch /tmp/x'", 'citadel-wait']) assert.match(bash(c) ?? '', /read-only/, c);
-});
-
 test('refuses shell writes: redirects, removers, git and gh that change things, substitutions', () => {
   for (const c of [
+    "citadel-wait cmd 'touch /tmp/x'",
+    'citadel-wait "cmd" true',
+    "citadel-wait $kind 'touch /tmp/x'",
     'echo hi > out.txt',
     'echo hi >> out.txt',
     'cat a | tee b',

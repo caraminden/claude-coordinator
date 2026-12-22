@@ -166,7 +166,7 @@ test("a host Taskmaster turn runs in the Taskmasters' slice, kept off oomd's lis
   assert.ok(existsSync(new URL('../deploy/citadel-taskmasters.slice', import.meta.url)), 'the slice it names ships in deploy/');
 });
 
-test("a minion's approval rules become asks and it gets the approval tool; a Taskmaster gets neither", async () => {
+test("a minion's approval rules become asks and it gets the approval tool; a Taskmaster gets the tool (#2762), not the asks", async () => {
   const withRules = { ...project, approval_rules: 'Bash(rm *)' };
   const m = await plan({ project: withRules });
   assert.ok(file(m, 'settings.json').permissions.ask.includes('Bash(rm *)'));
@@ -174,8 +174,9 @@ test("a minion's approval rules become asks and it gets the approval tool; a Tas
   assert.deepEqual(Object.keys(file(m, 'mcp.json').mcpServers), ['thread']);
   const t = await plan({ project: withRules, ticket: taskmaster });
   assert.equal(JSON.stringify(file(t, 'settings.json')).includes('Bash(rm *)'), false);
-  assert.equal(t.env.COORDINATOR_APPROVALS, undefined);
-  assert.equal(t.env.MCP_TOOL_TIMEOUT, undefined);
+  assert.equal(t.env.COORDINATOR_APPROVALS, '1');
+  assert.ok(t.args.includes('mcp__coordinator__approve'));
+  assert.equal(t.env.MCP_TOOL_TIMEOUT, undefined, 'its card holds it 2 minutes at most, not days');
   assert.equal(t.env.COORDINATOR_ROLE, 'coordinator');
   assert.equal(t.env.CITADEL_MINION_TITLE, undefined);
   assert.deepEqual(Object.keys(file(t, 'mcp.json').mcpServers), ['coordinator']);

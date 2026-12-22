@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { ARMED_NOTE, type Armed } from '../src/armed-handoff.ts';
@@ -17,6 +18,9 @@ const fake = releaseFake(root);
 const LIVE = 'land: main is now at abc1234 "#9: lane change"\ndeploy: live now: the server reloaded the front end (v2); open tabs reload when idle. No restart.\n';
 const HAND_OFF = { summary: 'Lane change', risk: 'medium', risk_reason: 'ship path', learned: 'nothing' };
 const LANE = 'pipeline-lane';
+
+/** While this file is there, a minion's `land.sh --check` waits (and says so in `.on`). */
+const holdCheck = (id: number) => join(root, `hold-check-${id}`);
 
 let srv: Booted;
 let store: Store;
@@ -45,7 +49,7 @@ async function minion(file = 'src/pipe/x.ts') {
   const t = store.createTicket({ project_id: projectId, title: 'M', permission_mode: 'default', created_by: 'Cara' });
   const cwd = join(srv.data, 'projects', String(t.project_id), 'tickets', String(t.id));
   mkdirSync(join(cwd, 'tools'), { recursive: true });
-  writeFileSync(join(cwd, 'tools', 'land.sh'), `if [ "$1" = --check ]; then exit 0; fi\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
+  writeFileSync(join(cwd, 'tools', 'land.sh'), `if [ "$1" = --check ]; then while [ -e '${holdCheck(t.id)}' ]; do touch '${holdCheck(t.id)}.on'; sleep 0.1; done; exit 0; fi\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
   writeFileSync(join(cwd, 'tools', 'pipeline-files.txt'), '# the pipeline\ntools/land.sh\nsrc/pipe/\n');
   mkdirSync(join(cwd, '.github', 'workflows'), { recursive: true });
   writeFileSync(join(cwd, '.github', 'workflows', 'flake-proof.yml'), 'name: flake-proof\n');
@@ -160,6 +164,33 @@ test('a sealed minion is woken, not shipped, when the lane comes', async () => {
   store.updateTicket(m.id, { state: 'parked' });
   await lane.passOn();
   await wokeWith(m, /you were sealed/);
+});
+
+// A restart while the server's checks run, seconds before the ship starts: nothing else would ever act on the "armed" note.
+test('a restart while an armed hand-off is starting hands it back with a wake; one still waiting stays armed', async () => {
+  const lane = laneHeld();
+  const m = await minion();
+  const behind = await minion();
+  await armed(m);
+  await armed(behind);
+  writeFileSync(holdCheck(m.id), '');
+  try {
+    await lane.passOn();
+    await until('its checks run', () => existsSync(`${holdCheck(m.id)}.on`));
+    const gone = once(srv.proc, 'exit');
+    srv.proc.kill('SIGKILL');
+    await gone;
+  } finally {
+    rmSync(holdCheck(m.id), { force: true });
+  }
+  assert.equal(m.state().note, ARMED_NOTE, 'cut off before it started');
+  srv = await bootServer({ root, env: { CLAUDE_BIN: fake.fake } });
+  const said = await until('the wake', () => m.texts().find((x) => x.includes('armed hand-off') && x.includes('restarted')));
+  assert.match(said, /Hand it off again/);
+  assert.equal(store.getSetting(armedKey(m.id)) ?? null, null, 'never re-armed');
+  assert.notEqual(m.state().note, ARMED_NOTE);
+  assert.equal(behind.state().note, ARMED_NOTE);
+  assert.ok(store.getSetting<Armed>(armedKey(behind.id)), 'still armed');
 });
 
 test('a free lane is taken and the pipeline change ships at once', async () => {

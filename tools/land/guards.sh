@@ -126,7 +126,7 @@ guards() {
   case $rc in
     3) ;;
     0) say "guard tests passed on $short in $((SECONDS - t0)) s" ;;
-    2) say "the guard tests couldn't run or ran past ${LAND_GUARD_TIMEOUT:-120} s (exit $guard_rc), so they don't decide: $([ "$lane" = light ] && echo "no CI runs on a light ship, so main's own decides" || echo "CI runs them")" ;;
+    2) say "the guard tests couldn't run or ran past ${LAND_GUARD_TIMEOUT:-120} s (exit $guard_rc), so they don't decide: $([ "$lane" = light ] && echo "no CI runs on a light ship: main's next check is its daily run" || echo "CI runs them")" ;;
     *)
       grep -v '^full output: ' <<<"$guard_out" | tail -n 60 | sed 's/^/land: guard: /' >&2
       retro_log "guard · $label · $(guard_files) · $((SECONDS - t0))s"
@@ -140,7 +140,7 @@ guards() {
 light_guards() {
   local aff
   if ! aff=$("$tools/citadel-node" --no-warnings tools/affected.ts --root . --base "$old" 2>/dev/null); then
-    say "the affected map couldn't answer, so no test that reads these paths ran: main's own CI decides"
+    say "the affected map couldn't answer, so nothing was tested: main's next check is its daily run"
     return 0
   fi
   mapfile -t guard_set < <(sed -nE $'s/^run\t([^\t]+)\t.*/\\1/p' <<<"$aff")

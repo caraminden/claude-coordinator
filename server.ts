@@ -9,7 +9,7 @@ import { readFile, readdir, mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/
 import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { thrown } from './src/thrown.ts';
-import { fireArmed, fireLive, fireProof } from './src/armed-handoff.ts';
+import { fireArmed, fireLive, fireProof, wakeCutOff } from './src/armed-handoff.ts';
 import { createConnection, Server as NetServer, type AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { basename, extname, join } from 'node:path';
@@ -3522,6 +3522,7 @@ runner.armed = (id, claim, fallback) => fireArmed(app, id, claim, fallback);
 // And one armed on its flake proof, or on something going live (#2089).
 armedProof = (id, run, text) => fireProof(app, id, run, text);
 waiters.armed = () => fireLive(app);
+if (!BOOT_CHECK && !PREVIEW) wakeCutOff(app);
 // Decisions (#1064): a reversal made in a repo commit reaches its Taskmaster without anyone opening the page. Off the boot's hot path, then daily.
 if (!BOOT_CHECK && !PREVIEW) {
   every(

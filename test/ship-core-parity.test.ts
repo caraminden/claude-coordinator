@@ -151,7 +151,16 @@ test('tests.yml fails a run that skipped a test, red runs included, and says not
 
 // #1864 (DR1, LB6): GitHub's answers as each script reads them. A lost runner leaves a failed job with no failed
 // step, an unanswered call is no answer, and the PC's port check runs after a green suite: none is a red.
-const JOBS = {
+type Step = { name: string; conclusion: string | null };
+type Job = { conclusion?: string; steps: Step[] | null };
+const half = (end: 'green' | 'suite' | 'ports' | 'lost'): Job => ({
+  conclusion: end === 'green' ? 'success' : 'failure',
+  steps: [
+    { name: 'the full suite', conclusion: end === 'suite' ? 'failure' : end === 'lost' ? null : 'success' },
+    { name: 'Windows ports left behind', conclusion: end === 'ports' ? 'failure' : end === 'green' ? 'success' : 'skipped' },
+  ],
+});
+const JOBS: Record<string, { jobs: Job[] }> = {
   suite: { jobs: [{ steps: [{ name: 'the full suite', conclusion: 'failure' }] }] },
   lost: {
     jobs: [
@@ -174,12 +183,26 @@ const JOBS = {
       },
     ],
   },
+  // The desktop's run is two halves (#2565): a half red only in its port check hides neither the other's red nor its lost runner.
+  portsThenSuite: { jobs: [half('ports'), half('suite')] },
+  suiteThenPorts: { jobs: [half('suite'), half('ports')] },
+  portsThenLost: { jobs: [half('ports'), half('lost')] },
+  lostThenPorts: { jobs: [half('lost'), half('ports')] },
+  lostThenSuite: { jobs: [half('lost'), half('suite')] },
+  portsThenGreen: { jobs: [half('ports'), half('green')] },
+  greenThenPorts: { jobs: [half('green'), half('ports')] },
+  bothPorts: { jobs: [half('ports'), half('ports')] },
   setup: { jobs: [{ steps: [{ name: "the runner user's systemd", conclusion: 'failure' }] }] },
   none: { jobs: [] },
 };
 // What both scripts' jq says of each, worked out here: CI's runners have no jq. A change to the expression changes both.
-const STEP_JQ = '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // (if (.jobs | length) == 0 then "no jobs" else "no failed step" end)';
-const stepOf = (j: { jobs: { steps: { name: string; conclusion: string | null }[] | null }[] }) => j.jobs.flatMap((job) => job.steps ?? []).find((s) => s.conclusion === 'failure')?.name ?? (j.jobs.length === 0 ? 'no jobs' : 'no failed step');
+const STEP_JQ = 'if .jobs == [] then "no jobs" else [.jobs[] | select(.conclusion | . != "success" and . != "skipped") | [.steps[]? | select(.conclusion == "failure").name][0]] | sort_by(. == "Windows ports left behind", . == null)[0] // "no failed step" end';
+const stepOf = ({ jobs }: { jobs: Job[] }) => {
+  if (!jobs.length) return 'no jobs';
+  const red = jobs.filter((j) => j.conclusion !== 'success' && j.conclusion !== 'skipped').map((j) => j.steps?.find((s) => s.conclusion === 'failure')?.name);
+  const tests = red.find((s) => s && s !== 'Windows ports left behind');
+  return tests ?? (red.length && red.every(Boolean) ? red[0]! : 'no failed step');
+};
 test('what a failed run means in land.sh: 1 only when a step that runs the tests failed', () => {
   const land = landText();
   const cut = (a: string, b: string) => land.slice(land.indexOf(a), land.indexOf(b, land.indexOf(a)));
@@ -210,12 +233,20 @@ rc=0; v || rc=$?; echo "$rc\${ci_lost:+ lost}"`;
     ['lost', '1 lost'],
     ['unstarted', '1 lost'],
     ['ports', '0'],
+    ['portsThenSuite', '1'],
+    ['suiteThenPorts', '1'],
+    ['portsThenLost', '1 lost'],
+    ['lostThenPorts', '1 lost'],
+    ['lostThenSuite', '1'],
+    ['portsThenGreen', '0'],
+    ['greenThenPorts', '0'],
+    ['bothPorts', '0'],
     ['setup', '2'],
     ['none', '1'],
     ['down', '2'],
   ];
   for (const [k, a] of want) {
-    const step = k === 'down' ? 'down' : stepOf(JOBS[k as keyof typeof JOBS]);
+    const step = k === 'down' ? 'down' : stepOf(JOBS[k]);
     const l = landRc(step);
     assert.equal(l.stdout.trim(), a, `land.sh, ${k}: ${l.stdout}${l.stderr}`);
   }

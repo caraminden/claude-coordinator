@@ -559,12 +559,16 @@ function safeguardsOf(id, shown) {
   const n = (/** @type {string} */ outcome) => all.filter((s) => s.outcome === outcome).length;
   const since = shown.uncounted ? ' · counted since Dec 22' : '';
   const label = h('b', {}, "Claude's safeguards");
-  if (!all.length) return h('p', { class: 'flow-note' }, label, ' ', h('span', { class: 'muted' }, `none fired in these days${since}`));
-  const counts = [n('stopped') && `${num(n('stopped'))} stopped`, n('switched') && `${num(n('switched'))} moved to another model`, n('cut') && `${num(n('cut'))} cut off and carried on`].filter(Boolean).join(' · ');
+  if (!all.length) return h('p', { class: 'flow-note' }, label, ' ', toneChip('ok', 'None fired'), h('span', { class: 'muted' }, ` in these days${since}`));
+  const counts = [
+    ['stopped', 'warn', 'stopped'],
+    ['switched', 'info', 'moved to another model'],
+    ['cut', 'info', 'cut off and carried on'],
+  ].flatMap(([outcome, tone, words]) => (n(outcome) ? [' ', toneChip(tone, `${num(n(outcome))} ${words}`)] : []));
   return h(
     'details',
     { class: 'flow-note flow-guards', open: st.guards, ontoggle: (/** @type {Event} */ e) => (st.guards = /** @type {HTMLDetailsElement} */ (e.currentTarget).open) },
-    h('summary', {}, label, ` ${counts}`, h('span', { class: 'muted' }, since)),
+    h('summary', {}, label, ...counts, h('span', { class: 'muted' }, since)),
     showFirst({
       key: `flow-guards-${id}-${shown.key}`,
       items: all.map((s) => h('li', {}, s.app ? h('b', {}, s.app) : s.number ? h('a', { href: `#/p/${id}/t/${s.number}` }, `#${s.number}`) : h('b', {}, 'Taskmaster'), ' ', h('span', { class: 'muted' }, `${pacificStamp(s.at)}: `), s.said)),

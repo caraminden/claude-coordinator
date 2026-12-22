@@ -63,3 +63,13 @@ export class BoxJobs {
     return this.all().findLast((j) => j.ticket === ticket)?.machine ?? null;
   }
 }
+
+/** A PC was removed: ids are reused, and a new PC must not inherit its jobs. */
+export function forgetBoxJobs(store: Pick<Store, 'getSetting' | 'setSetting'>, machine: number) {
+  const all = store.getSetting<BoxJob[]>(BOX_JOBS) ?? [];
+  if (all.some((j) => j.machine === machine))
+    store.setSetting(
+      BOX_JOBS,
+      all.filter((j) => j.machine !== machine),
+    );
+}

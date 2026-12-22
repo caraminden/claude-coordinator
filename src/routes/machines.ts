@@ -1,6 +1,7 @@
 // Machines: people list and manage them; a machine's agent connects with its own token; a minion's
 // turn opens sessions to one and sends them messages.
 import { CI_TOOLS, schemeTools, setSchemeTools, toolsOf } from '../ci-tools.ts';
+import { forgetBoxJobs } from '../box-jobs.ts';
 import { markPicked, repoView } from '../ci-tools-repo.ts';
 import { boxCapacity } from '../box-capacity.ts';
 import { HOST_SAMPLE_KEEP_MS } from '../db-rows.ts';
@@ -282,6 +283,7 @@ export async function dropMachine(app: App, machine: Machine) {
   app.store.deleteSetting(mannersKey(machine.id));
   forgetKept(app.store, machine.id);
   forgetNotices(app.store, machine.id);
+  forgetBoxJobs(app.store, machine.id);
   app.machineCopies?.forget(machine.id);
   app.runner.turnLine.forget(machine.id);
   app.ciLoad.forget(machine.id);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { BoxJobs } from '../src/box-jobs.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,8 +82,12 @@ test('a removed machine takes its Pause all with it, so a new PC given the same 
   await patchRoles(app, as(josh), m, { role: 'turns', on: true });
   await pauseMachine(app, as(josh), m, { pause: true });
   assert.ok(pausedRoles(s, m.id));
+  const jobs = new BoxJobs(s);
+  jobs.started({ machine: m.id, ticket: 1, project: 1, workspace: 'w' }, { result: { content: [{ text: 'run in w is still running after 50 s (job 1a2b).' }] } });
+  assert.equal(jobs.lastMachine(1), m.id);
   await dropMachine(app, m);
   assert.equal(pausedRoles(s, m.id), null);
+  assert.equal(jobs.lastMachine(1), null, "nor its minions' jobs (#2856)");
 });
 
 test("a new PC given a removed machine's id starts clean: not connected yet, and none of the old PC's answers", async () => {

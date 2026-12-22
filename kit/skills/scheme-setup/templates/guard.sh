@@ -721,6 +721,13 @@ self_test() {
   HOME="$tmp/h" t 2 Bash topic 'tool --out=~/apps/x/f'
   HOME="$tmp/h" t 2 Bash topic 'ls $HOME/apps/x'
   HOME="$tmp/h" t 2 Bash topic 'rm -rf ~/apps/x*'
+  # The apps folder itself holds the live one: a cd into it, a delete of it, a variable set to it.
+  HOME="$tmp/h" t 2 Bash topic 'cd ~/apps && rm -rf x/data'
+  HOME="$tmp/h" t 2 Bash topic 'rm -rf ~/apps'
+  HOME="$tmp/h" t 2 Bash topic 'find $HOME/apps/ -delete'
+  HOME="$tmp/h" t 2 Bash topic 'd=~/apps; rm -rf $d/x'
+  HOME="$tmp/h" run 2 bash "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"find . -delete\"},\"cwd\":\"$tmp/h/apps\"}"
+  HOME="$tmp/h" t 0 Bash topic 'cd ~ && ls'
   HOME="$tmp/h" t 0 Bash topic 'ls ~/apps/other*'
   HOME="$tmp/h" run 2 bash "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf x/f\"},\"cwd\":\"$tmp/h/apps\"}"
   HOME="$tmp/h" run 0 bash "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf other/f\"},\"cwd\":\"$tmp/h/apps\"}"

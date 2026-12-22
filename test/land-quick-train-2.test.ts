@@ -1,12 +1,14 @@
 // The gap train (#2243, tools/land/quick.sh), part 2 of 2: a red quick check, the full run kept, an empty line, and
 // at most one quick train between full ones. The shared setup is in land-quick-train-setup.ts.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { git, landAsync } from './land-fixture.ts';
 import { line } from './land-train-fixture.ts';
+import { scriptEnv } from './script-env.ts';
 import { until } from './wait.ts';
 import { retro } from './land-train-early-setup.ts';
 import { mixed, on, quick, quickCalls } from './land-quick-train-setup.ts';
@@ -143,4 +145,61 @@ test("gap train: the full train it was planned onto stopping takes its front's p
   // As with it off: 3 and 4 were waiting ahead of 5, and nothing planned a quick train for 5 once 2's train went.
   assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f3.txt: 3', 'f4.txt: 4', 'f5.txt: 5', 'f6.txt: 6', 's7.txt: 7']);
   l.done();
+});
+
+test('gap train: a front whose rebase brings a new land.sh starts over in it still as a quick train, its riders kept on it (LS-1)', async () => {
+  const l = await line(
+    mixed.map((s, i) => (i === 4 ? { env: { ...low, FAKE_NEW_LAND: '1' } } : s)),
+    quick,
+    on,
+  );
+  const done = await l.go();
+  done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
+  assert.match(done[4].stderr, /no CI run: a quick train, green on its quick check/);
+  assert.match(done[5].stderr, /shipped in ticket\/5-x's ship train/);
+  assert.equal(quickCalls(l.r.dir).length, 1);
+  l.done();
+});
+
+test("gap train: a front's quick checks under the lock keep its phase moving, so the line behind doesn't give up on it (LS-2)", async () => {
+  const gate = (d: string) => join(d, 'quick-gate');
+  const l = await line(mixed, (d) => ({ ...quick(d), FAKE_QUICK_GATE: gate(d), FAKE_QUICK_OUT_1: 'light check: red: f6.txt', LAND_PHASE_EVERY: '0.2' }), on);
+  const shipping = l.go();
+  const phase = () =>
+    readdirSync(join(l.state, 'queue'))
+      .filter((t) => /^\d+$/.test(t))
+      .map((t) => readFileSync(join(l.state, 'queue', t), 'utf8').split('\n'))
+      .find((t) => t[2] === 'ticket/5-x')?.[3] ?? '';
+  const ticks = /^waiting for its quick check on CI's side runner, \d+ min so far$/;
+  try {
+    await until('the phase moving during its check', () => ticks.test(phase()));
+    writeFileSync(`${gate(l.r.dir)}-1`, '');
+    await until('the second check', () => quickCalls(l.r.dir).length === 2);
+    await until('the phase moving during the second check', () => ticks.test(phase()));
+  } finally {
+    for (const n of [1, 2]) writeFileSync(`${gate(l.r.dir)}-${n}`, '');
+  }
+  const done = await shipping;
+  done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
+  l.done();
+});
+
+test('gap train: a ship back in line after a requeue still takes a quick place planned for it, and carries it into its next start (LS-3)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'land-requeue-'));
+  const tools = join(import.meta.dirname, '..', 'tools');
+  writeFileSync(join(dir, 'land.sh'), 'echo "again: $LAND_QUICK_KEPT, now $LAND_RETRY_NOW"\n');
+  const script = `set -euo pipefail
+. ${tools}/land/common.sh
+eval "$(sed -n '/^land_again() {/,/^}/p' ${tools}/land.sh)"
+for f in train_drop train_release top_done early_end ci_done queue_done quick_end land_timing prep_check train_verdict say; do eval "$f() { :; }"; done
+queue_lock() { echo "in line, yield \${QUEUE_YIELD:-}"; queue_wait_check; }
+quick_wait() { echo 'its place'; }
+quick_at_lock() { quick_go=1 quick_only=' 12 14 ' quick_again=''; }
+tools=${dir} state=${dir} branch=ticket/5-x build='' pre=abc retried='' flake_kept='' aside='' DEPLOY_QUEUE_TICKET=${dir}/3 args=()
+exec 9>${dir}/lock
+requeue back`;
+  const res = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: scriptEnv() });
+  rmSync(dir, { recursive: true });
+  assert.equal(res.stderr, '');
+  assert.equal(res.stdout, 'in line, yield yield\nits place\nagain: 1,, 12 14 , now 1\n');
 });

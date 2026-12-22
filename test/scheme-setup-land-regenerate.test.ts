@@ -2,11 +2,11 @@
 // regenerate-cases.ts; these are the ones only the template says or has.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { env, git, setup } from './scheme-setup-land-fixture.ts';
-import { FMT, declare, regenerateCases, write as writeWith } from './regenerate-cases.ts';
+import { FMT, declare, reformat, regenerateCases, stopper, write as writeWith } from './regenerate-cases.ts';
 
 regenerateCases({
   name: 'the kit template',
@@ -48,4 +48,55 @@ test("a refused ship's regenerated commit leaves with it, so titles ending in (#
   const again = r.run();
   assert.equal(again.status, 0, again.stderr);
   assert.equal(show(r, 'b.txt'), 'BEE');
+});
+
+const gitDir = (r: { wt: string }) => git(r.wt, 'rev-parse', '--absolute-git-dir');
+const side = { git, setup: (local?: string) => ({ ...setup('true', {}, local), check: () => assert.fail('no hand-off check here') as never }) };
+
+// The template's only: it ships from a detached HEAD, so a kill leaves the worktree off its branch (Citadel's stays on it).
+test('a landing killed while a second declared command runs is put back on its branch, clean, by the next one, which keeps the edits it found', () => {
+  const r = reformat(side);
+  const kill = `${FMT}; echo half >>a.txt; ${stopper(git, r.wt, 'KILL')}`;
+  git(r.wt, 'commit', '-q', '--amend', '-m', '#1: format the txt files', '-m', `Regenerate: ${FMT}\n${declare(kill, '*.txt')}`);
+  const res = r.run();
+  assert.equal(res.signal, 'SIGKILL', res.stderr);
+  assert.equal(git(r.wt, 'branch', '--show-current'), '', 'killed outright, it left the worktree detached');
+  assert.notEqual(git(r.wt, 'status', '--porcelain'), '');
+  const again = r.run();
+  assert.equal(again.status, 0, again.stderr);
+  const kept = /its uncommitted changes are kept in (\S+)/.exec(again.stderr)?.[1];
+  assert.ok(kept, again.stderr);
+  assert.match(readFileSync(kept, 'utf8'), /^\+half$/m);
+  assert.equal(show(r, 'a.txt'), 'ONE\nTWO\nHALF');
+  assert.equal(git(r.wt, 'status', '--porcelain'), '');
+});
+
+test('a landing stopped after its check changed a tracked file goes back on its branch, its changes kept, with nothing left to recover', () => {
+  const r = setup('true', {}, `CHECK='if [ -e "$STOP" ]; then echo dirt >>a.txt; bash "$STOP"; fi'\n`);
+  stopper(git, r.wt, 'TERM');
+  r.commit(r.wt, 'c.txt', 'c\n');
+  r.commit(r.main, 'a.txt', 'one\ntwo\n');
+  const res = r.run({ STOP: join(gitDir(r), 'stop-ship') });
+  assert.notEqual(res.status, 0, res.stderr);
+  assert.equal(git(r.wt, 'branch', '--show-current'), 'ticket/1-x', res.stderr);
+  assert.equal(git(r.wt, 'status', '--porcelain'), '');
+  assert.match(res.stderr, /its uncommitted changes are kept in/);
+  assert.ok(!existsSync(join(gitDir(r), 'land-branch')));
+  const again = r.run();
+  assert.equal(again.status, 0, again.stderr);
+});
+
+test("a worktree killed while stacked on another ship's Regenerate commit doesn't take that ship's command", () => {
+  const r = setup('true', {});
+  r.commit(r.wt, 'c.txt', 'c\n');
+  // Where a kill behind ticket/2-other leaves it: its own commit on top of the other ship's, which main doesn't have yet.
+  git(r.wt, 'checkout', '-q', '--detach', 'main');
+  write(r.wt, { 'a.txt': 'ONE\n' }, '#2: format the txt files', declare(FMT, '*.txt'));
+  git(r.wt, 'cherry-pick', 'ticket/1-x');
+  writeFileSync(join(gitDir(r), 'land-branch'), `ticket/1-x\n${git(r.wt, 'rev-parse', 'HEAD')}\n`);
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /is back on ticket\/1-x as it was/);
+  assert.doesNotMatch(res.stderr, /declares Regenerate files|making \*\.txt again/);
+  assert.equal(show(r, 'c.txt'), 'c');
 });

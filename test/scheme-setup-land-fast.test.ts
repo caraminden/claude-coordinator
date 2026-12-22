@@ -466,3 +466,17 @@ test('fast mode: when main did not move since the smoke check, nothing runs agai
   assert.doesNotMatch(plain.stderr, /smoke again/);
   assert.equal(readFileSync(runs, 'utf8'), 'run\n');
 });
+
+test('fast mode: when the early check never reached FAST_CHECK, it runs on the final rebase though main did not move', () => {
+  // land_rebased fails once, in the smoke check, so the first try at FAST_CHECK never happens.
+  const r = setup('false', { SMOKE_CMD: 'true' }, `FAST_CHECK='echo run >>"$RUNS"; test ! -e red'\nland_rebased() { [ -e "$RUNS.hook" ] || { touch "$RUNS.hook"; return 1; }; }\n`);
+  r.commit(r.wt, 'red', 'red\n');
+  const main = git(r.main, 'rev-parse', 'main');
+  const runs = join(r.dir, 'runs');
+  const res = r.run({ LAND_FAST: '1', RUNS: runs });
+  assert.match(res.stderr, /land_rebased failed/);
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /smoke: FAST_CHECK hadn't passed on this branch yet, and FAST_CHECK fails on it rebased onto/);
+  assert.equal(readFileSync(runs, 'utf8'), 'run\n');
+  assert.equal(git(r.main, 'rev-parse', 'main'), main);
+});

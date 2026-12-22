@@ -124,6 +124,19 @@ test('lanes: a light landing runs no check and no CI and pushes nothing; a parti
   }
 });
 
+test('lanes: what land_rebased commits counts towards the lane, so a docs ship that regenerates app code gets its check', async () => {
+  const c = laneSetup(['docs/a.md'], { extra: 'land_rebased() { mkdir -p app && echo made >app/gen.txt && git add app && git commit -qm "app/gen.txt made"; }\n' });
+  try {
+    const a = c.land(1);
+    assert.equal(await a.exit, 0, a.stderr());
+    assert.match(a.stderr(), /lane android: app\/gen\.txt/);
+    assert.equal(c.checked(), 'android\n');
+    assert.equal(git(c.main, 'show', 'main:app/gen.txt'), 'made');
+  } finally {
+    c.stop();
+  }
+});
+
 test('lanes: a light landing stacked on one whose CI is running lands right after it, with no run of its own', async () => {
   const c = laneSetup(['src/core/Cargo.toml', 'docs/b.md'], { extra: `CHECK_LIGHT='echo light >>"$CHECKS"'\n` });
   try {

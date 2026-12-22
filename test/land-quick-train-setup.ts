@@ -6,7 +6,7 @@ import { shared, type Ship } from './land-train-fixture.ts';
 
 // The judge (tools/quick-train.ts) stands in: a ship qualifies when its label is low and it changes no s*.txt file (the
 // "sensitive" one here). The quick check's run (heavy-ci.ts) stands in too: it logs where it ran and prints its n-th
-// call's FAKE_QUICK_OUT_<n>, else FAKE_QUICK_OUT, else a green.
+// call's FAKE_QUICK_OUT_<n>, else FAKE_QUICK_OUT, else a green, once <FAKE_QUICK_GATE>-<n> exists when that is set.
 export const quick = (d: string) => {
   mkdirSync(join(d, 'bin'), { recursive: true });
   writeFileSync(
@@ -25,7 +25,17 @@ n=$(($(wc -l <"${join(d, 'quick-calls')}" 2>/dev/null || echo 0) + 1))
 echo "head $(git log -1 --format=%s) $(git rev-parse HEAD) args $*" >>"${join(d, 'quick-calls')}"
 v=FAKE_QUICK_OUT_$n
 sleep "\${FAKE_QUICK_SLEEP:-0}"
+[ -z "\${FAKE_QUICK_GATE:-}" ] || until [ -e "$FAKE_QUICK_GATE-$n" ]; do sleep 0.05; done
 printf '%b\\n' "\${!v:-\${FAKE_QUICK_OUT:-light check: green}}"
+`,
+    { mode: 0o755 },
+  );
+  // FAKE_NEW_LAND: land.sh reads as another file each time it looks, as when its rebase replaced it (the ships all run the repo's own).
+  writeFileSync(
+    join(d, 'bin', 'stat'),
+    `#!/bin/sh
+[ -z "$FAKE_NEW_LAND" ] || [ "$2" != '%n %d:%i' ] || { echo "$$"; exit; }
+PATH=/usr/bin:/bin exec stat "$@"
 `,
     { mode: 0o755 },
   );

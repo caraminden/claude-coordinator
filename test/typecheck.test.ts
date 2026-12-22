@@ -44,6 +44,15 @@ test('@ts-ignore, @ts-expect-error and @ts-nocheck count; a mention mid-line doe
   assert.equal(escapes('const s = "see // @ts-ignore";\n'), 0);
 });
 
+test('a member or parameter named any is no escape; an any beside it, or before the colon of a conditional type, is', () => {
+  const named = 'interface A { any: string; b?: number; any?: boolean }\ntype F = (any: string, any?: number) => void;\n';
+  const real = 'type C<T> = T extends string ? any : { any: any };\n';
+  for (const f of ['x.ts', 'x.d.ts']) {
+    assert.equal(escapes(named, f), 0, f);
+    assert.equal(escapes(real, f), 2, f);
+  }
+});
+
 test('in a .tsx file, which Node cannot strip, an any in a type still counts and one in text does not', () => {
   const tsx = 'const a: any = 1;\nconst b = <div x={c as any} />;\nfunction f(m: Map<string, any>, l: any[]): Array<any> { return []; }\nconst any2 = "any"; // any\nconst t = `any ${any}`;\n';
   assert.equal(escapes(tsx, 'x.tsx'), 5);

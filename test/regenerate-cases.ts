@@ -10,6 +10,7 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 type Git = (cwd: string, ...args: string[]) => string;
 // A side's repo: the worktree the ship runs in, the repo main lives in, a ship and the hand-off's --check.
@@ -32,6 +33,25 @@ export type Side = {
 // The "formatter": every .txt file upper-cased in place.
 export const FMT = 'for f in *.txt; do tr a-z A-Z <"$f" >"$f.tmp" && mv "$f.tmp" "$f"; done';
 export const declare = (cmd: string, files: string) => `Regenerate: ${cmd}\nRegenerate-files: ${files}`;
+
+// A script a command runs to stop the ship it runs under, once: SIGTERM to land.sh itself, as a person's Stop sends
+// first (src/ship-stop.ts), or SIGKILL. land.sh is the nearest process above that isn't one of its subshells.
+export function stopper(git: Git, wt: string, sig: 'TERM' | 'KILL'): string {
+  const at = join(git(wt, 'rev-parse', '--absolute-git-dir'), 'stop-ship');
+  writeFileSync(
+    at,
+    `rm -f "$0"
+p=$PPID top=
+while [ "$p" -gt 1 ]; do
+  case $(sed -z -n 2p "/proc/$p/cmdline" | tr -d '\\0') in */tools/land.sh) top=$p ;; *) [ -z "$top" ] || break ;; esac
+  p=$(ps -o ppid= -p "$p" | tr -d ' ')
+done
+kill -${sig} "$top"
+sleep 1
+`,
+  );
+  return `[ ! -e ${at} ] || bash ${at}`;
+}
 
 export function write(git: Git, where: string, files: Record<string, string>, msg: string, body?: string) {
   for (const [f, text] of Object.entries(files)) {
@@ -107,6 +127,24 @@ export function regenerateCases(side: Side) {
       assert.equal(readFileSync(join(r.wt, 'notes.md'), 'utf8'), 'note\n');
       assert.ok(!existsSync(join(r.wt, 'new.txt')) && !existsSync(join(r.wt, 'made.log')));
     }
+  });
+
+  test(`${side.name}: a Stop while a declared command runs ends the command and leaves the branch checked out and clean, and the next try ships`, async () => {
+    const r = reformat(side);
+    // Half its work, the Stop, then the rest, which must not be written: the ship has put the tree back by then.
+    git(r.wt, 'commit', '-q', '--amend', '-m', '#1: format the txt files', '-m', declare(`${FMT}; echo half >made.txt; ${stopper(git, r.wt, 'TERM')}; echo late >>b.txt; ${FMT}`, '*.txt'));
+    const main = git(r.main, 'rev-parse', 'main');
+    const res = r.run();
+    assert.notEqual(res.status, 0, res.stderr);
+    assert.match(res.stderr, side.making);
+    await sleep(1500); // timing-ok: the command's late write comes 1 s after the Stop, or never
+    assert.equal(git(r.main, 'rev-parse', 'main'), main);
+    assert.equal(git(r.wt, 'branch', '--show-current'), 'ticket/1-x');
+    assert.equal(git(r.wt, 'status', '--porcelain'), '');
+    const again = r.run();
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(show(r, 'a.txt'), 'ONE\nTWO');
+    assert.equal(show(r, 'made.txt'), 'HALF');
   });
 
   test(`${side.name}: a command with no files declared, or files with no command, is refused before anything moves`, () => {

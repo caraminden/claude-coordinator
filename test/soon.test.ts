@@ -1,6 +1,7 @@
 // A deploy's reconnecting agents tell the pages once, not once each (#2832, src/soon.ts).
 import assert from 'node:assert/strict';
-import type { ServerResponse } from 'node:http';
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
@@ -30,7 +31,7 @@ test('eight PCs connecting at once read each machine’s roles a few times, and 
     reads++;
     return read.call(this, id);
   };
-  const res = () => ({ writeHead() {}, write: () => true, end() {}, on() {} }) as unknown as ServerResponse;
+  const res = () => new ServerResponse(new IncomingMessage(new Socket()));
   for (const pc of pcs) relay.connectAgent(pc, res(), { host: pc.name, command: '' });
   assert.equal(lists, 0, 'nothing is built while they dial in');
   assert.deepEqual(await settled(5000), []);

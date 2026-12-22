@@ -33,7 +33,7 @@ function isReview(b: Block, model?: string): 'grunt' | 'background' | 'codex' | 
 const words = (b: Block): string => (typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((c: { text?: unknown }) => String(c?.text ?? '')).join('\n') : '');
 
 /** The line the kit's reviewer ends its report on (kit/agents/reviewer.md); its remarks on the way and an API error have none. */
-const REPORT = /\brisk\**:[\s*]*(?:low|medium|high)\b/i;
+const REPORT = /^[\s>*-]*risk\**:[ *]*(?:low|medium|high)\b/im;
 
 /**
  * A result that failed: an error, or self-review's side-check.sh saying the command it ran exited non-zero (it exits 0
@@ -82,11 +82,10 @@ export function reviewsSinceShip(store: Store, ticketId: number): { done: boolea
       const kind = e.type === 'assistant' && b?.id ? isReview(b, e.message?.model ?? model) : null;
       if (kind) {
         // One from before the ship is kept only for a resume to name: its own result never counts.
-        open.set(b.id!, fresh ? kind : 'background');
-        if (fresh && (kind === 'grunt' || kind === 'background')) due.set(b.id!, false);
+        open.set(b.id!, fresh ? kind : 'old');
       } else if (fresh && run && e.type === 'assistant' && b?.type === 'text' && due.get(run) && REPORT.test(b.text ?? '')) return { done: true, codexFailed };
       if (e.type !== 'user' || b?.type !== 'tool_result' || !b.tool_use_id) continue;
-      if (fresh && run && due.has(run)) due.set(run, true);
+      if (fresh && run && due.has(run) && !b.is_error) due.set(run, true);
       const text = words(b);
       const resumed = fresh && agents.get(/^\{"success":true\b.*"resumedAgentId":"(\w+)"/s.exec(text)?.[1] ?? '');
       if (resumed && !due.has(resumed)) due.set(resumed, false);
@@ -94,7 +93,11 @@ export function reviewsSinceShip(store: Store, ticketId: number): { done: boolea
       if (!was) continue;
       const agent = [...text.matchAll(/^agentId: (\w+)/gm)].at(-1)?.[1];
       if (agent) agents.set(agent, b.tool_use_id);
-      if (!fresh || was === 'background' || text.startsWith('Async agent launched')) continue;
+      if (!fresh || was === 'old') continue;
+      if (was === 'background' || text.startsWith('Async agent launched')) {
+        due.set(b.tool_use_id, false);
+        continue;
+      }
       if (!failed(b, was)) return { done: true, codexFailed };
       if (was !== 'grunt') codexFailed = true;
     }

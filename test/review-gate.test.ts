@@ -60,10 +60,10 @@ const launch = (ticket: number, input: object = { run_in_background: true }, typ
   return { id, agent };
 };
 const says = (ticket: number, id: string, text: string) => row(ticket, { type: 'assistant', parent_tool_use_id: id, message: { role: 'assistant', content: [{ type: 'text', text }] } });
-const reads = (ticket: number, id: string) => {
+const reads = (ticket: number, id: string, is_error = false) => {
   const use = `toolu_${++n}`;
   row(ticket, { type: 'assistant', parent_tool_use_id: id, message: { role: 'assistant', content: [{ type: 'tool_use', id: use, name: 'Bash', input: { command: 'git diff main...HEAD' } }] } });
-  row(ticket, { type: 'user', parent_tool_use_id: id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: use, content: 'diff --git a/x b/x' }] } });
+  row(ticket, { type: 'user', parent_tool_use_id: id, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: use, content: 'diff --git a/x b/x', is_error }] } });
 };
 const resume = (ticket: number, agent: string) => call(ticket, 'SendMessage', { to: agent, message: 'Re-review' }, { content: JSON.stringify({ success: true, message: `Resuming agent ${agent.slice(0, 7)}`, resumedAgentId: agent }) });
 const REPORT = 'Audit: read the diff.\n\n1. Nice to have: x.\n\nRisk: medium: other code\nDoor: two-way · Blast radius: one page';
@@ -75,6 +75,7 @@ test('a background reviewer counts once its report is back, whether the call ask
     assert.ok(reviewRefusal(store, t, []), 'only launched');
     reads(t.id, id);
     says(t.id, id, 'Output is truncated; read the file directly.');
+    says(t.id, id, 'CLAUDE.md lists this file as high risk: high by file. Now reading the diff itself.');
     assert.ok(reviewRefusal(store, t, []), 'still reading');
     says(t.id, id, REPORT);
     assert.equal(reviewRefusal(store, t, []), null);
@@ -90,6 +91,14 @@ test('a background reviewer with an empty report, an error or nothing read does 
   reads(t.id, broken.id);
   says(t.id, broken.id, 'API Error: 529 Overloaded');
   says(t.id, launch(t.id).id, REPORT);
+  const denied = launch(t.id);
+  reads(t.id, denied.id, true);
+  says(t.id, denied.id, 'I could not read the diff.\n\nRisk: high: unknown');
+  const failed = 'toolu_failed';
+  row(t.id, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: failed, name: 'Agent', input: { subagent_type: 'citadel:reviewer' } }] } });
+  reads(t.id, failed);
+  says(t.id, failed, 'Risk: medium so far, still checking.');
+  row(t.id, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: failed, content: 'x', is_error: true }] } });
   const other = launch(t.id, {}, 'Explore');
   reads(t.id, other.id);
   says(t.id, other.id, REPORT);
@@ -111,7 +120,9 @@ test('a reviewer resumed with SendMessage counts when its reply is back, even on
   row(slow.id, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_slow', name: 'Agent', input: { subagent_type: 'citadel:reviewer' } }] } });
   store.addEvent(slow.id, 'note', { text: 'Shipped abc1234: x. Risk low: docs. Live now.' });
   row(slow.id, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_slow', content: REPORT }] } });
-  assert.ok(reviewRefusal(store, slow, []), 'a foreground one that ends after the ship it started before');
+  reads(slow.id, 'toolu_slow');
+  says(slow.id, 'toolu_slow', REPORT);
+  assert.ok(reviewRefusal(store, slow, []), 'one whose result and report come after the ship it started before');
   resume(t.id, agent);
   assert.ok(reviewRefusal(store, t, []), 'only resumed');
   says(t.id, id, REPORT);

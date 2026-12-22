@@ -3,8 +3,9 @@
 // kept, so it can't go stale. "Make this a rule" adds a note to the scheme's style guide, style-guide.md in the shared
 // folder, with a copy of the picture beside it. Keyed on the scheme everywhere.
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
+import { resolveFile } from './artifacts.ts';
 import type { Store } from './db.ts';
 import { HttpError } from './http.ts';
 import { pickSets, type PickSet } from './ideas.ts';
@@ -58,8 +59,15 @@ const LOVE = /^(pick|love|keep|ship|approve)/i;
 /** What a picked value says of a piece: loved, sent back, or a choice that is neither (animated, panels). */
 export const toneOf = (v: string): Tone => (BACK.test(v) ? 'back' : LOVE.test(v) || /^(yes|go)/i.test(v) ? 'loved' : 'other');
 
-/** A set that judges art offers both a way to keep a piece and a way to send it back; `art:` on the set settles it. */
-const artSet = (s: PickSet) => s.art ?? (s.options.some((o) => LOVE.test(o.v)) && s.options.some((o) => BACK.test(o.v)));
+/**
+ * A set that judges art offers both a way to keep a piece and a way to send it back, or ways to make it and a Rework
+ * (Delve's first vignettes: animated, panels, still, rework). Go or Build it beside a Rework judges a plan or a screen.
+ * `art:` on the set settles it.
+ */
+const artSet = ({ art, options }: PickSet) => {
+  const any = (re: RegExp) => options.some((o) => re.test(o.v));
+  return art ?? ((any(LOVE) && any(BACK)) || (any(/^rework/i) && !any(/^(go|build|yes)/i)));
+};
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', middot: '·', mdash: '—', ndash: '–', hellip: '…', rsquo: '’', lsquo: '‘' };
 const decode = (s: string) =>
@@ -76,6 +84,15 @@ const attr = (tag: string, name: string) => {
   return m ? decode(m[1] ?? m[2]).trim() : null;
 };
 
+/** Where the element whose opening tag ends at `from` closes, or -1 when its tags don't balance. */
+function closeOf(body: string, tag: string, from: number): number {
+  const each = new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi');
+  each.lastIndex = from;
+  let deep = 1;
+  for (let m = each.exec(body); m; m = each.exec(body)) if ((deep += m[1] ? -1 : 1) === 0) return m.index;
+  return -1;
+}
+
 /** The pieces on a picks page, or null when it isn't one of art: an art pick set, and a picture of its own in most items. */
 export function pageArt(html: string): PageArt | null {
   const all = pickSets(html);
@@ -86,19 +103,24 @@ export function pageArt(html: string): PageArt | null {
   let heading: string | null = null;
   let subject: string | null = null; // a section's data-subject
   let marked = 0;
+  let end = 0; // where the last piece closes: a heading before that is the piece's own
   const cuts = [...body.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>|<section\b[^>]*>|<\/(?:section|main)>|<[a-z][^>]*\sdata-pick\s*=[^>]*>/gi)];
   for (const [i, m] of cuts.entries()) {
+    if (m.index < end && !attr(m[0], 'data-pick')) continue;
     if (m[1] !== undefined) heading = textOf(m[1]);
     else if (/^<section/i.test(m[0])) [heading, subject] = [null, attr(m[0], 'data-subject')];
     const id = attr(m[0], 'data-pick');
     if (!id) continue;
     marked++;
-    const inner = body.slice(m.index + m[0].length, cuts[i + 1]?.index ?? body.length);
+    const from = m.index + m[0].length;
+    const close = closeOf(body, /^<([a-z][\w-]*)/i.exec(m[0])![1], from);
+    end = close < 0 ? (cuts[i + 1]?.index ?? body.length) : Math.min(close, cuts.slice(i + 1).find((c) => attr(c[0], 'data-pick'))?.index ?? close);
+    const inner = body.slice(from, end);
     const imgs = [...inner.matchAll(/<(?:img|video|source)\b[^>]*>/gi)].map((x) => ({ src: attr(x[0], 'src') ?? '', alt: attr(x[0], 'alt') ?? '', pixel: /\bpixel\b/.test(attr(x[0], 'class') ?? '') })).filter((x) => x.src && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(x.src));
     // A before-and-after piece is its after.
     const img = imgs.find((x) => !/\b(?:before|now)\b/i.test(`${x.src} ${x.alt}`.replace(/[_-]/g, ' '))) ?? imgs[0];
     if (!img) continue;
-    const h = /<h[3-6]\b[^>]*>([\s\S]*?)<\/h[3-6]>/i.exec(inner)?.[1];
+    const h = /<h[2-6]\b[^>]*>([\s\S]*?)<\/h[2-6]>/i.exec(inner)?.[1];
     items.push({ id, title: attr(m[0], 'data-title') || (h && textOf(h)) || id, subject: attr(m[0], 'data-subject') ?? subject, heading, blurb: textOf(/<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(inner)?.[1] ?? '').slice(0, 600), img: img.src, pixel: img.pixel });
   }
   if (!items.length || (!all.some((s) => s.art) && items.length * 2 <= marked)) return null;
@@ -148,7 +170,10 @@ export function subjects(pages: PageArt[]): string[][] {
 const parsed = new Map<string, { stamp: string; art: PageArt | null }>();
 export async function readPageArt(file: string): Promise<PageArt | null> {
   const st = await stat(file).catch(() => null);
-  if (!st?.isFile() || st.size > MAX_PAGE) return null;
+  if (!st?.isFile() || st.size > MAX_PAGE) {
+    parsed.delete(file);
+    return null;
+  }
   const stamp = `${st.mtimeMs}:${st.size}`;
   const was = parsed.get(file);
   if (was?.stamp === stamp) return was.art;
@@ -179,7 +204,7 @@ export async function rounds(store: Store, projectId: number): Promise<Round[]> 
       const { v: pick, note, by } = v as Record<string, unknown>;
       const mark = { collection, v: typeof pick === 'string' && pick ? pick : null, note: typeof note === 'string' && note.trim() ? note.trim() : null, by: typeof by === 'string' && by ? by : row.by, at: row.at };
       if (!mark.v && !mark.note) continue; // a pick taken back
-      saved.set(id, mark);
+      saved.set(id, mark); // shortcut: two sets on one page that reuse an item id share its mark; key by the set's root if a page ever does
       at = Math.max(at, row.at);
     }
     if (art.items.some((it) => saved.has(it.id))) out.push({ page, art, at, saved });
@@ -227,18 +252,18 @@ export const pictureName = (page: string, piece: Pick<Piece, 'id' | 'title' | 'i
   return `${slug}-${createHash('sha256').update(`${page}\0${piece.id}`).digest('hex').slice(0, 8)}${extname(piece.img).toLowerCase()}`;
 };
 
-export const readGuide = (sharedDir: string) =>
-  readFile(join(sharedDir, GUIDE), 'utf8').catch((e) => {
-    if (e?.code === 'ENOENT') return null;
-    throw e;
-  });
+/** The guide's text, or null with none (a link out of the shared folder is none). */
+export const readGuide = async (sharedDir: string) => {
+  const at = await resolveFile(GUIDE, sharedDir, [sharedDir]);
+  return at && readFile(at.file, 'utf8');
+};
 /** What a save names as the text it started from. */
 export const guideVersion = (text: string | null) => (text === null ? '' : createHash('sha256').update(text).digest('hex').slice(0, 16));
 
 const INTRO = `# Style guide
 
-The art rules people set here, each with the picture it came from. Read it before making art, and edit it freely:
-the look book adds a rule under its subject when someone presses "Make this a rule" on a note.
+The art rules people set here, each with the picture it came from. Read it before making art. People and minions both
+edit it; the look book adds a rule under its subject when someone presses "Make this a rule" on a note.
 `;
 
 /** The guide with one more rule, at the end of its subject's section (made at the end when there is none). */
@@ -277,6 +302,7 @@ export function addRule(sharedDir: string, round: Round, piece: Piece, text: str
     const name = pictureName(round.page, piece);
     if (guide?.includes(name)) throw new HttpError(409, 'This piece is already an example in the style guide');
     await mkdir(join(sharedDir, GUIDE_PICTURES), { recursive: true });
+    if ((await realpath(join(sharedDir, GUIDE_PICTURES))) !== join(await realpath(sharedDir), GUIDE_PICTURES)) throw new HttpError(409, `${GUIDE_PICTURES}/ links somewhere else, so no picture can go in it`);
     await copyFile(piece.img, join(sharedDir, GUIDE_PICTURES, name)).catch((e) => {
       throw e?.code === 'ENOENT' ? new HttpError(404, 'The picture is no longer there') : e;
     });
@@ -299,4 +325,7 @@ export function saveGuide(sharedDir: string, text: string, base: string): Promis
 }
 
 /** The line a turn gets once its scheme has a guide. */
-export const guideLine = async (sharedDir: string) => ((await stat(join(sharedDir, GUIDE)).catch(() => null))?.isFile() ? [`Style guide: people keep this scheme's art rules, with example pictures, in \`${join(sharedDir, GUIDE)}\`. Read it before you make, edit or judge art here.`] : []);
+export const guideLine = async (sharedDir: string) =>
+  (await stat(join(sharedDir, GUIDE)).catch(() => null))?.isFile()
+    ? [`Style guide: this scheme's art rules, with example pictures, are in \`${join(sharedDir, GUIDE)}\`. Read it before you make, edit or judge art here, and write a rule into it when a person states one. If the repo has an art guide too, follow both and keep them from disagreeing.`]
+    : [];

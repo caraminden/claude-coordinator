@@ -88,7 +88,8 @@ every round by subject, with its picks and notes. For that:
   where the heading says something else, and keep a subject's name the same from round to round.
 - `art: true` or `art: false` on the `mock.picks` set overrides the guess.
 
-A person turns a note into a rule there: `style-guide.md` in the shared folder, with its picture.
+A person turns a note into a rule there, kept with its picture in `style-guide.md` in the shared folder.
+Write rules a person states in chat into that file yourself, quoting them with the date.
 
 ## The dock
 

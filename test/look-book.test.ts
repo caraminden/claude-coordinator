@@ -1,11 +1,11 @@
 // The look book (#2843): rounds of art read from a scheme's own picks pages, by subject and newest first, and a note
 // made a rule in the scheme's style guide with its picture. A UI choices page, or a scheme with no art picks, has none.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { guideLine, pageArt, root, subjects, toneOf, withRule } from '../src/look-book.ts';
+import { guideLine, pageArt, readGuide, root, subjects, toneOf, withRule } from '../src/look-book.ts';
 import { Store } from '../src/db.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 import { bootServer } from './helpers.ts';
@@ -60,6 +60,32 @@ test('subjects: the section, else the title without its take, and one name for T
 
 test('toneOf: what a pick says of a piece', () => {
   assert.deepEqual(['pick', 'ship it', 'keep', 'maybe', 'another round', 'rework', 'no', 'panels'].map(toneOf), ['loved', 'loved', 'loved', 'back', 'back', 'back', 'back', 'other']);
+});
+
+test('a Rework beside ways to make a piece is art; beside a Build it, it judges a plan', () => {
+  const rows: [string, string[]][] = [['Town', [item('a', 'A'), item('b', 'B')]]];
+  assert.ok(pageArt(page('Vignettes', rows, "mock.picks({ collection: 'art', options: ['animated', 'panels', 'still', 'rework'] })")));
+  assert.equal(pageArt(page('Screens', rows, "mock.picks({ collection: 'art', options: [{ v: 'go', label: 'Build it' }, { v: 'rework', label: 'Change it' }] })")), null);
+});
+
+test("a piece's own h2 is its title, not the next subject", () => {
+  const own = (id: string, name: string) => `<div data-pick="${id}"><div><h2>${name}</h2></div><img src="${id}.png"></div>`;
+  const art = pageArt(page('Round', [['Airships', [own('a', 'Red one'), own('b', 'Blue one')]]]));
+  assert.deepEqual(
+    art?.items.map((i) => [i.title, i.heading, i.img]),
+    [
+      ['Red one', 'Airships', 'a.png'],
+      ['Blue one', 'Airships', 'b.png'],
+    ],
+  );
+});
+
+test('a guide that links out of the shared folder is no guide', async () => {
+  const shared = join(dir, 'linked');
+  mkdirSync(shared);
+  writeFileSync(join(dir, 'outside.md'), 'secret');
+  symlinkSync(join(dir, 'outside.md'), join(shared, 'style-guide.md'));
+  assert.equal(await readGuide(shared), null);
 });
 
 test("withRule puts a rule at the end of its subject's section and keeps what people wrote", () => {

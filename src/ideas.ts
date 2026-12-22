@@ -106,9 +106,10 @@ function options(src: string): { v: string; label: string }[] {
     const m = new RegExp(`["']?\\b${k}["']?\\s*:\\s*${str}`).exec(o);
     return m && (m[1] ?? m[2]).replace(/\\(.)/g, '$1');
   };
-  if (!src.includes('{')) return [...src.matchAll(new RegExp(str, 'g'))].map((m) => m[1] ?? m[2]).map((v) => ({ v, label: v }));
-  return [...src.matchAll(/\{[^}]*\}/g)].flatMap(([o]) => {
-    const v = get(o, 'v');
+  // One list may mix both, in any order.
+  return [...src.matchAll(new RegExp(`\\{[^}]*\\}|${str}`, 'g'))].flatMap(([o, one, two]) => {
+    const v = one ?? two ?? get(o, 'v');
+    if (!o.startsWith('{')) return v ? [{ v, label: v }] : [];
     return v ? [{ v, label: get(o, 'label') ?? v }] : [];
   });
 }

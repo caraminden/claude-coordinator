@@ -28,6 +28,10 @@ mock.picks({ collection: 'takes', one: true });
   assert.deepEqual(laterCollections(html).sort(), ['ideas', 'picks', 'side']);
 });
 
+test('laterCollections reads a list that mixes words and objects', () => {
+  assert.deepEqual(laterCollections("mock.picks({ collection: 'ideas', options: ['go', 'later', { v: 'skip', label: 'No' }] })"), ['ideas']);
+});
+
 test('sendTitles reads titles from a Send, colons and notes included, and skips a line with no title', () => {
   const text = 'Picks on "Ideas":\n- C1 Mechanism first: from rule to hook: Go\n- A5 A scout Grunt: Go. "Is there a way: to cache?"\n- B5 : Skip\n- C10 Ten: Later';
   const t = sendTitles(text, ['C1', 'A5', 'B5', 'C10']);

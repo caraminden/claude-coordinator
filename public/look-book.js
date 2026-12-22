@@ -7,6 +7,7 @@ import { markdownDoc } from './core.js';
 import { emptyCard, statTiles, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 import { openDialog } from './ui/dialog.js';
+import { lightbox } from './ui/media.js';
 import { toast } from './ui/status.js';
 
 /** @import { View } from './types.js' */
@@ -94,16 +95,38 @@ export function lookBookPage() {
     comparing.replaceChildren(h('span', {}, h('b', {}, first.piece.title), ': press Compare on another piece'), h('button', { type: 'button', class: 'secondary', onclick: () => ((first = null), draw()) }, 'Cancel'));
   };
 
+  /** @param {Shown} s @param {boolean} [named] */
+  const caption = ({ round, piece: p }, named = false) => [h('p', { class: 'look-name' }, named ? h('b', {}, p.title) : '', verdict(p)), h('p', { class: 'look-who' }, `${round.title} · ${pacificDate(round.at)}`), p.blurb ? h('p', {}, p.blurb) : '', said(p)];
+
+  /** One piece large, the rest of its round a step away. @param {Shown} s */
+  const open = (s) => {
+    const round = s.round.pieces.filter((p) => p.src);
+    const stage = h('div', { class: 'look-stage' });
+    const words = h('div', { class: 'look-words' });
+    const dialog = openDialog({ title: s.piece.title, className: 'look-dialog', body: [stage, words], onClose: () => lb.destroy() });
+    /** @param {number} i */
+    const name = (i) => {
+      /** @type {HTMLElement} */ (dialog.querySelector('.cui-dialog-head > h2')).textContent = round[i].title;
+      words.replaceChildren(...caption({ round: s.round, piece: round[i] }).flat());
+    };
+    const at = round.indexOf(s.piece);
+    const lb = lightbox(
+      round.map((p) => ({ src: /** @type {string} */ (p.src), kind: p.kind === 'video' ? 'video' : 'image', alt: p.title })),
+      { into: stage, at, label: s.round.title, onChange: name },
+    );
+    name(at);
+  };
+
   /** @param {Shown[]} shown */
-  const open = (shown) =>
+  const openPair = (shown) =>
     openDialog({
-      title: shown.length > 1 ? 'Side by side' : shown[0].piece.title,
-      className: shown.length > 1 ? 'look-dialog look-pair' : 'look-dialog',
+      title: 'Side by side',
+      className: 'look-dialog look-pair',
       body: [
         h(
           'div',
           { class: 'look-sides' },
-          shown.map(({ round, piece: p }) => h('figure', {}, picture(p, true), h('figcaption', {}, h('p', { class: 'look-name' }, shown.length > 1 ? h('b', {}, p.title) : '', verdict(p)), h('p', { class: 'look-who' }, `${round.title} · ${pacificDate(round.at)}`), p.blurb ? h('p', {}, p.blurb) : '', said(p)))),
+          shown.map((s) => h('figure', {}, picture(s.piece, true), h('figcaption', {}, caption(s, true)))),
         ),
       ],
     });
@@ -114,7 +137,7 @@ export function lookBookPage() {
     else if (first) {
       const pair = [first, s];
       first = null;
-      open(pair);
+      openPair(pair);
     } else first = s;
     draw();
   };
@@ -173,7 +196,7 @@ export function lookBookPage() {
     return h(
       'article',
       { class: 'look-card', 'data-tone': p.tone },
-      h('button', { type: 'button', class: 'look-pic', title: `Open ${p.title}`, 'aria-label': `Open ${p.title}`, onclick: () => open([s]) }, picture(p)),
+      h('button', { type: 'button', class: 'look-pic', title: `Open ${p.title}`, 'aria-label': `Open ${p.title}`, disabled: !p.src, onclick: () => open(s) }, picture(p)),
       h('p', { class: 'look-name' }, h('b', {}, p.title), verdict(p)),
       said(p),
       h(
@@ -279,12 +302,13 @@ export function lookBookPage() {
         api(`api/projects/${projectId}/look-book/guide`, { method: 'POST', body: { text: next, version: base.version } }).then(
           (r) => {
             guide = r.guide;
-            drawGuide();
             toast('Style guide saved');
+            load(); // a rule taken out frees its piece's button
           },
           (err) => {
             guide = base;
-            edit(next); // their words stay in the box
+            edit(next); // their words stay in the box; Cancel then shows the guide as it is now
+            load();
             toast(`Couldn't save the style guide: ${/** @type {Error} */ (err).message}`);
           },
         );
@@ -310,6 +334,8 @@ export function lookBookPage() {
         tools.hidden = !pieces.length;
         const names = [...new Set(pieces.map((p) => p.subject))].sort((a, b) => a.localeCompare(b));
         subjects.replaceChildren(h('option', { value: '' }, `All ${count(names.length, 'subject')}`), ...names.map((n) => h('option', { value: n }, n)));
+        if (!names.includes(subject)) subject = '';
+        subjects.value = subject;
         tiles.replaceChildren(pieces.length ? statTiles([rounds.length, 'rounds'], [pieces.length, 'pieces', 'accent'], [pieces.filter((p) => p.tone === 'loved').length, 'loved', 'done'], [pieces.filter((p) => p.tone === 'back').length, 'sent back', 'waiting']) : '');
         drawGuide();
         draw();

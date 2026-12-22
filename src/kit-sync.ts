@@ -330,6 +330,8 @@ export interface Round {
   card?: Card;
   /** A person answered Citadel's card, so a later pause (#2665) leaves it as they answered it. */
   answered?: true;
+  /** Citadel's chat was told the standing go's link doesn't work, once per break (#2833). */
+  broken?: true;
   /** Citadel's chat was told where each stands: what ships by itself, or that nothing is green. */
   told?: true;
 }
@@ -848,8 +850,10 @@ export class KitSync {
     if (!chat) return false;
     const go = await this.d.go?.();
     if (!go || 'broken' in go) {
-      if (round.card) return false;
-      if (go) this.d.note(chat, `Kit sync: ${go.broken}, so the kit syncs can't ship by themselves and a card asks instead. They ship by themselves again once it is linked in Settings → Your account.`);
+      const tell = !!go && !round.broken;
+      if (tell) round.broken = true;
+      if (go && tell) this.d.note(chat, `Kit sync: ${go.broken}, so the kit syncs can't ship by themselves and a card asks instead. They ship by themselves again once it is linked in Settings → Your account.`);
+      if (round.card) return tell;
       round.card = { ticket: chat, question: this.d.postCard(chat, { questions: [cardQuestion(round, go?.broken)], kind: 'merge', kitSync: round.kit }) };
       return true;
     }
@@ -858,7 +862,8 @@ export class KitSync {
     const can = await Promise.all(green.map((x) => this.d.canPush(x.repo, env)));
     if (round.card) this.d.settle(round.card, `Ships by itself, pushed as ${go.name}: kit syncs no longer wait for a go (${STANDING_GO.said})`);
     round.card = undefined;
-    for (const x of green) Object.assign(x, { state: 'queued', by: go, standing: true, retry: undefined });
+    round.broken = undefined;
+    for (const x of green) Object.assign(x, { state: 'queued', by: go, standing: true });
     const theirs = green.filter((_x, i) => !can[i]);
     for (const x of theirs) await this.elsewhere(round, x);
     const ships = green.filter((x) => x.state === 'queued').map((x) => x.name);
@@ -872,14 +877,23 @@ export class KitSync {
     return true;
   }
 
-  /** The standing go's link broke mid-round (#2833): what it hasn't shipped yet goes back to ready, for a card to ask. */
+  /**
+   * The standing go's link broke mid-round (#2833): what it hasn't shipped yet goes back to ready, for a new card to ask,
+   * whatever became of an earlier one. A go that changed hands ships the rest as its new person.
+   */
   private async lapsed(round: Round): Promise<boolean> {
     if (round.schemes.some((x) => x.state === 'shipping')) return false;
     const queued = round.schemes.filter((x) => x.state === 'queued' && x.standing);
     if (!queued.length) return false;
     const go = await this.d.go?.();
-    if (go && !('broken' in go)) return false;
+    if (go && !('broken' in go)) {
+      for (const x of queued) x.by = go;
+      return false;
+    }
     for (const x of queued) Object.assign(x, { state: 'green', by: undefined, standing: undefined });
+    if (round.card && !round.answered) this.d.settle(round.card, 'Replaced: more of this round needs a go, so a new card lists all of it');
+    round.card = undefined;
+    round.answered = undefined;
     return true;
   }
 

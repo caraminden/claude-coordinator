@@ -1535,7 +1535,7 @@ test("a scheme paused while its main's CI runs is dropped and leaves no scratch 
 const CARA = { id: 1, name: 'Cara' };
 /** A kit one version ahead of its schemes, by project id; a ship waits while <log>.hold exists. `mk` is a server start: the saved round and nothing else. */
 function goRound(root: string, schemes: Record<number, { name: string; smoke?: string; land?: string | null }>) {
-  const land1 = `${RECORDING_LAND}while [ -e "$KIT_TEST_LOG.hold" ]; do sleep 0.05; done\n${lines(12).replaceAll('line', '# line')}`;
+  const land1 = `${RECORDING_LAND}while [ -e "$KIT_TEST_LOG.hold" ]; do sleep 0.05; done\n[ ! -e "$KIT_TEST_LOG.down" ] || { cat "$KIT_TEST_LOG.down"; exit 75; }\n${lines(12).replaceAll('line', '# line')}`;
   const kit = repo(root, 'kit');
   const guard = (v: number) => `# guard v${v}\n`;
   const first = commit(kit, { [LAND.template]: land1, [GUARD.template]: guard(1) }, 'v1');
@@ -1563,6 +1563,7 @@ function goRound(root: string, schemes: Record<number, { name: string; smoke?: s
     held: new Set<number>(),
     go: CARA as Awaited<ReturnType<NonNullable<KitSyncDeps['go']>>> | undefined,
     mostShipping: 0,
+    late: 0,
   };
   const mk = async (jobs: KitSyncDeps['jobs']) => {
     const { KitSync } = await import('../src/kit-sync.ts');
@@ -1576,6 +1577,7 @@ function goRound(root: string, schemes: Record<number, { name: string; smoke?: s
         box.saved = JSON.parse(JSON.stringify(x));
         box.mostShipping = Math.max(box.mostShipping, x.round?.schemes.filter((y) => y.state === 'shipping').length ?? 0);
       },
+      now: () => Date.now() + box.late,
       projects: () => [{ id: 2, name: 'Citadel' }, ...Object.entries(schemes).map(([id, x]) => ({ id: Number(id), name: x.name, kit_sync_hold: box.held.has(Number(id)) ? 1 : 0 }))],
       home: () => 2,
       chat: async (p) => 100 + p,
@@ -1685,6 +1687,48 @@ test("a link that breaks mid-round puts what hasn't shipped on a card, whose ans
     assert.deepEqual(t.shippedAs(), ['1', '2']);
   }));
 
+for (const answered of [true, false])
+  test(`a ship retried after the link broke is asked about on a card of its own when the first was ${answered ? 'answered' : 'still open'}, and ships once the link works (#2833)`, () =>
+    withGo('lapsed-retry', { 3: { name: 'One' }, 9: { name: 'Two' } }, async (t) => {
+      writeFileSync(`${t.log}.hold`, '');
+      await t.restarted('the first ship runs', () => t.states().One === 'shipping');
+      t.box.go = { broken: "Cara's GitHub link stopped working" };
+      writeFileSync(`${t.log}.down`, GITHUB_DOWN);
+      rmSync(`${t.log}.hold`);
+      await t.restarted('the second is asked about', () => t.box.cards.length > 0);
+      assert.deepEqual(t.states(), { One: 'retrying', Two: 'green' });
+      rmSync(`${t.log}.down`);
+      if (answered) {
+        await (await t.mk(t.jobs)).decide({ ticket: 102, question: 'q1' }, 'Ship it', { id: 2, name: 'Josh' });
+        await t.restarted('the second ships', () => t.states().Two === 'shipped');
+      }
+      t.box.late = 11 * 60_000;
+      await t.restarted('the retry is asked about', () => t.box.cards.length > 1);
+      assert.match(t.box.cards[1].question, answered ? /Ready: One\. Ship the 1 ready one/ : /Ready: One, Two\. Ship the 2 ready ones/);
+      assert.deepEqual(
+        t.box.settled.map(([q]) => q),
+        answered ? [] : ['q1'],
+      );
+      assert.equal(t.home().filter((l) => /GitHub link stopped working/.test(l)).length, 1, 'said once');
+      t.box.go = CARA;
+      await t.restarted('both are shipped', () => t.states().One === 'shipped' && t.states().Two === 'shipped');
+      assert.deepEqual(t.shippedAs(), answered ? ['1', '2', '1'] : ['1', '1', '1']);
+      assert.ok(
+        t.home().some((l) => /One shipped/.test(l)),
+        'a ship whose trouble was told says it is over',
+      );
+    }));
+
+test('a standing go that changes hands mid-round ships the rest as its new person (#2833)', () =>
+  withGo('handover', { 3: { name: 'One' }, 9: { name: 'Two' } }, async (t) => {
+    writeFileSync(`${t.log}.hold`, '');
+    await t.restarted('the first ship runs', () => t.states().One === 'shipping');
+    t.box.go = { id: 2, name: 'Josh' };
+    rmSync(`${t.log}.hold`);
+    await t.restarted('both ship', () => t.states().Two === 'shipped');
+    assert.deepEqual(t.shippedAs(), ['1', '2']);
+  }));
+
 test('a scheme paused while it waits its turn on the standing go is not shipped (#2833)', () =>
   withGo('paused', { 3: { name: 'One' }, 9: { name: 'Two' } }, async (t) => {
     writeFileSync(`${t.log}.hold`, '');
@@ -1710,8 +1754,14 @@ test('a round saved with its card unanswered ships on the standing go and settle
     assert.deepEqual(t.shippedAs(), ['1', '1']);
     assert.equal(t.box.settled.length, 1);
     assert.equal(t.box.settled[0][0], 'q1');
-    assert.match(t.box.settled[0][1], /no longer wait for a go \(Cara, 2026-12-22: "Can we just auto ship the kit syncs\? im never going to say no"\)/);
+    assert.ok(t.box.settled[0][1].includes(`no longer wait for a go (${STANDING_GO.said})`), t.box.settled[0][1]);
     assert.equal(t.box.cards.length, 1);
+  });
+  await saved('old-broken', async (t) => {
+    t.box.go = { broken: "Cara's GitHub link stopped working" };
+    for (let i = 0; i < 2; i++) await (await t.mk(t.jobs)).poll();
+    assert.deepEqual([t.box.cards.length, t.box.settled.length, t.home().length], [1, 0, 1], 'the card stays, and the chat hears once why');
+    assert.match(t.home()[0], /GitHub link stopped working/);
   });
   await saved('old-no', async (t) => {
     await (await t.mk(t.jobs)).decide({ ticket: 102, question: 'q1' }, 'Not now', { id: 2, name: 'Josh' });

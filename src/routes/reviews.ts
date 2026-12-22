@@ -4,6 +4,7 @@
 import { HttpError, isInt, json, readJson, type App, type Route } from '../http.ts';
 import { BUILT_INS, calibratedText, isAgentFile, isKit, loadStarters, readAgentFilesLater, nameFor, parseWhen, renderEntry, ReviewError, stageFor, whenText, type AgentFile, type EntryFields, type ReviewEntry, type Lesson, type ReviewSet, type Verdict } from '../review-set.ts';
 import { describeCron, loadTemplates, templateFields, templateVars } from '../schedules.ts';
+import { askerName } from './schedule-api.ts';
 import { describePrompt, readProposals, runDescribe } from '../review-describe.ts';
 import { turnEnv } from '../turn-launch.ts';
 import { API_ACCOUNT } from '../account-pick.ts';
@@ -213,14 +214,14 @@ export const reviewRoutes: Route[] = [
     path: '/api/projects/:project/reviews/audits/:template',
     who: ['person', 'taskmaster'],
     refuse: 'Only people and Taskmasters switch audits',
-    async handler({ req, res, app, session, project, params }) {
+    async handler({ req, res, app, session, caller, project, params }) {
       const { enabled } = (await readJson(req)) ?? {};
       if (typeof enabled !== 'boolean') throw new HttpError(400, 'enabled is true or false');
       const t = loadTemplates().get(params.template);
       if (!t) throw new HttpError(404, `The kit has no standard audit named ${params.template}`);
       const row = app.store.schedules.list(project.id).find((s) => s.template === t.slug);
       if (row) app.store.schedules.update(row.id, { paused: !enabled });
-      else if (enabled) app.store.schedules.create({ project_id: project.id, ...templateFields(t, project, '', templateVars(app.store, app.dataDir, project.id)), created_by: session.name });
+      else if (enabled) app.store.schedules.create({ project_id: project.id, ...templateFields(t, project, '', templateVars(app.store, app.dataDir, project.id)), created_by: askerName(app.store, caller, session.name) });
       app.broadcast({ type: 'schedules', projectId: project.id });
       broadcast(app, project);
       return json(

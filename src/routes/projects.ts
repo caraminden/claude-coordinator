@@ -34,7 +34,7 @@ import { countedSightings, flakeTable } from '../flake-fixes.ts';
 import { HELPERS_SWITCH, helpersOn, type SweepNight, sweepsKey } from '../cloud-flakes.ts';
 import { OUTSIDE_SWITCH, outsideOn } from '../sched-outside.ts';
 import { LAND_REDS_MS, landReds, readRetro } from '../land-reds.ts';
-import { scheduleFields, scheduleTemplate, scheduleView } from './schedule-api.ts';
+import { askerName, scheduleFields, scheduleTemplate, scheduleView } from './schedule-api.ts';
 import { turnEnv, turnPins } from '../turn-launch.ts';
 import { byteSize } from '../prompts.ts';
 import { claudeConfigDir } from '../sessions.ts';
@@ -1431,7 +1431,7 @@ export const projectRoutes: Route[] = [
     async handler({ req, res, app, session, caller, project }) {
       const { body, extra } = scheduleTemplate(app, project, await readJson(req), null);
       const fields = scheduleFields(app, project.id, body, true, !!caller);
-      const s = app.store.schedules.create({ project_id: project.id, ...(fields as Required<typeof fields>), ...extra, created_by: session.name });
+      const s = app.store.schedules.create({ project_id: project.id, ...(fields as Required<typeof fields>), ...extra, created_by: askerName(app.store, caller, session.name) });
       app.broadcast({ type: 'schedules', projectId: project.id });
       return json(res, 201, await scheduleView(app, s));
     },
@@ -1569,13 +1569,10 @@ export const projectRoutes: Route[] = [
         if (typeof body.paused !== 'boolean') throw new HttpError(400, 'paused must be true or false');
         patch.paused = body.paused;
       }
-      // A run goes on created_by's Claude login, so whoever rewrites what it says takes it over (#2776): for a
-      // Taskmaster, whoever asked for its turn, which in one person's own Taskmaster can be another (#2776).
+      // A run goes on created_by's Claude login, so whoever rewrites what it says takes it over (#2776).
       // The name opens each run's brief, so it is words too. brief only when sent: attaching or re-noting a standard audit re-renders it, so its notes and template say what changed.
       const rewritten = (sent.brief !== undefined && patch.brief !== s.brief) || (['name', 'notes', 'template'] as const).some((k) => patch[k] !== undefined && patch[k] !== s[k]);
-      const person = caller && app.store.turnAsker(caller.id);
-      // With nobody to name it is the Taskmaster's, which runs as the scheme's owner, as one it made does.
-      if (rewritten) patch.created_by = (person && app.store.getUser(person)?.name) || session.name;
+      if (rewritten) patch.created_by = askerName(app.store, caller, session.name);
       const updated = app.store.schedules.update(s.id, patch);
       app.broadcast({ type: 'schedules', projectId: s.project_id });
       return json(res, 200, await scheduleView(app, updated));

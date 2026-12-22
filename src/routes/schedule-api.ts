@@ -9,6 +9,16 @@ import { pickFor } from '../../public/model-table.js';
 /** The refusal when a Taskmaster's create names no model or effort (#698). */
 export const MODEL_REQUIRED = (tool: string) => `${tool} needs a model and an effort, picked on purpose from the model table in your prompt by the kind of work (e.g. model: "claude-opus-5-6", effort: "medium"); there is no default.`;
 
+/**
+ * The created_by for a schedule someone makes, rewrites or switches on: a run goes on that person's Claude login. For a
+ * Taskmaster it is whoever asked for its turn, which in one person's own Taskmaster can be another (#2776, #2788). With
+ * nobody to name it stays the Taskmaster's, which runs as the scheme's owner.
+ */
+export function askerName(store: App['store'], caller: { id: number } | null | undefined, sessionName: string): string {
+  const person = caller && store.turnAsker(caller.id);
+  return (person && store.getUser(person)?.name) || sessionName;
+}
+
 /** A schedule's name, cron, brief and type from a request body: all of them (`all`) or those given. */
 export function scheduleFields(app: App, projectId: number, body: Record<string, unknown>, all: boolean, taskmaster = false, row: Schedule | null = null) {
   const out: {

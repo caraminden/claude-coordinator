@@ -156,6 +156,12 @@ test("a member who rewrites another's schedule takes over whose login it runs on
   assert.equal((await call(`/api/tickets/${his}/questions`, { method: 'POST', body: card, as: his })).status < 300, true);
   const asked = (await call(`/api/tickets/${his}/events?after=0`)).data.find((e: { kind: string }) => e.kind === 'question');
   assert.equal(await patch({ brief: 'Post my notes again.' }), 'Josh');
+  // What a Taskmaster makes, a schedule or a standard audit's switch, goes to who asked for its turn too (#2788).
+  const asJosh = { method: 'POST', as: his };
+  assert.equal((await call(`/api/projects/${p.id}/schedules`, { ...asJosh, body: { name: 'His', cron: '0 5 * * *', brief: 'Look.', model: 'claude-sonnet-5-6', effort: 'medium' } })).data.created_by, 'Josh');
+  await call(`/api/projects/${p.id}/reviews/audits/code-health`, { ...asJosh, body: { enabled: true } });
+  const { data: listed } = await call(`/api/projects/${p.id}/schedules`);
+  assert.equal(listed.schedules.find((x: { template: string }) => x.template === 'code-health').created_by, 'Josh');
   assert.equal((await call(`/api/tickets/${his}/answer`, { method: 'POST', body: { questionId: JSON.parse(asked.data).id, answers: [{ selected: ['Yes'] }] } })).status < 300, true);
   await until('the turn to be the answerer', async () => (await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief: `Is main quiet? ${n++}` }, as: his })).data.created_by === owner);
   // A standard audit: its notes are the member's words.

@@ -1125,7 +1125,7 @@ export class WorkspaceHost {
         if (turn.lock) {
           screen = turn.lock;
           job.line = null;
-          sweeping = this.sweep(this.screenLock, ['-Before', '-Who', who, '-What', `task ${name} in ${w.name}`, '-Mark', `${SCREEN_MARK}=${screen.token}`])
+          sweeping = this.sweep(this.screenLock, ['-Before', '-Who', who, '-What', `task ${name} in ${w.name}`, '-Mark', `${SCREEN_MARK}=${screen.token}`, '-HolderPid', String(process.pid)])
             .catch((err) => [`Could not look for leftover windows: ${err.message}`])
             .then((lines) => {
               if (done) return; // stopped meanwhile

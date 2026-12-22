@@ -62,13 +62,21 @@ test('windows from before the job are never touched, its own mark or not, nor an
   assert.deepEqual(sweep(before, ['1:10', '2:60'], clear), { out: [], log: '' });
   const box = ['explorer', 'Runner.Listener', 'node', 'tailscale-ipn', 'build-app'].map((name, i) => ({ key: `${i + 3}:${i + 80}`, name }));
   const r = sweep([...before, ...box, { key: '9:99', name: '' }], ['1:10', '2:60'], clear);
-  assert.deepEqual(r.out, ['This job ended with 6 new window(s) still open, not provably its own or not closing: a program that has ended, build-app, explorer, node, Runner.Listener, tailscale-ipn.']);
+  assert.deepEqual(r.out, ['This job has 6 new window(s) still open, not provably its own or not closing: a program that has ended, build-app, explorer, node, Runner.Listener, tailscale-ipn.']);
   assert.match(r.log, /left open, by task run in cantrips for #18 in Cantrips: build-app/);
 });
 
 test('a window that would not close is not called closed', { skip }, () => {
   const r = sweep([{ key: '7:70', name: 'stuck', marked: true, stuck: true }], [], clear);
-  assert.deepEqual(r.out, ['ask 7', 'end 70', 'This job ended with 1 new window(s) still open, not provably its own or not closing: stuck.']);
+  assert.deepEqual(r.out, ['ask 7', 'end 70', 'This job has 1 new window(s) still open, not provably its own or not closing: stuck.']);
+});
+
+test("a record nobody swept: a dead holder's windows close, a live one's are only named, one from before a restart is dropped", { skip }, () => {
+  const windows = [{ key: '7:70', name: 'notepad', marked: true }];
+  const unswept = (pid: string, boot: string) => sweep(windows, [], `function Get-Boot { (Get-Date).AddHours(${boot}) }\nSet-Content $record x\n$rec | Add-Member pid ${pid}\nClear-Unswept $rec 'Before this, it'`).out;
+  assert.deepEqual(unswept('2147483647', '-1'), ['ask 7', 'end 70', 'Before this, it left 1 window(s) open, closed now: notepad.']);
+  assert.deepEqual(unswept('$PID', '-1'), ['Before this, it has 1 new window(s) still open, not provably its own or not closing: notepad.']);
+  assert.deepEqual(unswept('2147483647', '1'), []);
 });
 
 test('each later holder is told of a window left open and who left it, until it is gone', { skip }, () => {
@@ -119,7 +127,12 @@ test('a screen task is swept around while it holds the screen, its minion reads 
   const seen: string[] = [];
   let fail = false;
   const sweeps = async (_: string, args: string[]) => {
-    seen.push(`${args.join(' ').replace(/=\w+$/, '=<token>')} | held by ${JSON.parse(readFileSync(lock, 'utf8')).who}`);
+    seen.push(
+      `${args
+        .join(' ')
+        .replace(/JOB=\w+/, 'JOB' + '=<token>')
+        .replace(/HolderPid \d+/, 'HolderPid <agent>')} | held by ${JSON.parse(readFileSync(lock, 'utf8')).who}`,
+    );
     if (fail) throw new Error('no PowerShell');
     return args[0] === '-After' ? ['This job left 1 window(s) open, closed now: notepad.exe.'] : [];
   };
@@ -127,7 +140,7 @@ test('a screen task is swept around while it holds the screen, its minion reads 
   const call = (tool: string, args: object) => host.call(tool, args, '#18 in Cantrips', async () => '');
   const r = await call('run_task', { workspace: 'w', task: 'screen' });
   assert.match(r.text, /succeeded[\s\S]*ran marked\n\[Citadel\] This job left 1 window\(s\) open, closed now: notepad\.exe\./);
-  assert.deepEqual(seen, ['-Before -Who #18 in Cantrips -What task screen in w -Mark CITADEL_SCREEN_JOB=<token> | held by #18 in Cantrips', '-After | held by #18 in Cantrips']);
+  assert.deepEqual(seen, ['-Before -Who #18 in Cantrips -What task screen in w -Mark CITADEL_SCREEN_JOB=<token> -HolderPid <agent> | held by #18 in Cantrips', '-After | held by #18 in Cantrips']);
   assert.equal(existsSync(lock), false);
   await call('run_task', { workspace: 'w', task: 'build' });
   assert.equal(seen.length, 2, 'a task with no screen is not swept');

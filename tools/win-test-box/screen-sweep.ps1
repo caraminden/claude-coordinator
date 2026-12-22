@@ -1,8 +1,8 @@
 # Clears what a screen job left on the test box's screen (#2810), so the next holder starts clean. Called by both
 # holders of the screen lock while they hold it: screen-lock.ps1's CI hooks, and Citadel's machine agent
 # (public/machine-agent.mjs, screenSweep) around a minion's task.
-#   -Before -Who <name> -What <job> -Mark <NAME=value>   just after the lock is taken: clears what a holder that never
-#              swept (a crash) left, names what earlier jobs left open, then writes down every window already open.
+#   -Before -Who <name> -What <job> -Mark <NAME=value> -HolderPid <pid>   just after the lock is taken: clears what a
+#              holder that never swept (a crash) left, names what earlier jobs left open, then writes down every window already open.
 #   -After     just before the lock is let go: closes the windows this job opened and left, and says what it closed.
 # Both turn notifications back off: guest-setup.ps1 sets that once, but a scheme's own toast test turns them on for its
 # run, and one that is stopped or crashes never turns them off again (Cantrips, 2026-12-21).
@@ -13,7 +13,7 @@
 # never touched. Lines name programs only, since a CI log can be public; screen-leftovers.log also has the titles.
 # Only a test box has this file: a lent PC someone sits at takes the lock too, and must never be swept.
 # With neither switch it only defines its functions (test/screen-sweep.test.ts). Windows PowerShell 5.1 and PowerShell 7.
-param([switch]$Before, [switch]$After, [string]$Who = '', [string]$What = '', [string]$Mark = '')
+param([switch]$Before, [switch]$After, [string]$Who = '', [string]$What = '', [string]$Mark = '', [int]$HolderPid = 0)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $record = Join-Path $PSScriptRoot 'screen-before.json'
@@ -151,11 +151,22 @@ function Clear-Leftover($Rec, [string]$By, [int]$WaitMs = 3000) {
     Write-Left 'closed' $Rec $closed $owners
   }
   if ($rest.Count) {
-    Write-Output "$By ended with $($rest.Count) new window(s) still open, not provably its own or not closing: $(Get-Label ($rest | ForEach-Object { $owners[[int]$_.Pid].Name }))."
+    Write-Output "$By has $($rest.Count) new window(s) still open, not provably its own or not closing: $(Get-Label ($rest | ForEach-Object { $owners[[int]$_.Pid].Name }))."
     Write-Left 'left open' $Rec $rest $owners
     $left = @(@(Read-Json $leftFile) | Where-Object { $_ }) + @($rest | ForEach-Object { [pscustomobject]@{ key = (Get-Key $_); name = $owners[[int]$_.Pid].Name; who = $Rec.who; what = $Rec.what } })
     Write-Json $leftFile $left
   }
+}
+
+function Get-Boot { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+
+# A record still here is a holder's that never swept. One from before the last restart says nothing about the windows
+# open now. One whose holder is alive lost the lock to a CI job done waiting (screen-lock.ps1's 40 minutes): it may still
+# be using its windows, so with no mark they are only named.
+function Clear-Unswept($Rec, [string]$By) {
+  if ((Get-Item $record).LastWriteTime -lt (Get-Boot)) { return }
+  if ($Rec.pid -and (Get-Process -Id $Rec.pid -ErrorAction SilentlyContinue)) { $Rec.mark = '' }
+  Clear-Leftover $Rec $By
 }
 
 # Tells this holder which windows earlier jobs left are still open, and forgets the ones that are gone.
@@ -184,8 +195,8 @@ if ($Before) {
   $by = if ($old) { "Before this, $($old.what) for $($old.who)" } else { 'Something before this' }
   Reset-Notification $by
   Show-Left
-  if ($old) { Clear-Leftover $old $by }
-  Write-Json $record ([ordered]@{ who = $Who; what = $What; mark = $Mark; windows = @(Get-ScreenWindow | Where-Object { $_ } | ForEach-Object { Get-Key $_ }) })
+  if ($old) { Clear-Unswept $old $by }
+  Write-Json $record ([ordered]@{ who = $Who; what = $What; mark = $Mark; pid = $HolderPid; windows = @(Get-ScreenWindow | Where-Object { $_ } | ForEach-Object { Get-Key $_ }) })
   exit 0
 }
 if ($After) {

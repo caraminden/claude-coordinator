@@ -607,9 +607,10 @@ test("opening the database before 135 deletes only #2426's leaked 'ran here; exi
 test('polls asked for while one reads the ship line off the thread are that one, and a later one reads again (#2869)', async () => {
   const w = world();
   let reads = 0;
-  let open = () => {};
+  let waiting: (() => void)[] = [];
+  const open = () => (waiting.forEach((go) => go()), (waiting = []));
   const reader = { read: () => (reads++, []) };
-  const releases = new Releases({ store: w.store, readers: [reader], broadcast: () => {}, testCopies: () => new Map(), lines: () => new Promise<void>((r) => (open = r)) });
+  const releases = new Releases({ store: w.store, readers: [reader], broadcast: () => {}, testCopies: () => new Map(), lines: () => new Promise<void>((r) => void waiting.push(r)) });
   const three = [releases.pollA(), releases.pollA(), releases.pollA()];
   open();
   await Promise.all(three);
@@ -660,7 +661,13 @@ test("the incoming copy's warm-up reads every scheme's open cards and the notes 
   const other = w.minion();
   w.store.addRelease({ project_id: w.citadel.id, target: CITADEL_TARGET, version: 'v1', changes: JSON.stringify([{ ticketId: shipped.id, number: shipped.number, title: 'T' }]), started_at: now, live_at: now, outcome: 'live', stages: '{}' });
   w.store.setSetting(`ship-failures:${w.citadel.id}`, [{ ticketId: failed.id, at: now }]);
-  assert.equal(w.store.warmReleaseNotes(), 2, 'the released minion and the failed one, not the third');
+  // An app whose live release is older than its 11 newest deploys, which all failed.
+  const live = w.minion();
+  const deploy = (outcome: string, changes: unknown[]) => w.store.addContraptionDeploy({ name: 'app', from_sha: null, to_sha: 'x', by: 'Cara', started_at: now, finished_at: now, outcome, stages: '{}', changes: JSON.stringify(changes) });
+  deploy('deployed', [{ ticketId: live.id }]);
+  for (let i = 0; i < 11; i++) deploy('failed', []);
+  for (const [i, m] of [shipped, failed, live, other].entries()) w.store.addEvent(m.id, 'note', { text: 'x'.repeat(10 ** i) });
+  assert.equal(w.store.warmReleaseNotes(), 111 + 3 * '{"text":""}'.length, 'the notes of the released minion, the failed one and the live one, not the fourth');
   const card = w.store.addEvent(other.id, 'question', { id: 'q1', questions: [{ question: 'A?' }] });
   w.store.addEvent(other.id, 'user_message', { author: 'Cara', text: 'yes', answer: { questionId: 'q1' } });
   const { reader } = (await warmUp(w.store.db.location()!, () => {}))!;

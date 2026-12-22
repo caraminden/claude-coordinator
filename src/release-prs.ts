@@ -30,6 +30,8 @@ export class PrsInFlight {
   private d: PrDeps;
   /** When each change was first seen at its stage ("<ticket>:<stage>" → ms), so a poll doesn't move it. */
   private seen = new Map<string, number>();
+  /** Each scheme's open minions at its last poll. */
+  private open = new Map<number, Set<number>>();
   constructor(d: PrDeps) {
     this.d = d;
   }
@@ -86,8 +88,11 @@ export class PrsInFlight {
     const now = (this.d.now ?? Date.now)();
     const changes: Change[] = [];
     // A dismissed minion isn't in the list below: forget when its PR reached each stage.
-    for (const id of new Set([...this.seen.keys()].map((k) => Number(k.split(':')[0])))) if ((this.d.store.getTicket(id)?.status ?? 'closed') === 'closed') this.forget(id);
-    for (const x of this.d.store.listTickets(projectId, true)) {
+    const open = this.d.store.listTickets(projectId, true);
+    const ids = new Set(open.map((x) => x.id));
+    for (const id of this.open.get(projectId) ?? []) if (!ids.has(id)) this.forget(id);
+    this.open.set(projectId, ids);
+    for (const x of open) {
       const pr = x.kind === 'ticket' && x.branch ? this.d.pr(x.id) : null;
       if (pr?.state !== 'OPEN' || pr.draft) {
         this.forget(x.id);

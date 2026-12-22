@@ -61,12 +61,12 @@ test("shipRisk reads the notes on a worker, never on the server's thread (#2869)
   const store = new Store(join(root, 'risk.db'));
   const p = store.createProject('Citadel', 'https://github.com/o/citadel');
   const t = store.createTicket({ project_id: p.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
-  store.addEvent(t.id, 'note', { text: SHIPPED });
+  const now = store.addEvent(t.id, 'note', { text: SHIPPED }).created_at;
   store.addEvent(t.id, 'note', { text: 'Shipped is a word in this one' });
   const prepare = store.db.prepare;
   const read: string[] = [];
   store.db.prepare = (sql: string) => (read.push(sql), prepare.call(store.db, sql));
-  const r = await shipRisk(store, null, 1);
+  const r = await shipRisk(store, null, 1, now);
   store.db.prepare = prepare;
   assert.deepEqual(
     r.rows.map((x) => [x.scheme, x.kind, x.counts]),

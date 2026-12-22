@@ -60,6 +60,18 @@ test('the run that asked first goes first, and one that waited HEAVY_WAIT_MS sta
   assert.equal(placer.agentAsk(1, 'new', 'Windows test run'), 'late', "its checkout is on that PC: it can't go elsewhere");
 });
 
+test('a PC that empties starts its waiting runs in the order they asked, whoever asks again first', () => {
+  const { placer, free, tick } = world();
+  free.set(1, 0);
+  placer.agentAsk(1, 'old', 'Windows test run');
+  tick(1);
+  placer.agentAsk(1, 'new', 'Windows test run');
+  free.set(1, 8);
+  assert.equal(placer.agentAsk(1, 'new', 'Windows test run'), 'wait', 'a small PC caps what is asked for, so room for both can be room for one');
+  assert.equal(placer.agentAsk(1, 'old', 'Windows test run'), 'start');
+  assert.equal(placer.agentAsk(1, 'new', 'Windows test run'), 'start');
+});
+
 test('a PC the scheduler knows no threads of never holds a run', () => {
   const { placer, free } = world();
   free.set(1, null);

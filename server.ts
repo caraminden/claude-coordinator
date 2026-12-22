@@ -74,7 +74,7 @@ import { RoleSetups, shippedImages } from './src/role-setup.ts';
 import { shipsOn, ShipWatch } from './src/ci-ships.ts';
 import { actionsStatus, PoolBackup } from './src/pool-backup.ts';
 import { agentManifest, storedReport } from './src/machine-join.ts';
-import { DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
+import { ACTIVE, DEFAULT_SETTINGS, MachineJobs, buildThreads, storedSettings } from './src/machine-jobs.ts';
 import { LongJobs } from './src/long-jobs.ts';
 import { gruntAtWork } from './src/live-state.ts';
 import { MinionJobs } from './src/minion-jobs.ts';
@@ -3425,7 +3425,7 @@ const app: App = {
       canSee,
       owns,
       machines: store.listMachines(),
-      jobs: store.machineJobs({ states: ['queued', 'starting', 'running'] }, 200).reverse(),
+      jobs: store.machineJobs({ states: ['queued', ...ACTIVE] }, 200).reverse(),
       windows: (id) => heavyPlacer.on(id),
       waits: (job) => jobs.waits(job),
       scheme: (id) => store.getProject(id)?.name ?? '',

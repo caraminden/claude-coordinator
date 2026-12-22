@@ -297,7 +297,7 @@ export function workersPanel(page) {
       h('div', { class: 'st-sub muted' }, quickLane(w.lane)),
       h('div', { class: 'st-sub muted' }, waitsLine(w.waits), tooCold(w.waits) ? ' ' : '', tooCold(w.waits) ? toneChip('warn', 'over 10% cold') : ''),
       places ?? '',
-      view?.projectId ? h('div', { class: 'st-sub' }, h('a', { href: `#/p/${view.projectId}/jobs` }, 'See every job, by machine →')) : '',
+      view?.projectId ? h('a', { class: 'st-jobs', href: `#/p/${view.projectId}/jobs` }, 'See every job, by machine →') : '',
       h(
         'div',
         { class: 'st-workers-act' },

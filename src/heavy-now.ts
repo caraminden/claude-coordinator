@@ -28,7 +28,7 @@ export interface HeavyNowInput {
   perigee: HeavyJobs;
   owners?: AppOwners;
   machines: { id: number; name: string }[];
-  /** Builds and GPU jobs queued, starting or running. */
+  /** Builds and GPU jobs queued or started (a paused one too). */
   jobs: MachineJob[];
   /** Its Windows test runs, waiting or running (HeavyPlacer.on). */
   windows: (machineId: number) => readonly AgentJob[];
@@ -53,7 +53,9 @@ export function heavyNow(i: HeavyNowInput): HeavyNow {
   const machines = i.machines.flatMap(({ id, name }) => {
     const builds = i.jobs.filter((j) => j.machine_id === id && j.go === 'builds').map((j): HeavyNowJob => ({ ...named(j, j.reason), threads: threads(j), waiting: j.state === 'queued' ? ((w) => (w?.startsWith('machine ') ? w : 'no room yet'))(i.waits(j)) : null }));
     // A GPU job with its go: running, or waiting only for its size (one held by job hours or its place in the queue isn't waiting for room).
-    const gpus = i.jobs.filter((j) => j.machine_id === id && j.go !== null && j.go !== 'builds' && (j.state !== 'queued' || i.waits(j) === null)).map((j): HeavyNowJob => ({ ...named(j, `${j.kind_name} (GPU job)`), threads: HEAVY.gpu, waiting: j.state === 'queued' ? 'no room yet' : null }));
+    const gpus = i.jobs
+      .filter((j) => j.machine_id === id && j.go !== null && j.go !== 'builds' && (j.state !== 'queued' || i.waits(j) === null))
+      .map((j): HeavyNowJob => ({ ...named(j, `${j.kind_name} (GPU job)`), threads: HEAVY.gpu, waiting: j.state === 'queued' ? 'no room yet' : j.state === 'paused' ? 'paused' : null }));
     const tests = i.windows(id).map((r): HeavyNowJob => ({ scheme: '', what: i.owns(id) ? r.label : 'Another machine job', threads: HEAVY.windows, waiting: r.startedAt === null ? 'no room yet' : null }));
     const jobs = [...builds, ...gpus, ...tests].sort((a, b) => Number(a.waiting !== null) - Number(b.waiting !== null));
     return jobs.length ? [{ id, name, jobs }] : [];

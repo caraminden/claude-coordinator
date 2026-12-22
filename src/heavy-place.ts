@@ -72,9 +72,9 @@ export class HeavyPlacer {
     run.until = now + AGENT_LEASE_MS;
     this.runs.set(k, run);
     if (run.startedAt !== null) return 'start';
-    // Those that asked before it and still wait there go first.
-    const ahead = this.on(machineId).filter((r) => r !== run && r.startedAt === null && r.since < run.since).length;
-    const fits = this.d.fits(machineId, HEAVY.windows * (ahead + 1)) ?? true;
+    // One that asked before it and still waits there goes first, however much is free: it starts on its own next ask.
+    const behind = this.on(machineId).some((r) => r !== run && r.startedAt === null && r.since < run.since);
+    const fits = !behind && (this.d.fits(machineId, HEAVY.windows) ?? true);
     const late = now - run.since >= HEAVY_WAIT_MS;
     if (!fits && !late) return 'wait';
     run.startedAt = now;

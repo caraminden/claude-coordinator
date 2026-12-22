@@ -35,6 +35,12 @@ const GUARDED: [string, string][] = [
   ['D=$TMPDIR/a; [ -n "$X" ] && D=$TMPDIR/b; rm -rf $D/*', 'D=${TMPDIR:?}/a; [ -n "$X" ] && D=${TMPDIR:?}/b; rm -rf ${D:?}/*'],
   ['[ -n "$X" ] && D=$TMPDIR/a; rm -rf $D/*', '[ -n "$X" ] && D=${TMPDIR:?}/a; rm -rf ${D:?}/*'],
   ['cd $TMPDIR && python3 mk.py && O=$TMPDIR/a; rm -rf $O/x', 'cd $TMPDIR && python3 mk.py && O=${TMPDIR:?}/a; rm -rf ${O:?}/x'],
+  // one guarded already, as the prompt asks for: the rest are too
+  ['d=$TMPDIR/out; for j in a b; do rm -rf "${d:?}"/$j; done', 'd=${TMPDIR:?}/out; for j in a b; do rm -rf "${d:?}"/${j:?}; done'],
+  ['d=${TMPDIR:?no scratch}/out; rm -rf "$d"', 'd=${TMPDIR:?no scratch}/out; rm -rf "${d:?}"'],
+  // set and removed in the same steps
+  ['mkdir -p x && D=$TMPDIR/a && rm -rf "$D"', 'mkdir -p x && D=${TMPDIR:?}/a && rm -rf "${D:?}"'],
+  ['if [ -f x ]; then D=$(mktemp -d); rm -rf $D; fi', 'if [ -f x ]; then D=$(mktemp -d); rm -rf ${D:?}; fi'],
   // a folder mktemp makes there: with nothing after it, a failed one is empty and the shell stops
   ['D=$(mktemp -d); touch $D/x; rm -rf $D', 'D=$(mktemp -d); touch $D/x; rm -rf ${D:?}'],
   ['D="$(mktemp -d "$TMPDIR/x.XXXX")"; rm -rf "$D/a"', 'D="$(mktemp -d "${TMPDIR:?}/x.XXXX")"; rm -rf "${D:?}/a"'],
@@ -102,6 +108,15 @@ const LEFT = [
   // empty on purpose: the guard would stop a call that works
   'for s in "" -b; do D=$TMPDIR/out$s; rm -rf $D; done',
   'S=; [ -n "$X" ] && S=-b; rm -rf $TMPDIR/out$S',
+  // the same where a skipped step leaves it unset: with nothing after the variable, the rm does nothing and the call goes on
+  'if [ -f nope ]; then D=$(mktemp -d); fi\nrm -rf "$D"\necho next',
+  '[ -d nope ] && D=$(mktemp -d); rm -rf $D; echo next',
+  '[ -d nope ] &&\nD=$TMPDIR/a; rm -rf $D; echo next',
+  // guarded already
+  'rm -rf "${TMPDIR:?}/a"',
+  // a zsh number glob, which reads as two redirects, and a list too long to spell out
+  'rm -rf $TMPDIR/shard<-> /c1/keep',
+  `for j in {${Array.from({ length: 32 }, (_, i) => `a${i}`)},../../x}; do rm -rf $TMPDIR/$j; done`,
   // set by a command, in an expression, or where one of its values may be another
   'D=$TMPDIR/a; for i in 1 2; do rm -rf $D; read D < f; done',
   'for TMPDIR in /c1 /c2; do O=$TMPDIR/out; rm -rf $O; done',

@@ -24,9 +24,9 @@ const SHELL_VARS =
   /^(_|IFS|ENV|HOME|GLOBIGNORE|BASH\w*|COMP_\w+|READLINE_\w+|SHELLOPTS|COPROC|DIRSTACK|EPOCH\w+|E?[UG]ID|FUNCNAME|GROUPS|HIST\w+|histchars|LINENO|LINES|COLUMNS|MAPFILE|(OLD)?PWD|OPT(ARG|IND|ERR)|PIPESTATUS|PPID|S?RANDOM|REPLY|SECONDS|SHLVL|ARGC|argv|(CD|F|MAN|MAIL|MODULE_|)PATH|(cd|f|man|mail|module_|)path|fignore|FIGNORE|dirstack|ERRNO|[Mm](ATCH|BEGIN|END|atch|begin|end)|options|pipestatus|reply|status|PS\d|R?PROMPT\d?|prompt|PSVAR|psvar|WATCH|watch|WORDCHARS|KEYBOARD_HACK|TRY_BLOCK_\w+|TTY\w*|USERNAME|LOGCHECK|LANG|LC_\w+|TERM\w*|ZSH_\w+|ZLE_\w+|zsh_\w+)$/;
 /**
  * Text that spells a word another way (`$'…'`, `$"…"`), splits a path at will (IFS), names a variable by another's value
- * (`${!x}`), or that zsh reads another way than bash (`$D[1]`, `$D:h`, `$=D`, `${(P)D}`).
+ * (`${!x}`), or that zsh reads another way than bash (`$D[1]`, `$D:h`, `$=D`, `${(P)D}`, the number glob `<1-5>`).
  */
-const ODD = /\$['"]|\bIFS\b|\$\{!|\$\w+(\[|:[A-Za-z&])|\$[=^~+]|\$\{[^\w#!?@*$-]/;
+const ODD = /\$['"]|\bIFS\b|\$\{!|\$\w+(\[|:[A-Za-z&])|\$[=^~+]|\$\{[^\w#!?@*$-]|<\d*-\d*>/;
 /** The most paths one word may stand for. */
 const MANY = 256;
 
@@ -44,30 +44,34 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   if (dirname(tmp) !== join(cfg.data, 'projects', String(cfg.project), 'tmp') || !/^\d+$/.test(basename(tmp))) return null;
   if (!/\brm\b/.test(command) || ODD.test(command)) return null;
 
-  // Number each plain `$NAME` in the text, so a word says which of them it holds (one in '…' or a quoted heredoc stays text).
-  const plain = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+  // Number each `$NAME`, `${NAME}` and `${NAME:?}` in the text, so a word says which of them it holds (one in '…' or a quoted heredoc stays text).
+  const plain = /\$(?:\{([A-Za-z_]\w*)(?::\?[^{}$`"']*)?\}|([A-Za-z_]\w*))/g;
   const names: string[] = [];
   const numbered = command.replace(plain, (_, a, b) => `\${__at${names.push(a ?? b) - 1}}`);
 
   // A `$(mktemp …)` prints nothing when it fails, so it may only be a variable's whole value: `:?` then stops.
   if (command.match(/\bmktemp\b/g)?.length !== command.match(/(?<![\w$/.-])[A-Za-z_]\w*=("?)\$\(\s*mktemp\b[^()`]*\)\1(?=[\s;&|)]|$)/g)?.length) return null;
 
-  const segs: Word[][] = [];
+  // `may`: a step after `&&` or `||`, which may not run.
+  const segs: { words: Word[]; may: boolean }[] = [];
   let words: Word[] = [];
   let redir = false;
+  let op = '';
   // A `$( … )` is read by itself, then the command around it goes on.
-  const around: ({ words: Word[]; redir: boolean } | null)[] = [];
+  const around: ({ words: Word[]; redir: boolean; op: string } | null)[] = [];
   for (const t of [...lex(numbered, cfg.home), { kind: 'op' as const, text: ';' }]) {
     if (t.kind === 'op') {
       const rest = words.slice(words.findIndex((w) => w.unknown || !KEYWORDS.has(w.text)));
       // zsh's `rm a/*(N) b`: the paren doesn't end the command. And a `case` in a `$( … )` closes it early.
       if ((t.text === '(' && rest.length > 1) || (around.length && rest[0]?.text === 'case')) return null;
-      if (t.text === '$(') around.push({ words, redir });
+      if (t.text === '$(') around.push({ words, redir, op });
       else {
         if (t.text === '(') around.push(null);
-        segs.push(words);
+        segs.push({ words, may: /^(&&|\|\|)$/.test(op) });
       }
       const back = t.text === ')' ? around.pop() : null;
+      // `a &&` goes on to the next line.
+      if (t.text !== '\n' || words.length) op = back?.op ?? t.text;
       words = back?.words ?? [];
       redir = back?.redir ?? false;
       continue;
@@ -83,17 +87,25 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     to.set(name, [...(to.get(name) ?? []), ...words]);
     times.set(name, (times.get(name) ?? 0) + 1);
   };
-  const rms: Word[][] = [];
+  /** Names that are sure to be set, but for a loop's body or a function. */
+  const sure = new Set(Object.keys(env).filter((name) => env[name]));
+  const rms: { args: Word[]; may: boolean }[] = [];
+  let ifs = 0;
   for (const seg of segs) {
-    let words = seg;
-    while (words[0] && !words[0].unknown && KEYWORDS.has(words[0].text)) words = words.slice(1);
+    let words = seg.words;
+    while (words[0] && !words[0].unknown && KEYWORDS.has(words[0].text)) {
+      ifs += words[0].text === 'then' ? 1 : /^(elif|fi)$/.test(words[0].text) ? -1 : 0;
+      words = words.slice(1);
+    }
     if (!words.length) continue;
+    const may = seg.may || ifs > 0;
     const given = words[0].text === 'export' ? words.slice(1) : words;
     if (given.length && given.every((w) => ASSIGNS.test(spelling(w)))) {
       for (const w of given) {
         const text = spelling(w);
         const eq = text.indexOf('=');
         const value = text.slice(eq + 1);
+        if (!may) sure.add(text.slice(0, eq));
         add(set, text.slice(0, eq), [w.unknown ? { text: value, unknown: true, tmpl: value } : { text: value, unknown: false }]);
       }
       continue;
@@ -101,6 +113,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     // zsh's `if x { … }` and `for D in x { … }`.
     if (words.some((w) => /^[{}]$/.test(w.text))) return null;
     if (words[0].text === 'for' && words[2]?.text === 'in') {
+      sure.add(words[1].text);
       add(loops, words[1].text, words.slice(3));
       continue;
     }
@@ -112,7 +125,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     if (SETS.test(name) && !prints && args.some((w) => w.unknown && !ASSIGNS.test(spelling(w)))) return null;
     if (name === 'set' && !args.every((w) => /^([-+][euvxo]+|pipefail)$/.test(w.text))) return null;
     // Behind another command (`xargs rm`, `sudo rm`) it may get more words, or run as someone else.
-    if (name === 'rm' && at === 0) rms.push(args);
+    if (name === 'rm' && at === 0) rms.push({ args, may });
   }
 
   /** Whether the call only reads this name, but for the assignments and loops counted above. */
@@ -148,10 +161,16 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     }
     return out;
   };
+  const spread = (text: string) => {
+    const all = braces(text);
+    // It drops what is past its 32nd.
+    if (all.length >= 32) throw new Unsure();
+    return all;
+  };
   const valuesOf = (name: string, via: string[], used: Set<number>): string[] => {
     if (via.includes(name) || !onlyRead(name)) throw new Unsure();
     const to = [...via, name];
-    const found = [env[name] ?? '', ...(set.get(name) ?? []).flatMap((w) => texts(w, to, used)), ...(loops.get(name) ?? []).flatMap((w) => texts(w, to, used).flatMap(braces))];
+    const found = [env[name] ?? '', ...(set.get(name) ?? []).flatMap((w) => texts(w, to, used)), ...(loops.get(name) ?? []).flatMap((w) => texts(w, to, used).flatMap(spread))];
     // Left unset, it stops at `:?`; one the call sets empty means to be. Unquoted, a space splits a value, and a glob in a loop's list gives file names, which may hold one.
     const values = [...new Set(found.slice(env[name] ? 0 : 1))];
     if (!values.length || values.includes('') || values.length > MANY || values.some((v) => /[\s*?[\]{}\\~]/.test(v))) throw new Unsure();
@@ -170,7 +189,10 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   };
 
   const guard = new Set<number>();
-  for (const args of rms) {
+  for (const { args, may } of rms) {
+    // Left unset by a step that didn't run, `rm -rf "$D"` alone does nothing: a guard would only stop a call that works.
+    const alone = args.flatMap((w) => /^\0__at(\d+)\0$/.exec(spelling(w))?.[1] ?? []).map((k) => names[Number(k)]);
+    if (!may && !alone.every((name) => sure.has(name))) continue;
     const used = new Set<number>();
     try {
       if (args.every((w) => (!w.unknown && w.text.startsWith('-')) || texts(w, [], used).every(inside))) for (const k of used) guard.add(k);
@@ -180,10 +202,11 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   }
   if (!guard.size) return null;
   let n = 0;
-  return command.replace(plain, (was) => {
+  const guarded = command.replace(plain, (was) => {
     const k = n++;
-    return guard.has(k) ? `\${${names[k]}:?}` : was;
+    return guard.has(k) && !was.includes(':?') ? `\${${names[k]}:?}` : was;
   });
+  return guarded === command ? null : guarded;
 }
 
 /** The hook's answer to one raw call: the same call with its `rm` guarded, or nothing. */

@@ -161,10 +161,10 @@ export function sideGuard(input: { tool_name?: unknown; tool_input?: Record<stri
 
 /** Why the shell might build words the checks below never see: they read the lexer's, which drops how each was quoted. */
 function quotingWrites(command: string): string | null {
-  // Quoted text, comments and reflog selectors (`@{1}`) become a Q, so what's left is what the shell still expands.
+  // Quoted text, comments, reflog selectors (`@{1}`) and `${NAME}` become a Q, so what's left is what the shell still expands.
   let dollarQuoted = false;
-  const bare = command.replace(/\\.|\$'(?:\\.|[^'\\])*'|\$"|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^ \t\n;|&<>])#[^\n]*|@\{[^ \t\n{},.]*\}/gs, (m) => {
-    if (m.startsWith('$')) dollarQuoted = true;
+  const bare = command.replace(/\\.|\$'(?:\\.|[^'\\])*'|\$"|'[^']*'|"(?:\\.|[^"\\])*"|(?<![^ \t\n;|&<>])#[^\n]*|[@$]\{[^ \t\n{},.]*\}/gs, (m) => {
+    if (m === '$"' || m.startsWith("$'")) dollarQuoted = true;
     return 'Q';
   });
   if (dollarQuoted) return '`$\'…\'` and `$"…"` quoting is refused here.';

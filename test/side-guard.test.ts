@@ -54,6 +54,7 @@ test('lets an investigation run: git, gh, logs, processes and the database read-
     "gh api repos/o/r --jq '{a:.a,b:.b}'",
     'git log HEAD@{1}..HEAD --format="{%h,%s}"',
     'git diff stash@{1}..stash@{0}',
+    'git diff ${A}..${B}',
     "grep 'a$' x",
     'ps aux | grep claude',
     'ss -ltnp 2>/dev/null',

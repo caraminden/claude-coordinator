@@ -433,6 +433,8 @@ const plansRebuilt =
         console.error('Rebuilding the task lists failed, so each is rebuilt when first shown:', err);
         return [];
       });
+// Waited for before any timer below starts: one that fires during a later await finds consts not made yet. A slow disk holds the boot 10 s at most.
+const plansInTime = await Promise.race([plansRebuilt, sleep(10_000, null, { ref: false })]);
 // First in line for a core (#1561): on live by default, off in dev copies and tests unless the realtime_priority setting is true.
 if (!BOOT_CHECK) startRealtime({ enabled: () => store.getSetting<boolean>('realtime_priority') ?? DATA_DIR === DEFAULT_DATA_DIR });
 // Writes on a worker of their own: the first after a checkpoint fsyncs the WAL's header, held up to 14.3 s (#795).
@@ -583,8 +585,9 @@ if (BOOT_CHECK) {
   runner.turnLine.clear();
   runner.startNow.clear();
 }
-// Before anything shows a task list. A slow disk holds the boot 10 s at most: lists later than that are still taken.
-await Promise.race([plansRebuilt.then((plans) => runner.turnProgress.adopt(plans)), sleep(10_000, undefined, { ref: false })]);
+// Before anything shows a task list; ones that took longer than the wait above are still taken.
+if (plansInTime) runner.turnProgress.adopt(plansInTime);
+else void plansRebuilt.then((plans) => runner.turnProgress.adopt(plans)).catch((err) => console.error('Taking the rebuilt task lists failed:', err));
 if (!BOOT_CHECK) {
   // Before any recover() below, so a job lost across the restart is recorded too (#1325).
   jobLost.hear = (_dir, detail) => store.addHealthEvent('job-killed', Date.now(), null, detail);

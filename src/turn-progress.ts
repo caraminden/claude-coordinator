@@ -50,7 +50,8 @@ export async function rebuildPlans(store: Store): Promise<RebuiltPlans> {
     });
   if (!ids.length) return [];
   const start = performance.now();
-  const plans = await readOff(store.db, 'plans', { ids });
+  // Four at once: on a cold disk one took 7 s, and a cold restart waits for it.
+  const plans = (await Promise.all([0, 1, 2, 3].map((n) => readOff(store.db, 'plans', { ids: ids.filter((_, i) => i % 4 === n) })))).flat();
   console.log(`Task lists rebuilt by new rules: ${ids.length} minions in ${Math.round(performance.now() - start)} ms, off the server's thread.`);
   return plans;
 }

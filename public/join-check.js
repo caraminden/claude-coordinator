@@ -14,16 +14,34 @@ const seen = new Map();
 /** A request on its way, by scheme: a second look waits for it rather than overtaking it. */
 /** @type {Map<number, Promise<void>>} */
 const asking = new Map();
+/** Counts the dismissals sent: a read that began before one is older than it and is dropped. */
+let dismissed = 0;
+/** Schemes whose last read failed with nothing to show. */
+const failed = new Set();
 /** @type {{ el: HTMLElement, pid: number } | null} */
 let live = null;
 
 /** @param {number} pid @param {{ open?: true, dismiss?: true, got?: string } | null} [body] */
 function ask(pid, body = null) {
-  const look = () =>
-    api(`api/projects/${pid}/join`, body ? { method: 'POST', body } : {}).then((/** @type {{ join: Join | null }} */ r) => {
-      seen.set(pid, r.join);
-      draw(pid);
-    });
+  if (body?.dismiss) dismissed++;
+  const look = () => {
+    const at = dismissed;
+    return api(`api/projects/${pid}/join`, body ? { method: 'POST', body } : {}).then(
+      (/** @type {{ join: Join | null }} */ r) => {
+        if (!body && at !== dismissed) return;
+        failed.delete(pid);
+        seen.set(pid, r.join);
+        draw(pid);
+      },
+      (/** @type {Error} */ err) => {
+        if (!body && !seen.has(pid)) {
+          failed.add(pid);
+          draw(pid);
+        }
+        throw err;
+      },
+    );
+  };
   const before = asking.get(pid);
   if (before && !body) return before;
   const p = (before ?? Promise.resolve()).catch(() => {}).then(look);
@@ -49,12 +67,18 @@ function row(pid, l) {
         ...(l.download ? { download: '' } : l.href.startsWith('http') ? { target: '_blank', rel: 'noopener' } : {}),
         onclick: () => {
           if (!l.download) return;
-          // Ticked at once; the server hears behind it.
+          // Ticked at once; it's recorded only once the download answers, and comes back off if either fails.
+          const app = l.download;
           el.classList.add('ticked');
-          ask(pid, { got: l.download }).catch(() => {
-            el.classList.remove('ticked');
-            toast("Couldn't tick the download. Download it again.", { tone: 'danger' });
-          });
+          fetch(/** @type {string} */ (l.href), { method: 'HEAD' })
+            .then((r) => {
+              if (!r.ok) throw new Error(`The download answered ${r.status}`);
+              return ask(pid, { got: app });
+            })
+            .catch(() => {
+              el.classList.remove('ticked');
+              toast("Couldn't get the download. Try it again.", { tone: 'danger' });
+            });
         },
       },
       l.button ?? 'Fix',
@@ -68,6 +92,12 @@ function draw(pid) {
   if (live?.pid !== pid) return;
   const { el } = live;
   const j = seen.get(pid);
+  if (!j && failed.has(pid)) {
+    el.hidden = false;
+    const again = h('button', { type: 'button', class: 'small secondary' }, 'Retry');
+    again.onclick = () => ask(pid).catch(() => {});
+    return el.replaceChildren(h('div', { class: 'welcome-head' }, h('span', { class: 'welcome-title muted' }, "Couldn't check what you need here."), again));
+  }
   const count = (j?.lines.length ?? 0) + (j?.waiting.length ?? 0);
   el.hidden = !j || !count;
   if (!j || !count) return el.replaceChildren();

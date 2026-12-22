@@ -35,22 +35,22 @@ const deps: JoinDeps = {
   desktop: { feeds: { apps: async () => apps } },
 };
 
-function member(name: string, project = repo) {
+async function member(name: string, project = repo) {
   const u = store.createUser({ name, login: name.toLowerCase() });
   store.addMember(project.id, u.id);
-  joinStart(deps, project, u.id);
+  await joinStart(deps, project, store.getUser(u.id)!);
   return u;
 }
 const invite = (u: User, state: 'added' | 'invited' | 'failed', error: string | null = null) => store.putRepoCollaborator({ project_id: repo.id, user_id: u.id, slug: 'o/r', login: `gh${u.id}`, state, invitation_id: null, error });
 
 test('a scheme with a repo: link GitHub, accept the invite, then it ticks and the panel goes', async () => {
-  const u = member('Ann');
+  const u = await member('Ann');
   let v = await joinView(deps, repo, u);
   assert.deepEqual(
     v?.lines.map((l) => [l.key, l.done, l.button]),
     [['github', false, 'Link GitHub']],
   );
-  assert.equal(await joinLeft(deps, repo, u), 1);
+  assert.equal(joinLeft(store, repo.id, u.id), 1);
   linked.add(u.id);
   invite(u, 'invited');
   v = await joinView(deps, repo, u);
@@ -65,13 +65,13 @@ test('a scheme with a repo: link GitHub, accept the invite, then it ticks and th
 });
 
 test('a scheme without a repo or desktop app shows no lines', async () => {
-  const u = member('Bob', bare);
+  const u = await member('Bob', bare);
   assert.deepEqual(await joinView(deps, bare, u), { lines: [], waiting: [], done: true });
 });
 
 test('a desktop app adds download and PC lines; downloading and a connected PC tick them', async () => {
   apps = [{ app: 'peek', title: 'Peek', current: 1, builds: [] }];
-  const u = member('Cat', bare);
+  const u = await member('Cat', bare);
   let v = await joinView(deps, bare, u);
   assert.deepEqual(
     v?.lines.map((l) => l.key),
@@ -86,7 +86,7 @@ test('a desktop app adds download and PC lines; downloading and a connected PC t
 });
 
 test('only the owner can fix it: the owner gets the fix, the member is told who they wait on', async () => {
-  const u = member('Dee');
+  const u = await member('Dee');
   linked.add(u.id);
   invite(u, 'failed', 'GitHub said no (422)');
   const v = await joinView(deps, repo, u);
@@ -97,12 +97,12 @@ test('only the owner can fix it: the owner gets the fix, the member is told who 
   assert.equal(o?.waiting[0].href, 'https://github.com/o/r/settings/access');
   joinAct(deps, repo.id, owner.id, { dismiss: true });
   assert.equal(await joinView(deps, repo, owner), null);
-  member('Eve');
+  await member('Eve');
   assert.ok(await joinView(deps, repo, owner), 'someone new brings the list back');
 });
 
 test("a limited link without the app on the repo is the owner's to install", async () => {
-  const u = member('Fay');
+  const u = await member('Fay');
   linked.add(u.id);
   invite(u, 'added');
   limited = true;
@@ -110,4 +110,30 @@ test("a limited link without the app on the repo is the owner's to install", asy
   const v = await joinView(deps, repo, u);
   assert.equal(v?.done, false);
   assert.match(v!.lines[0].sub, /Waiting on Own/);
+});
+
+test('an old repo, a silent GitHub and an owner without the app never read as done', async () => {
+  limited = false;
+  const u = await member('Gus');
+  linked.add(u.id);
+  store.putRepoCollaborator({ project_id: repo.id, user_id: u.id, slug: 'o/old', login: `gh${u.id}`, state: 'added', invitation_id: null, error: null });
+  assert.equal((await joinView(deps, repo, u))?.lines[0].done, false);
+  invite(u, 'added');
+  limited = true;
+  const unsure = { ...deps, github: { ...deps.github, reach: async () => null, token: () => ({ secret: 'silent', login: 'x', limited: true }) } };
+  assert.equal((await joinView(unsure, repo, u))?.done, false);
+  assert.equal(joinLeft(store, repo.id, u.id), 1, 'the count follows the last look');
+  joinAct(deps, repo.id, owner.id, { open: true });
+  repos = [];
+  const mine = await joinView({ ...deps, github: { ...deps.github, token: () => ({ secret: 'own-no-app', login: 'o', limited: true }) } }, repo, owner);
+  assert.equal(mine?.lines[0].button, 'Install the app');
+  limited = false;
+});
+
+test('reopening a finished checklist leaves it for the chat to say', async () => {
+  const u = await member('Hal', bare);
+  joinAct(deps, bare.id, u.id, { open: true });
+  assert.equal((await joinView(deps, bare, u, false))?.done, true);
+  assert.equal((await joinView(deps, bare, u))?.done, true);
+  assert.equal(await joinView(deps, bare, u), null);
 });

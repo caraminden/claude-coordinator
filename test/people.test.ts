@@ -471,6 +471,13 @@ test('people make their own schemes, add others to them, and see nothing else', 
   assert.equal((await as('Olive', `/api/projects/${josh.data.id}`, { plugin_dirs: '/home' }, 'PATCH')).status, 403, "plugin folders stay an admin's");
   assert.equal((await as('Olive', `/api/projects/${josh.data.id}/members/${people.Olive.id}`, undefined, 'DELETE')).status, 200);
   assert.equal((await as('Josh', `/api/projects/${josh.data.id}/members`, { person: people.Olive.id })).status, 200);
+  // Adding opened Olive's join checklist (#2802): a scheme with no repo or app has nothing to do, so one look closes it.
+  const checklist = () => as('Olive', `/api/projects/${josh.data.id}/join`);
+  assert.deepEqual((await checklist()).data.join, { lines: [], waiting: [], done: true });
+  assert.equal((await checklist()).data.join, null);
+  assert.equal((await as('Olive', `/api/projects/${josh.data.id}/join`, { open: true })).data.join.done, true);
+  assert.deepEqual((await checklist()).data.join, { lines: [], waiting: [], done: true }, 'reopening leaves it for the next look to close');
+  assert.equal((await as('Olive', `/api/projects/${josh.data.id}/join`, { got: 'no-such-app' })).status, 400);
   assert.equal((await as('Josh', `/api/projects/${josh.data.id}`, { instructions: 'Be kind' }, 'PATCH')).status, 200);
   // Admin-only: People, the Citadel-wide instructions. Machines show each person their own (#306).
   assert.equal((await as('Josh', '/api/people', { name: 'Eve' })).status, 403);

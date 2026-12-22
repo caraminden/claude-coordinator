@@ -167,6 +167,8 @@ export function bashWrites(command: string): string | null {
   } catch {
     return 'the command could not be read, so it is refused.';
   }
+  // Brace expansion makes words the checks below never see (`{-XDELETE,x}`). The lexer drops quoting, so blank the quoted text here.
+  if (/\{\S*(,|\.\.)\S*\}/.test(command.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gs, 'Q'))) return 'an unquoted `{a,b}` or `{1..3}` is refused here.';
   let seg: { words: string[]; redirects: { op: string; target: string }[] } = { words: [], redirects: [] };
   const segs = [seg];
   for (let i = 0; i < toks.length; i++) {
@@ -291,7 +293,8 @@ function ghWrites(args: string[]): string | null {
   const [group, verb, ...rest] = args;
   if (group === 'api') {
     const all = [verb, ...rest];
-    return all.some((a) => /^(-X|--method|-f|-F|--field|--raw-field|--input)/.test(a ?? '')) ? '`gh api` may only GET here.' : null;
+    // `-i` takes no value, so it can sit in front of the others: `-iXDELETE`.
+    return all.some((a) => /^(-i*[XfF]|--method|--field|--raw-field|--input)/.test(a ?? '')) ? '`gh api` may only GET here.' : null;
   }
   return GH_READS[group]?.has(verb) ? null : `\`gh ${group ?? ''} ${verb ?? ''}\` isn't a read.`;
 }

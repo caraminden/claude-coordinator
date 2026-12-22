@@ -13,7 +13,7 @@
 import { basename, dirname, join } from 'node:path';
 import type { HookResult } from './pre-tool-hook.ts';
 import { under, type TripwireConfig, type Word } from './tripwire-base.ts';
-import { braces, commandOf, KEYWORDS, lex, pathsOf, type Segment } from './tripwire.ts';
+import { braces, commandOf, KEYWORDS, lex, MKTEMP_DIR, pathsOf } from './tripwire.ts';
 
 /** Commands that run words this can't see, change how the shell reads them, or make a link. */
 const UNSEEN = /^(eval|\.|source|alias|autoload|builtin|emulate|enable|foreach|function|nocorrect|noglob|repeat|setopt|unsetopt|shopt|zmodload|ln|)$/;
@@ -49,11 +49,30 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   const names: string[] = [];
   const numbered = command.replace(plain, (_, a, b) => `\${__at${names.push(a ?? b) - 1}}`);
 
-  const segs: Segment[] = [{ words: [], redirects: [] }];
+  // A `$(mktemp …)` prints nothing when it fails, so it may only be a variable's whole value: `:?` then stops.
+  if (command.match(/\bmktemp\b/g)?.length !== command.match(/(?<![\w$/.-])[A-Za-z_]\w*=("?)\$\(\s*mktemp\b[^()`]*\)\1(?=[\s;&|)]|$)/g)?.length) return null;
+
+  const segs: Word[][] = [];
+  let words: Word[] = [];
   let redir = false;
-  for (const t of lex(numbered, cfg.home)) {
-    if (t.kind === 'op') segs.push({ words: [], redirects: [] });
-    else if (t.kind === 'word' && !redir) segs.at(-1)?.words.push(t.word);
+  // A `$( … )` is read by itself, then the command around it goes on.
+  const around: ({ words: Word[]; redir: boolean } | null)[] = [];
+  for (const t of [...lex(numbered, cfg.home), { kind: 'op' as const, text: ';' }]) {
+    if (t.kind === 'op') {
+      const rest = words.slice(words.findIndex((w) => w.unknown || !KEYWORDS.has(w.text)));
+      // zsh's `rm a/*(N) b`: the paren doesn't end the command. And a `case` in a `$( … )` closes it early.
+      if ((t.text === '(' && rest.length > 1) || (around.length && rest[0]?.text === 'case')) return null;
+      if (t.text === '$(') around.push({ words, redir });
+      else {
+        if (t.text === '(') around.push(null);
+        segs.push(words);
+      }
+      const back = t.text === ')' ? around.pop() : null;
+      words = back?.words ?? [];
+      redir = back?.redir ?? false;
+      continue;
+    }
+    if (t.kind === 'word' && !redir) words.push(t.word);
     redir = t.kind === 'redir';
   }
 
@@ -66,7 +85,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   };
   const rms: Word[][] = [];
   for (const seg of segs) {
-    let words = seg.words;
+    let words = seg;
     while (words[0] && !words[0].unknown && KEYWORDS.has(words[0].text)) words = words.slice(1);
     if (!words.length) continue;
     const given = words[0].text === 'export' ? words.slice(1) : words;
@@ -115,9 +134,9 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   /** Every text a word may stand for, noting the numbered variables it goes through. */
   const texts = (w: Word, via: string[], used: Set<number>): string[] => {
     let out = [''];
-    for (const [i, part] of spelling(w)
-      .split(/\0__at(\d+)\0/)
-      .entries()) {
+    // `$(mktemp -d)` makes it in TMPDIR.
+    const text = onlyRead('TMPDIR') && !times.has('TMPDIR') ? spelling(w).replace(`\0${MKTEMP_DIR}\0`, tmp) : spelling(w);
+    for (const [i, part] of text.split(/\0__at(\d+)\0/).entries()) {
       if (part.includes('\0') || (w.unknown && w.tmpl === undefined)) throw new Unsure();
       let next = [part];
       if (i % 2) {
@@ -133,9 +152,9 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     if (via.includes(name) || !onlyRead(name)) throw new Unsure();
     const to = [...via, name];
     const found = [env[name] ?? '', ...(set.get(name) ?? []).flatMap((w) => texts(w, to, used)), ...(loops.get(name) ?? []).flatMap((w) => texts(w, to, used).flatMap(braces))];
-    // An empty one stops at `:?`. Unquoted, a space splits a value, and a glob in a loop's list gives file names, which may hold one.
-    const values = [...new Set(found.filter(Boolean))];
-    if (!values.length || values.length > MANY || values.some((v) => /[\s*?[\]{}\\~]/.test(v))) throw new Unsure();
+    // Left unset, it stops at `:?`; one the call sets empty means to be. Unquoted, a space splits a value, and a glob in a loop's list gives file names, which may hold one.
+    const values = [...new Set(found.slice(env[name] ? 0 : 1))];
+    if (!values.length || values.includes('') || values.length > MANY || values.some((v) => /[\s*?[\]{}\\~]/.test(v))) throw new Unsure();
     return values;
   };
   const here = { cwd: null, vars: new Set<string>(), values: new Map<string, string[]>() };

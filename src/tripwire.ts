@@ -712,7 +712,7 @@ export function lex(s: string, home: string): Tok[] {
   return toks;
 }
 
-const MKTEMP_DIR = '__mktemp_dir';
+export const MKTEMP_DIR = '__mktemp_dir';
 /** What a $(basename …) prints: one name, never a slash, so a word of it alone is a file in the current folder. */
 const ONE_NAME = '__name';
 /** $1 to $9 as the variables a function call binds (__1); a name stays itself. */
@@ -794,7 +794,7 @@ function mktempPath(src: string, home: string): string | null {
   return `${dir || `\0${MKTEMP_DIR}\0`}/${template}`;
 }
 
-export interface Segment {
+interface Segment {
   words: Word[];
   redirects: { op: string; target: Word }[];
 }

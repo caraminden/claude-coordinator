@@ -35,6 +35,11 @@ const GUARDED: [string, string][] = [
   ['D=$TMPDIR/a; [ -n "$X" ] && D=$TMPDIR/b; rm -rf $D/*', 'D=${TMPDIR:?}/a; [ -n "$X" ] && D=${TMPDIR:?}/b; rm -rf ${D:?}/*'],
   ['[ -n "$X" ] && D=$TMPDIR/a; rm -rf $D/*', '[ -n "$X" ] && D=${TMPDIR:?}/a; rm -rf ${D:?}/*'],
   ['cd $TMPDIR && python3 mk.py && O=$TMPDIR/a; rm -rf $O/x', 'cd $TMPDIR && python3 mk.py && O=${TMPDIR:?}/a; rm -rf ${O:?}/x'],
+  // a folder mktemp makes there: with nothing after it, a failed one is empty and the shell stops
+  ['D=$(mktemp -d); touch $D/x; rm -rf $D', 'D=$(mktemp -d); touch $D/x; rm -rf ${D:?}'],
+  ['D="$(mktemp -d "$TMPDIR/x.XXXX")"; rm -rf "$D/a"', 'D="$(mktemp -d "${TMPDIR:?}/x.XXXX")"; rm -rf "${D:?}/a"'],
+  // a $( … ) elsewhere doesn't hide the command around it
+  ['D=$TMPDIR/a; echo $(date) $(ls $D | wc -l); rm -rf $D/x', 'D=${TMPDIR:?}/a; echo $(date) $(ls $D | wc -l); rm -rf ${D:?}/x'],
   // the rest of the call, another rm too, is for the rules, Claude Code's caution and the tripwire to judge, as before
   ['O=$TMPDIR/out; rm -rf $O/* && git push', 'O=${TMPDIR:?}/out; rm -rf ${O:?}/* && git push'],
   [`D=${data}; rm -rf $TMPDIR/a; rm -rf $D/backups/x`, `D=${data}; rm -rf \${TMPDIR:?}/a; rm -rf $D/backups/x`],
@@ -82,6 +87,21 @@ const LEFT = [
   'j=src; (cd $TMPDIR/a); rm -rf $j/*',
   'j=src; ! cd $TMPDIR/a && rm -rf $j/*',
   'rm -rf $TMPDIR/$j $PWD/x keep',
+  // mktemp prints nothing when it fails: these would be /out, /x and another minion's
+  'D=$(mktemp -d "$TMPDIR/work/x.XXXX")/out; rm -rf "$D"',
+  'rm -rf "$(mktemp -d)/x"',
+  'D=`mktemp -d`/out; rm -rf $D',
+  `D=$(mktemp -d -p ${scheme}/tmp/77); rm -rf $D`,
+  'read TMPDIR < f; D=$(mktemp -d); rm -rf $D',
+  // more of the rm after a ( … ) or a $( … )
+  'rm -rf $TMPDIR/a/*(N) ../keep',
+  'O=$TMPDIR/a; rm -rf $O/(a|b)/../../../77',
+  'rm -rf $TMPDIR/a $(cat f) ../keep',
+  'rm -rf $TMPDIR/a "$(cat f)"',
+  'D=$TMPDIR/a; echo $(true) $(eval "$X"); rm -rf $D',
+  // empty on purpose: the guard would stop a call that works
+  'for s in "" -b; do D=$TMPDIR/out$s; rm -rf $D; done',
+  'S=; [ -n "$X" ] && S=-b; rm -rf $TMPDIR/out$S',
   // set by a command, in an expression, or where one of its values may be another
   'D=$TMPDIR/a; for i in 1 2; do rm -rf $D; read D < f; done',
   'for TMPDIR in /c1 /c2; do O=$TMPDIR/out; rm -rf $O; done',

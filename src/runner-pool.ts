@@ -60,7 +60,7 @@ export * from './pool-place.ts';
 type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; books?: number; runner: string | null; ranOn: number | null; startedAt: number | null };
 
 /** A one-job runner the pool started, until its agent says it ended or stopped, its job ends, or it is forgotten. */
-type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string; tookAt?: number; booked?: boolean; done?: boolean; dropped?: boolean };
+type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string; tookAt?: number; booked?: boolean; moved?: boolean; done?: boolean; dropped?: boolean };
 
 /** Which machine a runner is on: a pool slot's `pool-m<id>-` (P2's src/runner-slots.ts), else the hostname its name starts with (the longest that fits). */
 export function machineOfRunner(runner: string, pcs: readonly Pick<PoolPc, 'id' | 'hosts'>[]): number | null {
@@ -538,7 +538,11 @@ export class RunnerPool {
     // A runner the scheduler booked for one job that took another: the booking goes with the job it took.
     for (const r of this.started.values()) {
       const job = holds.get(r.name)?.job;
-      if (job != null && job !== r.job) this.d.gate?.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`, open.get(`${r.repo}#${job}`)?.size);
+      // Once a runner: its own job goes back in line, and what is booked for that next is another runner's.
+      if (job != null && job !== r.job && !r.moved) {
+        r.moved = true;
+        this.d.gate?.moved('ci', `${r.repo}#${r.job}`, `${r.repo}#${job}`, open.get(`${r.repo}#${job}`)?.size);
+      }
       // GitHub handed it another job than its own (#2522): said once, for reading a stall from the journal.
       const ran = took.find((t) => t.runner.toLowerCase() === r.name.toLowerCase());
       if (ran && ran.id !== r.job && !r.told) {

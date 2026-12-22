@@ -558,20 +558,21 @@ export class MachineJobs {
     return job;
   }
 
-  /** "Run now" on a queued job: its owner's override of job hours for that one job. */
+  /** "Run now" on a queued job: its owner's override of job hours for that one job. A build has no job hours: it stays a build (its `go` is its lane) and is tried now, before the others waiting there. */
   runNow(id: number, who: Actor): MachineJob {
     const job = this.get(id);
     const m = this.machineOf(job);
     if (!this.isOwner(who, m)) throw new HttpError(403, `Only ${m.name}'s owner can run a job now`);
     if (job.state === 'needs-go') return this.decide(id, 'now', who);
+    const now = job.go === 'builds' ? {} : { go: 'now' as const, go_by: who.name };
     if (job.state === 'paused' && job.paused_by === 'hours') {
-      this.store.updateMachineJob(id, { go: 'now', go_by: who.name });
+      this.store.updateMachineJob(id, now);
       return this.resume(id, who);
     }
     if (job.state !== 'queued') throw new HttpError(409, `Job #${id} is ${job.state}, not waiting`);
-    this.store.updateMachineJob(id, { go: 'now', go_by: who.name });
+    this.store.updateMachineJob(id, now);
     this.changed(id);
-    this.pump(m.id);
+    this.pump(m.id, id);
     return this.store.getMachineJob(id)!;
   }
 
@@ -595,8 +596,8 @@ export class MachineJobs {
     if (job.state !== 'paused') throw new HttpError(409, `Job #${id} is ${job.state}, not paused`);
     if (storedSettings(m).paused) throw new HttpError(409, `${m.name}'s jobs are paused: switch the machine's Pause off first`);
     if (!this.d.send(m.id, { type: 'job.resume', id })) throw new HttpError(409, this.unreachable(m));
-    // Resumed outside job hours by a person: it runs now, or the next pump would pause it again.
-    const now = !hoursOpen(storedSettings(m), this.now()) && job.go !== 'now' ? { go: 'now' as const, go_by: who.name } : {};
+    // Resumed outside job hours by a person: it runs now, or the next pump would pause it again. A build has no job hours.
+    const now = !hoursOpen(storedSettings(m), this.now()) && job.go !== 'now' && job.go !== 'builds' ? { go: 'now' as const, go_by: who.name } : {};
     this.store.updateMachineJob(id, { state: 'running', paused_by: null, live_at: this.now(), ...now });
     this.changed(id);
     return this.store.getMachineJob(id)!;
@@ -686,12 +687,12 @@ export class MachineJobs {
 
   /**
    * Start what may start on a machine, and pause or resume for job hours. One job at a time: a running or paused one
-   * holds the slot. Only a job with a go is ever sent job.start.
+   * holds the slot. Only a job with a go is ever sent job.start. `first`: a build tried before the others.
    */
-  pump(machineId: number) {
+  pump(machineId: number, first?: number) {
     const m = this.store.getMachine(machineId);
     if (!m || !this.d.online(machineId)) return;
-    this.pumpBuilds(machineId);
+    this.pumpBuilds(machineId, first);
     if (!storedOffer(m)) return;
     const s = storedSettings(m);
     const open = hoursOpen(s, this.now());
@@ -735,10 +736,10 @@ export class MachineJobs {
    * free there. No job hours, no card: the Builds role's switch
    * is the go, checked again at the start.
    */
-  private pumpBuilds(machineId: number) {
-    // Oldest first, but a release APK (a contraption's, H3) goes to the front of the line.
+  private pumpBuilds(machineId: number, first?: number) {
+    // Oldest first, but a release APK (a contraption's, H3) goes to the front of the line, and its owner's Run now before that.
     const queued = this.store.machineJobs({ machine: machineId, states: ['queued'] }, 200).reverse();
-    for (const next of queued.sort((a, b) => Number(a.contraption_id === null) - Number(b.contraption_id === null))) {
+    for (const next of queued.sort((a, b) => Number(b.id === first) - Number(a.id === first) || Number(a.contraption_id === null) - Number(b.contraption_id === null))) {
       if (next.go !== 'builds') continue;
       if (this.d.buildsMay && !this.d.buildsMay(next)) {
         this.store.updateMachineJob(next.id, { state: 'refused', ended_at: this.now(), error: "the machine's Builds role is off, not lent to this scheme, or not set up" });

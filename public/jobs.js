@@ -215,7 +215,7 @@ function body(v) {
   const facts = (...items) => h('div', { class: 'jc-facts' }, ...items.filter(Boolean));
   /** @param {string} text */
   const b = (text) => h('b', {}, text);
-  const goText = v.go === 'now' ? 'run now' : v.go === 'standing' ? 'always allowed' : 'run in job hours';
+  const goText = v.go === 'now' ? 'run now' : v.go === 'standing' ? 'always allowed' : v.go === 'builds' ? 'start when there is room' : 'run in job hours';
   if (v.state === 'needs-go') {
     out.push(h('p', { class: 'jc-why' }, v.when === 'now' ? `Asks to run now: ${v.reason}` : 'Asks to run in job hours'));
     out.push(h('p', { class: 'jc-why muted' }, `Asked ${pacific(v.created_at)} · limit ${limitText(v.limit_s)} · reads ${v.kind.reads.join(', ') || 'none of your folders'} · GPU ${v.kind.gpu ? 'on' : 'off'}, network ${v.kind.network ? 'on' : 'off'}`));
@@ -352,7 +352,7 @@ const GUESS = {
   pause: () => ({ state: 'paused', paused_by: 'owner' }),
   resume: () => ({ state: 'running', paused_by: null, live_at: Date.now() }),
   stop: (v) => (v.state === 'queued' || v.state === 'needs-go' ? { state: 'stopped', ended_at: Date.now(), error: `Stopped by ${account?.name}` } : { error: `Stopped by ${account?.name}` }),
-  'run-now': () => ({ state: 'queued', go: 'now', waits: null }),
+  'run-now': (v) => ({ state: 'queued', waits: null, ...(v.go === 'builds' ? {} : { go: 'now' }) }),
   'go:hours': () => ({ state: 'queued', go: 'hours', go_by: account?.name }),
   'go:now': () => ({ state: 'queued', go: 'now', go_by: account?.name }),
   'go:always': () => ({ state: 'queued', go: 'standing', go_by: account?.name }),

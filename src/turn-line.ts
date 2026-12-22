@@ -261,8 +261,8 @@ export class TurnLine {
   private warm = new Map<number, number>();
   /** The one job scheduler (Plot 13 S4) on the machines, set by server.ts; null: none (a test). */
   sched: TurnSched | null = null;
-  /** Why its own machine last said no room, for its wait's words (S4). */
-  private roomWhy = new Map<number, string>();
+  /** Which of its machines the scheduler last refused it, and why, for its wait's words (S4). */
+  private roomWhy = new Map<number, { place: number; why: string }>();
 
   constructor(host: LineHost) {
     this.host = host;
@@ -286,7 +286,10 @@ export class TurnLine {
   comeHome(ticketId: number): boolean {
     const held = this.granted.get(ticketId);
     if (!held?.place) return true;
-    if (this.onAt(held.place) && this.used() >= this.size()) return false;
+    if (this.onAt(held.place)) {
+      if (this.used() >= this.size()) return false;
+      this.sched!.release(held.key);
+    }
     held.place = 0;
     if (this.used() > this.size()) held.over = 'home';
     this.book({ key: held.key, place: 'perigee', machine_id: null, over: held.over ?? null });
@@ -309,7 +312,7 @@ export class TurnLine {
     if (!this.onAt(place)) return true;
     const why = this.sched!.room(place, { key: keyOfTurn(me), ticket: me.ticket, person: this.host.asks(me.ticket, via).person, since: me.since });
     if (why === null) this.roomWhy.delete(me.ticket);
-    else this.roomWhy.set(me.ticket, `${this.host.pools?.nameOf(place) ?? `machine ${place}`}: ${why}`);
+    else this.roomWhy.set(me.ticket, { place, why });
     return why === null;
   }
 
@@ -414,13 +417,14 @@ export class TurnLine {
     return { machine: { name, why: block?.why ?? 'next there', ...(block?.never ? { never: true as const } : {}) } };
   }
 
-  /** What keeps a turn marked for a machine from starting there now: what the machine or the turn can't do, else no free worker. */
+  /** What keeps a turn marked for a machine from starting there now: what the machine or the turn can't do, no free worker, or no room by the scheduler's last word. */
   private held(need: number, entry: LineEntry): { name: string; block: Block | null } {
     const pools = this.host.pools!;
     const m = pools.machines().find((x) => x.id === need);
     const block = pools.takes(need, entry.ticket, entry.via) ?? m?.block ?? null;
     const [used, size] = [this.used(need), this.size(need)];
-    return { name: pools.nameOf(need, entry.ticket), block: block ?? (used >= size ? { why: `busy: ${used} of ${size} worker${size === 1 ? '' : 's'}` } : null) };
+    const room = this.roomWhy.get(entry.ticket);
+    return { name: pools.nameOf(need, entry.ticket), block: block ?? (used >= size ? { why: `busy: ${used} of ${size} worker${size === 1 ? '' : 's'}` } : room?.place === need ? { why: room.why } : null) };
   }
 
   /** Why a waiting turn wouldn't start even on a worker of its own, in words; it starts by itself once that clears. */
@@ -1029,7 +1033,7 @@ export class TurnLine {
     if (this.host.busy(e.ticket)) return 'a step of its own still runs';
     const n = this.size();
     const room = this.roomWhy.get(e.ticket);
-    if (this.used() >= n) return `perigee's ${n} worker${n === 1 ? ' is' : 's are'} taken${room ? `, and ${room}` : ''}`;
+    if (this.used() >= n) return `perigee's ${n} worker${n === 1 ? ' is' : 's are'} taken${room ? `, and ${this.host.pools?.nameOf(room.place) ?? `machine ${room.place}`}: ${room.why}` : ''}`;
     return 'others are ahead of it';
   }
 

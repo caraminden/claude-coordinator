@@ -244,7 +244,7 @@ export class SchedGate {
 
   /**
    * A runner booked for one job took another of its repo (runner-pool.ts settle()): its booking moves to the job it took,
-   * whose row then shows when it was booked. Once only: the lease is gone from `from` after. `size`: the job it took's own,
+   * whose row then shows when it was booked. The pool asks once a runner: `from` may be booked again after, for another. `size`: the job it took's own,
    * as the pool books it (#2536: a 17-thread build's booking moved onto Peek's 4-thread release held 13 idle threads for
    * its whole run); left out, the booking's.
    */

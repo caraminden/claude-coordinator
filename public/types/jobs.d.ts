@@ -32,7 +32,7 @@ export interface JobView {
   reason: string | null;
   state: JobState;
   waits: string | null;
-  go: 'hours' | 'now' | 'always' | 'standing' | null;
+  go: 'hours' | 'now' | 'always' | 'standing' | 'builds' | null;
   go_by: string | null;
   paused_by: string | null;
   created_at: number;

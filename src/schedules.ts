@@ -512,7 +512,7 @@ export class Schedules {
    */
   update(
     id: number,
-    patch: Partial<Pick<Schedule, 'name' | 'cron' | 'brief' | 'type' | 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media'>> & { paused?: boolean; once?: boolean },
+    patch: Partial<Pick<Schedule, 'name' | 'cron' | 'brief' | 'type' | 'model' | 'effort' | 'min_minions' | 'gate_scope' | 'template' | 'notes' | 'category' | 'trigger_kind' | 'trigger_count' | 'trigger_gap_hours' | 'machines' | 'media' | 'created_by'>> & { paused?: boolean; once?: boolean },
     now = Date.now(),
   ): Schedule {
     const old = this.get(id);
@@ -523,8 +523,10 @@ export class Schedules {
     if (patch.cron !== undefined) this.next(s.cron, now);
     const next = s.paused ? null : patch.cron !== undefined || (old.paused && !s.paused) ? this.next(s.cron, now) : old.next_run_at;
     this.db
-      .prepare('UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, machines = ?, media = ?, paused = ?, next_run_at = ? WHERE id = ?')
-      .run(s.name, s.cron, s.brief, s.type, s.model, s.effort, s.min_minions, s.gate_scope, s.once, s.template, s.notes, s.category, s.trigger_count == null ? null : s.trigger_kind, s.trigger_count, s.trigger_count == null ? null : s.trigger_gap_hours, s.machines, s.media, s.paused, next, id);
+      .prepare(
+        'UPDATE schedules SET name = ?, cron = ?, brief = ?, type = ?, model = ?, effort = ?, min_minions = ?, gate_scope = ?, once = ?, template = ?, notes = ?, category = ?, trigger_kind = ?, trigger_count = ?, trigger_gap_hours = ?, machines = ?, media = ?, paused = ?, next_run_at = ?, created_by = ? WHERE id = ?',
+      )
+      .run(s.name, s.cron, s.brief, s.type, s.model, s.effort, s.min_minions, s.gate_scope, s.once, s.template, s.notes, s.category, s.trigger_count == null ? null : s.trigger_kind, s.trigger_count, s.trigger_count == null ? null : s.trigger_gap_hours, s.machines, s.media, s.paused, next, s.created_by, id);
     return this.get(id)!;
   }
 

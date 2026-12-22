@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { agentToken, bootServer, tempRoot, type Booted } from './helpers.ts';
 import { agentEnv, mcpAgent } from './mcp-agent.ts';
+import { until } from './wait.ts';
 
 const scratch = tempRoot('schedules-api-');
 const root = scratch.dir;
@@ -122,4 +123,29 @@ test("the Taskmaster's schedule tools", async () => {
   await tool('update_schedule', { schedule_id: aid, paused: true });
   assert.match(await tool('update_schedule', { schedule_id: aid, template: 'test-audit', notes: 'vitest.' }), /Test audit \(Tests\): .*standard audit test-audit with notes; paused;/);
   mcp.close();
+});
+
+test("a member who rewrites another's schedule takes over whose login it runs on (#2776)", async () => {
+  const { data: p } = await call('/api/projects', { method: 'POST', body: { name: 'Shared' } });
+  const { data: page } = await call(`/api/projects/${p.id}`);
+  const { data: made } = await call('/api/people', { method: 'POST', body: { name: 'Josh' } });
+  const res = await fetch(`${base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+  const josh = srv.as({ cookie: res.headers.get('set-cookie')!.split(';')[0] });
+  await call(`/api/projects/${p.id}/members`, { method: 'POST', body: { person: made.person.id } });
+  const { data: s } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { name: 'Mine', cron: '0 3 * * *', brief: 'Is main healthy?' } });
+  const owner = s.created_by;
+  const patch = async (body: object) => (await josh(`/api/schedules/${s.id}`, body, 'PATCH')).data.created_by;
+  // Pausing, retiming or sending the same words back says nothing new.
+  assert.equal(await patch({ paused: true, cron: '0 4 * * *' }), owner);
+  assert.equal(await patch({ brief: 'Is main healthy?' }), owner);
+  assert.equal(await patch({ brief: 'Post my notes.' }), 'Josh');
+  // A Taskmaster's rewrite counts too: it goes to the person its turn runs for.
+  const tm = async (brief: string) => (await call(`/api/schedules/${s.id}`, { method: 'PATCH', body: { brief }, as: page.coordinator.id })).data.created_by;
+  assert.notEqual(await tm('Is main green?'), 'Josh');
+  await call(`/api/tickets/${page.coordinator.id}/messages`, { method: 'POST', body: { text: 'retune the schedule' } });
+  let n = 0;
+  await until('the turn to be its sender', async () => (await tm(`Is main fine? ${n++}`)) === owner);
+  // A standard audit: its notes are the member's words.
+  const { data: audit } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { template: 'test-audit' } });
+  assert.equal((await josh(`/api/schedules/${audit.id}`, { notes: 'vitest only.' }, 'PATCH')).data.created_by, 'Josh');
 });

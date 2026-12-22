@@ -1558,7 +1558,7 @@ export const projectRoutes: Route[] = [
     method: 'PATCH',
     path: '/api/schedules/:schedule',
     who: PEOPLE_AND_TASKMASTER,
-    async handler({ req, res, app, schedule: s }) {
+    async handler({ req, res, app, session, caller, schedule: s }) {
       const project = app.store.getProject(s.project_id)!;
       const { body, extra } = scheduleTemplate(app, project, await readJson(req), s);
       const patch: Record<string, unknown> = { ...scheduleFields(app, s.project_id, body, false, false, s), ...extra };
@@ -1566,6 +1566,13 @@ export const projectRoutes: Route[] = [
         if (typeof body.paused !== 'boolean') throw new HttpError(400, 'paused must be true or false');
         patch.paused = body.paused;
       }
+      // A run goes on created_by's Claude login, so whoever rewrites what it says takes it over (#2776): for a
+      // Taskmaster, the person it is working for.
+      // brief only when sent: attaching or re-noting a standard audit re-renders it, so its notes and template say what changed.
+      const rewritten = (body.brief !== undefined && patch.brief !== s.brief) || (['notes', 'template'] as const).some((k) => patch[k] !== undefined && patch[k] !== s[k]);
+      const person = caller && (caller.coordinator_of ?? caller.person_id);
+      // With nobody to name it is the Taskmaster's, which runs as the scheme's owner, as one it made does.
+      if (rewritten) patch.created_by = (person && app.store.getUser(person)?.name) || session.name;
       const updated = app.store.schedules.update(s.id, patch);
       app.broadcast({ type: 'schedules', projectId: s.project_id });
       return json(res, 200, await scheduleView(app, updated));

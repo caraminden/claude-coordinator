@@ -295,7 +295,7 @@ test("a runner booked for a 12-thread build that took a 4-thread job: the bookin
 test("a minion's screen held on a VM: the gate names it, and the pool's placer sends a desktop job to another VM or says why it waits", () => {
   const w = world([row({ kind: 'screen', key: 's0', machine_id: 3, size: 1 })]);
   assert.deepEqual([...w.gate.screensHeld()], [3]);
-  assert.equal(w.gate.ask([{ kind: 'screen', key: 's1', machine: 1, scheme: PEEK, size: 1, since: NOW }]).get('s1') !== undefined, true);
+  assert.equal(w.gate.ask([{ kind: 'screen', key: 's1', machine: 1, scheme: PEEK, size: 1, since: NOW }]).get('s1'), 'the place it names (m1) lends no screen sessions to its scheme');
   const desktop = job({ id: 1, scheme: PEEK, needs: { os: 'windows', session: true, size: 4 } });
   const at = (machines: ReturnType<typeof pc>[]) => poolPlace({ jobs: [desktop], machines, now: NOW, lastStart: new Map(), warm: new Map() }).map((p) => [p.machine, p.why]);
   assert.deepEqual(at([pc({ id: 3, free: 16, screenHeld: true }), pc({ id: 4, free: 8 })]), [[4, null]], 'the held VM has more room, but a minion is on its screen');

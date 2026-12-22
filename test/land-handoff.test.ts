@@ -1092,39 +1092,6 @@ test('sameChange: the same commit or a rebase of it is no move; a commit added o
   })();
 });
 
-// The live probe trial ended (#2696, ADR 0030): a big ship names no check, and a probe a minion still passes is ignored, not refused.
-test('a 600-line ship needs no probe, and a leftover probe field is ignored', async () => {
-  const srv = await bootServer();
-  try {
-    const store = new Store(join(srv.data, 'coordinator.db'));
-    const project = store.createProject('P', null);
-    const minion = store.createTicket({ project_id: project.id, title: 'M', permission_mode: 'default', created_by: 'Cara' });
-    const cwd = join(srv.root, 'wt');
-    mkdirSync(join(cwd, 'tools'), { recursive: true });
-    writeFileSync(join(cwd, 'tools', 'land.sh'), `[ "$1" = --check ] && exit 0\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
-    git(cwd, 'init', '-q', '-b', 'main');
-    git(cwd, 'add', '.');
-    git(cwd, 'commit', '-qm', 'init');
-    git(cwd, 'checkout', '-q', '-b', 'ticket/1-big');
-    writeFileSync(join(cwd, 'big.txt'), Array.from({ length: 600 }, (_, i) => `line ${i}`).join('\n') + '\n');
-    git(cwd, 'add', '.');
-    git(cwd, 'commit', '-qm', 'big');
-    store.setTicketDir(minion.id, cwd, null);
-    addReview(store, minion.id);
-    const token = agentToken(srv.data, minion.id);
-    const res = await fetch(`${srv.base}/api/tickets/${minion.id}/land/handoff`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ summary: 'Big one', risk: 'low', risk_reason: 'test', probe: { kind: 'http', path: '/api/health' } }),
-    });
-    assert.equal(res.status, 202, res.status === 202 ? '' : String((await res.json()).error));
-    await until('the server reports the land', () => store.getTicket(minion.id)!.status === 'closed');
-    assert.ok(!store.listEvents(minion.id).some((e) => /live probe/i.test(String(e.data))), 'no probe ran');
-  } finally {
-    await srv.stop();
-  }
-});
-
 // #1398 (Cara, 2026-11-20, "Fixes ship; data still asks"): a high bug fix with its proof ships with no go and says so;
 // no proof, not a bug, a red_on off main, or a diff that rewrites data is refused. Peek-like scheme (every-scheme skill).
 test('a high bug fix with fix_proof ships without a go and its line says so; without proof, as a non-fix or touching data it is refused', async () => {

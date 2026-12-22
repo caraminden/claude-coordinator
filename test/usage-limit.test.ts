@@ -886,8 +886,8 @@ test("past the person's own Claude ceiling everywhere, the turn waits with its m
     const before = turnsRun();
     setRelease('ok');
     runner.send(id, 'Cara', 'do the thing');
+    await until('the send to be held at its ceiling', () => runner.limitWait(id)?.ceiling === true);
     assert.equal(runner.isRunning(id), false, 'held, not started past the ceiling');
-    assert.equal(runner.limitWait(id)?.ceiling, true);
     assert.ok(events(id, 'note').some((n) => /Claude accounts is past the usage ceiling they set .*so this waits until/.test(n)));
     assert.equal(runner.view(store.getTicket(id)!).queued, 1);
     await until('the held turn to run', () => turnsRun() === before + 1 && !runner.isRunning(id));
@@ -927,7 +927,7 @@ test("a turn getting through on the same plan leaves a minion held at its person
   const held = minion();
   try {
     runner.send(held, 'Cara', 'wait for room');
-    assert.equal(runner.limitWait(held)?.ceiling, true);
+    await until('the send to be held at its ceiling', () => runner.limitWait(held)?.ceiling === true);
     const notes = events(held, 'note').length;
     await turn(minion(), 'ok');
     await until('the other turn to be done with', () => asked === 2 && !runner.isRunning(held));

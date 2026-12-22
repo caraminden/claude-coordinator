@@ -1,7 +1,6 @@
 // Minion turns on a computer's card (Build 7 T5, public/machine-worker-row.js; Build 10 H3: the For me tile) in a real browser against the real server,
 // in a scheme of its own, with a worker that says what the real one says (test/worker-join.test.ts runs that one).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { bootServer, ok, type Booted } from './helpers.ts';
 import { until } from './wait.ts';
@@ -119,13 +118,12 @@ test('a redraw keeps a half-typed upload cap and its focus, and waits while a dr
   await holds('the open dropdown is not redrawn', () => page.eval('document.contains(window.sel)'), { ms: 800 });
   await page.eval(`window.sel.value = 'hours'; window.sel.dispatchEvent(new Event('change'))`);
   await wait('the redraw after a pick', `!document.contains(window.sel)`);
+  // Two roles' caps editors open at once: no id repeats, and CI's disk field has the id the disk warning's button looks up (#2693).
+  ok(await srv.call(`/api/machines/${id}/roles`, { role: 'ci', on: true, projects: [projectId] }, 'PATCH'));
+  await wait('both change links', `document.querySelectorAll('#machine-list .role-caps button').length >= 2`);
+  await page.eval(`(() => { document.querySelector('#machine-list .mcard-manners').open = true; document.querySelectorAll('#machine-list .role-caps button').forEach((b) => b.click()); })()`);
+  await wait('the CI disk field', `!!document.getElementById('role-cap-${id}-ci-disk_gb') && !!document.getElementById('role-cap-${id}-turns-disk_gb')`);
   assert.equal(await page.eval(`document.querySelectorAll('#machine-list [id]').length === new Set([...document.querySelectorAll('#machine-list [id]')].map((e) => e.id)).size`), true);
-});
-
-test('no id repeats on a card with two caps editors open: each cap id carries its role (#2693)', () => {
-  const src = readFileSync(new URL('../public/machine-role-cards.js', import.meta.url), 'utf8');
-  assert.match(src, /id: `role-cap-\$\{m\.id\}-\$\{r\.role\}-\$\{k\}`/);
-  assert.match(readFileSync(new URL('../public/machine-card.js', import.meta.url), 'utf8'), /role-cap-\$\{c\.id\}-ci-disk_gb/);
 });
 
 test('connected, it asks for the sign-ins that are missing and shows the ones that are there', { skip }, async () => {
@@ -151,16 +149,6 @@ test("a sign-in it couldn't read says why, in the row and the chips, in place of
   assert.doesNotMatch(text, /checking/);
   assert.doesNotMatch(text, /\.\./);
   assert.match(await cardText(), /Can't read its sign-ins/);
-  const dir = process.env.SHOTS_DIR;
-  if (dir) {
-    const { writeFileSync } = await import('node:fs');
-    for (const w of [1200, 390]) {
-      await page.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 600 });
-      await page.eval(`${worker()}.scrollIntoView()`);
-      const shot = (await page.send('Page.captureScreenshot', {})) as { data: string };
-      writeFileSync(`${dir}/signin-why-${w}.png`, Buffer.from(shot.data, 'base64'));
-    }
-  }
   says.signedIn = says.github = true;
   says.why = null;
 });

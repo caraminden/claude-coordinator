@@ -37,12 +37,3 @@ export function unaccept(store: Pick<Store, 'getSetting' | 'setSetting' | 'delet
   if (Object.keys(rest).length) store.setSetting(KEY + projectId, rest);
   else store.deleteSetting(KEY + projectId);
 }
-
-/** The one-off: Cara's 2026-12-01 decision on Peek Auras' `test` (one job again, ~9-14 threads), marked once at the top of its range. An undo isn't redone. */
-export function seedPeekTest(store: Pick<Store, 'getSetting' | 'setSetting' | 'listProjects'>, now: number): void {
-  if (store.getSetting<boolean>(`${KEY}seeded-peek-test`)) return;
-  const peek = store.listProjects().find((p) => p.name === 'Peek Auras');
-  if (!peek) return;
-  accept(store, peek.id, 'test', 14, 'Cara', 'only worth doing if we can make the overall (including waits) faster ... if we really cant, then we can go back', now);
-  store.setSetting(`${KEY}seeded-peek-test`, true);
-}

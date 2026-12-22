@@ -210,27 +210,15 @@ test("a file server's env names are typed in its form, saved with the command, a
   await wait('its Edit link', `[...${row}.querySelectorAll('.machine-server button')].some((b) => b.textContent === 'Edit')`);
   await page.eval(`[...${row}.querySelectorAll('.machine-server button')].find((b) => b.textContent === 'Edit').click()`);
   await wait('the form', `!!${row}.querySelector('input[id$="-server-env"]')`);
-  const shot = async (name: string) => {
-    if (process.env.SHOTS_2628) {
-      await page.eval(`document.getElementById('splash')?.remove()`);
-      const r = await page.eval<{ x: number; y: number; width: number; height: number }>(
-        `(() => { const e = ${row}.querySelector('.machine-server, .machine-task-form'); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + scrollX, y: b.y + scrollY, width: b.width, height: b.height }; })()`,
-      );
-      writeFileSync(join(process.env.SHOTS_2628, name), Buffer.from((await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { ...r, scale: 1 } })).data, 'base64'));
-    }
-  };
-  await page.eval(`${row}.querySelector('.machine-task-form').scrollIntoView()`);
   const typed = `(() => { const i = ${row}.querySelector('input[id$="-server-env"]'); i.value = 'GODOT_TOKEN, API_KEY'; i.dispatchEvent(new Event('input')); })()`;
   await page.eval(typed);
-  await shot('env-form.png');
   await page.eval(`[...${row}.querySelectorAll('.machine-task-form button')].find((b) => b.textContent === 'Save server').click()`);
   await wait('the row to say what it needs', `${row}.querySelector('.machine-server')?.textContent.includes('Needs GODOT_TOKEN, API_KEY')`);
-  await shot('env-row.png');
   await until('the file to hold the names', async () => JSON.stringify(JSON.parse(readFileSync(config, 'utf8')).servers.own.env) === '["GODOT_TOKEN","API_KEY"]');
   // A value typed by mistake stays on the page: nothing is sent or written.
   await page.eval(`[...${row}.querySelectorAll('.machine-server button')].find((b) => b.textContent === 'Edit').click()`);
   await wait('the form again', `${row}.querySelector('input[id$="-server-env"]')?.value === 'GODOT_TOKEN, API_KEY'`);
   await page.eval(`(() => { const i = ${row}.querySelector('input[id$="-server-env"]'); i.value = 'TOKEN=sk-secret'; i.dispatchEvent(new Event('input')); [...${row}.querySelectorAll('.machine-task-form button')].find((b) => b.textContent === 'Save server').click(); })()`);
-  await new Promise((r) => setTimeout(r, 500));
+  await wait('the refusal', `document.body.textContent.includes("isn't a variable name")`);
   assert.doesNotMatch(readFileSync(config, 'utf8'), /sk-secret/);
 });

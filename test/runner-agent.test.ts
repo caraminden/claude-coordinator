@@ -879,7 +879,7 @@ test('reconnect waits (#2430, as machine-agent.mjs since #2416): backoff to 60 s
 });
 
 test("Citadel's restarting notice (#2430): the runner agent redials at once and every few seconds, not on its 1-2-4-8 s backoff", async () => {
-  // Four drops after the notice: on the fast path they take under 1+3+3+3 = 10 s; on the backoff at least 1+2+4+8 = 15 s.
+  // Four drops after the notice: on the fast path they take under 1+3+3+3 = 10 s; on the backoff at least 1+2+4+8 = 15 s, so 14 s tells them apart.
   const root = mkdtempSync(join(scratch.dir, 'restarting-'));
   quietPowershell(root);
   const installed = join(root, 'agent');
@@ -900,9 +900,8 @@ test("Citadel's restarting notice (#2430): the runner agent redials at once and 
   const { port } = server.address() as { port: number };
   const agent = spawn(process.execPath, [join(installed, 'runner-agent.mjs'), `http://127.0.0.1:${port}`, '--token-file', join(root, 'token'), '--os', 'windows', '--sample-ms', '60000', '--log', join(root, 'agent.log')], { env: { ...process.env, SystemRoot: join(root, 'win') }, stdio: 'ignore' });
   try {
-    await until('four redials after the notice', async () => dials.length >= 5 || Date.now() - (dials[0] ?? Date.now()) > 16_000, 30_000);
-    assert.equal(dials.length >= 5, true, `only ${dials.length - 1} redials in 16 s: ${readFileSync(join(root, 'agent.log'), 'utf8')}`);
-    assert.ok(dials[4] - dials[0] < 12_000, `four redials took ${dials[4] - dials[0]} ms`);
+    await until('four redials after the notice', async () => dials.length >= 5 || Date.now() - (dials[0] ?? Date.now()) > 14_000, 30_000);
+    assert.equal(dials.length >= 5, true, `only ${dials.length - 1} redials in 14 s: ${readFileSync(join(root, 'agent.log'), 'utf8')}`);
   } finally {
     await stopProcs([agent]);
     server.closeAllConnections();

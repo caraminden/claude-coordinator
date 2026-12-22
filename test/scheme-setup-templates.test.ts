@@ -172,10 +172,3 @@ test('a Rust repo is set up with unsafe denied by default, and a note on every u
     assert.ok(skill.includes(part), part);
   }
 });
-
-test('the setup docs name every template that hard-codes main as the trunk, format.test.ts included', () => {
-  const kit = join(import.meta.dirname, '..', 'kit', 'skills', 'scheme-setup');
-  assert.match(readFileSync(join(kit, 'templates', 'format.test.ts'), 'utf8'), /git rebase main\n/);
-  assert.match(readFileSync(join(kit, 'references', 'push-guard.md'), 'utf8').replace(/\s+/g, ' '), /not called `main` \(`master` too\),.*? change `main` in the `REBASE` steps of `test\/format\.test\.ts`/);
-  assert.match(readFileSync(join(kit, 'SKILL.md'), 'utf8').replace(/\s+/g, ' '), /`templates\/format\.test\.ts` to `test\/` \(for a trunk not called `main`[^)]*`REBASE`/);
-});

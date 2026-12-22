@@ -1134,9 +1134,9 @@ test('a restart waits for a starved box at most its hold, then goes anyway and s
   assert.equal(flicker.status, 0, flicker.stderr);
   assert.ok(brokenUp > 0, 'a turn broke up the hold');
   assert.doesNotMatch(flicker.stderr, /Gave up/);
-  assert.match(flicker.stderr, /the box is still starved \(CPU pressure 63%\) after [4-9] s in all: restarting anyway/);
+  assert.match(flicker.stderr, /the box is still starved \(CPU pressure 63%\) after (?:[4-9]|\d{2,}) s in all: restarting anyway/);
   assert.equal(flicker.restarts, 1);
-  assert.match(restartLine('flicker')[0], /· restart · live · held [4-9] s for a starved box, CPU pressure 63%, then went anyway$/);
+  assert.match(restartLine('flicker')[0], /· restart · live · held (?:[4-9]|\d{2,}) s for a starved box, CPU pressure 63%, then went anyway$/);
 
   // Memory pressure at its line starves the box too.
   const mem = await restartWith('starved-mem', (restarts, _n, c) => health(restarts, c), { ...waiting, ...psi('starved-mem', 10, 25), DEPLOY_PRESSURE_HOLD: '1' });

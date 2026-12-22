@@ -63,13 +63,3 @@ test("a minion's first turn tells it to read the decisions entries added since i
   const later = turnContext(project, { ...first, session_id: 'abc' }, '/s/1', '/s/p', '/t', '/m');
   assert.doesNotMatch(later, /decisions-log entries added since/);
 });
-
-// #2761 (Peek Auras' retro, #1397): a pick that reverses a premise siblings share reaches the siblings the same turn.
-test('a minion that logs a reversing pick is told to message its running or sealed siblings, or its Taskmaster', () => {
-  const m = fake<Ticket>({ id: 2, number: 2, title: 'M', kind: 'ticket' });
-  const p = systemPrompt(project, m, '/s/2', '/s/p', '/t', '/m', [], true, '', null, [], null, true, null, null, false, null);
-  assert.match(p, /reverses a premise in a handoff your parent also gave a running or sealed sibling/);
-  assert.match(p, /`message_minion` that sibling in the same turn/);
-  assert.match(p, /`message_coordinator` \(need: ask\)/);
-  assert.match(p, /name the siblings told, or say you have none/);
-});

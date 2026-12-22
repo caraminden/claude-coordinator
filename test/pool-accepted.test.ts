@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { accept, acceptedOf, seedPeekTest, stillOk, unaccept } from '../src/pool-accepted.ts';
+import { accept, acceptedOf, stillOk, unaccept } from '../src/pool-accepted.ts';
 
 // A job accepted over its line on purpose (#2602). Peek Auras (scheme 3) is the case; a second scheme (7) shows the marks are per scheme.
 const memory = () => {
@@ -32,17 +32,6 @@ test('a mark holds up to 1.5 times the accepted size, is per scheme, and Undo cl
   unaccept(s, 3, 'test');
   assert.deepEqual(acceptedOf(s, 3), {});
   assert.equal(s.kept.size, 0);
-});
-
-test("Peek Auras' test is marked once from Cara's quote, and an Undo is not redone", () => {
-  const s = memory();
-  seedPeekTest(s, 5);
-  assert.equal(acceptedOf(s, 3).test.size, 14);
-  assert.match(acceptedOf(s, 3).test.why!, /only worth doing if we can make the overall/);
-  assert.deepEqual(acceptedOf(s, 7), {});
-  unaccept(s, 3, 'test');
-  seedPeekTest(s, 6);
-  assert.deepEqual(acceptedOf(s, 3), {}, 'seeded once');
 });
 
 test("ci_accept_oversize is on a Taskmaster's tool list and not a minion's", () => {

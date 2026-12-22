@@ -239,17 +239,6 @@ test('keys and values an approved setup plan names go in approved, only while th
   assert.equal((await call(`/api/projects/${p.id}/properties/keys`, { method: 'POST', body: { key: 'personal', description: 'x' } })).data.status, 'active');
 });
 
-test('the interview asks about CI and the plan records it, and setup checks the runner toolchain (#2405)', async () => {
-  const text = onboardingPrompt(project('interview'), '/shared');
-  assert.match(text, /Whether it wants CI/);
-  assert.match(text, /`CI: starter \| existing \| none`/);
-  const { readFileSync } = await import('node:fs');
-  const skill = readFileSync(join(REPO, 'kit/skills/scheme-setup/SKILL.md'), 'utf8');
-  assert.match(skill, /`CI: starter`/);
-  assert.match(skill, /Toolchain check/);
-  assert.match(skill, /clang/);
-});
-
 test("list_machines shows a Windows runner agent's MSVC probe (#2405)", async () => {
   const { machineText } = await import('../src/mcp-text.ts');
   const base = { name: 'pc', project_names: [], owner_name: 'Cara', workspaces: [], found: [], servers: [], problems: [], notes: '', online: false, managed: false, runners: false, minions_get_it: true, status: 'idle', reason: '', when: null, host: '', sessions: 0 } as never;

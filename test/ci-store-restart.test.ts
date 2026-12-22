@@ -31,10 +31,10 @@ const store = (drop: number, status: number) => {
   return { s, seen };
 };
 
-const run = async (script: string, args: readonly string[], storeUrl: string, dir = DIR) => {
+const run = async (script: string, args: readonly string[], storeUrl: string) => {
   const gh = ghPort;
   return new Promise<{ status: number | null; stdout: string }>((done) => {
-    const p = spawn('bash', [join(dir, script), ...args], {
+    const p = spawn('bash', [join(DIR, script), ...args], {
       cwd: root,
       env: { PATH: process.env.PATH!, RUNNER_TEMP: root, CITADEL_STORE_URL: storeUrl, CI_UPLOAD_WAIT: '1', CI_DOWNLOAD_WAIT: '1', ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${gh}/t?v=2`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 's' },
     });
@@ -49,54 +49,48 @@ const SCRIPTS = [
   ['ci-download.sh', ['--list'], 200],
   ['ci-numbers.sh', ['x=1ms'], 201],
 ] as const;
-const COPIES = [
-  { where: 'kit', dir: DIR },
-  { where: 'tools', dir: join(REPO, 'tools') },
-];
 
 // Kit sync skips the repo holding the templates, so Citadel's own copies take a kit fix only by hand: they stay the kit's, byte for byte.
-// ci-upload.sh and ci-numbers.sh are the two Citadel's workflows run (desktop.yml, tests.yml); a deleted one would skip its runs below.
+// ci-upload.sh and ci-numbers.sh are the two Citadel's workflows run (desktop.yml, tests.yml); the byte check is why the runs below use the kit's only.
 test("Citadel's own ci-store copies in tools/ are the kit's, byte for byte", () => {
   for (const name of ['ci-upload.sh', 'ci-numbers.sh']) assert.ok(existsSync(join(REPO, 'tools', name)), `tools/${name}`);
   for (const [name] of SCRIPTS) if (existsSync(join(REPO, 'tools', name))) assert.equal(readFileSync(join(REPO, 'tools', name), 'utf8'), readFileSync(join(DIR, name), 'utf8'), `tools/${name} differs from the kit's`);
 });
 
-for (const { where, dir } of COPIES)
-  for (const [name, args, ok] of SCRIPTS) {
-    if (!existsSync(join(dir, name))) continue;
-    const script = `${where}/${name}`;
-    test(`${script} tries again after the store drops its connection, then succeeds`, async () => {
-      const { s, seen } = store(2, ok);
-      const port = await listen(s);
-      const r = await run(name, args, `http://127.0.0.1:${port}`, dir);
-      s.close();
-      assert.equal(r.status, 0, r.stdout);
-      assert.doesNotMatch(r.stdout, /::(error|warning)::/);
-      assert.equal(seen.n, 3);
-    });
+for (const [name, args, ok] of SCRIPTS) {
+  const script = `kit/${name}`;
+  test(`${script} tries again after the store drops its connection, then succeeds`, async () => {
+    const { s, seen } = store(2, ok);
+    const port = await listen(s);
+    const r = await run(name, args, `http://127.0.0.1:${port}`);
+    s.close();
+    assert.equal(r.status, 0, r.stdout);
+    assert.doesNotMatch(r.stdout, /::(error|warning)::/);
+    assert.equal(seen.n, 3);
+  });
 
-    test(`${script} tries again while nothing listens (a restart), then succeeds`, async () => {
-      // A port below the ephemeral range (32768+), so no other copy's listen(0) can be handed it while it is free.
-      let port = 0;
-      for (;;) {
-        const probe = createServer();
-        port = 20000 + Math.floor(Math.random() * 10000);
-        const got = await listen(probe, port).catch(() => 0);
-        if (got) {
-          await new Promise((r) => probe.close(r));
-          break;
-        }
+  test(`${script} tries again while nothing listens (a restart), then succeeds`, async () => {
+    // A port below the ephemeral range (32768+), so no other copy's listen(0) can be handed it while it is free.
+    let port = 0;
+    for (;;) {
+      const probe = createServer();
+      port = 20000 + Math.floor(Math.random() * 10000);
+      const got = await listen(probe, port).catch(() => 0);
+      if (got) {
+        await new Promise((r) => probe.close(r));
+        break;
       }
-      const { s, seen } = store(0, ok);
-      const opens = setTimeout(() => void listen(s, port), 1500);
-      const r = await run(name, args, `http://127.0.0.1:${port}`, dir);
-      clearTimeout(opens);
-      s.close();
-      assert.equal(r.status, 0, r.stdout);
-      assert.doesNotMatch(r.stdout, /::(error|warning)::/);
-      assert.ok(seen.n >= 1);
-    });
-  }
+    }
+    const { s, seen } = store(0, ok);
+    const opens = setTimeout(() => void listen(s, port), 1500);
+    const r = await run(name, args, `http://127.0.0.1:${port}`);
+    clearTimeout(opens);
+    s.close();
+    assert.equal(r.status, 0, r.stdout);
+    assert.doesNotMatch(r.stdout, /::(error|warning)::/);
+    assert.ok(seen.n >= 1);
+  });
+}
 
 test('a refused upload (4xx) is not tried again', async () => {
   const { s, seen } = store(0, 403);

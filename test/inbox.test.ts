@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -454,7 +454,7 @@ test('recentCards reads each card row once, and a card changed or deleted after 
   assert.deepEqual(ids(), ['p-1', 'q-2', 'a-1'], "a deleted minion's cards go, and a new card on a deleted one's id is read fresh");
 });
 
-test("lastMessageId is the chat's newest user_message, or undefined when it has none (#2862)", () => {
+test("lastEventOf is the chat's newest event of a kind, or undefined when it has none (#2862)", () => {
   const store = new Store(join(root, 'last-message.sqlite'));
   store.typedHandlesUpTo = 0;
   const p = store.createProject('Citadel', null).id;
@@ -462,12 +462,25 @@ test("lastMessageId is the chat's newest user_message, or undefined when it has 
   const t = minion('t');
   const other = minion('other');
   store.addEvent(t, 'claude', { type: 'assistant' });
-  assert.equal(store.lastMessageId(t), undefined);
+  assert.equal(store.lastEventOf(t, 'user_message'), undefined);
   store.addEvent(t, 'user_message', { text: 'first' });
   const newest = store.addEvent(t, 'user_message', { text: 'second' });
   store.addEvent(t, 'claude', { type: 'assistant' });
   store.addEvent(other, 'user_message', { text: "another chat's" });
-  assert.equal(store.lastMessageId(t), newest.id);
+  assert.equal(store.lastEventOf(t, 'user_message')?.id, newest.id);
+});
+
+// #2862: a CI alert read a Taskmaster's every message to keep the last one's id, and held the server 5 s.
+test("no code reads all of a chat's events of a kind for the newest one: lastEventOf reads one row (#2862)", () => {
+  const repo = join(import.meta.dirname, '..');
+  const files = [
+    'server.ts',
+    ...readdirSync(join(repo, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts'))
+      .map((f) => join('src', f)),
+  ];
+  const whole = files.filter((f) => /eventsOfKinds\([^;]*?\]\)\s*\.at\(-1\)/.test(readFileSync(join(repo, f), 'utf8')));
+  assert.deepEqual(whole, []);
 });
 
 test('eventsOfKinds reads only those kinds, after an id, oldest first (#759)', () => {

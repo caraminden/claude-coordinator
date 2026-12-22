@@ -425,6 +425,9 @@ export function turnEnv(from: NodeJS.ProcessEnv): Record<string, string> {
   // Claude Code's date line is in the turn's own zone. On the server's UTC it flips at 4 PM PST, in the middle of keepalive
   // hours, and the flip changes the cached prefix. Pacific flips at midnight (#862, Cara 2026-11-17). The server's clock stays UTC.
   env.TZ = TURN_TZ;
+  // Citadel moves sessions between logins, and `claude -p` since 2.1.341 stops instead of resuming one that last ran on
+  // another account or key (#2789). Older versions ignore it; the --allow-account-switch flag they would refuse.
+  env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '1';
   return env;
 }
 /**

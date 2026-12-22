@@ -355,6 +355,7 @@ test("a turn has only the contraption's MCP and no built-in tools, settings, CLA
   for (const k of ['COORDINATOR_TOKEN', 'SESSION_SECRET', 'SSH_AUTH_SOCK']) assert.equal(run.env[k], undefined, k);
   assert.equal(run.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1');
   assert.equal(run.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  assert.equal(run.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, '1', 'a session from another login still resumes (#2789)');
 
   // The reply: start, streamed text (each piece once), the tool call and whether it worked, compaction, end.
   const start = evs[0];
@@ -808,6 +809,7 @@ test("a container turn runs in the person's own container, on their own sign-in,
   assert.deepEqual(call.slice(0, 4), ['exec', '-i', '-w', join(homedir(), '.citadel', 'contraption-scratch', 'mandate')]);
   const envs = call.filter((_: string, i: number) => call[i - 1] === '-e');
   assert.ok(envs.includes(`CLAUDE_CONFIG_DIR=${join(vol, '.claude')}`));
+  assert.ok(envs.includes('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1'), 'in the container too (#2789)');
   assert.ok(!envs.some((e: string) => e.startsWith('ANTHROPIC_API_KEY=')), "never the server's login");
   assert.ok(!envs.some((e: string) => e.startsWith('COORDINATOR_')));
   assert.ok(call.includes('citadel-claude-t-2'));

@@ -263,6 +263,10 @@ test('every kind of turn is launched with exactly what the snapshot says', async
   const want = JSON.parse(readFileSync(file, 'utf8'));
   assert.deepEqual(Object.keys(got), Object.keys(want));
   for (const name of Object.keys(want)) assert.deepEqual(got[name], want[name], name);
+  // Host and container, minion and Taskmaster: a session that last ran on another login still resumes (#2789).
+  for (const [name, l] of Object.entries(got as Record<string, Launched & { launched: boolean }>)) {
+    if (l.launched) assert.equal(l.spec.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, '1', name);
+  }
 });
 
 test("a Taskmaster's auto-memory is the scheme's until its notes are split, then its own, and a minion loads the scheme's, in a scheme that isn't Citadel (#2652)", async () => {

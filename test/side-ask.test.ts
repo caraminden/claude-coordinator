@@ -43,7 +43,7 @@ require('node:readline').createInterface({ input: process.stdin }).once('line', 
   const write = tryTool({ tool_name: 'Write', tool_input: { file_path: join(process.cwd(), 'x'), content: 'x' } });
   const rm = tryTool({ tool_name: 'Bash', tool_input: { command: 'rm -rf ' + process.cwd() } });
   const read = tryTool({ tool_name: 'Bash', tool_input: { command: 'git log --oneline -3' } });
-  appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ resume, fork, prompt, hooks, write, rm, read }) + '\\n');
+  appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ resume, fork, dialogOff: process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, prompt, hooks, write, rm, read }) + '\\n');
   if (resume && !existsSync(join(dir, resume + '.jsonl'))) {
     console.log(JSON.stringify({ type: 'result', is_error: true, result: 'No conversation found with session ID: ' + resume }));
     process.exit(1);
@@ -122,6 +122,7 @@ test("a side question leaves the minion's session, history and next turn untouch
   const fork = runs().at(-1);
   assert.equal(fork.resume, m.session);
   assert.equal(fork.fork, true, "the minion's session is forked, never resumed");
+  assert.equal(fork.dialogOff, '1', 'the asker may be on another login than the session (#2789)');
   assert.match(fork.prompt, /\[Josh\]: .*side question.*what is going on\?/s);
 
   assert.equal(store.getTicket(m.id)!.session_id, m.session);

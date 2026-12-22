@@ -32,8 +32,8 @@ Anthropic's model-choice page advises Fable only if Opus still falls short at xh
   when a person asks; max never. The security and risk reviews of a high-risk change stay on the Fable row, and so do the
   finding-checker and a build's final review: another minion tests Opus 5.6 against Fable there first.
   **Update, same day (#2767):** the finding-checker moved to Opus 5.6 medium on that test's result, and a build's final
-  review to Opus 5.6 high on Cara's pick, "Switch it to Opus now", knowing no diff that size was tested. To switch back:
-  the row in `kit/skills/subagents/SKILL.md`, step 5 in `kit/skills/cabal/SKILL.md` and the build text in `src/prompts.ts`.
+  review to Opus 5.6 high on Cara's pick, "Switch it to Opus now", knowing no diff that size was tested. To switch the
+  final review back, revert #2767's commit "a build's final review runs on Opus 5.6 high, not Fable".
 - **Sonnet 5.6 is the Sonnet pick**: the known-shape and read-only rows, the chore and bug type defaults, the ladder, the
   kit's schedule templates, the server's own starts, and Grunts asked for `sonnet` (Claude Code 2.1.347 answers that alias
   as 5.5, so every turn gets `ANTHROPIC_DEFAULT_SONNET_MODEL`). Counting Grunts in "Switch now" is our reading of her pick.

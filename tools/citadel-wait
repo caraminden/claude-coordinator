@@ -97,7 +97,8 @@ until done_yet; do
   if [ -n "$asks" ] && [ "$SECONDS" -ge "$next" ]; then
     again=$("$job" --handover "$kind" "$arg" "$SECONDS" $$)
     case $? in
-      75) exit 75 ;;
+      75) [ -z "$cw_error" ] || say "but its test's last error was: $cw_error; if the test is wrong, fix it and wait again before you end the turn"
+        exit 75 ;;
       0) [[ $again =~ ^[0-9]+$ ]] && next=$((SECONDS + again)) || asks= ;;
       *) asks= ;; # it stays here, as ever
     esac

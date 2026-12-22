@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -196,4 +196,25 @@ test('cmd: an error is said though the test leaves a process running that holds 
   await l.finish();
   assert.equal(r.code, 124);
   assert.match(notices(r.err)[0], /no such table$/);
+});
+
+test('cmd: a wait handed over to the server repeats the error', async () => {
+  const dir = join(root, 'handover');
+  mkdirSync(dir);
+  copyFileSync(bin, join(dir, 'citadel-wait'));
+  writeFileSync(join(dir, 'citadel-job'), '#!/bin/sh\nexit 75\n', { mode: 0o755 });
+  const handed = (cmd: string) =>
+    new Promise<{ code: number | null; err: string }>((r) => {
+      const child = spawn(join(dir, 'citadel-wait'), ['cmd', cmd], {
+        env: { ...process.env, CLAUDE_PID: '1', COORDINATOR_TOKEN: 'x', CITADEL_WAIT_HANDOVER: '', CITADEL_WAIT_SECONDS: '300' },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let err = '';
+      child.stderr.on('data', (b) => (err += b));
+      child.on('close', (code) => r({ code, err }));
+    });
+  const [broken, quiet] = await Promise.all([handed('echo "no such column: x" >&2; false'), handed('false')]);
+  assert.equal(broken.code, 75);
+  assert.match(broken.err, /last error was: no such column: x; if the test is wrong, fix it/);
+  assert.deepEqual(quiet, { code: 75, err: '' });
 });

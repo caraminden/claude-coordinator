@@ -5,7 +5,7 @@ import type { Ticket } from '../src/db.ts';
 import { type App, HttpError } from '../src/http.ts';
 
 // The checks on a question card, called with no server (#2875). Only an image or a start reads these.
-const app = { dataDir: '/nowhere', sharedDir: () => '/nowhere/shared' } as App;
+const app = { dataDir: '/nowhere', sharedDir: () => '/nowhere/shared' } as Partial<App> as App;
 const ticket = { id: 1, project_id: 1, cwd: '/nowhere/work' } as Ticket;
 const ok = [{ label: 'Tabs', recommended: true }, { label: 'List' }];
 const card = (options: unknown, more: object = {}) => [{ question: 'Which?', options, ...more }];

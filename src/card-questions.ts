@@ -30,7 +30,7 @@ interface CardOption {
   start?: CardStart;
 }
 /** A question card's question as stored. */
-interface CardQuestion {
+export interface CardQuestion {
   question: string;
   header?: string;
   multiSelect: boolean;

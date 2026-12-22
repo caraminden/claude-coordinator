@@ -1,6 +1,6 @@
 ---
 name: post-mortem
-description: 'What went wrong with a minion, ship, chat or thing it made, and how to stop it happening again: a timeline, a cause class and one fix on a card. Use for "what happened to #N", "what went wrong with X", "why so long", "stop that from happening again". A live bug is citadel:bug-fixing.'
+description: 'What went wrong with a minion, ship, chat or thing it made, and how to stop it happening again: a timeline, a cause class and one fix. Use for "what happened to #N", "what went wrong with X", "why so long", "stop that from happening again". A live bug is citadel:bug-fixing.'
 ---
 
 A person asks what went wrong. The answer they can act on has three parts: a **timeline** (what
@@ -89,7 +89,8 @@ Reply with:
   form, so cases can be counted across schemes;
 - the fix, and the twin or the past fix it replaces, if any.
 
-When there is a fix to build, one `ask_question` card, written for someone who didn't follow the case: the cause in one
+A fix that is a small low-risk bug gets no card (Citadel-wide card rule): write its handoff and start it as
+below, and name it in your reply. For any other fix, one `ask_question` card, written for someone who didn't follow the case: the cause in one
 plain sentence, the fix in one, and three options: **Build it** (recommended), **Not now**, and
 **The cause is wrong** (its description asks what they saw). On Build it, write a handoff in the
 shared folder's `handoffs/` (why, with the timeline's evidence; the fix; done when the turn point

@@ -19,7 +19,7 @@ const TEXTS = APP_TEXT_BUDGET + SCHEME_TEXT_BUDGET;
 const BUDGET = {
   minion:
     TEXTS +
-    13_813 +
+    13_963 /* +150 on 2026-12-22 for the small-bug exception to the handoff card, send it need: start (#2861; Cara, 2026-12-22, "they should just get fixed automatically") */ +
     400 /* +400 on 2026-12-21 for the reversing-pick line, tell running or sealed siblings (#2761, Peek Auras retro #1397); +100 on 2026-12-03 for the memory line, a durable fact for the scheme goes in the minions' notes (#2652; Cara, 2026-12-03, "separated out minion and taskmaster memories"); +200 on 2026-11-29 for the need line, a minion moving its next turns to where its command or folder is (machine needs N2, #2479; Cara, 2026-11-29); +200 on 2026-11-29 for the citadel-shot line, marked shots for click steps (#2449; Cara, 2026-11-29); +40 on 2026-11-25 for a whole /host/<name> in the tripwire line (#2070, Build 7 T8); +160 on 2026-11-25 for citadel-job and a wait the server takes over (#1890); +250 on 2026-11-22 for the callers-and-twins and no-multi-file-dump lines (#1644);  -1,096 on 2026-11-22: the citadel-heavy line moved to the kit's heavy-nudge hook (#1577); +450 on 2026-11-19 for the done-lines rule (#1115); +50 for the citadel-where line (#1122, Build 5); -1,750 on 2026-11-22: seven lines moved to their homes (#1574) */,
   taskmaster:
     TEXTS +

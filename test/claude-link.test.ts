@@ -2,11 +2,13 @@
 // and when the sign-in ends while waiting for their code (#468 S02-7, S02-8). A fake `podman` on PATH
 // stands in for `podman exec … claude auth login`; how it behaves is the FAKE_PODMAN env var.
 import assert from 'node:assert/strict';
+import fsPromises from 'node:fs/promises';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { after, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { accountUsageKey, API_ACCOUNT, pickAccount } from '../src/account-pick.ts';
 import { API_TURN_HOLD_USD, ClaudeLink, type ClaudeAccount } from '../src/claude-link.ts';
 import { setAiUse } from '../src/ai-use.ts';
@@ -36,6 +38,10 @@ if (mode === 'link-then-wait') {
 if (mode === 'link-then-exit') {
   console.log('Open https://claude.ai/oauth/authorize?x=1 to sign in');
   setTimeout(() => process.exit(0), 100);
+}
+if (mode === 'link-then-code') {
+  console.log('Open https://claude.ai/oauth/authorize?x=1 to sign in');
+  process.stdin.once('data', () => process.exit(0));
 }
 `,
 );
@@ -316,6 +322,7 @@ test('two account folders signed in to one Claude organization say so; one email
   mkdirSync(two, { recursive: true });
   const signIn = (dir: string, org: string) => writeFileSync(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'cara@x', accountUuid: 'u1', organizationUuid: org } }));
   process.env.CLAUDE_CONFIG_DIR = one;
+  link.accountReadMs = 50; // a sign-in made outside Citadel shows within this age (#2801)
   try {
     store.setSetting(`claude_accounts:${user.id}`, { accounts: [acct(1), acct(2, { email: 'cara@x' })], inUse: 1 });
     signIn(one, 'org-a');
@@ -361,6 +368,61 @@ test("an account's plan size comes from its .claude.json's rate-limit tier, kept
   assert.deepEqual(sizes(), [20, 5], 'cleared: back to what Claude reports');
   assert.throws(() => link.setSize(uid, 2, 7), /plan size/);
   assert.throws(() => link.setSize(uid, 3, 5), /isn't linked/);
+});
+
+/** Counts reads of .claude.json files while `run` runs. */
+async function readsDuring(run: () => Promise<void>): Promise<number> {
+  const real = fsPromises.readFile;
+  let reads = 0;
+  const spy = mock.method(fsPromises, 'readFile', (...args: Parameters<typeof real>) => {
+    if (String(args[0]).endsWith('.claude.json')) reads++;
+    return real(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    await run();
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+  return reads;
+}
+
+test('many lookups of one account read its .claude.json once, until that read is accountReadMs old (#2801)', async () => {
+  const { link, uid } = linkedPerson([acct(1)]);
+  const dir = link.configDir(uid, 1)!;
+  mkdirSync(dir, { recursive: true });
+  const tier = (t: string) => writeFileSync(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: 'o', organizationRateLimitTier: t } }));
+  const size = () => link.accountList(uid)?.accounts[0].size;
+  tier('default_claude_max_5x');
+  const reads = await readsDuring(async () => {
+    for (let i = 0; i < 50; i++) link.accountList(uid);
+    await until('the first read', () => size() === 5);
+    for (let i = 0; i < 50; i++) link.accountList(uid);
+  });
+  assert.equal(reads, 1);
+  tier('default_claude_max_20x');
+  link.accountReadMs = 0;
+  await until('an aged read is read again', () => size() === 20);
+});
+
+test('a sign-in through Citadel shows the new organization and size at once, not after accountReadMs (#2801)', async () => {
+  const run: RunCmd = async () => ({ code: 0, stdout: JSON.stringify({ loggedIn: true, email: 'new@x' }), stderr: '' });
+  const { link, uid } = linkedPerson([acct(1)], 1, run);
+  const dir = link.configDir(uid, 1)!;
+  mkdirSync(dir, { recursive: true });
+  const signIn = (t: string) => writeFileSync(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: t, organizationRateLimitTier: t } }));
+  const size = () => link.accountList(uid)?.accounts[0].size;
+  link.accountReadMs = 3_600_000;
+  signIn('default_claude_max_5x');
+  await until('the old size', () => size() === 5);
+  process.env.FAKE_PODMAN = 'link-then-code';
+  link.ensure = async () => {};
+  await link.link(uid, 1);
+  await until('the sign-in link', () => link.status(uid).state === 'waiting for code');
+  signIn('default_claude_max_20x');
+  await link.code(uid, 'abc');
+  await until('the new size', () => size() === 20);
 });
 
 // Cancel never removes a linked account (#1856). The tests go through the route, as the page does: a DELETE is Cancel's

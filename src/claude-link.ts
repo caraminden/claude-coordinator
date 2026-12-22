@@ -638,39 +638,51 @@ export class ClaudeLink {
     };
   }
 
-  /** Each folder's Claude organization and plan size as last read, by its .claude.json path (orgOf). */
-  private orgs = new Map<string, { org: string | null; size: number | null }>();
+  /** Each account's Claude organization and plan size as last read, and when that read started (readAccount), by `<uid>:<n>`. */
+  private orgs = new Map<string, { at: number; reading: boolean; org: string | null; size: number | null }>();
+  /** How old an account's last read may get before a lookup starts another: the parse is on the one thread, and a line of waiting minions looks up constantly (#2801). */
+  accountReadMs = 30_000;
 
   /**
    * What account `n`'s folder's .claude.json says (never the credentials): the Claude organization it is signed in to, and its
    * plan size from the rate-limit tier (#2486). The organization, not the email: one email can sign in to two organizations,
-   * each with its own allowance. The server has one thread (#1463), so it answers from the last read and rereads behind: the
-   * note shows a call late. A newly read size is kept on the account (sizeReported), so it holds across a restart.
+   * each with its own allowance. The server has one thread (#1463), so it answers from the last read and rereads behind, one
+   * read at a time and none until the last is accountReadMs old. code() drops the last read, so a sign-in here shows
+   * at once. A newly read size is kept on the account (sizeReported), so it holds across a restart.
    */
   private readAccount(uid: number, n: number): { org: string | null; size: number | null } {
     // The server login's own account keeps .claude.json beside its folder, unless CLAUDE_CONFIG_DIR moved it in.
     const file = this.serverLogin(uid) && n === 1 && !process.env.CLAUDE_CONFIG_DIR ? join(this.home, '.claude.json') : join(this.configDir(uid, n) ?? '', '.claude.json');
-    const last = this.orgs.get(file) ?? { org: null, size: null };
+    const key = `${uid}:${n}`;
+    const now = Date.now();
+    const last = this.orgs.get(key);
+    if (last && (last.reading || now - last.at < this.accountReadMs)) return last;
+    const entry = { at: now, reading: true, org: last?.org ?? null, size: last?.size ?? null };
+    this.orgs.set(key, entry);
     readFile(file, 'utf8')
       .then(
         (text) => {
           const o = JSON.parse(text).oauthAccount;
           return { org: o?.organizationUuid ?? null, size: planSize(o?.userRateLimitTier) ?? planSize(o?.organizationRateLimitTier) };
         },
-        () => ({ org: null, size: null }),
+        // No file yet: nothing was parsed, so the next lookup may look again at once.
+        () => ({ at: 0, org: null, size: null }),
       )
       .then(
         (read) => {
-          this.orgs.set(file, read);
+          // A sign-in since this read started (code()) dropped it: what it read is the old account.
+          if (this.orgs.get(key) !== entry) return;
+          Object.assign(entry, read);
           if (read.size !== null && this.accounts(uid)?.accounts.find((a) => a.n === n)?.sizeReported !== read.size)
             this.withAccounts(uid, (set) => {
               const a = set.accounts.find((x) => x.n === n);
               if (a) a.sizeReported = read.size!;
             });
         },
-        () => this.orgs.set(file, { org: null, size: null }),
-      );
-    return last;
+        () => void Object.assign(entry, { org: null, size: null }),
+      )
+      .finally(() => (entry.reading = false));
+    return entry;
   }
 
   private orgOf(uid: number, n: number): string | null {
@@ -1074,6 +1086,7 @@ export class ClaudeLink {
       login.child = null;
       return this.status(uid);
     }
+    this.orgs.delete(`${uid}:${login.n}`);
     const account: ClaudeAccount = { n: login.n, email: who.email, plan: who.plan, linkedAt: Date.now() };
     const set = this.accounts(uid);
     if (set) {

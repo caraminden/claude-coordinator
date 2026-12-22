@@ -127,8 +127,9 @@ rejectButton.onclick = () => optimistic({
   failure with nothing after it rolls them all back, newest first, to what the server last took. Without
   it, pin fails then unpin fails ends showing pinned: unpin's undo puts back the pin the server refused.
   One that goes through also takes the failures before it off the toast's Retry, so its Retry never
-  undoes a newer save that went through. Each `undo` still puts back what its own click saw. Not for independent things under one key (messages,
-  separate items): their failures must roll back whatever comes after.
+  undoes a newer save that went through. Each `undo` still puts back what its own click saw. Not for
+  independent things under one key (messages, separate items): their failures must roll back whatever
+  comes after.
 - **`send` must reject on failure.** `fetch` resolves on a 500, so check `res.ok` and throw.
 - **On failure:** `undo(err)`, then a danger toast (`Couldn't <label>: <error message>`) with Retry, which
   runs `apply` and `send` again. Name the item in the label, so the toast says which one failed. Failures

@@ -412,6 +412,13 @@ export class TurnEvents {
     this.d.onTurnError(ticketId, text, event.id);
   }
 
+  /** A start warning on the minion's note, which the same turn's good end leaves there (TurnState.startNote). */
+  private startNote(ticketId: number, note: string) {
+    this.d.setFailNote(ticketId, { note: note.slice(0, 60) });
+    // checkBuilt reads a file first, so its turn may be over: a patch then would save a record of no turn.
+    if (this.d.turns.has(ticketId)) this.d.saveTurn(ticketId, { startNote: true });
+  }
+
   /**
    * The runtime guard (#2351; Cara, 2026-11-28, "Check: both"): a turn that started with an MCP server its launch didn't build (the
    * keys of its mcp.json: a machine it didn't name, a server from a person's own Claude settings, a claude.ai connector) says so in the
@@ -432,7 +439,7 @@ export class TurnEvents {
     const text = `This turn started with MCP servers Citadel didn't give it: ${extra.join(', ')}. A turn should get only the machines and tools on its list; tell the Citadel Taskmaster.`;
     console.error(`Ticket ${ticketId}: ${text}`);
     const event = this.d.emit(ticketId, 'error', { text });
-    this.d.setFailNote(ticketId, { note: `Unlisted tools: ${extra.join(', ')}`.slice(0, 60) });
+    this.startNote(ticketId, `Unlisted tools: ${extra.join(', ')}`);
     this.d.onTurnError(ticketId, text, event.id);
   }
 
@@ -442,7 +449,7 @@ export class TurnEvents {
     if (!text) return;
     console.error(`Ticket ${ticketId}: ${text}`);
     const event = this.d.emit(ticketId, 'error', { text });
-    this.d.setFailNote(ticketId, { note: `Bare-mode start on Claude Code ${ev.claude_code_version}`.slice(0, 60) });
+    this.startNote(ticketId, `Bare-mode start on Claude Code ${ev.claude_code_version}`);
     this.d.onTurnError(ticketId, text, event.id);
   }
 
@@ -463,7 +470,7 @@ export class TurnEvents {
     const text = `This turn started with load errors, so some of its skills, hooks or tools are missing: ${lines.join('; ')}`.slice(0, 1500);
     console.error(`Ticket ${ticketId}: ${text}`);
     const event = this.d.emit(ticketId, 'error', { text });
-    this.d.setFailNote(ticketId, { note: `Load errors: ${lines.length} in this turn's init`.slice(0, 60) });
+    this.startNote(ticketId, `Load errors: ${lines.length} in this turn's init`);
     this.d.onTurnError(ticketId, text, event.id);
   }
 }

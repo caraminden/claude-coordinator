@@ -306,6 +306,10 @@ test('a sign-in Anthropic refuses mid-turn marks the link expired and says so', 
   r.send(id, 'Josh', 'expired');
   await until('notes(id).some((n) => /sign-in expired/.test(n))', () => notes(id).some((n) => /sign-in expired/.test(n)));
   assert.deepEqual(expired, [josh.id]);
+  // What they send before they link again is refused and dropped, so the note promises no waiting message.
+  const said = notes(id).find((n) => /sign-in expired/.test(n))!;
+  assert.doesNotMatch(said, /messages wait/);
+  assert.match(said, /Link Claude again in Settings → Your account → Claude, then send a message to carry on\.$/);
 });
 
 test('a container turn whose heartbeat stops counts as gone, whatever its pid says', () => {

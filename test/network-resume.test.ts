@@ -409,10 +409,15 @@ test("a resume whose Claude can't start keeps the held messages for the next tur
     up = true;
     await until('the refused resume', () => events(id, 'note').includes('No Claude login for this turn.'));
     assert.equal(turnsRun(), before);
+    // Nothing is left to resume it, so nothing may still say it waits: a schedule skips its slots while its last run does.
+    await until('the wait to end', () => runner.netWait(id) === null);
+    assert.equal(store.getTicket(id)!.note, null);
+    assert.equal(events(id, 'note').filter((n) => n === 'No Claude login for this turn.').length, 1, 'refused once, not again for its held messages');
   } finally {
     runner.placeFor = undefined;
   }
   runner.send(id, 'Cara', 'now?');
   await until("the person's turn", () => turnsRun() === before + 1 && !runner.isRunning(id));
-  assert.match(lastPrompt(), /held through it all[\s\S]*now\?/);
+  // Kept as held mail, which rides along after the message that woke the turn (takeQueue).
+  assert.match(lastPrompt(), /now\?[\s\S]*held through it all/);
 });

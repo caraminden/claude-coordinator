@@ -474,6 +474,27 @@ test("a turn that hits its account's limit carries on at once with the next read
   }
 });
 
+test("a turn that carries on on the next account keeps its asker's machines and still answers the relay that started it", async () => {
+  const pat = store.findUser('name', 'Pat')!;
+  accountsFor(pat.id, 'ok');
+  runner.personOf = (author, from) => (author === 'Pat' || from ? pat.id : null);
+  const seen: number[][] = [];
+  runner.machines = (_p, askers) => (seen.push([...askers]), []);
+  try {
+    const id = minion();
+    const relay = minion();
+    const before = turnsRun();
+    setRelease(LIMIT);
+    runner.send(id, 'Fixer', 'go', [], { from: relay });
+    await until('the turn on account 2', () => turnsRun() === before + 2 && !runner.isRunning(id));
+    assert.deepEqual(seen, [[pat.id], [pat.id]]);
+    assert.equal(runner['turnFrom'].get(id), relay);
+  } finally {
+    noAccounts();
+    runner.machines = () => [];
+  }
+});
+
 test('a restart after a switch to the next account, before its resume starts, still resumes it there (A1)', async () => {
   const pat = store.findUser('name', 'Pat')!;
   const s = accountsFor(pat.id, 'ok');

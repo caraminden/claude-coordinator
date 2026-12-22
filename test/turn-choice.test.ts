@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TurnPlace } from '../src/claude-link.ts';
-import { type TurnChoiceFacts, turnChoice } from '../src/turn-launch.ts';
+import { type TurnAskFacts, type TurnChoiceFacts, turnAsk, turnChoice } from '../src/turn-launch.ts';
 
 // #2323: the Codex-or-Claude, model and effort rules a turn starts with, as one table, with no fake claude.
 const host: TurnPlace = { host: true };
@@ -93,4 +93,30 @@ test('the Codex lookups are asked only when a rule needs them', () => {
   turnChoice(facts({ keepalive: true, ticket: { kind: 'coordinator' }, keepaliveLight: never }));
   turnChoice(facts({ keepalive: true, ticket: { model: ASTRA }, keepaliveLight: never }));
   turnChoice(facts({ keepaliveLight: never }));
+});
+
+// Who a turn answers, whose machines and secrets it gets, and which relay it carries on (#2835). Cara is 1 (admin), Josh 2, Pat 3.
+const people: Record<string, number> = { Cara: 1, Josh: 2, Pat: 3 };
+const ask = (over: Partial<TurnAskFacts>): TurnAskFacts => ({ batch: [], resumed: false, keepalive: false, before: null, person: 2, personOf: (author) => people[author] ?? null, isAdmin: (id) => id === 1, relay: undefined, ...over });
+const typed = (author: string) => ({ author, own: true });
+const system = { author: 'System' };
+
+const asks: [string, TurnAskFacts, Partial<ReturnType<typeof turnAsk>>][] = [
+  ["a person's message: their machines, their secrets", ask({ batch: [typed('Josh')] }), { asker: 2, askers: [2], secretPerson: 2, from: undefined }],
+  ['a turn no one asked for: the last asker, but no machines and no secrets', ask({ batch: [system], before: 3 }), { asker: 3, askers: [], secretPerson: null }],
+  ['a counted resume carries on its asker and its relay', ask({ batch: [system], resumed: true, before: 3, relay: 40 }), { asker: 3, askers: [3], from: 40, secretPerson: null }],
+  ['a resume no count shows (an account switch, a pause) does too', ask({ batch: [{ ...system, resumes: true }], before: 3, relay: 40 }), { asker: 3, askers: [3], from: 40 }],
+  ["a person's message riding along with a resume ends its relay", ask({ batch: [{ ...system, resumes: true }, typed('Josh')], before: 2, relay: 40 }), { asker: 2, askers: [2], from: undefined, secretPerson: 2 }],
+  ['of two askers, the one who is no admin', ask({ batch: [typed('Cara'), typed('Josh')], person: 1 }), { asker: 2, askers: [2], secretPerson: null }],
+  // Cara, 2026-12-22, "Correct the words": what another minion or the server sends along doesn't take a person's own secrets away.
+  ["a relay beside a person's message leaves them their secrets", ask({ batch: [typed('Josh'), { author: 'Fixer', from: 40, asker: 2 }] }), { asker: 2, secretPerson: 2, from: undefined }],
+  ['a relay alone brings no secrets', ask({ batch: [{ author: 'Fixer', from: 40, asker: 2 }] }), { asker: 2, askers: [2], secretPerson: null, from: 40 }],
+  ["a turn that runs as someone else gets none of its sender's secrets", ask({ batch: [typed('Josh')], person: 3 }), { asker: 2, secretPerson: null }],
+  ['a keepalive answers its last asker', ask({ batch: [system], keepalive: true, before: 3 }), { asker: 3, askers: [3] }],
+];
+test('who a turn answers: its asker, machines, secrets and relay', () => {
+  for (const [what, facts, want] of asks) {
+    const got = turnAsk(facts);
+    for (const [k, v] of Object.entries(want)) assert.deepEqual(got[k as keyof typeof got], v, `${what}: ${k}`);
+  }
 });

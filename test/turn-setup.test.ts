@@ -563,6 +563,11 @@ test("a turn whose init lists plugin or MCP server load errors says so in the ch
     assert.match(t.events[0], /citadel plugin: bad manifest/);
     assert.match(t.events[0], /other MCP server: spawn ENOENT/);
     assert.equal(errors.length, 1);
+    assert.equal(store.getTicket(t.id)!.note, "Load errors: 2 in this turn's init", 'the note outlasts the good end of the turn that lacked them');
+    rmSync(file, { force: true });
+    runner.send(t.id, 'Cara', 'again');
+    while (runner.isRunning(t.id)) await wait(20);
+    assert.equal(store.getTicket(t.id)!.note, null, 'the next good turn, with its tools back, clears it');
   } finally {
     rmSync(file, { force: true });
   }

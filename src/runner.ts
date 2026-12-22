@@ -72,7 +72,7 @@ import { hostReach, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
 import { RunsOn, type runsOnCard } from './runs-on.ts';
 import { NeedsWait, type needsCard } from './needs-wait.ts';
-import { alive, type EveryScheme, type LaunchPlan, TASKMASTER_SLICE, TURN_BUILD_JOBS, TURN_SLICE, turnEnv, turnPins, turnChoice, turnSettings, USAGE_LIMIT } from './turn-launch.ts';
+import { alive, type EveryScheme, type LaunchPlan, TASKMASTER_SLICE, TURN_BUILD_JOBS, TURN_SLICE, turnEnv, turnPins, turnAsk, turnChoice, turnSettings, USAGE_LIMIT } from './turn-launch.ts';
 import { hideTokens } from './hide-tokens.ts';
 import { hideSecrets, withApiKey } from './secrets.ts';
 import type { StatusFields } from './status-trailer.ts';
@@ -166,6 +166,8 @@ export interface TurnState {
   result?: { error: boolean; text: string | null };
   /** As EndedTurn's (src/turn-outcome.ts). */
   refused?: string;
+  /** Its start left a failure note (missing tools, src/turn-events.ts): its own good end keeps it, the next turn's clears it. */
+  startNote?: true;
   /** Its minion's deploy went live mid-turn (see deployLive). */
   deployed?: true;
   /** The minion whose relay started it (Runner.turnFrom): a restart mid-turn keeps whose minion a Taskmaster's create_ticket makes (R3, #1452). */
@@ -1879,6 +1881,12 @@ export class Runner {
               // Nothing it would have carried is dropped: the queue and held mail wait for the next turn (#468 S03-6).
               // A kill wait ends here, as the turn that would have taken it; a retry's too, which tells its Taskmaster (failRetryLost).
               if (killLine) this.resumes.cancelKillWait(ticketId);
+              // A network wait too, or schedules skip their slots for it; what it held becomes held mail, or the freed lane would refuse and drop it.
+              if (via === 'net') {
+                this.takeQueue(ticketId);
+                this.queue.giveBack(ticketId, true);
+                if (ticket.note === NET_NOTE) this.store.updateTicket(ticketId, { note: null });
+              }
               this.queue.owe(ticketId, null);
               return;
             }
@@ -1901,6 +1909,7 @@ export class Runner {
                     author: 'System',
                     text: onCodex ? this.altThreads.prompt(person) : via === 'switch' ? RESUME_ACCOUNT_PROMPT : via === 'limit' ? RESUME_LIMIT_PROMPT : via === 'net' ? RESUME_NET_PROMPT : killLine ? RESUME_KILL_PROMPT : failed ? retryFailPrompt(failed.error) : paused ? RESUME_PAUSE_PROMPT : resumed.prompt,
                     images: [],
+                    resumes: true as const,
                   },
                   ...this.takeQueue(ticketId),
                 ].slice(unstarted ? 1 : 0),
@@ -3162,7 +3171,7 @@ export class Runner {
    * waits for the next turn, as behind afterRestore's restore.
    */
   private async launchTurn(project: Project, ticket: Ticket, batch: QueuedMessage[], person: number | null, retries: Retries = {}, carriesOn = false): Promise<{ ended: Promise<void> } | undefined> {
-    // An account switch alone isn't a resume here: it carries on its person's own turn on another account.
+    // For the model and effort, an account switch alone isn't a resume: it carries on its person's own turn on another account.
     const resumed = !!(retries.restart || retries.limit || retries.net || retries.kill || retries.fail);
     // Before anything else here: restoring a worktree runs git in the real repo, and a turn is a real claude.
     if (this.noTurns) {
@@ -3200,15 +3209,10 @@ export class Runner {
     // Claude Code keeps minions' auto-memory under the main checkout's folder, shared by the project's worktrees; the
     // Taskmaster's is its own folder nested in it, which minions never load, once its notes are split (#2652, memory-files.ts).
     const memoryDir = await made(project.repo_dir && ticket.kind === 'coordinator' ? await taskmasterMemory(claudeConfigDir(process.env), project.repo_dir) : null);
-    // Who asked for it (#255): its messages' askers, any non-admin of them if several, since a ride-along
-    // ask is in the turn too; with none (GitHub, a notice), and on a resume, the last turn's carries on.
-    const before = this.store.turnAsker(ticket.id);
-    const askers = [...(resumed || keepalive ? [before] : []), ...batch.map((m) => (m.asker !== undefined ? m.asker : (this.personOf?.(m.author, m.from) ?? null)))].filter((a): a is number => a !== null);
-    const asker = askers.find((a) => !this.store.isAdmin(this.store.getUser(a))) ?? askers[0] ?? before ?? person;
-    // Threads (not the coordinator, which hands work off) get the tools of every machine online now and lent
-    // to the scheme, and the asker's own (#306): the one person this batch (or the turn it resumes) answers, so
-    // a turn no one asked for gets none, and a ride-along message doesn't bring its sender's machines.
-    const machines = ticket.kind === 'coordinator' ? [] : this.machines(project, askers.length ? [asker!] : []);
+    // Who asked for it, whose machines and own secrets it gets, and which relay it answers: turnAsk's rules (src/turn-launch.ts).
+    const { asker, askers, secretPerson, from } = turnAsk({ batch, resumed, keepalive, before: this.store.turnAsker(ticket.id), person, relay: this.turnFrom.get(ticket.id), personOf: (author, from) => this.personOf?.(author, from) ?? null, isAdmin: (id) => this.store.isAdmin(this.store.getUser(id)) });
+    // Threads (not the coordinator, which hands work off) get the tools of every machine online now and lent to the scheme, and the asker's own (#306).
+    const machines = ticket.kind === 'coordinator' ? [] : this.machines(project, askers);
     // Codex or Claude, the model and the effort: turnChoice's rules (#337, #951), from these facts and lookups.
     const switched = (p: number) => this.altThreads.switched(p);
     const why = (ai: 'codex' | 'gemini') => (p: number | null) => this.planUsage.altStartWhy(ai, p); // its readiness, then a ceiling its person set (#2597)
@@ -3217,10 +3221,6 @@ export class Runner {
     const { place, model, effort, codex, gemini, light, note } = turnChoice({ ticket, project, person, claude: claudePlace, keepalive, resumed, batch, ...lookups, keepaliveLight });
     if (note) this.emit(ticket.id, 'note', { text: note });
     // Saved secrets as env vars (#838): never in the prompt, so never in the turn's context unless it prints one.
-    // A person's own only when they alone sent this turn's messages themselves and it runs as them: never on a
-    // schedule, a wake, a relay or a batch mixing people, which fall back to someone who didn't ask.
-    const own = new Set(batch.filter((m) => m.own && !m.from).map((m) => this.personOf?.(m.author) ?? null));
-    const secretPerson = own.size === 1 && [...own][0] === person ? person : null;
     const secrets = this.secretsFor?.(project.id, secretPerson) ?? new Map<string, string>();
     this.turnSecrets.set(ticket.id, withApiKey(secrets, place.env?.ANTHROPIC_API_KEY));
     // Back on Claude after Codex or Gemini turns, they come first; a Codex or Gemini turn resumes its thread if it's this person's (src/alt-threads.ts).
@@ -3230,7 +3230,6 @@ export class Runner {
     // A fresh session's first turn starts from the old session's handoff.
     const handoff = !step && !ticket.session_id ? this.store.getSetting<string>(handoffKey(ticket.id)) : null;
     const cancelled = !step && !keepalive && this.store.getSetting<string>(closeCancelledKey(ticket.id));
-    if (cancelled) this.store.deleteSetting(closeCancelledKey(ticket.id));
     const cancelledLine = cancelled ? [{ author: 'System', text: `Your close_self in your last turn was cancelled: ${cancelled}, so this minion is still open. Once nothing is left for people, call close_self again.`, images: [] }] : [];
     // What this scheme's other Taskmasters did since this one's last turn (#919), written by code, at most ten lines.
     const digest = ticket.kind === 'coordinator' && !step && !keepalive ? this.store.digestFor(ticket.id) : [];
@@ -3248,6 +3247,7 @@ export class Runner {
     const reach = worker && asker === person && hostReach(this.runsOn.get(ticket.id), this.store.getMachine(worker.id) ?? null, person) ? worker.name : null;
     if (!keepalive && !step) this.runsOn.over(ticket.id);
     let built: Awaited<ReturnType<Runner['buildLaunch']>>;
+    let folder: Awaited<ReturnType<typeof writeTurnFolder>>;
     try {
       built = await this.buildLaunch(project, ticket, {
         place,
@@ -3265,8 +3265,11 @@ export class Runner {
         worker: worker && { ...worker, github: this.pools!.github(worker.id) },
         reach,
       });
+      if (built.reviewAt && !keepalive) this.wakeCodex?.(person!);
+      const lines = [...handBack, ...cancelledLine, ...digestLine, ...stuckLine];
+      folder = await writeTurnFolder(this.folderDeps, { project, ticket, batch, built, person, model, effort, keepalive, step, codex, gemini, handoff, lines, memoryDir, filesDir, resume, at, worker, place });
     } catch (err) {
-      // A launch that can't be built (a settings file past Claude Code's cap, #661; claude not on the PATH) fails the turn with its reason, in the chat.
+      // A launch that can't be built or written (a settings file past Claude Code's cap, #661; claude not on the PATH; a full disk) fails the turn with its reason, in the chat.
       console.error(`Minion ${ticket.id}: its launch could not be built:`, err);
       const event = this.emit(ticket.id, 'error', { text: `Could not start the turn: ${thrown(err).message}` });
       const note = `Could not start: ${thrown(err).message}`;
@@ -3276,11 +3279,8 @@ export class Runner {
       if (retries.fail) this.onRetryFailed(ticket.id, retryFailedText("it was retried once, but the retry's launch couldn't be built", thrown(err).message ?? ''));
       return;
     }
-    const { plan, dir, github, unit, reviewAt } = built;
-    if (reviewAt && !keepalive) this.wakeCodex?.(person!);
+    const { plan, dir, github, unit } = built;
     const { env, configDir } = plan;
-    const lines = [...handBack, ...cancelledLine, ...digestLine, ...stuckLine];
-    const folder = await writeTurnFolder(this.folderDeps, { project, ticket, batch, built, person, model, effort, keepalive, step, codex, gemini, handoff, lines, memoryDir, filesDir, resume, at, worker, place });
     if (!folder) return; // a keepalive with nothing to keep warm
     const { fp, fpParts, hashes, restoreFailed, had, cloudJob } = folder;
     // Nothing more to await: a stop or a dismissal meanwhile means no turn, and nothing of the minion's changed. A message
@@ -3291,6 +3291,7 @@ export class Runner {
       void rm(dir, { recursive: true, force: true }).catch(() => {});
       return;
     }
+    if (cancelled) this.store.deleteSetting(closeCancelledKey(ticket.id)); // told by a turn that starts, never by a launch that failed
     // A keepalive changes nothing of the minion's: who it runs for, its state, note and replies stay as the last real turn left them.
     if (!keepalive) {
       if (asker !== null && asker !== person) this.store.setSetting(askerKey(ticket.id), asker);
@@ -3300,9 +3301,6 @@ export class Runner {
         const name = person && this.store.getUser(person)?.name;
         if (ticket.person_id && name) this.emit(ticket.id, 'note', { text: claudePlace.host ? `Turns now run for ${name}, on the server's Claude login.` : `Turns now run on ${name}'s Claude plan.` });
       }
-      // A resume carries on the cut-off turn, so it answers that turn's relay, unless a person's message rides along (#1452).
-      const first = batch.find((m) => m.from || this.personOf?.(m.author));
-      const from = first ? first.from : resumed ? this.turnFrom.get(ticket.id) : undefined;
       if (from) this.turnFrom.set(ticket.id, from);
       else this.turnFrom.delete(ticket.id);
       // A state describes where the last turn left things; a new turn makes it stale. Pending-deploy
@@ -3742,7 +3740,7 @@ export class Runner {
     // A machine's turn ran in its worker's container, out of this server's reach: a kill there is never this server's restart.
     // shortcut: read on the thread, once a turn; moves off with the turn end (#2137).
     const onMachine = runningTurn(live) instanceof MachineTurn;
-    const end: TurnEnd = { turn, exit, stderr, closing, ran: { unit: !!live.unit || onMachine, container: !!live.container || onMachine } };
+    const end: TurnEnd = { turn, exit, stderr, closing, ran: { unit: !!live.unit || onMachine, container: !!live.container || onMachine }, sheeted: turn?.fresh === 'handoff' && this.store.getTicket(ticketId)?.kind === 'coordinator' };
     let out = outcome(end);
     // A row that outlives the chat's (#1325): kill waves (systemd-oomd's, most often) are counted from these.
     if (out.killed) {
@@ -3771,7 +3769,7 @@ export class Runner {
     const parkedAs = this.parkedAs.get(ticketId);
     this.parkedAs.delete(ticketId);
     if (parkedAs && status !== 'error' && this.heldFor(ticketId)) this.store.updateTicket(ticketId, parkedAs);
-    if (cleared) this.clearFailNote(ticketId);
+    if (cleared && !turn?.startNote) this.clearFailNote(ticketId);
     const ran = this.store.getTicket(ticketId);
     const ranIn = ran && this.store.getProject(ran.project_id);
     if (cleared && !turn?.codex && !turn?.gemini && ran && ranIn) {
@@ -3885,7 +3883,7 @@ export class Runner {
    * after the account pick.
    */
   private endFailed(ticketId: number, live: LiveTurn, turn: TurnState | null, end: TurnEnd, out: Outcome, stderr: string, code: number | null): Outcome {
-    // A container's sign-in that stopped working: their messages wait until they link again.
+    // A container's sign-in that stopped working: their turns are refused until they link again.
     const lost = (out.authFailed && this.onAuthFailure?.(turn!.person!, turn!.account)) || null;
     const payer = this.payerOf(turn?.person);
     const usage = this.store.getSetting<Usage>(accountUsageKey(payer, turn?.account));
@@ -3911,7 +3909,7 @@ export class Runner {
       const what = `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${key ? 'API key stopped working' : 'Claude sign-in expired'}`;
       const text = lost?.pastCeiling
         ? `${what}, and their ${key ? '' : 'other '}Claude accounts are past the usage ceiling they set, so this turn stops here. Send a message to carry on: it starts once one has room under the ceiling, or once you ${key ? 'add the key' : 'link the account'} again in Settings → Your account → Claude.`
-        : `${what}. Link Claude again in Settings → Your account → Claude; their messages wait until then.`;
+        : `${what}. Link Claude again in Settings → Your account → Claude, then send a message to carry on.`;
       this.emit(ticketId, 'note', { text });
     }
     // Killed from outside before it finished: the server resumes it once (#1364); a second kill in a row stops.
@@ -3934,6 +3932,11 @@ export class Runner {
     const short = (s: string) => (s.length > 60 ? s.slice(0, 59) + '…' : s);
     // A deploy still waiting to go live keeps its state, so the deploy can dismiss the minion.
     const keepState = this.store.getTicket(ticketId)?.state === 'pending-deploy';
+    // A Taskmaster's handoff turn: its new session starts from the facts sheet (endFresh), so nothing waits to carry on, and nobody has to act.
+    if ((out.kind === 'limit' || out.kind === 'net') && !out.retry && !out.spent) {
+      this.setFailNote(ticketId, { note: short(first) });
+      return void this.emit(ticketId, 'note', { text });
+    }
     if (out.kind === 'limit' && reason) {
       if (out.spent) {
         const limitTries = out.spent.tries;

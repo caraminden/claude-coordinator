@@ -116,6 +116,8 @@ export interface TurnEnd {
   ran: { unit: boolean; container: boolean };
   /** A restart found its process gone (recover): `rerun` when its batch went back because claude never had it. */
   cut?: { rerun: boolean };
+  /** A Taskmaster's handoff turn: however it ends, its session goes (Fresh.endFresh), so no resume may carry it on. */
+  sheeted?: boolean;
   /**
    * The account pick's answer, once asked (an outcome with `askAccount`): another account is ready, every one of
    * several is limited, or neither.
@@ -208,19 +210,20 @@ export function outcome(end: TurnEnd): Outcome {
   const switchable = !!turn?.person && !turn.codex && !turn.gemini && turn.account !== undefined && (limit || authFailed);
   if (switchable && end.account === undefined) return { kind: 'switch-account', followUps: [], reason, killed, authFailed, askAccount: true };
   const switches = r.switch ?? 0;
-  if (switchable && end.account === 'ready' && switches < RETRIES.switch.cap) return { kind: 'switch-account', followUps: [], reason, killed, authFailed, retry: { via: 'switch', retries: nextRetries(r, 'switch') } };
+  const ready = switchable && end.account === 'ready' && !end.sheeted;
+  if (ready && switches < RETRIES.switch.cap) return { kind: 'switch-account', followUps: [], reason, killed, authFailed, retry: { via: 'switch', retries: nextRetries(r, 'switch') } };
   // An account was ready, but it had switched as often as it may: it goes on as if none were.
-  const failed = { followUps: [] as FollowUp[], reason, killed, authFailed, ...(switchable && end.account === 'ready' ? { switchesSpent: switches } : {}) };
+  const failed = { followUps: [] as FollowUp[], reason, killed, authFailed, ...(ready ? { switchesSpent: switches } : {}) };
   // Killed from outside before it finished: resumed once; a fresh-start step or a turn set to close isn't carried on.
   if (killed && turn && !sawResult && !authFailed && !turn.fresh && turn.closing === undefined) return { kind: 'killed', ...failed, ...retry(r, 'kill') };
   if (killed) return { kind: 'killed', ...failed };
-  if (limit) return { kind: 'limit', ...failed, ...retry(r, 'limit') };
+  if (limit) return { kind: 'limit', ...failed, ...(end.sheeted ? {} : retry(r, 'limit')) };
   if (reason && ACCOUNT_ERROR.test(reason)) return { kind: 'account-error', ...failed };
   // A resume of a transcript that isn't where claude ran: rerun fresh, unless it was a warm-up, a Codex turn or already a fresh start.
   const gone = NO_CONVERSATION.exec(reason || end.stderr.slice(-10).join('\n'));
   if (gone && turn && !turn.codex && !turn.gemini && !turn.keepalive && !turn.fresh) return { kind: 'no-session', ...failed, noSession: gone[1] };
   // Claude's own result words decide when it has them; its last stderr lines only when it has none.
-  if (isNetworkFailure(reason || end.stderr.slice(-10).join('\n'))) return { kind: 'net', ...failed, ...retry(r, 'net') };
+  if (isNetworkFailure(reason || end.stderr.slice(-10).join('\n'))) return { kind: 'net', ...failed, ...(end.sheeted ? {} : retry(r, 'net')) };
   // Retried once (#2258), unless a person must act (a lost sign-in), it ran on Codex, was a warm-up, a fresh-start step or set to close.
   if (turn && !authFailed && !turn.codex && !turn.gemini && !turn.keepalive && !turn.fresh && turn.closing === undefined) return { kind: 'failed', ...failed, ...retry(r, 'fail') };
   return { kind: 'failed', ...failed };

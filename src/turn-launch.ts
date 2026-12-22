@@ -31,6 +31,7 @@ import { POOLED_WINDOWS } from './machine-pick.ts';
 import { serverToolKey, type ServerTool } from './server-tools.ts';
 import { advisedModel } from '../public/model-table.js';
 import { ZONE } from './pacific.ts';
+import type { QueuedMessage } from './turn-messages.ts';
 import { thpProps } from './unit-thp.ts';
 
 // Turns run a copy of the MCP server taken when this server started, not the file on disk: a deploy
@@ -739,6 +740,47 @@ export function turnSettings(ticket: Pick<Ticket, 'kind' | 'model' | 'effort'>, 
   return {
     model: ticket.model ?? (taskmaster ? TASKMASTER_MODEL : null),
     effort: ticket.effort ?? (taskmaster ? 'medium' : project.default_effort || null),
+  };
+}
+
+/** What turnAsk decides from. */
+export interface TurnAskFacts {
+  batch: Pick<QueuedMessage, 'author' | 'from' | 'asker' | 'own' | 'resumes'>[];
+  /** It carries on a stopped turn, by its retry counts. An account switch or a pause leaves none: their batch opens with a `resumes` line. */
+  resumed: boolean;
+  keepalive: boolean;
+  /** The last turn's asker (Store.turnAsker), and the minion whose relay it answered (Runner.turnFrom). */
+  before: number | null;
+  relay: number | undefined;
+  /** Whose login it runs on (turnPayer). */
+  person: number | null;
+  personOf: (author: string, from?: number) => number | null;
+  isAdmin: (person: number) => boolean;
+}
+
+/**
+ * Who a turn answers, and what follows from it (#2835), the rules launchTurn used to hold inline:
+ * - `asker` (#255): its messages' askers, any non-admin of them if several, since a ride-along ask is in the turn too;
+ *   with none (GitHub, a notice), and on a resume, the last turn's carries on.
+ * - `askers`, whose own machines it gets (#306): the one person this batch (or the turn it resumes) answers, so a turn no
+ *   one asked for gets none, and a ride-along message doesn't bring its sender's machines.
+ * - `secretPerson`, whose own secrets it gets (#838): the one person who sent messages in this batch themselves, if it runs
+ *   as them. Never on a schedule, a wake or a relay alone, nor when two people wrote; a relay or a notice riding along
+ *   takes nothing away (Cara, 2026-12-22, "Correct the words").
+ * - `from`: the minion whose relay it answers. A resume keeps the stopped turn's, unless a person's message rides along (#1452).
+ */
+export function turnAsk(f: TurnAskFacts): { asker: number | null; askers: number[]; secretPerson: number | null; from: number | undefined } {
+  const { batch, before, person, personOf } = f;
+  const resumes = f.resumed || batch.some((m) => m.resumes);
+  const asked = [...(resumes || f.keepalive ? [before] : []), ...batch.map((m) => (m.asker !== undefined ? m.asker : personOf(m.author, m.from)))].filter((a): a is number => a !== null);
+  const asker = asked.find((a) => !f.isAdmin(a)) ?? asked[0] ?? before ?? person;
+  const own = new Set(batch.filter((m) => m.own && !m.from).map((m) => personOf(m.author)));
+  const first = batch.find((m) => m.from || personOf(m.author));
+  return {
+    asker,
+    askers: asked.length ? [asker!] : [],
+    secretPerson: own.size === 1 && [...own][0] === person ? person : null,
+    from: first ? first.from : resumes ? f.relay : undefined,
   };
 }
 

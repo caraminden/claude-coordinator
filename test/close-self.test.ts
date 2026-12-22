@@ -312,6 +312,35 @@ test("a person's keep-open state cancels the close and the next turn is told; th
   }
 });
 
+test("a launch whose folder can't be written fails in the chat, and the next one still hears its close_self was cancelled", async () => {
+  const id = newTicket();
+  runner.send(id, 'Cara', 'ship it');
+  await started(id);
+  runner.closeAfterTurn(id, null);
+  store.updateTicket(id, { state: 'ready' });
+  runner.closeCancelled(id, true);
+  await endTurn(id, 'ok');
+  rmSync(join(root, 'prompts.log'), { force: true });
+  const deps = runner['folderDeps'];
+  const payerOf = deps.payerOf;
+  deps.payerOf = () => {
+    throw new Error('ENOSPC: no space left on device');
+  };
+  const errors = () => store.eventsOfKinds(id, ['error']).map((e) => JSON.parse(e.data).text);
+  try {
+    runner.send(id, 'Cara', 'next');
+    await until('the failed launch to say so', () => errors().length && !runner.isRunning(id));
+  } finally {
+    deps.payerOf = payerOf;
+  }
+  assert.deepEqual(errors(), ['Could not start the turn: ENOSPC: no space left on device']);
+  assert.equal(store.getTicket(id)!.status, 'error');
+  runner.send(id, 'Cara', 'again');
+  await until('the next prompt', async () => readFileSync(join(root, 'prompts.log'), { encoding: 'utf8', flag: 'a+' }).includes('again'));
+  assert.match(readFileSync(join(root, 'prompts.log'), 'utf8'), /close_self in your last turn was cancelled: its state is ready/);
+  await endTurn(id, 'ok');
+});
+
 test('close() marks a ticket closed, as the coordinator does', () => {
   const id = newTicket();
   runner.close(id, 'Coordinator closed this ticket.');

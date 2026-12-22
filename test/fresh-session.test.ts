@@ -53,7 +53,7 @@ const waitForRelease = () => { const wait = setInterval(() => {
   const outcome = readFileSync(release, 'utf8');
   unlinkSync(release); // one turn's release, never the next turn's too
   if (outcome.includes('<!-- status')) console.log(JSON.stringify({ type: 'assistant', session_id: session, message: { content: [{ type: 'text', text: outcome.slice(3) }] } }));
-  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: outcome === 'error', result: outcome.startsWith('ok:') ? outcome.slice(3) : 'done', session_id: session }));
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: outcome.startsWith('error'), result: /^(ok|error):/.test(outcome) ? outcome.slice(outcome.indexOf(':') + 1) : 'done', session_id: session }));
   process.exit(0);
 }, 20); };
 `,
@@ -91,7 +91,7 @@ async function started(id: number) {
 }
 
 /** End the running turn; returns once the server has handled its end, though a queued turn may have started since. */
-async function endTurn(id: number, outcome: 'ok' | 'error' | `ok:${string}`) {
+async function endTurn(id: number, outcome: 'ok' | 'error' | `ok:${string}` | `error:${string}`) {
   const turn = () => store.getSetting<{ startedAt: number }>(`turn:${id}`)?.startedAt;
   const was = turn();
   // Renamed into place: the fake polls for the file, and one it found created but not yet written read as '',
@@ -292,6 +292,26 @@ test('a failed handoff starts the new session from a facts sheet the server buil
   assert.match(text, /Cara: ship the sheet first/);
   await endTurn(id, 'ok');
   await waitIdle(id);
+});
+
+test("a Taskmaster's handoff turn that hits a usage limit gets the facts sheet alone, not a resume of the session it drops", async () => {
+  const id = taskmaster();
+  const count = callCount();
+  runner.requestFresh(id, 'test');
+  await started(id);
+  await lastCall(count);
+  const before = callCount();
+  await endTurn(id, "error:You've hit your 5-hour limit");
+  await waitIdle(id);
+  assert.equal(store.getTicket(id)!.session_id, null);
+  assert.equal(runner.limitWait(id), null, 'no "carry on" waits for the reset');
+  assert.ok(
+    notes(id).some((t) => /^You've hit your 5-hour limit/.test(t)),
+    'the chat says why it failed',
+  );
+  assert.ok(notes(id).some((t) => /No handoff came back \(the turn failed\)/.test(t)));
+  assert.ok(!notes(id).some((t) => /resumes by itself/.test(t)));
+  assert.equal(callCount(), before);
 });
 
 test('a handoff that came back carries the same sheet beside it, to check it against', async () => {

@@ -69,6 +69,7 @@ export interface QueuedMessage {
   cold?: true; // held mail left because its recipient was cold (#413), for the Held list (#1059)
   fyi?: boolean; // a notice that needs no action (its PR merged, CI passed): it doesn't cancel a pending close_self (#619)
   parked?: string; // held for a sealed minion (#718): when it was sent, "2026-11-14 18:02" UTC
+  resumes?: true; // the server's own opening line of a turn that carries on one that stopped: it answers whoever that one did (turnAsk)
   keepalive?: true; // a hidden keepalive (#862, src/keepalive.ts): no chat, no state, nothing of the minion's changes
   card?: string; // the kept card it answers (#1916): only the turn that gets this may have its pass
   go?: true; // a person's click sent it (a Deliver, a card's answer, a file comment), so a scheme's pause lets it through (#2803)

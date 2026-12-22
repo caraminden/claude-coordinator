@@ -9,6 +9,9 @@
 // too. So whichever steps ran, each variable holds one of those values or the shell stops. What's left is a value set in a way
 // it doesn't see: a name the call mentions in any other way (`read D`, `D+=x`, `$((D=1))`) is left alone, and so is a call
 // that runs words it can't read (`eval`, `source`). True in bash and in zsh, the Bash tool's two shells.
+// Nor may a guard stop a call that worked (`[ -d a ] && D=$TMPDIR/a; rm -rf "$D"` does nothing when a is missing). So a variable
+// is guarded only where it is sure to be set, or where the path would leave the scratch without it (`$D/x`); one that is
+// neither leaves its `rm` as it was. Not knowing costs a card, as before.
 // shortcut: a link out of scratch that the same call makes is followed, as it is for a path with no variable; `ln` is refused.
 import { basename, dirname, join } from 'node:path';
 import type { HookResult } from './pre-tool-hook.ts';
@@ -37,12 +40,27 @@ class Unsure extends Error {}
 const spelling = (w: Word) => (w.unknown ? (w.tmpl ?? w.text) : w.text);
 const ASSIGNS = /^[A-Za-z_]\w*=/;
 
-/** One command of the call: whether it is sure to run, and the whole statement it is in. */
-interface Step {
+/** The words of a step that only sets variables; null for any other. */
+const assigned = (words: Word[]) => {
+  const given = words[0]?.text === 'export' ? words.slice(1) : words;
+  return given.length && given.every((w) => ASSIGNS.test(spelling(w))) ? given : null;
+};
+
+/** A block of the call (`( … )`, `{ … }`, an `if`, a loop) while it is read. */
+interface Block {
+  kind: string;
   words: Word[];
+  redir: boolean;
+  /** What came before the step being read. */
+  op: string;
+  /** Whether that step is sure to run once the block does. */
   sure: boolean;
-  statement: number;
+  /** Names sure to be set from here to the end of the block. */
+  set: Set<string>;
+  /** Names set in this chain of `&&`, and whether they are sure to be set after it too; null past a `||`. */
+  chain: Map<string, boolean> | null;
 }
+const block = (kind: string, set: string[] = []): Block => ({ kind, words: [], redir: false, op: '', sure: true, set: new Set(set), chain: new Map() });
 
 /** The command with each variable that ends up in an `rm` of the turn's own scratch as `${NAME:?}`; null when there is nothing to guard. */
 export function guardedRm(command: string, cfg: TripwireConfig): string | null {
@@ -59,43 +77,73 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   // A `$(mktemp …)` prints nothing when it fails, so it may only be a variable's whole value: `:?` then stops.
   if (command.match(/\bmktemp\b/g)?.length !== command.match(/(?<![\w$/.-])[A-Za-z_]\w*=("?)\$\(\s*mktemp\b[^()`]*\)\1(?=[\s;&|)]|$)/g)?.length) return null;
 
-  const segs: Step[] = [];
-  let words: Word[] = [];
-  let redir = false;
-  let op = '';
-  let setup = true;
-  let depth = 0;
-  let statement = 0;
-  // A `$( … )` is read by itself, then the command around it goes on.
-  const around: ({ words: Word[]; redir: boolean; op: string; setup: boolean } | null)[] = [];
+  const segs: Word[][] = [];
+  /** The numbered variables a guard can't stop a working call at: sure to be set there, or the path leaves the scratch without it. */
+  const safe = new Set<number>();
+  const blocks = [
+    block(
+      '',
+      Object.keys(env).filter((name) => env[name]),
+    ),
+  ];
   for (const t of [...lex(numbered, cfg.home), { kind: 'op' as const, text: ';' }]) {
+    let top = blocks[blocks.length - 1];
     if (t.kind !== 'op') {
-      if (t.kind === 'word' && !redir) words.push(t.word);
-      redir = t.kind === 'redir';
+      if (t.kind === 'word' && !top.redir) top.words.push(t.word);
+      top.redir = t.kind === 'redir';
       continue;
     }
-    const start = words.findIndex((w) => w.unknown || !KEYWORDS.has(w.text));
-    const step = start < 0 ? [] : words.slice(start);
-    // zsh's `rm a/*(N) b`: the paren doesn't end the command. And a `case` in a `$( … )` closes it early.
-    if ((t.text === '(' && step.length > 1) || (around.length && step[0]?.text === 'case')) return null;
+    // A `$( … )` is read by itself, then the command around it goes on.
     if (t.text === '$(') {
-      around.push({ words, redir, op, setup });
-      op = '';
-      setup = true;
-    } else {
-      if (t.text === '(') around.push(null);
-      for (const w of [...words.slice(0, start < 0 ? words.length : start), ...step.slice(0, 1)]) depth += /^(then|do|\{|case)$/.test(w.text) ? 1 : /^(elif|fi|done|\}|esac)$/.test(w.text) ? -1 : 0;
-      const may: boolean = op === '||' || (op === '&&' && !setup);
-      if (step.length) segs.push({ words: step, sure: !may && depth === 0, statement });
-      if (words.length) setup = !may && (ASSIGNS.test(spelling(words[0])) || /^(cd|mkdir|export|set)$/.test(words[0].text));
-      if (!depth && /^(;|\n|&)$/.test(t.text)) statement++;
-      // `a &&` goes on to the next line.
-      if (t.text !== '\n' || words.length) op = t.text;
+      blocks.push(block('$('));
+      continue;
     }
-    const back = t.text === ')' ? around.pop() : null;
-    words = back?.words ?? [];
-    redir = back?.redir ?? false;
-    if (back) ({ op, setup } = back);
+    const all = top.words;
+    top.words = [];
+    top.redir = false;
+    // `a &&` goes on to the next line.
+    if (t.text === '\n' && !all.length && /^(&&|\|)/.test(top.op)) continue;
+    const start = all.findIndex((w) => w.unknown || !KEYWORDS.has(w.text));
+    const words = start < 0 ? [] : all.slice(start);
+    // zsh's `rm a/*(N) b`: the paren doesn't end the command. And a `case` in a `$( … )` closes it early.
+    if ((t.text === '(' && words.length > 1) || (words[0]?.text === 'case' && blocks.some((b) => b.kind.endsWith('(')))) return null;
+    for (const w of all.slice(0, start < 0 ? all.length : start + 1)) {
+      if (/^(if|while|until|for|case|\{)$/.test(w.text)) blocks.push(block(w.text));
+      else if (/^(elif|else)$/.test(w.text)) blocks.splice(-1, 1, block(w.text));
+      else if (/^(fi|done|esac|\})$/.test(w.text)) blocks.pop();
+      if (!blocks.length) return null;
+    }
+    top = blocks[blocks.length - 1];
+    const sets = assigned(words);
+    for (const w of words) {
+      const text = spelling(w);
+      const eq = sets?.includes(w) ? text.indexOf('=') : -1;
+      for (const { 1: k, index } of text.matchAll(/\0__at(\d+)\0/g)) {
+        const leads = index === eq + 1 && text[index + k.length + 6] === '/';
+        if (leads || blocks.some((b) => b.set.has(names[Number(k)]) || b.chain?.has(names[Number(k)]))) safe.add(Number(k));
+      }
+      // In a pipe it is set in a shell of its own.
+      if (eq > 0 && !/^\|&?$/.test(top.op) && !/^\|&?$/.test(t.text)) top.chain?.set(text.slice(0, eq), top.sure);
+    }
+    if (words[0]?.text === 'for' && words[1]) top.set.add(words[1].text);
+    if (words.length) segs.push(words);
+    // After a plain assignment, a `cd` or a `mkdir -p` the next step is taken to run: when one of those fails, stopping is right.
+    const plainly = sets ? !sets.some((w) => /\0/.test(spelling(w).replace(/\0__(at\d+|mktemp_dir)\0/g, ''))) : /^(cd|mkdir -p)( |$)/.test(words.map((w) => w.text).join(' '));
+    if (all.length) top.sure &&= plainly && !all.some((w) => w.text === '!');
+
+    if (t.text === '(') blocks.push(block('('));
+    else if (t.text === ')' && top.kind !== 'case') {
+      if (!blocks.pop()?.kind.endsWith('(') || !blocks.length) return null;
+      if (top.kind === '(') Object.assign(blocks[blocks.length - 1], { sure: false, op: '' });
+    } else {
+      top.op = t.text;
+      if (t.text === '&&') continue;
+      if (t.text !== '&') for (const [name, sure] of top.chain ?? []) if (sure) top.set.add(name);
+      top.chain = t.text === '||' ? null : /^\|/.test(t.text) ? top.chain : new Map();
+      top.sure = !/^\|/.test(t.text);
+      // The next pattern of a `case`.
+      if (/^(\)|;[;&|])/.test(t.text)) top.set.clear();
+    }
   }
 
   const set = new Map<string, Word[]>();
@@ -105,30 +153,21 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     to.set(name, [...(to.get(name) ?? []), ...words]);
     times.set(name, (times.get(name) ?? 0) + 1);
   };
-  /** The statements a name is set in; true for one that is always set. */
-  const setIn = new Map<string, Set<number | true>>(Object.keys(env).flatMap((name) => (env[name] ? [[name, new Set([true as const])]] : [])));
-  const isSet = (name: string, statement: number) => !!setIn.get(name)?.has(true) || !!setIn.get(name)?.has(statement);
-  const alone = (words: Word[]) => words.flatMap((w) => /^\0__at(\d+)\0$/.exec(spelling(w))?.[1] ?? []).map((k) => names[Number(k)]);
-  const rms: { args: Word[]; statement: number }[] = [];
-  for (const { words, sure, statement } of segs) {
-    const given = words[0].text === 'export' ? words.slice(1) : words;
-    if (given.length && given.every((w) => ASSIGNS.test(spelling(w)))) {
-      for (const w of given) {
+  const rms: Word[][] = [];
+  for (const words of segs) {
+    const sets = assigned(words);
+    if (sets) {
+      for (const w of sets) {
         const text = spelling(w);
         const eq = text.indexOf('=');
         const value = text.slice(eq + 1);
-        const word: Word = w.unknown ? { text: value, unknown: true, tmpl: value } : { text: value, unknown: false };
-        const name = text.slice(0, eq);
-        const where = sure && alone([word]).every((from) => isSet(from, statement)) ? true : statement;
-        setIn.set(name, new Set([...(setIn.get(name) ?? []), where]));
-        add(set, name, [word]);
+        add(set, text.slice(0, eq), [w.unknown ? { text: value, unknown: true, tmpl: value } : { text: value, unknown: false }]);
       }
       continue;
     }
     // zsh's `if x { … }` and `for D in x { … }`.
     if (words.some((w) => /^[{}]$/.test(w.text))) return null;
     if (words[0].text === 'for' && words[2]?.text === 'in') {
-      setIn.set(words[1].text, new Set([...(setIn.get(words[1].text) ?? []), true]));
       add(loops, words[1].text, words.slice(3));
       continue;
     }
@@ -140,7 +179,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     if (SETS.test(name) && !prints && args.some((w) => w.unknown && !ASSIGNS.test(spelling(w)))) return null;
     if (name === 'set' && !args.every((w) => /^([-+][euvxo]+|pipefail)$/.test(w.text))) return null;
     // Behind another command (`xargs rm`, `sudo rm`) it may get more words, or run as someone else.
-    if (name === 'rm' && at === 0) rms.push({ args, statement });
+    if (name === 'rm' && at === 0) rms.push(args);
   }
 
   /** Whether the call only reads this name, but for the assignments and loops counted above. */
@@ -186,7 +225,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
     if (via.includes(name) || !onlyRead(name)) throw new Unsure();
     const to = [...via, name];
     const found = [env[name] ?? '', ...(set.get(name) ?? []).flatMap((w) => texts(w, to, used)), ...(loops.get(name) ?? []).flatMap((w) => texts(w, to, used).flatMap(spread))];
-    // Left unset, it stops at `:?`; one the call sets empty means to be. Unquoted, a space splits a value, and a glob in a loop's list gives file names, which may hold one.
+    // One the call sets empty means to be. Unquoted, a space splits a value, and a glob in a loop's list gives file names, which may hold one.
     const values = [...new Set(found.slice(env[name] ? 0 : 1))];
     if (!values.length || values.includes('') || values.length > MANY || values.some((v) => /[\s*?[\]{}\\~]/.test(v))) throw new Unsure();
     return values;
@@ -204,12 +243,11 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   };
 
   const guard = new Set<number>();
-  for (const { args, statement } of rms) {
-    // Left unset by a step that didn't run, `rm -rf "$D"` alone does nothing: a guard would only stop a call that works.
-    if (!alone(args).every((name) => isSet(name, statement))) continue;
+  for (const args of rms) {
     const used = new Set<number>();
     try {
-      if (args.every((w) => (!w.unknown && w.text.startsWith('-')) || texts(w, [], used).every(inside))) for (const k of used) guard.add(k);
+      const own = args.every((w) => (!w.unknown && w.text.startsWith('-')) || texts(w, [], used).every(inside));
+      if (own && [...used].every((k) => safe.has(k))) for (const k of used) guard.add(k);
     } catch (err) {
       if (!(err instanceof Unsure)) throw err;
     }

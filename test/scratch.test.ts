@@ -45,6 +45,8 @@ const GUARDED: [string, string][] = [
   ['clean() {\n  local x\n  D=$TMPDIR/a\n  rm -rf $D\n}\nclean', 'clean() {\n  local x\n  D=${TMPDIR:?}/a\n  rm -rf ${D:?}\n}\nclean'],
   // set and removed in the same steps
   ['mkdir -p x && D=$TMPDIR/a && rm -rf "$D"', 'mkdir -p x && D=${TMPDIR:?}/a && rm -rf "${D:?}"'],
+  ['npm test &&\nD=$TMPDIR/a &&\nrm -rf "$D"', 'npm test &&\nD=${TMPDIR:?}/a &&\nrm -rf "${D:?}"'],
+  ['D=$TMPDIR/a; case x in x) rm -rf "$D";; esac', 'D=${TMPDIR:?}/a; case x in x) rm -rf "${D:?}";; esac'],
   ['if [ -f x ]; then D=$(mktemp -d); rm -rf $D; fi', 'if [ -f x ]; then D=$(mktemp -d); rm -rf ${D:?}; fi'],
   // a folder mktemp makes there: with nothing after it, a failed one is empty and the shell stops
   ['D=$(mktemp -d); touch $D/x; rm -rf $D', 'D=$(mktemp -d); touch $D/x; rm -rf ${D:?}'],
@@ -121,6 +123,20 @@ const LEFT = [
   'case x in a) D=$(mktemp -d);; esac; rm -rf "$D"; echo next',
   '[ -d nope ] && D=$TMPDIR/a; [ -n "$KEEP" ] || rm -rf "$D"; echo next',
   '[ -d nope ] && O=$TMPDIR/a; D=$O; rm -rf "$D"; echo next',
+  'D=$TMPDIR/a; [ -d nope ] && O=$TMPDIR/b; D=$O; rm -rf "$D"; echo next',
+  'for j in a b; do [ -f nope$j ] && D=$TMPDIR/$j; rm -rf "$D"; done; echo next',
+  'clean() { [ -d nope ] && D=$TMPDIR/a; rm -rf "$D"; }; clean; echo next',
+  'if [ -d nope ]; then D=$TMPDIR/a; else rm -rf "$D"; fi; echo next',
+  'case x in (a) D=$TMPDIR/a;; (x) rm -rf "$D";; esac; echo next',
+  'LC_ALL=C grep -q x f && D=$TMPDIR/a; rm -rf "$D"; echo next',
+  'V=$(grep x f) && D=$TMPDIR/a; rm -rf "$D"; echo next',
+  '! cd $TMPDIR && D=$TMPDIR/a; rm -rf "$D"; echo next',
+  '[ -d nope ] && D=$TMPDIR/a || rm -rf "$D"; echo next',
+  'true || D=$TMPDIR/a && rm -rf "$D"; echo next',
+  '(D=$TMPDIR/a; mkdir -p $D); rm -rf "$D"; echo next',
+  'D=$TMPDIR/a & rm -rf "$D"; echo next',
+  'D=$TMPDIR/a | true; rm -rf "$D"; echo next',
+  '[ -n "$X" ] && S=-b; rm -rf "$TMPDIR/out$S"; echo next',
   // guarded already
   'rm -rf "${TMPDIR:?}/a"',
   // a zsh number glob, which reads as two redirects, and a list too long to spell out

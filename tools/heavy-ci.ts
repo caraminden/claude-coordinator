@@ -348,6 +348,7 @@ async function main(argv: string[]): Promise<number> {
   const poll = pollSeconds();
   const findLimit = Number(process.env.CITADEL_HEAVY_CI_FIND) || 60;
   const queueLimit = Number(process.env.CITADEL_HEAVY_CI_QUEUE) || 600;
+  const parent = process.ppid; // before the snapshot's push: a caller killed during it still counts as gone
   const { slug, os } = checkout();
   const command = remoteCommand(argv);
   const ship = process.env.CITADEL_HEAVY_SHIP === '1'; // a ship's own light check (#1620): stopped only, never handed over
@@ -418,7 +419,6 @@ async function main(argv: string[]): Promise<number> {
   process.on('SIGINT', () => stop(2));
   process.on('SIGTERM', () => stop(15));
   // A caller killed past its traps (Peek #1261) leaves this an orphan: the run it waits on is no one's, so it is cancelled.
-  const parent = process.ppid;
   setInterval(() => {
     if (process.ppid === parent) return;
     say('its caller is gone');

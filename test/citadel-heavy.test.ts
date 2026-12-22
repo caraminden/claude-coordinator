@@ -1209,3 +1209,19 @@ test("jobs waiting for a repo's CI turn take it in the order they came, not whoe
     for (const j of jobs) await j.done;
   }
 });
+
+test("a dead waiter's ticket at the head of a repo's CI line goes once it is stale, and the job behind it runs", () => {
+  const { dir, env } = folder(1);
+  const e = elsewhere(env);
+  writeFileSync(e.ci, '');
+  const line = join(dir, 'ci-o-r.line');
+  mkdirSync(line, { recursive: true });
+  const dead = join(line, '1000000000000000.1.1'); // came first, then was killed past its trap
+  writeFileSync(dead, 'Peek #1: gone\n');
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(dead, old, old);
+  const r = spawnSync(heavy, ['true'], { env: { ...e.env, CITADEL_HEAVY_WHO: 'next' }, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(e.ciRuns(), ['next']);
+  assert.deepEqual(readdirSync(line), [], 'the stale ticket and its own are gone');
+});

@@ -10,7 +10,7 @@
 //     pair holds from its row's `at` to the job's next row, or to its start in pool_jobs.
 // Pure but for PoolWatch, which reads the store.
 import type { ToolId } from './ci-tools.ts';
-import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, riskAt, type Step, windowsFactor } from './job-profile.ts';
+import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, riskAt, runningAs, SHORT, type ShortRun, shortProfile, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
 import { fitPlaceOf, guestsOf, osOfRunner, vmsOf } from './pool-fit.ts';
 import { lowDisk, needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
@@ -53,21 +53,26 @@ export type TraceRow = {
   ended_at?: number | null;
 };
 
+/** A finished run from the books, traced or not, for the kinds too short to trace (#2819); `trace`: its highest sample alone when it had too few (`cores` and `mem_gb` before #2526). */
+export type ShortRow = TraceRow & { started_at: number; ended_at: number; cores: number | null; mem_gb: number | null };
+
 // A kind is its repo, job name and OS (spec section 4): a job's Windows and Linux runs are profiled apart.
 export const kindOf = (repo: string, name: string, os: Os) => `${repo.toLowerCase()}\0${name}\0${os}`;
 
 /**
  * Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. A run on
  * no pool runner (no OS known) counts for none. A PC with PROFILE.ownRuns of a kind's traces or more also gets the kind from
- * those alone (Profile.on, #2671): the pool-wide one is its last PROFILE.runs traces on any PC.
+ * those alone (Profile.on, #2671): the pool-wide one is its last PROFILE.runs traces on any PC. A kind with no trace gets
+ * one from its last runs when they were all short (`ended`, newest first; shortProfile, #2819).
  */
-export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, number>): Map<string, Profile> {
+export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, number>, ended: readonly ShortRow[] = []): Map<string, Profile> {
+  const factor = (os: Os, on: number | null) => (os === 'windows' && on !== null ? (kwin.get(on) ?? 1) : 1);
   const by = new Map<string, { on: number | null; at: number; t: Step[] }[]>();
   for (const r of rows) {
     const t = parseTrace(r.trace);
     const os = osOfRunner(r.runner);
     if (!t || !os) continue;
-    const k = os === 'windows' && r.ran_on !== null ? (kwin.get(r.ran_on) ?? 1) : 1;
+    const k = factor(os, r.ran_on);
     const key = kindOf(r.repo, r.name, os);
     (by.get(key) ?? by.set(key, []).get(key)!).push({ on: r.ran_on, at: r.ended_at ?? 0, t: t.map(([th, mem]) => [th * k, mem]) });
   }
@@ -84,6 +89,18 @@ export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, 
       if (q) on.set(m, q);
     }
     out.set(k, on.size ? { ...p, on } : p);
+  }
+  const untraced = new Map<string, ShortRun[]>();
+  for (const r of ended) {
+    const os = osOfRunner(r.runner);
+    const key = os && kindOf(r.repo, r.name, os);
+    if (!key || out.has(key)) continue;
+    const read = parseTrace(r.trace)?.[0] ?? (r.cores === null ? null : [r.cores, r.mem_gb]);
+    (untraced.get(key) ?? untraced.set(key, []).get(key)!).push({ ms: r.ended_at - r.started_at, read: read ? [read[0] * factor(os, r.ran_on), read[1]] : null });
+  }
+  for (const [k, runs] of untraced) {
+    const p = shortProfile(runs);
+    if (p) out.set(k, p);
   }
   return out;
 }
@@ -153,7 +170,7 @@ export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now
   for (const pc of pcs) {
     if (!pc.pc || (pc.vm ?? pc.session)) continue;
     // Its test VMs' jobs count ahead on it, and a VM running one reads as CI's use (guestsOf).
-    const on = (id: number): FitRunning[] => (view.machines.find((m) => m.id === id)?.running ?? []).filter((r) => !(r.starting && r.since >= view.at)).map((r) => ({ profile: profile(r.repo, r.name, osOfRunner(r.runner ?? null)), spec: f.spec?.(r.repo, r.name) ?? r.size, startedAt: r.since }));
+    const on = (id: number): FitRunning[] => (view.machines.find((m) => m.id === id)?.running ?? []).filter((r) => !(r.starting && r.since >= view.at)).map((r) => runningAs({ profile: profile(r.repo, r.name, osOfRunner(r.runner ?? null)), spec: f.spec?.(r.repo, r.name) ?? r.size, booked: r.size }, r.since, now));
     const guests = guestsOf(vmsOf(pc, pcs), on);
     places.set(pc.id, {
       pc,
@@ -194,6 +211,8 @@ export interface PoolWatchDeps {
   store: {
     /** Each kind's last `runs` kept traces, newest first. */
     poolTraces(runs: number): TraceRow[];
+    /** Each kind's last `runs` finished runs, traced or not, newest first (#2819). Left out: no kind is known to be short. */
+    poolEnded?(runs: number): ShortRow[];
     poolWouldSave(rows: PoolWould[]): void;
     runnerLoadSince(since: number): { machine_id: number; at: number; data: string }[];
     /** Where each PC's self-check step is kept (CHECK_KEY); left out, it lasts only as long as the process. */
@@ -279,7 +298,7 @@ export class PoolWatch {
       this.kwin = { at: now, map };
       this.profiles = null;
     }
-    if (!this.profiles || now - this.profiles.at >= PWATCH.profilesEveryMs) this.profiles = { at: now, map: profilesOf(this.d.store.poolTraces(PROFILE.runs), this.kwin.map) };
+    if (!this.profiles || now - this.profiles.at >= PWATCH.profilesEveryMs) this.profiles = { at: now, map: profilesOf(this.d.store.poolTraces(PROFILE.runs), this.kwin.map, this.d.store.poolEnded?.(SHORT.runs)) };
     return { kwin: this.kwin.map, profiles: this.profiles.map };
   }
 

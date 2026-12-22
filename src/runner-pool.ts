@@ -15,7 +15,7 @@
 // The pure part (the line, place(), poolRoom, settle) lives in src/pool-place.ts, re-exported here. RunnerPool reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { ToolId } from './ci-tools.ts';
 import type { SchedGate } from './sched-gate.ts';
-import { type FitJob, type FitRunning, type Profile, type TraceSample, traceOf } from './job-profile.ts';
+import { type FitJob, type FitRunning, type Profile, runningAs, type Step, type TraceSample, traceOf } from './job-profile.ts';
 import { fitPlaceOf, guestsOf, modelFree, osOfRunner, vmsOf } from './pool-fit.ts';
 import { type Oversize, oversizeOf, type PoolKind } from './pool-oversize.ts';
 import { heavyKind } from './heavy-place.ts';
@@ -363,11 +363,13 @@ export class RunnerPool {
   private measuredOf(repo: string, name: string, profile: Profile | null): Measured {
     const k = kindOf(repo, name);
     const runs = countedRuns(this.runs.get(k) ?? []);
-    const p = profile ? profile.steady : percentile(runs, POOL.measure.pct);
+    // A short kind none of whose runs was sampled counts at a floor, which measured nothing (#2819).
+    const read = profile?.short === 0 ? null : profile;
+    const p = read ? read.steady : percentile(runs, POOL.measure.pct);
     if (p === null) return null;
     const mem = countedRuns(this.memRuns.get(k) ?? []);
     const m = percentile(mem, POOL.measure.pct);
-    return { threads: Math.round(p * 10) / 10, runs: profile ? profile.runs.length : runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
+    return { threads: Math.round(p * 10) / 10, runs: read ? (read.short ?? read.runs.length) : runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 
   /** The books read back once, on the first pass, oversize() or holds() after a start. */
@@ -479,7 +481,9 @@ export class RunnerPool {
         if (memGb !== null) this.memRuns.set(k, [memGb, ...(this.memRuns.get(k) ?? [])].slice(0, POOL.measure.runs));
       }
       // Its trace, step by step, for its kind's profile (#2542): kept with its cores, so pruned with them.
-      const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : null;
+      // Too few samples for that: its highest alone, with no cores, which only a kind of nothing but short runs counts (#2819).
+      const few: Step[] | null = cores === null && t?.threads.length ? [[Math.round(Math.max(...t.threads) * 100) / 100, t.mem > 0 ? Math.round((t.mem / 1024 ** 3) * 100) / 100 : null]] : null;
+      const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : few;
       look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb, trace: trace && JSON.stringify(trace) });
       open.delete(key);
       this.ranOs(o.ranOn, o.runner);
@@ -646,13 +650,13 @@ export class RunnerPool {
       const s = this.d.scheme(repo);
       const labels = labelsOf(repo, id);
       // A standby (a negative id) is sized as its set's biggest job, not as its labels say.
-      return { profile: model!.profile(repo, name, os), spec: s && labels.length && id > 0 ? needsOf(labels, s.name, s.rust, s.tools).size : size, name };
+      return { profile: model!.profile(repo, name, os), spec: s && labels.length && id > 0 ? needsOf(labels, s.name, s.rust, s.tools).size : size, name, booked: size };
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
       // Every PC lending CI; a test-box VM never (its jobs count on its PC, guestsOf).
       if (!model || (m.vm ?? m.session)) return undefined;
       const on = (id: number): FitRunning[] => [
-        ...[...open.values()].filter((o) => o.runner && o.ranOn === id && !this.gone.has(o.runner.toLowerCase())).map((o) => ({ ...fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), startedAt: o.startedAt ?? now })),
+        ...[...open.values()].filter((o) => o.runner && o.ranOn === id && !this.gone.has(o.runner.toLowerCase())).map((o) => runningAs(fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), o.startedAt ?? now, now)),
         // A runner not on its job yet: the job's whole run is still ahead of it.
         ...[...this.started.values()].filter((r) => r.machine === id && !onJob.has(r.name) && !skip.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
       ];

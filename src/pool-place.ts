@@ -73,6 +73,7 @@ export const POOL = {
    * test-box VM, a desktop or perf job: Needs.books) and the scheduler's turns, builds and GPU jobs (less stale peaks, #2406).
    * A run with fewer than `samples` samples is not measured (its books' cores stay empty): on 2026-11-30 a 30-second ToC
    * flake, one 0.8-thread sample and its kind's only run, booked the next three at 1 thread and one ran at 21.4 (#2526).
+   * A kind of nothing but such runs is sized by src/job-profile.ts shortProfile instead (#2819).
    * Counted by samples, not time, so a long job a restart caught near its end isn't sized by its last one or two.
    */
   measure: { runs: 10, pct: 0.9, stale: { step: 3, after: 5, over: 1.5 }, samples: 3 },
@@ -551,7 +552,8 @@ export function place(i: PlaceIn): Placed[] {
       const fj = fjOn(best)!;
       // The model's words for the wait; held for (rule 13) only when it would fit once the CI there ends.
       const words = waitWords(best.name, after(best)?.name ?? job.name, ran.get(best.id)!.length, refused) + behind(best) + away;
-      if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby) return out(null, words);
+      // A short kind's job (#2819) holds nothing, as src/scheduler.ts has it.
+      if (i.now - job.since < POOL.bigHoldMs || job.watched || job.standby || fj.profile?.short !== undefined) return out(null, words);
       if (!modelFits(best.fit!.place, [], fj, { seed, risk: best.fit!.risk }).ok) return out(null, `${words}; the PC's own use leaves too little to hold it for`);
       held.set(best.id, job);
       return out(null, `${words}; nothing smaller starts there meanwhile`);

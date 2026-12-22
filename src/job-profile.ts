@@ -34,6 +34,22 @@ export const PROFILE = {
   winFrom: Date.UTC(2026, 10, 30, 8, 0),
 } as const;
 
+/**
+ * A kind whose runs end before three samples (#2819): on Dec 21 Peek's `plan`, 28 s of API calls, waited 29 minutes at the
+ * 4 threads and 4 GB of a kind never measured. No one short run sizes a kind (#2526: a 30 s flake, then one of 33 min at
+ * 21.4 threads), but its last `runs` runs within `ms`, and none ever traced, do (shortProfile).
+ */
+export const SHORT = {
+  runs: 10,
+  /** Three 30 s samples and one of the pool's 15 s looks: a run past it had time to be traced. */
+  ms: 105_000,
+  /** One of them may read up to this: a gap in the pool's looks stretches the runs in it (Dec 21 18:24, Peek's three short jobs all "128 s"). */
+  lateMs: 210_000,
+  /** The least such a kind counts for, and what it counts for while no run of it was sampled. */
+  threads: 1,
+  memGb: 1,
+} as const;
+
 /** One 30 s step of a run: the most threads its runner read in it, and the most memory in GB (null: none read). */
 export type Step = [threads: number, memGb: number | null];
 
@@ -98,6 +114,8 @@ export interface Profile {
   memGb: number | null;
   /** The kind on each PC with PROFILE.ownRuns of its traces or more, from those alone (#2671); fits() counts it there. */
   on?: ReadonlyMap<number, Profile>;
+  /** Only on a short kind's (shortProfile): how many of its runs were sampled at all. */
+  short?: number;
 }
 
 const mean = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -131,6 +149,33 @@ export function profileOf(traces: readonly (readonly Step[])[], k = 1): Profile 
       ) *
       (PROFILE.stepMs / 1000),
     memGb: mems.length ? Math.max(...mems) : null,
+  };
+}
+
+/** One finished run for shortProfile: how long it took, and its highest sample (corrected), when it had one. */
+export interface ShortRun {
+  ms: number;
+  read: Step | null;
+}
+
+/**
+ * A short kind's profile (SHORT) from its last runs, newest first; null while they don't show one. Its size is its highest
+ * sample, not a mean: one or two samples a run are too few to average (Peek's `compliance` reads 3.8 to 6.6 threads).
+ */
+export function shortProfile(last: readonly ShortRun[]): Profile | null {
+  const runs = last.slice(0, SHORT.runs);
+  if (runs.length < SHORT.runs || runs.filter((r) => r.ms > SHORT.ms).length > 1 || runs.some((r) => r.ms > SHORT.lateMs)) return null;
+  const reads = runs.flatMap((r) => (r.read ? [r.read] : []));
+  const most = r2(Math.max(SHORT.threads, ...reads.map((r) => r[0])));
+  const steps = runs.map((r) => Math.max(1, Math.ceil(r.ms / PROFILE.stepMs)));
+  return {
+    runs: runs.map((r, i) => Array.from({ length: steps[i] }, () => (r.read ? Math.max(SHORT.threads, r.read[0]) : most))),
+    steady: most,
+    peak: most,
+    burstSec: median(steps) * (PROFILE.stepMs / 1000),
+    burstAt: 0,
+    memGb: Math.max(SHORT.memGb, ...reads.map((r) => r[1] ?? 0)),
+    short: reads.length,
   };
 }
 
@@ -183,11 +228,19 @@ export interface FitJob {
   spec: number;
   /** Its job's name, for the waiting line's words. */
   name?: string;
+  /** The threads it is booked for, which grow with what it uses (#2526). */
+  booked?: number;
 }
 
 /** A job running there: its kind, and when it started (jobs started together are at the same step). */
 export interface FitRunning extends FitJob {
   startedAt: number;
+}
+
+/** `job` running since `startedAt`: one of a short kind still going past SHORT.ms isn't short, so it counts as a kind never measured, or as its booking where that grew past it. */
+export function runningAs(job: FitJob, startedAt: number, now: number): FitRunning {
+  if (job.profile?.short === undefined || now - startedAt <= SHORT.ms) return { ...job, startedAt };
+  return { ...job, profile: null, spec: Math.max(job.spec, job.booked ?? 0), startedAt };
 }
 
 export interface Fit {

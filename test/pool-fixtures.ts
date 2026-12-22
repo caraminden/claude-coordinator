@@ -2,9 +2,9 @@ import type { KindRow, PoolLook, PoolRow, PoolTries } from '../src/db/runner-poo
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
 import { poolName, slotPrefix } from '../src/runner-slots.ts';
 import { RunnerPool, type PoolDeps, type PoolJob, type PoolMachine, type PoolPc } from '../src/runner-pool.ts';
-import { PROFILE } from '../src/job-profile.ts';
+import { PROFILE, SHORT } from '../src/job-profile.ts';
 import { osOfRunner } from '../src/pool-fit.ts';
-import { kindOf, type ModelFacts, profilesOf, type TraceRow } from '../src/pool-watch.ts';
+import { kindOf, type ModelFacts, profilesOf, type ShortRow, type TraceRow } from '../src/pool-watch.ts';
 
 // What the pool's tests share: job and machine builders, the scheme ids, a fake GitHub, an in-memory pool_jobs and a
 // pool world. One home, so a pool test file doesn't carry its own copy (the #2394 code-health run's split of
@@ -93,8 +93,15 @@ export function books(rows: PoolRow[] = []) {
     poolTraces: (runs: number): TraceRow[] => {
       const out: TraceRow[] = [];
       const kind = (x: TraceRow) => `${x.repo}#${x.name}#${osOfRunner(x.runner)}`;
-      for (const r of rows.filter((x) => x.trace !== null && x.ended_at !== null && osOfRunner(x.runner)).sort((a, b) => b.ended_at! - a.ended_at!))
+      for (const r of rows.filter((x) => x.trace !== null && x.cores !== null && x.ended_at !== null && osOfRunner(x.runner)).sort((a, b) => b.ended_at! - a.ended_at!))
         if (out.filter((o) => kind(o) === kind(r)).length < runs) out.push({ repo: r.repo, name: r.name, runner: r.runner, ran_on: r.ran_on, trace: r.trace, ended_at: r.ended_at });
+      return out;
+    },
+    poolEnded: (runs: number): ShortRow[] => {
+      const out: ShortRow[] = [];
+      const kind = (x: TraceRow) => `${x.repo}#${x.name}#${osOfRunner(x.runner)}`;
+      for (const r of rows.filter((x) => x.started_at !== null && x.ended_at !== null && osOfRunner(x.runner)).sort((a, b) => b.ended_at! - a.ended_at!))
+        if (out.filter((o) => kind(o) === kind(r)).length < runs) out.push({ repo: r.repo, name: r.name, runner: r.runner, ran_on: r.ran_on, trace: r.trace, started_at: r.started_at!, ended_at: r.ended_at!, cores: r.cores, mem_gb: r.mem_gb });
       return out;
     },
     poolMeasured: (runs: number) => {
@@ -107,9 +114,9 @@ export function books(rows: PoolRow[] = []) {
 
 /** The model's facts as the live PoolWatch gives them (#2672): each kind's profile from the books' traces, read fresh each pass. */
 export const tracedModel =
-  (store: { poolTraces(runs: number): TraceRow[] }): (() => ModelFacts) =>
+  (store: { poolTraces(runs: number): TraceRow[]; poolEnded(runs: number): ShortRow[] }): (() => ModelFacts) =>
   () => {
-    const profiles = profilesOf(store.poolTraces(PROFILE.runs), new Map());
+    const profiles = profilesOf(store.poolTraces(PROFILE.runs), new Map(), store.poolEnded(SHORT.runs));
     return { profile: (repo, name, os) => (os ? (profiles.get(kindOf(repo, name, os)) ?? null) : null), kwin: () => 1, risk: () => PROFILE.risk };
   };
 

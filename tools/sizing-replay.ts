@@ -128,7 +128,7 @@ function wholePc() {
     }
     return kwins.get(at)!;
   };
-  const traced = data.jobs.filter((j) => j.trace && j.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!);
+  const traced = data.jobs.filter((j) => j.trace && j.cores !== null && j.ended_at !== null).sort((a, b) => b.ended_at! - a.ended_at!);
   const profs = new Map<number, Map<string, Profile>>();
   const profilesAt = (t: number) => {
     const at = Math.floor(t / PWATCH.profilesEveryMs);

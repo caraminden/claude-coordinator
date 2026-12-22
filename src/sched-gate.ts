@@ -14,7 +14,7 @@
 // shortcut: each placer asks only for its own jobs, so the order across kinds is first come as room opens; one line
 // across kinds waits for every caller asking through one call (S4, S7).
 import type { BookRow, SchedJob, SchedKind } from './books.ts';
-import type { FitJob, FitPlace, FitRunning } from './job-profile.ts';
+import { type FitJob, type FitPlace, type FitRunning, runningAs } from './job-profile.ts';
 import { type GuestVm, guestsOf } from './pool-fit.ts';
 import { type Answer, type Ask, type FreeOn, freeOn, type Place, place, SCHED } from './scheduler.ts';
 import { placeOf, type WatchPlace } from './sched-watch.ts';
@@ -191,7 +191,7 @@ export class SchedGate {
           if (r.kind !== 'ci' || r.started_at === null || r.exempt || placeOf(r) !== where) continue;
           there.add(r.key);
           const j = model!.job(r.key);
-          if (j) running.push({ ...j, startedAt: r.started_at });
+          if (j) running.push(runningAs(j, r.started_at, now));
         }
         // A booked job not started yet has its whole run ahead of it.
         for (const l of this.leases.values()) {

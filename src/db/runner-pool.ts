@@ -1,7 +1,7 @@
 // The runner pool's books (Build 11 P1, src/runner-pool.ts): every CI job it has seen, where it ran and when it ended.
 import type { Store } from '../db.ts';
 import { bookRows, poolBooks } from '../books.ts';
-import type { PoolWould, TraceRow } from '../pool-watch.ts';
+import type { PoolWould, ShortRow, TraceRow } from '../pool-watch.ts';
 
 /** A job kind as poolKinds reads it back (#2554). */
 export type KindRow = { repo: string; name: string; project_id: number; labels: string; ended_at: number };
@@ -27,7 +27,7 @@ export type PoolRow = {
   cores: number | null;
   /** The most memory its runner's tree held at a sample while it ran, in GB (friends' PCs F5); null: none read. */
   mem_gb: number | null;
-  /** Its runner's threads and memory (GB) per 30 s step from its start, JSON (#2542, src/job-profile.ts traceOf); null: under 3 samples, or ended before #2542. */
+  /** Its runner's threads and memory (GB) per 30 s step from its start, JSON (#2542, src/job-profile.ts traceOf); under 3 samples, its highest one alone and `cores` null (#2819); null: none, or ended before #2542. */
   trace: string | null;
 };
 
@@ -94,7 +94,7 @@ export const poolQueries = {
            UNION ALL
            SELECT repo, job_id FROM (
              SELECT repo, job_id, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS}, ran_on ORDER BY ended_at DESC, job_id DESC) AS n
-             FROM pool_jobs WHERE trace IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
+             FROM pool_jobs WHERE trace IS NOT NULL AND cores IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
            WHERE n <= ?)`,
       )
       .run(before, keep, keep);
@@ -109,10 +109,21 @@ export const poolQueries = {
       .prepare(
         `SELECT repo, name, runner, ran_on, trace, ended_at FROM (
            SELECT repo, job_id, name, runner, ran_on, trace, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS}, ran_on ORDER BY ended_at DESC, job_id DESC) AS n
-           FROM pool_jobs WHERE trace IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
+           FROM pool_jobs WHERE trace IS NOT NULL AND cores IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
          WHERE n <= ? ORDER BY repo, name, ended_at DESC, job_id DESC`,
       )
       .all(runs) as TraceRow[];
+  },
+  /** Each job kind's (as poolTraces) last `runs` finished runs, traced or not, newest first: whether it is a short one (#2819, shortProfile). */
+  poolEnded(this: Store, runs: number): ShortRow[] {
+    return this.db
+      .prepare(
+        `SELECT repo, name, runner, ran_on, trace, started_at, ended_at, cores, mem_gb FROM (
+           SELECT repo, job_id, name, runner, ran_on, trace, started_at, ended_at, cores, mem_gb, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS} ORDER BY ended_at DESC, job_id DESC) AS n
+           FROM pool_jobs WHERE started_at IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
+         WHERE n <= ? ORDER BY repo, name, ended_at DESC, job_id DESC`,
+      )
+      .all(runs) as ShortRow[];
   },
   /** The profile model's answers beside the pool's (#2542), on the writer. */
   poolWouldSave(this: Store, rows: PoolWould[]) {

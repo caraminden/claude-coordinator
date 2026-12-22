@@ -1,0 +1,190 @@
+// One open card per audit (#2842, ADR 0057): a schedule's slot waits while an earlier run's card is unanswered, and a
+// run started over one anyway takes it in, its own card closing the old ones as "Replaced by #N".
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { cardTwin } from '../src/card-twins.ts';
+import { postCard } from '../src/ci-armed.ts';
+import { Store } from '../src/db.ts';
+import type { App } from '../src/http.ts';
+import { deciding, postPlan } from '../src/plan-cards.ts';
+import type { Runner } from '../src/runner.ts';
+import { waiting, waitingOn } from '../src/schedule-cards.ts';
+import { pauseScheme } from '../src/scheme-pause.ts';
+import { ScheduledRuns } from '../src/schedules.ts';
+import { fake } from './typed.ts';
+
+const DAY = 24 * 3_600_000;
+const q = (question: string) => ({ questions: [{ question, multiSelect: false, options: [{ label: 'Fix the slow query' }, { label: 'Skip' }] }], mergeable: true as const });
+
+function setup(schedule: { template?: string | null; over_card?: 0 | 1; trigger_kind?: 'minions'; trigger_count?: number } = { over_card: 0 }) {
+  const store = new Store(':memory:');
+  const project = store.createProject('Peek Auras', null);
+  const sends: { id: number; text: string }[] = [];
+  const mail: { id: number; text: string }[] = [];
+  const told: number[] = [];
+  const runner = fake<Runner>({
+    emit: ((id: number, kind: string, data: unknown) => store.addEvent(id, kind, data)) as Runner['emit'],
+    send: ((id: number, _from: string, text: string) => void sends.push({ id, text })) as unknown as Runner['send'],
+    leaveMail: ((id: number, _from: string, text: string) => void mail.push({ id, text })) as unknown as Runner['leaveMail'],
+    broadcastTicket: (id: number) => void told.push(id),
+    limitWait: () => null,
+    netWait: () => null,
+    killWait: () => null,
+    failWait: () => null,
+  });
+  const app = fake<App>({ store, runner, notify: () => {} });
+  const runs = new ScheduledRuns({
+    store,
+    newMinion: async (p, m, by) => {
+      const t = store.createTicket({ project_id: p.id, title: m.title, permission_mode: 'bypassPermissions', created_by: by });
+      return { id: t.id, number: t.number! };
+    },
+    runner,
+    broadcast: () => {},
+    by: 'Citadel',
+    dataDir: '/data',
+  });
+  const s = store.schedules.create({ project_id: project.id, name: 'Weekly check', cron: '0 7 * * 1', brief: 'Look around.', type: 'chore', created_by: 'Cara', ...schedule }, Date.now() - 30 * DAY);
+  let at = Date.now();
+  /** Its slot comes due, a day after the last: the minion it started, or null when it started none. */
+  const slot = async () => {
+    const n = sends.length;
+    at += DAY;
+    store.db.prepare('UPDATE schedules SET next_run_at = ? WHERE id = ?').run(at, s.id);
+    await runs.runDue(at);
+    return sends.length > n ? store.getTicket(sends.at(-1)!.id)! : null;
+  };
+  const now = () => store.schedules.get(s.id)!;
+  const open = (id: number) => store.openCardsOf(id).length;
+  return { store, project, app, runs, sends, mail, told, s, slot, now, open };
+}
+
+test('a due slot waits while the last run has an open card, and runs once it is answered', async () => {
+  const { store, app, told, s, slot, now, open } = setup();
+  const first = (await slot())!;
+  const ran = now().last_run_at;
+  const card = postCard(app, first, q('Which of these two?'));
+  assert.equal(waiting(store, now()), null, 'nothing to say until a slot is held');
+
+  assert.equal(await slot(), null, 'no minion while the card is open');
+  const line = `Waiting for your answer to #${first.number}; the next run starts after it`;
+  assert.deepEqual(waiting(store, now()), { schedule: s.id, text: line, starting: false });
+  assert.deepEqual(waitingOn(store, first.id), waiting(store, now()), 'its chat says the same');
+  assert.ok(told.includes(first.id), 'and is redrawn');
+  assert.ok(now().last_skip!.endsWith(line));
+  assert.equal(now().last_run_at, ran, 'a held slot is not a run: the next looks back to the real one');
+
+  const e = store.eventsOfKinds(first.id, ['question']).at(-1)!;
+  store.setEventData(e.id, { ...JSON.parse(e.data), settled: { at: Date.now(), by: 'Cara' } });
+  assert.equal(open(first.id), 0, `card ${card.id} is answered`);
+  assert.equal(waiting(store, now()), null, 'the line goes with the answer');
+  assert.ok(await slot(), 'the next slot runs as usual');
+  assert.equal(now().held_at, null);
+});
+
+test('closing the minion lets the next slot run', async () => {
+  const { store, app, slot } = setup();
+  const first = (await slot())!;
+  postCard(app, first, q('Which?'));
+  assert.equal(await slot(), null);
+  store.updateTicket(first.id, { status: 'closed' });
+  assert.ok(await slot());
+});
+
+test("a standard audit waits by default, a person's own schedule doesn't, and one that becomes standard does", async () => {
+  assert.equal(setup({ template: 'code-health' }).now().over_card, 0);
+  const own = setup({});
+  assert.equal(own.now().over_card, 1);
+  const first = (await own.slot())!;
+  postCard(own.app, first, q('Which?'));
+  assert.ok(await own.slot(), 'the switch is on: it runs over the open card');
+  assert.equal(own.store.schedules.update(own.s.id, { template: 'code-health' }).over_card, 0);
+});
+
+test('an activity trigger waits the same way, with no history row', async () => {
+  const { store, project, app, runs, sends, slot, now } = setup({ over_card: 0, trigger_kind: 'minions', trigger_count: 1 });
+  const first = (await slot())!;
+  postCard(app, first, q('Which?'));
+  store.db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?').run(Date.now() - DAY, now().id);
+  store.createTicket({ project_id: project.id, title: 'work', permission_mode: 'bypassPermissions', created_by: 'Cara' });
+  const rows = store.schedules.runs(now().id).length;
+  await runs.runTriggered(Date.now() + 2 * DAY);
+  assert.equal(sends.length, 1, 'nothing started');
+  assert.ok(waiting(store, now()));
+  assert.equal(store.schedules.runs(now().id).length, rows);
+  store.schedules.runAnyway(now().id);
+  await runs.runDue(Date.now() + 1000);
+  assert.equal(sends.length, 2, 'Run anyway starts it');
+});
+
+test('a paused scheme holds the slot first: nothing says it waits for an answer', async () => {
+  const { store, project, app, slot, now } = setup();
+  postCard(app, (await slot())!, q('Which?'));
+  pauseScheme(store, app.runner, project.id, 'Cara');
+  await slot();
+  assert.equal(now().held_at, null);
+});
+
+test('Run anyway over two old cards: its brief names both, and its own card closes both', async () => {
+  const { store, app, sends, mail, s, slot, now, open } = setup({ over_card: 1 });
+  const one = (await slot())!;
+  const two = (await slot())!; // the first had no card yet, so this one took nothing in
+  postCard(app, one, q('Fix the slow query in the list?'));
+  postCard(app, two, { questions: [], doc: { path: '/shared/audit.html', title: 'Audit two' } });
+  assert.deepEqual([open(one.id), open(two.id)], [1, 1]);
+
+  store.schedules.update(s.id, { over_card: 0 });
+  assert.equal(await slot(), null);
+  assert.match(waiting(store, now())!.text, new RegExp(`#${one.number} and #${two.number};`));
+  store.schedules.runAnyway(s.id);
+  assert.equal(waiting(store, now())!.starting, true);
+  const three = (await slot())!;
+  assert.equal(now().over_card, 0, 'it counts for one slot');
+  const brief = sends.at(-1)!.text;
+  assert.match(brief, new RegExp(`#${one.number}, posted .*Fix the slow query`));
+  assert.match(brief, new RegExp(`#${two.number}, posted .*/shared/audit\\.html`));
+  assert.match(brief, /Re-check every finding on them against main/);
+
+  assert.equal(cardTwin(store, three, q('Fix the slow query in the list?')), null, 'asking the same thing again is not refused as a twin');
+  postCard(app, three, { questions: [], notice: 'Started' });
+  assert.deepEqual([open(one.id), open(two.id)], [1, 1], 'a notice is not its card');
+  postCard(app, three, q('What still holds?'));
+  assert.deepEqual([open(one.id), open(two.id), open(three.id)], [0, 0, 2]);
+  assert.equal(JSON.parse(store.eventsOfKinds(one.id, ['question'])[0].data).settled.into, three.number);
+  assert.deepEqual([store.getTicket(one.id)!.state, store.getTicket(one.id)!.note], ['complete', `replaced by #${three.number}`]);
+  assert.deepEqual(
+    mail.slice(-2).map((m) => m.id),
+    [one.id, two.id],
+  );
+});
+
+test('a plan card is replaced too, and one a person is answering right now is left alone', async () => {
+  const { store, app, slot, open } = setup({ over_card: 1 });
+  const one = (await slot())!;
+  postPlan(app, one.id, { summary: 'Split the file', plan: 'Two parts.' });
+  const two = (await slot())!;
+  const e = store.openCardsOf(one.id)[0];
+  deciding.add(e.id);
+  postPlan(app, two.id, { summary: 'Split it in three', plan: 'Three parts.' });
+  assert.equal(open(one.id), 1, 'their answer wins');
+  deciding.delete(e.id);
+  postPlan(app, two.id, { summary: 'Split it in three, again', plan: 'Three parts.' });
+  const data = JSON.parse(store.getEvent(e.id)!.data);
+  assert.deepEqual([data.status, data.into], ['superseded', two.number]);
+});
+
+test('a new run that dies before its card leaves the old one open', async () => {
+  const { store, app, s, slot, now, open } = setup();
+  const one = (await slot())!;
+  postCard(app, one, q('Which?'));
+  await slot();
+  store.schedules.runAnyway(s.id);
+  const two = (await slot())!;
+  store.updateTicket(two.id, { status: 'error' });
+  assert.equal(open(one.id), 1);
+  assert.equal(await slot(), null, 'and the next slot waits for it again');
+  assert.match(waiting(store, now())!.text, new RegExp(`answer to #${one.number};`));
+  const three = store.createTicket({ project_id: one.project_id, title: 'someone else', permission_mode: 'bypassPermissions', created_by: 'Cara' });
+  postCard(app, three, q('Unrelated?'));
+  assert.equal(open(one.id), 1, "another minion's card replaces nothing");
+});

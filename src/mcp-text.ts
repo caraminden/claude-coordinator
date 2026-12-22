@@ -420,7 +420,7 @@ export function scheduleLine(s: ScheduleInfo): string {
   const trigger = s.trigger_count != null ? `; ${s.trigger_text} (${s.trigger_so_far ?? 0} so far)` : '';
   const kind = s.template ? `; standard audit ${s.template}${s.notes ? ' with notes' : ''}` : '';
   const tools = `${s.machines ? `; machines ${s.machines.split('\n').join(', ')}` : ''}${s.media ? '; media on' : ''}`;
-  return `[${s.id}] ${s.name}${s.category ? ` (${s.category})` : ''}: ${s.when} (\`${s.cron}\`), type ${s.type}, ${runsAs}${gate}${trigger}${kind}${tools}${s.over_card ? '' : "; waits while an earlier run's card is unanswered"}${s.once ? '; runs once' : ''}; ${next}; ${last}${s.waits ? `; ${s.waits.text}` : s.last_skip ? `; ${s.last_skip}` : ''}${s.last_error ? `; last slot didn't start: ${s.last_error}` : ''}`;
+  return `[${s.id}] ${s.name}${s.category ? ` (${s.category})` : ''}: ${s.when} (\`${s.cron}\`), type ${s.type}, ${runsAs}${gate}${trigger}${kind}${tools}${!!s.over_card === !!s.template ? `; ${s.over_card ? "runs even while an earlier run's card waits" : "waits while an earlier run's card is unanswered"}` : ''}${s.once ? '; runs once' : ''}; ${next}; ${last}${s.waits ? `; ${s.waits.text}` : s.last_skip ? `; ${s.last_skip}` : ''}${s.last_error ? `; last slot didn't start: ${s.last_error}` : ''}`;
 }
 
 /** What copy_app_data (src/app-copy.ts) hands back. */

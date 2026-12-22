@@ -11,7 +11,6 @@ import type { Project, Store, Ticket } from '../src/db.ts';
 import type { NewDelivery } from '../src/db/deliveries.ts';
 import { projectDir, projectSharedDir } from '../src/workspace.ts';
 import { readAgentFilesLater } from '../src/review-set.ts';
-import { loadTemplates, templateFields, templateVars } from '../src/schedules.ts';
 import { projectSlug } from '../src/sessions.ts';
 import { inviteHash } from '../src/auth.ts';
 import { pacificDay } from '../src/pacific.ts';
@@ -31,6 +30,7 @@ import { lendAfter, lendLines, type LendChange } from '../src/machine-lend.ts';
 import { flowSeed } from './dev-seeds-flow.ts';
 import { cabalSeeds } from './dev-seeds-cabal.ts';
 import { testBoxSeed } from './dev-seeds-testbox.ts';
+import { scheduleSeeds } from './dev-seeds-schedules.ts';
 import { requestCardsSeed } from './dev-seeds-requests.ts';
 import { taskmasterCardSeed } from './dev-seeds-taskmaster.ts';
 
@@ -1876,41 +1876,7 @@ mock.boards('#takes', { boards: [
       return `#/p/${c.project.id}/releases/${c.project.id}`;
     },
   },
-  'schedule-runs': {
-    about: 'a scheme with a template row beside a hand-made copy, plus Threadspace (no Test audit), with run history, outcomes and costs (#1057)',
-    seed(c) {
-      const user = c.store.listUsers().find((u) => u.name === c.who);
-      const day = 864e5;
-      const now = Date.now();
-      const scheme = (name: string) => {
-        const p = c.store.listProjects().find((x) => x.name === name) ?? c.store.createProject(name, null, user?.id ?? null);
-        c.store.setProjectSettings(p.id, { onboarding: 'skipped' });
-        if (user) c.store.addMember(p.id, user.id);
-        return p;
-      };
-      // The Seeded scheme gets the Genesis Tree case (a template row beside a hand-made copy); Threadspace is the left-out case.
-      const gt = c.project;
-      scheme('Threadspace');
-      const t = loadTemplates().get('code-health')!;
-      const vars = templateVars(c.store, c.dataDir, gt.id);
-      const row = c.store.schedules.create({ project_id: gt.id, ...templateFields(t, gt, 'Never push.', vars), created_by: c.who });
-      c.store.schedules.create({ project_id: gt.id, name: 'Code health', cron: '0 4 * * 1', brief: 'Hand-made copy.', type: 'chore', created_by: c.who });
-      const runMinions: [string, Parameters<Store['updateTicket']>[1], number][] = [
-        ['Code health run', { status: 'idle', state: 'complete', note: '3 findings, 1 PR opened' }, 2.41],
-        ['Code health run', { status: 'idle', state: 'ready', note: 'needs a go on the split' }, 1.87],
-        ['Code health run', { status: 'error', note: null }, 0.2],
-        ['Code health run', { status: 'running', note: 'reading src/' }, 0.5],
-      ];
-      runMinions.forEach(([title, fields, cost], i) => {
-        const tk = c.store.createTicket({ project_id: gt.id, title, permission_mode: 'bypassPermissions', created_by: c.who });
-        c.store.updateTicket(tk.id, fields);
-        c.store.recordTurn(tk.id, { ended_at: now, session_cost_usd: cost, session_id: `seed-${tk.id}` });
-        c.store.schedules.ran(row.id, { ticketId: tk.id }, now - (28 - i * 7) * day);
-        if (i < 3) c.store.schedules.ran(row.id, { skip: `Skipped: 1 minion since last run (needs 3)` }, now - (27 - i * 7) * day);
-      });
-      return `#/p/${gt.id}`;
-    },
-  },
+  ...scheduleSeeds,
   'review-set': {
     about:
       "the Seeded scheme's Reviewers and critics page (#1054): a Taste panel of two critics and its referee, a blocking critic that always fails and holds a minion's ship, an order, hand-offs, run dots, a pass rate and two recorded verdicts; an art critic handing off to its own Art professor teacher, and the kit's Professor under the others, each with fixes that held or didn't (#1089)",

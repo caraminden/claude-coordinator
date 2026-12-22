@@ -484,11 +484,7 @@ function connectStream(catchUp = false) {
     }
     if (msg.type === 'turn') costSoon();
     if (msg.type === 'notify') desktopNotify(msg);
-    if (msg.type === 'ticket') {
-      onTicketUpdate(msg.ticket);
-      onClaimHolder(msg.ticket);
-      onScheduleTicket(msg.ticket);
-    }
+    if (msg.type === 'ticket') for (const on of [onTicketUpdate, onClaimHolder, onScheduleTicket]) on(msg.ticket);
     if (msg.type === 'person_note') onPersonNote(msg);
     if (msg.type === 'ticket_pin') onTicketPin(msg);
     if (msg.type === 'event') {

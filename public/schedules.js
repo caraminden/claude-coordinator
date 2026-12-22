@@ -150,7 +150,7 @@ function listRow(s) {
     'a',
     { class: `schedule-item${s.id === current ? ' active' : ''}${s.paused ? ' paused' : ''}`, href: href(s.id), 'data-hue': s.paused || waits ? 'held' : HUE[tone], 'aria-current': s.id === current ? 'page' : null },
     h('span', { class: 'schedule-item-top' }, h('span', { class: 'schedule-item-name' }, s.name), chip(tone, word, tip)),
-    h('span', { class: 'schedule-item-sub' }, s.when === s.cron ? 'Custom times' : s.when, s.trigger_count != null ? `, or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused || waits ? '' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
+    h('span', { class: 'schedule-item-sub' }, s.when === s.cron ? 'Custom times' : s.when, s.trigger_count != null ? `, or after ${s.trigger_count} ${s.trigger_kind}` : '', s.paused || waits ? '' : s.waits && !s.waits.starting ? ' · waits for your answer' : [' · next\u00a0', h('span', { class: 'tnum' }, soon(s.next_run_at))]),
   );
 }
 
@@ -222,7 +222,7 @@ function schedulePage(s) {
     // Josh (2026-11-19, on the choices page): "have a short summary of what it does as the first thing".
     h('p', { class: 'schedule-summary' }, briefSummary(s.brief) || 'No brief.'),
     statTiles(
-      [s.paused ? 'Paused' : soon(s.next_run_at), s.paused ? s.when : `next run · ${s.when}`, hue],
+      [s.paused ? 'Paused' : soon(s.next_run_at), s.paused ? s.when : `${s.waits && !s.waits.starting ? 'next run if answered by then' : 'next run'} · ${s.when}`, hue],
       [s.last_number != null ? `#${s.last_number}` : '–', s.last_number != null ? `last run · ${lastWord}` : 'no run yet', s.last_number != null ? HUE[outcome(s.last_status, s.last_state)[0]] : 'held'],
       [s.last_cost ? money(s.last_cost) : '–', 'last run cost', 'accent'],
       [String(s.skips14 ?? 0), 'skipped in 14 days', 'held'],

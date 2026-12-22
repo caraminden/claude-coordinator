@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
 import { agentToken, bootServer, tempRoot, type Booted } from './helpers.ts';
 import { agentEnv, mcpAgent } from './mcp-agent.ts';
@@ -135,6 +136,36 @@ test("the Taskmaster's schedule tools", async () => {
   await tool('update_schedule', { schedule_id: aid, paused: true });
   assert.match(await tool('update_schedule', { schedule_id: aid, template: 'test-audit', notes: 'vitest.' }), /Test audit \(Tests\): .*effort medium \(the template's\).*standard audit test-audit with notes; paused;/);
   mcp.close();
+});
+
+test('the switch for an unanswered card, and Run anyway over one (#2842)', async () => {
+  const { data: p } = await call('/api/projects', { method: 'POST', body: { name: 'Peek Auras' } });
+  const { data: s } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { template: 'test-audit' } });
+  const { data: own } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { name: 'Clip triage', cron: '0 3 * * *', brief: 'Look at the flags.' } });
+  assert.deepEqual([s.over_card, own.over_card, s.waits], [false, true, null]);
+  const patch = (body: object) => call(`/api/schedules/${s.id}`, { method: 'PATCH', body });
+  assert.equal((await patch({ over_card: 'yes' })).status, 400);
+  assert.equal((await patch({ over_card: true })).data.over_card, true);
+  assert.equal((await patch({ over_card: false })).data.over_card, false);
+
+  const { data: run } = await call(`/api/projects/${p.id}/tickets`, { method: 'POST', body: { message: 'hi', properties: { type: 'chore' } } });
+  const asked = await call(`/api/tickets/${run.id}/questions`, { method: 'POST', body: { questions: [{ question: 'Which fix?', options: [{ label: 'One', recommended: true }, { label: 'Two' }] }] }, as: run.id });
+  assert.equal(asked.status, 201, JSON.stringify(asked.data));
+  // A held slot, as the scheduler leaves it.
+  const db = new DatabaseSync(join(root, 'data', 'coordinator.db'), { timeout: 30_000 });
+  db.prepare('INSERT INTO schedule_runs (schedule_id, at, ticket_id) VALUES (?, ?, ?)').run(s.id, Date.now(), run.id);
+  db.prepare('UPDATE schedules SET held_at = ? WHERE id = ?').run(Date.now(), s.id);
+  db.close();
+  const waits = async () => (await call(`/api/projects/${p.id}/schedules`)).data.schedules.find((x: { id: number }) => x.id === s.id).waits;
+  const chat = async () => (await call(`/api/tickets/${run.id}`)).data.ticket.schedule_waits;
+  const line = { schedule: s.id, text: `Waiting for your answer to #${run.number}; the next run starts after it`, starting: false };
+  assert.deepEqual([await waits(), await chat()], [line, line]);
+  assert.equal((await srv.call(`/api/schedules/${s.id}/run`, undefined, 'POST')).status, 200, 'the catch-up sends no body');
+  assert.equal((await waits()).starting, false, 'and runs over no card');
+  assert.equal((await call(`/api/schedules/${s.id}/run`, { method: 'POST', body: { anyway: true } })).status, 200);
+  assert.equal((await waits()).starting, true);
+  await patch({ paused: true });
+  assert.deepEqual([await waits(), await chat()], [null, null], 'paused, it waits for nothing');
 });
 
 test("a member who rewrites another's schedule takes over whose login it runs on (#2776)", async () => {

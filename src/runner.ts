@@ -82,7 +82,7 @@ import { GLOBAL_OWNER } from './properties.ts';
 import { KEEPALIVE_TEXT, keepaliveKey, type KeepaliveSeries } from './keepalive.ts';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { waiting } from './schedule-cards.ts';
+import { waitingOn } from './schedule-cards.ts';
 import { answerPrompt, callOf, CARD_HOLD_MS, cardHeld, cardWait, keptCards, newCalls, noteCalls, repliedPrompt, sameCall, type CardPass, type KeptCard, type TurnCalls } from './card-wait.ts';
 import { longestTool, quietAt, type Activity, type ProcCheck } from './quiet.ts';
 import { planEstimate, planTrack, progressLine, stepInfo } from '../public/progress.js';
@@ -1404,7 +1404,7 @@ export class Runner {
       // When its oldest question or plan card still waiting on a person was posted.
       pending_card_at: cards[0]?.created_at ?? null,
       // Its schedule's next run waits for an answer to its card (#2842): the chat says so, with Run anyway.
-      schedule_waits: cards.length ? this.scheduleWaits(ticket.id) : null,
+      schedule_waits: cards.length ? waitingOn(this.store, ticket.id) : null,
       // Its cards waiting on people with the links that open them, for read_ticket and list_tickets (#400).
       open_cards: this.cardLinks(ticket, false, cards, asks),
       properties: props,
@@ -1435,11 +1435,6 @@ export class Runner {
       optional_plugin_dirs: ticket.kind === 'coordinator' ? [] : lines(project?.optional_plugin_dirs),
       offered_machines: ticket.kind === 'coordinator' ? [] : once(`offered:${ticket.project_id}`, () => offeredMachineNames(this.store, ticket.project_id)),
     };
-  }
-
-  private scheduleWaits(ticketId: number) {
-    const s = this.store.schedules.heldBy(ticketId);
-    return s && waiting(this.store, s);
   }
 
   // Dismissing a minion, what keeps it open, and its claims: src/closing.ts.

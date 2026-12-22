@@ -24,6 +24,12 @@ export function waiting(store: Pick<Store, 'getTicket' | 'openCardsOfRuns'>, s: 
   return cards.length ? { schedule: s.id, text: waitLine(store, cards), starting: s.over_card === 2 } : null;
 }
 
+/** The schedule whose next run waits for an answer on this run's minion, for the line in its chat; null with none. */
+export function waitingOn(store: Store, ticketId: number): Waiting | null {
+  const s = store.schedules.heldBy(ticketId);
+  return s && waiting(store, s);
+}
+
 /** The minions a schedule's run waits on, sent again: their chats show the line and Run anyway, or stop showing it. */
 export function tellWaiting({ store, runner }: Pick<App, 'store' | 'runner'>, scheduleId: number) {
   for (const id of new Set(store.openCardsOfRuns(scheduleId).map((e) => e.ticket_id))) runner.broadcastTicket(id);
@@ -73,6 +79,9 @@ export function replaceOldCards(app: App, ticketId: number) {
     told.add(e.ticket_id);
   }
   for (const id of told) {
+    // Its card was all it waited on: the note would still say "needs a pick". Complete closes it once a member has seen it.
+    const t = store.getTicket(id)!;
+    if (t.status !== 'running' && (t.state === 'ready' || t.state === null) && !store.openCardsOf(id).length) store.updateTicket(id, { state: 'complete', note: `replaced by #${me.number}` });
     // Held, so it costs no turn: whoever writes in that chat next reaches a minion that knows its card is gone.
     runner.leaveMail(id, APP_NAME, `Your card was replaced by #${me.number}'s: the schedule's newer run took its findings in. Nothing was answered and this is not a go.`);
     runner.broadcastTicket(id);

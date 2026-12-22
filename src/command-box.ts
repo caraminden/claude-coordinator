@@ -74,10 +74,11 @@ export function commandBox(f: BoxFolders): CommandBox {
 const VALUE = new Set(['-R', '--repo', '-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 /** `gh api` flags that send something; a plain GET only reads. */
 const SENDS = /^(-X|-f|-F|--method|--field|--raw-field|--input)/;
-const MERGES = /\/merges?\b|mergePullRequest|enablePullRequestAutoMerge/;
+/** What moves a branch there: a merge, a ref or a file written, by path or by graphql name. */
+const MOVES = /\/(merges?|git\/refs|contents)\b|mergePullRequest|enablePullRequestAutoMerge|mergeBranch|(update|create|delete)Refs?\b|createCommitOnBranch/;
 
 /**
- * Whether a command pushes or merges a pull request: no box holds what happens on GitHub, so a person still sees a card.
+ * Whether a command pushes, merges a pull request or moves a branch through `gh api`: no box holds what happens on GitHub, so a person still sees a card.
  * One inside a script's own text isn't seen.
  */
 export function goesOut(command: string): boolean {
@@ -96,7 +97,7 @@ export function goesOut(command: string): boolean {
     if (basename(w) !== 'gh') return false;
     if (args[0] === 'pr') return sub(1) === 'merge';
     const said = args.join(' ');
-    return args[0] === 'api' && args.some((a) => SENDS.test(a)) && MERGES.test(said) && !/(^| )(-X ?|--method[ =])GET( |$)/.test(said);
+    return args[0] === 'api' && args.some((a) => SENDS.test(a)) && MOVES.test(said) && !/(^| )(-X ?|--method[ =])GET( |$)/.test(said);
   });
 }
 

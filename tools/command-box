@@ -198,9 +198,10 @@ def fetch(repo, asked):
     return {"code": done.returncode, "out": "", "err": done.stdout.decode(errors="replace")}
 
 
-# What systemctl may be asked: how a unit is. Not `show` without its properties named, nor its Environment, which can hold a key.
+# What systemctl may be asked: how a unit is. Not `show` without its properties named (an empty name is all of
+# them), nor its Environment, which can hold a key.
 UNIT_VERBS = {"status", "is-active", "is-failed", "list-units", "list-timers", "show"}
-UNIT_WORD = re.compile(r"--(user|no-pager|all|full|plain|no-legend|value|failed|quiet|lines=\d+|(property|type|state)=[\w,-]+)|-[alq]+|-n\d+|\w[\w@.:*-]*")
+UNIT_WORD = re.compile(r"--(user|no-pager|all|full|plain|no-legend|value|failed|quiet|lines=\d+|property=\w+(,\w+)*|(type|state)=[\w,-]+)|-[alq]+|-n\d+|\w[\w@.:*-]*")
 
 
 def units(args):

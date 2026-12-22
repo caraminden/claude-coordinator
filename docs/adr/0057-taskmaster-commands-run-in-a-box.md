@@ -28,7 +28,7 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
 - No socket, signal or `/proc` environment of a process outside the box, so a script can't ask systemd or podman to run it
   loose.
 - The hook (`src/command-box.ts`) allows a command once the turn's first call found that boxes work. `git push`
-  and a pull request merge (`gh pr merge`, or one through `gh api`) still ask: no box holds what happens on GitHub. So do the scheme's approval
+  and a pull request merge (`gh pr merge`), or either through `gh api` (a merge, a branch or a file written), still ask: no box holds what happens on GitHub. So do the scheme's approval
   rules, now also for its Taskmaster.
 - Whether boxes work is settled once a turn. If not, the turn runs as ADR 0053 has it. If so, a command whose box then
   fails isn't run at all.

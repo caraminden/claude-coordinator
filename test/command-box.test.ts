@@ -315,6 +315,8 @@ test('what moves code on GitHub still asks: a push or a merge', () => {
     'gh pr merge 3 --squash',
     'gh pr -R o/r merge 3',
     'gh api -X PUT repos/o/r/pulls/3/merge',
+    'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x',
+    'gh api -X PUT repos/o/r/contents/a.ts -f content=x',
     'gh api --method POST repos/o/r/merges -f base=main -f head=x',
     'for n in 1 2; do gh api -X PUT repos/o/r/pulls/$n/merge; done',
     "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'",
@@ -363,7 +365,21 @@ test('systemctl in the box says how a unit is, and nothing else', () => {
     assert.deepEqual([r.status, r.stdout], [0, `${sent}\n`], r.stderr);
   }
   assert.equal(ask('--user status x | true').stderr, '');
-  for (const args of ['--user restart citadel', '--user stop x', 'status', '--user show-environment', '--user show citadel', '--user show -p Environment citadel', '--user set-property x CPUWeight=1', '--user -H other status', '--user status x --root=/', '--user daemon-reload']) {
+  for (const args of [
+    '--user restart citadel',
+    '--user stop x',
+    'status',
+    '--user show-environment',
+    '--user show citadel',
+    '--user show -p Environment citadel',
+    '--user show -p , citadel',
+    '--user show -p Id, citadel',
+    '--user show --property= citadel',
+    '--user set-property x CPUWeight=1',
+    '--user -H other status',
+    '--user status x --root=/',
+    '--user daemon-reload',
+  ]) {
     const r = ask(args);
     assert.ok(r.status === 1 && !r.stdout, `${args}: ${r.stdout}`);
   }

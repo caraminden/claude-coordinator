@@ -328,9 +328,10 @@ export class RunnerPool {
     return [...this.load().values()].some((o) => o.run === run && o.repo.toLowerCase() === r && o.runner === null && (this.able(o.scheme).length > 0 || this.reconnecting(o.scheme)));
   }
 
-  /** Citadel just started and a machine lending the scheme CI has no runner agent connected yet (no hosts): it may only be on its way back (#2816). */
+  /** Citadel just started and a machine lending the scheme CI has a runner agent still to connect: none is back (no hosts), or not the one of an OS it has run jobs on (#2816). */
   private reconnecting(scheme: number): boolean {
-    return this.d.now() - this.born < RECONNECT_MS && this.d.machines().some((m) => m.schemes.includes(scheme) && !m.hosts.length);
+    if (this.d.now() - this.born >= RECONNECT_MS) return false;
+    return this.d.machines().some((m) => m.schemes.includes(scheme) && (!m.hosts.length || (!m.off && [...(this.osRan.get(m.id) ?? [])].some((os) => !m.os.includes(os)))));
   }
 
   /** The runs whose jobs the books hold open, for ShipWatch to follow from its first look after a restart (#2386). */

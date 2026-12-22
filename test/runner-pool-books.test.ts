@@ -640,6 +640,9 @@ test('a run held for room is still held right after a restart: before the first 
   const store = books();
   const before = poolWorld({ limit: 16, store });
   const job = before.j(before.peek, 31, { labels: ['self-hosted', 'peek-auras-ci', 'citadel-heavy-suite'] });
+  // Its machine has run a Windows job before.
+  before.pool.pass(before.sight([before.j(before.peek, 30, { status: 'in_progress', runner: 'pool-m1-w1-j30' })]));
+  before.tick(POOL.pollMs);
   before.pool.pass(before.sight([job]));
   assert.equal(before.pool.holds(before.peek, 31), true);
 
@@ -651,6 +654,8 @@ test('a run held for room is still held right after a restart: before the first 
   w.tick(POOL.pollMs);
   w.pool.pass(w.sight([job]));
   assert.equal(w.pool.holds(w.peek, 31), true, 'after a pass, its machine not back yet');
+  Object.assign(w.desk, { off: null, hosts: ['DESK'], os: ['linux'] });
+  assert.equal(w.pool.holds(w.peek, 31), true, 'only its Linux agent is back, and the job needs Windows');
   w.tick(RECONNECT_MS);
   assert.equal(w.pool.holds(w.peek, 31), false, 'still not back: it is off');
 });

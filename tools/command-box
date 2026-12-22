@@ -2,7 +2,8 @@
 ''':'
 [ -x /usr/bin/python3 ] && exec /usr/bin/python3 -ISWignore "$0" "$@"
 echo 'off: no python3 here' > "$(dirname "$(dirname "$(dirname "$0")")")/box-state"
-case $1 in --probe) exit 1 ;; *snapshot-zsh-*) exec zsh -c "$1" ;; esac
+export BOX=off
+case $1 in --probe) exit 1 ;; --git) shift && exec git "$@" ;; *snapshot-zsh-*) exec zsh -c "$1" ;; esac
 exec bash -c "$1"
 '''
 """A Taskmaster's shell commands, each in a box the Linux kernel keeps (Landlock; #2834, ADR 0057): it writes only in the
@@ -11,6 +12,7 @@ command as its one argument. Nothing is mounted and nothing is left on disk; wha
 
     command-box '<command>'   run it boxed (one of the turn's own hook commands: as it is)
     command-box --probe       exit 0 when boxes can be made here, else 1
+    command-box --git …       `git …` from outside a box, run in one (tools/box/git)
     command-box --fetch …     in a box: `git …` whose arguments name a fetch (tools/box/git)
 
 Whether they can is settled once a turn, in <turn>/box-state. "off": commands run unboxed, and the turn's cards decide which
@@ -168,12 +170,19 @@ def fetch(repo, asked):
     """One fetch for the box, run outside it: None when it is no plain fetch in the scheme's repo."""
     where, args = os.path.realpath(asked["dir"]), asked["args"]
     names = [a for a in args if a not in FETCH_FLAGS]
-    git = ["git", "-C", repo]
+    env = {**os.environ, "BOX": "off", "GIT_TERMINAL_PROMPT": "0"}
+
+    def git(at, *words):
+        return subprocess.run(["git", "-C", at, *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=300)
+
     if where != repo and not where.startswith(repo + "/"):
         return None
-    if names and (names[0] not in subprocess.run([*git, "remote"], capture_output=True, text=True).stdout.split() or not all(re.fullmatch(r"\w[\w./-]*", n) for n in names)):
+    # Not a repo inside it, which has remotes of its own.
+    if os.fsdecode(git(where, "rev-parse", "--show-toplevel").stdout).rstrip("\n") != repo:
         return None
-    done = subprocess.run([*git, "fetch", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if names and (names[0] not in git(repo, "remote").stdout.decode().split() or not all(re.fullmatch(r"\w[\w./-]*", n) for n in names)):
+        return None
+    done = git(repo, "fetch", *args)
     return {"code": done.returncode, "out": done.stdout.decode(errors="replace")}
 
 
@@ -207,7 +216,7 @@ def serve_fetches(box):
                 try:
                     f.write(json.dumps(fetch(box["repo"], json.loads(f.readline()))))
                     f.flush()
-                except (OSError, ValueError, KeyError, TypeError):
+                except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
                     pass
         os.unlink(os.path.join(tmp, name))
     finally:
@@ -256,22 +265,44 @@ def boxes(box):
         return f.read().startswith("on")
 
 
+def opened():
+    """The turn's box, and whether boxes can be made here."""
+    with open(os.path.join(TURN, "box.json")) as f:
+        box = json.load(f)
+    box["read"] = [r for r in map(os.path.realpath, box["read"]) if os.path.exists(r)]
+    box["closed"] = [os.path.realpath(c) for c in box["closed"]]
+    on = boxes(box)
+    os.environ["BOX"] = "on" if on else "off"
+    return box, on
+
+
+def boxed_git(args):
+    """`git <args>` for what runs outside the box (the turn's hooks, Claude Code itself), in one all the same: they run it in
+    folders a script can write, whose .git/config names programs git starts (core.fsmonitor, a filter)."""
+    box, on = opened()
+    if on:
+        if os.path.exists(SECRETS):
+            apply(box, [*box["closed"], *secret_files(box["search"])])
+        else:
+            # The first list isn't in yet, and a hook can't wait for it: its own folders only.
+            apply({**box, "read": []}, box["closed"])
+    os.execvp("git", ["git", *args])
+
+
 def main():
     if sys.argv[1:2] == ["--fetch"]:
         ask_fetch(sys.argv[2:])
-    if len(sys.argv) != 2:
+    if sys.argv[1:2] != ["--git"] and len(sys.argv) != 2:
         sys.exit("command-box: one command, as one argument")
     command = sys.argv[1]
-    if command != "--probe" and is_own(command):
+    if command not in ("--probe", "--git") and is_own(command):
         os.execv("/bin/sh", ["sh", "-c", command])
     # The shell Claude Code took its snapshot of, which the command starts by reading.
     shell = "zsh" if "/snapshot-zsh-" in command else "bash"
     try:
-        with open(os.path.join(TURN, "box.json")) as f:
-            box = json.load(f)
-        box["read"] = [r for r in map(os.path.realpath, box["read"]) if os.path.exists(r)]
-        box["closed"] = [os.path.realpath(c) for c in box["closed"]]
-        on = boxes(box)
+        if command == "--git":
+            boxed_git(sys.argv[2:])
+        box, on = opened()
         if command == "--probe":
             sys.exit(0 if on else 1)
         if on:

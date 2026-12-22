@@ -34,7 +34,8 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
   fails isn't run at all.
 - The turn's own hooks and tool servers run outside the box, matched word for word: they need the turn's folder and the
   server. A boxed Taskmaster's turn reads no `.claude/settings.json` from its working folder (`--setting-sources user`): a
-  script could write one whose `env` reaches those hooks, or which switches them off.
+  script could write one whose `env` reaches those hooks, or which switches them off. And the `git` those hooks and Claude
+  Code itself run goes in a box too: they run it in folders a script can write, whose `.git/config` can name a program.
 
 ## Limits
 
@@ -44,6 +45,8 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
   its own to read.
 - Landlock 9 (Linux 7.1) is the oldest that holds unix sockets. GitHub's runners have an older one, so CI runs every file
   route against the box and the socket test only on perigee.
+- The kit's hooks keep small notes under the temp folder, outside the box: a link a script plants there could put a note of
+  theirs, not text of its own, somewhere else.
 - `systemctl --user` can't reach systemd from the box: `host_check` answers that.
 - A tripwire block a minion could ask about is still refused for a Taskmaster, not carded: the box would stop it after the
   click too.

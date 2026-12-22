@@ -815,11 +815,11 @@ don't hold. "Allow always" saves the kind of command (its first words, like
 `gh run rerun`) for that scheme, checked by the server at each prompt and listed
 under Settings, "Minion rules", "Taskmaster runs without asking"; a chain, a `$(…)`,
 a program that runs another, a flag that could make it run one, a merge and whatever the scheme's approval rules name
-never get one. The scheme's list above doesn't otherwise apply to it, a deny rule
+never get one. Without the box below, the scheme's list above doesn't otherwise apply to it; a deny rule
 still denies, and a tripwire block is refused, never carded.
 A Taskmaster's shell command mostly never gets that far (#2834, ADR 0057): each runs in a box the kernel keeps
 (`tools/command-box`, Landlock), which writes only in the Taskmaster's own folders, whatever a script does, and reads no
-login, key or `.env` file. So the turn's hook (`src/command-box.ts`) allows loops, scripts and `$(…)` as they
+login, key or `.env` file the server's last search found (its limits are in the ADR). So the turn's hook (`src/command-box.ts`) allows loops, scripts and `$(…)` as they
 are; `git push`, `gh pr merge`, a writing `gh api` call and what the scheme's approval rules name still ask. `git fetch` works in
 the scheme's repo; `systemctl --user` doesn't reach out of the box (`host_check` does). Where the kernel can't make a box, the turn goes back to
 cards, and only a call that just reads skips one: the hook reads the whole call (#2814,

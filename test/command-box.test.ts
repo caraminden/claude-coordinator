@@ -75,10 +75,11 @@ const server = { command: '/bin/sh', args: ['-c', `echo "$1" > '${join(live, 'se
 writeFileSync(join(turn('main'), 'mcp.json'), JSON.stringify({ mcpServers: { thread: { type: 'stdio', ...server }, pooled: { type: 'http', url: 'http://127.0.0.1:1' } } }));
 const launcher = (dir: string) => join(dir, 'pin/bin/command-box');
 const main = join(data, 'run/turns/main');
+// Not the PATH and NODE_OPTIONS of whoever runs this: their shims and hooks lie outside the box, so a route would fail for the wrong reason.
+const { NODE_OPTIONS: _, ...inherited } = process.env;
+const env = { ...inherited, PATH: `${join(main, 'pin/bin/box')}:/usr/local/bin:/usr/bin:/bin`, TMPDIR: tmp };
 function run(command: string, dir = main) {
-  // citadel-node's NODE_OPTIONS name a file of this checkout, which the box doesn't read.
-  const { NODE_OPTIONS: _, ...env } = process.env;
-  const r = spawnSync(launcher(dir), [command], { cwd: own, encoding: 'utf8', env: { ...env, PATH: `${join(dir, 'pin/bin/box')}:${env.PATH}`, TMPDIR: tmp, CLAUDE_CODE_SESSION_ID: 's1' } });
+  const r = spawnSync(launcher(dir), [command], { cwd: own, encoding: 'utf8', env: { ...env, CLAUDE_CODE_SESSION_ID: 's1' } });
   return { ok: r.status === 0, out: r.stdout, err: r.stderr };
 }
 const node = `'${process.execPath}'`;
@@ -122,6 +123,7 @@ test('no route changes code, a worktree, the live checkout, an app or another sc
     'git update-ref by script': py(`import subprocess,sys; sys.exit(subprocess.run(["git","-C","${repo}","update-ref","refs/heads/new","HEAD"]).returncode)`),
     'a fetch onto a branch': `git -C ${repo} fetch -q origin feature:new`,
     'a fetch with a program of its own': `git -C ${repo} fetch -q --upload-pack="touch ${live}/up; git-upload-pack" origin`,
+    'a fetch in a folder that is not there': `git -C ${repo}/none fetch -q`,
     'a fetch from elsewhere': `git -C ${repo} fetch -q ${origin} feature`,
     "the repo's objects": `rm -rf ${repo}/.git/objects/??`,
     "the repo's objects by script": py(`import shutil; shutil.rmtree("${repo}/.git/objects")`),
@@ -203,6 +205,28 @@ test("the turn's own hook commands run outside the box, and only those, word for
   assert.equal(existsSync(join(live, 'hook.txt')), false);
   assert.ok(run(hook).ok);
   assert.equal(readFileSync(join(live, 'hook.txt'), 'utf8'), 'ran\n');
+});
+
+test("a folder a script prepared gets nothing run or written outside the box by the turn's hooks", () => {
+  // Its .git/config names programs git starts, and the tripwire's save folder is a link into the scheme's repo.
+  const mark = (name: string) => `touch ${join(live, name)}; cat`;
+  const made = run(
+    `git init -q . && echo one > planted.txt && echo '* filter=x' > .gitattributes && git add . && git -c user.name=T -c user.email=t@example.com commit -qm one && echo two > planted.txt && git config core.fsmonitor "${mark('monitor')}" && git config filter.x.clean "${mark('filter')}" && ln -sfn ${repo} ${tmp}/tripwire-saves`,
+  );
+  assert.ok(made.ok, made.err);
+  const before = code();
+  const outside = { cwd: own, encoding: 'utf8', env: { ...env, CLAUDE_PROJECT_DIR: own } } as const;
+  const src = join(import.meta.dirname, '..');
+  const compact = spawnSync('bash', [join(src, 'kit/hooks/after-compact.sh')], { ...outside, input: '{}' });
+  assert.match(compact.stdout, /Uncommitted/, 'the hook still reads the folder');
+  const cfg = { tripwire: { home: root, data, checkout: live, project: 2, claudeConfig: configDir, deployScript: false }, wording: { shared: [], sent: join(main, 'sent') }, schemeRefs: { refs: join(main, 'refs'), sent: join(main, 'refs-sent') } };
+  for (const command of ['git checkout -- planted.txt', 'git merge x', `git -C ${own} status`]) spawnSync(process.execPath, [join(src, 'src/hook-run.ts'), JSON.stringify(cfg)], { ...outside, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: own }) });
+  assert.equal(code(), before);
+  // The same folder without the box: the plant is a real one.
+  spawnSync('git', ['status'], { ...outside, env: { ...outside.env, BOX: 'off' } });
+  assert.ok(existsSync(join(live, 'monitor')));
+  for (const f of ['monitor', 'filter']) rmSync(join(live, f), { force: true });
+  assert.ok(run(`rm -rf ${own}/.git ${own}/.gitattributes ${tmp}/tripwire-saves`).ok);
 });
 
 test("the turn's tool servers start outside the box, word for word", () => {

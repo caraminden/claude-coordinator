@@ -72,7 +72,8 @@ const historyEdits = (rows: { by: string; at: number; old_text: string; new_text
     .reverse()
     .map((r) => ({ before: r.old_text ?? '', after: r.new_text ?? '', at: r.at, by: r.by, href }));
 
-const cache = new Map<number, { hash: string; list: DecisionList }>();
+/** Each scheme's last list, kept from the moment its worker starts, so loads that overlap share one. */
+const cache = new Map<number, { hash: string; list: Promise<DecisionList> }>();
 
 /** Every decision this scheme can see: its own sources and the Citadel-wide ones, with reversals across them. */
 export async function loadDecisions(app: App, project: Project): Promise<DecisionList> {
@@ -139,8 +140,12 @@ export async function loadDecisions(app: App, project: Project): Promise<Decisio
   const hash = h.digest('hex');
   const hit = cache.get(pid);
   if (hit?.hash === hash) return hit.list;
-  const list = await assembleOff(docs, names, staleKinds);
-  cache.set(pid, { hash, list });
+  const made = { hash, list: assembleOff(docs, names, staleKinds) };
+  cache.set(pid, made);
+  const list = await made.list.catch((err) => {
+    if (cache.get(pid) === made) cache.delete(pid); // the next load tries again
+    throw err;
+  });
   tellStale(app, project, list, got.historyFailed);
   return list;
 }

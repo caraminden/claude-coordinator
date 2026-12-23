@@ -245,7 +245,9 @@ test("loadDecisions parses and replays off the server's thread, and gives the li
     return real.call(this, form);
   };
   try {
-    const { decisions } = await loadDecisions(app, store.getProject(project.id)!);
+    const [first, second] = await Promise.all([loadDecisions(app, store.getProject(project.id)!), loadDecisions(app, store.getProject(project.id)!)]);
+    assert.equal(first, second, 'two loads at once share one worker');
+    const { decisions } = first;
     assert.equal(here, 0, 'nothing was parsed on the server thread');
     const [row] = store.appInstructionHistory(1);
     const doc: Doc = { kind: 'citadel', place: { label: 'Citadel-wide instructions', href: `#/p/${project.id}/app-instructions` }, text: SHIP, edits: [{ before: row.old_text, after: row.new_text, at: row.at, by: row.by, href: `#/p/${project.id}/app-instructions` }] };

@@ -290,9 +290,10 @@ const server = createServer((req, res) => {
   ${code}
 });
 server.listen(0, '127.0.0.1', () => console.log('listening on http://127.0.0.1:' + server.address().port));
+setTimeout(() => process.exit(), 180_000); // on its own too, should the check crash before it stops this
 `,
   );
-  return promisify(execFile)(process.execPath, [join(repo, 'tools', 'boot-check.ts'), checkout, db], { timeout: 50_000, env: { ...process.env, ...env } }).then(
+  return promisify(execFile)(process.execPath, [join(repo, 'tools', 'boot-check.ts'), checkout, db], { timeout: 190_000, env: { ...process.env, ...env } }).then(
     () => assert.fail('the check passed'),
     (err) => `${err.stderr}`,
   );
@@ -300,7 +301,7 @@ server.listen(0, '127.0.0.1', () => console.log('listening on http://127.0.0.1:'
 
 // #2899: the check gave a server 5 s to stop, which is what the server gives itself, then deleted its folder all the same:
 // on a loaded box that failed with ENOTEMPTY in place of the check's own answer, and left the server running.
-test('a server still writing 5 s after it was told to stop is gone when the check ends, and the real failure is named', { timeout: 60_000 }, async () => {
+test('a server still writing 5 s after it was told to stop is gone when the check ends, and the real failure is named', { timeout: 200_000 }, async () => {
   const pid = join(root, 'stubborn.pid');
   const err = await stubCheck(
     'stubborn',
@@ -310,7 +311,6 @@ test('a server still writing 5 s after it was told to stop is gone when the chec
   writeFileSync(${JSON.stringify(pid)}, String(process.pid));
   let n = 0;
   setInterval(() => { for (let i = 0; i < 20; i++) mkdirSync(process.env.DATA_DIR + '/late/' + n++, { recursive: true }); }, 1);
-  setTimeout(() => process.exit(), 20_000);
   res.writeHead(500).end();`,
   );
   assert.throws(() => process.kill(Number(readFileSync(pid, 'utf8')), 0), { code: 'ESRCH' }, 'the server outlived the check');
@@ -318,10 +318,10 @@ test('a server still writing 5 s after it was told to stop is gone when the chec
 });
 
 // #2899: a write to a Chromium that had died was an unhandled error, which ended the check before it could say so.
-test("a Chromium that dies is named with its own output, not by the write it didn't read", { timeout: 60_000 }, async () => {
+test("a Chromium that dies is named with its own output, not by the write it didn't read", { timeout: 200_000 }, async () => {
   const bin = join(root, 'browsers', 'chromium_headless_shell-1', 'chrome-headless-shell-linux64');
   mkdirSync(bin, { recursive: true });
-  // It stops reading a while before it exits, so the check's write always meets the closed pipe first.
+  // It stops reading a second before it exits, so the pipe's error (EPIPE, or ECONNRESET for a write already sent) comes first.
   writeFileSync(join(bin, 'chrome-headless-shell'), '#!/bin/sh\nexec 3<&-\nsleep 1\necho no display >&2\nexit 3\n', { mode: 0o755 });
   const err = await stubCheck('dead-chromium', `res.setHeader('Set-Cookie', 'a=b').end(req.url === '/' ? '<html>' : '{"version":"x"}');`, { PLAYWRIGHT_BROWSERS_PATH: join(root, 'browsers') });
   assert.match(err, /Chromium exited \(code 3\):\nno display/);

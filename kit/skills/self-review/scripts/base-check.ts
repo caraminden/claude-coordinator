@@ -32,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 export type Runner = 'node' | 'vitest' | 'cargo' | 'pytest' | 'sh' | 'cmd';
 export type Result = { name: string; ok: boolean | 'skip' };
 type Change = { status: string; path: string; old: string };
-type Entry = { path: string; runner: Runner | null; why?: string; cases: string[] | null; spliced?: boolean; own?: string[] };
+type Entry = { path: string; runner: Runner | null; why?: string; cases: string[] | null; spliced?: boolean; own?: string[]; builtOwner?: (reported: string) => string | null };
 type Verdict = { kind: 'flag' | 'red' | 'skipped'; label: string; detail: string };
 
 const BUDGET = 540; // seconds for all files together
@@ -170,6 +170,41 @@ export function matches(reported: string, name: string): boolean {
   return r === name || r.endsWith(' > ' + name) || r.endsWith('::' + name);
 }
 
+/** A template's text between its `${…}` parts, unescaped; null when a nested backtick cut the name short. */
+function fixedParts(raw: string): string[] | null {
+  const parts = [''];
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (depth) depth += raw[i] === '{' ? 1 : raw[i] === '}' ? -1 : 0;
+    else if (raw.startsWith('${', i)) {
+      parts.push('');
+      depth = 1;
+      i++;
+    } else parts[parts.length - 1] += raw[i] === '\\' ? (raw[++i] ?? '') : raw[i];
+  }
+  return depth ? null : parts;
+}
+
+/**
+ * Which case with a built name (test(`off: ${n}`, …)) a reported name belongs to: a literal case that matches keeps it,
+ * then the template with the most fixed text. A template with no letter or digit of its own would match nearly any name: none.
+ */
+export function builtOwner(head: string): (reported: string) => string | null {
+  const literals: string[] = [];
+  const built: { name: string; re: RegExp; fixed: number }[] = [];
+  for (const m of head.matchAll(CASE_RE.js)) {
+    const name = m[2].replace(/\\(.)/g, '$1');
+    const parts = m[1] === '`' ? fixedParts(m[2]) : [name];
+    if (parts?.length === 1) literals.push(name);
+    else if (parts && /[\p{L}\p{N}]/u.test(parts.join(''))) {
+      const re = new RegExp(`(?:^| > )${parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's');
+      built.push({ name, re, fixed: parts.join('').length });
+    }
+  }
+  built.sort((a, b) => b.fixed - a.fixed);
+  return (reported) => (literals.some((l) => matches(reported, l)) ? null : (built.find((b) => b.re.test(reported))?.name ?? null));
+}
+
 /** The line of a failed run that says why: a load or build error before any generic one. */
 export function firstError(out: string): string {
   const lines = out.split('\n').map((l) => l.replace(/^#\s?/, '').trim());
@@ -183,7 +218,7 @@ export function firstError(out: string): string {
 }
 
 /** One file's verdicts from its run on the base. */
-export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own'> & { runner?: Runner | null }, run: { status: number | null; out: string; timedOut: boolean; parsed: boolean }): Verdict[] {
+export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own' | 'builtOwner'> & { runner?: Runner | null }, run: { status: number | null; out: string; timedOut: boolean; parsed: boolean }): Verdict[] {
   const { path, cases } = entry;
   if (run.timedOut) return [{ kind: 'skipped', label: path, detail: 'timed out on the base' }];
   const results = run.parsed ? parseResults(run.out, path) : [];
@@ -199,13 +234,14 @@ export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own'> & { runner?: 
     if (run.status !== 0) return [{ kind: 'red', label: path, detail: `failed on the base, and its output names no case (${n}): ${firstError(run.out)}` }];
     return cases.map((name) => ({ kind: 'skipped', label: `${path} › ${name}`, detail: "the command passed, but its output names no case, so it can't be judged: leave out --cmd, or run it on the base by hand" }));
   }
+  const isMine = (r: Result, name: string) => matches(r.name, name) || entry.builtOwner?.(r.name) === name;
   // A file that failed with nothing reported but its own load or build: it never ran them. One line, with the reason.
   const fileOnly = (r: Result) => r.ok === false && (r.name === '(the file itself)' || r.name.endsWith(basename(path)));
-  if (run.status !== 0 && !cases.some((name) => results.some((r) => matches(r.name, name))) && results.every(fileOnly)) {
+  if (run.status !== 0 && !cases.some((name) => results.some((r) => isMine(r, name))) && results.every(fileOnly)) {
     return [{ kind: 'red', label: path, detail: `didn't run on the base (${n}): ${firstError(run.out)}` }];
   }
   return cases.map((name): Verdict => {
-    const mine = results.filter((r) => matches(r.name, name));
+    const mine = results.filter((r) => isMine(r, name));
     const label = `${path} › ${name}`;
     // Unnamed, it wasn't judged: node may have ended the file early, a filter or cfg may have left it out (#1724).
     if (mine.length === 0) {
@@ -355,7 +391,7 @@ function plan(root: string, base: string, changes: Change[], cmd: string | null)
     else if (SH_TEST.test(name)) runner = 'sh';
     else if (ANY_TEST.test(name)) why = 'no runner for this kind of test file: run it on the base by hand';
     else continue; // a helper or fixture: copied in, run through the tests that use it
-    entries.push({ path: c.path, runner, why, cases: lang && runner ? changedCases(baseText, head, lang) : null, own: lang === 'js' ? ownCodeCases(head) : [] });
+    entries.push({ path: c.path, runner, why, cases: lang && runner ? changedCases(baseText, head, lang) : null, own: lang === 'js' ? ownCodeCases(head) : [], builtOwner: lang === 'js' ? builtOwner(head) : undefined });
   }
   return { entries, writes };
 }

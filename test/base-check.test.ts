@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { cargoArgs, cargoNoTarget, cargoTest, casesOf, changedCases, isTestPath, judge, matches, nodeCommand, parseResults, pyLeaks, pyPath, spliceRust } from '../kit/skills/self-review/scripts/base-check.ts';
+import { builtOwner, cargoArgs, cargoNoTarget, cargoTest, casesOf, changedCases, isTestPath, judge, matches, nodeCommand, parseResults, pyLeaks, pyPath, spliceRust } from '../kit/skills/self-review/scripts/base-check.ts';
 import { git } from './git.ts';
 
 const SCRIPT = join(import.meta.dirname, '..', 'kit', 'skills', 'self-review', 'scripts', 'base-check.ts');
@@ -167,6 +167,16 @@ test("reads citadel-test's output, which names only failures (#1724)", () => {
   );
 });
 
+test('a reported name goes to the built case it came from, or to none (#2886)', () => {
+  const owner = builtOwner(["test('off: always', f);", 'test(`off: ${n}`, f);', 'test(`off: ${n} twice`, f);', 'test(`list [${f({ a: 1 })}] (x)`, f);', 'test(`${a} > ${b}`, f);', 'test(`cost \\${n}`, f);', "test('says ${n}', f);", 'test(`cut ${a ? `b` : c}`, f);'].join('\n'));
+  assert.equal(owner('off: paused'), 'off: ${n}');
+  assert.equal(owner('menus > off: paused'), 'off: ${n}', "vitest's suite comes first");
+  assert.equal(owner('off: paused twice'), 'off: ${n} twice', 'the template with more fixed text');
+  assert.equal(owner('off: always'), null, 'the literal case owns it');
+  assert.equal(owner('list [3] (x)'), 'list [${f({ a: 1 })}] (x)');
+  for (const none of ['turned off: paused', 'a > b', 'cost 3', 'says 3', 'cut b']) assert.equal(owner(none), null, none);
+});
+
 /** A repo with a little module and its test on main, and a branch on top. */
 function repo(name: string): string {
   const dir = join(root, name);
@@ -233,6 +243,31 @@ test('end to end: a fix whose new test fails on main is not flagged; a test that
   r = check(none);
   assert.equal(r.status, 0);
   assert.match(r.stdout, /nothing to check: the diff changes no test files/);
+});
+
+test('a case whose name is built is judged by the names it reported; a literal case keeps its own (#2886)', () => {
+  const dir = repo('built');
+  writeFileSync(join(dir, 'math.ts'), 'export const double = (n: number) => n * 2 + 0;\n');
+  const loop = (name: string, list: string, body: string) => `\nfor (const n of ${list}) {\n  test(\`${name}\`, () => ${body});\n}\n`;
+  writeFileSync(
+    join(dir, 'test', 'built.test.ts'),
+    "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { double } from '../math.ts';\n" +
+      loop('all red: ${n}', "['paused', 'free']", 'assert.ok(Object.is(double(-0), 0), n)') +
+      loop('mixed: ${Object.is(n, -0) ? "minus" : "plus"} zero', '[0, -0]', 'assert.ok(Object.is(double(n), 0))') +
+      loop('all pass: ${n}', '[1, 2]', 'assert.equal(double(n), n + n)') +
+      "\ntest('all pass: literal', () => assert.ok(Object.is(double(-0), 0)));\n" +
+      loop('${n}', "['only a value']", 'assert.ok(n)'),
+  );
+  git(dir, 'add', '-A');
+  commit(dir);
+  const r = check(dir);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^red +test\/built\.test\.ts › all red: \$\{n\}$/m);
+  assert.match(r.stdout, /^red +test\/built\.test\.ts › mixed: /m, 'any built case failing is red');
+  assert.match(r.stdout, /^PASSES ON BASE +test\/built\.test\.ts › all pass: \$\{n\}$/m, "the literal case's failure is not the template's");
+  assert.match(r.stdout, /^red +test\/built\.test\.ts › all pass: literal$/m);
+  assert.match(r.stdout, /^skipped +test\/built\.test\.ts › \$\{n\}: not named/m, 'a bare value would match every name');
+  assert.match(r.stdout, /^Result: 1 pass on the base .*, 3 red, 1 skipped$/m);
 });
 
 test('a case that calls code in its own test file says so when it passes on base, and is still a finding', () => {

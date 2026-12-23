@@ -1,13 +1,14 @@
 // The self-review's base check (kit/skills/self-review/scripts/base-check.ts): a branch's new and changed tests run
 // against the base's code, and the ones that pass there are flagged.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { builtOwner, cargoArgs, cargoNoTarget, cargoTest, casesOf, changedCases, isTestPath, judge, matches, nodeCommand, parseResults, pyLeaks, pyPath, spliceRust } from '../kit/skills/self-review/scripts/base-check.ts';
 import { git } from './git.ts';
+import { until } from './wait.ts';
 
 const SCRIPT = join(import.meta.dirname, '..', 'kit', 'skills', 'self-review', 'scripts', 'base-check.ts');
 const root = mkdtempSync(join(tmpdir(), 'base-check-'));
@@ -412,13 +413,62 @@ test('a part-second time limit still gives verdicts, and one under a millisecond
   git(dir, 'add', '-A');
   commit(dir);
   const within = (seconds: string) => spawnSync(process.execPath, [SCRIPT, '--timeout', seconds], { cwd: dir, env, encoding: 'utf8' });
-  // What a budget nearly used up leaves: 117675.00000000001 ms, which spawnSync refuses.
+  // What a budget nearly used up leaves: 117675.00000000001 ms, which spawnSync refused (#2913).
   let r = within('117.67500000000001');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^red +test\/half\.test\.ts/m);
   // Rounded down to 0 it would be no limit at all, and this would come back red.
   r = within('0.0004');
   assert.match(r.stdout, /^skipped +test\/half\.test\.ts.*timed out/m, r.stdout + r.stderr);
+});
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A branch whose new test hangs with a child process of its own; both pids go to the file `pids`. */
+function hanging(name: string): { dir: string; pids: () => number[] } {
+  const dir = repo(name);
+  const file = join(root, `${name}-pids`);
+  writeFileSync(
+    join(dir, 'test', 'hang.test.ts'),
+    `import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\nimport { test } from 'node:test';\n\ntest('hangs', async () => {\n  const child = spawn('sleep', ['60']);\n  writeFileSync(${JSON.stringify(file)}, process.pid + ' ' + child.pid);\n  await new Promise((r) => child.on('exit', r));\n});\n`,
+  );
+  git(dir, 'add', '-A');
+  commit(dir);
+  return { dir, pids: () => (existsSync(file) ? readFileSync(file, 'utf8').split(' ').filter(Boolean).map(Number) : []) };
+}
+
+/** Waits until none of the pids is alive; a red run stops them, so it leaves nothing behind. */
+async function allGone(pids: number[]): Promise<void> {
+  try {
+    await until('every process of the test is gone', () => !pids.some(alive));
+  } finally {
+    for (const pid of pids.filter(alive)) process.kill(pid, 'SIGKILL');
+  }
+}
+
+test('a test stopped at the time limit leaves none of its processes running', async () => {
+  const { dir, pids } = hanging('hang');
+  const r = spawnSync(process.execPath, [SCRIPT, '--timeout', '5'], { cwd: dir, env, encoding: 'utf8' });
+  assert.equal(pids().length, 2, `the test started: ${r.stdout}${r.stderr}`);
+  await allGone(pids());
+  assert.match(r.stdout, /^skipped +test\/hang\.test\.ts: timed out on the base$/m, r.stdout + r.stderr);
+});
+
+test('stopping the base check itself stops the test it is running', async () => {
+  const { dir, pids } = hanging('stopped');
+  const p = spawn(process.execPath, [SCRIPT], { cwd: dir, env, stdio: 'ignore' });
+  const exited = new Promise((r) => p.once('exit', r));
+  await until('the test started', () => pids().length === 2);
+  p.kill('SIGTERM');
+  await exited;
+  await allGone(pids());
 });
 
 // A turn's cargo can be a shim with no toolchain behind it: ask for the version, not the file.

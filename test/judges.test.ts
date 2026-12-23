@@ -31,6 +31,7 @@ const NOT_JUDGES: Record<string, { why: string; calls: number }> = {
   'src/cloud-helper.ts': { why: "citadel-cloud stops its own driver's and its home job's process groups on Stop or the step's limit (#2200): no judgement, a minion's own command ending its own children", calls: 2 },
   'src/apk-deploy.ts': { why: 'wiring moved out of server.ts (#1838): tells the Taskmaster who published an Android build; judges nothing', calls: 1 },
   'kit/skills/test-quality/scripts/test-overlap.ts': { why: 'an audit script: kills only the test process it started when that file runs past its time limit; judges nothing', calls: 1 },
+  'kit/skills/self-review/scripts/base-check.ts': { why: 'a review script: stops only the process group of the test it started, at its time limit or as it ends; judges nothing (#2916)', calls: 1 },
   'src/running-turn.ts': { why: 'sends a running turn the signal the runner asks for (a stop, or what is left of a killed turn); judges nothing (#1937)', calls: 2 },
   'src/exit-with-parent.ts': { why: "kills only its own test server's processes when the parent test exits (and asks whether that test is alive); judges nothing", calls: 3 },
   'kit/skills/scheme-setup/templates/starter-ci/boot-check.ts': { why: 'stops the app it started itself, in a CI job; judges nothing', calls: 1 },

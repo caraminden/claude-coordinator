@@ -23,9 +23,9 @@
 // the whole file while a 0 passes no case. node --test runs with the package script's own flags: --test-force-exit
 // only when the script has it, since it ends a file whose top-level await follows a test before its later tests exist.
 // Exit: 0 nothing passes on the base, 1 something does, 2 a usage or setup error. Never the full suite.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { constants, homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -448,7 +448,7 @@ export function cargoNoTarget(out: string): string | null {
   return /no (?:library|bin|binary|test|example|bench) targets? (?:found|named)[^\n]*/i.exec(out)?.[0].trim() ?? null;
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   let baseRef: string | null = null;
   let cmd: string | null = null;
   let limit = 300;
@@ -532,7 +532,7 @@ function main(argv: string[]): number {
         continue;
       }
       if (cargo) cargoRan = true;
-      const r = runOne(root, tree, e, cmd, Math.min(limit, left), links);
+      const r = await runOne(root, tree, e, cmd, Math.min(limit, left), links);
       if (typeof r === 'string') verdicts.push({ kind: 'skipped', label: e.path, detail: r });
       else {
         console.log(`  ran ${e.path}${e.spliced ? " (HEAD's test module on the base's code)" : ''}: ${r.shown}`);
@@ -566,8 +566,8 @@ const findCargo = () => onPath('cargo') ?? [join(homedir(), '.cargo/bin/cargo')]
 /**
  * Drops the repo's own crates from the shared target/ after a base run. Cargo names them the same in both checkouts and
  * judges them by file time, so the base's newer build looks fresh and the branch's next cargo test would link it (#2887).
- * Path crates outside the workspace count too; downloaded dependencies stay built. A build that outlived its timeout still
- * holds the target's lock, and cargo clean waits for it.
+ * Path crates outside the workspace count too; downloaded dependencies stay built. A build still
+ * being stopped at its timeout holds the target's lock, and cargo clean waits for it.
  */
 function cleanOwnCrates(root: string): void {
   const cargo = findCargo();
@@ -588,7 +588,67 @@ function cleanOwnCrates(root: string): void {
   console.log(`base-check: WARNING: couldn't clear all the base's crates from ${env.CARGO_TARGET_DIR} (${why?.trim().split('\n').at(-1) || 'timed out'}): run cargo clean before you trust the next cargo test`);
 }
 
-function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit: number, links: string[]): { status: number | null; out: string; timedOut: boolean; parsed: boolean; shown: string } | string {
+/**
+ * Runs a command in a process group of its own, so the limit stops everything it started (node --test's file processes,
+ * what a heavy-job shim wraps), not only the first process. The group is only signalled while its leader is unreaped or
+ * right as it exits, so its id can't have passed to someone else's processes.
+ * shortcut: a process the test moved to its own session (detached) isn't reached; track descendants if tests leave those.
+ */
+function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }, ms: number): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; missing: boolean }> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(argv[0], argv.slice(1), { ...opts, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const out = { stdout: '', stderr: '' };
+    let timedOut = false;
+    let exited = false;
+    const stop = () => {
+      if (exited || !p.pid) return;
+      try {
+        process.kill(-p.pid, 'SIGKILL');
+      } catch {} // already gone
+    };
+    // Ctrl-C and a stop reach this process only, now that the test has its own group: pass them on.
+    const onSignal = (signal: NodeJS.Signals) => {
+      stop();
+      process.exit(128 + constants.signals[signal]);
+    };
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+    for (const s of signals) process.once(s, onSignal);
+    const settle = () => {
+      clearTimeout(timer);
+      for (const s of signals) process.off(s, onSignal);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+      // A detached process can hold the pipes open for ever: take what was printed and go on.
+      setTimeout(() => {
+        p.stdout.destroy();
+        p.stderr.destroy();
+      }, 1000).unref();
+    }, ms);
+    for (const name of ['stdout', 'stderr'] as const) {
+      p[name].setEncoding('utf8').on('data', (d: string) => {
+        out[name] += d;
+        if (out[name].length > 64 << 20) stop();
+      });
+    }
+    p.on('exit', () => {
+      stop(); // what it left in the background
+      exited = true;
+    });
+    p.on('error', (e: NodeJS.ErrnoException) => {
+      settle();
+      if (e.code === 'ENOENT') resolve({ status: null, ...out, timedOut, missing: true });
+      else reject(e);
+    });
+    p.on('close', (status) => {
+      settle();
+      resolve({ status, ...out, timedOut, missing: false });
+    });
+  });
+}
+
+async function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit: number, links: string[]): Promise<{ status: number | null; out: string; timedOut: boolean; parsed: boolean; shown: string } | string> {
   let cwd = tree;
   let argv: string[];
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -642,12 +702,11 @@ function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit:
     env.CITADEL_HEAVY_HERE = '1'; // the shared target/ is here, not on the scheme's CI
     argv = [...(heavy ? [heavy] : []), cargo, 'test', ...args];
   }
-  // spawnSync takes whole milliseconds only, and 0 means no limit.
-  const timeout = Math.max(1, Math.floor(limit * 1000));
-  const r = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 64 << 20 });
-  if (r.error && (r.error as NodeJS.ErrnoException).code === 'ENOENT') return `${argv[0]} isn't installed here`;
-  const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-  const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+  // Whole milliseconds, and never 0.
+  const r = await runGroup(argv, { cwd, env }, Math.max(1, Math.floor(limit * 1000)));
+  if (r.missing) return `${argv[0]} isn't installed here`;
+  const { timedOut } = r;
+  const out = `${r.stdout}\n${r.stderr}`;
   // Cargo never ran it: no such target in the crate. That is not a red test.
   if (e.runner === 'cargo' && r.status !== 0) {
     const none = cargoNoTarget(out);
@@ -660,7 +719,7 @@ function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit:
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   // A setup error (no merge-base, a failed git call) is exit 2 with one line: exit 1 means "findings".
   try {
-    process.exit(main(process.argv.slice(2)));
+    process.exit(await main(process.argv.slice(2)));
   } catch (e) {
     console.error(`base-check: ${(e as Error).message.split('\n')[0]}`);
     process.exit(2);

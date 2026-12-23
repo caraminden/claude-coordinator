@@ -647,7 +647,7 @@ export class RunnerPool {
       // A standby keeps its set's biggest size: GitHub may hand it a bigger job of its set that no list shows.
       if (!r.standby) r.size = as ? sizeOf(as) : r.size;
       if (as) bookedAs.set(r.name, as);
-      if (as && may.length > 1) mayTake.set(r.name, { jobs: may, n });
+      if (may.length) mayTake.set(r.name, { jobs: may, n });
       // GitHub hands an idle standby the waiting job of its set: no second runner is started for it.
       if (as && r.standby && !r.took) covered.set(`${as.repo}#${as.id}`, r);
     }

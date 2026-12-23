@@ -309,13 +309,14 @@ test(`only the ${STANDBY.most} most recently active sets keep a standby: one who
 
 test("a standby starts only where the memory of its set's biggest usual job fits, and is booked at it (#2907)", () => {
   // 90 GB may be planned into and 40 are used. `proof` is its set's smallest by threads and its biggest by memory.
-  const look = (proofGb: number) => {
+  const look = (proofGb: number, more: string[] = []) => {
+    const labels = ['self-hosted', 'peek-auras-ci', ...more];
     let on = false;
-    const gb: Record<string, number> = { half: 8, proof: proofGb, lint: 10 };
+    const gb: Record<string, number> = { half: 8, proof: proofGb, lint: 10, bench: 45 };
     const model = () => ({ profile: (_repo: string, name: string) => (name in gb ? { runs: [Array(20).fill(name === 'half' ? 5 : 4)], steady: name === 'half' ? 5 : 4, peak: 5, burstSec: 0, burstAt: 0, memGb: gb[name] } : null), kwin: () => 1, risk: () => 0.05 });
     const w = poolWorld({ limit: 32, model, backup: { idle: () => {}, took: () => {}, mayStart: () => null, started: () => {}, listsWrong: () => on } });
     Object.assign(w.desk, { session: false, pc: { threads: 32, used: 0 }, mem: { total: 100 * 1024 ** 3, free: 60 * 1024 ** 3 } });
-    w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'half', status: 'in_progress', runner: 'elsewhere-1' }), w.j(w.peek, 2, { name: 'proof', status: 'in_progress', runner: 'elsewhere-2' })]));
+    w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'half', labels, status: 'in_progress', runner: 'elsewhere-1' }), w.j(w.peek, 2, { name: 'proof', labels, status: 'in_progress', runner: 'elsewhere-2' })]));
     w.tick(15_000);
     on = true;
     w.pool.pass(w.sight([]));
@@ -337,6 +338,13 @@ test("a standby starts only where the memory of its set's biggest usual job fits
   one.tick(15_000);
   one.pool.pass(one.sight([half, one.j(one.peek, 5, { name: 'lint', labels: ['self-hosted', 'peek-auras-ci', 'job-5-lint'] })]));
   assert.ok(!one.starts.some((s) => s.job === 5), 'no room beside the proof it may take');
+  // The one job listed is bigger than any of its set's and asks for fewer labels: its runner covers it all the same.
+  const wide = look(8, ['wide']);
+  wide.tick(15_000);
+  wide.pool.pass(wide.sight([wide.j(wide.peek, 6, { name: 'bench' })]));
+  wide.tick(15_000);
+  wide.pool.pass(wide.sight([wide.j(wide.peek, 6, { name: 'bench' }), wide.j(wide.toc, 7, { name: 'lint' })]));
+  assert.ok(!wide.starts.some((s) => s.job === 7), 'no room beside the bench it may take');
 });
 
 test('a standby that takes a job late in its 15 minutes is kept, and no longer counts as covering a waiting job', () => {

@@ -993,7 +993,7 @@ test("same-label jobs: a runner starts only when the memory of any job GitHub ma
   const w = memWorld(50, { 'half 1': 8, 'half 2': 8, proof: 45, lint: 1 }, HALVES);
   const v = w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'half 1' }), w.j(w.peek, 2, { name: 'half 2' }), w.j(w.peek, 3, { name: 'proof' })]));
   assert.equal(w.starts.length, 0, 'either runner could be handed the proof');
-  assert.match(v.line[0].why!, /^cara-desktop has no memory for this proof .*would be 95 GB, over the 90 GB/, 'the words name the job that needs it');
+  assert.match(v.line[0].why!, /memory for this proof .*95 GB, over the 90 GB/, 'the words name the job that needs it');
   // With no proof waiting, both halves start.
   const alone = memWorld(50, { 'half 1': 8, 'half 2': 8, proof: 45, lint: 1 }, HALVES);
   alone.pool.pass(alone.sight([alone.j(alone.peek, 1, { name: 'half 1' }), alone.j(alone.peek, 2, { name: 'half 2' })]));

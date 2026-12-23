@@ -96,7 +96,7 @@ test('the check fails on growth past the limit or past an allowed size, and pass
 export const SHIP_LIMITS = {
   files: {
     'tools/land.sh': 25_000,
-    'tools/land/common.sh': 10_000,
+    'tools/land/common.sh': 10_500, // +500 for #2896's burn-in advice (asked on its ship card, whose "Ship It" is the go)
     'tools/land/prepare.sh': 30_000,
     'tools/land/guards.sh': 20_000,
     'tools/land/build.sh': 10_000,
@@ -126,7 +126,8 @@ export const SHIP_LIMITS = {
   // +600 for #2703's run of a repo's own merge drivers from its top in the early check (Cara, 2026-12-21, on its ship card: "Ship it, raise the limit")
   // +600 for #2796's stops during Regenerate commands and quick trains that start over (Cara, 2026-12-22, on its ship card: "Ship It")
   // +300 for #2816's wait through a Citadel restart, in tools/land/ci.sh (Cara, 2026-12-22, on its ship card: "Ship It")
-  total: 268_600,
+  // +900 for #2896's refusal of a ship's own flaky test (asked on its ship card, whose "Ship It" is the go)
+  total: 269_500,
   longLines: 176,
 };
 

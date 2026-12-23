@@ -274,7 +274,12 @@ test("a hand-off drops a dismissal waiting for the turn's end: the new ship, sta
         return r.status === 202 && r;
       });
       assert.equal(close.data.closing, true);
-      assert.equal((await m.handOff()).status, 202);
+      // The launch may still be giving the turn its token: only a refused token asks again.
+      const handed = await until('its token', async () => {
+        const r = await m.handOff();
+        return r.status !== 401 && r;
+      });
+      assert.equal(handed.status, 202);
       fake.setRelease('ok');
       await until('the turn to end', () => m.state().status !== 'running');
       fake.setRelease(null);
@@ -286,6 +291,30 @@ test("a hand-off drops a dismissal waiting for the turn's end: the new ship, sta
   } finally {
     fake.setRelease('ok');
   }
+});
+
+// The server's wiring of it: Landings says a ship is under way, in any scheme, and the ship's end alone looks at the chain again.
+test("what is chained on a minion dismissed mid-ship isn't held, and starts by itself once the ship is in", async () => {
+  const m = await minion('src/other.ts');
+  const repo = join(root, 'chained-repo'); // its own clone: the dismissal clears the minion's folder
+  git(root, 'clone', '-q', m.cwd, repo);
+  git(repo, 'checkout', '-q', '-b', 'main', 'origin/main');
+  git(repo, 'remote', 'remove', 'origin');
+  store.setProjectRepoDir(projectId, repo);
+  const made = await srv.call(`/api/projects/${projectId}/tickets`, { title: 'Next', message: 'part two', start_after: m.number, start_when: 'merged' });
+  assert.ok(made.data.id, JSON.stringify(made.data));
+  const next = () => store.getTicket(made.data.id)!;
+  const texts = () => store.listEvents(next().id).map((e) => String(JSON.parse(e.data).text ?? ''));
+  writeFileSync(holdShip(m.id), '');
+  assert.equal((await m.handOff()).status, 202);
+  await srv.call(`/api/tickets/${m.id}/status`, { status: 'closed' });
+  // One more chained on it is answered by the same rule, after the dismissal's own check was queued.
+  assert.ok((await srv.call(`/api/projects/${projectId}/tickets`, { title: 'Later', message: 'part three', start_after: m.number, start_when: 'merged' })).data.id);
+  assert.equal(next().state, 'parked');
+  git(repo, 'merge', '-q', '--ff-only', m.state().branch!);
+  rmSync(holdShip(m.id));
+  await until('it to start', () => texts().some((x) => x.includes('part two')));
+  assert.ok(!texts().some((x) => x.includes('dismissed without its work shipping')), 'never held');
 });
 
 // #2089: two more triggers. `when: "proof"` ships once the flake proof on the armed commit goes green; `when: {live}` once

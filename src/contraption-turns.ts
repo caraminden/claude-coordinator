@@ -414,7 +414,7 @@ export class ContraptionTurns {
    */
   offersCodex(c: ContraptionRow, person: number): boolean {
     if (this.noTurns || !this.contraptions.enabled(c.name, person)) return false;
-    const at = this.startAt(c, person, this.wantAlt(person), undefined, true);
+    const at = this.startAt(c, person, this.wantAlt(person, c.default_model), undefined, true);
     return !('code' in at) && this.codexAt(person, at.place) !== null;
   }
 

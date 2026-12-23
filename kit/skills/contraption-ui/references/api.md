@@ -1308,6 +1308,8 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-12-23:** `GET /api/contraptions/openrouter` also answers `codex`: whether a media turn now would be
+  offered `generate_image_codex` ("Media").
 - **2026-12-16:** `mediaTools` on a turn offers only the media tools you list, refusing any other before it
   runs or spends ("Start a turn", "Media"); `refs` and `edit_image`'s `image` also take an absolute path
   to an image in your `DATA_DIR`, for editing the person's own photo ("Where files go").

@@ -1164,8 +1164,8 @@ test("a media turn offers Codex images only where the person's Codex can run: th
 test('offersCodex says what a media turn started now is offered (#2911)', async () => {
   const offered = async (person: number) => {
     let names: string[] | null = null;
-    await turns.run(mandate, parseTurn({ person, session: 'offered', prompt: 'hi', media: true, fresh: true }, mandate), (event) => {
-      if (event === 'start') names = mediaTools([...turns['live'].values()][0].media!).map((t) => t.name);
+    await turns.run(mandate, parseTurn({ person, session: 'offered', prompt: 'hi', media: true, fresh: true }, mandate), (event, data) => {
+      if (event === 'start') names = mediaTools(turns['live'].get((data as { turn: number }).turn)!.media!).map((t) => t.name);
     });
     return !!(names as string[] | null)?.includes('generate_image_codex');
   };
@@ -1180,9 +1180,14 @@ test('offersCodex says what a media turn started now is offered (#2911)', async 
     assert.equal(await offered(cara.id), false);
     assert.equal(turns.offersCodex(mandate, olive.id), false, 'no turn starts at all');
     assert.equal(turns.offersCodex({ ...mandate, turn_cap: 1 }, josh.id), false, "the app's daily cap is used up");
+    // An app's default model picks the runner, as parseTurn gives it to run(): a Codex turn isn't held at a Claude ceiling.
+    places.ceilingWait = () => Date.now() + 3_600_000;
+    assert.equal(turns.offersCodex(mandate, josh.id), false, 'past every Claude ceiling');
+    assert.equal(turns.offersCodex({ ...mandate, default_model: 'gpt-6-astra' }, josh.id), true);
   } finally {
     turns.codexWhy = () => "Codex isn't set up on this server";
     turns.apiUrl = () => '';
+    delete places.ceilingWait;
   }
 });
 
@@ -1348,6 +1353,15 @@ test("the API is only for a contraption's own server on this machine, with its k
   assert.deepEqual(await standing(), { connected: false, account_url: null, codex: false }, 'no scheme yet to hold an account page');
   const scheme = (await srv.call('/api/projects', { name: 'Peek', source: 'none' })).data;
   assert.deepEqual(await standing(), { connected: false, account_url: `/c/#/p/${scheme.id}/account`, codex: false });
+  // #2911: with Codex signed in (the server login's, in its own container's home), the route says so.
+  const home = join(srv.data, 'codex-home');
+  mkdirSync(join(home, '.codex'), { recursive: true });
+  writeFileSync(join(home, '.codex', 'auth.json'), '{}');
+  const db = new Store(join(srv.data, 'coordinator.db'));
+  db.setSetting(`container_home:${me.id}`, home);
+  db.db.close();
+  // The sign-in is looked at off the thread, so the first answer may not have it yet.
+  await until('the route says Codex is offered', async () => ((await standing()) as { codex: boolean }).codex);
   // The media server takes only a running media turn's token.
   const mcp = (headers: Record<string, string>) => fetch(srv.base + '/api/contraption-media/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
   assert.equal((await mcp({})).status, 401);

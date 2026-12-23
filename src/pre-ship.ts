@@ -76,6 +76,8 @@ export interface PreShipDeps {
   get: GhGet;
   post: (path: string, as: GithubEnv) => Promise<{ status: number }>;
   git: Git;
+  /** Whether a red run's job was lost with its machine and is coming back (#2909, src/ci-lost.ts). */
+  moving?: (p: Scheme, slug: string, run: number) => Promise<boolean>;
   /** A message to the minion's chat: `fyi` is held mail, else it wakes the minion. */
   send: (ticket: number, text: string, fyi: boolean) => void;
   /** Whether a ship's run on GitHub is going (a landing's pre-yield mark). */
@@ -306,8 +308,9 @@ export class PreShip {
       }
       return;
     }
-    r.told = true;
     const slug = repoSlug(p.repo_url)!;
+    for (const x of list) if (x.conclusion === 'failure' && (await this.d.moving?.(p, slug, x.id))) return;
+    r.told = true;
     const what = `the full suite on GitHub, your branch at ${short(r.head)} squashed onto main at ${short(r.main)}`;
     const red = list.filter((x) => !['success', 'skipped', 'neutral', 'cancelled'].includes(x.conclusion ?? ''));
     if (!red.length && list.some((x) => x.conclusion === 'cancelled')) {

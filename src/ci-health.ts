@@ -136,6 +136,7 @@ export {
 } from './ci-problems.ts';
 import { ciReadKey } from './db-keys.ts';
 import { runningWhy } from './ci-why.ts';
+import { LostJobs } from './ci-lost.ts';
 import { branchTips, type CiView, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTiers, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
 import { keptStreak, toldRuns } from './ci-told.ts';
@@ -294,11 +295,14 @@ export class CiHealth {
   private said = new Set<string>();
   /** Each scheme's jobs of the last day as last read, running and waiting ones too: the CI desktop's load reads them (#534, src/ci-load.ts). */
   recent = new Map<number, Job[]>();
+  /** Jobs lost with their machine, run again where there is room (#2909). */
+  readonly lost: LostJobs;
 
   constructor(store: Store, deps: CiHealthDeps) {
     this.store = store;
     this.deps = deps;
     this.get = deps.get ?? ghGet;
+    this.lost = new LostJobs({ store, get: this.get, post: deps.post ?? ghPost, as: deps.as });
     // The last read survives a restart: without it the CI desktop's view (#534) knew of no job until the first poll.
     for (const p of store.listProjects()) {
       const kept = store.getSetting<Job[]>(`ci-health:recent:${p.id}`);
@@ -575,12 +579,14 @@ export class CiHealth {
     const runners: Runner[] | null = Array.isArray(listed?.runners) ? listed.runners : null;
     if (!runners) this.sayOnce(`runners:${p.id}`, `CI health: can't list ${slug}'s runners (needs a repo admin's linked GitHub), so the CI page can't show which runner runs what there.`);
 
-    const runs: Run[] = ((await this.read(`repos/${slug}/actions/runs?per_page=${RUNS}`, as))?.workflow_runs ?? []).filter((r: Run) => now - at(r.created_at) <= WINDOW_MS);
+    const seen: Run[] = ((await this.read(`repos/${slug}/actions/runs?per_page=${RUNS}`, as))?.workflow_runs ?? []).filter((r: Run) => now - at(r.created_at) <= WINDOW_MS);
     const all: Job[] = [];
-    for (const r of runs) all.push(...(await this.jobs(slug, r, as)));
-    await this.sweepOrphans(p, slug, runs, as, now);
+    for (const r of seen) all.push(...(await this.jobs(slug, r, as)));
+    await this.sweepOrphans(p, slug, seen, as, now);
     const io = { read: <T>(path: string) => this.read<T>(path, as, true), post: (path: string, f?: Record<string, string>) => (this.deps.post ?? ghPost)(path, as, f) };
-    out.push(...(await unstickScheme(this.store, p, slug, runs, now, io)));
+    out.push(...(await unstickScheme(this.store, p, slug, seen, now, io)));
+    await this.lost.pass(p, slug, seen, all, now);
+    const runs = this.lost.hide(p.id, seen); // from here a run whose lost jobs are coming back waits, it isn't red
     this.recent.set(p.id, all);
     const prevStarved = saved.problems?.find((x) => x.key === 'starved');
     const seals = deliveriesOf(this.store, 'runners_back', { states: ['waiting'] }).flatMap((r) => (r.project_id === p.id && r.met_at == null && r.payload.starved_at ? [{ ticket: r.to_id, since: r.payload.starved_at }] : []));
@@ -606,7 +612,7 @@ export class CiHealth {
     const onMain = new Map<number, Run[]>();
     for (const w of workflows) {
       const mainRuns: Run[] = (await this.read(`repos/${slug}/actions/workflows/${w.id}/runs?branch=${encodeURIComponent(branch)}&per_page=${RUNS}`, as))?.workflow_runs ?? [];
-      onMain.set(w.id, mainRuns);
+      onMain.set(w.id, this.lost.hide(p.id, mainRuns));
     }
     out.push(...(await this.outsideRuns(p, slug, branch, onMain, as, now)));
     const [tickets, tips] = [this.store.listTickets(p.id), await branchTips(p.repo_dir)];
@@ -663,7 +669,7 @@ export class CiHealth {
       ...runningNow(all, runs, runners, minion),
       pending: pendingRuns(runs, all, minion),
       workflows: shown,
-      runs: runs.slice(0, 30).map((r) => ({ ...viewRun(slug, r, minion, all), ...(moved.has(r.id) && { moved: moved.get(r.id)?.why }) })),
+      runs: runs.slice(0, 30).map((r) => ({ ...viewRun(slug, r, minion, all), ...(moved.has(r.id) && { moved: moved.get(r.id)?.why }), ...this.lost.said(p.id, r.id) })),
       fallbacks,
     });
     return out;
@@ -746,7 +752,7 @@ export class CiHealth {
   async workflowRuns(p: Project, workflow: string, branch: string, now = Date.now()): Promise<Run[] | null> {
     const slug = repoSlug(p.repo_url);
     if (!slug || this.paused(p, now)) return null;
-    return this.guarded(p, now, async () => (await this.read(`repos/${slug}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(branch)}&per_page=20`, this.deps.as(p), true))?.workflow_runs ?? null);
+    return this.guarded(p, now, async () => (await this.read(`repos/${slug}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(branch)}&per_page=20`, this.deps.as(p), true))?.workflow_runs ?? null).then((runs) => runs && this.lost.hide(p.id, runs));
   }
 
   /**
@@ -829,7 +835,7 @@ export class CiHealth {
   private async outsideRuns(p: Project, slug: string, branch: string, onMain: Map<number, Run[]>, as: GithubEnv, now: number): Promise<Problem[]> {
     if (!this.deps.tell && !this.deps.wake) return [];
     const dispatched = (await this.read(`repos/${slug}/actions/runs?event=workflow_dispatch&per_page=50`, as))?.workflow_runs;
-    const listed: Run[] = Array.isArray(dispatched) ? dispatched : [];
+    const listed = this.lost.hide(p.id, Array.isArray(dispatched) ? dispatched : []);
     const key = `ci-health:scheduled:${p.id}`;
     const told = toldRuns(this.store.getSetting<(number | string)[]>(key) ?? [], listed);
     const redKey = `ci-health:red:${p.id}`;

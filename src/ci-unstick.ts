@@ -29,7 +29,7 @@ const CANCEL_MS = 10 * 60_000;
 /** Records are kept this long (CI health reads a day of runs). */
 const KEEP_MS = 2 * 24 * 3600_000;
 /** A ship's runs (land/, and an early next train's) are left alone: tools/land/ci.sh waits on them and reads a cancel as a verdict. Its own limits move a run nobody starts to the desktop or perigee. */
-const SHIP_RUN = /^(?:land|early)\//;
+export const SHIP_RUN = /^(?:land|early)\//;
 /** Statuses of a run that holds its group: everything but finished and held. */
 const GOING = ['in_progress', 'queued', 'waiting', 'requested'];
 
@@ -66,16 +66,36 @@ export interface UnstickDeps {
 const at = (iso: string | undefined) => Date.parse(iso ?? '') || 0;
 const sameGroup = (a: Run, b: Run, perRef: boolean) => a.workflow_id === b.workflow_id && (!perRef || a.head_branch === b.head_branch);
 
+/** A workflow file's top-level concurrency group as written; null when it has none. */
+export function groupOf(yml: string | null): string | null {
+  const line = /^concurrency:[ \t]*(.*)$/m.exec(yml ?? '');
+  if (!line) return null;
+  return line[1].trim() || (/^concurrency:[^\n]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+group:[ \t]*([^\n]+)/m.exec(yml ?? '')?.[1] ?? '');
+}
+
+/** A run's workflow file at its commit, or null when it can't be read. */
+export async function workflowYml(slug: string, r: Run, read: UnstickDeps['read']): Promise<string | null> {
+  const file = r.path ? await read<GhBody>(`repos/${slug}/contents/${r.path.split('@')[0]}?ref=${encodeURIComponent(r.head_sha)}`).catch(() => null) : null;
+  return typeof file?.content === 'string' ? Buffer.from(file.content, 'base64').toString() : null;
+}
+
+/** Whether another run is going in a run's concurrency group, by fresh reads. */
+export async function groupBusy(slug: string, r: Run, perRef: boolean, read: UnstickDeps['read']): Promise<boolean> {
+  for (const s of GOING) {
+    const going = (await read<GhBody>(`repos/${slug}/actions/workflows/${r.workflow_id}/runs?status=${s}&per_page=100`))?.workflow_runs ?? [];
+    if (going.some((x) => x.id !== r.id && sameGroup(x, r, perRef))) return true;
+  }
+  return false;
+}
+
 /**
  * Whether a workflow file's top-level concurrency group names the ref (`desktop-${{ github.ref }}`): then a run's group
  * is its workflow and branch. Anything else (a fixed name, a conditional, no top-level group, a file that can't be read) is read as
  * the whole workflow, the narrower call: a run going on any branch keeps it held.
  */
 export function groupPerRef(yml: string | null): boolean {
-  if (!yml) return false;
-  const line = /^concurrency:[ \t]*(.*)$/m.exec(yml);
-  if (!line) return false;
-  const group = line[1].trim() || (/^concurrency:[^\n]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+group:[ \t]*([^\n]+)/m.exec(yml)?.[1] ?? '');
+  const group = groupOf(yml);
+  if (!group) return false;
   // A conditional (Citadel's own tests.yml: a ref for some branches, else 'citadel-off-land' for all) may fall back to a fixed name.
   if (/&&|\|\||\?|\bcase\(|\bstartsWith\(|\bcontains\(/.test(group)) return false;
   return /github\.(?:ref|head_ref|ref_name|sha|run_id)\b|github\.event\.pull_request/.test(group);
@@ -124,15 +144,7 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
     // Fresh reads: the poll's list holds 50 runs, and the run may have started since.
     const fresh = await deps.read<Run>(`repos/${slug}/actions/runs/${r.id}`);
     if (fresh?.status !== 'pending') continue;
-    const file = r.path ? await deps.read<GhBody>(`repos/${slug}/contents/${r.path.split('@')[0]}?ref=${encodeURIComponent(r.head_sha)}`).catch(() => null) : null;
-    const perRef = groupPerRef(typeof file?.content === 'string' ? Buffer.from(file.content, 'base64').toString() : null);
-    let busy = false;
-    for (const s of GOING) {
-      const going = (await deps.read<GhBody>(`repos/${slug}/actions/workflows/${r.workflow_id}/runs?status=${s}&per_page=100`))?.workflow_runs ?? [];
-      if (going.some((x) => x.id !== r.id && sameGroup(x, r, perRef))) busy = true;
-      if (busy) break;
-    }
-    if (busy) continue;
+    if (await groupBusy(slug, r, groupPerRef(await workflowYml(slug, r, deps.read)), deps.read)) continue;
     records.push(rec);
     // PER_HOUR already this hour on this workflow and branch: something GitHub-side keeps doing it.
     if (records.filter((x) => x !== rec && x.workflow === rec.workflow && x.branch === rec.branch && x.step !== 'moved' && !x.limited && now - x.at < AGAIN_MS).length >= PER_HOUR) {

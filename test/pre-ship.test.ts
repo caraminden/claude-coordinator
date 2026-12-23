@@ -55,7 +55,7 @@ function world(r: { dir: string }, opts: { private?: boolean; gh_runners?: GhRun
   const sent: { text: string; fyi: boolean }[] = [];
   let yielding = false;
   // Knobs: the repo read's and every POST's status, the repo's runs on other branches (a ship's), the clock.
-  const gh = { repo: 200, post: 202, ship: [] as { head_branch: string; status: string }[], clock: 0 };
+  const gh = { repo: 200, post: 202, ship: [] as { head_branch: string; status: string }[], clock: 0, moving: false };
   const pre = new PreShip({
     store: {
       getSetting: <T>(k: string) => (settings.get(k) as T) ?? null,
@@ -89,6 +89,7 @@ function world(r: { dir: string }, opts: { private?: boolean; gh_runners?: GhRun
       return { status: gh.post };
     },
     git,
+    moving: async () => gh.moving,
     send: (_id, text, fyi) => void sent.push({ text, fyi }),
     yielding: async () => yielding,
     now: () => gh.clock,
@@ -139,6 +140,10 @@ test("a waiting minion's branch goes to pre/<branch> squashed onto main, main be
   await w.pre.tick();
   assert.equal(w.sent.length, 0);
   w.run(commit!, 'completed', 'failure');
+  w.gh.moving = true;
+  await w.pre.tick();
+  assert.equal(w.sent.length, 0, 'its job was lost with its machine and runs again (#2909)');
+  w.gh.moving = false;
   await w.pre.tick();
   assert.equal(w.sent.length, 1);
   assert.equal(w.sent[0]!.fyi, false, 'a red wakes the minion');

@@ -114,16 +114,21 @@ else if (url.endsWith('/runs/7/cancel')) fs.writeFileSync(path.join(dir, 'cancel
 else if (url.endsWith('/runs/7')) {
   const n = Number(fs.existsSync(path.join(dir, 'polls')) ? fs.readFileSync(path.join(dir, 'polls'), 'utf8') : 0) + 1;
   fs.writeFileSync(path.join(dir, 'polls'), String(n));
+  // mode moved: lost with its machine at look 3, run again as attempt 2 from look 5, done at look 7. gone: lost, and never run again.
   // mode skip: queued, then completed at the next look, never seen in progress.
-  const status = mode === 'queued' || (mode === 'busy' && n < 12) ? 'queued' : mode === 'busy' ? 'completed' : mode === 'skip' ? (n < 2 ? 'queued' : 'completed') : ['queued', 'in_progress'][n - 1] ?? 'completed';
+  const status = mode === 'moved' ? ['queued', 'in_progress', 'completed', 'completed', 'queued', 'in_progress'][n - 1] ?? 'completed' : mode === 'queued' || (mode === 'busy' && n < 12) ? 'queued' : mode === 'busy' ? 'completed' : mode === 'skip' ? (n < 2 ? 'queued' : 'completed') : ['queued', 'in_progress'][n - 1] ?? 'completed';
   out({ id: 7, status, conclusion: status === 'completed' ? 'failure' : null, html_url: 'https://github.com/o/r/actions/runs/7', created_at: process.env.FAKE_GH_CREATED });
 } else if (/\\/runs\\/7\\/jobs$|\\/jobs\\/9\\/logs$/.test(url) && (mode === 'skip' || (mode === 'blip' && !fs.existsSync(path.join(dir, 'blip-' + url.split('/').pop()))))) {
   // mode blip: the first read of the jobs and of the log each fail once; skip: the jobs never read.
   fs.writeFileSync(path.join(dir, 'blip-' + url.split('/').pop()), '');
   process.stderr.write('HTTP 502: Bad Gateway\\n'); process.exit(1);
 } else if (url.endsWith('/runs/7/jobs')) out({ jobs: [{ id: 9, runner_name: mode === 'queued' ? null : 'ci-r-1', started_at: '2026-11-20T10:00:00Z', completed_at: '2026-11-20T10:00:' + (process.env.FAKE_GH_TOOK || '00') + 'Z' }] });
-else if (url.endsWith('/jobs/9/logs') && !escapes) { process.stderr.write('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\\n'); process.exit(1); }
+else if (url.endsWith('/check-runs/9/annotations')) {
+  const looks = Number(fs.readFileSync(path.join(dir, 'polls'), 'utf8'));
+  out(mode === 'gone' || (mode === 'moved' && looks < 5) ? [{ message: 'The self-hosted runner lost communication with the server.' }] : []);
+} else if (url.endsWith('/jobs/9/logs') && !escapes) { process.stderr.write('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\\n'); process.exit(1); }
 else if (url.endsWith('/jobs/9/logs') && mode === 'silent') out(['2026-11-20T10:00:01Z ${BEGIN}', '2026-11-20T10:00:02Z ', '2026-11-20T10:00:03Z ${END}1 ==='].join('\\n'));
+else if (url.endsWith('/jobs/9/logs') && mode === 'gone') out('2026-11-20T10:00:01Z ${BEGIN}');
 else if (url.endsWith('/jobs/9/logs')) out(['2026-11-20T10:00:00Z \x1b[36;1mset -e\x1b[0m', '2026-11-20T10:00:01Z ${BEGIN}', '2026-11-20T10:00:02Z hello from CI', '2026-11-20T10:00:03Z ${END}3 ==='].join('\\n'));
 else { process.stderr.write('fake gh: no ' + url + '\\n'); process.exit(1); }
 `;
@@ -408,6 +413,21 @@ test('a blip reading the job or its log is tried again, and a run that completed
   assert.doesNotMatch(skip.stdout, /ran here/);
   assert.doesNotMatch(skip.stderr, /running it here/);
   assert.match(skip.stderr, /reading the job: HTTP 502/);
+});
+
+// #2909: Citadel runs a job lost with its machine again as the run's next attempt, from the same snapshot.
+test('a run lost with its machine is followed into its next attempt; one never run again is given up, and nothing runs here', () => {
+  const r = repo();
+  const moved = run(r, 'moved');
+  assert.equal(moved.status, 3, moved.stderr);
+  assert.match(moved.stdout, /hello from CI/);
+  assert.equal(moved.stderr.match(/its machine dropped off the network; waiting for Citadel/g)?.length, 1, 'said once');
+  assert.equal(moved.stderr.match(/a runner took it/g)?.length, 2);
+  const g = repo();
+  const gone = run(g, 'gone', { CITADEL_HEAVY_CI_MOVE: '0.3' });
+  assert.equal(gone.status, 1, gone.stderr);
+  assert.match(gone.stderr, /ended failure before the command finished/);
+  assert.doesNotMatch(gone.stdout, /ran here/);
 });
 
 // CB4 (#1519): a fallback before the dispatched run was found looks for it and cancels it, so the command doesn't run

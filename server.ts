@@ -1269,6 +1269,10 @@ const longJobs = new LongJobs({
       ),
     );
   },
+  moving: async (projectId, slug, run) => {
+    const p = store.getProject(projectId);
+    return !!p && ciHealth.lost.moving(p, slug, run);
+  },
   wake: (id, text, light) => runner.send(id, APP_NAME, text, [], light ? { light } : {}),
   note: (id, text) => {
     runner.emit(id, 'note', { text });
@@ -2188,6 +2192,11 @@ if (!BOOT_CHECK || PREVIEW) {
 // An fyi is only news of success (CI passed, the PR merged), so it also runs at low effort (#951).
 const github = new GithubWatcher(store, (ticketId, text, fyi, quiet) => (quiet ? runner.leaveMail(ticketId, GITHUB_NAME, text) : runner.send(ticketId, GITHUB_NAME, text, [], fyi ? { fyi, light: true } : {})));
 github.as = githubOf;
+github.moving = async (t, run, job) => {
+  const p = store.getProject(t.project_id);
+  const slug = p && repoSlug(p.repo_url);
+  return !!slug && ciHealth.lost.moving(p, slug, run, job);
+};
 github.onPr = (id, repo, as, pr) => {
   if (pr) prs.set(id, pr);
   else prs.delete(id);
@@ -3006,6 +3015,10 @@ const preShip = new PreShip({
   get: ghGet,
   post: ghPost,
   git: preGit,
+  moving: async (scheme, slug, run) => {
+    const p = store.getProject(scheme.id);
+    return !!p && ciHealth.lost.moving(p, slug, run);
+  },
   send: (id, text, fyi) => runner.send(id, APP_NAME, text, [], fyi ? { fyi, light: true } : {}),
   yielding: () => (deployState ? yieldingIn(deployState) : Promise.resolve(false)),
 });

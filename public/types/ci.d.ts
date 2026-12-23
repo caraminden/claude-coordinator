@@ -281,6 +281,8 @@ export interface CiRun {
   secs?: number | null;
   shards?: CiShards | null;
   moved?: string;
+  /** Its jobs lost with their machine, and what became of them (#2909). */
+  lost?: string;
 }
 
 export interface CiShards {

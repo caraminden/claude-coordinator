@@ -50,6 +50,8 @@ export interface LongDeps {
   hours(slug: string): JobSettings;
   /** `gh api <args>` as the scheme's GitHub login; resolves to its stdout. */
   gh(projectId: number, args: string[]): Promise<string>;
+  /** Whether the run's job was lost with its machine and is coming back (#2909, src/ci-lost.ts). */
+  moving?(projectId: number, slug: string, run: number): Promise<boolean>;
   wake(ticket: number, text: string, light: boolean): void;
   /** A line in the minion's chat that wakes nobody. */
   note(ticket: number, text: string): void;
@@ -295,6 +297,7 @@ export class LongJobs {
       }
       return;
     }
+    if (run.conclusion === 'failure' && (await this.d.moving?.(projectId, j.slug, j.run_id!))) return;
     const job = JSON.parse(await this.d.gh(projectId, [`repos/${j.slug}/actions/runs/${j.run_id}/jobs`])).jobs?.[0];
     // shortcut: a run no runner took for GitHub's 24 hours ends here as lost; requeue it instead if desktops are often off that long.
     if (!job?.runner_name) {

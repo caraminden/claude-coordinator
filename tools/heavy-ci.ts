@@ -348,6 +348,18 @@ export async function heldByCitadel(slug: string, run: number | string, wait = M
   }
 }
 
+/** How long a run whose machine was lost is waited for: Citadel looks every 5 minutes. */
+const MOVE_MS = (Number(process.env.CITADEL_HEAVY_CI_MOVE) || 900) * 1000;
+/** Whether a failed run's job was lost with its machine, in GitHub's words; false when it won't say. */
+function lostWithMachine(slug: string, run: number): boolean {
+  try {
+    const job = gh<GhJobsBody>([`repos/${slug}/actions/runs/${run}/jobs`], 'reading the job').jobs?.[0];
+    return !!job && gh<{ message?: string }[]>([`repos/${slug}/check-runs/${job.id}/annotations`], 'reading why it ended').some((n) => /self-hosted runner lost communication/i.test(n.message ?? ''));
+  } catch {
+    return false;
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const poll = pollSeconds();
   const findLimit = Number(process.env.CITADEL_HEAVY_CI_FIND) || 60;
@@ -458,7 +470,19 @@ async function main(argv: string[]): Promise<number> {
     let run = await read();
     say(`placed on ${slug}'s CI${os ? ` (a ${os === 'windows' ? 'Windows' : 'Linux'} runner)` : ''}, not here: ${run.html_url}`);
     let told = 0;
+    let lostAt = 0;
     for (;;) {
+      if (run.status === 'completed' && !ship && run.conclusion === 'failure' && (!lostAt || Date.now() - lostAt < MOVE_MS) && lostWithMachine(slug, runId)) {
+        // Citadel runs it again where there is room (#2909, src/ci-lost.ts): the same run, its next attempt. The snapshot stays for it.
+        if (!lostAt) say('its machine dropped off the network; waiting for Citadel to run it again on one with room');
+        lostAt ||= Date.now();
+        started = false;
+        told = queued = Date.now();
+        await sleep(poll * 1000);
+        run = await read();
+        continue;
+      }
+      if (run.status !== 'completed') lostAt = 0;
       if (run.status === 'completed') {
         completed = true;
         break;

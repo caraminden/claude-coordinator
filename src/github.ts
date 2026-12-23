@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import type { Store, Ticket } from './db.ts';
 import { asData } from './quote.ts';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
+import { LOST_SAID } from './ci-lost.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
@@ -41,6 +42,8 @@ export interface Check {
   url: string | null;
   /** An Actions job that failed without starting (no steps ran: a billing block, no runner): GitHub's reason, '' when it gave none. */
   notStarted?: string;
+  /** lost: its machine dropped off the network (GitHub's words, #2909); cancelled: stopped, by a person or because a job beside it failed. */
+  ended?: 'lost' | 'cancelled';
   /** A check run not yet started: waiting for a runner. */
   queued?: true;
 }
@@ -257,7 +260,7 @@ const QUERY = `query($owner: String!, $name: String!, $branch: String!) {
         timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { actor { login } } } }
         commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes {
           __typename
-          ... on CheckRun { name status conclusion detailsUrl steps(first: 1) { totalCount } annotations(first: 1) { nodes { message } } }
+          ... on CheckRun { name status conclusion detailsUrl steps(first: 1) { totalCount } annotations(first: 10) { nodes { message } } }
           ... on StatusContext { context state targetUrl }
         } } } } } }
         comments(last: 50) { nodes { databaseId author { login __typename } authorAssociation body createdAt url } }
@@ -336,6 +339,8 @@ export function check(node: CheckNode): Check {
   }
   const status = ({ running: 'pending', pass: 'passed', skip: 'skipped', cancelled: 'failed', fail: 'failed' } as const)[ciState(node.status, node.conclusion)];
   const out: Check = { name: node.name, url: node.detailsUrl ?? null, status };
+  if (status === 'failed' && node.annotations?.nodes?.some((n) => LOST_SAID.test(n.message ?? ''))) out.ended = 'lost';
+  else if (node.conclusion === 'CANCELLED') out.ended = 'cancelled';
   if (node.status === 'QUEUED') out.queued = true;
   // Only Actions jobs list steps; another app's check run has none even when it ran.
   if (node.conclusion === 'FAILURE' && node.steps?.totalCount === 0 && /\/actions\/runs\//.test(node.detailsUrl ?? '')) {
@@ -454,6 +459,8 @@ export class GithubWatcher {
   onCiFailed: (ticket: Ticket) => void = () => {};
   /** The GitHub login a scheme's PRs are read as (#321: its owner's, for a private repo); undefined is the box's. */
   as: (repoDir: string) => GithubEnv = () => undefined;
+  /** Whether a run's job lost with its machine is coming back (#2909, src/ci-lost.ts): its red isn't told meanwhile. */
+  moving: (ticket: Ticket, run: number, job: number) => Promise<boolean> = async () => false;
   /** What each poll saw of a minion's PR (null: none), read as `as`: its CI runs in flight become its wait (#546). */
   onPr: (ticketId: number, repo: string, as: GithubEnv, pr: PrSnapshot | null) => void = () => {};
   /** CI finished on a minion's PR head (#715): `fired` when what it armed went out (the CI line goes to held mail), else a note for the wake. */
@@ -527,10 +534,28 @@ export class GithubWatcher {
     }
   }
 
+  /** A check lost with its machine and coming back reads as pending, and so do the jobs GitHub stopped because it failed. */
+  private async holdLost(ticket: Ticket, pr: PrSnapshot) {
+    const runOf = (c: Check) =>
+      /\/actions\/runs\/(\d+)\/job\/(\d+)/
+        .exec(c.url ?? '')
+        ?.slice(1)
+        .map(Number);
+    const back = new Set<number>();
+    for (const c of pr.checks) {
+      const at = c.ended === 'lost' ? runOf(c) : undefined;
+      if (!at || !(await this.moving(ticket, at[0], at[1]))) continue;
+      back.add(at[0]);
+      c.status = 'pending';
+    }
+    for (const c of pr.checks) if (c.ended === 'cancelled' && back.has(runOf(c)?.[0] ?? 0)) c.status = 'pending';
+  }
+
   async poll(ticket: Ticket, repoDir: string, repo: string) {
     const prev = this.schedule.get(ticket.id);
     const as = this.as(repoDir);
     const { pr, self } = await this.fetch(repoDir, repo, ticket.branch!, as);
+    if (pr) await this.holdLost(ticket, pr);
     this.onPr(ticket.id, repo, as, pr);
     if (!pr) {
       this.schedule.set(ticket.id, { nextAt: Date.now() + NO_PR_MS, wait: OPEN_MS, last: '' });

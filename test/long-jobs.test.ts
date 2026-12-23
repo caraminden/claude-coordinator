@@ -281,3 +281,18 @@ test('a minion closed while its job was starting gets no dispatch', async () => 
   await pump.pump();
   assert.equal(readLongJobs(s.dir)[0].state, 'lost');
 });
+
+test('a long job whose run was lost with its machine keeps waiting while the run is moved, then ends with its real result (#2909)', async () => {
+  const s = setup([1], { now: NIGHT });
+  let moving = true;
+  s.deps.moving = async () => moving;
+  await s.pump.pump();
+  Object.assign(s.run, { status: 'completed', conclusion: 'failure' });
+  await s.pump.pump();
+  await s.pump.pump();
+  assert.deepEqual(s.wakes, []);
+  moving = false;
+  await s.pump.pump();
+  assert.equal(s.wakes.length, 1);
+  assert.equal(readLongJobs(s.dir)[0].state, 'lost');
+});

@@ -78,6 +78,8 @@ export interface ViewRun {
   conclusion: string | null;
   at: string;
   url: string;
+  /** Its jobs lost with their machine, and what became of them (#2909, src/ci-lost.ts). */
+  lost?: string;
   /** The minion whose change it tests (#1019, runMinion), when one is. */
   minion?: number | null;
   /** #2231: where its jobs ran (GitHub's runners, or the scheme's own), how long from its push to its last job once done, and its split on GitHub's runners. Absent in older views. */

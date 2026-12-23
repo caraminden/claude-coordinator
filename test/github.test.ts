@@ -632,3 +632,34 @@ test("the watcher reads a scheme's origin again: after it had none, and after it
   await w.tick();
   assert.deepEqual(polled, ['o/first', 'o/second']);
 });
+
+// #2909: caras-laptop dropped off the network mid-job; GitHub fails the job, and Citadel runs it again elsewhere.
+test('a check lost with its machine and coming back is not told as failed, nor are the jobs stopped with it; its own red is', async () => {
+  const node = (name: string, job: number, conclusion: string, message?: string) =>
+    checkOf({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, detailsUrl: `https://github.com/o/r/actions/runs/5/job/${job}`, steps: { totalCount: 3 }, annotations: { nodes: [{ message: 'Node 20 is deprecated' }, ...(message ? [{ message }] : [])] } } as Parameters<typeof checkOf>[0]);
+  const LOST = 'The self-hosted runner lost communication with the server. Verify the machine is running.';
+  const store = new Store(join(root, 'lost.db'));
+  const project = store.createProject('P', null);
+  const ticket = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(ticket.id, root, 'ticket/1-t');
+  const tk = store.getTicket(ticket.id)!;
+  let checks: Check[] = [];
+  const sent: string[] = [];
+  const w = new GithubWatcher(
+    store,
+    (_id, text) => sent.push(text),
+    async () => ({ pr: pr({ hasCi: true, checks }), self: 'cara' }),
+  );
+  let back = true;
+  const asked: number[][] = [];
+  w.moving = async (_t, run, job) => (asked.push([run, job]), back);
+  await w.poll(tk, root, 'o/r'); // first look
+  const lost = () => (checks = [node('build', 1, 'FAILURE', LOST), node('shard (2)', 2, 'CANCELLED')]);
+  lost();
+  await w.poll(tk, root, 'o/r');
+  assert.deepEqual([sent, asked], [[], [[5, 1]]]);
+  lost();
+  back = false;
+  await w.poll(tk, root, 'o/r');
+  assert.match(sent.join(), /CI failed/);
+});

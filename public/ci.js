@@ -122,6 +122,7 @@ function runRow(r, quiet = false) {
     ext(r.url, r.name),
     quiet ? h('span', { class: 'ci-run-who' }, h('span', { class: 'ci-tag' }, 'quiet'), ' ', whoCell(r)) : whoCell(r),
     h('span', { class: 'ci-run-age muted' }, ago(Date.parse(r.at))),
+    r.lost && h('span', { class: 'ci-run-lost muted' }, r.lost),
   );
 }
 

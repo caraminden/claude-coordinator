@@ -524,12 +524,14 @@ function main(argv: string[]): number {
         verdicts.push({ kind: 'skipped', label: e.path, detail: e.why! });
         continue;
       }
-      const left = (deadline - Date.now()) / 1000 - (e.runner === 'cargo' || cargoRan ? CLEAN : 0);
+      // A --cmd may run cargo too (behind a wrapper, say); it shares a target only when the caller's CARGO_TARGET_DIR names one.
+      const cargo = e.runner === 'cargo' || (e.runner === 'cmd' && !!process.env.CARGO_TARGET_DIR);
+      const left = (deadline - Date.now()) / 1000 - (cargo || cargoRan ? CLEAN : 0);
       if (left < 30) {
         verdicts.push({ kind: 'skipped', label: e.path, detail: `out of time: base-check stops within ${BUDGET} s` });
         continue;
       }
-      if (e.runner === 'cargo') cargoRan = true;
+      if (cargo) cargoRan = true;
       const r = runOne(root, tree, e, cmd, Math.min(limit, left), links);
       if (typeof r === 'string') verdicts.push({ kind: 'skipped', label: e.path, detail: r });
       else {

@@ -417,6 +417,7 @@ for (const [how, base, args, ownTarget] of [
   ['red', '1', [], null],
   ['timed out', HANGS, ['--timeout', '10'], null],
   ["red, in the caller's own CARGO_TARGET_DIR", '1', [], join(root, 'elsewhere')],
+  ['red, a --cmd in that folder', '1', ['--cmd', 'cargo test --offline -p app --test sum # {file}'], join(root, 'cmd-target')],
   ['red, with a relative CARGO_TARGET_DIR', '1', [], 'target'],
 ] as const) {
   if (leftOut) break;

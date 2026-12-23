@@ -119,7 +119,8 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
 !`node "${CLAUDE_SKILL_DIR}/../../model-tiers.ts"`
 
 After the eight parts, only what the minion can't find on its own: where it ships (main, or a build's
-branch), the lane or chain it sits in, and anything to clean up when done.
+branch), the lane or chain it sits in, and anything to clean up when done. Don't write "stop before shipping" because a
+change is high risk: the shipping line in the minion's prompt says what waits. Write it only when a person asked to see it first, quoting them.
 
 ## A brief that points at a handoff
 

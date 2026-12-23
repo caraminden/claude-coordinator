@@ -286,6 +286,15 @@ export const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?
 /** Whether a ship card here is one the server could ship: a minion on a tools/land.sh ship path, outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
 const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !inBuild(app.store, ticket);
 
+/** Whether checkHandoff would let this high-risk change ship with nobody asked (#2906): no blocking reviewer holds it, and asksAnyway has no reason. */
+async function needsNoGo(app: App, ticket: Ticket, args: Record<string, unknown>): Promise<boolean> {
+  const { reviews } = app.store;
+  const project = app.store.getProject(ticket.project_id);
+  if (project?.go_from !== 'auto' || args.risk !== 'high' || offSkills(project).includes('self-review')) return false;
+  if (!reviews.labelGiver(project.id) || reviews.holds(project.id, ticket.id).length) return false;
+  return !(await asksAnyway(app, ticket, args.risk_kind));
+}
+
 /** A ship card's hand_off, checked as the hand-off itself will be, so what it refuses is fixed in the minion's turn and not after the click. */
 export async function prepareHandoff(app: App, ticket: Ticket, raw: unknown, questions: { multiSelect?: boolean; options: { label: string }[] }[], token: string): Promise<Prepared> {
   const bad = (why: string) => new HttpError(400, `Card not posted: ${why}`);
@@ -306,6 +315,10 @@ export async function prepareHandoff(app: App, ticket: Ticket, raw: unknown, que
     if (err instanceof HttpError) throw new HttpError(err.status, `Card not posted, since the ship it prepares would be refused: ${err.message}`);
     throw err;
   }
+  if (await needsNoGo(app, ticket, args))
+    throw bad(
+      "this change needs no person's go: high risk ships by itself in this scheme, and nothing here is of a kind that always asks. Call hand_off_land with these same arguments instead, whatever your brief says of high risk. Only when a person asked to see or try this change first, or the scheme has it tried first: post the card without hand_off, saying so",
+    );
   return { args, head };
 }
 

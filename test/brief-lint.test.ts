@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { briefWarning, handoffSetWarning, namedFiles, type ProofContext, proofWarnings } from '../src/brief-lint.ts';
+import { briefWarning, handoffSetWarning, namedFiles, type ProofContext, proofWarnings, shipGoWarning } from '../src/brief-lint.ts';
 import { agentToken, bootServer } from './helpers.ts';
 import { json } from './typed.ts';
 
@@ -24,6 +24,32 @@ test('a complete brief gets no warning; each missing part is named', () => {
   assert.doesNotMatch(noDone!, /quoted words/);
   assert.match(briefWarning('Add a retry button with a "Retry" label.')!, /quoted words from a person.*and no "Done when"/, 'a one-word label is not a quote');
   assert.match(noDone!, /never|still created/, 'it says the minion was made');
+});
+
+test('a brief that stops a high-risk ship for a go the scheme does not ask for is warned about (#2906)', () => {
+  const warns = [
+    // Mandate #258's and Peek Auras #1495's own lines.
+    '- If the SYNC-5 fix changes how undo works, it is high risk: stop before shipping and ask with a ship card. Any member of the scheme can give the go.',
+    "Two pieces, both high risk. capture-loop-7 edits the overlay crate: stop before shipping it and ask for a member's go with an ask_question card (kind ship), in plain words.",
+    "High risk: ships only on a member's go.",
+    'It is high-risk, so ask for a go before shipping.',
+    'Cara, 2026-12-22: "Fix the undo bug"\n\nHigh risk, so it waits for a ship card.',
+  ];
+  for (const text of warns) assert.match(shipGoWarning(text) ?? '', /^Ship check .*still created/, text);
+  const quiet = [
+    complete,
+    'High risk (`src/tripwire.ts`): stop before shipping and ask with a ship card.',
+    'High risk: it deletes saved data, so stop before shipping and ask with a ship card.',
+    'High risk: it changes sign-in. Ask for a go before shipping.',
+    "High risk: it edits tools/land.sh, so it needs a member's go on a ship card.",
+    'Cara, 2026-12-22: "let me try it first"\n\nHigh risk: stop before shipping and ask with a ship card.',
+    '> show me before it goes live\n\nHigh risk: stop before shipping and ask with a ship card.',
+    'Goal: briefs no longer say "high risk: stop before shipping and ask with a ship card".',
+    "High risk ships by itself here: don't stop before shipping.",
+    'High risk. Run the drills before shipping.',
+    'Stop before shipping and ask Josh which colour he wants.',
+  ];
+  for (const text of quiet) assert.equal(shipGoWarning(text), null, text);
 });
 
 const root = mkdtempSync(join(tmpdir(), 'brief-lint-'));
@@ -68,6 +94,12 @@ test('create_ticket from the Taskmaster gets the warning in its notes; a person 
     assert.equal(bare.status, 201, JSON.stringify(bare.data));
     assert.equal(bare.data.notes.filter((n: string) => n.startsWith('Brief check')).length, 1, bare.data.notes.join('\n'));
     assert.match(bare.data.notes.join('\n'), /no quoted words from a person .* and no "Done when"/);
+
+    const stops = { title: 'Undo', message: `${complete}\n\nHigh risk: stop before shipping and ask with a ship card.` };
+    const shipChecks = async () => (await asTaskmaster(stops)).data.notes.filter((n) => n.startsWith('Ship check')).length;
+    assert.equal(await shipChecks(), 1, 'a new scheme ships high risk by itself');
+    await s.call(`/api/projects/${p.id}`, { go_from: 'high' }, 'PATCH');
+    assert.equal(await shipChecks(), 0, 'one that asks on high risk is right to say so');
 
     const good = await asTaskmaster({ title: 'Retry two', message: complete });
     assert.equal(good.status, 201);

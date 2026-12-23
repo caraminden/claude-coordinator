@@ -385,3 +385,28 @@ test('a hand_off the ship would refuse is refused with the card, and so is one i
   assert.match(String((await pr.post(HAND_OFF)).data.error), /not a build's card or a pull request/);
   await fellBack(pr, await pr.card(), null);
 });
+
+test('a ship card nobody needs to answer is refused, and one that waits for a person still posts (#2906)', async () => {
+  const auto = (await srv.call('/api/projects', { name: 'Auto' })).data.id;
+  const other = { ...HAND_OFF, risk_kind: 'other' };
+  const posts = async (m: Minion, handOff: object | null, why: string) => assert.equal((await m.post(handOff)).status, 201, why);
+  await posts(await minion({ project: auto }), other, 'no passing run on main on record: it still asks');
+
+  store.setSetting(`last-green:${auto}`, { sha: 'a'.repeat(40), at: 1 });
+  const m = await minion({ project: auto });
+  const r = await m.post(other);
+  assert.equal(r.status, 400, JSON.stringify(r.data));
+  assert.match(String(r.data.error), /Card not posted: .*ships by itself.*hand_off_land/);
+  assert.equal(store.eventsOfKinds(m.id, ['question']).length, 0, 'no card went out');
+
+  await posts(await minion({ project: auto }), { ...HAND_OFF, risk_kind: 'data' }, 'a kind that always asks');
+  await posts(await minion({ project: auto }), HAND_OFF, 'no kind named');
+  await posts(await minion({ project: auto, file: 'src/pipe/a.ts' }), other, 'a file of the ship pipeline');
+  await posts(await minion({ project: auto }), null, 'no prepared hand-off');
+  store.reviews.create(auto, { slug: 'look', name: 'Look', gate: 'block' }, 'Josh');
+  const held = await minion({ project: auto });
+  store.reviews.recordRun(auto, 'look', { ticketId: held.id, minion: '#1', round: 1, verdict: 'fail' });
+  await posts(held, other, 'a blocking reviewer holds it');
+  store.setProjectSettings(auto, { go_from: 'high' } as never);
+  await posts(await minion({ project: auto }), other, 'a scheme that asks on high risk');
+});

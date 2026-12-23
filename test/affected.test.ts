@@ -387,3 +387,10 @@ test('the narrow pick for a ship-script change runs test/land-verdicts.test.ts',
     assert.ok(picked.includes('test/land-verdicts.test.ts'), `${p}: narrow pick skips land-verdicts`);
   }
 });
+
+// #2914: ship lessons of Dec 21 to 23 (#2762, #2814, #2834, #2859) named these as picked only in CI.
+test("Citadel's map: the narrow pick runs the turn and chat-head tests that pin a source", () => {
+  const narrow = (p: string) => affected(map, [p], tracked, repo, true).run.map((r) => r.test);
+  for (const p of ['src/prompts.ts', 'src/turn-launch.ts', 'src/approvals.ts']) for (const t of ['test/turn-setup.test.ts', 'test/launch-plan.test.ts']) assert.ok(narrow(p).includes(t), `${p} picks ${t}`);
+  for (const p of ['public/progress-ui.js', 'public/thread-head.js']) assert.ok(narrow(p).includes('test/chat-reopen-browser.test.ts'), p);
+});

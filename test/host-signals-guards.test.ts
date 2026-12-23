@@ -3,7 +3,7 @@
 // The tests that boot a server stay in host-signals.test.ts, on the map.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { REPO, TEST_ZONE } from './helpers.ts';
 
@@ -45,4 +45,39 @@ test('every test that starts server.ts itself pins its host signals and hands it
     .filter((f) => f.endsWith('.ts') && f !== 'host-signals.test.ts' && f !== 'host-signals-guards.test.ts')
     .flatMap((f) => unpinnedStarts(join('test', f), readFileSync(join(REPO, 'test', f), 'utf8')));
   assert.deepEqual(missing, [], "start it with bootServer, or put CITADEL_HOST_SIGNALS: 'fixed' and CITADEL_ZONE: TEST_ZONE in its env");
+});
+
+// #2914 (#2895): the server imports a few public/ modules, and whatever those import loads with them. One that names the real
+// Pacific zone (base.js's formatter) reads the box's day at boot, which only host-signals.test.ts caught, in CI.
+/** The public/ files that the given server files load, directly or through another import, that name the Pacific zone. */
+export function pacificLoads(files: string[], read: (file: string) => string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const visit = (file: string, via: string) => {
+    const text = read(file);
+    for (const m of text.matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'";]*?\bfrom\s*)?['"](\.{1,2}\/[^'"]+)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]+)['"]/gm)) {
+      const dep = join(dirname(file), m[1] ?? m[2]);
+      if (seen.has(dep) || !dep.startsWith('public/')) continue;
+      seen.add(dep);
+      if (/America\/Los_Angeles/.test(read(dep))) out.push(`${via || file} loads ${dep}`); // pacific-ok: the zone looked for
+      visit(dep, via || file);
+    }
+  };
+  for (const f of files) visit(f, '');
+  return out;
+}
+
+test('the server loads no public/ module that names the real Pacific zone', () => {
+  const read = (f: string) => readFileSync(join(REPO, f), 'utf8');
+  assert.deepEqual(pacificLoads(['server.ts', ...walk('src')], read), [], 'copy the one function into src/ instead (src/time-log.ts does)');
+  const fake: Record<string, string> = {
+    'src/a.ts': "import { x } from '../public/b.js';\n",
+    'public/b.js': "import { y } from './c.js';\n",
+    'public/c.js': "export const y = new Intl.DateTimeFormat('en', { timeZone: 'America/Los_Angeles' });\n", // pacific-ok: a fixture
+    'src/d.ts': "import type { T } from '../public/c.js';\n",
+  };
+  assert.deepEqual(
+    pacificLoads(['src/a.ts', 'src/d.ts'], (f) => fake[f]),
+    ['src/a.ts loads public/c.js'],
+  );
 });

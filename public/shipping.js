@@ -25,7 +25,7 @@ export const ALWAYS_ASKS = "High-risk changes that delete or overwrite saved dat
 /** What stopped asking that day, as the prompts say it: handed off as risk_kind `other`. The app restart is the Taskmaster's reading, not her words (ADR 0062). */
 export const SHIPS_ALONE = "A delete or rewrite that Undo, a kept copy or a put-back restores or that a person presses for themselves, a safety check that only gets stricter (but any edit to the tripwire's or push guards' own files asks), and an app restarting itself on people's PCs";
 /** The same kinds as short labels, for the chips under "A person's go". */
-export const ASKS_CHIPS = ['Deletes saved data for good, nobody pressing it', 'Ship, deploy or restart code', 'Sign-in', 'Who sees what, whose login a turn runs on', 'Loosens a safety check', 'Edits the tripwire or push guards'];
+export const ASKS_CHIPS = ['Deletes saved data for good on its own', 'Changes ship, deploy or restart code', 'Changes sign-in', 'Changes who sees what or whose login a turn uses', 'Loosens a safety check', 'Edits the tripwire or push guards'];
 /** @type {Options} */
 export const TRY_FIRST = [
   ['never', 'Ships when green'],

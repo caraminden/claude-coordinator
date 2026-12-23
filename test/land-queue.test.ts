@@ -171,6 +171,66 @@ test('waiters outlast the stall limit while the holder moves on, and give up onc
   }
 });
 
+// The ship's ticker (phase_ticker, tools/land/common.sh) writes its phase from a process of its own, while the test run
+// (tools/run-tests.sh) writes the reruns' phase from another. `mid`: what the ticker's first write does before it writes.
+function ticking(mid: string, then: string) {
+  const state = queueState();
+  mkdirSync(join(state, 'queue'), { recursive: true });
+  const ticket = join(state, 'queue', '0000000001');
+  writeFileSync(ticket, '1 1\n1\nticket/1-x\nstarting\n');
+  const script = `set -euo pipefail
+. tools/deploy-queue.sh
+eval "$(sed -n '/^phase_ticker() {/,/^}/p; /^phase_ticker_end() {/,/^}/p' tools/land/common.sh)"
+eval "real_$(declare -f queue_write)"
+mkfifo "$S/mid" "$S/written"
+exec 4<>"$S/mid" 5<>"$S/written"
+queue_write() {
+  if [ "$BASHPID" != $$ ] && [ ! -e "$S/once" ]; then : >"$S/once"; echo >&4; ${mid}; fi
+  real_queue_write "$@"
+}
+ticker=''
+phase_ticker 'running the tests since 12:34'
+read -rt 20 <&4 || { echo 'the ticker never wrote' >&2; exit 1; }
+${then}
+sed -n 4p "$DEPLOY_QUEUE_TICKET"`;
+  const res = spawnSync('bash', ['-c', script], {
+    cwd: join(import.meta.dirname, '..'),
+    env: { ...env, S: state, DEPLOY_QUEUE_TICKET: ticket, LAND_PHASE_EVERY: '0.1' },
+    encoding: 'utf8',
+    timeout: 45_000,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  return res.stdout;
+}
+
+test("a phase another process sets between the ticker's read and its write stays, and ends the ticker", () => {
+  // The ticker goes on once the rerun phase is written, or after 1 s when that write waits for the ticker's.
+  const out = ticking(
+    'read -rt 1 <&5 || true',
+    `bash -c '. tools/deploy-queue.sh; queue_phase "rerunning 1 failed test file since 12:35"; echo >&5'
+for ((i = 0; i < 100; i++)); do kill -0 "$ticker" 2>/dev/null || break; sleep 0.05; done
+! kill -0 "$ticker" 2>/dev/null || echo 'still ticking'
+phase_ticker_end`,
+  );
+  assert.equal(out, 'rerunning 1 failed test file since 12:35\n');
+});
+
+test("a ticker killed in the middle of its write doesn't hold up the ship's next phase", () => {
+  const out = ticking(
+    'read -rt 30 <&5 || true',
+    `phase_ticker_end
+SECONDS=0
+queue_phase deploying
+[ "$SECONDS" -lt 4 ] || echo "waited $SECONDS s"`,
+  );
+  assert.equal(out, 'deploying\n');
+});
+
+test("a ticker stuck in its write holds up the ship's next phase a few seconds, never for good", () => {
+  const out = ticking('read -rt 30 <&5 || true', 'queue_phase deploying\nphase_ticker_end');
+  assert.equal(out, 'deploying\n');
+});
+
 // F8: an orphan of a killed landing (its test run, its boot check) keeps the lock with no ticket, and the waiters
 // were told "a queued restart, or a landing started from a branch older than the line", which it never was.
 // Citadel's only: the template names a lock held outside the line as an older land.sh, never by its process.

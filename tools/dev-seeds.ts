@@ -1709,6 +1709,9 @@ mock.boards('#takes', { boards: [
         runs: [
           run(9104, 'tests', review.branch!, 31, 'queued', null, 'pull_request', review),
           run(9103, 'tests', `land/${landing.branch}`, 12, 'in_progress', null, 'push', landing),
+          // #2909: jobs lost with their machine, one running again and one given up.
+          { ...run(9106, 'desktop', 'main', 40, 'queued', null), lost: 'build-windows, build-e2e: caras-laptop dropped off the network; queued again for a machine with room' },
+          { ...run(9102, 'bench', 'main', 50, 'completed', 'failure'), lost: 'bench: caras-laptop dropped off the network, and it was not run again: it lost its machine 3 times' },
           run(9101, 'tests', 'main', 55, 'completed', 'success', 'push', landed),
           run(9100, 'tests', 'main', 70, 'completed', 'success'),
           run(9099, 'tests', review.branch!, 80, 'completed', 'cancelled', 'pull_request', review),

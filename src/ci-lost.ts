@@ -252,6 +252,6 @@ export class LostJobs {
     const rec = this.records(project).find((x) => x.run === run);
     if (!rec || rec.step === 'left') return undefined;
     const what = `${names(rec.jobs)}: ${this.machines(rec)} dropped off the network`;
-    return { lost: rec.step === 'moved' ? `${what}, so it runs again where there is room` : rec.step === 'told' ? `${what}, and it was not run again: ${rec.why}` : `${what}; it runs again once the rest of the run ends` };
+    return { lost: rec.step === 'moved' ? `${what}; queued again for a machine with room` : rec.step === 'told' ? `${what}, and it was not run again: ${rec.why}` : `${what}; it runs again once the rest of the run ends` };
   }
 }

@@ -2893,5 +2893,5 @@ test("main's run whose job was lost with its machine runs again, reads as queued
   assert.deepEqual(saved?.problems ?? [], []);
   const shown = health.snapshot(() => true).find((x) => x.id === w.peek.id)!.view!.runs[0];
   assert.equal(shown.status, 'queued');
-  assert.match(shown.lost!, /^build-windows: machine 2 dropped off the network, so it runs again where there is room$/);
+  assert.match(shown.lost!, /^build-windows: machine 2 dropped off the network; queued again for a machine with room$/);
 });

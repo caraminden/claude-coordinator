@@ -130,7 +130,7 @@ test('a job lost with its machine runs again, once, and lands on a machine with 
   await w.pass();
   assert.deepEqual(w.posts, [again(r)]);
   assert.match(w.events[0], /^Peek Auras: build-windows of run \d+ \(desktop on main\), lost with caras-laptop: runs again \(attempt 2\)/);
-  assert.match(w.lost.said(P.id, r.id)!.lost, /^build-windows: caras-laptop dropped off the network, so it runs again/);
+  assert.match(w.lost.said(P.id, r.id)!.lost, /^build-windows: caras-laptop dropped off the network; queued again/);
 
   // The pool places the job GitHub queued: the laptop is gone, and the desktop has room.
   const laptop = deskPc({ id: 2, os: ['windows'], schemes: [PEEK], off: 'no sample from it' });

@@ -633,6 +633,7 @@ export class RunnerPool {
     // next biggest on its machine, so one handed a smaller job leaves the rest booked for the bigger ones (#2541).
     const runners = new Map<string, number>();
     const bookedAs = new Map<string, PoolJob>();
+    const mayTake = new Map<string, { jobs: PoolJob[]; n: number }>();
     for (const r of this.started.values()) {
       if (onJob.has(r.name)) continue;
       const set = `${r.machine}:${swapKey(r.repo, r.labels)}`;
@@ -646,6 +647,7 @@ export class RunnerPool {
       // A standby keeps its set's biggest size: GitHub may hand it a bigger job of its set that no list shows.
       if (!r.standby) r.size = as ? sizeOf(as) : r.size;
       if (as) bookedAs.set(r.name, as);
+      if (as && may.length > 1) mayTake.set(r.name, { jobs: may, n });
       // GitHub hands an idle standby the waiting job of its set: no second runner is started for it.
       if (as && r.standby && !r.took) covered.set(`${as.repo}#${as.id}`, r);
     }
@@ -699,7 +701,14 @@ export class RunnerPool {
       const on = (id: number): FitRunning[] => [
         ...[...open.values()].filter((o) => o.runner && o.ranOn === id && !this.gone.has(o.runner.toLowerCase())).map((o) => runningAs(fitJobOf(o.repo, o.name, osOfRunner(o.runner), o.id, o.size), o.startedAt ?? now, now)),
         // A runner not on its job yet: the job's whole run is still ahead of it.
-        ...[...this.started.values()].filter((r) => r.machine === id && !onJob.has(r.name) && !skip.has(r.name)).map((r) => ({ ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, osOfRunner(r.name), bookedAs.get(r.name)?.id ?? r.job, r.size), startedAt: now })),
+        ...[...this.started.values()]
+          .filter((r) => r.machine === id && !onJob.has(r.name) && !skip.has(r.name))
+          .map((r) => {
+            const os = osOfRunner(r.name);
+            const may = mayTake.get(r.name);
+            const handed = may && { handed: { jobs: may.jobs.map((j) => fitJobOf(j.repo, j.name, os, j.id, j.needs.size)), n: may.n } };
+            return { ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, os, bookedAs.get(r.name)?.id ?? r.job, r.size), ...handed, startedAt: now };
+          }),
       ];
       // The jobs in its test VMs run on its CPU: they count ahead beside its own (guestsOf).
       const vms = vmsOf(m, pcs);
@@ -729,7 +738,15 @@ export class RunnerPool {
     const { fitted, machines } = machinesNow();
     swapSets(waiting, (j) => labelsOf(j.repo, j.id));
     // A runner sized for a bigger job of its swap set is drawn as that job: GitHub may hand it that one.
-    const fitJob = (j: PoolJob, as?: { id: number; name: string; size: number }) => fitJobOf(j.repo, as?.name ?? j.name, j.needs.os, as?.id ?? j.id, as?.size ?? j.needs.size);
+    const setJobs = new Map<string, FitJob[]>();
+    const fitJob = (j: PoolJob, as?: { id: number; name: string; size: number }): FitJob => {
+      const one = fitJobOf(j.repo, as?.name ?? j.name, j.needs.os, as?.id ?? j.id, as?.size ?? j.needs.size);
+      if (!j.swap) return one;
+      const { set, jobs } = j.swap;
+      const all = setJobs.get(set) ?? jobs.map((k) => fitJobOf(j.repo, k.name, j.needs.os, k.id, k.size));
+      setJobs.set(set, all);
+      return { ...one, handed: { jobs: all, n: jobs.findIndex((k) => k.id === (as?.id ?? j.id)) } };
+    };
     for (const j of waiting) queued.set(j.scheme, [...(queued.get(j.scheme) ?? []), { needs: j.needs, sizes: new Map(machines.map((m) => [m.id, limitSize(j, m, runners, model ? fitJob : undefined)])) }]);
     const lineJobs = waiting.filter((j) => !covered.has(`${j.repo}#${j.id}`));
     let placed = place({ jobs: [...lineJobs, ...spares.map((x) => x.job)], machines, now, lastStart: this.lastStart, warm: this.warm, runners, ...(model ? { fitJob } : {}) });

@@ -17,7 +17,8 @@ const runsOn = (yml: string) =>
 
 test("a flake proof runs only on the runner with the side label, so it can't take the ships' runner", () => {
   const r = runsOn(read('.github/workflows/flake-proof.yml'));
-  assert.match(r, /\["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side"\]/);
+  // Its own label too (#2907): GitHub handed a proof a runner the pool had opened for main's daily suite, whose labels were the same.
+  assert.match(r, /format\('\["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side", "job-\{0\}-proof"\]', github\.run_id\)/);
 });
 
 test("a ship's run takes either runner; any other run of tests.yml (the nightly, one started by hand) only the side one", () => {

@@ -339,8 +339,9 @@ export const swapKey = (repo: string, labels: readonly string[]) => `${repo}|${l
 
 /**
  * GitHub hands a runner any waiting job of its repo its labels cover, not only its own (#2522), so place() sizes the n-th
- * runner of a label set on a machine as the n-th biggest of those jobs (#2541): whichever n GitHub hands them fit the room
- * checked. A job with a label of its own (the kit's per-job label) gets no set.
+ * runner of a label set on a machine as the n-th biggest of those jobs by threads (#2541), and fits() counts its memory as the
+ * n-th biggest by memory (FitJob.handed): whichever n GitHub hands them fit the room checked. A job with a label of its own
+ * (the kit's per-job label) gets no set.
  */
 export function swapSets(jobs: readonly PoolJob[], labelsOf: (j: PoolJob) => readonly string[]): void {
   const lower = new Map(jobs.map((j) => [j, labelsOf(j).map((l) => l.toLowerCase())]));

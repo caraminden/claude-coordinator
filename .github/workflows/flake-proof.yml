@@ -28,7 +28,8 @@ jobs:
     # burners, a load of 12, the low end of where these flakes failed (12 to 26). Its burners were nproc/2, 8 on the 16-thread
     # VM, and it measured 17. A heavy file (about 2 CPUs a copy) still runs over 12: burn-in.sh weighs files only on a ship's run.
     # Its 5 batches stay one after another: each must be clean, and a red one stops the run.
-    runs-on: ${{ fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side"]') }}
+    # A label of its own (#2522): on 2026-12-23 GitHub handed a proof waiting for memory the runner opened for main's daily suite, and both ran short (#2907).
+    runs-on: ${{ fromJSON(format('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side", "job-{0}-proof"]', github.run_id)) }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4

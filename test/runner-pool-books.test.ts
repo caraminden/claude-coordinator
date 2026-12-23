@@ -978,6 +978,41 @@ const ranAs = (id: number, name: string, cores: number) => ({
   trace: flat(cores),
 });
 
+// #2907: main's daily suite went red when GitHub handed a runner opened for one of its halves to a flake proof the same labels
+// cover: the smallest of the set by threads, its biggest by memory, and refused for memory for hours. Peaks in GB by job kind.
+const memWorld = (used: number, gb: Record<string, number>, threads: Record<string, number>) => {
+  const kind = (name: string): Profile => ({ runs: [Array(20).fill(threads[name])], steady: threads[name], peak: threads[name], burstSec: 0, burstAt: 0, memGb: gb[name] });
+  const w = poolWorld({ limit: 32, model: () => ({ profile: (_repo, name) => kind(name), kwin: () => 1, risk: () => 0.05 }) });
+  Object.assign(w.desk, { session: false, pc: { threads: 32, used: 0 }, mem: { total: 100 * 1024 ** 3, free: (100 - used) * 1024 ** 3 } });
+  return w;
+};
+const HALVES = { 'half 1': 6, 'half 2': 5, proof: 4, lint: 1 };
+
+test("same-label jobs: a runner starts only when the memory of any job GitHub may hand it fits, not just its own job's", () => {
+  // 90 GB may be planned into and 50 are used: the halves' 8 each fit, the proof's 45 don't.
+  const w = memWorld(50, { 'half 1': 8, 'half 2': 8, proof: 45, lint: 1 }, HALVES);
+  const v = w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'half 1' }), w.j(w.peek, 2, { name: 'half 2' }), w.j(w.peek, 3, { name: 'proof' })]));
+  assert.equal(w.starts.length, 0, 'either runner could be handed the proof');
+  assert.match(v.line[0].why!, /^cara-desktop has no memory for this proof .*would be 95 GB, over the 90 GB/, 'the words name the job that needs it');
+  // With no proof waiting, both halves start.
+  const alone = memWorld(50, { 'half 1': 8, 'half 2': 8, proof: 45, lint: 1 }, HALVES);
+  alone.pool.pass(alone.sight([alone.j(alone.peek, 1, { name: 'half 1' }), alone.j(alone.peek, 2, { name: 'half 2' })]));
+  assert.equal(alone.starts.length, 2);
+});
+
+test('same-label jobs: only one runner is held to the biggest memory, and it stays booked at it until its job is known', () => {
+  // 55 GB free to plan into: the proof's 45 and one half's 8 fit, a second half's don't.
+  const w = memWorld(35, { 'half 1': 8, 'half 2': 8, proof: 45, lint: 5 }, HALVES);
+  const jobs = [w.j(w.peek, 1, { name: 'half 1' }), w.j(w.peek, 2, { name: 'half 2' }), w.j(w.peek, 3, { name: 'proof' })];
+  w.pool.pass(w.sight(jobs));
+  assert.equal(w.starts.length, 2);
+  // Neither runner is on a job at the next look, so a job with a label of its own still finds 2 GB, not 39.
+  w.tick(POOL.pollMs);
+  const v = w.pool.pass(w.sight([...jobs, w.j(w.peek, 4, { name: 'lint', labels: ['self-hosted', 'peek-auras-ci', 'job-4-lint'] })]));
+  assert.equal(w.starts.length, 2);
+  assert.match(v.line.find((x) => x.id === 4)!.why!, /no memory for this \w+/);
+});
+
 test('same-label jobs: a runner still waiting for its job keeps its place next look, so the next one is sized as the next biggest (#2541)', () => {
   const w = poolWorld({ limit: 16, store: books([ranAs(900, 'build', 12), ranAs(901, 'check', 6)]) });
   const jobs = [w.j(w.peek, 1, { name: 'lane' }), w.j(w.peek, 2, { name: 'check' }), w.j(w.peek, 3, { name: 'build' })];

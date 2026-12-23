@@ -260,6 +260,8 @@ export interface FitJob {
   name?: string;
   /** The threads it is booked for, which grow with what it uses (#2526). */
   booked?: number;
+  /** A runner's, its job not known yet: the waiting jobs GitHub may hand it, and how many runners before it on its PC may take a bigger one (memJob). */
+  handed?: { jobs: readonly FitJob[]; n: number };
 }
 
 /** A job running there: its kind, and when it started (jobs started together are at the same step). */
@@ -286,6 +288,8 @@ export interface Fit {
   why: string;
   /** The line that refused it: the steady line, the owner's CI limit, memory, or the burst line. Left out: it fits. */
   line?: 'steady' | 'limit' | 'memory' | 'burst';
+  /** Refused for the memory of this job, which GitHub may hand its runner. */
+  job?: string;
 }
 
 /** A job's steady level in threads: its profile's, else its spec size. */
@@ -321,11 +325,18 @@ export function levelAt(j: FitJob, step: number, id?: number, horizon: number = 
 /** The memory a PC keeps free of CI's peaks (spec section 5): the larger of 4 GB and a tenth of it. */
 export const memFloorGb = (totalGb: number) => Math.max(4, totalGb / 10);
 
+/** A job's memory peak in GB by its own kind: measured, else memNeedGb's guess for a kind never measured. */
+const ownMem = (j: FitJob, id?: number) => profileOn(j, id)?.memGb ?? j.profile?.memGb ?? memNeedGb({ size: j.spec, measured: null });
+
 /**
- * A job's memory peak in GB on a PC of `totalGb`: its kind's measured peak, else memNeedGb's guess for a kind never measured;
- * either at most BUSY.memNeedMaxShare of the PC, so a kind that peaked on a bigger PC doesn't wait on a smaller one for ever.
+ * The job whose memory `j` counts on the PC `id`: itself, or for a runner GitHub may hand several, the n-th biggest of them by
+ * memory. Its threads are the n-th biggest by threads (swapSets), often another job: a proof smallest by threads and biggest by
+ * memory started unchecked in a runner sized for a half of main's suite (#2907).
  */
-export const memOf = (j: FitJob, totalGb: number, id?: number) => Math.min(profileOn(j, id)?.memGb ?? j.profile?.memGb ?? memNeedGb({ size: j.spec, measured: null }), totalGb * BUSY.memNeedMaxShare);
+const memJob = (j: FitJob, id?: number): FitJob => (j.handed && [...j.handed.jobs].sort((a, b) => ownMem(b, id) - ownMem(a, id))[j.handed.n]) ?? j;
+
+/** A job's memory peak in GB on a PC of `totalGb`, at most BUSY.memNeedMaxShare of it, so a kind that peaked on a bigger PC doesn't wait on a smaller one for ever. */
+export const memOf = (j: FitJob, totalGb: number, id?: number) => Math.min(ownMem(memJob(j, id), id), totalGb * BUSY.memNeedMaxShare);
 
 /** A seeded draw in [0, 1) (mulberry32), so the same seed draws the same futures. */
 export function seeded(seed: number): () => number {
@@ -381,7 +392,7 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
     const { total } = place.mem;
     const want = r2(Math.max(0, place.mem.used - place.mem.ci) + all.reduce((a, x) => a + memOf(x.j, total, place.id), 0));
     const most = r2(total - memFloorGb(total));
-    if (want > most) return { ok: false, line: 'memory', steady, risk: 1, why: `its own memory and every job's peak would be ${want} GB, over the ${most} GB CI may plan into of ${r2(total)} GB` };
+    if (want > most) return { ok: false, line: 'memory', job: memJob(job, place.id).name, steady, risk: 1, why: `its own memory and every job's peak would be ${want} GB, over the ${most} GB CI may plan into of ${r2(total)} GB` };
   }
   // In the draws a job counts at most the room the share leaves past the PC's own use: a build bigger than that fills it, no more.
   const room = Math.max(0, share - own);
@@ -416,7 +427,7 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
 export function waitWords(pc: string, job: string, beside: number, fit: Fit, hard: number = PROFILE.hard): string {
   const by = beside ? `beside the ${beside} running` : "on top of the PC's own use";
   if (fit.line === 'burst') return `${pc} would pass ${Math.round(hard * 100)}% if this ${job} bursts ${by} (${fit.why})`;
-  if (fit.line === 'memory') return `${pc} has no memory for this ${job} ${by} (${fit.why})`;
+  if (fit.line === 'memory') return `${pc} has no memory for this ${fit.job ?? job} ${by} (${fit.why})`;
   if (fit.line === 'limit') return `${pc}'s owner lets CI use less than this ${job} would take ${by} (${fit.why})`;
   return `${pc} has no steady room for this ${job} ${by} (${fit.why})`;
 }

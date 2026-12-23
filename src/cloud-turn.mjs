@@ -491,7 +491,7 @@ export async function cloudTurn(job) {
           looked.delete(branch);
           note(err);
           if (branch !== job.branch || ++undownloaded < MAX_GIT_FAILS) continue;
-          return end(`The cloud session pushed \`${branch}\` (${sha.slice(0, 9)}) but it couldn't be downloaded; the next message reads it.\n\nThe last error: ${failed}`, true);
+          return end(`The cloud session pushed \`${branch}\` (${sha.slice(0, 9)}) but it couldn't be downloaded${job.cards === false ? '' : '; the next message reads it'}.\n\nThe last error: ${failed}`, true);
         }
         // Another session's working branch can be deleted between the listing and the fetch: only this job's own branch failing ends it.
         if (/** @type {{ notOurs?: boolean }} */ (err).notOurs || branch !== job.branch) continue;

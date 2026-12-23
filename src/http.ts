@@ -531,7 +531,7 @@ export interface App {
   builds: Pick<Builds, 'get'>;
   /** Open cabals' cards in the minions list (src/cabal-cards.ts). */
   cabals: Pick<CabalCards, 'get' | 'refresh'> & Partial<Pick<CabalCards, 'warm'>>;
-  sharedFiles(projectId: number): Promise<SharedFile[]>;
+  sharedFiles(projectId: number, quick?: boolean): Promise<SharedFile[]>;
   sharedDir(ticket: TicketFields): string;
   registryChanged(projectId: number, global: boolean): void;
 }

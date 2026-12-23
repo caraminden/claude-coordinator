@@ -5,10 +5,13 @@ import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { findArtifacts } from '../src/artifact-scan.ts';
+import { ArtifactScanner, findArtifacts } from '../src/artifact-scan.ts';
 import { MAX_SHARED_FILES, sharedListable } from '../src/artifacts.ts';
+import { onFileThread } from '../src/file-thread.ts';
 import { readyFile } from '../src/front.ts';
 import { iconVersion } from '../src/scheme-icon.ts';
+import { projectSharedDir } from '../src/workspace.ts';
+import { until } from './wait.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'file-thread-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -43,6 +46,36 @@ test("the shared folder's list and a scheme's icon never wait for Node's shared 
   const want = { shared: ['game/shot.png', 'plan.md'], icon: 'number' };
   assert.deepEqual(await look(), want); // the file thread is up, as on a running server
   assert.deepEqual(await poolStuck(look), want);
+});
+
+test('while the file thread is behind, a page gets the last list and icon, then hears of what changed; an agent waits for the folder as it is', async () => {
+  const dir = projectSharedDir(root, 1);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'old.md'), 'old');
+  const told: object[] = [];
+  const scanner = new ArtifactScanner({ sharedPins: () => [] } as never, root, (m) => told.push(m));
+  const names = async (quick: boolean) => (await scanner.sharedFiles(1, quick)).map((f) => f.path).sort();
+  const icon = await iconVersion(join(root, 'repo'));
+  assert.deepEqual(await names(true), ['old.md'], 'the first ask has no last list, so it waits');
+  // The thread stuck in a read: a pipe nobody writes to.
+  mkdirSync(join(root, 'stuck'));
+  const pipe = join(root, 'stuck/citadel-app.json');
+  execFileSync('mkfifo', [pipe]);
+  const stuck = onFileThread('icon', join(root, 'stuck'));
+  writeFileSync(join(dir, 'new.md'), 'new');
+  const agent = names(false);
+  try {
+    assert.deepEqual(await names(true), ['old.md']);
+    assert.equal(await iconVersion(join(root, 'repo')), icon);
+    assert.deepEqual(told, []);
+  } finally {
+    closeSync(openSync(pipe, 'r+'));
+  }
+  await stuck;
+  assert.deepEqual(await agent, ['new.md', 'old.md']);
+  await until('open pages are told', () => told.length > 0);
+  assert.deepEqual(told, [{ type: 'artifacts', projectId: 1 }]);
+  assert.deepEqual(await names(false), ['new.md', 'old.md']);
 });
 
 test('a front-end file whose bytes a light deploy left alone keeps its gzipped copy; a changed one gets its own', async () => {

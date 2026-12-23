@@ -6,6 +6,7 @@ import { Auth } from '../src/auth.ts';
 import { Store } from '../src/db.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 import { bootServer, PASSWORD, SECRET, tempRoot, type Booted } from './helpers.ts';
+import { until } from './wait.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
 import { json } from './typed.ts';
 
@@ -58,6 +59,12 @@ async function tool(ticket: { id: number; project_id: number; kind: string }, na
 type SharedFile = { path: string; kind: string; pinned_at: number | null; pinned_by: string | null; missing?: number };
 const shared = async (projectId = A.id) => (await srv.call(`/api/projects/${projectId}/shared`)).data as SharedFile[];
 const entry = async (path: string) => (await shared()).find((f) => f.path === path);
+/** The same once the list shows what the test just changed on disk: on a busy box a page gets the last list first (#2892). */
+const listed = (path: string, ok: (f: SharedFile | undefined) => boolean) =>
+  until(`${path} as it is now`, async () => {
+    const f = await entry(path);
+    return ok(f) && { f };
+  }).then((r) => r.f);
 const pin = (path: string, pinned: boolean) => srv.call(`/api/projects/${A.id}/shared/pin`, { path, pinned });
 
 test('a person pins a shared file; the Shared list carries the pin', async () => {
@@ -75,13 +82,13 @@ test('rewriting a pinned file keeps its pin; deleting it leaves it listed as mis
   writeFileSync(join(dirA, 'handoff.md'), '# Lairs handoff, take two');
   assert.equal((await entry('handoff.md'))!.pinned_by, 'Cara');
   unlinkSync(join(dirA, 'specs', 'town.md'));
-  const gone = (await entry('specs/town.md'))!;
+  const gone = (await listed('specs/town.md', (f) => !!f?.missing))!;
   assert.equal(gone.missing, 1);
   assert.equal(gone.pinned_by, 'Cara');
   const r = await pin('specs/town.md', false);
   assert.equal(r.status, 200);
   assert.equal(r.data.file, null);
-  assert.equal(await entry('specs/town.md'), undefined);
+  await listed('specs/town.md', (f) => !f);
   // A pinned folder swapped for a symlink out of the shared folder reads as missing, not as the outside file.
   mkdirSync(join(dirA, 'notes'));
   writeFileSync(join(dirA, 'notes', 'n.md'), '# N');
@@ -90,7 +97,7 @@ test('rewriting a pinned file keeps its pin; deleting it leaves it listed as mis
   mkdirSync(join(root, 'elsewhere'));
   writeFileSync(join(root, 'elsewhere', 'n.md'), '# Elsewhere');
   symlinkSync(join(root, 'elsewhere'), join(dirA, 'notes'));
-  assert.equal((await entry('notes/n.md'))!.missing, 1);
+  await listed('notes/n.md', (f) => f?.missing === 1);
   await pin('notes/n.md', false);
 });
 
@@ -123,7 +130,7 @@ test('people upload into the shared folder: the bytes as sent, a cleaned name, n
   const got = await json<{ path: string }>(r);
   assert.equal(got.path, 'inbox/snap.png'); // inbox/ unless a folder is named
   assert.deepEqual(readFileSync(join(dirA, 'inbox', 'snap.png')), png);
-  assert.equal((await entry('inbox/snap.png'))!.kind, 'image'); // pictures are listed now
+  assert.equal((await listed('inbox/snap.png', (f) => !!f))!.kind, 'image'); // pictures are listed now
   // A folder of the person's choosing, made as needed; a second file of the same name keeps the first.
   assert.equal((await json<{ path: string }>(await put('folder=fixtures-inbox/poe2/&name=snap.png', png))).path, 'fixtures-inbox/poe2/snap.png');
   assert.equal((await json<{ path: string }>(await put('folder=fixtures-inbox/poe2&name=snap.png', 'two'))).path, 'fixtures-inbox/poe2/snap (2).png');

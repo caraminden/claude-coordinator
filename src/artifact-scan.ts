@@ -4,6 +4,7 @@ import { access, lstat, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { fileType, findByName, gitAdded, isArtifact, linkedPaths, listable, MAX_FILES, MAX_SHARED_FILES, sharedListable, type FoundArtifact } from './artifacts.ts';
 import { onFileThread } from './file-thread.ts';
+import { orLast } from './last-known.ts';
 import type { Store, Ticket } from './db.ts';
 import type { SharedFile } from './http.ts';
 import { projectDir, projectSharedDir } from './workspace.ts';
@@ -66,6 +67,8 @@ export class ArtifactScanner {
   private scanning = new Map<number, Promise<void>>();
   // What each project's shared folder held at the last scan, so a change can tell open pages to refresh.
   private sharedSeen = new Map<number, string>();
+  // Each project's last walk of its shared folder, for a page asking on a busy box.
+  private sharedLast = new Map<number, FoundArtifact[]>();
   private nameFixes = new Map<string, { match: string | null; at: number }>();
   // The paths each ticket's replies linked, up to the last event read: a scan reads only what came since (#609). A reply's
   // text never changes once stored (strikes and replaced only add fields; the one rewrite, events_slimmed, runs at boot).
@@ -92,11 +95,21 @@ export class ArtifactScanner {
 
   /**
    * The documents, pages, pictures, clips and sound in a project's shared folder, newest first, paths relative to it, with
-   * their pins. A pinned file that is gone stays listed as missing, like a pinned artifact.
+   * their pins. A pinned file that is gone stays listed as missing, like a pinned artifact. `quick`, for a page: a slow
+   * walk gets the last one's files (src/last-known.ts), and open pages are told once it ends if it found others.
    */
-  sharedFiles = async (projectId: number): Promise<SharedFile[]> => {
+  sharedFiles = async (projectId: number, quick = false): Promise<SharedFile[]> => {
     const dir = projectSharedDir(this.dataDir, projectId);
-    const files: (FoundArtifact & { missing?: number })[] = await findArtifacts(dir, false, sharedListable, MAX_SHARED_FILES);
+    const last = quick ? this.sharedLast.get(projectId) : undefined;
+    let served: FoundArtifact[] | undefined;
+    const walk = findArtifacts(dir, false, sharedListable, MAX_SHARED_FILES).then((found) => {
+      this.sharedLast.set(projectId, found);
+      if (served && JSON.stringify(served) !== JSON.stringify(found)) this.broadcast({ type: 'artifacts', projectId });
+      return found;
+    });
+    const shown = await orLast(walk, last);
+    if (shown === last) served = last; // a walk that ended first is its own array
+    const files: (FoundArtifact & { missing?: number })[] = [...shown];
     const pins = new Map(this.store.sharedPins(projectId).map((p) => [p.path, p]));
     const seen = new Set(files.map((f) => f.path));
     const real = await realpath(dir).catch(() => dir);

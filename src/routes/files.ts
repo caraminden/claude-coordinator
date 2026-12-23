@@ -518,10 +518,10 @@ export const fileRoutes: Route[] = [
     path: '/api/projects/:project/shared',
     who: ['person', 'taskmaster', 'minion'],
     async handler({ res, url, app, project }) {
-      const files = await app.sharedFiles(project.id);
-      // ?titles, for agents: each document's own title, and its absolute path. Only documents and pages, as
+      // ?titles, for agents, who get the folder as it is now: each document's own title, and its absolute path. Only documents and pages, as
       // before #676: a folder of game snaps would bury list_artifacts.
-      if (!url.searchParams.has('titles')) return json(res, 200, files);
+      if (!url.searchParams.has('titles')) return json(res, 200, await app.sharedFiles(project.id, true));
+      const files = await app.sharedFiles(project.id);
       return json(
         res,
         200,

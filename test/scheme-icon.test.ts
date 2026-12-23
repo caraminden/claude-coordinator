@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { ICON_PATHS, MAX_ICON_BYTES } from '../src/file-jobs.ts';
 import { bootServer, stopTurns } from './helpers.ts';
+import { until } from './wait.ts';
 import { json, type Refused } from './typed.ts';
 
 const ICON_PATH = ICON_PATHS[0];
@@ -105,16 +106,16 @@ test('a scheme favicon goes to its people only, inert, and is left out when ther
   assert.equal(await (await get(both.id, srv.cookie)).text(), SVG);
   assert.equal(await (await get(fallback.id, srv.cookie)).text(), SVG.replace('red', 'green'));
 
-  // A new icon (a fast-forward rewrites the file) is served at once, under a new version.
+  // A new icon (a fast-forward rewrites the file) is served at once, under a new version; a busy box's list may show the last one first.
   const SVG2 = SVG.replace('red', 'blue');
   writeFileSync(join(withIcon.repo, ICON_PATH), SVG2);
   utimesSync(join(withIcon.repo, ICON_PATH), new Date(), new Date(Date.now() + 5000));
   assert.equal(await (await get(withIcon.id, member.cookie)).text(), SVG2);
-  assert.notEqual((await list(srv.cookie)).Iconic, icons.Iconic);
+  await until('the list has the new version', async () => (await list(srv.cookie)).Iconic !== icons.Iconic);
 
   // Delve's case: a scheme with none whose main gains one in a fast-forward gets it on the next list, no restart.
   writeFileSync(join(plain.repo, ICON_PATH), SVG2);
-  assert.equal(typeof (await list(srv.cookie)).Plain, 'number');
+  await until('the list has an icon', async () => typeof (await list(srv.cookie)).Plain === 'number');
   assert.equal(await (await get(plain.id, member.cookie)).text(), SVG2);
 });
 

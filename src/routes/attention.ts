@@ -1,23 +1,19 @@
 // GET /api/attention (#2352): the items that need a person, are stuck or are moving in every scheme the viewer can see
 // (or ?scheme=<id>), and each scheme's one verdict, gathered here from the readers the pages already use; the sorting
 // is src/attention.ts's.
-import { setTimeout as sleep } from 'node:timers/promises';
 import { managesMachine } from '../access.ts';
 import { attention, type Facts } from '../attention.ts';
 import { front, HttpError, json, type Route } from '../http.ts';
 import { pausedRoles } from '../machine-pause.ts';
 import { ROLE_NAMES } from '../machine-roles.ts';
+import { orLast } from '../last-known.ts';
 import { CITADEL_TARGET } from '../releases.ts';
 
 type Ctx = Parameters<Route['handler']>[0];
 
 /** Each person's last Status read, for when the next one fails. */
 const lastStatus = new Map<string, { at: number; full: Facts['status'] }>();
-/**
- * How long a page waits for new verdicts while its person's last ones are under STATUS_RECENT_MS old (#2892): a reader builds
- * the whole Status page for them, 0.15 s of work that takes up to 4 s on a busy box. The read ends behind, for the next ask.
- */
-const STATUS_WAIT_MS = 300;
+/** A slow read gets the last verdicts instead while they are this fresh (src/last-known.ts): a reader builds the whole Status page for them. */
 const STATUS_RECENT_MS = 2 * 60_000;
 
 /** The viewer's Status verdicts, each on its scheme. Builds the whole Status page, so behind the front thread only a reader runs it (#2881). */
@@ -54,7 +50,7 @@ async function facts({ app, session, req }: Pick<Ctx, 'app' | 'session' | 'req'>
   let full: Facts['status'];
   try {
     const read = (front.on ? app.readerVerdicts!(req.headers.cookie) : verdicts({ app, session })).then((v) => (lastStatus.set(who, { at: Date.now(), full: v }), v));
-    full = await (last && now - last.at < STATUS_RECENT_MS ? Promise.race([read, sleep(STATUS_WAIT_MS, last.full, { ref: false })]) : read);
+    full = await orLast(read, last && now - last.at < STATUS_RECENT_MS ? last.full : undefined);
   } catch {
     // Status's read failing keeps this person's last one, as its pill kept its last colour, rather than reading all clear.
     if (!last) return null;

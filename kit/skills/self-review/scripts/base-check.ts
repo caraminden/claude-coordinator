@@ -36,6 +36,7 @@ type Entry = { path: string; runner: Runner | null; why?: string; cases: string[
 type Verdict = { kind: 'flag' | 'red' | 'skipped'; label: string; detail: string };
 
 const BUDGET = 540; // seconds for all files together
+const CLEAN = 40; // of those, kept for cleanOwnCrates
 const JS_TEST = /(?:\.(?:test|spec)|[-_]test)\.[cm]?[jt]sx?$/;
 const JS_DASH_TEST = /[-_]test\.[cm]?[jt]sx?$/; // also names a helper (self-test.ts): a test file only where the package's test script runs it
 const SH_TEST = /[-_]test\.sh$/; // a shell test; test-lib.sh could be a helper, so only the suffix
@@ -523,7 +524,7 @@ function main(argv: string[]): number {
         verdicts.push({ kind: 'skipped', label: e.path, detail: e.why! });
         continue;
       }
-      const left = (deadline - Date.now()) / 1000;
+      const left = (deadline - Date.now()) / 1000 - (e.runner === 'cargo' || cargoRan ? CLEAN : 0);
       if (left < 30) {
         verdicts.push({ kind: 'skipped', label: e.path, detail: `out of time: base-check stops within ${BUDGET} s` });
         continue;
@@ -541,7 +542,7 @@ function main(argv: string[]): number {
     spawnSync('git', ['worktree', 'remove', '--force', tree], { cwd: root });
     rmSync(scratch, { recursive: true, force: true });
     spawnSync('git', ['worktree', 'prune'], { cwd: root });
-    if (cargoRan) cleanOwnCrates(root); // after the tree is gone, so a build that outlived its timeout can't finish behind it
+    if (cargoRan) cleanOwnCrates(root);
   }
   const tag = { flag: 'PASSES ON BASE', red: 'red', skipped: 'skipped' };
   for (const v of verdicts) console.log(`${tag[v.kind].padEnd(15)} ${v.label}${v.detail ? `: ${v.detail}` : ''}`);
@@ -555,24 +556,26 @@ const findCargo = () => onPath('cargo') ?? [join(homedir(), '.cargo/bin/cargo')]
 /**
  * Drops the repo's own crates from the shared target/ after a base run. Cargo names them the same in both checkouts and
  * judges them by file time, so the base's newer build looks fresh and the branch's next cargo test would link it (#2887).
- * Path crates outside the workspace count too; downloaded dependencies stay built.
+ * Path crates outside the workspace count too; downloaded dependencies stay built. A build that outlived its timeout still
+ * holds the target's lock, and cargo clean waits for it.
  */
 function cleanOwnCrates(root: string): void {
   const cargo = findCargo();
-  if (!cargo) return;
+  if (!cargo || !existsSync(join(root, 'Cargo.toml'))) return;
   const env: NodeJS.ProcessEnv = { ...process.env, CITADEL_HEAVY_HERE: '1' };
   env.CARGO_TARGET_DIR ??= join(root, 'target');
-  const run = (...args: string[]) => spawnSync(cargo, args, { cwd: root, env, encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL', maxBuffer: 64 << 20 });
-  let meta = run('metadata', '--format-version', '1');
-  if (meta.status !== 0) meta = run('metadata', '--format-version', '1', '--no-deps'); // the lookup failed (offline): the workspace's crates at least
+  const run = (seconds: number, ...args: string[]) => spawnSync(cargo, args, { cwd: root, env, encoding: 'utf8', timeout: seconds * 1000, killSignal: 'SIGKILL', maxBuffer: 64 << 20 });
+  let meta = run(15, 'metadata', '--format-version', '1');
   let why = meta.stderr;
+  const whole = meta.status === 0;
+  if (!whole) meta = run(5, 'metadata', '--format-version', '1', '--no-deps'); // offline, say: clear the workspace's crates at least
   if (meta.status === 0) {
     const own = (JSON.parse(meta.stdout).packages as { id: string; source: string | null }[]).filter((p) => p.source === null);
-    const clean = run('clean', ...own.flatMap((p) => ['-p', p.id]));
-    if (clean.status === 0) return;
-    why = clean.stderr;
+    const clean = run(20, 'clean', ...own.flatMap((p) => ['-p', p.id]));
+    if (clean.status === 0 && whole) return;
+    if (clean.status !== 0) why = clean.stderr;
   }
-  console.log(`base-check: WARNING: couldn't clear the base's crates from ${env.CARGO_TARGET_DIR} (${why?.trim().split('\n').at(-1) || 'timed out'}): run cargo clean before you trust the next cargo test`);
+  console.log(`base-check: WARNING: couldn't clear all the base's crates from ${env.CARGO_TARGET_DIR} (${why?.trim().split('\n').at(-1) || 'timed out'}): run cargo clean before you trust the next cargo test`);
 }
 
 function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit: number, links: string[]): { status: number | null; out: string; timedOut: boolean; parsed: boolean; shown: string } | string {

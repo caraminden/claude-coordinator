@@ -62,5 +62,6 @@ test('a GitHub call whose gh dies unread rejects', async () => {
 test('a Codex review whose app-server dies unread says so', async () => {
   const r = await unread('app-server', () => review('look', { cwd: tmp.dir, timeoutMs: 20_000, bin: 'cat', env: { ...process.env, CODEX_HOME: join(tmp.dir, 'codex') } }));
   assert.equal(r.code, 1);
-  assert.match(r.text, /^codex app-server exited \(null\) before the review finished/);
+  // 1: cat refuses the arguments, and may be gone before the kill.
+  assert.match(r.text, /^codex app-server exited \((null|1)\) before the review finished/);
 });

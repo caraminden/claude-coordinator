@@ -5,7 +5,7 @@ import type { Writable } from 'node:stream';
 
 /** From here on, a child with `arg` among its arguments is killed at its `nth` stdin write. Returns the undo, which says how many died. */
 export function diesUnread(arg: string, nth = 1): () => number {
-  const proto = ChildProcess.prototype as unknown as { spawn(o: { args?: string[] }): number };
+  const proto = ChildProcess.prototype as ChildProcess & { spawn(o: { args?: string[] }): number };
   const real = proto.spawn;
   let died = 0;
   proto.spawn = function (this: ChildProcess, o) {

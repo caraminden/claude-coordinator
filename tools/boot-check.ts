@@ -271,19 +271,16 @@ try {
   console.error(`boot-check: total ${((Date.now() - start) / 1000).toFixed(1)} s`);
   console.log(health.version);
 } finally {
-  for (const p of procs) p.kill();
-  await Promise.all(
-    procs.map(
-      (p) =>
-        p.exitCode !== null ||
-        p.signalCode !== null ||
-        new Promise((r) => {
-          p.once('exit', r);
-          setTimeout(r, 5000).unref();
-        }),
-    ),
-  );
-  rmSync(root, { recursive: true, force: true });
+  // The server's own stop takes up to 5 s, so a loaded one can still be writing then: deleting the folder under it failed
+  // the check with ENOTEMPTY and hid its real answer (#2899). What is left after that is killed, and its exit awaited.
+  const running = procs.filter((p) => p.exitCode === null && p.signalCode === null);
+  const exits = Promise.all(running.map((p) => new Promise((r) => p.once('exit', r))));
+  for (const p of running) p.kill();
+  const kill = setTimeout(() => running.forEach((p) => p.kill('SIGKILL')), 5000);
+  await exits;
+  clearTimeout(kill);
+  // A turn a failed check left running has its own process and can still be writing here, so this may take a few tries.
+  rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 }
 
 /** The newest Playwright headless Chromium, in $PLAYWRIGHT_BROWSERS_PATH (a worker's image, #2249) or ~/.cache/ms-playwright. */
@@ -307,6 +304,7 @@ async function pageCheck(url: string, cookie: string) {
   let chromeLog = '';
   chrome.stderr!.on('data', (d) => (chromeLog += d));
   const [input, output] = [chrome.stdio[3] as Writable, chrome.stdio[4] as Readable];
+  input.on('error', () => {}); // it died first: its exit says so, below
   let next = 0;
   const pending = new Map<number, { ok: (v: unknown) => void; no: (e: Error) => void }>();
   const errors: string[] = [];

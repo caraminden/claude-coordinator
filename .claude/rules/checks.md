@@ -51,7 +51,8 @@ guard, a time limit sized by the file count: 300 s up to 10 files, then 30 s a f
 there reruns only its unfinished files once (`--timeout` sets a limit with no rerun); only the failures shown, the full
 output in `$TMPDIR/citadel-test.log`), never the full suite on perigee. When your turn note names `citadel-cloud`, a
 burn-in goes through `citadel-cloud run -- <command>` (GitHub's free runners take it: the repo is public). Don't send it the
-whole `npm test`: one runner doesn't finish it in 30 minutes (#2844, #2848), and the hand-off or a ship card runs it split up.
+whole `npm test`, though the turn note and its hint offer that: one runner is too slow (stopped at 20 minutes for #2844,
+cancelled at 34 for #2848), and the hand-off or a ship card runs it split up.
 
 A UI change is also checked in a dev copy (`tools/citadel-dev-copy`, never `server.ts` by hand: `.claude/rules/dev-copy.md`)
 or preview (scheme instructions, "UI checks"), with `node tools/ui-shot.ts`: `.claude/rules/ui-checks.md` (loads when a

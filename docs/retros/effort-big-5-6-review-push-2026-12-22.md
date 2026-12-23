@@ -21,6 +21,7 @@ ships-unless-held idea, on the picks page and before it was built. What went wro
    - #2848 waited 3 hours for a switch that had happened 3 minutes in[^wait]. Citadel's shipping instructions kept the
      old rule until 14:48.
    - A handed-over wait runs without the turn's token, and `citadel-db` refuses without it. I reproduced it[^wait].
+     #2848's first try also had a typo in its query; its corrected second one ran out the same way.
    - The 5.6 models retro met this with #2772 and called it fixed by #2805. #2805 shows a wait's errors, but this one only
      starts after the turn has let go. #2810's wait ran out blind the same night[^wait].
    - **Fix:** `handoffs/handoff-citadel-wait-database-blind.md`, sent to the Taskmaster to start as a small bug. That

@@ -4911,7 +4911,7 @@
  },
  "POST /api/tickets/:minion1/time-log/explain": {
   "anon": "401 Not logged in",
-  "person": "200",
+  "person": "502 Claude stopped with no answer (exit 1)",
   "member": "409 Your Claude plan isn't linked (Settings → Your account), so there's no login of yours to run Explain on",
   "outsider": "404 No such minion",
   "tmA": "403 Only a person explains a time log, on their own Claude login",

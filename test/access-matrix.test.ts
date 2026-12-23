@@ -38,6 +38,9 @@ const TB = thread(B.id, 'coordinator', 'Coordinator');
 const M1 = thread(A.id, 'ticket', 'One');
 const M2 = thread(A.id, 'ticket', 'Two');
 const schedule = () => store.schedules.create({ project_id: A.id, name: 'S', cron: '0 9 * * 1', brief: 'b', type: 'chore', created_by: 'Cara' });
+// An hour old: Explain runs Claude (here /bin/false, a 502) once a minion's log has a minute to explain, which a new one
+// reached only on a slow box (#2901).
+store.db.prepare('UPDATE tickets SET created_at = ? WHERE id = ?').run(Date.now() - 3_600_000, M1.id);
 const S = schedule();
 // Each thread's own event, made before the boot: the ids of the events the server writes itself depend on timing (#2901).
 const EVENTS = new Map([TA, TB, M1, M2].map((t) => [t.id, store.addEvent(t.id, 'note', { text: 'first' }).id]));
@@ -134,8 +137,9 @@ const FRESH: Record<string, Probe['fresh']> = { 'DELETE /api/schedules/:schedule
 const NOT_AS_PERSON = new Set(['POST /api/me/claude', 'POST /api/me/codex', 'POST /api/me/gemini']);
 // Routes that leave something behind that changes other routes' answers go after all the rest, people
 // after threads: a failed GitHub sign-in is kept for the account page, and a tune-up starts a
-// Taskmaster turn, which retires tmA's token.
-const LAST = new Set(['GET /api/github/callback', 'POST /api/projects/:project/tune-up']);
+// Taskmaster turn, which retires tmA's token. So does a schedule's run, a minute or so later: its minion fails twice
+// here, and the Taskmaster is told (#2901).
+const LAST = new Set(['GET /api/github/callback', 'POST /api/projects/:project/tune-up', 'POST /api/schedules/:schedule/run']);
 const PEOPLE = ['person', 'member', 'outsider'];
 // Answers that look wrong, so they are probed but kept out of the snapshot until a person decides
 // (#452, handoffs/handoff-access-matrix-findings.md). Fixed or accepted: drop the line and pin the answer.

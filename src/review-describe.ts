@@ -154,6 +154,7 @@ export async function runOneShot(place: TurnPlace, prompt: string, o: OneShot): 
         if (err && !stdout) fail(new Error(`The agent didn't answer: ${hide(why()).slice(0, 300)}`));
         else done(stdout);
       });
+      child.stdin?.on('error', () => {}); // it exited without reading it all: its exit says why
       child.stdin?.end(prompt);
     });
     let r: Record<string, unknown>;

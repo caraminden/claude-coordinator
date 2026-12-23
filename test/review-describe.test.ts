@@ -81,6 +81,13 @@ test("a one-shot on a container's API key gets it by name only, and the key neve
   assert.deepEqual(costs, [0.25, 0.05]);
 });
 
+// Unhandled, the broken pipe was an uncaught exception, and the next request on the server got a bare 400 (#2901).
+test('a one-shot whose Claude exits before reading its prompt fails with the reason and breaks nothing else', async () => {
+  const place: TurnPlace = { host: true };
+  const more = 'x'.repeat(1 << 20); // more than a pipe holds, so the write is still going when it exits
+  await assert.rejects(runOneShot(place, more, { claudeBin: '/bin/false', hostEnv: {}, cwd: root }), /Claude stopped with no answer \(exit 1\)/);
+});
+
 test('the Reviews page describes a change on a plan while one has room, then on the API key, whose meter its cost moves, until the cap (#2489)', async () => {
   const store = new Store(join(root, 'test.db'));
   const data = join(root, 'data');

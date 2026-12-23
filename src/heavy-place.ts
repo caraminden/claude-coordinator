@@ -64,13 +64,15 @@ export class HeavyPlacer {
   /**
    * A Windows test run on a PC asks for its size (its agent, with the PC's token): 'start', 'late' (it waited
    * HEAVY_WAIT_MS) or 'wait' (ask again within AGENT_LEASE_MS). Each ask while it runs renews its lease.
+   * `running`: the run is already going, so it counts as started even where a restart forgot it (#2884).
    */
-  agentAsk(machineId: number, key: string, label: string): 'start' | 'late' | 'wait' {
+  agentAsk(machineId: number, key: string, label: string, running = false): 'start' | 'late' | 'wait' {
     const k = agentKey(machineId, key);
     const now = this.d.now();
     const run = this.runs.get(k) ?? { machine: machineId, label, since: now, startedAt: null, until: 0 };
     run.until = now + AGENT_LEASE_MS;
     this.runs.set(k, run);
+    if (running) run.startedAt ??= now;
     if (run.startedAt !== null) return 'start';
     // One that asked before it and still waits there goes first, however much is free: it starts on its own next ask.
     const behind = this.on(machineId).some((r) => r !== run && r.startedAt === null && r.since < run.since);

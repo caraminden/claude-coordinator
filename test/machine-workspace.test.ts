@@ -488,3 +488,26 @@ test('a task waits for room on the PC, then runs and says done; a build task ask
   answer = 'fail';
   assert.match((await call('run_task', { workspace: 'peek', task: 'shell', args: ['y'] })).text, /succeeded/);
 });
+
+test('a run that has started says so each time it renews its room, so a restarted Citadel counts it (#2884)', async () => {
+  // What room() answers its asks: one that waited, then was told to start; or no answer at all (Citadel restarting).
+  for (const answers of [['wait', 'start'], [null]]) {
+    const asks: boolean[] = [];
+    const room = async (op: string, _key: string, _label?: string, running?: boolean) => {
+      if (op !== 'ask') return undefined;
+      asks.push(!!running);
+      const a = asks.length <= answers.length ? answers[asks.length - 1] : 'start';
+      if (a === null) throw new Error('no answer');
+      return a;
+    };
+    const roomed = new WorkspaceHost({ configFile, jobsDir: join(root, 'jobs-room'), room, roomPollMs: 100 });
+    await roomed.call('run_task', { workspace: 'delve', task: 'slow' }, '#90 in Citadel', async () => '');
+    assert.deepEqual(
+      asks.slice(0, answers.length),
+      answers.map(() => false),
+      'not while it waits',
+    );
+    assert.ok(asks.length > answers.length, 'it renews while it runs');
+    assert.ok(asks.slice(answers.length).every(Boolean), 'and says it is running');
+  }
+});

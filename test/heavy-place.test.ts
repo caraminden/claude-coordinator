@@ -90,3 +90,20 @@ test("room: a quiet PC lending the repo CI has a suite's room now (citadel-cloud
   free.set(2, null);
   assert.equal(placer.room(REPO), false, 'its threads unknown: not a place to send a suite');
 });
+
+test('after a restart, a run that was going counts again from its next ask, on a full PC too (#2884)', () => {
+  const { placer, free } = world();
+  free.set(1, 0);
+  assert.equal(placer.agentAsk(1, 'ran', 'Windows test run', true), 'start');
+  assert.notEqual(placer.on(1)[0].startedAt, null);
+  assert.equal(placer.agentAsk(1, 'queued', 'Windows test run'), 'wait', 'one that was waiting, or an older agent, still waits');
+  assert.equal(placer.on(1).find((r) => r.startedAt === null)?.label, 'Windows test run');
+});
+
+test('a run the server has as waiting that says it runs counts as running (#2884)', () => {
+  const { placer, free } = world();
+  free.set(1, 0);
+  assert.equal(placer.agentAsk(1, 'a', 'Windows test run'), 'wait');
+  assert.equal(placer.agentAsk(1, 'a', 'Windows test run', true), 'start');
+  assert.notEqual(placer.on(1)[0].startedAt, null);
+});

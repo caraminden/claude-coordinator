@@ -771,11 +771,11 @@ async function captureScreen(file, window) {
 
 /** The workspaces this computer offers, shared by every thread session: one lock and one job list. */
 export class WorkspaceHost {
-  constructor({ configFile, env = process.env, jobsDir, capture = captureScreen, screenWaitS = WAIT_MAX, linePollMs = LINE_POLL_MS, room = /** @type {((op: string, key: string, label?: string) => Promise<string | undefined>) | null} */ (null), roomPollMs = 30_000, sweep = screenSweep }) {
+  constructor({ configFile, env = process.env, jobsDir, capture = captureScreen, screenWaitS = WAIT_MAX, linePollMs = LINE_POLL_MS, room = /** @type {((op: string, key: string, label?: string, running?: boolean) => Promise<string | undefined>) | null} */ (null), roomPollMs = 30_000, sweep = screenSweep }) {
     this.configFile = configFile;
     // A Windows test run asks Citadel for its size on this PC first (Build 7 M6c, #2120): room(op, key, label) → 'start',
-    // 'late' or 'wait', and room('done', key) after. Null: tasks start as they always did (not Windows, or an old setup).
-    /** @type {((op: string, key: string, label?: string) => Promise<string | undefined>) | null} */
+    // 'late' or 'wait' (running: true once it goes), and room('done', key) after. Null: tasks start as they always did (not Windows, or an old setup).
+    /** @type {((op: string, key: string, label?: string, running?: boolean) => Promise<string | undefined>) | null} */
     this.room = room;
     this.roomPollMs = roomPollMs;
     this.env = env;
@@ -1139,6 +1139,11 @@ export class WorkspaceHost {
       };
       if (!roomed) return queue();
       // Asked again every roomPollMs while it waits and while it runs: that keeps its room on Citadel's lease.
+      // While it runs it says so, or a restarted Citadel would not count it (#2884).
+      const keep = () => {
+        renew = setInterval(() => this.room('ask', job.id, `${name} in ${w.name}`, true).catch(() => {}), this.roomPollMs);
+        renew.unref?.();
+      };
       const ask = () => {
         if (job.ended) return;
         this.room('ask', job.id, `${name} in ${w.name}`).then(
@@ -1152,14 +1157,14 @@ export class WorkspaceHost {
             }
             job.room = null;
             job.late = go === 'late';
-            renew = setInterval(() => this.room('ask', job.id, `${name} in ${w.name}`).catch(() => {}), this.roomPollMs);
-            renew.unref?.();
+            keep();
             queue();
           },
           // No answer (Citadel away, an older server): it goes ahead, as before.
           () => {
             if (job.ended) return;
             job.room = null;
+            keep();
             queue();
           },
         );
@@ -3380,8 +3385,8 @@ async function main() {
   // A Windows test run asks for its size on this PC (#2120); a non-200 answer (an older server) throws, and the run goes ahead.
   const room =
     process.platform === 'win32'
-      ? async (op, key, label) => {
-          const res = await appCall(appUrl, token, 'POST', '/api/machines/heavy', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, key, label }) });
+      ? async (op, key, label, running) => {
+          const res = await appCall(appUrl, token, 'POST', '/api/machines/heavy', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, key, label, running }) });
           const body = await readBody(res);
           if (res.statusCode !== 200) throw new Error(`HTTP ${res.statusCode}`);
           return body?.go ?? 'start';

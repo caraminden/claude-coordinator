@@ -29,7 +29,7 @@ export const heavyRoutes: Route[] = [
       const machine = app.machines.authenticate(req);
       if (!machine) throw new HttpError(401, 'Unknown machine token; make a new one in the Machines panel');
       const body = (await readJson(req, 2_000)) ?? {};
-      if (typeof body.key !== 'string' || !KEY.test(body.key)) throw new HttpError(400, 'Send {op: ask or done, key, label?}: key a job id');
+      if (typeof body.key !== 'string' || !KEY.test(body.key)) throw new HttpError(400, 'Send {op: ask or done, key, label?, running?}: key a job id');
       // An older server, or one that knows no room for this PC, lets it start: a run never waits on Citadel's absence.
       if (!app.heavy) return json(res, 200, { go: 'start' });
       if (body.op === 'done') {
@@ -38,7 +38,7 @@ export const heavyRoutes: Route[] = [
       }
       if (body.op !== 'ask') throw new HttpError(400, 'op is ask or done');
       const label = typeof body.label === 'string' && body.label.length <= 100 ? body.label : 'Windows test run';
-      return json(res, 200, { go: app.heavy.agentAsk(machine.id, body.key, label) });
+      return json(res, 200, { go: app.heavy.agentAsk(machine.id, body.key, label, body.running === true) });
     },
   },
   heldRoute,

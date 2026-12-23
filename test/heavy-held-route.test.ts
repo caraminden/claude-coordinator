@@ -3,6 +3,10 @@
 // land.sh read as "not held", so ships waiting for room on a busy machine parked anyway. The held check answers on both.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { HeavyPlacer } from '../src/heavy-place.ts';
+import { heavyNow } from '../src/heavy-now.ts';
+import { heavyRoutes } from '../src/routes/heavy.ts';
 import { agentRoutes, machineRoutes } from '../src/routes/machines.ts';
 import type { Route } from '../src/http.ts';
 import { fake } from './typed.ts';
@@ -38,5 +42,29 @@ test("the pool's held check answers on the app's own address even when machines 
   await assert.rejects(
     Promise.resolve().then(() => join.handler(fake<Ctx>({ url: new URL('http://x/'), app, params: {} }))),
     /Machines connect at/,
+  );
+});
+
+test("a PC's agent saying its run is going is counted and shown running, on a full PC after a restart (#2884)", async () => {
+  const heavy = new HeavyPlacer({ fits: () => false, quiet: () => [], now: Date.now });
+  const app = fake<Ctx['app']>({ heavy, machines: fake<Ctx['app']['machines']>({ authenticate: () => fake<NonNullable<ReturnType<Ctx['app']['machines']['authenticate']>>>({ id: 3 }) }) });
+  const route = heavyRoutes.find((r) => r.path === '/api/machines/heavy')!;
+  const post = async (body: object) => {
+    let answer = '';
+    const res: Ctx['res'] = fake<Ctx['res']>({ headersSent: false, setHeader: () => res, writeHead: () => res, end: (b?: unknown) => ((answer = String(b ?? '')), res) });
+    const sent = Readable.from([Buffer.from(JSON.stringify(body))]);
+    const req = fake<Ctx['req']>({ headers: { 'content-type': 'application/json' }, [Symbol.asyncIterator]: () => sent[Symbol.asyncIterator]() });
+    await route.handler(fake<Ctx>({ req, res, app, params: {} }));
+    return JSON.parse(answer) as { go: string };
+  };
+  assert.deepEqual(await post({ op: 'ask', key: 'ran', label: 'ran', running: true }), { go: 'start' });
+  assert.deepEqual(await post({ op: 'ask', key: 'queued', label: 'queued' }), { go: 'wait' }, 'an older agent, or a waiting run');
+  const shown = heavyNow({ perigee: { holders: [], waiters: [] }, machines: [{ id: 3, name: 'desk' }], jobs: [], windows: (id) => heavy.on(id), waits: () => null, scheme: () => '', canSee: () => true, owns: () => true });
+  assert.deepEqual(
+    shown.machines[0].jobs.map((j) => [j.what, j.waiting]),
+    [
+      ['ran', null],
+      ['queued', 'no room yet'],
+    ],
   );
 });

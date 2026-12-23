@@ -642,7 +642,9 @@ function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit:
     env.CITADEL_HEAVY_HERE = '1'; // the shared target/ is here, not on the scheme's CI
     argv = [...(heavy ? [heavy] : []), cargo, 'test', ...args];
   }
-  const r = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', timeout: limit * 1000, killSignal: 'SIGKILL', maxBuffer: 64 << 20 });
+  // spawnSync takes whole milliseconds only, and 0 means no limit.
+  const timeout = Math.max(1, Math.floor(limit * 1000));
+  const r = spawnSync(argv[0], argv.slice(1), { cwd, env, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 64 << 20 });
   if (r.error && (r.error as NodeJS.ErrnoException).code === 'ENOENT') return `${argv[0]} isn't installed here`;
   const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
   const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;

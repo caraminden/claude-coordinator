@@ -405,6 +405,22 @@ test('a new Rust test module is "can\'t judge" on the base, not run and not drop
   assert.match(r.stdout, /^skipped +crates\/link\/src\/tools\/tests\.rs: a new Rust test module: the base's code doesn't declare it, so it can't run there: can't judge, show its red by hand$/m, r.stdout + r.stderr);
 });
 
+test('a part-second time limit still gives verdicts, and one under a millisecond is still a limit', () => {
+  const dir = repo('part-second');
+  writeFileSync(join(dir, 'math.ts'), 'export const double = (n: number) => n * 2;\nexport const half = (n: number) => n / 2;\n');
+  writeFileSync(join(dir, 'test', 'half.test.ts'), "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { half } from '../math.ts';\n\ntest('halves', () => assert.equal(half(4), 2));\n");
+  git(dir, 'add', '-A');
+  commit(dir);
+  const within = (seconds: string) => spawnSync(process.execPath, [SCRIPT, '--timeout', seconds], { cwd: dir, env, encoding: 'utf8' });
+  // What a budget nearly used up leaves: 117675.00000000001 ms, which spawnSync refuses.
+  let r = within('117.67500000000001');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^red +test\/half\.test\.ts/m);
+  // Rounded down to 0 it would be no limit at all, and this would come back red.
+  r = within('0.0004');
+  assert.match(r.stdout, /^skipped +test\/half\.test\.ts.*timed out/m, r.stdout + r.stderr);
+});
+
 // A turn's cargo can be a shim with no toolchain behind it: ask for the version, not the file.
 const noCargo = spawnSync('cargo', ['--version']).status === 0 ? false : "cargo isn't installed here";
 // Citadel's own desktop runners have no Rust, and any skip turns a whole CI run red, so there these are left out, saying

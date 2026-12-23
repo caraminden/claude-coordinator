@@ -194,6 +194,8 @@ test('turns go where the week resets soonest, a warm session stays put, and a pi
   const meter = (utilization: number, resetsIn: number) => ({ weekly: { utilization, resetsAt: Date.now() + resetsIn, status: 'allowed' }, session: null, updatedAt: Date.now() });
   store.setSetting(accountUsageKey(uid, 1), meter(0.95, 100 * H));
   store.setSetting(accountUsageKey(uid, 2), meter(0.05, 20 * H));
+  assert.equal(link.place(uid, undefined, false, undefined, false, false, true)?.account, 2);
+  assert.equal(link.accounts(uid)?.inUse, 1, 'a peek saves nothing (#2911)');
   // A minion that ran on 1 a moment ago keeps its warm cache there; a new one goes to 2, whose week ends first.
   link.ran(uid, 'ticket:7', 1);
   assert.equal(link.place(uid, 'ticket:7')?.account, 1);

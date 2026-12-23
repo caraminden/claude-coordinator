@@ -540,9 +540,12 @@ starts with the same `code`.
 | `gemini_not_ready` | `generate_image_gemini` only: Gemini can't run for them right now (not signed in, or their container isn't set up for it) |
 | `failed` | OpenRouter or Codex didn't answer, or the call broke |
 
-**Before a turn:** `GET /api/contraptions/openrouter?person=3` → `{ connected: false, account_url }`
-or `{ connected: true, failed, cap_usd, spent_usd, left_usd, resets, account_url }`, never the key. `account_url` is Citadel's account page for them as a path on Citadel's host
-(`/c/#/p/<scheme>/account`), or `null` when they see no scheme.
+**Before a turn:** `GET /api/contraptions/openrouter?person=3` → `{ connected: false, account_url, codex }`
+or `{ connected: true, failed, cap_usd, spent_usd, left_usd, resets, account_url, codex }`, never the key. `account_url` is Citadel's account page for them as a path on Citadel's host
+(`/c/#/p/<scheme>/account`), or `null` when they see no scheme. `codex` is `true` when a `media: true` turn
+started now for them (with no `mediaTools`) would be offered `generate_image_codex`, so it can draw on their
+ChatGPT plan; `false` covers every reason it wouldn't (not signed in, no container, their ceiling or your
+turn cap reached). It can still refuse when called (`codex_over_pace`, `codex_not_ready`).
 
 **Transparent images.** `background: "transparent"` on either image tool. A model with a transparent
 background of its own (seedream, gpt-image-1, gpt-image-2.5 and up, gpt-5-image, riverflow) makes

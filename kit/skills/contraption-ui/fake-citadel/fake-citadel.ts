@@ -104,7 +104,7 @@ export interface FakeOptions {
   askLimit?: number;
   /** Minions of the home scheme, for GET /minions/<n>. */
   minions?: Record<number, Record<string, unknown>>;
-  /** The openrouter state for GET /openrouter, by person. */
+  /** The openrouter state for GET /openrouter, by person; `codex` answers false unless set here. */
   openrouter?: Record<number, { connected: boolean; [k: string]: unknown }>;
   port?: number;
 }
@@ -396,7 +396,7 @@ export async function startFakeCitadel(opts: FakeOptions): Promise<FakeCitadel> 
       if (path === '/api/contraptions/openrouter' && m === 'GET') {
         const p = enabled(res, q.get('person'));
         if (!p) return;
-        return json(res, 200, opts.openrouter?.[p.id] ?? { connected: false, account_url: null });
+        return json(res, 200, { codex: false, ...(opts.openrouter?.[p.id] ?? { connected: false, account_url: null }) });
       }
       if (path === '/api/contraptions/media' && m === 'GET') {
         const p = enabled(res, q.get('person'));

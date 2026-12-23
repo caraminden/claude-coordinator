@@ -571,8 +571,9 @@ export const contraptionRoutes: Route[] = [
     const scheme = (c.home_scheme !== null && app.store.canSee(who, c.home_scheme) ? c.home_scheme : null) ?? app.store.listProjects().find((p) => app.store.canSee(who, p.id))?.id;
     const account_url = scheme === undefined ? null : `/c/#/p/${scheme}/account`;
     const s = app.openrouter.status(person);
-    if (!s.connected) return json(res, 200, { connected: false, account_url });
-    return json(res, 200, { connected: true, failed: s.failed, cap_usd: s.cap_usd, spent_usd: s.spent_usd, left_usd: s.left_usd, resets: s.resets, account_url });
+    const codex = app.contraptionTurns.offersCodex(c, person);
+    if (!s.connected) return json(res, 200, { connected: false, account_url, codex });
+    return json(res, 200, { connected: true, failed: s.failed, cap_usd: s.cap_usd, spent_usd: s.spent_usd, left_usd: s.left_usd, resets: s.resets, account_url, codex });
   }),
   // The `citadel` MCP server a media turn's agent calls (streamable HTTP, JSON answers), with the turn's own token.
   {

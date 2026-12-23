@@ -20,6 +20,7 @@ import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 import { realClock } from '../src/clock.ts';
 import { KILL_AFTER_MS } from '../src/contraption-turns.ts';
+import { mediaTools } from '../src/contraption-media.ts';
 import { FakeClock } from './fake-clock.ts';
 import { bootServer, jsonLines, lines, until, holds, tempRoot, testPins } from './helpers.ts';
 import { json } from './typed.ts';
@@ -1160,6 +1161,31 @@ test("a media turn offers Codex images only where the person's Codex can run: th
   }
 });
 
+test('offersCodex says what a media turn started now is offered (#2911)', async () => {
+  const offered = async (person: number) => {
+    let names: string[] | null = null;
+    await turns.run(mandate, parseTurn({ person, session: 'offered', prompt: 'hi', media: true, fresh: true }, mandate), (event) => {
+      if (event === 'start') names = mediaTools([...turns['live'].values()][0].media!).map((t) => t.name);
+    });
+    return !!(names as string[] | null)?.includes('generate_image_codex');
+  };
+  turns.apiUrl = () => 'http://127.0.0.1:4321';
+  try {
+    assert.equal(turns.offersCodex(mandate, josh.id), false, "Codex isn't signed in");
+    assert.equal(await offered(josh.id), false);
+    turns.codexWhy = () => null;
+    assert.equal(turns.offersCodex(mandate, josh.id), true);
+    assert.equal(await offered(josh.id), true);
+    assert.equal(turns.offersCodex(mandate, cara.id), false, 'Codex, but no container a turn can reach');
+    assert.equal(await offered(cara.id), false);
+    assert.equal(turns.offersCodex(mandate, olive.id), false, 'no turn starts at all');
+    assert.equal(turns.offersCodex({ ...mandate, turn_cap: 1 }, josh.id), false, "the app's daily cap is used up");
+  } finally {
+    turns.codexWhy = () => "Codex isn't set up on this server";
+    turns.apiUrl = () => '';
+  }
+});
+
 test('requests are checked before anything runs', () => {
   const bad = (body: object) =>
     assert.throws(
@@ -1319,9 +1345,9 @@ test("the API is only for a contraption's own server on this machine, with its k
   assert.equal((await api(`/api/contraptions/media/..%2F..%2Fcoordinator.db?person=${me.id}`)).status, 400);
   assert.equal((await api('/api/contraptions/media?person=999')).status, 403);
   const standing = () => api(`/api/contraptions/openrouter?person=${me.id}`).then((r) => r.json());
-  assert.deepEqual(await standing(), { connected: false, account_url: null }, 'no scheme yet to hold an account page');
+  assert.deepEqual(await standing(), { connected: false, account_url: null, codex: false }, 'no scheme yet to hold an account page');
   const scheme = (await srv.call('/api/projects', { name: 'Peek', source: 'none' })).data;
-  assert.deepEqual(await standing(), { connected: false, account_url: `/c/#/p/${scheme.id}/account` });
+  assert.deepEqual(await standing(), { connected: false, account_url: `/c/#/p/${scheme.id}/account`, codex: false });
   // The media server takes only a running media turn's token.
   const mcp = (headers: Record<string, string>) => fetch(srv.base + '/api/contraption-media/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
   assert.equal((await mcp({})).status, 401);

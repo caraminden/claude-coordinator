@@ -317,7 +317,7 @@ export interface ClaudePlaces {
    * `warm` names the session a turn resumes (`app:<contraption>:<name>`), which stays on its account while its cache is warm (#793).
    * `api`: the person's API key may take it once every plan is full (#2489; ClaudeLink.place).
    */
-  place(uid: number | null, warm?: string, taskmaster?: boolean, only?: number[], api?: boolean): TurnPlace | null;
+  place(uid: number | null, warm?: string, taskmaster?: boolean, only?: number[], api?: boolean, launch?: boolean, peek?: boolean): TurnPlace | null;
   /** A turn starts on the person's API key: it holds room under the key's cap until the returned call (ClaudeLink.apiTurn). */
   apiTurn?(uid: number): () => void;
   /** When the person's Claude has room under the ceiling they set, if not now (ClaudeLink.ceilingWait, #2597). */
@@ -406,6 +406,37 @@ export class ContraptionTurns {
     const at = place.host ? this.claude.codexPlace(person) : place;
     if (!at || at.host) return null;
     return { container: at.container, turnsDir: at.turnsDir, env: at.env, tripwire: tripwireConfig(0, at.configDir, false), ensure: at.ensure, podman: this.podman };
+  }
+
+  /**
+   * Whether a media turn started now for this person would be offered generate_image_codex (#2911), by run()'s own
+   * checks. Only asks: nothing is saved and no container is started.
+   */
+  offersCodex(c: ContraptionRow, person: number): boolean {
+    if (this.noTurns || !this.contraptions.enabled(c.name, person)) return false;
+    const at = this.startAt(c, person, this.wantAlt(person), undefined, true);
+    return !('code' in at) && this.codexAt(person, at.place) !== null;
+  }
+
+  /** The runner off Claude a turn asks for: a model pick wins, then the person's switch (only one of the two is on at once, #2583), as minion turns choose (turnChoice). */
+  private wantAlt(person: number, model?: string | null, blind?: boolean): Alt | null {
+    // A blind turn is Claude's only (Codex's and Gemini's own prompts and folders aren't proven clean), whatever the switch says.
+    return isCodexModel(model) ? 'codex' : isGeminiModel(model) ? 'gemini' : blind ? null : this.store.getSetting<boolean>(codexSwitchKey(person)) ? 'codex' : this.store.getSetting<boolean>(geminiSwitchKey(person)) ? 'gemini' : null;
+  }
+
+  /** Whether a person's turn for an app may start now, and where: run()'s check, and offersCodex's, which `peek`s. */
+  private startAt(c: ContraptionRow, person: number, wantAlt: Alt | null, warm: string | undefined, peek: boolean): { place: TurnPlace; altWhy: string | null } | { code: TurnErrorCode; message: string } {
+    if (c.turn_cap && this.store.contraptionTurnsSince(c.id, person, dayStart()) >= c.turn_cap) return { code: 'limit', message: `${c.title}'s cap of ${c.turn_cap} turns a day is used up for this person` };
+    const altWhy = wantAlt ? this.altWhy(wantAlt, person) : null;
+    // Once every plan is full, a Claude turn carries on on the person's API key, up to its cap (#2489, Cara 2026-11-29: "Yes, them too").
+    // A Codex or Gemini turn never takes the key; one that can't run there runs on Claude, so it may.
+    const onClaude = !wantAlt || !!altWhy;
+    // Past the ceiling the person set on every Claude account, with no API key: no turn starts (#2597).
+    const until = onClaude ? this.claude.ceilingWait?.(person, warm) : null;
+    if (until) return { code: 'limit', message: `${altWhy ? `${ALT_NAME[wantAlt!]} can't take it (${altWhy}), and this` : 'This'} person's Claude accounts are all past the usage ceiling they set (Settings → Your account → Claude); one is back under it at ${clockTime(until, ZONE)}` };
+    const place = this.claude.place(person, warm, false, undefined, onClaude, false, peek);
+    if (!place) return { code: 'no_plan', message: "This person hasn't linked their Claude in Citadel (Settings → Claude), or it needs linking again" };
+    return { place, altWhy };
   }
 
   /** Turns running now, which a restart would cut off. */
@@ -531,23 +562,14 @@ export class ContraptionTurns {
     if (!this.contraptions.enabled(c.name, req.person)) return fail('not_enabled', `${c.title} isn't enabled for this person`);
     const key = this.key(c.id, req.person, req.session);
     if (this.names.has(key)) return fail('busy', `A turn is already running in ${req.session}`);
-    if (c.turn_cap && this.store.contraptionTurnsSince(c.id, req.person, dayStart()) >= c.turn_cap) return fail('limit', `${c.title}'s cap of ${c.turn_cap} turns a day is used up for this person`);
     const known = !req.fresh && this.store.contraptionSession(c.id, req.person, req.session);
     // The server login's Codex and Gemini turns run in its Codex-only container (#341); its Claude turns, and the session's bookkeeping, stay on the host.
-    // A blind turn is Claude's only (Codex's and Gemini's own prompts and folders aren't proven clean), whatever the switch says.
-    // A pick wins, then the person's switch (only one of the two is on at once, #2583), as minion turns choose (turnChoice).
-    const wantAlt: Alt | null = isCodexModel(req.model) ? 'codex' : isGeminiModel(req.model) ? 'gemini' : req.blind ? null : this.store.getSetting<boolean>(codexSwitchKey(req.person)) ? 'codex' : this.store.getSetting<boolean>(geminiSwitchKey(req.person)) ? 'gemini' : null;
+    const wantAlt = this.wantAlt(req.person, req.model, req.blind);
     if (wantAlt && req.imageBlocks?.length) return fail('bad_request', `images need a Claude turn: this one runs on ${ALT_NAME[wantAlt]}`);
-    const altWhy = wantAlt && this.altWhy(wantAlt, req.person);
-    // Once every plan is full, a Claude turn carries on on the person's API key, up to its cap (#2489, Cara 2026-11-29: "Yes, them too").
-    // A Codex or Gemini turn never takes the key; one that can't run there runs on Claude, so it may.
-    const onClaude = !wantAlt || !!altWhy;
     const warm = known ? appWarmKey(c.id, req.session) : undefined;
-    // Past the ceiling the person set on every Claude account, with no API key: no turn starts (#2597).
-    const until = onClaude ? this.claude.ceilingWait?.(req.person, warm) : null;
-    if (until) return fail('limit', `${altWhy ? `${ALT_NAME[wantAlt!]} can't take it (${altWhy}), and this` : 'This'} person's Claude accounts are all past the usage ceiling they set (Settings → Your account → Claude); one is back under it at ${clockTime(until, ZONE)}`);
-    const place = this.claude.place(req.person, warm, false, undefined, onClaude);
-    if (!place) return fail('no_plan', "This person hasn't linked their Claude in Citadel (Settings → Claude), or it needs linking again");
+    const startAt = this.startAt(c, req.person, wantAlt, warm, false);
+    if ('code' in startAt) return fail(startAt.code, startAt.message);
+    const { place, altWhy } = startAt;
     const apiKey = this.claude.apiKey?.(req.person);
     const hide = apiKey ? new Map([['ANTHROPIC_API_KEY', apiKey]]) : null;
     if (hide) {

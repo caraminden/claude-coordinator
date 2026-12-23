@@ -899,14 +899,15 @@ export class ClaudeLink {
   /**
    * Where a turn for `uid` runs, or null when it can't run (not linked, signed out). `warm` names the session it resumes,
    * if any (pick()): a fresh one, or one with no session yet, goes where new work goes. A Taskmaster's goes in a container apart.
+   * `peek` only asks (#2911): the next-up account isn't saved.
    */
-  place(uid: number | null, warm?: string, taskmaster = false, only?: number[], api = false, launch = false): TurnPlace | null {
+  place(uid: number | null, warm?: string, taskmaster = false, only?: number[], api = false, launch = false, peek = false): TurnPlace | null {
     const user = uid ? this.store.getUser(uid) : undefined;
     if (!user) return null;
     const set = this.accounts(user.id);
     const p = set && this.pick(user.id, set, warm, undefined, only, api);
     // A machine's pick among some of the accounts says nothing of where new work goes here.
-    if (set && p && !only && p.nextUp !== set.inUse) this.withAccounts(user.id, (s) => void (s.inUse = p.nextUp));
+    if (set && p && !only && !peek && p.nextUp !== set.inUse) this.withAccounts(user.id, (s) => void (s.inUse = p.nextUp));
     const n = p?.n;
     if (only && !(n ? only.includes(n) : !set && only.includes(1))) return null;
     // The API account (#2487): the person's own key for this turn only, in a folder no plan ever signed in to, so it bills the API.

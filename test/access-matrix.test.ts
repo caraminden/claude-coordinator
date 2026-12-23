@@ -13,7 +13,7 @@ import { Store } from '../src/db.ts';
 import { json } from './typed.ts';
 import { Contraptions } from '../src/contraptions.ts';
 import type { Route } from '../src/http.ts';
-import { bootServer, PASSWORD, SECRET, tempRoot } from './helpers.ts';
+import { askAgain, bootServer, PASSWORD, SECRET, tempRoot } from './helpers.ts';
 
 const SNAPSHOT = join(import.meta.dirname, 'access-matrix.snapshot.json');
 const tmp = tempRoot('access-matrix-');
@@ -39,6 +39,8 @@ const M1 = thread(A.id, 'ticket', 'One');
 const M2 = thread(A.id, 'ticket', 'Two');
 const schedule = () => store.schedules.create({ project_id: A.id, name: 'S', cron: '0 9 * * 1', brief: 'b', type: 'chore', created_by: 'Cara' });
 const S = schedule();
+// Each thread's own event, made before the boot: the ids of the events the server writes itself depend on timing (#2901).
+const EVENTS = new Map([TA, TB, M1, M2].map((t) => [t.id, store.addEvent(t.id, 'note', { text: 'first' }).id]));
 // Every machine has an owner (Build 10 H1): Mo, in scheme A, who lent its tools to every turn there.
 const MO = store.createUser({ name: 'Mo', login: 'mo' });
 store.addMember(A.id, MO.id);
@@ -69,7 +71,7 @@ const bearer = (id: number) => ({ Authorization: `Bearer ${tokens.agentToken(id)
 
 // The probes come from the route table itself: every route server.ts mounts, in its order, so a new
 // route can't go unprobed. A probe's path is the route's with each parameter filled from FILL; the
-// loaded rows keep a short name (:t a ticket, :p scheme A, :s, :a, :m) that the call fills in.
+// loaded rows keep a short name (:t a ticket, :p scheme A, :s, :a, :e, :m) that the call fills in.
 type Probe = { method: string; path: string; fresh?: 'schedule' | 'machine'; notAsPerson?: boolean };
 const FILL: Record<string, string> = {
   ticket: ':t',
@@ -85,7 +87,7 @@ const FILL: Record<string, string> = {
   code: 'cj_AAAAAAAAAAAA',
   session: '0123456789abcdef01234567',
   turn: '1',
-  event: '1',
+  event: ':e',
   key: 'k',
   slug: 'nope',
   template: 'nope',
@@ -196,7 +198,9 @@ for (const key of [...Object.keys(PATHS), ...Object.keys(FRESH), ...NOT_AS_PERSO
 TICKET_ROUTES.push(...EXTRA_TICKET);
 OTHER_ROUTES.push(...EXTRA);
 
-test('every route answers each kind of caller as recorded', { timeout: 120_000 }, async () => {
+// Each caller's 600 or so requests have a limit of their own, and the whole has none: one limit over all 5,000 timed the box, not a hang (#2901).
+const NO_LIMIT = 2 ** 31 - 1; // Infinity would mean the runner's --test-timeout
+test('every route answers each kind of caller as recorded', { timeout: NO_LIMIT }, async (t) => {
   const srv = await bootServer({ root });
   after(() => srv.stop()); // waits for the server to exit, so it isn't writing when the folder goes (#218)
   // Besides the admin (person): a member of scheme A who doesn't own it, and someone in no scheme.
@@ -227,12 +231,16 @@ test('every route answers each kind of caller as recorded', { timeout: 120_000 }
       .replace(':p', String(A.id))
       .replace(':s', String(id ?? S.id))
       .replace(':a', String(ART.id))
+      .replace(':e', String(EVENTS.get(t)))
       .replace(':m', String(id ?? MX.id));
-    const res = await fetch(srv.base + path, {
-      method: p.method,
-      headers: { ...callers[who], ...(p.method === 'GET' || p.method === 'HEAD' ? {} : { 'Content-Type': 'application/json' }) },
-      body: p.method === 'GET' || p.method === 'HEAD' ? undefined : '{}',
-    });
+    // Busy readers' "try again" is no answer to who may read: ask again, as the page does (#2901).
+    const res = await askAgain(() =>
+      fetch(srv.base + path, {
+        method: p.method,
+        headers: { ...callers[who], ...(p.method === 'GET' || p.method === 'HEAD' ? {} : { 'Content-Type': 'application/json' }) },
+        body: p.method === 'GET' || p.method === 'HEAD' ? undefined : '{}',
+      }),
+    );
     // Event streams and machine sessions never end; the status is all we want.
     const text = /event-stream/.test(res.headers.get('content-type') ?? '') ? (await res.body?.cancel(), '') : await res.text();
     let error = '';
@@ -244,18 +252,22 @@ test('every route answers each kind of caller as recorded', { timeout: 120_000 }
   // One block per route, holding each caller's answer: a new route is one block in one place.
   const got: Record<string, Record<string, string>> = {};
   for (const who of Object.keys(callers)) {
-    const ask = (p: Probe) => !(p.notAsPerson && PEOPLE.includes(who));
-    for (const [target, t] of [
-      ['minion1', M1.id],
-      ['taskmasterA', TA.id],
-    ] as const) {
-      for (const p of TICKET_ROUTES.filter(ask)) (got[`${p.method} ${p.path.replace(':t', `:${target}`)}`] ??= {})[who] = await probe(who, p, t);
+    await t.test(`as ${who}`, { timeout: 120_000 }, async () => {
+      const ask = (p: Probe) => !(p.notAsPerson && PEOPLE.includes(who));
+      for (const [target, id] of [
+        ['minion1', M1.id],
+        ['taskmasterA', TA.id],
+      ] as const) {
+        for (const p of TICKET_ROUTES.filter(ask)) (got[`${p.method} ${p.path.replace(':t', `:${target}`)}`] ??= {})[who] = await probe(who, p, id);
+      }
+      for (const p of OTHER_ROUTES.filter(ask)) (got[`${p.method} ${p.path}`] ??= {})[who] = await probe(who, p, M1.id);
+    });
+  }
+  await t.test('the routes that change other answers, last', { timeout: 120_000 }, async () => {
+    for (const who of [...Object.keys(callers).filter((w) => !PEOPLE.includes(w)), ...PEOPLE]) {
+      for (const p of LAST_ROUTES) (got[`${p.method} ${p.path}`] ??= {})[who] = await probe(who, p, M1.id);
     }
-    for (const p of OTHER_ROUTES.filter(ask)) (got[`${p.method} ${p.path}`] ??= {})[who] = await probe(who, p, M1.id);
-  }
-  for (const who of [...Object.keys(callers).filter((w) => !PEOPLE.includes(w)), ...PEOPLE]) {
-    for (const p of LAST_ROUTES) (got[`${p.method} ${p.path}`] ??= {})[who] = await probe(who, p, M1.id);
-  }
+  });
   // By path, then method, so one thing's routes sit together.
   const byPath = (k: string) => k.replace(/^(\S+) (.*)$/, '$2 $1');
   const block = (k: string) =>

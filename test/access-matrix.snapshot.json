@@ -4279,12 +4279,12 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
- "GET /api/tickets/:minion1/events/1": {
+ "GET /api/tickets/:minion1/events/:e": {
   "anon": "401 Not logged in",
-  "person": "404 Not found",
-  "member": "404 Not found",
+  "person": "200",
+  "member": "200",
   "outsider": "404 No such minion",
-  "tmA": "404 Not found",
+  "tmA": "200",
   "tmB": "403 Outside this Taskmaster's scheme: only the Citadel scheme's reads other schemes, on a turn a Citadel member or admin asked for",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
@@ -5449,10 +5449,10 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
- "GET /api/tickets/:taskmasterA/events/1": {
+ "GET /api/tickets/:taskmasterA/events/:e": {
   "anon": "401 Not logged in",
-  "person": "404 Not found",
-  "member": "404 Not found",
+  "person": "200",
+  "member": "200",
   "outsider": "404 No such minion",
   "tmA": "200",
   "tmB": "403 Outside this Taskmaster's scheme: only the Citadel scheme's reads other schemes, on a turn a Citadel member or admin asked for",

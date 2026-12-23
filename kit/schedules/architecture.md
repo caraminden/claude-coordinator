@@ -17,7 +17,7 @@ Run citadel:improve-codebase-architecture on this repo (this brief is the ask th
 3. Put the reading in Sonnet Grunts (citadel:subagents); keep the judgment yourself.
 4. Write the skill's HTML report as reports/architecture-<YYYY-MM>.html in this scheme's shared folder: the follow-through table first, then the top 3 to 5 candidates, each with size, what it unlocks, and risk.
 5. Stop before the grilling: nobody is in the chat. End on one multi-select ask_question card of the seams to split, your picks marked, with "none this month" as an option. The card is for a person who hasn't read the report: say in plain words what each seam is and what splitting it changes.
-6. When seams are picked, write one short handoff for each in handoffs/ (citadel:briefing; the skill's grilling can wait for the minion that builds it) and tell this scheme's Taskmaster with message_coordinator.
+6. When seams are picked, write one short handoff for each in handoffs/ (citadel:briefing; the skill's grilling can wait for the minion that builds it) and tell this scheme's Taskmaster with message_coordinator. For a rule written in several places, its handoff carries the `rg -n` line that lists the copies, and names the functions that answer the same question without the rule. Set `start_after` between two picks only for a file both change or code the second needs, and name it; otherwise both start at once.
 7. If no candidate is worth its cost and nothing earlier went unbuilt, reply in one line and call close_self.
 
 Change no code. Stay open in state ready while the card waits.

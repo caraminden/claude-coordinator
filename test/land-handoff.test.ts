@@ -967,7 +967,7 @@ test('the hand-off route refuses uncommitted work, a missing label and a high ri
     for (const into of [{}, { into: 'build/2' }]) {
       const untitled = await handOff({ ...body, ...into });
       assert.equal(untitled.status, 409);
-      assert.match((await untitled.json()).error, /^Not handed off: commit [0-9a-f]+ \("Usage bar"\) lost its #N: title/);
+      assert.match(((await untitled.json()) as { error: string }).error, /^Not handed off: commit [0-9a-f]+ \("Usage bar"\) lost its #N: title/);
     }
     git(cwd, 'commit', '-q', '--amend', '--allow-empty', '-m', '#1: usage bar');
     writeFileSync(join(cwd, 'conflict'), '');

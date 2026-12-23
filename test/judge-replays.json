@@ -18,13 +18,13 @@
     "summary": "0 as before, 0 new, 0 gone"
   },
   "ci-red": {
-    "hash": "e733254e98ea57ad",
-    "at": "2026-12-22",
+    "hash": "ee69eead59b78b19",
+    "at": "2026-12-23",
     "days": 3,
     "inputs": "12 schemes' runs on main (gh, read-only) and their minions' chats",
-    "hits": 5,
-    "real": 5,
-    "summary": "5 as before, 0 new, 0 gone"
+    "hits": 11,
+    "real": 11,
+    "summary": "11 as before, 0 new, 0 gone"
   },
   "compactions": {
     "hash": "e28af654e204f3a9",

@@ -19,7 +19,7 @@
 # (citadel-test --affected) and land.sh's smoke run these when a rule below picks them, though they skip other rules' tests.
 # test/land-verdicts.test.ts ends with a guard that fails when a new tools/land/ function reads CI's log unbenched; it is pinned so a
 # ship-script change meets it before CI does (effort retro #2294: #2244 was refused at CI on it, a whole queue and CI cycle).
-@pinned test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts
+@pinned test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts test/turn-setup.test.ts test/launch-plan.test.ts test/chat-reopen-browser.test.ts
 
 # The database: its schema, its secrets list, and the first-run commit budget.
 src/db.ts: test/db-setup.test.ts test/host-check.test.ts test/db-areas.test.ts
@@ -291,3 +291,10 @@ server.ts: test/machine-self-update.test.ts
 public/sidebar.css: test/plot-colour.test.ts
 public/artifacts.js: test/desktop-route.test.ts
 public/machine-worker.mjs: test/machine-needs.test.ts
+
+# #2914 (ship lessons #2762, #2814, #2834, #2859): these pin what a turn is started with and the chat head, and are named after neither.
+src/prompts.ts: test/turn-setup.test.ts test/launch-plan.test.ts
+src/turn-launch.ts: test/turn-setup.test.ts test/launch-plan.test.ts
+src/approvals.ts: test/turn-setup.test.ts test/launch-plan.test.ts
+public/progress-ui.js: test/chat-reopen-browser.test.ts
+public/thread-head.js: test/chat-reopen-browser.test.ts

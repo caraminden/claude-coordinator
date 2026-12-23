@@ -20,6 +20,7 @@ export const KEEP_MS = 30 * 86_400_000;
 /** Claude Code loads only MEMORY.md's first 200 lines / 25 KB (as src/memory-files.ts's indexNote). */
 const INDEX_LINES = 200;
 const INDEX_BYTES = 25 * 1024;
+export const INDEX_FULL = 'MEMORY.md would pass the 200 lines or 25 KB that load';
 
 /** Who a part that applied by itself is recorded as decided by (#2891): no person approved it. */
 export const BY_ITSELF = 'Citadel';
@@ -203,7 +204,7 @@ function writeIndex(dir: string, next: string) {
   const lines = next.split('\n').length - 1;
   const bytes = Buffer.byteLength(next);
   const grew = (over: boolean, now: number, before: number) => over && now > before;
-  if (grew(lines > INDEX_LINES, lines, was.split('\n').length - 1) || grew(bytes > INDEX_BYTES, bytes, Buffer.byteLength(was))) throw new Error('MEMORY.md would pass the 200 lines or 25 KB that load');
+  if (grew(lines > INDEX_LINES, lines, was.split('\n').length - 1) || grew(bytes > INDEX_BYTES, bytes, Buffer.byteLength(was))) throw new Error(INDEX_FULL);
   writeAtomic(path, next);
 }
 

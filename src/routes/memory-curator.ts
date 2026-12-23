@@ -8,7 +8,7 @@ import { cardHref } from '../card-links.ts';
 import { memoryLogins } from '../decisions-load.ts';
 import { lineDiff } from '../instructions.ts';
 import { KIND_LABEL, memoryFolders, noteWriteOn, readFolder, TASKMASTER_SUB, taskmasterOf, type MemoryFolder } from '../memory-files.ts';
-import { applyChanges, BY_ITSELF, checkChanges, curatorTarget, countLine, isBigCut, missedText, KEEP_MS, mergeBackup, movedTo, restoreSaved, saveFirst, splitTidy, withDrift, type Change, type Proposal } from '../memory-curator.ts';
+import { applyChanges, BY_ITSELF, checkChanges, curatorTarget, countLine, INDEX_FULL, isBigCut, missedText, KEEP_MS, mergeBackup, movedTo, restoreSaved, saveFirst, splitTidy, withDrift, type Change, type Proposal } from '../memory-curator.ts';
 import { HttpError, json, readJson, type App, type Route } from '../http.ts';
 import type { Project } from '../db.ts';
 import { deliverAnswer, postPlan } from './tickets.ts';
@@ -72,8 +72,9 @@ export function decideTidy(app: App, project: Project, p: Proposal, apply: numbe
  * Apply a tidy's part that needs no one's go (#2891), with no await from its record to its last write. `edited` holds
  * the notes changed since the run began: it may have read them before that, and no person sees the diff first, so they are skipped.
  * Edits and new notes go first, and the deletes only once all of those took: one may delete the note merged into another.
+ * One a full MEMORY.md refused is written without its index line, which goes in after the deletes made room; `unlisted` names those still without.
  */
-function applyByItself(app: App, p: Pick<Proposal, 'project_id' | 'ticket_id' | 'folder' | 'changes'>, folder: MemoryFolder, edited: Set<string>): Change[] {
+function applyByItself(app: App, p: Pick<Proposal, 'project_id' | 'ticket_id' | 'folder' | 'changes'>, folder: MemoryFolder, edited: Set<string>): { done: Change[]; unlisted: string[] } {
   const { memoryProposals } = app.store;
   const apply = new Set(p.changes.filter((c) => !edited.has(c.file)).map((c) => c.id));
   const id = memoryProposals.begin(p, saveFirst(folder.dir, p.changes, apply));
@@ -82,14 +83,19 @@ function applyByItself(app: App, p: Pick<Proposal, 'project_id' | 'ticket_id' | 
     return { backup: r.backup, changes: r.changes.map((c) => (c.outcome === 'turned down' ? { ...c, outcome: 'changed since' } : c)) };
   };
   const isText = (c: Change) => c.action === 'edit' || c.action === 'add';
-  const texts = run(p.changes.filter(isText));
+  const first = run(p.changes.filter(isText));
+  const full = first.changes.filter((c) => c.outcome === `failed: ${INDEX_FULL}`);
+  const alone = run(full.map((c) => ({ ...c, line: null })));
+  const texts = { backup: [...first.backup, ...alone.backup], changes: first.changes.map((c) => ({ ...c, outcome: alone.changes.find((x) => x.id === c.id)?.outcome ?? c.outcome })) };
   const held = missedText(texts.changes) ? p.changes.filter((c) => c.action === 'delete').map((c) => ({ ...c, outcome: 'held back' })) : [];
   // The deletes before the index lines: they make room in a full MEMORY.md.
   const deletes = run(held.length ? [] : p.changes.filter((c) => c.action === 'delete'));
   const rest = run(p.changes.filter((c) => !isText(c) && c.action !== 'delete'));
   const changes = [...texts.changes, ...held, ...deletes.changes, ...rest.changes].sort((a, b) => a.id - b.id);
+  // The texts' own copies hold the old notes and lines, so these index writes need none.
+  const lines = run(full.filter((c) => alone.changes.some((x) => x.id === c.id && x.outcome === 'applied')).map((c) => ({ ...c, action: 'index', was: c.text, text: null })));
   memoryProposals.finish(id, changes, [...texts.backup, ...deletes.backup, ...rest.backup]);
-  return changes;
+  return { done: changes, unlisted: lines.changes.filter((c) => c.outcome !== 'applied').map((c) => c.file) };
 }
 
 /** One change as the page shows it: its diff, whether it is a big cut, and whether its note moved on since. */
@@ -153,17 +159,18 @@ export const memoryCuratorRoutes: Route[] = [
       const edited = new Set([...minions.notes.map((n) => ({ file: n.file, at: n.modified })), ...taskmaster.notes.map((n) => ({ file: `${TASKMASTER_SUB}/${n.file}`, at: n.modified }))].filter((n) => n.at > ticket.created_at).map((n) => n.file));
       const mine = { project_id: project.id, ticket_id: ticket.id, folder: t.folder.id };
       const superseded = memoryProposals.supersede(project.id);
-      const done = auto.length ? applyByItself(app, { ...mine, changes: auto }, t.folder, edited) : [];
+      const { done, unlisted } = auto.length ? applyByItself(app, { ...mine, changes: auto }, t.folder, edited) : { done: [], unlisted: [] };
       const missed = missedText(done);
       const proposal = waiting.length && !missed ? memoryProposals.create({ ...mine, changes: waiting }).proposal : null;
       // The run's own earlier proposal is settled but not told: "close yourself" would withdraw the card it just made (2ME2).
       for (const old of superseded) settleCard(app, old, 'superseded', 'Citadel', old.ticket_id === ticket.id ? null : `A newer memory tidy (from #${ticket.number}) replaced this one; nothing on its card was applied. Close yourself with close_self.`);
       const applied = countLine(done.filter((c) => c.outcome === 'applied'));
       const list = (cs: Change[], why: (c: Change) => string | undefined) => cs.map((c) => `${c.file} (${why(c)})`).join(', ');
-      const skipped = list(
+      const missedOnes = list(
         done.filter((c) => c.outcome === 'changed since' || c.outcome?.startsWith('failed')),
         (c) => c.outcome,
       );
+      const skipped = [missedOnes, ...unlisted.map((f) => `the index line of ${f} (MEMORY.md is full)`)].filter(Boolean).join(', ');
       const flagged = list(
         done.filter((c) => c.action === 'flag'),
         (c) => c.reason,

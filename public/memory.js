@@ -146,7 +146,7 @@ function tidyReview(p, changed) {
           icon: 'doc',
           hue: 'waiting',
           title: `Proposed tidy${o.ticket ? ` from #${o.ticket}` : ''} · ${day(o.created_at)}`,
-          summary: o.approved_by ? `${o.approved_by} approved it on the card: the curator applies it all, deletes too, in its next turn` : `${plural(o.changes.length, 'change')} waiting: none of these change until you apply`,
+          summary: o.approved_by ? `${o.approved_by} approved it on the card: the curator applies it all, deletes too, in its next turn` : `${plural(o.changes.length, 'change')} waiting for your answer`,
           open: true,
         },
         statTiles(...kinds.map(([a, n]) => /** @type {[string, string, string]} */ ([String(n), ACTION[a][1].toLowerCase() + (n === 1 ? '' : 's'), a === 'delete' ? 'danger' : a === 'flag' ? 'waiting' : 'running']))),

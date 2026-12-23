@@ -408,6 +408,34 @@ test('when an edit is skipped, no delete that may rest on it applies or waits, u
   assert.match(again.line, /^Applied by itself: 1 edit\. Waiting for a member: 4 deletes\.$/);
 });
 
+test('a merge goes through when MEMORY.md is full: at once when its deletes make room, else unlisted and named', async () => {
+  const index = join(dir, 'MEMORY.md');
+  const before = readFileSync(index, 'utf8');
+  const add = { action: 'add', file: 'merged.md', text: 'both', line: '- [Merged](merged.md) — both', reason: 'merged' };
+  const fill = () => {
+    notes(D4);
+    writeFileSync(index, [...D4.map((f) => `- [${f}](${f}) — one`), ...Array.from({ length: 196 }, (_, i) => `- line ${i}`)].join('\n') + '\n');
+  };
+  ticket = await freshRun();
+  fill();
+  assert.equal((await propose([...D4.slice(0, 2).map(del), add])).line, 'Applied by itself: 1 new note, 2 deletes.');
+  assert.match(read('MEMORY.md')!, /\(merged\.md\)/);
+  const full = read('MEMORY.md')!;
+  assert.equal(full.split('\n').length - 1, 199);
+  await putBack((await proposals()).kept[0].id);
+  assert.deepEqual([read('merged.md'), read(D4[0])], [null, 'x'.repeat(100)]);
+  assert.doesNotMatch(read('MEMORY.md')!, /\(merged\.md\)/);
+
+  ticket = await freshRun();
+  fill();
+  const r = await propose([...D4.map(del), add]);
+  assert.equal(r.line, 'Applied by itself: 1 new note. Skipped: the index line of merged.md (MEMORY.md is full). Waiting for a member: 4 deletes.');
+  assert.equal(read('merged.md'), 'both\n');
+  await putBack((await proposals()).kept[0].id);
+  assert.equal(read('merged.md'), null);
+  writeFileSync(index, before);
+});
+
 test("a run that sends its deletes in pieces meets the same limit, and another run's tidy replaces its card", async () => {
   ticket = await freshRun();
   notes([...D4, 'half.md']);

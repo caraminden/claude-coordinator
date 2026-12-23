@@ -19,7 +19,7 @@ import { inLine } from './turn-line.ts';
 import { readOff } from './off-thread-reads.ts';
 import { thrown } from './thrown.ts';
 import { cardHeld } from './card-wait.ts';
-import { findingsCard, oldCardsBrief, waitLine } from './schedule-cards.ts';
+import { findingsCard, holdingCards, oldCardsBrief, waitLine } from './schedule-cards.ts';
 
 /** What an activity trigger counts (#1798): ships to main, or minions made. */
 export type TriggerKind = 'ships' | 'minions';
@@ -987,7 +987,7 @@ export class ScheduledRuns {
       }
     }
     // An earlier run's card still waits for its answer (#2842): another run on top would only stack a second one.
-    const waiting = overCard(s) === 0 ? store.openCardsOfRuns(s.id) : [];
+    const waiting = overCard(s) === 0 ? holdingCards(store, s.id) : [];
     if (waiting.length) {
       const line = waitLine(store, waiting);
       console.log(`Schedule ${s.id} "${s.name}": ${line}`);
@@ -997,13 +997,11 @@ export class ScheduledRuns {
       return;
     }
     let memoryDir: { dir: string; notes: number } | null | undefined;
-    // The memory curator (#1111) skips, as free, a scheme with no notes or with last week's tidy still waiting on a member.
+    // The memory curator (#1111) skips, as free, a scheme with no notes. A tidy still waiting is replaced by the new one (#2891).
     if (s.template === 'memory-curator') {
-      const open = overCard(s) === 0 ? store.memoryProposals.open(s.project_id) : null;
       memoryDir = await this.d.memoryTarget?.(s.project_id);
-      const why = open ? `a tidy${open.ticket_id === null ? '' : ` from #${store.getTicket(open.ticket_id)?.number}`} still waits on a member` : !memoryDir?.notes ? 'no memory notes to tidy' : null;
-      if (why) {
-        const skip = `Skipped ${pacific(now)}: ${why}`;
+      if (!memoryDir?.notes) {
+        const skip = `Skipped ${pacific(now)}: no memory notes to tidy`;
         console.log(`Schedule ${s.id} "${s.name}": ${skip}`);
         return triggered ? undefined : store.schedules.ran(s.id, { skip }, now);
       }

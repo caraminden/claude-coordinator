@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readFolder } from '../src/memory-files.ts';
-import { applyChanges, checkChanges, countLine, mergeBackup, saveFirst, KEEP_MS, MEMORY_PROPOSALS_SCHEMA, MemoryProposals, restoreSaved, withDrift, withLine } from '../src/memory-curator.ts';
+import { applyChanges, type Change, checkChanges, countLine, isBigCut, mergeBackup, saveFirst, KEEP_MS, MEMORY_PROPOSALS_SCHEMA, MemoryProposals, restoreSaved, splitTidy, withDrift, withLine } from '../src/memory-curator.ts';
 
 const A = '---\nname: A\ndescription: first\n---\nalpha\n';
 const B = '---\nname: B\ndescription: second\n---\nbeta\n';
@@ -402,4 +402,34 @@ test('a note with no index line moves with one made from its frontmatter, so it 
   assert.equal(changes[0].line, '- [C](c.md) — unindexed');
   applyChanges(dir, changes, new Set([1]));
   assert.equal(readFileSync(join(dir, 'taskmaster', 'MEMORY.md'), 'utf8'), '- [C](c.md) — unindexed\n');
+});
+
+// #2891 (Cara, 2026-12-22, picked "Only above 3").
+const change = (id: number, action: Change['action'], over: Partial<Change> = {}): Change => ({ id, action, file: `n${id}.md`, text: null, line: null, reason: 'r', was: 'x'.repeat(100), wasLine: null, ...over });
+const many = (n: number, from: number, action: Change['action'], over: Partial<Change> = {}) => Array.from({ length: n }, (_, i) => change(from + i, action, over));
+const cut = { text: 'x'.repeat(49) };
+const ids = (cs: Change[]) => cs.map((c) => c.id);
+
+test('a big cut is an edit to under half the length: exactly half is not one', () => {
+  assert.equal(isBigCut(change(1, 'edit', { text: 'x'.repeat(50) })), false);
+  assert.equal(isBigCut(change(1, 'edit', cut)), true);
+  assert.equal(isBigCut(change(1, 'add', { text: 'x', was: null })), false);
+  assert.equal(isBigCut(change(1, 'delete')), false);
+});
+
+test('3 deletes and 3 big cuts apply whole; a 4th of either makes every delete and big cut wait, and nothing else', () => {
+  const small = [change(20, 'index'), change(21, 'move'), change(22, 'add', { was: null, text: 'new' }), change(23, 'edit', { text: 'x'.repeat(50) }), change(24, 'flag')];
+  const atLimit = [...many(3, 1, 'delete'), ...many(3, 11, 'edit', cut), ...small];
+  assert.deepEqual(splitTidy(atLimit), { auto: atLimit, waiting: [] });
+  for (const extra of [change(30, 'delete'), change(30, 'edit', cut)]) {
+    const { auto, waiting } = splitTidy([...atLimit, extra]);
+    assert.deepEqual(ids(auto), [20, 21, 22, 23, 24]);
+    assert.deepEqual(ids(waiting), [1, 2, 3, 11, 12, 13, 30]);
+  }
+  assert.deepEqual(splitTidy([...many(9, 40, 'flag'), ...many(9, 60, 'index')]).waiting, [], 'flags and index lines never wait');
+});
+
+test("a run's earlier proposals count toward its limit, so a tidy sent in pieces has the same one", () => {
+  const { auto, waiting } = splitTidy([change(4, 'delete'), change(5, 'index')], many(3, 1, 'delete'));
+  assert.deepEqual([ids(auto), ids(waiting)], [[5], [4]]);
 });

@@ -1,6 +1,7 @@
 # The memory tidy is approved on its card and applied by the curator run
 
-Status: accepted, 2026-11-24 (#1803).
+Status: accepted, 2026-11-24 (#1803). Reversed in part by [0061](0061-small-memory-tidies-apply-by-themselves.md)
+(2026-12-22): only a tidy's deletes and big cuts over the limit still wait for this card.
 
 #1111 built the weekly memory curator from Josh's pick (2026-11-19): "a curator a member approves, note by note, on the
 Memory page; the curator only proposes". Its card in the run's chat had no buttons on purpose: it linked the Memory page,

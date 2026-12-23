@@ -1,7 +1,9 @@
 // The memory curator (#1111, E1 from #1092; Josh picked it 2026-11-19): a weekly run proposes a tidier memory store,
-// note by note, and nothing changes until a member approves on the Memory page. Josh's grilling answers, 2026-11-19:
-// "Any scheme member" approves; the old notes are kept "30 days" with a put-back button; deletes are allowed but
-// "Delete, each ticked" (on the page, deletes start unticked; the card's Approve all covers them since #1803); the "Run stays open with a card" until it's decided.
+// note by note. A small tidy applies by itself (#2891; Cara, 2026-12-22: "small changes are able to go ahead
+// automatically", then "Only above 3"): over 3 deletes or 3 big cuts in one tidy, all its deletes and big cuts wait for a
+// member and the rest still applies (splitTidy; docs/adr/0061). Each part is its own row, so Put back undoes either alone.
+// Josh's grilling answers, 2026-11-19, hold for what waits: "Any scheme member" approves; the old notes are kept
+// "30 days" with a put-back button; "Delete, each ticked" (on the page, deletes start unticked; the card's Approve all covers them since #1803); the "Run stays open with a card" until it's decided.
 // A proposal is a list of changes, each to one note: its text, its MEMORY.md line, or both. Each change remembers the
 // note as it was proposed against, so an approve skips a note someone changed since instead of overwriting it unseen.
 import { createHash } from 'node:crypto';
@@ -18,6 +20,11 @@ export const KEEP_MS = 30 * 86_400_000;
 /** Claude Code loads only MEMORY.md's first 200 lines / 25 KB (as src/memory-files.ts's indexNote). */
 const INDEX_LINES = 200;
 const INDEX_BYTES = 25 * 1024;
+
+/** Who a part that applied by itself is recorded as decided by (#2891): no person approved it. */
+export const BY_ITSELF = 'Citadel';
+/** Up to this many deletes, and this many big cuts, in one tidy go ahead by themselves (Cara, 2026-12-22: "Only above 3"). */
+const LARGE_LIMIT = 3;
 
 export const ACTIONS = ['edit', 'add', 'delete', 'index', 'flag', 'move'] as const;
 export type Action = (typeof ACTIONS)[number];
@@ -86,6 +93,20 @@ export interface Proposal {
   backup: Saved[] | null;
   restored_by: string | null;
   restored_at: number | null;
+}
+
+/** A big cut: an edit whose new text is under half the length of the old. */
+export const isBigCut = (c: Pick<Change, 'action' | 'text' | 'was'>): boolean => c.action === 'edit' && c.text !== null && c.text.length < (c.was ?? '').length / 2;
+
+/**
+ * What of a tidy applies by itself and what waits for a member (#2891). `earlier` is what this run's earlier proposals
+ * already applied by themselves: it counts too, so a tidy sent in pieces has the same limit as one sent whole.
+ */
+export function splitTidy(changes: Change[], earlier: Change[] = []): { auto: Change[]; waiting: Change[] } {
+  const all = [...earlier, ...changes];
+  const over = all.filter((c) => c.action === 'delete').length > LARGE_LIMIT || all.filter(isBigCut).length > LARGE_LIMIT;
+  const waits = (c: Change) => over && (c.action === 'delete' || isBigCut(c));
+  return { auto: changes.filter((c) => !waits(c)), waiting: changes.filter(waits) };
 }
 
 export const hashText = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
@@ -374,10 +395,37 @@ export class MemoryProposals {
     return (this.db.prepare("SELECT * FROM memory_proposals WHERE project_id = ? AND backup IS NOT NULL AND status IN ('applied', 'dismissed') ORDER BY decided_at DESC").all(projectId) as Row[]).map((r) => parse(r)!);
   }
 
-  /** A new open proposal; the scheme's earlier open ones become superseded, and are returned so their cards can say so. */
+  /** The scheme's open proposals become superseded, and are returned so their cards can say so. */
+  supersede(projectId: number, now = Date.now()): Proposal[] {
+    const superseded = (this.db.prepare("SELECT * FROM memory_proposals WHERE project_id = ? AND status = 'open'").all(projectId) as Row[]).map((r) => parse(r)!);
+    this.db.prepare("UPDATE memory_proposals SET status = 'superseded', decided_at = ? WHERE project_id = ? AND status = 'open'").run(now, projectId);
+    return superseded;
+  }
+
+  /**
+   * A part about to apply by itself (#2891), recorded as applied with its old notes before its first write: a kill
+   * between the two still leaves Put back its copy. `finish` then says what became of each change.
+   */
+  begin(p: Pick<Proposal, 'project_id' | 'ticket_id' | 'folder' | 'changes'>, backup: Saved[], now = Date.now()): number {
+    const r = this.db
+      .prepare("INSERT INTO memory_proposals (project_id, ticket_id, folder, status, changes, created_at, decided_by, decided_at, backup) VALUES (?, ?, ?, 'applied', ?, ?, ?, ?, ?)")
+      .run(p.project_id, p.ticket_id, p.folder, JSON.stringify(p.changes), now, BY_ITSELF, now, backup.length ? JSON.stringify(backup) : null);
+    return Number(r.lastInsertRowid);
+  }
+
+  finish(id: number, changes: Change[], backup: Saved[]) {
+    this.db.prepare('UPDATE memory_proposals SET changes = ?, backup = ? WHERE id = ?').run(JSON.stringify(changes), backup.length ? JSON.stringify(backup) : null, id);
+  }
+
+  /** What a run's earlier proposals applied by themselves, for the limit; one a kill cut short counts whole. */
+  byItself(ticketId: number): Change[] {
+    const rows = this.db.prepare("SELECT * FROM memory_proposals WHERE ticket_id = ? AND status = 'applied' AND decided_by = ?").all(ticketId, BY_ITSELF) as Row[];
+    return rows.flatMap((r) => parse(r)!.changes).filter((c) => c.outcome === undefined || c.outcome === 'applied');
+  }
+
+  /** A new open proposal; the scheme's earlier open ones become superseded (supersede). */
   create(p: Pick<Proposal, 'project_id' | 'ticket_id' | 'folder' | 'changes'>, now = Date.now()): { proposal: Proposal; superseded: Proposal[] } {
-    const superseded = (this.db.prepare("SELECT * FROM memory_proposals WHERE project_id = ? AND status = 'open'").all(p.project_id) as Row[]).map((r) => parse(r)!);
-    this.db.prepare("UPDATE memory_proposals SET status = 'superseded', decided_at = ? WHERE project_id = ? AND status = 'open'").run(now, p.project_id);
+    const superseded = this.supersede(p.project_id, now);
     const r = this.db.prepare('INSERT INTO memory_proposals (project_id, ticket_id, folder, changes, created_at) VALUES (?, ?, ?, ?, ?)').run(p.project_id, p.ticket_id, p.folder, JSON.stringify(p.changes), now);
     return { proposal: this.get(Number(r.lastInsertRowid))!, superseded };
   }

@@ -29,7 +29,7 @@ test('every scheme gets the curator at boot or when it is made, staggered', () =
   assert.match(addMemoryCurator(store, '/data', c.id)!, /^Gamma: added/);
 });
 
-test('a run is skipped free with no notes or an open tidy, and otherwise its brief names the folder', async () => {
+test('a run is skipped free with no notes, runs over a tidy still waiting (#2891), and its brief names the folder', async () => {
   const store = fresh();
   const p = store.createProject('Delta', null);
   const made: number[] = [];
@@ -62,17 +62,14 @@ test('a run is skipped free with no notes or an open tidy, and otherwise its bri
   assert.deepEqual(made, [], 'an empty folder: no minion');
 
   const old = store.createTicket({ project_id: p.id, title: 'Last week', permission_mode: 'bypassPermissions', created_by: 'Citadel' });
-  store.memoryProposals.create({ project_id: p.id, ticket_id: old.id, folder: 'f', changes: [] });
+  store.schedules.ran(s.id, { ticketId: old.id }); // last week's run, whose card is still open
+  const { proposal } = store.memoryProposals.create({ project_id: p.id, ticket_id: old.id, folder: 'f', changes: [] });
+  store.addEvent(old.id, 'plan', { id: 'm', status: 'pending', summary: 'Memory tidy', plan: '', memory: { proposal: proposal.id, project: p.id, counts: '4 deletes', applied: '' } });
+  assert.equal(store.openCardsOfRuns(s.id).length, 1);
   target = { dir: '/home/x/.claude/projects/-repo/memory', notes: 12 };
   due();
   await runs.runDue();
-  assert.deepEqual(made, [], "last week's tidy still waits: no second one");
-  assert.match(store.schedules.get(s.id)!.last_skip!, new RegExp(`a tidy from #${old.number} still waits`));
-
-  store.memoryProposals.decide(store.memoryProposals.open(p.id)!.id, { status: 'dismissed', changes: [], backup: [], by: 'Josh' });
-  due();
-  await runs.runDue();
-  assert.equal(made.length, 1, 'notes and nothing waiting: it runs');
+  assert.equal(made.length, 1, "last week's tidy still waits: this run goes, and its tidy will replace that card");
   assert.match(sent[0], /The folder is \/home\/x\/\.claude\/projects\/-repo\/memory: the minions' notes/);
   assert.match(sent[0], /The Taskmaster's own notes are in its taskmaster\/ folder inside it/, 'the run sorts both folders (#2652)');
 });

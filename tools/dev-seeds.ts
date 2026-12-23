@@ -22,7 +22,7 @@ import { sleepKey } from '../src/needs.ts';
 import { startCard, startHoldKey, startNote } from '../src/minion-budget.ts';
 import { CARD_OPTIONS } from '../src/welcome.ts';
 import { memoryFolders, readFolder } from '../src/memory-files.ts';
-import { checkChanges, countLine } from '../src/memory-curator.ts';
+import { applyChanges, checkChanges, countLine, splitTidy } from '../src/memory-curator.ts';
 import { KIT_FILES } from '../src/kit-sync.ts';
 import { addMention } from '../src/mentions.ts';
 import { heldPlan, settingsOverlaps } from '../src/instructions-save.ts';
@@ -1511,7 +1511,7 @@ mock.boards('#takes', { boards: [
     },
   },
   'memory-tidy': {
-    about: 'Orders → Memory, Curator (#1111): the memory scenario plus an open memory tidy from a curator run (an edit, an index line, a delete, a flag) and an applied one that Put back can still undo',
+    about: 'Orders → Memory, Curator (#1111): the memory scenario plus a memory tidy over the limit from a curator run (#2891: 4 deletes wait on its card; its edit, index line and flag applied by themselves) and an older one a member applied',
     async seed(c) {
       SCENARIOS.memory.seed(c);
       const repo = c.store.getProject(c.project.id)!.repo_dir!;
@@ -1534,10 +1534,17 @@ mock.boards('#takes', { boards: [
         { action: 'delete', file: 'ship-not-land.md', reason: 'Merged into released-means-released' },
         { action: 'index', file: 'perigee-shell.md', line: '- [Perigee shell is fish](perigee-shell.md) — hand people fish syntax or bash -c', reason: 'Not in the index, so no session finds it' },
         { action: 'delete', file: 'fable-burst.md', reason: 'Its recheck date passed five days ago' },
-        { action: 'flag', file: 'for-cara-next-time.md', reason: 'Names a closed minion; live state: make it a pointer' },
+        { action: 'delete', file: 'effort-keep-high.md', reason: 'The scheme instructions already say it' },
+        { action: 'delete', file: 'for-cara-next-time.md', reason: 'Names a closed minion, and both owed steps are done' },
+        { action: 'flag', file: 'MEMORY.md', reason: 'Its first line runs past 150 characters and no note owns it' },
       ]);
-      const { proposal } = c.store.memoryProposals.create({ project_id: c.project.id, ticket_id: run.id, folder: folder.id, changes });
-      c.store.addEvent(run.id, 'plan', { id: `memory-${proposal.id}`, status: 'pending', summary: `Memory tidy: ${countLine(changes)}`, plan: changes.map((x) => `- **${x.action}** \`${x.file}\`: ${x.reason}`).join('\n'), memory: { proposal: proposal.id, project: c.project.id, counts: countLine(changes) } });
+      const { auto, waiting } = splitTidy(changes);
+      const mine = { project_id: c.project.id, ticket_id: run.id, folder: folder.id };
+      const done = applyChanges(folder.dir, auto, new Set(auto.map((x) => x.id)));
+      c.store.memoryProposals.finish(c.store.memoryProposals.begin({ ...mine, changes: auto }, []), done.changes, done.backup);
+      const { proposal } = c.store.memoryProposals.create({ ...mine, changes: waiting });
+      const [counts, applied] = [countLine(waiting), countLine(done.changes.filter((x) => x.outcome === 'applied'))];
+      c.store.addEvent(run.id, 'plan', { id: `memory-${proposal.id}`, status: 'pending', summary: `Memory tidy: ${counts} to approve`, plan: waiting.map((x) => `- **${x.action}** \`${x.file}\`: ${x.reason}`).join('\n'), memory: { proposal: proposal.id, project: c.project.id, counts, applied } });
       return `#/p/${c.project.id}/memory (Orders → Memory in "${c.project.name}"; the card is in #${run.number})`;
     },
   },

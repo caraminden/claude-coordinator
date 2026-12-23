@@ -339,14 +339,17 @@ function notesBody(card) {
 }
 
 /**
- * A memory tidy card (#1111, #1803): Approve all has the curator apply the whole tidy in its next turn; to pick change by
+ * A memory tidy card (#1111, #1803): what the limit left for a member (#2891), or a whole tidy on a card from before it
+ * (no `applied`). Approve all has the curator apply it in its next turn; to pick change by
  * change, the Memory page. Approve all deletes too (Cara, 2026-11-24, on #1803's card: "Include deletes"), so the deletes are named outside
  * the toggle: a member who wants to keep one applies the tidy on the page instead.
  */
 /** @param {PlanCard} card @param {number} ticketId */
 function memoryBody(card, ticketId) {
   const deletes = [...(card.plan ?? '').matchAll(/^- \*\*delete\*\* `([^`]+)`/gm)].map((m) => m[1]);
+  const { applied } = /** @type {{ applied?: string }} */ (card.memory);
   return [
+    applied === undefined ? null : h('div', {}, `More than 3 deletes or 3 big cuts (a note cut to under half its length) in one tidy wait for a member, so these do. ${applied ? `The rest is already applied: ${applied}.` : 'Nothing else in it changed a note.'}`),
     h('div', {}, 'Approve all and the curator applies it in its next turn, or pick change by change on ', h('a', { href: `#/p/${/** @type {{ project: number }} */ (card.memory).project}/memory` }, 'the Memory page'), '. Either can be put back there for 30 days.'),
     deletes.length ? h('div', { class: 'pwarn' }, `Approve all also deletes ${deletes.length === 1 ? 'a note' : `${deletes.length} notes`} (${deletes.join(', ')}). To keep one, apply it on the Memory page instead.`) : null,
     h('details', {}, h('summary', {}, 'Every change'), markdown(/** @type {string} */ (card.plan), ticketId)),

@@ -12,9 +12,9 @@ import { loadingLine, tabs } from './ui/state.js';
 /** @typedef {{ datesPast: string[], datesSoon: string[], closed: (number | string)[] }} NoteFlags */
 /** @typedef {{ file: string, name: string, description?: string, type?: string, text: string, bytes: number, modified: number | string, inIndex: boolean, gone?: boolean, flags: NoteFlags }} MemNote */
 /** @typedef {{ id: string, label: string, kind?: 'minions' | 'taskmaster', reachable: boolean, index?: string, notes: MemNote[] }} MemFolder */
-/** @typedef {{ id: string, action: 'edit' | 'add' | 'delete' | 'index' | 'flag' | 'move', file: string, reason: string, to?: string, drifted?: boolean, diff: { op: string, text?: string }[] }} TidyChange */
+/** @typedef {{ id: string, action: 'edit' | 'add' | 'delete' | 'index' | 'flag' | 'move', file: string, reason: string, to?: string, cut?: boolean, drifted?: boolean, outcome?: string, diff: { op: string, text?: string }[] }} TidyChange */
 /** @typedef {{ id: string, ticket?: number | null, created_at: number | string, approved_by?: string | null, changes: TidyChange[] }} TidyOpen */
-/** @typedef {{ id: string, decided_by: string, decided_at: number | string, until: number | string, counts?: string }} TidyKept */
+/** @typedef {{ id: string, decided_by: string, decided_at: number | string, until: number | string, counts?: string, by_itself?: boolean, changes?: TidyChange[] }} TidyKept */
 /** @typedef {{ open?: TidyOpen | null, kept: TidyKept[] }} TidyView */
 /** @typedef {{ row: HTMLDetailsElement, n: MemNote, f: MemFolder, mark: () => void }} NoteRow */
 /** @typedef {{ g: HTMLDetailsElement, f: MemFolder, kind: string, count: HTMLSpanElement }} GroupRow */
@@ -55,8 +55,35 @@ const ACTION = { edit: ['info', 'Edit'], add: ['ok', 'New note'], delete: ['dang
 const LOADS_AT = { minions: "MEMORY.md loads at every minion's start", taskmaster: 'MEMORY.md loads at each Taskmaster turn' };
 const WHO_LOADS = { minions: 'Every minion of the scheme loads this index (MEMORY.md) at its start: keep it to facts minions use.', taskmaster: "Only the Taskmaster's turns load these notes; minions never see them." };
 
+/** What became of a change that needed no approval, when it isn't simply applied. @param {TidyChange} c */
+const outcomeChip = (c) => (!c.outcome || c.outcome === 'applied' || c.outcome === 'noted' ? null : c.outcome === 'changed since' ? toneChip('neutral', 'Skipped: changed since') : toneChip('danger', c.outcome.replace(/^f/, 'F')));
+
+/** One change's row: its kind and note, why, and its diff behind a toggle; `lead` is its tick, or null. */
+/** @param {TidyChange} c @param {HTMLElement | null} lead */
+function changeRow(c, lead) {
+  const [tone, word] = ACTION[c.action];
+  const diff = c.diff.length ? h('details', { class: 'memory-change-diff' }, h('summary', {}, 'Show the change'), h('pre', { class: 'instructions-diff' }, ...c.diff.map((x) => h('div', { class: x.op === '+' ? 'add' : x.op === '-' ? 'del' : 'gap' }, x.op === '…' ? '…' : `${x.op} ${x.text}`)))) : null;
+  return h(
+    'div',
+    { class: 'memory-change', 'data-hue': c.action === 'delete' ? 'danger' : c.action === 'flag' ? 'waiting' : 'running' },
+    h(
+      lead ? 'label' : 'div',
+      { class: 'memory-change-head' },
+      lead ?? (c.action === 'flag' ? h('span', { class: 'memory-change-notick', 'aria-hidden': 'true' }, '!') : null),
+      toneChip(tone, word),
+      c.cut ? toneChip('warn', 'Cut by more than half') : null,
+      h('code', {}, c.file),
+      c.to ? h('span', { class: 'muted' }, `to ${c.to}`) : null,
+      c.drifted ? toneChip('neutral', 'Changed since') : outcomeChip(c),
+    ),
+    h('div', { class: 'memory-change-why' }, c.reason),
+    diff,
+  );
+}
+
 /**
- * The memory curator's proposed tidy (#1111; Josh, 2026-11-19): a tick per change, deletes unticked until a person
+ * The memory curator's tidy (#1111; Josh, 2026-11-19): what waits for a member (#2891: only a tidy's deletes and big cuts
+ * over the limit; the rest is listed as applied by itself), a tick per change, deletes unticked until a person
  * ticks each ("Delete, each ticked"), flags only to read. Apply writes the ticked ones; Put back undoes an applied tidy
  * for 30 days. `changed` reloads the notes after either.
  */
@@ -79,19 +106,10 @@ function tidyReview(p, changed) {
         apply.disabled = !n;
       };
       const items = o.changes.map((/** @type {TidyChange} */ c) => {
-        const [tone, word] = ACTION[c.action];
+        const word = ACTION[c.action][1];
         const tick = c.action === 'flag' ? null : h('input', { type: 'checkbox', checked: c.action !== 'delete' && !c.drifted, disabled: c.drifted, 'aria-label': `${word} ${c.file}`, onchange: count });
         if (tick) ticks.set(c.id, tick);
-        const diff = c.diff.length
-          ? h('details', { class: 'memory-change-diff' }, h('summary', {}, 'Show the change'), h('pre', { class: 'instructions-diff' }, ...c.diff.map((/** @type {{ op: string, text?: string }} */ x) => h('div', { class: x.op === '+' ? 'add' : x.op === '-' ? 'del' : 'gap' }, x.op === '…' ? '…' : `${x.op} ${x.text}`))))
-          : null;
-        return h(
-          'div',
-          { class: 'memory-change', 'data-hue': c.action === 'delete' ? 'danger' : c.action === 'flag' ? 'waiting' : 'running' },
-          h('label', { class: 'memory-change-head' }, tick ?? h('span', { class: 'memory-change-notick', 'aria-hidden': 'true' }, '!'), toneChip(tone, word), h('code', {}, c.file), c.to ? h('span', { class: 'muted' }, `to ${c.to}`) : null, c.drifted ? toneChip('neutral', 'Changed since') : null),
-          h('div', { class: 'memory-change-why' }, c.reason),
-          diff,
-        );
+        return changeRow(c, tick);
       });
       count();
       const status = h('span', { class: 'muted', role: 'status' });
@@ -128,7 +146,7 @@ function tidyReview(p, changed) {
           icon: 'doc',
           hue: 'waiting',
           title: `Proposed tidy${o.ticket ? ` from #${o.ticket}` : ''} · ${day(o.created_at)}`,
-          summary: o.approved_by ? `${o.approved_by} approved it on the card: the curator applies it all, deletes too, in its next turn` : `${plural(o.changes.length, 'change')} waiting: nothing changes until you apply`,
+          summary: o.approved_by ? `${o.approved_by} approved it on the card: the curator applies it all, deletes too, in its next turn` : `${plural(o.changes.length, 'change')} waiting: none of these change until you apply`,
           open: true,
         },
         statTiles(...kinds.map(([a, n]) => /** @type {[string, string, string]} */ ([String(n), ACTION[a][1].toLowerCase() + (n === 1 ? '' : 's'), a === 'delete' ? 'danger' : a === 'flag' ? 'waiting' : 'running']))),
@@ -168,7 +186,8 @@ function tidyReview(p, changed) {
         'Put back',
       );
       const [row] = settingsRow(
-        { icon: 'doc', hue: 'done', title: `Tidy applied by ${k.decided_by} · ${day(k.decided_at)}`, summary: `${k.counts || 'nothing took'} · can be put back until ${day(k.until)}` },
+        { icon: 'doc', hue: 'done', title: `Tidy applied by ${k.by_itself ? 'itself' : k.decided_by} · ${day(k.decided_at)}`, summary: `${k.counts || 'nothing took'} · can be put back until ${day(k.until)}` },
+        k.changes ? showFirst({ key: `memory-kept:${k.id}`, items: k.changes.map((c) => changeRow(c, null)), n: 8, noun: 'changes', wrap: (xs) => h('div', { class: 'memory-changes' }, ...xs) }) : null,
         h('div', { class: 'memory-actions' }, h('span', { class: 'muted' }, `Its old notes are kept until ${day(k.until)}.`), h('span', { class: 'spacer' }), back),
       );
       rows.push(row);
@@ -482,7 +501,7 @@ export function memoryPage() {
           !f.reachable
             ? emptyCard('Not reachable', 'This login has no memory folder for the scheme yet.', { mark: '!', hue: 'held' })
             : !f.notes.length
-              ? emptyCard('No notes in this folder', f.kind === 'taskmaster' ? "Until a member approves a memory tidy that moves its notes here, the Taskmaster keeps using the minions' folder." : 'The Taskmaster and minions add them as they work.', { mark: '∅', hue: 'accent' })
+              ? emptyCard('No notes in this folder', f.kind === 'taskmaster' ? "Until a memory tidy moves its notes here, the Taskmaster keeps using the minions' folder." : 'The Taskmaster and minions add them as they work.', { mark: '∅', hue: 'accent' })
               : KINDS.map(([k, label, hue, blurb]) => {
                   const ns = f.notes.filter((n) => kindOf(n) === k);
                   return ns.length ? group(f, k, label, hue, blurb, ns) : '';

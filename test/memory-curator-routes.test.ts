@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { checkChanges, countLine } from '../src/memory-curator.ts';
+import { memoryFolders, readFolder } from '../src/memory-files.ts';
 import { agentToken, bootServer, jsonLines, stopProcs, stopTurns, until, ok, type Booted, fakeClaude, PROMPT_AND_TOKEN } from './helpers.ts';
 
 // The memory curator (#1111) through the real server: a run proposes with propose_memory's route, the card waits in its
@@ -30,7 +32,27 @@ const call = async (who: string, path: string, opts: { method?: string; body?: u
 const turns = () => jsonLines(join(root, 'turns.jsonl'));
 const idle = () => until('the turn to end', async () => (await call('Cara', `/api/tickets/${ticket.id}`)).ticket.status !== 'running');
 const events = async (kind: string) => (await call('Cara', `/api/tickets/${ticket.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === kind).map((e: { data: string }) => JSON.parse(e.data));
-const propose = (changes: unknown) => call('minion', `/api/tickets/${ticket.id}/memory-proposal`, { method: 'POST', body: { changes } });
+const proposeNow = (changes: unknown) => call('minion', `/api/tickets/${ticket.id}/memory-proposal`, { method: 'POST', body: { changes } });
+/** A run's proposal about notes nobody touched since it began: this file writes them after its minion exists. */
+const propose = (changes: unknown) => {
+  for (const f of readdirSync(dir).filter((f) => f.endsWith('.md'))) utimesSync(join(dir, f), 1_600_000_000, 1_600_000_000);
+  return proposeNow(changes);
+};
+/** A whole tidy saved with its card before small ones applied by themselves (#2891), as the ones waiting at that deploy were. */
+const savedBefore = async (raw: unknown) => {
+  const store = new Store(join(srv.data, 'coordinator.db'));
+  const [folder] = memoryFolders(join(root, 'repo'), [{ label: 'server', configDir: join(root, 'claude') }]);
+  const changes = checkChanges(await readFolder(folder, () => false), raw);
+  const { id } = store.memoryProposals.create({ project_id: project.id, ticket_id: ticket.id, folder: folder.id, changes }).proposal;
+  const plan = changes.map((c) => `- **${c.action}** \`${c.file}\`: ${c.reason}`).join('\n');
+  store.addEvent(ticket.id, 'plan', { id: `memory-${id}`, status: 'pending', summary: 'Memory tidy', plan, memory: { proposal: id, project: project.id, counts: countLine(changes) } });
+  return { proposal: id };
+};
+const decide = (id: number, apply: number[]) => call('Cara', `/api/projects/${project.id}/memory-proposals/${id}/decide`, { method: 'POST', body: { apply } });
+const putBack = (id: number) => call('Cara', `/api/projects/${project.id}/memory-proposals/${id}/restore`, { method: 'POST' });
+/** Notes `names`, listed in no index, each `size` characters. */
+const notes = (names: string[], size = 100) => names.forEach((n) => writeFileSync(join(dir, n), 'x'.repeat(size)));
+const del = (file: string) => ({ action: 'delete', file, reason: 'stale' });
 // An answer wakes the run: wait for that turn to have run and ended, so its new token is the one read next.
 const answered = async <T>(act: () => Promise<T>) => {
   const n = turns().length;
@@ -69,22 +91,20 @@ before(async () => {
   writeFileSync(join(dir, 'MEMORY.md'), '- [A](a.md) — first\n- [B](b.md) — second\n');
 });
 
-test('a run proposes; the card waits, nothing is written, and the run cannot apply it before an approval', async () => {
+test('a tidy saved before #2891 still waits whole on its card, and the run cannot apply it before an approval', async () => {
   await assert.rejects(propose([]), /400 Nothing to propose/);
   await assert.rejects(propose([{ action: 'delete', file: 'zz.md', reason: 'r' }]), /400 Change 1: there is no note zz.md/);
   await assert.rejects(call('Cara', `/api/tickets/${ticket.id}/memory-proposal`, { method: 'POST', body: { changes: [] } }), /403/);
   const before = ['a.md', 'b.md', 'c.md', 'MEMORY.md'].map(read);
-  const r = await propose([
+  const r = await savedBefore([
     { action: 'edit', file: 'a.md', text: 'alpha and beta', reason: 'b merged in' },
     { action: 'delete', file: 'b.md', reason: 'merged into a.md' },
     { action: 'index', file: 'c.md', line: '- [C](c.md) — unindexed', reason: 'not in the index' },
   ]);
-  assert.equal(r.counts, '1 edit, 1 delete, 1 index line');
-  assert.match(r.href, /\?e=\d+$/);
   assert.deepEqual(['a.md', 'b.md', 'c.md', 'MEMORY.md'].map(read), before, 'proposing writes nothing');
   const [card] = await events('plan');
   assert.equal(card.status, 'pending');
-  assert.deepEqual(card.memory, { proposal: r.proposal, project: project.id, counts: r.counts });
+  assert.deepEqual(card.memory, { proposal: r.proposal, project: project.id, counts: '1 edit, 1 delete, 1 index line' });
   await assert.rejects(applyMine(), /409 Not approved/);
   assert.deepEqual(['a.md', 'b.md', 'c.md', 'MEMORY.md'].map(read), before, 'an unapproved tidy is never applied');
   const { open } = await proposals();
@@ -124,9 +144,11 @@ test('applying the ticked changes leaves the unticked delete, tells the run, and
 });
 
 test('a newer proposal supersedes the open one, and turning it all down changes nothing', async () => {
-  const first = await propose([{ action: 'flag', file: 'b.md', reason: 'live state: make it a pointer' }]);
+  const first = await savedBefore([{ action: 'flag', file: 'b.md', reason: 'live state: make it a pointer' }]);
   const sent = (await events('user_message')).length;
-  const second = await propose([{ action: 'delete', file: 'b.md', reason: 'stale' }]);
+  const gone = ['w1.md', 'w2.md', 'w3.md'];
+  notes(gone);
+  const second = await propose([del('b.md'), ...gone.map(del)]);
   // 2ME2: the run's own earlier proposal is settled but the run isn't told to close itself (that would withdraw its new card).
   assert.equal((await events('user_message')).length, sent, 'no "close yourself" message to the run that superseded its own tidy');
   const cards = await events('plan');
@@ -135,12 +157,13 @@ test('a newer proposal supersedes the open one, and turning it all down changes 
   await answered(() => call('Cara', `/api/projects/${project.id}/memory-proposals/${second.proposal}/decide`, { method: 'POST', body: { apply: [] } }));
   assert.equal(read('b.md'), B);
   assert.equal((await events('plan')).find((c: { memory?: { proposal: number } }) => c.memory?.proposal === second.proposal).status, 'rejected');
-  assert.match((await events('user_message')).at(-1).text, /^Cara turned the memory tidy down; nothing changed/);
+  assert.match((await events('user_message')).at(-1).text, /^Cara turned the memory tidy down; nothing on its card was applied/);
+  for (const f of gone) rmSync(join(dir, f));
   await idle();
 });
 
 test('a tidy decided but whose card was never settled (a kill between) settles the card on the next press, instead of leaving buttons that 409 for good (2ME7)', async () => {
-  const r = await propose([{ action: 'flag', file: 'b.md', reason: 'check it' }]);
+  const r = await savedBefore([{ action: 'flag', file: 'b.md', reason: 'check it' }]);
   const store = new Store(join(srv.data, 'coordinator.db'));
   assert.equal(store.memoryProposals.decide(r.proposal, { status: 'dismissed', changes: [], backup: [], by: 'Josh' }), true);
   const card = await cardOf(r.proposal);
@@ -153,7 +176,7 @@ test('a tidy decided but whose card was never settled (a kill between) settles t
 // #1803 (Cara, 2026-11-24: "We should make it something a minion can do with approval"): Approve on the card, the run applies.
 test("approved on the card, the run applies the whole tidy through the page's path and is told to", async () => {
   writeFileSync(join(dir, 'd.md'), '---\nname: D\ndescription: dup\n---\ndelta\n');
-  const r = await propose([
+  const r = await savedBefore([
     { action: 'edit', file: 'c.md', text: 'gamma, tidied', line: '- [C](c.md) — tidied', reason: 'shorter' },
     { action: 'delete', file: 'd.md', reason: 'duplicate of c.md' },
     { action: 'flag', file: 'a.md', reason: 'check it' },
@@ -162,7 +185,7 @@ test("approved on the card, the run applies the whole tidy through the page's pa
   const card = await cardOf(r.proposal);
   await answered(() => verdict('Cara', card.id, 'approve'));
   assert.equal(read('c.md'), '---\nname: C\ndescription: unindexed\n---\ngamma\n', 'Approve itself writes nothing: the run applies');
-  assert.match((await events('user_message')).at(-1).text, /^Approved: Cara approved your memory tidy .* Call apply_memory now: it applies every change, deletes too/);
+  assert.match((await events('user_message')).at(-1).text, /^Approved: Cara approved your memory tidy .* Call apply_memory now: it applies every change on the card, deletes too/);
   assert.equal((await proposals()).open.approved_by, 'Cara', 'the page shows it approved on the card');
   const out = await applyMine();
   assert.match(out.line, /^Applied 2 of the 2 changes Cara approved \(1 edit, 1 delete\)\.$/);
@@ -188,7 +211,7 @@ test("a non-member's answer applies nothing, and Reject turns it down at once", 
   const made = await call('Cara', '/api/people', { method: 'POST', body: { name: 'Olive' } });
   const res = await fetch(`${base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
   cookies.Olive = res.headers.get('set-cookie')!.split(';')[0];
-  const r = await propose([{ action: 'edit', file: 'c.md', text: 'olive was here', reason: 'r' }]);
+  const r = await savedBefore([{ action: 'edit', file: 'c.md', text: 'olive was here', reason: 'r' }]);
   await idle();
   const card = await cardOf(r.proposal);
   await assert.rejects(verdict('Olive', card.id, 'approve'), /404/);
@@ -205,7 +228,7 @@ test("a non-member's answer applies nothing, and Reject turns it down at once", 
 
 test('ticked on the page, then approved on the card: applied once', async () => {
   const was = read('c.md');
-  const r = await propose([
+  const r = await savedBefore([
     { action: 'edit', file: 'c.md', text: 'once', reason: 'r' },
     { action: 'index', file: 'b.md', line: '- [B](b.md) — again', reason: 'r' },
   ]);
@@ -224,7 +247,7 @@ test('ticked on the page, then approved on the card: applied once', async () => 
 });
 
 test('approved on the card, then ticked on the page before the run applies: the run finds it applied', async () => {
-  const r = await propose([
+  const r = await savedBefore([
     { action: 'edit', file: 'c.md', text: 'page first', reason: 'r' },
     { action: 'index', file: 'b.md', line: '- [B](b.md) — again', reason: 'r' },
   ]);
@@ -238,7 +261,7 @@ test('approved on the card, then ticked on the page before the run applies: the 
 });
 
 test('approved on the card, then turned down on the page: the card says so and the run applies nothing', async () => {
-  const r = await propose([{ action: 'edit', file: 'c.md', text: 'never', reason: 'r' }]);
+  const r = await savedBefore([{ action: 'edit', file: 'c.md', text: 'never', reason: 'r' }]);
   await idle();
   await answered(async () => verdict('Cara', (await cardOf(r.proposal)).id, 'approve'));
   await answered(() => call('Cara', `/api/projects/${project.id}/memory-proposals/${r.proposal}/decide`, { method: 'POST', body: { apply: [] } }));
@@ -253,13 +276,9 @@ test("a tidy moves a note to the Taskmaster's notes, which the Memory page shows
   assert.equal(existsSync(tm), false, 'no Taskmaster turn has made its folder yet');
   const before = read('b.md');
   const r = await propose([{ action: 'move', file: 'b.md', reason: 'only the Taskmaster uses it' }]);
-  assert.equal(r.counts, '1 move');
-  assert.ok(existsSync(tm), 'the proposal makes the folder its apply writes, since the apply cannot await');
-  const card = await cardOf(r.proposal);
-  assert.match(card.plan, /\*\*move\*\* `b\.md` to the Taskmaster's notes: only the Taskmaster uses it/);
-  const { open } = await proposals();
-  assert.deepEqual([open.changes[0].to, open.changes[0].diff], ["the Taskmaster's notes", []]);
-  await answered(() => call('Cara', `/api/projects/${project.id}/memory-proposals/${open.id}/decide`, { method: 'POST', body: { apply: [1] } }));
+  assert.match(r.line, /^Applied by itself: 1 move\./);
+  const [moved] = (await proposals()).kept;
+  assert.deepEqual([moved.changes[0].to, moved.changes[0].diff], ["the Taskmaster's notes", []]);
   assert.equal(read('b.md'), null);
   assert.equal(readFileSync(join(tm, 'b.md'), 'utf8'), before);
   assert.match(readFileSync(join(tm, 'MEMORY.md'), 'utf8'), /\]\(b\.md\)/);
@@ -273,7 +292,7 @@ test("a tidy moves a note to the Taskmaster's notes, which the Memory page shows
   await call('Cara', `/api/projects/${project.id}/memory-files`, { method: 'PUT', body: { folder: tmFolder.id, file: 'b.md', text: 'edited on the page\n' } });
   assert.equal(readFileSync(join(tm, 'b.md'), 'utf8'), 'edited on the page\n');
   writeFileSync(join(tm, 'b.md'), before!);
-  await call('Cara', `/api/projects/${project.id}/memory-proposals/${open.id}/restore`, { method: 'POST' });
+  await call('Cara', `/api/projects/${project.id}/memory-proposals/${moved.id}/restore`, { method: 'POST' });
   assert.equal(read('b.md'), before);
   assert.match(read('MEMORY.md')!, /\]\(b\.md\)/);
   assert.equal(existsSync(join(tm, 'b.md')), false);
@@ -282,7 +301,7 @@ test("a tidy moves a note to the Taskmaster's notes, which the Memory page shows
 
 test("a newer tidy's word to an older run waits out a pause: it is no one's click (#2860)", async () => {
   const older = ticket;
-  await propose([{ action: 'flag', file: 'a.md', reason: 'older' }]);
+  await savedBefore([{ action: 'flag', file: 'a.md', reason: 'older' }]);
   const store = new Store(join(srv.data, 'coordinator.db'));
   const repo = store.db.prepare('SELECT repo_dir FROM projects WHERE id = ?').get(project.id) as { repo_dir: string };
   store.db.prepare('UPDATE projects SET repo_dir = NULL WHERE id = ?').run(project.id); // `before` points it at no git repo
@@ -295,4 +314,97 @@ test("a newer tidy's word to an older run waits out a pause: it is no one's clic
   await propose([{ action: 'flag', file: 'b.md', reason: 'newer' }]);
   assert.equal(store.getSetting<{ paused?: unknown[] }>(`minion-queue:${older.id}`)?.paused?.length, 1);
   assert.equal(turns().length, n);
+});
+
+// #2891 (Cara, 2026-12-22, picked "Only above 3").
+/** Another run's minion: made while the scheme has no repo folder, since `before` points it at no git repo. */
+async function freshRun(): Promise<{ id: number }> {
+  const store = new Store(join(srv.data, 'coordinator.db'));
+  const repo = (repo_dir: string | null) => store.db.prepare('UPDATE projects SET repo_dir = ? WHERE id = ?').run(repo_dir, project.id);
+  await call('Cara', `/api/projects/${project.id}/pause`, { method: 'PUT', body: { paused: false } });
+  repo(null);
+  const made: { id: number } = await call('Cara', `/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'tidy once more' } });
+  await until("the run's turn", async () => (await call('Cara', `/api/tickets/${made.id}`)).ticket.status !== 'running');
+  repo(join(root, 'repo'));
+  return made;
+}
+const D4 = ['g1.md', 'g2.md', 'g3.md', 'g4.md'];
+
+test('3 deletes, 3 big cuts and the rest apply at once with no card, recorded as no person, and Put back undoes them', async () => {
+  const cuts = ['h1.md', 'h2.md', 'h3.md'];
+  notes([...D4.slice(0, 3), ...cuts]);
+  const cards = (await events('plan')).length;
+  const r = await propose([...D4.slice(0, 3).map(del), ...cuts.map((file) => ({ action: 'edit', file, text: 'short', reason: 'cut' })), { action: 'flag', file: 'a.md', reason: 'check it' }]);
+  assert.deepEqual([r.proposal, r.href], [null, null]);
+  assert.equal(r.line, 'Applied by itself: 3 edits, 3 deletes. Flagged: a.md (check it).');
+  assert.equal((await events('plan')).length, cards, 'no card');
+  assert.deepEqual([...D4.slice(0, 3), ...cuts].map(read), [null, null, null, 'short\n', 'short\n', 'short\n']);
+  const { open, kept } = await proposals();
+  assert.equal(open, null);
+  assert.deepEqual([kept[0].by_itself, kept[0].decided_by, kept[0].changes.length], [true, 'Citadel', 7]);
+  await assert.rejects(applyMine(), /409 Citadel already applied this tidy/);
+  await putBack(kept[0].id);
+  assert.deepEqual([...D4.slice(0, 3), ...cuts].map(read), Array(6).fill('x'.repeat(100)));
+});
+
+test('over the limit only the deletes and big cuts wait; the part that applied is put back alone, before or after the rest is approved', async () => {
+  ticket = await freshRun();
+  notes(D4);
+  notes(['h1.md', 'half.md']);
+  const tidy = [...D4.map(del), { action: 'edit', file: 'h1.md', text: 'short', reason: 'cut' }, { action: 'edit', file: 'half.md', text: 'y'.repeat(60), reason: 'trim' }];
+  const r = await propose(tidy);
+  assert.equal(r.line, 'Applied by itself: 1 edit. Waiting for a member: 1 edit, 4 deletes.');
+  assert.match(r.href, /\?e=\d+$/);
+  assert.equal(read('half.md'), `${'y'.repeat(60)}\n`);
+  assert.deepEqual([...D4, 'h1.md'].map(read), Array(5).fill('x'.repeat(100)), 'nothing on the card is written');
+  const card = await cardOf(r.proposal);
+  assert.equal(card.memory.applied, '1 edit');
+  assert.match(card.plan, /\*\*edit\*\* `h1\.md` \(cut by more than half\)/);
+  assert.doesNotMatch(card.plan, /half\.md/);
+  const { open, kept } = await proposals();
+  assert.deepEqual(
+    open.changes.map((c: { file: string }) => c.file),
+    [...D4, 'h1.md'],
+  );
+  await putBack(kept[0].id);
+  assert.equal(read('half.md'), 'x'.repeat(100), 'put back while the rest waits');
+  assert.equal((await proposals()).open.id, r.proposal, 'and the rest still waits');
+
+  await answered(() => verdict('Cara', card.id, 'approve'));
+  assert.match((await applyMine()).line, /^Applied 5 of the 5 changes Cara approved/);
+  assert.deepEqual([...D4, 'h1.md'].map(read), [null, null, null, null, 'short\n']);
+  assert.equal((await proposals()).kept[0].by_itself, undefined, 'what Cara approved is recorded as theirs');
+});
+
+test("a run that sends its deletes in pieces meets the same limit, and another run's tidy replaces its card", async () => {
+  ticket = await freshRun();
+  notes([...D4, 'half.md']);
+  assert.match((await propose(D4.slice(0, 3).map(del))).line, /^Applied by itself: 3 deletes\.$/);
+  const waits = await propose([del(D4[3])]);
+  assert.match(waits.line, /Waiting for a member: 1 delete\./);
+  const [part] = (await proposals()).kept;
+  const [older, oldCard] = [ticket, await cardOf(waits.proposal)];
+  ticket = await freshRun();
+  assert.equal((await propose([{ action: 'edit', file: 'half.md', text: 'z'.repeat(60), reason: 'trim' }])).href, null);
+  assert.equal((await proposals()).open, null, 'the old tidy no longer waits, though the new one needs no card');
+  const newer = ticket;
+  ticket = older;
+  assert.equal((await cardOf(waits.proposal)).status, 'superseded');
+  assert.match((await events('user_message')).at(-1).text, /replaced this one; nothing on its card was applied/);
+  await assert.rejects(verdict('Cara', oldCard.id, 'approve'), /409/);
+  ticket = newer;
+  assert.notEqual(read(D4[3]), null);
+  await putBack(part.id);
+  assert.equal(read(D4[0]), 'x'.repeat(100), 'its applied part keeps its Put back');
+});
+
+test('a note changed since the run began is skipped, never overwritten, and the rest go on', async () => {
+  ticket = await freshRun();
+  notes(['mine.md', 'k1.md']);
+  utimesSync(join(dir, 'k1.md'), 1_600_000_000, 1_600_000_000);
+  writeFileSync(join(dir, 'mine.md'), 'a minion wrote this while the run was reading');
+  const r = await proposeNow([del('mine.md'), del('k1.md')]);
+  assert.equal(r.line, 'Applied by itself: 1 delete. Skipped: mine.md (changed since).');
+  assert.equal(read('mine.md'), 'a minion wrote this while the run was reading');
+  assert.equal(read('k1.md'), null);
 });

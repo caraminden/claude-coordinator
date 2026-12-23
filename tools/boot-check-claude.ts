@@ -37,6 +37,7 @@ async function check(): Promise<string> {
   const server = JSON.parse(config.trimStart().startsWith('{') ? config : readFileSync(config, 'utf8')).mcpServers?.[role];
   if (!server) throw new Error(`--mcp-config has no ${role || '(no role)'} server`);
   const mcp = spawn(server.command, server.args ?? [], { env: { ...process.env, ...server.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  mcp.stdin.on('error', () => {}); // it died first: the end of its replies says so (call)
   let stderr = '';
   mcp.stderr.on('data', (d) => (stderr += d));
   const replies = createInterface({ input: mcp.stdout })[Symbol.asyncIterator]();

@@ -152,6 +152,8 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   ways before the card is posted: X is in piece N's own What to build too, or neither builds it (#2460's missing event;
   `rg -n 'piece [0-9]+ adds' <the set's files>`, then `rg -n` X in piece N). The piece that turns the feature
   on has a Done when line that starts it as a person or Taskmaster would, with no hand-set rows.
+  The last piece's Done when has it update the skills and docs the split made stale, each named. A tool one piece built
+  for the others gets a kept home; a brief deletes it only when nothing outside the set could use it.
   Then run `handoff-overlap <the set's files> [--leader <your branch or #N>]` from the repo, before the card: it
   prints each repo file two of them name (or one names while the leader's branch still changes it) with no "ships
   second" line between them, and exits 1. Fix each line it prints: in the one that ships second, a line naming the

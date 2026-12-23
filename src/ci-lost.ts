@@ -42,6 +42,8 @@ export interface Lost {
   jobs: { id: number; name: string; machine?: string }[];
   /** Lost jobs still to run again after this one (GitHub re-runs single jobs one at a time). */
   left: string[];
+  /** The jobs of the re-run being asked for, or taken. */
+  asked?: string[];
   /** Job name → times moved, over the run's whole life. */
   moves: Record<string, number>;
   at: number;
@@ -95,13 +97,16 @@ export class LostJobs {
     return a.body as T;
   }
 
-  private notes = async (p: Project, slug: string, id: number) => ((await this.read<GhNote[]>(p, `repos/${slug}/check-runs/${id}/annotations`)) ?? []).map((n) => String(n?.message ?? ''));
+  /** A job's annotations; null when GitHub wouldn't show them. */
+  private notes = async (p: Project, slug: string, id: number) => (await this.read<GhNote[]>(p, `repos/${slug}/check-runs/${id}/annotations`))?.map((n) => String(n?.message ?? '')) ?? null;
 
   private async wasLost(p: Project, slug: string, j: Job, now: number): Promise<boolean> {
     if (!failed(j) || !j.runner_name) return false;
     const had = this.known.get(j.id);
     if (had !== undefined) return had;
-    const lost = (await this.notes(p, slug, j.id)).some((m) => LOST_SAID.test(m));
+    const notes = await this.notes(p, slug, j.id);
+    if (!notes) return false; // unread: asked again next time
+    const lost = notes.some((m) => LOST_SAID.test(m));
     if (lost || now - at(j.completed_at) > NOTE_MS) this.known.set(j.id, lost);
     if (this.known.size > 2000) this.known.delete(this.known.keys().next().value!);
     return lost;
@@ -118,6 +123,8 @@ export class LostJobs {
   private async note(p: Project, slug: string, r: Run, jobs: Job[], now: number): Promise<Lost | null> {
     const had = () => this.records(p.id).find((x) => x.run === r.id);
     if (!mine(r) || (had()?.attempt ?? 0) >= attemptOf(r)) return null;
+    if (r.status === 'completed' && r.conclusion !== 'failure') return null;
+    if (r.status === 'completed' && now - at(r.updated_at ?? r.created_at) > FRESH_MS) return null; // history, or one given up on whose record is gone
     const lost = await this.lostIn(p, slug, r, jobs, had()?.left ?? [], now);
     const was = had(); // the other caller (moving, pass) may have kept it meanwhile
     if (!lost.length || (was?.attempt ?? 0) >= attemptOf(r)) return null;
@@ -145,7 +152,6 @@ export class LostJobs {
       this.records(p.id).filter((r) => now - r.at < KEEP_MS),
     );
     for (const r of runs) {
-      if (r.status === 'completed' && (r.conclusion !== 'failure' || now - at(r.updated_at ?? r.created_at) > FRESH_MS)) continue;
       const its = jobs.filter((j) => j.run_id === r.id);
       if (its.some(failed)) await this.note(p, slug, r, its, now);
     }
@@ -155,8 +161,12 @@ export class LostJobs {
   private end(p: Project, rec: Lost, step: 'moved' | 'told' | 'left', why?: string) {
     rec.step = step;
     if (why) rec.why = why;
+    if (step === 'moved') {
+      for (const n of rec.asked ?? []) rec.moves[n] = (rec.moves[n] ?? 0) + 1;
+      rec.left = rec.left.filter((n) => !rec.asked?.includes(n));
+    }
     this.save(p);
-    const what = `${names(rec.jobs)} of run ${rec.run} (${rec.name} on ${rec.branch}), lost with ${this.machines(rec)}`;
+    const what = `${this.jobsOf(rec)} of run ${rec.run} (${rec.name} on ${rec.branch}), lost with ${this.machines(rec)}`;
     this.log(p, step === 'moved' ? `${what}: runs again (attempt ${rec.attempt + 1}) on a machine with room` : `${what}: not run again: ${why}`);
   }
 
@@ -165,6 +175,8 @@ export class LostJobs {
     this.d.store.addHealthEvent('ci-lost', Date.now(), null, `${p.name}: ${line}`);
   }
 
+  /** The jobs a record's line is about: once moved, those the re-run took. */
+  private jobsOf = (rec: Lost) => (rec.step === 'moved' && rec.asked?.length ? rec.asked.join(', ') : names(rec.jobs));
   private machines = (rec: Lost) => [...new Set(rec.jobs.map((j) => j.machine ?? 'its machine'))].join(' and ');
 
   private async move(p: Project, slug: string, rec: Lost, now: number): Promise<void> {
@@ -182,11 +194,11 @@ export class LostJobs {
       if (now - at(r.updated_at) > WAIT_MS) this.end(p, rec, 'told', 'GitHub no longer lists the job');
       return;
     }
-    for (const j of jobs.filter((x) => x.conclusion === 'cancelled')) if ((await this.notes(p, slug, j.id)).some((m) => STOPPED_SAID.test(m))) return this.end(p, rec, 'left', 'the run was cancelled');
-    // A newer run of its workflow on its branch tests newer code; a run by hand has inputs of its own, so none replaces it.
+    for (const j of jobs.filter((x) => x.conclusion === 'cancelled')) if ((await this.notes(p, slug, j.id))?.some((m) => STOPPED_SAID.test(m))) return this.end(p, rec, 'left', 'the run was cancelled');
+    // A newer run of its kind (the next push, the next night) tests newer code; one by hand has inputs of its own, so none replaces it.
     if (!/_dispatch$/.test(r.event ?? '')) {
       const kin = (await this.read<GhBody>(p, `repos/${slug}/actions/workflows/${r.workflow_id}/runs?branch=${encodeURIComponent(r.head_branch)}&per_page=20`))?.workflow_runs ?? [];
-      if (kin.some((x) => x.id > r.id)) return this.end(p, rec, 'left', `a newer run on ${r.head_branch} took its place`);
+      if (kin.some((x) => x.id > r.id && x.event === r.event)) return this.end(p, rec, 'left', `a newer run on ${r.head_branch} took its place`);
     }
     const can = lost.filter((j) => (rec.moves[j.name] ?? 0) < MOST);
     if (!can.length) return this.end(p, rec, 'told', `it lost its machine ${MOST + 1} times`);
@@ -200,8 +212,8 @@ export class LostJobs {
     const all = can.length === jobs.filter(failed).length;
     const now1 = all ? can : can.slice(0, 1);
     rec.jobs = lost.map((j) => rec.jobs.find((x) => x.name === j.name) ?? { id: j.id, name: j.name });
-    rec.left = all ? [] : can.slice(1).map((j) => j.name);
-    for (const j of now1) rec.moves[j.name] = (rec.moves[j.name] ?? 0) + 1;
+    rec.left = can.map((j) => j.name);
+    rec.asked = now1.map((j) => j.name);
     rec.step = 'asking';
     this.save(p); // before the ask: a restart then finds the next attempt, or asks for it
     const { status } = await this.d.post(all ? `${path}/rerun-failed-jobs` : `repos/${slug}/actions/jobs/${now1[0].id}/rerun`, this.d.as(p)).catch(() => ({ status: 0 }));
@@ -209,10 +221,9 @@ export class LostJobs {
     const after = await this.read<Run>(p, path).catch(() => null);
     // Taken after all (its answer lost), or someone's re-run came first: either way it runs once.
     if (after && attemptOf(after) > rec.attempt) return this.end(p, rec, 'moved');
-    for (const j of now1) rec.moves[j.name]--;
     rec.step = 'waiting';
-    // GitHub down (no answer, a 5xx) is asked again next poll.
-    if ((status === 0 || status >= 500) && now - at(r.updated_at) < WAIT_MS) return this.save(p);
+    // GitHub down or busy (no answer, a 5xx, a 429) is asked again next poll.
+    if ((status === 0 || status === 429 || status >= 500) && now - at(r.updated_at) < WAIT_MS) return this.save(p);
     this.end(p, rec, 'told', `GitHub refused the re-run (HTTP ${status})`);
   }
 
@@ -248,10 +259,12 @@ export class LostJobs {
   }
 
   /** A run's line on the CI page. */
-  said(project: number, run: number): { lost: string } | undefined {
-    const rec = this.records(project).find((x) => x.run === run);
+  said(project: number, r: Run): { lost: string } | undefined {
+    const rec = this.records(project).find((x) => x.run === r.id);
     if (!rec || rec.step === 'left') return undefined;
-    const what = `${names(rec.jobs)}: ${this.machines(rec)} dropped off the network`;
-    return { lost: rec.step === 'moved' ? `${what}; queued again for a machine with room` : rec.step === 'told' ? `${what}, and it was not run again: ${rec.why}` : `${what}; it runs again once the rest of the run ends` };
+    const what = `${this.jobsOf(rec)}: ${this.machines(rec)} dropped off the network`;
+    const ended = r.status === 'completed' && attemptOf(r) > rec.attempt;
+    const moved = ended ? `${what}, so it was run again` : `${what}; queued again for a machine with room`;
+    return { lost: rec.step === 'moved' ? `${moved}${rec.left.length ? `; ${rec.left.join(', ')} after it` : ''}` : rec.step === 'told' ? `${what}, and it was not run again: ${rec.why}` : `${what}; it runs again once the rest of the run ends` };
   }
 }

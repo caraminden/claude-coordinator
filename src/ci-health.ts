@@ -669,7 +669,7 @@ export class CiHealth {
       ...runningNow(all, runs, runners, minion),
       pending: pendingRuns(runs, all, minion),
       workflows: shown,
-      runs: runs.slice(0, 30).map((r) => ({ ...viewRun(slug, r, minion, all), ...(moved.has(r.id) && { moved: moved.get(r.id)?.why }), ...this.lost.said(p.id, r.id) })),
+      runs: runs.slice(0, 30).map((r) => ({ ...viewRun(slug, r, minion, all), ...(moved.has(r.id) && { moved: moved.get(r.id)?.why }), ...this.lost.said(p.id, r) })),
       fallbacks,
     });
     return out;

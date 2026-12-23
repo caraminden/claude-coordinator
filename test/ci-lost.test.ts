@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { FRESH_MS, type Lost, type LostDeps, LostJobs, MOST, WAIT_MS } from '../src/ci-lost.ts';
 import type { Job, Run } from '../src/ci-view.ts';
 import type { Project } from '../src/db.ts';
+import { until } from './wait.ts';
 import { deskPc, MIN, NOW, PEEK, poolWorld } from './pool-fixtures.ts';
 
 const SLUG = 'caraminden/peek-auras';
@@ -25,7 +26,7 @@ function world(yml = 'on: push\njobs: {}\n') {
   const posts: string[] = [];
   const settings = new Map<string, string>();
   const events: string[] = [];
-  const g = { refuse: 0, dropAnswer: false };
+  const g = { refuse: 0, dropAnswer: false, unread: false };
   const add = (run: Partial<Run>, its: Partial<Job & { note: string }>[]): Run => {
     const r: Run = {
       id: ids++,
@@ -73,7 +74,7 @@ function world(yml = 'on: push\njobs: {}\n') {
   const body = (path: string): unknown => {
     const p = path.replace(`repos/${SLUG}/`, '');
     let m: RegExpExecArray | null;
-    if ((m = /^check-runs\/(\d+)\/annotations/.exec(p))) return said.has(+m[1]) ? [{ message: said.get(+m[1]) }] : [];
+    if ((m = /^check-runs\/(\d+)\/annotations/.exec(p))) return g.unread ? null : said.has(+m[1]) ? [{ message: said.get(+m[1]) }] : [];
     if ((m = /^actions\/runs\/(\d+)\/jobs/.exec(p))) return { jobs: structuredClone(jobs.get(+m[1]) ?? []) };
     if ((m = /^actions\/runs\/(\d+)$/.exec(p))) return structuredClone(runs.find((r) => r.id === +m![1]) ?? null);
     if ((m = /^actions\/jobs\/(\d+)$/.exec(p))) return [...jobs.values()].flat().find((j) => j.id === +m![1]) ?? null;
@@ -130,7 +131,7 @@ test('a job lost with its machine runs again, once, and lands on a machine with 
   await w.pass();
   assert.deepEqual(w.posts, [again(r)]);
   assert.match(w.events[0], /^Peek Auras: build-windows of run \d+ \(desktop on main\), lost with caras-laptop: runs again \(attempt 2\)/);
-  assert.match(w.lost.said(P.id, r.id)!.lost, /^build-windows: caras-laptop dropped off the network; queued again/);
+  assert.match(w.lost.said(P.id, r)!.lost, /^build-windows: caras-laptop dropped off the network; queued again/);
 
   // The pool places the job GitHub queued: the laptop is gone, and the desktop has room.
   const laptop = deskPc({ id: 2, os: ['windows'], schemes: [PEEK], off: 'no sample from it' });
@@ -150,6 +151,7 @@ test('a job lost with its machine runs again, once, and lands on a machine with 
   await w.pass(5 * MIN);
   assert.equal(pw.starts.length, 1);
   assert.equal(w.posts.length, 1);
+  assert.equal(w.lost.said(P.id, r)!.lost, 'build-windows: caras-laptop dropped off the network, so it was run again');
 });
 
 test('with no room anywhere the job waits in line, and starts once there is some', async () => {
@@ -186,6 +188,7 @@ test('a job red on its own tests, one a person cancelled, a ship and a machine p
     const r = w.add(run, [...jobs]);
     await w.pass();
     await w.pass(5 * MIN);
+    assert.equal(await w.moving(r, w.jobs.get(r.id)![0].id), false);
     assert.deepEqual([w.posts, w.shown(r)], [[], 'completed'], JSON.stringify([run, jobs]));
   }
 });
@@ -202,16 +205,20 @@ test("beside a job red on its own tests only the lost one runs again, and anothe
   assert.equal(await w.moving(r, red.id), false);
   await w.pass();
   assert.deepEqual(w.posts, [`jobs/${a.id}/rerun`]);
+  assert.match(w.lost.said(P.id, r)!.lost, /^build \(windows, 1\): caras-laptop dropped off the network; queued again for a machine with room; build \(windows, 2\) after it$/);
   // GitHub re-runs one job at a time: the second goes once the first ended, by the id it has then.
   await w.pass(5 * MIN);
   assert.equal(w.posts.length, 1);
   w.endAll(r, 'success');
   const second = w.jobs.get(r.id)![2];
+  w.g.refuse = 502;
   await w.pass(5 * MIN);
-  assert.deepEqual(w.posts.slice(1), [`jobs/${second.id}/rerun`]);
+  w.g.refuse = 0;
+  await w.pass(5 * MIN);
+  assert.deepEqual(w.posts.slice(1), [`jobs/${second.id}/rerun`, `jobs/${second.id}/rerun`], 'a failed ask is asked again');
   w.endAll(r, 'success');
   await w.pass(5 * MIN);
-  assert.equal(w.posts.length, 2);
+  assert.equal(w.posts.length, 3);
   assert.equal(w.shown(r), 'completed', "the other job's red shows");
   assert.equal(await w.moving(r), false);
 });
@@ -225,8 +232,13 @@ test('a job that loses its machine each time is moved MOST times, then stays fai
     if (r.status !== 'completed') w.endAll(r, 'failure', LOST);
   }
   assert.equal(w.shown(r), 'completed');
-  assert.match(w.lost.said(P.id, r.id)!.lost, /not run again: it lost its machine 3 times/);
+  assert.match(w.lost.said(P.id, r)!.lost, /not run again: it lost its machine 3 times/);
   assert.equal(await w.moving(r), false);
+  // Its record goes after two days, and its PR is still open: the job isn't lost anew.
+  await w.pass(3 * 24 * 60 * MIN);
+  assert.equal(await w.moving(r), false);
+  await w.pass(5 * MIN);
+  assert.equal(w.posts.length, MOST);
 });
 
 test('a lost job waits for the rest of its run, and its red is held meanwhile', async () => {
@@ -245,6 +257,12 @@ test('a newer run on its branch takes its place, and a busy concurrency group is
   const r = w.add({}, [{ note: LOST }]);
   w.add({ conclusion: 'success' }, []);
   await w.pass();
+  // A nightly or hand-started run of the same workflow replaces nothing.
+  const u = world();
+  const push = u.add({}, [{ note: LOST }]);
+  u.add({ conclusion: 'success', event: 'schedule' }, []);
+  await u.pass();
+  assert.deepEqual(u.posts, [again(push)]);
   assert.deepEqual([w.posts, w.shown(r)], [[], 'completed']);
 
   const v = world('on: push\nconcurrency:\n  group: desktop\njobs: {}\n');
@@ -298,11 +316,33 @@ test("someone else's re-run is left to them, GitHub down is asked again, and a r
 
   const v = world();
   const q = v.add({}, [{ note: LOST }]);
-  v.g.refuse = 502;
-  await v.pass();
-  assert.deepEqual([v.rec().step, v.rec().moves.build], ['waiting', 0]);
+  for (const status of [502, 429]) {
+    v.g.refuse = status;
+    await v.pass();
+    assert.deepEqual([v.rec().step, v.rec().moves], ['waiting', {}]);
+  }
   v.g.refuse = 403;
   await v.pass(5 * MIN);
-  assert.deepEqual([v.posts.length, v.shown(q)], [2, 'completed']);
-  assert.match(v.lost.said(P.id, q.id)!.lost, /GitHub refused the re-run \(HTTP 403\)/);
+  assert.deepEqual([v.posts.length, v.shown(q)], [3, 'completed']);
+  assert.match(v.lost.said(P.id, q)!.lost, /GitHub refused the re-run \(HTTP 403\)/);
+});
+
+test('annotations GitHub would not show are read again later, and a restart before the last ask still asks', async () => {
+  const w = world();
+  const r = w.add({}, [{ note: LOST }]);
+  w.g.unread = true;
+  await w.pass();
+  w.g.unread = false;
+  await w.pass(5 * MIN);
+  assert.deepEqual(w.posts, [again(r)]);
+  w.endAll(r, 'failure', LOST);
+  // Stopped between the save and the ask, on the last move it gets.
+  const post = w.deps.post;
+  w.deps.post = () => new Promise(() => {});
+  void w.pass(5 * MIN);
+  await until('the ask is saved', () => w.rec().step === 'asking');
+  w.deps.post = post;
+  w.lost = new LostJobs(w.deps);
+  await w.pass(5 * MIN);
+  assert.equal(w.posts.length, MOST);
 });

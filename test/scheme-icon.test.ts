@@ -106,7 +106,7 @@ test('a scheme favicon goes to its people only, inert, and is left out when ther
   assert.equal(await (await get(both.id, srv.cookie)).text(), SVG);
   assert.equal(await (await get(fallback.id, srv.cookie)).text(), SVG.replace('red', 'green'));
 
-  // A new icon (a fast-forward rewrites the file) is served at once, under a new version; a busy box's list may show the last one first.
+  // A new icon (a fast-forward rewrites the file) is served at once, and the list has its new version by the next ask or so.
   const SVG2 = SVG.replace('red', 'blue');
   writeFileSync(join(withIcon.repo, ICON_PATH), SVG2);
   utimesSync(join(withIcon.repo, ICON_PATH), new Date(), new Date(Date.now() + 5000));

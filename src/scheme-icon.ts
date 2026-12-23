@@ -6,7 +6,6 @@ import { request } from 'node:http';
 import type { ContraptionRow, Store } from './db.ts';
 import { MAX_ICON_BYTES, NO_ICON, type Found } from './file-jobs.ts';
 import { onFileThread } from './file-thread.ts';
-import { orLast } from './last-known.ts';
 
 /** Sent with the icon: an SVG in an <img> can't run scripts, and these keep it inert when opened on its own too. */
 export const ICON_HEADERS = {
@@ -39,13 +38,15 @@ function appVersion(store: Store, c: ContraptionRow): number {
   return Number.isFinite(n) ? n : 1;
 }
 
-/** Each checkout's last look, for a scheme list asked for on a busy box. */
+/** Each checkout's last look. The scheme list shows it at once and looks again behind (#2892), so a changed icon is on the next list. */
 const lastFound = new Map<string, Awaited<ReturnType<typeof findIcon>>>();
 
 /** The icon's version for the scheme list (a repo icon's mtime, which a fast-forward that changes it moves; else the home app's), or null for none. */
 export async function iconVersion(repoDir: string | null, app?: { store: Store; projectId: number }): Promise<number | null> {
+  const last = lastFound.get(repoDir ?? '');
   const look = findIcon(repoDir).then((f) => (repoDir && lastFound.set(repoDir, f), f));
-  const found = await orLast(look, lastFound.get(repoDir ?? ''));
+  if (last) look.catch((err) => console.error(`Looking for the icon in ${repoDir} failed:`, err));
+  const found = last ?? (await look);
   if ('file' in found) return found.mtime;
   const c = app && homeApp(app.store, app.projectId);
   return c ? appVersion(app!.store, c) : null;

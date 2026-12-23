@@ -2,7 +2,7 @@
 // child's stdin, the write's EPIPE is an uncaught exception, which node:test fails the running test for.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { namesWarning } from '../src/brief-names.ts';
@@ -52,7 +52,14 @@ test('a decisions history whose git cat-file dies unread has the commits without
   );
 });
 
-test('a GitHub call whose gh dies unread rejects', async () => {
+test('a GitHub call whose gh dies unread rejects', async (t) => {
+  // Any program will do for gh (a machine may have none): it is killed before it could answer.
+  const bin = join(tmp.dir, 'bin');
+  mkdirSync(bin);
+  symlinkSync('/bin/cat', join(bin, 'gh'));
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  t.after(() => (process.env.PATH = path));
   await assert.rejects(
     unread('--input', () => ghSend('POST', 'repos/o/r/x', {}, { a: 1 })),
     /Command failed/,

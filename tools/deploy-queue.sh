@@ -8,7 +8,7 @@
 #                                    nothing has moved for DEPLOY_QUEUE_STALL seconds, and 2 when the
 #                                    caller's queue_wait_check (if it defines one) failed while others
 #                                    were ahead; it said why.
-#   queue_phase <text> [<start>]     say what the holder is doing now: the waiters' sign of progress
+#   queue_phase <text>               say what the holder is doing now: the waiters' sign of progress
 #   queue_done [ok]                  leave the line (the caller lets go of fd 9, or exits); ok: it went
 #                                    all the way, so its time counts toward the waiters' estimate
 # A ticket is four lines: "<pid> <the pid's start time>", when it got the lock (0 while it waits), its
@@ -111,27 +111,27 @@ queue_write() { # <file> <pid and start> <got> <label> <phase>: by a rename, so 
   printf '%s\n' "$2" "$3" "$4" "$5" order "${QUEUE_TRAIN:-}" ${QUEUE_YIELD:+yield} >"$1.tmp$$" && mv -f "$1.tmp$$" "$1"
 }
 
-# <text> [<start>]: with a start, only while the phase still starts with it, and 1 once it doesn't (phase_ticker). The
-# read and the write are one step under a flock on the ticket itself, so a tick never writes over a phase set since it
-# looked (#2904). A write replaces the ticket, so a lock on the one before it is no lock: look again. It dies with its
-# holder, and one held 5 s by a stuck process is passed by: the ship's own phase is written without it, a tick is not.
+# Written, then any tick on its way (queue_tick) dropped: one that got in between is written over on the next pass.
 queue_phase() {
-  local t=${DEPLOY_QUEUE_TICKET:-} only=${2:-} l i
+  local t=${DEPLOY_QUEUE_TICKET:-} l i
   for i in 1 2 3; do
-    [ -n "$t" ] && [ -e "$t" ] || { [ -z "$only" ]; return; }
-    {
-      if ! flock -w 5 8; then
-        [ -z "$only" ] || return 0
-      elif ! [ "$t" -ef /proc/self/fd/8 ]; then
-        [ "$i" = 3 ] && [ -z "$only" ] || continue
-      fi
-      mapfile -t l <"$t" || return 0
-      [[ ${l[3]:-} == "$only"* ]] || return 1
-      queue_write "$t" "${l[0]:-}" "${l[1]:-0}" "${l[2]:-}" "$1"
-      return 0
-    } 2>/dev/null 8<"$t" || :
+    [ -n "$t" ] && [ -e "$t" ] || return 0
+    mapfile -t l 2>/dev/null <"$t" || return 0
+    [ "$i" = 1 ] || [ "${l[3]:-}" != "$1" ] || return 0
+    queue_write "$t" "${l[0]:-}" "${l[1]:-0}" "${l[2]:-}" "$1" 2>/dev/null || true
+    rm -f "$t.tick" 2>/dev/null || true
   done
-  return 0
+}
+
+# <text> <start>: phase_ticker's write, from a process of its own: only over a phase that starts with <start>, else 1.
+# With no lock, which a stuck ticker could hold against a ship (#2904): the tick waits in <ticket>.tick while the ticket
+# is read again, so a phase set before that is seen, and one set after it has taken the file the mv needs.
+queue_tick() {
+  local t=${DEPLOY_QUEUE_TICKET:-} l now
+  mapfile -t l 2>/dev/null <"${t:-/dev/null}" && [[ ${l[3]:-} == "$2"* ]] || return 1
+  queue_write "$t.tick" "${l[0]:-}" "${l[1]:-0}" "${l[2]:-}" "$1" 2>/dev/null || return 0 # a full disk: the next tick
+  mapfile -t now 2>/dev/null <"$t" && [ "${now[*]}" = "${l[*]}" ] || { rm -f "$t.tick"; return 1; }
+  mv -f "$t.tick" "$t" 2>/dev/null
 }
 
 queue_done() {
@@ -144,7 +144,7 @@ queue_done() {
     took=$(dirname "$t")/.took
     { tail -n 4 "$took" 2>/dev/null; echo $(($(date +%s) - l[1])); } >"$took.tmp$$" && mv -f "$took.tmp$$" "$took"
   fi 2>/dev/null
-  rm -f "$t"
+  rm -f "$t.tick" "$t"
 }
 
 # <queue dir> <ticket>: its sort key in the line, "<the waiters from before .order ahead of it>" then "0<place in

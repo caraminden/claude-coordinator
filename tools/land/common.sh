@@ -108,7 +108,7 @@ phase_ticker() {
     while :; do
       read -rt "${LAND_PHASE_EVERY:-300}" <> <(:) || [ $? -gt 128 ] || exit 0 # a childless sleep: only a timeout ticks
       kill -0 $$ 2>/dev/null || exit 0
-      queue_phase "$1, $(((SECONDS - t0) / 60)) min so far" "$1" || exit 0 # another's phase now
+      queue_tick "$1, $(((SECONDS - t0) / 60)) min so far" "$1" || exit 0 # another's phase now
     done
   ) &
   ticker=$!

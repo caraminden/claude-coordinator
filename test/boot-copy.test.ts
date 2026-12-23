@@ -2,11 +2,11 @@
 // cache by each file's path from the cache folder, so a copy laid out the same way from a link to the cache adds no entries.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
-import { mirroredCopy } from './helpers.ts';
+import { compileCacheFor, mirroredCopy } from './helpers.ts';
 
 const entries = (dir: string) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).length;
 const run = (script: string, cache: string) => execFileSync(process.execPath, [script], { env: { PATH: process.env.PATH, NODE_COMPILE_CACHE: cache, NODE_COMPILE_CACHE_PORTABLE: '1' }, encoding: 'utf8' });
@@ -45,3 +45,38 @@ for (const [name, at] of [
     }
   });
 }
+
+// A ship's smoke check runs in a new worktree each time, removed after with its git dir: with the cache in there every boot
+// compiled the whole app again, and under load ran past the 20 s a server has to name its port (#2917).
+test("a throwaway worktree runs from the last one's compile cache, through the packages tools/test-deps.sh links", () => {
+  const root = mkdtempSync(join(resolve(tmpdir()), 'boot-copy-'));
+  try {
+    const store = join(root, 'store', 'node_modules');
+    const repo = join(root, 'repo');
+    const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe' });
+    mkdirSync(store, { recursive: true });
+    mkdirSync(repo);
+    writeFileSync(join(repo, 'part.ts'), 'export const part: number = 2;\n');
+    writeFileSync(join(repo, 'main.ts'), "import { part } from './part.ts';\nconsole.log(part * 2);\n");
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-qm', 'one');
+    const checkout = (name: string) => {
+      const dir = join(root, name);
+      git('worktree', 'add', '-q', '--detach', dir);
+      symlinkSync(store, join(dir, 'node_modules'));
+      const cache = compileCacheFor(dir);
+      assert.ok(cache);
+      assert.equal(run(join(dir, 'main.ts'), cache), '4\n');
+      const kept = entries(cache);
+      git('worktree', 'remove', '--force', dir);
+      return { cache, kept };
+    };
+    const first = checkout('land-prep.aaaaaa');
+    assert.ok(first.kept >= 2, `the first fills the cache (${first.kept} entries)`);
+    assert.equal(entries(store), first.kept, 'which outlives its worktree');
+    assert.equal(checkout('land-prep.bbbbbb').kept, first.kept, 'the next found every file in it');
+  } finally {
+    rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -956,6 +956,20 @@ test('the hand-off route refuses uncommitted work, a missing label and a high ri
     assert.equal((await handOff({ ...body, deploy: 'no' })).status, 400, 'deploy is true or false');
     assert.equal((await handOff({ ...body, stay_open: 'yes' })).status, 400, 'stay_open is true or false');
     assert.equal((await handOff({ ...body, waiting_on: 'x' })).status, 400, 'waiting_on goes with stay_open');
+    // #2897: a commit that lost its "#N:" is refused in the turn, named, by the repo's own tools/commit-titles.sh, not later by land.sh.
+    git(cwd, 'branch', '-M', 'main');
+    git(cwd, 'checkout', '-qb', 'ticket/1-x');
+    copyFileSync(join(import.meta.dirname, '../tools/commit-titles.sh'), join(cwd, 'tools', 'commit-titles.sh'));
+    git(cwd, 'add', '.');
+    git(cwd, 'commit', '-qm', '#1: titled');
+    git(cwd, 'commit', '-q', '--allow-empty', '-m', 'Usage bar');
+    git(cwd, 'branch', 'build/2', 'main');
+    for (const into of [{}, { into: 'build/2' }]) {
+      const untitled = await handOff({ ...body, ...into });
+      assert.equal(untitled.status, 409);
+      assert.match((await untitled.json()).error, /^Not handed off: commit [0-9a-f]+ \("Usage bar"\) lost its #N: title/);
+    }
+    git(cwd, 'commit', '-q', '--amend', '--allow-empty', '-m', '#1: usage bar');
     writeFileSync(join(cwd, 'conflict'), '');
     const unread = await handOff(body);
     assert.equal(unread.status, 400, 'no reviewer has read it (#1938)');

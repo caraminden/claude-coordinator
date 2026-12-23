@@ -43,6 +43,11 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    cited by file; one that isn't there is called new, with where it goes. TripPresenter's "Settings →
    Update", "Edit's Slide menu" and a code-made album named in "Done when" were none of them on main,
    and each builder designed around the gap alone (2026-11-29).
+   **A look before the work goes on** ("show Josh the mock first") says what it holds, building or shipping,
+   and what happens with no answer by a named time. Without both, the change ships on the pick it already
+   has and the look comes after. Its card goes to everyone in the chat; `to` is only for a decision nobody
+   else can make. A finished change waited 10 h 21 min on a card sent to one person, until someone else
+   answered it (#2847, Dec 2026).
    **A proof on real hardware** (a Windows PC, a VM, a person's desktop) starts after the change it
    proves: `start_after` on its minion or Plot. Its Done when names the machine and each capability
    the step needs (Hyper-V, admin, a clean PC, a console), checked against that machine's notes, and

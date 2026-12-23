@@ -9,6 +9,7 @@ import { bashLines, failedTests, logPath, note, refusals } from '../kit/hooks/re
 import { isSourceFile, REMINDER, testFirstHook } from '../kit/hooks/test-first.ts';
 import { flailBrakeHook, FLAIL_LINE } from '../kit/hooks/flail-brake.ts';
 import { bigReadHook } from '../kit/hooks/big-read.ts';
+import { CLOUD_HELPER_LINE } from '../src/prompts.ts';
 import { CLOUD_NUDGE, heavyNudgeHook, HEAVY_NUDGE } from '../kit/hooks/heavy-nudge.ts';
 import { gruntModelHook, jobTable } from '../kit/hooks/grunt-model.ts';
 import { anyNudgeHook } from '../kit/hooks/any-nudge.ts';
@@ -739,6 +740,12 @@ test('heavy-nudge: says the citadel-heavy line on covered heavy builds, and noth
   const cloud = (command: string) => heavyNudgeHook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }, { cloud: true });
   assert.equal(JSON.parse(cloud('npm test')!).hookSpecificOutput.additionalContext, CLOUD_NUDGE);
   assert.equal(cloud('cargo test -p one-crate'), null);
+  // #2897: neither text offers a whole suite to one runner where CI runs it split up (#2844's was stopped at 20 minutes).
+  for (const line of [CLOUD_NUDGE, CLOUD_HELPER_LINE]) {
+    assert.doesNotMatch(line, /citadel-cloud run[^`]*-- npm test/);
+    assert.match(line, /whole test suite [^.;]*only where this scheme's ships run no CI/);
+    assert.match(line, /gh workflow run/);
+  }
   // A burn-in by hand is a long step too, named only by the cloud line; CI's --ship run is not typed by a minion.
   for (const c of ['tools/burn-in.sh test/a.test.ts', 'bash tools/burn-in.sh test/a.test.ts 4', 'cd /w && ./tools/burn-in.sh test/a.test.ts']) assert.equal(JSON.parse(cloud(c)!).hookSpecificOutput.additionalContext, CLOUD_NUDGE, c);
   assert.equal(cloud('tools/burn-in.sh --ship main'), null);

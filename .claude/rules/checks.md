@@ -44,7 +44,7 @@ The ship scripts sit at their total byte cap (ship lessons, Dec 21: #2697, #2570
 A red CI run: `tools/ci-failures` (on every turn's PATH, `--help`) prints its failing tests.
 
 Before landing, a minion runs only the test files its change touches, with `citadel-test --affected` (only the tests you
-changed since main, the ones named after a source file you changed, and the repo-wide list; the tests that merely use a
+changed since main, the ones named after a source file you changed, the map's `@pinned` ones and the repo-wide list; the tests that merely use a
 changed file are CI's, and one line says how many; `--wide` is the whole pick, `tools/affected-map.txt`'s rules and
 importers too, format: the shared folder's `specs/affected-tests-map.md`) or `citadel-test test/<name>.test.ts ...` (leak
 guard, a time limit sized by the file count: 300 s up to 10 files, then 30 s a file, at most 1500 s, and a run stopped

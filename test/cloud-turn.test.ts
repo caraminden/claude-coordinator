@@ -3,7 +3,7 @@
 // read-back when nothing is pushed. Origin is a bare repo here; the card route a stand-in server.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -51,6 +51,15 @@ const { appendFileSync, mkdtempSync, mkdirSync, writeFileSync } = require('node:
 const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
 const args = process.argv.slice(2);
+// As git (flakyFetch): fails as many downloads as the file beside it says, and is the real one for everything else.
+if (process.argv[1].endsWith('/git')) {
+  const { readFileSync } = require('node:fs');
+  const { spawnSync } = require('node:child_process');
+  const left = join(process.argv[1], '..', 'left');
+  const n = Number(readFileSync(left, 'utf8'));
+  if (args.includes('fetch') && n > 0) { writeFileSync(left, String(n - 1)); console.error('early EOF'); process.exit(128); }
+  process.exit(spawnSync(process.env.REAL_GIT, args, { stdio: 'inherit' }).status ?? 1);
+}
 appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
 const mode = process.env.FAKE_MODE || 'push';
 function push(text, reply) {
@@ -69,6 +78,8 @@ function push(text, reply) {
 }
 if (args[0] === '-p') {
   if (mode === 'fail') { console.error('session not found'); process.exit(1); }
+  // hang: the message arrives and is answered, but \`claude -p\` itself never comes back.
+  if (mode === 'hang') { push(args[1], 'answered anyway'); setInterval(() => {}, 1000); return; }
   if (mode === 'refuse') { console.log(JSON.stringify({ ok: false, error: 'archived' })); process.exit(0); }
   push(args[1], 'second');
   console.log(JSON.stringify({ ok: true }));
@@ -254,12 +265,12 @@ test("a start passes the minion's model and effort, and its result carries the e
 
 test('a follow-up the session refuses lets the session go, so the next turn runs at perigee', async () => {
   const evs = await drive({ branch: 'cloud/t7-f', session: 'session_01FAKEabc123', sha: 'old', text: 'Push to cloud/t7-f.' }, { FAKE_MODE: 'fail' });
-  assert.deepEqual({ ...evs.find((e) => e.subtype === 'cloud') }, { type: 'system', subtype: 'cloud', session: 'session_01FAKEabc123', gone: true });
+  assert.deepEqual({ ...evs.filter((e) => e.subtype === 'cloud').at(-1) }, { type: 'system', subtype: 'cloud', session: 'session_01FAKEabc123', gone: true });
   const last = evs.at(-1) as { is_error: boolean; result: string };
   assert.equal(last.is_error, true);
   assert.match(last.result, /session not found[\s\S]*next turn runs at perigee/);
   const refusedEvs = await drive({ branch: 'cloud/t7-r', session: 'session_01FAKEabc123', sha: 'old', text: 'Push to cloud/t7-r.', cost: 0.1 }, { FAKE_MODE: 'refuse' });
-  assert.equal(refusedEvs.find((e) => e.subtype === 'cloud')?.gone, true, 'an {"ok":false} answer is a refusal too');
+  assert.equal(refusedEvs.filter((e) => e.subtype === 'cloud').at(-1)?.gone, true, 'an {"ok":false} answer is a refusal too');
   assert.equal((refusedEvs.at(-1) as { cloud_cost_usd: number }).cloud_cost_usd, 0, 'nothing went, so nothing is counted');
 });
 
@@ -386,4 +397,50 @@ test("a helper's session with no progress for quietMs is read back once and then
   assert.ok(evs.some((e) => e.subtype === 'cloud' && e.quiet === true));
   assert.match((evs.at(-1) as { result: string }).result, /No progress from the cloud session session_01FAKEabc123 for \d+ min,/);
   assert.equal((evs.at(-1) as { is_error: boolean }).is_error, true);
+});
+
+/** The fake again, as a `git` ahead of the real one that fails the next `failures` downloads; the env a driver takes it with. */
+function flakyFetch(failures: number) {
+  const dir = mkdtempSync(join(root, 'flaky-'));
+  writeFileSync(join(dir, 'left'), String(failures));
+  symlinkSync(fake, join(dir, 'git'));
+  return { PATH: `${dir}:${process.env.PATH}`, FAKE_MODE: 'silent', REAL_GIT: execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim() };
+}
+const ONE = 'session_01FAKEabc123';
+
+test('a result whose download fails once is read by the same turn', async () => {
+  pushed('cloud/t7-once', '{"reply":"got it","card":null,"files":[]}');
+  const evs = await drive({ branch: 'cloud/t7-once', session: ONE, text: 'x' }, flakyFetch(1));
+  assert.equal(texts(evs).at(-1), 'got it');
+});
+
+test('a result that will not download ends the turn without saying its sha, so the next turn reads it', async () => {
+  const sha = pushed('cloud/t7-down', '{"reply":"kept","card":null,"files":[]}');
+  const evs = await drive({ branch: 'cloud/t7-down', session: ONE, text: 'x' }, flakyFetch(99));
+  assert.match((evs.at(-1) as { result: string }).result, /couldn't be downloaded/);
+  assert.equal(
+    evs.some((e) => e.sha === sha),
+    false,
+    'a sha said is one never read again',
+  );
+  const next = await drive({ branch: 'cloud/t7-after', last: 'cloud/t7-down', session: ONE, text: 'Push to cloud/t7-after.' });
+  assert.match(texts(next)[0], /kept/);
+});
+
+test('a late answer whose download fails once is still shown', async () => {
+  pushed('cloud/t7-slow', '{"reply":"the slow one","card":null,"files":[]}');
+  const evs = await drive({ branch: 'cloud/t7-slow-next', last: 'cloud/t7-slow', session: ONE, sha: 'old', text: 'x', limitMs: 300 }, flakyFetch(1));
+  assert.match(texts(evs)[0], /the slow one/);
+});
+
+test('a follow-up that times out still has its branch kept, so the next turn shows its answer', async () => {
+  const evs = await drive({ branch: 'cloud/t7-hang', session: ONE, sha: 'old', text: 'Push to cloud/t7-hang.', sendMs: 5000 }, { FAKE_MODE: 'hang' });
+  assert.equal((evs.at(-1) as { is_error: boolean }).is_error, true);
+  assert.equal(
+    evs.some((e) => e.subtype === 'cloud' && e.branch === 'cloud/t7-hang'),
+    true,
+    'the branch its answer comes on is kept',
+  );
+  const next = await drive({ branch: 'cloud/t7-hang-next', last: 'cloud/t7-hang', session: ONE, sha: 'old', text: 'Push to cloud/t7-hang-next.' });
+  assert.match(texts(next)[0], /answered anyway/);
 });

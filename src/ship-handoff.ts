@@ -188,6 +188,7 @@ export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h
   app.store.deleteSetting(armedKey(ticket.id)); // a ship that started outdates one armed before it (#2046)
   app.store.deleteSetting(shipPrepKey(ticket.id)); // the go's "preparing the ship" ends with its hand-off (#2339)
   app.runner.places.refused(ticket.id, false);
+  app.runner.shipHandedOff(ticket.id);
   app.store.updateTicket(ticket.id, { state: 'outside', note: landPhase('') }, by);
   app.runner.broadcastTicket(ticket.id);
   return true;

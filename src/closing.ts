@@ -382,6 +382,20 @@ export class Closing {
   }
 
   /**
+   * The minion handed off a ship (started or armed): a dismissal waiting for its turn's end, set as an earlier ship ended,
+   * is off, since it would close the minion over this one (#2912). This ship's own end dismisses it.
+   */
+  shipHandedOff(ticketId: number) {
+    if (this.d.closing.has(ticketId)) this.dropClosing(ticketId);
+  }
+
+  private dropClosing(ticketId: number) {
+    this.d.closing.delete(ticketId);
+    const { closing: _, ...turn } = this.d.store.getSetting<TurnState>(turnKey(ticketId)) ?? {};
+    this.d.store.setSetting(turnKey(ticketId), turn);
+  }
+
+  /**
    * Close a finished minion once a member has read it (#811): its state is complete, no turn is running or queued,
    * no card waits, and `name` had it open at its latest update (seen_at is at least updated_at, the sidebar's own
    * isSeen). Called when they leave it, so nobody is closed out from under their reading. Try, ready and by-hand
@@ -406,9 +420,7 @@ export class Closing {
     if (!this.d.closing.has(ticketId)) return null;
     const kept = this.keptOpen(ticketId);
     if (!kept?.startsWith('its state')) return null;
-    this.d.closing.delete(ticketId);
-    const { closing: _, ...turn } = this.d.store.getSetting<TurnState>(turnKey(ticketId)) ?? {};
-    this.d.store.setSetting(turnKey(ticketId), turn);
+    this.dropClosing(ticketId);
     this.d.emit(ticketId, 'note', { text: `Claude's close_self was cancelled: ${kept}, so it stays open.` });
     if (byOther) this.d.store.setSetting(closeCancelledKey(ticketId), kept);
     this.d.broadcastTicket(ticketId);

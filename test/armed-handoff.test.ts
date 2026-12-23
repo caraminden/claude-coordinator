@@ -21,6 +21,8 @@ const LANE = 'pipeline-lane';
 
 /** While this file is there, a minion's `land.sh --check` waits (and says so in `.on`). */
 const holdCheck = (id: number) => join(root, `hold-check-${id}`);
+/** While this file is there, a minion's ship itself runs on. */
+const holdShip = (id: number) => join(root, `hold-ship-${id}`);
 
 let srv: Booted;
 let store: Store;
@@ -49,7 +51,7 @@ async function minion(file = 'src/pipe/x.ts') {
   const t = store.createTicket({ project_id: projectId, title: 'M', permission_mode: 'default', created_by: 'Cara' });
   const cwd = join(srv.data, 'projects', String(t.project_id), 'tickets', String(t.id));
   mkdirSync(join(cwd, 'tools'), { recursive: true });
-  writeFileSync(join(cwd, 'tools', 'land.sh'), `if [ "$1" = --check ]; then while [ -e '${holdCheck(t.id)}' ]; do touch '${holdCheck(t.id)}.on'; sleep 0.1; done; exit 0; fi\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
+  writeFileSync(join(cwd, 'tools', 'land.sh'), `if [ "$1" = --check ]; then while [ -e '${holdCheck(t.id)}' ]; do touch '${holdCheck(t.id)}.on'; sleep 0.1; done; exit 0; fi\nwhile [ -e '${holdShip(t.id)}' ]; do sleep 0.1; done\nprintf '%b' ${JSON.stringify(LIVE)}\n`);
   writeFileSync(join(cwd, 'tools', 'pipeline-files.txt'), '# the pipeline\ntools/land.sh\nsrc/pipe/\n');
   mkdirSync(join(cwd, '.github', 'workflows'), { recursive: true });
   writeFileSync(join(cwd, '.github', 'workflows', 'flake-proof.yml'), 'name: flake-proof\n');
@@ -254,6 +256,36 @@ test('a dismissed minion leaves no armed hand-off, nor the note of one for a reo
   assert.equal(store.getSetting(armedKey(m.id)) ?? null, null);
   assert.equal(m.state().note, null);
   assert.equal(m.state().state, null);
+});
+
+// #2912: Peek Auras #1447's first ship ended mid-turn, which set its dismissal for the turn's end; the turn handed off a
+// second ship meanwhile, and was dismissed over it.
+test("a hand-off drops a dismissal waiting for the turn's end: the new ship, started or armed, dismisses it instead", async () => {
+  laneHeld();
+  fake.setRelease(null);
+  try {
+    for (const file of ['src/other.ts', 'src/pipe/x.ts']) {
+      const m = await minion(file);
+      writeFileSync(holdShip(m.id), '');
+      await srv.call(`/api/tickets/${m.id}/messages`, { text: 'ship it' });
+      await until('its turn', () => m.state().status === 'running');
+      const close = await until('the dismissal to wait', async () => {
+        const r = await srv.as({ token: agentToken(srv.data, m.id) })(`/api/tickets/${m.id}/close`, { reason: 'Shipped.' });
+        return r.status === 202 && r;
+      });
+      assert.equal(close.data.closing, true);
+      assert.equal((await m.handOff()).status, 202);
+      fake.setRelease('ok');
+      await until('the turn to end', () => m.state().status !== 'running');
+      fake.setRelease(null);
+      assert.equal(m.state().status, 'idle', `${file}: open while its ship is under way`);
+      if (file.includes('pipe')) assert.ok(store.getSetting(armedKey(m.id)), 'still armed');
+      rmSync(holdShip(m.id));
+      if (file.includes('other')) await until('the ship to dismiss it', () => m.state().status === 'closed');
+    }
+  } finally {
+    fake.setRelease('ok');
+  }
 });
 
 // #2089: two more triggers. `when: "proof"` ships once the flake proof on the armed commit goes green; `when: {live}` once

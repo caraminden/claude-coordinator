@@ -182,6 +182,65 @@ test("a kill after the brief's turn started sends nothing again", async () => {
   assert.equal(rows(follower.id)[0].state, 'sent');
 });
 
+test('a leader dismissed while its ship is under way leaves its follower waiting; it starts once that is in', async () => {
+  const s = server();
+  await s.outbox.boot();
+  const leader = minion();
+  const follower = await chain(s.waiters, leader.id);
+  work(leader.branch);
+  store.updateTicket(leader.id, { status: 'closed' });
+  let shipping = true;
+  s.waiters.shipping = (id) => id === leader.id && shipping;
+  assert.equal(await s.waiters.check(), 0);
+  assert.equal(s.r.held.length, 0, 'nobody is told');
+  assert.equal(rows(follower.id)[0].state, 'waiting');
+  assert.match(s.waiters.heldFor(follower.id)!, /^#\d+ T's work has shipped$/);
+  assert.equal((await s.waiters.follow(leader.id, 'merged')).state, 'wait', 'one more can chain on it');
+
+  merge(leader.branch);
+  shipping = false;
+  assert.equal(await s.waiters.check(), 1);
+  await s.outbox.poke({ type: 'tick' });
+  assert.deepEqual(
+    s.r.sent.map((x) => x.id),
+    [follower.id],
+  );
+  assert.equal(s.r.held.length, 0);
+});
+
+test("a dismissed leader's ship that ends without landing holds its follower, told once", async () => {
+  const s = server();
+  await s.outbox.boot();
+  const leader = minion();
+  const follower = await chain(s.waiters, leader.id);
+  work(leader.branch);
+  store.updateTicket(leader.id, { status: 'closed' });
+  let shipping = true;
+  s.waiters.shipping = () => shipping;
+  await s.waiters.check();
+  assert.equal(s.r.held.length, 0);
+  shipping = false;
+  await s.waiters.check();
+  await s.waiters.check();
+  assert.equal(s.r.held.length, 1, 'told once');
+  assert.equal(rows(follower.id)[0].state, 'held');
+});
+
+test('a ship that lands and ends while the check reads git is no false hold', async () => {
+  const s = server();
+  await s.outbox.boot();
+  const leader = minion();
+  await chain(s.waiters, leader.id);
+  work(leader.branch);
+  store.updateTicket(leader.id, { status: 'closed' });
+  let shipping = true;
+  s.waiters.shipping = () => shipping;
+  // Asked last, once git has said main lacks the work: the ship ends right then.
+  s.waiters.prs = { branch: () => ((shipping = false), merge(leader.branch), null), commit: () => null };
+  await s.waiters.check();
+  assert.equal(s.r.held.length, 0);
+});
+
 test('a held chain stays held across a restart, told once, and starts if the work lands after all', async () => {
   const s1 = server();
   await s1.outbox.boot();

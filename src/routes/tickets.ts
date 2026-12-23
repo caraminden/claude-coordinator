@@ -1643,7 +1643,7 @@ export const ticketRoutes: Route[] = [
       // `when` arms it on its flake proof or on something going live (#2089); a pipeline change waits for the pipeline lane,
       // armed (#2046): the server ships it when the lane is its own, or it may ship beside the holder.
       const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body)) ?? holdHandoff(app, mine, body, ready.h);
-      if (armed) return json(res, 202, { ok: true, armed });
+      if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed }));
       if (!(await startHandoff(app, mine, ready, { kind: 'minion' }))) throw new HttpError(409, 'A landing already runs for this minion: wait for its report');
       return json(res, 202, { ok: true });
     },

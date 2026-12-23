@@ -1408,6 +1408,10 @@ export class Runner {
     return this.closer.closeAfterTurn(ticketId, reason);
   }
 
+  shipHandedOff(ticketId: number) {
+    this.closer.shipHandedOff(ticketId);
+  }
+
   closeIfSeen(ticketId: number, name: string): boolean {
     return this.closer.closeIfSeen(ticketId, name);
   }

@@ -316,6 +316,8 @@ export class LiveWaiters {
   private starting = new Set<number>();
   /** A chained minion's leader was dismissed without shipping: tell people, once. */
   hold: (c: Chain, why: string) => void = () => {};
+  /** Whether a minion's ship is handed off and not reported yet, whatever its scheme (Landings.hasHandoff; set by the server). */
+  shipping: (ticketId: number) => boolean = () => false;
   /** With an outbox: start a chain row's minion, already on its lane (chainedStep, set by the server, which owns the runner). The brief's event, or null when the minion is gone. */
   sendBrief: (c: Chain, why: string, repeat: boolean) => Promise<number | null> = async () => {
     throw new Error('no runner to start chained minions');
@@ -595,7 +597,7 @@ export class LiveWaiters {
 
   /**
    * Where a chain stands: 'go' once the followed minion's work is in (live: the running server; merged:
-   * its scheme's main, or for a feeder its build's branch), 'unshipped' once it was dismissed with its work in neither, else 'wait'. Work
+   * its scheme's main, or for a feeder its build's branch), 'unshipped' once it was dismissed with its work in neither and no ship of it under way (#2912), else 'wait'. Work
    * means commits it made (since the chain was set, if its tip was on main then), or anything at all once
    * it is dismissed: a dismissed minion that never committed counts as done. A scheme whose
    * code this server doesn't run can't be live, so there live means merged.
@@ -614,6 +616,7 @@ export class LiveWaiters {
     const leader = this.store.getTicket(c.after);
     if (!leader) return 'unshipped';
     const closed = leader.status === 'closed';
+    const shipping = closed && this.shipping(c.after); // before git is read: a ship that ends meanwhile is judged by the next check
     const b = await this.tip(c.after);
     if (!b) return closed ? 'go' : 'wait'; // no repo: dismissed is all there is to wait for
     if (!closed && !(await this.committed(b.repo, b.branch, c.base ? (c.since ?? Infinity) : 0))) return 'wait';
@@ -624,7 +627,7 @@ export class LiveWaiters {
       // A build's own minion is no feeder: its work being on build/<n> says nothing about the build reaching main.
       const ref = leader.build && !this.isBuildOwner(leader) ? await buildRefOf(b.repo, leader.build) : null;
       if (ref && (await within(b.repo, ref, b.tip))) return c.when === 'merged' || !(await runs(b.repo, this.head)) ? 'go' : 'wait';
-      return closed ? 'unshipped' : 'wait';
+      return closed && !shipping ? 'unshipped' : 'wait';
     }
     if (c.when === 'merged' || !(await runs(b.repo, this.head))) return 'go';
     return (await this.live({ ticket: c.ticket, commit: landed, reason: '', since: null })) ? 'go' : 'wait';

@@ -1453,6 +1453,7 @@ runner.outboxWaits = (t) =>
       .filter((w) => w.ticket === id)
       .map((w) => ({ kind: 'runners_back', chip: '⇢ CI', what: w.reason, set_by: `minion:${id}`, since: null })),
   ]);
+waiters.shipping = (id) => landings.hasHandoff(id);
 // Its leader was dismissed without shipping: it stays parked, and people and the Taskmaster hear once.
 waiters.hold = (c, why) => {
   const t = store.getTicket(c.ticket);
@@ -2475,7 +2476,13 @@ const landHandoffs = new LandHandoffs({
 // land sends its row before the hand-off is marked settled.
 const serverWork = serverWorkWatch(
   () => landings.handoffs(),
-  (id) => runner.broadcastTicket(id),
+  (id) => {
+    runner.broadcastTicket(id);
+    // A dismissed minion's ship ended: what is chained on it starts, or is held (#2912).
+    if (store.getTicket(id)?.status !== 'closed' || landings.hasHandoff(id)) return;
+    waiters.prs.forget?.();
+    void waiters.check().catch((err) => console.error("Checking waiters after a dismissed minion's ship failed:", err));
+  },
 );
 // A turn's start asks fresh: one stat on that minion's own folder, not the list.
 runner.serverWork = (id, fresh) => (fresh ? (landings.hasHandoff(id) ? { kind: 'land' as const } : null) : (serverWork.of(id) ?? minionJobs.work(id)));
@@ -2487,7 +2494,7 @@ const shipTrail = new ShipTrail({
 });
 // Two seconds at most: a slow disk under one scheme's line must not hold up every scheme's ship reports.
 const trailPoll = () => Promise.race([shipTrail.poll().catch((err) => console.error(`[ship trail] ${thrown(err).message}`)), sleep(2000, undefined, { ref: false })]);
-if (!BOOT_CHECK && !PREVIEW) every('land hand-offs', 5_000, async () => (serverWork.sync(), await trailPoll(), await landHandoffs.poll(), serverWork.sync()));
+if (!BOOT_CHECK && !PREVIEW) every('land hand-offs', 5_000, async () => (await landings.pending(), serverWork.sync(), await trailPoll(), await landHandoffs.poll(), serverWork.sync()));
 // Was a blocking scan at each start, before the listen (#1463).
 if (!BOOT_CHECK && !PREVIEW) every('pool jobs prune', 24 * 3600_000, () => store.poolPrune(Date.now() - RUNNER_POOL.keepMs, RUNNER_POOL.measure.runs), 15 * 60_000);
 if (!BOOT_CHECK && !PREVIEW) every('landings prune', 24 * 3600_000, () => landings.prune(), 10 * 60_000);

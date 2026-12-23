@@ -318,14 +318,16 @@ const MAX_OWED = 3;
  * @param {CloudJob} job @param {string} branch @returns {Promise<{ result: CloudResult | null, keep: boolean }>}
  */
 async function lateResult(job, branch) {
+  /** Set once the branch is seen on GitHub: only then is there an answer to speak of. */
+  let sha = null;
   try {
-    const sha = await remoteSha(job, branch).catch(unfetched);
+    sha = await remoteSha(job, branch).catch(unfetched);
     if (!sha || sha === job.sha) return { result: null, keep: !sha };
     return { result: await fetchResult(job, sha, branch), keep: false };
   } catch (err) {
     // Anything but a failed download is wrong with the result itself, which another try won't change.
     const keep = !!(/** @type {{ unfetched?: boolean }} */ (err).unfetched);
-    if (keep) say(`Its answer to an earlier message is on \`${branch}\` on GitHub but couldn't be downloaded; the next message tries again.\n\n${/** @type {Error} */ (err).message}`);
+    if (keep && sha) say(`Its answer to an earlier message is on \`${branch}\` on GitHub but couldn't be downloaded; the next message tries again.\n\n${/** @type {Error} */ (err).message}`);
     return { result: null, keep };
   }
 }
@@ -447,7 +449,7 @@ export async function cloudTurn(job) {
       if (!late.keep) owed = owed.filter((b) => b !== branch);
     }
     // This turn's branch, said before the send: a timeout or a Stop during it still leaves a later turn its late look.
-    owed = [...owed, job.branch].slice(-MAX_OWED);
+    owed = [...owed.slice(-MAX_OWED), job.branch];
     keep();
     const out = await run(job.claude, ['-p', job.text, '--cloud', session, ...sized, '--disallowedTools', 'AskUserQuestion', '--output-format', 'json'], { cwd: job.cwd, timeout: job.sendMs }).catch((err) => err);
     // No answer in time: it may have the message, so the session is kept and nothing runs twice.

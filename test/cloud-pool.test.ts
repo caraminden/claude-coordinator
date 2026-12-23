@@ -125,6 +125,11 @@ test('each turn of a session gets a branch of its own, and names the last one so
   assert.deepEqual(next.owed, [first.branch]);
   assert.equal(next.session, 'session_01abcdefgh');
   assert.match(next.text, new RegExp(`HEAD:refs/heads/${next.branch}`));
+  // Branches still unanswered are kept as the driver says them, only result branches, and by an event that says nothing of them.
+  const session = 'session_01abcdefgh';
+  pool.heard(5, 2, 1, { session, branch: next.branch, owed: [first.branch, next.branch, 'main'] }, NOW);
+  pool.heard(5, 2, 1, { session, branch: next.branch }, NOW);
+  assert.deepEqual(pool.job(t, [{ author: 'Josh', text: 'B' }], 'claude', null, NOW + 90_000).owed, [first.branch, next.branch]);
   const sized = pool.job(t, [{ author: 'Josh', text: 'B' }], 'claude', null, NOW, { model: 'opus', effort: 'high' });
   assert.deepEqual([sized.model, sized.effort, sized.cost, first.cost], ['opus', 'high', CLOUD.costUsd.followUp, CLOUD.costUsd.start]);
 });

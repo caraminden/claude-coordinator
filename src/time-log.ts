@@ -2,7 +2,6 @@
 // no model. `timeLog(store, ticket)` is the one reader, for the ribbon behind the progress line and for views over many
 // minions. Nothing is guessed as fact: a stretch no event explains carries `guess`, and a minion from before a record
 // existed has its gaps marked. Rules: the shared folder's specs/minion-time-log/minion-time-log.md.
-import { sentNote } from '../public/chattext.js';
 import { applyEvent, createProgress } from '../public/progress.js';
 import type { EventRow } from './db-rows.ts';
 import type { Store } from './db.ts';
@@ -116,10 +115,13 @@ const WAITS = /\bcitadel-wait\b|\bgh run watch\b|\btail --pid\b|\bsleep \d{2,}|\
 const CUT_OFF = /Exit code (?:124|143)\b|Command timed out after/;
 const OVERLOADED = /\b529\b|[Oo]verloaded/;
 
+// The server's copy of public/chattext.js's sentNote: that file builds a date formatter as it loads, which the server may not.
+const SENT = /^(?:(?:Sent(?: the message to)?|Left held mail for|Held by the loop guard: the message to) the Taskmaster|(?:Sent|Left held mail for|Unsealed and sent to|Left for) #\d)/;
+
 /** What a note's text says of the minion's time, or null. */
 function noteTag(text: string): { tag: MarkTag; text?: string } | null {
   // A sent message's words are the minion's, not the server's news about it (#2895 keeps them whole).
-  if (sentNote(text)) return null;
+  if (SENT.test(text)) return null;
   const hold = /held until #(\d+)/.exec(text);
   if (hold) return { tag: 'hold', text: hold[1] };
   if (/unsealed (it|this)|so this minion started/.test(text)) return { tag: 'started' };

@@ -2,7 +2,7 @@
 import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import type { Server } from 'node:http';
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer } from 'node:net';
-import { chmodSync, closeSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -361,20 +361,24 @@ export type Booted = {
  * caller's to delete) and sign in as `name`. Turns can't run (CLAUDE_BIN is /bin/false) unless `env`
  * says otherwise; `env` entries override the defaults, and an undefined one removes it.
  */
+/** Where `repo`'s compile cache goes (compileCache below), or null outside a git checkout. */
+export function compileCacheFor(repo: string): string | null {
+  if (lstatSync(join(repo, 'node_modules'), { throwIfNoEntry: false })?.isSymbolicLink()) return join(repo, 'node_modules', '.compile-cache');
+  try {
+    return resolve(repo, execFileSync('git', ['-C', repo, 'rev-parse', '--git-path', 'compile-cache'], { encoding: 'utf8', timeout: 10_000 }).trim());
+  } catch {
+    return null;
+  }
+}
 let compileCacheDir: string | null | undefined;
 /**
  * NODE_COMPILE_CACHE for booted servers: `<git dir>/compile-cache`, or nothing outside a git checkout. Portable, so Node keys
  * each entry by the file's path from the cache folder, not its full path: a copy of the checkout laid out the same way from a
- * link to the cache boots warm too (mirroredCopy).
+ * link to the cache boots warm too (mirroredCopy). A throwaway worktree (a ship's smoke check) goes with its git dir, so its
+ * cache is in the packages tools/test-deps.sh links it to: they stay, at the same path from any worktree's files (#2917).
  */
 export function compileCache(): { NODE_COMPILE_CACHE?: string; NODE_COMPILE_CACHE_PORTABLE?: string } {
-  if (compileCacheDir === undefined) {
-    try {
-      compileCacheDir = resolve(REPO, execFileSync('git', ['-C', REPO, 'rev-parse', '--git-path', 'compile-cache'], { encoding: 'utf8', timeout: 10_000 }).trim());
-    } catch {
-      compileCacheDir = null;
-    }
-  }
+  if (compileCacheDir === undefined) compileCacheDir = compileCacheFor(REPO);
   return compileCacheDir ? { NODE_COMPILE_CACHE: compileCacheDir, NODE_COMPILE_CACHE_PORTABLE: '1' } : {};
 }
 
@@ -463,7 +467,7 @@ export async function bootServer(opts: { env?: NodeJS.ProcessEnv; root?: string;
       CITADEL_TEST_SETTLED: '1',
       // Node's compile cache for the server's modules (#1518): a cold boot type-strips and compiles the whole app, about
       // 4 s of CPU, which a loaded box stretched past listeningPort's 20 s (access-matrix's smoke flake). In this checkout's
-      // own git dir, so a land's smoke boots warm from the minion's own runs, yet it adds no ignored files to the checkout
+      // own git dir (a throwaway worktree's: compileCacheFor), so it adds no ignored files to the checkout
       // (checkoutMountsAsync won't mount one with over 50) and goes when the worktree does; Node rechecks each file's content.
       ...compileCache(),
       ...opts.env,

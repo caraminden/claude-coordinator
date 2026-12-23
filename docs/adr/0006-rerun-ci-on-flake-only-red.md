@@ -97,3 +97,16 @@ were supposed to keep their spot not?" The Taskmaster's brief: keep its place, r
   to its minion as before. A real failure or a touched file on the second red refuses at once, as before.
 - The ship keeps its queue ticket, so a person's placement in the ship line stays. The shipped line says
   `Kept its place in line after N reds of flakes only.`, and each keep writes a `flake keep` retro log line.
+
+## Amendment, 2026-12-23: a flaky test the ship itself changed refuses before CI's full suite (#2896)
+
+On 2026-12-22, #2835 shipped a flaky `test/turn-setup.test.ts` it had changed: the smoke check saw it fail and pass
+alone, and in the burn-in its lone copy failed and its ten copies ran out of time. #2842 paid for it 15 minutes later.
+
+- Smoke: a file that failed, then passed alone, refuses the ship when its branch changed it. Any other still rides.
+- Burn-in: a changed file whose lone copy, run before the ten, failed is refused whatever the ten then say. More time
+  for the ten was the other way; refusing needs none, and with nothing beside the lone copy load doesn't explain it: in
+  200 CI runs up to 2026-12-23, two of 746 lone copies failed, both truly. A file that reads `BURN_IN_INNER` has no lone copy.
+- The full suite is as above: a red there on a file the ship changed, passing alone, gets the one fresh run.
+- The kit's `templates/land.sh` is unchanged: its smoke check is a scheme's own `SMOKE_CMD`, with no rerun of a failed
+  file alone, and it has no burn-in, so neither path is there.

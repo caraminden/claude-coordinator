@@ -168,11 +168,28 @@ test("reads citadel-test's output, which names only failures (#1724)", () => {
 });
 
 test('a reported name goes to the built case it came from, or to none (#2886)', () => {
-  const owner = builtOwner(["test('off: always', f);", 'test(`off: ${n}`, f);', 'test(`off: ${n} twice`, f);', 'test(`list [${f({ a: 1 })}] (x)`, f);', 'test(`${a} > ${b}`, f);', 'test(`cost \\${n}`, f);', "test('says ${n}', f);", 'test(`cut ${a ? `b` : c}`, f);'].join('\n'));
+  const owner = builtOwner(
+    [
+      "test('off: always', f);",
+      "test('off: slow [x]', f);",
+      'test(`${a} ties`, f);',
+      'test(`${b} ties`, f);',
+      'test(`off: ${n}`, f);',
+      'test(`off: ${n}`, f);',
+      'test(`off: ${n} twice`, f);',
+      'test(`list [${f({ a: 1 })}] (x)`, f);',
+      'test(`${a} > ${b}`, f);',
+      'test(`cost \\${n}`, f);',
+      "test('says ${n}', f);",
+      'test(`cut ${a ? `b` : c}`, f);',
+    ].join('\n'),
+  );
   assert.equal(owner('off: paused'), 'off: ${n}');
   assert.equal(owner('menus > off: paused'), 'off: ${n}', "vitest's suite comes first");
   assert.equal(owner('off: paused twice'), 'off: ${n} twice', 'the template with more fixed text');
   assert.equal(owner('off: always'), null, 'the literal case owns it');
+  assert.equal(owner('off: slow [x]'), null, 'a literal name that ends in brackets');
+  assert.equal(owner('it ties'), null, 'two templates it could come from: not guessed');
   assert.equal(owner('list [3] (x)'), 'list [${f({ a: 1 })}] (x)');
   for (const none of ['turned off: paused', 'a > b', 'cost 3', 'says 3', 'cut b']) assert.equal(owner(none), null, none);
 });

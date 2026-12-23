@@ -187,7 +187,7 @@ function fixedParts(raw: string): string[] | null {
 
 /**
  * Which case with a built name (test(`off: ${n}`, …)) a reported name belongs to: a literal case that matches keeps it,
- * then the template with the most fixed text. A template with no letter or digit of its own would match nearly any name: none.
+ * then the template with the most fixed text (a tie is nobody's). A template with no letter or digit of its own would match nearly any name: none.
  */
 export function builtOwner(head: string): (reported: string) => string | null {
   const literals: string[] = [];
@@ -202,7 +202,12 @@ export function builtOwner(head: string): (reported: string) => string | null {
     }
   }
   built.sort((a, b) => b.fixed - a.fixed);
-  return (reported) => (literals.some((l) => matches(reported, l)) ? null : (built.find((b) => b.re.test(reported))?.name ?? null));
+  return (reported) => {
+    // matches() drops a trailing [...], which a literal name may really have.
+    if (literals.some((l) => matches(reported, l) || reported === l || reported.endsWith(` > ${l}`))) return null;
+    const [first, ...rest] = built.filter((b) => b.re.test(reported));
+    return !first || rest.some((b) => b.fixed === first.fixed && b.name !== first.name) ? null : first.name;
+  };
 }
 
 /** The line of a failed run that says why: a load or build error before any generic one. */

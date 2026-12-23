@@ -16,7 +16,7 @@ import { landArgs, landConflict, landPhase, type Handoff } from './land.ts';
 import { pacificStamp } from './pacific.ts';
 import { reviewRefusal } from './review-gate.ts';
 import type { ChangeBy } from './db/wait-records.ts';
-import { asksAnyway, AUTO_LINE, shipHold, type Hold } from './ship-hold.ts';
+import { asksAnyway, AUTO_LINE, shipHold, shipsByItself, type Hold } from './ship-hold.ts';
 import { holdsLane, pipelineChanges, sharedPipelineFiles, SHIP_LANE } from './ship-lane.ts';
 import { defaultBranch } from './release-targets.ts';
 import { parseLearned, touchedFiles } from './ship-lessons.ts';
@@ -290,7 +290,8 @@ const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket'
 async function needsNoGo(app: App, ticket: Ticket, args: Record<string, unknown>): Promise<boolean> {
   const { reviews } = app.store;
   const project = app.store.getProject(ticket.project_id);
-  if (project?.go_from !== 'auto' || args.risk !== 'high' || offSkills(project).includes('self-review')) return false;
+  // A scheme that has changes tried first has a card of its own to ask.
+  if (!project || !shipsByItself(project) || project.try_first !== 'never' || args.risk !== 'high') return false;
   if (!reviews.labelGiver(project.id) || reviews.holds(project.id, ticket.id).length) return false;
   return !(await asksAnyway(app, ticket, args.risk_kind));
 }
@@ -317,7 +318,7 @@ export async function prepareHandoff(app: App, ticket: Ticket, raw: unknown, que
   }
   if (await needsNoGo(app, ticket, args))
     throw bad(
-      "this change needs no person's go: high risk ships by itself in this scheme, and nothing here is of a kind that always asks. Call hand_off_land with these same arguments instead, whatever your brief says of high risk. Only when a person asked to see or try this change first, or the scheme has it tried first: post the card without hand_off, saying so",
+      "this change needs no person's go: high risk ships by itself in this scheme, and nothing here is of a kind that always asks. Call hand_off_land with these same arguments instead, whatever your brief says of high risk. Only when a person asked to see or try this change first: post the card without hand_off, saying so",
     );
   return { args, head };
 }

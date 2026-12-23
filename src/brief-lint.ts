@@ -39,11 +39,12 @@ export function briefWarning(text: string): string | null {
 }
 
 /** A brief's own line that stops a ship for a person's go. */
-const STOPS = /\bstops?\b[^.\n]{0,60}(?:\bbefore\b[^.\n]{0,20}\bship|\bship card\b|\bgo\b)|\bask\w*\b[^.\n]{0,80}(?:\bship card\b|\bbefore\b[^.\n]{0,20}\bship)|\b(?:needs?|waits?|only)\b[^.\n]{0,40}(?:\bship card\b|\b(?:member|person|Cara)'s go\b)/i;
-/** "don't stop before shipping", "no ship card". */
-const NOT_STOPS = /\b(?:don't|do not|doesn't|never|no|without)\s+(?:\w+\s+){0,2}(?:stop|ask|wait|need|ship card)/i;
+const STOPS = /\bstops?\b[^.\n]{0,60}(?:\bbefore\b[^.\n]{0,20}\bship|\bship card\b|(?:'s|\bfor a) go\b)|\bask\w*\b[^.\n]{0,80}(?:\bship card\b|\bbefore\b[^.\n]{0,20}\bship)|\b(?:needs?|waits?|only)\b[^.\n]{0,40}(?:\bship card\b|\b(?:member|person|Cara)'s go\b)/i;
+/** "don't stop before shipping", "no ship card": the rest of that sentence, dropped before STOPS looks. */
+const NOT_STOPS = /\b(?:don't|do not|doesn't|never|no|without)\s+(?:\w+\s+){0,2}(?:stop|ask|wait|need|ship card)[^.\n]*/gi;
 /** A kind of change that always asks (src/risk-kinds.ts), or a file of one, as briefs write it. */
-const ASKING_KIND = /\bsaved data\b|\bdelet|\bmigrat|\boverwrit|\bpipeline\b|\bland\.sh\b|\btools\/land|\bdeploy|\brestart|\bship (?:script|code|path)|\bsign-?in\b|\blog-?ins?\b|\bauth\b|\bwho (?:sees|can see)\b|\baccess\.ts\b|\btripwire|\bguards?\b|\bsafety check|\brisk_kind\b/i;
+const ASKING_KIND =
+  /\bsaved data\b|\bdelet|\bmigrat|\boverwrit|\bpipeline\b|\bland\.sh\b|\btools\/land|\bdeploy|\brestart|\bship (?:script|code|path)|\bsign-?in\b|\blog-?ins?\b|\bauth\b|\bwho (?:sees|can see)\b|\b(?:access|boot-check)\.ts\b|\bturnPerson\b|\bscheme-setup\b|\btripwire|\bguards?\b|\bsafety check|\brisk_kind\b/i;
 /** A person asking to see it before it ships, in their quoted words. */
 const WISH = /\b(?:see|look|try|show|ask|check|preview|review)\b.*\b(?:first|before)\b|\bbefore\b.*\b(?:ships?|shipping|live)\b/i;
 const QUOTED = /"[^"\n]*"|“[^”\n]*”|^\s*>.*$/gm;
@@ -58,7 +59,7 @@ export function shipGoWarning(text: string): string | null {
   if (!/\bhigh[\s-]risk\b|\brisk:?\s+high\b/i.test(own) || (text.match(QUOTED) ?? []).some((q) => WISH.test(q))) return null;
   // A paragraph or a list item at a time: the kind is named beside the stop, not somewhere else in the brief.
   const parts = own.split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)/);
-  if (!parts.some((p) => STOPS.test(p) && !NOT_STOPS.test(p) && !ASKING_KIND.test(p))) return null;
+  if (!parts.some((p) => STOPS.test(p.replace(NOT_STOPS, '')) && !ASKING_KIND.test(p))) return null;
   return 'Ship check (citadel:briefing): it tells the minion to stop and ask before a high-risk ship, but here high risk ships by itself unless it is one of the kinds that always ask, and this names none. The minion was still created: tell it with message_ticket to follow the shipping line in its prompt, or name the kind, or quote the person who asked to see it first.';
 }
 

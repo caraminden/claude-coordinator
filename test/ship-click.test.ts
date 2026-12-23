@@ -407,6 +407,8 @@ test('a ship card nobody needs to answer is refused, and one that waits for a pe
   const held = await minion({ project: auto });
   store.reviews.recordRun(auto, 'look', { ticketId: held.id, minion: '#1', round: 1, verdict: 'fail' });
   await posts(held, other, 'a blocking reviewer holds it');
-  store.setProjectSettings(auto, { go_from: 'high' } as never);
+  store.setProjectSettings(auto, { try_first: 'features' } as never);
+  await posts(await minion({ project: auto }), other, 'a scheme that has changes tried first');
+  store.setProjectSettings(auto, { go_from: 'high', try_first: 'never' } as never);
   await posts(await minion({ project: auto }), other, 'a scheme that asks on high risk');
 });

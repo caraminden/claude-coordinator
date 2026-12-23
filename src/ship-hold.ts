@@ -5,7 +5,7 @@
 // main are in trouble its high-risk ships wait, armed (src/armed-handoff.ts, when 'healthy'), and go by themselves after.
 import { ALWAYS_ASKS } from '../public/shipping.js';
 import type { RedMark } from './ci-problems.ts';
-import type { Store, Ticket } from './db.ts';
+import type { Project, Store, Ticket } from './db.ts';
 import { ciReadKey, SWITCHED_KEY } from './db-keys.ts';
 import { gitOut } from './git.ts';
 import type { App } from './http.ts';
@@ -15,6 +15,7 @@ import { pacificClock, pacificDay, pacificStamp } from './pacific.ts';
 import { defaultBranch } from './release-targets.ts';
 import { RISK_KINDS } from './risk-kinds.ts';
 import { inPaths, pipelinePaths } from './ship-lane.ts';
+import { offSkills } from './skills.ts';
 import { ownRestartFailed, type RedFix, restartFailed } from './urgent-fixes.ts';
 
 const MIN = 60_000;
@@ -228,6 +229,9 @@ export function riskFiles(claudeMd: string): string[] {
 
 /** How changes ship, in every scheme the kit set up; one with a tools/pipeline-files.txt lists the rest. */
 const SHIP_FILES = ['tools/land.sh', 'tools/land.local.sh', 'tools/land/', 'tools/deploy.sh', 'tools/guard.sh', '.githooks/'];
+
+/** Whether the scheme's high-risk changes ship with nobody asked: `auto`, through Citadel, with the self-review that labels them (as shippingLine in prompts.ts). */
+export const shipsByItself = (p: Project): boolean => p.go_from === 'auto' && p.ship_path === 'citadel' && !offSkills(p).includes('self-review');
 
 /** Why this high-risk change waits for a person's go whatever the scheme's health, or null when it may ship by itself. */
 export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promise<string | null> {

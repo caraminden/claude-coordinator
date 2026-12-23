@@ -112,6 +112,8 @@ export interface Chain {
   since?: number;
   /** People were told the followed minion was dismissed without shipping; kept, in case it ships after all. */
   held?: boolean;
+  /** The check found its leader's work in (not Start now before then): its brief points at the leader's last reply (leaderLine). */
+  met?: boolean;
   /** Its outbox row (a `chain` delivery), once chains live there: a start of it finishes that row (LiveWaiters.done). */
   id?: number;
 }
@@ -374,6 +376,7 @@ export class LiveWaiters {
     base: r.when_arg.base ?? null,
     ...(r.when_arg.since != null ? { since: r.when_arg.since } : {}),
     ...(r.payload.told ? { held: true } : {}),
+    ...(r.payload.why != null ? { met: true } : {}), // only the check's meet() writes `why`
     id: r.id,
   });
 
@@ -756,7 +759,7 @@ export class LiveWaiters {
     this.store.setSetting(CHAINS, keep);
     const n = (id: number) => `#${this.store.getTicket(id)?.number ?? id}`;
     for (const c of go) this.starting.add(c.ticket);
-    for (const c of go) this.start(c, `${n(c.after)}'s work ${this.chainIsOf(c)}`);
+    for (const c of go) this.start({ ...c, met: true }, `${n(c.after)}'s work ${this.chainIsOf(c)}`);
     for (const c of hold) this.hold(c, `${n(c.after)} was dismissed without its work shipping`);
     return go.length;
   }
@@ -1139,7 +1142,7 @@ export async function startChained(c: Chain, why: string, { store, runner, waite
       if (!waiters.release(c.ticket)) return; // dismissed meanwhile
       try {
         runner.emit(c.ticket, 'note', { text: `${why}, so this minion started.` });
-        runner.send(c.ticket, c.from, c.message, [], { brief: true });
+        runner.send(c.ticket, c.from, `${c.message}${leaderLine(c, store)}`, [], { brief: true });
       } catch (err) {
         waiters.chain(c); // held again: the next check, or Start now, tries again
         failed = { err };
@@ -1166,7 +1169,14 @@ export async function chainedStep(c: Chain, why: string, { store, runner }: { st
   if (store.getTicket(c.ticket)?.status === 'closed') return null; // dismissed meanwhile
   runner.emit(c.ticket, 'note', { text: `${why}, so this minion started.` });
   const tail = repeat ? `\n\n(The server restarted while sending this, so it may repeat delivery #${c.id}.)` : '';
-  return runner.send(c.ticket, c.from, `${c.message}${tail}`, [], { brief: true }).event.id;
+  return runner.send(c.ticket, c.from, `${c.message}${leaderLine(c, store)}${tail}`, [], { brief: true }).event.id;
+}
+
+/** A chained brief's last line: read what the leader left (#2890). Nothing for a leader read_minion can't read: another scheme's, or a Taskmaster. */
+function leaderLine(c: Chain, store: Store): string {
+  const leader = c.met ? store.getTicket(c.after) : undefined;
+  if (!leader || leader.kind === 'coordinator' || leader.project_id !== store.getTicket(c.ticket)?.project_id) return '';
+  return `\n\n#${leader.number} went first. Read its last reply (read_minion ${leader.number}) for anything it noticed or left to you.`;
 }
 
 // wake_at (#722): a minion or Taskmaster asks to be messaged, in its own chat, at a time. The list is in the settings

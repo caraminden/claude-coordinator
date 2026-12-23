@@ -54,6 +54,7 @@ const minion = () => {
   store.updateTicket(t.id, { status: 'idle' });
   return { id: t.id, branch, dir, number: store.getTicket(t.id)!.number };
 };
+const readLine = (n: number | null) => `\n\n#${n} went first. Read its last reply (read_minion ${n}) for anything it noticed or left to you.`;
 const T0 = Date.UTC(2026, 10, 21, 20, 0);
 let boxes: Outbox[] = [];
 afterEach(() => {
@@ -118,8 +119,8 @@ test("a chain is a row: met once the leader's work is in, and the outbox starts 
   await s.outbox.poke({ type: 'tick' });
   assert.deepEqual(
     s.r.sent.map((x) => [x.id, x.text, x.brief]),
-    [[follower.id, 'build part two', true]],
-    'the brief, plain, once',
+    [[follower.id, `build part two${readLine(leader.number)}`, true]],
+    'the brief, pointing at its leader, once',
   );
   assert.deepEqual(
     s.r.notes.map((x) => x.text),
@@ -150,7 +151,7 @@ test('a kill after sending starts the follower once, with the possible-repeat li
   await s2.outbox.boot();
   assert.deepEqual(
     s2.r.sent.map((x) => [x.id, x.text, x.brief]),
-    [[follower.id, `build part two\n\n(The server restarted while sending this, so it may repeat delivery #${row.id}.)`, true]],
+    [[follower.id, `build part two${readLine(leader.number)}\n\n(The server restarted while sending this, so it may repeat delivery #${row.id}.)`, true]],
   );
   assert.deepEqual(
     s2.r.notes.map((x) => x.text),
@@ -213,7 +214,7 @@ test('a held chain stays held across a restart, told once, and starts if the wor
   await s2.outbox.poke({ type: 'tick' });
   assert.deepEqual(
     s2.r.sent.map((x) => [x.id, x.text]),
-    [[follower.id, 'build part two']],
+    [[follower.id, `build part two${readLine(leader.number)}`]],
   );
 });
 
@@ -259,6 +260,26 @@ test('the old chained-minions key moves into the table in one go, held flags and
   await s.outbox.poke({ type: 'tick' });
   assert.equal(store.getSetting('chained-minions'), null);
   assert.equal(rows(followers[0].id).length, 1);
+});
+
+test("a leader in another scheme gets no line: read_minion can't read it from there", async () => {
+  const s = server();
+  await s.outbox.boot();
+  const elsewhere = store.createProject('Other', null);
+  store.setProjectRepoDir(elsewhere.id, repo);
+  const home = project;
+  project = elsewhere;
+  const leader = minion();
+  project = home;
+  const follower = await chain(s.waiters, leader.id);
+  work(leader.branch);
+  merge(leader.branch);
+  assert.equal(await s.waiters.check(), 1);
+  await s.outbox.poke({ type: 'tick' });
+  assert.deepEqual(
+    s.r.sent.map((x) => x.text),
+    ['build part two'],
+  );
 });
 
 test('Start now takes the row: the brief goes once, a check meanwhile leaves it, and a failed send puts it back', async () => {

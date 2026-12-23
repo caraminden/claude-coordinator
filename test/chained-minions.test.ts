@@ -734,7 +734,7 @@ test("through the server: start_after parks the minion with its brief held; the 
       throw new Error(`The chained minion never started: ${JSON.stringify({ leader: await row(leader.id), next: await row(next.data.id), said: await said(next.data.id) })}`);
     }
   }
-  assert.deepEqual(await said(next.data.id), ['note for later', 'brief for Next']);
+  assert.deepEqual(await said(next.data.id), ['note for later', `brief for Next\n\n#${leader.number} went first. Read its last reply (read_minion ${leader.number}) for anything it noticed or left to you.`]);
   assert.deepEqual(await briefs(next.data.id), [false, true]);
 
   // #718 (Cara, 2026-11-14: "Parked minions should not wake on being sent a message"): writing to a chained

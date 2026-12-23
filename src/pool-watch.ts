@@ -10,7 +10,7 @@
 //     pair holds from its row's `at` to the job's next row, or to its start in pool_jobs.
 // Pure but for PoolWatch, which reads the store.
 import type { ToolId } from './ci-tools.ts';
-import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, PROFILE, parseTrace, type Profile, profileOf, riskAt, runningAs, SHORT, type ShortRun, shortProfile, type Step, windowsFactor } from './job-profile.ts';
+import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, linuxMem, PROFILE, parseTrace, type Profile, profileOf, riskAt, runningAs, SHORT, type ShortRun, shortProfile, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
 import { fitPlaceOf, guestsOf, osOfRunner, vmsOf } from './pool-fit.ts';
 import { lowDisk, needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
@@ -61,11 +61,12 @@ export const kindOf = (repo: string, name: string, os: Os) => `${repo.toLowerCas
 
 /**
  * Each kind's profile from its traces (newest first), a Windows run's steps times the correction of the PC it ran on. A run on
- * no pool runner (no OS known) counts for none. A PC with PROFILE.ownRuns of a kind's traces or more also gets the kind from
+ * no pool runner (no OS known) counts for none. A Linux run's memory from before #2905 is brought down to what was held (linuxMem). A PC with PROFILE.ownRuns of a kind's traces or more also gets the kind from
  * those alone (Profile.on, #2671): the pool-wide one is its last PROFILE.runs traces on any PC. A kind with no trace gets
  * one from its last runs when they were all short (`ended`, newest first; shortProfile, #2819).
  */
 export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, number>, ended: readonly ShortRow[] = []): Map<string, Profile> {
+  const memOf = (os: Os, s: Step) => (os === 'linux' ? linuxMem(s) : s[1]);
   const factor = (os: Os, on: number | null) => (os === 'windows' && on !== null ? (kwin.get(on) ?? 1) : 1);
   const by = new Map<string, { on: number | null; at: number; t: Step[] }[]>();
   for (const r of rows) {
@@ -74,7 +75,7 @@ export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, 
     if (!t || !os) continue;
     const k = factor(os, r.ran_on);
     const key = kindOf(r.repo, r.name, os);
-    (by.get(key) ?? by.set(key, []).get(key)!).push({ on: r.ran_on, at: r.ended_at ?? 0, t: t.map(([th, mem]) => [th * k, mem]) });
+    (by.get(key) ?? by.set(key, []).get(key)!).push({ on: r.ran_on, at: r.ended_at ?? 0, t: t.map((s) => [s[0] * k, memOf(os, s)]) });
   }
   const out = new Map<string, Profile>();
   for (const [k, ts] of by) {
@@ -95,8 +96,8 @@ export function profilesOf(rows: readonly TraceRow[], kwin: ReadonlyMap<number, 
     const os = osOfRunner(r.runner);
     const key = os && kindOf(r.repo, r.name, os);
     if (!key || out.has(key)) continue;
-    const read = parseTrace(r.trace)?.[0] ?? (r.cores === null ? null : [r.cores, r.mem_gb]);
-    (untraced.get(key) ?? untraced.set(key, []).get(key)!).push({ ms: r.ended_at - r.started_at, read: read ? [read[0] * factor(os, r.ran_on), read[1]] : null });
+    const read: Step | null = parseTrace(r.trace)?.[0] ?? (r.cores === null ? null : [r.cores, r.mem_gb]);
+    (untraced.get(key) ?? untraced.set(key, []).get(key)!).push({ ms: r.ended_at - r.started_at, read: read ? [read[0] * factor(os, r.ran_on), memOf(os, read)] : null });
   }
   for (const [k, runs] of untraced) {
     const p = shortProfile(runs);

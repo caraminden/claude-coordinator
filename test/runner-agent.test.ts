@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { type PathLike, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { type PathLike, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -403,6 +403,32 @@ test("linuxProcs reads the time of a process's reaped children", () => {
   // fields after the command: state ppid ... utime(14) stime(15) cutime(16) cstime(17)
   writeFileSync(join(dir, '77', 'stat'), '77 (a b) S 5 0 0 0 0 0 0 0 0 0 100 50 300 100 ' + '0 '.repeat(10) + '\n');
   assert.equal(linuxProcs(dir)[0].reaped, 4);
+});
+
+test('memory that several processes of a Linux runner share counts once, and a process whose share cannot be read counts whole (#2905)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'proc-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true })); // timing-ok: own temp dir
+  const GB = 1024 ** 3;
+  const add = (pid: number, ppid: number, exe: string, pssKb: number | null) => {
+    mkdirSync(join(dir, String(pid)));
+    // 2 GB resident each (field 24, in 4 KB pages).
+    writeFileSync(join(dir, String(pid), 'stat'), `${pid} (node) S ${ppid} ${'0 '.repeat(19)}${(2 * GB) / 4096}\n`);
+    symlinkSync(exe, join(dir, String(pid), 'exe'));
+    if (pssKb !== null) writeFileSync(join(dir, String(pid), 'smaps_rollup'), `5604595be000-7ffef2068000 ---p 00000000 00:00 0  [rollup]\nRss:             2097152 kB\nPss:             ${pssKb} kB\nPss_Anon:             1 kB\n`);
+  };
+  // Four processes of 2 GB, 1.5 GB of it one block all four map: 4 x 0.5 + 1.5 = 3.5 GB held, where their RSS adds up to 8.
+  const each = (0.5 + 1.5 / 4) * 1024 ** 2;
+  add(10, 1, '/opt/actions-runner-citadel/bin/Runner.Listener', each);
+  for (const pid of [11, 12, 13]) add(pid, 10, '/usr/bin/node', each);
+  assert.deepEqual(runnerUse(linuxProcs(dir), null).runners, [{ dir: '/opt/actions-runner-citadel', cpu: null, mem: 3.5 * GB, pss: true }]);
+  // One that ended since the list was made holds nothing, and the sum is still exact.
+  add(15, 10, '/usr/bin/node', each);
+  const listed = linuxProcs(dir);
+  rmSync(join(dir, '15'), { recursive: true }); // timing-ok: own temp dir
+  assert.deepEqual(runnerUse(listed, null).runners, [{ dir: '/opt/actions-runner-citadel', cpu: null, mem: 3.5 * GB, pss: true }]);
+  // One more that can't be read: its whole 2 GB, and the sum isn't called exact.
+  add(14, 10, '/usr/bin/node', null);
+  assert.deepEqual(runnerUse(linuxProcs(dir), null).runners, [{ dir: '/opt/actions-runner-citadel', cpu: null, mem: 5.5 * GB }]);
 });
 
 test("a sample: nothing on the first look, then percentages of the whole PC, named from each runner's .runner file", async () => {

@@ -32,6 +32,13 @@ export const PROFILE = {
   quiet: 0.5,
   /** Every Windows slot read about 0 before Nov 30 00:00 PST (spec section 4): no older Windows reading counts. */
   winFrom: Date.UTC(2026, 10, 30, 8, 0),
+  /**
+   * A Linux memory reading from before #2905 (a Step with no mark) added up each process's RSS, so memory they share counted
+   * once for each. In the samples of Dec 9 to 23, what the whole PC held was at most `share` of every such reading over
+   * `over` GB (the proof's 73.7 GB: 43.2 held) and near the ones below it. Dropping them instead would book a kind at its
+   * guess until it ran again (the proof: 4 GB). They age out as new runs come in.
+   */
+  oldLinuxMem: { over: 25, share: 0.65 },
 } as const;
 
 /**
@@ -52,17 +59,34 @@ export const SHORT = {
   holdOver: 8,
 } as const;
 
-/** One 30 s step of a run: the most threads its runner read in it, and the most memory in GB (null: none read). */
-export type Step = [threads: number, memGb: number | null];
+/** One 30 s step of a run: the most threads its runner read in it, and the most memory in GB (null: none read); a third of 1: that memory counts what its processes share once (#2905). */
+export type Step = [threads: number, memGb: number | null, pss?: 1];
 
 /** A runner's sample while its job ran: when, its threads, its memory in bytes (0 or left out: none read). */
 export interface TraceSample {
   at: number;
   threads: number;
   mem?: number | null;
+  /** `mem` counts memory its processes share once (RunnerCpu.pss). */
+  pss?: boolean;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** The most threads and the most memory of some samples, as one step. */
+export function highestOf(samples: readonly TraceSample[]): Step {
+  const threads = r2(Math.max(...samples.map((s) => s.threads)));
+  const top = samples.reduce((a, s) => ((s.mem ?? 0) > (a.mem ?? 0) ? s : a));
+  if (!top.mem) return [threads, null];
+  const gb = r2(top.mem / 1024 ** 3);
+  return top.pss ? [threads, gb, 1] : [threads, gb];
+}
+
+/** A Linux step's memory in GB as its kind's profile counts it: a reading from before #2905 at what the PC really held (PROFILE.oldLinuxMem). */
+export function linuxMem([, gb, pss]: Step): number | null {
+  const { over, share } = PROFILE.oldLinuxMem;
+  return gb === null || pss || gb <= over ? gb : Math.max(over, gb * share);
+}
 
 /**
  * A run's trace from its runner's samples: one step per 30 s from its start to its end, each the most of the samples in
@@ -72,15 +96,18 @@ export function traceOf(startedAt: number, endedAt: number, samples: readonly Tr
   if (samples.length < PROFILE.samples) return null;
   const n = Math.max(1, Math.ceil((endedAt - startedAt) / PROFILE.stepMs));
   const t: number[][] = Array.from({ length: n }, () => []);
-  const m: number[][] = Array.from({ length: n }, () => []);
+  const m: TraceSample[][] = Array.from({ length: n }, () => []);
   for (const s of samples) {
     // A sample covers the 30 s before it, so one at exactly 30 s is the first step's.
     const i = Math.min(n - 1, Math.max(0, Math.floor((s.at - startedAt - 1) / PROFILE.stepMs)));
     t[i].push(s.threads);
-    if (s.mem) m[i].push(s.mem / 1024 ** 3);
+    if (s.mem) m[i].push(s);
   }
   let last: Step = [0, null];
-  return t.map((ts, i) => (last = [ts.length ? r2(Math.max(...ts)) : last[0], m[i].length ? r2(Math.max(...m[i])) : last[1]]));
+  return t.map((ts, i) => {
+    const [, ...mem] = m[i].length ? highestOf(m[i]) : last;
+    return (last = [ts.length ? r2(Math.max(...ts)) : last[0], ...mem]);
+  });
 }
 
 /** A trace as the books keep it (JSON), or null when it isn't one. */
@@ -92,7 +119,8 @@ export function parseTrace(json: string | null | undefined): Step[] | null {
     const out: Step[] = [];
     for (const s of v) {
       if (!Array.isArray(s) || typeof s[0] !== 'number' || !Number.isFinite(s[0])) return null;
-      out.push([s[0], typeof s[1] === 'number' ? s[1] : null]);
+      const gb = typeof s[1] === 'number' ? s[1] : null;
+      out.push(s[2] === 1 ? [s[0], gb, 1] : [s[0], gb]);
     }
     return out;
   } catch {

@@ -293,7 +293,7 @@ with how many are busy and what waits.
   the person at the PC last touched it (`quser`), with Hyper-V on the PC's true CPU and each guest's share (the
   host's own counters leave guests out), the hottest ACPI thermal zone where the firmware reports one, and the
   restarts with no clean shutdown (Kernel-Power 41) of the last 14 days. `sample-load.ps1` reads what Node can't;
-  the agent in WSL reads `/proc`. What a PC can't report is left empty, never guessed.
+  the agent in WSL reads `/proc`, a runner's memory with what its processes share counted once (`smaps_rollup`'s Pss). What a PC can't report is left empty, never guessed.
 - **The verdict**, over the last 15 minutes: **overloading** (with someone at the PC, the CPU at 90% or more for two
   thirds of that time, or memory under 10% free; it says whether the runners are the cause), **crashed under load** (a hard restart with CI
   jobs running; it holds for 24 hours and never says to add a runner), **could do more** (jobs have waited over

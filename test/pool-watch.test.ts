@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PROFILE, SHORT } from '../src/job-profile.ts';
-import { judge, kwinReadings, type PoolWould, PoolWatch, profilesOf, type TraceRow } from '../src/pool-watch.ts';
+import { judge, kindOf, kwinReadings, type PoolWould, PoolWatch, profilesOf, type TraceRow } from '../src/pool-watch.ts';
 import { POOL, type PoolLineJob, type PoolMachineView, type PoolPc, type PoolView } from '../src/runner-pool.ts';
 
 const NOW = PROFILE.winFrom + 86_400_000;
@@ -206,4 +206,22 @@ test("profilesOf: a PC with PROFILE.ownRuns of a kind's traces gets the kind fro
   assert.deepEqual(p.runs[0], [20], 'newest first across PCs, by when each ended');
   assert.deepEqual([p.on?.get(7)?.steady, p.on?.get(2)?.steady, p.on?.has(4)], [12, 3, false], 'machine 4 has one run: the pool-wide profile');
   assert.equal(p.runs.length, 7);
+});
+
+test("an old Linux reading over 25 GB, each process's shared memory added up, counts at what the PC really held; a marked one and a Windows one count whole (#2905)", () => {
+  const row = (runner: string, trace: string) => ({ repo: 'Cara/Citadel', name: 'proof', runner, ran_on: 7, trace });
+  const mem = (runner: string, ...traces: string[]) =>
+    profilesOf(
+      traces.map((t) => row(runner, t)),
+      new Map(),
+    ).get(kindOf('Cara/Citadel', 'proof', runner.includes('-l') ? 'linux' : 'windows'))!.memGb!;
+  // The proof's peak of Dec 23: 68.61 GB summed, while all of WSL held 43.2 GB at the nearest sample's 73.7.
+  const booked = mem('pool-m7-l1-j1', '[[4,68.61]]', '[[4,10.36]]');
+  assert.ok(booked > 43.2 && booked < 45, String(booked));
+  // Old readings up to 25 GB were near what was held, so they stand, and a higher old reading never counts for less than a lower one.
+  assert.equal(mem('pool-m7-l1-j1', '[[4,24.29]]'), 24.29);
+  assert.equal(mem('pool-m7-l1-j1', '[[4,26]]'), 25);
+  // The new agent's readings are what is held.
+  assert.equal(mem('pool-m7-l1-j1', '[[4,60,1]]', '[[4,68.61]]'), 60);
+  assert.equal(mem('pool-m7-w1-j1', '[[4,68.61]]'), 68.61);
 });

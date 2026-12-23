@@ -105,6 +105,8 @@ export interface RunnerCpu {
   threads: number;
   /** Memory its whole tree held at the sample, in bytes (friends' PCs F5); left out: its agent sent none. */
   mem?: number;
+  /** `mem` counts memory its processes share once (#2905); left out: once for each of them (Windows, or a Linux agent before it). */
+  pss?: boolean;
   /** When the sample was taken (ms). */
   at: number;
 }

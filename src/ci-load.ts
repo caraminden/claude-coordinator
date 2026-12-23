@@ -51,6 +51,8 @@ export interface RunnerUse {
   dir: string;
   cpu: number;
   mem: number;
+  /** Its memory counts what its processes share once (#2905, Linux); absent from Windows and older agents. */
+  pss?: boolean;
 }
 /** One look at a PC, as its agent sent it and cleanSample checked it. Percentages are of the whole PC. */
 export interface Sample {
@@ -128,7 +130,7 @@ export function cleanSample(raw: unknown, now: number): Sample {
     idle_sec: maybe(body.idle_sec, 'idle_sec', 1e9),
     temp: maybe(body.temp, 'temp', 200, -100),
     hv,
-    runners: body.runners.map((r: Record<string, unknown>) => ({ name: text(r?.name, 100), repo: text(r?.repo, 200).toLowerCase(), dir: text(r?.dir, 300), cpu: num(r?.cpu, "a runner's cpu", 100), mem: num(r?.mem, "a runner's mem", 1e15) })),
+    runners: body.runners.map((r: Record<string, unknown>) => ({ name: text(r?.name, 100), repo: text(r?.repo, 200).toLowerCase(), dir: text(r?.dir, 300), cpu: num(r?.cpu, "a runner's cpu", 100), mem: num(r?.mem, "a runner's mem", 1e15), ...(r?.pss === true ? { pss: true } : {}) })),
     restarts,
     ...(body.os === 'windows' && typeof body.msvc === 'boolean' ? { msvc: body.msvc } : {}),
     ...(body.os === 'windows' && cleanFound(body.tools) ? { tools: cleanFound(body.tools)! } : {}),
@@ -413,7 +415,7 @@ export interface CiLoadDeps {
 type Held = { kind: Kind; since: number; sent: Record<string, number>; stale?: boolean };
 
 /** Each CI runner's CPU at one sample, in threads. */
-const runnerCpus = (s: Sample): RunnerCpu[] => s.runners.map((r) => ({ os: s.os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, mem: r.mem, at: s.at }));
+const runnerCpus = (s: Sample): RunnerCpu[] => s.runners.map((r) => ({ os: s.os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, mem: r.mem, ...(r.pss ? { pss: true } : {}), at: s.at }));
 
 export class CiLoad {
   private store: Store;

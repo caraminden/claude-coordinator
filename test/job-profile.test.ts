@@ -28,6 +28,22 @@ test('traceOf: one step per 30 s, the most of its samples, a step with none carr
   assert.equal(traceOf(T0, T0 + 4 * S, [{ at: T0 + 30_000, threads: 2 }]), null);
 });
 
+test('a step whose memory counted shared memory once says so, through the books and back (#2905)', () => {
+  const GB = 1024 ** 3;
+  const t = traceOf(T0, T0 + 3 * S, [
+    { at: T0 + 30_000, threads: 2, mem: 40 * GB, pss: true },
+    { at: T0 + 50_000, threads: 2, mem: 9 * GB, pss: true },
+    { at: T0 + 55_000, threads: 2, mem: 12 * GB },
+  ]);
+  // The last step carries the one before; a step whose highest is an old summed reading isn't marked.
+  assert.deepEqual(t, [
+    [2, 40, 1],
+    [2, 12],
+    [2, 12],
+  ]);
+  assert.deepEqual(parseTrace(JSON.stringify(t)), t);
+});
+
 test('parseTrace reads what the books keep and refuses what is not a trace', () => {
   assert.deepEqual(parseTrace('[[1.5,2],[3,null]]'), [
     [1.5, 2],

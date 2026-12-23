@@ -15,7 +15,7 @@
 // The pure part (the line, place(), poolRoom, settle) lives in src/pool-place.ts, re-exported here. RunnerPool reads ShipWatch's look (src/ci-ships.ts) and the store.
 import type { ToolId } from './ci-tools.ts';
 import type { SchedGate } from './sched-gate.ts';
-import { type FitJob, type FitRunning, type Profile, runningAs, type Step, type TraceSample, traceOf } from './job-profile.ts';
+import { type FitJob, type FitRunning, type Profile, runningAs, type Step, type TraceSample, highestOf, traceOf } from './job-profile.ts';
 import { fitPlaceOf, guestsOf, modelFree, osOfRunner, vmsOf } from './pool-fit.ts';
 import { type Oversize, oversizeOf, type PoolKind } from './pool-oversize.ts';
 import { heavyKind } from './heavy-place.ts';
@@ -432,7 +432,7 @@ export class RunnerPool {
     const t = this.taking.get(key) ?? { at: 0, threads: [], mem: 0, seen: [] };
     if (hit.at <= t.at) return;
     const threads = [...t.threads, hit.threads];
-    this.taking.set(key, { at: hit.at, threads, mem: Math.max(t.mem, hit.mem ?? 0), seen: [...t.seen, { at: hit.at, threads: hit.threads, mem: hit.mem }] });
+    this.taking.set(key, { at: hit.at, threads, mem: Math.max(t.mem, hit.mem ?? 0), seen: [...t.seen, { at: hit.at, threads: hit.threads, mem: hit.mem, pss: hit.pss }] });
     // A job using more than it was booked for is booked for what it uses (#2526): the room adds up each job's own
     // booking, so another job's quiet spell can't hide this one's overrun. In memory only: after a restart readBack regrows it.
     o.size = Math.max(o.size, Math.ceil(percentile(threads, POOL.measure.pct)! - 0.1));
@@ -519,7 +519,7 @@ export class RunnerPool {
       }
       // Its trace, step by step, for its kind's profile (#2542): kept with its cores, so pruned with them.
       // Too few samples for that: its highest alone, with no cores, which only a kind of nothing but short runs counts (#2819).
-      const few: Step[] | null = cores === null && t?.threads.length ? [[Math.round(Math.max(...t.threads) * 100) / 100, t.mem > 0 ? Math.round((t.mem / 1024 ** 3) * 100) / 100 : null]] : null;
+      const few: Step[] | null = cores === null && t?.threads.length ? [highestOf(t.seen)] : null;
       const trace = cores !== null && o.startedAt !== null ? traceOf(o.startedAt, now, t!.seen) : few;
       look.ended.push({ repo: o.repo, job_id: o.id, cores, mem_gb: cores === null ? null : memGb, trace: trace && JSON.stringify(trace) });
       open.delete(key);

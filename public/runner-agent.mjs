@@ -930,6 +930,8 @@ export function personIdle(lines) {
  * a process out of every runner's tree whose exe or command line (`cmd`, sample-load.ps1) names `<dir>\_work` counts to
  * that runner, with everything under it. A Windows slot's launcher puts it in a job (#2521): the listener's `job` is that
  * job's CPU seconds, ended processes' too, and is its running total.
+ * On Linux a process's `pss()` is its memory with each shared page split between the processes that map it (#2905): `mem`
+ * alone counts a shared page once for each of them. A runner whose every process gave one says `pss: true`.
  */
 export function runnerUse(procs, prev) {
   const kids = new Map();
@@ -948,7 +950,10 @@ export function runnerUse(procs, prev) {
       done.add(p.pid);
       r.total += p.cpu + (p.reaped ?? 0);
       r.fresh += Math.max(0, p.cpu - (prev?.get(p.pid) ?? 0));
-      r.mem += p.mem;
+      // Asked for here, not for every process on the PC: the kernel walks a process's pages to answer. One with no memory (a zombie) has none to share.
+      const pss = p.mem > 0 ? (p.pss?.() ?? null) : 0;
+      r.mem += pss ?? p.mem;
+      if (pss === null) r.pss = false;
       walk.push(...(kids.get(p.pid) ?? []));
     }
   };
@@ -956,7 +961,7 @@ export function runnerUse(procs, prev) {
     // A Linux runner that updated itself runs from bin.<version>: bin is a symlink there, and /proc resolves it.
     const m = /^(.*)[\\/]bin(?:\.[\d.]+)?[\\/]Runner\.Listener(?:\.exe)?$/i.exec(root.path ?? '');
     if (!m) continue;
-    const r = { dir: m[1], linux: root.reaped !== undefined, job: root.job, pid: root.pid, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0 };
+    const r = { dir: m[1], linux: root.reaped !== undefined, job: root.job, pid: root.pid, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0, pss: true };
     use.push(r);
     add(r, root);
   }
@@ -976,7 +981,7 @@ export function runnerUse(procs, prev) {
     const before = prev?.totals?.get(key);
     // No earlier total for this runner (it just started) counts all it has used.
     const cpu = !prev ? null : !r.linux && (r.job === undefined || before === undefined) ? r.fresh : before === undefined ? r.total : Math.max(0, r.total - before);
-    return { dir: r.dir, cpu, mem: r.mem };
+    return { dir: r.dir, cpu, mem: r.mem, ...(r.linux && r.pss ? { pss: true } : {}) };
   });
   return { runners, seen };
 }
@@ -988,7 +993,20 @@ const slashed = (s) =>
     .replaceAll('\\', '/')
     .replace(/(^|[\s"'=])\/([a-z])\//g, '$1$2:/');
 
-/** Linux's process list from /proc, as runnerUse reads it. A process that ends mid-read is skipped. */
+/** A process's share of the memory it maps, in bytes (Linux): 0 once it has ended, null when it can't be read (no right to, an old kernel). */
+function pssOf(dir) {
+  try {
+    const kb = /^Pss:\s+(\d+) kB$/m.exec(readFileSync(join(dir, 'smaps_rollup'), 'utf8'))?.[1];
+    return kb === undefined ? null : Number(kb) * 1024;
+  } catch (err) {
+    return err.code === 'ESRCH' || !existsSync(dir) ? 0 : null;
+  }
+}
+
+/**
+ * Linux's process list from /proc, as runnerUse reads it. A process that ends mid-read is skipped.
+ * @returns {{ pid: number, ppid: number, path: string, cpu: number, mem: number, reaped?: number, pss?: () => number | null }[]}
+ */
 export function linuxProcs(proc = '/proc') {
   const out = [];
   for (const name of readdirSync(proc)) {
@@ -1002,7 +1020,7 @@ export function linuxProcs(proc = '/proc') {
         path = readlinkSync(join(proc, name, 'exe'));
       } catch {}
       // utime and stime in ticks of 1/100 s, rss in 4 KB pages: what every Linux the runners use has.
-      out.push({ pid: Number(name), ppid: Number(f[1]), path, cpu: (Number(f[11]) + Number(f[12])) / 100, mem: Number(f[21]) * 4096, reaped: (Number(f[13]) + Number(f[14])) / 100 });
+      out.push({ pid: Number(name), ppid: Number(f[1]), path, cpu: (Number(f[11]) + Number(f[12])) / 100, mem: Number(f[21]) * 4096, reaped: (Number(f[13]) + Number(f[14])) / 100, pss: () => pssOf(join(proc, name)) });
     } catch {}
   }
   return out;
@@ -1098,7 +1116,7 @@ export class Sampler {
       runners: runners.map((r) => {
         if (!this.names.has(r.dir)) this.names.set(r.dir, this.identity(r.dir));
         // Its share of the whole PC: CPU seconds used, over the seconds every core had.
-        return { ...this.names.get(r.dir), dir: r.dir, cpu: Math.round((r.cpu / (((at - last.at) / 1000) * cores)) * 1000) / 10, mem: r.mem };
+        return { ...this.names.get(r.dir), dir: r.dir, cpu: Math.round((r.cpu / (((at - last.at) / 1000) * cores)) * 1000) / 10, mem: r.mem, ...(r.pss ? { pss: true } : {}) };
       }),
     };
   }

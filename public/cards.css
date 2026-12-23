@@ -168,6 +168,7 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .pcard .pbody > div > :first-child { margin-top: 0; }
 .pcard .pbody > div > :last-child { margin-bottom: 0; }
 .pcard .pwarn { margin: 0.45rem 0; font-size: 0.9em; color: var(--waiting); }
+.pcard .ptidy { margin: 0.45rem 0; font-size: 0.9em; }
 .pcard .pnotes { width: 100%; box-sizing: border-box; font: inherit; resize: vertical; }
 .pcard.answered { border-color: var(--line); }
 .pcard.answered > .who, .pcard.answered .chip { color: var(--muted); border-color: var(--line); }

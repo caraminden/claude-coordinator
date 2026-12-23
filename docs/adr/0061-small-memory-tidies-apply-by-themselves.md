@@ -23,7 +23,8 @@ for what a card covers.
 - **No delete without its merge.** When an edit or new note is skipped or fails, the tidy's deletes, and whatever would
   have waited on a card, are held back for the run to send again: a delete may be of the note merged into it (#2891's
   pick, from its review). This covers what applies by itself; a card's approval still applies all it can, as before. A
-  full MEMORY.md is no such failure: the note is written, and its index line goes in after the deletes made room.
+  full MEMORY.md is no such failure: the note is written, and its index line goes in after the deletes made room,
+  or waits on the card with them.
 - **A waiting card no longer holds the next weekly run.** The new tidy replaces the old card. This
   narrows [0057](0057-one-open-card-per-audit.md), where a memory tidy held the slot.
 - **Tidies saved before this** were not applied at the deploy: they stay answerable until their scheme's next run

@@ -358,7 +358,7 @@ test('over the limit only the deletes and big cuts wait; the part that applied i
   assert.equal(read('half.md'), `${'y'.repeat(60)}\n`);
   assert.deepEqual([...D4, 'h1.md'].map(read), Array(5).fill('x'.repeat(100)), 'nothing on the card is written');
   const card = await cardOf(r.proposal);
-  assert.equal(card.memory.applied, '1 edit');
+  assert.equal(card.memory.applied, '1 edit (half.md)');
   assert.match(card.plan, /\*\*edit\*\* `h1\.md` \(cut by more than half\)/);
   assert.doesNotMatch(card.plan, /half\.md/);
   const { open, kept } = await proposals();
@@ -382,7 +382,7 @@ test('the applied part is put back alone after the rest is approved, and the car
   for (const f of [...D4, 'half.md']) utimesSync(join(dir, f), 1_600_000_000, 1_600_000_000);
   const r = await proposeNow([...D4.map(del), { action: 'edit', file: 'half.md', text: 'y'.repeat(60), reason: 'trim' }, { action: 'index', file: 'late.md', line: '- [Late](late.md) — late', reason: 'unlisted' }, { action: 'flag', file: 'MEMORY.md', reason: 'long line' }]);
   const card = await cardOf(r.proposal);
-  assert.deepEqual([card.memory.applied, card.memory.skipped, card.memory.flagged], ['1 edit', 'late.md (changed since)', 'MEMORY.md (long line)']);
+  assert.deepEqual([card.memory.applied, card.memory.skipped, card.memory.flagged], ['1 edit (half.md)', 'late.md (changed since)', 'MEMORY.md (long line)']);
   const part = (await proposals()).kept[0];
   await answered(() => verdict('Cara', card.id, 'approve'));
   await applyMine();
@@ -408,7 +408,7 @@ test('when an edit is skipped, no delete that may rest on it applies or waits, u
   assert.match(again.line, /^Applied by itself: 1 edit\. Waiting for a member: 4 deletes\.$/);
 });
 
-test('a merge goes through when MEMORY.md is full: at once when its deletes make room, else unlisted and named', async () => {
+test('a merge goes through when MEMORY.md is full: at once when its deletes make room, else its line waits on the card with them', async () => {
   const index = join(dir, 'MEMORY.md');
   const before = readFileSync(index, 'utf8');
   const add = { action: 'add', file: 'merged.md', text: 'both', line: '- [Merged](merged.md) — both', reason: 'merged' };
@@ -429,10 +429,14 @@ test('a merge goes through when MEMORY.md is full: at once when its deletes make
   ticket = await freshRun();
   fill();
   const r = await propose([...D4.map(del), add]);
-  assert.equal(r.line, 'Applied by itself: 1 new note. Skipped: the index line of merged.md (MEMORY.md is full). Waiting for a member: 4 deletes.');
+  assert.equal(r.line, 'Applied by itself: 1 new note. Waiting for a member: 4 deletes, 1 index line.');
   assert.equal(read('merged.md'), 'both\n');
-  await putBack((await proposals()).kept[0].id);
-  assert.equal(read('merged.md'), null);
+  assert.doesNotMatch(read('MEMORY.md')!, /\(merged\.md\)/);
+  const card = await cardOf(r.proposal);
+  await answered(() => verdict('Cara', card.id, 'approve'));
+  assert.match((await applyMine()).line, /^Applied 5 of the 5/);
+  assert.match(read('MEMORY.md')!, /\(merged\.md\)/);
+  assert.equal(read(D4[0]), null);
   writeFileSync(index, before);
 });
 

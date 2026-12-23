@@ -352,7 +352,7 @@ function memoryBody(card, ticketId) {
   /** What the run needed no answer for. @param {string} tone @param {string} word @param {string} [what] */
   const done = (tone, word, what) => (what ? h('div', { class: 'ptidy' }, toneChip(tone, word), ` ${what}`) : null);
   return [
-    applied === undefined ? null : h('div', {}, `These wait for you: a tidy with more than 3 deletes, or 3 notes cut to under half, asks first.`),
+    applied === undefined ? null : h('div', {}, `These wait for you: a tidy with more than 3 deletes, or more than 3 notes cut to under half, asks first.`),
     h('div', {}, 'Approve all and the curator applies it in its next turn, or pick change by change on ', h('a', { href: `#/p/${/** @type {{ project: number }} */ (card.memory).project}/memory` }, 'the Memory page'), '. Either can be put back there for 30 days.'),
     deletes.length ? h('div', { class: 'pwarn' }, `Approve all also deletes ${deletes.length === 1 ? 'a note' : `${deletes.length} notes`} (${deletes.join(', ')}). To keep one, apply it on the Memory page instead.`) : null,
     done('ok', 'Already applied', applied),

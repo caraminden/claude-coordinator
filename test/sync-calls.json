@@ -321,12 +321,14 @@
  "src/tripwire-git.ts": {
   "git": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "midMerge": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
-  "gitHabitReason": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
+  "gitHabitReason": ["boot",2,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "inTheWay": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
+  "savePaths": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "writeSaves": ["boot",1,"hook child process only; server passes throwaway saves"]
  },
  "src/tripwire.ts": {
   "hasDeployScript": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
+  "gitReason": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "envBelow": ["boot",6,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "globRoot": ["boot",5,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "realPath": ["boot",2,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],

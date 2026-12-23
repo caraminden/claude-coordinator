@@ -278,7 +278,7 @@ function globRoot(glob: string, closed: string[], budget: { seen: number; limit:
     ps.flatMap((p) => {
       let real = p;
       try {
-        real = realpathSync(p);
+        real = realpathSync.native(p);
       } catch {
         /* missing: grep finds nothing */
       }
@@ -317,15 +317,21 @@ function globRoot(glob: string, closed: string[], budget: { seen: number; limit:
   return keep(paths);
 }
 
-/** For a recursive search: a secret readReason guards that lies inside this folder, or null. */
-function secretInside(root: string, cfg: TripwireConfig): string | null {
+/** An extra account's transcripts and memory, below `claude-accounts` (`1/2/projects/…`, or with a glob for the ids): they hold no login (#2915). */
+const TRANSCRIPTS = /^[^/]+\/[^/]+\/projects(\/|$)/;
+/** How many folder entries expanding a glob over transcripts may read: `projects` holds thousands of folders, and each account may link to the same one. */
+const TRANSCRIPT_WALK_LIMIT = 50_000;
+
+/** For a recursive search: a secret readReason guards that lies inside this folder, or null. `follow`: the search follows links below its root. */
+function secretInside(root: string, cfg: TripwireConfig, follow = false): string | null {
+  const accounts = join(cfg.data, 'claude-accounts');
   const secrets = [
     join(cfg.home, '.ssh'),
     join(cfg.claudeConfig, '.credentials.json'),
     join(cfg.home, '.claude/.credentials.json'),
     join(cfg.home, '.claude-2/.credentials.json'),
     join(cfg.home, '.claude-3/.credentials.json'),
-    join(cfg.data, 'claude-accounts'),
+    accounts,
     join(cfg.home, CODEX_LOGIN),
     join(cfg.home, GEMINI_LOGIN),
     join(cfg.home, '.config/claude-coordinator'),
@@ -335,7 +341,16 @@ function secretInside(root: string, cfg: TripwireConfig): string | null {
   ];
   const homes = dirname(cfg.home);
   if (homes !== '/' && under(homes, root)) return `other people's home folders in ${homes}`;
-  if (under(root, join(cfg.data, 'claude-accounts'))) return "the Claude logins of the server login's extra accounts";
+  if (under(root, accounts)) {
+    const transcripts = (p: string) => under(p, accounts) && TRANSCRIPTS.test(p.slice(accounts.length + 1));
+    const logins = "the Claude logins of the server login's extra accounts";
+    if (!transcripts(root)) return logins;
+    if (follow) return `${logins}, if a link in there leads to one (this search follows links; \`grep -r\` and plain \`rg\` don't)`;
+    // What the root names, or matches as a glob, may itself be a link out to a login.
+    const reached = globRoot(root, secrets, { seen: 0, limit: TRANSCRIPT_WALK_LIMIT });
+    if (typeof reached === 'string') return `${logins}, for all the tripwire can tell (${reached})`;
+    return reached.every(transcripts) ? null : logins;
+  }
   // A Gemini turn's own .gemini is a real folder whose antigravity-cli links to the person's, so a search that follows links reaches the login.
   if (root.endsWith('/.gemini')) return 'the Gemini login';
   return secrets.find((x) => x !== root && under(x, root)) ?? null;
@@ -346,6 +361,7 @@ function searchInstead(root: string, cfg: TripwireConfig): string {
   // A Taskmaster's walk refuses a repo for its size (#1030), so its suggestion carries the way past that rule too.
   const env = cfg.envFiles?.length ? " Leave .env files out there: `--exclude='.env*'` for grep, a `glob` for the Grep tool." : '';
   if (under(cfg.data, root)) return ` Search the part you need instead, such as \`${join(scheme, 'repo')}\` (the scheme's code) or \`${join(scheme, 'shared/project')}\` (its shared folder).${env}`;
+  if (under(root, join(cfg.data, 'claude-accounts'))) return ` Search the part you need instead, such as \`${join(cfg.data, 'claude-accounts/*/*/projects')}\` (memory and session logs).`;
   if (isClaudeConfig(root, cfg)) return ` Search the part you need instead, such as \`${join(root, 'projects')}\` (memory and session logs).`;
   return " Search a folder that doesn't hold secrets.";
 }
@@ -808,6 +824,8 @@ interface State {
   moved?: boolean;
   maybe?: boolean;
   saves?: Save[];
+  /** Folders a `git clone` earlier in the call makes. */
+  clones?: string[];
 }
 
 // Only these commands count as writes. Anything else is taken as a read, so an interpreter or tool
@@ -1225,6 +1243,7 @@ function sqlShown(args: Word[]): boolean {
 
 function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null {
   let dir = st.cwd;
+  let absolute = false;
   let j = 0;
   for (; j < args.length; j++) {
     const t = args[j].text;
@@ -1232,6 +1251,7 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
       const p = args[j + 1];
       // git applies each -C in turn, a relative one inside the last.
       dir = p && dir ? (pathsOf(p, { ...st, cwd: dir }, cfg)[0] ?? null) : null;
+      absolute ||= !!p && pathsOf(p, { ...st, cwd: null }, cfg).length > 0;
       j++;
     } else if (t === '-c' || t === '--git-dir' || t === '--work-tree' || t === '--namespace') j++;
     else if (!t.startsWith('-')) break;
@@ -1272,6 +1292,10 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
       if (r) return hard(`git ${sub} would change ${p}. ${r}`);
     }
   }
+  if (sub === 'clone') st.clones = [...(st.clones ?? []), ...targets.flatMap((w) => pathsOf(w, { ...st, cwd: dir }, cfg))];
+  // A folder this call clones first isn't there yet, so it holds no work to lose (#2915). Only by an absolute -C: had the clone failed, a
+  // `cd` there would fail too and leave the checkout running where the call started.
+  if (/^(checkout|restore|clean)$/.test(sub) && dir && absolute && !existsSync(dir) && st.clones?.some((c) => under(dir, c))) return null;
   const committed = st.committed;
   const moved = st.moved;
   // Commit first, then move: the move's dirty check can't see what the commit will take.
@@ -1468,7 +1492,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
     const roots = searchRoots(args);
     const paths = roots.length ? roots.flatMap((w) => pathsOf(w, st, cfg)) : st.cwd ? [st.cwd] : [];
     for (const p of paths) {
-      const secret = secretInside(p, cfg);
+      const secret = secretInside(p, cfg, follows(name, args));
       if (secret) return hard(`Searching ${p} would read ${secret}.${searchInstead(p, cfg)}`);
     }
     const env = cfg.envFiles && searchesEnv(name, args) ? (opensArchives(args) && paths.some((p) => cfg.envFiles!.some((r) => under(p, r) || under(r, p))) ? 'archives it would open' : envBelow(paths, cfg, follows(name, args), excludedDirs(name, args))) : null;

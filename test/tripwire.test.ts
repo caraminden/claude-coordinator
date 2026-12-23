@@ -1195,6 +1195,77 @@ test("file tools: the Gemini login through a Gemini turn HOME's links (#2609)", 
   }
 });
 
+test("a search of an extra account's transcripts and memory passes; one that reaches a login stays refused (#2915)", () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2915-'));
+  const c = { ...cfg, home: join(tmp, 'home/me'), claudeConfig: join(tmp, 'home/me/.claude'), data: join(tmp, 'data') };
+  const accounts = join(c.data, 'claude-accounts');
+  const at = (tool_name: string, tool_input: object, cwd = worktree) => tripwire({ tool_name, tool_input, cwd }, c)?.reason ?? null;
+  const sh = (command: string, cwd?: string) => at('Bash', { command }, cwd);
+  try {
+    // As on perigee: account 2 has its own projects folder, account 3's is a link to the one at home.
+    const own = join(accounts, '1/2/projects');
+    const shared = join(c.home, '.claude/projects');
+    for (const p of [own, shared]) mkdirSync(join(p, 'x-tickets-5820/memory'), { recursive: true });
+    mkdirSync(join(accounts, '1/3'), { recursive: true });
+    symlinkSync(shared, join(accounts, '1/3/projects'));
+    for (const login of [join(accounts, '1/2'), join(accounts, '1/3'), join(c.home, '.claude')]) writeFileSync(join(login, '.credentials.json'), 'x');
+
+    for (const root of [own, join(accounts, '1/3/projects'), join(own, 'x-tickets-5820/memory'), join(own, 'not-there'), `${accounts}/*/*/projects`, `${accounts}/*/*/projects/*5820*`, `${accounts}/1/{2,3}/projects/*/memory`]) {
+      for (const command of [`grep -rn token ${root}`, `rg token ${root}`]) assert.equal(sh(command), null, command);
+      assert.equal(at('Grep', { pattern: 'token', path: root }), null, root);
+    }
+    assert.equal(sh(`cd ${own} && rg token`), null);
+
+    for (const root of [accounts, join(accounts, '1'), join(accounts, '1/2'), join(accounts, '1/2/session-env'), join(accounts, 'projects'), `${accounts}/*/*`, `${accounts}/1/2/proj*`, `${accounts}/**/projects`, `${own}/..`, `${own}/x-tickets-5820/../..`, `${own}/../.credentials.json`]) {
+      for (const command of [`grep -rn token ${root}`, `rg token ${root}`]) assert.ok(sh(command), command);
+      assert.ok(at('Grep', { pattern: 'token', path: root }), root);
+    }
+    // The refusal names the folders that pass.
+    const why = sh(`grep -rn token ${accounts}/1/2`) ?? '';
+    assert.ok(why.includes(`\`${accounts}/*/*/projects\``), why);
+
+    // A link in there to a login or its folder: named, matched by a glob, or as the current folder.
+    symlinkSync(join(accounts, '1/2/.credentials.json'), join(own, 'link-file'));
+    symlinkSync(join(accounts, '1/3'), join(own, 'link-account'));
+    symlinkSync(join(c.home, '.claude'), join(own, 'link-home'));
+    symlinkSync(join(c.home, '.claude/.credentials.json'), join(own, 'link-home-file'));
+    for (const link of ['link-file', 'link-account', 'link-home', 'link-home-file']) {
+      for (const root of [join(own, link), `${own}/${link.slice(0, -1)}?`]) for (const command of [`grep -rn token ${root}`, `rg token ${root}`]) assert.ok(sh(command), command);
+      assert.ok(at('Grep', { pattern: 'token', path: join(own, link) }), link);
+      assert.ok(sh('rg token', join(own, link)), `${link} as the current folder`);
+    }
+    assert.equal(sh(`grep -rn token ${own}`), null, 'grep -r leaves links below its root alone');
+    // A search that follows links could reach a login through one below its root.
+    for (const command of [`grep -Rn token ${own}`, `rg -L token ${own}`]) assert.match(sh(command) ?? '', /follows links/, command);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test('git: a checkout in a folder the same call clones first passes, or the refusal says to clone in its own call (#2915)', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2915c-'));
+  const c = { ...cfg, home: join(tmp, 'home/me'), data: tmp, env: { TMPDIR: join(tmp, 'projects/2/tmp/9') } };
+  const wt = join(tmp, 'projects/2/tickets/9');
+  const x = join(tmp, 'projects/2/tmp/9/x');
+  const at = (command: string) => tripwire({ tool_name: 'Bash', tool_input: { command }, cwd: wt }, c, [])?.reason ?? null;
+  try {
+    mkdirSync(wt, { recursive: true });
+    mkdirSync(dirname(x), { recursive: true });
+    for (const ok of ['git clone . $TMPDIR/x && git -C $TMPDIR/x checkout main -- src', `git clone -q . ${x} && git -C ${x} checkout -- a.txt`, `git clone -q . ${x}; git -C ${x} restore a.txt`, `git clone -q . ${x} && git -C ${x}/sub checkout HEAD~1 -- b.txt`]) assert.equal(at(ok), null, ok);
+    // No clone of that folder in the call, or a cd that would leave the checkout in the worktree if the clone failed.
+    for (const no of [`git -C ${x} checkout main -- src`, `git clone -q . ${x}2 && git -C ${x} checkout main -- src`, `git clone -q . ${x}; cd ${x}; git checkout main -- src`]) {
+      const why = at(no) ?? '';
+      assert.match(why, /doesn't exist yet.* in its own call first/, no);
+      assert.doesNotMatch(why, /busy disk/, no);
+    }
+    // A folder that is already there may hold work, whatever the call clones.
+    mkdirSync(x);
+    assert.ok(at(`git clone -q . ${x}; git -C ${x} checkout main -- src`));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test("git clean: only a dry run passes, except in a clone under the turn's TMPDIR (#2063)", () => {
   const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2063-'));
   const c = { ...cfg, home: join(tmp, 'home/me'), data: tmp, env: { TMPDIR: join(tmp, 'projects/2/tmp/9') } };

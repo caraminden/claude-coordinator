@@ -152,7 +152,7 @@ export function gitHabitReason(sub: string, args: Word[], dir: string | null, cf
       if (has('-b', '-B', '--orphan') && !has('-f', '--force')) return null;
       if (plain.length > 1) {
         // git reads the first word as the commit when it names one (`git checkout main src`).
-        if (quiet(words) && dir && !plain[0].unknown && git(dir, 'rev-parse', '--verify', '--quiet', `${plain[0].text}^{commit}`)?.status === 0) return savePaths(`git checkout ${words.join(' ')}`, plain.slice(1), plain[0], true, true, dir, cfg, saves);
+        if (quiet(words) && dir && !plain[0].unknown && (!existsSync(dir) || git(dir, 'rev-parse', '--verify', '--quiet', `${plain[0].text}^{commit}`)?.status === 0)) return savePaths(`git checkout ${words.join(' ')}`, plain.slice(1), plain[0], true, true, dir, cfg, saves);
         return hard(`\`git checkout <ref> <path>\` is blocked. ${NEVER_PATH}`);
       }
       if (plain.length === 0) {
@@ -280,6 +280,7 @@ function savePaths(cmd: string, paths: Word[], source: Word | undefined, index: 
   const gitDown = (what: string) => refuse(`git failed or did not answer (${what}) in ${dir}, so the tripwire can't tell whether the file holds uncommitted work. This is usually a busy disk: run the same command again.`);
   // Codex turns' hook has no saves list: there the old way still holds.
   if (!dir || !saves || !(cfg.env ?? process.env).TMPDIR) return hard(`\`${cmd}\` is blocked: this turn can't save the file's uncommitted changes first. Commit first (a WIP commit is fine), or write it over from HEAD on purpose: \`git show HEAD:./path > path\`.`);
+  if (!existsSync(dir)) return hard(`\`${cmd}\` is blocked: ${dir} doesn't exist yet, so the tripwire can't check it for uncommitted work. If this call makes it (a \`git clone\`, say), run that in its own call first, then this one.`);
   // A pathspec's magic (`:/`, `:(glob)`), a pattern or a brace list (bash expands `{a,b}.txt` to two files) can reach
   // more than the word it names. A folder or `.` names what it holds, which `git diff` of it saves (#2038).
   {

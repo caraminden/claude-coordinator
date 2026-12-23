@@ -297,7 +297,19 @@ test('the kinds Cara named always ask, one with no kind asks, and here a listed 
   assert.match((await why('other'))!, /src\/auth\.ts/);
   assert.equal(await asksAnyway(stand<App>({ store, shipHolds: holds().h }), store.getTicket(t.id)!, 'other'), null, 'another scheme is judged by the kind it names');
   const elsewhere = () => asksAnyway(stand<App>({ store, shipHolds: holds().h }), store.getTicket(t.id)!, 'other');
+  // ADR 0062: a scheme's own check that only got stricter is `other` and ships; loosening it is `guards` and asks.
   mkdirSync(join(cwd, 'tools'));
+  writeFileSync(join(cwd, 'tools', 'compliance-check.sh'), 'x\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'check');
+  assert.equal(await elsewhere(), null, 'a check made stricter');
+  assert.match((await asksAnyway(stand<App>({ store, shipHolds: holds().h }), store.getTicket(t.id)!, 'guards'))!, /loosens a safety check/);
+  mkdirSync(join(cwd, '.githooks'));
+  writeFileSync(join(cwd, '.githooks', 'pre-push'), 'x\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'hook');
+  assert.match((await elsewhere())!, /\.githooks/, "the push guards' own files ask either way");
+  git(cwd, 'reset', '-q', '--hard', 'HEAD~1');
   writeFileSync(join(cwd, 'tools', 'land.sh'), 'x\n');
   git(cwd, 'add', '.');
   git(cwd, 'commit', '-qm', 'land');
@@ -391,7 +403,7 @@ test('one that names no kind, or a kind that always asks, is refused without a g
   assert.match(bare.data.error, /risk_kind: data, ship, signin, access, guards, other/);
   const data = await m.handOff({ risk_kind: 'data' });
   assert.equal(data.status, 400);
-  assert.match(data.data.error, /deletes or moves saved data/);
+  assert.match(data.data.error, /deletes or overwrites saved data for good with nobody pressing it/);
   assert.equal((await m.handOff({ risk_kind: 'data', go: 'Cara, 3:05 PM PST' })).status, 202);
   await until('it ships', m.closed);
   assert.doesNotMatch(m.line(), /nobody was asked/);

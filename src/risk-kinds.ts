@@ -6,6 +6,6 @@ export const RISK_KINDS: Record<string, string | null> = {
   ship: 'it changes the ship, deploy or restart code',
   signin: 'it changes sign-in',
   access: 'it changes who can see what, or whose login a turn runs on',
-  guards: 'it loosens a safety check (the tripwire, the push guards or one of the scheme\'s own)',
+  guards: "it loosens a safety check (the tripwire, the push guards or one of the scheme's own)",
   other: null,
 };

@@ -253,6 +253,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
     return Promise.resolve({ code: 1, text: `Couldn't write the image run's tripwire config: ${(err as Error).message}`, usage: '' });
   }
   const child = spawn(bin, ['app-server', '-c', 'cli_auth_credentials_store="file"', '-c', 'history.persistence="none"', ...(gen ? ['-c', 'features.shell_tool=false'] : [])], { cwd: opts.cwd, env: imageCfg ? { ...env, CITADEL_CODEX_TRIPWIRE: imageCfg } : env, stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stdin.on('error', () => {}); // it died first: its exit says why
   let nextId = 1;
   const waiting = new Map<unknown, (msg: RpcMessage) => void>();
   const send = (msg: object) => child.stdin.write(JSON.stringify(msg) + '\n');

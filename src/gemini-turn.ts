@@ -181,6 +181,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
   const agyArgs = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--disable-slash-commands', '--model', model, ...(resume ? ['--conversation', resume] : [])];
   const child = spawn(env.CITADEL_GEMINI_BIN || 'agy', agyArgs, { cwd, env: { ...env, HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
+  child.stdin!.on('error', () => {}); // it died first: its exit says why
   child.stderr!.on('data', (b) => {
     stderr = (stderr + b).slice(-4000);
     process.stderr.write(b);

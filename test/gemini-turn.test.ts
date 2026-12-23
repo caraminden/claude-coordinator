@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { agyMcp, agyText, claudeTool, isLimit } from '../src/gemini-turn.ts';
+import { diesUnreadIn } from './dies-unread.ts';
 import { lines, tempRoot } from './helpers.ts';
 import { until } from './wait.ts';
 
@@ -57,7 +58,7 @@ interface Run {
   tripwire: string;
 }
 /** Run the shim with the stand-in agy, sending each message in turn and waiting for its result before the next. */
-async function run(opts: { messages?: string[]; mode?: string; conversation?: string; makeDb?: string; extra?: string[] } = {}): Promise<Run> {
+async function run(opts: { messages?: string[]; mode?: string; conversation?: string; makeDb?: string; extra?: string[]; env?: Record<string, string> } = {}): Promise<Run> {
   const dir = tmp.path(`run${++n}`);
   const home = join(dir, 'home');
   mkdirSync(join(home, '.gemini', 'config'), { recursive: true });
@@ -88,7 +89,7 @@ async function run(opts: { messages?: string[]; mode?: string; conversation?: st
     ...(opts.conversation ? ['--gemini-conversation', opts.conversation] : []),
     ...(opts.extra ?? []),
   ];
-  const env = { PATH: process.env.PATH, HOME: home, CITADEL_GEMINI_BIN: fakeAgy, CITADEL_GEMINI_HOOK: '/hook/node /hook/citadel-hook.mjs', FAKE_ARGV: argvFile, FAKE_FIXTURE: fixture, FAKE_MODE: opts.mode ?? '' };
+  const env = { PATH: process.env.PATH, HOME: home, CITADEL_GEMINI_BIN: fakeAgy, CITADEL_GEMINI_HOOK: '/hook/node /hook/citadel-hook.mjs', FAKE_ARGV: argvFile, FAKE_FIXTURE: fixture, FAKE_MODE: opts.mode ?? '', ...opts.env };
   const child = tmp.spawn(process.execPath, [SHIM, ...args], { cwd: dir, env, stdio: ['pipe', 'pipe', 'inherit'] });
   const events: Ev[] = [];
   let buf = '';
@@ -274,4 +275,10 @@ test("Claude's MCP config becomes agy's with the variables filled in, and a user
 test('only quota-like failures are the usage limit', () => {
   for (const why of ['RESOURCE_EXHAUSTED: x', 'quota exceeded', 'Rate limit hit', 'HTTP 429', 'usage limit']) assert.ok(isLimit(why), why);
   for (const why of ['model not found', 'INTERNAL error 5290', 'the turn ended CANCELLED']) assert.ok(!isLimit(why), why);
+});
+
+// #2902: without a listener on agy's stdin, the write's EPIPE ends the shim before it can print a result.
+test('an agy that dies before reading its first message ends the turn with that as its result', { timeout: 60_000 }, async () => {
+  const r = await run({ env: { NODE_OPTIONS: diesUnreadIn('stream-json') } });
+  assert.equal(r.events.at(-1)?.result, 'Gemini (agy) stopped: exit SIGKILL');
 });

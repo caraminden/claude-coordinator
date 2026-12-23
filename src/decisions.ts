@@ -633,6 +633,7 @@ function catFiles(repo: string, specs: string[]): Promise<Map<string, string>> {
       }
       resolve(out);
     });
+    child.stdin.on('error', () => {}); // it died first: its exit says why
     child.stdin.end(specs.join('\n') + '\n');
   });
 }

@@ -299,6 +299,7 @@ export async function ghPost(path: string, as: GithubEnv, fields: Record<string,
 export async function ghSend(method: 'POST' | 'DELETE', path: string, as: GithubEnv, body?: object): Promise<{ status: number; body: unknown }> {
   ghTally.add(path, 0);
   const p = run('gh', ['api', '-i', '-X', method, path, ...(body ? ['--input', '-'] : [])], { env: asEnv(as), timeout: 30_000, maxBuffer: 1 << 22 });
+  p.child.stdin?.on('error', () => {}); // it died first: its exit says why
   p.child.stdin?.end(body ? JSON.stringify(body) : '');
   let out: string;
   try {

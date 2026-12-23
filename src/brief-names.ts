@@ -52,6 +52,7 @@ function toolNames(env: Record<string, string>): Promise<Set<string>> {
         fail(e);
       }
     });
+    child.stdin?.on('error', () => {}); // it died first: its exit says why
     child.stdin?.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`);
   });
   lists.set(key, list);

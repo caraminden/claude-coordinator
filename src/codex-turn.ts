@@ -326,6 +326,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
   // Its shell's citadel-codex-review runs inside this turn: under this lock, when the turn keeps it (#468 S04-6).
   const lockEnv = { [LOCK_ENV]: await lockHolder() };
   const child = spawn(env.CITADEL_CODEX_BIN || 'codex', codexArgs, { cwd, env: { ...env, ...mcp.env, ...lockEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stdin!.on('error', () => {}); // it died first: its exit says why
   child.stderr!.on('data', (b) => process.stderr.write(b));
   let nextId = 1;
   const waiting = new Map<number, (m: CodexMessage) => void>();

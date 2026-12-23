@@ -42,6 +42,7 @@ const run = (bin: string, args: string[], input: string | null = null, timeout =
       const all = [text, why].filter(Boolean).join('\n') || '(no output)';
       ok(all.length > MAX_OUTPUT ? `… (earlier output cut)\n${all.slice(-MAX_OUTPUT)}` : all);
     });
+    child.stdin?.on('error', () => {}); // it died first: its exit says why
     if (input !== null) child.stdin?.end(input);
   });
 

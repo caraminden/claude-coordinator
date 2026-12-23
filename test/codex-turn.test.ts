@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { claudeLog, codexModelFor, fitLog } from '../src/codex.ts';
 import { codexInput, installSkills, limitWords, mcpServers, parseArgs } from '../src/codex-turn.ts';
+import { diesUnreadIn } from './dies-unread.ts';
 import { jsonLines, tempRoot } from './helpers.ts';
 
 // Codex turns (#337): src/codex-turn.ts drives `codex app-server` and speaks Claude's stream-json both
@@ -457,4 +458,11 @@ test("Codex's generated images show as GenerateImage and are copied into the wor
   assert.match(results[0].content, /generated\/gen\.png$/);
   assert.equal(readFileSync(join(dir, 'generated', 'gen.png'), 'utf8'), 'PNG');
   assert.equal(readFileSync(join(dir, 'generated', 'g2.png'), 'utf8'), 'B64');
+});
+
+// #2902: without a listener on Codex's stdin, the write's EPIPE ends the shim before it can print a result.
+// Its second message: Node 26 drops an uncaught error thrown while the shim's start-up is still on the stack, as the first's is.
+test('a Codex that dies before reading a message ends the turn with that as its result', async () => {
+  const r = await run([], { env: { NODE_OPTIONS: diesUnreadIn('app-server', 2) } });
+  assert.equal(r.events.at(-1)?.result, 'codex app-server exited (null) before the turn finished.');
 });

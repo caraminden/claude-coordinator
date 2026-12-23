@@ -200,28 +200,32 @@ try {
   // the backstop above still bounds all the steps together at 3 minutes.
   const base = `http://127.0.0.1:${await within(listeningPort(server, 2 * MAX_STRETCH * 20_000), 20_000, (limit) => `The server did not say which port it listens on within ${limit}`).catch((err) => fail(err.message))}`;
 
+  // Each request on a connection of its own: on a loaded box one can sit idle past the server's 5 s keep-alive, and fetch
+  // then sends the next request on the socket the server is closing (#235, #2899).
+  const ask = (path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => fetch(`${base}${path}`, { ...init, headers: { ...init.headers, Connection: 'close' } });
+
   begin('/api/health');
   let health: { version: string } | null = null;
   const healthy = stepLimit();
   for (; !health; await sleep(100)) {
     if (server.exitCode !== null) fail(`The server exited during boot (code ${server.exitCode})`);
     if (healthy.over(20_000)) fail(`The server did not answer /api/health within ${healthy.text(20_000)}`);
-    health = await fetch(`${base}/api/health`).then(
+    health = await ask('/api/health').then(
       (r) => (r.ok ? (r.json() as Promise<{ version: string }>) : null),
       () => null,
     );
   }
   begin('app page and sign-in');
-  const page = await fetch(`${base}/`);
+  const page = await ask('/');
   if (page.status !== 200 || !/<html/i.test(await page.text())) fail(`The app page answered ${page.status}`);
-  const login = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: adminLogin, password }) });
+  const login = await ask('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: adminLogin, password }) });
   const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
   if (!login.ok || !cookie) fail(`Signing in answered ${login.status}`);
   begin('render in Chromium');
   await pageCheck(`${base}/`, cookie);
   begin("file viewer's details");
   for (const { what, path } of fileChecks) {
-    const r = await fetch(`${base}${path}`, { headers: { Cookie: cookie } });
+    const r = await ask(path, { headers: { Cookie: cookie } });
     const body = await r.text();
     const name = (() => {
       try {
@@ -238,7 +242,7 @@ try {
   // failure is reported: the stop below ends the server, not a turn still running (each has its own 30 s, stretched by the load).
   const turns = await Promise.allSettled(
     turnChecks.map(async ({ what, id, dir }) => {
-      const sent = await fetch(`${base}/api/tickets/${id}/messages`, {
+      const sent = await ask(`/api/tickets/${id}/messages`, {
         method: 'POST',
         headers: { Cookie: cookie, 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: 'Boot check', after: true }),
@@ -247,7 +251,7 @@ try {
       const report = join(dir, 'report.json');
       const slow = stepLimit();
       for (; ; await sleep(100)) {
-        const got = await fetch(`${base}/api/tickets/${id}`, { headers: { Cookie: cookie } });
+        const got = await ask(`/api/tickets/${id}`, { headers: { Cookie: cookie } });
         // A slow reader's 503 on a busy box (#2003) means ask again, as the page does, within the turn's own limit.
         if (got.status === 503) await got.body?.cancel();
         else if (!got.ok) fail(`Reading the ${what} answered ${got.status}: ${(await got.text()).slice(0, 300)}`);

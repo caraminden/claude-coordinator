@@ -181,6 +181,18 @@ describe('the smoke pass through the turn tools, the file viewer and the launch 
     assert.match(run.out, /a Taskmaster turn started/);
   });
 
+  // #2899: a request sent on a kept-alive connection just as the server closes it failed the whole check with "other side
+  // closed". Here every connection the check itself uses a second time is closed so (Chromium's are left alone: it asks again).
+  test('a server that closes each connection after its first answer passes', { timeout: 200_000 }, async () => {
+    const from = "    stampServerTime(res, 'front');\n";
+    const checkout = brokenCheckout('idle-close', 'src/front.ts', from, `${from}    if (req.headers['user-agent'] === 'node') {\n      if (used.has(req.socket)) return void req.socket.destroy();\n      used.add(req.socket);\n    }\n`);
+    const file = join(checkout, 'src', 'front.ts');
+    writeFileSync(file, `${readFileSync(file, 'utf8')}\nconst used = new WeakSet<object>();\n`);
+    const run = await bootCheck(checkout);
+    assert.ok(run.ok, run.out.slice(0, 3000));
+    assert.match(run.out, /a minion turn started/);
+  });
+
   // #43: a new import the pinned copy of mcp.ts lacked (the pinner follows only `from './x'`), so every turn's tool server died on start.
   test('a tool server that dies on start fails it', { timeout: 200_000 }, async () => {
     const checkout = brokenCheckout('no-tool-server', 'src/mcp.ts', "import { createInterface } from 'node:readline';", "import { createInterface } from 'node:readline';\nimport './appname-extra.ts';");

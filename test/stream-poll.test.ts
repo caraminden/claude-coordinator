@@ -5,7 +5,7 @@
 // server's thread, one poll of a turn at a time. These tests count the file calls a quiet tick makes (not
 // wall time, which a busy box would make flaky) and pin that lines and ends still arrive on the next tick.
 import assert from 'node:assert/strict';
-import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -197,6 +197,21 @@ test('an exit.json a tick failed on is looked for again on the ticks after, fold
   writeFileSync(join(t.dir, 'exit.json'), JSON.stringify({ code: 0, signal: null })); // same name: the folder is unchanged
   await s.tick(t.id);
   assert.deepEqual(s.ended.get(t.id), { code: 0, signal: null });
+});
+
+test('a turn whose exit.json came with no folder change left to see still ends, once its wrapper is gone (#2899)', async () => {
+  const s = setup();
+  const t = s.follow('stalled-rename');
+  s.live(t.id).startedAt = 0; // past the start's grace, with no wrapper
+  // A rename stamps the folder before its name can be seen. On a stalled disk both of dirChanged's looks came in between.
+  const stamped = new Date(1_700_000_000_000);
+  utimesSync(t.dir, stamped, stamped);
+  for (let i = 0; i < 3; i++) await s.tick(t.id);
+  writeFileSync(join(t.dir, 'exit.json'), '{"code":0,"signal":null}');
+  utimesSync(t.dir, stamped, stamped);
+  for (let i = 0; i < 20 && !s.ended.size; i++) await s.tick(t.id);
+  assert.deepEqual(s.ended.get(t.id), { code: 0, signal: null });
+  s.stop();
 });
 
 test('a turn that stops being followed closes its files', async () => {

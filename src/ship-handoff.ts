@@ -42,13 +42,14 @@ const hasLand = (cwd: string) =>
 
 /**
  * tools/commit-titles.sh's refusal, over the commits land.sh gives it (lost_title in tools/land/prepare.sh), or null: fine, or
- * no verdict (no such script here, a git error, a hang), which land.sh's own check then settles. A build's ship isn't checked there either.
+ * no verdict (no such script here, a git error, a hang), which land.sh's own check then settles.
+ * It runs the branch's own script, so with land.sh's environment, never the server's. A build's ship isn't checked there either.
  */
-function lostTitle(cwd: string, args: string[]): Promise<string | null> {
+function lostTitle(cwd: string, env: Record<string, string>, args: string[]): Promise<string | null> {
   if (args[0] === '--build') return Promise.resolve(null);
   const range = args[0] === '--into' ? [`refs/heads/${args[1]}`] : ['--cherry-pick', '--right-only', 'main...HEAD'];
   return new Promise((done) => {
-    execFile(join(cwd, 'tools', 'commit-titles.sh'), range, { cwd, timeout: 30_000 }, (err, out) => done(err?.code === 1 ? out.trim() || null : null));
+    execFile(join(cwd, 'tools', 'commit-titles.sh'), range, { cwd, env, timeout: 30_000 }, (err, out) => done(err?.code === 1 ? out.trim() || null : null));
   });
 }
 
@@ -135,9 +136,6 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
   // As land.sh's own first check, but now, before the minion ends its turn on a land that would refuse at once.
   const dirty = await new Promise<string>((done) => execFile('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: ticket.cwd! }, (err, out) => done(err ? `git status failed: ${err.message}` : out.trim())));
   if (dirty) throw new HttpError(409, `Not handed off: your worktree has uncommitted changes. Commit them first.\n${dirty.slice(0, 2000)}`);
-  // Commit titles, as land.sh's smoke check reads them, but in the minion's own turn (#2897): #2835 was refused in 1 s and lost 22 min to its next turn.
-  const lost = await lostTitle(ticket.cwd, args);
-  if (lost) throw new HttpError(409, `Not handed off: ${lost}`);
   // The review gate (#1938): a minion's reviewer reads every ship before it goes.
   const unread = reviewRefusal(app.store, ticket, args, hasGo);
   if (unread) throw new HttpError(400, unread);
@@ -149,6 +147,9 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
     const shares = await besideRefusal(app, ticket);
     if (shares) throw new HttpError(409, `Not handed off: ${shares}, so it doesn't ship beside it. You are told when the lane is yours; hand off then`);
   }
+  // Commit titles, as land.sh's smoke check reads them, but in the minion's own turn (#2897): #2835 was refused in 1 s and lost 22 min to its next turn.
+  const lost = await lostTitle(ticket.cwd, env, args);
+  if (lost) throw new HttpError(409, `Not handed off: ${lost}`);
   // A branch that wouldn't rebase cleanly is sent back now, in the minion's own turn, not after its wait in line (#770).
   const clash = await landConflict(ticket.cwd, env, args);
   if (clash) throw new HttpError(409, `Not handed off: ${clash}`);

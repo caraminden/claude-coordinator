@@ -34,6 +34,8 @@ function world(over: Partial<JobDeps> = {}) {
     refuse: '',
     units: true,
     open: true,
+    /** What the database answers a turn. */
+    rows: '',
     ran: [] as string[][],
     woken: [] as { ticket: number; text: string }[],
     jobs: undefined as unknown as MinionJobs,
@@ -397,6 +399,7 @@ async function turn(w: World) {
     let body = '';
     for await (const b of req) body += b;
     const ask = JSON.parse(body);
+    if (req.url === '/api/host-check') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ output: w.rows }));
     asked.push(ask);
     if (w.deaf?.(ask)) return void req.socket.destroy();
     try {
@@ -410,6 +413,7 @@ async function turn(w: World) {
   const bin = join(w.tmp, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'citadel-heavy'), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+  symlinkSync(join(tools, 'citadel-db'), join(bin, 'citadel-db'));
   const env: NodeJS.ProcessEnv = {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: w.tmp,
@@ -512,23 +516,27 @@ test('citadel-job: what is piped to it reaches the command, on the server or in 
   await t.close();
 });
 
-test('citadel-wait: a wait typed on its own hands over, then happens in the job', async () => {
-  const w = real();
-  w.hold = 0;
-  const t = await turn(w);
-  // The turn's shape: claude, its Bash tool's shell, citadel-wait. A pretend claude, whose shell names a snapshot.
+/** citadel-wait typed on its own in a turn: what it printed. The turn's shape: a pretend claude, its Bash tool's shell (which names a snapshot), citadel-wait. */
+async function typed(w: World, env: NodeJS.ProcessEnv, args: string) {
   const snap = join(w.tmp, 'shell-snapshots.sh');
-  writeFileSync(snap, `${JSON.stringify(join(tools, 'citadel-wait'))} file ${w.tmp}/ci-done; echo code $?\n`);
+  writeFileSync(snap, `${JSON.stringify(join(tools, 'citadel-wait'))} ${args}; echo code $?\n`);
   const claude = join(w.tmp, 'claude.sh');
   writeFileSync(claude, `export CLAUDE_PID=$$\nbash ${snap}\nexit 0\n`);
-  const cwd = mkdtempSync(join(root, 'cwd-'));
-  const child = spawn('bash', [claude], { env: t.env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('bash', [claude], { env, cwd: mkdtempSync(join(root, 'cwd-')), stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (b) => (out += b));
   child.stderr.on('data', (b) => (out += b));
   await new Promise((r) => child.on('close', r));
-  assert.match(out, /handed over: the server goes on waiting for .*ci-done to exist.*code 75/s);
   w.live = false;
+  return out;
+}
+
+test('citadel-wait: a wait typed on its own hands over, then happens in the job', async () => {
+  const w = real();
+  w.hold = 0;
+  const t = await turn(w);
+  const out = await typed(w, t.env, `file ${w.tmp}/ci-done`);
+  assert.match(out, /handed over: the server goes on waiting for .*ci-done to exist.*code 75/s);
   assert.match(w.jobs.work(7)!.text, /^Waiting for ci-done to exist$/);
   writeFileSync(join(w.tmp, 'ci-done'), '');
   await until('the wake', pumped(w));
@@ -540,22 +548,37 @@ test('citadel-wait: a wait handed over with a test that prints an error repeats 
   const w = real();
   w.hold = 0;
   const t = await turn(w);
-  const snap = join(w.tmp, 'shell-snapshots.sh');
-  writeFileSync(snap, `${JSON.stringify(join(tools, 'citadel-wait'))} cmd '[ -e ${w.tmp}/ci-done ] || { echo "no such column: x" >&2; false; }'; echo code $?\n`);
-  const claude = join(w.tmp, 'claude.sh');
-  writeFileSync(claude, `export CLAUDE_PID=$$\nbash ${snap}\nexit 0\n`);
-  const child = spawn('bash', [claude], { env: t.env, cwd: mkdtempSync(join(root, 'cwd-')), stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = '';
-  child.stdout.on('data', (b) => (out += b));
-  child.stderr.on('data', (b) => (out += b));
-  await new Promise((r) => child.on('close', r));
+  const out = await typed(w, t.env, `cmd '[ -e ${w.tmp}/ci-done ] || { echo "no such column: x" >&2; false; }'`);
   assert.match(out, /End your turn now.*last error was: no such column: x; if the test is wrong, fix it.*code 75/s);
-  w.live = false;
   writeFileSync(join(w.tmp, 'ci-done'), '');
   await until('the wake', pumped(w));
   assert.match(w.woken[0].text, /What you waited for has happened/);
   await t.close();
 });
+
+// The job has no turn's login, so citadel-db there can't answer: such waits sat until their limit, or a negated one "happened" at once (#2894).
+const blind: Record<string, { cmd: string; script?: string; rows?: string }> = {
+  typed: { cmd: 'citadel-db "select 1" | grep -q done' },
+  'in a script': { cmd: 'bash poll.sh', script: 'citadel-db "select 1" | grep -q done' },
+  'its errors hidden': { cmd: '[ -n "$(citadel-db "select 1" 2>/dev/null)" ]' },
+  negated: { cmd: '! citadel-db "select 1" 2>/dev/null | grep -q running', rows: 'running\n' },
+  'a script that loops itself': { cmd: '[ -z "$CITADEL_JOB" ] || bash poll.sh; false', script: 'until citadel-db "select 1" | grep -q done; do sleep 0.2; done' },
+};
+for (const [name, { cmd, script, rows }] of Object.entries(blind))
+  test(`citadel-wait: a wait handed over that reads the database ends and says why (${name})`, async () => {
+    const w = real();
+    w.hold = 0;
+    w.rows = rows ?? '';
+    const t = await turn(w);
+    if (script) writeFileSync(join(w.tmp, 'poll.sh'), script);
+    const out = await typed(w, t.env, `cmd '${cmd.replace('poll.sh', join(w.tmp, 'poll.sh'))}'`);
+    assert.match(out, /code 75/);
+    await until('the wake', pumped(w));
+    assert.match(w.woken[0].text, /can't read the database.*wake_at/);
+    assert.doesNotMatch(w.woken[0].text, /has happened, after/);
+    assert.equal(w.woken.length, 1);
+    await t.close();
+  });
 
 test('citadel-wait: outside a turn, in a job, or with a short limit it asks nobody', async () => {
   const w = real();

@@ -4,13 +4,23 @@
 // host_check tool does, so secrets come back [hidden], at most 1,000 rows, and events.db is attached as `events`.
 //   citadel-db "SELECT id, number, title FROM tickets ORDER BY id DESC LIMIT 5"
 // Exits 0 with the rows, 1 with the server's refusal or when it can't be reached, 2 on a usage error.
-const { COORDINATOR_API: api, COORDINATOR_TOKEN: token } = process.env;
+import { writeFileSync } from 'node:fs';
+
+const { COORDINATOR_API: api, COORDINATOR_TOKEN: token, CITADEL_WAIT_BLIND: blind } = process.env;
 const sql = process.argv[2];
 const fail = (code, message) => {
   console.error(`citadel-db: ${message}`);
   process.exit(code);
 };
 if (process.argv.length !== 3 || !sql?.trim()) fail(2, 'usage: citadel-db "<one SQL statement>" (quote it as one argument)');
+// In a wait the server took over there is no turn's login: this file ends the wait, whatever its test makes of the error (#2894).
+if (!token && blind) {
+  try {
+    writeFileSync(blind, '');
+  } catch {
+    // Its job's folder went, which ends it too.
+  }
+}
 if (!api || !token) fail(1, "no Citadel server here: run it from a minion's or Taskmaster's turn");
 fetch(`${api.replace(/\/$/, '')}/api/host-check`, {
   method: 'POST',

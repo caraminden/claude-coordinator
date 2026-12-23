@@ -263,7 +263,8 @@ async function handover(kind: string, arg: string, waited: number, self: number)
   prune();
   const id = newId();
   // Its own long limit: the job's, which the server also keeps.
-  const dir = prepare(id, [join(here, 'citadel-wait'), kind, arg], { CITADEL_WAIT_SECONDS: '10800', CITADEL_WAIT_HANDOVER: '0' });
+  // citadel-db makes `blind`: with no turn's login its test can't be judged, so citadel-job-run.sh ends it.
+  const dir = prepare(id, [join(here, 'citadel-wait'), kind, arg], { CITADEL_WAIT_SECONDS: '10800', CITADEL_WAIT_HANDOVER: '0', CITADEL_WAIT_BLIND: join(jobsDir(), id, 'blind') });
   if ('why' in (await started(dir, { id, kind: 'wait', what, waited }))) return 1;
   console.error(`citadel-wait: handed over: the server goes on waiting for ${kind === 'file' ? what : `\`${arg}\``}, up to 3 hours, and wakes you when it happens.
 End your turn now; what you planned to do next waits for the wake. If you are a Grunt, or one of yours is still running, run the same citadel-wait again: it then waits here.`);

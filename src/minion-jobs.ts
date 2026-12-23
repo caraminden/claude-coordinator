@@ -5,7 +5,7 @@
 // follows its folder, and wakes the minion with how it went. citadel-wait hands a long wait over the same way: the job
 // is then that wait, run on.
 //   The folder, <the minion's temp folder>/jobs/<id>, is the minion's: it may be a container's, so nothing in it is
-// trusted. The server writes an empty `stop` there, and reads only the exit code (a number), how it ended (one of two
+// trusted. The server writes an empty `stop` there, and reads only the exit code (a number), how it ended (one of three
 // words) and the age of `beat`, which tools/citadel-job-run.sh touches each second. What the server knows of a job (whose
 // it is, where it runs, its limit) is its own, in settings, so a restart loses none and wakes each minion once.
 import { execFile, spawn } from 'node:child_process';
@@ -30,7 +30,8 @@ export interface MinionJob {
   waited?: number;
   ended?: number;
   code?: number | null;
-  how?: 'stopped' | 'timeout' | 'lost';
+  /** `blind`: a wait whose test needs the database, which a job has no login for. */
+  how?: 'stopped' | 'timeout' | 'blind' | 'lost';
   /** Stopped by a person, the minion or its close: nobody is woken for it. */
   quiet?: boolean;
 }
@@ -117,7 +118,7 @@ async function small(file: string): Promise<string | null> {
 }
 
 /** What a job's folder says: its exit code, its limit or stop, and when it last beat. */
-export async function readFolder(dir: string): Promise<{ code: number | null; how: 'stopped' | 'timeout' | null; beat: number | null; gone: boolean }> {
+export async function readFolder(dir: string): Promise<{ code: number | null; how: 'stopped' | 'timeout' | 'blind' | null; beat: number | null; gone: boolean }> {
   const [code, how, beat, there] = await Promise.all([
     small(join(dir, 'code')),
     small(join(dir, 'how')),
@@ -131,7 +132,7 @@ export async function readFolder(dir: string): Promise<{ code: number | null; ho
       (err: NodeJS.ErrnoException) => err.code !== 'ENOENT',
     ),
   ]);
-  return { code: code !== null && /^\d{1,3}$/.test(code) ? Number(code) : null, how: how === 'stopped' || how === 'timeout' ? how : null, beat, gone: !there };
+  return { code: code !== null && /^\d{1,3}$/.test(code) ? Number(code) : null, how: how === 'stopped' || how === 'timeout' || how === 'blind' ? how : null, beat, gone: !there };
 }
 
 export class MinionJobs {
@@ -355,6 +356,8 @@ export class MinionJobs {
     const log = join(job.dir, 'output.log');
     const what = `\`${job.what}\``;
     if (job.how === 'lost') return `${job.kind === 'wait' ? 'The wait' : 'The job'} you handed over (${what}) was cut off after ${ran}, with no result: killed from outside, or its container stopped. What it printed: ${log}. Check where things stand, then run it again if it's still needed.`;
+    if (job.how === 'blind')
+      return `The wait you handed over (${what}) was ended after ${ran}: its test runs \`citadel-db\`, and a wait the server runs can't read the database (it has no turn's login). So nobody knows whether it has happened: look now, and if it hasn't, set \`wake_at\` for when to look again and end your turn.`;
     if (job.kind === 'wait') {
       if (job.code === 0) return `What you waited for has happened, after ${ran}: ${what}. Carry on from there.`;
       if (job.how !== 'timeout' && job.code !== 124) return `The wait you handed over (${what}) was stopped after ${ran}, before it happened (exit ${job.code}). What it printed: ${log}. Check where things stand, then wait again if it's still needed.`;

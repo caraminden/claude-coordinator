@@ -1,6 +1,7 @@
 # What runs a minion's job (#1890, src/minion-jobs.ts), on the host or in its person's container: citadel-job copies it
 # into the job's folder ($1) and the server starts it there, $2 its time limit in seconds. It touches `beat` while the
-# command runs, ends it when `stop` appears or the limit passes, and writes the exit code last, by a rename.
+# command runs, ends it when `stop` or `blind` (a wait's test that called citadel-db) appears or the limit passes, and
+# writes the exit code last, by a rename.
 __cj=$1 __cjl=$2
 [[ $__cjl =~ ^[0-9]+$ ]] || exit 2
 # One run only: a second launch, or one after the turn took it back (citadel-job's started()), ends here.
@@ -31,6 +32,7 @@ __cj_kill() {
     [ -d "$__cj" ] || { __cj_kill stopped; break; }
     : >"$__cj/beat"
     [ ! -e "$__cj/stop" ] || { __cj_kill stopped; break; }
+    [ ! -e "$__cj/blind" ] || { __cj_kill blind; break; }
     [ "$SECONDS" -lt "$__cjl" ] || { __cj_kill timeout; break; }
     sleep 1
   done
@@ -42,4 +44,6 @@ wait "$__cjp"; __cjc=$?
 while kill -0 "$__cjp" 2>/dev/null; do wait "$__cjp"; __cjc=$?; done
 [ ! -e "$__cj/how" ] || wait "$__cjw"
 kill "$__cjw" 2>/dev/null
+# A blind test's answer counts for nothing: a negated one is true at once.
+[ ! -e "$__cj/blind" ] || { [ -e "$__cj/how" ] || echo blind >"$__cj/how"; __cjc=1; }
 __cj_end "$__cjc"

@@ -23,8 +23,9 @@ the same code with findings that disagreed.
   holds on its own one card. The newer check wins where two disagree, and the card says what it dropped.
 - Posting that card closes the ones the brief named (`schedule_runs.takes`) as "Replaced by #N". Nothing else closes
   them: a run that dies, or posts no card, leaves them open. Only findings
-  cards (a plain question, a choices page, a plan) replace or are replaced: a ship go, a secret, a job's go or a memory
-  tidy holds the slot too, but closes only its own way.
+  cards (a plain question, a choices page, a plan) replace or are replaced: a ship go, a secret or a job's go holds
+  the slot too, but closes only its own way. A memory tidy did as well until
+  [0061](0061-small-memory-tidies-apply-by-themselves.md): it no longer holds the slot, and the next tidy replaces it.
 
 ## Limits
 

@@ -347,9 +347,11 @@ function notesBody(card) {
 /** @param {PlanCard} card @param {number} ticketId */
 function memoryBody(card, ticketId) {
   const deletes = [...(card.plan ?? '').matchAll(/^- \*\*delete\*\* `([^`]+)`/gm)].map((m) => m[1]);
-  const { applied } = /** @type {{ applied?: string }} */ (card.memory);
+  const { applied, skipped, flagged } = /** @type {{ applied?: string, skipped?: string, flagged?: string }} */ (card.memory);
   return [
     applied === undefined ? null : h('div', {}, `More than 3 deletes or 3 big cuts (a note cut to under half its length) in one tidy wait for a member, so these do. ${applied ? `The rest is already applied: ${applied}.` : 'Nothing else in it changed a note.'}`),
+    skipped ? h('div', {}, `Skipped, so not changed: ${skipped}.`) : null,
+    flagged ? h('div', {}, `Flagged for you to judge, nothing changed: ${flagged}.`) : null,
     h('div', {}, 'Approve all and the curator applies it in its next turn, or pick change by change on ', h('a', { href: `#/p/${/** @type {{ project: number }} */ (card.memory).project}/memory` }, 'the Memory page'), '. Either can be put back there for 30 days.'),
     deletes.length ? h('div', { class: 'pwarn' }, `Approve all also deletes ${deletes.length === 1 ? 'a note' : `${deletes.length} notes`} (${deletes.join(', ')}). To keep one, apply it on the Memory page instead.`) : null,
     h('details', {}, h('summary', {}, 'Every change'), markdown(/** @type {string} */ (card.plan), ticketId)),

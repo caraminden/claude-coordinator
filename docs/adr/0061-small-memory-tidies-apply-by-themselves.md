@@ -19,8 +19,12 @@ for what a card covers.
   rows, so each has its own Put back for 30 days and a replaced card leaves the applied part's alone. The applied row is
   recorded as decided by Citadel, not a person, with its old notes stored before the first write.
 - **Changed since the run began is skipped.** No person sees the diff before a small tidy applies, so a note edited
-  after the run's minion was made is skipped, not only one edited after it proposed.
-- **A waiting card no longer holds the next weekly run.** The new tidy replaces the old card.
+  after the run's minion was made is skipped, not only one edited after it proposed (#2891's pick, not asked for).
+- **No delete without its merge.** When an edit or new note is skipped or fails, the tidy's deletes, and whatever would
+  have waited on a card, are held back for the run to send again: a delete may be of the note merged into it (#2891's
+  pick, from its review).
+- **A waiting card no longer holds the next weekly run.** The new tidy replaces the old card. This
+  narrows [0057](0057-one-open-card-per-audit.md), where a memory tidy held the slot.
 - **Tidies saved before this** were not applied at the deploy: they stay answerable until their scheme's next run
   replaces them.
 

@@ -56,7 +56,7 @@ const LOADS_AT = { minions: "MEMORY.md loads at every minion's start", taskmaste
 const WHO_LOADS = { minions: 'Every minion of the scheme loads this index (MEMORY.md) at its start: keep it to facts minions use.', taskmaster: "Only the Taskmaster's turns load these notes; minions never see them." };
 
 /** What became of a change that needed no approval, when it isn't simply applied. @param {TidyChange} c */
-const outcomeChip = (c) => (!c.outcome || c.outcome === 'applied' || c.outcome === 'noted' ? null : c.outcome === 'changed since' ? toneChip('neutral', 'Skipped: changed since') : toneChip('danger', c.outcome.replace(/^f/, 'F')));
+const outcomeChip = (c) => (!c.outcome || c.outcome === 'applied' || c.outcome === 'noted' ? null : c.outcome === 'changed since' ? toneChip('neutral', 'Skipped: changed since') : c.outcome === 'held back' ? toneChip('neutral', 'Held back: an edit was skipped') : toneChip('danger', c.outcome.replace(/^f/, 'F')));
 
 /** One change's row: its kind and note, why, and its diff behind a toggle; `lead` is its tick, or null. */
 /** @param {TidyChange} c @param {HTMLElement | null} lead */

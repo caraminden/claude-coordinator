@@ -227,7 +227,7 @@ test('a new run that dies before its card leaves the old one open', async () => 
   assert.equal(open(one.id), 1, "another minion's card replaces nothing");
 });
 
-test("a card with its own way out waits, but is never replaced: a ship go, a secret, a job's go, a memory tidy", async () => {
+test("a card with its own way out is never replaced by a findings card: a ship go, a secret, a job's go, a memory tidy", async () => {
   const { store, app, sends, slot, open } = setup({ over_card: 1 });
   const one = (await slot())!;
   const ask = q('Go?').questions;

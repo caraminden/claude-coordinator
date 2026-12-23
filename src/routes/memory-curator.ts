@@ -8,7 +8,7 @@ import { cardHref } from '../card-links.ts';
 import { memoryLogins } from '../decisions-load.ts';
 import { lineDiff } from '../instructions.ts';
 import { KIND_LABEL, memoryFolders, noteWriteOn, readFolder, TASKMASTER_SUB, taskmasterOf, type MemoryFolder } from '../memory-files.ts';
-import { applyChanges, BY_ITSELF, checkChanges, curatorTarget, countLine, isBigCut, KEEP_MS, mergeBackup, movedTo, restoreSaved, saveFirst, splitTidy, withDrift, type Change, type Proposal } from '../memory-curator.ts';
+import { applyChanges, BY_ITSELF, checkChanges, curatorTarget, countLine, isBigCut, missedText, KEEP_MS, mergeBackup, movedTo, restoreSaved, saveFirst, splitTidy, withDrift, type Change, type Proposal } from '../memory-curator.ts';
 import { HttpError, json, readJson, type App, type Route } from '../http.ts';
 import type { Project } from '../db.ts';
 import { deliverAnswer, postPlan } from './tickets.ts';
@@ -71,14 +71,24 @@ export function decideTidy(app: App, project: Project, p: Proposal, apply: numbe
 /**
  * Apply a tidy's part that needs no one's go (#2891), with no await from its record to its last write. `edited` holds
  * the notes changed since the run began: it may have read them before that, and no person sees the diff first, so they are skipped.
+ * Edits and new notes go first, and the deletes only once all of those took: one may delete the note merged into another.
  */
 function applyByItself(app: App, p: Pick<Proposal, 'project_id' | 'ticket_id' | 'folder' | 'changes'>, folder: MemoryFolder, edited: Set<string>): Change[] {
   const { memoryProposals } = app.store;
   const apply = new Set(p.changes.filter((c) => !edited.has(c.file)).map((c) => c.id));
   const id = memoryProposals.begin(p, saveFirst(folder.dir, p.changes, apply));
-  const done = applyChanges(folder.dir, p.changes, apply, (file) => app.store.deleteClaudeState(join(folder.rel, file)));
-  const changes = done.changes.map((c) => (c.outcome === 'turned down' ? { ...c, outcome: 'changed since' } : c));
-  memoryProposals.finish(id, changes, done.backup);
+  const run = (cs: Change[]) => {
+    const r = applyChanges(folder.dir, cs, apply, (file) => app.store.deleteClaudeState(join(folder.rel, file)));
+    return { backup: r.backup, changes: r.changes.map((c) => (c.outcome === 'turned down' ? { ...c, outcome: 'changed since' } : c)) };
+  };
+  const isText = (c: Change) => c.action === 'edit' || c.action === 'add';
+  const texts = run(p.changes.filter(isText));
+  const held = missedText(texts.changes) ? p.changes.filter((c) => c.action === 'delete').map((c) => ({ ...c, outcome: 'held back' })) : [];
+  // The deletes before the index lines: they make room in a full MEMORY.md.
+  const deletes = run(held.length ? [] : p.changes.filter((c) => c.action === 'delete'));
+  const rest = run(p.changes.filter((c) => !isText(c) && c.action !== 'delete'));
+  const changes = [...texts.changes, ...held, ...deletes.changes, ...rest.changes].sort((a, b) => a.id - b.id);
+  memoryProposals.finish(id, changes, [...texts.backup, ...deletes.backup, ...rest.backup]);
   return changes;
 }
 
@@ -144,7 +154,8 @@ export const memoryCuratorRoutes: Route[] = [
       const mine = { project_id: project.id, ticket_id: ticket.id, folder: t.folder.id };
       const superseded = memoryProposals.supersede(project.id);
       const done = auto.length ? applyByItself(app, { ...mine, changes: auto }, t.folder, edited) : [];
-      const proposal = waiting.length ? memoryProposals.create({ ...mine, changes: waiting }).proposal : null;
+      const missed = missedText(done);
+      const proposal = waiting.length && !missed ? memoryProposals.create({ ...mine, changes: waiting }).proposal : null;
       // The run's own earlier proposal is settled but not told: "close yourself" would withdraw the card it just made (2ME2).
       for (const old of superseded) settleCard(app, old, 'superseded', 'Citadel', old.ticket_id === ticket.id ? null : `A newer memory tidy (from #${ticket.number}) replaced this one; nothing on its card was applied. Close yourself with close_self.`);
       const applied = countLine(done.filter((c) => c.outcome === 'applied'));
@@ -157,16 +168,17 @@ export const memoryCuratorRoutes: Route[] = [
         done.filter((c) => c.action === 'flag'),
         (c) => c.reason,
       );
-      const counts = countLine(waiting);
+      const held = list(missed ? [...done.filter((c) => c.outcome === 'held back'), ...waiting] : [], (c) => c.action);
+      const counts = proposal ? countLine(waiting) : '';
       const event =
         proposal &&
         postPlan(app, ticket.id, {
           summary: `Memory tidy: ${counts} to approve`,
           plan: waiting.map((c) => `- **${c.action}** \`${c.file}\`${isBigCut(c) ? ' (cut by more than half)' : ''}: ${c.reason}`).join('\n'),
-          memory: { proposal: proposal.id, project: project.id, counts, applied },
+          memory: { proposal: proposal.id, project: project.id, counts, applied, skipped, flagged },
         });
-      const line = [`Applied by itself: ${applied || 'nothing'}.`, skipped && `Skipped: ${skipped}.`, flagged && `Flagged: ${flagged}.`, counts && `Waiting for a member: ${counts}.`].filter(Boolean).join(' ');
-      return json(res, 201, { proposal: proposal?.id ?? null, href: event && cardHref(ticket, event.id), page: `#/p/${project.id}/memory`, folder: t.folder.dir, counts, line });
+      const line = [`Applied by itself: ${applied || 'nothing'}.`, skipped && `Skipped: ${skipped}.`, flagged && `Flagged: ${flagged}.`, held && `Held back: ${held}.`, counts && `Waiting for a member: ${counts}.`].filter(Boolean).join(' ');
+      return json(res, 201, { proposal: proposal?.id ?? null, href: event && cardHref(ticket, event.id), page: `#/p/${project.id}/memory`, folder: t.folder.dir, counts, held: !!held, line });
     },
   },
   {

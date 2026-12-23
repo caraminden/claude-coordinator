@@ -109,6 +109,9 @@ export function splitTidy(changes: Change[], earlier: Change[] = []): { auto: Ch
   return { auto: changes.filter((c) => !waits(c)), waiting: changes.filter(waits) };
 }
 
+/** An edit or new note that didn't take: a delete may rest on it (the note merged into it), so the tidy's deletes are held back. */
+export const missedText = (done: Change[]): boolean => done.some((c) => (c.action === 'edit' || c.action === 'add') && c.outcome !== 'applied');
+
 export const hashText = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /** The index line that links a note, or null. */

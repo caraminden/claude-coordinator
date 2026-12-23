@@ -347,7 +347,7 @@ test('3 deletes, 3 big cuts and the rest apply at once with no card, recorded as
   assert.deepEqual([...D4.slice(0, 3), ...cuts].map(read), Array(6).fill('x'.repeat(100)));
 });
 
-test('over the limit only the deletes and big cuts wait; the part that applied is put back alone, before or after the rest is approved', async () => {
+test('over the limit only the deletes and big cuts wait; the part that applied is put back alone while the rest waits', async () => {
   ticket = await freshRun();
   notes(D4);
   notes(['h1.md', 'half.md']);
@@ -374,6 +374,38 @@ test('over the limit only the deletes and big cuts wait; the part that applied i
   assert.match((await applyMine()).line, /^Applied 5 of the 5 changes Cara approved/);
   assert.deepEqual([...D4, 'h1.md'].map(read), [null, null, null, null, 'short\n']);
   assert.equal((await proposals()).kept[0].by_itself, undefined, 'what Cara approved is recorded as theirs');
+});
+
+test('the applied part is put back alone after the rest is approved, and the card names what was skipped and flagged', async () => {
+  ticket = await freshRun();
+  notes([...D4, 'half.md', 'late.md']);
+  for (const f of [...D4, 'half.md']) utimesSync(join(dir, f), 1_600_000_000, 1_600_000_000);
+  const r = await proposeNow([...D4.map(del), { action: 'edit', file: 'half.md', text: 'y'.repeat(60), reason: 'trim' }, { action: 'index', file: 'late.md', line: '- [Late](late.md) — late', reason: 'unlisted' }, { action: 'flag', file: 'MEMORY.md', reason: 'long line' }]);
+  const card = await cardOf(r.proposal);
+  assert.deepEqual([card.memory.applied, card.memory.skipped, card.memory.flagged], ['1 edit', 'late.md (changed since)', 'MEMORY.md (long line)']);
+  const part = (await proposals()).kept[0];
+  await answered(() => verdict('Cara', card.id, 'approve'));
+  await applyMine();
+  await putBack(part.id);
+  assert.equal(read('half.md'), 'x'.repeat(100));
+  assert.deepEqual(D4.map(read), Array(4).fill(null), 'what was approved stays applied');
+});
+
+test('when an edit is skipped, no delete that may rest on it applies or waits, until the run sends it again', async () => {
+  const merge = { action: 'edit', file: 'into.md', text: 'x'.repeat(200), reason: 'merged' };
+  for (const n of [1, 4]) {
+    ticket = await freshRun();
+    notes([...D4, 'into.md']);
+    for (const f of D4) utimesSync(join(dir, f), 1_600_000_000, 1_600_000_000);
+    const r = await proposeNow([...D4.slice(0, n).map(del), merge]);
+    assert.deepEqual([r.held, r.proposal, r.href], [true, null, null], `${n} deletes`);
+    assert.match(r.line, /Skipped: into\.md \(changed since\)\. Held back: .*\(delete\)/);
+    assert.deepEqual([...D4, 'into.md'].map(read), Array(5).fill('x'.repeat(100)));
+    assert.equal((await proposals()).open, null);
+  }
+  const again = await propose([...D4.map(del), merge]);
+  assert.equal(again.held, false);
+  assert.match(again.line, /^Applied by itself: 1 edit\. Waiting for a member: 4 deletes\.$/);
 });
 
 test("a run that sends its deletes in pieces meets the same limit, and another run's tidy replaces its card", async () => {

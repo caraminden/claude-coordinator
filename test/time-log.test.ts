@@ -89,10 +89,12 @@ test("a sent message's words are not read as news about the minion (#2895)", asy
   const m = minion();
   m.init(0);
   m.bash(1, 2, 'ls');
+  m.end(2);
   m.note(3, 'Sent the Taskmaster: the usage limit fix is held until #12 ships');
-  m.end(4);
+  m.init(30);
+  m.end(31);
   assert.deepEqual(
-    segs(await m.log(4)).filter((s) => s[3] === 'limit' || s[3] === 'hold'),
+    segs(await m.log(31)).filter((s) => s[3] === 'limit' || s[3] === 'hold'),
     [],
   );
 });

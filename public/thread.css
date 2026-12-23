@@ -584,6 +584,7 @@ div.catchup { margin: 0.75rem 0; border-color: color-mix(in srgb, var(--held) 45
 .tm-banner button.link { padding: 0; min-height: 0; border: 0; background: none; color: var(--held); font: inherit; text-decoration: underline; cursor: pointer; }
 .mcopies > summary .who { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 /* Sent messages (#2846): one line each, and a run of them under one. */
+.note.held-sent { white-space: pre-wrap; text-align: left; overflow-wrap: anywhere; } /* whole since #2895: its lines stay lines */
 .note.sent > summary, .note.sent-fold > summary { cursor: pointer; list-style: none; min-height: var(--citadel-control-h, 24px); align-content: center; }
 .note.sent > summary::-webkit-details-marker, .note.sent-fold > summary::-webkit-details-marker { display: none; }
 .note.sent > summary { display: flex; justify-content: center; align-items: center; gap: 0.4rem; }

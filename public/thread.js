@@ -1278,7 +1278,7 @@ function sentLine(text, ticketId) {
   const sent = /** @type {NonNullable<ReturnType<typeof sentNote>>} */ (sentNote(text));
   const { body, file } = sentText(text);
   const attached = file ? [' ', fileOrPageLink({ name: baseName(file), path: file }, ticketId)] : [];
-  if (sent.held) return h('div', { class: 'note' }, ...noteNodes(body, ticketId), ...attached);
+  if (sent.held) return h('div', { class: 'note held-sent' }, ...noteNodes(body, ticketId), ...attached);
   // In a fold the line leads with who got it, so a phone's one line doesn't end before the name.
   const [prefix] = /** @type {RegExpExecArray} */ (/^[^:]*?(?:#\d+ |: )/.exec(body) ?? ['']);
   const to = sent.who === 'taskmaster' ? `${sent.name || 'This scheme'}: ` : '';

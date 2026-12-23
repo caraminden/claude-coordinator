@@ -25,7 +25,7 @@
 // Exit: 0 nothing passes on the base, 1 something does, 2 a usage or setup error. Never the full suite.
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { constants, homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -591,7 +591,7 @@ function cleanOwnCrates(root: string): void {
 /**
  * Runs a command in a process group of its own, so the limit stops everything it started (node --test's file processes,
  * what a heavy-job shim wraps), not only the first process. The group is only signalled while its leader is unreaped or
- * right as it exits, so its id can't have passed to someone else's processes.
+ * within half a second of its exit: ids are handed out in turn, so its id can't have passed to someone else's processes.
  * shortcut: a process the test moved to its own session (detached) isn't reached; track descendants if tests leave those.
  */
 function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }, ms: number): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; missing: boolean }> {
@@ -599,17 +599,22 @@ function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv },
     const p = spawn(argv[0], argv.slice(1), { ...opts, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     const out = { stdout: '', stderr: '' };
     let timedOut = false;
-    let exited = false;
+    let over = false;
     const stop = () => {
-      if (exited || !p.pid) return;
+      if (over || !p.pid) return;
       try {
         process.kill(-p.pid, 'SIGKILL');
       } catch {} // already gone
     };
-    // Ctrl-C and a stop reach this process only, now that the test has its own group: pass them on.
+    const dropPipes = () => {
+      p.stdout.destroy();
+      p.stderr.destroy();
+    };
+    // Ctrl-C and a stop reach this process only, now that the test has its own group: pass them on, and let main clean up.
     const onSignal = (signal: NodeJS.Signals) => {
       stop();
-      process.exit(128 + constants.signals[signal]);
+      settle();
+      reject(new Error(`stopped by ${signal}`));
     };
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
     for (const s of signals) process.once(s, onSignal);
@@ -621,27 +626,29 @@ function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv },
       timedOut = true;
       stop();
       // A detached process can hold the pipes open for ever: take what was printed and go on.
-      setTimeout(() => {
-        p.stdout.destroy();
-        p.stderr.destroy();
-      }, 1000).unref();
+      setTimeout(dropPipes, 1000).unref();
     }, ms);
     for (const name of ['stdout', 'stderr'] as const) {
       p[name].setEncoding('utf8').on('data', (d: string) => {
         out[name] += d;
-        if (out[name].length > 64 << 20) stop();
+        if (out[name].length <= 64 << 20) return;
+        stop();
+        dropPipes();
       });
     }
-    p.on('exit', () => {
-      stop(); // what it left in the background
-      exited = true;
-    });
+    // What it left in the background: half a second to finish printing (a `tee`, say), then it goes.
+    const sweep = () => {
+      stop();
+      over = true;
+    };
+    p.on('exit', () => setTimeout(sweep, 500));
     p.on('error', (e: NodeJS.ErrnoException) => {
       settle();
       if (e.code === 'ENOENT') resolve({ status: null, ...out, timedOut, missing: true });
       else reject(e);
     });
     p.on('close', (status) => {
+      sweep();
       settle();
       resolve({ status, ...out, timedOut, missing: false });
     });

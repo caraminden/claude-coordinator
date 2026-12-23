@@ -413,7 +413,7 @@ test('a part-second time limit still gives verdicts, and one under a millisecond
   git(dir, 'add', '-A');
   commit(dir);
   const within = (seconds: string) => spawnSync(process.execPath, [SCRIPT, '--timeout', seconds], { cwd: dir, env, encoding: 'utf8' });
-  // What a budget nearly used up leaves: 117675.00000000001 ms, which spawnSync refused (#2913).
+  // What a budget nearly used up leaves: 117675.00000000001 ms, which spawnSync refuses.
   let r = within('117.67500000000001');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^red +test\/half\.test\.ts/m);
@@ -455,7 +455,7 @@ async function allGone(pids: number[]): Promise<void> {
 
 test('a test stopped at the time limit leaves none of its processes running', async () => {
   const { dir, pids } = hanging('hang');
-  const r = spawnSync(process.execPath, [SCRIPT, '--timeout', '5'], { cwd: dir, env, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, '--timeout', '5'], { cwd: dir, env, encoding: 'utf8', timeout: 45_000 });
   assert.equal(pids().length, 2, `the test started: ${r.stdout}${r.stderr}`);
   await allGone(pids());
   assert.match(r.stdout, /^skipped +test\/hang\.test\.ts: timed out on the base$/m, r.stdout + r.stderr);
@@ -469,6 +469,19 @@ test('stopping the base check itself stops the test it is running', async () => 
   p.kill('SIGTERM');
   await exited;
   await allGone(pids());
+  assert.equal(git(dir, 'worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1, 'its scratch worktree is cleaned up');
+});
+
+test('a process the test left in the background is stopped once the test ends, after its last output', async () => {
+  const dir = repo('background');
+  const file = join(root, 'background-pids');
+  mkdirSync(join(dir, 'tools'));
+  writeFileSync(join(dir, 'tools', 'left-test.sh'), `sleep 60 & echo $! > '${file}'\n(sleep 0.1; echo late words) &\nexit 1\n`);
+  git(dir, 'add', '-A');
+  commit(dir);
+  const r = spawnSync(process.execPath, [SCRIPT], { cwd: dir, env, encoding: 'utf8', timeout: 45_000 });
+  assert.match(r.stdout, /^red +tools\/left-test\.sh.*late words/m, r.stdout + r.stderr);
+  await allGone([Number(readFileSync(file, 'utf8'))]);
 });
 
 // A turn's cargo can be a shim with no toolchain behind it: ask for the version, not the file.

@@ -146,7 +146,8 @@ export async function loadDecisions(app: App, project: Project): Promise<Decisio
     if (cache.get(pid) === made) cache.delete(pid); // the next load tries again
     throw err;
   });
-  tellStale(app, project, list, got.historyFailed);
+  // A newer text was read while this one was parsed: its own load tells, not this one.
+  if (cache.get(pid) === made) tellStale(app, project, list, got.historyFailed);
   return list;
 }
 
@@ -179,7 +180,20 @@ export function tellStale(app: App, project: Project, list: DecisionList, histor
   );
 }
 
-/** After an instructions save: re-read in the background, so a reversal it made reaches the Taskmaster. One scheme at a time: each load starts a worker. */
+const due = new Map<number, Project>();
+let rechecking = false;
+/**
+ * After an instructions save: re-read in the background, so a reversal it made reaches the Taskmaster. One scheme at a
+ * time, each on its newest save: every read starts a worker with its own copy of the edit history.
+ */
 export async function recheckDecisions(app: App, projects: Project[]) {
-  for (const p of projects) await loadDecisions(app, p).catch(() => {});
+  for (const p of projects) due.set(p.id, p);
+  if (rechecking) return;
+  rechecking = true;
+  // A scheme saved again meanwhile joins the end of the map, and this loop reaches it.
+  for (const [id, p] of due) {
+    due.delete(id);
+    await loadDecisions(app, p).catch(() => {});
+  }
+  rechecking = false;
 }

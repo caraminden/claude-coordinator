@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
-import { loadDecisions, tellStale } from '../src/decisions-load.ts';
+import { loadDecisions, recheckDecisions, tellStale } from '../src/decisions-load.ts';
 import assert from 'node:assert/strict';
 import type { App } from '../src/http.ts';
 import { fake } from './typed.ts';
+import { until } from './wait.ts';
+import type { Worker } from 'node:worker_threads';
 import { adrDir, assemble, githubHref, inScope, parseAdr, parseDecisions, replay, searchDecisions, type Doc } from '../src/decisions.ts';
 
 const NAMES = ['Cara Minden', 'Josh', 'Alex'];
@@ -261,5 +263,72 @@ test("loadDecisions parses and replays off the server's thread, and gives the li
   } finally {
     String.prototype.normalize = real;
     rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+/** A store with one scheme and its Taskmaster, the notes it was left, and every worker started, until `stop`; `started` is called as each starts. */
+function offThread(started: (w: Worker, n: number) => void = () => {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'));
+  const store = new Store(join(dir, 'db.sqlite'));
+  store.createUser({ name: 'Cara', login: 'cara' });
+  const { id } = store.createProject('Off', null);
+  store.createTicket({ project_id: id, title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara', kind: 'coordinator' });
+  const mail: string[] = [];
+  const app = fake<App>({ store, claude: fake<App['claude']>({ accounts: () => null, configDir: () => null }), runner: fake<App['runner']>({ leaveMail: (_to: number, _a: string, text: string) => mail.push(text) }) });
+  const workers: Worker[] = [];
+  const seen = (w: Worker) => started(w, workers.push(w));
+  process.on('worker', seen);
+  const stop = () => {
+    process.off('worker', seen);
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  };
+  return { store, app, mail, workers, stop, project: () => store.getProject(id)! };
+}
+
+test('a read overtaken by a newer save sends no note about a copy that save removed (#2908)', async () => {
+  let answer: (() => void) | null = null;
+  const t = offThread((w, n) => {
+    if (n !== 2) return;
+    // Hold the older read's answer until the newer read is done.
+    const [deliver] = w.listeners('message');
+    w.removeAllListeners('message');
+    w.removeAllListeners('exit');
+    w.once('message', (list) => (answer = () => deliver.call(w, list)));
+  });
+  try {
+    t.store.setAppInstructions(LAND, 'Cara');
+    t.store.setProjectInstructions(t.project().id, '- Say land (Cara, 2026-11-19: "Retire it" and "Land").', 'Cara');
+    await loadDecisions(t.app, t.project());
+    t.store.setAppInstructions(SHIP, 'Taskmaster');
+    const older = loadDecisions(t.app, t.project());
+    const deliver = await until('the older read is parsed', () => answer);
+    t.store.setProjectInstructions(t.project().id, '- Nothing dated.', 'Cara');
+    await loadDecisions(t.app, t.project());
+    deliver();
+    const { decisions } = await older;
+    assert.ok(
+      decisions.some((d) => d.reversed?.stale.length),
+      'the older read did see the copy',
+    );
+    assert.deepEqual(t.mail, []);
+  } finally {
+    t.stop();
+  }
+});
+
+test('saves in a burst recheck a scheme once more, on the newest text, not once each (#2908)', async () => {
+  const t = offThread();
+  try {
+    const runs = [1, 2, 3, 4, 5].map((n) => {
+      t.store.setProjectInstructions(t.project().id, `- Rule ${n} (Cara, 2026-11-19: "pick ${n}").`, 'Cara');
+      return recheckDecisions(t.app, [t.project()]);
+    });
+    await Promise.all(runs);
+    assert.equal(t.workers.length, 2, 'the first save and the last');
+    const { decisions } = await loadDecisions(t.app, t.project());
+    assert.equal(t.workers.length, 2, 'the newest text was already read');
+    assert.ok(decisions.some((d) => d.rule === 'Rule 5' && !d.reversed));
+  } finally {
+    t.stop();
   }
 });

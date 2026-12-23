@@ -81,26 +81,27 @@ gh_quota() {
 # A burn-in red's advice (#2141): a file red in every copy ran once alone on CI; red alone is no race.
 burn_list() { paste -sd, | sed 's/,/, /g'; }
 burn_advice() {
-  local p u o l r="fix the race (a shared path, a fixed port, a timing assumption), not the wait"
+  local p u o l x='' r="fix the race (a shared path, a fixed port, a timing assumption), not the wait"
   set -- "${1-$failed}" # a rider passes its own log
   p=$(sed -n 's/.*burn-in: \(refused: \)\{0,1\}\([^ ]*\): alone: failed.*/\2/p' <<<"$1" | sort -u)
   u=$(sed -n 's/.*burn-in: \(refused: \)\{0,1\}\([^ ]*\): alone: no time left.*/\2/p' <<<"$1" | sort -u)
-  o=$(sed -n 's/.*burn-in: \([^ ]*\): failed in [0-9]* of [0-9]* copies.*/\1/p' <<<"$1" | sort -u | grep -vxF -f <(echo "$p") || true)
   l=$(sed -n 's/.*burn-in: refused: \([^ ]*\): its lone copy failed.*/\1/p' <<<"$1" | sort -u) # (#2896)
+  o=$(sed -n 's/.*burn-in: \([^ ]*\): failed in [0-9]* of [0-9]* copies.*/\1/p' <<<"$1" | sort -u | grep -vxF -f <(echo "$p"; echo "$l") || true)
+  [ -z "$l" ] || x="$(burn_list <<<"$l") failed when CI ran it by itself, before its copies: flaky or plainly red, not load. Read its output" \
+    x+=" above, run it alone a few times with citadel-test and fix the cause, not the wait"
   if grep -F 'burn in new and' <<<"$1" | grep -qE 'Property failed after|Counterexample:'; then # fast-check found a real failing input (#2496)
     echo "A property test found a failing input: a real bug, not a race. Fix the code, and rerun with the seed it printed ($(grep -om1 'seed: -*[0-9]*' <<<"$1"|grep -o '[-0-9]*$'))"
   elif [ -z "$p" ] && [ -n "$u" ] && [ "$o" = "$u" ]; then
     echo "$(burn_list <<<"$u") failed in every copy and CI had no time left to run it alone, so it may be a plain red or a race:" \
-      "run it alone with citadel-test (red there is a plain red, green a race) and fix that"
-  elif [ -n "$l" ] && [ "$o" = "$l" ]; then
-    echo "$(burn_list <<<"$l") failed when CI ran it by itself, before its copies: flaky or plainly red, not load." \
-      "Read its output above, run it alone a few times with citadel-test and fix the cause, not the wait"
+      "run it alone with citadel-test (red there is a plain red, green a race) and fix that${x:+. $x}"
+  elif [ -n "$x" ] && [ -z "$p$u$o" ]; then
+    echo "$x"
   elif [ -z "$p" ]; then
-    echo "A file that fails when run as copies at once is racy (its output is above): $r"
+    echo "A file that fails when run as copies at once is racy (its output is above): $r${x:+. $x}"
   else
     echo "$(burn_list <<<"$p") failed in every copy, and run once by itself on CI it fails alone too: a plain red or a CI-only" \
       "environment fault (a temp path, git identity, a missing tool), not a race. Read its output above and fix that${o:+;" \
-      "$(burn_list <<<"$o") failed only as copies at once, so it is racy: $r}"
+      "$(burn_list <<<"$o") failed only as copies at once, so it is racy: $r}${x:+. $x}"
   fi
 }
 

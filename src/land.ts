@@ -555,7 +555,7 @@ export function classifyLandFailure(output: string): { kind: string; line: strin
       "Kind: a new or changed test failed its burn-in in every copy and alone too, so it is not a race: a plain red, or a fault only CI's environment has (a temp path, git identity, a missing tool). Yours: read its output, fix that (not a race, not the wait), run it with citadel-test, then hand off again.",
     );
   if (/failed its burn-in in CI.*A property test found a failing input/.test(output)) return k('burn-in', 'Kind: a new or changed property test found a failing input: a real bug, not a race. Yours: fix the code (the seed it printed reruns it), then hand off again.');
-  if (/failed its burn-in in CI.*failed when CI ran it by itself/.test(output))
+  if (/failed its burn-in in CI.*failed when CI ran it by itself/.test(output) && !/is racy/.test(output))
     return k('burn-in', 'Kind: a new or changed test failed its burn-in when CI ran it by itself, before its copies (#2896): flaky or plainly red, not load. Yours: read its output, run it alone a few times with citadel-test, fix the cause, not the wait, then hand off again.');
   if (/failed its burn-in in CI/.test(output)) return k('burn-in', 'Kind: a new or changed test failed its burn-in (racy when run as copies at once). Yours: fix the race (a shared path, a fixed port, a timing assumption), not the wait; run it with tools/burn-in.sh <file>, then hand off again.');
   // The fallback's no-answers on perigee (#1863): the log shown above them can hold a ✖ of a file that then passed alone.
@@ -574,6 +574,9 @@ export function classifyLandFailure(output: string): { kind: string; line: strin
   // "not rerun: …". Not a "flake" for people: that word is for a known one (#1419), which ships and is never refused.
   if (/: failed in the full run, passed alone/.test(output) && !/run-tests: \S+: (failed again alone|hung when rerun alone|rerun alone stopped|not rerun:|killed \(exit \d+\) when rerun alone)/.test(output))
     return k('passed-alone', 'Kind: the failed files failed in the full run but passed alone (so load, not your change, going by that). Not yours: hand off again; no code change needed.');
+  // The smoke check's refusal of a test the ship changed (#2896): run alone it just passed, so "run it alone" would mislead.
+  const flaky = output.match(/^land: smoke: (.+) failed, then passed alone, and \S+ changed it/m)?.[1];
+  if (flaky) return k('own-test', `Kind: a test this ship changed failed, then passed alone (${flaky}): likely flaky, though green when run once. Yours: read its failure below, find the cause (a shared path, a fixed port, a timing assumption), fix that, not the wait, then hand off again.`);
   const always = failedFiles.filter((f) => ALWAYS_TESTS.some((a) => f.includes(a)));
   if (always.length) return k('always-test', `Kind: repo-wide snapshot or budget test (${always.join(', ')}). Your change moved it: regenerate the snapshot, or trim what you added (prompt text, tools, routes), then re-test that file and hand off again.`);
   if (failedFiles.length) return k('own-test', `Kind: a test failed (${failedFiles.join(', ')}). Probably yours: run that file alone with citadel-test, fix the code (or the test, if it is out of date), then hand off again.`);

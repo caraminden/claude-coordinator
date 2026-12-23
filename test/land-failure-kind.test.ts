@@ -119,6 +119,13 @@ test('a burn-in red of the copy run by itself is named flaky or red by itself, n
   assert.doesNotMatch(c?.line ?? '', /racy|fix the race/);
 });
 
+test('a smoke refusal of a changed test that passed alone says flaky, not "run it alone" or "regenerate the snapshot" (#2896)', () => {
+  const c = classifyLandFailure('land: smoke: ✖ test/access-matrix.test.ts:3 › a route\nland: smoke: test/access-matrix.test.ts failed, then passed alone, and ticket/1-x changed it, so it is likely flaky, not load, before the line (9 s), so nothing landed and nobody waited on it.');
+  assert.equal(c?.kind, 'own-test');
+  assert.match(c?.line ?? '', /\(test\/access-matrix\.test\.ts\): likely flaky/);
+  assert.doesNotMatch(c?.line ?? '', /regenerate|run that file alone/);
+});
+
 test("a burn-in red (#1443) is the ship's own, even when the failing copy quotes a passed-alone line", () => {
   const out = `burn-in: test/real.test.ts, copy 3 of 10 (its output from the failing tests on):\n✖ test/real.test.ts › races › on a shared path (12ms)\nrun-tests: test/old.test.ts: failed in the full run, passed alone: likely load\nburn-in: test/real.test.ts: failed in 3 of 10 copies at once (copies 2 3 7), in 19 s\nland: refused: a new or changed test failed its burn-in in CI (https://x/4): test/real.test.ts failed in 3 of 10 copies at once, so it never reached the full suite`;
   const c = classifyLandFailure(out);

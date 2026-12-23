@@ -3,6 +3,7 @@
 // a red burn-in as the ship's own (never a flake, a cut-off or a known flake: no fresh run), waits the burn-in's time
 // more at its CI limit, and says loudly that a fallback to perigee burns nothing in.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -50,6 +51,19 @@ test('a burn-in red of the lone copy alone is refused as flaky or plainly red by
   const refusal = res.stderr.split('\n').find((l) => l.startsWith('land: a new or changed test')) ?? '';
   assert.match(refusal, /test\/real\.test\.ts failed when CI ran it by itself, before its copies: flaky or plainly red, not load\. Read its output above/);
   assert.doesNotMatch(refusal, /racy|fix the race/);
+});
+
+test("a red burn-in's advice names each file by its own reason when their reasons differ (#2896)", () => {
+  const advice = (...lines: string[]) => spawnSync('bash', ['-c', `. tools/land/common.sh; burn_advice "$1"`, '-', lines.map((l) => `burn-in: ${l}`).join('\n')], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' }).stdout;
+  const lone = ['test/lone.test.ts: failed in 1 of 1 copies at once, the lone one', 'refused: test/lone.test.ts: its lone copy failed'];
+  const byItself = /test\/lone\.test\.ts failed when CI ran it by itself/;
+  const plain = advice(...lone, 'test/red.test.ts: failed in 10 of 10 copies at once', 'refused: test/red.test.ts: alone: failed too');
+  assert.match(plain, /^test\/red\.test\.ts failed in every copy, and run once by itself/);
+  assert.match(plain, byItself);
+  assert.doesNotMatch(plain, /racy/, 'neither file is called a race');
+  const racy = advice(...lone, 'test/racy.test.ts: failed in 3 of 10 copies at once');
+  assert.match(racy, /^A file that fails when run as copies at once is racy/);
+  assert.match(racy, byItself);
 });
 
 // #2141: a file red in every copy ran once alone on CI; the refusal says which case it is.

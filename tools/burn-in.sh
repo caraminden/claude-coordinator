@@ -309,7 +309,7 @@ for f in "${files[@]}"; do
   took=$((SECONDS - t0))
   # A changed file whose lone copy failed is refused even when its copies pass or run out of time (#2896: #2835's
   # turn-setup, whose copies had 4 s left, shipped flaky). Alone, no copy or load explains it: of the 746 files weighed on
-  # ships up to 2026-12-23, two failed there, both truly. land.sh reads the "copies at once" line.
+  # the 200 CI runs up to 2026-12-23, two failed there, both truly. land.sh reads the "copies at once" line.
   if [ -n "$own" ] && [ -n "$weigh_red" ] && [ "$rc" != 1 ]; then
     echo "burn-in: $f: its lone copy, before the others (its output from the failing tests on):"
     echo "$weigh_red"

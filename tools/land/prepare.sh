@@ -189,8 +189,7 @@ smoke() {
           CITADEL_TEST_FILES=0 CITADEL_TEST_ALWAYS=/dev/null tools/citadel-test --timeout "${LAND_SMOKE_TIMEOUT:-300}" "$f" >/dev/null 2>&1 || still+=("$f")
         done
         if [ ${#failed[@]} -gt 0 ] && [ ${#still[@]} -eq 0 ]; then
-          f=main; [ "$mode" != into ] || f=$build
-          own=$(git diff --name-only "$(git merge-base "$f" HEAD)" HEAD -- test | grep -xF "$(printf '%s\n' "${failed[@]}")" | paste -sd' ' -) || own=''
+          own=$(git diff --name-only "$(git merge-base main HEAD)" HEAD -- test | grep -xF "$(printf '%s\n' "${failed[@]}")" | paste -sd' ' -) || own=''
           [ -z "$own" ] || own="$own failed, then passed alone, and $branch changed it, so it is likely flaky, not load"
         fi
         if [ ${#failed[@]} -gt 0 ] && [ ${#still[@]} -eq 0 ] && [ -z "$own" ]; then

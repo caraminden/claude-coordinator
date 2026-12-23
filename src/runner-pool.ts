@@ -708,7 +708,10 @@ export class RunnerPool {
           .map((r) => {
             const os = osOfRunner(r.name);
             const may = mayTake.get(r.name);
-            const handed = may && { handed: { jobs: may.jobs.map((j) => fitJobOf(j.repo, j.name, os, j.id, j.needs.size)), n: may.n } };
+            const listed = may?.jobs.map((j) => fitJobOf(j.repo, j.name, os, j.id, j.needs.size)) ?? [];
+            // A standby counts its set's biggest memory even beside a listed job, as it keeps its size: GitHub may hand it one no list shows.
+            const own = r.standby && !r.took ? fitJobOf(r.repo, r.jobName, os, r.job, r.size).handed : undefined;
+            const handed = own ? { handed: { jobs: [...own.jobs, ...listed], n: 0 } } : may && { handed: { jobs: listed, n: may.n } };
             return { ...fitJobOf(r.repo, bookedAs.get(r.name)?.name ?? r.jobName, os, bookedAs.get(r.name)?.id ?? r.job, r.size), ...handed, startedAt: now };
           }),
       ];

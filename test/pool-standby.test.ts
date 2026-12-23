@@ -329,6 +329,14 @@ test("a standby starts only where the memory of its set's biggest usual job fits
   const v = w.pool.pass(w.sight([w.j(w.peek, 3, { name: 'lint', labels: ['self-hosted', 'peek-auras-ci', 'job-3-lint'] })]));
   assert.match(v.line.find((x) => x.id === 3)!.why!, /no memory for this lint/);
   assert.equal(w.stops.length, 1, 'the standby gives way');
+  // One job of its set listed: GitHub may still hand it the proof the lists don't show, so it stays booked at the proof's 45.
+  const one = look(45);
+  one.tick(15_000);
+  const half = one.j(one.peek, 4, { name: 'half' });
+  one.pool.pass(one.sight([half]));
+  one.tick(15_000);
+  one.pool.pass(one.sight([half, one.j(one.peek, 5, { name: 'lint', labels: ['self-hosted', 'peek-auras-ci', 'job-5-lint'] })]));
+  assert.ok(!one.starts.some((s) => s.job === 5), 'no room beside the proof it may take');
 });
 
 test('a standby that takes a job late in its 15 minutes is kept, and no longer counts as covering a waiting job', () => {

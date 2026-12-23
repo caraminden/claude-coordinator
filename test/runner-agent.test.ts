@@ -433,7 +433,7 @@ test('memory that several processes of a Linux runner share counts once, and a p
 
 test("a sample: nothing on the first look, then percentages of the whole PC, named from each runner's .runner file", async () => {
   let t = 1_000_000;
-  let procs = [{ pid: 10, ppid: 1, path: '/opt/actions-runner-vault/bin/Runner.Listener', cpu: 2, mem: 100 }];
+  let procs = [{ pid: 10, ppid: 1, path: '/opt/actions-runner-vault/bin/Runner.Listener', cpu: 2, mem: 100, reaped: 0, pss: () => 60 }];
   let times = { idle: 1000, total: 2000 };
   const sampler = new Sampler({ os: 'linux', dir: '/', now: () => t, times: () => times, procs: () => procs, identity: (dir: string) => ({ name: `PC-${dir.length}`, repo: 'caraminden/vault' }) });
   assert.equal(await sampler.take(), null);
@@ -445,7 +445,7 @@ test("a sample: nothing on the first look, then percentages of the whole PC, nam
   assert.equal(s.os, 'linux');
   assert.ok(s.cores >= 1 && s.mem_total > s.mem_free);
   // 48 CPU seconds in 30 seconds is 1.6 cores' worth: that over the PC's cores.
-  assert.deepEqual(s.runners, [{ name: 'PC-25', repo: 'caraminden/vault', dir: '/opt/actions-runner-vault', cpu: Math.round((48 / (30 * s.cores)) * 1000) / 10, mem: 100 }]);
+  assert.deepEqual(s.runners, [{ name: 'PC-25', repo: 'caraminden/vault', dir: '/opt/actions-runner-vault', cpu: Math.round((48 / (30 * s.cores)) * 1000) / 10, mem: 60, pss: true }]);
 });
 
 test('a Windows agent asks for the hard restarts on its second look, the first that makes a sample', async () => {

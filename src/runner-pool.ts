@@ -384,7 +384,9 @@ export class RunnerPool {
     const p = profile ? profile.steady : percentile(runs, POOL.measure.pct);
     if (p === null) return null;
     const mem = countedRuns(this.memRuns.get(k) ?? []);
-    const m = percentile(mem, POOL.measure.pct);
+    const p90 = percentile(mem, POOL.measure.pct);
+    // Never over its profile's peak: the books' own figures from before #2905 counted memory a Linux job's processes share once for each.
+    const m = p90 === null ? null : Math.min(p90, profile?.memGb ?? Infinity);
     return { threads: Math.round(p * 10) / 10, runs: profile ? (profile.short ?? profile.runs.length) : runs.length, ...(m === null ? {} : { mem: { gb: Math.round(m * 10) / 10, runs: mem.length } }) };
   }
 

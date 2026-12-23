@@ -602,6 +602,30 @@ test('Done line (#2275, Cara: "run a few at a time while I am playing a game"): 
 
 // Friends' PCs F5 (Cara, 2026-11-29, "job sizes that are measured, not guessed"): each kind's memory is measured like its threads.
 const GIB = 1024 ** 3;
+test("a run's trace says its memory counted shared memory once, and a kind's memory figure is never over its profile's (#2905)", () => {
+  const w = poolWorld({ limit: 16 });
+  const run = (id: number, gib: number, pss: boolean) => {
+    const job = w.j(w.toc, id, { name: 'proof', status: 'in_progress', runner: `pool-m1-l1-j${id}` });
+    w.tick(POOL.pollMs);
+    w.pool.pass(w.sight([job]));
+    for (let i = 0; i < POOL.measure.samples; i++) {
+      w.tick(POOL.pollMs);
+      w.desk.cpu = [{ ...slotCpu(w.now() - 1, 2), mem: gib * GIB, ...(pss ? { pss } : {}) }];
+      w.pool.pass(w.sight([job]));
+    }
+    w.tick(POOL.pollMs);
+    w.desk.cpu = [];
+    w.pool.pass(w.sight([]));
+    return JSON.parse(w.store.rows.find((r) => r.job_id === id)!.trace!).at(-1);
+  };
+  const measured = () => w.pool.pass(w.sight([w.j(w.toc, 99, { name: 'proof' })])).line[0].measured?.mem?.gb;
+  // An old agent's 68 GB, summed: the books keep what it said, the figure is what the PC held.
+  assert.deepEqual(run(11, 68, false), [2, 68]);
+  assert.equal(measured(), 44.2);
+  assert.deepEqual(run(12, 60, true), [2, 60, 1]);
+  assert.equal(measured(), 60);
+});
+
 test("a job kind's memory size is the 90th percentile of its runs' peaks, kept in the books, shown on the line and read back after a restart; the gate uses it, else a GB a thread (friends' PCs F5)", () => {
   const w = poolWorld({ limit: 16 });
   const suite = (id: number, o = {}) => w.j(w.toc, id, { name: 'test', ...o });

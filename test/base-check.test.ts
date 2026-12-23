@@ -431,13 +431,13 @@ const alive = (pid: number) => {
   }
 };
 
-/** A branch whose new test hangs with a child process of its own; both pids go to the file `pids`. */
+/** A branch whose new test hangs with two child processes, one of them in a session of its own; the pids go to the file `pids`. */
 function hanging(name: string): { dir: string; pids: () => number[] } {
   const dir = repo(name);
   const file = join(root, `${name}-pids`);
   writeFileSync(
     join(dir, 'test', 'hang.test.ts'),
-    `import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\nimport { test } from 'node:test';\n\ntest('hangs', async () => {\n  const child = spawn('sleep', ['60']);\n  writeFileSync(${JSON.stringify(file)}, process.pid + ' ' + child.pid);\n  await new Promise((r) => child.on('exit', r));\n});\n`,
+    `import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\nimport { test } from 'node:test';\n\ntest('hangs', async () => {\n  const child = spawn('sleep', ['60']);\n  const moved = spawn('sleep', ['60'], { detached: true });\n  writeFileSync(${JSON.stringify(file)}, [process.pid, child.pid, moved.pid].join(' '));\n  await new Promise((r) => child.on('exit', r));\n});\n`,
   );
   git(dir, 'add', '-A');
   commit(dir);
@@ -456,7 +456,7 @@ async function allGone(pids: number[]): Promise<void> {
 test('a test stopped at the time limit leaves none of its processes running', async () => {
   const { dir, pids } = hanging('hang');
   const r = spawnSync(process.execPath, [SCRIPT, '--timeout', '5'], { cwd: dir, env, encoding: 'utf8', timeout: 45_000 });
-  assert.equal(pids().length, 2, `the test started: ${r.stdout}${r.stderr}`);
+  assert.equal(pids().length, 3, `the test started: ${r.stdout}${r.stderr}`);
   await allGone(pids());
   assert.match(r.stdout, /^skipped +test\/hang\.test\.ts: timed out on the base$/m, r.stdout + r.stderr);
 });
@@ -465,7 +465,7 @@ test('stopping the base check itself stops the test it is running', async () => 
   const { dir, pids } = hanging('stopped');
   const p = spawn(process.execPath, [SCRIPT], { cwd: dir, env, stdio: 'ignore' });
   const exited = new Promise((r) => p.once('exit', r));
-  await until('the test started', () => pids().length === 2);
+  await until('the test started', () => pids().length === 3);
   p.kill('SIGTERM');
   await exited;
   await allGone(pids());

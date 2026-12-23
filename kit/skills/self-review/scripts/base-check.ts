@@ -588,11 +588,19 @@ function cleanOwnCrates(root: string): void {
   console.log(`base-check: WARNING: couldn't clear all the base's crates from ${env.CARGO_TARGET_DIR} (${why?.trim().split('\n').at(-1) || 'timed out'}): run cargo clean before you trust the next cargo test`);
 }
 
+/** Every process `pid` started that still hangs off it, whatever group it moved to (`timeout`, `setsid`, a detached spawn). */
+function descendants(pid: number): number[] {
+  const rows = (spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? '').split('\n').map((l) => l.trim().split(/\s+/).map(Number));
+  const found = [pid];
+  for (const parent of found) for (const [child, of] of rows) if (of === parent) found.push(child);
+  return found.slice(1);
+}
+
 /**
  * Runs a command in a process group of its own, so the limit stops everything it started (node --test's file processes,
  * what a heavy-job shim wraps), not only the first process. The group is only signalled while its leader is unreaped or
  * within half a second of its exit: ids are handed out in turn, so its id can't have passed to someone else's processes.
- * shortcut: a process the test moved to its own session (detached) isn't reached; track descendants if tests leave those.
+ * shortcut: one that left the group and whose own parent has ended isn't reached; a cgroup per run would, if tests leave those.
  */
 function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }, ms: number): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; missing: boolean }> {
   return new Promise((resolve, reject) => {
@@ -602,9 +610,13 @@ function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv },
     let over = false;
     const stop = () => {
       if (over || !p.pid) return;
-      try {
-        process.kill(-p.pid, 'SIGKILL');
-      } catch {} // already gone
+      // Looked up before the kill: a process whose parent has gone can't be traced back. An ended leader has none.
+      const moved = p.exitCode === null && p.signalCode === null ? descendants(p.pid) : [];
+      for (const pid of [-p.pid, ...moved]) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {} // already gone
+      }
     };
     const dropPipes = () => {
       p.stdout.destroy();
@@ -616,7 +628,7 @@ function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv },
       settle();
       reject(new Error(`stopped by ${signal}`));
     };
-    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
     for (const s of signals) process.once(s, onSignal);
     const settle = () => {
       clearTimeout(timer);

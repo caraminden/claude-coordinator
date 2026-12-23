@@ -1,7 +1,8 @@
 # 0058: A high-risk change ships by itself while ships and main are healthy
 
 Status: accepted, 2026-12-22. Minion #2848, from the big review #2781. Replaces, for schemes that ship through Citadel, the
-rule that a high-risk change waits for a member's go.
+rule that a high-risk change waits for a member's go. Which kinds always ask was narrowed on 2026-12-23 by
+[0062](0062-only-what-is-hard-to-undo-asks.md); the rest stands.
 
 ## Her words
 

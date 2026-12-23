@@ -17,7 +17,7 @@ import { GLOBAL_OWNER } from './properties.ts';
 import { offSkills } from './skills.ts';
 import { CITADEL_REPLY_MS } from './access.ts';
 import { advisedModel, tableText } from '../public/model-table.js';
-import { ALWAYS_ASKS } from '../public/shipping.js';
+import { ALWAYS_ASKS, SHIPS_ALONE } from '../public/shipping.js';
 import { DONE_LINES } from './done-lines.ts';
 import type { QueuedMessage } from './runner.ts';
 import type { ServerTool } from './server-tools.ts';
@@ -478,7 +478,7 @@ export function shippingLine(p: Pick<Project, 'ship_path' | 'go_from' | 'try_fir
       ? "No change waits for a person's go, whatever its risk label."
       : p.go_from === 'auto' && (p.ship_path ?? 'citadel') === 'citadel' && !offSkills(p).includes('self-review')
         ? // #2848 (Cara, 2026-12-22): nobody is asked while ships and main are healthy; the server holds and releases (src/ship-hold.ts).
-          `A high-risk change ships by itself, with no card: hand it off with its \`risk_kind\`. While ships or main are in trouble the server keeps it and ships it once that clears. ${ALWAYS_ASKS} always wait for a member's go: ${card}. ${fixClause}`
+          `A high-risk change ships by itself, with no card: hand it off with its \`risk_kind\`. While ships or main are in trouble the server keeps it and ships it once that clears. ${ALWAYS_ASKS} always wait for a member's go: ${card}. ${SHIPS_ALONE} don't: \`risk_kind\` other. ${fixClause}`
         : p.go_from === 'all' && p.ship_path !== 'citadel' && p.ship_path
           ? // The gate ticks the merge approval here, so the merge's own Approve is the go: a card first would ask twice.
             "Every change waits for a member's go, and the merge's own Approve is that go: open the pull request and run the merge, with no card first."

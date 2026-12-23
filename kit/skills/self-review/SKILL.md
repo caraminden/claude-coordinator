@@ -183,9 +183,13 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
   merge's own Approve is the go: then open the pull request and merge it, with no card. One way
   out: a bug fix that passes the fix route (`references/ship.md`) ships with no go.
 - **High risk that ships by itself:** where the Shipping line says so, hand a high-risk change off with no card and
-  `risk_kind`, what makes it high: `data` (deletes or moves saved data), `ship` (ship, deploy or restart code), `signin`,
-  `access` (who sees what, or whose login a turn runs on), `guards` (the tripwire, push guards) or `other`. Every kind but
-  `other` takes the High route; when two fit, name the one that isn't `other`. The answer may be that ships are on hold:
+  `risk_kind`, what makes it high: `data` (deletes or overwrites saved data for good with nobody pressing it), `ship` (the ship,
+  deploy or restart code of Citadel or the scheme), `signin`, `access` (who sees what, or whose login a turn runs on),
+  `guards` (loosens a safety check, allowing more included: the tripwire, the push guards or the scheme's own) or `other`. Every kind but
+  `other` takes the High route; when two fit, name the one that isn't `other`. These are `other` (Cara, 2026-12-23, "Only
+  what's hard to undo"): a delete or rewrite that Undo, a kept copy or a put-back restores or that a person presses for
+  themselves, a safety check that only gets stricter, and an app restarting itself on people's PCs. The server still
+  asks about any change to the tripwire's or push guards' own files, stricter or not: it can't tell which way one goes. The answer may be that ships are on hold:
   end your turn, the server ships it after. Never raise or lower a label to change who is asked.
 - **The fix route:** at or above the threshold, a bug fix with a recorded red-then-green test, a clean
   deep review, no data or auth change and a plain revert can ship with no go. When your minion's

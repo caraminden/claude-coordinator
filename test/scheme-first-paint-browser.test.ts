@@ -16,8 +16,16 @@ const STUB = pageStub(`
   localStorage.setItem('cc-inbox-open', location.search.includes('open') ? '1' : '0');
   const t0 = performance.now();
   window.net = []; // [path with query, 'ask' | 'answer', ms]
-  const send = (key, body, ms) => { net.push([key, 'ask', performance.now() - t0]);
-    return new Promise((r) => setTimeout(() => { net.push([key, 'answer', performance.now() - t0]); r(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })); }, ms)); };
+  // An answer comes after ms and, given one, once ready() holds: what must happen before it is waited for, not timed, so a
+  // starved runner can't put them out of order. A page that waits for the answer first gets it after 5 s, and fails its check.
+  const send = (key, body, ms, ready = () => true) => { net.push([key, 'ask', performance.now() - t0]);
+    const asked = performance.now();
+    return new Promise((r) => setTimeout(function answer() {
+      if (!ready() && performance.now() - asked < 5000) return void setTimeout(answer, 10);
+      net.push([key, 'answer', performance.now() - t0]); r(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
+    }, ms)); };
+  const historyAsked = () => net.some(([k, w]) => k === 'api/tickets/101/events' && w === 'ask');
+  const drawn = () => window.drawnAt != null;
   const coordinator = { id: 100, project_id: 1, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 };
   const minion = { id: 101, project_id: 1, kind: 'ticket', number: 7, title: 'A minion', status: 'ready', updated_at: 0, created_at: 1 };
   const scheme = (tickets) => ({ project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets, seen: {}, person_notes: {}, pins: [] });
@@ -28,12 +36,12 @@ const STUB = pageStub(`
     // The files and machines come late; the list in between; the scheme list's, strip's and filter's answers are quick.
     if (path === 'api/projects') return send(key, [{ id: 1, name: 'Alpha', inbox: 1, icon: null, coordinator_id: 100 }, { id: 2, name: 'Beta', inbox: 0, icon: null, coordinator_id: 200 }], 150);
     if (path === 'api/projects/1' && url.searchParams.has('number')) return send(key, scheme([minion]), 0);
-    if (path === 'api/projects/1') return send(key, scheme([minion]), 400);
+    if (path === 'api/projects/1') return send(key, scheme([minion]), 400, historyAsked);
     if (path === 'api/projects/1/inbox') return send(key, { items: [{ ticketId: 101, kind: 'state', key: 'a', state: 'ready' }] }, 150);
     if (path === 'api/projects/1/properties') return send(key, { keys: [{ key: 'type', status: 'active', value_kind: 'enum', values: [{ value: 'bug', status: 'active' }] }], proposals: [] }, 150);
     if (path === 'api/projects/1/views') return send(key, [], 150);
-    if (path === 'api/projects/1/artifacts') return send(key, [{ id: 5, name: 'notes.md', kind: 'doc', path: 'notes.md', mtime: 1, ticket_id: 101, ticket_number: 7 }], 1200);
-    if (path === 'api/projects/1/shared' || path === 'api/machines') return send(key, [], 1200);
+    if (path === 'api/projects/1/artifacts') return send(key, [{ id: 5, name: 'notes.md', kind: 'doc', path: 'notes.md', mtime: 1, ticket_id: 101, ticket_number: 7 }], 1200, drawn);
+    if (path === 'api/projects/1/shared' || path === 'api/machines') return send(key, [], 1200, drawn);
     if (/^api\\/tickets\\/\\d+\\/events$/.test(path)) return send(key, { events: [], tasks: [], more: false }, 0);
     return send(key, [], 0);
   }

@@ -9,14 +9,14 @@ offered three code moves, and Cara picked all three. #2874 moved the rules for w
 | | Count |
 |---|---|
 | Wall time | 1 h 8 min, first minion created 13:16 to last ship live 14:24[^t] |
-| Cost | $7.67 against about $24 in the briefs: #2874 $2.64, #2875 $0.90, #2877 $4.13[^t] |
+| Cost | $7.66 against about $24 in the briefs: #2874 $2.64, #2875 $0.90, #2877 $4.13[^t] |
 | Ships | 3 landed of 3; 2 needed a flaky test rerun in CI[^land] |
 | Follow-up bugs | 1: #2882, $2.02[^t] |
 
 ## Fixes
 
 1. **The test VM handoff listed the rule's places by reading, and missed two.**
-   - It named the pool, the placer and the scheduler. #2877 found a third file with a copy, `src/pool-oversize.ts`.
+   - It named the pool, the placer and the scheduler. #2877 found a fourth file with a copy, `src/pool-oversize.ts`.
    - It also missed `noMachine()`, which should have followed the rule and didn't[^copies]. A CI job kept for a paused PC never
      fell back while a test VM was on. #2877 noticed and told the Taskmaster, and #2882 fixed it the same afternoon.
    - This repeats the ledger's "Briefs state a guess as fact".

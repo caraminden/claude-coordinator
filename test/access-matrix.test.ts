@@ -251,6 +251,7 @@ test('every route answers each kind of caller as recorded', { timeout: NO_LIMIT 
   };
   // One block per route, holding each caller's answer: a new route is one block in one place.
   const got: Record<string, Record<string, string>> = {};
+  let asked = 0;
   for (const who of Object.keys(callers)) {
     await t.test(`as ${who}`, { timeout: 120_000 }, async () => {
       const ask = (p: Probe) => !(p.notAsPerson && PEOPLE.includes(who));
@@ -261,13 +262,17 @@ test('every route answers each kind of caller as recorded', { timeout: NO_LIMIT 
         for (const p of TICKET_ROUTES.filter(ask)) (got[`${p.method} ${p.path.replace(':t', `:${target}`)}`] ??= {})[who] = await probe(who, p, id);
       }
       for (const p of OTHER_ROUTES.filter(ask)) (got[`${p.method} ${p.path}`] ??= {})[who] = await probe(who, p, M1.id);
+      asked++;
     });
   }
   await t.test('the routes that change other answers, last', { timeout: 120_000 }, async () => {
     for (const who of [...Object.keys(callers).filter((w) => !PEOPLE.includes(w)), ...PEOPLE]) {
       for (const p of LAST_ROUTES) (got[`${p.method} ${p.path}`] ??= {})[who] = await probe(who, p, M1.id);
     }
+    asked++;
   });
+  // A failed subtest doesn't throw here, and half the answers must never be written as the snapshot.
+  assert.equal(asked, Object.keys(callers).length + 1, 'a subtest above did not finish');
   // By path, then method, so one thing's routes sit together.
   const byPath = (k: string) => k.replace(/^(\S+) (.*)$/, '$2 $1');
   const block = (k: string) =>

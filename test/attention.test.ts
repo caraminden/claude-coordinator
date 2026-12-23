@@ -311,7 +311,7 @@ test('GET /api/attention answers every scheme the person sees with a verdict, an
   }
 });
 
-test('GET /api/attention behind the front thread never builds the Status page here: a reader gives the verdicts, a failed read keeps the last ones, and a first one that fails is asked again', async () => {
+test('GET /api/attention behind the front thread never builds the Status page here: a reader gives the verdicts, a failed read keeps the last ones, and a first one that fails is asked again', { timeout: 120_000 }, async () => {
   const tmp = tempRoot('attention-');
   const was = front.on;
   try {

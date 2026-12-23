@@ -103,7 +103,20 @@ test('while the file thread is behind, a page gets the last list and icon, then 
   assert.deepEqual(await agent, ['new.md', 'old.md']);
   await until('open pages are told', () => told.length > 0);
   assert.deepEqual(told, [{ type: 'artifacts', projectId: 1 }]);
-  assert.deepEqual(await names(false), ['new.md', 'old.md']);
+  // A rewritten file alone tells nobody: one written all the time would have every page asking again and again.
+  rmSync(pipe);
+  execFileSync('mkfifo', [pipe]);
+  const stuckAgain = onFileThread('icon', join(root, 'stuck'));
+  writeFileSync(join(dir, 'new.md'), 'rewritten, longer');
+  const size = async (quick: boolean) => (await scanner.sharedFiles(1, quick)).find((f) => f.path === 'new.md')!.size;
+  try {
+    assert.equal(await size(true), 3, 'the last list');
+  } finally {
+    closeSync(openSync(pipe, 'r+'));
+  }
+  await stuckAgain;
+  assert.equal(await size(false), 17); // queued after the walk behind, so that one has ended
+  assert.equal(told.length, 1);
 });
 
 test('a front-end file whose bytes a light deploy left alone keeps its gzipped copy; a changed one gets its own', async () => {

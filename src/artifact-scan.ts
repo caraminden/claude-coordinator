@@ -96,15 +96,21 @@ export class ArtifactScanner {
   /**
    * The documents, pages, pictures, clips and sound in a project's shared folder, newest first, paths relative to it, with
    * their pins. A pinned file that is gone stays listed as missing, like a pinned artifact. `quick`, for a page: a slow
-   * walk gets the last one's files (src/last-known.ts), and open pages are told once it ends if it found others.
+   * walk gets the last one's files (src/last-known.ts), and open pages are told once it ends if files came or went.
    */
   sharedFiles = async (projectId: number, quick = false): Promise<SharedFile[]> => {
     const dir = projectSharedDir(this.dataDir, projectId);
     const last = quick ? this.sharedLast.get(projectId) : undefined;
     let served: FoundArtifact[] | undefined;
+    const paths = (files: FoundArtifact[]) =>
+      files
+        .map((f) => f.path)
+        .sort()
+        .join('\n');
     const walk = findArtifacts(dir, false, sharedListable, MAX_SHARED_FILES).then((found) => {
       this.sharedLast.set(projectId, found);
-      if (served && JSON.stringify(served) !== JSON.stringify(found)) this.broadcast({ type: 'artifacts', projectId });
+      // Files come or gone only: one being written all the time would have every page ask again after each walk.
+      if (served && paths(served) !== paths(found)) this.broadcast({ type: 'artifacts', projectId });
       return found;
     });
     const shown = await orLast(walk, last);

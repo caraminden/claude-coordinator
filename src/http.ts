@@ -29,7 +29,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { gzip } from 'node:zlib';
+import { gzip, gzipSync } from 'node:zlib';
 import { LOCAL_HEADER, MIN_GZIP_BYTES, PEER_HEADER } from './front.ts';
 // ownPath's one copy is the front thread's, which serves the front end's files by it (#1628).
 export { ownPath } from './front.ts';
@@ -164,12 +164,22 @@ export function send(res: ServerResponse, status: number, headers: Record<string
   deliver(res, status, headers, body);
 }
 
+/**
+ * Bodies up to this are gzipped right here: 0.4 ms for 40 KB, 1.5 ms at the limit. Node's shared thread pool, the other
+ * way, costs a wait for a core, which on a busy box held the smallest answers for 0.1 to 2 s (#2892).
+ */
+const GZIP_HERE_BYTES = 128 * 1024;
+
 function deliver(res: ServerResponse, status: number, headers: Record<string, string>, body: string | Buffer) {
   writes.settle?.();
   const buf = typeof body === 'string' ? Buffer.from(body) : body;
   if (buf.length < MIN_GZIP_BYTES || !acceptsGzip.has(res)) {
     res.writeHead(status, { Vary: 'Accept-Encoding', ...headers });
     return res.end(buf);
+  }
+  if (buf.length <= GZIP_HERE_BYTES) {
+    res.writeHead(status, { Vary: 'Accept-Encoding', ...headers, 'Content-Encoding': 'gzip' });
+    return res.end(gzipSync(buf, { level: 6 }));
   }
   gzip(buf, { level: 6 }, (err, zipped) => {
     if (res.destroyed) return;

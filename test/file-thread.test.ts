@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { createServer, get } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { gunzipSync } from 'node:zlib';
 import { ArtifactScanner, findArtifacts } from '../src/artifact-scan.ts';
 import { MAX_SHARED_FILES, sharedListable } from '../src/artifacts.ts';
 import { onFileThread } from '../src/file-thread.ts';
 import { readyFile } from '../src/front.ts';
+import { acceptsGzip, json } from '../src/http.ts';
 import { iconVersion } from '../src/scheme-icon.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 import { until } from './wait.ts';
@@ -46,6 +50,30 @@ test("the shared folder's list and a scheme's icon never wait for Node's shared 
   const want = { shared: ['game/shot.png', 'plan.md'], icon: 'number' };
   assert.deepEqual(await look(), want); // the file thread is up, as on a running server
   assert.deepEqual(await poolStuck(look), want);
+});
+
+test("a page's answer is gzipped without waiting for Node's shared thread pool", async () => {
+  const big = { rows: 'a scheme '.repeat(8000) }; // 72 KB, more than any scheme list yet
+  const server = createServer((req, res) => {
+    acceptsGzip.add(res);
+    json(res, 200, big);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const ask = () =>
+    new Promise<{ encoding?: string; body: Buffer }>((resolve, reject) => {
+      get({ host: '127.0.0.1', port: (server.address() as AddressInfo).port }, async (res) => {
+        const parts: Buffer[] = [];
+        for await (const part of res) parts.push(part);
+        resolve({ encoding: res.headers['content-encoding'], body: Buffer.concat(parts) });
+      }).on('error', reject);
+    });
+  try {
+    const got = await poolStuck(ask);
+    assert.equal(got.encoding, 'gzip');
+    assert.deepEqual(JSON.parse(gunzipSync(got.body).toString()), big);
+  } finally {
+    server.close();
+  }
 });
 
 test('while the file thread is behind, a page gets the last list and icon, then hears of what changed; an agent waits for the folder as it is', async () => {

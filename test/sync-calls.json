@@ -138,6 +138,9 @@
   "readManifest": ["rare",2,"host-tool propose route and card approval"],
   "miseBin": ["rare",1,"installing an approved host tool via mise"]
  },
+ "src/http.ts": {
+  "deliver": ["proc",1,"zlib gzipSync of an answer up to 128 KB, 1.5 ms at most, no file I/O"]
+ },
  "src/land.ts": {
   "landArgs": ["rare",3,"ship hand-off or land route checks test files exist"],
   "Landings.start": ["rare",1,"POST land route starts land.sh"],

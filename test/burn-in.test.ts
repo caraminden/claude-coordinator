@@ -453,6 +453,31 @@ test("on GitHub's runners the whole machine's busy time weighs a file, so what i
   assert.ok(machine.weight - tree.weight > 0.3, `left-behind spinners: the run's own CPU time weighed ${tree.weight}, the machine's ${machine.weight}`);
 });
 
+// #2896: #2835's own test failed its lone copy on CI, its ten copies then ran out of time, and it shipped flaky. The copy
+// run alone has a TMPDIR of its own name; the copies here pass, or are killed as the time limit kills them.
+const loneRed = (copies: string) => `import { test } from 'node:test';\ntest('lone', () => { if (/burn-in-weigh/.test(process.env.TMPDIR ?? '')) throw new Error('red by itself'); ${copies} });\n`;
+for (const [how, copies] of [
+  ['passed', ''],
+  ['ran out of time', "process.kill(process.ppid, 'SIGKILL');"],
+] as const) {
+  test(`a changed file whose lone copy failed is refused though its copies then ${how} (#2896)`, () => {
+    const r = ship(repo({ 'test/lone.test.ts': loneRed(copies) }), { BURN_IN_WEIGHT: '' });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /that run alone failed \(exit 1\), and the ship changed this file, so that refuses it$/m);
+    assert.match(r.stdout, /red by itself/, "the lone copy's output is shown");
+    assert.match(r.stdout, new RegExp(`^burn-in: test/lone\\.test\\.ts: failed in 1 of 1 copies at once, the lone one; its 10 copies then ${how}$`, 'm'));
+    assert.match(r.stdout, /^burn-in: refused: test\/lone\.test\.ts: its lone copy failed, with none beside it: flaky or plainly red, not load/m);
+    assert.doesNotMatch(r.stdout, /NO VERDICT|so it is racy/);
+  });
+}
+
+test("a file the ship didn't change rides on its copies though its lone copy failed, as before (#2896)", () => {
+  const r = ship(repo({ 'src/x.ts': 'export const x = 2;\n' }, 'src/x.ts: test/lone.test.ts\n', { 'src/x.ts': 'export const x = 1;\n', 'test/lone.test.ts': loneRed('') }), { BURN_IN_WEIGHT: '' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /that run alone failed \(exit 1\), and its copies still decide$/m);
+  assert.match(r.stdout, /^burn-in: test\/lone\.test\.ts: 10 of 10 copies at once passed/m);
+});
+
 test('a weighing run stopped at its limit counts as filling the runner, so the copies are paced, not all run at once', () => {
   const { r, ran } = paced({ 'test/held.test.ts': held }, { BURN_IN_CPUS: '4', BURN_IN_WEIGHT: '', BURN_IN_HOLD: '3000', BURN_IN_WEIGH_LIMIT: '1', BURN_IN_COPIES: '4' });
   assert.equal(r.status, 0, r.stdout + r.stderr);

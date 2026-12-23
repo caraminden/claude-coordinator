@@ -41,6 +41,17 @@ test("a red burn-in refuses the ship as its own red: no fresh run, even when its
   assert.equal(c.localRuns(), 0, 'never on perigee');
 });
 
+test('a burn-in red of the lone copy alone is refused as flaky or plainly red by itself, not a race or load (#2896)', () => {
+  const r = setup();
+  const c = ci(r);
+  r.commit(r.wt, 'test/real.test.ts', 'flaky\n');
+  const res = c.run({ FAKE_CI: 'red', FAKE_STEP: 'burn in new and changed tests', FAKE_LOG: 'burn', FAKE_BURN_ALONE: 'lone' });
+  assert.equal(res.status, 1, res.stderr);
+  const refusal = res.stderr.split('\n').find((l) => l.startsWith('land: a new or changed test')) ?? '';
+  assert.match(refusal, /test\/real\.test\.ts failed when CI ran it by itself, before its copies: flaky or plainly red, not load\. Read its output above/);
+  assert.doesNotMatch(refusal, /racy|fix the race/);
+});
+
 // #2141: a file red in every copy ran once alone on CI; the refusal says which case it is.
 for (const [alone, said, not] of [
   ['failed', /test\/real\.test\.ts failed in every copy, and run once by itself on CI it fails alone too: a plain red or a CI-only environment fault \(a temp path, git identity, a missing tool\), not a race\. Read its output above and fix that, then run this again/, /racy/],

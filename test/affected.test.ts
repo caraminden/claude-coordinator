@@ -346,6 +346,7 @@ test("Citadel's map: a change to runner.ts or db.ts runs the slow pinning tests 
   for (const t of ['test/list-reads.test.ts', 'test/boot-check.test.ts']) assert.ok(narrow('src/runner.ts').includes(t), `src/runner.ts picks ${t}`);
   for (const t of ['test/list-reads.test.ts', 'test/access-matrix.test.ts']) assert.ok(narrow('src/db.ts').includes(t), `src/db.ts picks ${t}`);
   assert.ok(narrow('src/http.ts').includes('test/access-matrix.test.ts'));
+  for (const f of ['src/mcp-cards.ts', 'src/mcp.ts']) assert.ok(narrow(f).includes('test/pinned-mcp.test.ts'), `${f} picks the test that starts the tools' server from its pins (#2848, #2896)`);
   assert.ok(!narrow('src/wording.ts').some((t) => map.pinned.includes(t)), 'a file no rule ties to them runs none');
 });
 

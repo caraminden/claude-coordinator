@@ -182,18 +182,23 @@ smoke() {
         say "smoke: citadel-test couldn't run the tests ($(grep -m1 '^citadel-test: ' <<<"$out" || echo exit 2)), so they don't decide: getting in line"
       elif [ "$rc" != 0 ]; then
         # Each failed file once more alone, as run-tests.sh does: one that passes is a likely load flake and doesn't
-        # decide (ADR 0006). A failure no file names fails.
-        local failed=() still=()
+        # decide (ADR 0006), but one the branch changed refuses: likely its own flake (#2896). A failure no file names fails.
+        local failed=() still=() own=''
         mapfile -t failed < <(sed -nE 's/^✖ ([^ :]+\.test\.m?[jt]s)(:[0-9]+)? › .*/\1/p' <<<"$out" | sort -u)
         for f in "${failed[@]}"; do
           CITADEL_TEST_FILES=0 CITADEL_TEST_ALWAYS=/dev/null tools/citadel-test --timeout "${LAND_SMOKE_TIMEOUT:-300}" "$f" >/dev/null 2>&1 || still+=("$f")
         done
         if [ ${#failed[@]} -gt 0 ] && [ ${#still[@]} -eq 0 ]; then
+          f=main; [ "$mode" != into ] || f=$build
+          own=$(git diff --name-only "$(git merge-base "$f" HEAD)" HEAD -- test | grep -xF "$(printf '%s\n' "${failed[@]}")" | paste -sd' ' -) || own=''
+          [ -z "$own" ] || own="$own failed, then passed alone, and $branch changed it, so it is likely flaky, not load"
+        fi
+        if [ ${#failed[@]} -gt 0 ] && [ ${#still[@]} -eq 0 ] && [ -z "$own" ]; then
           for f in "${failed[@]}"; do retro_log "flake · $f · smoke · $label"; say "flake: $f · smoke"; done
           say "smoke: ${failed[*]} failed, then passed alone: likely load, not your change, so it doesn't decide: getting in line"
         else
           grep -v '^full output: ' <<<"$out" | tail -n 60 | sed 's/^/land: smoke: /' >&2
-          smoke_fail "tests failed (exit $rc)"
+          smoke_fail "${own:-tests failed (exit $rc)}"
         fi
       fi
     fi

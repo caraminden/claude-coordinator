@@ -292,6 +292,15 @@ test("a clean smoke check lands as before, its time outside the timing line; tes
   assert.match(flake.stderr, /^land: flake: test\/always\.test\.ts · smoke$/m);
   assert.doesNotMatch(landLog(flaky.shared), /^- \S+ · smoke · /m, 'no smoke refusal');
 
+  // One the branch itself changed refuses: the next ship would pay for its flake (#2896; #2835's turn-setup went live).
+  const own = smokeSetup();
+  own.commit(own.wt, 'test/always.test.ts', '// changed here\n');
+  const mine = own.smoke({ SMOKE_EXIT: '1', SMOKE_ALONE_EXIT: '0' });
+  assert.equal(mine.status, 1, mine.stderr);
+  assert.match(mine.stderr, /land: smoke: test\/always\.test\.ts failed, then passed alone, and ticket\/1-x changed it, so it is likely flaky, not load, before the line \(\d+ s\), so nothing landed/);
+  assert.match(mine.stderr, /smoke: ✖ test\/always\.test\.ts:3 › a snapshot/, 'its failure is shown');
+  assert.doesNotMatch(mine.stderr, /not your change|land: flake:/);
+
   const off = smokeSetup();
   assert.equal(off.smoke({ SMOKE_EXIT: '1', LAND_SMOKE: '0' }).status, 0);
   assert.deepEqual(off.ran(), []);

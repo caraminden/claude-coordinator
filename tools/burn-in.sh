@@ -43,7 +43,9 @@ read -ra nice_cmd <<<"${BURN_IN_NICE:-}"
 unset NODE_TEST_CONTEXT # set by an outer node --test (a test of this script), it makes each copy skip its file and pass
 
 declare -A pace_of=() # <file>: " (at most <k> at a time)" when its copies ran fewer at once than their number
-declare -A alone_of=() # <file>: failed, passed or unrun (no time left), run alone after every copy failed
+declare -A alone_of=() # <file>: failed, passed or unrun (no time left), run alone after every copy failed; lone: its weighing run failed
+# <log>: its output from the failing tests on.
+failing_part() { if grep -q '✖ failing tests:' "$1"; then sed -n '/✖ failing tests:/,$p' "$1" | head -n 80; else tail -n 40 "$1"; fi; }
 # <file> <copies> <seconds>: 0 clean, 1 a copy failed, 2 none failed but one was stopped at the limit.
 # [at a time]: at most that many copies run at once, each next one starting as one ends, within the same <seconds>
 # from the first one's start (a copy with no time left to start counts as stopped); all <copies> at once by default.
@@ -75,8 +77,7 @@ burn_one() {
   if [ ${#fails[@]} -gt 0 ]; then
     first=${fails[0]}
     echo "burn-in: $file, copy $first of $n (its output from the failing tests on; the other failed copies' are like it or in the run's temp folder):"
-    if grep -q '✖ failing tests:' "$dir/copy$first.log"; then sed -n '/✖ failing tests:/,$p' "$dir/copy$first.log" | head -n 80
-    else tail -n 40 "$dir/copy$first.log"; fi
+    failing_part "$dir/copy$first.log"
     echo "burn-in: $file: failed in ${#fails[@]} of $n copies at once$pace (copies ${fails[*]}), in $((SECONDS - t0)) s${stopped:+; ${#stopped[@]} more stopped at ${limit} s}"
     left=$((limit - (SECONDS - t0)))
     if [ ${#fails[@]} = "$n" ]; then
@@ -165,8 +166,9 @@ fit() {
 }
 
 # <file> <seconds>: one copy run alone before a ship's copies, setting weight (the CPUs it kept busy on average, over
-# its wall time) and weigh_note (a note when that run failed: the copies still decide). BURN_IN_WEIGHT skips the run
-# (tests). What counts as busy, BURN_IN_WEIGH_BY: on GitHub's own runners (machine), the whole machine's busy time, as
+# its wall time) and weigh_note (a note when that run failed). weigh_red is then its failing output: a file the ship
+# changed ($own) is refused on it, whatever its copies say (#2896), and the copies decide for any other. BURN_IN_WEIGHT
+# skips the run (tests). What counts as busy, BURN_IN_WEIGH_BY: on GitHub's own runners (machine), the whole machine's busy time, as
 # the job has it to itself and a test's Chromium or systemd units aren't its child processes (test/cabal-card-browser
 # kept 3.1 CPUs busy there and 0.5 in its own processes, Nov 28); elsewhere (tree), the run's own processes' CPU time,
 # the servers it starts included, so other jobs on a shared runner (the desktop's) don't count.
@@ -174,18 +176,18 @@ busy_ticks() { awk '/^cpu / { print $2 + $3 + $4 + $7 + $8 + $9 }' /proc/stat 2>
 weigh() {
   local file=$1 limit=$2 dir t0 t1 out rc b0 b1 by=${BURN_IN_WEIGH_BY:-}
   [ -n "$by" ] || { [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && by=machine || by=tree; }
-  weigh_note='' weight=${BURN_IN_WEIGHT:-}
+  weigh_note='' weigh_red='' weight=${BURN_IN_WEIGHT:-}
   [ -z "$weight" ] || return 0
   dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/burn-in-weigh.XXXXXX") || { weight=$cpus weigh_note="; it couldn't be weighed (no temp folder), so it counts as filling the runner"; return 0; }
   b0=$(busy_ticks) t0=$(date +%s%N)
   # times: this subshell's waited-for children, so the test run and everything under it.
   out=$({ TMPDIR=$dir timeout -k 10 "$limit" "${nice_cmd[@]}" "$tools/citadel-node" --test --test-force-exit --test-timeout="$test_limit" --test-reporter=spec "$file" >"$dir/run.log" 2>&1; echo "rc $?"; times; })
   t1=$(date +%s%N) b1=$(busy_ticks)
-  rm -rf "$dir"
   rc=$(awk '$1 == "rc" { print $2 }' <<<"$out")
-  [ "$rc" = 0 ] || weigh_note="; that run alone failed (exit $rc), and its copies still decide"
+  [ "$rc" = 0 ] || weigh_red=$(failing_part "$dir/run.log") weigh_note="; that run alone failed (exit $rc), and $([ -n "$own" ] && echo "the ship changed this file, so that refuses it" || echo "its copies still decide")"
+  rm -rf "$dir"
   # Stopped at its limit, its processes' CPU time is lost with them: it counts as filling the runner.
-  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then weight=$cpus weigh_note="; that run alone was stopped at $limit s, so it counts as filling the runner"; return 0; fi
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then weight=$cpus weigh_red='' weigh_note="; that run alone was stopped at $limit s, so it counts as filling the runner"; return 0; fi
   # The whole machine's ticks are USER_HZ, 100 a second on Linux.
   weight=$(awk -v ns=$((t1 - t0)) -v by="$by" -v ticks=$((b1 - b0)) 'function s(x) { split(x, a, /[ms]/); return a[1] * 60 + a[2] } $1 != "rc" { n++; if (n == 2) cpu = s($1) + s($2) } END { if (by == "machine" && ticks / 100 > cpu) cpu = ticks / 100; w = ns > 0 ? cpu / (ns / 1e9) : 0; printf "%.2f", w }' <<<"$out")
 }
@@ -288,7 +290,8 @@ for f in "${files[@]}"; do
     slow+=("$f")
     continue
   fi
-  rc=0 t0=$SECONDS fit_inner=''
+  rc=0 t0=$SECONDS fit_inner='' weigh_red='' own=''
+  [[ " ${direct[*]} " != *" $f "* ]] || own=1
   if honours_inner "$f"; then
     fit "$f" "$copies" "$cpus" # its in-file concurrency is capped to fit the CPUs (#2073)
   else
@@ -304,6 +307,15 @@ for f in "${files[@]}"; do
   if [ -n "$fit_inner" ]; then BURN_IN_INNER=$fit_inner burn_one "$f" "$copies" "$left" "$fit_k" || rc=$?
   else burn_one "$f" "$copies" "$left" "$fit_k" || rc=$?; fi
   took=$((SECONDS - t0))
+  # A changed file whose lone copy failed is refused even when its copies pass or run out of time (#2896: #2835's
+  # turn-setup, whose copies had 4 s left, shipped flaky). Alone, no copy or load explains it: of the 746 files weighed on
+  # ships up to 2026-12-23, two failed there, both truly. land.sh reads the "copies at once" line.
+  if [ -n "$own" ] && [ -n "$weigh_red" ] && [ "$rc" != 1 ]; then
+    echo "burn-in: $f: its lone copy, before the others (its output from the failing tests on):"
+    echo "$weigh_red"
+    echo "burn-in: $f: failed in 1 of 1 copies at once, the lone one; its $copies copies then $([ "$rc" = 0 ] && echo passed || echo "ran out of time")"
+    rc=1 alone_of[$f]=lone
+  fi
   [ "$rc" != 1 ] || red+=("$f")
   # Stopped at its limit it ran all of $left s, but SECONDS counts whole ticks (a 15 s run can span 14), so keep at least left + 1.
   if [ "$rc" = 2 ]; then nov+=("$f"); took=$((took + 1)); [ "$took" -gt "$left" ] || took=$((left + 1)); [ "$took" -gt "$need" ] || took=$need; fi
@@ -316,6 +328,7 @@ echo "burn-in: done in $((SECONDS - start)) s"
 for f in "${red[@]}"; do
   case ${alone_of[$f]:-} in
     failed) echo "burn-in: refused: $f: alone: failed too, after every copy failed: a plain red or a fault of CI's own environment, not a race (its output is above); fix that" ;;
+    lone) echo "burn-in: refused: $f: its lone copy failed, with none beside it: flaky or plainly red, not load (its output is above); run it alone a few times with citadel-test and fix the cause" ;;
     unrun) echo "burn-in: refused: $f: alone: no time left to run it, after every copy failed: a plain red or a race (its output is above); run it alone with citadel-test to tell" ;;
     *) echo "burn-in: refused: a copy of $f failed when run $copies at once${pace_of[$f]:-}, so it is racy (its output is above); fix the race, not the wait" ;;
   esac

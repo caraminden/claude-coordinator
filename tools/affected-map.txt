@@ -19,7 +19,7 @@
 # (citadel-test --affected) and land.sh's smoke run these when a rule below picks them, though they skip other rules' tests.
 # test/land-verdicts.test.ts ends with a guard that fails when a new tools/land/ function reads CI's log unbenched; it is pinned so a
 # ship-script change meets it before CI does (effort retro #2294: #2244 was refused at CI on it, a whole queue and CI cycle).
-@pinned test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts
+@pinned test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts
 
 # The database: its schema, its secrets list, and the first-run commit budget.
 src/db.ts: test/db-setup.test.ts test/host-check.test.ts test/db-areas.test.ts
@@ -48,6 +48,8 @@ src/prompts.ts: test/prompt-hashes.test.ts test/model-table.test.ts
 src/mcp.ts: test/mcp-always-load.test.ts test/held-list.test.ts
 src/minion-relay.ts: test/cold-mail.test.ts test/held-list.test.ts test/taskmaster-mail.test.ts
 src/turn-launch.ts: test/pinned-mcp.test.ts
+# The tools' server starts from pinned copies: an import from outside src/ kills every turn's tools (#2848, caught by hand).
+src/mcp*.ts: test/pinned-mcp.test.ts
 # How a turn's claude starts: the shared supervisor (#1343), the per-turn wrapper, and what both run.
 src/turn-supervisor.mjs: test/turn-supervisor.test.ts
 src/supervisor-client.ts: test/turn-supervisor.test.ts

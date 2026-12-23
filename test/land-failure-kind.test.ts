@@ -110,6 +110,15 @@ test('a burn-in red that failed alone too is no race: the wake says a plain red 
   assert.doesNotMatch(c?.line ?? '', /fix the race/);
 });
 
+test('a burn-in red of the copy run by itself is named flaky or red by itself, not a race (#2896)', () => {
+  const c = classifyLandFailure(
+    'land: a new or changed test failed its burn-in in CI (https://x/4): test/real.test.ts: failed in 1 of 1 copies at once, so it never reached the full suite and main is untouched. test/real.test.ts failed when CI ran it by itself, before its copies: flaky or plainly red, not load. Read its output above',
+  );
+  assert.equal(c?.kind, 'burn-in');
+  assert.match(c?.line ?? '', /flaky or plainly red, not load/);
+  assert.doesNotMatch(c?.line ?? '', /racy|fix the race/);
+});
+
 test("a burn-in red (#1443) is the ship's own, even when the failing copy quotes a passed-alone line", () => {
   const out = `burn-in: test/real.test.ts, copy 3 of 10 (its output from the failing tests on):\n✖ test/real.test.ts › races › on a shared path (12ms)\nrun-tests: test/old.test.ts: failed in the full run, passed alone: likely load\nburn-in: test/real.test.ts: failed in 3 of 10 copies at once (copies 2 3 7), in 19 s\nland: refused: a new or changed test failed its burn-in in CI (https://x/4): test/real.test.ts failed in 3 of 10 copies at once, so it never reached the full suite`;
   const c = classifyLandFailure(out);

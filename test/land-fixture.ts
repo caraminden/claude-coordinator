@@ -175,7 +175,7 @@ export const issued = (state: string) => (existsSync(join(state, 'queue', '.seq'
 // FAKE_LOG_WHOLE=<path>: a run whose commit has that path names no failing test at all (#2019);
 // FAKE_REAL_SHORT=<file>: a log with that file counts one more failed file than it names (#1918);
 // FAKE_LOG=burn: a red's log is the burn-in's: test/real.test.ts failed 3 of 10 copies at once (with a quoted run-tests.sh line);
-// FAKE_BURN_ALONE=failed|passed|unrun: every copy failed instead, and the file run once alone failed or passed, or had no time to run (#2141);
+// FAKE_BURN_ALONE=lone: only the copy run alone before the others failed (#2896); failed|passed|unrun: every copy failed instead, and the file run once alone failed or passed, or had no time to run (#2141);
 // FAKE_CUT="<skip> <count>": of the finished runs GitHub lists, each commit and run id counted once in order, the <count>
 // after the first <skip> are red with a log cut off before any test failed (#1377); FAKE_LOG=hung: a red whose log is a
 // hang run-tests.sh stopped (the same interrupt, but a verdict), FAKE_LOG=stuck the same with its "still running:" lines (#2359); FAKE_CUT_KIND: how those runs were cut off, lost (no step failed and no log: the runner went away, #1864), interrupt
@@ -373,6 +373,11 @@ case "$*" in
       echo "not ok 1 - the red test's output (run $3)"
       [ -z "\${FAKE_COUNTEREXAMPLE:-}" ] || { q='test\\tburn in new and changed tests\\t2026'; printf '%b Error: Property failed after 4 tests\\n%b { seed: -1234567, path: "3:0", endOnFailure: true }\\n%b Counterexample: [0,"a"]\\n' "$q" "$q" "$q"; } # fast-check's report of a real failing input (#2496)
       printf '%b land: run-tests: test/slow.test.ts: failed in the full run, passed alone: likely load, not your change (1-minute load 31.5)\n' "$p"
+      if [ "\${FAKE_BURN_ALONE:-}" = lone ]; then
+        printf '%b burn-in: test/real.test.ts: failed in 1 of 1 copies at once, the lone one; its 10 copies then ran out of time\n' "$p"
+        printf '%b burn-in: refused: test/real.test.ts: its lone copy failed, with none beside it: flaky or plainly red, not load\n' "$p"
+        exit 0
+      fi
       if [ -n "\${FAKE_BURN_ALONE:-}" ]; then # #2141: every copy failed, then the file ran once alone: failed or passed
         printf '%b burn-in: test/real.test.ts: failed in 10 of 10 copies at once (copies 1 2 3 4 5 6 7 8 9 10), in 14 s\n' "$p"
         printf '%b burn-in: test/real.test.ts: alone: %s\n' "$p" "\${FAKE_BURN_ALONE/unrun/no time left to run it}"

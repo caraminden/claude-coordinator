@@ -470,6 +470,8 @@ export async function bootServer(opts: { env?: NodeJS.ProcessEnv; root?: string;
       // own git dir (a throwaway worktree's: compileCacheFor), so it adds no ignored files to the checkout
       // (checkoutMountsAsync won't mount one with over 50) and goes when the worktree does; Node rechecks each file's content.
       ...compileCache(),
+      // A copy at a path of its own (repoCopy's passes its cache in `env`) never finds an entry there, so its own go with it.
+      ...(opts.script && !opts.script.startsWith(`${REPO}/`) ? { NODE_COMPILE_CACHE: join(root, 'compile-cache') } : {}),
       ...opts.env,
     },
     // `fds`: the server's fd 3 on, as a held socket (test/handover.test.ts).

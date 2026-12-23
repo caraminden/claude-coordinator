@@ -1543,8 +1543,8 @@ mock.boards('#takes', { boards: [
       const done = applyChanges(folder.dir, auto, new Set(auto.map((x) => x.id)));
       c.store.memoryProposals.finish(c.store.memoryProposals.begin({ ...mine, changes: auto }, []), done.changes, done.backup);
       const { proposal } = c.store.memoryProposals.create({ ...mine, changes: waiting });
-      const [counts, applied] = [countLine(waiting), countLine(done.changes.filter((x) => x.outcome === 'applied'))];
-      c.store.addEvent(run.id, 'plan', { id: `memory-${proposal.id}`, status: 'pending', summary: `Memory tidy: ${counts} to approve`, plan: waiting.map((x) => `- **${x.action}** \`${x.file}\`: ${x.reason}`).join('\n'), memory: { proposal: proposal.id, project: c.project.id, counts, applied } });
+      const [counts, applied, flagged] = [countLine(waiting), countLine(done.changes.filter((x) => x.outcome === 'applied')), 'MEMORY.md (Its first line runs past 150 characters and no note owns it)'];
+      c.store.addEvent(run.id, 'plan', { id: `memory-${proposal.id}`, status: 'pending', summary: `Memory tidy: ${counts} to approve`, plan: waiting.map((x) => `- **${x.action}** \`${x.file}\`: ${x.reason}`).join('\n'), memory: { proposal: proposal.id, project: c.project.id, counts, applied, flagged } });
       return `#/p/${c.project.id}/memory (Orders → Memory in "${c.project.name}"; the card is in #${run.number})`;
     },
   },

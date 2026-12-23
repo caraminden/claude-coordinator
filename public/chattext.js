@@ -140,14 +140,15 @@ export function sentNote(text) {
 }
 
 /**
- * A sent note's text in two parts: the message, and the file that went with it. To a Taskmaster only the first 200
- * characters are stored, so a cut one loses its last part-word (often half a path) here.
+ * A sent note's text in two parts: the message, and the file that went with it. A note to a Taskmaster saved before
+ * #2895 holds 200 characters and "…", so it loses its last part-word (often half a path) here.
  */
 /** @param {string} text */
 export function sentText(text) {
   const [, body = text, file = null] = /^([\s\S]*?)\nWith a file, copied to (.+)$/.exec(text) ?? [];
-  // A message to a minion is stored whole.
-  const cut = body.length > 200 && !/^(Sent|Left held mail for|Unsealed and sent to|Left for) #/.test(body);
+  // Notes to a minion were always whole; only an old cut one is exactly 201 after its "…the Taskmaster…: " lead.
+  const [, message = ''] = /^(?:Sent(?: the message to)?|Left held mail for|Held by the loop guard: the message to) the Taskmaster[^:]*: ([\s\S]*)$/.exec(body) ?? [];
+  const cut = message.length === 201;
   return { body: cut ? body.replace(/(\s)\S*…$/, '$1…') : body, file };
 }
 

@@ -451,7 +451,7 @@ async function askTaskmaster(app: App, lead: Ticket, r: CabalMemberRow, need: 's
   const author = `${overseerOf({ name: name(app, lead) })} (#${lead.number} of ${own.name})`;
   const body = text(file?.path ?? null);
   const { held } = runner.relayTaskmaster(lead.id, to.id, author, body, true, '', false, need);
-  runner.emit(lead.id, 'note', { need, text: `${held ? 'Held by the loop guard: the message' : 'Sent the message'} to the ${AGENT_NAME} of ${project.name}: ${body.length > 200 ? `${body.slice(0, 200)}…` : body}` });
+  runner.emit(lead.id, 'note', { need, text: `${held ? 'Held by the loop guard: the message' : 'Sent the message'} to the ${AGENT_NAME} of ${project.name}: ${body}` });
   return { scheme: project.name, held };
 }
 

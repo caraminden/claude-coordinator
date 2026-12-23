@@ -195,6 +195,17 @@ test("read_minion shows a minion's line with its worktree and its chat's words, 
   assert.match(list.text, /#2 Receiver .*worktree: .*wt-receiver/);
 });
 
+test('a sent_note_keeps_the_whole_message_to_a_Taskmaster, and read_minion shows it short', async () => {
+  const text = `Built it. ${'word '.repeat(80)}hal…`;
+  const r = await tool(M1.id, 'message_coordinator', { text, need: 'fyi' });
+  assert.equal(r.error, false, r.text);
+  const note = events(M1.id, 'note').at(-1).text;
+  assert.ok(note.endsWith(`Taskmaster: ${text}`), note);
+  const read = await tool(M2.id, 'read_minion', { ticket_id: M1.number });
+  assert.ok(read.text.includes(`Taskmaster: ${text.slice(0, 200)}…`), read.text);
+  assert.ok(!read.text.includes(text.slice(0, 260)), read.text);
+});
+
 test('the Taskmaster has neither tool, and its list leaves worktrees to read_ticket', async () => {
   const res = await fetch(`${srv.base}/api/tickets/${M1.id}/minion-message`, {
     method: 'POST',

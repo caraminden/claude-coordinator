@@ -127,6 +127,12 @@ test("a row in another scheme: its people's go, the Taskmaster's start, the boar
   assert.equal(started.status, 200, JSON.stringify(started.data));
   assert.equal(started.data.asked, 'Delve');
   assert.ok(rowOf('D').asked_at);
+  // Its "Sent the message" line keeps the whole ask (#2895).
+  const sentAsk = (await events(lead.id))
+    .filter((e) => e.kind === 'note')
+    .map((e) => String(JSON.parse(e.data).text))
+    .findLast((t) => t.startsWith('Sent the message'))!;
+  assert.ok(sentAsk.length > 300 && !sentAsk.endsWith('…'), sentAsk);
   // Asked again (Delve's Taskmaster declined, or never heard): the row's own ask doesn't hold its place against it.
   const again = await ask({ row: 'D', action: 'start' });
   assert.equal(again.data.asked, 'Delve', JSON.stringify(again.data));

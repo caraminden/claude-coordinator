@@ -45,6 +45,12 @@ test("a Taskmaster in a split scheme reaches another member's Taskmaster as held
     assert.equal(got[0].mail, true);
     assert.match(got[0].text, /agree which minion carries on/);
 
+    // The sender's line keeps the whole message (#2895).
+    const long = `agree which minion carries on ${'word '.repeat(80)}end…`;
+    assert.equal((await send(caraTm.id, { scheme: 'Shared', person: 'Josh', text: long })).status, 202);
+    const notes = (await srv.as({ cookie: srv.cookie })(`/api/tickets/${caraTm.id}/events?after=0`)).data.filter((x: { kind: string }) => x.kind === 'note').map((x: { data: string }) => JSON.parse(x.data).text);
+    assert.ok(notes.at(-1).endsWith(`: ${long}`), notes.at(-1));
+
     // Josh's to Cara's: both owners get it.
     assert.equal((await send(joshTm.id, { scheme: 'Shared', person: 'Cara' })).status, 202);
     assert.equal((await events(caraTm.id)).length, 1);

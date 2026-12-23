@@ -85,6 +85,18 @@ test('a plan of steps: each has its own time, its outcome, and the waits between
   );
 });
 
+test("a sent message's words are not read as news about the minion (#2895)", async () => {
+  const m = minion();
+  m.init(0);
+  m.bash(1, 2, 'ls');
+  m.note(3, 'Sent the Taskmaster: the usage limit fix is held until #12 ships');
+  m.end(4);
+  assert.deepEqual(
+    segs(await m.log(4)).filter((s) => s[3] === 'limit' || s[3] === 'hold'),
+    [],
+  );
+});
+
 test('steps overlap: the one that started last owns the time; a step edge cuts the stretch', async () => {
   const m = minion();
   m.init(0);

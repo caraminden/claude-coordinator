@@ -275,11 +275,18 @@ test('sent notes: a stored cut ends on a word, and server paths show by name (#2
   assert.equal(sentText('Sent #2 T: not sure yet, wait…').body, 'Sent #2 T: not sure yet, wait…');
   const whole = `Sent #2 T: ${'word '.repeat(40)}wait…`;
   assert.equal(sentText(whole).body, whole);
-  const long = `Sent the Taskmaster: ${'word '.repeat(40)}hal…`;
-  assert.match(sentText(long).body, /word …$/);
+  // Stored before #2895: exactly 200 characters of the message, then the dots.
+  const long = `Sent the Taskmaster: ${'word '.repeat(39)}or ha…`;
+  assert.match(sentText(long).body, /word or …$/);
+  // Whole since #2895: a message that really ends in "…" keeps its last word.
+  for (const lead of ['Sent the Taskmaster: ', 'Held by the loop guard: the message to the Taskmaster of Delve: ']) {
+    const full = `${lead}${'word '.repeat(80)}wait…`;
+    assert.equal(sentText(full).body, full);
+  }
   assert.deepEqual(noteParts('at /home/c/a.ts:42 in **/home/c/b.md** (https://h.test/o?path=/home/c/y.md)'), ['at ', { name: 'a.ts', path: '/home/c/a.ts' }, ':42 in **', { name: 'b.md', path: '/home/c/b.md' }, '** (https://h.test/o?path=/home/c/y.md)']);
-  assert.deepEqual(sentText(`Read /home/c/projects/2/shared/project/a.md and ${'x '.repeat(90)}/home/c/proje…\nWith a file, copied to /home/c/projects/3/shared/project/inbox/x/b.md`), {
-    body: `Read /home/c/projects/2/shared/project/a.md and ${'x '.repeat(90)}…`,
+  const cutPath = `Sent the Taskmaster: Read /home/c/projects/2/shared/project/a.md and ${'x '.repeat(69)}y/home/c/proje…`;
+  assert.deepEqual(sentText(`${cutPath}\nWith a file, copied to /home/c/projects/3/shared/project/inbox/x/b.md`), {
+    body: `Sent the Taskmaster: Read /home/c/projects/2/shared/project/a.md and ${'x '.repeat(69)}…`,
     file: '/home/c/projects/3/shared/project/inbox/x/b.md',
   });
   assert.deepEqual(noteParts('See /home/c/a.md, then [the card](#/p/1/t/2?e=3) or [PR](https://x.test/home/c) (/tmp/b.txt).'), ['See ', { name: 'a.md', path: '/home/c/a.md' }, ', then ', { name: 'the card', href: '#/p/1/t/2?e=3' }, ' or [PR](https://x.test/home/c) (', { name: 'b.txt', path: '/tmp/b.txt' }, ').']);

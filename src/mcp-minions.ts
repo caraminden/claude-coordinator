@@ -385,13 +385,19 @@ function ticketLine(t: TicketView): string {
     .join(' | ');
 }
 
+/** A "Sent the Taskmaster" note keeps the whole message for its chat (#2895); a list of activity shows its first 200 characters. */
+function shortSent(text: string): string {
+  const [, body = text, file = ''] = /^([\s\S]*?)(\nWith a file, copied to .+)$/.exec(text) ?? [];
+  return body.replace(/^((?:Sent(?: the message to)?|Left held mail for|Held by the loop guard: the message to) the Taskmaster[^:]*: [\s\S]{200})[\s\S]+$/, '$1…') + file;
+}
+
 /** Turn stored events into a readable transcript, skipping tool calls. */
 function transcript(events: StoredEvent[]): string[] {
   const out: string[] = [];
   for (const ev of events) {
     const data: EventData = JSON.parse(ev.data);
     if (ev.kind === 'user_message') out.push(`[${data.author}${data.comment ? ` on ${data.comment.about}` : ''}]: ${clip(data.text!)}`);
-    else if (ev.kind === 'note') out.push(`(note) ${data.text}`);
+    else if (ev.kind === 'note') out.push(`(note) ${shortSent(data.text!)}`);
     else if (ev.kind === 'error') out.push(`(error) ${clip(data.text!)}`);
     else if (ev.kind === 'approval') out.push(`(asked for approval) ${data.tool}: ${clip(JSON.stringify(data.input))}`);
     else if (ev.kind === 'approval_result')

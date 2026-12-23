@@ -1661,7 +1661,7 @@ export const projectRoutes: Route[] = [
       if (!held)
         runner.emit(from.id, 'note', {
           need,
-          text: `${wake || woke ? 'Sent' : 'Left held mail for'} the ${AGENT_NAME} of ${project.name}${mate ? ` (${store.getUser(to.coordinator_of!)?.name ?? 'someone'}'s)` : ''}: ${text.length > 200 ? text.slice(0, 200) + '…' : text}${file ? `\nWith a file, copied to ${file.path}` : ''}`,
+          text: `${wake || woke ? 'Sent' : 'Left held mail for'} the ${AGENT_NAME} of ${project.name}${mate ? ` (${store.getUser(to.coordinator_of!)?.name ?? 'someone'}'s)` : ''}: ${text}${file ? `\nWith a file, copied to ${file.path}` : ''}`,
         });
       return json(res, 202, { scheme: project.name, held, left, ...(woke ? { woke } : {}), ...(file ? { file: file.path } : {}) });
     },

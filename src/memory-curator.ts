@@ -309,19 +309,28 @@ export function mergeBackup(dir: string, changes: Change[], mine: Saved[], earli
 /**
  * Put each saved note back as it was: its text (or no file, for a note the proposal added) and its MEMORY.md line.
  * A note that can't go back (MEMORY.md full, a file that isn't plain) is listed in `failed` with why, and the rest go on.
+ * A note in `lineOnly` (an index change's) gets back only its line: its text wasn't the change's, and another part's Put back may have moved it.
  */
-export function restoreSaved(dir: string, saved: Saved[], gone: (file: string) => void = () => {}): { restored: number; failed: string[] } {
+export function restoreSaved(dir: string, saved: Saved[], gone: (file: string) => void = () => {}, lineOnly = new Set<string>()): { restored: number; failed: string[] } {
   let restored = 0;
   const failed: string[] = [];
-  for (const s of saved) {
+  // The lines that go first: they make room for the ones that come back.
+  const leaves = (s: Saved) => Number(s.text !== null && s.line !== null);
+  for (const s of saved.toSorted((a, b) => leaves(a) - leaves(b))) {
     const { d, f } = place(dir, s.file);
     const path = join(d, f);
     try {
-      if (existsSync(path) && !plain(path)) throw new Error('not a plain file');
+      const there = existsSync(path);
+      if (there && !plain(path)) throw new Error('not a plain file');
+      if (lineOnly.has(s.file)) {
+        if (there) writeIndex(d, withLine(readIndex(d), f, s.line));
+        restored++;
+        continue;
+      }
       // The line first, as in applyChanges: a full MEMORY.md refuses before the note is touched.
       writeIndex(d, withLine(readIndex(d), f, s.text === null ? null : s.line));
       if (s.text === null) {
-        if (existsSync(path)) {
+        if (there) {
           rmSync(path);
           gone(s.file);
         }

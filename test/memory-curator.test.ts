@@ -433,3 +433,21 @@ test("a run's earlier proposals count toward its limit, so a tidy sent in pieces
   const { auto, waiting } = splitTidy([change(4, 'delete'), change(5, 'index')], many(3, 1, 'delete'));
   assert.deepEqual([ids(auto), ids(waiting)], [[5], [4]]);
 });
+
+test('Put back in a full index: the line that leaves goes first, and an index change gives back only its line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'curator-full-'));
+  try {
+    writeFileSync(join(dir, 'MEMORY.md'), `- [N](n.md) — n\n${'- x\n'.repeat(199)}`);
+    writeFileSync(join(dir, 'n.md'), 'edited since');
+    const saved = [
+      { file: 'gone.md', text: 'old', line: '- [G](gone.md) — g' },
+      { file: 'n.md', text: 'before', line: null },
+    ];
+    assert.deepEqual(restoreSaved(dir, saved, undefined, new Set(['n.md'])), { restored: 2, failed: [] });
+    assert.equal(readFileSync(join(dir, 'n.md'), 'utf8'), 'edited since');
+    assert.equal(readFileSync(join(dir, 'gone.md'), 'utf8'), 'old');
+    assert.doesNotMatch(readFileSync(join(dir, 'MEMORY.md'), 'utf8'), /n\.md\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});

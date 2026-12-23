@@ -437,6 +437,14 @@ test('a merge goes through when MEMORY.md is full: at once when its deletes make
   assert.match((await applyMine()).line, /^Applied 5 of the 5/);
   assert.match(read('MEMORY.md')!, /\(merged\.md\)/);
   assert.equal(read(D4[0]), null);
+  // Each part's Put back undoes its own: the first takes the new note away, and the card's never writes it again.
+  const [onCard, itself] = (await proposals()).kept;
+  await putBack(itself.id);
+  assert.equal(read('merged.md'), null);
+  await putBack(onCard.id);
+  assert.deepEqual([read('merged.md'), ...D4.map(read)], [null, ...Array(4).fill('x'.repeat(100))]);
+  assert.doesNotMatch(read('MEMORY.md')!, /\(merged\.md\)/);
+  assert.equal(read('MEMORY.md')!.split('\n').length - 1, 200);
   writeFileSync(index, before);
 });
 

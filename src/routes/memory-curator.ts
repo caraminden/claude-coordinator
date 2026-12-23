@@ -250,7 +250,8 @@ export const memoryCuratorRoutes: Route[] = [
       const folder = folderOf(app, project, p.folder);
       if (!folder) throw new HttpError(409, 'The memory folder this tidy was for is gone');
       if (saving(folder.dir)) throw new HttpError(409, NOTE_SAVING);
-      const { restored, failed } = restoreSaved(folder.dir, p.backup, (file) => app.store.deleteClaudeState(join(folder.rel, file)));
+      const lineOnly = new Set(p.changes.filter((c) => c.action === 'index').map((c) => c.file));
+      const { restored, failed } = restoreSaved(folder.dir, p.backup, (file) => app.store.deleteClaudeState(join(folder.rel, file)), lineOnly);
       // Its copy stays until every note is back: putting one back twice writes the same text, so a retry is safe.
       if (failed.length) throw new HttpError(409, `Put back ${restored} of ${p.backup.length}; not ${failed.join(', ')}. Fix that and press Put back again.`);
       app.store.memoryProposals.restored(p.id, session.name);

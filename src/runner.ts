@@ -1751,9 +1751,13 @@ export class Runner {
   /**
    * A followed turn's process ended without writing exit.json: it isn't running (started, or still starting), and
    * left none. Liveness goes first: the wrapper writes exit.json, then exits. reattach asks the same on the thread, at boot.
+   * With one there, poll missed it, so its next tick looks again: a rename stamps the folder before the name can be seen,
+   * and a long enough stall in between would outlast both of dirChanged's looks (#2899).
    */
   private async gone(live: LiveTurn): Promise<boolean> {
-    return !((await (await runningTurnOff(live)).aliveOff()) ?? Date.now() - live.startedAt < START_GRACE_MS) && !(await exists(join(live.dir, 'exit.json')));
+    if ((await (await runningTurnOff(live)).aliveOff()) ?? Date.now() - live.startedAt < START_GRACE_MS) return false;
+    live.exitSeen = await exists(join(live.dir, 'exit.json'));
+    return !live.exitSeen;
   }
 
   /**

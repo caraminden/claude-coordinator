@@ -1234,6 +1234,8 @@ test("a search of an extra account's transcripts and memory passes; one that rea
       assert.ok(at('Grep', { pattern: 'token', path: join(own, link) }), link);
       assert.ok(sh('rg token', join(own, link)), `${link} as the current folder`);
     }
+    // The shell may expand these to a link; the tripwire can't, so it says so (#2915's review).
+    for (const glob of ['**', '**/memory', '[[:alpha:]]*']) assert.match(sh(`grep -rn token ${own}/${glob}`) ?? '', /can't expand/, glob);
     assert.equal(sh(`grep -rn token ${own}`), null, 'grep -r leaves links below its root alone');
     // A search that follows links could reach a login through one below its root.
     for (const command of [`grep -Rn token ${own}`, `rg -L token ${own}`]) assert.match(sh(command) ?? '', /follows links/, command);
@@ -1242,25 +1244,18 @@ test("a search of an extra account's transcripts and memory passes; one that rea
   }
 });
 
-test('git: a checkout in a folder the same call clones first passes, or the refusal says to clone in its own call (#2915)', () => {
+test('git: a checkout in a folder that is not there yet is told to make it in its own call first, not that the disk is busy (#2915)', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2915c-'));
   const c = { ...cfg, home: join(tmp, 'home/me'), data: tmp, env: { TMPDIR: join(tmp, 'projects/2/tmp/9') } };
   const wt = join(tmp, 'projects/2/tickets/9');
-  const x = join(tmp, 'projects/2/tmp/9/x');
-  const at = (command: string) => tripwire({ tool_name: 'Bash', tool_input: { command }, cwd: wt }, c, [])?.reason ?? null;
   try {
     mkdirSync(wt, { recursive: true });
-    mkdirSync(dirname(x), { recursive: true });
-    for (const ok of ['git clone . $TMPDIR/x && git -C $TMPDIR/x checkout main -- src', `git clone -q . ${x} && git -C ${x} checkout -- a.txt`, `git clone -q . ${x}; git -C ${x} restore a.txt`, `git clone -q . ${x} && git -C ${x}/sub checkout HEAD~1 -- b.txt`]) assert.equal(at(ok), null, ok);
-    // No clone of that folder in the call, or a cd that would leave the checkout in the worktree if the clone failed.
-    for (const no of [`git -C ${x} checkout main -- src`, `git clone -q . ${x}2 && git -C ${x} checkout main -- src`, `git clone -q . ${x}; cd ${x}; git checkout main -- src`]) {
-      const why = at(no) ?? '';
-      assert.match(why, /doesn't exist yet.* in its own call first/, no);
-      assert.doesNotMatch(why, /busy disk/, no);
+    mkdirSync(join(tmp, 'projects/2/tmp/9'), { recursive: true });
+    for (const command of ['git clone . $TMPDIR/x && git -C $TMPDIR/x checkout main -- src', 'git clone . $TMPDIR/x && git -C $TMPDIR/x checkout main src', 'git clone . $TMPDIR/x && cd $TMPDIR/x && git restore a.txt']) {
+      const why = tripwire({ tool_name: 'Bash', tool_input: { command }, cwd: wt }, c, [])?.reason ?? '';
+      assert.match(why, /doesn't exist yet.* in its own call first/, command);
+      assert.doesNotMatch(why, /busy disk/, command);
     }
-    // A folder that is already there may hold work, whatever the call clones.
-    mkdirSync(x);
-    assert.ok(at(`git clone -q . ${x}; git -C ${x} checkout main -- src`));
   } finally {
     rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
   }

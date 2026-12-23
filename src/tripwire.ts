@@ -265,6 +265,8 @@ export function envBelow(roots: string[], cfg: TripwireConfig, follow: boolean, 
   return null;
 }
 
+/** Glob syntax globRoot can't match: `**`, zsh's qualifiers, POSIX classes. */
+const UNREAD_GLOB = /\*\*|[(){}|~^#<>]|\[[:=.]/;
 /**
  * What a glob root could expand to, for the .env walk (#1729): each globbed segment matched against its folder's entries, dotfiles too (a
  * `*` the shell wouldn't match to a .env still over-includes safely), and every entry read counted against the walk's budget. Each match
@@ -291,7 +293,7 @@ function globRoot(glob: string, closed: string[], budget: { seen: number; limit:
       continue;
     }
     // shortcut: a folder outside the closed ones is walked without links, so a link below it into one is missed; upgrade if a Taskmaster's ** ever runs through such links.
-    if (/\*\*|[(){}|~^#<>]|\[[:=.]/.test(part)) return keep(paths);
+    if (UNREAD_GLOB.test(part)) return keep(paths);
     const re = globRe(part);
     const next: string[] = [];
     for (const dir of paths) {
@@ -320,7 +322,7 @@ function globRoot(glob: string, closed: string[], budget: { seen: number; limit:
 /** An extra account's transcripts and memory, below `claude-accounts` (`1/2/projects/…`, or with a glob for the ids): they hold no login (#2915). */
 const TRANSCRIPTS = /^[^/]+\/[^/]+\/projects(\/|$)/;
 /** How many folder entries expanding a glob over transcripts may read: `projects` holds thousands of folders, and each account may link to the same one. */
-const TRANSCRIPT_WALK_LIMIT = 50_000;
+const TRANSCRIPT_WALK_LIMIT = 30_000;
 
 /** For a recursive search: a secret readReason guards that lies inside this folder, or null. `follow`: the search follows links below its root. */
 function secretInside(root: string, cfg: TripwireConfig, follow = false): string | null {
@@ -346,8 +348,9 @@ function secretInside(root: string, cfg: TripwireConfig, follow = false): string
     const logins = "the Claude logins of the server login's extra accounts";
     if (!transcripts(root)) return logins;
     if (follow) return `${logins}, if a link in there leads to one (this search follows links; \`grep -r\` and plain \`rg\` don't)`;
-    // What the root names, or matches as a glob, may itself be a link out to a login.
-    const reached = globRoot(root, secrets, { seen: 0, limit: TRANSCRIPT_WALK_LIMIT });
+    // What the root names, or matches as a glob, may itself be a link out to a login; nothing walks below a glob globRoot can't expand.
+    const unread = root.split('/').find((x) => /[*?[(]/.test(x) && UNREAD_GLOB.test(x));
+    const reached = unread ? `it can't expand \`${unread}\`; a plain \`*\` for each folder passes` : globRoot(root, secrets, { seen: 0, limit: TRANSCRIPT_WALK_LIMIT });
     if (typeof reached === 'string') return `${logins}, for all the tripwire can tell (${reached})`;
     return reached.every(transcripts) ? null : logins;
   }
@@ -824,8 +827,6 @@ interface State {
   moved?: boolean;
   maybe?: boolean;
   saves?: Save[];
-  /** Folders a `git clone` earlier in the call makes. */
-  clones?: string[];
 }
 
 // Only these commands count as writes. Anything else is taken as a read, so an interpreter or tool
@@ -1243,7 +1244,6 @@ function sqlShown(args: Word[]): boolean {
 
 function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null {
   let dir = st.cwd;
-  let absolute = false;
   let j = 0;
   for (; j < args.length; j++) {
     const t = args[j].text;
@@ -1251,7 +1251,6 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
       const p = args[j + 1];
       // git applies each -C in turn, a relative one inside the last.
       dir = p && dir ? (pathsOf(p, { ...st, cwd: dir }, cfg)[0] ?? null) : null;
-      absolute ||= !!p && pathsOf(p, { ...st, cwd: null }, cfg).length > 0;
       j++;
     } else if (t === '-c' || t === '--git-dir' || t === '--work-tree' || t === '--namespace') j++;
     else if (!t.startsWith('-')) break;
@@ -1292,10 +1291,6 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
       if (r) return hard(`git ${sub} would change ${p}. ${r}`);
     }
   }
-  if (sub === 'clone') st.clones = [...(st.clones ?? []), ...targets.flatMap((w) => pathsOf(w, { ...st, cwd: dir }, cfg))];
-  // A folder this call clones first isn't there yet, so it holds no work to lose (#2915). Only by an absolute -C: had the clone failed, a
-  // `cd` there would fail too and leave the checkout running where the call started.
-  if (/^(checkout|restore|clean)$/.test(sub) && dir && absolute && !existsSync(dir) && st.clones?.some((c) => under(dir, c))) return null;
   const committed = st.committed;
   const moved = st.moved;
   // Commit first, then move: the move's dirty check can't see what the commit will take.

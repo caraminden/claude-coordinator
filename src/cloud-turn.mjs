@@ -37,7 +37,7 @@ const NO_ID_WATCH_MS = 30 * 60_000;
  * `beat`, `quietMs` and `cards` are a cloud helper's (#2200, src/cloud-helper.ts): the branch its runner pushes a progress commit to,
  * read as `cloud_progress` lines; how long with no progress before the job counts as not delivered; and false to give a result's
  * card back as text, since a helper's session has nobody to ask.
- * @typedef {{ claude: string, cwd: string, branch: string, last?: string | null, session: string | null, sha: string | null, text: string, files: string | null, model?: string | null, effort?: string | null, cost?: number, limitMs: number, idleMs?: number, teleportMs?: number, sendMs?: number, pollMs: number, startMs: number, beat?: string | null, quietMs?: number | null, cards?: boolean }} CloudJob
+ * @typedef {{ claude: string, cwd: string, branch: string, owed?: string[], session: string | null, sha: string | null, text: string, files: string | null, model?: string | null, effort?: string | null, cost?: number, limitMs: number, idleMs?: number, teleportMs?: number, sendMs?: number, pollMs: number, startMs: number, beat?: string | null, quietMs?: number | null, cards?: boolean }} CloudJob
  */
 /** @typedef {{ questions: unknown[] }} Card */
 /** @typedef {{ reply: string, card: Card | null, files: string[], code?: number, missing?: { files: string[], branch: string } }} CloudResult */
@@ -279,7 +279,7 @@ function unfetched(err) {
  */
 async function fetchResult(job, sha, branch = job.branch) {
   const ref = `refs/citadel-cloud/${branch}`;
-  const own = branch === job.branch || branch === job.last;
+  const own = branch === job.branch || !!job.owed?.includes(branch);
   await run('git', ['-C', job.cwd, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`]).catch(unfetched);
   let read = false;
   try {
@@ -287,7 +287,7 @@ async function fetchResult(job, sha, branch = job.branch) {
       if (own) throw err;
       throw Object.assign(new Error(`no ${RESULT} on ${branch}`), { notOurs: true });
     });
-    const result = readResult(text, branch === job.last ? job.last : job.branch, !own);
+    const result = readResult(text, own ? branch : job.branch, !own);
     /** @type {string[]} */
     const missing = [];
     if (job.files && result.files.length) {
@@ -308,28 +308,25 @@ async function fetchResult(job, sha, branch = job.branch) {
   }
 }
 
+/** Earlier turns' branches still unanswered that are kept, the newest. */
+const MAX_OWED = 3;
+
 /**
- * An answer pushed after its turn ended (a Stop, or the time limit), on the last turn's branch: each turn has a branch of
- * its own, so a late answer is never read as the reply to the next message.
- * @param {CloudJob} job @returns {Promise<CloudResult | null>}
+ * An answer pushed after its turn ended (a Stop, a time limit, a send that timed out or a download that failed), on that turn's
+ * branch: each turn has a branch of its own, so a late answer is never read as the reply to the next message. `keep`: nothing
+ * to read there yet, or not downloaded, so a later turn looks again.
+ * @param {CloudJob} job @param {string} branch @returns {Promise<{ result: CloudResult | null, keep: boolean }>}
  */
-async function lateResult(job) {
-  if (!job.last || job.last === job.branch) return null;
-  // No later turn looks at that branch, so a failed download is tried again here.
-  for (let tries = 1; ; tries++) {
-    try {
-      const sha = await remoteSha(job, job.last).catch(unfetched);
-      if (!sha || sha === job.sha) return null;
-      return await fetchResult(job, sha, job.last);
-    } catch (err) {
-      // Anything else is wrong with the result itself, which another try won't change.
-      if (!(/** @type {{ unfetched?: boolean }} */ (err).unfetched)) return null;
-      if (tries >= MAX_GIT_FAILS) {
-        say(`Its answer to the last message may be on \`${job.last}\` on GitHub, but it couldn't be downloaded: ${/** @type {Error} */ (err).message}`);
-        return null;
-      }
-      await sleep(job.pollMs);
-    }
+async function lateResult(job, branch) {
+  try {
+    const sha = await remoteSha(job, branch).catch(unfetched);
+    if (!sha || sha === job.sha) return { result: null, keep: !sha };
+    return { result: await fetchResult(job, sha, branch), keep: false };
+  } catch (err) {
+    // Anything but a failed download is wrong with the result itself, which another try won't change.
+    const keep = !!(/** @type {{ unfetched?: boolean }} */ (err).unfetched);
+    if (keep) say(`Its answer to an earlier message is on \`${branch}\` on GitHub but couldn't be downloaded; the next message tries again.\n\n${/** @type {Error} */ (err).message}`);
+    return { result: null, keep };
   }
 }
 
@@ -425,6 +422,10 @@ export async function cloudTurn(job) {
   if (reach instanceof Error) return end(`This turn can't reach the repo on GitHub from its checkout, so a cloud session's result could never come back. Nothing was sent to the cloud.\n\n${reach.message}`, true);
   // The working branches as they stand before this job goes: a later push there is looked at, an earlier one never.
   const before = await heads(job).catch(() => new Map());
+  /** Earlier turns' branches with no result read yet: said with each event about the session, so they are kept for later turns. */
+  let owed = job.owed ?? [];
+  /** @param {object} [more] */
+  const keep = (more) => emit({ type: 'system', subtype: 'cloud', session, branch: job.branch, owed, ...more });
   before.delete(job.branch);
   const sized = [...(job.model ? ['--model', job.model] : []), ...(job.effort ? ['--effort', job.effort] : [])];
   if (!session) {
@@ -435,14 +436,19 @@ export async function cloudTurn(job) {
     if (!found) say(`The cloud session's id didn't show within ${Math.round(job.startMs / 1000)} s, but it may have started: watching for its result on \`${job.branch}\`.`);
     else {
       session = found.session;
-      emit({ type: 'system', subtype: 'cloud', session, url: found.url, branch: job.branch });
+      owed = [job.branch];
+      keep({ url: found.url });
       say(`Started a cloud session${found.url ? `: ${found.url}` : ` (${session})`}. Its result comes back on \`${job.branch}\`.`);
     }
   } else {
-    const late = await lateResult(job);
-    if (late) say(`Its answer to the last message came in after that turn ended:\n\n${await shown(job, late)}`);
-    // This turn's branch, said before the send: a timeout or a Stop during it still leaves the next turn its late look.
-    emit({ type: 'system', subtype: 'cloud', session, branch: job.branch });
+    for (const branch of [...owed]) {
+      const late = await lateResult(job, branch);
+      if (late.result) say(`Its answer to an earlier message came in after that turn ended:\n\n${await shown(job, late.result)}`);
+      if (!late.keep) owed = owed.filter((b) => b !== branch);
+    }
+    // This turn's branch, said before the send: a timeout or a Stop during it still leaves a later turn its late look.
+    owed = [...owed, job.branch].slice(-MAX_OWED);
+    keep();
     const out = await run(job.claude, ['-p', job.text, '--cloud', session, ...sized, '--disallowedTools', 'AskUserQuestion', '--output-format', 'json'], { cwd: job.cwd, timeout: job.sendMs }).catch((err) => err);
     // No answer in time: it may have the message, so the session is kept and nothing runs twice.
     if (out instanceof Error && /** @type {{ timedOut?: boolean }} */ (out).timedOut) return end(`The cloud session ${session} didn't answer within 120 s; it may have the message. If it has answered by your next one, that answer shows first. Send it again to retry there.`, true);
@@ -491,15 +497,17 @@ export async function cloudTurn(job) {
           looked.delete(branch);
           note(err);
           if (branch !== job.branch || ++undownloaded < MAX_GIT_FAILS) continue;
-          return end(`The cloud session pushed \`${branch}\` (${sha.slice(0, 9)}) but it couldn't be downloaded${job.cards === false ? '' : '; the next message reads it'}.\n\nThe last error: ${failed}`, true);
+          return end(`The cloud session pushed \`${branch}\` (${sha.slice(0, 9)}) but it couldn't be downloaded${job.cards === false || !session ? '' : '; the next message reads it'}.\n\nThe last error: ${failed}`, true);
         }
         // Another session's working branch can be deleted between the listing and the fetch: only this job's own branch failing ends it.
         if (/** @type {{ notOurs?: boolean }} */ (err).notOurs || branch !== job.branch) continue;
-        emit({ type: 'system', subtype: 'cloud', session, branch: job.branch, sha });
+        owed = owed.filter((b) => b !== job.branch);
+        keep({ sha });
         return end(`The cloud session pushed \`${branch}\` (${sha.slice(0, 9)}) but its result couldn't be read: ${err instanceof Error ? err.message : String(err)}`, true);
       }
       if (branch !== job.branch) say(`The cloud session pushed its result to its own branch \`${branch}\`, not \`${job.branch}\`; read from there.`);
-      emit({ type: 'system', subtype: 'cloud', session, branch: job.branch, sha });
+      owed = owed.filter((b) => b !== job.branch);
+      keep({ sha });
       break;
     }
     if (result) break;
@@ -547,6 +555,10 @@ export async function cloudTurn(job) {
     await sleep(job.pollMs);
   }
   const reply = await shown(job, result);
+  if (session && owed.includes(job.branch)) {
+    owed = owed.filter((b) => b !== job.branch);
+    keep();
+  }
   if (result.code !== undefined) emit({ type: 'system', subtype: 'cloud_result', code: result.code });
   if (job.beat) await run('git', ['-C', job.cwd, 'push', '-q', 'origin', '--delete', job.beat]).catch(() => {});
   say(reply);

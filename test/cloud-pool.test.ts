@@ -117,12 +117,12 @@ test('each turn of a session gets a branch of its own, and names the last one so
   const t = { id: 5, number: 41, cwd: '/w' };
   const first = pool.job(t, [{ author: 'Josh', text: 'compare' }], 'claude', null, NOW);
   assert.equal(first.session, null);
-  assert.equal(first.last, null);
+  assert.deepEqual(first.owed, []);
   assert.match(first.text, /minion #41's cloud session/);
   pool.heard(5, 2, 1, { session: 'session_01abcdefgh', branch: first.branch, sha: 'b'.repeat(40) }, NOW);
   const next = pool.job(t, [{ author: 'Josh', text: 'A' }], 'claude', null, NOW + 60_000);
   assert.notEqual(next.branch, first.branch);
-  assert.equal(next.last, first.branch);
+  assert.deepEqual(next.owed, [first.branch]);
   assert.equal(next.session, 'session_01abcdefgh');
   assert.match(next.text, new RegExp(`HEAD:refs/heads/${next.branch}`));
   const sized = pool.job(t, [{ author: 'Josh', text: 'B' }], 'claude', null, NOW, { model: 'opus', effort: 'high' });

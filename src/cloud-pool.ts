@@ -107,6 +107,8 @@ export interface CloudSession {
   /** The Claude account it was started on: its follow-ups run there and nowhere else, as the session lives on it. */
   account: number | null;
   sha: string | null;
+  /** Result branches sent to and not yet read, oldest first: a later turn looks on each. */
+  owed?: string[];
   at: number;
 }
 
@@ -226,7 +228,7 @@ export class CloudPool {
    * minion. The stream is a turn's output, so only what looks like an id and a result branch is kept.
    */
   heard(ticketId: number, person: number, account: number | null, ev: object, now = Date.now()) {
-    const { session, url, branch, sha } = ev as Partial<Record<'session' | 'url' | 'branch' | 'sha', unknown>>;
+    const { session, url, branch, sha, owed } = ev as Partial<Record<'session' | 'url' | 'branch' | 'sha' | 'owed', unknown>>;
     const ok = (v: unknown, re: RegExp): v is string => typeof v === 'string' && re.test(v);
     const was = this.session(ticketId);
     // The driver gave up on it (a follow-up refused): forgotten, so the minion's next turn runs at perigee, not bound to it.
@@ -240,6 +242,7 @@ export class CloudPool {
       session: session,
       url: ok(url, /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9_-]+$/) ? url : same ? (was?.url ?? null) : null,
       branch: branch,
+      owed: Array.isArray(owed) ? owed.filter((b) => ok(b, /^cloud\/[A-Za-z0-9_-]{1,80}$/)) : same ? was?.owed : undefined,
       person: same ? was!.person : person,
       account: same ? was!.account : account,
       sha: ok(sha, /^[0-9a-f]{40,64}$/) ? sha : same ? (was?.sha ?? null) : null,
@@ -257,7 +260,7 @@ export class CloudPool {
     const messages = batch.map((m) => `[${m.author}]: ${m.text}${left(m) ? `\n(${left(m)} picture(s) or file(s) came with this in Citadel's chat; you can't see them, so say so if the job needs them.)` : ''}`).join('\n\n');
     const text = cloudPrompt({ ticket: t.number ?? t.id, branch, minutes: this.mark(t.id)?.minutes ?? null, first: !s, messages });
     const cost = s ? CLOUD.costUsd.followUp : CLOUD.costUsd.start;
-    return { claude, cwd: t.cwd, branch, last: s?.branch ?? null, session: s?.session ?? null, sha: s?.sha ?? null, text, files, model: run.model ?? null, effort: run.effort ?? null, cost, limitMs: CLOUD.turnMinutes * 60_000, idleMs: CLOUD.idleMs, pollMs: CLOUD.pollMs, startMs: CLOUD.startMs };
+    return { claude, cwd: t.cwd, branch, owed: s?.owed ?? (s ? [s.branch] : []), session: s?.session ?? null, sha: s?.sha ?? null, text, files, model: run.model ?? null, effort: run.effort ?? null, cost, limitMs: CLOUD.turnMinutes * 60_000, idleMs: CLOUD.idleMs, pollMs: CLOUD.pollMs, startMs: CLOUD.startMs };
   }
 }
 

@@ -79,6 +79,7 @@ function push(text, reply) {
 if (args[0] === '-p') {
   if (mode === 'fail') { console.error('session not found'); process.exit(1); }
   // hang: the message arrives and is answered, but \`claude -p\` itself never comes back.
+  if (mode === 'mute') { setInterval(() => {}, 1000); return; }
   if (mode === 'hang') { push(args[1], 'answered anyway'); setInterval(() => {}, 1000); return; }
   if (mode === 'refuse') { console.log(JSON.stringify({ ok: false, error: 'archived' })); process.exit(0); }
   push(args[1], 'second');
@@ -130,7 +131,7 @@ test('a start presses through the first-run screen, reads the result off its bra
   const branch = 'cloud/t7-a';
   const evs = await drive({ branch, text: `Push your result to ${branch}.` });
   const session = evs.find((e) => e.type === 'system' && e.subtype === 'cloud' && !e.sha);
-  assert.deepEqual({ ...session }, { type: 'system', subtype: 'cloud', session: 'session_01FAKEabc123', url: 'https://claude.ai/code/session_01FAKEabc123', branch });
+  assert.deepEqual({ ...session }, { type: 'system', subtype: 'cloud', session: 'session_01FAKEabc123', url: 'https://claude.ai/code/session_01FAKEabc123', branch, owed: [branch] });
   const read = evs.find((e) => e.subtype === 'cloud' && e.sha);
   assert.equal(typeof read?.sha, 'string');
   assert.match(texts(evs).at(-1)!, /^first\n\nFiles: \[report\.md\]/);
@@ -186,7 +187,7 @@ function pushed(branch: string, result: string) {
 
 test("an answer pushed after its turn ended is shown as late before the next message goes, never as that message's reply", async () => {
   pushed('cloud/t7-late', '{"reply":"the late one","card":null,"files":[]}');
-  const evs = await drive({ branch: 'cloud/t7-next', last: 'cloud/t7-late', session: 'session_01FAKEabc123', sha: 'old', text: 'Next. Push to cloud/t7-next.' });
+  const evs = await drive({ branch: 'cloud/t7-next', owed: ['cloud/t7-late'], session: 'session_01FAKEabc123', sha: 'old', text: 'Next. Push to cloud/t7-next.' });
   const said = texts(evs);
   assert.match(said[0], /came in after that turn ended:\n\nthe late one/);
   assert.match(said.at(-1)!, /^second/, 'its own reply is its own push');
@@ -328,7 +329,7 @@ test('a session that goes quiet with a question open: it is read back after idle
 });
 
 test("the person's answer goes back into the same session as a follow-up", async () => {
-  const evs = await drive({ branch: 'cloud/t7-ans', session: 'session_01FAKEabc123', sha: 'old', last: 'cloud/t7-ask', text: 'Postgres. Push to cloud/t7-ans.' });
+  const evs = await drive({ branch: 'cloud/t7-ans', session: 'session_01FAKEabc123', sha: 'old', owed: ['cloud/t7-ask'], text: 'Postgres. Push to cloud/t7-ans.' });
   assert.deepEqual(
     jsonLines(log)
       .find((a) => a[0] === '-p' && a[1] === 'Postgres. Push to cloud/t7-ans.')
@@ -407,6 +408,8 @@ function flakyFetch(failures: number) {
   return { PATH: `${dir}:${process.env.PATH}`, FAKE_MODE: 'silent', REAL_GIT: execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim() };
 }
 const ONE = 'session_01FAKEabc123';
+/** The branches the session is still owed, as the last event about it says. */
+const owedAfter = (evs: Record<string, unknown>[]) => evs.filter((e) => e.subtype === 'cloud').at(-1)!.owed as string[];
 
 test('a result whose download fails once is read by the same turn', async () => {
   pushed('cloud/t7-once', '{"reply":"got it","card":null,"files":[]}');
@@ -423,14 +426,22 @@ test('a result that will not download ends the turn without saying its sha, so t
     false,
     'a sha said is one never read again',
   );
-  const next = await drive({ branch: 'cloud/t7-after', last: 'cloud/t7-down', session: ONE, text: 'Push to cloud/t7-after.' });
+  const next = await drive({ branch: 'cloud/t7-after', owed: ['cloud/t7-down'], session: ONE, text: 'Push to cloud/t7-after.' });
   assert.match(texts(next)[0], /kept/);
 });
 
-test('a late answer whose download fails once is still shown', async () => {
+test('a late answer whose download fails stays owed, and the next turn shows it', async () => {
   pushed('cloud/t7-slow', '{"reply":"the slow one","card":null,"files":[]}');
-  const evs = await drive({ branch: 'cloud/t7-slow-next', last: 'cloud/t7-slow', session: ONE, sha: 'old', text: 'x', limitMs: 300 }, flakyFetch(1));
-  assert.match(texts(evs)[0], /the slow one/);
+  const evs = await drive({ branch: 'cloud/t7-slow-next', owed: ['cloud/t7-slow'], session: ONE, sha: 'old', text: 'x', limitMs: 300 }, flakyFetch(1));
+  assert.deepEqual(owedAfter(evs), ['cloud/t7-slow'], "its own turn's branch was answered, through teleport");
+  const next = await drive({ branch: 'cloud/t7-slow-last', owed: owedAfter(evs), session: ONE, sha: 'old', text: 'Push to cloud/t7-slow-last.' });
+  assert.match(texts(next)[0], /the slow one/);
+});
+
+test('an answer still not there when the next message goes stays owed through that turn, and shows with a later one', async () => {
+  // Nothing on the first branch yet, and the send to the second never comes back.
+  const evs = await drive({ branch: 'cloud/t7-two', owed: ['cloud/t7-one'], session: ONE, sha: 'old', text: 'no push', sendMs: 3000 }, { FAKE_MODE: 'mute' });
+  assert.deepEqual(owedAfter(evs), ['cloud/t7-one', 'cloud/t7-two']);
 });
 
 test('a follow-up that times out still has its branch kept, so the next turn shows its answer', async () => {
@@ -441,6 +452,6 @@ test('a follow-up that times out still has its branch kept, so the next turn sho
     true,
     'the branch its answer comes on is kept',
   );
-  const next = await drive({ branch: 'cloud/t7-hang-next', last: 'cloud/t7-hang', session: ONE, sha: 'old', text: 'Push to cloud/t7-hang-next.' });
+  const next = await drive({ branch: 'cloud/t7-hang-next', owed: ['cloud/t7-hang'], session: ONE, sha: 'old', text: 'Push to cloud/t7-hang-next.' });
   assert.match(texts(next)[0], /answered anyway/);
 });

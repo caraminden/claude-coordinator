@@ -3,7 +3,7 @@
 // that lists the jobs it leaves alone again under new ids with their old start times.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FRESH_MS, type Lost, LostJobs, MOST, WAIT_MS } from '../src/ci-lost.ts';
+import { FRESH_MS, type Lost, type LostDeps, LostJobs, MOST, WAIT_MS } from '../src/ci-lost.ts';
 import type { Job, Run } from '../src/ci-view.ts';
 import type { Project } from '../src/db.ts';
 import { deskPc, MIN, NOW, PEEK, poolWorld } from './pool-fixtures.ts';
@@ -90,7 +90,7 @@ function world(yml = 'on: push\njobs: {}\n') {
       setSetting: (k: string, v: unknown) => void settings.set(k, JSON.stringify(v)),
       addHealthEvent: (_k: string, _a: number, _d: number | null, detail: string) => void events.push(detail),
       getMachine: (id: number) => ({ name: id === 2 ? 'caras-laptop' : `pc-${id}` }),
-    } as unknown as ConstructorParameters<typeof LostJobs>[0]['store'],
+    } as LostDeps['store'],
     get: async (path: string) => {
       const b = body(path);
       return { status: b === null ? 404 : 200, etag: null, body: b };
@@ -106,7 +106,7 @@ function world(yml = 'on: push\njobs: {}\n') {
       return { status: 201 };
     },
     as: () => undefined,
-  } satisfies ConstructorParameters<typeof LostJobs>[0];
+  } satisfies LostDeps;
   const w = {
     ...{ runs, jobs, said, posts, events, g, add, rerun, endAll, deps, settings },
     lost: new LostJobs(deps),

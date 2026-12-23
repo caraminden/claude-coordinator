@@ -2,7 +2,8 @@
 // pages. Moved out of server.ts (docs/adr/0002-background-jobs-out-of-server.md); importing it starts nothing.
 import { access, lstat, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
-import { fileType, findArtifacts, findByName, isArtifact, linkedPaths, MAX_SHARED_FILES, sharedListable, type FoundArtifact } from './artifacts.ts';
+import { fileType, findByName, gitAdded, isArtifact, linkedPaths, listable, MAX_FILES, MAX_SHARED_FILES, sharedListable, type FoundArtifact } from './artifacts.ts';
+import { onFileThread } from './file-thread.ts';
 import type { Store, Ticket } from './db.ts';
 import type { SharedFile } from './http.ts';
 import { projectDir, projectSharedDir } from './workspace.ts';
@@ -13,6 +14,16 @@ export const SCAN_DELAY_MS = 2000;
 // one thread, and tool results come many times a minute per running turn. A reply that links a file, or the turn's end,
 // looks within SCAN_DELAY_MS.
 export const TOOL_GAP_MS = 45_000;
+
+/**
+ * The artifacts a ticket has made in its working directory so far (or, in a plain folder, the files `keep` takes, up to
+ * `max`). Read on the file thread (src/file-thread.ts), hidden and dependency directories skipped.
+ */
+export async function findArtifacts(cwd: string, isGit: boolean, keep: typeof listable | typeof sharedListable = listable, max = MAX_FILES): Promise<FoundArtifact[]> {
+  if (!cwd) return [];
+  if (isGit) return onFileThread('stats', cwd, (await gitAdded(cwd)).filter(keep).slice(0, max));
+  return onFileThread('walk', cwd, keep === sharedListable ? 'sharedListable' : 'listable', max);
+}
 
 /** One pending run per ticket: `soon` runs within `delayMs`, otherwise no sooner than `gapMs` after the last run. */
 export class ScanTimers {

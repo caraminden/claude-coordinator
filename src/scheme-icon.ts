@@ -1,14 +1,11 @@
 // A scheme's own icon (#222): its favicon, from where the schemes keep one in their main checkout.
 // The file comes from a repo, so it is untrusted: it must stay inside the checkout, stay small, and
 // is only ever shown via <img>.
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
-import { join, sep } from 'node:path';
 import type { ContraptionRow, Store } from './db.ts';
-
-/** Where a scheme's favicon may be, best first: the first that exists is the scheme's icon. */
-export const ICON_PATHS = ['assets/icon/icon.svg', 'assets/icon/favicon.svg', 'assets/icon/favicon-48.svg', 'assets/icon/favicon-32.svg', 'web/public/icon.svg', 'app/web/public/icon.svg', 'public/icon.svg', 'public/favicon.svg', 'static/favicon.svg', 'favicon.svg'];
-export const MAX_ICON_BYTES = 256 * 1024;
+import { MAX_ICON_BYTES, NO_ICON, type Found } from './file-jobs.ts';
+import { onFileThread } from './file-thread.ts';
 
 /** Sent with the icon: an SVG in an <img> can't run scripts, and these keep it inert when opened on its own too. */
 export const ICON_HEADERS = {
@@ -17,41 +14,8 @@ export const ICON_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-type Found = { file: string; size: number; mtime: number };
-
-const NO_ICON = { missing: 'This scheme has no favicon' };
-
-/** The first usable of ICON_PATHS, or why there is none: none there, a link out of the checkout, or too big. */
-export async function findIcon(repoDir: string | null): Promise<Found | { missing: string }> {
-  const root = repoDir && (await realpath(repoDir).catch(() => null));
-  if (!root) return NO_ICON;
-  let refused: { missing: string } | undefined;
-  // citadel-app.json's icon (#840): the scheme's own override for this use, else the source it names, then the usual places.
-  const cfg = await readFile(join(root, 'citadel-app.json'), 'utf8')
-    .then(
-      (t) => JSON.parse(t).icon,
-      () => null,
-    )
-    .catch(() => null);
-  const named = [cfg?.overrides?.scheme, cfg?.source].filter((p): p is string => typeof p === 'string' && !!p && !p.startsWith('/') && !p.split('/').includes('..'));
-  for (const path of [...named, ...ICON_PATHS]) {
-    // realpath, so neither the file nor a folder on its way can be a symlink out of the checkout.
-    const file = await realpath(join(root, path)).catch(() => null);
-    if (!file) continue;
-    if (!file.startsWith(root + sep)) {
-      refused ??= { missing: `${path} points outside the scheme's repo` };
-      continue;
-    }
-    const st = await stat(file).catch(() => null);
-    if (!st?.isFile()) continue;
-    if (st.size > MAX_ICON_BYTES) {
-      refused ??= { missing: `${path} is over ${MAX_ICON_BYTES / 1024} KB` };
-      continue;
-    }
-    return { file, size: st.size, mtime: Math.floor(st.mtimeMs) };
-  }
-  return refused ?? NO_ICON;
-}
+/** The first usable of ICON_PATHS, or why there is none: none there, a link out of the checkout, or too big. Looked for on the file thread. */
+export const findIcon = async (repoDir: string | null): Promise<Found | { missing: string }> => (repoDir ? onFileThread('icon', repoDir) : NO_ICON);
 
 /**
  * The contraption whose icon stands in for a scheme's when its repo has none (#810): the scheme's home contraption

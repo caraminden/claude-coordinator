@@ -1,6 +1,6 @@
 // Artifacts: documents and pages that tickets create in their working directories.
 import { execFile } from 'node:child_process';
-import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
+import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, normalize, sep } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -80,8 +80,8 @@ export interface FoundArtifact {
   mtime: number;
 }
 
-const MAX_FILES = 2000;
-const SKIP_DIRS = new Set(['node_modules', 'vendor', 'target', 'dist', 'build', '__pycache__']);
+export const MAX_FILES = 2000;
+export const SKIP_DIRS = new Set(['node_modules', 'vendor', 'target', 'dist', 'build', '__pycache__']);
 
 const hidden = (path: string) => path.split('/').some((part) => part.startsWith('.') || SKIP_DIRS.has(part));
 
@@ -109,7 +109,7 @@ async function git(args: string[], cwd: string): Promise<string[]> {
 }
 
 /** Files a git worktree has added since it branched: committed, staged, or untracked but not ignored. */
-async function gitAdded(cwd: string): Promise<string[]> {
+export async function gitAdded(cwd: string): Promise<string[]> {
   const files = new Set(await git(['ls-files', '-z', '--others', '--exclude-standard'], cwd));
   try {
     const [base] = await git(['merge-base', 'HEAD', 'refs/remotes/origin/HEAD'], cwd);
@@ -126,49 +126,6 @@ async function gitAdded(cwd: string): Promise<string[]> {
     // No origin/HEAD to compare against; untracked files are all we can tell apart.
   }
   return [...files];
-}
-
-/** The files `keep` takes in a plain folder, which starts out empty, minus hidden and dependency directories, up to `max`. */
-async function walk(cwd: string, keep: (path: string) => boolean, max: number): Promise<string[]> {
-  const out: string[] = [];
-  const visit = async (rel: string) => {
-    let entries;
-    try {
-      entries = await readdir(join(cwd, rel), { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (out.length >= max) return;
-      if (e.name.startsWith('.')) continue;
-      const path = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) await visit(path);
-      } else if (e.isFile() && keep(path)) {
-        out.push(path);
-      }
-    }
-  };
-  await visit('');
-  return out;
-}
-
-/** The artifacts a ticket has made in its working directory so far (or the files `keep` takes, up to `max`). */
-export async function findArtifacts(cwd: string, isGit: boolean, keep = listable, max = MAX_FILES): Promise<FoundArtifact[]> {
-  if (!cwd) return [];
-  const paths = (isGit ? (await gitAdded(cwd)).filter(keep) : await walk(cwd, keep, max)).slice(0, max);
-  // lstat so a symlink pointing elsewhere on disk never becomes an artifact; null when deleted between listing and stat.
-  const stat = (path: string) =>
-    lstat(join(cwd, path)).then(
-      (st) => (st.isFile() ? { path, size: st.size, mtime: Math.round(st.mtimeMs) } : null),
-      () => null,
-    );
-  const found: FoundArtifact[] = [];
-  // A batch at a time: one by one, Delve's 3,400 shared files took 750 ms a scan (#676).
-  for (let i = 0; i < paths.length; i += 64) {
-    for (const f of await Promise.all(paths.slice(i, i + 64).map(stat))) if (f) found.push(f);
-  }
-  return found;
 }
 
 /**

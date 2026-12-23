@@ -130,12 +130,13 @@ const gzipped = promisify(gzip);
 /**
  * Every file's ETag is the hash of the bytes it sends (#1697), so a reload revalidates (no-cache) and gets a 304 for
  * what it has, while a ship's changed bytes are a new tag: never stale. Per variant, so the dark manifest and the off
- * switch's worker never answer a 304 for the other one.
+ * switch's worker never answer a 304 for the other one. `was` is the file as last loaded: with the same bytes its gzipped
+ * copy is kept, since a light deploy gzipping all of public/ at once held up every answer's own gzip for seconds (#2892).
  */
-export const readyFile = async (headers: Record<string, string>, body: Uint8Array): Promise<StaticFile> => ({
+export const readyFile = async (headers: Record<string, string>, body: Uint8Array, was?: StaticFile): Promise<StaticFile> => ({
   headers: { Vary: 'Accept-Encoding', ...headers, ETag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"` },
   body,
-  gz: body.length >= MIN_GZIP_BYTES ? await gzipped(body, { level: 6 }) : null,
+  gz: body.length < MIN_GZIP_BYTES ? null : was?.gz && Buffer.compare(was.body, body) === 0 ? was.gz : await gzipped(body, { level: 6 }),
 });
 
 /** The front-end file a request's URL names (Citadel UI's under /apps/_citadel/ too); null for anything else. */

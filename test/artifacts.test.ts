@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { commentMessage, findArtifacts, findByName, linkedPaths, optionImageProblem, resolveLink } from '../src/artifacts.ts';
+import { findArtifacts } from '../src/artifact-scan.ts';
+import { commentMessage, findByName, linkedPaths, optionImageProblem, resolveLink } from '../src/artifacts.ts';
 import { promptMessage } from '../src/prompts.ts';
 
 const cwd = '/work/t1';

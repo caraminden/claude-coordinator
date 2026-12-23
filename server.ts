@@ -3229,7 +3229,7 @@ async function serveRunnerFile(res: ServerResponse, path: string) {
 }
 /** Each front-end file as it is sent: the headers a request doesn't change, its body and gzipped body, and the variants a request picks. */
 async function staticTable(assets: Map<string, Buffer>, version: string, hashes: Map<string, string>, dark: Buffer): Promise<Statics> {
-  const file = (name: string, body: Buffer) => {
+  const file = (name: string, body: Buffer, was = STATICS?.files[name]) => {
     const headers: Record<string, string> = { ...SECURITY_HEADERS, 'Content-Type': MIME[extname(name)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' };
     // The service worker keeps only files of the version it was made for (public/sw.js); its own copy names that version
     // and the files, or is the off switch's worker (src/shell.ts).
@@ -3237,11 +3237,11 @@ async function staticTable(assets: Map<string, Buffer>, version: string, hashes:
     headers['X-Front-Hash'] = hashes.get(name) ?? '';
     if (name === 'index.html') headers['Accept-CH'] = COLOR_SCHEME_HINT;
     if (name === 'manifest.webmanifest') headers.Vary = `Accept-Encoding, ${COLOR_SCHEME_HINT}`;
-    return readyFile(headers, body);
+    return readyFile(headers, body, was);
   };
   const sw = (off: boolean) => Buffer.from(shellWorker(assets.get('sw.js')!.toString('utf8'), version, hashes, off));
   const files = Object.fromEntries(await Promise.all([...assets].map(async ([name, body]) => [name, await file(name, name === 'sw.js' ? sw(false) : body)] as const)));
-  return { files, darkManifest: await file('manifest.webmanifest', dark), swOff: await file('sw.js', sw(true)), dataDir: DATA_DIR };
+  return { files, darkManifest: await file('manifest.webmanifest', dark, STATICS?.darkManifest), swOff: await file('sw.js', sw(true), STATICS?.swOff), dataDir: DATA_DIR };
 }
 async function serveStatic(req: IncomingMessage, res: ServerResponse, path: string) {
   const name = path === '/' ? 'index.html' : path.replace(/^\//, '');

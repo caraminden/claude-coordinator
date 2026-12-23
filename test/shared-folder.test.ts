@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { findArtifacts, MAX_SHARED_FILES, sharedListable } from '../src/artifacts.ts';
+import { findArtifacts } from '../src/artifact-scan.ts';
+import { MAX_SHARED_FILES, sharedListable } from '../src/artifacts.ts';
 import { coordinatorAccess } from '../src/turn-launch.ts';
 import { systemPrompt } from '../src/prompts.ts';
 import { mergeMemory, projectSlug } from '../src/sessions.ts';

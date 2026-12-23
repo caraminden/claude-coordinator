@@ -366,6 +366,16 @@ test('GET /api/attention behind the front thread never builds the Status page he
     assert.equal(never.status, 503);
     assert.equal(never.body.retry, true, 'the page asks again (public/base.js)');
     assert.deepEqual(cookies, [`c${mia.id}`, `c${mia.id}`, `c${max.id}`], "each read is made with the person's own sign-in");
+    // A read that takes long (a busy box) isn't waited for while the last verdicts are recent, and its answer is the next one's.
+    let slow!: (v: Facts['status']) => void;
+    const pending = new Promise<Facts['status']>((r) => (slow = r));
+    reads = [() => pending as never, () => new Promise(() => {}) as never];
+    const waited = await get('/api/attention', mia.id); // never settles, a red, if the slow read is waited for
+    assert.deepEqual(whats(waited), whats(first));
+    slow([{ ...bad[0], verdict: { tone: 'bad', reasons: ['its disk is full'], tiles: ['disk'] } as never }]);
+    await new Promise((r) => setImmediate(r)); // the read behind has landed
+    assert.equal((await get('/api/attention', mia.id)).body.items[0].what, 'peek-auras: its disk is full');
+    cookies.length = 3;
     // Handed back by a reader, the verdicts' own route refuses here too.
     await assert.rejects(get('/api/status/verdicts', mia.id), (e) => e instanceof HttpError && e.status === 503);
     assert.equal(builds, 0);

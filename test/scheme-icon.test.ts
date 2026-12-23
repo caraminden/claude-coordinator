@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { ICON_PATHS, MAX_ICON_BYTES } from '../src/scheme-icon.ts';
+import { ICON_PATHS, MAX_ICON_BYTES } from '../src/file-jobs.ts';
 import { bootServer, stopTurns } from './helpers.ts';
 import { json, type Refused } from './typed.ts';
 

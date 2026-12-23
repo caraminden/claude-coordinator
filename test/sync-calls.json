@@ -104,6 +104,10 @@
  "src/exec.ts": {
   "runLogged": ["rare",3,"contraption deploy build steps and APK builds"]
  },
+ "src/file-jobs.ts": {
+  "found": ["boot",1,"file worker thread only (src/file-thread.ts)"],
+  "jobs": ["boot",3,"file worker thread only (src/file-thread.ts)"]
+ },
  "src/front.ts": {
   "listenThroughFront": ["boot",2,"once at startup, before listening (server.ts:2722)"]
  },

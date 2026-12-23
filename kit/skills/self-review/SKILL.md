@@ -188,7 +188,7 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
   `guards` (loosens a safety check, allowing more included: the tripwire, the push guards or the scheme's own) or `other`. Every kind but
   `other` takes the High route; when two fit, name the one that isn't `other`. These are `other` (Cara, 2026-12-23, "Only
   what's hard to undo"): a delete or rewrite that Undo, a kept copy or a put-back restores or that a person presses for
-  themselves, a safety check that only gets stricter, and an app restarting itself on people's PCs. The server still
+  themselves, and a safety check that only gets stricter. So is an app restarting itself on people's PCs (our reading; her pick didn't name it). The server still
   asks about any change to the tripwire's or push guards' own files, stricter or not: it can't tell which way one goes. The answer may be that ships are on hold:
   end your turn, the server ships it after. Never raise or lower a label to change who is asked.
 - **The fix route:** at or above the threshold, a bug fix with a recorded red-then-green test, a clean

@@ -586,7 +586,7 @@ export class CiHealth {
     await this.sweepOrphans(p, slug, seen, as, now);
     const io = { read: <T>(path: string) => this.read<T>(path, as, true), post: (path: string, f?: Record<string, string>) => (this.deps.post ?? ghPost)(path, as, f) };
     out.push(...(await unstickScheme(this.store, p, slug, seen, now, io)));
-    const late = every.filter((r) => !seen.includes(r) && r.conclusion === 'failure' && now - at(r.updated_at) <= FRESH_MS); // a day waiting for room, then lost
+    const late = every.filter((r) => !seen.includes(r) && r.conclusion === 'failure' && now - at(r.updated_at ?? r.created_at) <= FRESH_MS); // a day waiting for room, then lost
     await this.lost.pass(p, slug, [...seen, ...late], [...all, ...(await Promise.all(late.map((r) => this.jobs(slug, r, as)))).flat()], now);
     const runs = this.lost.hide(p.id, seen); // from here a run whose lost jobs are coming back waits, it isn't red
     this.recent.set(p.id, all);

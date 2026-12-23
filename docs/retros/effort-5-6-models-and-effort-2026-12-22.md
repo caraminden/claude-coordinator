@@ -42,6 +42,8 @@ Opus against Fable on reviews (#2767), our instructions tested on 5.6 (#2768) an
 5. **A broken wait hid for 98 minutes.** #2772's `citadel-wait` query had an error that its pipe swallowed, so it never
    fired. The Taskmaster noticed at 19:00.
    - **Fix:** already in. #2805 makes a wait say when its test is broken.
+   - **Corrected later on Dec 22 (#2893):** not fixed. A wait the server has taken over can't read the database at all, whatever its
+     quoting, and #2805 doesn't cover that. See `effort-big-5-6-review-push-2026-12-22.md`, fix 1.
 
 ## Spec gaps
 

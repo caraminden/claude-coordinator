@@ -2,7 +2,7 @@
 // against the base's code, and the ones that pass there are flagged.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -414,16 +414,17 @@ if (leftOut) console.log(`left out the base check's real cargo cases: ${noCargo}
 // Hangs while the base's checkout is there and ends with it, so the timed-out run leaves no process behind.
 const HANGS = '{ while std::path::Path::new(env!("CARGO_MANIFEST_DIR")).exists() { std::thread::sleep(std::time::Duration::from_millis(50)); } 1 }';
 for (const [how, base, args, ownTarget] of [
-  ['red', '1', [], false],
-  ['timed out', HANGS, ['--timeout', '10'], false],
-  ["red, in the caller's own CARGO_TARGET_DIR", '1', [], true],
+  ['red', '1', [], null],
+  ['timed out', HANGS, ['--timeout', '10'], null],
+  ["red, in the caller's own CARGO_TARGET_DIR", '1', [], join(root, 'elsewhere')],
+  ['red, with a relative CARGO_TARGET_DIR', '1', [], 'target'],
 ] as const) {
   if (leftOut) break;
   test(`after a Rust base run (${how}), cargo test links the branch's own crates`, { skip: noCargo }, () => {
     const repo = mkdtempSync(join(root, 'rust-'));
     const cenv: NodeJS.ProcessEnv = { ...env, CITADEL_HEAVY_HERE: '1' };
     delete cenv.CARGO_TARGET_DIR;
-    if (ownTarget) cenv.CARGO_TARGET_DIR = join(repo, 'elsewhere');
+    if (ownTarget) cenv.CARGO_TARGET_DIR = ownTarget;
     const put = (p: string, text: string) => {
       mkdirSync(join(repo, p, '..'), { recursive: true });
       writeFileSync(join(repo, p), text);
@@ -434,7 +435,7 @@ for (const [how, base, args, ownTarget] of [
     };
     const crate = (name: string, dep = '') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\n${dep}\n`;
     put('Cargo.toml', '[workspace]\nmembers = ["app", "mylib"]\nexclude = ["ext"]\nresolver = "2"\n');
-    put('.gitignore', 'target\nelsewhere\n');
+    put('.gitignore', 'target\nCargo.lock\n');
     put('app/Cargo.toml', crate('app', 'mylib = { path = "../mylib" }'));
     put('app/src/lib.rs', 'pub fn sum() -> i32 { mylib::one() + mylib::ext_one() }\n');
     put('mylib/Cargo.toml', crate('mylib', 'ext = { path = "../ext" }'));
@@ -453,9 +454,12 @@ for (const [how, base, args, ownTarget] of [
     git(repo, 'add', '-A');
     git(repo, 'commit', '-qm', 'branch');
 
+    rmSync(join(repo, 'Cargo.lock'));
     const check = run(process.execPath, SCRIPT, ...args);
     assert.match(check.out, how === 'timed out' ? /timed out/ : /red +app\/tests\/sum\.rs/);
+    assert.ok(!existsSync(join(repo, 'Cargo.lock')), "it leaves no lockfile in the person's tree");
     const next = run('cargo', 'test', '--offline', '-p', 'app', '--test', 'sum');
     assert.equal(next.status, 0, next.out);
+    if (ownTarget === 'target') assert.doesNotMatch(next.out, /Compiling/, "the base never touched the branch's target, so nothing is cleared");
   });
 }

@@ -26,7 +26,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, matchesGlob, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export type Runner = 'node' | 'vitest' | 'cargo' | 'pytest' | 'sh' | 'cmd';
@@ -542,7 +542,15 @@ function main(argv: string[]): number {
     spawnSync('git', ['worktree', 'remove', '--force', tree], { cwd: root });
     rmSync(scratch, { recursive: true, force: true });
     spawnSync('git', ['worktree', 'prune'], { cwd: root });
-    if (cargoRan) cleanOwnCrates(root);
+    // A relative CARGO_TARGET_DIR landed inside the scratch tree: the branch's own was never shared.
+    if (cargoRan && isAbsolute(process.env.CARGO_TARGET_DIR ?? root)) {
+      const lock = join(root, 'Cargo.lock');
+      const before = existsSync(lock) ? readFileSync(lock) : null;
+      cleanOwnCrates(root);
+      // Cargo writes a missing or stale lockfile as it looks the crates up; a check leaves the person's tree as it was.
+      if (before) writeFileSync(lock, before);
+      else rmSync(lock, { force: true });
+    }
   }
   const tag = { flag: 'PASSES ON BASE', red: 'red', skipped: 'skipped' };
   for (const v of verdicts) console.log(`${tag[v.kind].padEnd(15)} ${v.label}${v.detail ? `: ${v.detail}` : ''}`);

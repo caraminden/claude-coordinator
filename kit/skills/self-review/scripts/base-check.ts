@@ -16,7 +16,7 @@
 //                   within 540 s (inside a 600 s Bash call).
 // Runners, picked per test file: node --test (the package.json test script's launcher and flags kept), vitest,
 // cargo test (one crate's test target, a module under tests/<target>/ running that target, through citadel-heavy when it is on PATH, sharing the worktree's target/
-// so only workspace crates rebuild), pytest (the worktree's .venv when there is one; a module that resolves into the branch's checkout is skipped, not run),
+// so only the repo's own crates rebuild, and they're cleaned after so the branch's next build is its own), pytest (the worktree's .venv when there is one; a module that resolves into the branch's checkout is skipped, not run),
 // shell tests (tools/*-test.sh: run with bash, the exit status decides). --cmd overrides the
 // runner with a shell command run through sh -c from the scratch tree's root ({file} is the file's absolute path there); its output is read with
 // every parser (citadel-test's too, though it names failures only), and with none matching, a failing exit fails
@@ -508,6 +508,7 @@ function main(argv: string[]): number {
   const tree = join(scratch, 'tree');
   const links: string[] = [];
   const verdicts: Verdict[] = [];
+  let cargoRan = false;
   // The whole check ends inside BUDGET, so the 600 s Bash call it runs in outlives it and the scratch worktree goes.
   const deadline = Date.now() + BUDGET * 1000;
   try {
@@ -527,6 +528,7 @@ function main(argv: string[]): number {
         verdicts.push({ kind: 'skipped', label: e.path, detail: `out of time: base-check stops within ${BUDGET} s` });
         continue;
       }
+      if (e.runner === 'cargo') cargoRan = true;
       const r = runOne(root, tree, e, cmd, Math.min(limit, left), links);
       if (typeof r === 'string') verdicts.push({ kind: 'skipped', label: e.path, detail: r });
       else {
@@ -539,12 +541,38 @@ function main(argv: string[]): number {
     spawnSync('git', ['worktree', 'remove', '--force', tree], { cwd: root });
     rmSync(scratch, { recursive: true, force: true });
     spawnSync('git', ['worktree', 'prune'], { cwd: root });
+    if (cargoRan) cleanOwnCrates(root); // after the tree is gone, so a build that outlived its timeout can't finish behind it
   }
   const tag = { flag: 'PASSES ON BASE', red: 'red', skipped: 'skipped' };
   for (const v of verdicts) console.log(`${tag[v.kind].padEnd(15)} ${v.label}${v.detail ? `: ${v.detail}` : ''}`);
   const n = (k: Verdict['kind']) => verdicts.filter((v) => v.kind === k).length;
   console.log(`Result: ${n('flag')} pass on the base${n('flag') ? " (findings: fix each test, or say why it's fine)" : ''}, ${n('red')} red, ${n('skipped')} skipped`);
   return n('flag') ? 1 : 0;
+}
+
+const findCargo = () => onPath('cargo') ?? [join(homedir(), '.cargo/bin/cargo')].find(existsSync);
+
+/**
+ * Drops the repo's own crates from the shared target/ after a base run. Cargo names them the same in both checkouts and
+ * judges them by file time, so the base's newer build looks fresh and the branch's next cargo test would link it (#2887).
+ * Path crates outside the workspace count too; downloaded dependencies stay built.
+ */
+function cleanOwnCrates(root: string): void {
+  const cargo = findCargo();
+  if (!cargo) return;
+  const env: NodeJS.ProcessEnv = { ...process.env, CITADEL_HEAVY_HERE: '1' };
+  env.CARGO_TARGET_DIR ??= join(root, 'target');
+  const run = (...args: string[]) => spawnSync(cargo, args, { cwd: root, env, encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL', maxBuffer: 64 << 20 });
+  let meta = run('metadata', '--format-version', '1');
+  if (meta.status !== 0) meta = run('metadata', '--format-version', '1', '--no-deps'); // the lookup failed (offline): the workspace's crates at least
+  let why = meta.stderr;
+  if (meta.status === 0) {
+    const own = (JSON.parse(meta.stdout).packages as { id: string; source: string | null }[]).filter((p) => p.source === null);
+    const clean = run('clean', ...own.flatMap((p) => ['-p', p.id]));
+    if (clean.status === 0) return;
+    why = clean.stderr;
+  }
+  console.log(`base-check: WARNING: couldn't clear the base's crates from ${env.CARGO_TARGET_DIR} (${why?.trim().split('\n').at(-1) || 'timed out'}): run cargo clean before you trust the next cargo test`);
 }
 
 function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit: number, links: string[]): { status: number | null; out: string; timedOut: boolean; parsed: boolean; shown: string } | string {
@@ -591,11 +619,11 @@ function runOne(root: string, tree: string, e: Entry, cmd: string | null, limit:
   } else if (e.runner === 'sh') {
     argv = ['bash', e.path];
   } else {
-    const cargo = onPath('cargo') ?? [join(homedir(), '.cargo/bin/cargo')].find(existsSync);
+    const cargo = findCargo();
     if (!cargo) return "cargo isn't installed here";
     const args = cargoArgs(tree, e.path, e.cases ?? []);
     if (typeof args === 'string') return args;
-    // Share the worktree's target/: only the workspace's own crates rebuild, not every dependency.
+    // Share the worktree's target/: only the repo's own crates rebuild, not every dependency. cleanOwnCrates clears them after.
     env.CARGO_TARGET_DIR ??= join(root, 'target');
     const heavy = onPath('citadel-heavy');
     env.CITADEL_HEAVY_HERE = '1'; // the shared target/ is here, not on the scheme's CI

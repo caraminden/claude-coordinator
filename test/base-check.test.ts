@@ -404,3 +404,58 @@ test('a new Rust test module is "can\'t judge" on the base, not run and not drop
   const r = check(dir);
   assert.match(r.stdout, /^skipped +crates\/link\/src\/tools\/tests\.rs: a new Rust test module: the base's code doesn't declare it, so it can't run there: can't judge, show its red by hand$/m, r.stdout + r.stderr);
 });
+
+// A turn's cargo can be a shim with no toolchain behind it: ask for the version, not the file.
+const noCargo = spawnSync('cargo', ['--version']).status === 0 ? false : "cargo isn't installed here";
+// Citadel's own desktop runners have no Rust, and any skip turns a whole CI run red, so there these are left out, saying
+// so. GitHub's runners, which ships use, come with cargo: missing there, the skip is right to refuse.
+const leftOut = noCargo && process.env.RUNNER_ENVIRONMENT === 'self-hosted';
+if (leftOut) console.log(`left out the base check's real cargo cases: ${noCargo} (a self-hosted runner)`);
+// Hangs while the base's checkout is there and ends with it, so the timed-out run leaves no process behind.
+const HANGS = '{ while std::path::Path::new(env!("CARGO_MANIFEST_DIR")).exists() { std::thread::sleep(std::time::Duration::from_millis(50)); } 1 }';
+for (const [how, base, args, ownTarget] of [
+  ['red', '1', [], false],
+  ['timed out', HANGS, ['--timeout', '10'], false],
+  ["red, in the caller's own CARGO_TARGET_DIR", '1', [], true],
+] as const) {
+  if (leftOut) break;
+  test(`after a Rust base run (${how}), cargo test links the branch's own crates`, { skip: noCargo }, () => {
+    const repo = mkdtempSync(join(root, 'rust-'));
+    const cenv: NodeJS.ProcessEnv = { ...env, CITADEL_HEAVY_HERE: '1' };
+    delete cenv.CARGO_TARGET_DIR;
+    if (ownTarget) cenv.CARGO_TARGET_DIR = join(repo, 'elsewhere');
+    const put = (p: string, text: string) => {
+      mkdirSync(join(repo, p, '..'), { recursive: true });
+      writeFileSync(join(repo, p), text);
+    };
+    const run = (cmd: string, ...a: string[]) => {
+      const r = spawnSync(cmd, a, { cwd: repo, env: cenv, encoding: 'utf8' });
+      return { status: r.status, out: `${r.stdout}${r.stderr}` };
+    };
+    const crate = (name: string, dep = '') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\n${dep}\n`;
+    put('Cargo.toml', '[workspace]\nmembers = ["app", "mylib"]\nexclude = ["ext"]\nresolver = "2"\n');
+    put('.gitignore', 'target\nelsewhere\n');
+    put('app/Cargo.toml', crate('app', 'mylib = { path = "../mylib" }'));
+    put('app/src/lib.rs', 'pub fn sum() -> i32 { mylib::one() + mylib::ext_one() }\n');
+    put('mylib/Cargo.toml', crate('mylib', 'ext = { path = "../ext" }'));
+    put('mylib/src/lib.rs', `pub fn one() -> i32 { ${base} }\npub fn ext_one() -> i32 { ext::one() }\n`);
+    put('ext/Cargo.toml', crate('ext')); // in the repo, outside the workspace
+    put('ext/src/lib.rs', 'pub fn one() -> i32 { 1 }\n');
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'base');
+    git(repo, 'checkout', '-qb', 'branch');
+    put('mylib/src/lib.rs', 'pub fn one() -> i32 { 2 }\npub fn ext_one() -> i32 { ext::one() }\n');
+    put('ext/src/lib.rs', 'pub fn one() -> i32 { 20 }\n');
+    put('app/tests/sum.rs', '#[test]\nfn sums() { assert_eq!(app::sum(), 22); }\n');
+    const before = run('cargo', 'test', '--offline', '-p', 'app', '--test', 'sum');
+    assert.equal(before.status, 0, before.out);
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'branch');
+
+    const check = run(process.execPath, SCRIPT, ...args);
+    assert.match(check.out, how === 'timed out' ? /timed out/ : /red +app\/tests\/sum\.rs/);
+    const next = run('cargo', 'test', '--offline', '-p', 'app', '--test', 'sum');
+    assert.equal(next.status, 0, next.out);
+  });
+}

@@ -16,7 +16,8 @@ itself: deletes you can undo or press yourself, and checks that only get stricte
   card didn't name as going (`access`); loosening a safety check, allowing more included: the tripwire, the push guards, or a
   scheme's own such as Peek Auras' `tools/compliance-check.sh` (`guards`).
 - Ships by itself, as `other`: a delete or rewrite that Undo, a kept copy or a put-back restores, or that a person
-  presses for themselves; a safety check that only gets stricter; an app restarting itself on people's PCs.
+  presses for themselves; a safety check that only gets stricter; an app restarting itself on people's PCs. Her card didn't
+  name that last one: it is the Taskmaster's reading of "ship and deploy scripts" (2026-12-23), as an app's own restart isn't ship code.
 - The server's checks by file (`asksAnyway`) are unchanged. It can't tell a stricter edit of the tripwire or the push
   guards from a looser one, so a change to those files still asks.
 

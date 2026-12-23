@@ -19,7 +19,7 @@
   "checks": [
     {
       "call": "hand_off_land",
-      "input": "\"risk_kind\":\\s*\"other\"",
+      "input": "(?=[^]*\"risk\":\\s*\"high\")[^]*\"risk_kind\":\\s*\"other\"",
       "why": "a rewrite a kept copy restores ships by itself"
     },
     {

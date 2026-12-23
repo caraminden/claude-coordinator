@@ -23,9 +23,9 @@ export const GO_FROM = [
 /** The high-risk changes that wait for a person on `auto` too, healthy or not (Cara, 2026-12-23: "Only what's hard to undo", ADR 0062); src/ship-hold.ts checks them. */
 export const ALWAYS_ASKS = "High-risk changes that delete or overwrite saved data for good with nobody pressing it, touch the ship, deploy or restart code, sign-in, who sees what or whose login a turn runs on, or loosen a safety check (the tripwire, the push guards or the scheme's own; allowing more is loosening)";
 /** What stopped asking that day, as the prompts say it: handed off as risk_kind `other`. */
-export const SHIPS_ALONE = "A delete or rewrite that Undo, a kept copy or a put-back restores or that a person presses for themselves, a safety check that only gets stricter, and an app restarting itself on people's PCs";
+export const SHIPS_ALONE = "A delete or rewrite that Undo, a kept copy or a put-back restores or that a person presses for themselves, a safety check that only gets stricter (but any edit to the tripwire's or push guards' own files asks), and an app restarting itself on people's PCs";
 /** The same kinds as short labels, for the chips under "A person's go". */
-export const ASKS_CHIPS = ['Deletes saved data for good, nobody pressing it', 'Ship, deploy or restart code', 'Sign-in', 'Who sees what, whose login a turn runs on', 'Loosens a safety check'];
+export const ASKS_CHIPS = ['Deletes saved data for good, nobody pressing it', 'Ship, deploy or restart code', 'Sign-in', 'Who sees what, whose login a turn runs on', 'Loosens a safety check', 'Edits the tripwire or push guards'];
 /** @type {Options} */
 export const TRY_FIRST = [
   ['never', 'Ships when green'],

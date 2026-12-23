@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { Store, type Project } from '../src/db.ts';
 import { fake } from './typed.ts';
 import { shippingLine } from '../src/prompts.ts';
-import { MERGE_RULES, needsGo, SHIP_PATHS, shippingGate, values } from '../public/shipping.js';
+import { ALWAYS_ASKS, MERGE_RULES, needsGo, SHIP_PATHS, SHIPS_ALONE, shippingGate, values } from '../public/shipping.js';
 
 // A scheme's Shipping settings (#1043): the one gate between them and the merge approval, the go threshold, the
 // prompt line, and the one-off move of the schemes whose merges already waited for a person.
@@ -75,8 +75,8 @@ test('shippingLine: the path, the go threshold and try-first, with defaults for 
   assert.match(shippingLine({ ship_path: 'citadel', go_from: 'never', try_first: 'never' }, true), /No change waits for a person's go/);
   const itself = shippingLine({ ship_path: 'citadel', go_from: 'auto', try_first: 'never' }, true);
   assert.match(itself, /A high-risk change ships by itself, with no card: hand it off with its `risk_kind`/);
-  assert.match(itself, /delete or overwrite saved data for good with nobody pressing it, .*sign-in, who sees what or whose login .*loosen a safety check .* always wait for a member's go: .*kind ship/, 'and names what always asks (#2848)');
-  assert.match(itself, /Undo, a kept copy or a put-back restores or that a person presses for themselves, a safety check that only gets stricter, and an app restarting itself .* don't: `risk_kind` other/, 'and what no longer does (ADR 0062)');
+  assert.ok(itself.includes(`${ALWAYS_ASKS} always wait for a member's go: `), 'and names what always asks (#2848)');
+  assert.ok(itself.includes(`${SHIPS_ALONE} don't: \`risk_kind\` other.`), 'and what no longer does (ADR 0062)');
   assert.match(itself, /A proven bug fix needs no go/);
   const unlabelled = shippingLine({ ship_path: 'citadel', go_from: 'auto', try_first: 'never', skills_off: 'self-review' }, true);
   assert.doesNotMatch(unlabelled, /ships by itself/, 'with self-review off nothing names its kind');

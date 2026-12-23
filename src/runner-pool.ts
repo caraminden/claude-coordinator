@@ -25,7 +25,7 @@ import { type FallbackLook, links, machineReasons, noMachine } from './runner-fa
 import { poolName, slotPrefix, MAX_SLOTS, type SlotReport } from './runner-slots.ts';
 import { lowDisk } from './pool-disk.ts';
 import type { PoolBackup } from './pool-backup.ts';
-import { giveWay, STANDBY, standbyJob, type StandbySet, standbySets, standbyTag } from './pool-standby.ts';
+import { giveWay, STANDBY, standbyJob, standbyName, type StandbySet, standbySets, standbyTag } from './pool-standby.ts';
 import {
   bookedSize,
   countedRuns,
@@ -692,8 +692,10 @@ export class RunnerPool {
     const fitJobOf = (repo: string, name: string, os: Os | null, id: number, size: number): FitJob => {
       const s = this.d.scheme(repo);
       const labels = labelsOf(repo, id);
-      // A standby (a negative id) is sized as its set's biggest job, not as its labels say.
-      return { profile: model!.profile(repo, name, os), spec: s && labels.length && id > 0 ? needsOf(labels, s.name, s.rust, s.tools).size : size, name, booked: size };
+      // A standby (a negative id) is sized as its set's biggest job, not as its labels say; its memory is the biggest of its set's.
+      const set = id < 0 && sets.find((x) => x.repo === repo && standbyName(x) === name);
+      const handed = set && { handed: { jobs: set.names.map((n) => ({ profile: model!.profile(repo, n, os), spec: size, name: n })), n: 0 } };
+      return { profile: model!.profile(repo, name, os), spec: s && labels.length && id > 0 ? needsOf(labels, s.name, s.rust, s.tools).size : size, name, booked: size, ...handed };
     };
     const fitFor = (m: PoolPc): PoolMachine['fit'] => {
       // Every PC lending CI; a test-box VM never (its jobs count on its PC, guestsOf).

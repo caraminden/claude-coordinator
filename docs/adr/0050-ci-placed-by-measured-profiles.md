@@ -34,7 +34,9 @@ The model shipped switched off per PC in #2543 (Z3's first ship), with its parts
 - **The owner's floor.** Their own use is measured first and CI gets what is left. "Keep for me" (N threads) lowers
   both lines by N. Memory: the PC's own memory plus every job's peak stays under all of it less the larger of 4 GB and a
   tenth. Since #2905 a Linux runner's memory counts what its processes share once (Pss); older readings over 25 GB count at
-  0.65 (`PROFILE.oldLinuxMem`). Pause, the busy share and "short memory starts nothing" stay as they were.
+  0.65 (`PROFILE.oldLinuxMem`). Since #2907 a runner GitHub may hand several waiting jobs counts the biggest memory among
+  them (the next runner the next biggest), whichever job its threads come from. Pause, the busy share and "short memory
+  starts nothing" stay as they were.
 - **The model checks itself.** Each PC counts the minutes CI put it over 90% (its own use alone would not have)
   against the minutes CI ran. Above 2% over a day, that PC's allowed chance halves, at most four times, and steps
   back a day at a time once it is under. The step is kept in `pool_self_check`.

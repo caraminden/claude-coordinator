@@ -90,10 +90,13 @@ export function giveWay(placed: readonly Placed[], freed: readonly Placed[], idl
   return stop;
 }
 
+/** What a standby of the set is called where a job's name goes. */
+export const standbyName = (set: Pick<StandbySet, 'labels'>): string => `standby for ${set.labels.join(', ')}`;
+
 /**
  * A set's standby as a job in the line: last, and never held for (its `since` is the look's). `gen` counts the set's
  * standbys that have ended, so each gets its own id and the scheduler's books a row of its own, ended with it.
  */
 export function standbyJob(set: StandbySet, needs: PoolJob['needs'], now: number, gen = 0): PoolJob {
-  return { repo: set.repo, id: standbyId(gen ? `${set.key}#${gen}` : set.key), run: 0, name: `standby for ${set.labels.join(', ')}`, scheme: set.scheme, ship: false, first: false, since: now, needs, standby: set.key };
+  return { repo: set.repo, id: standbyId(gen ? `${set.key}#${gen}` : set.key), run: 0, name: standbyName(set), scheme: set.scheme, ship: false, first: false, since: now, needs, standby: set.key };
 }

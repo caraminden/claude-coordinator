@@ -307,6 +307,30 @@ test(`only the ${STANDBY.most} most recently active sets keep a standby: one who
   }
 });
 
+test("a standby starts only where the memory of its set's biggest usual job fits, and is booked at it (#2907)", () => {
+  // 90 GB may be planned into and 40 are used. `proof` is its set's smallest by threads and its biggest by memory.
+  const look = (proofGb: number) => {
+    let on = false;
+    const gb: Record<string, number> = { half: 8, proof: proofGb, lint: 10 };
+    const model = () => ({ profile: (_repo: string, name: string) => (name in gb ? { runs: [Array(20).fill(name === 'half' ? 5 : 4)], steady: name === 'half' ? 5 : 4, peak: 5, burstSec: 0, burstAt: 0, memGb: gb[name] } : null), kwin: () => 1, risk: () => 0.05 });
+    const w = poolWorld({ limit: 32, model, backup: { idle: () => {}, took: () => {}, mayStart: () => null, started: () => {}, listsWrong: () => on } });
+    Object.assign(w.desk, { session: false, pc: { threads: 32, used: 0 }, mem: { total: 100 * 1024 ** 3, free: 60 * 1024 ** 3 } });
+    w.pool.pass(w.sight([w.j(w.peek, 1, { name: 'half', status: 'in_progress', runner: 'elsewhere-1' }), w.j(w.peek, 2, { name: 'proof', status: 'in_progress', runner: 'elsewhere-2' })]));
+    w.tick(15_000);
+    on = true;
+    w.pool.pass(w.sight([]));
+    return w;
+  };
+  assert.equal(look(55).starts.length, 0, 'GitHub may hand it the proof, whose 55 GB do not fit in 50');
+  const w = look(45);
+  assert.equal(w.starts.length, 1);
+  // 5 GB are left beside it: a job of 10 with a label of its own finds no room until the standby gives way to it.
+  w.tick(15_000);
+  const v = w.pool.pass(w.sight([w.j(w.peek, 3, { name: 'lint', labels: ['self-hosted', 'peek-auras-ci', 'job-3-lint'] })]));
+  assert.match(v.line.find((x) => x.id === 3)!.why!, /no memory for this lint/);
+  assert.equal(w.stops.length, 1, 'the standby gives way');
+});
+
 test('a standby that takes a job late in its 15 minutes is kept, and no longer counts as covering a waiting job', () => {
   const w = world();
   w.pool.pass(w.sight([w.j(w.toc, 1, { status: 'in_progress', runner: 'elsewhere-1' }), w.j(w.peek, 2, { status: 'in_progress', runner: 'elsewhere-2' })]));

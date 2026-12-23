@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { buildRefOf, madeCommits } from './branch.ts';
+import { CloudPool } from './cloud-pool.ts';
 import { buildOwnerKey, type Store, type Ticket } from './db.ts';
 import { HttpError } from './http.ts';
 import { scoped } from './read-scope.ts';
@@ -1172,10 +1173,12 @@ export async function chainedStep(c: Chain, why: string, { store, runner }: { st
   return runner.send(c.ticket, c.from, `${c.message}${leaderLine(c, store)}${tail}`, [], { brief: true }).event.id;
 }
 
-/** A chained brief's last line: read what the leader left (#2890). Nothing for a leader read_minion can't read: another scheme's, or a Taskmaster. */
+/** A chained brief's last line: read what the leader left (#2890). None where read_minion can't: another scheme's leader, a Taskmaster, or a follower the cloud may take (a session has no Citadel tools). */
 function leaderLine(c: Chain, store: Store): string {
   const leader = c.met ? store.getTicket(c.after) : undefined;
   if (!leader || leader.kind === 'coordinator' || leader.project_id !== store.getTicket(c.ticket)?.project_id) return '';
+  const type = store.props.forTarget('minion', c.ticket).type;
+  if (new CloudPool(store).may(c.ticket, typeof type === 'string' ? type : null)) return '';
   return `\n\n#${leader.number} went first. Read its last reply (read_minion ${leader.number}) for anything it noticed or left to you.`;
 }
 

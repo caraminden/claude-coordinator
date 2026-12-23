@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
+import { CLOUD_SWITCH, CloudPool } from '../src/cloud-pool.ts';
 import { Store } from '../src/db.ts';
 import { Lanes } from '../src/lanes.ts';
 import { HOLD_MS, Outbox, type OutboxRunner } from '../src/outbox.ts';
@@ -272,6 +273,23 @@ test("a leader in another scheme gets no line: read_minion can't read it from th
   const leader = minion();
   project = home;
   const follower = await chain(s.waiters, leader.id);
+  work(leader.branch);
+  merge(leader.branch);
+  assert.equal(await s.waiters.check(), 1);
+  await s.outbox.poke({ type: 'tick' });
+  assert.deepEqual(
+    s.r.sent.map((x) => x.text),
+    ['build part two'],
+  );
+});
+
+test('a follower the cloud may take gets no line: a cloud session has no read_minion', async () => {
+  const s = server();
+  await s.outbox.boot();
+  const leader = minion();
+  const follower = await chain(s.waiters, leader.id);
+  store.setSetting(CLOUD_SWITCH, true);
+  new CloudPool(store).setMark(follower.id, { kind: 'sweep', minutes: 5, by: 'Cara' });
   work(leader.branch);
   merge(leader.branch);
   assert.equal(await s.waiters.check(), 1);

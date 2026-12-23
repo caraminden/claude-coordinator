@@ -173,8 +173,9 @@ test('waiters outlast the stall limit while the holder moves on, and give up onc
 
 // The ship's ticker (phase_ticker, tools/land/common.sh) writes its phase from a process of its own, while the test run
 // (tools/run-tests.sh) writes the reruns' phase from another. Here its first tick stops just before its `at` (the
-// ticket's last read is behind it at `mv`, still ahead at `queue_write`) until `then` writes to fd 5.
-function heldTick(at: 'mv' | 'queue_write', then: string) {
+// ticket's last read is behind it at `last mv`, still ahead at the others) until `then` writes to fd 5.
+const steps = ['queue_write', 'first mv', 'last mv'] as const;
+function heldTick(at: (typeof steps)[number], then: string) {
   const state = queueState();
   mkdirSync(join(state, 'queue'), { recursive: true });
   const ticket = join(state, 'queue', '0000000001');
@@ -185,7 +186,7 @@ eval "$(sed -n '/^phase_ticker() {/,/^}/p; /^phase_ticker_end() {/,/^}/p' tools/
 mkfifo "$S/held" "$S/go"
 exec 4<>"$S/held" 5<>"$S/go"
 hold() { if [ "$BASHPID" != $$ ] && [ ! -e "$S/once" ]; then : >"$S/once"; echo >&4; read -rt 30 <&5 || true; fi; }
-if [ ${at} = mv ]; then mv() { [ "\${!#}" != "$DEPLOY_QUEUE_TICKET" ] || hold; command mv "$@"; }
+if [ '${at}' != queue_write ]; then mv() { [ "\${!#}" != "$DEPLOY_QUEUE_TICKET${at === 'first mv' ? '.tick' : ''}" ] || hold; command mv "$@"; }
 else eval "real_$(declare -f queue_write)"; queue_write() { hold; real_queue_write "$@"; }; fi
 ticker=''
 phase_ticker 'running the tests since 12:34'
@@ -205,9 +206,10 @@ sed -n 4p "$DEPLOY_QUEUE_TICKET"`;
 const reruns = 'rerunning 1 failed test file since 12:35';
 // The ticker ends by itself once the phase isn't its own; one that wrote over it would tick on.
 const ended = `for ((i = 0; i < 600; i++)); do kill -0 "$ticker" 2>/dev/null || break; sleep 0.05; [ "$(sed -n 4p "$DEPLOY_QUEUE_TICKET")" = '${reruns}' ] || break; done
+! kill -0 "$ticker" 2>/dev/null || echo 'still ticking'
 phase_ticker_end`;
 
-for (const at of ['queue_write', 'mv'] as const)
+for (const at of steps)
   test(`a phase another process sets while the ticker is held before its ${at} stays, and ends the ticker (#2904)`, () => {
     assert.equal(heldTick(at, `bash -c '. tools/deploy-queue.sh; queue_phase "${reruns}"'\necho >&5\n${ended}`), `${reruns}\n`);
   });
@@ -215,12 +217,13 @@ for (const at of ['queue_write', 'mv'] as const)
 test("a tick that lands between a phase's write and its look for ticks is written over (#2904)", () => {
   // The rerun phase's own first rm lets the held tick go, and waits until the ticket shows it.
   const rm = `rm() { if [ ! -e "$S/let" ]; then : >"$S/let"; echo >&5; for ((i = 0; i < 600; i++)); do ! grep -q "min so far" "$DEPLOY_QUEUE_TICKET" || break; sleep 0.05; done; fi; command rm "$@"; }`;
-  assert.equal(heldTick('mv', `bash -c '. tools/deploy-queue.sh; ${rm}; queue_phase "${reruns}"; [ -e "$S/let" ] || echo "no look for ticks"'\n${ended}`), `${reruns}\n`);
+  assert.equal(heldTick('last mv', `bash -c '. tools/deploy-queue.sh; ${rm}; queue_phase "${reruns}"; [ -e "$S/let" ] || echo "no look for ticks"'\n${ended}`), `${reruns}\n`);
 });
 
-test("a ticker killed in the middle of its write doesn't hold up the ship's next phase, or leave a file behind", () => {
-  assert.equal(heldTick('mv', 'phase_ticker_end\nqueue_phase deploying'), 'deploying\n');
-});
+for (const at of steps)
+  test(`a ticker killed before its ${at} doesn't hold up the ship's next phase, or leave a file behind (#2904)`, () => {
+    assert.equal(heldTick(at, 'phase_ticker_end\nqueue_phase deploying'), 'deploying\n');
+  });
 
 // F8: an orphan of a killed landing (its test run, its boot check) keeps the lock with no ticket, and the waiters
 // were told "a queued restart, or a landing started from a branch older than the line", which it never was.

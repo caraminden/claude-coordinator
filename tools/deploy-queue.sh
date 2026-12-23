@@ -119,7 +119,7 @@ queue_phase() {
     mapfile -t l 2>/dev/null <"$t" || return 0
     [ "$i" = 1 ] || [ "${l[3]:-}" != "$1" ] || return 0
     queue_write "$t" "${l[0]:-}" "${l[1]:-0}" "${l[2]:-}" "$1" 2>/dev/null || true
-    rm -f "$t.tick" 2>/dev/null || true
+    rm -f "$t.tick"* 2>/dev/null || true # and one half-written
   done
 }
 
@@ -144,7 +144,7 @@ queue_done() {
     took=$(dirname "$t")/.took
     { tail -n 4 "$took" 2>/dev/null; echo $(($(date +%s) - l[1])); } >"$took.tmp$$" && mv -f "$took.tmp$$" "$took"
   fi 2>/dev/null
-  rm -f "$t.tick" "$t"
+  rm -f "$t.tick"* "$t"
 }
 
 # <queue dir> <ticket>: its sort key in the line, "<the waiters from before .order ahead of it>" then "0<place in

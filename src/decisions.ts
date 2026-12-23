@@ -8,6 +8,7 @@ import { frontmatter } from './memory-files.ts';
 // a cleanup button ("Show it + cleanup button"), and a new one tells the scheme's Taskmaster ("Tell the Taskmaster").
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { gitOut } from './git.ts';
 
 /** One attribution as written: who, when, what they said, and the rule it backs. */
@@ -545,6 +546,16 @@ export function assemble(docs: Doc[], names: string[], staleKinds: SourceKind[])
   };
 }
 
+/** `assemble` on a worker thread (#2908): it parses every saved edit of every document, which held the server's thread 0.5 to 0.9 s. */
+export function assembleOff(...args: Parameters<typeof assemble>): Promise<DecisionList> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { assembleDecisions: args } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`the decisions worker stopped (exit code ${code}) before it finished`)));
+  });
+}
+
 /** A plain-text answer for the Taskmaster's tool: the same entries as the page, best matches first. */
 export function searchDecisions(list: Decision[], q: string): Decision[] {
   const terms = norm(q).split(' ').filter(Boolean);
@@ -657,3 +668,5 @@ export function memTitle(text: string): string {
 
 /** How many scheme/path sets the git-history cache holds now (for its test). */
 export const historyCacheSize = () => historyCache.size;
+
+if (!isMainThread && workerData?.assembleDecisions) parentPort!.postMessage(assemble(...(workerData.assembleDecisions as Parameters<typeof assemble>)));

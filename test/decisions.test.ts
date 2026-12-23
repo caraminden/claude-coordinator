@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
@@ -227,4 +227,37 @@ test('a first look whose git history could not be read records nothing, so the n
   tellStale(app, { id: 7 } as Parameters<typeof tellStale>[1], list);
   assert.deepEqual(settings.get('decisions_told:7'), ['a'], 'the next look, with its history read, is the first');
   assert.equal(mail.length, 0, 'and mails nothing');
+});
+
+test("loadDecisions parses and replays off the server's thread, and gives the list assemble would (#2908)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'));
+  const store = new Store(join(dir, 'db.sqlite'));
+  store.createUser({ name: 'Cara', login: 'cara' });
+  const project = store.createProject('Off', null);
+  store.setAppInstructions(LAND, 'Cara');
+  store.setAppInstructions(SHIP, 'Taskmaster');
+  const app = fake<App>({ store, claude: fake<App['claude']>({ accounts: () => null, configDir: () => null }), runner: fake<App['runner']>({ leaveMail: () => {} }) });
+  // Every parse and replay compares decisions through norm(), which calls normalize: a call seen here ran on this thread.
+  const real = String.prototype.normalize;
+  let here = 0;
+  String.prototype.normalize = function (this: string, form?: string) {
+    here++;
+    return real.call(this, form);
+  };
+  try {
+    const { decisions } = await loadDecisions(app, store.getProject(project.id)!);
+    assert.equal(here, 0, 'nothing was parsed on the server thread');
+    const [row] = store.appInstructionHistory(1);
+    const doc: Doc = { kind: 'citadel', place: { label: 'Citadel-wide instructions', href: `#/p/${project.id}/app-instructions` }, text: SHIP, edits: [{ before: row.old_text, after: row.new_text, at: row.at, by: row.by, href: `#/p/${project.id}/app-instructions` }] };
+    const want = assemble([doc], ['Cara'], ['scheme', 'repo', 'memory']).decisions.find((d) => d.reversed)!;
+    assert.ok(here > 0, 'the count sees a parse on this thread');
+    assert.equal(want.rule, 'Land, not merge');
+    assert.deepEqual(
+      decisions.find((d) => d.id === want.id),
+      want,
+    );
+  } finally {
+    String.prototype.normalize = real;
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
 });

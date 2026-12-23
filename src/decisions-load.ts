@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { access, lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { adrDir, assemble, gitEdits, githubHref, memTitle, type Doc, type DecisionList, type Edit, type SourceKind } from './decisions.ts';
+import { adrDir, assembleOff, gitEdits, githubHref, memTitle, type Doc, type DecisionList, type Edit, type SourceKind } from './decisions.ts';
 import { gitOut } from './git.ts';
 import { mdFilesA } from './rule-overlap.ts';
 import { memoryFoldersA, type MemoryLogin } from './memory-files.ts';
@@ -139,7 +139,7 @@ export async function loadDecisions(app: App, project: Project): Promise<Decisio
   const hash = h.digest('hex');
   const hit = cache.get(pid);
   if (hit?.hash === hash) return hit.list;
-  const list = assemble(docs, names, staleKinds);
+  const list = await assembleOff(docs, names, staleKinds);
   cache.set(pid, { hash, list });
   tellStale(app, project, list, got.historyFailed);
   return list;
@@ -174,7 +174,7 @@ export function tellStale(app: App, project: Project, list: DecisionList, histor
   );
 }
 
-/** After an instructions save: re-read in the background, so a reversal it made reaches the Taskmaster. */
-export function recheckDecisions(app: App, projects: Project[]) {
-  for (const p of projects) void loadDecisions(app, p).catch(() => {});
+/** After an instructions save: re-read in the background, so a reversal it made reaches the Taskmaster. One scheme at a time: each load starts a worker. */
+export async function recheckDecisions(app: App, projects: Project[]) {
+  for (const p of projects) await loadDecisions(app, p).catch(() => {});
 }

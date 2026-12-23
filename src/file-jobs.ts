@@ -59,6 +59,15 @@ const jobs = {
   /** Those of `paths` that are files. */
   stats: (cwd: string, paths: string[]): FoundArtifact[] => paths.map((p) => found(cwd, p)).filter((f) => f !== null),
 
+  /** Those of `paths` that are files inside `cwd`: one reached through a symlink is left out, as the walk leaves it. */
+  inside(cwd: string, paths: string[]): FoundArtifact[] {
+    const root = attempt(() => realpathSync.native(cwd));
+    return paths
+      .filter((p) => root && attempt(() => realpathSync.native(join(cwd, p))) === join(root, p))
+      .map((p) => found(cwd, p))
+      .filter((f) => f !== null);
+  },
+
   /** The first usable of ICON_PATHS, or why there is none: none there, a link out of the checkout, or too big. */
   icon(repoDir: string): Found | { missing: string } {
     const root = attempt(() => realpathSync.native(repoDir));

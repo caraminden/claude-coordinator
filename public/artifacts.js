@@ -23,7 +23,7 @@ import { loadingLine } from './ui/state.js';
 /** @import { Lightbox, LightboxItem } from './ui/media.js' */
 /** @import { Mark } from './ui/marks.js' */
 
-/** A file as the viewer and the file bodies show it: what api/tickets/:id/file?info says, or a stand-in for one that has gone (`missing` then says why). @typedef {{ path: string, name: string, kind: string, display_path?: string, size: number, mtime: number, missing?: string | number | null, abs?: string, artifact?: ArtifactFile }} ShownFile */
+/** A file as the viewer and the file bodies show it: what api/tickets/:id/file?info says, or a stand-in for one that has gone (`missing` then says why). @typedef {{ path: string, name: string, kind: string, display_path?: string, size: number, mtime: number, missing?: string | number | null, abs?: string, artifact?: ArtifactFile, listed?: boolean }} ShownFile */
 /** What can be pinned and listed on the shelf: a minion's artifact, or a shared-folder file (which has no id, only its path). @typedef {{ id?: number, path: string, name: string, kind: string, display_path?: string, size: number, mtime: number, missing?: number | null, pinned_at: number | null, pinned_by: string | null, ticket_id?: number, ticket_kind?: string, ticket_number?: number | null, ticket_title?: string, project_id?: number }} Listed */
 /** An element a file's text is loaded into: `textLoad` marks which load may still fill it. @typedef {HTMLElement & { textLoad?: object | null }} Holder */
 /** What a page's bridge says the viewer opened, and who owns the page (see bridge-host.js attachBridge). @typedef {{ open: BridgeOpen, owner: string | null, afterSend?: () => void }} Bridge */
@@ -111,12 +111,20 @@ export function onArtifactsChanged(projectId) {
   artifactRefresh = setTimeout(refreshArtifacts, 300);
 }
 
+/**
+ * The address of a scheme's shared files: every one for Files, else the pinned alone, which are all the sidebar draws, so
+ * opening a scheme doesn't have the server walk its folder (#2892). A server older than this page answers with every one.
+ */
+/** @param {number} projectId @param {boolean} whole */
+export const sharedList = (projectId, whole) => `api/projects/${projectId}/shared${whole ? '' : '?pinned'}`;
+
 export async function refreshArtifacts() {
   if (view?.kind !== 'project') return;
   const projectId = page().projectId;
+  const whole = page().main === 'files';
   try {
-    const [artifacts, shared] = await Promise.all([api(`api/projects/${projectId}/artifacts`), api(`api/projects/${projectId}/shared`).catch(() => page().shared)]);
-    if (view?.kind === 'project' && page().projectId === projectId) setArtifacts(artifacts, shared);
+    const [artifacts, shared] = await Promise.all([api(`api/projects/${projectId}/artifacts`), api(sharedList(projectId, whole)).catch(() => null)]);
+    if (view?.kind === 'project' && page().projectId === projectId) setArtifacts(artifacts, shared, whole);
   } catch {
     if (view?.kind === 'project' && page().projectId === projectId && page().main === 'artifact') {
       page().filesFailed = true;
@@ -125,9 +133,10 @@ export async function refreshArtifacts() {
   }
 }
 
-/** The lists as read; null for one whose read failed keeps what the page has. */
-/** @param {ArtifactFile[] | null} artifacts @param {SharedFile[] | null} [shared] */
-export function setArtifacts(artifacts, shared = page().shared) {
+/** The lists as read; null for one whose read failed keeps what the page has. So do pins (not `whole`) that land once you're on Files. */
+/** @param {ArtifactFile[] | null} artifacts @param {SharedFile[] | null} [shared] @param {boolean} [whole] */
+export function setArtifacts(artifacts, shared = page().shared, whole = true) {
+  if (!whole && page().main === 'files') shared = null;
   page().filesFailed = artifacts === null;
   page().artifacts = artifacts ?? page().artifacts ?? [];
   page().shared = shared ?? page().shared ?? [];
@@ -145,6 +154,8 @@ function setPinned(a, pinned) {
   /** @param {{ pinned_at: number | null, pinned_by: string | null }} pin */
   const show = (pin) => {
     Object.assign(a, pin);
+    // A shared file's own page may be the only one that knew of it: the list off Files holds the pinned alone.
+    if (!a.id && !page().shared?.some((f) => f.path === a.path)) page().shared = [/** @type {SharedFile} */ (a), ...(page().shared ?? [])];
     setArtifacts(page().artifacts, page().shared);
   };
   const projectId = page().projectId;
@@ -717,8 +728,8 @@ export function renderSharedHead() {
   const el = document.getElementById('shared-head');
   if (!el) return;
   const file = sharedFileShown();
-  // Its entry in the Shared list carries the pin, kept live as it changes.
-  const listed = /** @type {SharedFile[]} */ (page().shared).find((f) => f.path === file.path);
+  // Its entry in the Shared list carries the pin, kept live as it changes; one that isn't there has no pin.
+  const listed = /** @type {SharedFile[]} */ (page().shared).find((f) => f.path === file.path) ?? (file.listed ? { ...file, missing: 0, pinned_at: null, pinned_by: null } : null);
   const src = `${sharedUrl(page().projectId, file.path)}&v=${file.mtime}`;
   el.replaceChildren(
     h(

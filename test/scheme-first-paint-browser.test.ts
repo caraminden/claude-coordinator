@@ -39,7 +39,7 @@ const STUB = pageStub(`
   }
   // Where the list's pieces sit below the panel's top, every frame from its first row until a few frames after the late answers.
   window.positions = []; window.drawnAt = null;
-  const late = ['api/projects/1/artifacts', 'api/projects/1/shared', 'api/machines', 'api/projects/1/inbox'];
+  const late = ['api/projects/1/artifacts', 'api/projects/1/shared?pinned', 'api/machines', 'api/projects/1/inbox'];
   let after = 0;
   (function f() {
     const top = document.querySelector('.sidebar > summary')?.getBoundingClientRect().top;

@@ -110,6 +110,9 @@ function findPinTarget(app: App, projectId: number, caller: Ticket, id: unknown,
   throw new HttpError(409, `${hits.length} artifacts match ${p} (ids ${hits.map((a) => a.id).join(', ')}); give the id`);
 }
 
+/** Whether the Shared list shows `found`, the file at `rel` in shared folder `dir`. The walk skips symlinks, so the path must be the file itself. */
+const listedShared = async (dir: string, rel: string, found: { file: string }) => sharedListable(rel) && found.file === join(await realpath(dir), rel);
+
 /**
  * The path, relative to scheme `projectId`'s shared folder, that `abs` names there, or null if it is
  * outside it. Pinning needs a file the Shared list shows; unpinning also takes a pinned path whose
@@ -123,9 +126,8 @@ async function sharedPinPath(app: App, projectId: number, abs: string, pinning: 
     .split(sep)
     .join('/');
   if (!pinning && app.store.sharedPins(projectId).some((p) => p.path === rel)) return rel;
-  const found = sharedListable(rel) ? await resolveFile(rel, dir, [dir]) : null;
-  // The scan skips symlinks, so the path must be the file itself.
-  if (!found || found.file !== join(await realpath(dir), rel)) throw new HttpError(404, `No file at scheme shared/${rel} that the Shared list shows`);
+  const found = await resolveFile(rel, dir, [dir]);
+  if (!found || !(await listedShared(dir, rel, found))) throw new HttpError(404, `No file at scheme shared/${rel} that the Shared list shows`);
   return rel;
 }
 
@@ -518,6 +520,8 @@ export const fileRoutes: Route[] = [
     path: '/api/projects/:project/shared',
     who: ['person', 'taskmaster', 'minion'],
     async handler({ res, url, app, project }) {
+      // ?pinned, for every page but Files: the sidebar shows no others, so opening a scheme walks no folder (#2892).
+      if (url.searchParams.has('pinned')) return json(res, 200, await app.pinnedFiles(project.id));
       // ?titles, for agents, who get the folder as it is now: each document's own title, and its absolute path. Only documents and pages, as
       // before #676: a folder of game snaps would bury list_artifacts.
       if (!url.searchParams.has('titles')) return json(res, 200, await app.sharedFiles(project.id, true));
@@ -629,6 +633,8 @@ export const fileRoutes: Route[] = [
       if (!url.searchParams.has('info')) return serveFound(ctx, found, path, [[`p${project.id}`, dir]]);
       return json(res, 200, {
         path,
+        // Whether it can be pinned, which its page no longer has the whole list to tell from (#2892).
+        listed: await listedShared(dir, path, found),
         name: basename(found.abs),
         display_path: `scheme shared/${path}`,
         abs: found.abs,

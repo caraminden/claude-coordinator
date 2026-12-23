@@ -13,7 +13,7 @@ import { isOrdersPage, pageRow } from './settings-pages.js';
 import { closedSnapshot, closedState, fetchClosedByNumber, restoreClosed, setClosedTotal } from './closedlist.js';
 import { LAST_SCHEME, renderSidebar, revealActiveRow, threadSearchBox } from './sidebar.js';
 import { startPick } from './pick.js';
-import { artifactViewer, renderArtifactHead, setArtifacts, renderSharedHead, renderShelf, sharedViewer } from './artifacts.js';
+import { artifactViewer, renderArtifactHead, setArtifacts, renderSharedHead, renderShelf, sharedList, sharedViewer } from './artifacts.js';
 import { filesView, renderFiles } from './files.js';
 import { lookBookPage } from './look-book.js';
 import { chatSection, chatView, mountChat, tmViewMode } from './thread.js';
@@ -278,7 +278,7 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
   const schemes = known ?? api('api/projects').catch(() => null);
   const filter = preparePropFilter(projectId);
   const firstItems = !stale && stripWaits(projectId) ? fetchInbox(projectId) : null;
-  const files = stale || later ? null : shelfFiles(projectId);
+  const files = stale || later ? null : shelfFiles(projectId, main.kind === 'files');
   const [{ project, coordinator, taskmasters, tickets: open, dismissed, seen, person_notes, pins, builds, build_previews, cabals }, items, projects] = stale
     ? [{ ...stale, dismissed: 0, person_notes: stale.personNotes, build_previews: stale.buildPreviews }, null, known]
     : // The dismissed minions stay on the server until the Dismissed list is opened, searched or linked to: most of a big scheme's payload (#538), 8,000 elements.
@@ -501,14 +501,14 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
 }
 
 /** A scheme's artifacts and shared files, and your machines (an admin's: every one, #306). An empty shelf beats a broken page if the server is older than this front end. */
-const shelfFiles = (/** @type {number} */ projectId) => Promise.all([api(`api/projects/${projectId}/artifacts`).catch(() => null), api(`api/projects/${projectId}/shared`).catch(() => null), api('api/machines').catch(() => [])]);
+const shelfFiles = (/** @type {number} */ projectId, whole = false) => Promise.all([api(`api/projects/${projectId}/artifacts`).catch(() => null), api(sharedList(projectId, whole)).catch(() => null), api('api/machines').catch(() => [])]);
 
 /** A chat's or Home's first paint left the files and machines till after (#1533): fill them in, unless the page has moved on. */
 async function fillShelf(/** @type {number} */ projectId) {
   const [artifacts, shared, machines] = await shelfFiles(projectId);
   if (view?.kind !== 'project' || view.projectId !== projectId) return;
   view.machines = machines; // only the Machines page draws them, and it isn't one of these
-  setArtifacts(artifacts, shared);
+  setArtifacts(artifacts, shared, false);
 }
 
 // The schemes you've left this session, each as you left it, most recent last (#538).
@@ -549,7 +549,7 @@ async function refreshScheme(/** @type {number} */ projectId) {
   for (let wait = 1000; !got; wait = Math.min(30_000, wait * 2)) {
     before = new Map(list); // what the stream changes meanwhile is newer than the answer
     had = { builds: openView().builds, cabals: openView().cabals };
-    got = await Promise.all([api(`api/projects/${projectId}?tickets=open`), api(`api/projects/${projectId}/artifacts`).catch(() => openView().artifacts), api(`api/projects/${projectId}/shared`).catch(() => openView().shared), api('api/machines').catch(() => openView().machines)]).catch(() => null);
+    got = await Promise.all([api(`api/projects/${projectId}?tickets=open`), api(`api/projects/${projectId}/artifacts`).catch(() => openView().artifacts), api(sharedList(projectId, false)).catch(() => null), api('api/machines').catch(() => openView().machines)]).catch(() => null);
     if (view?.kind !== 'project' || view.projectId !== projectId) return void panel?.removeAttribute('aria-busy'); // left the scheme; its page is gone
     list = openView().tickets; // a reconnect's resync may have swapped the list meanwhile: the answer goes onto the one shown
     if (!got) await new Promise((r) => setTimeout(r, wait));
@@ -582,7 +582,7 @@ async function refreshScheme(/** @type {number} */ projectId) {
   });
   headUp();
   renderSidebar();
-  setArtifacts(artifacts, shared);
+  setArtifacts(artifacts, shared, false);
   renderGithubStrip();
   renderHiddenNote();
 }

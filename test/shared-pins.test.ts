@@ -101,6 +101,30 @@ test('rewriting a pinned file keeps its pin; deleting it leaves it listed as mis
   await pin('notes/n.md', false);
 });
 
+test('?pinned lists the pinned files alone, as the whole list has them; a file says for itself whether it can be pinned (#2892)', async () => {
+  const pins = async () => (await srv.call(`/api/projects/${A.id}/shared?pinned`)).data as SharedFile[];
+  await pin('outside.md', true);
+  unlinkSync(join(dirA, 'outside.md'));
+  await listed('outside.md', (f) => f?.missing === 1);
+  const both = await pins();
+  assert.deepEqual(both.map((f) => [f.path, f.missing]).sort(), [
+    ['handoff.md', 0],
+    ['outside.md', 1],
+  ]);
+  assert.deepEqual(
+    both,
+    (await shared()).filter((f) => f.pinned_at),
+  );
+  assert.ok((await shared()).length > both.length, 'the whole list has unpinned files too');
+  await pin('outside.md', false);
+  writeFileSync(join(dirA, 'outside.md'), '# Not this one');
+  assert.deepEqual((await srv.call(`/api/projects/${B.id}/shared?pinned`)).data, []);
+  const info = async (path: string) => (await srv.call(`/api/projects/${A.id}/shared/file?info&path=${path}`)).data.listed;
+  assert.equal(await info('outside.md'), true);
+  symlinkSync(join(dirA, 'outside.md'), join(dirA, 'alias.md')); // opens, but the list skips symlinks
+  assert.equal(await info('alias.md'), false);
+});
+
 test('only files the Shared list shows can be pinned', async () => {
   assert.equal((await pin('../../../../secret.md', true)).status, 400);
   assert.equal((await pin('/etc/passwd', true)).status, 400);

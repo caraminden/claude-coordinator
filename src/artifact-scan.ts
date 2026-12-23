@@ -1,6 +1,6 @@
 // Artifact scanning: which of a minion's files its replies linked, kept in the store and told to open
 // pages. Moved out of server.ts (docs/adr/0002-background-jobs-out-of-server.md); importing it starts nothing.
-import { access, lstat, realpath } from 'node:fs/promises';
+import { access, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { fileType, findByName, gitAdded, isArtifact, linkedPaths, listable, MAX_FILES, MAX_SHARED_FILES, sharedListable, type FoundArtifact } from './artifacts.ts';
 import { onFileThread } from './file-thread.ts';
@@ -115,17 +115,31 @@ export class ArtifactScanner {
     });
     const shown = await orLast(walk, last);
     if (shown === last) served = last; // a walk that ended first is its own array
-    const files: (FoundArtifact & { missing?: number })[] = [...shown];
+    return this.withPins(projectId, shown);
+  };
+
+  /** The pinned files alone, each looked up by its path: all a scheme's sidebar draws, so opening one walks no folder (#2892). */
+  pinnedFiles = (projectId: number): Promise<SharedFile[]> => this.withPins(projectId, []);
+
+  /** `walked` as the pages take it, with the scheme's pins and the pinned files the walk doesn't have. */
+  private async withPins(projectId: number, walked: FoundArtifact[]): Promise<SharedFile[]> {
+    const files: (FoundArtifact & { missing?: number })[] = [...walked];
     const pins = new Map(this.store.sharedPins(projectId).map((p) => [p.path, p]));
     const seen = new Set(files.map((f) => f.path));
-    const real = await realpath(dir).catch(() => dir);
-    for (const p of pins.values()) {
-      if (seen.has(p.path)) continue;
-      // Past the scan's file cap, or gone. A symlink on the way out of the folder counts as gone, as the scan skips it.
-      const inside = (await realpath(join(dir, p.path)).catch(() => null)) === join(real, p.path);
-      const st = inside ? await lstat(join(dir, p.path)).catch(() => null) : null;
-      files.push(st?.isFile() ? { path: p.path, size: st.size, mtime: Math.round(st.mtimeMs) } : { path: p.path, size: 0, mtime: p.pinned_at, missing: 1 });
-    }
+    const rest = [...pins.values()].filter((p) => !seen.has(p.path));
+    // Past the walk's file cap, not walked, or gone. A symlink on the way out of the folder counts as gone, as the walk skips it.
+    const there = rest.length
+      ? new Map(
+          (
+            await onFileThread(
+              'inside',
+              projectSharedDir(this.dataDir, projectId),
+              rest.map((p) => p.path),
+            )
+          ).map((f) => [f.path, f]),
+        )
+      : null;
+    for (const p of rest) files.push(there?.get(p.path) ?? { path: p.path, size: 0, mtime: p.pinned_at, missing: 1 });
     return files
       .sort((a, b) => b.mtime - a.mtime)
       .map((f) => ({
@@ -137,7 +151,7 @@ export class ArtifactScanner {
         pinned_by: pins.get(f.path)?.pinned_by ?? null,
         missing: f.missing ?? 0,
       }));
-  };
+  }
 
   private async scanShared(projectId: number) {
     const sig = JSON.stringify((await this.sharedFiles(projectId)).map((f) => [f.path, f.size, f.mtime]));

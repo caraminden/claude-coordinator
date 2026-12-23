@@ -3,7 +3,7 @@
 // that lists the jobs it leaves alone again under new ids with their old start times.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FRESH_MS, type Lost, type LostDeps, LostJobs, MOST, WAIT_MS } from '../src/ci-lost.ts';
+import { FRESH_MS, GROUP_MS, type Lost, type LostDeps, LostJobs, MOST } from '../src/ci-lost.ts';
 import type { Job, Run } from '../src/ci-view.ts';
 import type { Project } from '../src/db.ts';
 import { until } from './wait.ts';
@@ -232,7 +232,7 @@ test('a job that loses its machine each time is moved MOST times, then stays fai
     if (r.status !== 'completed') w.endAll(r, 'failure', LOST);
   }
   assert.equal(w.shown(r), 'completed');
-  assert.match(w.lost.said(P.id, r)!.lost, /not run again: it lost its machine 3 times/);
+  assert.match(w.lost.said(P.id, r)!.lost, /Not run again: it lost its machine 3 times/);
   assert.equal(await w.moving(r), false);
   // Its record goes after two days, and its PR is still open: the job isn't lost anew.
   await w.pass(3 * 24 * 60 * MIN);
@@ -264,6 +264,14 @@ test('a newer run on its branch takes its place, and a busy concurrency group is
   await u.pass();
   assert.deepEqual(u.posts, [again(push)]);
   assert.deepEqual([w.posts, w.shown(r)], [[], 'completed']);
+  // Nor does one that tested nothing.
+  for (const conclusion of ['skipped', 'cancelled']) {
+    const s = world();
+    const lost = s.add({}, [{ note: LOST }]);
+    s.add({ conclusion }, []);
+    await s.pass();
+    assert.deepEqual(s.posts, [again(lost)], conclusion);
+  }
 
   const v = world('on: push\nconcurrency:\n  group: desktop\njobs: {}\n');
   const other = v.add({ head_branch: 'feature', status: 'in_progress', conclusion: null }, []);
@@ -278,7 +286,9 @@ test('a newer run on its branch takes its place, and a busy concurrency group is
   z.add({ head_branch: 'feature', status: 'in_progress', conclusion: null }, []);
   const never = z.add({}, [{ note: LOST }]);
   await z.pass();
-  await z.pass(WAIT_MS);
+  await z.pass(GROUP_MS - 5 * MIN);
+  assert.equal(z.shown(never), 'queued', 'the run ahead may be waiting for room itself');
+  await z.pass(10 * MIN);
   assert.deepEqual([z.posts, z.shown(never)], [[], 'completed'], 'not held red-less for ever');
 });
 
@@ -304,6 +314,20 @@ test('a restart or a lost answer around the ask never runs the job twice', async
     await v.pass(5 * MIN);
     assert.deepEqual([v.posts.length, v.rec().step], [heard ? 1 : 2, 'moved']);
   }
+});
+
+test('a move a restart cut off still counts when the job is lost again before the next look', async () => {
+  const w = world();
+  const r = w.add({}, [{ note: LOST }]);
+  await w.pass();
+  w.settings.set(`ci-lost:${P.id}`, JSON.stringify([{ ...w.rec(), step: 'asking', moves: {} }]));
+  w.lost = new LostJobs(w.deps);
+  w.endAll(r, 'failure', LOST);
+  await w.pass(5 * MIN);
+  assert.deepEqual([w.posts.length, w.rec().moves], [2, { build: 2 }]);
+  w.endAll(r, 'failure', LOST);
+  await w.pass(5 * MIN);
+  assert.equal(w.posts.length, MOST);
 });
 
 test("someone else's re-run is left to them, GitHub down is asked again, and a refusal shows the red", async () => {

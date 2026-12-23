@@ -22,8 +22,10 @@ export const LOST_SAID = /self-hosted runner lost communication/i;
 const STOPPED_SAID = /run was cancell?ed by|higher priority waiting request/i;
 /** Times one job of a run is moved; lost once more, it stays failed, so a job that takes its machine down can't go round them all. */
 export const MOST = 2;
-/** How long a lost job waits for its run's concurrency group to free before it is left failed. */
+/** How long GitHub may go on not taking the ask, or not listing the job, before the job is left failed. */
 export const WAIT_MS = 2 * 3600_000;
+/** How long a lost job waits for its run's concurrency group to free: the run ahead may itself wait for room, as long as GitHub keeps a job queued. */
+export const GROUP_MS = 24 * 3600_000;
 /** A run that ended longer ago than this when first looked at is history (the deploy that brings this, a long outage). */
 export const FRESH_MS = 3600_000;
 /** The steps that mean a lost job is still coming back. */
@@ -66,6 +68,8 @@ const fileOf = (r: Run) => (r.path ?? '').split('@')[0].split('/').pop();
 const mine = (r: Run) => !SHIP_RUN.test(r.head_branch ?? '') && !/^heavy ship/.test(r.display_title ?? '') && fileOf(r) !== PROOF_WORKFLOW;
 /** A re-run copies the jobs it didn't run under new ids with their old start times. */
 const ranIn = (r: Run, j: Job) => attemptOf(r) === 1 || at(j.started_at) >= at(r.run_started_at) - 5000;
+/** How a run ends without having tested its code. */
+const TESTED_NOTHING = new Set(['skipped', 'cancelled', 'startup_failure']);
 const failed = (j: Job) => j.conclusion === 'failure' || j.conclusion === 'timed_out';
 const names = (xs: { name: string }[]) => xs.map((x) => x.name).join(', ');
 
@@ -128,6 +132,7 @@ export class LostJobs {
     const lost = await this.lostIn(p, slug, r, jobs, had()?.left ?? [], now);
     const was = had(); // the other caller (moving, pass) may have kept it meanwhile
     if (!lost.length || (was?.attempt ?? 0) >= attemptOf(r)) return null;
+    if (was?.step === 'asking') this.end(p, was, 'moved'); // a restart cut the ask off, GitHub took it, and it was lost again since
     const rec: Lost = {
       run: r.id,
       name: r.name,
@@ -198,14 +203,14 @@ export class LostJobs {
     // A newer run of its kind (the next push, the next night) tests newer code; one by hand has inputs of its own, so none replaces it.
     if (!/_dispatch$/.test(r.event ?? '')) {
       const kin = (await this.read<GhBody>(p, `repos/${slug}/actions/workflows/${r.workflow_id}/runs?branch=${encodeURIComponent(r.head_branch)}&per_page=20`))?.workflow_runs ?? [];
-      if (kin.some((x) => x.id > r.id && x.event === r.event)) return this.end(p, rec, 'left', `a newer run on ${r.head_branch} took its place`);
+      if (kin.some((x) => x.id > r.id && x.event === r.event && !TESTED_NOTHING.has(x.conclusion ?? ''))) return this.end(p, rec, 'left', `a newer run on ${r.head_branch} took its place`);
     }
     const can = lost.filter((j) => (rec.moves[j.name] ?? 0) < MOST);
     if (!can.length) return this.end(p, rec, 'told', `it lost its machine ${MOST + 1} times`);
     // A run started in a busy concurrency group can cancel the run going or waiting there, so this one waits for it to free.
     const yml = await workflowYml(slug, r, (x) => this.read(p, x));
     if ((yml === null || groupOf(yml) !== null) && (await groupBusy(slug, r, groupPerRef(yml), (x) => this.read(p, x)))) {
-      if (now - at(r.updated_at) > WAIT_MS) this.end(p, rec, 'told', `other runs of ${rec.name} kept its concurrency group busy for ${WAIT_MS / 3600_000} hours`);
+      if (now - at(r.updated_at) > GROUP_MS) this.end(p, rec, 'told', `other runs of ${rec.name} kept its concurrency group busy for ${GROUP_MS / 3600_000} hours`);
       return;
     }
     // Every failure lost: all at once. Else one job at a time (what needs it runs too), and the others' own reds stay.
@@ -265,6 +270,6 @@ export class LostJobs {
     const what = `${this.jobsOf(rec)}: ${this.machines(rec)} dropped off the network`;
     const ended = r.status === 'completed' && attemptOf(r) > rec.attempt;
     const moved = ended ? `${what}, so it was run again` : `${what}; queued again for a machine with room`;
-    return { lost: rec.step === 'moved' ? `${moved}${rec.left.length ? `; ${rec.left.join(', ')} after it` : ''}` : rec.step === 'told' ? `${what}, and it was not run again: ${rec.why}` : `${what}; it runs again once the rest of the run ends` };
+    return { lost: rec.step === 'moved' ? `${moved}${rec.left.length ? `; ${rec.left.join(', ')} after it` : ''}` : rec.step === 'told' ? `${what}. Not run again: ${rec.why}` : `${what}; it runs again once the rest of the run ends` };
   }
 }

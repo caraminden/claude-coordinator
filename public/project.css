@@ -582,7 +582,7 @@ dialog.viewer .composer :is(.picker, .plugin-picker, .settings-picker) { display
 /* The run's name opens it on GitHub, the who cell its minion (#1019), so the row itself isn't one link. */
 .ci-run > span, .ci-run > a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ci-run-age { text-align: right; font-variant-numeric: tabular-nums; }
-.ci-run > .ci-run-lost { grid-column: 3 / -1; white-space: normal; }
+.ci-run > .ci-run-lost { grid-column: 2 / -1; white-space: normal; }
 .ci-run.ci-now { grid-template-columns: 0.6rem 4.5rem 12rem minmax(0, 1fr) 3.5rem; }
 .ci-quiet { color: var(--muted); }
 /* The CI page's overview and Test health in Citadel's look (#1068). */

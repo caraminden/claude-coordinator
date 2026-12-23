@@ -136,7 +136,7 @@ export {
 } from './ci-problems.ts';
 import { ciReadKey } from './db-keys.ts';
 import { runningWhy } from './ci-why.ts';
-import { LostJobs } from './ci-lost.ts';
+import { FRESH_MS, LostJobs } from './ci-lost.ts';
 import { branchTips, type CiView, fallbacksOf, type GhBody, type GhNote, type Job, movedRuns, pendingRuns, poolMachineName, type Run, type Runner, runKind, runMinion, runningNow, type ShipTime, shipTiers, shipTimes, viewRun } from './ci-view.ts';
 import type { RetroLine } from './land-reds.ts';
 import { keptStreak, toldRuns } from './ci-told.ts';
@@ -579,13 +579,15 @@ export class CiHealth {
     const runners: Runner[] | null = Array.isArray(listed?.runners) ? listed.runners : null;
     if (!runners) this.sayOnce(`runners:${p.id}`, `CI health: can't list ${slug}'s runners (needs a repo admin's linked GitHub), so the CI page can't show which runner runs what there.`);
 
-    const seen: Run[] = ((await this.read(`repos/${slug}/actions/runs?per_page=${RUNS}`, as))?.workflow_runs ?? []).filter((r: Run) => now - at(r.created_at) <= WINDOW_MS);
+    const every: Run[] = (await this.read(`repos/${slug}/actions/runs?per_page=${RUNS}`, as))?.workflow_runs ?? [];
+    const seen = every.filter((r) => now - at(r.created_at) <= WINDOW_MS);
     const all: Job[] = [];
     for (const r of seen) all.push(...(await this.jobs(slug, r, as)));
     await this.sweepOrphans(p, slug, seen, as, now);
     const io = { read: <T>(path: string) => this.read<T>(path, as, true), post: (path: string, f?: Record<string, string>) => (this.deps.post ?? ghPost)(path, as, f) };
     out.push(...(await unstickScheme(this.store, p, slug, seen, now, io)));
-    await this.lost.pass(p, slug, seen, all, now);
+    const late = every.filter((r) => !seen.includes(r) && r.conclusion === 'failure' && now - at(r.updated_at) <= FRESH_MS); // a day waiting for room, then lost
+    await this.lost.pass(p, slug, [...seen, ...late], [...all, ...(await Promise.all(late.map((r) => this.jobs(slug, r, as)))).flat()], now);
     const runs = this.lost.hide(p.id, seen); // from here a run whose lost jobs are coming back waits, it isn't red
     this.recent.set(p.id, all);
     const prevStarved = saved.problems?.find((x) => x.key === 'starved');

@@ -2886,7 +2886,8 @@ test("main's run whose job was lost with its machine runs again, reads as queued
     if (path.endsWith(`/actions/runs/${lost.id}`)) return { status: 200, etag: null, body: lost };
     return w.deps.get!(path, ...rest);
   };
-  const health = new CiHealth(w.store, { ...w.deps, get, post: async (path: string) => (posts.push(path), { status: 201 }) });
+  const deps = { ...w.deps, get, post: async (path: string) => (posts.push(path), { status: 201 }) };
+  const health = new CiHealth(w.store, deps);
   await health.tick(NOW);
   assert.deepEqual(posts, [`repos/caraminden/peek-auras/actions/runs/${lost.id}/rerun-failed-jobs`]);
   const saved = w.store.getSetting<{ problems?: Problem[]; view?: { runs: { status: string; lost?: string }[] } }>(`ci-health:${w.peek.id}`);
@@ -2894,4 +2895,9 @@ test("main's run whose job was lost with its machine runs again, reads as queued
   const shown = health.snapshot(() => true).find((x) => x.id === w.peek.id)!.view!.runs[0];
   assert.equal(shown.status, 'queued');
   assert.match(shown.lost!, /^build-windows: machine 2 dropped off the network; queued again for a machine with room$/);
+  // One that waited more than a day for room before its machine was lost too.
+  lost.created_at = iso(25 * HOUR);
+  w.store.setSetting(`ci-lost:${w.peek.id}`, []);
+  await new CiHealth(w.store, deps).tick(NOW);
+  assert.equal(posts.length, 2);
 });

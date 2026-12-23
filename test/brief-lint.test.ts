@@ -35,6 +35,7 @@ test('a brief that stops a high-risk ship for a go the scheme does not ask for i
     'It is high-risk, so ask for a go before shipping.',
     'Cara, 2026-12-22: "Fix the undo bug"\n\nHigh risk, so it waits for a ship card.',
     'High risk: stop before shipping and ask with a ship card. Never stop the server.',
+    'High risk (risk_kind: other): stop before shipping and ask with a ship card.',
   ];
   for (const text of warns) assert.match(shipGoWarning(text) ?? '', /^Ship check .*still created/, text);
   const quiet = [
@@ -47,6 +48,7 @@ test('a brief that stops a high-risk ship for a go the scheme does not ask for i
     '> show me before it goes live\n\nHigh risk: stop before shipping and ask with a ship card.',
     'Goal: briefs no longer say "high risk: stop before shipping and ask with a ship card".',
     "High risk ships by itself here: don't stop before shipping.",
+    'High risk (`risk_kind`: `access`): stop before shipping and ask with a ship card.',
     'High risk. When the worker stops, the queue should still go on.',
     'High risk: it edits tools/boot-check.ts, so stop before shipping and ask with a ship card.',
     'High risk. Run the drills before shipping.',

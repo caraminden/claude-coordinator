@@ -44,7 +44,7 @@ const STOPS = /\bstops?\b[^.\n]{0,60}(?:\bbefore\b[^.\n]{0,20}\bship|\bship card
 const NOT_STOPS = /\b(?:don't|do not|doesn't|never|no|without)\s+(?:\w+\s+){0,2}(?:stop|ask|wait|need|ship card)[^.\n]*/gi;
 /** A kind of change that always asks (src/risk-kinds.ts), or a file of one, as briefs write it. */
 const ASKING_KIND =
-  /\bsaved data\b|\bdelet|\bmigrat|\boverwrit|\bpipeline\b|\bland\.sh\b|\btools\/land|\bdeploy|\brestart|\bship (?:script|code|path)|\bsign-?in\b|\blog-?ins?\b|\bauth\b|\bwho (?:sees|can see)\b|\b(?:access|boot-check)\.ts\b|\bturnPerson\b|\bscheme-setup\b|\btripwire|\bguards?\b|\bsafety check|\brisk_kind\b/i;
+  /\bsaved data\b|\bdelet|\bmigrat|\boverwrit|\bpipeline\b|\bland\.sh\b|\btools\/land|\bdeploy|\brestart|\bship (?:script|code|path)|\bsign-?in\b|\blog-?ins?\b|\bauth\b|\bwho (?:sees|can see)\b|\b(?:access|boot-check)\.ts\b|\bturnPerson\b|\bscheme-setup\b|\btripwire|\bguards?\b|\bsafety check|\brisk_kind\W+(?:data|ship|signin|access|guards)\b/i;
 /** A person asking to see it before it ships, in their quoted words. */
 const WISH = /\b(?:see|look|try|show|ask|check|preview|review)\b.*\b(?:first|before)\b|\bbefore\b.*\b(?:ships?|shipping|live)\b/i;
 const QUOTED = /"[^"\n]*"|“[^”\n]*”|^\s*>.*$/gm;

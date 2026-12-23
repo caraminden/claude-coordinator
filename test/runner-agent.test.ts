@@ -426,9 +426,12 @@ test('memory that several processes of a Linux runner share counts once, and a p
   const listed = linuxProcs(dir);
   rmSync(join(dir, '15'), { recursive: true }); // timing-ok: own temp dir
   assert.deepEqual(runnerUse(listed, null).runners, [{ dir: '/opt/actions-runner-citadel', cpu: null, mem: 3.5 * GB, pss: true }]);
-  // One more that can't be read: its whole 2 GB, and the sum isn't called exact.
+  // One more that can't be read: its whole 2 GB, and the sum is still marked, so it isn't discounted as an old agent's.
   add(14, 10, '/usr/bin/node', null);
-  assert.deepEqual(runnerUse(linuxProcs(dir), null).runners, [{ dir: '/opt/actions-runner-citadel', cpu: null, mem: 5.5 * GB }]);
+  assert.deepEqual(runnerUse(linuxProcs(dir), null).runners, [{ dir: '/opt/actions-runner-citadel', cpu: null, mem: 5.5 * GB, pss: true }]);
+  // None can be read: the plain sum, as an old agent's.
+  for (const pid of [10, 11, 12, 13]) rmSync(join(dir, String(pid), 'smaps_rollup')); // timing-ok: own temp dir
+  assert.deepEqual(runnerUse(linuxProcs(dir), null).runners, [{ dir: '/opt/actions-runner-citadel', cpu: null, mem: 10 * GB }]);
 });
 
 test("a sample: nothing on the first look, then percentages of the whole PC, named from each runner's .runner file", async () => {

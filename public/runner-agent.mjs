@@ -931,7 +931,8 @@ export function personIdle(lines) {
  * that runner, with everything under it. A Windows slot's launcher puts it in a job (#2521): the listener's `job` is that
  * job's CPU seconds, ended processes' too, and is its running total.
  * On Linux a process's `pss()` is its memory with each shared page split between the processes that map it (#2905): `mem`
- * alone counts a shared page once for each of them. A runner whose every process gave one says `pss: true`.
+ * alone counts a shared page once for each of them. A runner says `pss: true` when any
+ * gave one; a process that couldn't counts whole, so the sum errs high and is never discounted as an old agent's is.
  */
 export function runnerUse(procs, prev) {
   const kids = new Map();
@@ -953,7 +954,7 @@ export function runnerUse(procs, prev) {
       // Asked for here, not for every process on the PC: the kernel walks a process's pages to answer. One with no memory (a zombie) has none to share.
       const pss = p.mem > 0 ? (p.pss?.() ?? null) : 0;
       r.mem += pss ?? p.mem;
-      if (pss === null) r.pss = false;
+      if (pss) r.pss = true;
       walk.push(...(kids.get(p.pid) ?? []));
     }
   };
@@ -961,7 +962,7 @@ export function runnerUse(procs, prev) {
     // A Linux runner that updated itself runs from bin.<version>: bin is a symlink there, and /proc resolves it.
     const m = /^(.*)[\\/]bin(?:\.[\d.]+)?[\\/]Runner\.Listener(?:\.exe)?$/i.exec(root.path ?? '');
     if (!m) continue;
-    const r = { dir: m[1], linux: root.reaped !== undefined, job: root.job, pid: root.pid, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0, pss: true };
+    const r = { dir: m[1], linux: root.reaped !== undefined, job: root.job, pid: root.pid, work: `${slashed(m[1])}/_work/`, total: 0, fresh: 0, mem: 0, pss: false };
     use.push(r);
     add(r, root);
   }

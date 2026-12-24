@@ -13,7 +13,8 @@
 //   skipped         not checked, and why: a stack it doesn't know, a missing tool, a timeout, no changed case
 //                   found in a changed file, a case the run's output never names (it may never have run: never
 //                   read as a pass), a new Rust test module the base can't compile in. All files together stop
-//                   within 540 s (inside a 600 s Bash call).
+//                   within 540 s, or 1740 s when one is a cargo test (a cold crate build takes minutes): run it in the
+//                   background. One file gets 300 s, a cargo test 900 s, unless --timeout says.
 // Runners, picked per test file: node --test (the package.json test script's launcher and flags kept), vitest,
 // cargo test (one crate's test target, a module under tests/<target>/ running that target, through citadel-heavy when it is on PATH, sharing the worktree's target/
 // so only the repo's own crates rebuild, and they're cleaned after so the branch's next build is its own), pytest (the worktree's .venv when there is one; a module that resolves into the branch's checkout is skipped, not run),
@@ -35,7 +36,12 @@ type Change = { status: string; path: string; old: string };
 type Entry = { path: string; runner: Runner | null; why?: string; cases: string[] | null; spliced?: boolean; own?: string[]; builtOwner?: (reported: string) => string | null };
 type Verdict = { kind: 'flag' | 'red' | 'skipped'; label: string; detail: string };
 
-const BUDGET = 540; // seconds for all files together
+const BUDGET = 540; // seconds for all files together: ends inside a 600 s Bash call
+const FILE = 300; // seconds for one file
+// Rust: 19 in 20 one-crate cargo tests that built for over a minute were done in 740 s, their wait in line for a heavy slot
+// included (548 on perigee, 2026-11-27 to 12-24). RUST_BUDGET fits two such crates and ends inside the 30 min a background Bash call gets.
+const RUST_FILE = 900;
+const RUST_BUDGET = 1740;
 const CLEAN = 40; // of those, kept for cleanOwnCrates
 const JS_TEST = /(?:\.(?:test|spec)|[-_]test)\.[cm]?[jt]sx?$/;
 const JS_DASH_TEST = /[-_]test\.[cm]?[jt]sx?$/; // also names a helper (self-test.ts): a test file only where the package's test script runs it
@@ -448,10 +454,16 @@ export function cargoNoTarget(out: string): string | null {
   return /no (?:library|bin|binary|test|example|bench) targets? (?:found|named)[^\n]*/i.exec(out)?.[0].trim() ?? null;
 }
 
+/** Whether a file's run builds Rust: cargo itself, or a --cmd that names it. */
+const buildsRust = (runner: Runner | null, cmd: string | null) => runner === 'cargo' || (runner === 'cmd' && /\bcargo\b/.test(cmd ?? ''));
+
+/** Seconds one file may take when --timeout doesn't say. */
+export const fileLimit = (runner: Runner, cmd: string | null) => (buildsRust(runner, cmd) ? RUST_FILE : FILE);
+
 async function main(argv: string[]): Promise<number> {
   let baseRef: string | null = null;
   let cmd: string | null = null;
-  let limit = 300;
+  let limit: number | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--base') baseRef = argv[++i];
@@ -470,7 +482,7 @@ async function main(argv: string[]): Promise<number> {
       return 2;
     }
   }
-  if (!Number.isFinite(limit) || limit <= 0 || (cmd !== null && !cmd.includes('{file}'))) {
+  if ((limit !== null && (!Number.isFinite(limit) || limit <= 0)) || (cmd !== null && !cmd.includes('{file}'))) {
     console.error('base-check: --timeout takes seconds; --cmd needs {file} where the test file goes');
     return 2;
   }
@@ -510,8 +522,9 @@ async function main(argv: string[]): Promise<number> {
   const links: string[] = [];
   const verdicts: Verdict[] = [];
   let cargoRan = false;
-  // The whole check ends inside BUDGET, so the 600 s Bash call it runs in outlives it and the scratch worktree goes.
-  const deadline = Date.now() + BUDGET * 1000;
+  // The whole check ends inside its budget, so the Bash call it runs in outlives it and the scratch worktree goes.
+  const budget = entries.some((e) => buildsRust(e.runner, cmd)) ? RUST_BUDGET : BUDGET;
+  const deadline = Date.now() + budget * 1000;
   try {
     git(root, 'worktree', 'add', '--detach', '-q', tree, base);
     for (const [p, text] of writes) {
@@ -528,11 +541,11 @@ async function main(argv: string[]): Promise<number> {
       const cargo = e.runner === 'cargo' || (e.runner === 'cmd' && !!process.env.CARGO_TARGET_DIR);
       const left = (deadline - Date.now()) / 1000 - (cargo || cargoRan ? CLEAN : 0);
       if (left < 30) {
-        verdicts.push({ kind: 'skipped', label: e.path, detail: `out of time: base-check stops within ${BUDGET} s` });
+        verdicts.push({ kind: 'skipped', label: e.path, detail: `out of time: base-check stops within ${budget} s` });
         continue;
       }
       if (cargo) cargoRan = true;
-      const r = await runOne(root, tree, e, cmd, Math.min(limit, left), links);
+      const r = await runOne(root, tree, e, cmd, Math.min(limit ?? fileLimit(e.runner, cmd), left), links);
       if (typeof r === 'string') verdicts.push({ kind: 'skipped', label: e.path, detail: r });
       else {
         console.log(`  ran ${e.path}${e.spliced ? " (HEAD's test module on the base's code)" : ''}: ${r.shown}`);

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { builtOwner, cargoArgs, cargoNoTarget, cargoTest, casesOf, changedCases, isTestPath, judge, matches, nodeCommand, parseResults, pyLeaks, pyPath, spliceRust } from '../kit/skills/self-review/scripts/base-check.ts';
+import { builtOwner, cargoArgs, cargoNoTarget, cargoTest, casesOf, changedCases, fileLimit, isTestPath, judge, matches, nodeCommand, parseResults, pyLeaks, pyPath, spliceRust } from '../kit/skills/self-review/scripts/base-check.ts';
 import { git } from './git.ts';
 import { until } from './wait.ts';
 
@@ -420,6 +420,30 @@ test('a part-second time limit still gives verdicts, and one under a millisecond
   // Rounded down to 0 it would be no limit at all, and this would come back red.
   r = within('0.0004');
   assert.match(r.stdout, /^skipped +test\/half\.test\.ts.*timed out/m, r.stdout + r.stderr);
+});
+
+test('a Rust test gets the whole check longer, and a cold build more time of its own; the out-of-time line names the limit', () => {
+  // The clock jumps far ahead at every look, so the budget is gone before the first file runs (no cargo needed).
+  const jump = 'data:text/javascript,let t = Date.now(); Date.now = () => (t += 1e7);';
+  const spent = (dir: string, ...args: string[]) => spawnSync(process.execPath, ['--import', jump, SCRIPT, ...args], { cwd: dir, env, encoding: 'utf8' });
+  const dir = repo('budgets');
+  writeFileSync(join(dir, 'test', 'math.test.ts'), "import { test } from 'node:test';\n\ntest('new', () => {});\n");
+  commit(dir);
+  let r = spent(dir);
+  assert.match(r.stdout, /^skipped +test\/math\.test\.ts: out of time: base-check stops within 540 s$/m, r.stdout + r.stderr);
+  r = spent(dir, '--cmd', 'mise exec -- cargo test # {file}');
+  assert.match(r.stdout, /: out of time: base-check stops within 1740 s$/m, r.stdout + r.stderr);
+
+  mkdirSync(join(dir, 'app', 'tests'), { recursive: true });
+  writeFileSync(join(dir, 'app', 'Cargo.toml'), '[package]\nname = "app"\nversion = "0.1.0"\n');
+  writeFileSync(join(dir, 'app', 'tests', 'sum.rs'), '#[test]\nfn sums() {}\n');
+  git(dir, 'add', '-A');
+  commit(dir);
+  r = spent(dir);
+  for (const file of ['app/tests/sum.rs', 'test/math.test.ts']) assert.ok(r.stdout.includes(`${file}: out of time: base-check stops within 1740 s\n`), r.stdout + r.stderr);
+
+  assert.deepEqual([fileLimit('cargo', null), fileLimit('cmd', 'cargo test {file}')], [900, 900]);
+  assert.deepEqual([fileLimit('node', null), fileLimit('cmd', 'node --test {file}')], [300, 300]);
 });
 
 const alive = (pid: number) => {

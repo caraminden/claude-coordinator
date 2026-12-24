@@ -814,14 +814,15 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     live(
       { part: 'persons-go', icon: 'users', hue: 'accent', title: "A person's go" },
       settingsHelp(
-        "Self-review labels each change low, medium or high. From the label picked up, the minion asks with a card and waits for a member's go. By itself: high-risk changes ship without a card while ships are healthy, except the hard-to-undo ones. Never: asks about nothing.",
+        "Self-review labels each change low, medium or high. From the label picked up, the minion asks with a card and waits for a member's go.",
         'On a pull-request path, Every change ticks "Merge a pull request" under Approvals; High risk or Medium and up leaves it off and the minion asks by label instead.',
       ),
       (mount) => {
         const s = stored(),
           cur = s.go_from ?? 'high',
           pr = s.ship_path?.startsWith('pr-'),
-          person = s.ship_path === 'pr-person';
+          person = s.ship_path === 'pr-person',
+          unlabelled = (s.skills_off ?? '').split(' ').includes('self-review');
         const [red, unread] = ['Tests have been red on main for 30 minutes', "GitHub can't be read"].map((t) => hueRow({ hue: 'waiting' }, t));
         mount.replaceChildren(
           seg(
@@ -832,6 +833,22 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
             "A person's go",
           ),
           person ? h('p', { class: 'muted small settings-help' }, 'A person merges every pull request here, so every change waits for a go.') : pr ? h('p', { class: 'muted small settings-help' }, 'By itself needs "Citadel ships it" above: Citadel can\'t hold back a pull request.') : '',
+          // Shown whatever is picked, so both can be read first (#2921). With self-review off nothing labels a change, so the picker decides nothing.
+          ...(unlabelled
+            ? [h('p', { class: 'look-prose' }, 'Self-review is off here, so every change waits for a go, whatever is picked.')]
+            : [
+                ...(pr
+                  ? []
+                  : [
+                      h('h4', { class: 'look-prose' }, '“By itself” still asks about these high-risk changes'),
+                      h(
+                        'div',
+                        { class: 'rules-chips' },
+                        ASKS_CHIPS.map((t) => toneChip('neutral', t)),
+                      ),
+                    ]),
+                ...(person ? [] : [h('p', { class: 'look-prose' }, '“Never” asks about nothing, even deletes and sign-in. It is the loosest choice.')]),
+              ]),
           ...(cur === 'auto'
             ? [
                 holdNow(mount, [red, unread]),
@@ -840,18 +857,6 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
                 h('p', { class: 'look-prose' }, 'Then they ship by themselves, in order. Ship now on the ', h('a', { href: `#/p/${p.id}/releases/${p.id}` }, 'Releases page'), ' skips the wait.'),
               ]
             : []),
-          // Shown whatever is picked, so both can be read first (#2921).
-          ...(pr
-            ? []
-            : [
-                h('h4', { class: 'look-prose' }, '“By itself” still asks about these high-risk changes'),
-                h(
-                  'div',
-                  { class: 'rules-chips' },
-                  ASKS_CHIPS.map((t) => toneChip('neutral', t)),
-                ),
-              ]),
-          person ? '' : h('p', { class: 'look-prose' }, '“Never” asks about nothing, even deletes and sign-in. It is the loosest choice.'),
         );
         return label(GO_FROM, cur);
       },

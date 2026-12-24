@@ -68,8 +68,8 @@ before(
     s10 = await boot(seed(10));
     s60 = await boot(r60);
     off = await boot(rOff, { CITADEL_READ_SCOPE: '0' });
-    // Room for the three boots' own limits (bootServer): left out, the hook gets one test's 60 s for all of them (#2948).
   },
+  // Room for the three boots' own limits (bootServer): left out, the hook gets one test's 60 s for all of them (#2948).
   { timeout: 3 * MAX_STRETCH * 20_000 },
 );
 after(async () => {

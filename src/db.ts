@@ -37,7 +37,7 @@ import { schemeQueries } from './db/schemes.ts';
 import { peopleQueries } from './db/people.ts';
 import { credentialQueries } from './db/credentials.ts';
 import { turnQueries } from './db/turns.ts';
-import { healthQueries, TURN_STOPPED } from './db/health.ts';
+import { healthQueries } from './db/health.ts';
 import { slowMomentQueries } from './db/slow-moments.ts';
 import { cabalQueries } from './db/cabals.ts';
 import { waitRecordQueries } from './db/wait-records.ts';
@@ -48,7 +48,7 @@ import { scoped } from './read-scope.ts';
 import { CHAT, attachEventsForWrite, cardFatesTrigger, eventsHome, eventsMoved, eventsPath, eventsSchema, moveEvents } from './events-db.ts';
 export { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey };
 import { SCHEMA } from './db-schema.ts';
-import { type ClaudeStateRow, type EventRow, type Machine, titleWithoutBuild, type CardFate, PUT_CLAUDE_STATE } from './db-rows.ts';
+import { type ClaudeStateRow, type EventRow, type Machine, titleWithoutBuild, type CardFate, PUT_CLAUDE_STATE, TURN_STOPPED } from './db-rows.ts';
 export * from './db-rows.ts';
 
 /** The newest event when #812 landed: a card at or below it still counts a typed message as handling it (PERSON_WROTE), or every old card nobody settled would wake up open. */

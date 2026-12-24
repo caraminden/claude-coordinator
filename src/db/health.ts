@@ -1,17 +1,7 @@
 // Health events and host samples (#1313: src/db.ts by area).
-import { HEALTH_KEEP_MS, HEALTH_MAX_ROWS, HOST_SAMPLE_KEEP_MS, type HostSample } from '../db-rows.ts';
+import { HEALTH_KEEP_MS, HEALTH_MAX_ROWS, HOST_SAMPLE_KEEP_MS, TURN_STOPPED, type HostSample } from '../db-rows.ts';
 import type { BoxReading } from '../box-capacity.ts';
 import type { Store } from '../db.ts';
-
-/**
- * SQL, true when turn `t`, whose result is event `e`, ended because someone stopped it or paused all minions (#2951): the
- * runner's note (stopTurn, pauseTurn) comes just before the result, which then says is_error. The note must be the same
- * turn's, so no init or result lies between, and recent: claude is killed 15 s after a stop (stopKillMs), and a turn that
- * fails before its init must not match an old one. Put it after the is_error test, so only failed turns pay for the lookup.
- */
-export const TURN_STOPPED = `EXISTS (SELECT 1 FROM events n WHERE n.ticket_id = t.ticket_id AND n.kind = 'note' AND n.id < e.id AND n.created_at >= e.created_at - 60000
-  AND (n.data LIKE '{"text":"Stopped by user.%' OR n.data LIKE '%paused all minions: this turn stops here%')
-  AND NOT EXISTS (SELECT 1 FROM events c WHERE c.ticket_id = t.ticket_id AND c.kind = 'claude' AND c.id > n.id AND c.id < e.id AND (c.data LIKE '{"type":"system","subtype":"init"%' OR c.data LIKE '{"type":"result"%')))`;
 
 export const healthQueries = {
   /** The failed turns' error texts in [from, to), at most 50 and 4,000 characters each: the post-deploy watch looks for a changed file's path in them (#2049). Turns someone stopped are left out, as turnOutcomes does. */

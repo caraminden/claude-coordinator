@@ -45,7 +45,7 @@
     "summary": "0 as before, 9 new, 0 gone"
   },
   "deploy-watch": {
-    "hash": "9631c6707108b5ad",
+    "hash": "bce2fb8c25a294a2",
     "at": "2026-12-24",
     "days": 3,
     "inputs": "150 deploys of the Citadel server, health_events and turns from the database",

@@ -1041,13 +1041,14 @@ export class LandHandoffs {
         runner.send(
           id,
           from,
-          `Your handed-off land went through (${what}, ${(where[0].toLowerCase() + where.slice(1)).replace(/\.$/, '')}), but the deploy after it didn't go live:\n\n${failed.map((f) => (f.detail ? `${f.line}\n${f.detail}` : f.line)).join('\n\n')}\n\nFix the cause and hand the fix off with hand_off_land, which deploys again (deploy_contraption redeploys main as it is). close_self once nothing is left.`,
+          `Your handed-off land went through (${what}, ${(where[0].toLowerCase() + where.slice(1)).replace(/\.$/, '')}), but the deploy after it didn't go live:\n\n${failed.map((f) => (f.detail ? `${f.line}\n${f.detail}` : f.line)).join('\n\n')}\n\nFix the cause and hand the fix off with hand_off_land, which deploys again (deploy_contraption redeploys main as it is).${h.stayOpen && h.waitingOn ? ` You handed it off waiting on: ${h.waitingOn}. Those after-land steps are still owed: hand the fix off with stay_open and waiting_on again to be woken for them, or run them once a redeploy is live.` : ''} close_self once nothing is left.`,
         ),
       );
       return;
     }
-    // Someone wrote while it was in line (a person, a relay): the minion answers them before it goes.
-    if (await this.d.landings.wasTalked(id)) {
+    // Someone wrote while it was in line (a person, a relay): the minion answers them before it goes. One with waiting_on
+    // stays open anyway and is owed its wake at live (#2958), so it takes the branch below.
+    if (!(h.stayOpen && h.waitingOn) && (await this.d.landings.wasTalked(id))) {
       if (r.kind !== 'restart' || h.stayOpen) {
         store.updateTicket(id, { state: null, note: null });
         runner.broadcastTicket(id);

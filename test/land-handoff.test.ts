@@ -259,6 +259,28 @@ test('stay_open with waiting_on: a clean land wakes the minion with the shipped 
   assert.equal(raced.ticket.state, null);
 });
 
+test('stay_open with waiting_on wakes the minion with its after-ship steps once live, even when someone wrote to it in line', async () => {
+  // Someone writing used to end the ship there: a restart set no live wake, and a ship live at once named no steps.
+  const restart = setup('stay-waiting-talked-restart');
+  await restart.land(RESTART, 0, { stayOpen: true, waitingOn: 'the CI run' });
+  restart.landings.talked(1);
+  await restart.handoffs.poll();
+  assert.deepEqual(restart.sent, [], 'not live yet: no wake');
+  assert.equal(restart.waits.length, 1, 'the live wake is set');
+  assert.equal(restart.waits[0].commit, 'def5678');
+  assert.match(restart.waits[0].text, /waiting on: the CI run\./);
+  assert.deepEqual([restart.ticket.state, restart.ticket.note], ['outside', 'shipped, wakes once live; waiting on: the CI run']);
+
+  const live = setup('stay-waiting-talked-live');
+  await live.land(LIVE, 0, { stayOpen: true, waitingOn: 'Cara confirming on her phone' });
+  live.landings.talked(1);
+  await live.handoffs.poll();
+  assert.equal(live.sent.length, 1, 'woken once, at live');
+  assert.match(live.sent[0], /live now\).*waiting on: Cara confirming on her phone\./);
+  assert.equal(live.ticket.state, null);
+  assert.ok(!live.did.some((d) => d.startsWith('close')), live.did.join('\n'));
+});
+
 test('stay_open with a restart and a person who wrote in line: the message never says pending-deploy', async () => {
   const s = setup('stay-talked');
   await s.land(RESTART, 0, { stayOpen: true });
@@ -753,6 +775,20 @@ test('a deploy that rolls back after a clean land posts the shipped line, then w
   assert.match(s.sent[0], /didn't go live:\n\n.*\nLog: \/logs\/peek-auras\.log\nLast lines of the log:\nbuild output\n/, 'the log tail once, not its lines twice');
   assert.equal(s.ticket.state, null, 'open for the minion to fix');
   assert.ok(!s.did.some((x) => x.startsWith('close')), s.did.join('\n'));
+});
+
+test('a failed app deploy after a stay_open ship with waiting_on names the after-ship steps still owed; without one it names none', async () => {
+  const failing = () => fakeDeploys(() => ({ state: 'rolled back', to: 'abc1234', said: ['Failed: Not healthy after 60s'] })).ops;
+  const s = setup('app-fail-waiting', { apps: ['peek-auras'], deployOps: failing() });
+  await s.land(APP_LAND, 0, { stayOpen: true, waitingOn: 'Cara trying the aura' });
+  await s.handoffs.poll();
+  assert.equal(s.sent.length, 1);
+  assert.match(s.sent[0], /the deploy after it didn't go live:/);
+  assert.match(s.sent[0], /waiting on: Cara trying the aura\. .*waiting_on again/);
+  const plain = setup('app-fail-stay', { apps: ['peek-auras'], deployOps: failing() });
+  await plain.land(APP_LAND, 0, { stayOpen: true });
+  await plain.handoffs.poll();
+  assert.doesNotMatch(plain.sent[0], /waiting/);
 });
 
 test('deployApps waits behind a running deploy, retries a refused start once, and fails a deploy of another commit', async () => {

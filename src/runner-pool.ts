@@ -62,7 +62,7 @@ export * from './pool-disk.ts';
 export * from './pool-place.ts';
 
 /** A job with no machine for POOL.stuckMs: the pool's reason, and `queuedAt`, when GitHub queued it. */
-export type StuckJob = { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string };
+export type StuckJob = { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string; whyAt: number };
 /** A reason with its numbers aside, so one whose room count only moves is the same reason. */
 const reasonKind = (why: string) => why.replace(/(?<![\w.-])\d+(\.\d+)?(?![\w-])/g, '#');
 
@@ -484,9 +484,9 @@ export class RunnerPool {
     for (const { job, why } of waiting) {
       const key = `${job.repo}#${job.id}`;
       if (now - Math.max(job.since, this.pendingAt.get(key) ?? 0) < POOL.stuckMs) continue;
-      // The words are kept until the reason changes, so the alert isn't re-sent each time a number moves.
+      // The words are kept for an hour unless the reason changes, so the alert isn't re-sent each time a number moves.
       const was = this.stuckJobs.get(key);
-      if (!was || reasonKind(was.why) !== reasonKind(why!)) this.stuckJobs.set(key, { repo: job.repo, scheme: job.scheme, job: job.name, run: job.run, queuedAt: job.since, why: why! });
+      if (!was || reasonKind(was.why) !== reasonKind(why!) || now - was.whyAt >= 3600_000) this.stuckJobs.set(key, { repo: job.repo, scheme: job.scheme, job: job.name, run: job.run, queuedAt: job.since, why: why!, whyAt: now });
     }
   }
 

@@ -341,7 +341,7 @@ function world({ delve = false } = {}) {
     },
     pool: ((p: { id: number }) => able.get(store.getProject(p.id)?.name ?? '') ?? null) as ((p: { id: number }) => string[] | null) | undefined,
     poolRefusals: ((p: { id: number }) => (refused.get(store.getProject(p.id)?.name ?? '') ?? []).map((machine) => ({ machine, why: 'this agent only adds, lists and removes runners' }))) as ((p: { id: number }) => { machine: string; why: string }[]) | undefined,
-    poolStuck: undefined as ((p: { id: number }) => { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string }[] | null) | undefined,
+    poolStuck: undefined as ((p: { id: number }) => { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string; whyAt: number }[] | null) | undefined,
     poolStranded: undefined as ((p: { id: number }) => { job: string; labels: string[] }[]) | undefined,
     poolOversize: undefined as ((p: { id: number }) => { job: string; size: number; line: number; machine: string; threads: number }[]) | undefined,
   };
@@ -2905,7 +2905,7 @@ test("main's run whose job was lost with its machine runs again, reads as queued
 
 test("#2956: a stuck pool job rings with the pool's reason, stays while the pool hasn't looked, and clears when it starts", async () => {
   const w = world();
-  let stuck: { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string }[] | null = [1, 2].map((run) => ({ repo: 'o/peek', scheme: w.peek.id, job: 'proof', run, queuedAt: NOW - 3 * HOUR, why: 'cara-desktop has no memory for this proof (10.8 GB short)' }));
+  let stuck: { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string; whyAt: number }[] | null = [1, 2].map((run) => ({ repo: 'o/peek', scheme: w.peek.id, job: 'proof', run, queuedAt: NOW - 3 * HOUR, why: 'cara-desktop has no memory for this proof (10.8 GB short)', whyAt: NOW }));
   w.deps.poolStuck = (p) => (p.id === w.peek.id ? stuck : []);
   const open = async () => {
     await w.health.tick(NOW);

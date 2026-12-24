@@ -1203,6 +1203,18 @@ test('#2956: a job with no machine for POOL.stuckMs is stuck, with the reason ke
   w.pool.pass(queued());
   const s = stuck()!.find((x) => x.job === 'job 12')!;
   assert.match(s.why, /cara-desktop is offline/);
+  // A number that moves leaves the words for an hour, then they are taken again.
+  w.desk.off = 'is offline since 2';
+  w.tick(POOL.pollMs);
+  w.pool.pass(queued());
+  w.desk.off = 'is offline since 3';
+  w.tick(POOL.pollMs);
+  w.pool.pass(queued());
+  const why = () => stuck()!.find((x) => x.job === 'job 12')!.why;
+  assert.match(why(), /since 2/);
+  w.tick(3600_000);
+  w.pool.pass(queued());
+  assert.match(why(), /since 3/);
   // A look that didn't read the repo keeps it.
   w.tick(POOL.pollMs);
   w.pool.pass({ jobs: [], runs: new Set(), known: new Set(), repos: new Set() });

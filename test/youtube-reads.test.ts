@@ -193,15 +193,16 @@ test("every address a PC's agent calls is served on the machines' own address", 
   const agents = router(agentRoutes);
   // The agents, and the runner's scripts they start on the PC.
   const files = [
-    ['../public/', /agent.*\.mjs$/],
+    ['../public/', /(agent|worker).*\.mjs$/],
     ['../tools/ci-runner/', /\.(ps1|sh|mjs)$/],
   ] as const;
   const called = new Set<string>();
   for (const [dir, is] of files) {
     const folder = new URL(dir, import.meta.url);
-    for (const name of readdirSync(folder).filter((f) => is.test(f))) for (const [path] of readFileSync(new URL(name, folder), 'utf8').matchAll(/\/api\/machines\/[a-z-]+(?:\/[a-z-]+)*|\/lend\/[a-z-]+/g)) called.add(path);
+    // A path ending where a ${…} goes on ("state/${…}", "turn-call${…}") is asked for with a part there.
+    for (const name of readdirSync(folder).filter((f) => is.test(f))) for (const [, path, more] of readFileSync(new URL(name, folder), 'utf8').matchAll(/(\/api\/machines\/[a-z-]+(?:\/[a-z-]+)*|\/lend\/[a-z-]+)(\/?\$\{)?/g)) called.add(more ? `${path}/x` : path);
   }
-  for (const known of ['/api/machines/youtube', '/api/machines/front', '/api/machines/runner-load', '/api/machines/runner-jit']) assert.ok(called.has(known), known);
+  for (const known of ['/api/machines/youtube', '/api/machines/front', '/api/machines/runner-load', '/api/machines/runner-jit', '/api/machines/state/script']) assert.ok(called.has(known), known);
   assert.deepEqual(
     [...called].filter((path) => !agents.knows(path)),
     [],

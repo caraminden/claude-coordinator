@@ -131,9 +131,10 @@ export async function main(args: string[], get: typeof fetch = fetch, tmp?: stri
   }
 }
 
-if (import.meta.main) {
-  const { code, out, err } = await main(process.argv.slice(2), fetch, process.env.TMPDIR);
-  if (out) process.stdout.write(`${out}\n`);
-  if (err) process.stderr.write(`${err}\n`);
-  process.exitCode = code;
-}
+// No top-level await: worker threads import this file through prompts.ts (test/worker-tla.test.ts).
+if (import.meta.main)
+  void main(process.argv.slice(2), fetch, process.env.TMPDIR).then(({ code, out, err }) => {
+    if (out) process.stdout.write(`${out}\n`);
+    if (err) process.stderr.write(`${err}\n`);
+    process.exitCode = code;
+  });

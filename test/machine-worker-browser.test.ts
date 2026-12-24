@@ -63,7 +63,7 @@ async function open(name: string) {
   );
 }
 /** What the worker's program posts, over and over until it says something else. */
-const says = { image: { state: 'ready', text: 'claude 2' }, github: false as boolean | null, signedIn: false as boolean | null, why: null as string | null, test: null as null | { id: string; done: boolean; lines: { key: string; state: string; text: string }[] } };
+const says = { image: { state: 'ready', text: 'claude 2' }, github: false as boolean | null, signedIn: false as boolean | null, why: null as string | null, test: null as null | { id: string; done: boolean; lines: { key: string; state: string; text: string }[] }, disk: { disk_gb: 12, full: false } as object };
 let asked: string | null = null;
 async function post(path: string, body: object) {
   const res = await fetch(srv.base + path, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Citadel-Worker': 'b' }, body: JSON.stringify(body) });
@@ -71,7 +71,7 @@ async function post(path: string, body: object) {
 }
 async function word() {
   await post('/api/machines/turns', { worker: { claude: '2.0.0', max: 3, signedIn: says.signedIn }, turns: [] });
-  asked = (await post('/api/machines/worker', { boot: 'b', installed: 1, host: 'MY-PC', wsl: true, caps: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, image: says.image, github: says.github, signin_why: says.why, disk_gb: 12, full: false, test: says.test })).test;
+  asked = (await post('/api/machines/worker', { boot: 'b', installed: 1, host: 'MY-PC', wsl: true, caps: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, image: says.image, github: says.github, signin_why: says.why, ...says.disk, test: says.test })).test;
 }
 
 test('switched on, the card shows the command at once, and it follows the caps as they are typed', { skip }, async () => {
@@ -177,6 +177,25 @@ test('the self-test runs from the row, line by line, and the row ends Ready; the
   await wait('the caps', `!!document.getElementById('worker-cap-${id}-threads')`);
   await page.eval(`(() => { const i = document.getElementById('worker-cap-${id}-threads'); i.value = '6'; i.dispatchEvent(new Event('input')); })()`);
   assert.match(await textOf('.worker-fold .worker-command pre'), /citadel-worker caps --workers 3 --threads 6 --memory 10 --disk 80/);
+});
+
+test("at its disk cap the card says Minion turns stopped and what fills the space, and a button's label stays on one line (#2924)", { skip }, async () => {
+  const block = () => page.eval<string>(`${row('my-pc')}.querySelector('.mcard-blocks')?.textContent ?? ''`);
+  assert.match(await block(), /Nothing here is blocking work/);
+  says.disk = { disk_gb: 81, full: true, disk_parts: { images: 13, caches: 1, minions: 63, other: 4 } };
+  await wait('the stop', `/Minion turns stopped/.test(${row('my-pc')}.textContent)`);
+  assert.doesNotMatch(await cardText(), /Nothing here is blocking work/);
+  const bar = await textOf('.worker-disk');
+  for (const [name, gb] of [
+    ['minion files', 63],
+    ['images', 13],
+  ])
+    assert.match(bar, new RegExp(`${name}[^]{0,3}${gb} GB`, 'i'));
+  // Cara's browser wrapped labels in boxes as wide as their text; a hair less room does the same here.
+  const lines = await page.eval<number>(`(() => { const b = ${row('my-pc')}.querySelector('.mcard-open'); b.style.width = b.getBoundingClientRect().width - 0.6 + 'px'; const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; })()`);
+  assert.equal(lines, 1);
+  says.disk = { disk_gb: 12, full: false };
+  await wait('it clearing', `!/Minion turns stopped/.test(${row('my-pc')}.textContent)`);
 });
 
 test("someone else's computer says why its Minion turns can't be switched on here: only its owner's turns run there", { skip }, async () => {

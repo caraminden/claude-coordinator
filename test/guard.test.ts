@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -141,6 +141,39 @@ for (const hookFile of ['.githooks/pre-push', 'kit/skills/scheme-setup/templates
     // Main on a later line of a multi-ref push still refuses.
     const multi = spawnSync('sh', [join(root, hookFile)], { encoding: 'utf8', input: `refs/heads/a ${sha} refs/heads/a ${sha}\nrefs/heads/b ${sha} refs/heads/main ${sha}\n` });
     assert.equal(multi.status, 1);
+  });
+
+  // git hands the hook the source as it was typed, so `HEAD^{/a b}` puts spaces in the first field (#2965).
+  test(`${hookFile} reads the pushed-to branch right when the source has spaces`, () => {
+    for (const source of ['HEAD^{/a b}', 'HEAD^{/a  b c }']) {
+      const to = (remote: string) => spawnSync('sh', [join(root, hookFile)], { encoding: 'utf8', input: `${source} ${sha} ${remote} ${sha}\n` }).status;
+      assert.equal(to('refs/heads/main'), 1, source);
+      assert.equal(to('refs/heads/master'), 1, source);
+      assert.equal(to('refs/heads/feature'), 0, source);
+    }
+  });
+
+  test(`${hookFile} stops a real git push of a source with spaces to main`, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pre-push-'));
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    const git = (...args: string[]) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', env });
+    try {
+      git('init', '-q', '-b', 'work');
+      git('init', '-q', '--bare', 'hub.git');
+      mkdirSync(join(dir, 'hooks'));
+      copyFileSync(join(root, hookFile), join(dir, 'hooks', 'pre-push'));
+      chmodSync(join(dir, 'hooks', 'pre-push'), 0o755);
+      git('config', 'core.hooksPath', join(dir, 'hooks'));
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'a b');
+      const refused = git('push', './hub.git', 'HEAD^{/a b}:refs/heads/main');
+      assert.notEqual(refused.status, 0);
+      assert.match(refused.stderr, /push to main refused/);
+      const ok = git('push', './hub.git', 'HEAD^{/a b}:refs/heads/feature');
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.equal(git('--git-dir=hub.git', 'for-each-ref', '--format=%(refname)').stdout, 'refs/heads/feature\n');
+    } finally {
+      rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+    }
   });
 }
 

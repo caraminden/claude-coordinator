@@ -4,7 +4,12 @@
 # Claude Code session starts in the repo). It refuses any push that would create, update
 # or delete main or master, whoever runs it, so main only changes through a pull request.
 # To turn it off in one clone: git config --unset core.hooksPath
-while read -r local_ref local_sha remote_ref remote_sha; do
+# "<local ref> <local sha> <remote ref> <remote sha>", read from the end: a source typed as HEAD^{/a b} has spaces.
+while read -r line; do
+  remote_sha=${line##* }
+  rest=${line% *}; remote_ref=${rest##* }
+  rest=${rest% *}; local_sha=${rest##* }
+  local_ref=${rest% *}
   case "$remote_ref" in
     refs/heads/main|refs/heads/master)
       echo "[guard] push to ${remote_ref#refs/heads/} refused: main only changes through a merged pull request. Push a feature branch and open a PR." >&2

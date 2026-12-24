@@ -1,7 +1,7 @@
 // Where a skill-loop run happens: a clone of the case with nothing later in reach, and a sandbox (bubblewrap) that holds
 // that clone, the kit under test and Claude's own config, and nothing else of the box. Inside, the paths are the same for
 // every version (WORK/repo, /kit), so a run can't tell which one it is.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { Case } from './run.ts';
@@ -139,12 +139,15 @@ export function claudeCommand(o: { model: string; effort: string; budget: number
 
 export type Tests = { ok: string[]; bad: string[] };
 /** Runs test files in `<box>/repo` with no network; each test's own name, passed or failed. A name in both counts as failed. */
-export function runTests(box: string, files: string[], only = ''): Tests {
+export async function runTests(box: string, files: string[], only = ''): Promise<Tests> {
   if (!files.length) return { ok: [], bad: [] };
-  const r = spawnSync('timeout', ['-k', '10', '300', 'bwrap', ...sandbox(box), realpathSync(process.execPath), '--test', '--test-reporter=tap', '--test-timeout=60000', ...(only ? [`--test-name-pattern=/${only}/`] : []), ...files], { encoding: 'utf8', env: cleanEnv(), maxBuffer: 256 << 20 });
+  // Awaited, so the other runs go on meanwhile. Red tests are an error here and their output is still wanted.
+  const text = await new Promise<string>((done) => {
+    execFile('timeout', ['-k', '10', '300', 'bwrap', ...sandbox(box), realpathSync(process.execPath), '--test', '--test-reporter=tap', '--test-timeout=60000', ...(only ? [`--test-name-pattern=/${only}/`] : []), ...files], { env: cleanEnv(), maxBuffer: 256 << 20 }, (_, stdout) => done(stdout));
+  });
   const ok = new Set<string>(),
     bad = new Set<string>();
-  for (const m of (r.stdout ?? '').matchAll(/^\s*(not )?ok \d+ - (.+?)( # (?:SKIP|TODO).*)?$/gm)) {
+  for (const m of text.matchAll(/^\s*(not )?ok \d+ - (.+?)( # (?:SKIP|TODO).*)?$/gm)) {
     if (m[3]) continue;
     // TAP escapes # and \ in a name.
     const name = m[2].replace(/\\([#\\])/g, '$1');

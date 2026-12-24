@@ -40,7 +40,14 @@ const HELP = `node tools/skill-loop/run.ts <command> --set <cases.json> [--out <
 
 --out defaults to $TMPDIR/skill-loop. The runs use this turn's own Claude login.`;
 
-/** A stream-json file's tool calls and its result line. A cut-off last line is skipped. */
+const joined = (had: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown> => {
+  const sum = (k: string) => Number(had[k] ?? 0) + Number(next[k] ?? 0);
+  return { ...next, result: `${had.result ?? ''}\n\n${next.result ?? ''}`.trim(), duration_ms: sum('duration_ms'), num_turns: sum('num_turns') };
+};
+/**
+ * A stream-json file's tool calls and its result. A cut-off last line is skipped. A run that ended its turn on a background
+ * command wakes and ends again: the words, minutes and turns of each end count together, the cost is a running total.
+ */
 export function readStream(text: string): { calls: Call[]; result: Record<string, unknown> | null } {
   const calls: Call[] = [];
   const byId = new Map<string, Call>();
@@ -53,7 +60,7 @@ export function readStream(text: string): { calls: Call[]; result: Record<string
     } catch {
       continue;
     }
-    if (m.type === 'result') result = m as Record<string, unknown>;
+    if (m.type === 'result') result = result ? joined(result, m as Record<string, unknown>) : (m as Record<string, unknown>);
     const parts = Array.isArray(m.message?.content) ? (m.message.content as Record<string, unknown>[]) : [];
     for (const p of parts) {
       if (m.type === 'assistant' && p.type === 'tool_use') {
@@ -115,11 +122,11 @@ export function checksOf(set: Set, c: Bug): { text: string; names: string[] } {
 
 const isCheck = (name: string) => /^(fix|keep): /.test(name);
 /** Runs a case's hidden checks on `<box>/repo` as it is. */
-function hidden(set: Set, c: Bug, box: string): Tests {
+async function hidden(set: Set, c: Bug, box: string): Promise<Tests> {
   const file = `test/hidden-checks${c.test.slice(c.test.lastIndexOf('.test.'))}`;
   writeFileSync(join(box, 'repo', file), `${git(REPO, 'show', `${c.fix}:${c.test}`)}\n${checksOf(set, c).text}`);
   // By the prefix, not each whole name: one run, and a looped test's names need no list.
-  const t = runTests(box, [file], '^(fix|keep): ');
+  const t = await runTests(box, [file], '^(fix|keep): ');
   rmSync(join(box, 'repo', file));
   return { ok: t.ok.filter(isCheck), bad: t.bad.filter(isCheck) };
 }
@@ -136,7 +143,7 @@ export const proofOf = (set: Set, c: Bug, out: string) =>
       .slice(0, 12)}.json`,
   );
 /** What a run is scored on: the hidden checks, and the old tests that pass before the fix and with it. Proves each check. Kept in --out. */
-export function baseline(set: Set, c: Bug, out: string): Baseline {
+export async function baseline(set: Set, c: Bug, out: string): Promise<Baseline> {
   const file = proofOf(set, c, out);
   const had = readJson<Baseline>(file);
   if (had) return had;
@@ -145,12 +152,12 @@ export function baseline(set: Set, c: Bug, out: string): Baseline {
   const box = join(out, 'boxes', `baseline-${c.id}`);
   const tree = (sha: string) => copyTree(clone(c, out, sha), join(box, 'repo'));
   tree(c.base);
-  const before = runTests(box, old),
-    red = hidden(set, c, box);
+  const before = await runTests(box, old),
+    red = await hidden(set, c, box);
   tree(c.fix);
-  const green = hidden(set, c, box);
+  const green = await hidden(set, c, box);
   putFiles(box, files, c.base);
-  const after = runTests(box, old);
+  const after = await runTests(box, old);
   rmSync(box, { recursive: true, force: true });
   if (green.bad.length || green.ok.length < checksOf(set, c).names.length) throw new Error(`${c.id}: with the real fix, ${green.bad.join('; ') || 'some checks never ran'}: a check it fails says nothing`);
   for (const n of green.ok) if (!(n.startsWith('fix: ') ? red.bad : red.ok).includes(n)) throw new Error(`${c.id}: "${n}" is ${n.startsWith('fix: ') ? 'not red' : 'red'} before the fix`);
@@ -167,7 +174,7 @@ export function verdictOf(b: Baseline, seen: Tests, old: Tests): Pick<Score, 'pa
   return { pass: !missed.length && !broke.length, quality: broke.length ? 0 : 1 - missed.length / b.checks.length, missed, broke };
 }
 
-function score(set: Set, c: Bug, box: string, out: string): Score {
+async function score(set: Set, c: Bug, box: string, out: string): Promise<Score> {
   const files = testFiles(c),
     old = runnable(files).filter(at(c, c.base));
   const repo = join(box, 'repo');
@@ -186,10 +193,10 @@ function score(set: Set, c: Bug, box: string, out: string): Score {
           .reduce((a, x) => a + (Number(x) || 0), 0),
       0,
     );
-  const b = baseline(set, c, out),
-    seen = hidden(set, c, box);
+  const b = await baseline(set, c, out),
+    seen = await hidden(set, c, box);
   putFiles(box, files, c.base);
-  return { ...verdictOf(b, seen, runTests(box, old)), of: b.checks.length, ownTest: /^\+\+\+ b\/test\//m.test(diff), lines };
+  return { ...verdictOf(b, seen, await runTests(box, old)), of: b.checks.length, ownTest: /^\+\+\+ b\/test\//m.test(diff), lines };
 }
 
 const JUDGE = `You judge one bug fix. You get the bug report, the fix that shipped for it, and the fix to judge. Judge what the fix does, not how it reads or how long it is, and don't reward being like the shipped one: another way to the same behaviour is as good.
@@ -327,7 +334,7 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
           .slice(-300)}`,
       );
     writeFileSync(join(box, 'reply.md'), String(result?.result ?? ''));
-    const meta: Meta = { cost, minutes: r.ms / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
+    const meta: Meta = { cost, minutes: Number(result?.duration_ms || r.ms) / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
     writeFileSync(join(box, 'meta.json'), JSON.stringify(meta));
   }
   if (t.c.fix === undefined) {
@@ -345,7 +352,7 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
       copyTree(clone(t.c, out), join(box, 'repo'));
       if (readFileSync(diff, 'utf8').trim()) git(join(box, 'repo'), 'apply', '--whitespace=nowarn', diff);
     }
-    writeFileSync(join(box, 'score.json'), JSON.stringify(score(set, t.c, box, out)));
+    writeFileSync(join(box, 'score.json'), JSON.stringify(await score(set, t.c, box, out)));
   }
   if (t.c.fix !== undefined && o.judge && !existsSync(join(box, 'judge.json'))) {
     const j = await judge(t.c, box, o.judge, spend);
@@ -473,7 +480,7 @@ async function main() {
         console.log(`${c.id}${c.held ? ' (held out)' : ''}: ${keyOf(set, c).length} statements in its key`);
         continue;
       }
-      const b = baseline(set, c, out);
+      const b = await baseline(set, c, out);
       console.log(`${c.id}${c.held ? ' (held out)' : ''}: ${b.checks.length} hidden checks hold (${b.checks.filter((n) => n.startsWith('fix: ')).length} red before the fix, all green with it); ${b.keep.length} other tests to keep`);
     }
   } else if (cmd === 'run') {
@@ -484,7 +491,7 @@ async function main() {
       return v;
     });
     if (!versions.length) throw new Error('run needs a --version <name>=<kit folder>');
-    for (const c of cases) c.fix === undefined ? keyOf(set, c) : baseline(set, c, out);
+    for (const c of cases) c.fix === undefined ? keyOf(set, c) : await baseline(set, c, out);
     const todo = order(cases, versions, Number(arg('--runs') ?? 3));
     let spent = 0,
       failed = 0;
@@ -506,7 +513,7 @@ async function main() {
     let spent = 0,
       failed = 0;
     for (const c of cases) {
-      if (c.fix !== undefined) baseline(set, c, out);
+      if (c.fix !== undefined) await baseline(set, c, out);
       for (const v of readdirSync(join(out, 'runs')).map((name) => ({ name, kit: '' })))
         for (const run of runsOf(out, v.name, c.id)) {
           rmSync(join(boxOf(out, { v, c, run }), 'score.json'), { force: true });

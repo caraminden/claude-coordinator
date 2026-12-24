@@ -38,6 +38,12 @@ test("a run's stream gives its calls with their output sizes and its result, a c
   assert.ok(opened(calls, 'bug-fixing') && !opened(calls, 'fixing'));
 });
 
+test('a run that ended, woke and ended again: its words, minutes and turns add up, its cost already does', () => {
+  const end = (result: string, duration_ms: number, total_cost_usd: number) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, duration_ms, total_cost_usd, num_turns: 2 });
+  const { result } = readStream([end('The answer.', 60_000, 0.4), end('The tests ended green.', 6_000, 0.5)].join('\n'));
+  assert.deepEqual([result?.result, result?.duration_ms, result?.total_cost_usd, result?.num_turns], ['The answer.\n\nThe tests ended green.', 66_000, 0.5, 4]);
+});
+
 test('quality is the share of hidden checks passed, and nothing when an old test broke', () => {
   const b = { checks: ['fix: a', 'fix: b', 'keep: c', 'keep: d'], keep: ['old'] };
   const old = { ok: ['old'], bad: [] };

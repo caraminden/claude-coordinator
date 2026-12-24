@@ -1010,6 +1010,45 @@ for (const restart of [false, true])
     }
   });
 
+test('stopping a sealed minion that waits out the limit leaves it sealed', async () => {
+  const heldFor = runner.heldFor;
+  try {
+    const id = await sealedAndLimited();
+    assert.equal(runner.stop(id), true);
+    assert.equal(runner.limitWait(id), null);
+    assert.deepEqual(row(id), SEAL);
+  } finally {
+    runner.heldFor = heldFor;
+    runner.personOf = undefined;
+  }
+});
+
+test("a note written on a seal after a failed turn is the one kept, not the seal's old one", async () => {
+  const heldFor = runner.heldFor;
+  try {
+    const id = minion();
+    store.updateTicket(id, SEAL);
+    runner.heldFor = (i) => (i === id ? 'its leader' : null);
+    const ran = async (result: string) => {
+      const before = turnsRun();
+      await turn(id, result);
+      await until('its turn', () => turnsRun() > before && !runner.isRunning(id));
+    };
+    await ran('Something broke');
+    assert.equal(row(id).state, 'parked');
+    assert.notEqual(row(id).note, SEAL.note, "the failure's note shows");
+    await ran('ok');
+    assert.deepEqual(row(id), SEAL, "the failure's own note is not kept");
+    await ran('Something broke');
+    store.updateTicket(id, { note: 'a new note' });
+    await ran('ok');
+    assert.deepEqual(row(id), { state: 'parked', note: 'a new note' });
+  } finally {
+    runner.heldFor = heldFor;
+    pushes.length = 0;
+  }
+});
+
 test('a seal outlasts any failed turn, and a minion let go while it waited is not sealed again', async () => {
   const heldFor = runner.heldFor;
   try {

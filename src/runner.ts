@@ -2482,7 +2482,10 @@ export class Runner {
         this.broadcastTicket(ticketId);
         return true;
       }
-      this.setFailNote(ticketId, { note: 'Usage limit: stopped, send a message to carry on' });
+      const seal = this.heldFor(ticketId) && this.store.getSetting<Seal>(sealKey(ticketId));
+      if (seal)
+        this.store.updateTicket(ticketId, seal); // as a stop during its turn
+      else this.setFailNote(ticketId, { note: 'Usage limit: stopped, send a message to carry on' });
       this.emit(ticketId, 'note', { text: "Stopped by user: it won't resume by itself." });
       this.broadcastTicket(ticketId);
       return true;
@@ -3227,7 +3230,7 @@ export class Runner {
       // sets another state or a person wrote to it (personWrote).
       // A limited minion's note is the server's, about the wait this turn ends; a complete one's says nothing is left (#547).
       // A minion sealed on start_after stays sealed through a turn that answers a message (#261).
-      // One already kept is from before a turn that failed or was cut off could change the row (#1452, #2941), so it stands.
+      // One already kept is from before a turn that failed or was cut off could change the row (#1452, #2941), so it stands, unless someone has written a new note on the seal since.
       // Any turn wakes an asleep minion (#1636; Cara picked "Anything that starts a turn", 2026-11-22): a card's answer, a message, a wake it asked for. A keepalive never gets here (its gate).
       if (this.store.getSetting(sleepKey(ticket.id))) {
         this.store.deleteSetting(sleepKey(ticket.id));
@@ -3237,7 +3240,7 @@ export class Runner {
       if (!resumed) this.statuses.delete(ticket.id);
       const sealed = !!this.heldFor(ticket.id);
       if (!sealed) this.store.deleteSetting(sealKey(ticket.id));
-      else if (!this.store.getSetting(sealKey(ticket.id))) this.store.setSetting(sealKey(ticket.id), { state: ticket.state, note: ticket.note } satisfies Seal);
+      else if (!this.store.getSetting(sealKey(ticket.id)) || (ticket.state === 'parked' && !carriesOn && ![NET_NOTE, KILL_NOTE, this.store.getSetting(failNoteKey(ticket.id))].includes(ticket.note))) this.store.setSetting(sealKey(ticket.id), { state: ticket.state, note: ticket.note } satisfies Seal);
       // A turn that only carries on a cut-off one wakes nobody: a seal set during that one stays (#1958), as it would at its end.
       // A handed-off land's outside is the server's (#962): LandHandoffs replaces it when the land ends. A lead's shift change (#2093) keeps its state.
       if (!sealed && ticket.state && ticket.state !== 'pending-deploy' && !(step && this.store.getCabal(ticket.id)) && !(ticket.state === 'parked' && carriesOn) && !(ticket.state === 'outside' && this.serverWork(ticket.id, true)))

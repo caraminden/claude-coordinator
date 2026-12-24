@@ -256,6 +256,38 @@ test("a ticked folder the agent no longer lists is unticked on its next report, 
   assert.deepEqual(report({ workspaces: [], config_read: true })!.workspaces, []);
 });
 
+test('a folder ticked while the MCP server is still being checked is checked next, with no word from the agent (#2944)', async () => {
+  const { relay, box, store } = world();
+  store.setMachineProjects(box.id, [store.createProject('scheme', null, null).id]);
+  const agent = stream();
+  relay.connectAgent(box, agent, { host: 'h', command: '', managed: true });
+  relay.setInfo(store.getMachine(box.id)!, { v: 2, found: [{ name: 'godot-ai' }], workspaces: [{ name: 'w', path: '/w', tasks: [] }] });
+  const settle = () => new Promise((r) => setImmediate(r));
+  const asked = (server: string, method: string) => agent.sent.filter((m) => m.server === server && m.message?.method === method);
+  const answer = async (server: string) => {
+    for (const [method, result] of [
+      ['initialize', {}],
+      ['tools/list', { tools: [{ name: 't' }] }],
+    ] as const) {
+      const m = asked(server, method).at(-1);
+      assert.ok(m, `${server} is asked ${method}`);
+      relay.fromAgent(box, m.session, { message: { jsonrpc: '2.0', id: m.message.id, result } });
+      await settle();
+    }
+  };
+  const status = () => relay.view(store.getMachine(box.id)!).status;
+
+  await settle();
+  relay.setLend(box.id, { server: 'godot-ai', workspaces: [] });
+  relay.setLend(box.id, { server: 'godot-ai', workspaces: ['w'] });
+  assert.equal(asked('ws', 'initialize').length, 0, 'one check at a time');
+  await answer('mcp');
+  assert.equal(status(), 'checking');
+  await answer('ws');
+  assert.equal(status(), 'ready');
+  assert.deepEqual([asked('mcp', 'initialize').length, asked('ws', 'initialize').length], [1, 1], 'each is started once');
+});
+
 test('the GPU jobs switch (#1175): off, run-gpu is refused before it reaches the machine and a running one is stopped', async () => {
   const { relay, box, store } = world();
   const scheme = store.createProject('scheme', null, null); // id 1, the session's: its GPU jobs role lends it run-gpu (M1)

@@ -486,6 +486,8 @@ export class MachineRelay {
   private wake: ((ticketId: number, text: string) => void) | null = null;
   /** Checks running now, by machine: one at a time each (#437). */
   private checks = new Map<number, Promise<CheckResult[]>>();
+  /** Machines asked about by checkIfDue while a check ran (a folder ticked, a report): looked at again when it ends. */
+  private lookAgain = new Set<number>();
   private store: Store;
   private onChange: () => void;
   private startedAt = Date.now();
@@ -1179,7 +1181,8 @@ export class MachineRelay {
   checkIfDue(machineId: number) {
     const machine = this.store.getMachine(machineId);
     const agent = this.agents.get(machineId);
-    if (!machine || !agent || this.checks.has(machineId)) return;
+    if (!machine || !agent) return;
+    if (this.checks.has(machineId)) return void this.lookAgain.add(machineId);
     const check = storedCheck(machine);
     const offers = this.online().find((m) => m.id === machineId)?.servers ?? [];
     const stale = !check || Date.now() - check.at >= CHECK_EVERY_MS - 60_000 || (check.at < agent.since && check.results.some((r) => !r.ok));
@@ -1289,6 +1292,7 @@ export class MachineRelay {
     if (running) return running;
     const run = this.runCheck(machineId, timeoutMs, only).finally(() => {
       this.checks.delete(machineId);
+      if (this.lookAgain.delete(machineId)) this.checkIfDue(machineId);
       this.onChange();
     });
     this.checks.set(machineId, run);
@@ -1304,11 +1308,8 @@ export class MachineRelay {
     const was = ticked();
     let results: CheckResult[] = [];
     for (const server of servers) results.push(await this.checkServer(machineId, { check: machineId }, server, "Citadel's check", timeoutMs));
-    // Another MCP server was ticked meanwhile (#439): this result is the old one's, so the new one is checked next.
-    if (ticked() !== was) {
-      results = results.filter((r) => r.server !== 'mcp');
-      setImmediate(() => this.checkIfDue(machineId));
-    }
+    // Another MCP server was ticked meanwhile (#439): this result is the old one's, and the tick had the new one checked next (lookAgain).
+    if (ticked() !== was) results = results.filter((r) => r.server !== 'mcp');
     // A reconnect mid-check is a new agent, and an offline one wasn't tested: keep the last real check.
     if (agent && this.agents.get(machineId) === agent && results.length) {
       const last = only && this.lastCheck(machineId);

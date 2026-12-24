@@ -133,7 +133,7 @@ const BEAT_LATE_MS = 45_000;
 const CHECK_MS = 30_000;
 
 /** One server's check (#307): whether MCP initialize and tools/list came back, and what it lists. */
-export type CheckResult = { server: MachineServer; ok: boolean; tools: string[]; error: string | null; ms: number };
+export type CheckResult = { server: MachineServer; ok: boolean; tools: string[]; error: string | null; ms: number /** When, as kept: a check of only some servers keeps the last one's time. */; at?: number };
 /**
  * A machine's last check as machines.last_check keeps it (#437). `runners` (with the host and OS a runner agent reported) is
  * what releases before Build 10 H6 wrote for a CI runner host's row: nothing reads it now, as every row is one PC's.
@@ -1185,7 +1185,7 @@ export class MachineRelay {
     if (this.checks.has(machineId)) return void this.lookAgain.add(machineId);
     const check = storedCheck(machine);
     const offers = this.online().find((m) => m.id === machineId)?.servers ?? [];
-    const stale = !check || Date.now() - check.at >= CHECK_EVERY_MS - 60_000 || (check.at < agent.since && check.results.some((r) => !r.ok));
+    const stale = !check || Date.now() - check.at >= CHECK_EVERY_MS - 60_000 || check.results.some((r) => !r.ok && (r.at ?? check.at) < agent.since);
     const missing = offers.filter((s) => !check?.results.some((r) => r.server === s));
     if (stale || missing.length) this.check(machineId, CHECK_MS, stale ? undefined : missing).catch(() => {});
   }
@@ -1314,7 +1314,7 @@ export class MachineRelay {
     if (agent && this.agents.get(machineId) === agent && results.length) {
       const last = only && this.lastCheck(machineId);
       const kept = last ? last.results.filter((r) => !servers.includes(r.server)) : [];
-      this.store.updateMachine(machineId, { last_check: JSON.stringify({ at: last ? last.at : Date.now(), results: [...kept, ...results] }) });
+      this.store.updateMachine(machineId, { last_check: JSON.stringify({ at: last ? last.at : Date.now(), results: [...kept, ...results.map((r) => ({ ...r, at: Date.now() }))] }) });
     }
     return results;
   }

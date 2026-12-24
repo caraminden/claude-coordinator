@@ -405,6 +405,7 @@ export const SCHEMA_HISTORY = [
   [147, "schedules.over_card, held_at; schedule_runs.takes: an audit waits for its last card's answer, and a run over it takes that card in (#2842)"],
   [148, "scheduled runs' own pins taken off once, the old rows in settings.pins_before_2845 (#2845)"],
   [149, 'projects.small_bugs: whether a small low-risk bug starts without a card, per scheme (#2861)'],
+  [150, 'ship_unfixed_takes: the owner or the no each ship\'s "Not fixed" part got (#2926)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

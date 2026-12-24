@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { ScheduledRuns } from '../src/schedules.ts';
 import { parseLearned, queueLesson } from '../src/ship-lessons.ts';
+import { shipUnfixed, unfixedOf } from '../src/ship-unfixed.ts';
 import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { git } from './git.ts';
 import { json } from './typed.ts';
@@ -126,6 +127,59 @@ test('the weekly run skips free with fewer than two open lines or none new since
   await runs.runDue();
   assert.equal(made.length, 1, 'nothing new since that run');
   assert.match(store.schedules.get(s.id)!.last_skip!, /no new ship lessons since/);
+
+  // #2926: a ship that left a fault since that run is work for it on its own; one that left nothing isn't.
+  const ship = store.createTicket({ project_id: p.id, title: 'Ships', permission_mode: 'default', created_by: 'Cara' });
+  store.addEvent(ship.id, 'note', { text: 'Shipped abc "#1: x": X. Risk low: Text. Not fixed: nothing. Live now.' });
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 1);
+  store.addEvent(ship.id, 'note', { text: 'Shipped abd "#1: y": Y. Risk low: Text. Not fixed: a double add. Live now.' });
+  due();
+  await runs.runDue();
+  assert.equal(made.length, 2);
+});
+
+// #2926. The wordings are from real ship notes.
+test('unfixedOf reads the faults a ship left out of its note, and nothing where it left none', () => {
+  const of = (reason: string, tail = ' Live now.') => unfixedOf(`Shipped 2cae690f "#1: a. Risk b": Does a thing. Risk medium: ${reason}.${tail}`);
+  assert.equal(of('Server logic. Not fixed: a restart resets the count, as on main; Stop twice adds a note'), 'Not fixed: a restart resets the count, as on main; Stop twice adds a note');
+  assert.equal(of('Text. Left: 3 empty-box nits', ' Shipped. Deployed peek-auras at 6998, healthy.'), 'Left: 3 empty-box nits');
+  assert.equal(of('Text. Not fixed (older): a late save. It loses a time', ' Go: Cara, 3:05 PM PST. Waiting for the restart.'), 'Not fixed (older): a late save. It loses a time');
+  assert.equal(of('Test only. The setup flake (cause unknown) left unfixed'), 'The setup flake (cause unknown) left unfixed');
+  assert.equal(of('Not fixed: nothing. Left: a phone offline for two days'), 'Left: a phone offline for two days');
+  assert.equal(of('Text. A', ' The ship script formatted 2 of its files in a commit of its own (ab). Live now.'), null);
+  for (const none of ['Text. Not fixed: nothing', 'Text; nothing left unfixed', 'Points fixed, none left unfixed', 'Moves the left edge']) assert.equal(of(none), null, none);
+  assert.equal(unfixedOf('Ready. Not fixed: a thing'), null, 'only a ship note counts');
+});
+
+test('the unfixed list is per scheme, newest first, with the minion and date; a marked ship stops coming back', async () => {
+  const store = newStore();
+  const [a, b] = ['A', 'B'].map((n) => store.createProject(n, null));
+  const mk = (project_id: number) => store.createTicket({ project_id, title: 't', permission_mode: 'default', created_by: 'Cara' });
+  const [one, two, other] = [mk(a.id), mk(a.id), mk(b.id)];
+  const note = (id: number, left: string, verb = 'Shipped x') => store.addEvent(id, 'note', { text: `${verb} "#1": S. Risk low: R. Not fixed: ${left}. Live now.` });
+  note(one.id, 'first');
+  note(two.id, 'second', 'Merged into build/7');
+  note(two.id, 'nothing');
+  note(other.id, 'theirs');
+  const chat = store.addEvent(one.id, 'note', { text: 'Not fixed: only said in chat' });
+  const { total, lessons } = await shipUnfixed(store, a.id);
+  assert.equal(total, 2);
+  assert.deepEqual(
+    lessons.map((l) => [l.number, l.lines]),
+    [
+      [two.number, 'Not fixed: second'],
+      [one.number, 'Not fixed: first'],
+    ],
+  );
+  assert.ok(Math.abs(lessons[0].at - Date.now()) < 60_000);
+  const [theirs] = (await shipUnfixed(store, b.id)).lessons;
+  assert.deepEqual(store.takeUnfixed(a.id, [lessons[0].id, theirs.id, chat.id], 'owner: #9'), [lessons[0].id], "not another scheme's, nor a note that is no ship");
+  assert.deepEqual(store.takeUnfixed(a.id, [lessons[0].id], 'no: again'), [], 'marked once');
+  assert.equal((await shipUnfixed(store, a.id)).total, 1);
+  assert.equal((await shipUnfixed(store, a.id, { taken: true })).lessons[0].taken_note, 'owner: #9');
+  assert.equal((await shipUnfixed(store, b.id)).total, 1);
 });
 
 // The Done when: a ship adds its lines to the queue with no extra turn. A real server, a scheme other than Citadel,
@@ -152,7 +206,7 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     store.setTicketDir(failed.id, cwd, null);
     addReview(store, failed.id);
     const call = (id: number, path: string, body?: object) => fetch(`${srv.base}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${agentToken(srv.data, id)}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-    const body = { summary: 'Fx', risk: 'low', risk_reason: 'r', learned: 'fx builds only on Windows\nthe shader cache lives in target/fx' };
+    const body = { summary: 'Fx', risk: 'low', risk_reason: 'r. Not fixed: fx flickers on resize', learned: 'fx builds only on Windows\nthe shader cache lives in target/fx' };
     assert.equal((await call(failed.id, `/api/tickets/${failed.id}/land/handoff`, body)).status, 202);
     await until('the failed land is reported', () => store.getTicket(failed.id)!.state === null, 20_000);
     assert.equal(store.lessons.stats(project.id, 0).ships, 0, 'a failed land queues nothing');
@@ -184,6 +238,16 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     const took = await json<{ taken: number[] }>(await call(pr.id, `/api/projects/${project.id}/ship-lessons/take`, { ids: [read.lessons[0].id], note: 'proposed: docs/build.md' }));
     assert.deepEqual(took.taken, [read.lessons[0].id]);
     assert.equal((await call(pr.id, `/api/projects/${project.id}/ship-lessons/take`, { ids: [], note: 'x' })).status, 400);
+
+    // #2926: the fault that ship named is on the scheme's unfixed list, and marking it goes through the same route.
+    const left = async () => json<{ total: number; lessons: { id: number; number: number; lines: string }[] }>(await call(pr.id, `/api/projects/${project.id}/ship-lessons?unfixed=1`));
+    const { lessons: faults } = await left();
+    assert.deepEqual(
+      faults.map((f) => [f.number, f.lines]),
+      [[row.number, 'Not fixed: fx flickers on resize']],
+    );
+    assert.deepEqual((await json<{ taken: number[] }>(await call(pr.id, `/api/projects/${project.id}/ship-lessons/take`, { ids: [faults[0].id], note: 'no: cosmetic', unfixed: true }))).taken, [faults[0].id]);
+    assert.equal((await left()).total, 0);
   } finally {
     await srv.stop();
   }

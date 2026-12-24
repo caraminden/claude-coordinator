@@ -250,9 +250,10 @@ export interface ShipLesson {
   number?: number | null;
   at: number;
   taken_at?: number | null;
-  taken_note?: string;
+  taken_note?: string | null;
   lines: string;
-  files: string[];
+  /** Not on an unfixed row. */
+  files?: string[];
 }
 
 /** A Claude event's data, as the stream-json line sends it. */

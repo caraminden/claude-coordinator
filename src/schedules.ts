@@ -19,6 +19,7 @@ import { inLine } from './turn-line.ts';
 import { readOff } from './off-thread-reads.ts';
 import { thrown } from './thrown.ts';
 import { cardHeld } from './card-wait.ts';
+import { shipUnfixed } from './ship-unfixed.ts';
 import { findingsCard, holdingCards, oldCardsBrief, waitLine } from './schedule-cards.ts';
 
 /** What an activity trigger counts (#1798): ships to main, or minions made. */
@@ -976,11 +977,11 @@ export class ScheduledRuns {
         return triggered ? undefined : store.schedules.ran(s.id, { skip }, now);
       }
     }
-    // Ship lessons (#1119) skips, as free, a stretch with no new lines or too few open ones to repeat.
+    // Ship lessons (#1119) skips, as free, a stretch with no new lines or too few open ones to repeat, and no ship that left a fault (#2926).
     if (s.template === 'ship-lessons') {
       const newest = store.lessons.newestOpen(s.project_id);
       const open = store.lessons.list(s.project_id, { limit: 2 }, now).length;
-      if (!newest || newest <= store.schedules.since(s) || open < 2) {
+      if ((!newest || newest <= store.schedules.since(s) || open < 2) && !(await shipUnfixed(store, s.project_id, { since: store.schedules.since(s) }, now)).total) {
         const skip = `Skipped ${pacific(now)}: ${open < 2 ? `${open} open ship lesson${open === 1 ? '' : 's'}, too few to repeat` : `no new ship lessons since ${pacific(store.schedules.since(s))}`}`;
         console.log(`Schedule ${s.id} "${s.name}": ${skip}`);
         return triggered ? undefined : store.schedules.ran(s.id, { skip }, now);

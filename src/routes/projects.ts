@@ -56,6 +56,7 @@ import { relayFile } from '../taskmaster-files.ts';
 import { mergedAfter, mergedPage } from '../history.ts';
 import { iconHeaders, iconVersion, readIcon } from '../scheme-icon.ts';
 import { addArchitectureCheck, addMemoryCurator } from '../standard-audits.ts';
+import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
 import { spokenText } from '../memory.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
@@ -1474,9 +1475,11 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/projects/:project/ship-lessons',
     who: ['person', 'taskmaster', 'minion'],
-    handler: ({ res, url, app, project }) => {
+    async handler({ res, url, app, project }) {
       const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 60, 1), 365);
       const since = Date.now() - days * 86_400_000;
+      // unfixed (#2926): the faults ships named and left, in the same shape.
+      if (url.searchParams.get('unfixed') === '1') return json(res, 200, { days, ...(await shipUnfixed(app.store, project.id, { since, taken: url.searchParams.get('taken') === '1' })) });
       const week = app.store.lessons.stats(project.id, Date.now() - 7 * 86_400_000);
       return json(res, 200, { days, lessons: app.store.lessons.list(project.id, { since, taken: url.searchParams.get('taken') === '1' }), week, window: app.store.lessons.stats(project.id, since) });
     },
@@ -1489,7 +1492,7 @@ export const projectRoutes: Route[] = [
       const body = await readJson(req);
       if (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 200 || !body.ids.every((n: unknown) => Number.isInteger(n) && (n as number) > 0)) throw new HttpError(400, 'ids is a list of 1 to 200 lesson ids');
       const note = str(body.note, 'Note', 300);
-      return json(res, 200, { taken: app.store.lessons.take(project.id, body.ids, note) });
+      return json(res, 200, { taken: body.unfixed === true ? app.store.takeUnfixed(project.id, body.ids, note) : app.store.lessons.take(project.id, body.ids, note) });
     },
   },
   {

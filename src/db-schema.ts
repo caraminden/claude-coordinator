@@ -1116,4 +1116,11 @@ CREATE TABLE IF NOT EXISTS safeguard_hits (
   to_model TEXT
 );
 CREATE INDEX IF NOT EXISTS safeguard_hits_scheme ON safeguard_hits(project_id, at);
+-- Ships whose "Not fixed" part got its owner or its no (src/ship-unfixed.ts, #2926); event_id is the ship note, where the text stays.
+CREATE TABLE IF NOT EXISTS ship_unfixed_takes (
+  event_id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  note TEXT NOT NULL
+);
 `;

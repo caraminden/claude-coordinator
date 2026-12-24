@@ -144,6 +144,7 @@ export const VALUE_WRITES = [
   'setAppRequestProgress',
   'claimAppRequest',
   'endAppRequest',
+  'takeUnfixed',
   'linkMachineVm',
   'ensureCabal',
   'addCabalRow',

@@ -245,14 +245,15 @@ const LAND_PROPS = {
 export const SHIP_LESSONS = {
   name: 'ship_lessons',
   description:
-    "Read this scheme's ship lessons queue: the up-to-three lines each minion wrote at ship about what its brief or the docs didn't tell it, with its #N and the files it touched, newest first, plus how many ships wrote lines this week. Lines a proposal already took are left out unless taken is true. To mark lines handled (turned into a proposed edit, or dropped), pass take with their ids and note saying what became of them: taken lines stop coming back. The weekly Ship lessons schedule reads it; so can a Taskmaster or the memory curator.",
+    'Read this scheme\'s ship lessons queue: the up-to-three lines each minion wrote at ship about what its brief or the docs didn\'t tell it, with its #N and the files it touched, newest first, plus how many ships wrote lines this week. Lines a proposal already took are left out unless taken is true. To mark lines handled (turned into a proposed edit, or dropped), pass take with their ids and note saying what became of them: taken lines stop coming back. With unfixed: true it reads and marks the scheme\'s other list instead: the "Not fixed" and "Left" part of each ship\'s risk_reason, at most 200, so a fault a ship named gets an owner or a no. The weekly Ship lessons schedule reads both; so can a Taskmaster or the memory curator.',
   inputSchema: {
     type: 'object',
     properties: {
       days: { type: 'integer', minimum: 1, maximum: 365, description: 'How far back to read, in days (default 60)' },
       taken: { type: 'boolean', description: 'true: include lines already taken, with what became of them' },
-      take: { type: 'array', items: { type: 'integer' }, maxItems: 200, description: 'Lesson ids to mark taken' },
-      note: { type: 'string', maxLength: 300, description: 'With take: what became of them, e.g. "proposed: handoffs/handoff-x.md" or "dropped: one-off"' },
+      unfixed: { type: 'boolean', description: 'true: the faults ships named and did not fix, not the lessons; pass it with take too' },
+      take: { type: 'array', items: { type: 'integer' }, maxItems: 200, description: 'Lesson (or, with unfixed, ship) ids to mark taken' },
+      note: { type: 'string', maxLength: 300, description: 'With take: what became of them, e.g. "proposed: handoffs/handoff-x.md" or "dropped: one-off"; with unfixed, "owner: #N" or "no: <why>"' },
     },
   },
 };
@@ -326,7 +327,7 @@ export const HAND_OFF_LAND = () => ({
       summary: { type: 'string', maxLength: 300, description: 'What ships, in one line' },
       learned: { type: 'string', maxLength: 1000, description: 'Always pass it: up to three lines on what your brief or docs missed or fought you; "nothing" is fine' },
       risk: { type: 'string', enum: ['low', 'medium', 'high'], description: "The self-review's label; left out: high, needs go" },
-      risk_reason: { type: 'string', maxLength: 300, description: 'Why, plus what you chose not to fix' },
+      risk_reason: { type: 'string', maxLength: 300, description: 'Why, then "Not fixed: <faults left>"' },
       risk_kind: { type: 'string', enum: Object.keys(RISK_KINDS), description: 'When high' },
       go: { type: 'string', maxLength: 200, description: 'At or above your go threshold, or with no risk: who gave the go and when, e.g. "Cara, 3:05 PM PST"' },
       fix_proof: { type: 'object', description: "A proven bug fix's proof, instead of go: {test, red_on, red_output, review} (self-review)" },
@@ -365,18 +366,21 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
     case 'ship_lessons': {
       if (args.take !== undefined) {
         if (typeof args.note !== 'string' || !args.note.trim()) throw new Error('take goes with note: what became of these lines');
-        const { taken } = await call<{ taken: number[] }>('POST', `/api/projects/${C().PROJECT}/ship-lessons/take`, { ids: args.take, note: args.note });
+        const { taken } = await call<{ taken: number[] }>('POST', `/api/projects/${C().PROJECT}/ship-lessons/take`, { ids: args.take, note: args.note, unfixed: args.unfixed === true });
         return `Marked ${taken.length} taken${taken.length ? `: #${taken.join(', #')}` : ''}${taken.length < (args.take as unknown[]).length ? " (the rest were already taken or not this scheme's)" : ''}.`;
       }
-      const q = new URLSearchParams({ ...(args.days ? { days: String(args.days) } : {}), ...(args.taken ? { taken: '1' } : {}) });
-      const r = await call<{ week: { ships: number; withLines: number }; window: { ships: number; withLines: number }; days: number; lessons: ShipLesson[] }>('GET', `/api/projects/${C().PROJECT}/ship-lessons?${q}`);
-      const head = `This week: ${r.week.ships} ship${r.week.ships === 1 ? '' : 's'} answered, ${r.week.withLines} with lines. Last ${r.days} days: ${r.window.ships} answered, ${r.window.withLines} with lines.`;
+      const q = new URLSearchParams({ ...(args.days ? { days: String(args.days) } : {}), ...(args.taken ? { taken: '1' } : {}), ...(args.unfixed === true ? { unfixed: '1' } : {}) });
+      const r = await call<{ total?: number; week: { ships: number; withLines: number }; window: { ships: number; withLines: number }; days: number; lessons: ShipLesson[] }>('GET', `/api/projects/${C().PROJECT}/ship-lessons?${q}`);
+      const head =
+        args.unfixed === true
+          ? `Ships of the last ${r.days} days that left something unfixed${args.taken ? '' : ', no owner or no yet'}: ${r.total}${r.total! > r.lessons.length ? `; the newest ${r.lessons.length} are below, so mark these and read again for the rest` : ''}.`
+          : `This week: ${r.week.ships} ship${r.week.ships === 1 ? '' : 's'} answered, ${r.week.withLines} with lines. Last ${r.days} days: ${r.window.ships} answered, ${r.window.withLines} with lines.`;
       const rows = r.lessons.map(
         (l) =>
-          `lesson ${l.id} · #${l.number ?? '?'} · ${pacificDay(l.at)}${l.taken_at ? ` · taken: ${l.taken_note}` : ''}\n${l.lines
+          `${args.unfixed === true ? 'ship' : 'lesson'} ${l.id} · #${l.number ?? '?'} · ${pacificDay(l.at)}${l.taken_at ? ` · taken: ${l.taken_note}` : ''}\n${l.lines
             .split('\n')
             .map((x: string) => `  - ${x}`)
-            .join('\n')}${l.files.length ? `\n  files: ${l.files.join(', ')}` : ''}`,
+            .join('\n')}${l.files?.length ? `\n  files: ${l.files.join(', ')}` : ''}`,
       );
       return [head, ...(rows.length ? rows : [`No ${args.taken ? '' : 'open '}lines in that window.`])].join('\n');
     }

@@ -55,13 +55,27 @@ export const releaseQueries = {
       .all(...(ids ?? [this.eventIdAt(since), Number.MAX_SAFE_INTEGER])) as ReturnType<Store['shippedNotes']>;
   },
 
-  /** Every ship note ("Shipped …", "Merged …") posted at or after `since`, with its scheme (#1196): ship-risk's input. */
-  shipNotesSince(this: Store, since: number): { project_id: number; created_at: number; text: string }[] {
+  /** Every ship note ("Shipped …", "Merged …") posted at or after `since`, with its scheme and minion (#1196): the input of ship-risk and ship-unfixed. */
+  shipNotesSince(this: Store, since: number): { id: number; project_id: number; number: number | null; created_at: number; text: string }[] {
     const rows = this.db
-      .prepare(`SELECT t.project_id, e.created_at, e.data FROM events e JOIN tickets t ON t.id = e.ticket_id
+      .prepare(`SELECT e.id, t.project_id, t.number, e.created_at, e.data FROM events e JOIN tickets t ON t.id = e.ticket_id
       WHERE e.id >= ? AND e.created_at >= ? AND e.kind = 'note' AND (e.data LIKE '{"text":"Shipped %' OR e.data LIKE '{"text":"Merged %') ORDER BY e.id`)
-      .all(this.eventIdAt(since), since) as { project_id: number; created_at: number; data: string }[];
-    return rows.map((r) => ({ project_id: Number(r.project_id), created_at: Number(r.created_at), text: String(JSON.parse(r.data).text ?? '') }));
+      .all(this.eventIdAt(since), since) as { id: number; project_id: number; number: number | null; created_at: number; data: string }[];
+    return rows.map((r) => ({ id: Number(r.id), number: r.number, project_id: Number(r.project_id), created_at: Number(r.created_at), text: String(JSON.parse(r.data).text ?? '') }));
+  },
+
+  /** A scheme's handled "Not fixed" ships (src/ship-unfixed.ts, #2926), by their note's event id. */
+  unfixedTakes(this: Store, projectId: number): Map<number, { at: number; note: string }> {
+    const rows = this.db.prepare('SELECT event_id, at, note FROM ship_unfixed_takes WHERE project_id = ?').all(projectId) as { event_id: number; at: number; note: string }[];
+    return new Map(rows.map((r) => [r.event_id, { at: r.at, note: r.note }]));
+  },
+
+  /** Mark this scheme's ship notes `ids` handled, with their owner or the no. Ids that aren't its ship notes, or already marked, are skipped. Returns the ids marked. */
+  takeUnfixed(this: Store, projectId: number, ids: number[], note: string, now = Date.now()): number[] {
+    const mark = this.db.prepare(`INSERT OR IGNORE INTO ship_unfixed_takes (event_id, project_id, at, note)
+      SELECT e.id, t.project_id, ?, ? FROM events e JOIN tickets t ON t.id = e.ticket_id
+      WHERE e.id = ? AND t.project_id = ? AND e.kind = 'note' AND (e.data LIKE '{"text":"Shipped %' OR e.data LIKE '{"text":"Merged %')`);
+    return [...new Set(ids)].filter((id) => Number(mark.run(now, note, id, projectId).changes));
   },
 
   /**

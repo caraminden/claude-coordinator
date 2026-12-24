@@ -189,7 +189,7 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/mcp.ts` | The MCP server: each role's tool lists in order, who may call what, and the tools no family file holds yet; a tool's definition and handler live together in its `src/mcp-<family>.ts` |
 | `src/mcp-call.ts` | What every family of MCP tools shares: the turn's settings, the API call, minion number lookups, shared field text |
 | `src/mcp-apps.ts` | MCP tools for apps and contraptions: definitions and handlers (make_app, deploys, releases, app reads and turns) |
-| `src/mcp-ship.ts` | MCP tools for shipping and CI: definitions and handlers (hand_off_land, wakes, the ship line, runners, CI files, ship lessons) |
+| `src/mcp-ship.ts` | MCP tools for shipping and CI: definitions and handlers (hand_off_land, wakes, the ship line, runners, CI files, ship lessons and unfixed faults) |
 | `src/mcp-cards.ts` | MCP tools that put a card in front of a person: definitions and handlers (questions, steps, plans, proposals, approvals) |
 | `src/step-card.ts`, `src/routes/steps.ts`, `public/steps-card.js` | The steps card (`ask_steps`): a test a person does by hand, one step open at a time; its rules and words, its two routes, and the card on the page |
 | `src/mcp-scheme.ts` | MCP tools for a scheme's settings, instructions, properties, schedules and review set: definitions and handlers |

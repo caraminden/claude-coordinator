@@ -147,6 +147,8 @@ test('a failed restart reported to each minion in it lets through the one whose 
 test('a rolled-back app holds until its fix is live', () => {
   const { h, id, store } = holds();
   const green = new LastGreen(store);
+  green.pin(id + 1, 'app:web', { sha: 'b'.repeat(40), from: 'c'.repeat(40) } as Parameters<LastGreen['pin']>[2]);
+  assert.equal(h.check(id), null, "another scheme's rolled-back app holds nothing here");
   green.pin(id, 'app:web', { sha: 'b'.repeat(40), from: 'c'.repeat(40) } as Parameters<LastGreen['pin']>[2]);
   assert.equal(h.check(id)?.why, 'web was rolled back');
   green.unpin(id, 'app:web');
@@ -168,6 +170,8 @@ test('here, a confirmed rise holds until the readings are down and the newest de
   assert.equal(h.check(id)?.why, 'server errors went up after a deploy');
   at.worse = [];
   assert.equal(h.check(id), null);
+  at.worse = ['server errors'];
+  assert.equal(h.check(id), null, 'a rise that ended is forgotten: the same readings later start no hold');
 });
 
 test('here, a red that goes green still waits for the newest deploy to run clean', () => {
@@ -327,6 +331,53 @@ test('the kinds Cara named always ask, one with no kind asks, and here a listed 
   assert.match((await elsewhere())!, /git couldn't read/, 'no main branch to compare with');
   store.deleteSetting(`last-green:${id}`);
   assert.match((await why('other'))!, /no passing test run on main/);
+});
+
+/** A minion's branch off a main holding these files, in a scheme with a green on record. `own`: this server runs its code. */
+function branched(files: Record<string, string>) {
+  const s = holds(true);
+  const cwd = join(root, `branch-${dbs}`);
+  git(root, 'init', '-q', '-b', 'main', cwd);
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), text);
+  }
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'init');
+  git(cwd, 'checkout', '-q', '-b', 'ticket/1-m');
+  const t = s.store.createTicket({ project_id: s.id, title: 'M', permission_mode: 'default', created_by: 'Cara' });
+  s.store.setTicketDir(t.id, cwd, 'ticket/1-m');
+  const commit = () => {
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-qm', 'change');
+  };
+  const why = (shipHolds = s.h) => asksAnyway(stand<App>({ store: s.store, shipHolds }), s.store.getTicket(t.id)!, 'other');
+  return { cwd, commit, why };
+}
+const LISTED = '- **High risk by file (self-review):** auth (`src/auth.ts`).\n';
+
+test('renaming a listed file away still asks', async () => {
+  const { cwd, commit, why } = branched({ 'CLAUDE.md': LISTED, 'src/auth.ts': 'export const auth = 1;\n' });
+  renameSync(join(cwd, 'src', 'auth.ts'), join(cwd, 'src', 'login.ts'));
+  commit();
+  assert.match((await why())!, /src\/auth\.ts, which CLAUDE\.md lists/);
+});
+
+test("another scheme's ship, deploy and guard scripts ask", async () => {
+  for (const file of ['tools/land/prepare.sh', 'tools/deploy.sh', 'tools/guard.sh']) {
+    const { cwd, commit, why } = branched({ 'README.md': 'x\n' });
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), 'x\n');
+    commit();
+    assert.equal(await why(holds().h), `it changes ${file}, part of how changes ship`);
+  }
+});
+
+test("here, a main whose by-file list can't be read asks", async () => {
+  const { cwd, commit, why } = branched({ 'CLAUDE.md': 'High-risk files: `src/auth.ts`.\n' });
+  writeFileSync(join(cwd, 'x.ts'), 'x\n');
+  commit();
+  assert.match((await why())!, /no "High risk by file" list/);
 });
 
 // ADR 0063 (Cara, 2026-12-23, "Yes, count them"): with no tests on GitHub, the full check each ship runs vouches for it.
@@ -546,6 +597,24 @@ test('one that names no kind, or a kind that always asks, is refused without a g
   assert.doesNotMatch(m.line(), /nobody was asked/);
 });
 
+test('with self-review off, or nothing labelling risk, a high-risk change still waits for a go', async () => {
+  store.setProjectSettings(projectId, { skills_off: 'self-review' });
+  const off = await minion().handOff();
+  assert.equal(off.status, 400, JSON.stringify(off.data));
+  assert.match(off.data.error, /ships only on a person's go/);
+  store.setProjectSettings(projectId, { skills_off: '' });
+  assert.equal((await srv.call(`/api/projects/${projectId}/reviews/pre-ship-review`, { enabled: false }, 'PATCH')).status, 200);
+  const unlabelled = await minion().handOff();
+  assert.equal(unlabelled.status, 400, JSON.stringify(unlabelled.data));
+  assert.match(unlabelled.data.error, /nothing else gives the risk label/);
+});
+
+test("a feeder's merge into its build branch is not asked about: the build's go card covers it", async () => {
+  // `deploy: 'no'` is refused by the check after the go check, so nothing is merged.
+  const r = await minion().handOff({ risk_kind: 'data', into: 'build/2', deploy: 'no' });
+  assert.match(r.data.error, /^deploy must be/);
+});
+
 test('with no green run on record it still asks', async () => {
   store.deleteSetting(`last-green:${projectId}`);
   const r = await minion().handOff();
@@ -664,12 +733,13 @@ test('a branch that moved while it was held is handed back with why, never shipp
 });
 
 test('on hold, the fix for the trouble ships with no go: the minion whose deploy failed, and one that says it is the outage', async () => {
-  const [owner, outage, other] = [minion(), minion(), minion()];
+  const [owner, outage, fix, other] = [minion(), minion(), minion(), minion()];
   store.setSetting(`ship-trouble:${projectId}`, { deploys: { web: { at: Date.now(), tickets: [owner.id] } } });
   assert.equal((await other.handOff()).status, 202);
   assert.equal((await owner.handOff()).status, 202);
   assert.equal((await outage.handOff({ outage: true })).status, 202);
-  await until('both fixes ship', () => owner.closed() && outage.closed());
+  assert.equal((await fix.handOff({ fix: true })).status, 202);
+  await until('the fixes ship', () => owner.closed() && outage.closed() && fix.closed());
   assert.match(owner.line(), /nobody was asked/);
   assert.ok(!other.closed(), 'the rest wait');
   assert.match(other.state().note!, /^held since .*: the last deploy of web failed$/);

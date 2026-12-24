@@ -286,6 +286,16 @@ test("the server leaves each turn the secret files' list, the last one when it h
   assert.ok(list(again).includes(join(other, 'late/.env')));
 });
 
+test('a kept list that has grown old is looked through again', () => {
+  const box = JSON.parse(readFileSync(join(main, 'box.json'), 'utf8')) as Parameters<typeof listSecrets>[1];
+  writeFileSync(join(data, 'run/box-secrets.json'), JSON.stringify(box.roots.map((r) => [r, { at: 0, files: [] }])));
+  put(join(other, 'newer/.env'), 'x');
+  // A new process: this one's list is still fresh in memory.
+  const dir = turn('listed-old');
+  execFileSync(process.execPath, ['--input-type=module', '-e', `const { listSecrets } = await import(${JSON.stringify(join(import.meta.dirname, '../src/command-box.ts'))}); await listSecrets(${JSON.stringify(dir)}, ${JSON.stringify(box)})`]);
+  assert.ok((JSON.parse(readFileSync(join(dir, 'box-secrets.json'), 'utf8')) as string[]).includes(join(other, 'newer/.env')));
+});
+
 test('a box that fails after boxes were found to work runs nothing', () => {
   const dir = turn('broken');
   assert.ok(run('true', dir).ok);

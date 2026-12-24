@@ -129,6 +129,8 @@ test('a card dismissed partway still tells the minion what worked', async () => 
   await until('the turn', () => turns().length === before + 1);
   await idle();
   assert.match(JSON.stringify(turns().at(-1)!.prompt), /Nothing more was answered and this is not a go\..*1\. first bit: worked/);
+  await idle();
+  await assert.rejects(press(id, 1), /409 .* already closed this card/);
 });
 
 test('two people pressing Worked on one step at once: one tick, one refusal', async () => {

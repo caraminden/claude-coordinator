@@ -65,6 +65,7 @@ import { GithubTally, outsideOn } from './src/sched-outside.ts';
 import { helpersOn } from './src/cloud-flakes.ts';
 import { SchedWatch, WATCH, type WatchPlace } from './src/sched-watch.ts';
 import { PoolWatch } from './src/pool-watch.ts';
+import { YouTubeReads } from './src/youtube-reads.ts';
 import { MachinePools } from './src/machine-pools.ts';
 import { MachineNeeds, needKind, newer, ownNeeds, PerigeeNeeds, RepoNeedsCache, type Has } from './src/machine-needs.ts';
 import { MachineCopies, wireCopies } from './src/machine-away.ts';
@@ -2672,6 +2673,13 @@ if (!BOOT_CHECK)
     runner.turnLine.pump();
   });
 machines.held = (id) => ownerBusy.held(id);
+const youtube = new YouTubeReads({
+  dir: join(DATA_DIR, 'youtube'),
+  store,
+  online: (id) => machines.isOnline(id),
+  held: (id) => ownerBusy.held(id),
+  send: (id, msg) => machines.sendSetup(id, msg),
+});
 machines.selfCheck = (id) => poolWatch.check(id);
 // Through the scheduler, a minion's Windows tools hold a VM's screen from their first call (Plot 13 S3); a call
 // while a CI desktop job is on it hears which job and for how long so far.
@@ -3387,6 +3395,7 @@ const app: App = {
   ...(poolBackup ? { poolBackup } : {}),
   meter: pcMeter,
   ownerBusy,
+  youtube,
   buildPlacer,
   heavyBook,
   heavyNow: (canSee, owns) =>

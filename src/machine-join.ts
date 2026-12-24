@@ -16,7 +16,7 @@ import { RESERVED_NAMES, WS_SUFFIX } from './machines.ts';
  * A bump takes the next number on main's tip at your last rebase, not at start: two ships both moving N to N+1 merge clean
  * and share a number (ship lesson 1778).
  */
-export const LATEST_AGENT = 10;
+export const LATEST_AGENT = 11;
 /** What a self-updating machine agent is sent (#2337): machine-agent.mjs's SHA-256 as served, in the runner agent's manifest shape. */
 export function agentManifest(body: Buffer): RunnerManifest {
   const files = { 'machine-agent.mjs': createHash('sha256').update(body).digest('hex') };

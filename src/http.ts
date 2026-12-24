@@ -7,6 +7,7 @@ import type { Answer, Ask } from './scheduler.ts';
 import type { OwnerCount } from './sched-outside.ts';
 import type { PcMeter } from './pc-meter.ts';
 import type { OwnerBusy } from './owner-busy.ts';
+import type { YouTubeReads } from './youtube-reads.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
 import type { HeavyBook } from './heavy-book.ts';
 import type { BookedNow } from './booked-now.ts';
@@ -524,6 +525,8 @@ export interface App {
   clients: Map<ServerResponse, Session>;
   /** Semantic memory's model (#331): what embeds a search, and which schemes are indexed. */
   memory: { embed: Embed; model: string; indexed: (projectId: number) => boolean };
+  /** Video transcripts for turns (src/youtube-reads.ts, #2936); absent in tests that build none. */
+  youtube?: YouTubeReads;
   dataDir: string;
   preview: boolean;
   machinesUrl: URL | null;

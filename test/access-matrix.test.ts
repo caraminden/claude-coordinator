@@ -86,6 +86,7 @@ const FILL: Record<string, string> = {
   person: '999',
   token: 'not-a-token',
   view: '0',
+  video: 'nope',
   name: 'nope',
   code: 'cj_AAAAAAAAAAAA',
   session: '0123456789abcdef01234567',

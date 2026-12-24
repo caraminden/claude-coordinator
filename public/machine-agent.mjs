@@ -2579,7 +2579,25 @@ async function installService(name, argv) {
 // ---------- connect with a join code (Build 7 M2) ----------
 
 /** This agent's version, in its report. A row whose agent reports nothing is from before and offers Update. */
-export const AGENT_VERSION = 10;
+export const AGENT_VERSION = 11;
+
+/** What this computer passes on for a video's transcript (#2936), whatever the app asks: YouTube's player and its captions, nothing else. */
+const YOUTUBE_PATHS = ['/youtubei/v1/player', '/api/timedtext'];
+const YOUTUBE_MAX = 20_000_000;
+
+/** One such request, with no login or cookie: YouTube's status and answer. */
+export async function relayYouTube(ask, get = fetch) {
+  const url = new URL(String(ask.url));
+  if (url.origin !== 'https://www.youtube.com' || url.username || url.password || !YOUTUBE_PATHS.includes(url.pathname)) throw new Error(`this computer only reads YouTube transcripts, not ${url.origin}${url.pathname}`);
+  const res = await get(url.href, {
+    ...(typeof ask.body === 'string' ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ask.body } : {}),
+    redirect: 'error',
+    signal: AbortSignal.timeout(20_000),
+  });
+  const body = await res.text();
+  if (body.length > YOUTUBE_MAX) throw new Error('the answer is too long');
+  return { status: res.status, body };
+}
 
 /** A program's output, or null when it isn't there, fails or takes too long. Windows' wsl.exe writes UTF-16. */
 function probe(command, args, timeout = 8000) {
@@ -3813,6 +3831,13 @@ async function main() {
         worker?.poke();
       } else if (msg.folder) {
         onFolder(msg.folder);
+      } else if (msg.youtube) {
+        const ask = msg.youtube;
+        relayYouTube(ask)
+          .catch((err) => (log(`YouTube transcript: ${err.message}`), { status: 502, body: '' }))
+          .then((a) => fetch(new URL('/api/machines/youtube', appUrl), { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ask.id, ...a }) }))
+          .then((res) => res.body?.cancel())
+          .catch((err) => log(`Could not send the app a YouTube answer: ${err.message}`));
       } else if (msg.setup) {
         const ask = msg.setup;
         runRoleSetup(ask).catch((err) => {

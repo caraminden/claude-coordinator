@@ -7,6 +7,8 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const ID = '[\\w-]{11}(?![\\w-])';
+/** A video id and nothing else. */
+export const VIDEO_ID = new RegExp(`^${ID}$`);
 // Not a host inside another address's path, nor the two embed names that are as long as an id.
 const LINK = new RegExp(`(?<![\\w.-]|[^/]/)(?:(?:www\\.|m\\.|music\\.)?youtube(?:-nocookie)?\\.com/(?:watch/?\\?(?:[^\\s#]*?&)?v=|(?:shorts|live|embed|v)/)|youtu\\.be/)(?!videoseries|live_stream)(${ID})`, 'gi');
 
@@ -54,13 +56,16 @@ const oneLine = (s: string): string => s.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 /** Seconds of speech under one timestamp: YouTube's own lines are 2 to 4 s, and a stamp on each would double the length. */
 const BLOCK_S = 30;
 
+/** YouTube turned this address away, or couldn't be reached from it: another address may still read the video. */
+export class Refused extends Error {}
+
 /** The video as text to read. Throws, with a reason in one line, when YouTube gives no transcript. */
 export async function readVideo(id: string, get: typeof fetch = fetch): Promise<string> {
   const ask = async <T>(what: string, url: string, init?: RequestInit): Promise<T> => {
     const res = await get(url, { ...init, signal: AbortSignal.timeout(20_000) }).catch((err) => {
-      throw new Error(`YouTube couldn't be reached for ${what} (${oneLine(String(err?.cause?.message ?? err?.message ?? err))})`);
+      throw new Refused(`YouTube couldn't be reached for ${what} (${oneLine(String(err?.cause?.message ?? err?.message ?? err))})`);
     });
-    if (!res.ok) throw new Error(`YouTube refused ${what} (HTTP ${res.status}${res.status === 429 ? ', too many reads from this address; it may work again later' : ''})`);
+    if (!res.ok) throw new Refused(`YouTube refused ${what} (HTTP ${res.status}${res.status === 429 ? ', too many reads from this address; it may work again later' : ''})`);
     return (res.json() as Promise<T>).catch(() => {
       throw new Error(`YouTube sent ${what} empty or in a form this command can't read`);
     });
@@ -72,7 +77,11 @@ export async function readVideo(id: string, get: typeof fetch = fetch): Promise<
     body: JSON.stringify({ context: { client: { clientName: 'ANDROID', clientVersion: '20.10.38', hl: 'en' } }, videoId: id }),
   });
   const { status, reason } = player.playabilityStatus ?? {};
-  if (status !== 'OK') throw new Error(`YouTube won't play it here: ${oneLine(reason || status || 'no reason given')}`);
+  if (status !== 'OK') {
+    const why = `YouTube won't play it here: ${oneLine(reason || status || 'no reason given')}`;
+    // "Sign in to confirm you're not a bot" is about the address; every other reason is about the video.
+    throw /\bbot\b/i.test(reason ?? '') ? new Refused(why) : new Error(why);
+  }
   const { title = '(no title)', author = '(unknown)', lengthSeconds } = player.videoDetails ?? {};
   const named = `"${oneLine(title)}" by ${oneLine(author)}`;
   const track = pickTrack(player);
@@ -115,15 +124,26 @@ async function keep(dir: string, id: string, text: string): Promise<void> {
   await rename(part, join(dir, `${id}.txt`));
 }
 
-export async function main(args: string[], get: typeof fetch = fetch, tmp?: string): Promise<{ code: number; out?: string; err?: string }> {
-  const id = args.length === 1 ? (new RegExp(`^${ID}$`).test(args[0]) ? args[0] : videoIds(args[0])[0]) : undefined;
+/** Citadel's own answer (src/youtube-reads.ts): its kept copy, or a read by it or by a lent PC. Null when this turn can't ask it. */
+async function askCitadel(id: string, env: NodeJS.ProcessEnv): Promise<{ text?: string; why?: string } | null> {
+  const { COORDINATOR_API: api, COORDINATOR_TOKEN: token, COORDINATOR_TICKET: ticket } = env;
+  if (!api || !token || !ticket) return null;
+  return fetch(`${api}/api/tickets/${ticket}/youtube/${id}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(110_000) })
+    .then((r) => (r.ok ? (r.json() as Promise<{ text?: string; why?: string }>) : null))
+    .catch(() => null);
+}
+
+export async function main(args: string[], get: typeof fetch = fetch, tmp?: string, env: NodeJS.ProcessEnv = {}): Promise<{ code: number; out?: string; err?: string }> {
+  const id = args.length === 1 ? (VIDEO_ID.test(args[0]) ? args[0] : videoIds(args[0])[0]) : undefined;
   if (!id) return { code: 2, err: USAGE };
   // Kept in the turn's own temp folder: YouTube refuses an address after a handful of reads, and an agent often runs this again to see the rest.
   const dir = tmp && join(tmp, 'citadel-youtube');
   const kept = dir && (await readFile(join(dir, `${id}.txt`), 'utf8').catch(() => ''));
   if (kept) return { code: 0, out: kept };
   try {
-    const out = await readVideo(id, get);
+    const said = await askCitadel(id, env);
+    if (said?.why) throw new Error(said.why);
+    const out = said?.text ?? (await readVideo(id, get));
     if (dir) await keep(dir, id, out).catch(() => {});
     return { code: 0, out };
   } catch (err) {
@@ -133,7 +153,7 @@ export async function main(args: string[], get: typeof fetch = fetch, tmp?: stri
 
 // No top-level await: worker threads import this file through prompts.ts (test/worker-tla.test.ts).
 if (import.meta.main)
-  void main(process.argv.slice(2), fetch, process.env.TMPDIR).then(({ code, out, err }) => {
+  void main(process.argv.slice(2), fetch, process.env.TMPDIR, process.env).then(({ code, out, err }) => {
     if (out) process.stdout.write(`${out}\n`);
     if (err) process.stderr.write(`${err}\n`);
     process.exitCode = code;

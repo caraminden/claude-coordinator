@@ -1959,6 +1959,16 @@
   "m1": "401 Unknown machine token; make a new one in the Machines panel",
   "m2": "401 Unknown machine token; make a new one in the Machines panel"
  },
+ "POST /api/machines/youtube": {
+  "anon": "401 Unknown machine token; make a new one in the Machines panel",
+  "person": "401 Unknown machine token; make a new one in the Machines panel",
+  "member": "401 Unknown machine token; make a new one in the Machines panel",
+  "outsider": "401 Unknown machine token; make a new one in the Machines panel",
+  "tmA": "401 Unknown machine token; make a new one in the Machines panel",
+  "tmB": "401 Unknown machine token; make a new one in the Machines panel",
+  "m1": "401 Unknown machine token; make a new one in the Machines panel",
+  "m2": "401 Unknown machine token; make a new one in the Machines panel"
+ },
  "DELETE /api/mandate/items/k": {
   "anon": "401 Not logged in",
   "person": "403 Only a minion or Taskmaster puts items for its scheme",
@@ -5109,6 +5119,16 @@
   "m1": "400 This scheme's repo isn't on GitHub, so it has no runners to watch",
   "m2": "403 A minion may only update itself"
  },
+ "GET /api/tickets/:minion1/youtube/nope": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a turn reads a video here",
+  "member": "403 Only a turn reads a video here",
+  "outsider": "403 Only a turn reads a video here",
+  "tmA": "403 Only a turn reads a video here",
+  "tmB": "403 Only a turn reads a video here",
+  "m1": "404 No such video",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/tickets/:taskmasterA": {
   "anon": "401 Not logged in",
   "person": "200",
@@ -6276,6 +6296,16 @@
   "outsider": "403 Not for people",
   "tmA": "403 Not available to the Taskmaster",
   "tmB": "403 Not available to the Taskmaster",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "GET /api/tickets/:taskmasterA/youtube/nope": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a turn reads a video here",
+  "member": "403 Only a turn reads a video here",
+  "outsider": "403 Only a turn reads a video here",
+  "tmA": "404 No such video",
+  "tmB": "403 Only a turn reads a video here",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

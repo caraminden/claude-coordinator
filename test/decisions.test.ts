@@ -308,8 +308,9 @@ test("loadDecisions reads a repo's rules but never through a symlink", async () 
   assert.deepEqual(rules, ['Real rule']);
 });
 
-test("loadDecisions reads the scheme's own log, once, and a missing one is no error", async () => {
+test("loadDecisions reads the scheme's own log, once, and a missing one is no error", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'decisions-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const store = new Store(join(dir, 'db.sqlite'));
   store.createUser({ name: 'Cara', login: 'cara' });
   const project = store.createProject('Logged', null);

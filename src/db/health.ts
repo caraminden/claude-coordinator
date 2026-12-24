@@ -3,10 +3,20 @@ import { HEALTH_KEEP_MS, HEALTH_MAX_ROWS, HOST_SAMPLE_KEEP_MS, type HostSample }
 import type { BoxReading } from '../box-capacity.ts';
 import type { Store } from '../db.ts';
 
+/**
+ * SQL, true when turn `t`, whose result is event `e`, ended because someone stopped it or paused all minions (#2951): the
+ * runner's note (stopTurn, pauseTurn) comes just before the result, which then says is_error. The note must be the same
+ * turn's, so no init or result lies between, and recent: claude is killed 15 s after a stop (stopKillMs), and a turn that
+ * fails before its init must not match an old one. Put it after the is_error test, so only failed turns pay for the lookup.
+ */
+export const TURN_STOPPED = `EXISTS (SELECT 1 FROM events n WHERE n.ticket_id = t.ticket_id AND n.kind = 'note' AND n.id < e.id AND n.created_at >= e.created_at - 60000
+  AND (n.data LIKE '{"text":"Stopped by user.%' OR n.data LIKE '%paused all minions: this turn stops here%')
+  AND NOT EXISTS (SELECT 1 FROM events c WHERE c.ticket_id = t.ticket_id AND c.kind = 'claude' AND c.id > n.id AND c.id < e.id AND (c.data LIKE '{"type":"system","subtype":"init"%' OR c.data LIKE '{"type":"result"%')))`;
+
 export const healthQueries = {
-  /** The failed turns' error texts in [from, to), at most 50 and 4,000 characters each: the post-deploy watch looks for a changed file's path in them (#2049). */
+  /** The failed turns' error texts in [from, to), at most 50 and 4,000 characters each: the post-deploy watch looks for a changed file's path in them (#2049). Turns someone stopped are left out, as turnOutcomes does. */
   turnErrorTexts(this: Store, from: number, to: number): string[] {
-    const results = this.db.prepare(`SELECT substr(e.data, 1, 4000) AS d FROM turns t JOIN events e ON e.id = t.event_id WHERE t.ended_at >= ? AND t.ended_at < ? AND e.data LIKE '%"is_error":true%' LIMIT 50`).all(from, to) as { d: string }[];
+    const results = this.db.prepare(`SELECT substr(e.data, 1, 4000) AS d FROM turns t JOIN events e ON e.id = t.event_id WHERE t.ended_at >= ? AND t.ended_at < ? AND e.data LIKE '%"is_error":true%' AND NOT ${TURN_STOPPED} LIMIT 50`).all(from, to) as { d: string }[];
     const errors = this.db.prepare("SELECT substr(data, 1, 4000) AS d FROM events WHERE kind = 'error' AND created_at >= ? AND created_at < ? LIMIT 50").all(from, to) as { d: string }[];
     return [...results, ...errors].slice(0, 50).map((r) => r.d);
   },

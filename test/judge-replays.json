@@ -45,13 +45,13 @@
     "summary": "0 as before, 9 new, 0 gone"
   },
   "deploy-watch": {
-    "hash": "7696c5787de82813",
-    "at": "2026-11-26",
+    "hash": "9631c6707108b5ad",
+    "at": "2026-12-24",
     "days": 3,
-    "inputs": "229 deploys of the Citadel server, health_events and turns from the database",
+    "inputs": "150 deploys of the Citadel server, health_events and turns from the database",
     "hits": 7,
     "real": 8,
-    "summary": "7 as before, 0 new, 3 gone"
+    "summary": "7 as before, 0 new, 2 gone"
   },
   "effort-retros": {
     "hash": "abe63c3f4479f9c7",

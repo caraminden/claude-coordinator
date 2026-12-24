@@ -37,7 +37,7 @@ import { schemeQueries } from './db/schemes.ts';
 import { peopleQueries } from './db/people.ts';
 import { credentialQueries } from './db/credentials.ts';
 import { turnQueries } from './db/turns.ts';
-import { healthQueries } from './db/health.ts';
+import { healthQueries, TURN_STOPPED } from './db/health.ts';
 import { slowMomentQueries } from './db/slow-moments.ts';
 import { cabalQueries } from './db/cabals.ts';
 import { waitRecordQueries } from './db/wait-records.ts';
@@ -844,13 +844,13 @@ export class Store {
 
   /**
    * How turns ended in [from, to) (#724): every finished turn (the turns table) plus every error event (a turn that
-   * couldn't start or crashed), minus the turns that stopped on "Not logged in" (loggedOut: their accounts) or on a usage limit ("You've hit your 5-hour limit", USAGE_LIMIT: a person's
-   * plan running out says nothing about a deploy, and they are left out of both counts), how many of those failed (a result with is_error, or an error), and the first failure's time.
+   * couldn't start or crashed), minus the turns that stopped on "Not logged in" (loggedOut: their accounts), on a usage limit ("You've hit your 5-hour limit", USAGE_LIMIT: a person's
+   * plan running out says nothing about a deploy) or because someone stopped them (TURN_STOPPED), all left out of both counts, how many of those failed (a result with is_error, or an error), and the first failure's time.
    */
   turnOutcomes(from: number, to: number): { turns: number; failed: number; first: number | null; loggedOut: number[] } {
     const ok = this.db
       .prepare(`SELECT COUNT(*) AS n, SUM(e.data LIKE '%"is_error":true%') AS bad, MIN(CASE WHEN e.data LIKE '%"is_error":true%' THEN t.ended_at END) AS first
-        FROM turns t LEFT JOIN events e ON e.id = t.event_id WHERE t.ended_at >= ? AND t.ended_at < ? AND t.keepalive IS NULL AND t.side IS NULL AND NOT COALESCE(e.data LIKE '%"is_error":true%' AND (e.data LIKE '%hit your %limit%' OR e.data LIKE '%Not logged in%'), 0)`)
+        FROM turns t LEFT JOIN events e ON e.id = t.event_id WHERE t.ended_at >= ? AND t.ended_at < ? AND t.keepalive IS NULL AND t.side IS NULL AND NOT COALESCE(e.data LIKE '%"is_error":true%' AND (e.data LIKE '%hit your %limit%' OR e.data LIKE '%Not logged in%' OR ${TURN_STOPPED}), 0)`)
       .get(from, to) as { n: number; bad: number | null; first: number | null };
     // Through events_errors: without it this read every event of the window (43 ms a day's window, #1178), eventIdAt or not.
     const errs = this.db.prepare("SELECT COUNT(*) AS n, MIN(created_at) AS first FROM events WHERE kind = 'error' AND created_at >= ? AND created_at < ? AND data NOT LIKE '%hit your %limit%' AND data NOT LIKE '%Not logged in%'").get(from, to) as { n: number; first: number | null };

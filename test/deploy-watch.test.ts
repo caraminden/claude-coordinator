@@ -527,6 +527,63 @@ test('turns that ended "Not logged in" are not failed turns, and turnOutcomes na
   assert.deepEqual(store.turnOutcomes(at, at + 20 * MIN), { turns: 1, failed: 0, first: null, loggedOut: [2] });
 });
 
+// A stopped turn, as the runner leaves it: Claude's init, the stop's note, then a result that says is_error. Each step's
+// time is set, since the events are dated apart from the turn's own row.
+function turnsOf(store: Store) {
+  const put = (id: number, at: number, kind: string, data: object) => {
+    const e = store.addEvent(id, kind, data);
+    store.db.prepare('UPDATE events SET created_at = ? WHERE id = ?').run(at, e.id);
+    return e;
+  };
+  return {
+    init: (id: number, at: number) => put(id, at, 'claude', { type: 'system', subtype: 'init' }),
+    note: (id: number, at: number, text = 'Stopped by user.') => put(id, at, 'note', { text }),
+    end: (id: number, at: number, bad: boolean, text = '') => {
+      const e = put(id, at, 'claude', { type: 'result', subtype: bad ? 'error_during_execution' : 'success', is_error: bad, result: text, total_cost_usd: 0 });
+      store.recordTurn(id, { event_id: e.id, ended_at: at, session_cost_usd: 0 });
+    },
+  };
+}
+
+test('turns someone stopped or paused are left out of turnOutcomes and turnErrorTexts (#2951)', () => {
+  const { store, a, b } = setup();
+  const { init, note, end } = turnsOf(store);
+  const at = 1_000 * MIN;
+  for (let i = 0; i < 6; i++) {
+    init(a.id, at + i * MIN);
+    end(a.id, at + i * MIN + 1000, false);
+  }
+  for (const [i, text] of ['Stopped by user.', 'Stopped by user.', 'cara paused all minions: this turn stops here and carries on after the pause.'].entries()) {
+    init(b.id, at + (10 + i) * MIN);
+    note(b.id, at + (10 + i) * MIN + 1000, text);
+    end(b.id, at + (10 + i) * MIN + 1500, true);
+  }
+  assert.deepEqual(store.turnOutcomes(at, at + 20 * MIN), { turns: 6, failed: 0, first: null, loggedOut: [] });
+  assert.deepEqual(store.turnErrorTexts(at, at + 20 * MIN), []);
+});
+
+test("a stop hides only its own turn: other minions' failures, and the same minion's before and after, still count (#2951)", () => {
+  const { store, a, b } = setup();
+  const { init, note, end } = turnsOf(store);
+  const at = 1_000 * MIN;
+  init(b.id, at);
+  init(a.id, at);
+  end(a.id, at + 1000, true, 'before the stop');
+  init(a.id, at + 2000);
+  note(a.id, at + 3000);
+  end(b.id, at + 3200, true, 'another minion');
+  end(a.id, at + 3500, true, 'the stopped turn');
+  end(a.id, at + 4000, true, 'right after, with no init');
+  note(a.id, at + 5000); // a stop while it waited for a worker: no turn of its own
+  init(a.id, at + 6000);
+  end(a.id, at + 7000, true, 'right after, with an init');
+  note(a.id, at + 8000);
+  end(a.id, at + 5 * MIN, true, 'long after, with no init');
+  assert.deepEqual(store.turnOutcomes(at, at + 20 * MIN), { turns: 5, failed: 5, first: at + 1000, loggedOut: [] });
+  const texts = store.turnErrorTexts(at, at + 20 * MIN).map((d) => JSON.parse(d).result);
+  assert.deepEqual(texts.sort(), ['another minion', 'before the stop', 'long after, with no init', 'right after, with an init', 'right after, with no init']);
+});
+
 // #2049: most wakes ended "not mine". A minion is woken only when the readings name a file its commits touched, or the
 // rise holds over a second 20-minute window; otherwise it gets a note (no turn) and the Taskmaster held mail.
 test("a regression naming none of the change's files notes the minion and mails the Taskmaster, waking no one when it passes", async () => {

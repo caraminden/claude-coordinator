@@ -36,6 +36,7 @@ export const JUDGES: Judge[] = [
     pins: [
       { path: 'src/deploy-watch.ts', symbols: ['CHECKS', 'MIN_WINDOW', 'BOOT_QUIET_MS', 'SIGNALS', 'TURN_FLOOR', 'worse', 'countsAsServerFault', 'HARMLESS_CLIENT_ERRORS', 'DeployWatch.live', 'DeployWatch.tick', 'DeployWatch.readings', 'DeployWatch.compare', 'DeployWatch.suspects'] },
       { path: 'src/db.ts', symbols: ['Store.healthCount', 'Store.turnOutcomes', 'Store.shippedSince'] },
+      { path: 'src/db/health.ts', symbols: ['TURN_STOPPED'] },
     ],
     callers: ['src/deploy-watch.ts'],
   },

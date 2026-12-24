@@ -488,7 +488,7 @@ export class MachineRelay {
   private checks = new Map<number, Promise<CheckResult[]>>();
   /** Machines asked about by checkIfDue while a check ran (a folder ticked, a report): looked at again when it ends. */
   private lookAgain = new Set<number>();
-  private cut = new Set<string>(); // `machine:server` Citadel ended the sessions of since that server's last check began (#2950)
+  private cut = new Set<string>(); // `machine:server` Citadel ended the sessions of since a check of its own last opened one (#2950)
   private store: Store;
   private onChange: () => void;
   private startedAt = Date.now();
@@ -1306,10 +1306,7 @@ export class MachineRelay {
     const servers = (this.online().find((m) => m.id === machineId)?.servers ?? []).filter((s) => !only || only.includes(s));
     const agent = this.agents.get(machineId);
     let results: CheckResult[] = [];
-    for (const server of servers) {
-      this.cut.delete(`${machineId}:${server}`);
-      results.push(await this.checkServer(machineId, { check: machineId }, server, "Citadel's check", timeoutMs));
-    }
+    for (const server of servers) results.push(await this.checkServer(machineId, { check: machineId }, server, "Citadel's check", timeoutMs));
     // Unticked or swapped meanwhile (#439, #2950): what it says isn't of what is ticked now, which is checked next (lookAgain).
     if (this.agents.get(machineId) === agent) results = results.filter((r) => !this.cut.has(`${machineId}:${r.server}`));
     // A reconnect mid-check is a new agent, and an offline one wasn't tested: keep the last real check.
@@ -1622,6 +1619,7 @@ export class MachineRelay {
     const minion = 'ticketId' in holder ? holder : null;
     this.sessions.set(id, { machineId, holder: holderKey(holder), ticketId: minion?.ticketId ?? null, projectId: minion?.projectId ?? null, server, who, res, ...(screen ? { screen: true as const } : {}) });
     agent.sessions.add(id);
+    if ('check' in holder) this.cut.delete(`${machineId}:${server}`); // this one starts after the cut
     // Through the scheduler, its screen is booked at its first call instead (fromSession).
     if (screen && !this.screens) this.bookScreen(this.sessions.get(id)!, id);
     res.writeHead(200, SSE_HEADERS);

@@ -42,6 +42,8 @@ const answers: Record<string, unknown> = {
   'api repos/o/r/actions/runs/1/jobs?per_page=100': jobs('failure'),
   'api repos/o/r/actions/runs/4': run(4, 'failure'),
   'api repos/o/r/actions/runs/4/jobs?per_page=100': jobs('failure'),
+  'api repos/o/r/actions/runs/5': run(5, 'failure'),
+  'api repos/o/r/actions/runs/5/jobs?per_page=100': jobs('failure'),
   'api repos/o/r/actions/runs/2': run(2, 'success'),
   'api repos/o/r/actions/runs/2/jobs?per_page=100': jobs('success'),
   'api repos/o/r/actions/runs?per_page=20': { workflow_runs: [run(2, 'success'), run(1, 'failure')] },
@@ -58,6 +60,7 @@ const { readFileSync } = require('node:fs');
 const args = process.argv.slice(2).join(' ');
 if (args === 'run view 1 -R o/r --log-failed') process.stdout.write(readFileSync(${JSON.stringify(join(import.meta.dirname, 'ci-failures.fixture.log'))}));
 else if (args === 'run view 4 -R o/r --log-failed') process.stdout.write(readFileSync(${JSON.stringify(join(import.meta.dirname, 'ci-failures.cargo.fixture.log'))}));
+else if (args === 'run view 5 -R o/r --log-failed') process.stdout.write(readFileSync(${JSON.stringify(join(dir, 'five.log'))}));
 else {
   const answer = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'answers.json'))}, 'utf8'))[args];
   if (answer === undefined) { process.stderr.write('gh: no fake answer for ' + args + '\\n'); process.exit(1); }
@@ -139,7 +142,42 @@ test('a red cargo run: each failed test of each binary by name with its panic, n
     left: [0]
    right: [17]
 
+##[error]peek-auras in crates/app: exit 101, a test failed
+##[error]window in crates/overlay-win: exit 101, a test failed
+
 full log: ${join(dir, 'ci-4.log')}
+`,
+  );
+});
+
+test('a red cargo run names a doctest once, and says a later test binary crashed', () => {
+  const log = [
+    'test src/lib.rs - add (line 3) - compile ... FAILED',
+    '',
+    'failures:',
+    '',
+    '---- src/lib.rs - add (line 3) stdout ----',
+    'error[E0425]: cannot find function `ad` in this scope',
+    '',
+    'failures:',
+    '    src/lib.rs - add (line 3)',
+    '',
+    'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s',
+    'running 1 test',
+    '##[error]window: signal 11',
+    '##[error]Process completed with exit code 1.',
+  ];
+  writeFileSync(join(dir, 'five.log'), log.map((l) => `test\tTest\t2026-12-23T08:00:00.0000000Z ${l}\n`).join(''));
+  assert.equal(
+    ci('5').stdout.split('\n').slice(2).join('\n'),
+    `
+1 failing test:
+✖ src/lib.rs - add (line 3)
+  error[E0425]: cannot find function \`ad\` in this scope
+
+##[error]window: signal 11
+
+full log: ${join(dir, 'ci-5.log')}
 `,
   );
 });

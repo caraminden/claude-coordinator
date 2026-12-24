@@ -169,8 +169,8 @@ function cargoFailures(texts) {
   let cur = null;
   const add = (name) => { const b = { head: [`✖ ${name}`], name, body: [] }; blocks.push(b); open.push(b); return b; };
   for (const t of texts) {
-    const failed = /^test (.+?)(?: - should panic)? \.\.\. FAILED\b/.exec(t);
-    const said = /^---- (.+?)(?: - should panic)? stdout ----$/.exec(t);
+    const failed = /^test (.+?)(?: - (?:should panic|compile(?: fail)?))? \.\.\. FAILED\b/.exec(t);
+    const said = /^---- (.+?)(?: - (?:should panic|compile(?: fail)?))? stdout ----$/.exec(t);
     if (failed) add(failed[1]);
     // A test that prints past the capture breaks its own "... FAILED" line: its block still names it.
     else if (said) cur = open.find((b) => b.name === said[1]) ?? add(said[1]);
@@ -199,7 +199,9 @@ function summarize(texts) {
   const at = texts.findLastIndex((t) => /^✖ failing tests:\s*$/.test(t));
   if (at < 0) {
     const cargo = cargoFailures(texts);
-    if (cargo.length) return { tests: cargo.length, lines: blockLines(cargo) };
+    // A test binary that crashed names no test: the step's errors after the tests say so.
+    const errors = texts.filter((t) => /^(?:##\[error\](?!Process completed)|error: |.*process didn't exit successfully: )/.test(t));
+    if (cargo.length) return { tests: cargo.length, lines: [...blockLines(cargo), ...errors.slice(-10)] };
     const body = texts.filter((t) => !/^(?:##\[(?:group|endgroup)\]|✔ )/.test(t) && !/^##\[error\]Process completed/.test(t));
     return { tests: 0, lines: body.slice(-TAIL) };
   }

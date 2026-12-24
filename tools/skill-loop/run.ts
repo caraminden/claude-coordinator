@@ -2,19 +2,27 @@
 // The skill loop (#2928): run a skill on past cases, see where its runs fall short, run an improved copy on the same cases,
 // and say by rules fixed beforehand (RULES.md) whether the copy is better, worse or no different. README.md beside this file.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { thrown } from '../../src/thrown.ts';
 import { bookSpend } from '../prompt-evals/run.ts';
 import { added, caseMean, decide, mean, type Row, sd, smallestGain } from './stats.ts';
-import { changeOf, claudeCommand, cleanEnv, clone, copyTree, git, putFiles, readJson, REPO, runTests, sandbox, type Tests } from './work.ts';
+import { changeOf, claudeCommand, cleanEnv, clone, copyTree, git, putFiles, readJson, REPO, runTests, sandbox, startOf, type Tests } from './work.ts';
 
-/** One past bug: `base` is the code before its fix, `fix` the commit with the real fix, `test` the test file there whose helpers its hidden checks use. */
-/** `unfair` names old tests a right fix may break, because they feed the code something the app never makes. */
-export type Case = { id: string; minion: number; held: boolean; base: string; fix: string; test: string; report: string; unfair?: string[] };
-/** `dir` is the folder the set's file is in. */
-export type Set = { dir: string; skill: string; model: string; effort: string; why: string; prompt: string; cases: Case[] };
+type Common = { id: string; minion: number; held: boolean; base: string; report: string };
+/**
+ * One past bug: `base` is the code before its fix, `fix` the commit with the real fix, `test` the test file there whose
+ * helpers its hidden checks use. `unfair` names old tests a right fix may break, because they feed the code something the
+ * app never makes.
+ */
+export type Bug = Common & { fix: string; test: string; unfair?: string[] };
+/** One past ask whose result is words or files, scored line by line against its answer key; `head` is a branch to work on, `base` its main. */
+export type Ask = Common & { fix?: undefined; head?: string };
+export type Case = Bug | Ask;
+/** `dir` is the folder the set's file is in; `allow` names tools its runs get back (Agent, WebSearch, …), `judge` is what 0 to 10 means for its asks. */
+export type Set = { dir: string; skill: string; model: string; effort: string; why: string; prompt: string; cases: Case[]; allow?: string[]; judge?: string };
 export type Version = { name: string; kit: string };
 export type Call = { name: string; input: Record<string, unknown>; chars: number };
 export type Meta = { cost: number; minutes: number; calls: number; turns: number; skillOpened: boolean; error?: string };
@@ -26,7 +34,7 @@ const HELP = `node tools/skill-loop/run.ts <command> --set <cases.json> [--out <
   check                                       build each case and prove its hidden checks: red before the fix, green with it (no model)
   run --version <name>=<kit folder> ... [--runs 3] [--jobs 3] [--case <regex>] [--budget 4]
                                               run, score and judge; what is done already in --out is skipped
-  rescore --case <regex>                      after a hidden check was fixed: score every run of those cases again (no model)
+  rescore --case <regex>                      after a hidden check or a key was fixed: score every run of those cases again
   waste --version <name>                      what the training runs missed and where their calls went (held-out cases are refused)
   report --orig <a>,<b> [--candidate <c>[,<d>]]     the tables and the verdict
 
@@ -75,7 +83,9 @@ function stream(cmd: string, args: string[], input: string, file: string, ms: nu
   const t0 = Date.now();
   const fd = openSync(file, 'w');
   return new Promise((done, fail) => {
-    const p = spawn(cmd, args, { env: cleanEnv(), cwd, stdio: ['pipe', fd, 'pipe'] });
+    // The login of whoever asked, for the judge too: without it Claude Code takes the box's default one.
+    const login = process.env.CLAUDE_CONFIG_DIR;
+    const p = spawn(cmd, args, { env: { ...cleanEnv(), ...(login ? { CLAUDE_CONFIG_DIR: login } : {}) }, cwd, stdio: ['pipe', fd, 'pipe'] });
     closeSync(fd);
     let err = '';
     const timer = setTimeout(() => p.kill('SIGKILL'), ms);
@@ -90,12 +100,12 @@ function stream(cmd: string, args: string[], input: string, file: string, ms: nu
   });
 }
 
-const testFiles = (c: Case) => git(REPO, 'diff', '--name-only', c.base, c.fix, '--', 'test/').split('\n').filter(Boolean);
+const testFiles = (c: Bug) => git(REPO, 'diff', '--name-only', c.base, c.fix, '--', 'test/').split('\n').filter(Boolean);
 const runnable = (files: string[]) => files.filter((f) => /\.test\.[cm]?[jt]s$/.test(f));
-const at = (c: Case, sha: string) => (f: string) => git(REPO, 'ls-tree', '--name-only', sha, '--', f) !== '';
+const at = (c: Bug, sha: string) => (f: string) => git(REPO, 'ls-tree', '--name-only', sha, '--', f) !== '';
 
 /** A case's hidden checks: `<set>/<id>.test.txt` beside the set, run after the real fix's own test file so they can use its helpers. */
-export function checksOf(set: Set, c: Case): { text: string; names: string[] } {
+export function checksOf(set: Set, c: Bug): { text: string; names: string[] } {
   const text = readFileSync(join(set.dir, set.skill, `${c.id}.test.txt`), 'utf8');
   // A loop's `${role}` names come out of the run itself.
   const names = [...text.matchAll(/^ *test\((['"`])((?:fix|keep): .+?)\1, /gm)].map((m) => m[2]);
@@ -105,7 +115,7 @@ export function checksOf(set: Set, c: Case): { text: string; names: string[] } {
 
 const isCheck = (name: string) => /^(fix|keep): /.test(name);
 /** Runs a case's hidden checks on `<box>/repo` as it is. */
-function hidden(set: Set, c: Case, box: string): Tests {
+function hidden(set: Set, c: Bug, box: string): Tests {
   const file = `test/hidden-checks${c.test.slice(c.test.lastIndexOf('.test.'))}`;
   writeFileSync(join(box, 'repo', file), `${git(REPO, 'show', `${c.fix}:${c.test}`)}\n${checksOf(set, c).text}`);
   // By the prefix, not each whole name: one run, and a looped test's names need no list.
@@ -115,9 +125,19 @@ function hidden(set: Set, c: Case, box: string): Tests {
 }
 
 export type Baseline = { checks: string[]; keep: string[] };
+/** Where a case's proof is kept: a name of its own for each text of its checks, commits and `unfair` list, so an edit is proved again. */
+export const proofOf = (set: Set, c: Bug, out: string) =>
+  join(
+    out,
+    'baseline',
+    `${c.id}-${createHash('sha256')
+      .update(JSON.stringify([checksOf(set, c).text, c.base, c.fix, c.test, c.unfair ?? []]))
+      .digest('hex')
+      .slice(0, 12)}.json`,
+  );
 /** What a run is scored on: the hidden checks, and the old tests that pass before the fix and with it. Proves each check. Kept in --out. */
-export function baseline(set: Set, c: Case, out: string): Baseline {
-  const file = join(out, 'baseline', `${c.id}.json`);
+export function baseline(set: Set, c: Bug, out: string): Baseline {
+  const file = proofOf(set, c, out);
   const had = readJson<Baseline>(file);
   if (had) return had;
   const files = testFiles(c),
@@ -147,7 +167,7 @@ export function verdictOf(b: Baseline, seen: Tests, old: Tests): Pick<Score, 'pa
   return { pass: !missed.length && !broke.length, quality: broke.length ? 0 : 1 - missed.length / b.checks.length, missed, broke };
 }
 
-function score(set: Set, c: Case, box: string, out: string): Score {
+function score(set: Set, c: Bug, box: string, out: string): Score {
   const files = testFiles(c),
     old = runnable(files).filter(at(c, c.base));
   const repo = join(box, 'repo');
@@ -193,17 +213,63 @@ export function readJudge(text: string): Omit<Judged, 'cost'> | null {
   }
 }
 
-async function judge(c: Case, box: string, model: string, spend: (usd: number) => void): Promise<Judged> {
-  const real = git(REPO, 'diff', c.base, c.fix, '--', '.', ':!docs', ':!README.md');
-  const input = `# Bug report\n\n${c.report}\n\n# The fix that shipped\n\n\`\`\`diff\n${real}\n\`\`\`\n\n# The fix to judge\n\n\`\`\`diff\n${readFileSync(join(box, 'change.diff'), 'utf8').slice(0, 60_000).trim() || '(no change)'}\n\`\`\`\n`;
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', model, '--effort', 'medium', '--tools', '', '--system-prompt', JUDGE, '--setting-sources', 'project', '--strict-mcp-config', '--no-session-persistence'];
+/** One call of the judge: its words, and what it cost. */
+async function askJudge(system: string, input: string, box: string, model: string, spend: (usd: number) => void): Promise<{ said: string; cost: number }> {
+  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', model, '--effort', 'medium', '--tools', '', '--system-prompt', system, '--setting-sources', 'project', '--strict-mcp-config', '--no-session-persistence'];
   // From its box's tmp, so no CLAUDE.md of a repo is read.
   const r = await stream('claude', args, input, join(box, 'judge.jsonl'), 5 * 60_000, join(box, 'tmp'));
   const { result } = readStream(r.text);
-  spend(Number(result?.total_cost_usd ?? 0));
-  const said = result && !result.is_error ? readJudge(String(result.result ?? '')) : null;
-  if (!said) throw new Error(`the judge gave no score: ${String(result?.result ?? r.err).slice(0, 200)}`);
-  return { ...said, cost: Number(result?.total_cost_usd ?? 0) };
+  const cost = Number(result?.total_cost_usd ?? 0);
+  spend(cost);
+  if (!result || result.is_error) throw new Error(`the judge gave no score: ${String(result?.result ?? r.err).slice(0, 200)}`);
+  return { said: String(result.result ?? ''), cost };
+}
+
+async function judge(c: Bug, box: string, model: string, spend: (usd: number) => void): Promise<Judged> {
+  const real = git(REPO, 'diff', c.base, c.fix, '--', '.', ':!docs', ':!README.md');
+  const input = `# Bug report\n\n${c.report}\n\n# The fix that shipped\n\n\`\`\`diff\n${real}\n\`\`\`\n\n# The fix to judge\n\n\`\`\`diff\n${readFileSync(join(box, 'change.diff'), 'utf8').slice(0, 60_000).trim() || '(no change)'}\n\`\`\`\n`;
+  const { said, cost } = await askJudge(JUDGE, input, box, model, spend);
+  const got = readJudge(said);
+  if (!got) throw new Error(`the judge gave no score: ${said.slice(0, 200)}`);
+  return { ...got, cost };
+}
+
+/** An ask's answer key: `<set>/<id>.key.md`, each `- ` line one statement that is true of a good result. */
+export function keyOf(set: Set, c: Ask): string[] {
+  const lines = [...readFileSync(join(set.dir, set.skill, `${c.id}.key.md`), 'utf8').matchAll(/^- (.+)$/gm)].map((m) => m[1].trim());
+  if (!lines.length) throw new Error(`${c.id}: no "- " line in its key`);
+  return lines;
+}
+
+const KEY_JUDGE = (scale: string) => `You mark one piece of work against an answer key. You get what was asked, the key's numbered statements, and the work: its reply, then the files it wrote as a diff. The work never saw the key.
+
+For each statement, in order, say whether it is true of the work. Go by what it means, not by its wording; what the work only hints at is not said. Then score the whole from 0 to 10: ${scale}
+
+Answer with one JSON object and nothing else: {"met": [<true or false for each statement, in order>], "score": <0-10>, "why": "<one sentence>"}`;
+const SCALE = '10 is right, complete and usable as it is; 5 is right in part, or right but hard to use; 0 is wrong or missing. Longer is not better.';
+
+/** Which of `n` statements the judge says are met; null when its reply isn't one answer for each. */
+export function readKey(text: string, n: number): boolean[] | null {
+  try {
+    const { met } = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? '') as { met?: unknown };
+    return Array.isArray(met) && met.length === n && met.every((x) => typeof x === 'boolean') ? met : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An ask's score: the judge, who isn't told the version, marks the reply and the files against the key. Quality is the share met. */
+async function mark(set: Set, c: Ask, box: string, model: string, spend: (usd: number) => void): Promise<{ score: Score; judged: Judged }> {
+  const key = keyOf(set, c);
+  const read = (f: string) => readFileSync(join(box, f), 'utf8').slice(0, 60_000).trim();
+  const diff = read('change.diff');
+  const input = `# What was asked\n\n${c.report}\n\n# The key\n\n${key.map((k, i) => `${i + 1}. ${k}`).join('\n')}\n\n# The reply\n\n${read('reply.md') || '(none)'}\n\n# The files it wrote\n\n${diff ? `\`\`\`diff\n${diff}\n\`\`\`` : '(none)'}\n`;
+  const { said, cost } = await askJudge(KEY_JUDGE(set.judge ?? SCALE), input, box, model, spend);
+  const met = readKey(said, key.length),
+    got = readJudge(said);
+  if (!met || !got) throw new Error(`the judge gave no score: ${said.slice(0, 200)}`);
+  const missed = key.filter((_, i) => !met[i]);
+  return { score: { pass: !missed.length, quality: 1 - missed.length / key.length, missed, of: key.length, broke: [], ownTest: /^\+\+\+ b\/test\//m.test(diff), lines: 0 }, judged: { ...got, cost } };
 }
 
 type Todo = { c: Case; v: Version; run: number };
@@ -238,7 +304,8 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
     mkdirSync(box, { recursive: true });
     copyTree(clone(t.c, out), join(box, 'repo'));
     const prompt = set.prompt.replace('{report}', () => t.c.report);
-    const cmd = [...sandbox(box, { kit: t.v.kit, net: true }), ...claudeCommand({ model: set.model, effort: set.effort, budget: o.budget })];
+    const given = join(set.dir, set.skill, `${t.c.id}.given`);
+    const cmd = [...sandbox(box, { kit: t.v.kit, net: true, given: existsSync(given) ? given : undefined }), ...claudeCommand({ model: set.model, effort: set.effort, budget: o.budget, allow: set.allow })];
     const r = await stream('bwrap', cmd, prompt, join(box, 'stream.jsonl'), TIME_CAP);
     const { calls, result } = readStream(r.text);
     const late = r.ms >= TIME_CAP;
@@ -246,19 +313,24 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
     // A run cut at the time cap never says its cost: taken as its whole budget, so it can't look cheap.
     const cost = Number(result?.total_cost_usd ?? (late ? o.budget : 0));
     spend(cost);
-    if (end === null) {
-      console.log(
-        `${name}: no result, run again to retry: ${String(result?.result ?? r.err)
+    if (end === null)
+      throw new Error(
+        `no result, run again to retry: ${String(result?.result ?? r.err)
           .trim()
           .slice(-300)}`,
       );
-      return;
-    }
     writeFileSync(join(box, 'reply.md'), String(result?.result ?? ''));
     const meta: Meta = { cost, minutes: r.ms / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
     writeFileSync(join(box, 'meta.json'), JSON.stringify(meta));
   }
-  if (!existsSync(join(box, 'score.json'))) {
+  if (t.c.fix === undefined) {
+    if (!existsSync(join(box, 'change.diff'))) writeFileSync(join(box, 'change.diff'), changeOf(join(box, 'repo'), startOf(t.c)));
+    if (!existsSync(join(box, 'judge.json')) || !existsSync(join(box, 'score.json'))) {
+      const { score, judged } = await mark(set, t.c, box, o.judge, spend);
+      writeFileSync(join(box, 'score.json'), JSON.stringify(score));
+      writeFileSync(join(box, 'judge.json'), JSON.stringify(judged));
+    }
+  } else if (!existsSync(join(box, 'score.json'))) {
     // Scored again, or a scoring that was cut off: the tree is gone or holds our checks, so it is made again from the
     // base and what the run changed.
     const diff = join(box, 'change.diff');
@@ -268,7 +340,7 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
     }
     writeFileSync(join(box, 'score.json'), JSON.stringify(score(set, t.c, box, out)));
   }
-  if (o.judge && !existsSync(join(box, 'judge.json'))) {
+  if (t.c.fix !== undefined && o.judge && !existsSync(join(box, 'judge.json'))) {
     const j = await judge(t.c, box, o.judge, spend);
     writeFileSync(join(box, 'judge.json'), JSON.stringify(j));
   }
@@ -298,8 +370,11 @@ export function rows(set: Set, out: string): (Row & { missed: string[]; opened: 
 }
 
 const pm = (xs: number[], n = 1) => `${mean(xs).toFixed(n)} ± ${sd(xs).toFixed(n)}`;
-export function report(set: Set, all: ReturnType<typeof rows>, orig: string[], cands: string[] = []): string {
-  const versions = [...orig, ...[...new Set(all.map((r) => r.version))].filter((v) => !orig.includes(v))];
+/** The tables and the verdict for the versions named; with none named, tables of all there are. */
+export function report(set: Set, found: ReturnType<typeof rows>, orig: string[], cands: string[] = []): string {
+  const versions = orig.length ? [...orig, ...cands] : [...new Set(found.map((r) => r.version))];
+  const all = found.filter((r) => versions.includes(r.version));
+  const held = set.cases.filter((c) => c.held).map((c) => c.id);
   const table = (rs: typeof all) =>
     `| Version | Runs | Checks passed | Passed all | Broke a test | Wrote a test | Judge | Cost $ | Calls | Minutes |\n|---|---|---|---|---|---|---|---|---|---|\n${versions
       .map((v) => [v, rs.filter((r) => r.version === v)] as const)
@@ -336,11 +411,16 @@ export function report(set: Set, all: ReturnType<typeof rows>, orig: string[], c
         .map(([k, n]) => `${k} ${n} |`)
         .join('\n')}`,
     );
-  for (const cand of cands) {
-    const v = decide(all, orig[0], orig[1], cand);
-    parts.push(`## Verdict on ${cand}: ${v.verdict}\n\n${v.why.map((w) => `- ${w}`).join('\n')}`);
-  }
-  if (cands.length === 2) {
+  let told = 0;
+  for (const cand of cands)
+    try {
+      const v = decide(all, orig[0], orig[1], cand, held);
+      parts.push(`## Verdict on ${cand}: ${v.verdict}\n\n${v.why.map((w) => `- ${w}`).join('\n')}`);
+      told++;
+    } catch (err) {
+      parts.push(`## No verdict on ${cand}\n\n${thrown(err).message}`);
+    }
+  if (told === 2) {
     const d = added(all, orig[0], orig[1], cands[0], cands[1]);
     parts.push(`${cands[1]} over ${cands[0]}: ${(d.rise * 100).toFixed(1)} points of checks passed, p = ${d.p.toFixed(3)}: ${d.told ? 'beyond the noise' : "can't tell"}.`);
   }
@@ -377,8 +457,15 @@ async function main() {
   const set = { ...(JSON.parse(readFileSync(file, 'utf8')) as Set), dir: dirname(file) };
   const out = resolve(arg('--out') ?? join(tmpdir(), 'skill-loop'));
   const cases = set.cases.filter((c) => new RegExp(arg('--case') ?? '').test(c.id));
+  if (!cases.length) throw new Error(`--case ${arg('--case')}: no case of the set has such an id`);
+  const model = arg('--judge') ?? 'claude-opus-5-6';
   if (cmd === 'check') {
     for (const c of cases) {
+      if (c.fix === undefined) {
+        clone(c, out);
+        console.log(`${c.id}${c.held ? ' (held out)' : ''}: ${keyOf(set, c).length} statements in its key`);
+        continue;
+      }
       const b = baseline(set, c, out);
       console.log(`${c.id}${c.held ? ' (held out)' : ''}: ${b.checks.length} hidden checks hold (${b.checks.filter((n) => n.startsWith('fix: ')).length} red before the fix, all green with it); ${b.keep.length} other tests to keep`);
     }
@@ -390,14 +477,14 @@ async function main() {
       return v;
     });
     if (!versions.length) throw new Error('run needs a --version <name>=<kit folder>');
-    for (const c of cases) baseline(set, c, out);
+    for (const c of cases) c.fix === undefined ? keyOf(set, c) : baseline(set, c, out);
     const todo = order(cases, versions, Number(arg('--runs') ?? 3));
     let spent = 0,
       failed = 0;
     const worker = async () => {
       for (let t = todo.shift(); t; t = todo.shift())
         try {
-          await one(t, set, out, { budget: Number(arg('--budget') ?? 4), judge: arg('--judge') ?? 'claude-opus-5-6' }, (usd) => (spent += usd));
+          await one(t, set, out, { budget: Number(arg('--budget') ?? 4), judge: model }, (usd) => (spent += usd));
         } catch (err) {
           failed++;
           console.log(`${t.v.name} ${t.c.id} ${t.run}: ${thrown(err).message}`);
@@ -409,15 +496,17 @@ async function main() {
     if (failed) process.exitCode = 1;
   } else if (cmd === 'rescore') {
     if (!arg('--case')) throw new Error('rescore needs --case <regex>');
+    let spent = 0;
     for (const c of cases) {
-      rmSync(join(out, 'baseline', `${c.id}.json`), { force: true });
-      baseline(set, c, out);
+      if (c.fix !== undefined) baseline(set, c, out);
       for (const v of readdirSync(join(out, 'runs')).map((name) => ({ name, kit: '' })))
         for (const run of runsOf(out, v.name, c.id)) {
           rmSync(join(boxOf(out, { v, c, run }), 'score.json'), { force: true });
-          await one({ c, v, run }, set, out, { budget: 0, judge: '' });
+          // An ask is marked by the judge, so marking it again is a judge's call; a bug's judge never saw the checks.
+          await one({ c, v, run }, set, out, { budget: 0, judge: c.fix === undefined ? model : '' }, (usd) => (spent += usd));
         }
     }
+    if (spent) await bookSpend(spent);
   } else if (cmd === 'waste') {
     const version = arg('--version') ?? '';
     const held = cases.filter((c) => c.held);

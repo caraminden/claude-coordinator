@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { boxOf, checksOf, finished, opened, order, readJudge, readStream, report, rows, runsOf, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
+import { boxOf, checksOf, finished, opened, order, readJudge, readKey, readStream, report, rows, proofOf, runsOf, type Bug, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
 import { added, decide, permutation, type Row, smallestGain } from '../tools/skill-loop/stats.ts';
 import { changeOf, claudeCommand, cleanEnv, sandbox } from '../tools/skill-loop/work.ts';
 
@@ -129,11 +129,12 @@ test('every case of the set has checks of its own, names a commit pair and keeps
   assert.ok(bugs.cases.filter((c) => c.held).length >= 5 && bugs.cases.filter((c) => !c.held).length >= 3);
   assert.equal(new Set(bugs.cases.map((c) => c.id)).size, bugs.cases.length);
   for (const c of bugs.cases) {
+    assert.ok(c.fix !== undefined);
     assert.ok(checksOf(bugs, c).names.length >= 3, c.id);
     assert.match(`${c.base} ${c.fix}`, /^[0-9a-f]{9} [0-9a-f]{9}$/, c.id);
     assert.ok(!c.report.includes(c.fix) && !/hidden/i.test(c.report), c.id);
   }
-  assert.throws(() => checksOf({ ...bugs, dir: root, skill: '.' }, { id: 'none' } as Case));
+  assert.throws(() => checksOf({ ...bugs, dir: root, skill: '.' }, { id: 'none' } as Bug));
 });
 
 test("reading a held-out case's runs is refused", () => {
@@ -145,11 +146,12 @@ test("reading a held-out case's runs is refused", () => {
 
 /** Rows of `version`, a run per quality given, for each case. */
 const of = (version: string, cases: Record<string, number[]>, o: Partial<Row> = {}): Row[] => Object.entries(cases).flatMap(([id, qs]) => qs.map((quality, i) => ({ version, case: id, held: true, run: i + 1, pass: quality === 1, quality, broke: 0, judge: 8, cost: 0.5 + i / 100, calls: 20, minutes: 2, ...o })));
-const some = (qs: number[]) => Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((k) => [k, qs]));
+const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+const some = (qs: number[]) => Object.fromEntries(six.map((k) => [k, qs]));
 
 test('the verdict: a real rise is better though dearer, a fall is worse though cheaper', () => {
   const orig = [...of('orig-a', some([0.5, 0.5, 0.75])), ...of('orig-b', some([0.5, 0.75, 0.5]))];
-  const say = (cand: Row[]) => decide([...orig, ...cand], 'orig-a', 'orig-b', 'new').verdict;
+  const say = (cand: Row[]) => decide([...orig, ...cand], 'orig-a', 'orig-b', 'new', six).verdict;
   assert.equal(say(of('new', some([1, 1, 1]), { cost: 2 })), 'better');
   assert.equal(say(of('new', some([0.25, 0.25, 0.25]), { cost: 0.1 })), 'worse');
   assert.equal(say(of('new', some([0.5, 0.5, 0.75]), { cost: 0.1 })), 'as good and cheaper');
@@ -158,18 +160,20 @@ test('the verdict: a real rise is better though dearer, a fall is worse though c
   assert.equal(say(of('new', some([1, 1, 1]), { judge: 5 })), 'worse', 'a judge far below loses');
   assert.equal(say(of('new', some([0.5, 0.5, 0.75]), { judge: 10 })), "can't tell", 'a judge alone wins nothing');
   assert.throws(() => say(of('new', some([1, 1]))), /uneven/);
+  assert.throws(() => say(of('new', some([1, 1, 1]), { judge: null })), /no judge's score on new a-1/, 'a missing judge is not a good one');
+  assert.throws(() => decide([...orig, ...of('new', some([1, 1, 1]))], 'orig-a', 'orig-b', 'new', [...six, 'g']), /no held-out run on g/);
 });
 
 test('one lucky case is not a rise, and the noise between the two original sets has to be passed', () => {
   const orig = [...of('orig-a', some([0.5, 1, 0.5])), ...of('orig-b', some([1, 0.5, 1]))];
   const lucky = of('new', { ...some([0.5, 1, 1]), a: [1, 1, 1] });
-  assert.equal(decide([...orig, ...lucky], 'orig-a', 'orig-b', 'new').verdict, "can't tell");
+  assert.equal(decide([...orig, ...lucky], 'orig-a', 'orig-b', 'new', six).verdict, "can't tell");
 });
 
 test('training rows never reach the verdict', () => {
   const held = [...of('orig-a', some([0.5, 0.5])), ...of('orig-b', some([0.5, 0.5])), ...of('new', some([0.5, 0.5]))];
   const trained = of('new', { t: [1, 1, 1, 1] }, { held: false });
-  assert.deepEqual(decide([...held, ...trained], 'orig-a', 'orig-b', 'new'), decide(held, 'orig-a', 'orig-b', 'new'));
+  assert.deepEqual(decide([...held, ...trained], 'orig-a', 'orig-b', 'new', six), decide(held, 'orig-a', 'orig-b', 'new', six));
 });
 
 test('shuffling: p is small for a clear gap, near 1 for none, and the same each time', () => {
@@ -210,8 +214,85 @@ test('a report reads the finished runs, leaves an unscored one out and names the
   save('new', 2, { 'meta.json': meta });
   const got = rows(bugs, out);
   assert.equal(got.length, 3);
-  const text = report(bugs, got, ['orig-a', 'orig-b'], ['new']);
+  save('screen', 1, { 'meta.json': meta, 'score.json': { pass: false, quality: 0, missed: ['fix: old'], of: 2, broke: [], ownTest: true, lines: 4 } });
+  const text = report({ ...bugs, cases: [c] }, rows(bugs, out), ['orig-a', 'orig-b'], ['new']);
   assert.match(text, /Verdict on new: can't tell/);
+  assert.doesNotMatch(text, /screen|fix: old/, 'only the versions named');
+  assert.match(report(bugs, rows(bugs, out), ['orig-a', 'orig-b'], ['new']), /No verdict on new\n\nno held-out run on /);
   assert.ok(text.includes(`| ${c.id} | fix: it | new | 1 |`), text);
   assert.ok(!existsSync(join(out, 'boxes')));
+});
+
+test('an edited check, commit or unfair list is proved again', () => {
+  const c = bugs.cases[0] as Bug;
+  const name = proofOf(bugs, c, root);
+  assert.equal(proofOf(bugs, { ...c }, root), name);
+  for (const edit of [{ fix: c.base }, { unfair: ['x'] }]) assert.notEqual(proofOf(bugs, { ...c, ...edit }, root), name);
+});
+
+test('the key is marked line by line, or not at all', () => {
+  assert.deepEqual(readKey('{"met": [true, false], "score": 5}', 2), [true, false]);
+  for (const bad of ['', '{"met": [true]}', '{"met": [true, "no"]}', '{"met": "all"}']) assert.equal(readKey(bad, 2), null, bad);
+});
+
+test('a set gives its runs back a tool it needs, and the guard lets that one through', () => {
+  const o = { model: 'm', effort: 'medium', budget: 4 };
+  const off = (cmd: string[]) => cmd[cmd.indexOf('--disallowedTools') + 1];
+  const matcher = (cmd: string[]) => new RegExp(JSON.parse(cmd[cmd.indexOf('--settings') + 1]).hooks.PreToolUse[0].matcher);
+  assert.equal(off(claudeCommand(o)), 'Agent,Task,WebFetch,WebSearch');
+  const web = claudeCommand({ ...o, allow: ['WebSearch', 'Agent'] });
+  assert.equal(off(web), 'WebFetch');
+  assert.deepEqual(
+    ['WebSearch', 'Agent', 'Task', 'WebFetch', 'Bash', 'AgentX'].filter((t) => matcher(web).test(t)),
+    ['WebFetch', 'Bash', 'AgentX'],
+  );
+});
+
+test('asks end to end: scored by their key, a lost run fails the command, and running it again does only what is missing', () => {
+  const dir = join(root, 'asks'),
+    out = join(dir, 'out'),
+    bin = join(dir, 'bin');
+  const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: TOOL, encoding: 'utf8' }).stdout.trim();
+  for (const d of [bin, join(dir, 'research', 'q.given'), join(dir, 'kit', 'skills', 'research')]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(dir, 'kit', 'skills', 'research', 'SKILL.md'), 'x');
+  writeFileSync(join(dir, 'research', 'q.key.md'), '# Key\n\n- Says it costs $5.\n- Names the source.\n');
+  const ask = { minion: 1, held: true, base: sha, report: 'What does it cost?' };
+  writeFileSync(join(dir, 'research.json'), JSON.stringify({ skill: 'research', model: 'm', effort: 'medium', why: '', prompt: '{report}', cases: [{ id: 'q', ...ask }] }));
+  // The run is `bwrap`, the judge `claude`; each writes down that it was called.
+  const fake = (name: string, body: string) => {
+    writeFileSync(join(bin, name), `#!/bin/sh\ncat > /dev/null\necho ${name} >> '${dir}/calls'\necho "$*" >> '${dir}/args'\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  const says = (result: string, o = {}) => `cat <<'END'\n${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.25, num_turns: 1, ...o })}\nEND`;
+  const go = () => spawnSync(process.execPath, [join(TOOL, 'run.ts'), 'run', '--set', join(dir, 'research.json'), '--out', out, '--version', `new=${join(dir, 'kit')}`, '--runs', '2'], { env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
+  const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
+  fake('claude', says('{"met": [true, false], "score": 6, "why": "no source"}'));
+  fake('bwrap', says("You've hit your limit", { is_error: true }));
+  const lost = go();
+  assert.equal(lost.status, 1, 'a run lost to a limit is not a finished one');
+  assert.match(lost.stdout, /new q 1: no result, run again/);
+  assert.match(lost.stdout, /2 runs unfinished/);
+  fake('bwrap', says('It costs $5.'));
+  const done = go();
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.match(done.stdout, /new q 2: FAIL 1\/2, judge 6, \$0\.25/);
+  assert.match(readFileSync(join(dir, 'args'), 'utf8'), /--ro-bind \S+q\.given \S+\/given/);
+  assert.deepEqual(calls().sort(), ['bwrap', 'bwrap', 'bwrap', 'bwrap', 'claude', 'claude']);
+  rmSync(join(out, 'runs', 'new', 'q-2', 'judge.json'));
+  assert.match(go().stdout, /spent \$0\.25/);
+  assert.equal(calls().length, 7, 'only the lost judging was done again');
+  const got = rows(JSON.parse(readFileSync(join(dir, 'research.json'), 'utf8')) as CaseSet, out);
+  assert.deepEqual(
+    got.map((r) => [r.quality, r.missed]),
+    [
+      [0.5, ['Names the source.']],
+      [0.5, ['Names the source.']],
+    ],
+  );
+});
+
+test('a --case that names none is refused, not a round that did nothing', () => {
+  const r = spawnSync(process.execPath, [join(TOOL, 'run.ts'), 'check', '--set', SET, '--out', root, '--case', 'no-such'], { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no case of the set/);
 });

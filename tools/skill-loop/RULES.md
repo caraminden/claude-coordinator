@@ -10,7 +10,7 @@ important thing to optimize". A round may set stricter ones; none may loosen the
 - `orig-a` and `orig-b`: the unchanged skill, run twice as two separate sets.
 - `looped`: an improved copy. It starts from what `orig-a`'s training runs missed or did badly, and changes what would
   have prevented that. Adding a step is fine. A step is cut only where that costs no quality.
-- `one-shot` (this pilot only; Cara: "do all 3 regardless of budget"): a fresh Opus 5.6 Grunt gets the original skill
+- `one-shot` (this pilot only; Cara: "see how much 5.6 can improve our skills"): a fresh Opus 5.6 Grunt gets the original skill
   and "improve this for quality", with no cases, transcripts or findings. Its text is frozen before any held-out run is
   scored, and it runs on the held-out cases only.
 

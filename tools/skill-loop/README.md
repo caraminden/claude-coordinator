@@ -1,13 +1,14 @@
 # skill-loop
 
-Runs two or more versions of one kit skill on the same past bugs, and says whether a rewrite is better than the
-original or only luckier (#2928). Quality first: a rewrite that fixes more wins even if it costs more.
+Runs two or more versions of one kit skill on the same past work, and says whether a rewrite is better than the
+original or only luckier (#2928). Quality first: a rewrite that does better wins even if it costs more. A case is a past
+bug, scored by hidden tests, or a past ask, scored by an answer key ("A skill that doesn't fix bugs", below).
 
 ```bash
 S="--set tools/skill-loop/cases/bug-fixing.json --out $TMPDIR/skill-loop"
 node tools/skill-loop/run.ts check $S                                     # are the cases sound? (no model)
 node tools/skill-loop/run.ts run $S --version orig-a=<kit> --runs 3       # the unchanged skill, first
-node tools/skill-loop/run.ts rescore $S --case <regex>                    # a hidden check was fixed: score those runs again (no model)
+node tools/skill-loop/run.ts rescore $S --case <regex>                    # a hidden check or a key was fixed: score those runs again
 node tools/skill-loop/run.ts waste $S --version orig-a                    # what its training runs missed
 node tools/skill-loop/run.ts run $S --version orig-b=<kit> --version looped=<kit copy> --runs 3
 node tools/skill-loop/run.ts report $S --orig orig-a,orig-b --candidate looped
@@ -40,11 +41,28 @@ except from a `citadel-job`, which prints `Not booked`: book that yourself with 
 6. **Report**: `report` prints the tables, the verdict, and the smallest gain this many cases and runs could have
    shown. Read that line before calling a "can't tell" a no.
 
+## A skill that doesn't fix bugs
+
+Research, a review, a post-mortem, a page: give the case no `fix` and no `test`, and an answer key instead.
+
+- `cases/<skill>/<id>.key.md`: each line that starts `- ` is one statement true of a good result ("Names the restart at
+  14:02 as the cause", "Claims no price the vendor's page doesn't show", "Raises nothing about the untouched file"). One
+  thing a line, checkable from the work alone. Write the key from what is known now, and keep it away from the runs.
+- A judge (Opus, blind to the version) marks each line against the run's reply and the files it wrote. Quality is the
+  share met; its 0 to 10 for the whole counts as the judge's score does for bugs. `judge` in the set says what 0 to 10
+  means there. `rescore` asks the judge again, so it costs a few cents a run.
+- `cases/<skill>/<id>.given/`: records the run may read (logs, a transcript, an export), at `../given` from the repo.
+- `base` is the commit the run sees as `main`. `head` is a branch's commit to work on, such as one as it was before its
+  review; without it, `fix` starts at `base`.
+- `allow` in the set gives runs back tools that are off: `Agent`, `WebSearch`, `WebFetch`. With the web on, a run may find
+  this public repo's own answer, so ask what isn't in it. An allowed `Agent` costs what its Grunts cost.
+- A person's taste isn't scored here. When the last word is a person's, use the verdict to pick what they look at.
+
 ## Files
 
 - `run.ts`: the commands, a run's workspace, its scoring and the judge. `work.ts`: the sandbox and what runs in it.
   `stats.ts`: the verdict's arithmetic. `guard.ts` is `../review-escapes/verifier-guard.ts`, copied into each box.
-- `--out`: `runs/<version>/<case>-<n>/` has `stream.jsonl` (the transcript), `change.diff`, `meta.json` (cost, calls,
+- `--out`: `runs/<version>/<case>-<n>/` has `stream.jsonl` (the transcript), `reply.md`, `change.diff`, `meta.json` (cost, calls,
   minutes), `score.json` and `judge.json`. Delete a run's folder to run it again.
 
 ## What a run can reach

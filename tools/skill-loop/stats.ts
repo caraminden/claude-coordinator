@@ -84,18 +84,22 @@ export function smallestGain(base: Row[], runs: number, times = 100): { rise: nu
 
 export type Verdict = { verdict: 'better' | 'as good and cheaper' | 'worse' | "can't tell"; why: string[] };
 const pts = (x: number) => `${(x * 100).toFixed(1)}%`;
-/** RULES.md on the held-out rows: two sets of the unchanged skill, and the candidate. */
-export function decide(rows: Row[], origA: string, origB: string, cand: string): Verdict {
+/** RULES.md on the held-out rows: two sets of the unchanged skill, and the candidate, on every case in `cases`. */
+export function decide(rows: Row[], origA: string, origB: string, cand: string, cases: string[]): Verdict {
   const held = rows.filter((r) => r.held);
   const of = (v: string) => held.filter((r) => r.version === v);
   const [a, b, c] = [of(origA), of(origB), of(cand)];
   // A verdict over uneven sets would compare numbers that can't be compared.
   const shape = (rs: Row[]) => JSON.stringify([...byCase(rs, quality)].map(([id, xs]) => [id, xs.length]).sort());
   if (!c.length || shape(a) !== shape(c) || shape(b) !== shape(c)) throw new Error(`held-out runs are uneven: ${origA} ${a.length}, ${origB} ${b.length}, ${cand} ${c.length}. Finish the runs first`);
+  const none = cases.filter((id) => !c.some((r) => r.case === id));
+  if (none.length) throw new Error(`no held-out run on ${none.join(', ')}. Finish the runs first`);
+  const unjudged = [...a, ...b, ...c].filter((r) => r.judge === null);
+  if (unjudged.length) throw new Error(`no judge's score on ${unjudged.map((r) => `${r.version} ${r.case}-${r.run}`).join(', ')}. Run those again: only the judge is asked`);
   const [qa, qb, qc] = [a, b, c].map((r) => caseMean(r, quality));
   const noise = Math.abs(qa - qb);
   const broke = (rs: Row[]) => rs.filter((r) => r.broke).length;
-  const judge = (rs: Row[]) => mean(rs.flatMap((r) => (r.judge === null ? [] : [r.judge])));
+  const judge = (rs: Row[]) => mean(rs.map((r) => r.judge ?? NaN));
   const [ja, jb, jc] = [a, b, c].map(judge);
   const p = permutation([...a, ...b], c, quality),
     pc = permutation([...a, ...b], c, cost);

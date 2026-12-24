@@ -18,8 +18,11 @@ export function changeOf(repo: string, base: string): string {
   return raw(repo, 'diff', '--cached', '--binary', base, '--', '.', ':!node_modules');
 }
 
-/** The case's clone: `main` and `fix` at `at`, no other ref, remote, reflog or object, so the real fix isn't in it. Kept in `<out>/ws`. */
-export function clone(c: Case, out: string, at = c.base): string {
+/** The commit a run starts from. */
+export const startOf = (c: Case) => (c.fix === undefined ? (c.head ?? c.base) : c.base);
+
+/** The case's clone: `main` and `fix` at `at` (an ask with a `head` has `main` at its base), no other ref, remote, reflog or object, so the real fix isn't in it. Kept in `<out>/ws`. */
+export function clone(c: Case, out: string, at = startOf(c)): string {
   const sha = git(REPO, 'rev-parse', `${at}^{commit}`);
   const dir = join(out, 'ws', `${c.id}-${sha.slice(0, 9)}`);
   if (existsSync(join(dir, '.git', 'loop-ready'))) return dir;
@@ -29,7 +32,7 @@ export function clone(c: Case, out: string, at = c.base): string {
   git(dir, 'checkout', '-q', '--detach', sha);
   git(dir, 'remote', 'remove', 'origin');
   for (const r of git(dir, 'for-each-ref', '--format=%(refname)').split('\n').filter(Boolean)) git(dir, 'update-ref', '-d', r);
-  git(dir, 'branch', '-q', 'main', sha);
+  git(dir, 'branch', '-q', 'main', c.fix === undefined ? git(REPO, 'rev-parse', `${c.base}^{commit}`) : sha);
   git(dir, 'checkout', '-q', '-b', 'fix');
   git(dir, 'config', 'user.name', 'Minion');
   git(dir, 'config', 'user.email', 'minion@localhost');
@@ -59,8 +62,8 @@ const claudeBin = () => {
 /** GitHub by name leads nowhere inside: the repo is public, and the fix is on it. */
 const HOSTS = `127.0.0.1 localhost\n::1 localhost\n${['github.com', 'www.github.com', 'api.github.com', 'raw.githubusercontent.com', 'codeload.github.com'].map((h) => `0.0.0.0 ${h}\n:: ${h}\n`).join('')}`;
 
-/** bwrap's arguments: `box` (a folder with repo/ and tmp/) is WORK, `kit` is /kit; with `net`, the network and Claude's config too. */
-export function sandbox(box: string, o: { kit?: string; net?: boolean } = {}): string[] {
+/** bwrap's arguments: `box` (a folder with repo/ and tmp/) is WORK, `kit` is /kit, `given` is WORK/given; with `net`, the network and Claude's config too. */
+export function sandbox(box: string, o: { kit?: string; given?: string; net?: boolean } = {}): string[] {
   const home = process.env.HOME ?? '/home/user';
   for (const d of ['tmp', 'etc']) mkdirSync(join(box, d), { recursive: true });
   writeFileSync(join(box, 'etc', 'hosts'), HOSTS);
@@ -73,6 +76,7 @@ export function sandbox(box: string, o: { kit?: string; net?: boolean } = {}): s
   const node = realpathSync(process.execPath);
   if (!node.startsWith('/usr/')) args.push('--ro-bind', dirname(dirname(node)), dirname(dirname(node)));
   if (o.kit) args.push('--ro-bind', realpathSync(o.kit), '/kit');
+  if (o.given) args.push('--ro-bind', realpathSync(o.given), `${WORK}/given`);
   if (o.net) {
     const dns = existsSync('/etc/resolv.conf') ? realpathSync('/etc/resolv.conf') : '';
     if (dns.startsWith('/run/')) args.push('--ro-bind', dns, dns);
@@ -96,9 +100,13 @@ export function sandbox(box: string, o: { kit?: string; net?: boolean } = {}): s
 const KEEP = /^(USER|LOGNAME|LANG|LC_\w+|TERM|SHELL|TZ|ANTHROPIC_\w+)$/;
 export const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => KEEP.test(k) || k === 'PATH' || k === 'HOME'));
 
-/** The claude command inside the sandbox: the kit as a plugin, edits allowed, a guard on every call. */
-export function claudeCommand(o: { model: string; effort: string; budget: number }): string[] {
-  const guard = { hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `'${realpathSync(process.execPath)}' /guard/guard.ts ${WORK} /kit`, timeout: 10 }] }] } };
+/** Off in a run unless its set allows one: a Grunt's work is hard to compare, and the web may hold the answer. */
+const OFF = ['Agent', 'Task', 'WebFetch', 'WebSearch'];
+
+/** The claude command inside the sandbox: the kit as a plugin, edits allowed, a guard on every call but the allowed tools'. */
+export function claudeCommand(o: { model: string; effort: string; budget: number; allow?: string[] }): string[] {
+  const allow = OFF.filter((t) => o.allow?.includes(t) || (t === 'Task' && o.allow?.includes('Agent')));
+  const guard = { hooks: { PreToolUse: [{ matcher: allow.length ? `^(?!(${allow.join('|')})$)` : '.*', hooks: [{ type: 'command', command: `'${realpathSync(process.execPath)}' /guard/guard.ts ${WORK} /kit`, timeout: 10 }] }] } };
   return [
     claudeBin(),
     '-p',
@@ -114,7 +122,7 @@ export function claudeCommand(o: { model: string; effort: string; budget: number
     '--effort',
     o.effort,
     '--disallowedTools',
-    'Agent,Task,WebFetch,WebSearch',
+    OFF.filter((t) => !allow.includes(t)).join(','),
     '--settings',
     JSON.stringify(guard),
     '--setting-sources',

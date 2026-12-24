@@ -12,7 +12,7 @@
 import type { ToolId } from './ci-tools.ts';
 import { type CheckStep, checkStep, ciOver, type Fit, type FitPlace, type FitRunning, fits, type KwinReading, linuxMem, PROFILE, parseTrace, type Profile, profileOf, riskAt, runningAs, SHORT, type ShortRun, shortProfile, type Step, windowsFactor } from './job-profile.ts';
 import { links } from './runner-fallback.ts';
-import { fitPlaceOf, guestsOf, osOfRunner, vmsOf } from './pool-fit.ts';
+import { fitPlaceOf, guestsOf, osOfRunner, profileFor, vmsOf } from './pool-fit.ts';
 import { lowDisk, needsOf, type Os, POOL, type PoolPc, type PoolView } from './runner-pool.ts';
 
 /** The watcher's numbers. */
@@ -164,7 +164,7 @@ export interface JudgeFacts {
 /** The model's answer for every job in `view`'s line beside the pool's, at `now`. */
 export function judge(view: PoolView, pcs: readonly PoolPc[], f: JudgeFacts, now: number): PoolWould[] {
   const byName = new Map(view.machines.map((m) => [m.name, m.id]));
-  const profile = (repo: string, name: string, os: Os | null) => (os ? (f.profiles.get(kindOf(repo, name, os)) ?? null) : null);
+  const profile = (repo: string, name: string, os: Os | null) => (os ? profileFor(f.profiles.get(kindOf(repo, name, os)), name) : null);
   // Each PC as fits() asks of it: its own use the whole PC less what its CI runners read (a Windows slot corrected), and the
   // jobs there before this look: a runner the pool starts now is its answer, not one the model gave.
   const places = new Map<number, { pc: PoolPc; place: FitPlace; running: FitRunning[] }>();
@@ -307,7 +307,7 @@ export class PoolWatch {
   model(): ModelFacts {
     const { kwin, profiles } = this.fresh(this.d.now());
     return {
-      profile: (repo, name, os) => (os ? (profiles.get(kindOf(repo, name, os)) ?? null) : null),
+      profile: (repo, name, os) => (os ? profileFor(profiles.get(kindOf(repo, name, os)), name) : null),
       kwin: (m) => kwin.get(m) ?? 1,
       risk: (m) => this.checks.get(m)?.risk ?? PROFILE.risk,
     };

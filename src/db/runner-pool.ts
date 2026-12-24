@@ -36,7 +36,7 @@ export type PoolTries = { n: number; at: number };
 
 /** One look's changes, written together. */
 export type PoolLook = {
-  /** Jobs seen for the first time, or again after the pool thought they ended (their row opens again, the rest as it was). */
+  /** Jobs seen for the first time, again after the pool thought they ended, or under a fuller name (#2961): their row opens with the name, the rest as it was. */
   seen: Pick<PoolRow, 'repo' | 'job_id' | 'run_id' | 'project_id' | 'name' | 'labels' | 'size' | 'ship' | 'first_seen'>[];
   /** Jobs a runner took: which, on which machine (null: none Citadel knows), since when. */
   ran: { repo: string; job_id: number; runner: string; ran_on: number | null; started_at: number; size?: number }[];
@@ -52,12 +52,30 @@ export type PoolLook = {
 /** A pool runner's OS from its name (pool-m<machine>-<w|l><slot>-…), as src/pool-watch.ts reads it; NULL for another runner. */
 const RUNNER_OS = "CASE WHEN lower(runner) GLOB 'pool-m[0-9]*-w[0-9]*' THEN 'windows' WHEN lower(runner) GLOB 'pool-m[0-9]*-l[0-9]*' THEN 'linux' END";
 
+/** The flake proofs in the books from before a proof's name carried its test file (#2961), by GitHub run, from each run's title. */
+const PROOFS: Record<string, number[]> = {
+  'access-matrix': [51305523423, 51309158792],
+  'boot-check': [51317317111, 51318822581, 51425218513, 51427447715],
+  'boot-check-probe': [51313577853],
+  'citadel-android': [46798820745],
+  'cloud-helper': [47197037015, 47197970121],
+  'exit-with-parent': [50983449177, 51163236809, 51163537436],
+  'land-tool': [46397494889],
+  'turn-launch': [50976064804],
+  'turn-supervisor': [51183050450],
+};
+
 export const poolQueries = {
+  /** Once (schema 152): the proofs measured before #2961 get their file's name, so each file starts with its own runs. */
+  poolNameProofs(this: Store) {
+    const name = this.db.prepare("UPDATE pool_jobs SET name = ? WHERE repo = 'caraminden/claude-coordinator' AND run_id = ? AND name = 'proof'");
+    for (const [file, runs] of Object.entries(PROOFS)) for (const run of runs) name.run(`proof test/${file}.test.ts`, run);
+  },
   poolLook(this: Store, look: PoolLook) {
     const nested = this.db.isTransaction;
     if (!nested) this.db.exec('BEGIN');
     try {
-      const seen = this.db.prepare('INSERT INTO pool_jobs (repo, job_id, run_id, project_id, name, labels, size, ship, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo, job_id) DO UPDATE SET ended_at = NULL');
+      const seen = this.db.prepare('INSERT INTO pool_jobs (repo, job_id, run_id, project_id, name, labels, size, ship, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo, job_id) DO UPDATE SET ended_at = NULL, name = excluded.name');
       for (const r of look.seen) seen.run(r.repo, r.job_id, r.run_id, r.project_id, r.name, r.labels, r.size, r.ship, r.first_seen);
       // The size it started at, so a restart books a running job as it was booked (its kind's size may have changed since it was seen).
       const ran = this.db.prepare('UPDATE pool_jobs SET runner = ?, ran_on = ?, started_at = COALESCE(started_at, ?), size = COALESCE(?, size) WHERE repo = ? AND job_id = ?');

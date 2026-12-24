@@ -1,7 +1,8 @@
 // The runner pool's side of the profile model (#2543, Z3 of specs/ci-sizing-from-profiles.md): a lent PC as fits()
 // (src/job-profile.ts) asks of it, from the pool's readings. Pure; the placing is src/pool-place.ts place() and
 // src/scheduler.ts tryTier, which each ask fits() once for every PC lending CI (a test-box VM never: #2672).
-import { type FitPlace, type FitRunning, levelAt, PROFILE, steadyOf, steadyOn } from './job-profile.ts';
+import type { GhRun } from './gh-bodies.ts';
+import { type FitPlace, type FitRunning, levelAt, type Profile, PROFILE, steadyOf, steadyOn } from './job-profile.ts';
 import type { Os, PoolPc } from './pool-place.ts';
 
 /** The OS of a pool runner's slot from its name (`pool-m<machine>-w<slot>-` or `-l<slot>-`); null: not a pool runner's. */
@@ -9,6 +10,31 @@ export const osOfRunner = (runner: string | null | undefined): Os | null => {
   const m = /^pool-m\d+-([wl])\d+-/i.exec(runner ?? '');
   return m ? (m[1].toLowerCase() === 'l' ? 'linux' : 'windows') : null;
 };
+
+const TEST_FILE = /[\w./-]+\.test\.[cm]?[jt]sx?\b/g;
+
+/**
+ * A job's name as the pool keys what its kind measured (#2961): with the test file its run is for, when the run was started by
+ * hand and its title names just one ("flake-proof test/x.test.ts"). Every such job has one name in the workflow, and on
+ * Dec 24, 2026 four proofs waited up to 19 h booked at the heaviest file's memory. A push's title is a commit's words, so never read.
+ */
+export function jobNameOf(name: string, run: Pick<GhRun, 'event' | 'display_title'>): string {
+  const files = new Set(run.event === 'workflow_dispatch' ? run.display_title?.match(TEST_FILE) : []);
+  return files.size === 1 ? `${name} ${[...files][0]}` : name;
+}
+
+/** Whether a kind's name carries its run's test file (jobNameOf). */
+export const namesFile = (name: string): boolean => / [\w./-]+\.test\.[cm]?[jt]sx?$/.test(name);
+
+/**
+ * What a test file's job counts for before a run of it was measured (#2961): 12 threads, the size flake-proof.yml is cut to, and
+ * 26 GB. Of the 8 files proved by Dec 24, 2026, 6 peaked under 11 GB and the heaviest at about 45: 26 is the least that
+ * one as heavy still stays inside cara-desktop's memory, its overrun held by the tenth a PC keeps free (19 of 190 GB).
+ */
+const FILE_START: Profile = { runs: [Array(PROFILE.horizon).fill(12)], steady: 12, peak: 12, burstSec: 0, burstAt: 0, memGb: 26, guess: true };
+
+/** A kind's profile: its own runs', else the start for one named by a test file, else none (it counts at its labels' size). */
+export const profileFor = (own: Profile | undefined, name: string): Profile | null => own ?? (namesFile(name) ? FILE_START : null);
 
 const GB = 1024 ** 3;
 

@@ -395,7 +395,8 @@ export class RunnerPool {
   }
 
   /** What a job kind's runs measured: its profile's steady level (#2672), else its runs' 90th percentile; and its runs' memory peaks. */
-  private measuredOf(repo: string, name: string, profile: Profile | null): Measured {
+  private measuredOf(repo: string, name: string, counted: Profile | null): Measured {
+    const profile = counted?.guess ? null : counted;
     const k = kindOf(repo, name);
     const runs = countedRuns(this.runs.get(k) ?? []);
     // A short kind none of whose runs was sampled counts at a floor, which measured nothing (#2819).
@@ -575,16 +576,24 @@ export class RunnerPool {
       const at = began.get(`${j.repo}#${j.run}`);
       if (at !== undefined && Number.isFinite(j.created)) began.set(`${j.repo}#${j.run}`, Math.min(at, j.created));
     }
-    for (const j of sight.jobs) {
-      const s = schemes.get(j.repo);
-      if (!s || j.status === 'completed') continue;
-      const key = `${j.repo}#${j.id}`;
+    for (const seen of sight.jobs) {
+      const s = schemes.get(seen.repo);
+      if (!s || seen.status === 'completed') continue;
+      const key = `${seen.repo}#${seen.id}`;
+      let o = open.get(key);
+      // The fuller of its two names (#2961): a row from before names carried their test file takes it now, and a look that
+      // read the job without its run's title (dropped()) doesn't take it away.
+      const fuller = !!o && seen.name.startsWith(`${o.name} `);
+      const j = o && !fuller ? { ...seen, name: o.name } : seen;
       const needs = needsOf(j.labels, s.name, s.rust, s.tools);
       this.kinds.set(kindOf(j.repo, j.name), { repo: j.repo.toLowerCase(), name: j.name, scheme: s.id, labels: j.labels, last: now });
       const most = Math.max(0, ...pcs.filter((m) => m.schemes.includes(s.id)).map((m) => m.cap ?? m.limit));
       if (needs.only === undefined) sizeNeeds(needs, [this.runs.get(kindOf(j.repo, j.name)) ?? []], [profileOf(j.repo, j.name, needs.os)?.steady], most);
       const ship = j.ship;
-      let o = open.get(key);
+      if (o && fuller) {
+        o.name = j.name;
+        look.seen.push({ repo: j.repo, job_id: j.id, run_id: j.run, project_id: s.id, name: j.name, labels: JSON.stringify(j.labels), size: o.size, ship: ship ? 1 : 0, first_seen: now });
+      }
       if (!o) {
         o = { repo: j.repo, id: j.id, run: j.run, scheme: s.id, name: j.name, size: needs.size, runner: null, ranOn: null, startedAt: null };
         open.set(key, o);

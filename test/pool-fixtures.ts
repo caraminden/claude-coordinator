@@ -3,7 +3,7 @@ import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
 import { poolName, slotPrefix } from '../src/runner-slots.ts';
 import { RunnerPool, type PoolDeps, type PoolJob, type PoolMachine, type PoolPc } from '../src/runner-pool.ts';
 import { PROFILE, SHORT } from '../src/job-profile.ts';
-import { osOfRunner } from '../src/pool-fit.ts';
+import { osOfRunner, profileFor } from '../src/pool-fit.ts';
 import { kindOf, type ModelFacts, profilesOf, type ShortRow, type TraceRow } from '../src/pool-watch.ts';
 
 // What the pool's tests share: job and machine builders, the scheme ids, a fake GitHub, an in-memory pool_jobs and a
@@ -66,7 +66,7 @@ export function books(rows: PoolRow[] = []) {
       looks.push(l);
       for (const r of l.seen) {
         const had = rows.find((x) => x.repo === r.repo && x.job_id === r.job_id);
-        if (had) had.ended_at = null;
+        if (had) Object.assign(had, { ended_at: null, name: r.name });
         else rows.push({ ...r, placed_machine: null, placed_at: null, runner: null, ran_on: null, started_at: null, ended_at: null, cores: null, mem_gb: null, trace: null });
       }
       for (const r of l.placed) Object.assign(rows.find((x) => x.repo === r.repo && x.job_id === r.job_id)!, { placed_machine: r.machine, placed_at: l.at });
@@ -124,7 +124,7 @@ export const tracedModel =
   (store: { poolTraces(runs: number): TraceRow[]; poolEnded(runs: number): ShortRow[] }): (() => ModelFacts) =>
   () => {
     const profiles = profilesOf(store.poolTraces(PROFILE.runs), new Map(), store.poolEnded(SHORT.runs));
-    return { profile: (repo, name, os) => (os ? (profiles.get(kindOf(repo, name, os)) ?? null) : null), kwin: () => 1, risk: () => PROFILE.risk };
+    return { profile: (repo, name, os) => (os ? profileFor(profiles.get(kindOf(repo, name, os)), name) : null), kwin: () => 1, risk: () => PROFILE.risk };
   };
 
 // P3 (#2275): the pool starts one-job runners for every scheme's jobs (no switch since P7, #2426).

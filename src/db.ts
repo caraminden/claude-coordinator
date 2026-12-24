@@ -408,6 +408,7 @@ export const SCHEMA_HISTORY = [
   [149, 'projects.small_bugs: whether a small low-risk bug starts without a card, per scheme (#2861)'],
   [150, 'ship_unfixed_takes: the owner or the no each ship\'s "Not fixed" part got (#2926)'],
   [151, 'machine_joins.refused: why a used join code joined nothing, for the panel that showed it (#2943)'],
+  [152, "pool_jobs.name of the flake proofs before #2961: each one's test file added, once"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -513,6 +514,7 @@ export class Store {
     this.retiredRunnerRows();
     if ((this.getSetting<number>('schema_version') ?? 0) < 146) this.schedules.followTemplates();
     if ((this.getSetting<number>('schema_version') ?? 0) < 148) this.schedules.unpinRuns();
+    if ((this.getSetting<number>('schema_version') ?? 0) < 152) this.poolNameProofs();
     this.noteSchemaVersion();
   }
 

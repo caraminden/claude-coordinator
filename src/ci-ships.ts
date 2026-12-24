@@ -8,6 +8,7 @@ import type { GithubEnv } from './scheme-repo.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
 import type { GhJob, GhJobsBody, GhRun, GhRunsBody } from './gh-bodies.ts';
+import { jobNameOf } from './pool-fit.ts';
 import { POOL } from './runner-pool.ts';
 import type { HostedJob } from './sched-outside.ts';
 import type { PoolBackup } from './pool-backup.ts';
@@ -109,7 +110,7 @@ export class ShipWatch {
   // Each repo's ships at its last good read: a read that fails keeps them, so a GitHub hiccup doesn't drop a running ship.
   private last = new Map<string, { ships: Ship[]; at: number }>();
   // Each pool repo's runs to follow: those its lists named last look, and those read since with a job not yet ended (#2386).
-  private follow = new Map<string, Map<number, { head: string | null; listed: number; pending: boolean }>>();
+  private follow = new Map<string, Map<number, Followed>>();
   private pauses = new LoginPauses();
   private busy = false;
   private timer: Job | null = null;
@@ -306,13 +307,13 @@ export class ShipWatch {
    * kept open meanwhile; a run no list has named for POOL.droppedMs is let go, and its jobs end.
    */
   private async dropped(repo: string, as: GithubEnv, used: Set<string>, sight: PoolSight, now: number) {
-    // The lists this look read (each in the cache), for each listed run's branch and hold: a ship's run stays a ship's
-    // once dropped, and a pending one's jobs stay held.
+    // The lists this look read (each in the cache), for each listed run's branch, title and hold: a ship's run stays a ship's
+    // once dropped, a proof its file's (#2961), and a pending one's jobs stay held.
     const plain = ((this.cache.get(plainRuns(repo))?.body as GhRunsBody | null)?.workflow_runs ?? []).filter((r) => r?.status !== 'completed').map((r) => ({ r, pending: r?.status === 'pending' }));
     const lists = plain.concat(['queued&per_page=20', 'in_progress&per_page=50', 'pending&per_page=20'].flatMap((q) => ((this.cache.get(`repos/${repo}/actions/runs?status=${q}`)?.body as GhRunsBody | null)?.workflow_runs ?? []).map((r) => ({ r, pending: q.startsWith('pending') }))));
-    const named = new Map(lists.filter(({ r }) => Number.isInteger(r?.id)).map(({ r, pending }) => [Number(r.id), { head: r.head_branch ?? null, pending }]));
+    const named = new Map(lists.filter(({ r }) => Number.isInteger(r?.id)).map(({ r, pending }) => [Number(r.id), { head: r.head_branch ?? null, pending, event: r.event, title: r.display_title }]));
     const listed = [...sight.runs].filter((k) => k.startsWith(`${repo}#`)).map((k) => Number(k.slice(repo.length + 1)));
-    const next = new Map(listed.map((id) => [id, { head: named.get(id)?.head ?? null, listed: now, pending: named.get(id)?.pending ?? false }]));
+    const next = new Map(listed.map((id) => [id, { head: null, pending: false, ...named.get(id), listed: now }]));
     const had = this.followed(repo, now);
     for (const [id, f] of had) {
       if (next.has(id) || now - f.listed >= POOL.droppedMs) continue;
@@ -333,7 +334,7 @@ export class ShipWatch {
         if (!Array.isArray(j?.labels) || !j.labels.includes('self-hosted')) continue;
         if (j.status !== 'completed') open = true;
         if (j.status !== 'queued' && j.status !== 'in_progress' && j.status !== 'completed') continue;
-        const seen = seenJob(repo, { id, head_branch: f.head }, j);
+        const seen = seenJob(repo, { id, head_branch: f.head, event: f.event, display_title: f.title }, j);
         if (seen) sight.jobs.push(f.pending && seen.status === 'queued' ? { ...seen, pending: true } : seen);
       }
       if (open) next.set(id, f);
@@ -361,7 +362,7 @@ export class ShipWatch {
 
   /** The runs followed in the repo (#2386): after a restart, those the pool's books hold open jobs in. */
   private followed(repo: string, now: number) {
-    return this.follow.get(repo) ?? new Map((this.deps.openRuns?.(repo) ?? []).map((id) => [id, { head: null as string | null, listed: now, pending: false }]));
+    return this.follow.get(repo) ?? new Map<number, Followed>((this.deps.openRuns?.(repo) ?? []).map((id) => [id, { head: null, listed: now, pending: false }]));
   }
 
   /**
@@ -411,8 +412,14 @@ export class ShipWatch {
   }
 }
 
+/** A run followed past the lists that named it: what they said of it, and when one last did. */
+type Followed = { head: string | null; listed: number; pending: boolean; event?: string; title?: string };
+
+/** What the pool reads of a job's run. */
+type PoolRun = Pick<GhRun, 'id' | 'head_branch' | 'event' | 'display_title'>;
+
 /** A job on GitHub's own runners (no `self-hosted` label), queued or running, into the look's tally. */
-function hostedJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob, sight: PoolSight) {
+function hostedJob(repo: string, r: PoolRun, j: GhJob, sight: PoolSight) {
   if (sight.begun && j?.status === 'completed' && Array.isArray(j.labels) && !j.labels.includes('self-hosted')) sight.begun.add(`${repo}#${r.id}`);
   if (!sight.hosted || !Array.isArray(j?.labels) || j.labels.includes('self-hosted') || (j.status !== 'queued' && j.status !== 'in_progress')) return;
   const seen = seenJob(repo, r, j);
@@ -420,13 +427,13 @@ function hostedJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob,
 }
 
 /** A job GitHub listed, as the pool reads it; null for one without an id. */
-function seenJob(repo: string, r: Pick<GhRun, 'id' | 'head_branch'>, j: GhJob): SeenJob | null {
+function seenJob(repo: string, r: PoolRun, j: GhJob): SeenJob | null {
   if (!Number.isSafeInteger(j.id)) return null;
   return {
     repo,
     id: Number(j.id),
     run: Number(r.id),
-    name: String(j.name ?? ''),
+    name: jobNameOf(String(j.name ?? ''), r),
     labels: (j.labels ?? []).filter((l) => typeof l === 'string'),
     ship: SHIP_BRANCH.test(String(r.head_branch ?? '')),
     created: Date.parse(String(j.created_at ?? '')),

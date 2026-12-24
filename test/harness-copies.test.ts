@@ -221,6 +221,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/reviews-page-browser.test.ts': 2,
     'test/schemes.test.js': 2,
     'test/selectact.test.js': 1,
+    'test/refused-click-browser.test.ts': 1, // as send-queue's: the real server answers, and the page's fetch only holds chosen requests; page-stub replaces the server
     'test/send-queue-browser.test.ts': 1,
     'test/settings-saves-browser.test.ts': 3,
     'test/status-ci-pages-browser.test.ts': 1,

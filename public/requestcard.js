@@ -91,15 +91,18 @@ export function requestCard(ticketId, card, projectId) {
 
   /** One click's move: drawn at once, sent behind, put back with a toast and Retry on a refusal. @param {string} action @param {Partial<RequestCard>} shows @param {() => Promise<object>} body @param {string} label */
   const act = (action, shows, body, label) => {
-    const was = c;
+    let was = c;
+    /** @type {RequestCard} */
+    let mine;
     optimistic({
       key: `request:${c.id}`,
       apply: () => {
         declining = false;
-        draw({ ...c, ...shows, endedBy: me, how: 'citadel', endedAt: Date.now() });
+        was = c;
+        draw((mine = { ...c, ...shows, endedBy: me, how: 'citadel', endedAt: Date.now() }));
       },
       send: async () => api(`api/tickets/${ticketId}/requests/${c.id}/${action}`, { method: 'POST', body: await body() }),
-      undo: () => draw(was),
+      undo: () => c === mine && draw(was), // else it ended meanwhile, and that stands
       label,
     }).then(
       (/** @type {RequestCard} */ now) => now?.id === c.id && draw(now),

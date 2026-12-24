@@ -24,6 +24,7 @@ function cloudSwitchField(c) {
     const was = !!on;
     optimistic({
       key: c.id,
+      sets: c.id,
       apply: () => show(!was),
       send: () => api('api/app/settings', { method: 'PUT', body: { [c.field]: !was } }),
       undo: () => {

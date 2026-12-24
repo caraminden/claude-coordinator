@@ -683,6 +683,7 @@ function commentBox(t, path, name, body) {
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (sendBtn.disabled) return; // Enter again while it sends (#2942)
     const text = textarea.value.trim();
     if (!text) return textarea.focus();
     sendBtn.disabled = true;
@@ -690,10 +691,13 @@ function commentBox(t, path, name, body) {
     status.textContent = 'Sending…';
     try {
       await api(`api/tickets/${t.id}/comments`, { method: 'POST', body: { path, text, quote } });
-      textarea.value = '';
-      saveDraft(draftKey, '');
-      setQuote('');
-      grow();
+      // Words typed while it sent are the next comment, not this one.
+      if (textarea.value.trim() === text) {
+        textarea.value = '';
+        saveDraft(draftKey, '');
+        setQuote('');
+        grow();
+      }
       status.replaceChildren(`Sent to ${threadLabel(t)} · `, h('a', { href: threadHref(t) }, 'see the chat'));
     } catch (ex) {
       status.textContent = /** @type {Error} */ (ex).message;

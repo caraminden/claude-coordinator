@@ -245,6 +245,7 @@ export function memoryPage() {
           const was = n.text;
           optimistic({
             key: `memory:${p.id}:${key}`,
+            sets: `memory:${p.id}:${key}`,
             apply: () => {
               n.text = text;
               body.textContent = text;

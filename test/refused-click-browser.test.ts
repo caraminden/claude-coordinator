@@ -1,0 +1,175 @@
+// A click the server refuses, or one repeated, never leaves the wrong thing on screen (#2942). Each request is held
+// by the page's own fetch (window.held) and answered by hand, so the race is ordered, not timed.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { bootServer, type Booted } from './helpers.ts';
+import { chromium, launch, skipMessage, waitFor, type Browser, type Page } from './browser.ts';
+
+const bin = chromium();
+const skip = !bin && skipMessage;
+const FLAGS = `{ closed: [], datesPast: [], datesSoon: [] }`;
+let srv: Booted;
+let browser: Browser;
+let projectId: number;
+let ticketId: number;
+before(async () => {
+  if (skip) return;
+  srv = await bootServer();
+  projectId = (await srv.call('/api/projects', { name: 'Holders' })).data.id;
+  ticketId = (await srv.call(`/api/projects/${projectId}/tickets`, { message: 'hi' })).data.id;
+  browser = await launch(bin!);
+});
+after(async () => {
+  await browser?.close();
+  await srv?.stop();
+});
+async function open(hash: string): Promise<Page> {
+  const page = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 1280, height: 800 });
+  const [name, value] = srv.cookie.split('=');
+  await page.send('Network.setCookie', { name, value, url: srv.base });
+  // window.hold(re): fetches matching it wait; window.held[i](status, body) answers them.
+  await page.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => { const real = window.fetch; window.held = []; window.holdRe = null; window.fetch = (i, o) => { const u = String(i?.url ?? i); if (window.holdRe?.test((o?.method ?? 'GET') + ' ' + u)) return new Promise((ok) => held.push(Object.assign((s, b) => ok(new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } })), { url: u, body: o?.body }))); return real(i, o); }; })()`,
+  });
+  await page.send('Page.navigate', { url: `${srv.base}/${hash}` });
+  await waitFor(page, 'the page', `!!document.querySelector('.composer textarea')`);
+  return page;
+}
+// Up once a refusal has been rolled back, or a save taken.
+const toasted = (page: Page, text = '') => waitFor(page, 'the toast', `!!document.querySelector('.cui-toast:popover-open')?.textContent.includes(${JSON.stringify(text)})`);
+
+test('a job that ended keeps saying so when the Stop that raced it is refused', { skip }, async () => {
+  const page = await open(`#/p/${projectId}`);
+  await page.eval(`(async () => {
+    const m = window.jobs = await import('/c/jobs.js');
+    window.v = { id: 77, state: 'running', kind: { name: 'Build' }, machine: { name: 'box' }, log_tail: '', created_at: Date.now(), started_at: Date.now(), can: {}, mine: true };
+    window.card = m.jobCard(77, v, 'chat'); document.body.append(card);
+    holdRe = /POST .*jobs\\/77\\/stop/;
+    m.act(v, 'stop').catch(() => {});
+  })()`);
+  await waitFor(page, 'the stop sent', 'held.length === 1');
+  await page.eval(`jobs.onJobUpdate({ ...v, state: 'done', ended_at: Date.now() })`);
+  const ended = await page.eval(`jobs.jobView(77).state + ' | ' + card.innerText.replace(/\\s+/g, ' ')`);
+  await page.eval(`held[0](409, { error: 'That job has already ended.' })`);
+  await toasted(page);
+  const now = await page.eval(`jobs.jobView(77).state + ' | ' + card.innerText.replace(/\\s+/g, ' ')`);
+  assert.match(String(now), /^done/);
+});
+
+test('a request that ended keeps saying so when the click that raced it is refused', { skip }, async () => {
+  const page = await open(`#/t/${ticketId}`);
+  await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);
+  await page.eval(`(async () => {
+    const { requestCard } = await import('/c/requestcard.js');
+    window.view = (await import('/c/base.js')).view;
+    window.rq = { id: 'r1', status: 'open', app: 'voice', appTitle: 'Voice', title: 'Record a line', what: 'a line', at: Date.now(), createdAt: Date.now(), items: [], files: [] };
+    window.card = requestCard(${ticketId}, rq, ${projectId}); document.body.append(card);
+    holdRe = /POST .*requests\\/r1/;
+  })()`);
+  await page.eval(`[...card.querySelectorAll('button')].find((b) => /cancel/i.test(b.textContent + b.title + b.ariaLabel)).click()`);
+  await waitFor(page, 'the click sent', 'held.length === 1');
+  await page.eval(`view.cards.get('r1').settle({ ...rq, status: 'answered', endedAt: Date.now(), endedBy: 'Voice', how: 'app' })`);
+  const ended = await page.eval(`card.innerText.replace(/\\s+/g, ' ')`);
+  await page.eval(`held[0](409, { error: 'That request has already ended.' })`);
+  await toasted(page);
+  const now = await page.eval(`card.innerText.replace(/\\s+/g, ' ')`);
+  assert.equal(now, ended);
+});
+
+test('Enter twice sends a file comment once, and words typed while it sends are kept', { skip }, async () => {
+  const page = await open(`#/t/${ticketId}`);
+  await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);
+  await page.eval(`(async () => {
+    const m = await import('/c/artifacts.js');
+    window.b = await import('/c/base.js');
+    holdRe = /POST .*comments/;
+    window.el = m.sharedViewer({ kind: 'html', name: 'a.html', abs: '/x/a.html', path: 'a.html', url: 'about:blank' });
+    document.body.append(el);
+  })()`);
+  const has = await page.eval(`!!el.querySelector('.file-comment textarea')`);
+  assert.ok(has, 'a comment box');
+  await page.eval(`(() => { const t = el.querySelector('.file-comment textarea'); t.value = 'please fix'; t.dispatchEvent(new Event('input')); const k = () => t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); k(); k(); })()`);
+  await waitFor(page, 'the comment sent', 'held.length >= 1');
+  // and words typed while it sends
+  await page.eval(`(() => { const t = el.querySelector('.file-comment textarea'); t.value = 'a second thought'; t.dispatchEvent(new Event('input')); held[0](200, { ok: true }); })()`);
+  await waitFor(page, 'the send answered', `el.querySelector('.file-comment').innerText.includes('Sent to')`);
+  assert.equal(await page.eval('held.length'), 1);
+  assert.equal(await page.eval(`el.querySelector('.file-comment textarea').value`), 'a second thought');
+});
+
+test('a cloud switch clicked twice, both refused, ends where the server is', { skip }, async () => {
+  const page = await open(`#/p/${projectId}`);
+  await page.eval(`(async () => { const m = await import('/c/settings-cloud.js'); window.el = m.cloudSessionsField(); document.body.append(el); })()`);
+  await waitFor(page, 'loaded', `!el.querySelector('[role=switch]').disabled`);
+  await page.eval(`holdRe = /PUT .*app\\/settings/`);
+  const at = () => page.eval(`el.querySelector('[role=switch]').getAttribute('aria-checked')`);
+  const was = await at();
+  await page.eval(`(() => { const s = el.querySelector('[role=switch]'); s.click(); s.click(); })()`);
+  for (let i = 0; i < 2; i++) {
+    await waitFor(page, 'a send', `held.length > ${i}`);
+    await page.eval(`held[${i}](500, { error: 'no' })`);
+  }
+  await toasted(page);
+  assert.equal(await at(), was);
+});
+
+test('two memory saves that both fail end on the text the server has, and Save works again', { skip }, async () => {
+  const page = await open(`#/p/${projectId}`);
+  await waitFor(page, 'the scheme', `import('/c/base.js').then((b) => !!b.view?.project)`);
+  await page.eval(`(async () => {
+    holdRe = /memory-files/;
+    const m = await import('/c/memory.js');
+    window.el = m.memoryPage(); document.body.append(el);
+  })()`);
+  await waitFor(page, 'the notes read', `held.some((h) => /memory-files$/.test(h.url))`);
+  await page.eval(
+    `held.filter((h) => !h.done).forEach((h) => { h.done = 1; h(200, { folders: [{ id: 'm', label: 'Minions', kind: 'minions', reachable: true, index: '- [A](a.md)', notes: [{ file: 'a.md', name: 'a', type: 'project', text: 'orig', bytes: 4, modified: Date.now(), inIndex: true, flags: ${FLAGS} }] }] }); })`,
+  );
+  await waitFor(page, 'the note', `!!el.querySelector('.memory-edit')`);
+  const n0 = await page.eval('held.length');
+  const save = (t: string) => page.eval(`(() => { el.querySelectorAll('details').forEach((d) => (d.open = true)); const b = (x) => [...el.querySelectorAll('button')].find((q) => q.textContent === x && !q.hidden); b('Edit').click(); el.querySelector('.memory-edit').value = '${t}'; b('Save').click(); })()`);
+  await save('t1');
+  await save('t2');
+  await waitFor(page, 'the first save', `held.length > ${n0}`);
+  await page.eval(`held[${n0}](500, { error: 'restarting' })`);
+  await waitFor(page, 'the second save', `held.length > ${Number(n0) + 1}`);
+  const was = JSON.parse(String(await page.eval(`held[${Number(n0) + 1}].body`))).was;
+  await page.eval(`held[${Number(n0) + 1}](409, { error: 'This note changed since you opened it' })`);
+  await toasted(page);
+  const shown = await page.eval(`el.querySelector('.memory-text').textContent`);
+  assert.equal(shown, 'orig');
+  // The editor is open again with their words.
+  await page.eval(`[...el.querySelectorAll('button')].find((q) => q.textContent === 'Save' && !q.hidden).click()`);
+  await waitFor(page, 'a save after both failed', `held.length > ${Number(n0) + 2}`);
+  assert.equal(JSON.parse(String(await page.eval(`held[${Number(n0) + 2}].body`))).was, 'orig');
+});
+
+test('editing the style guide again before the save answers is no conflict', { skip }, async () => {
+  const page = await open(`#/p/${projectId}`);
+  await waitFor(page, 'the scheme', `import('/c/base.js').then((b) => !!b.view?.project)`);
+  await page.eval(`holdRe = /look-book(\\/guide)?$/; location.hash = '#/p/${projectId}/look-book'`);
+  await waitFor(page, 'the look book read', `held.some((h) => /look-book$/.test(h.url))`);
+  await page.eval(`held.find((h) => /look-book$/.test(h.url))(200, { rounds: [], guide: { text: '- rule one', version: 'v1', path: 'x' } })`);
+  await waitFor(page, 'the guide', `!!document.querySelector('.look-guide button')`);
+  const b = (x: string) => `[...document.querySelectorAll('.look-guide button')].find((q) => q.textContent === '${x}').click()`;
+  await page.eval(b('Edit'));
+  await page.eval(`document.querySelector('.look-guide-text').value = '- rule two'`);
+  await page.eval(b('Save'));
+  await page.eval(b('Edit'));
+  const guides = `held.filter((h) => /guide$/.test(h.url))`;
+  await waitFor(page, 'the save', `${guides}.length === 1`);
+  await page.eval(`${guides}[0](200, { guide: { text: '- rule two', version: 'v2', path: 'x' } })`);
+  await toasted(page, 'Style guide saved');
+  await page.eval(`document.querySelector('.look-guide-text').value = '- rule three'`);
+  await page.eval(b('Save'));
+  await waitFor(page, 'the second save', `${guides}.length === 2`);
+  const v = JSON.parse(String(await page.eval(`${guides}[1].body`))).version;
+  assert.equal(v, 'v2');
+  // Saved again before that one answers: it waits, then builds on the version the answer names.
+  await page.eval(b('Edit'));
+  await page.eval(`document.querySelector('.look-guide-text').value = '- rule four'`);
+  await page.eval(b('Save'));
+  await page.eval(`${guides}[1](200, { guide: { text: '- rule three', version: 'v3', path: 'x' } })`);
+  await waitFor(page, 'the third save', `${guides}.length === 3`);
+  assert.equal(JSON.parse(String(await page.eval(`${guides}[2].body`))).version, 'v3');
+});

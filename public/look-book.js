@@ -14,7 +14,7 @@ import { toast } from './ui/status.js';
 /** @typedef {'loved' | 'back' | 'other' | null} Tone */
 /** @typedef {{ collection: string, id: string, title: string, subject: string, blurb: string, src: string | null, kind?: string, pixel: boolean, tone: Tone, label: string | null, note: string | null, by: string | null, at: number | null, ruled: boolean }} Piece */
 /** @typedef {{ page: string, href: string, title: string, at: number, number: number | null, pieces: Piece[] }} Round */
-/** @typedef {{ text: string | null, version: string, path: string }} Guide */
+/** @typedef {{ text: string | null, version: string, path: string, saving?: Promise<string> | string }} Guide /** `saving`: a save still out, resolving to its version */
 /** @typedef {{ round: Round, piece: Piece }} Shown */
 
 /** Rounds of a subject shown before "Show older rounds". */
@@ -297,9 +297,15 @@ export function lookBookPage() {
       box.value = text;
       const save = () => {
         const next = box.value;
-        guide = { ...base, text: next };
+        // A save still out answers with the version this one builds on; if it's refused, its own base stands.
+        const sent = Promise.resolve(base.saving ?? base.version).then((version) => api(`api/projects/${projectId}/look-book/guide`, { method: 'POST', body: { text: next, version } }));
+        const saving = sent.then(
+          (r) => r.guide.version,
+          () => base.saving ?? base.version,
+        );
+        guide = { ...base, text: next, saving };
         read();
-        api(`api/projects/${projectId}/look-book/guide`, { method: 'POST', body: { text: next, version: base.version } }).then(
+        sent.then(
           (r) => {
             guide = r.guide;
             toast('Style guide saved');

@@ -365,12 +365,15 @@ const LABEL = { pause: 'pause', resume: 'resume', stop: 'stop', 'run-now': 'run 
 /** A button's action, shown at once and rolled back with a toast if the server refuses. */
 /** @param {JobView} v @param {string} action */
 export function act(v, action) {
-  const before = known.get(v.id) ?? v;
+  let before = known.get(v.id) ?? v;
+  /** @type {JobView} */
+  let guessed;
   return optimistic({
     key: `job:${v.id}`,
     label: `${LABEL[action]} job #${v.id}`,
     apply: () => {
-      known.set(v.id, { ...before, ...GUESS[action](before) });
+      before = known.get(v.id) ?? v;
+      known.set(v.id, (guessed = { ...before, ...GUESS[action](before) }));
       redraw(v.id);
       for (const fn of listeners) fn(/** @type {JobView} */ (known.get(v.id)));
     },
@@ -384,6 +387,7 @@ export function act(v, action) {
       return out;
     },
     undo: () => {
+      if (known.get(v.id) !== guessed) return redraw(v.id); // newer news arrived, so it stands
       known.set(v.id, before);
       redraw(v.id);
       for (const fn of listeners) fn(before);

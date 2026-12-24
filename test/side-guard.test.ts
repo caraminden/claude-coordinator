@@ -76,6 +76,7 @@ test('lets an investigation run: git, gh, logs, processes and the database read-
     'sort -u a',
     'date -d yesterday',
     'citadel-wait pid 12',
+    'citadel-youtube 9QQpiqUG7HU',
     'citadel-wait port 8000',
     'citadel-wait file /tmp/x && cat /tmp/x',
   ])

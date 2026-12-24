@@ -107,6 +107,8 @@ const READERS = new Set([
   'systemctl',
   'curl',
   'citadel-wait',
+  // A video's transcript (#2936), which promptMessage tells a linked video's reader to run (Cara, 2026-12-24: "Allow it").
+  'citadel-youtube',
   'sleep',
 ]);
 // Flags that make an otherwise read-only command write or run something. GNU tools take a short flag inside a cluster

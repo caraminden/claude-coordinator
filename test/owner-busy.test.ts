@@ -375,10 +375,10 @@ test("the card's manners change only the fields sent, and a bad one is refused i
 });
 
 test("the routes: the agent's report takes power and network and answers awake; the owner's manners save and say what holds", async () => {
-  const { ownerBusyRoutes } = await import('../src/routes/owner-busy.ts');
+  const { ownerBusyAgentRoutes, ownerBusyRoutes } = await import('../src/routes/owner-busy.ts');
   const { Readable } = await import('node:stream');
   const w = world([], () => true);
-  const route = (path: string) => ownerBusyRoutes.find((r) => r.path === path)!;
+  const route = (path: string) => [...ownerBusyAgentRoutes, ...ownerBusyRoutes].find((r) => r.path === path)!;
   const call = async (path: string, body: unknown, extra: Record<string, unknown>) => {
     let status = 0,
       out = '';
@@ -408,6 +408,27 @@ test("the routes: the agent's report takes power and network and answers awake; 
   const vmOwner = { ...owner, app: { ...owner.app, store: { ...store, getMachine: () => machine } }, machine: { id: 12, name: 'citadel-test-vm', owner_id: 1, vm_of: 7 } };
   assert.deepEqual(await call('/api/machines/:machine/manners', { battery: false }, vmOwner), { status: 400, body: "citadel-test-vm follows pip-laptop's lending hours and manners: set them on pip-laptop" });
   assert.equal(w.settings.has(mannersKey(12)), false, 'nothing saved for the VM');
+});
+
+test("a report sent to the machines' own address is taken and holds new work (#2964)", async (t) => {
+  const { createServer } = await import('node:http');
+  const { router } = await import('../src/http.ts');
+  const { agentRoutes } = await import('../src/routes/machines.ts');
+  const w = world([], () => true);
+  const app = { ownerBusy: w.busy, machinesUrl: new URL('http://127.0.0.1:1'), machines: { authenticate: (req: { headers: { authorization?: string } }) => (req.headers.authorization ? { id: 7, name: 'pip-laptop', owner_id: 1 } : null) } };
+  const agents = router(agentRoutes);
+  const server = createServer((req, res) => {
+    agents(app as never, req, res, new URL(req.url!, 'http://x'), null).catch((err: { status?: number }) => res.writeHead(err.status ?? 500).end());
+  }).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise((r) => server.once('listening', r));
+  const send = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/machines/front`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ front: 'game', power: 'battery', metered: false }) });
+  assert.equal((await send({})).status, 401);
+  const res = await send({ authorization: 'Bearer pip' });
+  assert.equal(res.status, 202);
+  assert.deepEqual(await res.json(), { awake: true });
+  assert.equal(w.busy.held(7), 'on battery');
+  assert.equal(w.busy.look(7, 4).busy?.why, 'Cara is in a game');
 });
 
 test('a VM follows its PC\'s lending hours and manners, and its PC\'s battery and network (Cara, 2026-11-29, "Follow its PC")', () => {

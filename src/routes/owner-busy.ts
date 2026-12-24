@@ -11,7 +11,8 @@ const ownerBusy = (app: Parameters<Route['handler']>[0]['app']) => {
   return app.ownerBusy;
 };
 
-export const ownerBusyRoutes: Route[] = [
+/** The PC's side, in routes/machines.ts's agentRoutes: on the machines' own address when it has one. */
+export const ownerBusyAgentRoutes: Route[] = [
   {
     // A Windows machine agent says what is in front of its person, and its power and network (F4), every 30 seconds
     // (public/machine-agent.mjs watchFront); the answer says whether to keep the PC awake. An agent from before F4 sends front alone.
@@ -28,6 +29,9 @@ export const ownerBusyRoutes: Route[] = [
       json(res, 202, app.ownerBusy?.front(machine.id, front as Front, { power: power as Power, metered: metered as boolean | null }) ?? { awake: false });
     },
   },
+];
+
+export const ownerBusyRoutes: Route[] = [
   {
     // { for: "hour" | "tomorrow" | "resumed" } pauses CI there; { for: null } resumes. New jobs only: running ones finish.
     method: 'POST',

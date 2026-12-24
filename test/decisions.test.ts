@@ -168,6 +168,14 @@ test('parseLog: a dated table row is one entry, only in the section named, and a
   assert.equal(decisions.find((d) => d.who === 'Josh')!.reversed!.byText, 'a later entry (Replaced 2026-10-26 by "No retiree" below.)');
 });
 
+test('parseLog: a pick on a card is the quote, not the question; "picked" and a wrapped line count too', () => {
+  const quote = (body: string) => parseLog(`## 2026-12-21: A title\n\n${body}\n`, NAMES).map((d) => [d.who, d.quote]);
+  assert.deepEqual(quote('Josh, on #1408\'s card: "When a friend pastes an aura?" → "Add just that aura".'), [['Josh', 'Add just that aura']]);
+  assert.deepEqual(quote('Cara, 2026-12-21: "Which one?" → "The first".'), [['Cara', 'The first']]);
+  assert.deepEqual(quote('Cara, on #1353\'s card, 2026-12-21: picked\n"Capture loop into passes".'), [['Cara', 'Capture loop into passes']]);
+  assert.deepEqual(quote('Cara was away. The header says "Help us test".'), [['', '']]);
+});
+
 test('logAt: the log file the Project facts line names; an ADR folder or a section of CLAUDE.md is none', () => {
   assert.deepEqual(logAt('- **Decisions log (ADRs):** `docs/decisions.md`, newest first.'), { file: 'docs/decisions.md' });
   assert.deepEqual(logAt('- **Decisions log (ADRs):** `docs/MasterPlan.md` §10, a dated table.'), { file: 'docs/MasterPlan.md', section: '10' });

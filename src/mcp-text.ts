@@ -157,12 +157,12 @@ export function decisionsText(r: { decisions: DecisionRow[]; linked?: DecisionRo
     const head = `${d.date} · ${d.who || 'nobody named'} · ${d.rule}${d.quote ? `\n  "${d.quote}"` : ''}${words}`;
     const at = d.places.length ? `\n  Written in: ${d.places.map(where).join('; ')}` : '';
     const by = d.reversed ? byId.get(d.reversed.by) : null;
-    const rev = d.reversed ? `\n  REVERSED by ${by ? `${by.date} ${by.who}: ${by.rule}${by.quote ? ` "${by.quote}"` : ''}` : d.reversed.byText}${d.reversed.stale.length ? `. Still written in: ${d.reversed.stale.map(where).join('; ')}` : ''}` : '';
+    const rev = d.reversed ? `\n  REVERSED by ${by ? `${by.date} ${by.who || 'nobody named'}: ${by.rule}${by.quote ? ` "${by.quote}"` : ''}` : d.reversed.byText}${d.reversed.stale.length ? `. Still written in: ${d.reversed.stale.map(where).join('; ')}` : ''}` : '';
     const revs = d.reverses.length
       ? `\n  Reverses: ${d.reverses
           .map((id: string) => byId.get(id))
           .filter((o): o is DecisionRow => !!o)
-          .map((o) => `${o.date} ${o.who} "${o.quote || o.rule}"`)
+          .map((o) => `${o.date} ${o.who || 'nobody named'} "${o.quote || o.rule}"`)
           .join('; ')}`
       : '';
     return head + at + rev + revs;

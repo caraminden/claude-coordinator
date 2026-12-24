@@ -302,9 +302,10 @@ export function parseAdr(text: string, names: string[]): Raw | null {
   };
 }
 
-/** A log entry's first quote and who said it: "Cara (12:51Z), on #3's card: "…"". Quoted labels elsewhere are nobody's words. */
+/** A log entry's first quote and who said it: "Cara (12:51Z), on #3's card: "…"", "Josh picked "…"". Quoted labels elsewhere are nobody's words. */
 function said(body: string, who: string): { who: string; quotes: string[] } | null {
-  const m = who ? new RegExp(`(?:^|[^\\p{L}'’])(${who})(?:\\s*\\([^()]*\\)|,)?[^"“”\\n]{0,120}?[:,]\\s+(?:"([^"]{2,})"|“([^”]{2,})”)`, 'u').exec(body) : null;
+  const flat = body.replace(/([^\n])\n(?=[^\n])/g, '$1 ');
+  const m = who ? new RegExp(`(?:^|[^\\p{L}'’])(${who})(?:\\s*\\([^()]*\\)|,)?[^"“”\\n]{0,120}?(?:[:,]|\\b(?:picked|picks|chose|said|answered))\\s+(?:"([^"]{2,})"|“([^”]{2,})”)`, 'u').exec(flat) : null;
   return m ? { who: m[1], quotes: [(m[2] ?? m[3]).replace(/\s+/g, ' ').trim()] } : null;
 }
 
@@ -333,8 +334,10 @@ export function parseLog(text: string, names: string[], section?: string): Raw[]
   }
   const out: Raw[] = [];
   const add = (line: number, date: string, title: string, full: string, under: string) => {
-    const inner = parseDecisions(full, names).filter((d) => d.quote && d.date === date);
-    const by = inner[0] ? { who: inner[0].who, quotes: inner.filter((d) => d.who === inner[0].who).flatMap((d) => d.quotes) } : said(full, who);
+    // `"A card's question" → "the pick"`: the pick is what they said.
+    const picks = full.replace(/["“][^"“”]*["”]\s*→\s*(?=["“])/g, '');
+    const inner = parseDecisions(picks, names).filter((d) => d.quote && d.date === date);
+    const by = inner[0] ? { who: inner[0].who, quotes: inner.filter((d) => d.who === inner[0].who).flatMap((d) => d.quotes) } : said(picks, who);
     const struck = /^~~[\s\S]*?~~\s*([\s\S]*)$/.exec(title);
     const rule = (struck ? title.slice(2, title.indexOf('~~', 2)) : title).trim();
     out.push({

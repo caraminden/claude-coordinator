@@ -177,7 +177,7 @@ export function tellStale(app: App, project: Project, list: DecisionList, histor
   if (!tm) return;
   const lines = fresh.map((d) => {
     const by = list.decisions.find((x) => x.id === d.reversed!.by);
-    const now = by ? `${by.rule}${by.quote ? `: "${by.quote}"` : ''} (${by.who}, ${by.date})` : d.reversed!.byText;
+    const now = by ? `${by.rule}${by.quote ? `: "${by.quote}"` : ''} (${by.who ? `${by.who}, ` : ''}${by.date})` : d.reversed!.byText;
     const where = d.reversed!.stale.map((p) => `${p.label}${p.file && p.file !== p.label ? ` ${p.file}` : ''}${p.line ? `:${p.line}` : ''}`).join(', ');
     return `- ${d.rule}${d.quote ? `: "${d.quote}"` : ''} (${d.who}, ${d.date}) was reversed by ${now}. Still written in: ${where}.`;
   });

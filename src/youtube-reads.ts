@@ -18,10 +18,9 @@ const ANSWER_MS = 25_000;
 
 export interface YouTubeDeps {
   dir: string;
-  store: Pick<Store, 'listMachines' | 'machineRoles'>;
-  online: (machineId: number) => boolean;
-  /** Which of its owner's manners hold new work there (hours, battery, metered), or null. */
-  held: (machineId: number) => string | null;
+  store: Pick<Store, 'listMachines'>;
+  /** Whether a turn in this scheme that this person asked for gets the PC's tools now: the same gate as every tool on it. */
+  lends: (machine: Machine, projectId: number, asker: number | null) => boolean;
   send: (machineId: number, msg: { youtube: { id: string; url: string; body?: string } }) => boolean;
   get?: typeof fetch;
   now?: () => number;
@@ -46,15 +45,15 @@ export class YouTubeReads {
   }
 
   /** The video as text, from the kept copy or YouTube. Throws with a one-line reason. */
-  async read(video: string, projectId: number): Promise<string> {
+  async read(video: string, projectId: number, asker: number | null): Promise<string> {
     const file = join(this.d.dir, `${video}.txt`);
     const kept = await readFile(file, 'utf8').catch(() => '');
     if (kept) return kept;
-    // By scheme too: another scheme may have a PC when this one has none.
-    const key = `${projectId}:${video}`;
+    // By scheme and asker too: theirs may have a PC when another's has none.
+    const key = `${projectId}:${asker}:${video}`;
     let work = this.reading.get(key);
     if (!work) {
-      work = this.fetchVideo(video, projectId).then(async (text) => {
+      work = this.fetchVideo(video, projectId, asker).then(async (text) => {
         await this.keep(file, text).catch((err) => console.warn(`youtube: couldn't keep ${video}: ${err.message}`));
         return text;
       });
@@ -73,7 +72,7 @@ export class YouTubeReads {
     await rename(part, file);
   }
 
-  private async fetchVideo(video: string, projectId: number): Promise<string> {
+  private async fetchVideo(video: string, projectId: number, asker: number | null): Promise<string> {
     const now = this.d.now ?? Date.now;
     let why = 'YouTube is refusing this server for now';
     if (now() >= this.refusedUntil) {
@@ -85,8 +84,8 @@ export class YouTubeReads {
         why = err.message;
       }
     }
-    const pcs = this.pcs(projectId);
-    if (!pcs.length) throw new Error(`${why}, and no PC lent to this scheme is free to read it`);
+    const pcs = this.pcs(projectId, asker);
+    if (!pcs.length) throw new Error(`${why}, and no PC this turn may use is online to read it`);
     for (const pc of pcs) {
       try {
         return await readVideo(video, this.through(pc.id));
@@ -98,12 +97,12 @@ export class YouTubeReads {
     throw new Error(why);
   }
 
-  /** Connected PCs whose Tools role is lent to the scheme and whose owner's manners allow work now. A VM shares its PC's address, so one of them is enough. */
-  private pcs(projectId: number): Machine[] {
+  /** The PCs to try. A VM shares its PC's address, so one of them is enough. */
+  private pcs(projectId: number, asker: number | null): Machine[] {
     const hosts = new Set<number>();
     return this.d.store
       .listMachines()
-      .filter((m) => this.d.online(m.id) && agentVersion(m) >= YOUTUBE_AGENT && this.d.held(m.id) === null && this.d.store.machineRoles(m.id).some((r) => r.role === 'tools' && r.on && r.projects.includes(projectId)))
+      .filter((m) => agentVersion(m) >= YOUTUBE_AGENT && this.d.lends(m, projectId, asker))
       .filter((m) => !hosts.has(m.vm_of ?? m.id) && hosts.add(m.vm_of ?? m.id))
       .slice(0, TRIES);
   }

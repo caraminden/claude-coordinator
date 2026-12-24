@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { relayYouTube } from '../public/machine-agent.mjs';
+import { lendsRole } from '../src/access.ts';
 import { Store } from '../src/db.ts';
 import { main } from '../src/youtube.ts';
 import { YOUTUBE_AGENT, YouTubeReads } from '../src/youtube-reads.ts';
@@ -25,14 +26,13 @@ function world(t: TestContext, get: typeof fetch) {
   const [lent, other] = [store.createProject('Peek', null).id, store.createProject('Delve', null).id];
   const pcs = new Map<number, typeof fetch>();
   const sent: { pc: string; url: string; body?: string }[] = [];
-  const held = new Set<number>();
+  const offline = new Set<number>();
   const w = { now: 0, asked: 0 };
   const names = new Map<number, string>();
   const reads: YouTubeReads = new YouTubeReads({
     dir,
     store,
-    online: (id) => pcs.has(id),
-    held: (id) => (held.has(id) ? 'on battery' : null),
+    lends: (m, projectId, asker) => !offline.has(m.id) && lendsRole(store, m, 'tools', store.getProject(projectId)!, asker === null ? [] : [asker]),
     now: () => w.now,
     get: ((url: string, init?: RequestInit) => (w.asked++, get(url, init))) as typeof fetch,
     send(id, { youtube }) {
@@ -43,24 +43,24 @@ function world(t: TestContext, get: typeof fetch) {
       return true;
     },
   });
-  const pc = (name: string, its: typeof fetch, o: { agent?: number; on?: boolean; vmOf?: number } = {}) => {
+  const pc = (name: string, its: typeof fetch, o: { agent?: number; on?: boolean; mine?: boolean; vmOf?: number } = {}) => {
     const m = store.createMachine(name, name, 'Ann', owner);
     store.updateMachine(m.id, { report: JSON.stringify({ os: 'windows', agent: o.agent ?? YOUTUBE_AGENT }) });
     if (o.vmOf) store.linkMachineVm(m.id, o.vmOf);
-    store.setMachineRole(m.id, 'tools', { on: o.on ?? true, projects: [lent] });
+    store.setMachineRole(m.id, 'tools', { on: o.on ?? true, projects: [lent], caps: o.mine ? {} : { everyone: true } });
     pcs.set(m.id, its);
     names.set(m.id, name);
     return m.id;
   };
-  return { ...w, w, dir, store, reads, lent, other, pc, sent, held };
+  return { ...w, w, dir, store, reads, lent, other, pc, sent, offline, owner };
 }
 
 test('refused here, the video is read through a PC lent to that scheme, and every scheme then reuses the copy', async (t) => {
   const { reads, lent, other, pc, sent, w } = world(t, refuses);
   pc('desk', plays);
-  await assert.rejects(reads.read(ID, other), /HTTP 429.*no PC lent to this scheme/);
+  await assert.rejects(reads.read(ID, other, null), /HTTP 429.*no PC this turn may use/);
   assert.equal(sent.length, 0, 'never through a PC that is not lent to the asking scheme');
-  const text = await reads.read(ID, lent);
+  const text = await reads.read(ID, lent, null);
   assert.match(text, /real words/);
   assert.deepEqual(
     sent.map((s) => new URL(s.url).pathname),
@@ -68,7 +68,7 @@ test('refused here, the video is read through a PC lent to that scheme, and ever
     'the whole read is one address',
   );
   assert.equal(w.asked, 1, 'YouTube is left alone for an hour once it refused this server');
-  assert.equal(await reads.read(ID, other), text);
+  assert.equal(await reads.read(ID, other, null), text);
   assert.equal(sent.length, 2, 'from the kept copy');
 });
 
@@ -76,42 +76,53 @@ test('this server reads it when it can, once for turns that ask together, and as
   let says = plays;
   const { reads, lent, pc, sent, w } = world(t, ((u: string) => says(u)) as typeof fetch);
   pc('desk', plays);
-  const [a, b] = await Promise.all([reads.read(ID, lent), reads.read(ID, lent)]);
+  const [a, b] = await Promise.all([reads.read(ID, lent, null), reads.read(ID, lent, null)]);
   assert.deepEqual([a, w.asked, sent.length], [b, 2, 0]);
   says = refuses;
-  await reads.read('79WJ0YNDY6E', lent);
+  await reads.read('79WJ0YNDY6E', lent, null);
   says = plays;
   w.now += 61 * 60_000;
   const before = w.asked;
-  await reads.read('aaaaaaaaaaa', lent);
+  await reads.read('aaaaaaaaaaa', lent, null);
   assert.equal(w.asked, before + 2);
 });
 
-test('only PCs that may: on, new enough, not held by their owner, one per address, and two at most', async (t) => {
-  const { reads, lent, pc, sent, held } = world(t, refuses);
+test('only PCs that may: on, new enough, online, one per address, and two at most', async (t) => {
+  const { reads, lent, pc, sent, offline } = world(t, refuses);
   pc('off', plays, { on: false });
   pc('old', plays, { agent: YOUTUBE_AGENT - 1 });
-  held.add(pc('battery', plays));
-  await assert.rejects(reads.read(ID, lent), /no PC lent/);
+  offline.add(pc('away', plays));
+  await assert.rejects(reads.read(ID, lent, null), /no PC this turn/);
   const desk = pc('desk', refuses);
   pc('desk-vm', plays, { vmOf: desk });
   pc('laptop', refuses);
   pc('third', plays);
-  await assert.rejects(reads.read(ID, lent), /through desk: .*429.*through laptop: .*429/);
+  await assert.rejects(reads.read(ID, lent, null), /through desk: .*429.*through laptop: .*429/);
   assert.deepEqual(
     sent.map((s) => s.pc),
     ['desk', 'laptop'],
   );
 });
 
+test("a PC its owner lent for their own turns only reads for theirs, not for a schememate's", async (t) => {
+  const { reads, store, lent, owner, pc, sent } = world(t, refuses);
+  pc('private', plays, { mine: true });
+  const mate = store.createUser({ name: 'Mo', login: 'mo' }).id;
+  store.addMember(lent, mate);
+  await assert.rejects(reads.read(ID, lent, mate), /no PC this turn may use/);
+  await assert.rejects(reads.read(ID, lent, null), /no PC this turn may use/);
+  assert.equal(sent.length, 0);
+  assert.match(await reads.read(ID, lent, owner), /real words/);
+});
+
 test('a video with no captions is not tried on a PC; a "not a bot" refusal is', async (t) => {
   let says: object = { playabilityStatus: { status: 'OK' }, videoDetails: { title: 'Mute' } };
   const { reads, lent, pc, sent } = world(t, (async () => Response.json(says)) as typeof fetch);
   pc('desk', plays);
-  await assert.rejects(reads.read(ID, lent), /has no captions/);
+  await assert.rejects(reads.read(ID, lent, null), /has no captions/);
   assert.equal(sent.length, 0);
   says = { playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you’re not a bot' } };
-  assert.match(await reads.read(ID, lent), /real words/);
+  assert.match(await reads.read(ID, lent, null), /real words/);
 });
 
 test('an answer counts only from the PC that was asked', (t) => {

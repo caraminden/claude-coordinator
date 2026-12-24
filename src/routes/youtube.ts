@@ -11,7 +11,7 @@ export const youtubeRoutes: Route[] = [
     async handler({ res, app, ticket, params }) {
       if (!app.youtube || !VIDEO_ID.test(params.video)) throw new HttpError(404, 'No such video');
       // 200 either way: why YouTube gave none is an answer, and any other status tells the command to ask YouTube itself.
-      const body = await app.youtube.read(params.video, ticket.project_id).then(
+      const body = await app.youtube.read(params.video, ticket.project_id, app.store.turnAsker(ticket.id)).then(
         (text) => ({ text }),
         (err: Error) => ({ why: err.message }),
       );

@@ -265,6 +265,7 @@ export function lookBookPage() {
   };
 
   let guideOpen = false;
+  let savesOut = 0; // style guide saves not answered yet: `guide` then holds the newest one's words and version chain
   let editing = false; // a rule saved meanwhile must not redraw the box someone is typing in
   const drawGuide = () => {
     if (editing) return;
@@ -303,15 +304,18 @@ export function lookBookPage() {
           (r) => r.guide.version,
           () => base.saving ?? base.version,
         );
-        guide = { ...base, text: next, saving };
+        const mine = (guide = { ...base, text: next, saving });
+        savesOut++;
         read();
         sent.then(
           (r) => {
-            guide = r.guide;
+            savesOut--;
+            if (guide === mine) guide = r.guide;
             toast('Style guide saved');
             load(); // a rule taken out frees its piece's button
           },
           (err) => {
+            savesOut--;
             guide = base;
             edit(next); // their words stay in the box; Cancel then shows the guide as it is now
             load();
@@ -334,7 +338,7 @@ export function lookBookPage() {
     api(`api/projects/${projectId}/look-book`).then(
       (/** @type {{ rounds: Round[], guide: Guide }} */ d) => {
         rounds = d.rounds;
-        guide = d.guide;
+        if (!savesOut) guide = d.guide;
         const pieces = rounds.flatMap((r) => r.pieces);
         meta.textContent = 'Every piece your choices pages showed, and what people said about it.';
         tools.hidden = !pieces.length;

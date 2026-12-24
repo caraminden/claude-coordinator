@@ -689,15 +689,16 @@ function commentBox(t, path, name, body) {
     sendBtn.disabled = true;
     setSending(sending + 1);
     status.textContent = 'Sending…';
+    const sent = quote;
     try {
-      await api(`api/tickets/${t.id}/comments`, { method: 'POST', body: { path, text, quote } });
+      await api(`api/tickets/${t.id}/comments`, { method: 'POST', body: { path, text, quote: sent } });
       // Words typed while it sent are the next comment, not this one.
       if (textarea.value.trim() === text) {
         textarea.value = '';
         saveDraft(draftKey, '');
-        setQuote('');
         grow();
       }
+      if (quote === sent) setQuote('');
       status.replaceChildren(`Sent to ${threadLabel(t)} · `, h('a', { href: threadHref(t) }, 'see the chat'));
     } catch (ex) {
       status.textContent = /** @type {Error} */ (ex).message;

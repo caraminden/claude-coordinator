@@ -255,7 +255,8 @@ export function memoryPage() {
             undo: () => {
               n.text = was;
               body.textContent = was;
-              edit.value = text;
+              // Undone newest first: an editor already open again holds the newest words.
+              if (edit.hidden) edit.value = text;
               editing(true);
             },
             label: `save ${n.name}`,

@@ -54,6 +54,7 @@ test('a job that ended keeps saying so when the Stop that raced it is refused', 
   await toasted(page);
   const now = await page.eval(`jobs.jobView(77).state + ' | ' + card.innerText.replace(/\\s+/g, ' ')`);
   assert.match(String(now), /^done/);
+  assert.equal(now, ended);
 });
 
 test('a request that ended keeps saying so when the click that raced it is refused', { skip }, async () => {
@@ -138,6 +139,7 @@ test('two memory saves that both fail end on the text the server has, and Save w
   await toasted(page);
   const shown = await page.eval(`el.querySelector('.memory-text').textContent`);
   assert.equal(shown, 'orig');
+  assert.equal(await page.eval(`el.querySelector('.memory-edit').value`), 't2');
   // The editor is open again with their words.
   await page.eval(`[...el.querySelectorAll('button')].find((q) => q.textContent === 'Save' && !q.hidden).click()`);
   await waitFor(page, 'a save after both failed', `held.length > ${Number(n0) + 2}`);
@@ -165,11 +167,20 @@ test('editing the style guide again before the save answers is no conflict', { s
   await waitFor(page, 'the second save', `${guides}.length === 2`);
   const v = JSON.parse(String(await page.eval(`${guides}[1].body`))).version;
   assert.equal(v, 'v2');
-  // Saved again before that one answers: it waits, then builds on the version the answer names.
-  await page.eval(b('Edit'));
-  await page.eval(`document.querySelector('.look-guide-text').value = '- rule four'`);
-  await page.eval(b('Save'));
-  await page.eval(`${guides}[1](200, { guide: { text: '- rule three', version: 'v3', path: 'x' } })`);
+  // Saved twice more before an answer: each waits for the one ahead, then builds on the version it names.
+  const save = async (text: string) => {
+    await page.eval(b('Edit'));
+    await page.eval(`document.querySelector('.look-guide-text').value = '${text}'`);
+    await page.eval(b('Save'));
+  };
+  const answer = (i: number, version: string) => page.eval(`${guides}[${i}](200, { guide: { text: '- a rule', version: '${version}', path: 'x' } })`);
+  await save('- rule four');
+  await answer(1, 'v3');
   await waitFor(page, 'the third save', `${guides}.length === 3`);
-  assert.equal(JSON.parse(String(await page.eval(`${guides}[2].body`))).version, 'v3');
+  // The third is still out: the earlier answer must not have dropped it from the chain.
+  await save('- rule five');
+  assert.equal(await page.eval(`${guides}.length`), 3);
+  await answer(2, 'v4');
+  await waitFor(page, 'the fourth save', `${guides}.length === 4`);
+  assert.equal(JSON.parse(String(await page.eval(`${guides}[3].body`))).version, 'v4');
 });

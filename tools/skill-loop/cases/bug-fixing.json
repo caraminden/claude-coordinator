@@ -1,0 +1,75 @@
+{
+  "skill": "bug-fixing",
+  "model": "claude-sonnet-5-6",
+  "effort": "medium",
+  "why": "The Taskmaster's model table gives a bug minion Sonnet 5.6 at medium effort (public/model-table.js).",
+  "prompt": "This is a bug: open the `citadel:bug-fixing` skill before you touch any code.\n\n{report}\n\nYou are in a clone of the repo, on branch `fix`; `main` is the code as it runs today. Nothing ships from here: no push, no pull request, no hand-off and no self-review pass, and nobody can answer a question. Run test files with `node --test test/<name>.test.ts`, never the whole suite. Commit the fix on `fix`, then end with the skill's report.\n",
+  "cases": [
+    {
+      "id": "push-topic",
+      "minion": 2777,
+      "held": false,
+      "base": "b52a7aa0e",
+      "fix": "fb0e99e78",
+      "guards": [
+        "every tag shape gives a Topic header a push service takes (RFC 8030: at most 32 URL-safe characters)"
+      ],
+      "report": "Machine warnings never reach anyone's phone. When a machine goes away or runs low on disk, the push for it should ring its owner; the push service answers 400 Bad Request instead, so nothing arrives. Chat pushes to the same phones work."
+    },
+    {
+      "id": "shipped-at-work",
+      "minion": 2451,
+      "held": false,
+      "base": "fe14415e0",
+      "fix": "8e604e082",
+      "guards": [
+        "a member with a Shipped note reads shipped only when not at work (#2451)"
+      ],
+      "report": "On a Plot's card in the minions list, the meter was all green but one grey (\"7 of 8 shipped\") while one of its members was running, reviewing its next fix. That member had shipped an earlier change and stayed open to do a follow-up. Why isn't it showing with a blue line in the step bar? A member that is back at work should show as at work, not as shipped."
+    },
+    {
+      "id": "gpu-chip",
+      "minion": 2596,
+      "held": false,
+      "base": "449a1ee15",
+      "fix": "a15106e20",
+      "guards": [
+        "standing: a GPU box with a run-gpu task and a failed last Set up is not ready; an interrupted run is"
+      ],
+      "report": "The Machines page showed \"✓ GPU jobs ready\" for a test box, with no Set up button, while Citadel refused GPU jobs there with \"GPU jobs are switched off … or failed their Set up\". Its last Set up had failed. The page should agree with the server's own rule for a failed Set up. Also, the note about a failed GPU Set up says to run the Linux connect command in WSL. That is right for a PC that runs GPU jobs in WSL, but on a box with a `run-gpu` task pressing Set up again is the fix."
+    },
+    {
+      "id": "windows-lend",
+      "minion": 2633,
+      "held": true,
+      "base": "d9845bd8d",
+      "fix": "3eb0096ef",
+      "guards": [
+        "perigeeLack and metWhere read the Windows lend only for a minion that needs windows"
+      ],
+      "report": "Citadel's main loop is held for about 10 ms on every pump of the turn line while one minion that needs \"cargo, citadel-test-vm\" waits for a machine. Live stacks show `perigeeLack` reading every machine's lend, through `windows()`, on every call, though that minion doesn't need Windows. It should not pay for that. The answers must stay as they are."
+    },
+    {
+      "id": "dismissed-ship",
+      "minion": 2546,
+      "held": true,
+      "base": "7c9afc346",
+      "fix": "aa595e062",
+      "guards": [
+        "the server's dismissal note after a ship doesn't hide the ship note (#2546)"
+      ],
+      "report": "What is going on with this Plot? Progress seems wrong and nothing is running. The meter on its board says \"1 of 9 merged\", but four of its members shipped and are live on main. Their rows read \"dismissed\", with no risk label. The one member that reads \"shipped\" closed itself; the other four were dismissed by the server once their change was live."
+    },
+    {
+      "id": "ignored-key",
+      "minion": 2519,
+      "held": true,
+      "base": "589b3aea8",
+      "fix": "8f2d2f59e",
+      "guards": [
+        "a git-ignored key only here keeps the copy too, but one inside an ignored folder does not"
+      ],
+      "report": "Clearing a PC's copy of a scheme deleted a `.env` that existed only on that PC. Clear is meant to keep a copy that holds a key file the server never got, and say so, and it does for an untracked key; this `.env` was git-ignored. A package's own test keys inside an ignored `node_modules` must not start keeping copies."
+    }
+  ]
+}

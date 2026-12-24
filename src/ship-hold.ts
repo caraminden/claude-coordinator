@@ -203,7 +203,8 @@ export class ShipHolds {
   private cause(projectId: number, held: boolean, vouched: 'runs' | 'ships'): Omit<Hold, 'since'> | null {
     const { store } = this.d;
     const now = this.now();
-    const marks = Object.values(store.getSetting<Record<string, RedMark>>(`ci-health:red:${projectId}`) ?? {});
+    // Where each ship runs the tests itself, GitHub has nothing to say of them: neither its reds nor going unread holds.
+    const marks = vouched === 'runs' ? Object.values(store.getSetting<Record<string, RedMark>>(`ci-health:red:${projectId}`) ?? {}) : [];
     const suite = store.getSetting<Suite>(suiteKey(projectId));
     const watch = store.getProject(projectId)?.ci_watch ?? '';
     const reds = [...marks.filter((m) => inSuite(suite?.files ?? [], watch, m.file)).map((m) => m.told ?? Date.parse(m.at)), ...this.d.fastReds(projectId).map((r) => r.at)];
@@ -221,7 +222,6 @@ export class ShipHolds {
     }
     if (t.worse) store.setSetting(troubleKey(projectId), { deploys: t.deploys } satisfies Trouble);
     // A server just started hasn't read GitHub yet: that starts no hold, but it ends none either.
-    // Where each ship runs the tests itself, GitHub has nothing to say of them.
     if (vouched === 'runs' && now - Math.max(store.getSetting<number>(ciReadKey(projectId)) ?? 0, held ? 0 : this.d.bootAt) >= UNREAD_MS) return { why: "GitHub can't be read, so nobody can say main's tests pass", ends: 'when it can' };
     if (held && suite?.going) return { why: "main's newest commit is still being tested", ends: 'when its tests pass' };
     if (held && server && now - server.newest < CLEAN_MS) return { why: 'the trouble is fixed, and the newest deploy is proving itself', ends: `at ${pacificClock(server.newest + CLEAN_MS)} if it runs clean` };
@@ -315,14 +315,14 @@ export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promi
   const ship = files.find((f) => inPaths(f, scripts));
   if (ship) return `it changes ${ship}, part of how changes ship`;
   if (!new LastGreen(app.store).get(ticket.project_id)) {
-    // The branch's own land.sh is what runs, and its check vouches only while it is the check main has: the server can't
-    // tell a stricter script from an emptied one.
+    // The branch's own land.sh is what runs, and its check vouches only while it is the check main has.
     const [check, mains] = await Promise.all([shipCheck(ticket.cwd!, 'HEAD'), shipCheck(ticket.cwd!, main)]);
     if (check === null || mains === null) return "git couldn't read the test check its ship runs";
     const workflow = files.find((f) => f.startsWith('.github/workflows/'));
     if (!check && workflow) return `it changes ${workflow}, and a scheme that tests on GitHub needs a passing run on main first`;
-    if (!check) return "your branch's tools/land.sh runs no full check, though main's does (rebase onto main and hand it off again)";
-    const named = checkFiles(mains || check);
+    if (!check || check !== mains) return "your branch's tools/land.sh doesn't run the full check main's does (rebase onto main and hand it off again)";
+    // The server can't tell a stricter script from an emptied one.
+    const named = checkFiles(check);
     const own = files.find((f) => named.some((n) => n && (f === n || f.endsWith(`/${n}`))));
     if (own) return `it changes ${own}, part of the test check that vouches for this scheme's ships`;
   }

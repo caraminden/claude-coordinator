@@ -442,6 +442,10 @@ test('a branch from before main got its check asks for a rebase: its own land.sh
   assert.match((await why())!, /rebase onto main/);
   git(cwd, 'rebase', '-q', 'main');
   assert.equal(await why(), null);
+  git(cwd, 'checkout', '-q', 'main');
+  commit('tools/land.local.sh', "CHECK='npm run lint && npm test'\n");
+  git(cwd, 'checkout', '-q', 'ticket/1-m');
+  assert.match((await why())!, /rebase onto main/, 'and one with the weaker check main had');
 });
 
 test('where ships run the tests themselves a failed deploy holds, GitHub unread does not, and a green run on record comes first', async () => {
@@ -454,6 +458,9 @@ test('where ships run the tests themselves a failed deploy holds, GitHub unread 
   clock.now += UNREAD_MS;
   h.deployEnded(id, 'web', true, null);
   assert.equal(h.check(id), null, 'GitHub unread says nothing of its tests');
+  store.setSetting(`ci-health:red:${id}`, { 'pages.yml': { run: 1, at: new Date(clock.now - RED_HOLD_MS).toISOString(), file: 'pages.yml' } });
+  assert.equal(h.check(id), null, 'nor does a red workflow there');
+  store.deleteSetting(`ci-health:red:${id}`);
   store.setSetting(`last-green:${id}`, { sha: 'a'.repeat(40), at: clock.now });
   assert.match(h.check(id)!.why, /GitHub can't be read/, 'as in any scheme that tests there');
 });

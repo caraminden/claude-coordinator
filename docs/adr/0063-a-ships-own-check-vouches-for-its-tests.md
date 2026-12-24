@@ -22,11 +22,12 @@ tests pass as they ship. Hard-to-undo ones (deleting data for good, sign-in, shi
 - A change to a file `CHECK` names (`tools/check.sh`, `gradlew`) asks: emptied, it would let itself through, and the server
   can't tell that from a stricter check, which 0062 lets go by itself. Limit: a file the check reads without naming it
   (`package.json`'s test script, a build file, the tests) isn't seen; the reviewer Grunt every ship has is what looks at those.
+- A branch whose check isn't the one main has (it started before main's changed) asks, and is told to rebase.
 - A branch that adds a GitHub workflow of its own, or whose check git can't read, asks.
 - Still asking: a scheme with no check, one that tests on GitHub (until its first green run, as before), one with lanes (a
   change may take a lane with a smaller check or none), and one in fast mode with no green yet.
-- These schemes go on hold as the others do, for a failed or rolled-back deploy and for a red CI health tracks on main. GitHub
-  unread holds nothing there, since it says nothing of their tests.
+- These schemes go on hold as the others do, for a failed or rolled-back deploy. A red workflow or GitHub
+  unread holds nothing there, since neither says anything of their tests.
 - A green run on main still comes first: a scheme that has one on record behaves exactly as before.
 
 ## Not last green

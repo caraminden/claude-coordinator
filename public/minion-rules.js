@@ -801,7 +801,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
         if (!hold || !line.isConnected) return;
         if (hold.ownTests) {
           for (const row of github) row.remove();
-          mount.querySelector('.rules-chips')?.append(toneChip('neutral', 'Changes the test script'));
+          mount.querySelector('.rules-chips')?.append(toneChip('neutral', 'Changes a script the test command names'));
         }
         if (hold.watched) mount.querySelector('.hue-rows')?.append(...['Errors, stalls or failed turns are up after a deploy', 'After any of these, until the newest deploy has run clean for 20 minutes'].map((t) => hueRow({ hue: 'waiting' }, t)));
         if (hold.state !== 'healthy') mount.closest('.settings-row')?.querySelector('.settings-row-sum')?.prepend(chip[hold.state].cloneNode(true));

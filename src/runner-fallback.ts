@@ -458,7 +458,7 @@ export class Fallbacks {
     if (!this.newWait(`${job.repo.toLowerCase()}#${job.run}!drop`)) return;
     this.d.tell(
       job.repo,
-      `CI: GitHub drops ${job.repo}'s run ${job.run} ("${job.name}") at ${pacificStamp(job.since + FALLBACK.dropMs)}, 24 hours after it was queued, if no machine takes it first. It waits: ${why}. If it is dropped, start it again once there is room: a message to the minion that waits on it takes an armed hand-off off.`,
+      `CI: GitHub drops ${job.repo}'s run ${job.run} ("${job.name}") at ${pacificStamp(job.since + FALLBACK.dropMs)}, 24 hours after it was queued, if no machine takes it first. It waits: ${why}. If GitHub drops it, run the workflow again on the same branch once there is room. Until then leave the minion that waits on it alone: a message takes its armed hand-off off.`,
     );
   }
 

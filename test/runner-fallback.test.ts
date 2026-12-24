@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PoolSight, SeenJob } from '../src/ci-ships.ts';
+import { pacificStamp } from '../src/pacific.ts';
 import { actionsMinutes, FALLBACK, type FallbackDeps, type FallbackLook, Fallbacks, type Gh, machineReasons, noMachine, PERIGEE_HEAVY, perigeeNext, perigeeRunner, restartOnGithub, routeOf } from '../src/runner-fallback.ts';
 import type { PoolJob, PoolMachine, PoolPc } from '../src/runner-pool.ts';
 import { POOL, RunnerPool } from '../src/runner-pool.ts';
@@ -662,7 +663,7 @@ test("a flake proof's wait is told once, in its last hour before GitHub drops it
   kept['caraminden/peek-auras#7!wait'] = { at: w.now() - 1, kind: 'wait' };
   w.fb.waits([proof]);
   assert.equal(w.told.length, 2);
-  assert.match(w.told[1].text, /GitHub drops caraminden\/peek-auras's run 7 \("proof test\/boot-check\.test\.ts"\) at .* P[SD]T, 24 hours after it was queued.*10\.6 GB short on cara-desktop.*start it again/);
+  for (const part of ["peek-auras's run 7 ", 'proof test/boot-check.test.ts', pacificStamp(t0 + 24 * 3600_000), '10.6 GB short on cara-desktop']) assert.ok(w.told[1].text.includes(part), part);
   // Each later look up to the drop, and a restart: not again.
   w.tick(55 * 60_000);
   w.fb.waits([proof]);

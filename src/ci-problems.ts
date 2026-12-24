@@ -8,6 +8,7 @@ import { quietUntil } from './alert-wakes.ts';
 import type { Job, Run, Runner } from './ci-health.ts';
 import { LONG_MINUTES, type LongJob } from './long-jobs.ts';
 import type { Oversize } from './pool-oversize.ts';
+import { isProof } from './pool-fit.ts';
 import { POOL } from './pool-place.ts';
 import type { StuckJob } from './runner-pool.ts';
 import { type Accepted, stillOk } from './pool-accepted.ts';
@@ -175,12 +176,15 @@ export function strandedProblems(p: { id: number; name: string }, jobs: { job: s
 /**
  * #2956: a pool job no machine has had room or a way to take for POOL.stuckMs. It rings: GitHub cancels a queued self-hosted
  * job after 24 h, and on Dec 23 four flake proofs waited 18 h for memory with no person told. One per job name.
+ * Not a flake proof (Cara, 2026-12-24, "I'm still getting alerts about the proof tests"): nobody has to act on its wait, and
+ * its Taskmaster hears once before GitHub drops it (src/runner-fallback.ts waits).
  */
 export function waitingProblems(p: { id: number; name: string }, slug: string, stuck: readonly StuckJob[] | null | undefined, open: readonly Problem[] = []): Problem[] {
   // null: the pool hasn't looked since a restart, so what was open stays rather than clearing and ringing again.
   if (!stuck) return stuck === null ? open.filter((x) => x.key.startsWith('pool-waiting:')) : [];
   const hours = POOL.stuckMs / 3600_000;
-  return [...Map.groupBy(stuck, (s) => s.job)].map(([job, list]) => {
+  const rings = stuck.filter((s) => !isProof(s.job));
+  return [...Map.groupBy(rings, (s) => s.job)].map(([job, list]) => {
     const [first] = list.toSorted((a, b) => a.queuedAt - b.queuedAt);
     const drops = clock(first.queuedAt + 24 * 3600_000);
     const many = list.length > 1 ? ` (${list.length} runs)` : '';

@@ -15,6 +15,8 @@
 // newest, which the kit's script would read as a run with no verdict and start again itself.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { lacking, toolName } from './ci-tools.ts';
+import { pacificStamp } from './pacific.ts';
+import { isProof } from './pool-fit.ts';
 import { isTestVm, pcsFirst } from './pool-place.ts';
 import type { Needs, PoolJob, PoolMachine } from './runner-pool.ts';
 
@@ -24,6 +26,9 @@ export const FALLBACK = {
   afterMs: 10 * 60_000,
   /** A pool job still waiting for a machine this long, whatever the reason (no room included), is told to its scheme's Taskmaster once (#2484). */
   longWaitMs: 20 * 60_000,
+  /** GitHub cancels a job still queued for a self-hosted runner after this long; a flake proof's Taskmaster hears `dropSoonMs` before. */
+  dropMs: 24 * 60 * 60_000,
+  dropSoonMs: 60 * 60_000,
   /** Private repos' Windows jobs stop going to GitHub once this share of the included minutes is used (specs/ci-hosted-overflow.md's guard). */
   guard: 0.8,
   /** The account's included Actions minutes a month: Pro's 3,000 (specs/ci-hosted-overflow.md). GitHub's API doesn't say it, so Citadel sets it. */
@@ -413,29 +418,48 @@ export class Fallbacks {
    * The first time one has waited FALLBACK.longWaitMs, its run's Taskmaster hears, once a run (kept across restarts; a run
    * still stuck 4 hours on is told again). Nothing is moved: a job with a machine that could take it keeps its place.
    * #2484: Peek's desktop run waited 93 minutes, 2026-11-29, and only the journal said why.
+   * A flake proof's wait is told only in its last hour before GitHub drops it, once (#2961).
    */
   waits(jobs: readonly { job: PoolJob; since: number; why: string }[]) {
     const now = this.d.now();
     const due = new Map<string, { job: PoolJob; lines: string[] }>();
     for (const { job, since, why } of jobs) {
+      if (isProof(job.name)) {
+        if (now - job.since >= FALLBACK.dropMs - FALLBACK.dropSoonMs) this.dropsSoon(job, why);
+        continue;
+      }
       if (now - since < FALLBACK.longWaitMs) continue;
       const run = `${job.repo.toLowerCase()}#${job.run}`;
       const g = due.get(run) ?? due.set(run, { job, lines: [] }).get(run)!;
       g.lines.push(`"${job.name}" waits: ${why}`);
     }
     for (const [run, { job, lines }] of due) {
-      this.last ??= this.d.told?.load() ?? {};
-      const key = `${run}!wait`;
-      if (this.last[key] && now - this.last[key].at < 2 * TELL_AGAIN_MS) continue;
-      for (const [k, v] of Object.entries(this.last)) if (now - v.at > 2 * TELL_AGAIN_MS) delete this.last[k];
-      this.last[key] = { at: now, kind: 'wait' };
-      this.d.told?.save(this.last);
+      if (!this.newWait(`${run}!wait`)) continue;
       const mins = Math.round(FALLBACK.longWaitMs / 60_000);
       this.d.tell(
         job.repo,
         `CI: ${job.repo}'s run ${job.run}${job.ship ? ' (a ship)' : ''} has had ${lines.length > 1 ? `${lines.length} jobs` : 'a job'} waiting for a machine for over ${mins} minutes. ${lines.join('. ')}. Nothing was moved: ${lines.length > 1 ? 'they keep their place' : 'it keeps its place'} in the pool's line, and you won't hear of this run's wait again unless it lasts hours.`,
       );
     }
+  }
+
+  /** Whether `key`'s wait wasn't told in the last 4 hours; it is noted as told now. */
+  private newWait(key: string): boolean {
+    const now = this.d.now();
+    this.last ??= this.d.told?.load() ?? {};
+    if (this.last[key] && now - this.last[key].at < 2 * TELL_AGAIN_MS) return false;
+    for (const [k, v] of Object.entries(this.last)) if (now - v.at > 2 * TELL_AGAIN_MS) delete this.last[k];
+    this.last[key] = { at: now, kind: 'wait' };
+    this.d.told?.save(this.last);
+    return true;
+  }
+
+  private dropsSoon(job: PoolJob, why: string) {
+    if (!this.newWait(`${job.repo.toLowerCase()}#${job.run}!drop`)) return;
+    this.d.tell(
+      job.repo,
+      `CI: GitHub drops ${job.repo}'s run ${job.run} ("${job.name}") at ${pacificStamp(job.since + FALLBACK.dropMs)}, 24 hours after it was queued, if no machine takes it first. It waits: ${why}. If it is dropped, start it again once there is room: a message to the minion that waits on it takes an armed hand-off off.`,
+    );
   }
 
   /** Tell the run's Taskmaster, unless it was told with this kind of reason less than TELL_AGAIN_MS ago (kept across restarts). */

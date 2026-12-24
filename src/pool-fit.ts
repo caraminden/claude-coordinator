@@ -26,6 +26,9 @@ export function jobNameOf(name: string, run: Pick<GhRun, 'event' | 'display_titl
 /** Whether a kind's name carries its run's test file (jobNameOf). */
 export const namesFile = (name: string): boolean => / [\w./-]+\.test\.[cm]?[jt]sx?$/.test(name);
 
+/** Whether a job is a flake proof (flake-proof.yml's one job, with or without its file). It waits for room in quiet, up to GitHub's 24 h (#2961). */
+export const isProof = (name: string): boolean => name === 'proof' || (name.startsWith('proof ') && namesFile(name));
+
 /**
  * What a test file's job counts for before a run of it was measured (#2961): 12 threads, the size flake-proof.yml is cut to, and
  * 26 GB. Of the 8 files proved by Dec 24, 2026, 6 peaked under 11 GB and the heaviest at about 45: 26 is the least that

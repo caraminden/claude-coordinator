@@ -2905,7 +2905,7 @@ test("main's run whose job was lost with its machine runs again, reads as queued
 
 test("#2956: a stuck pool job rings with the pool's reason, stays while the pool hasn't looked, and clears when it starts", async () => {
   const w = world();
-  let stuck: { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string; whyAt: number }[] | null = [1, 2].map((run) => ({ repo: 'o/peek', scheme: w.peek.id, job: 'proof', run, queuedAt: NOW - 3 * HOUR, why: 'cara-desktop has no memory for this proof (10.8 GB short)', whyAt: NOW }));
+  let stuck: { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string; whyAt: number }[] | null = [1, 2].map((run) => ({ repo: 'o/peek', scheme: w.peek.id, job: 'capture', run, queuedAt: NOW - 3 * HOUR, why: 'cara-desktop has no memory for this job (10.8 GB short)', whyAt: NOW }));
   w.deps.poolStuck = (p) => (p.id === w.peek.id ? stuck : []);
   const open = async () => {
     await w.health.tick(NOW);
@@ -2914,11 +2914,23 @@ test("#2956: a stuck pool job rings with the pool's reason, stays while the pool
   const [x, ...more] = await open();
   assert.equal(more.length, 0, 'one per job name');
   assert.ok(!x.quiet);
-  assert.match(x.title, /proof has waited over 2 h/);
+  assert.match(x.title, /capture has waited over 2 h/);
   assert.match(x.plain!.what, /\(2 runs\).*10\.8 GB short/);
   assert.match(x.fix!, /GitHub cancels/);
   stuck = null;
   assert.equal((await open()).length, 1);
   stuck = [];
   assert.equal((await open()).length, 0);
+});
+
+test('a flake proof waiting for a machine rings nobody, beside an ordinary job that still does (#2961)', async () => {
+  const w = world();
+  const names = ['proof', 'proof test/boot-check.test.ts', 'proof test/list-reads.test.ts', 'e2e', 'proof of purchase'];
+  w.deps.poolStuck = (p) => (p.id === w.peek.id ? names.map((job, run) => ({ repo: 'o/peek', scheme: w.peek.id, job, run, queuedAt: NOW - 20 * HOUR, why: 'no room', whyAt: NOW })) : []);
+  await w.health.tick(NOW);
+  const keys = w.health
+    .snapshot(() => true)[0]
+    .problems.map((x) => x.key)
+    .filter((k) => k.startsWith('pool-waiting:'));
+  assert.deepEqual(keys, [`pool-waiting:${w.peek.id}:e2e`, `pool-waiting:${w.peek.id}:proof of purchase`]);
 });

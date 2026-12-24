@@ -642,6 +642,35 @@ test("a pool job waiting 20 minutes for a machine, room or not, is told to its s
   assert.match(again.told[0].text, /run 1570 has had a job waiting for a machine for over 20 minutes\. "capture" waits: room on caras-laptop.*it keeps its place/);
 });
 
+test("a flake proof's wait is told once, in its last hour before GitHub drops it, while an ordinary job beside it is told at 20 minutes (#2961)", () => {
+  const kept: Record<string, { at: number; kind: string }> = {};
+  const w = world({ kept });
+  const t0 = w.now();
+  const proof = { job: job({ id: 1, run: 7, ship: false, name: 'proof test/boot-check.test.ts', since: t0 }), since: t0, why: '10.6 GB short on cara-desktop' };
+  const build = { job: job({ id: 2, run: 8, ship: false, since: t0 }), since: t0, why: 'no room' };
+  w.tick(FALLBACK.longWaitMs);
+  w.fb.waits([proof, build]);
+  assert.deepEqual(
+    w.told.map((t) => /run (\d+)/.exec(t.text)?.[1]),
+    ['8'],
+  );
+  w.tick(23 * 3600_000 - FALLBACK.longWaitMs - 1);
+  w.fb.waits([proof]);
+  assert.equal(w.told.length, 1, 'quiet for 23 hours');
+  w.tick(1);
+  // A long-wait tell before #2961 shipped doesn't stand in for it.
+  kept['caraminden/peek-auras#7!wait'] = { at: w.now() - 1, kind: 'wait' };
+  w.fb.waits([proof]);
+  assert.equal(w.told.length, 2);
+  assert.match(w.told[1].text, /GitHub drops caraminden\/peek-auras's run 7 \("proof test\/boot-check\.test\.ts"\) at .* P[SD]T, 24 hours after it was queued.*10\.6 GB short on cara-desktop.*start it again/);
+  // Each later look up to the drop, and a restart: not again.
+  w.tick(55 * 60_000);
+  w.fb.waits([proof]);
+  const again = world({ kept, at: w.now() });
+  again.fb.waits([proof]);
+  assert.deepEqual([w.told.length, again.told.length], [2, 0]);
+});
+
 test("the pool hands every waiting job's reason on for the long-wait tell, its clock starting once GitHub stops holding its run pending (#2484)", () => {
   const peek = 'caraminden/peek-auras';
   let now = NOW;

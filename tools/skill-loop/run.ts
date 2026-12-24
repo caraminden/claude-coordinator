@@ -342,7 +342,7 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
           .slice(-300)}`,
       );
     writeFileSync(join(box, 'reply.md'), String(result?.result ?? ''));
-    const meta: Meta = { cost, minutes: Number(result?.duration_ms || r.ms) / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
+    const meta: Meta = { cost, minutes: Number((!late && result?.duration_ms) || r.ms) / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
     writeFileSync(join(box, 'meta.json'), JSON.stringify(meta));
   }
   if (t.c.fix === undefined) {

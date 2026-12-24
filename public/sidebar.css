@@ -490,3 +490,4 @@ details.orders-group[open] > summary::after { content: '▾'; }
 .home-broken-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; font-size: 0.8rem; }
 .home-broken-meta > a { text-decoration: none; }
 @media (max-width: 800px) { .home-broken-meta > a { display: inline-flex; align-items: center; min-height: var(--control-h); } } /* tap targets: 40 px phone (#471) */
+@media (max-width: 800px) { .home-broken-row { padding-bottom: 0.1rem; } } /* the 40 px tap area already leaves ~8 px under the chip, so the row reads even (#2922) */

@@ -222,3 +222,19 @@ test("a file server's env names are typed in its form, saved with the command, a
   await wait('the refusal', `document.body.textContent.includes("isn't a variable name")`);
   assert.doesNotMatch(readFileSync(config, 'utf8'), /sk-secret/);
 });
+
+// Home's "Open its card" lands here (#2922): the card's top, with the PC's name, isn't left under the sticky title bar.
+for (const [width, height] of [
+  [1200, 900],
+  [390, 844],
+] as const) {
+  test(`a link to one machine shows its name, clear of the title bar, at ${width} px`, { skip }, async () => {
+    for (const n of ['one', 'two', 'three', 'four', 'five']) if (!(await machine(`pad-${n}`))) await srv.call('/api/machines', { name: `pad-${n}`, mine: true });
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 800 });
+    await page.send('Page.navigate', { url: 'about:blank' }); // so each width loads the link afresh
+    await page.send('Page.navigate', { url: `${srv.base}/#/p/${projectId}/machines/pad-three` });
+    await wait('the page to scroll to its card', `scrollY > 50 && !!${card('pad-three')}`);
+    const top = `(() => { const c = ${card('pad-three')}, b = c.getBoundingClientRect(); return c.contains(document.elementFromPoint(b.left + b.width / 2, b.top + 3)); })()`;
+    assert.equal(await page.eval(top), true, "nothing covers the card's top edge");
+  });
+}

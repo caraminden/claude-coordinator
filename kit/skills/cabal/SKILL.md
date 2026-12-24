@@ -42,16 +42,15 @@ asks, merges since your last wake, then every other open ask, answered together.
 
 ## 2. Starting and running members
 
-- Start each approved row with `cabal_start` (`message_taskmaster` for a row in another scheme: that scheme's
-  Taskmaster starts it on its own people's go). Start every row whose `after` is met; past your width it waits as
-  next up and starts by itself. Members chained on another's work start when it is in.
+- Start each approved row with `cabal_start` once its `after` is met; past your width it waits as next up and starts
+  by itself. A row in another scheme starts on its own people's go. Members chained on another's work start when it is in.
   A member started on a sibling's unshipped branch waits for that base's self-review, or its brief says it
   re-reads that review's diff first.
-- A feature piece people didn't approve (a new row, a changed handoff, model or cost) goes on a new forming card. Never
-  start around one. A fixer row in your own scheme (a red run, a failing test or a bug in the Plot's work) is the exception: add it and
+- A feature piece people didn't approve (a new row, a changed handoff, model or cost) goes on a new forming card.
+  A fixer row in your own scheme (a red run, a failing test or a bug in the Plot's work) is the exception: add it and
   start it at once, no card; the start card's budget threshold still applies.
-- Unseal, stop or reseal your own members with `cabal_member`; everything outside the Plot stays the Taskmaster's
-  (`message_coordinator`).
+- Unseal, stop or reseal your own members with `cabal_member`; the rest is the
+  Taskmaster's (`message_coordinator`).
 - Asks: a member's non-blocking ask is held mail. Answer them together at your next wake (`cabal_board` answer). A
   blocking one woke you: answer it first. A claim to move is an ask too (section 4).
   - **Settled** by the build's spec, its decisions log or a person's earlier pick: answer it yourself on the board and
@@ -144,8 +143,7 @@ A Plot gets **one retro**, yours; no separate build retro, and the server starts
   retro instead.
 - **Stay till the last member:** a member can still be running or unstarted after your retro ships (a straight-to-main
   ship, a start that waited), and your Plot card and the starts you still own go when you close. So after the retro, seal
-  until every member on your board is dismissed (Citadel wakes you then), and start what is left. The server refuses
-  `close_self` while a member is open or unstarted, and your own ship doesn't dismiss you.
+  until every member on your board is dismissed (Citadel wakes you then), and start what is left.
 - **Then close:** every open ask answered, the log's last line says how it ended. Citadel files your handoffs when their minions close. The board stays, read-only. A retro that posts a start card keeps you open until it is answered.
 - A member closes as "merged into Plot <n>" in a Plot, as today.
 

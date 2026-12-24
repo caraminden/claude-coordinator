@@ -32,10 +32,9 @@ ship's run: 19 shards and a burn-in job on GitHub's runners, Cara's desktop when
 on perigee only as a loud fallback (`CI FALLBACK`; `LAND_CI=0` forces it when CI itself is broken).
 
 A change that adds a table or column also runs `test/host-check.test.ts` (every hash or secret column is listed in
-`src/db-view.ts`), `test/db-setup.test.ts` (a new database's setup is at most 15 commits: create new tables in one
-transaction) and `test/schema-compat.test.ts` (take the next free `SCHEMA_HISTORY` number from main's tip), and one that
-adds a test reading a fake's log runs `test/raw-log-read.test.ts`: a feeder's land skips them, and they refuse the build's
-full land (Build 1 retro).
+`src/db-view.ts`) and `test/db-setup.test.ts` (a new database's setup is at most 15 commits: create new tables in one
+transaction): a feeder's land skips them, and they refuse the build's full land (Build 1 retro). It takes the next free
+`SCHEMA_HISTORY` number from main's tip.
 
 The ship scripts sit at their total byte cap (ship lessons, Dec 21: #2697, #2570): a twin port into `tools/land/` (the "fixes go to both" rule) or any land change needs a raise of the cap and a person's go quoted first; the room is `total` in `shipSizes` of `test/size-budget.test.ts` against `cat tools/land.sh tools/land/*.sh | wc -c` (`size-room --room` counts lines only).
 

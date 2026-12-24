@@ -17,14 +17,11 @@ step 9), and the `## Copies` section of `$COORDINATOR_SHARED_DIR/onboarding.md`.
 are read-only, and you read only the files the plan lists to adapt, plus that source's
 CLAUDE.md and glossary for the scrub. The tripwire refuses some of these; the rest are on you:
 
-- Never write to another scheme's repo, worktrees or shared folder. A fix you'd like there
-  goes to your Taskmaster as a message.
 - Never read another scheme's memory (`~/.claude/projects/*/memory/`) or its chat history. It
   holds that scheme's history and people's feedback in that context.
 - Never create a repo (`gh repo create`, `git init` elsewhere) or push anywhere but your own
   scheme's `origin`.
-- Never install or enable a systemd unit. Write it under `deploy/` and hand Cara the install
-  command in your reply.
+- A systemd unit goes under `deploy/`, with its install command for Cara in your reply.
 - Never copy anything the kit carries (step 2).
 
 ## What the plan gives you

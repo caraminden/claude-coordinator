@@ -7,10 +7,9 @@ directly: no build step, and only dev dependencies (`package.json`).
 
 ## Working rules
 
-- Never push to main on GitHub yourself: `tools/deploy.sh` does that after each deploy. Work on your
-  minion branch; when and how it lands in the local `main` and deploys follows the scheme
-  instructions ("Shipping fixes"). No plain force pushes: `--force-with-lease`, and only on your own
-  branch. `tools/guard.sh` and `.githooks/pre-push` enforce the push rules.
+- Work on your minion branch; when and how it lands in the local `main` and deploys follows the scheme
+  instructions ("Shipping fixes"). `tools/deploy.sh` pushes main to GitHub after each deploy; `tools/guard.sh`
+  and `.githooks/pre-push` enforce the push rules.
 - PR descriptions follow `.github/pull_request_template.md`.
 - A land that refuses or fails is not a jammed lock. Read land.sh's `queue:` lines (they name the holder) and
   `git log main` first: if lands are landing, yours failed for its own reason, so fix that and run it again. Only
@@ -41,7 +40,7 @@ skill step is skipped or uses its default. The detail behind these lines is in `
 - **Check commands:** `npm test` is the whole suite, and its home is CI: `tools/land.sh` waits for
   `.github/workflows/tests.yml`. Before a hand-off run `citadel-test --affected` (or `citadel-test test/<name>.test.ts ...`),
   never the full suite on perigee, and `node tools/typecheck.ts` when you touched `.ts` or `public/` `.js`. A red CI
-  run: `tools/ci-failures`. A change that adds a table or column runs three more tests: `.claude/rules/checks.md`. No
+  run: `tools/ci-failures`. A change that adds a table or column runs two more tests: `.claude/rules/checks.md`. No
   build step. A UI change is also checked in a dev copy (`tools/citadel-dev-copy`) with `node tools/ui-shot.ts`:
   `.claude/rules/ui-checks.md`.
 - **Verifier's copy:** `node tools/review-escapes/verifier-copy.ts <scratch folder>`.

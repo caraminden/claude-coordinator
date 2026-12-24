@@ -75,7 +75,7 @@ its current build is good and the builds it refused stay refused.
 
 ## Publishing
 
-- **By hand:** `publish_desktop` with `app` (lower case, digits, dashes) and `path` (a build you made)
+- **By hand:** `publish_desktop` with `app` and `path` (a build you made)
   or `ci_file` (a CI store id). It gets Citadel's next number and stands until CI publishes another
   run. The reply links the feed and the first-install zip.
 - **From CI:** give the scheme's Windows ci target a `desktop` block in the repo's `citadel-app.json`,

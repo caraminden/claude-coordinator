@@ -309,11 +309,11 @@ Code: `src/runner-pool.ts`, `pool-` runners
 Never in text people read. The Citadel-wide wording check sends some of them back.
 
 **Land** _(retired)_: say ship.
-**Fold** _(retired)_: say ship for main, merge into the Plot for a Plot member, collapsed section for UI.
-**Merge** _(restricted)_: only into a Plot's branch or as a raw git step; onto main is ship.
+**Fold** _(retired)_: say ship, or collapsed section for UI.
+**Merge** _(restricted)_: only as defined above.
 **Feeder** _(retired)_: say Plot member.
-**Cabal** _(retired)_: say Plot ("Plot 11", "Plot 11's Overseer"); a goal cabal and a build cabal are both a Plot.
-**Major build**, **Build <n>** _(retired)_: say Plot ("merged into Plot 11") when it names a group of minions; "build" for compiling stays, an APK build or "build the feature".
+**Cabal** _(retired)_: say Plot.
+**Major build**, **Build <n>** _(retired)_: say Plot; "build" for compiling stays.
 **Parked** _(retired)_: say sealed; unpark is unseal.
 **Coordinator** _(retired)_: say Taskmaster.
 **Ticket**, **Thread** _(retired)_: say minion.

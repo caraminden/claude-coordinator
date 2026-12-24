@@ -64,7 +64,7 @@ The rubric's other `when:` parts still match as above.
 
 Start a `citadel:critic` Grunt per batch with `model` and `effort` on the call from the rubric. A
 rubric that names neither gets the format's defaults, and you write them into the rubric the next
-time you touch it. Set `run_in_background: false` on the Agent call, about 6 items a call, several calls in parallel for a bigger set. Brief:
+time you touch it. Send about 6 items a call, several calls in parallel for a bigger set. Brief:
 
 > Follow `<kit>/agents/critic.md`. Rubric: `<path>`; kit: `<kit>`. Round `<n>` of `<max_rounds>`[; the next round is the last].
 > [Max findings: `<max_findings>` an item.]
@@ -191,9 +191,8 @@ The result goes to people as one line per rubric, in the ready note when it fits
 With `gate: advisory` (the default), open blockers are handled like reviewer findings: fixed, or
 listed under "Not fixed: <why>". With `gate: blocks-ready`, the work isn't ready while an item has
 open blockers and no person's decision, unless the rubric has `trial: true`: a rubric on trial runs as
-`gate: advisory` whatever its `gate` says. Citadel holds it too: `hand_off_land` refuses while a
-blocking entry's last recorded run on you is `fail` or `ask`; a passing round lifts it, or a person's
-go on a ship card. On a review page, each take shows its critic line and the
+`gate: advisory` whatever its `gate` says. A passing round lifts
+it, or a person's go on a ship card. On a review page, each take shows its critic line and the
 takes sort by verdict (`citadel:docs-and-mocks`, its `kinds.md`, "Critic lines").
 
 *Done when* every item passed, went to the person, or is listed as not fixed with a reason, and the

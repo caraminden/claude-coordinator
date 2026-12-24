@@ -15,9 +15,7 @@ so their `subagent_type` is `citadel:<name>` (`citadel:check-runner`, `citadel:f
 Every Grunt gets its model and effort on purpose, from its job (Cara, 2026-11-17: "Why should a
 grunt have the same effort or model as its parent? shouldnt we be making that decision
 intentionally?"). A kit agent pins both in its definition; every other Agent call passes `model`
-and `effort` from its job's row. The kit's grunt-model hook sends back a call with no model, or with
-no effort from the call, the definition or `CLAUDE_CODE_EFFORT_LEVEL`; on `Explore` and `general-purpose`
-a call with a model but no effort gets its row's effort filled in. Forks (`subagent_type: "fork"`) are the one exception: they run on the session's model by
+and `effort` from its job's row. Forks (`subagent_type: "fork"`) are the one exception: they run on the session's model by
 design.
 
 The tiers a whole minion gets, read from the table when this skill loaded (the rows below follow them for Grunts; no
@@ -127,7 +125,7 @@ file paths between agents, not pasted content: the next agent reads the file its
 
 ## Reviewer Grunts and fix loops
 
-An Agent call that leaves out `run_in_background` runs in the foreground (the kit's grunt-model hook fills in `false`), so a Grunt whose result you need this turn just leaves it out. Pass `true` only for a Grunt you won't wait on; a stop while it runs goes through, and Claude Code wakes the turn with its result.
+An Agent call runs in the foreground here unless it passes `run_in_background: true`. Pass it only for a Grunt you won't wait on; a stop while it runs goes through, and Claude Code wakes the turn with its result.
 
 A reviewer's brief says: don't trust the author's report, read the diff; you don't dispatch
 subagents; look outside the diff only to test a named risk.

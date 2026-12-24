@@ -76,7 +76,7 @@ right-hand side. (Citadel guards them with a per-file count that may not rise:
 - A hand-rolled recursive delete of temp folders: tear down through one shared helper.
 
 To show nothing happens, do a second action, wait for it, then check the first stayed quiet. An escape
-needs a written reason (`// timing-ok: <why>`) so a reviewer sees it.
+carries its reason, `// timing-ok: <why>`.
 
 ## Tests that cost more than they prove
 

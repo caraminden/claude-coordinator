@@ -22,6 +22,10 @@ export const youtubeRoutes: Route[] = [
       json(res, 200, body);
     },
   },
+];
+
+/** The PC's side, in routes/machines.ts's agentRoutes: on the machines' own address when it has one. */
+export const youtubeAgentRoutes: Route[] = [
   {
     method: 'POST',
     path: '/api/machines/youtube',

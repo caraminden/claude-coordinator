@@ -1,6 +1,6 @@
 // The server's side of citadel-youtube (#2936): one kept copy, and a lent PC's read when YouTube refuses this server.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { relayYouTube } from '../public/machine-agent.mjs';
 import { Store } from '../src/db.ts';
+import { router } from '../src/http.ts';
+import { agentRoutes } from '../src/routes/machines.ts';
 import { main } from '../src/youtube.ts';
 import { YOUTUBE_AGENT, YouTubeReads } from '../src/youtube-reads.ts';
 
@@ -185,4 +187,16 @@ test('the command takes Citadel’s answer or its reason, and asks YouTube itsel
   assert.match((await main([ID], get, undefined, env)).out!, /real words/, 'a turn on another machine has another address to try');
   says = [404, { error: 'No such route' }];
   assert.match((await main([ID], get, undefined, env)).out!, /real words/);
+});
+
+test("every address a PC's agent calls is served on the machines' own address, the YouTube answer's included", () => {
+  const agents = router(agentRoutes);
+  const source = readFileSync(new URL('../public/machine-agent.mjs', import.meta.url), 'utf8');
+  const called = [...new Set(source.match(/\/api\/machines\/[a-z-]+(?:\/[a-z-]+)*/g))];
+  assert.ok(called.includes('/api/machines/youtube'));
+  // A known gap, found here and handed on: what is in front of a PC's person is refused there. Its fix empties this list.
+  assert.deepEqual(
+    called.filter((path) => !agents.knows(path)),
+    ['/api/machines/front'],
+  );
 });

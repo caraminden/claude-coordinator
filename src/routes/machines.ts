@@ -42,6 +42,7 @@ import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES } from '../worker-join.ts';
 import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.ts';
 import { roleSetupAgentRoutes } from './role-setup.ts';
+import { youtubeAgentRoutes } from './youtube.ts';
 import { boxLeftovers, forgetBox } from '../test-box.ts';
 import { machineFolderAgentRoutes } from './machine-folders.ts';
 import { heavyRoutes, heldRoute } from './heavy.ts';
@@ -556,6 +557,7 @@ export const agentRoutes: Route[] = [
   },
   ...roleSetupAgentRoutes,
   ...machineFolderAgentRoutes,
+  ...youtubeAgentRoutes,
 ];
 
 // Anyone signed in adds machines; each manages their own, and admins manage all (#306).

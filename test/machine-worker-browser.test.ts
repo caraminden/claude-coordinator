@@ -201,6 +201,9 @@ test("at its disk cap the card says Minion turns stopped and what fills the spac
   const saves = `role-cap-${id}-turns-disk_gb`;
   await press('Raise the limit');
   assert.equal(await focused(), saves);
+  assert.equal(await page.eval('getSelection().toString()'), await page.eval('document.activeElement.value'), 'typing replaces the old number');
+  // The same number typed in that PC's own box first, as she did: once the page sets it, the command below must not carry it.
+  await page.eval(`(() => { const i = document.getElementById('worker-cap-${id}-disk_gb'); i.value = '150'; i.dispatchEvent(new Event('input')); document.getElementById('${saves}').focus(); })()`);
   await page.eval(`(() => { const i = document.activeElement; i.value = '150'; i.dispatchEvent(new Event('input')); })()`);
   await press('Save');
   const stored = async () =>
@@ -212,6 +215,7 @@ test("at its disk cap the card says Minion turns stopped and what fills the spac
   await wait("that PC's own box giving way", `!!${own}`);
   assert.match(await textOf('.worker-cap-page'), /Disk[^]*Set on this page: 150 GB/);
   assert.equal(await page.eval(`document.getElementById('worker-cap-${id}-disk_gb')`), null, 'no number to type that would do nothing');
+  assert.doesNotMatch(await cardText(), /--disk 150/);
   assert.match(await cardText(), /Nothing is saved here: a new number makes a command/);
   await page.eval(`${own}.querySelector('button').click()`);
   assert.equal(await focused(), saves);

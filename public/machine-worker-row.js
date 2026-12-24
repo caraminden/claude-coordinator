@@ -126,7 +126,11 @@ function folded(k, id, title, ...inside) {
 /** The caps being typed, until that PC's own change under them; else its own, or the starting ones. @param {MachineRow} m @param {Kept} k @returns {MachineWorkerCaps} */
 const capsFor = (m, k) => {
   const own = /** @type {MachineWorker} */ (m.worker).caps;
-  return k.caps && k.capsOver === JSON.stringify(own) ? k.caps : (own ?? WORKER_CAPS);
+  if (!k.caps || k.capsOver !== JSON.stringify(own)) return own ?? WORKER_CAPS;
+  // A cap set on the page has no box here, so what was typed in it before goes back to that PC's own.
+  const page = m.roles?.find((r) => r.role === 'turns')?.caps ?? {};
+  const typed = Object.entries(k.caps).filter(([key]) => page[/** @type {keyof MachineWorkerCaps} */ (key)] == null);
+  return { ...(own ?? WORKER_CAPS), ...Object.fromEntries(typed) };
 };
 
 /** The caps typed for an install: each left blank is sized from that PC (#2250). @param {Kept} k @returns {Partial<MachineWorkerCaps>} */

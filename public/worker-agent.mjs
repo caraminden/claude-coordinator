@@ -450,7 +450,9 @@ export class WorkerAgent {
       if (!at.code && isAbsolute(home)) {
         // find, which follows no link, rather than rm on a path a turn could have made one in. A folder not there is no failure.
         const names = HOME_CACHES.flatMap(([d, cache], i) => [...(i ? ['-o'] : []), '-path', join(home, d, cache)]);
-        await this.exec(podman, ['unshare', 'find', ...HOME_CACHES.map(([d]) => join(home, d)), '-maxdepth', '1', '(', ...names, ')', '-exec', 'rm', '-rf', '{}', '+'], 10 * 60_000);
+        const gone = await this.exec(podman, ['unshare', 'find', ...HOME_CACHES.map(([d]) => join(home, d)), '-maxdepth', '1', '(', ...names, ')', '-exec', 'rm', '-rf', '{}', '+'], 10 * 60_000);
+        const why = gone.err.split('\n').filter((l) => l.trim() && !/No such file or directory/.test(l));
+        if (gone.code && (why.length || !gone.err.trim())) kept.push(`${HOME_VOLUME}'s caches: ${(why.at(-1) ?? 'stopped before it finished').trim().slice(-120)}`);
       } else kept.push(`${HOME_VOLUME}: ${at.err.trim().slice(-120)}`);
       this.log(`Short of disk: cleared the package caches${kept.length ? `, but not ${kept.join('; ')}` : ''}.`);
     } finally {

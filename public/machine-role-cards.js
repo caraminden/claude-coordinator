@@ -77,9 +77,10 @@ export function editCaps(machineId, role, hints = {}) {
 export function raiseTurnsCap(machineId, field, redraw) {
   if (!editing.has(`${machineId}:turns`)) editCaps(machineId, 'turns');
   redraw();
-  const input = document.getElementById(`role-cap-${machineId}-turns-${field}`);
+  const input = /** @type {HTMLInputElement | null} */ (document.getElementById(`role-cap-${machineId}-turns-${field}`));
   input?.scrollIntoView({ block: 'center' });
-  input?.focus();
+  // Selected, so typing a number replaces the one there.
+  input?.select();
 }
 
 /**

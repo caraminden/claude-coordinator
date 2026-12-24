@@ -208,7 +208,8 @@ no `podman exec`, no `/proc`. Five places asking "which kind" would become five 
   `src/machine-away.ts`). A copy whose turn ended here while away is `away`: when the agent is back it is told `rescue`,
   stops that turn and sends what never came home beside the minion's work (refs/citadel/away/<ticket>/<Pacific time>,
   the files folder's away/<time>/), never over it; the minion is told, and nothing merges by itself.
-- A closed minion's copy there is cleared once it is `GRACE_MS` closed, after the same rescue; one holding a repo of its
+- A closed minion's copy there is cleared once it is `GRACE_MS` closed (sooner, longest closed first and `EARLY` at a time, while its worker
+  is near its disk cap), after the same rescue; one holding a repo of its
   own or a key stays, and the chat says why. A machine being removed (DELETE, online, with copies) goes in two steps:
   its Minion turns switch goes off, its copies are cleared with what they share, then `dropRemoved` deletes the row.
   Offline, or with `?now`, it goes at once and its turns carry on at perigee. The answer carries the uninstall commands.

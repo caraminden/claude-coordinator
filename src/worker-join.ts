@@ -247,10 +247,11 @@ export class WorkerJoin {
     return !!facts && (facts.tight || facts.full);
   }
 
-  /** Its worker stopped at its disk cap: the numbers for its owner's notice (src/machine-notices.ts); null when it isn't, undefined while it is away or hasn't measured yet. */
+  /** Its worker stopped at its disk cap: the numbers for its owner's notice (src/machine-notices.ts); null when it isn't, or its owner has since set a cap with room; undefined while it is away or hasn't measured yet. */
   atCap(machineId: number): { used_gb: number; cap_gb: number; parts: DiskParts | null } | null | undefined {
-    const facts = this.here(machineId) ? this.facts.get(machineId) : undefined;
+    const facts = this.facts.get(machineId);
     if (!facts || facts.disk_gb === null) return undefined;
+    if (!this.here(machineId)) return (this.pageCaps(machineId).disk_gb ?? 0) > facts.disk_gb ? null : undefined;
     const cap = this.diskCapGb(machineId);
     return facts.full && cap !== null ? { used_gb: facts.disk_gb, cap_gb: cap, parts: facts.disk_parts } : null;
   }

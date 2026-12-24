@@ -22,12 +22,13 @@ const CAPS = { workers: 2, threads: 4, memory_gb: 8, disk_gb: 60 };
 function joined() {
   const settings = new Map<string, unknown>();
   const machine = { id: 7, name: 'pc', owner_id: 1 } as Machine;
-  const at = { now: 1_000_000, sync: 1_000_000, lends: true, ships: false, changed: 0, claude: '2.0.0 (Claude Code)' as string | null, signedIn: true as boolean | null };
+  const at = { now: 1_000_000, sync: 1_000_000, lends: true, ships: false, changed: 0, claude: '2.0.0 (Claude Code)' as string | null, signedIn: true as boolean | null, pageDisk: null as number | null };
   const join = new WorkerJoin({
     store: {
       getSetting: ((k: string, d: unknown) => settings.get(k) ?? d) as never,
       setSetting: ((k: string, v: unknown) => (v === null ? settings.delete(k) : settings.set(k, v))) as never,
       listMachines: () => [machine],
+      machineRoles: () => (at.pageDisk === null ? [] : [{ role: 'turns', caps: { disk_gb: at.pageDisk } }]) as never,
     },
     lends: () => at.lends,
     ships: () => at.ships,
@@ -150,7 +151,7 @@ test("what fills a worker's disk and whether it is short reach the row and the n
 /** An agent on a stand-in worker and podman, 90% full: what it asked podman for. */
 function tidying(o: { kb?: number; images?: object[]; busyVolume?: string } = {}) {
   const asked: string[] = [];
-  const st = { kb: (o.kb ?? 54) * 1_048_576, duFails: false, home: '/vol/home' };
+  const st = { kb: (o.kb ?? 54) * 1_048_576, duFails: false, home: '/vol/home', findSays: null as { code: number; out: string; err: string } | null };
   class FakeWorker {
     cfg: Record<string, unknown>;
     turns = new Map();
@@ -171,6 +172,7 @@ function tidying(o: { kb?: number; images?: object[]; busyVolume?: string } = {}
     if (line.startsWith('images --format')) return said('localhost/citadel-worker:aaaaaa-1\nlocalhost/citadel-worker:bbbbbb-2\ndocker.io/me/mine:1\n');
     if (line === `volume rm ${o.busyVolume}`) return said('', 2);
     if (line.startsWith('volume inspect')) return said(`${st.home}\n`);
+    if (line.startsWith('unshare find') && st.findSays) return st.findSays;
     // The real find, on the test's own folder.
     if (line.startsWith('unshare find') && st.home !== '/vol/home') spawnSync('find', all.slice(2));
     return said('');
@@ -245,6 +247,36 @@ test("in the worker's home only the three package caches go: settings, sign-ins 
   await again.look();
   await again.look();
   assert.ok(existsSync(join(dir, 'elsewhere/caches/a')));
+});
+
+test('a full worker that is away counts as not known, until its owner sets a cap on the page with room (#2924)', async () => {
+  const { join, machine, at, say } = joined();
+  await say({ disk_gb: 101, full: true });
+  assert.equal(join.atCap(machine.id)?.used_gb, 101);
+  at.now += 10_001;
+  assert.equal(join.atCap(machine.id), undefined);
+  at.pageDisk = 100;
+  assert.equal(join.atCap(machine.id), undefined, 'a cap still under what it holds is no room');
+  at.pageDisk = 150;
+  assert.equal(join.atCap(machine.id), null);
+});
+
+test('the log says when the package caches could not be cleared, and not when one was never there (#2924)', async () => {
+  for (const [err, says] of [
+    ["find: '/h/.npm': No such file or directory\n", false],
+    ["find: '/h/.npm': No such file or directory\nrm: cannot remove '/h/.gradle/caches': Permission denied\n", true],
+    ['', true],
+  ] as const) {
+    const { agent, look, st } = tidying();
+    st.findSays = { code: 1, out: '', err };
+    const logged: string[] = [];
+    agent.log = (l: unknown) => void logged.push(String(l));
+    await look();
+    await look();
+    const line = logged.find((l) => l.includes('cleared the package caches')) ?? '';
+    assert.ok(line);
+    assert.equal(line.includes('but not'), says, line);
+  }
 });
 
 test('a look that could not measure the disk throws nothing away (#2924)', async () => {

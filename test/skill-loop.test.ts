@@ -16,6 +16,9 @@ mkdirSync(join(root, 'bin'));
 writeFileSync(join(root, 'bin', 'claude'), '');
 chmodSync(join(root, 'bin', 'claude'), 0o755);
 process.env.PATH = `${join(root, 'bin')}:${process.env.PATH}`;
+// Nor a ~/.claude, and a test has no business in a real one.
+process.env.CLAUDE_CONFIG_DIR = join(root, 'config');
+mkdirSync(process.env.CLAUDE_CONFIG_DIR);
 const TOOL = join(import.meta.dirname, '..', 'tools', 'skill-loop');
 const SET = join(TOOL, 'cases', 'bug-fixing.json');
 const bugs: CaseSet = { ...(JSON.parse(readFileSync(SET, 'utf8')) as CaseSet), dir: join(TOOL, 'cases') };
@@ -270,7 +273,8 @@ test('asks end to end: scored by their key, a lost run fails the command, and ru
     chmodSync(join(bin, name), 0o755);
   };
   const says = (result: string, o = {}) => `cat <<'END'\n${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.25, num_turns: 1, ...o })}\nEND`;
-  const go = (cmd = 'run') => spawnSync(process.execPath, [join(TOOL, 'run.ts'), cmd, '--case', 'q', '--set', join(dir, 'research.json'), '--out', out, '--version', `new=${join(dir, 'kit')}`, '--runs', '2'], { env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
+  const go = (cmd = 'run') =>
+    spawnSync(process.execPath, [join(TOOL, 'run.ts'), cmd, '--case', 'q', '--set', join(dir, 'research.json'), '--out', out, '--version', `new=${join(dir, 'kit')}`, '--runs', '2'], { env: { ...cleanEnv(), CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
   const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
   fake('claude', says('{"met": [true, false], "score": 6, "why": "no source"}'));
   fake('bwrap', says("You've hit your limit", { is_error: true }));

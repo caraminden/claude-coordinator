@@ -14,7 +14,7 @@
 // Usage: node tools/sizing-replay.ts <coordinator.db copy> [--eps 0.05] [--kwin 1.4] [--nov30] [--json] [--whole-pc]
 import { DatabaseSync } from 'node:sqlite';
 import { type FitRunning, fits, PROFILE, type Profile, profileOf, type TraceSample, traceOf, windowsFactor } from '../src/job-profile.ts';
-import { fitPlaceOf, osOfRunner } from '../src/pool-fit.ts';
+import { fitPlaceOf, osOfRunner, profileFor } from '../src/pool-fit.ts';
 import { slotTails } from '../src/pool-place.ts';
 import { kindOf as watchKind, kwinReadings, PWATCH, profilesOf, type TraceRow } from '../src/pool-watch.ts';
 import { learnedSize, type Os, percentile, place, POOL, type PoolJob, type PoolMachine, poolRoom, type RunnerCpu } from '../src/runner-pool.ts';
@@ -171,12 +171,12 @@ function wholePc() {
     const used = Math.max(...rows.slice(lower(rows, t - 60_000), lower(rows, t + 1)).map((r) => r.used));
     // shortcut: a test VM's jobs (guestsOf) aren't counted; they were few on cara-desktop. Count them if VM jobs grow.
     const placeAt = fitPlaceOf({ id: m, pc: { threads: PCS[m].threads, used }, cpu, limit: PCS[m].threads }, k, t, POOL.pcShare)!;
-    // A kind never traced counts at its labels' size, as the rest of this replay sizes it (templates below).
+    // A kind never traced counts at its labels' size (a test file's proof at profileFor's start), as the rest of this replay sizes it (templates below).
     const specOf = (x: BookJob) => {
       const heavy = x.labels.find((l) => l.startsWith('citadel-heavy-'));
       return heavy ? (heavy.endsWith('suite') ? 6 : 8) : 4;
     };
-    const as = (x: BookJob) => ({ profile: profiles.get(watchKind(x.repo, x.name, osOfRunner(x.runner) ?? 'linux')) ?? null, spec: specOf(x) });
+    const as = (x: BookJob) => ({ profile: profileFor(profiles.get(watchKind(x.repo, x.name, osOfRunner(x.runner) ?? 'linux')), x.name), spec: specOf(x) });
     // Running as the decision saw it: started by then, or placed in the same look ahead of this job (the watcher counts the
     // starts it would make for the jobs after them), and not yet ended.
     const seen = (x: BookJob) => x.started_at! <= t || (x.started_at! <= j.started_at! && lastFit.get(`${x.repo}#${x.job_id}`)?.at === t);

@@ -30,8 +30,9 @@ export const namesFile = (name: string): boolean => / [\w./-]+\.test\.[cm]?[jt]s
  * What a test file's job counts for before a run of it was measured (#2961): 12 threads, the size flake-proof.yml is cut to, and
  * 26 GB. Of the 8 files proved by Dec 24, 2026, 6 peaked under 11 GB and the heaviest at about 45: 26 is the least that
  * one as heavy still stays inside cara-desktop's memory, its overrun held by the tenth a PC keeps free (19 of 190 GB).
+ * 20 minutes long: levelAt fades a run's last 8, and the heavy ones took up to 12.
  */
-const FILE_START: Profile = { runs: [Array(PROFILE.horizon).fill(12)], steady: 12, peak: 12, burstSec: 0, burstAt: 0, memGb: 26, guess: true };
+const FILE_START: Profile = { runs: [Array(40).fill(12)], steady: 12, peak: 12, burstSec: 0, burstAt: 0, memGb: 26, guess: true };
 
 /** A kind's profile: its own runs', else the start for one named by a test file, else none (it counts at its labels' size). */
 export const profileFor = (own: Profile | undefined, name: string): Profile | null => own ?? (namesFile(name) ? FILE_START : null);

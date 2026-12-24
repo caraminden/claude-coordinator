@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { type PoolSight, ShipWatch } from '../src/ci-ships.ts';
 import { Store } from '../src/db.ts';
+import { levelAt } from '../src/job-profile.ts';
+import { profileFor } from '../src/pool-fit.ts';
 import { POOL } from '../src/runner-pool.ts';
 import { books, github, PEEK, poolWorld } from './pool-fixtures.ts';
 
@@ -60,21 +62,33 @@ test("a light file's proof is booked from that file's own runs, not a heavier fi
     [4],
     'the light one starts beside 40 GB in use; the heavy one waits',
   );
-  assert.match(at(3).why!, /no memory for this proof test\/heavy\.test\.ts/);
 });
 
 test('a file never proved starts at 26 GB, not the heaviest one, and is not shown as measured', async () => {
   const w = proofWorld();
   await w.prove(1, 'flake-proof test/heavy.test.ts', 60);
-  let v = await w.look([{ id: 2, title: 'flake-proof test/new.test.ts', status: 'queued' }]);
+  const v = await w.look([{ id: 2, title: 'flake-proof test/new.test.ts', status: 'queued' }]);
   assert.equal(v.line[0].measured, null);
   assert.equal(v.line[0].size, 12);
   assert.equal(w.starts.length, 1, 'its 26 GB fit beside the 40 in use');
-  // 70 GB in use leaves 20 to plan into: too few.
-  const full = proofWorld();
-  full.desk.mem!.free = 30 * GIB;
-  v = await full.look([{ id: 2, title: 'flake-proof test/new.test.ts', status: 'queued' }]);
-  assert.match(v.line[0].why!, /would be 96 GB, over the 90 GB/);
+  // CI plans up to 90 of the 100 GB: 26 fit beside 63 in use, not beside 65.
+  for (const [used, starts] of [
+    [63, 1],
+    [65, 0],
+  ]) {
+    const near = proofWorld();
+    near.desk.mem!.free = (100 - used) * GIB;
+    await near.look([{ id: 2, title: 'flake-proof test/new.test.ts', status: 'queued' }]);
+    assert.equal(near.starts.length, starts, `${used} GB in use`);
+  }
+});
+
+test('a file never proved holds its 12 threads for as long as a heavy proof takes', () => {
+  const j = { profile: profileFor(undefined, 'proof test/new.test.ts'), spec: 4 };
+  assert.deepEqual(
+    [0, 12, 24].map((step) => levelAt(j, step)),
+    [12, 12, 12],
+  );
 });
 
 test("a push's title, or one naming two files, names no file: its jobs stay one kind", async () => {

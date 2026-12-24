@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { thrown } from '../../src/thrown.ts';
 import { bookSpend } from '../prompt-evals/run.ts';
 import { added, caseMean, decide, mean, type Row, sd, smallestGain } from './stats.ts';
-import { claudeCommand, cleanEnv, clone, copyTree, git, putFiles, readJson, REPO, runTests, sandbox, type Tests } from './work.ts';
+import { changeOf, claudeCommand, cleanEnv, clone, copyTree, git, putFiles, readJson, REPO, runTests, sandbox, type Tests } from './work.ts';
 
 /** One past bug: `base` is the code before its fix, `fix` the commit with the real fix, `test` the test file there whose helpers its hidden checks use. */
 /** `unfair` names old tests a right fix may break, because they feed the code something the app never makes. */
@@ -151,11 +151,9 @@ function score(set: Set, c: Case, box: string, out: string): Score {
   const files = testFiles(c),
     old = runnable(files).filter(at(c, c.base));
   const repo = join(box, 'repo');
-  // The run's whole change, committed or not, against the code it was given.
-  git(repo, 'add', '-A');
-  const diff = git(repo, 'diff', '--cached', 'main', '--', '.', ':!node_modules');
-  writeFileSync(join(box, 'change.diff'), `${diff}\n`);
-  const stat = git(repo, 'diff', '--cached', '--numstat', 'main', '--', '.', ':!node_modules', ':!test');
+  const diff = changeOf(repo, c.base);
+  writeFileSync(join(box, 'change.diff'), diff);
+  const stat = git(repo, 'diff', '--cached', '--numstat', c.base, '--', '.', ':!node_modules', ':!test');
   const lines = stat
     .split('\n')
     .filter(Boolean)
@@ -195,13 +193,14 @@ export function readJudge(text: string): Omit<Judged, 'cost'> | null {
   }
 }
 
-async function judge(c: Case, box: string, model: string): Promise<Judged> {
+async function judge(c: Case, box: string, model: string, spend: (usd: number) => void): Promise<Judged> {
   const real = git(REPO, 'diff', c.base, c.fix, '--', '.', ':!docs', ':!README.md');
   const input = `# Bug report\n\n${c.report}\n\n# The fix that shipped\n\n\`\`\`diff\n${real}\n\`\`\`\n\n# The fix to judge\n\n\`\`\`diff\n${readFileSync(join(box, 'change.diff'), 'utf8').slice(0, 60_000).trim() || '(no change)'}\n\`\`\`\n`;
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', model, '--effort', 'medium', '--tools', '', '--system-prompt', JUDGE, '--setting-sources', 'project', '--strict-mcp-config', '--no-session-persistence'];
   // From its box's tmp, so no CLAUDE.md of a repo is read.
   const r = await stream('claude', args, input, join(box, 'judge.jsonl'), 5 * 60_000, join(box, 'tmp'));
   const { result } = readStream(r.text);
+  spend(Number(result?.total_cost_usd ?? 0));
   const said = result && !result.is_error ? readJudge(String(result.result ?? '')) : null;
   if (!said) throw new Error(`the judge gave no score: ${String(result?.result ?? r.err).slice(0, 200)}`);
   return { ...said, cost: Number(result?.total_cost_usd ?? 0) };
@@ -209,6 +208,12 @@ async function judge(c: Case, box: string, model: string): Promise<Judged> {
 
 type Todo = { c: Case; v: Version; run: number };
 export const boxOf = (out: string, t: { v: { name: string }; c: { id: string }; run: number }) => join(out, 'runs', t.v.name, `${t.c.id}-${t.run}`);
+
+/** The numbers of a case's finished runs on a version; one lost to a usage limit leaves a gap. */
+export const runsOf = (out: string, version: string, id: string) => {
+  const dir = join(out, 'runs', version);
+  return (existsSync(dir) ? readdirSync(dir) : []).flatMap((d) => (d.replace(/-\d+$/, '') === id && existsSync(join(dir, d, 'meta.json')) ? [Number(d.slice(id.length + 1))] : [])).sort((a, b) => a - b);
+};
 
 /** Every run, versions side by side: run 1 of each case on each version, then run 2. The box's load falls on all alike. */
 export function order(cases: Case[], versions: Version[], runs: number): Todo[] {
@@ -224,10 +229,10 @@ export function finished(result: Record<string, unknown> | null, timedOut: boole
 }
 
 const TIME_CAP = 40 * 60_000;
-async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: string }): Promise<number> {
+/** One run, from wherever it was left. `spend` hears each cost as it falls, so a step that fails later loses none. With no `judge` it isn't judged. */
+async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: string }, spend: (usd: number) => void = () => {}) {
   const box = boxOf(out, t);
   const name = `${t.v.name} ${t.c.id} ${t.run}`;
-  let spent = 0;
   if (!existsSync(join(box, 'meta.json'))) {
     rmSync(box, { recursive: true, force: true });
     mkdirSync(box, { recursive: true });
@@ -236,40 +241,43 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
     const cmd = [...sandbox(box, { kit: t.v.kit, net: true }), ...claudeCommand({ model: set.model, effort: set.effort, budget: o.budget })];
     const r = await stream('bwrap', cmd, prompt, join(box, 'stream.jsonl'), TIME_CAP);
     const { calls, result } = readStream(r.text);
-    const end = finished(result, r.ms >= TIME_CAP);
-    spent += Number(result?.total_cost_usd ?? 0);
+    const late = r.ms >= TIME_CAP;
+    const end = finished(result, late);
+    // A run cut at the time cap never says its cost: taken as its whole budget, so it can't look cheap.
+    const cost = Number(result?.total_cost_usd ?? (late ? o.budget : 0));
+    spend(cost);
     if (end === null) {
       console.log(
         `${name}: no result, run again to retry: ${String(result?.result ?? r.err)
           .trim()
           .slice(-300)}`,
       );
-      return spent;
+      return;
     }
     writeFileSync(join(box, 'reply.md'), String(result?.result ?? ''));
-    const meta: Meta = { cost: spent, minutes: r.ms / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
+    const meta: Meta = { cost, minutes: r.ms / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
     writeFileSync(join(box, 'meta.json'), JSON.stringify(meta));
   }
   if (!existsSync(join(box, 'score.json'))) {
-    // Scored again after a check was fixed: the tree is gone, so it is made again from the base and what the run changed.
-    if (!existsSync(join(box, 'repo'))) {
+    // Scored again, or a scoring that was cut off: the tree is gone or holds our checks, so it is made again from the
+    // base and what the run changed.
+    const diff = join(box, 'change.diff');
+    if (existsSync(diff)) {
       copyTree(clone(t.c, out), join(box, 'repo'));
-      if (readFileSync(join(box, 'change.diff'), 'utf8').trim()) git(join(box, 'repo'), 'apply', '--whitespace=nowarn', join(box, 'change.diff'));
+      if (readFileSync(diff, 'utf8').trim()) git(join(box, 'repo'), 'apply', '--whitespace=nowarn', diff);
     }
     writeFileSync(join(box, 'score.json'), JSON.stringify(score(set, t.c, box, out)));
   }
-  if (!existsSync(join(box, 'judge.json'))) {
-    const j = await judge(t.c, box, o.judge);
-    spent += j.cost;
+  if (o.judge && !existsSync(join(box, 'judge.json'))) {
+    const j = await judge(t.c, box, o.judge, spend);
     writeFileSync(join(box, 'judge.json'), JSON.stringify(j));
   }
   // The tree is big and change.diff holds what the run did.
   rmSync(join(box, 'repo'), { recursive: true, force: true });
   const m = readJson<Meta>(join(box, 'meta.json'))!,
     s = readJson<Score>(join(box, 'score.json'))!,
-    j = readJson<Judged>(join(box, 'judge.json'))!;
-  console.log(`${name}: ${s.pass ? 'pass' : 'FAIL'} ${s.of - s.missed.length}/${s.of}${s.broke.length ? ` broke ${s.broke.length}` : ''}, judge ${j.score}, $${m.cost.toFixed(2)}, ${m.calls} calls, ${m.minutes.toFixed(1)} min${m.skillOpened ? '' : ', SKILL NOT OPENED'}${m.error ? `, ${m.error}` : ''}`);
-  return spent;
+    j = readJson<Judged>(join(box, 'judge.json'));
+  console.log(`${name}: ${s.pass ? 'pass' : 'FAIL'} ${s.of - s.missed.length}/${s.of}${s.broke.length ? ` broke ${s.broke.length}` : ''}, judge ${j?.score ?? 'none'}, $${m.cost.toFixed(2)}, ${m.calls} calls, ${m.minutes.toFixed(1)} min${m.skillOpened ? '' : ', SKILL NOT OPENED'}${m.error ? `, ${m.error}` : ''}`);
 }
 
 /** Every finished run in --out. */
@@ -389,9 +397,7 @@ async function main() {
     const worker = async () => {
       for (let t = todo.shift(); t; t = todo.shift())
         try {
-          // Not `spent += await …`: that adds to what spent was before the wait, losing what the other jobs added meanwhile.
-          const cost = await one(t, set, out, { budget: Number(arg('--budget') ?? 4), judge: arg('--judge') ?? 'claude-opus-5-6' });
-          spent += cost;
+          await one(t, set, out, { budget: Number(arg('--budget') ?? 4), judge: arg('--judge') ?? 'claude-opus-5-6' }, (usd) => (spent += usd));
         } catch (err) {
           failed++;
           console.log(`${t.v.name} ${t.c.id} ${t.run}: ${thrown(err).message}`);
@@ -407,7 +413,7 @@ async function main() {
       rmSync(join(out, 'baseline', `${c.id}.json`), { force: true });
       baseline(set, c, out);
       for (const v of readdirSync(join(out, 'runs')).map((name) => ({ name, kit: '' })))
-        for (let run = 1; existsSync(join(boxOf(out, { v, c, run }), 'meta.json')); run++) {
+        for (const run of runsOf(out, v.name, c.id)) {
           rmSync(join(boxOf(out, { v, c, run }), 'score.json'), { force: true });
           await one({ c, v, run }, set, out, { budget: 0, judge: '' });
         }
@@ -417,7 +423,7 @@ async function main() {
     const held = cases.filter((c) => c.held);
     if (arg('--case') && held.length) throw new Error(`${held.map((c) => c.id).join(', ')}: held out, so nobody reads its runs before the verdict (RULES.md)`);
     for (const c of cases.filter((c) => !c.held))
-      for (let run = 1; existsSync(join(boxOf(out, { v: { name: version }, c, run }), 'stream.jsonl')); run++) {
+      for (const run of runsOf(out, version, c.id)) {
         const box = boxOf(out, { v: { name: version }, c, run });
         const s = readJson<Score>(join(box, 'score.json'));
         console.log(`## ${c.id}-${run}${s ? `: ${s.pass ? 'pass' : `missed ${[...s.missed, ...s.broke].join('; ')}`}` : ''}\n${wasteOf(readStream(readFileSync(join(box, 'stream.jsonl'), 'utf8')).calls)}`);

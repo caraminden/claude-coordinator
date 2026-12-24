@@ -1,14 +1,22 @@
 // Where a skill-loop run happens: a clone of the case with nothing later in reach, and a sandbox (bubblewrap) that holds
 // that clone, the kit under test and Claude's own config, and nothing else of the box. Inside, the paths are the same for
-// every version (/work/repo, /kit), so a run can't tell which one it is.
+// every version (WORK/repo, /kit), so a run can't tell which one it is.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { Case } from './run.ts';
 
 export const REPO = resolve(import.meta.dirname, '../..');
-const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=replay', '-c', 'user.email=replay@localhost', '-c', 'core.hooksPath=/dev/null', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20 }).trim();
-export { git };
+/** A run's folder inside the sandbox. Three deep: verifier-guard.ts takes the folder two up for the other runs' home, and at `/` it refused any command with a lone `/` or a `//` in it. */
+const WORK = '/case/run/work';
+const raw = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=replay', '-c', 'user.email=replay@localhost', '-c', 'core.hooksPath=/dev/null', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20 });
+export const git = (dir: string, ...a: string[]) => raw(dir, ...a).trim();
+
+/** A run's whole change, committed or not, against the code it was given; untrimmed, so `git apply` takes it back. */
+export function changeOf(repo: string, base: string): string {
+  git(repo, 'add', '-A');
+  return raw(repo, 'diff', '--cached', '--binary', base, '--', '.', ':!node_modules');
+}
 
 /** The case's clone: `main` and `fix` at `at`, no other ref, remote, reflog or object, so the real fix isn't in it. Kept in `<out>/ws`. */
 export function clone(c: Case, out: string, at = c.base): string {
@@ -51,16 +59,16 @@ const claudeBin = () => {
 /** GitHub by name leads nowhere inside: the repo is public, and the fix is on it. */
 const HOSTS = `127.0.0.1 localhost\n::1 localhost\n${['github.com', 'www.github.com', 'api.github.com', 'raw.githubusercontent.com', 'codeload.github.com'].map((h) => `0.0.0.0 ${h}\n:: ${h}\n`).join('')}`;
 
-/** bwrap's arguments: `box` (a folder with repo/ and tmp/) is /work, `kit` is /kit; with `net`, the network and Claude's config too. */
+/** bwrap's arguments: `box` (a folder with repo/ and tmp/) is WORK, `kit` is /kit; with `net`, the network and Claude's config too. */
 export function sandbox(box: string, o: { kit?: string; net?: boolean } = {}): string[] {
   const home = process.env.HOME ?? '/home/user';
   for (const d of ['tmp', 'etc']) mkdirSync(join(box, d), { recursive: true });
   writeFileSync(join(box, 'etc', 'hosts'), HOSTS);
   const args = ['--unshare-pid', '--unshare-ipc', '--unshare-uts', '--die-with-parent', '--new-session', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', '--ro-bind', join(box, 'etc', 'hosts'), '/etc/hosts'];
   for (const l of ['bin', 'sbin', 'lib', 'lib64']) args.push('--symlink', `usr/${l}`, `/${l}`);
-  args.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', home, '--dir', '/work', '--bind', join(box, 'repo'), '/work/repo', '--bind', join(box, 'tmp'), '/work/tmp');
+  args.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run', '--tmpfs', home, '--dir', WORK, '--bind', join(box, 'repo'), `${WORK}/repo`, '--bind', join(box, 'tmp'), `${WORK}/tmp`);
   const mods = join(REPO, 'node_modules');
-  if (existsSync(mods)) args.push('--ro-bind', realpathSync(mods), '/work/repo/node_modules');
+  if (existsSync(mods)) args.push('--ro-bind', realpathSync(mods), `${WORK}/repo/node_modules`);
   // node, when it isn't the system's (CI, mise).
   const node = realpathSync(process.execPath);
   if (!node.startsWith('/usr/')) args.push('--ro-bind', dirname(dirname(node)), dirname(dirname(node)));
@@ -82,7 +90,7 @@ export function sandbox(box: string, o: { kit?: string; net?: boolean } = {}): s
     if (existsSync(mine) && !lstatSync(mine).isSymbolicLink()) args.push('--ro-bind', '/dev/null', mine);
     args.push('--setenv', 'CLAUDE_CONFIG_DIR', cfg);
   } else args.push('--unshare-net');
-  return [...args, '--setenv', 'HOME', home, '--setenv', 'TMPDIR', '/work/tmp', '--setenv', 'CLAUDE_CODE_TMPDIR', '/work/tmp', '--setenv', 'PATH', `${dirname(node)}:/usr/local/bin:/usr/bin`, '--chdir', '/work/repo'];
+  return [...args, '--setenv', 'HOME', home, '--setenv', 'TMPDIR', `${WORK}/tmp`, '--setenv', 'CLAUDE_CODE_TMPDIR', `${WORK}/tmp`, '--setenv', 'PATH', `${dirname(node)}:/usr/local/bin:/usr/bin`, '--chdir', `${WORK}/repo`];
 }
 
 const KEEP = /^(USER|LOGNAME|LANG|LC_\w+|TERM|SHELL|TZ|ANTHROPIC_\w+)$/;
@@ -90,7 +98,7 @@ export const cleanEnv = () => Object.fromEntries(Object.entries(process.env).fil
 
 /** The claude command inside the sandbox: the kit as a plugin, edits allowed, a guard on every call. */
 export function claudeCommand(o: { model: string; effort: string; budget: number }): string[] {
-  const guard = { hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `'${realpathSync(process.execPath)}' /guard/guard.ts /work /kit`, timeout: 10 }] }] } };
+  const guard = { hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `'${realpathSync(process.execPath)}' /guard/guard.ts ${WORK} /kit`, timeout: 10 }] }] } };
   return [
     claudeBin(),
     '-p',

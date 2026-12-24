@@ -1,16 +1,21 @@
 // The skill loop (tools/skill-loop, #2928): reading a run, scoring it, resuming, and the verdict's arithmetic. No model runs here.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { boxOf, checksOf, finished, opened, order, readJudge, readStream, report, rows, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
+import { boxOf, checksOf, finished, opened, order, readJudge, readStream, report, rows, runsOf, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
 import { added, decide, permutation, type Row, smallestGain } from '../tools/skill-loop/stats.ts';
-import { claudeCommand, cleanEnv, sandbox } from '../tools/skill-loop/work.ts';
+import { changeOf, claudeCommand, cleanEnv, sandbox } from '../tools/skill-loop/work.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'skill-loop-'));
 after(() => rmSync(root, { recursive: true, force: true }));
+// GitHub's runners have no claude, and the sandbox binds the one on PATH.
+mkdirSync(join(root, 'bin'));
+writeFileSync(join(root, 'bin', 'claude'), '');
+chmodSync(join(root, 'bin', 'claude'), 0o755);
+process.env.PATH = `${join(root, 'bin')}:${process.env.PATH}`;
 const TOOL = join(import.meta.dirname, '..', 'tools', 'skill-loop');
 const SET = join(TOOL, 'cases', 'bug-fixing.json');
 const bugs: CaseSet = { ...(JSON.parse(readFileSync(SET, 'utf8')) as CaseSet), dir: join(TOOL, 'cases') };
@@ -77,6 +82,47 @@ test('a run is boxed in: its own folders to write, the kit read-only, no home, a
     Object.keys(cleanEnv()).every((k) => !/^COORDINATOR_|^CITADEL_SECRET/.test(k)),
     "no token of Citadel's reaches a run",
   );
+});
+
+test("the guard lets a run's ordinary commands through, and still keeps it to its own folders", () => {
+  const cmd = claudeCommand({ model: 'claude-sonnet-5-6', effort: 'medium', budget: 4 });
+  const hook = JSON.parse(cmd[cmd.indexOf('--settings') + 1]).hooks.PreToolUse[0].hooks[0].command as string;
+  const guard = hook.replace('/guard/guard.ts', join(TOOL, '..', 'review-escapes', 'verifier-guard.ts'));
+  const says = (command: string) => spawnSync('sh', ['-c', guard], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), encoding: 'utf8' }).stdout;
+  assert.equal(says("grep -rn '// why' src | cut -d / -f 2; awk '{ print $1 / 2 }' x"), '');
+  assert.match(says(`ls ${process.env.HOME}/other`), /deny/);
+});
+
+test('a change is kept so that it can be put back: a blank last line, a new file and one the run committed', () => {
+  const repo = join(root, 'change');
+  mkdirSync(repo);
+  const git = (...a: string[]) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...a], { encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'a'), 'one\ntwo\n\n');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD').stdout.trim();
+  writeFileSync(join(repo, 'a'), 'ONE\ntwo\n\n');
+  git('commit', '-qam', 'by the run, on main');
+  writeFileSync(join(repo, 'b'), 'new\n');
+  const diff = join(root, 'change.diff');
+  writeFileSync(diff, changeOf(repo, base));
+  git('reset', '-q', '--hard', base);
+  assert.equal(git('apply', diff).status, 0);
+  assert.deepEqual([readFileSync(join(repo, 'a'), 'utf8'), readFileSync(join(repo, 'b'), 'utf8')], ['ONE\ntwo\n\n', 'new\n']);
+});
+
+test("a run lost to a usage limit doesn't hide the ones after it", () => {
+  for (const [d, done] of [
+    ['x-1', false],
+    ['x-2', true],
+    ['x-10', true],
+    ['x-y-3', true],
+  ] as const) {
+    mkdirSync(join(root, 'gap', 'runs', 'v', d), { recursive: true });
+    if (done) writeFileSync(join(root, 'gap', 'runs', 'v', d, 'meta.json'), '{}');
+  }
+  assert.deepEqual(runsOf(join(root, 'gap'), 'v', 'x'), [2, 10]);
 });
 
 test('every case of the set has checks of its own, names a commit pair and keeps the answer out of its report', () => {

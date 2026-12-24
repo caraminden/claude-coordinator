@@ -50,6 +50,12 @@ Only the checks and the app's code were read for this, no held-out run.
 - `schedule-login` read a schedule's `created_by`; it now lets the schedule start and looks at whose run it is.
 - `review-gate` (training) kept an old test whose hand-typed rows carry a field the app drops; that test is out.
 
+The same night a review found that the safety guard refused harmless commands (any with `//` or a lone `/`), about two
+calls a run in every version alike. The held-out round had 6 finished runs (3 of
+`orig-b`, 3 of the candidates; 5 passed everything). It was stopped, the guard's reach put right, and the whole held-out
+round, `orig-a` included, run from the start, all four versions side by side. The training runs stay as they were made,
+all under the same fault.
+
 Once every run is in, a run whose checks and judge disagree is read once more with its version hidden. If the check
 broke this rule, it is fixed and every run of that case, of every version, is scored again. The report lists each one.
 

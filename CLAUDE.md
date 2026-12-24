@@ -9,7 +9,7 @@ directly: no build step, and only dev dependencies (`package.json`).
 
 - Work on your minion branch; when and how it lands in the local `main` and deploys follows the scheme
   instructions ("Shipping fixes"). `tools/deploy.sh` pushes main to GitHub after each deploy; `tools/guard.sh`
-  and `.githooks/pre-push` enforce the push rules.
+  and `.githooks/pre-push` enforce the push rules. Force-push (`--force-with-lease`) only your own branch.
 - PR descriptions follow `.github/pull_request_template.md`.
 - A land that refuses or fails is not a jammed lock. Read land.sh's `queue:` lines (they name the holder) and
   `git log main` first: if lands are landing, yours failed for its own reason, so fix that and run it again. Only

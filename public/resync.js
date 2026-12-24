@@ -3,7 +3,7 @@
 import { api, h, me, view } from './base.js';
 import { inMerged } from './mine.js';
 import { freshest, mergeOpen } from './closedlist.js';
-import { eventsUrl, keptOpen, reconnecting, route } from './core.js';
+import { eventsUrl, keptOpen, reconnecting, route, stopSeen } from './core.js';
 import { setArtifacts } from './artifacts.js';
 import { refreshFrames } from './bridge-host.js';
 import { appendEvent } from './thread.js';
@@ -90,6 +90,7 @@ async function refreshLists(v) {
   if (view !== v) return; // you went to another view meanwhile; its own load is fresh
   cur().coordinator = freshest(cur().coordinator, was.coordinator, coordinator);
   cur().tickets = mergeOpen(tickets, dismissed, was.rows); // the dismissed rows already read stay (closedlist.js)
+  for (const t of [coordinator, ...tickets]) stopSeen(t); // a stop that finished while the stream was down
   schedulePaintRefs(); // links already in the chat take the fresh states
   cur().seen = seen ?? cur().seen;
   cur().personNotes = person_notes ?? cur().personNotes;

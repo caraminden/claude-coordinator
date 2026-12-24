@@ -272,8 +272,9 @@ const KEPT_EVENTS = 80;
 /**
  * The part of a chat's page to keep: its newest events, back to the oldest card still waiting (its link names its event, `?e=`), with
  * the task list brought up to where they start, as a page from the server carries it (src/history.ts planBefore).
+ * One too big to keep with its card isn't kept (keepChat): a slower open shows the card, a shorter copy wouldn't.
  * shortcut: a TaskCreate whose result falls on the other side of the cut is lost until the chat is next loaded; cut at a turn's start if that bites.
- * @param {EventsPage} page @param {Pick<View, 'id' | 'merged' | 'coordinator' | 'tickets' | 'taskmasters'>} v the open chat; a merged one's cards are every session's, its task list its own @returns {EventsPage}
+ * @param {EventsPage} page @param {Pick<View, 'id' | 'merged' | 'coordinator' | 'tickets' | 'taskmasters'>} v the open chat; a merged one's cards are those of every session whose row this page has, its task list its own @returns {EventsPage}
  */
 export function cutToKeep(page, v) {
   const cards = (v.merged?.parts ?? [{ id: v.id }]).flatMap((p) => itemTicket(v, /** @type {number} */ (p.id))?.open_cards ?? []);

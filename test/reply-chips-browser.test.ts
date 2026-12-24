@@ -18,6 +18,7 @@ const STUB = pageStub(
   window.push = (fields) => { Object.assign(b, fields, { updated_at: Date.now() }); es.onmessage({ data: JSON.stringify({ type: 'ticket', ticket: { ...b } }) }); };
   function route(path, url) {
     if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 1, icon: null }]);
+    if (path === 'api/tickets/102') return reply(200, { ticket: { ...b } });
     if (path === 'api/projects/1') return reply(200, { project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets: [{ ...b }], dismissed: 0, seen: {}, person_notes: {}, pins: [] });
     if (/\\/events$/.test(path)) return reply(200, url.search.includes('after=') ? [] : { events: [], tasks: [], more: false });
     if (/\\/messages$/.test(path)) return reply(200, { ...b });
@@ -60,8 +61,18 @@ test('the replies of the turn after a tapped one show in the chat, on the row an
   await waitFor(page, 'the new chip, its row and Needs you', `${chips} === 'Again' && ${row} && ${waiting}`);
 });
 
-test('replies offered while the page missed the news count in Needs you once it reads the list again', { skip }, async () => {
+const refetch = `import('/base.js').then((m) => { m.newsArrived(); return import('/resync.js'); }).then((m) => m.resync())`;
+
+test('replies offered while the stream was down show once the page catches up', { skip }, async () => {
   const page = await tapped();
-  await page.eval(`Object.assign(b, { replies: ['Again'], updated_at: Date.now() + 1000 }); import('/base.js').then((m) => { m.newsArrived(); return import('/inbox.js'); }).then((m) => m.refreshInbox())`);
-  await waitFor(page, 'Needs you', waiting);
+  await page.eval(`Object.assign(b, { replies: ['Again'], updated_at: Date.now() + 1000 }); ${refetch}`);
+  await waitFor(page, 'the new chip, its row and Needs you', `${chips} === 'Again' && ${row} && ${waiting}`);
+  await page.eval(`push({ last_activity: 'y' })`);
+  await waitFor(page, 'them still there after the next update', `${chips} === 'Again' && ${row} && ${waiting}`);
+});
+
+test('news of something else does not bring the tapped replies back to Needs you (#1409)', { skip }, async () => {
+  const page = await tapped();
+  await page.eval(`import('/base.js').then((m) => { m.newsArrived(); return import('/inbox.js'); }).then((m) => m.refreshInbox())`);
+  assert.equal(await page.eval(waiting), false);
 });

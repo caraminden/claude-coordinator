@@ -979,7 +979,7 @@ export function prefetchTopRows() {
 }
 
 /** @param {Ticket} ticket */ export function onTicketUpdate(ticket) {
-  if (ticket.status !== 'running' && !ticket.limit_resume_at && !ticket.approvals && !jobOf(ticket)) stoppingIds.delete(ticket.id); // it stopped, its chat open or not (#2940)
+  stopSeen(ticket);
   if (view?.kind !== 'project') return;
   if (view.projectId !== ticket.project_id) return inboxOtherTicket(ticket);
   holdAnswered(ticket); // #1409
@@ -1551,6 +1551,7 @@ document.addEventListener('click', (e) => {
 
 /** Minions whose Stop was clicked and that haven't stopped yet: the head and the row's menu say "Stopping…" until the status moves on (a stop takes up to 15 s on the server). */
 export const stoppingIds = new Set();
+/** News of a minion with nothing left to stop ends its "Stopping…", its chat open or not (#2940). @param {Ticket} t */ export const stopSeen = (t) => t.status === 'running' || t.limit_resume_at || t.approvals || jobOf(t) || stoppingIds.delete(t.id);
 /** Stop shows "Stopping…" at once (`redraw` draws it) and the request runs behind it; a refusal (nothing to stop) or an error puts the button back with a toast and a Retry. */
 /** @param {Ticket} t @param {() => void} [redraw] */ export function stopChat(t, redraw = () => {}) {
   return optimistic({

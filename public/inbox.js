@@ -17,7 +17,7 @@ import { mountTips } from './ui/tip.js';
 /** @type {{ projectId: number | null, items: InboxItem[], timer: ReturnType<typeof setTimeout> | 0, countsTimer: ReturnType<typeof setTimeout> | 0 }} */
 const inbox = { projectId: null, items: [], timer: 0, countsTimer: 0 };
 // Items a person answered here whose answer the server's list hasn't dropped yet: left out of every count at the click (#1409).
-/** @type {Map<string, InboxItem>} */
+/** @type {Map<string, InboxItem & { replies?: string[] }>} */
 const answered = new Map(); // item key -> item
 // Each scheme's items as last fetched, so a scheme you switch to draws its strip (or none) in its first paint instead of popping it in after.
 /** @type {Map<number, InboxItem[]>} */
@@ -61,8 +61,8 @@ export function answerNow(ticketId, which) {
   if (!hit.length) return () => {};
   const t = itemTicket(view, ticketId);
   const { open_cards: cards, replies } = t ?? {};
-  // at: the row may be newer than the strip's list, and only an offer made after this answer ends the hold (takeItems).
-  for (const i of hit) answered.set(i.key, { ...i, at: Math.max(i.at, t?.updated_at ?? 0) });
+  // Tapped replies keep their words, so a later turn's are told from them (takeItems); a second tap finds the row's already hidden.
+  for (const i of hit) answered.set(i.key, i.kind === 'replies' ? { ...i, replies: answered.get(i.key)?.replies ?? replies } : i);
   hideAnswered(t);
   const redraw = () => import('./sidebar.js').then((m) => m.renderSidebar());
   redraw();
@@ -119,8 +119,12 @@ let drawnSeq = 0;
 export function takeItems(projectId, items) {
   if (!items || view?.kind !== 'project' || view.projectId !== projectId) return;
   Object.assign(inbox, { projectId, items });
-  // The server caught up: the item is gone, or it's a newer one under the same key (replies a later turn offered while this page missed the news, #2940).
-  for (const [k, was] of answered) if (!items.some((i) => i.key === k && !(i.at > was.at))) answered.delete(k);
+  for (const [k, was] of answered) {
+    // Replies keep their key from turn to turn: other words on the row are a later turn's, offered while this page missed the news (#2940).
+    // shortcut: the same words offered again in that gap stay held until the next turn; give an offer its own id if that bites.
+    const now = was.replies && itemTicket(view, was.ticketId)?.replies;
+    if (!items.some((i) => i.key === k) || (now?.length && `${now}` !== `${was.replies}`)) answered.delete(k); // the server caught up
+  }
   // A new or gone mention changes its minion's row (#1149), so the whole list redraws; renderSidebar draws the strip too.
   // Imported when needed: sidebar.js imports this module, and loads browser-only code the Node tests can't.
   if (mentionKeys(mentions) !== mentionKeys(mentionMap(items))) import('./sidebar.js').then((m) => m.renderSidebar());

@@ -72,3 +72,12 @@ test('Stop works on the next turn of a minion stopped while its chat was shut (#
   assert.equal(await page.eval(label), 'Stop');
   assert.equal(await page.eval(`document.querySelector('.act-stop').disabled`), false);
 });
+
+test('a stop that finished while the stream was down no longer says "Stopping…"', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/t/2`, { width: 1280, height: 800 });
+  await waitFor(page, 'the Stop button', `${label} === 'Stop'`);
+  await page.eval(`import('/core.js').then((m) => { window.core = m; m.stopChat(c); })`);
+  await waitFor(page, 'the stop sent', 'stops.length === 1 && core.stoppingIds.has(103)');
+  await page.eval(`c.status = 'idle'; c.updated_at = Date.now(); import('/resync.js').then((m) => m.resync())`);
+  await waitFor(page, 'the mark gone', '!core.stoppingIds.has(103)');
+});

@@ -9,7 +9,8 @@ const bin = chromium();
 const skip = !bin && skipMessage;
 
 // push() is the server's news of the minion; its replies are [] when there are none (src/turn-view.ts).
-const STUB = pageStub(`
+const STUB = pageStub(
+  `
   window.ready = true;
   const coordinator = { id: 100, project_id: 1, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 };
   window.b = { id: 102, project_id: 1, kind: 'ticket', number: 2, title: 'Minion B', status: 'idle', state: null, replies: ['Go'], updated_at: now - 1, created_at: now - 600_000 };
@@ -23,7 +24,9 @@ const STUB = pageStub(`
     if (/seen$/.test(path)) return reply(200, { seen_at: now });
     if (/inbox$/.test(path)) return reply(200, { items: offer() });
   }
-`);
+`,
+  { open: true, hello: true },
+);
 
 let app: App;
 let browser: Browser;
@@ -39,15 +42,26 @@ after(async () => {
 
 const chips = `[...document.querySelectorAll('.reply-chip')].map((x) => x.textContent).join()`;
 const row = `/it offered replies/.test(document.querySelector('a.thread-row[data-id="102"]').title)`;
-const waiting = `!document.querySelector('.inbox-strip .inbox-empty') && /1/.test(document.querySelector('.inbox-strip .inbox-toggle')?.textContent ?? '')`;
-
-test('the replies of the turn after a tapped one show in the chat, on the row and in Needs you', { skip }, async () => {
+// The strip lists something, though you've seen it: this chat is open.
+const waiting = `!!document.querySelector('.inbox-strip:not([hidden]) .inbox-toggle:not(.inbox-empty)')`;
+const tapped = async () => {
   const page = await browser.page(`${app.base}#/p/1/t/2`, { width: 1280, height: 800 });
   await waitFor(page, 'the chip, its row and Needs you', `${chips} === 'Go' && ${row} && ${waiting}`);
   await page.eval(`document.querySelector('.reply-chip').click()`);
   // An update from before the server heard the tap still lists the old replies: they stay off (#1409).
   await page.eval(`push({ last_activity: 'x' })`);
   await waitFor(page, 'the tapped replies gone', `${chips} !== 'Go' && !${row} && !${waiting}`);
+  return page;
+};
+
+test('the replies of the turn after a tapped one show in the chat, on the row and in Needs you', { skip }, async () => {
+  const page = await tapped();
   await page.eval(`push({ replies: [] }); push({ status: 'running' }); push({ status: 'idle', replies: ['Again'] })`);
   await waitFor(page, 'the new chip, its row and Needs you', `${chips} === 'Again' && ${row} && ${waiting}`);
+});
+
+test('replies offered while the page missed the news count in Needs you once it reads the list again', { skip }, async () => {
+  const page = await tapped();
+  await page.eval(`Object.assign(b, { replies: ['Again'], updated_at: Date.now() + 1000 }); import('/base.js').then((m) => { m.newsArrived(); return import('/inbox.js'); }).then((m) => m.refreshInbox())`);
+  await waitFor(page, 'Needs you', waiting);
 });

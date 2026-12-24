@@ -76,6 +76,34 @@ test('a red check in line names its first error line; one with no output says so
   assert.deepEqual(reasons(join(quiet, 'retro-log')), ['check · ticket/1-x · no output']);
 });
 
+// A passing test can print an error on purpose, and most runners list the failures after it (#2923).
+test('a red check in line names the failing test over an error printed above it, whatever the runner; with none, its first error line', () => {
+  const noise = 'acolyte: turn failed Error: no such table: actions';
+  const cases: [string[], string][] = [
+    [[noise, '✔ a failed turn is told (3ms)', '  ✖ late events remind (8ms)', '✖ failing tests:', '✖ late events remind (8ms)'], '✖ late events remind (8ms)'],
+    [['✖ failing tests:', '', 'test at test/a.test.ts:3:1', '✖ late events remind (8ms)'], '✖ late events remind (8ms)'],
+    [[noise, 'ok 1 - a failed turn is told', 'not ok 2 - late events remind', '# fail 1'], 'not ok 2 - late events remind'],
+    // A summary that starts like a failing test isn't one: the line above it says more.
+    [['ERROR: test_late (cal.Late)', 'AssertionError: 1 != 2', 'FAILED (errors=1)'], 'ERROR: test_late (cal.Late)'],
+    [['src/a.js', "  1:7  error  'x' is never used  no-unused-vars", '✖ 1 problem (1 error, 0 warnings)'], "1:7  error  'x' is never used  no-unused-vars"],
+    [[noise, 'tests: 0 failed', 'bye'], noise],
+    [['✔ handles errors (3ms)', 'it broke'], 'it broke'],
+  ];
+  const r = setup('cat "$CHECK_OUT"; exit 1');
+  r.commit(r.wt, 'b.txt', 'mine\n');
+  const shared = join(r.dir, 'shared');
+  const out = join(r.dir, 'check-out');
+  for (const [lines] of cases) {
+    writeFileSync(out, `${lines.join('\n')}\n`);
+    const res = r.run({ COORDINATOR_SHARED_DIR: shared, LAND_SMOKE: '0', CHECK_OUT: out });
+    assert.equal(res.status, 1, res.stderr);
+  }
+  assert.deepEqual(
+    reasons(join(shared, 'retro-log')),
+    cases.map(([, want]) => `check · ticket/1-x · ${want}`),
+  );
+});
+
 test("red CI names the commit and CI's first error line", async () => {
   const c = ciSetup(1, { builtin: true });
   const shared = join(c.dir, 'shared');

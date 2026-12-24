@@ -60,9 +60,9 @@ function toggleFolded(id) {
   drawPanel();
 }
 
-/** `#/p/…` as Home's address for the same chat: `#/home/p/…` (core.js routes both). */
+/** A chat's or scheme's `#/p/…` as Home's address for it: `#/home/p/…` (core.js routes both). Any other page (a machine's card, CI) has only its own (#2922). */
 /** @param {string} hash */
-export const homeHash = (hash) => (hash.startsWith('#/p/') ? `#/home${hash.slice(1)}` : hash);
+export const homeHash = (hash) => (/^#\/p\/\d+(\/t\/\d+)?(\?|$)/.test(hash) ? `#/home${hash.slice(1)}` : hash);
 
 /** The shelf says whether it shows the Home line, for the next start. */
 /** @param {boolean} shown */

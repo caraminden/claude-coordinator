@@ -15,6 +15,7 @@ const STUB = pageStub(`
   const mk = (id, project_id, number, title) => ({ id, project_id, kind: 'ticket', number, title, status: 'idle', updated_at: now, created_at: now - 1000 });
   const tickets = [mk(101, 1, 7, 'First minion'), mk(102, 1, 8, 'Second minion'), mk(103, 2, 9, 'Third minion')];
   window.waiting = [101, 102, 103];
+  window.broken = [];
   function route(path) {
     if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 0, icon: null }, { id: 2, name: 'Beta', inbox: 0, icon: null }]);
     let m;
@@ -28,7 +29,7 @@ const STUB = pageStub(`
       items: window.waiting.map((ticketId, i) => ({ id: i + 1, ticketId, kind: 'question', at: now })),
       tickets: tickets.filter((t) => window.waiting.includes(t.id)),
       schemes: [{ id: 1, name: 'Alpha', waiting: 0, working: 0, shipped: 0, daily: [] }, { id: 2, name: 'Beta', waiting: 0, working: 0, shipped: 0, daily: [] }],
-      seen: {}, days: [], me: 'Cara',
+      seen: {}, days: [], me: 'Cara', broken: window.broken,
     });
     if (/inbox$/.test(path)) return reply(200, []);
   }
@@ -95,5 +96,29 @@ for (const [folded, expect] of [
     if (folded) await holds('Home stays at the chat', async () => (await page.eval<string>('location.hash')).startsWith(expect), { ms: 2500 });
     if (!folded) await waitFor(page, 'the move', `location.hash.startsWith('${expect}')`);
     assert.equal((await page.eval<string>('location.hash')).startsWith(expect), true);
+  });
+}
+
+// The "broken" box (#2922): its chip opens what it names. Home's own address is only for chats, so a link to a page
+// (a PC's card, CI) keeps its own. The box stays open, rows in sight, through Home's refreshes.
+for (const [href, expect] of [
+  ['#/p/1/machines/caras-laptop', '#/p/1/machines/caras-laptop'],
+  ['#/p/1/ci', '#/p/1/ci'],
+  ['#/p/1/t/7', '#/home/p/1/t/7'],
+] as const) {
+  test(`a broken row on Home opens ${href}`, { skip }, async () => {
+    const page = await browser.page(`${app.base}#/home`, { width: 1280, height: 800 });
+    const row = { scheme: 'Alpha', schemeId: 1, key: 'k', what: 'It broke', since: null, ringing: true, who: { kind: 'person', label: 'Open its card', href } };
+    await page.eval(`window.broken = ${JSON.stringify([row, { ...row, key: 'k2', what: 'So did this' }])}; import('/home.js').then((m) => m.refreshHome())`);
+    await waitFor(page, 'the box', `!!document.querySelector('.home-broken')`);
+    await page.eval(`document.querySelector('.home-broken > summary').click()`);
+    const shown = `[...document.querySelectorAll('.home-broken-row')].filter((r) => r.checkVisibility() && r.offsetHeight > 20).length`;
+    await waitFor(page, 'both rows', `${shown} === 2`);
+    await page.eval(`import('/home.js').then((m) => m.refreshHome())`);
+    assert.equal(await page.eval(shown), 2, 'still open after a refresh');
+    assert.equal(await page.eval(`document.querySelector('.home-broken-row a').getAttribute('href')`), expect);
+    // The app sends an address it doesn't know back to Home.
+    await page.eval(`document.querySelector('.home-broken-row a').click()`);
+    await holds('the address stays', async () => (await page.eval<string>('location.hash')) === expect, { ms: 1000 });
   });
 }

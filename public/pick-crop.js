@@ -105,7 +105,7 @@ function backgroundOf(el) {
 
 const SKIP = new Set(['SCRIPT', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'VIDEO', 'AUDIO', 'OBJECT', 'EMBED']);
 const VOID = new Set(['AREA', 'BR', 'COL', 'HR', 'IMG', 'INPUT', 'WBR']);
-const KEEP = ['class', 'placeholder', 'colspan', 'rowspan', 'type', 'alt', 'viewBox', 'd', 'fill', 'stroke', 'points', 'cx', 'cy', 'r', 'x', 'y', 'width', 'height', 'rx', 'x1', 'x2', 'y1', 'y2', 'transform', 'stroke-width', 'preserveAspectRatio'];
+const KEEP = ['class', 'open', 'placeholder', 'colspan', 'rowspan', 'type', 'alt', 'viewBox', 'd', 'fill', 'stroke', 'points', 'cx', 'cy', 'r', 'x', 'y', 'width', 'height', 'rx', 'x1', 'x2', 'y1', 'y2', 'transform', 'stroke-width', 'preserveAspectRatio'];
 /** @param {unknown} t */
 const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 

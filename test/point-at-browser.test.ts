@@ -81,3 +81,27 @@ test('Alt+Shift+P starts pick mode on a desktop', { skip }, async () => {
   await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'P', code: 'KeyP', modifiers: 9, windowsVirtualKeyCode: 80 });
   await waitFor(page, 'pick mode', dimmed);
 });
+
+// Cara's picture of Home's open "broken" box came out blank (#2922): the copy left out `open`, so its rows weren't drawn.
+test("a crop of an open <details> shows what's in it", { skip }, async () => {
+  const page = await open(1280, 'Point at an open box');
+  const pixel = await page.eval<string>(`(async () => {
+    const box = document.createElement('details');
+    box.open = true;
+    box.style.cssText = 'position:fixed;left:100px;top:100px;width:200px;background:#fff;z-index:9999';
+    const head = document.createElement('summary');
+    head.textContent = 'Broken';
+    const row = document.createElement('div');
+    row.style.cssText = 'height:100px;background:rgb(255,0,0)';
+    box.append(head, row);
+    document.body.append(box);
+    const at = row.getBoundingClientRect(), left = box.getBoundingClientRect().left - 16, top = box.getBoundingClientRect().top - 16;
+    const { cropPart } = await import('/c/pick-crop.js').catch(() => import('/pick-crop.js'));
+    const picture = await createImageBitmap(await cropPart(box));
+    const ctx = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    ctx.drawImage(picture, 0, 0);
+    box.remove();
+    return [...ctx.getImageData((at.left + 100 - left) * devicePixelRatio, (at.top + 50 - top) * devicePixelRatio, 1, 1).data].join();
+  })()`);
+  assert.equal(pixel, '255,0,0,255');
+});

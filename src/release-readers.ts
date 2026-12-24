@@ -266,7 +266,7 @@ const SHA = /^[0-9a-f]{40}$/;
 const secs = (from: number | null, to: number | null) => (from != null && to != null ? Math.max(0, Math.round((to - from) / 1000)) : null);
 /** A target's key in the readers' maps: target ids (apk:android-release) repeat across schemes. */
 const tkey = (t: Found) => `${t.projectId}:${t.id}`;
-/** How long after Citadel starts a release run it waits to see it listed before it would start another. */
+/** How long after Citadel starts a release run it waits to see it listed before it would start another. GitHub can list one late, so refresh() looks each time until it shows, for FRESH_MS. */
 const SENT_MS = 3 * 60_000;
 
 /** Re-read a workflow that isn't moving this often; one that is, every refresh. */
@@ -948,8 +948,8 @@ export class ApkReader implements Reader {
 
   async refresh() {
     for (const t of this.d.finder.list('apk')) {
-      // GitHub can list a run just started late: one read that missed it mustn't stand for the next IDLE_MS.
-      if ((this.d.now ?? Date.now)() - (this.sent.get(tkey(t)) ?? -Infinity) < IDLE_MS) this.cache.forget(t);
+      const sent = this.sent.get(tkey(t)) ?? -Infinity;
+      if ((this.d.now ?? Date.now)() - sent < FRESH_MS && !this.cache.runs.get(tkey(t))?.some((r) => (ms(r.run.created_at) ?? 0) >= sent - 60_000)) this.cache.forget(t);
       await this.cache.read(t);
       if (t.contraption) this.feeds.set(tkey(t), await this.d.feed(t.contraption));
       // With no latest.json its signed runs are its releases, numbered as a CI package's.

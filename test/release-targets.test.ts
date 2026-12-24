@@ -2717,7 +2717,7 @@ test("#2603: main's own CI run in flight lists its jobs on the card as the Ship 
   assert.equal(bare.read()[0].next?.ci, undefined, 'no job yet: no list');
 });
 
-for (const late of [0, 5_000, 200_000])
+for (const late of [0, 5_000, 200_000, 290_000])
   test(`an Android release just started isn't offered again while its run goes on, listed by GitHub ${late / 1000} s later`, async () => {
     const store = new Store(join(root, `c-${++n}.db`));
     const repo = join(root, `apk-repo-${n}`);
@@ -2743,7 +2743,8 @@ for (const late of [0, 5_000, 200_000])
     for (; clock < pressed + 10 * m; clock += 20_000) {
       if (clock >= pressed + late && !runs.includes(fresh)) runs.unshift(fresh);
       await reader.refresh();
-      if (runs.includes(fresh)) assert.equal(reader.pending(t), null, `offered ${(clock - pressed) / 1000} s after the press`);
+      // Three minutes on with nothing listed, Deploy may be tried again.
+      if (runs.includes(fresh) || clock < pressed + 3 * m) assert.equal(reader.pending(t), null, `offered ${(clock - pressed) / 1000} s after the press`);
     }
     fresh.status = 'completed';
     fresh.conclusion = 'failure';

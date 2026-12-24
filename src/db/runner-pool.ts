@@ -165,6 +165,13 @@ export const poolQueries = {
   poolSaveTries(this: Store, tries: Record<string, PoolTries>) {
     this.setSetting('runner_pool_tries', tries);
   },
+  /** When each job's (`repo#job`) run was last seen pending, so a restart doesn't count its pending time as waiting for a machine (#2956). */
+  poolPending(this: Store): Record<string, number> {
+    return this.getSetting<Record<string, number>>('runner_pool_pending') ?? {};
+  },
+  poolSavePending(this: Store, pending: Record<string, number>) {
+    this.setSetting('runner_pool_pending', pending);
+  },
   /** Each stuck run's last tell (`repo#run` → time and reason kind), so a restart doesn't tell it again (#2375). */
   poolFallbackTold(this: Store): Record<string, { at: number; kind: string }> {
     return this.getSetting<Record<string, { at: number; kind: string }>>('runner_fallback_told') ?? {};

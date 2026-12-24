@@ -99,6 +99,9 @@ export interface PoolDeps {
     /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
+    /** When each job's run was last seen pending, kept across restarts (#2956); left out, not kept. */
+    poolPending?(): Record<string, number>;
+    poolSavePending?(pending: Record<string, number>): void;
   };
   /** Every runner's stored samples since `since`, oldest first (CiLoad.runnerSamples), for the jobs running through a restart (#2858); left out, none. */
   samples?(since: number): { machine: number; cpu: readonly RunnerCpu[] }[];
@@ -171,6 +174,7 @@ export class RunnerPool {
   private waits = new Map<string, string>();
   /** When each open job's run was last seen pending on GitHub: its wait for a machine starts after (#2484). */
   private pendingAt = new Map<string, number>();
+  private savedPending = '{}';
   /** Jobs that waited POOL.stuckMs for a machine, by `repo#job`, until one leaves GitHub's queue: a runner starting for it, or a list not read, leaves it. */
   private stuckJobs = new Map<string, StuckJob>();
   /** Repos a look has read since the start: before that, stuck() doesn't know. */
@@ -414,6 +418,7 @@ export class RunnerPool {
         if (r.machine !== null) this.warm.set(r.project_id, r.machine);
       }
       for (const [k, t] of Object.entries(this.d.store.poolTries?.() ?? {})) if (Number.isSafeInteger(t?.n) && Number.isFinite(t?.at)) this.tries.set(k, { n: t.n, at: t.at });
+      for (const [k, at] of Object.entries(this.d.store.poolPending?.() ?? {})) this.pendingAt.set(k, at);
       // A job started before its starts were kept (the first restart with #2364, or a lost setting): a runner from then may
       // hold any name up to its count, so its next one starts past any count a run reaches.
       if (this.d.store.poolTries) for (const r of this.d.store.poolOpen()) if (r.placed_at !== null && !this.tries.has(`${r.repo}#${r.job_id}`)) this.tries.set(`${r.repo}#${r.job_id}`, { n: POOL.unkeptTries, at: r.placed_at });
@@ -926,6 +931,7 @@ export class RunnerPool {
     // A job waiting FALLBACK.longWaitMs for a machine is told to its Taskmaster (#2484): from when GitHub queued it, or
     // from when its run stopped being pending (its workflow's own queueing is no wait for a machine).
     for (const k of this.pendingAt.keys()) if (!open.has(k)) this.pendingAt.delete(k);
+    this.savePending();
     this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
     this.noteStuck(
       sight,
@@ -1001,6 +1007,15 @@ export class RunnerPool {
       })),
     };
     return this.current;
+  }
+
+  /** To the minute, so a job that stays pending isn't written every look. */
+  private savePending() {
+    const kept = Object.fromEntries([...this.pendingAt].map(([k, at]) => [k, Math.floor(at / 60_000) * 60_000]));
+    const text = JSON.stringify(kept);
+    if (text === this.savedPending) return;
+    this.savedPending = text;
+    this.d.store.poolSavePending?.(kept);
   }
 
   private saveTries() {

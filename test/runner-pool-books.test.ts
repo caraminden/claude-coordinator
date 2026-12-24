@@ -1225,3 +1225,14 @@ test('#2956: a job with no machine for POOL.stuckMs is stuck, with the reason ke
   assert.ok(!stuck()!.some((x) => x.job === 'job 12'));
   assert.deepEqual(w.pool.stuck(PEEK, w.toc), [], "another scheme's");
 });
+
+test('#2956: time a run was pending on GitHub is no wait for a machine, a restart included', () => {
+  const before = poolWorld({ limit: 4 });
+  before.desk.off = 'is offline';
+  before.tick(POOL.stuckMs);
+  before.pool.pass(before.sight([before.j(before.toc, 12, { pending: true })]));
+  const after = poolWorld({ limit: 4, store: before.store, at: before.now() + POOL.pollMs });
+  after.desk.off = 'is offline';
+  after.pool.pass(after.sight([after.j(after.toc, 12)]));
+  assert.deepEqual(after.pool.stuck(TOC, after.toc), []);
+});

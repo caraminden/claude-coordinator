@@ -22,6 +22,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'serverLoginOwnerOnly',
       'groupByType',
       'closedAtFromNotes',
+      'poolNameProofs',
       'dropEarlyPeekAurasBuilds',
       'dropLeakedTestJobs',
       'shippingFromRules',

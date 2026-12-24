@@ -59,6 +59,20 @@ all under the same fault.
 Once every run is in, a run whose checks and judge disagree is read once more with its version hidden. If the check
 broke this rule, it is fixed and every run of that case, of every version, is scored again. The report lists each one.
 
+### What that read found, after all 144 held-out runs were in
+
+20 runs were listed: the checks failed and the judge gave 7 or more, an old test broke, or the checks passed and the judge
+gave 5 or less. In 17 the judge's own words named the same fault as the check, or a fault no check looks at. Three were
+read by a Grunt that wasn't told the version, and all three were the check's fault:
+
+- `merged-retry`: a note was typed in a form the app never writes. The text is the app's now.
+- `keep-line`: an old test wants a message hidden by an event of its own; a fix that sends it hidden shows people the
+  same. That test is out (`unfair`).
+- `folder-away`: a run failed everything once and passes every time since. A boot had timed out on the busy box, so a red
+  now counts only when it is red twice.
+
+Every held-out run of every version was then scored again. The report gives the verdict before and after.
+
 ## The verdict, on the held-out cases
 
 The gap in quality between `orig-a` and `orig-b` is the noise. Checked in this order:

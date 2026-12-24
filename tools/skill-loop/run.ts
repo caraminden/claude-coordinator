@@ -14,8 +14,8 @@ import { changeOf, claudeCommand, cleanEnv, clone, copyTree, git, putFiles, read
 type Common = { id: string; minion: number; held: boolean; base: string; report: string };
 /**
  * One past bug: `base` is the code before its fix, `fix` the commit with the real fix, `test` the test file there whose
- * helpers its hidden checks use. `unfair` names old tests a right fix may break, because they feed the code something the
- * app never makes.
+ * helpers its hidden checks use. `unfair` names old tests a right fix may break: they feed the code something the app never
+ * makes, or pin how a thing is done that people see only the result of.
  */
 export type Bug = Common & { fix: string; test: string; unfair?: string[] };
 /** One past ask whose result is words or files, scored line by line against its answer key; `head` is a branch to work on, `base` its main. */
@@ -174,6 +174,14 @@ export function verdictOf(b: Baseline, seen: Tests, old: Tests): Pick<Score, 'pa
   return { pass: !missed.length && !broke.length, quality: broke.length ? 0 : 1 - missed.length / b.checks.length, missed, broke };
 }
 
+/** Tests that should all pass, run again when one didn't: on a busy box a boot times out, so a red counts only when it is red twice. */
+export async function sure(want: string[], run: () => Promise<Tests>): Promise<Tests> {
+  const a = await run();
+  if (want.every((n) => a.ok.includes(n))) return a;
+  const ok = [...new globalThis.Set([...a.ok, ...(await run()).ok])];
+  return { ok, bad: a.bad.filter((n) => !ok.includes(n)) };
+}
+
 async function score(set: Set, c: Bug, box: string, out: string): Promise<Score> {
   const files = testFiles(c),
     old = runnable(files).filter(at(c, c.base));
@@ -194,9 +202,9 @@ async function score(set: Set, c: Bug, box: string, out: string): Promise<Score>
       0,
     );
   const b = await baseline(set, c, out),
-    seen = await hidden(set, c, box);
+    seen = await sure(b.checks, () => hidden(set, c, box));
   putFiles(box, files, c.base);
-  return { ...verdictOf(b, seen, await runTests(box, old)), of: b.checks.length, ownTest: /^\+\+\+ b\/test\//m.test(diff), lines };
+  return { ...verdictOf(b, seen, await sure(b.keep, () => runTests(box, old))), of: b.checks.length, ownTest: /^\+\+\+ b\/test\//m.test(diff), lines };
 }
 
 const JUDGE = `You judge one bug fix. You get the bug report, the fix that shipped for it, and the fix to judge. Judge what the fix does, not how it reads or how long it is, and don't reward being like the shipped one: another way to the same behaviour is as good.

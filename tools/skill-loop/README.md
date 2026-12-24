@@ -29,7 +29,8 @@ except from a `citadel-job`, which prints `Not booked`: book that yourself with 
    several right fixes exist. `check` proves the colours, and `run` does so again before it spends anything. The
    pilot's first checks failed right fixes three times, so when a run's checks and its judge disagree on a training
    case, suspect the check. Read the held-out checks for the same fault before any rewrite runs on them. An old test that
-   feeds the code something the app never makes goes in the case's `unfair` list. After a change, `rescore` every version.
+   feeds the code something the app never makes, or pins how a thing is done that people see only the result of, goes in
+   the case's `unfair` list. A red counts only when it is red twice, as a busy box makes boots time out. After a change, `rescore` every version.
 3. **Room**: run the unchanged skill once per case (`--version screen=<kit> --runs 1`). A skill that passes everything
    has nothing to gain here, so swap in harder bugs until a good part fail, and keep a few easy ones to catch a
    rewrite that breaks what worked.

@@ -22,5 +22,5 @@ test('keep: so is one whose only ship came before the failure', () => {
   assert.equal(nextAfter('Shipped abc123 "x": y. Risk low: z. Live now.', true), 'idle');
 });
 test('keep: so is one whose later ship never reached origin', () => {
-  assert.equal(nextAfter('Shipped abc123 "x": y. Risk low: z. Shipped locally, not pushed to origin: the push failed.'), 'idle');
+  assert.equal(nextAfter('Shipped abc123 "x": y. Risk low. Shipped locally, not pushed to origin: the push failed.'), 'idle');
 });

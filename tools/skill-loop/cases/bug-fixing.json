@@ -166,6 +166,7 @@
       "base": "31229c675",
       "fix": "1c156e167",
       "test": "test/sent-back-replace.test.ts",
+      "unfair": ["a bare KEEP after the send-back keeps the first version and drops the KEEP (#404)"],
       "report": "The Taskmaster's line in the sidebar says just \"KEEP\", as if that were its latest reply. When Citadel's link check sends a reply back, the agent may answer with a bare KEEP: \"your first reply then stands as written\". The chat gets that right and shows the first reply, but the KEEP is still taken for the turn's last words elsewhere. It should never be shown or passed on as the minion's latest reply or as what its turn ended on; the reply that stands should. A reply that was really rewritten still counts as the latest."
     }
   ]

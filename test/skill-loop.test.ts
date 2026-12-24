@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { boxOf, checksOf, finished, legible, opened, order, readJudge, readKey, readStream, report, rows, proofOf, runsOf, type Bug, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
+import { boxOf, checksOf, finished, legible, opened, order, readJudge, readKey, readStream, report, rows, proofOf, runsOf, sure, type Bug, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
 import { added, decide, permutation, type Row, smallestGain } from '../tools/skill-loop/stats.ts';
 import { changeOf, claudeCommand, cleanEnv, sandbox } from '../tools/skill-loop/work.ts';
 
@@ -52,6 +52,17 @@ test('quality is the share of hidden checks passed, and nothing when an old test
   // A file that never loaded names no test at all: every check is missed, the old test broken.
   assert.equal(verdictOf(b, { ok: [], bad: [] }, old).quality, 0);
   assert.deepEqual(verdictOf(b, { ok: b.checks, bad: [] }, { ok: [], bad: [] }), { pass: false, quality: 0, missed: [], broke: ['old'] });
+});
+
+test('a red counts only when it is red twice, and a green is not run again', async () => {
+  const runs = [
+    { ok: ['a'], bad: ['b', 'c'] },
+    { ok: ['a', 'b'], bad: ['c'] },
+  ];
+  assert.deepEqual(await sure(['a', 'b', 'c'], async () => runs.shift()!), { ok: ['a', 'b'], bad: ['c'] });
+  let n = 0;
+  await sure(['a'], async () => ({ ok: ['a'], bad: [`${n++}`] }));
+  assert.equal(n, 1);
 });
 
 test('a usage limit or a crash is no result; a cap of ours is one', () => {

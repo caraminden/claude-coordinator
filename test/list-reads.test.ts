@@ -72,15 +72,19 @@ after(async () => {
   for (const r of roots) rmSync(r, { recursive: true, force: true }); // timing-ok: own temp dir
 });
 
-/** The statements a request ran, and its body. The first call to each route writes its seen marks, so the second counts. */
+/** The statements a request ran, and its body. The first call to each route writes its seen marks, so the later two count, and
+ *  the lower is the route's: a figure the server reads again once a minute (the step ratio, 2 statements) can come due in
+ *  one of them, never both, while a read per minion is in each (#2948). */
 async function get(s: Booted, path: string): Promise<{ n: number; body: string }> {
-  let res: Response | undefined;
-  for (let i = 0; i < 2; i++) {
-    res = await fetch(s.base + path, { headers: { Cookie: s.cookie } });
+  let n = Infinity,
+    body = '';
+  for (let i = 0; i < 3; i++) {
+    const res = await fetch(s.base + path, { headers: { Cookie: s.cookie } });
     assert.equal(res.status, 200, path);
-    if (i === 0) await res.text();
+    body = await res.text();
+    if (i > 0) n = Math.min(n, Number(res.headers.get('x-sql-statements')));
   }
-  return { n: Number(res!.headers.get('x-sql-statements')), body: await res!.text() };
+  return { n, body };
 }
 
 const scheme = async (s: Booted) => ((await (await fetch(`${s.base}/api/projects`, { headers: { Cookie: s.cookie } })).json()) as { id: number; name: string }[]).find((p) => p.name === 'A')!.id;

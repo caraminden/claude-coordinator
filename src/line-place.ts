@@ -35,9 +35,12 @@ export function heatOf(session: boolean, last: { ended_at: number } | null, now:
  * Whether a message starts its minion in the quick lane (#1986, src/turn-line.ts): a person's own words (a comment on a file
  * too), an answer to a card, a plan or an approval, or the server waking it, a refused ship's repair too (#2925; Cara,
  * 2026-12-23: "Let repairs use it"), and GitHub's good news (CI passed, its PR merged). Red CI does where it failed a
- * pull-request scheme's ship (`quick`, server.ts). Another minion's message doesn't, nor a remark on its PR.
+ * pull-request scheme's ship (githubSend). Another minion's message doesn't, nor a remark on its PR.
  */
 export const quickMessage = (m: QueuedMessage) => m.quick ?? (!m.from && !!(m.own || m.card || m.about || m.author === APP_NAME || (m.author === GITHUB_NAME && m.fyi)));
+
+/** How a GitHub message is sent: good news on a light turn, and red CI that failed a ship (`refused`) as that ship's repair. */
+export const githubSend = (fyi: boolean, refused = false) => (fyi ? { fyi, light: true } : refused ? { quick: true } : {});
 
 /** The open minions that other open minions wait on: a chained start, a wait on its work, a claim it holds with a queue behind it. */
 export function waitedOn(store: Store, chains: Chain[]): Set<number> {
@@ -104,5 +107,12 @@ export class LinePlaces {
   refused(ticketId: number, yes: boolean) {
     if (yes) this.d.store.setSetting(refusedKey(ticketId), true);
     else this.d.store.deleteSetting(refusedKey(ticketId));
+  }
+
+  /** Red CI on a minion's PR: true where that is a failed ship, in a scheme that ships by pull request (land.sh schemes' come from LandHandoffs). */
+  ciFailed(t: Ticket): boolean {
+    if (this.d.store.getProject(t.project_id)?.ship_path === 'citadel') return false;
+    this.refused(t.id, true);
+    return true;
   }
 }

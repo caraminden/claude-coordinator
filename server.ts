@@ -52,6 +52,7 @@ import { installing as hostToolInstalls } from './src/host-tools.ts';
 import { asData } from './src/quote.ts';
 import { AGENT_NAME, Auth, type Nonces, type Session } from './src/auth.ts';
 import { GITHUB_NAME, GithubWatcher, githubRepo, originRepo } from './src/github.ts';
+import { githubSend } from './src/line-place.ts';
 import { ciFinished, postCard, registerCiArmed, tellTaskmaster } from './src/ci-armed.ts';
 import { claudeConfigDir, lastEffortLater } from './src/sessions.ts';
 import { buildOwnerKey, SCHEMA_VERSION, Store, type Artifact, type CiNumberStep, type Project, type User } from './src/db.ts';
@@ -2192,7 +2193,7 @@ if (!BOOT_CHECK || PREVIEW) {
 
 // Tickets hear about their PR's CI, reviews, comments, merge and close as messages from "GitHub".
 // An fyi is only news of success (CI passed, the PR merged), so it also runs at low effort (#951).
-const github = new GithubWatcher(store, (ticketId, text, fyi, quiet, refused) => (quiet ? runner.leaveMail(ticketId, GITHUB_NAME, text) : runner.send(ticketId, GITHUB_NAME, text, [], fyi ? { fyi, light: true } : refused ? { quick: true } : {})));
+const github = new GithubWatcher(store, (ticketId, text, fyi, quiet, refused) => (quiet ? runner.leaveMail(ticketId, GITHUB_NAME, text) : runner.send(ticketId, GITHUB_NAME, text, [], githubSend(fyi, refused))));
 github.as = githubOf;
 github.moving = async (t, run, job) => {
   const p = store.getProject(t.project_id);
@@ -3490,12 +3491,7 @@ github.onCi = (ticket, pr, result) => {
   if (result === 'passed' && store.getProject(ticket.project_id)?.ship_path !== 'citadel') runner.places.refused(ticket.id, false);
   return ciFinished(app, ticket, pr, result);
 };
-// A scheme that ships by pull request fails a ship when CI goes red on the PR; land.sh schemes' failed ships come from LandHandoffs.
-github.onCiFailed = (t) => {
-  if (store.getProject(t.project_id)?.ship_path === 'citadel') return false;
-  runner.places.refused(t.id, true);
-  return true;
-};
+github.onCiFailed = (t) => runner.places.ciFailed(t);
 // A minion past four times its budget (#1114): its Taskmaster hears, waking unless cold (no one's around to act on it then).
 runner.onBudgetWake = (ticketId, text) => {
   const ticket = store.getTicket(ticketId);

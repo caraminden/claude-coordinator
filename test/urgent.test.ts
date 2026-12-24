@@ -298,6 +298,11 @@ test('a refused ship and a minion others wait on go first in their share, until 
   assert.equal(new LinePlaces({ store, urgent, chains: () => chains, now: () => 0 }).place(store.getTicket(a)!, () => null).first, true, 'kept over a restart');
   places.refused(a, false);
   assert.equal(first(a), false);
+  const ticket = store.getTicket(a)!;
+  assert.deepEqual([places.ciFailed(ticket), first(a)], [false, false], "red CI on a PR is no refused ship where Citadel's hand-off ships");
+  store.setProjectSettings(ticket.project_id, { ship_path: 'pr-auto' });
+  assert.deepEqual([places.ciFailed(ticket), first(a)], [true, true], 'it is where pull requests ship');
+  places.refused(a, false);
 
   const chain = (ticket: number, leader: number, held = false) => ({ ticket, after: leader, when: 'live', message: '', from: '', base: null, held }) as Chain;
   chains = [chain(b, a), chain(a, c, true)];

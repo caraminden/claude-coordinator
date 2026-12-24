@@ -11,6 +11,7 @@ import type { WaitEnded } from '../src/minion-jobs.ts';
 import { callOf } from '../src/card-wait.ts';
 import { codexSwitchKey } from '../src/codex.ts';
 import { MachinePools } from '../src/machine-pools.ts';
+import { githubSend } from '../src/line-place.ts';
 import { Runner } from '../src/runner.ts';
 import { lines, stopTurns, testPins } from './helpers.ts';
 import { until } from './wait.ts';
@@ -961,10 +962,10 @@ test("the quick lane takes people's own words and answers and the server's wake-
     ['a job or a wait that ended', true, () => runner.send(id, 'Citadel', 'your job ended')],
     ['your ship went through', true, () => runner.send(id, 'Citadel', 'it went through', [], { light: true })],
     ["a plan's answer", true, () => runner.send(id, 'Cara', 'Plan approved', [], Object.assign({ plan: {} }, { quick: true }))],
-    ['CI passed', true, () => runner.send(id, 'GitHub', 'CI passed', [], { fyi: true, light: true })],
-    ['a remark on its PR', false, () => runner.send(id, 'GitHub', 'a review')],
+    ['CI passed', true, () => runner.send(id, 'GitHub', 'CI passed', [], githubSend(true))],
+    ['a remark on its PR', false, () => runner.send(id, 'GitHub', 'a review', [], githubSend(false))],
     ["a refused ship (LandHandoffs' send)", true, () => runner.send(id, 'Citadel', "didn't go through")],
-    ["red CI that failed a pull-request scheme's ship", true, () => runner.send(id, 'GitHub', 'CI failed', [], { quick: true })],
+    ["red CI that failed a pull-request scheme's ship", true, () => runner.send(id, 'GitHub', 'CI failed', [], githubSend(false, true))],
     ["an agent's Unseal", false, () => runner.send(id, 'Citadel', 'Unsealed you', [], { quick: false })],
     ["another minion's message", false, () => runner.send(id, 'a mate', 'fyi', [], { from: mate })],
     ["a minion's message under a server name", false, () => runner.send(id, 'Citadel', 'fyi', [], { from: mate })],

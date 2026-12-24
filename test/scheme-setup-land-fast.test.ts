@@ -14,7 +14,8 @@ function fakeCi(dir: string) {
   const bin = join(dir, 'bin');
   mkdirSync(ci);
   mkdirSync(bin);
-  writeFileSync(join(bin, 'gh'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+  // The log of run 51281474713 is <ci>/run.log; with no such file gh fails.
+  writeFileSync(join(bin, 'gh'), '#!/bin/bash\n[[ "$*" != "run view 51281474713 "*--log-failed* ]] || cat "$CI_DIR/run.log"\n', { mode: 0o755 });
   writeFileSync(join(ci, 'status.sh'), '#!/bin/bash\necho "${1:0:12}" >>"$CI_DIR/asked"\nf=$CI_DIR/${1:0:12}\n[ -e "$f" ] || exit 3\ntail -n +2 "$f"\nexit "$(head -n 1 "$f")"\n', { mode: 0o755 });
   // Written aside and renamed in: status.sh reading a file writeFileSync had just truncated got an empty exit code (exit 2).
   const answer = (sha: string, code: number, out = '') => {
@@ -479,4 +480,72 @@ test('fast mode: when the early check never reached FAST_CHECK, it runs on the f
   assert.match(res.stderr, /smoke: FAST_CHECK hasn't passed on this branch yet, and FAST_CHECK fails on this branch rebased onto it/);
   assert.equal(readFileSync(runs, 'utf8'), 'run\n');
   assert.equal(git(r.main, 'rev-parse', 'main'), main);
+});
+
+// #2957: Peek Auras' ledger held only "CI" for a red Rust test. Its CI_STATUS names the run and not the test, so the
+// names come from the run's own log (test/ci-failures.cargo.fixture.log: 3 failed tests of the job "windows").
+const CARGO_LOG = readFileSync(join(import.meta.dirname, 'ci-failures.cargo.fixture.log'), 'utf8');
+const CARGO_IDS = ['lifecycle::shows_in_recordings_unless_the_player_hides_it', 'look_panel::tests::on_windows::the_look_panel_follows_hide_from_recordings', 'recordings::windows_already_open_follow_hide_from_recordings'].map((n) => `ci:cargo:${n}`);
+const RED_RUN = 'windows.yml: run 51281474713 (push), failure\ntest: failure (8 min)\n  Process completed with exit code 1.\n';
+/** --verify on main with CHECK `check` and CI red saying `cilog`; `log` is what gh gives for run 51281474713 (null: gh fails). */
+function cargoVerify(check: string, cilog: string, log: string | null, conf: Record<string, string> = CI) {
+  const r = setup(check, conf);
+  const ci = fakeCi(r.dir);
+  if (log !== null) writeFileSync(join(ci.env.CI_DIR, 'run.log'), log);
+  const v = join(r.dir, 'verify');
+  git(r.main, 'worktree', 'add', '-q', '--detach', v, 'main');
+  const answer = (code: number, out = '') => ci.answer(git(v, 'rev-parse', 'HEAD'), code, out);
+  answer(1, cilog);
+  const run = (ids = '') => {
+    const out = spawnSync('bash', [join(v, 'tools', 'land.sh'), '--verify'], { cwd: v, encoding: 'utf8', timeout: 30_000, env: { ...env, ...ci.env, LAND_VERIFY_IDS: ids } });
+    return { failing: [...out.stdout.matchAll(/^verify: failing (.+)$/gm)].map((m) => m[1]), last: out.stdout.trim().split('\n').at(-1), stderr: out.stderr };
+  };
+  return { run, answer, asked: ci.asked };
+}
+
+test('--verify: a red cargo run is named by its failing tests, read from the red run when CI_STATUS does not print them', () => {
+  const named = cargoVerify('true', RED_RUN, CARGO_LOG).run();
+  assert.deepEqual(named.failing, CARGO_IDS, named.stderr);
+  assert.equal(named.last, 'verify: red');
+  // A CI_STATUS that prints the log itself, with no run to look up; a doc test, and a test whose own line its output broke.
+  const plain = CARGO_LOG.replace(/^[^\t]*\t[^\t]*\t\uFEFF?\S+Z /gm, '');
+  const more = 'test crates/a/src/lib.rs - parse (line 12) - should panic ... FAILED\n---- broke::its_own_line stdout ----\n';
+  assert.deepEqual(cargoVerify('true', plain + more, null).run().failing, ['ci:cargo:broke::its_own_line', 'ci:cargo:crates/a/src/lib.rs - parse (line 12)', ...CARGO_IDS]);
+  // The built-in reader's line keeps its workflow id beside the tests'.
+  const url = cargoVerify('true', 'ci.yml: completed failure https://github.com/x/y/actions/runs/51281474713\n', CARGO_LOG).run();
+  assert.deepEqual(url.failing, [...CARGO_IDS, 'ci:ci.yml'].sort());
+});
+
+test('--verify: a red the cargo names do not cover still says CI: a second failed job naming none, or a log that cannot be read', () => {
+  const lint = cargoVerify('true', RED_RUN, `${CARGO_LOG}lint\tUNKNOWN STEP\t2026-12-23T08:04:22.0578910Z error: unused variable\n`).run();
+  assert.deepEqual(lint.failing, ['CI', ...CARGO_IDS]);
+  assert.deepEqual(cargoVerify('true', RED_RUN, null).run().failing, ['CI']);
+  // Looking for a named test, a red whose log can't be read says nothing of that test, whatever else has an id.
+  const url = cargoVerify('true', 'ci.yml: completed failure https://github.com/x/y/actions/runs/51281474713\n', null);
+  assert.deepEqual(url.run(CARGO_IDS[0]).failing, ['CI', 'ci:ci.yml']);
+  assert.deepEqual(url.run().failing, ['ci:ci.yml'], 'a full run of a scheme without cargo stays as it was');
+});
+
+test("--verify with LAND_VERIFY_IDS: a cargo test's id runs what found it, CI or the whole check, never nothing", () => {
+  const FILE = { ...CI, CHECK_FILE_CMD: 'true {file}' };
+  const c = cargoVerify('echo "test a::b ... FAILED"; exit 1', RED_RUN, CARGO_LOG, FILE);
+  assert.deepEqual(c.run(CARGO_IDS.join('\n')).failing, CARGO_IDS, "CI's ids: CI ran, and not the check");
+  assert.equal(c.asked().length > 0, true);
+  c.answer(0);
+  const green = c.run(CARGO_IDS[0]);
+  const before = c.asked().length;
+  assert.equal(green.last, 'verify: green', green.stderr);
+  assert.deepEqual(c.run('cargo:a::b').failing, ['cargo:a::b'], "the check's id: the whole check, as CHECK_FILE_CMD has no file for it");
+  assert.equal(c.asked().length, before, 'and no CI');
+  // A scheme that turned its CI gate off since: the check answers for a ci: id.
+  const off = cargoVerify('echo "test a::b ... FAILED"; exit 1', '', null, { CHECK_FILE_CMD: 'true {file}' });
+  assert.deepEqual(off.run('ci:cargo:a::b').failing, ['cargo:a::b']);
+});
+
+test('known reds: a red cargo check is never waived, as cargo stops at its first red binary and the rest never ran', () => {
+  const r = setup('echo "test a::b ... FAILED"; exit 1');
+  r.commit(r.wt, 'b.txt', 'b\n');
+  const out = r.run({ LAND_KNOWN_RED: 'cargo:a::b\t#41 is fixing it' });
+  assert.equal(out.status, 1, out.stderr);
+  assert.doesNotMatch(out.stderr, /only on known reds/);
 });

@@ -153,8 +153,8 @@
 #   git diff --cached --quiet || git commit -qm "Rebuild the affected map on $1"
 # }
 # The ids of what failed, from a check's or CI's output on stdin, one a line: fast mode's ledger of known reds and
-# LAND_KNOWN_RED match on them. The core's finds test files in node's, pytest's and jest's output and red workflows
-# in CI's (ci:<file>). A scheme whose CI_STATUS prints its own: replace it.
+# LAND_KNOWN_RED match on them. The core's finds test files in node's, pytest's and jest's output, cargo's failed
+# tests (cargo:<test>) and red workflows in CI's (ci:<file>). A scheme whose CI_STATUS prints its own: replace it.
 # land_failures() {
 #   sed -nE 's/^FAILED: (\S+)$/\1/p'
 # }

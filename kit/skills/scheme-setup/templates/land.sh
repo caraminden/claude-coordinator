@@ -14,8 +14,9 @@
 #   tools/land.sh --verify  the full check and CI on HEAD, a commit already on main, out of line and without the land
 #       lock: Citadel's fast mode runs it behind the lands. It prints "verify: green", or "verify: failing <id>" for
 #       each failure land_failures finds (below) and "verify: red"; exit 0 green, 1 red, 75 CI gave no verdict.
+#       A red CI run's failing cargo tests are read from the run's own log (ci_cargo), each "ci:cargo:<test>".
 #       With LAND_VERIFY_IDS (ids, a line each: fast mode's culprit search), only what those need runs: CI only for a
-#       ci: id, and with CHECK_FILE_CMD set, only their test files in place of the whole CHECK.
+#       ci: id, and with CHECK_FILE_CMD set, only their test files in place of the whole CHECK (which a cargo: id needs).
 # Build branches: a major build is a branch build/<n>, checked out nowhere, that feeders merge into and that ships
 #    to $BRANCH whole. Ported from Citadel's own land.sh. Once this script takes --into, Citadel's prompts tell the
 #    Taskmaster when to suggest a build and each feeder and build minion its steps (the scheme's Builds setting).
@@ -279,7 +280,9 @@ conflicted() { git diff --name-only --diff-filter=U 2>/dev/null | sed ':a;N;$!ba
 #                                 the output names the test, else "<file>". The one below reads node's test runner
 #                                 (spec and TAP), pytest and jest (files only) output, and red workflows in CI's:
 #                                 a line "<workflow>: completed failure" (or timed_out, or "completed, failure"), its id "ci:<workflow>".
-#                                 A scheme on another runner (cargo test) defines its own in land.local.sh.
+#                                 A failing cargo test, which names no file, is "cargo:<test>": never a known red for a
+#                                 ship, as cargo stops at its first red binary and says nothing of the rest.
+#                                 A scheme on another runner (go test) defines its own in land.local.sh.
 #   land_preflight <commit> <lane> runs on each rebased commit just before GUARD_CMD, in this worktree, not on the
 #                                 light lane: non-zero refuses it as a red check does (Citadel's boot check while
 #                                 its deploys are refusing).
@@ -327,6 +330,11 @@ land_failures() {
     /^(ok|# Subtest)/ { tap = 0 }
     /^FAILED [^ ]+::/ { print $2; next }
     /^FAIL [^ ]+/ { print $2; next }
+    # cargo: a failed test, or its output block alone when what it printed broke that line.
+    /^test .+ \.\.\. FAILED/ || /^---- .+ stdout ----/ {
+      n = $0; sub(/^(test|----) /, "", n); sub(/ (\.\.\. FAILED|stdout ----).*$/, "", n); sub(/ - (should panic|compile( fail)?)$/, "", n)
+      print "cargo:" n; next
+    }
     /^[[:space:]]*[^:[:space:]][^:]*: completed,? (failure|timed_out)/ { p = $0; sub(/^[[:space:]]+/, "", p); sub(/: completed.*$/, "", p); print "ci:" p }
     END { flush() }
   '
@@ -1776,7 +1784,7 @@ known_red() {
   local id who all='' ids rest='' mr
   [ -n "${LAND_KNOWN_RED:-}" ] || declare -F land_main_red >/dev/null || return 1
   ids=$(land_failures | sed "s|^$here/||" | sort -u)
-  [ -n "$ids" ] || return 1
+  [ -n "$ids" ] && ! grep -q '^cargo:' <<<"$ids" || return 1
   while IFS= read -r id; do
     who=$(awk -F'\t' -v i="$id" '$1 == i || index(i, $1 "::") == 1 { print $2; exit }' <<<"${LAND_KNOWN_RED:-}")
     if [ -n "$who" ]; then all+="; $id: known red, $who"; else rest+=$id$'\n'; fi
@@ -1971,10 +1979,29 @@ ci_down_fresh() {
   down="CI gave no answer to a landing $((now - at)) s ago ($why), so this one doesn't wait for it and nothing landed; CI is asked again from $(date -d "@$((at + CI_DOWN))" +%H:%M)"
 }
 
+# run_log <run id>: its failed jobs' log (gh, 30 s), "<job><TAB><step><TAB><line>" a line, without colours and times.
+run_log() { hub gh run view "$1" -R "$slug" --log-failed 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^([^\t]*\t[^\t]*\t)(\xEF\xBB\xBF)?[0-9-]+T[0-9:.]+Z /\1/'; }
+# ci_cargo: the failing cargo tests of the red runs $cilog names, "ci:cargo:<test>" a line, from $cilog and the runs' own
+# logs (a CI_STATUS rarely prints them). Non-zero when that isn't all of the red: a log unread, or a failed job naming none.
+ci_cargo() {
+  local runs id log job got rc=0
+  got=$(land_failures <"$cilog" | sed -n 's/^cargo:/ci:&/p')
+  runs=$(grep -aE 'failure|timed_out' "$cilog" | grep -aoE '(/runs/|\brun )[0-9]{6,}' | grep -oE '[0-9]+' | sort -u) || true
+  [ -n "$got$runs" ] || return 1
+  [ -z "$got" ] || printf '%s\n' "$got"
+  for id in $runs; do
+    log=$(run_log "$id") && [ -n "$log" ] || { rc=1; continue; }
+    while IFS= read -r job; do
+      got=$(JOB=$job awk -F'\t' '$1 == ENVIRON["JOB"]' <<<"$log" | cut -f3- | land_failures | sed -n 's/^cargo:/ci:&/p')
+      if [ -n "$got" ]; then printf '%s\n' "$got"; else rc=1; fi
+    done < <(cut -f1 <<<"$log" | sort -u)
+  done
+  return "$rc"
+}
 # ci_first_error: the first failing test, else error line, of the failed run $cilog names last (gh, 30 s, its log's last 2 MB), and its line.
 ci_first_error() {
   local l url log='' e; l=$(grep -aE ': (completed )?(failure|timed_out)' "$cilog" | tail -n 1) || true; url=$(grep -aoE 'https://[^ ]+' <<<"$l" | tail -n 1) || true
-  [ -z "$slug" ] || ! [[ ${url##*/} =~ ^[0-9]+$ ]] || log=$(hub gh run view "${url##*/}" -R "$slug" --log-failed 2>/dev/null | tail -c 2000000 | cut -f3- | sed -E 's/\x1b\[[0-9;]*m//g; s/^(\xEF\xBB\xBF)?[0-9-]+T[0-9:.]+Z //') || true
+  [ -z "$slug" ] || ! [[ ${url##*/} =~ ^[0-9]+$ ]] || log=$(run_log "${url##*/}" | tail -c 2000000 | cut -f3-) || true
   e=$(failing_test <<<"$log") || true
   [ -n "$e" ] || e=$(grep -aE '^##\[error\]|^error(\[E[0-9]+\])?:|error TS[0-9]|^ERROR: |^ *[0-9]+:[0-9]+ +error ' <<<"$log" | grep -av 'Process completed with exit code' | head -n 1) || true
   e=${e#'##[error]'} e=${e#"${e%%[![:space:]]*}"}
@@ -3090,16 +3117,17 @@ build_dispatch() {
   return 1
 }
 verify_run() {
-  local rc=0 log="$state/land-verify.log" red="" ids="" ci="" ci_red="" chk=$CHECK want=${LAND_VERIFY_IDS:-} files
+  local rc=0 log="$state/land-verify.log" red="" ids="" ci="" cargo="" ci_red="" chk=$CHECK want=${LAND_VERIFY_IDS:-} files
   local gate_rc=0 build_bad='' build_sent='' build_resent='' build_again='' build_lost='' build_wait='' build_at=0
   tip=$(git rev-parse HEAD) ci_lane=full
   say "verify: ${tip:0:12}"
   if [ -n "$want" ]; then
-    # Only what the ids need: CI for a ci: id, and each test file alone when CHECK_FILE_CMD can run one.
+    # Only what the ids need: CI for a ci: id (the whole check if CI is off now), and each test file alone when
+    # CHECK_FILE_CMD can run one. A cargo: id names no file, so it takes the whole check.
     grep -Eq '^(ci:|CI$)' <<<"$want" || CI_ON=''
     files=$(grep -Ev '^(ci:|CI$)' <<<"$want" | sed 's/::.*//' | sort -u || true)
-    if [ -z "$files" ]; then chk=''
-    elif [ -n "$CHECK_FILE_CMD" ] && ! grep -Eqx 'the check|CI' <<<"$files"; then
+    if [ -z "$files" ]; then [ -z "$CI_ON" ] || chk=''
+    elif [ -n "$CHECK_FILE_CMD" ] && ! grep -Eqx 'the check|CI|cargo:.*' <<<"$files"; then
       chk='r=0; '
       while IFS= read -r f; do chk+="{ ${CHECK_FILE_CMD//\{file\}/$(printf %q "$f")}; } || r=1; "; done <<<"$files"
       chk+='exit $r'
@@ -3144,8 +3172,10 @@ verify_run() {
     [ -z "$pushed" ] || hub git push -q --no-verify origin ":refs/heads/$CI_REF" 2>/dev/null || true
     if [ "$rc" = 1 ]; then
       cat "$cilog" >&2
-      red=1 ci=$(land_failures <"$cilog")
-      ids+=$'\n'${ci:-CI}
+      red=1 ci=$(land_failures <"$cilog" | sed '/^cargo:/d')
+      # Not all named: "CI" says so, for a red with no other id, or while looking for a cargo test it may have hidden.
+      cargo=$(ci_cargo) || { [ -n "$ci" ] && ! grep -q '^ci:cargo:' <<<"$want"; } || cargo+=$'\nCI'
+      ids+=$'\n'$ci$'\n'$cargo
     fi
   fi
   if [ -z "$red" ]; then echo "verify: green"; exit 0; fi

@@ -128,7 +128,7 @@ for (const file of ['tools/guard.sh', 'kit/skills/scheme-setup/templates/guard.s
 // The backstop itself: git feeds .githooks/pre-push "<local ref> <local sha> <remote ref> <remote sha>" lines on stdin.
 const sha = '0123456789abcdef0123456789abcdef01234567';
 for (const hookFile of ['.githooks/pre-push', 'kit/skills/scheme-setup/templates/pre-push']) {
-  const push = (remote: string) => spawnSync('sh', [join(root, hookFile)], { encoding: 'utf8', input: `refs/heads/x ${sha} ${remote} ${sha}\n` });
+  const push = (remote: string, source = 'refs/heads/x') => spawnSync('sh', [join(root, hookFile)], { encoding: 'utf8', input: `${source} ${sha} ${remote} ${sha}\n` });
   test(`${hookFile} refuses a push to main or master and lets a feature branch through`, () => {
     for (const branch of ['main', 'master']) {
       const r = push(`refs/heads/${branch}`);
@@ -141,15 +141,10 @@ for (const hookFile of ['.githooks/pre-push', 'kit/skills/scheme-setup/templates
     // Main on a later line of a multi-ref push still refuses.
     const multi = spawnSync('sh', [join(root, hookFile)], { encoding: 'utf8', input: `refs/heads/a ${sha} refs/heads/a ${sha}\nrefs/heads/b ${sha} refs/heads/main ${sha}\n` });
     assert.equal(multi.status, 1);
-  });
-
-  // git hands the hook the source as it was typed, so `HEAD^{/a b}` puts spaces in the first field (#2965).
-  test(`${hookFile} reads the pushed-to branch right when the source has spaces`, () => {
+    // git hands over the source as it was typed, so `HEAD^{/a b}` puts spaces in the first field (#2965).
     for (const source of ['HEAD^{/a b}', 'HEAD^{/a  b c }']) {
-      const to = (remote: string) => spawnSync('sh', [join(root, hookFile)], { encoding: 'utf8', input: `${source} ${sha} ${remote} ${sha}\n` }).status;
-      assert.equal(to('refs/heads/main'), 1, source);
-      assert.equal(to('refs/heads/master'), 1, source);
-      assert.equal(to('refs/heads/feature'), 0, source);
+      for (const branch of ['main', 'master']) assert.equal(push(`refs/heads/${branch}`, source).status, 1, `${source} to ${branch}`);
+      assert.equal(push('refs/heads/feature', source).status, 0, source);
     }
   });
 

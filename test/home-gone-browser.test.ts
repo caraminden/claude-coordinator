@@ -119,6 +119,7 @@ for (const [href, expect] of [
     assert.equal(await page.eval(`document.querySelector('.home-broken-row a').getAttribute('href')`), expect);
     // The app sends an address it doesn't know back to Home.
     await page.eval(`document.querySelector('.home-broken-row a').click()`);
+    await waitFor(page, "Home's overview to give way to the page", `!document.querySelector('.home-overview')`);
     await holds('the address stays', async () => (await page.eval<string>('location.hash')) === expect, { ms: 1000 });
   });
 }

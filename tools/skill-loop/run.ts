@@ -399,7 +399,8 @@ async function main() {
     for (const c of cases.filter((c) => !c.held))
       for (let run = 1; existsSync(join(boxOf(out, { v: { name: version }, c, run }), 'stream.jsonl')); run++) {
         const box = boxOf(out, { v: { name: version }, c, run });
-        console.log(`## ${c.id}-${run}\n${wasteOf(readStream(readFileSync(join(box, 'stream.jsonl'), 'utf8')).calls)}`);
+        const s = readJson<Score>(join(box, 'score.json'));
+        console.log(`## ${c.id}-${run}${s ? `: ${s.pass ? 'pass' : `missed ${[...s.missed, ...s.broke].join('; ')}`}` : ''}\n${wasteOf(readStream(readFileSync(join(box, 'stream.jsonl'), 'utf8')).calls)}`);
       }
   } else {
     const orig = (arg('--orig') ?? '').split(',').filter(Boolean);

@@ -253,6 +253,7 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .worker-part .worker-fold { border-top: 0; padding-top: 0; }
 @media (max-width: 600px) {
   .worker-caps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .worker-caps:has(.worker-cap-page) .worker-cap { align-content: start; }
 }
 @container (max-width: 26rem) {
   .worker-checks li { grid-template-columns: 1.3rem minmax(0, 1fr); }

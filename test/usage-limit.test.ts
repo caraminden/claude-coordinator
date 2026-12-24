@@ -1108,13 +1108,14 @@ test("a person's message to a minion waiting out the limit still tries now after
     await turn(id, LIMIT);
     runner.turnLine.setPause(true, 'Cara');
     runner.send(id, 'Cara', 'try now, whatever the reset says');
-    const before = turnsRun();
     setRelease('ok');
     runner = makeRunner();
     runner.recover();
     runner.turnLine.setPause(false, 'Cara');
-    await until('its turn', () => turnsRun() === before + 1 && !runner.isRunning(id));
-    assert.match(lines(prompts).at(-1)!, /try now, whatever the reset says/);
+    // By its words: a minion an earlier test left waiting can take a turn here too.
+    const theirs = () => lines(prompts).filter((p) => p.includes('try now, whatever the reset says')).length;
+    await until('its turn', () => theirs() > 0 && !runner.isRunning(id));
+    assert.equal(theirs(), 1);
     assert.equal(runner.limitWait(id), null);
   } finally {
     runner.turnLine.setPause(false, 'Cara');

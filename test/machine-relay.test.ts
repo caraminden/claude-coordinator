@@ -316,6 +316,94 @@ test("a folder's check that fails while another is ticked does not start the MCP
   assert.deepEqual(started(), ['ws']);
 });
 
+/** A connected machine with an MCP server ticked and its check begun; `folder` ticks one as well. */
+async function midCheck(folder: boolean) {
+  const { relay, box, store } = world();
+  store.setMachineProjects(box.id, [store.createProject('scheme', null, null).id]);
+  const agent = stream();
+  relay.connectAgent(box, agent, { host: 'h', command: '', managed: true });
+  relay.setInfo(store.getMachine(box.id)!, { v: 2, found: [{ name: 'godot-ai' }, { name: 'blender' }], workspaces: [{ name: 'w', path: '/w', tasks: [] }] });
+  const settle = () => new Promise((r) => setImmediate(r));
+  await settle();
+  const lend = (server: string | null, workspaces: string[] = []) => relay.setLend(box.id, { server, workspaces });
+  const started = () => agent.sent.filter((m) => m.message?.method === 'initialize').map((m) => m.server);
+  const answer = async () => {
+    for (const [method, result] of [
+      ['initialize', {}],
+      ['tools/list', { tools: [{ name: 't' }] }],
+    ] as const) {
+      const m = agent.sent.filter((x) => x.message?.method === method).at(-1);
+      relay.fromAgent(box, m.session, { message: { jsonrpc: '2.0', id: m.message.id, result } });
+      await settle();
+    }
+  };
+  const row = () => relay.view(store.getMachine(box.id)!);
+  const kept = () => (relay.lastCheck(box.id)?.results ?? []).map((r) => [r.server, r.ok]);
+  lend('godot-ai', folder ? ['w'] : []);
+  assert.deepEqual(started(), ['mcp']);
+  const report = (workspaces: object[]) => relay.setInfo(store.getMachine(box.id)!, { v: 2, found: [{ name: 'godot-ai' }], workspaces, config_read: true });
+  return { lend, started, answer, settle, row, kept, report };
+}
+
+test('an MCP server swapped away and back while it is being checked is checked again, not kept as failed (#2950)', async () => {
+  const { lend, started, answer, settle, row, kept } = await midCheck(false);
+  lend('blender');
+  lend('godot-ai');
+  await settle();
+  assert.deepEqual(kept(), [], 'the check Citadel cut short says nothing');
+  assert.equal(row().status, 'checking');
+  assert.deepEqual(started(), ['mcp', 'mcp']);
+  await answer();
+  assert.equal(row().status, 'ready');
+  assert.deepEqual(started(), ['mcp', 'mcp'], 'started once more, no loop');
+});
+
+test('a folder unticked before or during its check is not kept as failed, and ticked again it is checked (#2950)', async () => {
+  for (const during of [false, true]) {
+    const { lend, started, answer, settle, row, kept } = await midCheck(true);
+    if (during) await answer();
+    lend('godot-ai');
+    if (!during) await answer();
+    await settle();
+    assert.deepEqual(kept(), [['mcp', true]]);
+    assert.equal(row().status, 'ready');
+    lend('godot-ai', ['w']);
+    assert.equal(row().status, 'checking');
+    await answer();
+    assert.equal(row().status, 'ready');
+    assert.deepEqual(started(), during ? ['mcp', 'ws', 'ws'] : ['mcp', 'ws']);
+  }
+});
+
+test('a folder unticked and ticked again before its turn in the check is started once (#2950)', async () => {
+  const { lend, started, answer, row } = await midCheck(true);
+  lend('godot-ai');
+  lend('godot-ai', ['w']);
+  await answer();
+  await answer();
+  assert.equal(row().status, 'ready');
+  assert.deepEqual(started(), ['mcp', 'ws']);
+});
+
+test('a folder gone from the computer mid-check is not kept as failed (#2950)', async () => {
+  const { started, answer, settle, row, kept, report } = await midCheck(true);
+  await answer();
+  report([]);
+  await settle();
+  assert.deepEqual(kept(), [['mcp', true]]);
+  assert.equal(row().status, 'ready');
+  assert.deepEqual(started(), ['mcp', 'ws']);
+});
+
+test('everything unticked mid-check keeps no result, and the row says nothing is ticked (#2950)', async () => {
+  const { lend, started, settle, row, kept } = await midCheck(true);
+  lend(null);
+  await settle();
+  assert.deepEqual(kept(), []);
+  assert.match(JSON.stringify(row()), /Lends nothing: nothing is ticked/);
+  assert.deepEqual(started(), ['mcp']);
+});
+
 test('the GPU jobs switch (#1175): off, run-gpu is refused before it reaches the machine and a running one is stopped', async () => {
   const { relay, box, store } = world();
   const scheme = store.createProject('scheme', null, null); // id 1, the session's: its GPU jobs role lends it run-gpu (M1)

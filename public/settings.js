@@ -9,7 +9,9 @@ import { renderSidebar } from './sidebar.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 import { APP_TEXT_BUDGET, instructionCost, SCHEME_TEXT_BUDGET } from './prompt-cost.js';
-import { hueRow, meter, pips, statTiles, toneChip } from './look.js';
+import { hueRow, meter, pips, settingsRow, statTiles, toneChip } from './look.js';
+
+export { settingsRow };
 import { elsewhereRows, pickers } from './minion-rules.js';
 import { gloss } from './help-words.js';
 import { HOME_SCHEME } from './schemes.js';
@@ -745,29 +747,6 @@ function typedDraft(el, saved, dirty = () => el.value.trim() !== saved().trim())
     },
   };
 }
-
-/**
- * A row that opens (#995, Cara picked "Side menu, rows that open"): an icon tile in its own hue, a title, a one-line summary
- * and a chevron; the body (help, field, Save) opens beneath it on a click. Returns the row and its summary line, which its page keeps up to date.
- * @param {{ icon?: string, hue?: string | null, title: Child, summary?: Child, open?: boolean, key?: string | null, part?: string | null }} row
- * @param {...Child} body
- * @returns {[HTMLDetailsElement, HTMLSpanElement]}
- */
-export function settingsRow({ icon: ic, hue, title, summary = '', open = false, key, part }, ...body) {
-  const sum = h('span', { class: 'settings-row-sum' }, summary);
-  // `key`: a page that redraws (the CI page, every few seconds) keeps a row open that a person opened (#1068).
-  // `part`: its name for "show me where" links (#1122, src/show-parts.ts).
-  const row = h(
-    'details',
-    { class: 'settings-row', 'data-hue': hue, 'data-part': part ?? null, open: key && openRows.has(key) ? openRows.get(key) : open, ontoggle: key ? (/** @type {Event} */ e) => openRows.set(key, /** @type {HTMLDetailsElement} */ (e.currentTarget).open) : null },
-    h('summary', {}, h('span', { class: 'settings-tile' }, icon(ic)), h('span', { class: 'settings-row-text' }, h('span', { class: 'settings-row-title' }, title), sum), h('span', { class: 'settings-row-chev' }, icon('forward'))),
-    h('div', { class: 'settings-row-body' }, ...body),
-  );
-  return [row, sum];
-}
-
-/** @type {Map<string, boolean>} */
-const openRows = new Map(); // a keyed row's open state, by key
 
 /** A group of rows under an uppercase heading. */
 export const settingsSection = (/** @type {Child} */ title, /** @type {Child[]} */ ...rows) => [h('h3', { class: 'settings-section' }, title), h('div', { class: 'settings-rows' }, ...rows)];

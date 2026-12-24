@@ -12,7 +12,7 @@ color and structure"), so a page that ships as grey sentences and full tables is
 [the picked look](../../docs/design-system/media/citadel-look.png) and the design-system home's "Citadel's look". Contraptions follow `citadel:contraption-ui`'s First look instead; `public/ui/`
 is theirs.
 
-The parts are in `public/look.js` beside `settingsRow` in `public/settings.js`, styled in `public/settings.css`
+The parts are in `public/look.js`, styled in `public/settings.css`
 ("Citadel's look"); `public/ci-host.js` is the page built from them to copy. Build from these parts, and add a missing
 part there (and to the design-system home), so every page gets it.
 

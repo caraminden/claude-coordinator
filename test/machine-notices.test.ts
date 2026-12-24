@@ -548,7 +548,7 @@ test('build images a ship changed: one push and a Home line that say press Set u
       w.pushes.map((p) => p.msg.title),
       [CHANGED],
     );
-    assert.match(w.pushes[0]!.msg.body, /Press Set up under Builds on its card/);
+    assert.match(w.pushes[0]!.msg.body, /Press Set up under Builds in its row/);
     assert.deepEqual(w.home(), [CHANGED]);
     assert.equal(w.store.roleGrants(w.m.id, 'builds', w.scheme.id), false, 'still no build jobs');
     // Later sweeps and boots say nothing more, and never start a Test, which can't pull.

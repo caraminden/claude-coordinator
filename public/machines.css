@@ -1,15 +1,6 @@
-/* Settings → Machines: the list, the add and setup forms, lends, lending, jobs. Moved out of settings.css (#1357). */
-.machine-facts { margin: 0.2rem 0 1rem; }
-.machine-facts summary { cursor: pointer; color: var(--accent); }
-.machine-facts ul { margin: 0.3rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.3rem; }
-.machine-facts strong { color: var(--ink); font-weight: 600; }
+
 /* Machines: the Settings tab that adds, connects and lists them */
 .dot.online { background: #16a34a; box-shadow: 0 0 0 2px color-mix(in srgb, #16a34a 25%, transparent); }
-.machine-row > .row { display: flex; gap: 0.5rem; align-items: center; min-width: 0; text-decoration: none; }
-.machine-row .dot { flex: none; }
-.machine-row .text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.machine-row .name { font-size: 0.9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.machine-row .meta { color: var(--muted); font-size: 0.78em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .machine-setup { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem; margin-bottom: 1rem; }
 .machine-setup pre { margin: 0.4rem 0 0; padding: 0.5rem 0.6rem; background: var(--code-bg); border-radius: 6px; overflow-x: auto; font-size: 0.82em; white-space: pre-wrap; word-break: break-all; user-select: all; }
 .machine-setup .small { margin: 0.3rem 0 0; font-size: 0.85em; }
@@ -23,7 +14,6 @@
 .machine-setup-ways .chip { cursor: pointer; }
 .machine-setup code { word-break: break-all; }
 .machine-list { display: flex; flex-direction: column; gap: 0.2rem; margin-bottom: 1rem; }
-.machine-row button { padding: 0.2rem 0.6rem; font-size: 0.82em; }
 /* The quiet list (#437): one line per machine, its status as a dot; asleep and checking get a hollow one. */
 .dot.ready { background: var(--done); }
 .dot.fix { background: var(--waiting-tint); }
@@ -41,15 +31,6 @@
 .machine-connect-name label { display: flex; align-items: center; gap: 0.4rem; flex: 1; min-width: 0; }
 .machine-connect-name input { flex: 1; min-width: 0; max-width: 16rem; }
 h4.machine-group { margin: 0.8rem 0 0.2rem; font-size: 0.72em; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.machine-body { border-top: 1px solid var(--line); padding: 0.6rem 0.75rem; display: grid; gap: 0.6rem; font-size: 0.88em; }
-/* A VM inside its host's card (Build 10 H4). */
-.machine-vm { border: 1px solid color-mix(in srgb, var(--h, var(--line)) 25%, var(--line)); border-radius: 8px; display: grid; margin-top: 0.4rem; }
-.machine-vm-head { gap: 0.5rem; padding: 0.5rem 0.75rem; flex-wrap: wrap; border-radius: 8px 8px 0 0; background: color-mix(in srgb, var(--h, var(--line)) 6%, var(--panel)); }
-.machine-vm > .machine-body { font-size: 1em; }
-.machine-vm-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.2rem; font-size: 0.85em; }
-@media (max-width: 600px) {
-  .machine-vm > .machine-body { padding-inline: 0.35rem; }
-}
 .machine-kv { display: grid; grid-template-columns: 7rem 1fr; gap: 0.45rem 0.8rem; align-items: baseline; min-width: 0; }
 .machine-kv > div { min-width: 0; overflow-wrap: anywhere; }
 .machine-kv .machine-lending, .machine-kv .machine-notes { margin: 0; font-size: 1em; }
@@ -149,17 +130,6 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
   .machine-hint > button { min-width: 40px; min-height: 40px; }
 }
 .machine-lending { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
-/* A scheme on a machine's list (#438): its name and a remove button, in one pill. */
-.scheme-chip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.1rem 0.2rem 0.1rem 0.65rem; font-size: 0.85em; line-height: 1.3; }
-.scheme-chip button { flex: none; width: 1.5rem; height: 1.5rem; padding: 0; border-radius: 50%; line-height: 1; background: transparent; color: var(--muted); border: 0; }
-.scheme-chip button:hover { background: var(--line); color: var(--ink); }
-/* Phone: the × and the picker are tap targets, a control's height. */
-@media (max-width: 800px) {
-  .scheme-chip { padding: 0 0 0 0.75rem; }
-  .scheme-chip button { width: var(--citadel-control-h); height: var(--citadel-control-h); font-size: 1.15em; }
-  .machine-lending select.add-scheme { min-height: var(--citadel-control-h); }
-}
-.machine-lending select.add-scheme { width: auto; margin: 0; padding: 0.33rem 0.5rem; border-radius: 999px; font-size: 0.85em; line-height: 1.3; color: var(--muted); cursor: pointer; }
 
 /* A machine's Jobs section (#859): GPU use from the running job, job hours, the one-off window, the Pause switch,
    the always-allowed kinds, and compact rows that open into the job's card. */
@@ -192,20 +162,7 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
   .mjobs-row { grid-template-columns: 14px 1fr; }
   .mjobs-row .right { grid-column: 2; }
 }
-.machine-fix { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.3rem; }
 /* Minion turns on a machine's row (Build 7 T5, machine-worker-row.js): the tone of how it stands runs down its left. */
-.worker { --w: var(--line); display: grid; gap: 0.7rem; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-left: 3px solid var(--w); border-radius: 8px; background: color-mix(in srgb, var(--w) 5%, transparent); transition: border-color var(--citadel-motion, 120ms), background var(--citadel-motion, 120ms); }
-.worker[data-tone='ok'] { --w: var(--done); }
-.worker[data-tone='warn'] { --w: var(--waiting); }
-.worker[data-tone='danger'] { --w: var(--error); }
-.worker[data-tone='info'] { --w: var(--running); }
-.worker > * { min-width: 0; }
-.worker-head { display: flex; gap: 0.7rem; align-items: center; }
-.worker-head .rules-switch { flex: none; min-height: 0; }
-/* Its tap area on a phone: the switch itself stays its own size. */
-.worker-head .rules-switch::before { content: ''; position: absolute; inset: -0.7rem -0.35rem; }
-.worker-head-line { display: flex; flex-wrap: wrap; gap: 0.3rem 0.5rem; align-items: center; }
-.worker-head-text { display: grid; gap: 0.15rem; min-width: 0; justify-items: start; }
 .worker-part { display: grid; gap: 0.5rem; padding-top: 0.65rem; border-top: 1px solid var(--line); }
 .worker-part > *, .worker-install > *, .worker-command, .worker-sign > * { min-width: 0; margin: 0; }
 .worker-part-head { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; min-height: 1.9rem; }
@@ -217,7 +174,7 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .role-setup .worker-part-head button + button { margin-left: 0; }
 .role-setup .worker-part-head button { min-height: 1.5rem; }
 @media (max-width: 800px) {
-  .role-setup .worker-part-head button, .mcard .role-caps button.link { min-height: var(--citadel-control-h); }
+  .role-setup .worker-part-head button { min-height: var(--citadel-control-h); }
 }
 .role-setup-shot { display: inline-block; cursor: zoom-in; }
 /* Its room is kept before the image loads: a screen's 16:9, the shot fitted inside. */
@@ -228,14 +185,7 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .worker-command .cui-md > :first-child { margin-top: 0; }
 .worker-command .cui-md > :last-child { margin-bottom: 0; }
 /* The token and address make it one long line: it wraps, so all of it can be read before it is run. */
-.worker pre, .worker pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.worker-caps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
-.worker-cap { display: grid; gap: 0.2rem; margin: 0; font-size: 0.92em; align-content: end; }
-.worker-cap > span:first-child { color: var(--muted); }
-.worker-cap-box { position: relative; display: block; }
-.worker-cap-box input { width: 100%; margin: 0; box-sizing: border-box; font-variant-numeric: tabular-nums; }
-.worker-cap-box input[aria-invalid='true'] { border-color: var(--error); }
-.worker-cap-box i { position: absolute; right: 0.6rem; top: 50%; transform: translateY(-50%); color: var(--muted); font-style: normal; font-size: 0.85em; pointer-events: none; }
+.worker-command pre, .worker-command pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .worker-checks { container-type: inline-size; list-style: none; display: grid; gap: 1px; margin: 0; padding: 0; }
 .worker-checks li { display: grid; grid-template-columns: 1.3rem minmax(0, 1fr) minmax(0, 1.15fr); gap: 0.1rem 0.5rem; align-items: baseline; padding: 0.25rem 0.4rem; border-radius: 6px; transition: background var(--citadel-motion, 120ms); }
 .worker-checks li:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
@@ -251,10 +201,6 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .worker-fold > summary:hover { color: var(--ink); }
 .worker-fold[open] > summary { margin-bottom: 0.4rem; }
 .worker-part .worker-fold { border-top: 0; padding-top: 0; }
-@media (max-width: 600px) {
-  .worker-caps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .worker-caps:has(.worker-cap-page) .worker-cap { align-content: start; }
-}
 @container (max-width: 26rem) {
   .worker-checks li { grid-template-columns: 1.3rem minmax(0, 1fr); }
   .worker-check-text { grid-column: 2; }
@@ -263,98 +209,25 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .worker-reach { list-style: none; display: grid; gap: 0.3rem; margin: 0; padding: 0; }
 .worker-reach li { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; align-items: center; min-width: 0; }
 .worker-reach-path { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
-.worker-reach-warn { padding: 0.45rem 0.6rem; border-radius: 6px; background: color-mix(in srgb, var(--waiting-tint) 16%, transparent); }
-.worker-folder-ask { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
-.worker-folder-ask input { width: 100%; box-sizing: border-box; margin: 0; }
-.worker-folder-write { display: flex; gap: 0.4rem; align-items: center; min-height: var(--citadel-control-h); margin: 0; cursor: pointer; }
-.worker-folder-write input { width: auto; margin: 0; }
 /* A machine's roles (Build 7 M3, Josh's pick "A · A card per role, schemes inside"): a card each, switch and state on top. */
 .role-no-folder { margin: 0.35rem 0 0; line-height: 1.5; }
 .role-no-folder p { margin: 0 0 0.2rem; }
 .role-no-folder .state-chip { margin-right: 0.25rem; border-style: dashed; }
+.role-schemes { margin-top: 0; }
+.role-schemes .chip.on { border-color: var(--h); background: color-mix(in srgb, var(--h) 13%, var(--panel)); color: var(--h); }
 .role-schemes .chip.no-folder { border-style: dashed; }
-.role-caps-edit { display: grid; gap: 0.45rem; }
+.role-follows { margin: 0.4rem 0 0; }
 .role-order { display: flex; align-items: center; gap: 0.4rem; margin: 0.35rem 0 0.5rem; }
 .role-order select { width: auto; margin: 0; }
-.worker-bare { border: 0; padding: 0; background: none; }
 .machine-empty { display: grid; gap: 0.6rem; justify-items: start; }
 /* As the worker's own switch: the phone's tall-button rule would make it a blob; a wider hit area keeps it easy to tap. */
 .role-caps button.link { padding: 0; min-height: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
-
-/* Take B (Build 10 H3; Cara, 2026-11-26, "Two switches: for me, for my schemes"): a card per computer, two tiles each with a
-   big switch, Choose what it shares one level down, and its threads' split from live numbers. For me is violet (held),
-   for my schemes blue (running), the same hues as the bar's parts. */
-.mcard { container-type: inline-size; border: 1px solid var(--line); border-radius: 12px; padding: 0.75rem 0.9rem; display: grid; gap: 0.65rem; background: var(--panel); margin-bottom: 0.6rem; }
-.mcard.away { background: repeating-linear-gradient(135deg, transparent 0 10px, color-mix(in srgb, var(--waiting) 8%, transparent) 10px 20px), var(--panel); }
-.mcard-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; min-width: 0; }
-.mcard-head h4 { margin: 0; font-size: 1em; }
-.mcard-head .machine-fix { display: flex; gap: 0.4rem; flex-wrap: wrap; }
-.mcard-specs { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-.mcard-specs > span { font-size: 0.75em; padding: 0.1rem 0.45rem; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
-.mcard-specs > span.cap { border-color: color-mix(in srgb, var(--cat-5) 40%, var(--line)); color: var(--cat-5); background: color-mix(in srgb, var(--cat-5) 6%, transparent); }
-.mcard-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
-.mcard-tile { --t: var(--line); border: 1.5px solid var(--line); border-radius: 11px; padding: 0.6rem 0.75rem; display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; transition: border-color 0.2s, background 0.2s; }
-.mcard-tile.me { --t: var(--held); }
-.mcard-tile.us { --t: var(--running); }
-.mcard-tile.on { border-color: var(--t); background: color-mix(in srgb, var(--t) 5%, transparent); }
-.mcard-tile.need { border-color: var(--waiting); background: color-mix(in srgb, var(--waiting) 6%, transparent); }
-.mcard-tile-head { display: flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; }
-.mcard-ttl { font-size: 0.72em; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
-.mcard-big { font-size: 1em; font-weight: 600; }
-.mcard-tile > .small { font-size: 0.82em; }
-.mcard-tile .size-offer { font-size: 0.82em; }
-.mcard-tile .size-offer p { margin: 0 0 0.5rem; }
-.mcard-tile .worker-part { margin: 0.2rem 0 0; font-size: 0.88em; }
-.rules-switch.mcard-switch { width: 2.75rem; min-width: 2.75rem; height: 1.5rem; min-height: 1.5rem; }
-.rules-switch.mcard-switch::after { width: calc(1.5rem - 4px); height: calc(1.5rem - 4px); }
-.rules-switch.mcard-switch[aria-checked='true']::after { transform: translateX(1.25rem); }
-.mcard-switch::before { content: ''; position: absolute; inset: -0.4rem -0.3rem; }
-button.link.mcard-open, .mcard button.link { align-self: flex-start; display: inline-flex; align-items: center; padding: 0; min-height: 1.5rem; border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.85em; cursor: pointer; }
-.mcard-choose { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.4rem; }
-.mcard-choose-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.3rem 0.5rem; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; min-width: 0; }
-.mcard-choose-row[data-on='true'] { border-left-color: var(--running); }
-.mcard-choose-row[aria-disabled='true'] { opacity: 0.6; }
-.mcard-choose-row > button.link { justify-self: start; }
-.mcard-choose-row > .role-caps { font-size: 0.88em; }
-.mcard-choose-row > .mcard-choose-state { justify-self: end; text-align: right; }
-.mcard-choose-row > .role-caps, .mcard-choose-row > .role-caps-edit, .mcard-choose-more, .mcard-choose-row > .mcard-role-note { grid-column: 1 / -1; }
-.mcard-choose-row .role-caps { margin: 0; }
-.mcard-choose-more { display: grid; gap: 0.45rem; }
-.mcard-choose-more .chip[aria-pressed] { cursor: pointer; }
-.mcard-tick { display: flex; align-items: center; gap: 0.45rem; margin: 0; cursor: pointer; min-height: 2.25rem; }
-.mcard-tick input { width: auto; margin: 0; }
-.mcard-me-more { display: grid; gap: 0.45rem; padding: 0.55rem 0.7rem; border: 1px solid color-mix(in srgb, var(--held) 30%, var(--line)); border-radius: 9px; }
-.mcard-split { display: flex; height: 1.4rem; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); background: var(--code-bg); }
-.mcard-split > div { display: grid; place-items: center; font-size: 0.7em; color: #fff; white-space: nowrap; overflow: hidden; flex: 0 0 auto; transition: flex-basis 0.45s; }
-.mcard-split > .me { background: var(--held); }
-.mcard-split > .us { background: var(--running); }
-.mcard-split > .free { color: var(--muted); }
-.mcard-split > .other { background: var(--line); color: var(--ink); }
-.mcard-split-wrap { display: grid; gap: 0.2rem; }
-/* What fills a worker's disk (#2924): one hue a part, the same on its key. */
-.worker-disk .mcard-split { height: 0.8rem; }
-.disk-minions { background: var(--held); }
-.disk-images { background: var(--running); }
-.disk-caches { background: var(--waiting); }
-.disk-other { background: var(--muted); }
-.worker-disk-key { display: flex; flex-wrap: wrap; gap: 0.1rem 0.8rem; }
-.worker-disk-key i { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 2px; margin-right: 0.3rem; }
-.mcard-split-wrap > .small { font-size: 0.82em; }
-/* The tiles stack once the card is phone-narrow, wherever it sits (the settings pane beside the lists is). */
-@container (max-width: 34rem) {
-  .mcard-tiles { grid-template-columns: 1fr; }
-}
-.mcard-details summary { cursor: pointer; color: var(--muted); }
-.mcard-details .machine-body { border-top: 0; padding: 0.5rem 0 0; }
 .mcard-manners summary { cursor: pointer; padding: 0.3rem 0.5rem; border-radius: 6px; }
-.mcard-manners-vm { padding: 0.3rem 0.5rem; }
 .mcard-manners[open] > summary { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
 .mcard-manners-body { display: grid; gap: 0.35rem; padding: 0.4rem 0.5rem 0.2rem; }
 .mcard-manners-body .row { gap: 0.4rem; flex-wrap: wrap; margin: 0; }
 .mcard-manners-body label.row { cursor: pointer; min-height: var(--citadel-control-h); }
 .mcard-manners-body input, .mcard-manners-body select { width: auto; margin: 0; flex: none; }
-.mcard-manners-body .mcard-manners-num { width: 6rem; }
-.mcard-manners-body .mcard-manners-range { flex-wrap: nowrap; }
 .mcard-testbox .mcard-manners-body p { margin: 0; font-size: var(--size-small); }
 .mcard-testbox .mcard-manners-body p[role='status'] { min-height: 2lh; }
 .mcard-testbox-update { display: grid; gap: 0.5rem; justify-items: start; }
@@ -365,8 +238,6 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .ci-agent + .ci-agent { margin-top: 0.5rem; }
 .ci-agent-why { margin-top: 0.15rem; }
 .ci-agent-ver { white-space: nowrap; }
-.mcard-lent { margin: 0.2rem 0 0.8rem; }
-.mcard-lent-one { cursor: help; }
 .machine-empty .machine-connect-first { justify-self: start; }
 
 /* The Connect wizard: a modal, a bottom sheet on a phone. */
@@ -397,21 +268,9 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .machine-wizard-foot { margin-top: 0.7rem; }
 
 @media (max-width: 640px) {
-  .mcard { padding: 0.65rem 0.7rem; }
-  .mcard-tiles { grid-template-columns: 1fr; }
-  .mcard-choose { grid-template-columns: 1fr; }
-  .mcard-choose-row { grid-template-columns: 1fr; }
-  .mcard-choose-row > .mcard-choose-state { justify-self: start; text-align: left; }
-  .mcard-specs { width: 100%; }
   .machine-wizard { width: 100vw; max-width: 100vw; margin: auto 0 0; top: auto; border-radius: 16px 16px 0 0; max-height: 88dvh; }
   .machine-wizard-use { grid-template-columns: 1fr; }
-  .mcard button.link, .mcard-tick { min-height: 2.5rem; }
-  /* A 40 px target on a phone with the same track: the extra is a clear border the track's colour doesn't fill. */
-  .rules-switch.mcard-switch { width: 3.75rem; min-width: 3.75rem; height: 2.5rem; min-height: 2.5rem; border: 0.5rem solid transparent; background-clip: padding-box; }
 }
-.mcard-others { display: grid; gap: 0.6rem; margin-top: 0.4rem; }
-.mcard-others > summary { cursor: pointer; color: var(--muted); }
-.mcard-owner { display: inline-flex; align-items: center; gap: 0.4rem; }
 /* Two copies on one token (#2416): each copy a row, its Keep this one (or Kept) beside it. */
 .mcard-copies > p { margin: 0 0 0.4rem; }
 .mcard-copy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
@@ -425,18 +284,6 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
   .mcard-copy > .cui-chip { justify-self: start; }
   .mcard-copy-list { gap: 0.8rem; }
 }
-/* The runner pool's CI jobs on a machine (Build 11 P3) */
-.mcard-ci { display: grid; gap: var(--space-1); }
-.mcard-ci-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.mcard-ci-head .meter { flex: 1 1 12rem; }
-.mcard-ci-use { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.mcard-ci-use > span:first-child { flex: 1 1 16rem; }
-.mcard-ci-use > div { flex-basis: 100%; }
-/* One line, whatever the browser's rounding: on Cara's Windows PC a label in a box of its own width still wrapped, over the row below (#2924). */
-.mcard-ci-acts { display: flex; flex: none; gap: var(--space-2); margin-left: auto; }
-.mcard-ci-acts button, .mcard-open { white-space: nowrap; }
-.mcard-raise { align-self: flex-start; }
-.worker-cap-page { align-content: start; justify-items: start; }
 .dot.moving { background: var(--running); }
 /* What a lent PC adds (friends' PCs F6, machine-meter.js): tiles, a bar a day, and the replay's words. */
 .mmeter { display: grid; gap: var(--space-2); }
@@ -450,6 +297,120 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .mmeter-col i.rough { background: color-mix(in srgb, var(--muted) 40%, var(--panel)); }
 .mmeter-n { font-size: 0.75em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mmeter-label { font-size: 0.75em; color: var(--muted); }
-.mmeter-how summary { cursor: pointer; color: var(--accent); }
-.mmeter-how p { margin: var(--space-1) 0 0; }
+.mmeter-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.mmeter-head > .more-help[open] { flex-basis: 100%; }
 .mmeter-line { font-size: 0.8em; color: var(--muted); }
+
+/* A computer's row (#2939): closed, how it is in a word and the fix; opened, its settings, each value the button that changes it. */
+.machine-list { gap: 0.55rem; }
+.mrow { --t: var(--muted); min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: clip; scroll-margin-top: 4.5rem; }
+.mrow[data-tone=ok] { --t: var(--done); }
+.mrow[data-tone=info] { --t: var(--running); }
+.mrow[data-tone=warn] { --t: var(--waiting); }
+.mrow[data-tone=danger] { --t: var(--error); }
+.mrow[data-need] { border-color: color-mix(in srgb, var(--t) 55%, var(--line)); }
+.mrow[data-open] { box-shadow: 0 6px 22px -14px rgb(0 0 0 / 0.45); }
+.mrow .mrow-head { width: 100%; display: flex; align-items: center; gap: 0.7rem; margin: 0; padding: 0.65rem 0.75rem; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: normal; cursor: pointer; }
+.mrow .mrow-head:hover, .mrow[data-open] > .mrow-head { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.mrow .mrow-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mrow-head > .cui-chip { flex: none; }
+.mrow-icon { flex: none; width: 2.25rem; height: 2.25rem; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--t) 14%, transparent); color: var(--t); }
+.mrow-icon svg { width: 1.25rem; height: 1.25rem; }
+.mrow-text { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.mrow-name { font-weight: 650; }
+.mrow-say { font-size: 0.88em; font-weight: 400; }
+.mrow-chev { flex: none; display: grid; color: var(--muted); }
+.mrow-chev svg { width: 1rem; height: 1rem; }
+.mrow[data-open] > .mrow-head .mrow-chev { transform: rotate(90deg); }
+.mrow-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0 0.75rem 0.75rem 3.7rem; font-size: 0.88em; }
+.mrow-fix > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
+.mrow-fix > div { flex: 1 1 100%; min-width: 0; }
+.mrow-fix button { font-size: 1em; }
+.mrow[data-open] > .mrow-fix { padding-top: 0.75rem; }
+.mrow-steps { padding: 0 0.75rem 0.75rem; }
+.mrow-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.5rem; }
+.mrow .mrow-pick { display: grid; gap: 0.15rem; align-content: start; margin: 0; padding: 0.55rem 0.7rem; text-align: left; white-space: normal; font-weight: 400; }
+.mrow-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; padding: 0.8rem 0.75rem; }
+.mrow-body p { margin: 0; }
+.mrow .limit-value { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2rem; margin: 0; padding: 0 0.6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font-weight: 600; font-size: 0.92em; white-space: nowrap; cursor: pointer; }
+.mrow .limit-value:hover { border-color: var(--accent); color: var(--accent); }
+.mrow .limit-value svg { width: 0.85rem; height: 0.85rem; opacity: 0.6; }
+
+/* For me, For my schemes, Folders: a box each, its bar the hue of whose it is. */
+.mbox { min-width: 0; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 10px; }
+.mbox.me { border-left-color: var(--held); }
+.mbox.us { border-left-color: var(--running); }
+.mbox > * { padding: 0.5rem 0.75rem; }
+.mbox > * + * { border-top: 1px solid var(--line); }
+.mbox-head { display: flex; align-items: center; gap: 0.7rem; }
+.mbox-title { flex: 1; min-width: 0; }
+.mbox-title h4 { margin: 0; font-size: 1em; }
+.mbox > .limits { padding: 0; }
+.limit-line, .mrole-line { display: flex; align-items: center; gap: 0.6rem; min-height: 2rem; }
+.limit + .limit { border-top: 1px solid var(--line); }
+.mbox .limit { padding: 0; }
+.mbox .limit-line { padding: 0.4rem 0.75rem; }
+.limit-name, .mrole-name { flex: 1; min-width: 0; }
+.limit-side { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.85em; }
+.limit-under { padding: 0 0.75rem 0.5rem; font-size: 0.85em; }
+.limit-edit { display: grid; gap: 0.5rem; padding: 0.6rem 0.75rem; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.limit-edit p { margin: 0; }
+.limit-picks, .limit-type { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.limit-type input { width: 5.5rem; min-width: 0; margin: 0; }
+.limit-type button, .limit-picks button { margin: 0; }
+.limit-wrong { color: var(--error); font-size: 0.88em; }
+.mbox.us > .mrole { padding: 0.4rem 0.75rem; }
+.mrole-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; padding: 0.5rem 0 0.4rem; }
+.mrole-more .limits { border: 1px solid var(--line); border-radius: 8px; }
+.disk-fill { margin: 0; padding: 0 0.75rem 0.5rem; }
+.disk-fill > summary { list-style: none; cursor: pointer; }
+.disk-fill > summary > .small { display: block; margin-top: 0.3rem; }
+.disk-what { color: var(--accent); text-decoration: underline; }
+.disk-bar { display: flex; height: 6px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.disk-bar > i { display: block; height: 100%; }
+.disk-key { display: flex; flex-wrap: wrap; gap: 0.1rem 0.8rem; margin-top: 0.3rem; color: var(--muted); }
+.disk-key i { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 2px; margin-right: 0.3rem; }
+.disk-minions { background: var(--held); }
+.disk-images { background: var(--running); }
+.disk-caches { background: var(--waiting); }
+.disk-other { background: var(--muted); }
+
+.mfolder { display: flex; align-items: center; gap: 0.6rem; }
+.mfolder-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mfolder-who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; margin-top: 0.15rem; }
+.mbox .mfolder button { flex: none; margin: 0; }
+.mbox > .mfolder-new { margin: 0.55rem 0.75rem; padding: 0 0.75rem; min-height: 2rem; border: 1px solid var(--line); }
+.mbox .machine-folder-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; margin: 0; padding: 0.7rem 0.75rem; background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.machine-folder-add input:not([type=checkbox]) { width: 100%; min-width: 0; margin: 0; }
+.machine-folder-add label { margin: 0; }
+.machine-folder-add select { flex: 1; min-width: 0; margin: 0; }
+.machine-lend-tick { display: flex; flex-wrap: nowrap; gap: 0.4rem; align-items: center; margin: 0; min-height: 1.5rem; cursor: pointer; }
+.machine-lend-tick input { width: auto; margin: 0; flex: none; }
+
+.mfolds .settings-row-body, .mtools .settings-row-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.7rem; }
+.machine-vms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+.machine-vms > h4 { margin: 0; font-size: 0.95em; }
+.lend-manners { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.45rem; }
+.lend-manners .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0; }
+.lend-manners .lend-range { flex-wrap: nowrap; }
+.lend-manners label.row { cursor: pointer; min-height: 1.5rem; }
+.lend-manners input, .lend-manners select { width: auto; min-width: 0; margin: 0; flex: none; }
+.lend-manners .lend-num { width: 6rem; }
+.lend-acts { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.lend-acts button { margin: 0; }
+.mlent { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; }
+.mlent-schemes { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.3rem; }
+.machine-others { margin-top: 0.6rem; }
+.machine-others > summary { padding: 0.4rem 0; color: var(--muted); cursor: pointer; }
+.machine-others > .mrow { margin-top: 0.55rem; }
+/* The switch keeps its shape; what a click can hit is 24 px and more, and on a phone the full control height. */
+.mrow .rules-switch::before { content: ''; position: absolute; inset: -0.25rem -0.3rem; }
+.mrow .settings-row-sum { white-space: normal; }
+@media (max-width: 800px) {
+  .mrow { scroll-margin-top: 10rem; }
+  .mrow-fix { padding-left: 0.75rem; }
+  .mrow-fix > p { flex-basis: 100%; }
+  .mrow .limit-value, .mbox > .mfolder-new, .machine-lend-tick, .lend-manners label.row { min-height: var(--citadel-control-h); }
+  .mrow .rules-switch { min-height: 1.3rem; }
+  .mrow .rules-switch::before { inset: calc((1.3rem - var(--citadel-control-h)) / 2) -0.3rem; }
+}

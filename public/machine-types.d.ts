@@ -218,6 +218,11 @@ export interface MachineRow {
   asked?: MachineRoleKey[];
   blocks?: MachineRoleKey[];
   lend: { server: string | null; workspaces: string[] } | null;
+  /** false: its agent is from before #439 and lends what its own command line says, its folders behind workspace_tools. */
+  managed?: boolean | null;
+  workspace_tools?: boolean;
+  /** Its CI runner agent is from before it could update itself (#2310). */
+  runner_update?: { url?: string | null; os: ('windows' | 'linux')[] } | null;
   /** What its agent's jobs block lets jobs use, or null: no jobs there. */
   jobs: { gpu?: unknown } | null;
   /** adding and removing: a change from the page on its way (#2373). */

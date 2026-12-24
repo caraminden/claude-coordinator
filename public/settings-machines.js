@@ -1,19 +1,22 @@
-// The Machines settings page (split out of settings.js; take B since Build 10 H3): one card per computer you own (machine-card.js),
-// the Connect a computer wizard, a New token's install lines, and each card's details and lending.
+// The Machines settings page (split out of settings.js): one row per computer you own that
+// opens to its settings (machine-card.js, #2939), the Connect a computer wizard, a New token's install lines, and what a row holds of its own.
 import { account, ago, api, h, icon, view } from './base.js';
 import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunnerAgentLinux, machineSetupWindows } from './machine-setup.js';
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
-import { isMine, lentLine, machineCard, ownerName } from './machine-card.js';
+import { isMine, lentRows, machineRow, openMachine, otherVms } from './machine-card.js';
 import { jobsBlockLimits, programsBlock, screenLockEdit, serverActs, serverAdder, showsScreenLock } from './machine-config-edit.js';
 import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
+import { foldersPart } from './machine-folders.js';
+import { health } from './machine-health.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
-import { pauseButton } from './machine-role-cards.js';
-import { forgetWorkerLink, workerReason } from './machine-worker-row.js';
+import { orderLine, pauseButton } from './machine-role-cards.js';
+import { forgetWorkerLink, hostPrograms, workerSetup } from './machine-worker-row.js';
 import { forgetRunnerInstall } from './role-setup-card.js';
 import { isMember } from './releases.js';
-import { attentionStrip, emptyCard, toneChip } from './look.js';
-import { settingsHelp, settingsTabs, settingsTitle } from './settings.js';
+import { attentionStrip, emptyCard, moreHelp, toneChip } from './look.js';
+import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settings.js';
+import { testBoxPart } from './test-box-part.js';
 import { copyText, markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -24,13 +27,6 @@ export function onMachinesUpdate(machines) {
   if (view?.kind !== 'project') return;
   view.machines = machines;
   renderMachineList();
-}
-
-/** A machine's status line as the server words it (#437): "Asleep · seen 3h ago". */
-function machineStatusText(m) {
-  const reason = `${workerReason(m)}${m.signed_out ? ' · Needs you to sign in' : ''}${m.lend?.gpu_off ? ' · GPU jobs off' : ''}${m.screen ? ` · screen ${m.screen.holder ? 'busy' : 'free'}${m.screen.line.length ? `, ${m.screen.line.length} waiting` : ''}` : ''}`;
-  if (!m.when) return reason;
-  return `${reason} · ${m.when.label} ${m.when.label === 'added' ? new Date(m.when.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ago(m.when.at)}`;
 }
 
 /** A test box's screen (#1422): who has it, then its line (CI jobs first, then by arrival). */
@@ -64,31 +60,34 @@ export function machinesPage(main = {}) {
       settingsTabs(),
       h('div', { class: 'meta' }, settingsHelp('Your computers: what each does for you (your own minion turns) and for your schemes (CI, builds, Windows tests, GPU jobs, tools).', 'They dial out to this app (over the tailnet, where one is set up), so it never has to reach them. Only their owner changes them.')),
     ),
-    // One way in (Build 10 H3, take B): Connect a computer; Add machine and Add a CI runner host are gone.
-    h('div', { class: 'row machines-bar' }, h('h3', {}, 'Machines'), h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'machine-connect-toggle', onclick: () => connectComputer() }, 'Connect a computer')),
+    h(
+      'div',
+      { class: 'row machines-bar' },
+      h('h3', {}, 'Machines'),
+      h('span', { id: 'machine-count', class: 'muted small', role: 'status' }),
+      moreHelp(
+        'machines',
+        'How lending a computer works',
+        h('p', { id: 'emulator-lease', role: 'status' }, 'Android emulator: checking…'),
+        h('p', {}, "CI runners, their queue and the CI PCs' load are on ", h('a', { href: `#/p/${view.projectId}/ci` }, "the Releases page's Overview tab"), '.'),
+        h(
+          'ul',
+          {},
+          h('li', {}, h('strong', {}, 'For me is yours alone.'), ' Minion turns there run only your own turns, on your own Claude sign-in on that PC. For my schemes lends the rest to the schemes ticked on each role.'),
+          h('li', {}, h('strong', {}, 'One MCP server per machine.'), ' Connect another computer for a second one.'),
+          h('li', {}, h('strong', {}, 'How minions see it.'), ' Its tools as ', h('code', {}, 'mcp__<name>__…'), ', its ticked folders as ', h('code', {}, 'mcp__<name>-ws__…'), ': git sync and the tasks its owner lists, nothing else.'),
+          h('li', {}, h('strong', {}, 'When a minion gets it.'), " At the start of its turn: the tools of every machine online and lent to its scheme, plus the machine's notes."),
+          h('li', {}, h('strong', {}, 'Commands live on that computer.'), ' Commands and tasks are kept in ', h('code', {}, 'machine-agent.json'), ' there, beside the agent.'),
+        ),
+      ),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'machine-connect-toggle', onclick: () => connectComputer() }, '+ Connect a computer'),
+    ),
     h('div', { id: 'machine-strip', class: 'rel-strip' }),
     h('div', { id: 'machine-connect' }),
     h('div', { id: 'machine-setup' }),
     h('div', { id: 'machine-removals' }),
     h('div', { id: 'machine-list', class: 'machine-list' }),
-    // The CI desktop's load moved to the CI page (#968, Cara: "move the CI box performance page from machines into here"), since #1423 the Releases page's Overview tab.
-    h('p', { class: 'muted small' }, "CI runners, their queue and the CI PCs' load are on ", h('a', { href: `#/p/${view.projectId}/ci` }, "the Releases page's Overview tab"), '.'),
-    h('p', { class: 'muted small' }, 'Nothing typed here runs a command on a machine.'),
-    h('p', { id: 'emulator-lease', class: 'muted small', role: 'status' }, 'Android emulator: checking…'),
-    h(
-      'details',
-      { class: 'small machine-facts' },
-      h('summary', {}, 'What a lent machine can and cannot do'),
-      h(
-        'ul',
-        { class: 'muted' },
-        h('li', {}, h('strong', {}, 'One MCP server per machine.'), ' Connect another computer for a second one.'),
-        h('li', {}, h('strong', {}, 'How minions see it.'), ' Its tools as ', h('code', {}, 'mcp__<name>__…'), ', its ticked folders as ', h('code', {}, 'mcp__<name>-ws__…'), ': git sync and the tasks its owner lists, nothing else.'),
-        h('li', {}, h('strong', {}, 'Commands live on that computer.'), ' Commands and tasks are kept in ', h('code', {}, 'machine-agent.json'), " there, beside the agent: its owner edits a folder's tasks from its line below, and its agent writes them there."),
-        h('li', {}, h('strong', {}, 'For me is yours alone.'), ' Minion turns there run only your own turns, on your own Claude sign-in on that PC. For my schemes lends the rest to the schemes ticked on each role.'),
-        h('li', {}, h('strong', {}, 'When a minion gets it.'), " At the start of its turn: the tools of every machine online and lent to its scheme, plus the machine's notes."),
-      ),
-    ),
   );
   watchLive();
   readStrip();
@@ -102,12 +101,12 @@ export function machinesPage(main = {}) {
     })
     .catch(() => document.getElementById('emulator-lease')?.remove());
   setTimeout(() => {
-    // A link to one machine (#1638) opens its card's details, so its notes and token show at once.
-    const focus = main.machine && view.machines?.find((m) => m.name === main.machine);
-    if (focus) (view.machineOpen ??= new Set()).add(focus.id);
+    // A link to one machine (#1638) opens its row.
+    const focus = main.machine && view.machines?.flatMap((m) => [m, ...(m.vms ?? [])]).find((m) => m.name === main.machine);
+    if (focus) openMachine(focus);
     renderMachineSetup();
     renderMachineList();
-    if (focus) document.querySelector(`#machine-list .mcard[data-name="${focus.name}"]`)?.scrollIntoView({ block: 'start' });
+    if (focus) document.querySelector(`#machine-list .mrow[data-name="${focus.name}"]`)?.scrollIntoView({ block: 'start' });
   });
   return section;
 }
@@ -143,7 +142,10 @@ function drawStrip() {
   const el = document.getElementById('machine-strip');
   if (!el) return;
   const nameOf = (/** @type {number} */ id) => view?.projects?.find((p) => p.id === id)?.name ?? `Scheme ${id}`;
-  el.replaceChildren(attentionStrip({ items: attn, page: 'machines', name: nameOf, member: isMember, also: alsoHref, redraw: drawStrip }));
+  // A computer with a row below says it there, once, with its fix: here it would say it again for every scheme.
+  const rows = new Set(/** @type {Row[]} */ (view?.machines ?? []).filter(isMine).map((m) => String(m.id)));
+  const items = attn.filter((i) => !rows.has(/^(?:machine|signin|pause):(\d+):/.exec(i.id)?.[1] ?? ''));
+  el.replaceChildren(attentionStrip({ items, page: 'machines', name: nameOf, member: isMember, also: alsoHref, redraw: drawStrip }));
 }
 /** Read the items now, and again on each live read, so a pause that ends or a role that comes up leaves the strip. */
 function readStrip() {
@@ -187,7 +189,13 @@ const RUNNER_WAYS = {
  */
 const runnerAgentLines = (url, token, osList) => osList.map((os) => [h('p', { class: 'small' }, RUNNER_WAYS[os].where), markdownElement(`\`\`\`${RUNNER_WAYS[os].tag}\n${RUNNER_WAYS[os].line(url, token)}\n\`\`\``)]);
 
-/** A machine just added or given a new token: what its install line needs. */
+/**
+ * A machine just added or given a new token: what its install line needs.
+ * @param {{ id: number, name: string }} machine
+ * @param {string} token
+ * @param {string | null} [url]
+ * @param {string[]} [runnerOs]
+ */
 function setupFor(machine, token, url, runnerOs = []) {
   return { id: machine.id, name: machine.name, token, url: url ?? location.origin, runnerOs };
 }
@@ -225,7 +233,7 @@ function renderMachineSetup() {
       { class: 'machine-setup' },
       h('strong', {}, `Connect ${t.name}`),
       h('p', { class: 'small' }, "Don't screenshot this or paste it in a chat: the line holds the token, and anyone who has it can act as this machine."),
-      h('p', { class: 'small' }, 'Its owner can show the token again from its line below. Paste this on that computer:'),
+      h('p', { class: 'small' }, 'Its owner can show the token again under This computer in its row. Paste this on that computer:'),
       h(
         'div',
         { class: 'row machine-setup-ways' },
@@ -248,7 +256,7 @@ function renderMachineSetup() {
       ),
       // Its runner agents held the old token too, so they reinstall with this one.
       t.runnerOs.length ? [h('div', { class: 'cui-notice', 'data-tone': 'warn', role: 'status' }, h('strong', {}, 'Its CI runner agent is cut off too.'), ' It used the old token: paste this on that PC as well, and its runners stay.'), runnerAgentLines(t.url, t.token, t.runnerOs)] : '',
-      h('p', { class: 'small' }, `Once it connects, ${t.name}'s line below shows the MCP servers and folders it found there: open it and tick what to lend.`),
+      h('p', { class: 'small' }, `Once it connects, ${t.name}'s row shows the folders and tool servers it found there: open it and tick what to lend.`),
     ),
   );
 }
@@ -286,32 +294,22 @@ function renderMachineList() {
   }
   // Past the guard: nothing is held any more, even if the held box left without a blur.
   redrawWaits = false;
-  view.machineOpen ??= new Set();
   connectWizardRedraw();
   renderRemovals(document.getElementById('machine-removals'), renderMachineList);
-  // One card per computer you own (take B); others' computers lent to your schemes are one read-only line.
-  const all = /** @type {import('./types.js').MachineRow[]} */ (view?.machines ?? []);
-  const mine = all.filter(isMine);
+  const all = /** @type {Row[]} */ (view?.machines ?? []);
+  // Those that need their owner come first; the rest keep the server's order.
+  const sorted = (/** @type {Row[]} */ xs) => xs.toSorted((x, y) => Number(!!health(y, live).need) - Number(!!health(x, live).need));
+  const mine = sorted(all.filter(isMine));
   // A field someone is typing in keeps its place over a redraw.
   const at = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement : null;
-  const one = (/** @type {import('./types.js').MachineRow} */ m, /** @type {string} */ host = '') =>
-    machineCard(m, {
-      live,
-      redraw: renderMachineList,
-      tools: () => machineLends(m),
-      head: h('span', { class: 'mcard-owner' }, host ? toneChip('info', `VM on ${host}`) : '', isMine(m) ? '' : toneChip('neutral', ownerName(m, live)), machineHead(m)),
-      details: () => machineBody(m),
-      host,
-      update: !removing(m) && managesHere(m) ? () => connectComputer(m) : null,
-    });
-  // Each VM gets a card of its own after its host's, with its own roles: a test-box VM is where the pool runs screen jobs (#2305).
-  const card = (/** @type {import('./types.js').MachineRow} */ m) => [one(m), ...(m.vms ?? []).map((vm) => one(vm, m.name))];
   // An admin still reaches everyone's computers (to fix or remove one), closed under their own.
-  const others = account?.admin ? all.filter((m) => !isMine(m)) : [];
-  const theirs = others.length ? h('details', { class: 'mcard-others', open: !!view?.machineOthersOpen }, h('summary', { class: 'small' }, `Everyone else's computers (${others.length}, as an admin)`), ...others.flatMap(card)) : '';
+  const others = account?.admin ? sorted(all.filter((m) => !isMine(m))) : [];
+  const theirs = others.length ? h('details', { class: 'machine-others', open: !!view?.machineOthersOpen }, h('summary', { class: 'small' }, `Everyone else's computers (${others.length}, as an admin)`), ...others.map((m) => rowOf(m))) : '';
   if (theirs) theirs.addEventListener('toggle', () => view && (view.machineOthersOpen = theirs.open));
-  el.replaceChildren(...(mine.length ? mine.flatMap(card) : [emptyMachines()]), lentLine(all, live) ?? '', theirs);
+  el.replaceChildren(...(mine.length ? mine.map((m) => rowOf(m)) : [emptyMachines()]), lentRows(all, live, renderMachineList) ?? '', theirs);
   document.querySelector('.machines-bar .machine-connect-toggle')?.toggleAttribute('hidden', !mine.length);
+  const count = document.getElementById('machine-count');
+  if (count) count.textContent = mine.length ? `${mine.filter((m) => health(m, live).up).length} of ${mine.length} ready` : '';
   const back = at && document.getElementById(at.id);
   if (!back || back === document.activeElement) return;
   // What was typed, half-typed included, and whether it is refused, stay as the person left them.
@@ -320,6 +318,20 @@ function renderMachineList() {
   back.focus({ preventScroll: true });
   if (at.selectionStart != null) back.setSelectionRange(at.selectionStart, at.selectionEnd);
 }
+
+/** One computer's row, or a VM's inside its host's. @param {Row} m @param {string | null} [host] @returns {HTMLElement} */
+const rowOf = (m, host = null) =>
+  machineRow(m, {
+    live,
+    redraw: renderMachineList,
+    host: host ?? undefined,
+    fix: (on) => fixButton(on, () => (openMachine(on, 'tools'), renderMachineList())),
+    due: (on) => dueOn(on, host),
+    connect: (on) => connectComputer(on, on.id === m.id ? host : m.name),
+    folders: (on) => foldersPart(on, hooks),
+    extras: extrasOf,
+    computer: (on) => computerPart(on, host),
+  });
 
 /** No computers yet (take B's empty scene): what they're for, and the one button. */
 function emptyMachines() {
@@ -331,7 +343,7 @@ function emptyMachines() {
   );
 }
 
-/** Make a new token for a machine and show its install line. */
+/** Make a new token for a machine and show its install line. @param {MachineRow} m */
 async function newMachineToken(m) {
   // One set up before #439 runs what its own command line says; the new line makes it report what it finds instead.
   const old = !m.runners && m.managed !== true && !m.lend;
@@ -378,10 +390,10 @@ function checkMachine(m, button) {
 
 /** The button on a machine's line that fixes what its status says, if one does (#437). */
 function fixButton(m, open) {
-  const b = (label, onclick, title) => h('button', { type: 'button', class: 'secondary small', title, onclick: (e) => onclick(e.currentTarget) }, label);
+  const b = (label, onclick, title) => h('button', { type: 'button', class: 'mrow-act', title, onclick: (e) => onclick(e.currentTarget) }, label);
   switch (m.fix) {
     case 'check':
-      return m.checking ? h('button', { type: 'button', class: 'secondary small', disabled: true }, 'Checking…') : b('Check now', (btn) => checkMachine(m, btn), 'Start its tools again and list them');
+      return m.checking ? h('button', { type: 'button', class: 'mrow-act', disabled: true }, 'Checking…') : b('Check now', (btn) => checkMachine(m, btn), 'Start its tools again and list them');
     case 'tick':
       return b(m.reason.startsWith('Found nothing') ? 'How to add' : 'Tick what it lends', open, 'Open its line: what it found on that computer, and how to add more there');
     case 'workspace_tools':
@@ -395,7 +407,7 @@ function fixButton(m, open) {
     case 'always_on':
       return b('Not always on', () => patchMachine(m, { always_on: false }, `mark ${m.name} as not always on`, renderMachineList), 'A laptop that comes and goes: offline shows as Asleep, not Down');
     default:
-      return '';
+      return null;
   }
 }
 
@@ -439,9 +451,9 @@ function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
     'details',
     { class: 'small machine-config-help', open },
     h('summary', {}, tasksHere ? 'What is still written by hand in machine-agent.json' : foldersHere ? "Add a server, or a folder's tasks: in machine-agent.json on that computer" : 'Add a server or a folder: in machine-agent.json on that computer'),
-    // Everything but the jobs folder is edited on the card (#2373, #2468, #2472, #2475); that one is GPU Set up's.
+    // Everything but the jobs folder is edited in the row (#2373, #2468, #2472, #2475); that one is GPU Set up's.
     tasksHere
-      ? h('p', { class: 'muted' }, 'Folders, their tasks and hints, servers, screenshots, the GPU jobs limits, the programs minions may start and a test box\'s screen lock are all changed on this card. The one thing left in the file is the jobs folder itself ("jobs" → "dir"), which the GPU role\'s Set up writes.')
+      ? h('p', { class: 'muted' }, 'Folders, their tasks and hints, servers, screenshots, the GPU jobs limits, the programs minions may start and a test box\'s screen lock are all changed in this row. The one thing left in the file is the jobs folder itself ("jobs" → "dir"), which the GPU role\'s Set up writes.')
       : '',
     h('p', { class: 'muted' }, "The file sits beside the agent, in the coordinator-agent folder of that computer's home folder. The agent picks up changes by itself, and what it finds shows here to tick. A server is a program and its arguments (no shell); a folder is a path:"),
     h('pre', {}, CONFIG_EXAMPLE),
@@ -456,32 +468,6 @@ function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
 }
 
 /** @typedef {import('./types.js').MachineRow} Row */
-/** @typedef {Row['workspaces'][number]} FolderRow */
-/** @typedef {{ id: number, name: string, repo: string, lent?: boolean }} CloneScheme */
-/** @typedef {{ id: number, name: string, why: string }} SkippedScheme */
-/** @typedef {{ paths: string[], schemes: CloneScheme[], skipped?: SkippedScheme[], loading?: boolean, failed?: boolean, at?: number }} FolderHints */
-
-/** What the agent found to suggest and the schemes to clone, fetched once per machine while the page is open (#2373). */
-/** @type {Map<number, FolderHints>} */
-const folderHints = new Map();
-/** A half-typed path per machine, kept over redraws; and the failed clones dismissed, by when they started. */
-/** @type {Map<number, string>} */
-const folderDrafts = new Map();
-/** @type {Set<number>} */
-const clonesSeen = new Set();
-/** @param {Row} m @returns {FolderHints} */
-function hintsFor(m) {
-  const had = folderHints.get(m.id);
-  // A failed ask is asked again on a draw 15 s later, so a blip doesn't stick until the page reloads.
-  if (!had || (had.failed && Date.now() - (had.at ?? 0) > 15_000)) {
-    folderHints.set(m.id, { paths: [], schemes: [], loading: true });
-    api(`api/machines/${m.id}/folders/suggest`)
-      .then((r) => folderHints.set(m.id, { paths: r.paths ?? [], schemes: r.schemes ?? [], skipped: r.skipped ?? [] }))
-      .catch(() => folderHints.set(m.id, { paths: [], schemes: [], failed: true, at: Date.now() }))
-      .finally(renderMachineList);
-  }
-  return /** @type {FolderHints} */ (folderHints.get(m.id));
-}
 
 /** The row as the list now holds it, with a change made to it there; the list redraws. */
 /** @param {Row} m @param {(row: Row) => void} change */
@@ -493,97 +479,6 @@ function updateRow(m, change) {
 }
 /** @param {Row | undefined} row */
 const putRow = (row) => row && view?.machines && onMachinesUpdate(/** @type {Row[]} */ (view.machines).map((x) => (x.id === row.id ? { meter: x.meter, ...row } : x)));
-
-/** Adds a folder by its path: it shows at once as adding, and goes again with a toast if the agent refuses it. */
-/** @param {Row} m @param {string} path */
-function addFolder(m, path) {
-  /** @type {FolderRow} */
-  const pending = { name: path.split(/[\\/]/).filter(Boolean).pop() || path, path, read: [], tasks: [], adding: true };
-  optimistic({
-    key: `machine:${m.id}:folders`,
-    apply: () => updateRow(m, (x) => (x.workspaces = [...(x.workspaces ?? []), pending])),
-    send: () =>
-      api(`api/machines/${m.id}/folders`, { method: 'POST', body: { path } }).then((r) => {
-        folderDrafts.delete(m.id);
-        folderHints.delete(m.id);
-        putRow(r.machine);
-      }),
-    undo: () => updateRow(m, (x) => (x.workspaces = (x.workspaces ?? []).filter((w) => w !== pending))),
-    label: `add ${path} to ${m.name}`,
-  });
-}
-
-/** Takes a folder out of machine-agent.json there (the folder itself stays), after a confirm that says what goes with it. */
-/** @param {Row} m @param {FolderRow} w */
-function removeFolder(m, w) {
-  const tasks = w.tasks?.length ?? 0;
-  const extra = [tasks ? `its ${tasks === 1 ? 'task' : `${tasks} tasks`}` : '', w.read?.length ? 'its read folders' : ''].filter(Boolean).join(' and ');
-  if (!confirm(`Take ${w.name} off ${m.name}? Minions lose it, and its entry in machine-agent.json goes${extra ? `, with ${extra}` : ''}. The folder itself stays on that computer.`)) return;
-  optimistic({
-    key: `machine:${m.id}:folders`,
-    apply: () => updateRow(m, (x) => (x.workspaces = (x.workspaces ?? []).map((y) => (y.name === w.name ? { ...y, removing: true } : y)))),
-    send: () => api(`api/machines/${m.id}/folders/${encodeURIComponent(w.name)}`, { method: 'DELETE' }).then((r) => putRow(r.machine)),
-    undo: () => updateRow(m, (x) => (x.workspaces = (x.workspaces ?? []).map((y) => (y.name === w.name ? { ...y, removing: false } : y)))),
-    label: `take ${w.name} off ${m.name}`,
-  });
-}
-
-/** Clones a scheme's repo there: the row says it is cloning (the server keeps that), then the folder shows or why not. */
-/** @param {Row} m @param {CloneScheme} scheme */
-function cloneFolder(m, scheme) {
-  optimistic({
-    key: `machine:${m.id}:clone`,
-    apply: () => updateRow(m, (x) => (x.folder_clone = { scheme: scheme.name, repo: scheme.repo, state: 'cloning', error: null, since: Date.now() })),
-    send: () => api(`api/machines/${m.id}/folders/clone`, { method: 'POST', body: { scheme: scheme.id } }).then((r) => putRow(r.machine)),
-    undo: () => updateRow(m, (x) => (x.folder_clone = null)),
-    label: `clone ${scheme.repo} on ${m.name}`,
-  });
-}
-
-/** Add a folder from the page (#2373): a path box with the git repos the agent found, and a scheme's repo to clone. */
-/** @param {Row} m */
-function folderAdder(m) {
-  const hints = hintsFor(m);
-  const list = `machine-${m.id}-folder-hints`;
-  const path = h('input', { id: `machine-${m.id}-folder-path`, list, value: folderDrafts.get(m.id) ?? '', placeholder: m.report?.os === 'windows' ? 'C:\\work\\my-repo' : '/home/you/my-repo', autocomplete: 'off', 'aria-label': `A folder on ${m.name}: its full path` });
-  path.oninput = () => folderDrafts.set(m.id, path.value);
-  const add = h('button', { type: 'button', class: 'secondary small' }, 'Add folder');
-  const go = () => {
-    const p = path.value.trim();
-    if (!p) return (toast(`Type the full path of a folder on ${m.name} first`), path.focus());
-    folderDrafts.delete(m.id);
-    path.value = '';
-    path.blur();
-    addFolder(m, p);
-  };
-  add.onclick = go;
-  path.onkeydown = (e) => e.key === 'Enter' && go();
-  const clone = m.folder_clone;
-  const cloning = clone?.state === 'cloning';
-  const pick = h(
-    'select',
-    { 'aria-label': `A scheme's repo to clone on ${m.name}`, disabled: cloning || !hints.schemes.length },
-    h('option', { value: '' }, hints.loading ? 'Loading schemes…' : hints.failed ? "Couldn't ask its agent: try again shortly" : hints.schemes.length ? "Clone a scheme's repo…" : 'No scheme of yours has a GitHub repo'),
-    ...hints.schemes.map((s) => h('option', { value: String(s.id) }, `${s.name} (${s.repo})${s.lent ? ' · lent here' : ''}`)),
-  );
-  pick.onchange = () => {
-    const s = hints.schemes.find((x) => String(x.id) === pick.value);
-    pick.blur();
-    if (s) cloneFolder(m, s);
-  };
-  return h(
-    'div',
-    { class: 'machine-folder-add' },
-    h('div', { class: 'muted small' }, 'Add a folder'),
-    h('div', { class: 'row' }, path, add),
-    h('datalist', { id: list }, ...hints.paths.map((p) => h('option', { value: p }))),
-    h('div', { class: 'row' }, pick),
-    hints.skipped?.length ? h('p', { class: 'muted small' }, `Not listed: ${hints.skipped.map((x) => `${x.name} (${x.why})`).join('; ')}.`) : '',
-    cloning ? h('p', { class: 'cui-notice small', 'data-tone': 'info', role: 'status' }, h('span', { class: 'cui-spin', 'aria-hidden': 'true' }), ` Cloning ${clone.repo} for ${clone.scheme}… it shows above to tick once it's there.`) : '',
-    clone?.state === 'failed' && !clonesSeen.has(clone.since) ? h('p', { class: 'cui-notice small', 'data-tone': 'danger', role: 'alert' }, `Couldn't clone ${clone.repo}: ${clone.error} `, h('button', { type: 'button', class: 'link', onclick: () => (clonesSeen.add(clone.since), renderMachineList()) }, 'Dismiss')) : '',
-    h('p', { class: 'muted small' }, `A clone goes in ${m.report?.os === 'windows' ? 'C:\\work' : '~/work'}, using the GitHub login already on that computer; Citadel sends none.`),
-  );
-}
 
 /** A folder as its agent reports it: its path, what else is readable and its tasks. */
 function workspaceDetail(w) {
@@ -602,183 +497,150 @@ function workspaceDetail(w) {
   );
 }
 
+/** Whether what its agent's file holds is changed from here (#2468, #2472, #2475): its owner or an admin, with an agent that takes it. @param {Row} m */
+const configHere = (m) => m.managed === true && m.tasks_here === true && managesHere(m);
+
 /**
- * What a machine lends (#439). One whose agent reports what it found gets a tick per MCP server (one at a time)
- * and per folder; a tick saves at once and reaches the agent, with no new token. One set up before that lends
- * what its own command line says, shown as it is.
+ * What Tools and folders lends besides the folders themselves (#439): the MCP server (one at a time), screenshots, each
+ * folder's tasks and the programs marked minions may start. A tick saves at once and reaches the agent, with no new token.
+ * @param {Row} m
  */
-function machineLends(m) {
-  const problems = (m.problems ?? []).map((p) => h('p', { class: 'error small' }, p));
-  const checked = h('p', { class: 'muted small' }, `Last check: ${machineChecked(m)}`);
-  const workspaces = m.workspaces ?? [];
-  if (m.managed === false) {
-    // An agent from before #439: its MCP server is fixed on that computer, and its folders go together behind one switch.
-    const all = h('input', { type: 'checkbox', checked: m.workspace_tools });
-    all.onchange = () => patchMachine(m, { workspace_tools: all.checked }, `switch workspace tools ${all.checked ? 'on' : 'off'} for ${m.name}`, renderMachineList);
-    return h(
-      'div',
-      { class: 'machine-lends' },
-      m.servers.includes('mcp') ? h('div', { class: 'small' }, 'MCP server: ', h('code', {}, m.command || '?'), h('span', { class: 'muted' }, ' · set on that computer')) : '',
-      m.servers.includes('ws') ? h('label', { class: 'row small', title: 'Lets minions check out pushed branches and run the listed tasks in every folder below' }, all, h('span', {}, 'All its folders')) : '',
-      ...workspaces.map((w) => h('div', { class: 'machine-found' }, h('strong', { class: 'small' }, w.name), workspaceDetail(w))),
-      m.servers.length ? '' : h('p', { class: 'muted small' }, 'Nothing: it runs no MCP server and lists no folder.'),
-      h('p', { class: 'muted small' }, 'Set up before ticks: it lends what its own command line says. ', h('button', { type: 'button', class: 'link', onclick: () => newMachineToken(m) }, 'Reinstall to manage from here'), '.'),
-      ...problems,
-      checked,
-    );
-  }
-  const lend = m.lend ?? { server: null, workspaces: [] };
-  const save = (next) => patchMachine(m, { lend: next }, `change what ${m.name} lends`, renderMachineList);
-  const tick = (on, change, ...label) => {
-    const box = h('input', { type: 'checkbox', checked: on });
-    box.onchange = () => change(box.checked);
-    return h('label', { class: 'row small machine-lend-tick' }, box, h('span', {}, ...label));
-  };
+function toolsPart(m) {
   const online = m.managed === true;
+  const lend = m.lend ?? { server: null, workspaces: [] };
+  const edit = configHere(m);
+  const folders = /** @type {Row['workspaces']} */ (m.workspaces ?? []).filter((w) => !w.adding && !w.removing);
   const found = m.found ?? [];
   // Ticked but not there now (removed from that computer, or it is offline): still shown, so it can be unticked.
   const servers = [...found, ...(lend.server && !found.some((f) => f.name === lend.server) ? [{ name: lend.server, gone: true }] : [])];
-  const folders = [...workspaces, ...lend.workspaces.filter((n) => !workspaces.some((w) => w.name === n)).map((name) => ({ name, gone: true }))];
-  const gone = online ? 'not found there now' : 'ticked';
-  // Its owner adds and takes out folders here when its agent can (#2373); everyone else, and an older agent, uses the file.
-  const editable = online && m.folders_here === true && isMine(m);
-  // Its tasks, read folders, git sync and screenshots, by its owner or an admin, when its agent takes them (#2468).
-  const tasksEditable = online && m.tasks_here === true && managesHere(m);
-  const hooks = { change: updateRow, put: putRow };
+  const row = (key, ic, title, summary, ...body) => settingsRow({ icon: ic, hue: 'teal', title, summary, key: `machine-${m.id}-${key}` }, h('div', { class: 'machine-lends' }, ...body))[0];
+  const old = online && managesHere(m) && m.folders_here && !m.tasks_here;
+  const serverRows =
+    m.managed === false
+      ? [
+          m.servers.includes('mcp') ? h('div', { class: 'small' }, 'MCP server: ', h('code', {}, m.command || '?'), h('span', { class: 'muted' }, ' · set on that computer')) : null,
+          m.servers.includes('ws') ? tickLine(m.workspace_tools, (on) => patchMachine(m, { workspace_tools: on }, `switch workspace tools ${on ? 'on' : 'off'} for ${m.name}`, renderMachineList), 'All its folders') : null,
+          h('p', { class: 'muted small' }, 'Set up before ticks: it lends what its own command line says. ', h('button', { type: 'button', class: 'link', onclick: () => newMachineToken(m) }, 'Reinstall to manage from here'), '.'),
+        ]
+      : [
+          h('div', { class: 'muted small' }, servers.length ? 'One at a time. Minions run it on this computer, so only tick what you trust them with.' : online ? "It found no MCP server in Claude Code's config there." : 'What it finds there shows once it connects.'),
+          ...servers.map((f) => [
+            tickLine(
+              lend.server === f.name,
+              (on) => patchMachine(m, { lend: { ...(m.lend ?? lend), server: on ? f.name : null } }, `change what ${m.name} lends`, renderMachineList),
+              h('code', {}, f.name),
+              h('span', { class: 'muted' }, f.gone ? ` · ${online ? 'not found there now' : 'ticked'}` : f.from === 'file' ? ' · from machine-agent.json' : " · from Claude Code's config"),
+            ),
+            // Its servers in machine-agent.json are edited here (#2472); Claude Code's stay Claude Code's (claude mcp there).
+            edit && !f.gone ? serverActs(hooks, m, f, renderMachineList) : null,
+          ]),
+          edit ? serverAdder(hooks, m, renderMachineList) : null,
+        ];
+  const word = m.managed === false ? (m.servers.includes('mcp') ? m.command || 'Set on that computer' : 'None') : (lend.server ?? 'None');
   return h(
     'div',
-    { class: 'machine-lends' },
-    servers.length || tasksEditable
-      ? h(
-          'div',
-          { class: 'machine-found' },
-          h('div', { class: 'muted small' }, servers.length ? 'MCP server (one at a time)' : 'MCP servers: none yet'),
-          ...servers.map((f) => [
-            tick(lend.server === f.name, (on) => save({ ...lend, server: on ? f.name : null }), h('code', {}, f.name), h('span', { class: 'muted' }, f.gone ? ` · ${gone}` : f.from === 'file' ? ' · from machine-agent.json' : " · from Claude Code's config")),
-            // Its servers in machine-agent.json are edited here (#2472); Claude Code's stay Claude Code's (claude mcp there).
-            tasksEditable && !f.gone ? serverActs(hooks, m, f, renderMachineList) : '',
-          ]),
-          tasksEditable ? serverAdder(hooks, m, renderMachineList) : '',
-        )
-      : '',
-    folders.length
-      ? h(
-          'div',
-          { class: 'machine-found' },
-          h('div', { class: 'muted small' }, 'Folders'),
-          ...folders.map((w) =>
-            h(
-              'div',
-              {},
-              w.adding || w.removing
-                ? h('div', { class: 'row small machine-folder-busy' }, h('strong', {}, w.name), h('span', { class: 'muted' }, w.adding ? ' · adding…' : ' · taking off…'))
-                : h(
-                    'div',
-                    { class: 'row machine-folder-line' },
-                    tick(lend.workspaces.includes(w.name), (on) => save({ ...lend, workspaces: on ? [...lend.workspaces, w.name] : lend.workspaces.filter((n) => n !== w.name) }), h('strong', {}, w.name), w.gone ? h('span', { class: 'muted' }, ` · ${gone}`) : ''),
-                    editable && !w.gone ? h('button', { type: 'button', class: 'link small', title: 'Take it out of machine-agent.json there; the folder itself stays', onclick: () => removeFolder(m, w) }, 'Remove') : '',
-                  ),
-              w.gone ? '' : tasksEditable && !w.adding && !w.removing ? editableFolder(hooks, m, w, renderMachineList) : workspaceDetail(w),
-            ),
-          ),
-        )
-      : '',
-    online
-      ? servers.length || folders.length
-        ? ''
-        : h('p', { class: 'muted small' }, "It found no MCP server in Claude Code's config there and no machine-agent.json entries.")
-      : h('p', { class: 'muted small' }, m.last_seen_at ? 'Offline: what it finds there shows once it connects.' : 'Once it connects, what it finds on that computer shows here to tick.'),
-    servers.length || folders.length ? h('p', { class: 'cui-notice small' }, 'Minions run these tools on this computer, so only tick what you trust them with.') : '',
-    tasksEditable ? h('div', { class: 'machine-found' }, screenshotsSwitch(hooks, m)) : '',
-    editable ? folderAdder(m) : '',
-    online && isMine(m) && !m.folders_here && (m.report?.agent ?? 0) < 9 ? h('p', { class: 'cui-notice small', 'data-tone': 'info' }, m.agent_self_update ? 'Its agent adds folders from here once it updates itself, after the next deploy.' : 'Update its agent (the Update button above) to add folders from here.') : '',
-    online && managesHere(m) && m.folders_here && !m.tasks_here
-      ? h(
-          'p',
-          { class: 'cui-notice small', 'data-tone': 'info' },
-          m.agent_self_update ? "Its agent changes a folder's tasks from here once it updates itself, after the next deploy. Until then they're in machine-agent.json there." : "Update its agent (the Update button above) to change a folder's tasks from here. Until then they're in machine-agent.json there.",
-        )
-      : '',
-    online ? machineConfigHelp(!editable && !servers.length && !folders.length, editable, tasksEditable) : '',
-    ...problems,
-    m.checked?.results.length ? checked : '',
+    {},
+    h(
+      'div',
+      { class: 'settings-rows mtools' },
+      row('server', 'plug', 'Tool server', word, ...serverRows, m.checked?.results.length ? h('p', { class: 'muted small' }, `Last check: ${machineChecked(m)}`) : null),
+      row(
+        'tasks',
+        'box',
+        'Screenshots, tasks and programs',
+        folders.length ? `Tasks in ${folders.length} folder${folders.length === 1 ? '' : 's'}` : 'What minions may run there',
+        edit ? screenshotsSwitch(hooks, m) : null,
+        ...folders.map((w) => h('div', { class: 'machine-found' }, h('strong', { class: 'small' }, w.name), edit ? editableFolder(hooks, m, w, renderMachineList) : workspaceDetail(w))),
+        old
+          ? h(
+              'p',
+              { class: 'cui-notice small', 'data-tone': 'info' },
+              m.agent_self_update ? "Its agent changes a folder's tasks from here once it updates itself, after the next deploy. Until then they're in machine-agent.json there." : "Update its agent (Update, on its row) to change a folder's tasks from here. Until then they're in machine-agent.json there.",
+            )
+          : null,
+        edit ? programsBlock(hooks, m, renderMachineList) : m.worker?.host ? hostPrograms(m) : null,
+        online ? machineConfigHelp(false, m.folders_here === true, edit) : null,
+      ),
+    ),
+    ...(m.problems ?? []).map((p) => h('p', { class: 'error small' }, p)),
   );
 }
 
-/** One line of the quiet list (#437, take A): name, reason, status chip (#492), fix button; click it for the rest. */
-/** The fixes a card's header carries (#437, Build 7 M2, M6b): Update an old agent, update an old CI agent, a fix. @param {MachineRow} m */
-function machineHead(m) {
-  const open = () => {
-    view.machineOpen.add(m.id);
-    renderMachineList();
-  };
-  const gone = removing(m);
-  const fix = !gone && fixButton(m, open);
-  // An agent from before reports nothing (Build 7 M2): Update gives the command that puts the new one in its place.
-  const update = m.update && !gone && managesHere(m) && h('button', { type: 'button', class: 'secondary small', title: 'Its agent is from before. Opens the command that replaces it, the last time: the new one updates itself', onclick: () => connectComputer(m) }, 'Update');
-  // A CI runner agent from before the balancer (Build 7 M6b): the button opens its details at the update line.
-  const ciUpdate = m.runner_update && !gone && managesHere(m) && h('button', { type: 'button', class: 'secondary small', title: "Its CI runner agent is from before: it can't update itself. Opens the line that updates it once, after which it does", onclick: open }, 'Update CI agent');
-  const word = gone ? toneChip('info', 'Removing…') : null;
-  return fix || update || ciUpdate || word ? h('span', { class: 'machine-fix' }, word || '', update || '', ciUpdate || '', fix || '') : null;
+/** @param {boolean} on @param {(on: boolean) => void} change @param {...(Node | string)} label */
+function tickLine(on, change, ...label) {
+  const box = h('input', { type: 'checkbox', checked: on });
+  box.onchange = () => change(box.checked);
+  return h('label', { class: 'row small machine-lend-tick' }, box, h('span', {}, ...label));
 }
 
-/** A card's Details: its computer, screen, notes, token and its buttons (its roles are on the card's tiles). */
-function machineBody(m) {
+/** A role's own settings past its schemes and limits. @param {Row} m @param {import('./types.js').MachineRoleKey} role */
+function extrasOf(m, role) {
+  if (role === 'tools') return toolsPart(m);
+  // Its jobs block's limits and folders, from the page (#2472), as its folders' tasks are.
+  return role === 'gpu' ? h('div', {}, configHere(m) ? jobsBlockLimits(hooks, m, renderMachineList) : null, m.jobs ? machineJobsSection(m) : null) : null;
+}
+
+/** What is due on a row that needs nothing else: Update an agent from before (Build 7 M2), or its CI runner agent (Build 7 M6b).
+ * @param {Row} m @param {string | null} host the computer it is a VM on
+ * @returns {{ say: string, button: Node, more?: Node } | null} */
+function dueOn(m, host) {
+  if (removing(m) || !managesHere(m)) return null;
+  const b = (/** @type {() => void} */ onclick, /** @type {string} */ words) => h('button', { type: 'button', class: 'mrow-act secondary', onclick }, words);
+  // A VM's is pasted inside it: run on the host, the host's agent would take the VM's row.
+  if (m.update) return { say: `Its agent is an old one. Update it once${host ? `, inside ${m.name}` : ''}; from then on it updates itself.`, button: b(() => connectComputer(m, host), 'Update') };
+  if (!m.runner_update) return null;
+  const open = ciUpdateOpen === m.id;
+  const button = b(() => ((ciUpdateOpen = open ? 0 : m.id), renderMachineList()), open ? 'Close' : 'Update CI agent');
+  return { say: "Its CI runner agent is an old one and can't update itself yet.", button, more: open ? ciAgentUpdate(m) : undefined };
+}
+/** The machine whose CI agent update line shows under its row. */
+let ciUpdateOpen = 0;
+
+/** What the page's parts change its list with. @type {import('./machine-folders.js').Hooks} */
+const hooks = { change: updateRow, put: putRow, patch: (m, fields, label) => patchMachine(m, fields, label, renderMachineList), redraw: renderMachineList };
+
+/** This computer: the computer itself, its sign-ins and tests, its VMs, name, notes and token, then what acts on the whole of it.
+ * @param {Row} m @param {string | null} host @returns {(Node | null)[]} */
+function computerPart(m, host) {
+  const gone = removing(m);
   const check = h('button', { type: 'button', class: 'secondary small', disabled: !m.online || m.checking, title: m.online ? "Start its tools and list them, as a minion's turn would" : 'It is offline' }, m.checking ? 'Checking…' : 'Check now');
   check.onclick = () => checkMachine(m, check);
-  const newToken = h('button', { type: 'button', class: 'secondary small', disabled: removing(m), title: 'Make a new token; the old one stops working and the machine disconnects', onclick: () => newMachineToken(m) }, 'New token');
-  const remove = h('button', { type: 'button', class: 'secondary small', disabled: removing(m), onclick: () => removeMachine(m) }, removing(m) ? 'Removing…' : 'Remove');
-  const alwaysOn = h('input', { type: 'checkbox', checked: m.always_on });
+  const newToken = h('button', { type: 'button', class: 'secondary small', disabled: gone, title: 'Make a new token; the old one stops working and the machine disconnects', onclick: () => newMachineToken(m) }, 'New token');
+  const remove = h('button', { type: 'button', class: 'secondary small', disabled: gone, onclick: () => removeMachine(m) }, gone ? 'Removing…' : 'Remove');
+  const alwaysOn = h('input', { type: 'checkbox', checked: m.always_on, disabled: !managesHere(m) });
   alwaysOn.onchange = () => patchMachine(m, { always_on: alwaysOn.checked }, `mark ${m.name} as ${alwaysOn.checked ? '' : 'not '}always on`, renderMachineList);
   // The lend paste with no code (F8): it updates a Windows PC in place, keeping its token, roles and schemes.
-  const pcUpdate = m.report?.os === 'windows' && !m.update && !removing(m) && managesHere(m) ? h('button', { type: 'button', class: 'secondary small', title: 'Opens the one line that updates its agent, Node and what its roles run, in place', onclick: () => connectComputer(m) }, 'Update this PC') : '';
+  const update = !gone && managesHere(m) ? () => connectComputer(m, host) : null;
+  const pcUpdate = m.report?.os === 'windows' && !m.update && update ? h('button', { type: 'button', class: 'secondary small', title: 'Opens the one line that updates its agent, Node and what its roles run, in place', onclick: update }, 'Update this PC') : null;
   const kv = (label, ...value) => [h('span', { class: 'muted' }, label), h('div', {}, ...value)];
-  // What its file holds past the row, for its owner or an admin, edited through its agent (#2472, #2475).
-  const fileHere = m.managed === true && m.tasks_here === true && managesHere(m);
-  const hooks = { change: updateRow, put: putRow };
-  return h(
-    'div',
-    { class: 'machine-body' },
+  const vms = otherVms(m, live);
+  return [
     h(
       'div',
       { class: 'machine-kv' },
-      m.runners ? kv('Does', 'Adds, lists and removes CI runners for schemes, when Citadel asks') : [],
-      // Its roles (Build 7 M3, Josh: "A · A card per role, schemes inside"): the Tools ticks and Minion turns live in their cards.
-      kv('Status', machineStatusText(m)),
+      m.report ? kv('Computer', h('div', { class: 'small' }, reportLine(m.report))) : [],
       kv(
-        'Computer',
-        m.report ? h('div', { class: 'small' }, reportLine(m.report)) : '',
-        h('span', {}, [m.host ?? m.worker?.host, m.online ? (m.command && !m.runners ? `runs ${m.command}` : '') : m.last_seen_at ? `last seen ${ago(m.last_seen_at)}` : m.worker?.host ? 'runs only minion turns' : 'never connected', m.sessions ? `${m.sessions} in use` : ''].filter(Boolean).join(' · ') || '—'),
-        h('label', { class: 'row small always-on', title: 'On: offline over 5 minutes shows as Down. Off: a laptop that comes and goes shows as Asleep.' }, alwaysOn, h('span', {}, 'Always on')),
+        'Connection',
+        [m.host ?? m.worker?.host, m.online ? 'online' : m.last_seen_at ? `last seen ${ago(m.last_seen_at)}` : m.worker?.host ? 'runs only minion turns' : 'never connected', m.sessions ? `${m.sessions} in use` : ''].filter(Boolean).join(' · '),
+        h('label', { class: 'row small always-on', title: 'On: offline over 5 minutes shows as Down. Off: a laptop that comes and goes shows as Away.' }, alwaysOn, h('span', {}, 'Always on')),
       ),
       m.screen ? kv('Screen', machineScreen(m.screen)) : [],
-      fileHere && showsScreenLock(m, renderMachineList) ? kv('Screen lock', screenLockEdit(hooks, m, renderMachineList)) : [],
+      configHere(m) && showsScreenLock(m, renderMachineList) ? kv('Screen lock', screenLockEdit(hooks, m, renderMachineList)) : [],
       m.agent_update || m.agent_self_update ? kv('Agent', agentVersion(m.agent_update ?? null)) : [],
       showsKit(m) ? kv('Test box kit', kitVersion(m.test_box?.kit ?? null)) : [],
-      m.runner_agents?.length || (m.runner_update && managesHere(m)) ? kv('CI agent', ...(m.runner_agents ?? []).map(ciAgentVersion), m.runner_update && managesHere(m) ? ciAgentUpdate(m) : '') : [],
+      m.runner_agents?.length ? kv('CI agent', ...m.runner_agents.map(ciAgentVersion)) : [],
       managesHere(m) ? kv('Name', machineRename(m)) : [],
       kv('Notes', machineNotes(m)),
       tokenIsMine(m) ? kv('Token', machineTokenShow(m)) : [],
     ),
-    m.jobs ? machineJobsSection(m) : '',
-    // Its jobs block's limits and folders, from the page (#2472), as its folders' tasks are.
-    fileHere ? jobsBlockLimits(hooks, m, renderMachineList) : '',
-    fileHere ? programsBlock(hooks, m, renderMachineList) : '',
-    h('div', { class: 'row machine-buttons' }, m.runners ? '' : check, pcUpdate, newToken, removing(m) ? null : pauseButton(m, renderMachineList), remove),
-    ...(m.vms ?? []).map((/** @type {import('./types.js').MachineRow} */ vm) => machineVm(vm, m)),
-  );
-}
-
-/** A VM on this computer (Build 10 H4: "really just a capability of a machine"): its agent's Update, inside its host's Details.
- * @param {import('./types.js').MachineRow} vm
- * @param {import('./types.js').MachineRow} host */
-function machineVm(vm, host) {
-  const word = { ready: 'Ready', fix: 'Needs a fix', down: 'Down', asleep: 'Asleep', checking: 'Checking' }[vm.status];
-  // Its agent's Update says to paste it inside the VM: run on the host, the host's agent would take the VM's row.
-  const update = vm.update && managesHere(vm) && h('button', { type: 'button', class: 'secondary small', title: `Its agent is from before. Opens the command to paste inside ${vm.name}, not on ${host.name}, the last time: the new one updates itself`, onclick: () => connectComputer(vm, host.name) }, 'Update');
-  // Its roles and Details are on its own card now (#2305); here only the Update that must be pasted inside it.
-  if (!update) return '';
-  return h('section', { class: 'machine-vm', 'aria-label': `VM: ${vm.name}` }, h('div', { class: 'row machine-vm-head' }, h('strong', {}, `VM: ${vm.name}`), h('span', { class: 'small muted' }, `${word} · ${machineStatusText(vm)}`), update));
+    ...(workerSetup(m, renderMachineList) ?? []),
+    m.worker ? orderLine(m, renderMachineList) : null,
+    testBoxPart(m, renderMachineList, { mine: isMine(m), update }),
+    m.vms?.length || vms.length
+      ? h('div', { class: 'machine-vms' }, h('h4', {}, m.vms?.length === 1 && !vms.length ? 'A VM on it' : 'VMs on it'), ...(m.vms ?? []).map((vm) => rowOf(vm, m.name)), vms.length ? h('p', { class: 'muted small' }, `${m.vms?.length ? 'Also there' : 'There'}, not connected: ${vms.join(', ')}.`) : null)
+      : null,
+    managesHere(m) ? h('div', { class: 'row machine-buttons' }, m.runners ? null : check, pcUpdate, newToken, gone ? null : pauseButton(m, renderMachineList), remove) : null,
+  ];
 }
 
 /** An old CI runner agent's update line, per OS: its install again, with the token already on that PC, so nothing else is cut off.
@@ -839,14 +701,14 @@ function ciAgentVersion(r) {
 }
 
 /** Why an old CI runner agent wants updating (#2310), and the line for each one there.
- * @param {{ runner_update: { url?: string | null, os: ('windows' | 'linux')[] } }} m */
+ * @param {Row} m */
 function ciAgentUpdate(m) {
-  const u = (m.runner_update.url ?? location.origin).replace(/\/$/, '');
+  const u = (m.runner_update?.url ?? location.origin).replace(/\/$/, '');
   return h(
     'div',
     {},
     h('div', { class: 'cui-notice', 'data-tone': 'warn', role: 'status' }, h('strong', {}, 'Its CI runner agent is from before.'), ' It can’t update itself yet.', ' Run its install once more; from then on it updates itself, and its runners and token stay.'),
-    m.runner_update.os.map((os) => [h('p', { class: 'small' }, CI_AGENT_UPDATE[os].where), markdownElement(`\`\`\`${CI_AGENT_UPDATE[os].tag}\n${CI_AGENT_UPDATE[os].line(u)}\n\`\`\``)]),
+    (m.runner_update?.os ?? []).map((os) => [h('p', { class: 'small' }, CI_AGENT_UPDATE[os].where), markdownElement(`\`\`\`${CI_AGENT_UPDATE[os].tag}\n${CI_AGENT_UPDATE[os].line(u)}\n\`\`\``)]),
   );
 }
 

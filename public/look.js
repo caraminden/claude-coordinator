@@ -1,7 +1,7 @@
 // Citadel's look for its own pages (#1068, Josh picked "Rows that open" with the card take's colour): the parts a page
-// builds its first look from, beside settingsRow in settings.js. The rules for using them: .claude/rules/citadel-look.md;
+// builds its first look from, with settingsRow, the row that opens. The rules for using them: .claude/rules/citadel-look.md;
 // their styles: settings.css, "Citadel's look".
-import { api, h } from './base.js';
+import { api, h, icon } from './base.js';
 import { optimistic } from './ui/optimistic.js';
 import { waitsChip, waitsNext, yoursToGive } from './waits-on.js';
 /** @import { Child } from './base.js' */
@@ -52,6 +52,41 @@ export function meter(frac, words) {
 
 /** Little squares, `on` of `of` filled: slots in use, steps done. @param {number} on @param {number} of */
 export const pips = (on, of) => h('span', { class: 'pips', 'aria-hidden': 'true' }, ...Array.from({ length: of }, (_, i) => h('i', { class: i < on ? 'on' : null })));
+
+/** @type {Set<string>} */
+const openHelp = new Set();
+/**
+ * A "?" beside a setting that opens its longer explanation under it, for a click or a tap; `label` says what it explains.
+ * It stays open over a page's redraws by `key`.
+ * @param {string} key @param {string} label @param {...Child} body
+ */
+export const moreHelp = (key, label, ...body) =>
+  h('details', { class: 'more-help', open: openHelp.has(key), ontoggle: (/** @type {Event} */ e) => openHelp[/** @type {HTMLDetailsElement} */ (e.currentTarget).open ? 'add' : 'delete'](key) }, h('summary', { 'aria-label': label, title: label }, '?'), h('div', { class: 'more-help-body small' }, ...body));
+
+/**
+ * A row that opens (#995, Cara picked "Side menu, rows that open"): an icon tile in its own hue, a title, a one-line summary
+ * and a chevron; the body (help, field, Save) opens beneath it on a click. Returns the row and its summary line, which its page keeps up to date.
+ * @param {{ icon?: string, hue?: string | null, title: Child, summary?: Child, open?: boolean, key?: string | null, part?: string | null }} row
+ * @param {...Child} body
+ * @returns {[HTMLDetailsElement, HTMLSpanElement]}
+ */
+export function settingsRow({ icon: ic, hue, title, summary = '', open = false, key, part }, ...body) {
+  const sum = h('span', { class: 'settings-row-sum' }, summary);
+  // `key`: a page that redraws (the CI page, every few seconds) keeps a row open that a person opened (#1068).
+  // `part`: its name for "show me where" links (#1122, src/show-parts.ts).
+  const row = h(
+    'details',
+    { class: 'settings-row', 'data-hue': hue, 'data-part': part ?? null, open: key && openRows.has(key) ? openRows.get(key) : open, ontoggle: key ? (/** @type {Event} */ e) => openRows.set(key, /** @type {HTMLDetailsElement} */ (e.currentTarget).open) : null },
+    h('summary', {}, h('span', { class: 'settings-tile' }, icon(ic)), h('span', { class: 'settings-row-text' }, h('span', { class: 'settings-row-title' }, title), sum), h('span', { class: 'settings-row-chev' }, icon('forward'))),
+    h('div', { class: 'settings-row-body' }, ...body),
+  );
+  return [row, sum];
+}
+
+/** @type {Map<string, boolean>} */
+const openRows = new Map(); // a keyed row's open state, by key
+/** Have a keyed row open at its next draw, for a link to something inside it. @param {string} key */
+export const openSettingsRow = (key) => void openRows.set(key, true);
 
 const shownAll = new Set();
 

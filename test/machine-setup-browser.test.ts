@@ -42,7 +42,7 @@ after(async () => {
 
 const wait = (what: string, expression: string) => waitFor(page, what, expression);
 const shown = () => page.eval<string[]>('[...document.querySelectorAll("#machine-setup .machine-setup-way:not([hidden]) pre")].map((p) => p.textContent)');
-const card = (name: string) => `document.querySelector('.mcard[data-name=${JSON.stringify(name)}]')`;
+const card = (name: string) => `document.querySelector('.mrow[data-name=${JSON.stringify(name)}]')`;
 const machine = async (name: string) => (await srv.call('/api/machines')).data.find((m: { name: string }) => m.name === name);
 
 async function openMachines() {
@@ -50,14 +50,14 @@ async function openMachines() {
   await wait('the Machines page', '!!document.querySelector("#machine-list") && !!document.querySelector(".machine-connect-toggle, .machine-connect-first")');
 }
 
-/** Open a card's "Choose what it shares" and one role's row under it, where its schemes and ticks are. Returns that row. */
+/** Open a computer's row, and one role's part in it, where its schemes and ticks are. Returns that part. */
 async function choose(name: string, role: string) {
-  await wait(`${name}'s card`, `!!${card(name)}`);
-  const row = `${card(name)}.querySelector('.mcard-choose-row[data-role=${role}]')`;
-  await page.eval(`${card(name)}.querySelector('.mcard-choose') || ${card(name)}.querySelector('.mcard-tile.us button.link').click()`);
-  await wait(`${name}'s ${role} row`, `!!${row}`);
-  await page.eval(`${row}.querySelector('.mcard-choose-more') || ${row}.querySelector(':scope > button.link').click()`);
-  await wait(`${name}'s ${role} row to open`, `!!${row}?.querySelector('.mcard-choose-more')`);
+  await wait(`${name}'s row`, `!!${card(name)}`);
+  const row = `${card(name)}.querySelector('.mrole[data-role=${role}]')`;
+  await page.eval(`${card(name)}.hasAttribute('data-open') || ${card(name)}.querySelector('.mrow-head').click()`);
+  await wait(`${name}'s ${role} line`, `!!${row}`);
+  await page.eval(`${row}.querySelector('.mrole-more') || ${row}.querySelector('.limit-value').click()`);
+  await wait(`${name}'s ${role} line to open`, `!!${row}?.querySelector('.mrole-more')`);
   return row;
 }
 
@@ -74,7 +74,7 @@ test('Connect a computer is one 3-step modal with one line to paste, and there i
   await wait('the modal to close', '!document.querySelector("dialog.machine-wizard[open]")');
 });
 
-test('a machine lends what is ticked under Choose what it shares from what its agent found, with no new token', { skip }, async () => {
+test('a machine lends the tools and folders ticked from what its agent found, with no new token', { skip }, async () => {
   const { machine: made, token } = (await srv.call('/api/machines', { name: 'tick-box' })).data;
   await srv.call(`/api/machines/${made.id}`, { projects: [projectId] }, 'PATCH');
   mkdirSync(join(dir, 'vault'));
@@ -84,9 +84,10 @@ test('a machine lends what is ticked under Choose what it shares from what its a
   await until('the agent to report', async () => (await machine('tick-box')).found?.length);
   await openMachines();
   const row = await choose('tick-box', 'tools');
-  const boxes = `[...${row}.querySelectorAll('.machine-lends label.machine-lend-tick')]`;
+  // Its server is ticked under Tools and folders, its folder in the row's one Folders list (#2939).
+  const boxes = `[...${row}.querySelectorAll('.machine-lends label.machine-lend-tick'), ...${card('tick-box')}.querySelectorAll('.mfolders label.machine-lend-tick')]`;
   await wait('its ticks', `${boxes}.length === 2`);
-  assert.deepEqual(await page.eval<string[]>(`${boxes}.map((l) => l.textContent + ':' + l.querySelector('input').checked)`), ["godot-ai · from Claude Code's config:false", 'vault:false']);
+  assert.deepEqual(await page.eval<string[]>(`${boxes}.map((l) => l.textContent + ':' + l.querySelector('input').checked)`), ["godot-ai · from Claude Code's config:false", 'Minions in my schemes:false']);
   assert.doesNotMatch(await page.eval<string>('document.body.textContent'), /sk-secret-123/);
   const saved = ['(l) => l?.server === "godot-ai"', '(l) => !!l?.workspaces.includes("vault")'];
   for (const n of [0, 1]) {
@@ -122,7 +123,7 @@ test('a machine set up before ticks shows what it lends as set on that computer,
   assert.equal((await machine('old-box')).id, old.id, 'reinstalling kept the same machine');
 });
 
-test("Who gets it is a list of scheme chips on each role's row under Choose what it shares: a click adds or takes one at once, and it is saved (#438, Build 7 M3)", { skip }, async () => {
+test("Who gets it is a list of scheme chips on each role's line in the opened row: a click adds or takes one at once, and it is saved (#438, Build 7 M3)", { skip }, async () => {
   const other = (await srv.call('/api/projects', { name: 'Other scheme' })).data;
   const { machine } = (await srv.call('/api/machines', { name: 'chip-box' })).data;
   await openMachines();
@@ -131,8 +132,10 @@ test("Who gets it is a list of scheme chips on each role's row under Choose what
   const chip = (name: string) => `[...${tools}.querySelectorAll('.role-schemes .chip')].find((c) => c.textContent === ${JSON.stringify(name)})`;
   const saved = async () => (await srv.call(`/api/machines/${machine.id}/roles`)).data.roles.find((r: { role: string }) => r.role === 'tools').projects;
   const savedIs = (n: number) => `fetch('api/machines/${machine.id}/roles').then((r) => r.json()).then((d) => d.roles.find((r) => r.role === 'tools').projects.length === ${n})`;
-  // A new machine's Tools and folders is on, lent to no scheme yet: every scheme shows as a chip, none of them on.
-  assert.equal(await page.eval(`${tools}.querySelector('.mcard-tick input').checked`), true);
+  // A new machine's Tools and folders is on, lent to no scheme yet: its switch reads off, as it shares nothing (#2939), and
+  // every scheme shows as a chip, none of them on.
+  const shares = () => page.eval<string>(`${tools}.querySelector('.rules-switch').getAttribute('aria-checked')`);
+  assert.equal(await shares(), 'false');
   assert.deepEqual(await page.eval<string[]>(`[...${tools}.querySelectorAll('.role-schemes .chip')].map((c) => c.textContent)`), ['Other scheme', 'P'], "the schemes in the page's order");
   assert.deepEqual(await chips(), []);
   assert.deepEqual(await saved(), []);
@@ -141,6 +144,7 @@ test("Who gets it is a list of scheme chips on each role's row under Choose what
   // At once: read in the clicks' own task (a machines update already on its way can redraw from the server's word in between two calls).
   const both = await page.eval<string[]>(`(() => { ${chip('P')}.click(); ${chip('Other scheme')}.click(); return [...${tools}.querySelectorAll('.role-schemes .chip[aria-pressed=true]')].map((c) => c.textContent); })()`);
   assert.deepEqual(both, ['Other scheme', 'P'], 'at once');
+  assert.equal(await shares(), 'true');
   await wait('both to be saved', savedIs(2));
   // The first answer's broadcast can show the list without the second pick for a moment; it comes back with its own.
   await wait('both chips', `${tools}.querySelectorAll('.role-schemes .chip[aria-pressed=true]').length === 2`);
@@ -151,11 +155,11 @@ test("Who gets it is a list of scheme chips on each role's row under Choose what
   assert.deepEqual(await saved(), [other.id]);
 });
 
-test("its owner renames a computer under Details, so a VM's row can take its Hyper-V VM's name (Build 10 H6)", { skip }, async () => {
+test("its owner renames a computer under This computer, so a VM's row can take its Hyper-V VM's name (Build 10 H6)", { skip }, async () => {
   const { machine: m } = (await srv.call('/api/machines', { name: 'rename-box' })).data;
   await openMachines();
   await wait("rename-box's card", `!!${card('rename-box')}`);
-  await page.eval(`(() => { const d = ${card('rename-box')}.querySelector('.mcard-details'); d.open = true; d.dispatchEvent(new Event('toggle')); })()`);
+  await page.eval(`(() => { ${card('rename-box')}.querySelector('.mrow-head').click(); ${card('rename-box')}.querySelector('input.machine-rename').closest('details').open = true; })()`);
   await wait('its Name row', `!!${card('rename-box')}.querySelector('input.machine-rename')`);
   await page.eval(`(() => { const i = ${card('rename-box')}.querySelector('input.machine-rename'); i.value = 'Cara-Desktop'; i.nextElementSibling.click(); })()`);
   await wait('the new name at once', `!!${card('cara-desktop')}`);
@@ -180,7 +184,7 @@ test("a member who is no admin lends their own PC's CI runners to their scheme, 
     await wait('the Machines page', '!!document.querySelector("#machine-list")');
     // Her PC's CI runners are on, and lent to nothing until its owner picks (Build 7 M3).
     const ci = await choose('mira-pc', 'ci');
-    assert.equal(await page.eval(`${ci}.querySelector('.mcard-tick input').checked`), true);
+    assert.equal(await page.eval(`${ci}.querySelector('.rules-switch').getAttribute('aria-checked')`), 'false', 'it shares nothing yet');
     const chips = (sel = '') => page.eval<string[]>(`[...${ci}.querySelectorAll('.role-schemes .chip${sel}')].map((c) => c.textContent)`);
     assert.deepEqual(await chips('[aria-pressed=true]'), [], 'lent to nothing until its owner picks');
     assert.deepEqual(await chips(), ["Mira's"], 'only the schemes she is in');
@@ -223,7 +227,7 @@ test("a file server's env names are typed in its form, saved with the command, a
   assert.doesNotMatch(readFileSync(config, 'utf8'), /sk-secret/);
 });
 
-// Home's "Open its card" lands here (#2922): the card's top, with the PC's name, isn't left under the sticky title bar.
+// Home's "Open its card" lands here (#2922): the row's top, with the PC's name, isn't left under the sticky title bar.
 for (const [width, height] of [
   [1200, 900],
   [390, 844],
@@ -233,8 +237,8 @@ for (const [width, height] of [
     await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 800 });
     await page.send('Page.navigate', { url: 'about:blank' }); // so each width loads the link afresh
     await page.send('Page.navigate', { url: `${srv.base}/#/p/${projectId}/machines/pad-three` });
-    await wait('the page to scroll to its card', `scrollY > 50 && !!${card('pad-three')}`);
+    await wait('the page to scroll to its row', `scrollY > 50 && !!${card('pad-three')}`);
     const top = `(() => { const c = ${card('pad-three')}, b = c.getBoundingClientRect(); return c.contains(document.elementFromPoint(b.left + b.width / 2, b.top + 3)); })()`;
-    assert.equal(await page.eval(top), true, "nothing covers the card's top edge");
+    assert.equal(await page.eval(top), true, "nothing covers the row's top edge");
   });
 }

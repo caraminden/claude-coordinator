@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GUID, measuredWords, sharedFlip, splitShares, threadParts } from '../public/machine-card.js';
+import { GUID, sharedFlip } from '../public/machine-card.js';
 import { pickRoles } from '../public/machine-connect.js';
+import { measuredWords } from '../public/machine-lending.js';
 
-// The Machines page, take B (Build 10 H3, specs/one-kind-of-machine.md section 4): the For my schemes switch, the
-// thread split bar and the Connect wizard's role pick.
+// The Machines page's rows (#2939): the For my schemes switch, why a pool is held, and the Connect wizard's role pick.
 
 type Role = { role: string; on: boolean };
 const roles = (on: Record<string, boolean>): Role[] => Object.entries(on).map(([role, v]) => ({ role, on: v }));
@@ -24,43 +24,6 @@ test('For my schemes: a PC that can do nothing it could share has nothing to swi
     sharedFlip(roles({ ci: false }), () => false),
     { on: true, roles: [] },
   );
-});
-
-test('the split bar: schemes and me from their live shares, other for the rest of what is busy, free for what is idle', () => {
-  assert.deepEqual(threadParts({ total: 32, busy: 20, me: 6, us: 10, meOn: true, usOn: true }), [
-    { part: 'me', n: 6 },
-    { part: 'us', n: 10 },
-    { part: 'other', n: 4 },
-    { part: 'free', n: 12 },
-  ]);
-});
-
-test('the split bar: a side that is off takes no part, and its use counts as other, never as free', () => {
-  assert.deepEqual(threadParts({ total: 16, busy: 10, me: 8, us: 6, meOn: false, usOn: true }), [
-    { part: 'us', n: 6 },
-    { part: 'other', n: 4 },
-    { part: 'free', n: 6 },
-  ]);
-});
-
-test('the split bar: a side that is on with no live number is left out, never guessed: its use is other', () => {
-  // Turns on a PC whose turns don't run in WSL: no number for me, so what they use shows as busy, not as free.
-  assert.deepEqual(threadParts({ total: 32, busy: 12, me: null, us: 4, meOn: true, usOn: true }), [
-    { part: 'us', n: 4 },
-    { part: 'other', n: 8 },
-    { part: 'free', n: 20 },
-  ]);
-});
-
-test('the split bar: no thread count or no CPU sample, no bar; parts never add up past what is busy or the total', () => {
-  assert.deepEqual(threadParts({ total: null, busy: 8, me: 8, us: 4, meOn: true, usOn: true }), []);
-  assert.deepEqual(threadParts({ total: 32, busy: null, me: 8, us: 4, meOn: true, usOn: true }), []);
-  // WSL's share overlaps the runners inside it: schemes take theirs first, me gets what is left of busy.
-  assert.deepEqual(threadParts({ total: 8, busy: 8, me: 6, us: 6, meOn: true, usOn: true }), [
-    { part: 'me', n: 2 },
-    { part: 'us', n: 6 },
-  ]);
-  assert.deepEqual(threadParts({ total: 8, busy: 12, me: 0, us: 0, meOn: true, usOn: true }), [{ part: 'other', n: 8 }]);
 });
 
 test('Connect, what it is for: Both, Just me and My schemes pick their roles, less any this PC cannot do and the screen, off until its friend switches it on (F8)', () => {
@@ -129,16 +92,4 @@ test("a job kind's measured line says its memory beside its threads, only once a
   assert.equal(measuredWords(null), 'not measured yet');
   assert.equal(measuredWords({ threads: 13.2, runs: 5 }), 'measured 13.2 over 5 runs');
   assert.equal(measuredWords({ threads: 4.8, runs: 8, mem: { gb: 3.1, runs: 1 } }), 'measured 4.8 over 8 runs; 3.1 GB of memory over 1 run');
-});
-
-test("WSL's utility VM (the bare-GUID guest) is me in the split bar, not a scheme's VM, even with the screen role on", () => {
-  const guid = '8f0a1b2c-1111-2222-3333-444455556666';
-  const pc = { cpu: 50, cores: 16, runners: 5, wsl: null, vms: { [guid]: 30, 'test-box': 10 } } as never;
-  assert.deepEqual(splitShares(pc, true), { me: 30, us: 15 });
-  assert.deepEqual(splitShares(pc, false), { me: 30, us: 5 });
-  // WSL's own sample and the guest are one thing seen twice: me takes the larger, never the sum.
-  assert.deepEqual(splitShares({ cpu: 50, cores: 16, runners: 0, wsl: 40, vms: { [guid]: 30 } } as never, true), { me: 40, us: 0 });
-  // Nothing about WSL: no number for me, as before.
-  assert.deepEqual(splitShares({ cpu: 10, cores: 16, runners: 2, wsl: null, vms: {} } as never, true), { me: null, us: 2 });
-  assert.deepEqual(splitShares(null, true), { me: null, us: null });
 });

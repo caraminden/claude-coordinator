@@ -128,7 +128,7 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
   } else if (f.here && f.signedOut && f.rolesOn.includes('screen')) {
     out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: 'Windows restarted it and nobody has signed in since, so its Windows screen jobs wait. CI and builds still run. Sign in on that PC.' });
   }
-  if (f.diskLow && f.rolesOn.length) out.push({ kind: 'disk', title: `${f.name} is low on disk`, body: `It ${f.diskLow}. Free some space on that PC, or lower Citadel's disk cap on its card.` });
+  if (f.diskLow && f.rolesOn.length) out.push({ kind: 'disk', title: `${f.name} is low on disk`, body: `It ${f.diskLow}. Free some space on that PC, or lower Disk for everything Citadel keeps, under CI runners in its row.` });
   if (f.workerFull && f.rolesOn.includes('turns')) {
     const { used_gb, cap_gb, parts } = f.workerFull;
     const fills = parts
@@ -140,18 +140,18 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     out.push({
       kind: 'worker',
       title: `${f.name}: Minion turns is at its disk cap`,
-      body: `It uses ${used_gb} of ${cap_gb} GB, so no new turn starts there, and clearing what it can wasn't enough.${fills.length ? ` It holds ${fills.join(', ')}.` : ''} Raise Minion turns' disk cap on its card, or close minions you're done with that ran there.`,
+      body: `It uses ${used_gb} of ${cap_gb} GB, so no new turn starts there, and clearing what it can wasn't enough.${fills.length ? ` It holds ${fills.join(', ')}.` : ''} Press Raise on its row, or close minions you're done with that ran there.`,
     });
   }
   if (f.failed.length) {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
-    out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its card shows each step; press Test there once it's fixed.` });
+    out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its row shows each step; press Test there once it's fixed.` });
   }
-  if (f.images) out.push({ kind: 'images', title: `${f.name}: build images ${f.images}, press Set up`, body: `It doesn't have Citadel's ${f.images === 'changed' ? 'new ' : ''}build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} on its card.` });
+  if (f.images) out.push({ kind: 'images', title: `${f.name}: build images ${f.images}, press Set up`, body: `It doesn't have Citadel's ${f.images === 'changed' ? 'new ' : ''}build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} in its row.` });
   if (f.reconnects >= NOTICE.reconnects) {
     out.push({ kind: 'restarts', title: `${f.name}'s agent keeps restarting`, body: `It connected again ${f.reconnects} times in the last ${NOTICE.reconnectWindowMs / MIN} minutes. Check that PC's network, or restart it.` });
   }
-  if (f.copy) out.push({ kind: 'copies', title: `${f.name} has two copies of its agent`, body: `A second copy on ${f.copy.host || 'another PC'} uses the same token and is kept off. Keep one of them on its card.` });
+  if (f.copy) out.push({ kind: 'copies', title: `${f.name} has two copies of its agent`, body: `A second copy on ${f.copy.host || 'another PC'} uses the same token and is kept off. Keep one of them in its row.` });
   return out;
 }
 

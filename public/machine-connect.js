@@ -6,7 +6,8 @@
 /** @import { MachineJoin, MachineJoinLook, MachineReport, MachineRole, MachineRow } from './types.js' */
 import { account, api, h, view } from './base.js';
 import { toneChip } from './look.js';
-import { roleFields, SHARED_ROLES } from './machine-card.js';
+import { roleFields } from './machine-card.js';
+import { SHARED_ROLES } from './machine-health.js';
 import { cannot, changeRole, standing } from './machine-role-cards.js';
 import { lendLine, machineJoinPosix } from './machine-setup.js';
 import { adminFor, press, setupPart } from './role-setup-card.js';
@@ -381,7 +382,7 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
         { class: 'machine-wizard-use', role: 'group', 'aria-label': "What it's for" },
         USES.map((u) => h('button', { type: 'button', 'aria-pressed': String(st.use === u.v), onclick: () => ((st.use = u.v), draw()) }, h('b', {}, u.title), h('span', { class: 'muted small' }, u.line))),
       ),
-      h('p', { class: 'small muted' }, picks.length ? `Citadel picks the roles from what it found: ${picks.map((r) => r.name).join(', ')}. You can change each later on its card.` : 'It can’t do any of these roles, from what it found.'),
+      h('p', { class: 'small muted' }, picks.length ? `Citadel picks the roles from what it found: ${picks.map((r) => r.name).join(', ')}. You can change each later in its row.` : 'It can’t do any of these roles, from what it found.'),
       h('div', { class: 'row machine-wizard-go' }, h('span', { class: 'spacer' }), go),
     ];
   };
@@ -395,7 +396,7 @@ export function openConnectWizard({ redraw = () => {} } = {}) {
     return [
       lent
         ? h('p', { class: 'cui-notice machine-wizard-lent', 'data-tone': 'ok', role: 'status' }, h('strong', {}, 'Lent!'), ` ${m.name} is in the pool: its schemes' jobs can run there now.`)
-        : h('p', { class: 'small' }, `Setting up ${m.name}. Each role's steps show here as its PC does them; you can close this and follow them on its card.`),
+        : h('p', { class: 'small' }, `Setting up ${m.name}. Each role's steps show here as its PC does them; you can close this and follow them in its row.`),
       st.lend && !st.lend.done ? h('p', { class: 'cui-notice', 'data-tone': 'info' }, h('strong', {}, 'Waiting for the paste'), ': Set up starts once its admin step is done on that PC.') : '',
       lendSteps(st.lend),
       ...roles.map((r) => {

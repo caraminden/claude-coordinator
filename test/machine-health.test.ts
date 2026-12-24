@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { MachineRow } from '../public/types.d.ts';
+import { health } from '../public/machine-health.js';
+import { capMax, raiseTo } from '../public/machine-role-cards.js';
+
+// The one word a computer's closed row says, and the fix it carries (#2939).
+const role = (key: string, more: object = {}) => ({ role: key, name: key, on: true, projects: [1], caps: {}, runs: [], ...more });
+const worker = (more: object = {}) => ({ on: true, here: true, host: 'PC', seen: Date.now(), max: 3, signed_in: true, held: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, full: false, ...more });
+const pc = (more: object = {}) => ({ id: 1, name: 'pc', online: true, status: 'ok', reason: '', roles: [role('turns')], worker: worker(), ...more }) as object as MachineRow;
+const word = (m: MachineRow) => health(m, null).word;
+
+test('a computer nothing has connected from is New, one that went quiet is Away, one with everything off is Off', () => {
+  assert.equal(word(pc({ online: false, last_seen_at: null, worker: null })), 'New');
+  assert.equal(word(pc({ online: false, last_seen_at: Date.now() - 60_000, worker: null })), 'Away');
+  assert.equal(word(pc({ worker: { ...worker(), on: false }, roles: [role('turns', { on: false }), role('ci', { on: false })] })), 'Off');
+});
+
+test('a raise goes half as far again, never past what the drive has room for, and there is none with no room', () => {
+  assert.equal(raiseTo(80, 81, 1000), 130);
+  assert.equal(raiseTo(80, 81, 95), 95);
+  assert.equal(raiseTo(80, 81, 81), null);
+  // What is used now counts as room: raising to it moves nothing.
+  assert.equal(capMax(pc(), 'turns', 'disk_gb', 80, { free: 20, used: 81 }), 101);
+  // Never under the limit already set, whatever the drive says.
+  assert.equal(capMax(pc(), 'turns', 'disk_gb', 80, { free: 0, used: 10 }), 80);
+});
+
+test('a full disk offers the raise, needs its owner, and says Raising while the PC still holds the old limit', () => {
+  const full = worker({ full: true, disk_gb: 81 });
+  const h = health(pc({ worker: full }), null);
+  assert.equal(h.word, 'Disk full');
+  assert.equal(h.need, true);
+  assert.equal(h.act?.kind, 'raise');
+  assert.equal(word(pc({ worker: full, roles: [role('turns', { caps: { disk_gb: 130 } })] })), 'Raising');
+});
+
+test('signed in to Claude but not GitHub, a Ready computer still asks for its owner, with GitHub’s own line', () => {
+  const ready = { image: { state: 'ready', text: '' }, passed: true };
+  assert.equal(word(pc({ worker: worker({ ...ready, github: true }) })), 'Ready');
+  const h = health(pc({ worker: worker({ ...ready, github: false }) }), null);
+  assert.deepEqual([h.word, h.need, h.act?.verb], ['Needs sign-in', true, 'signin-github']);
+  // It still runs minions, so it counts as ready; and a worse trouble there is not hidden behind the sign-in.
+  assert.equal(h.up, true);
+  assert.equal(word(pc({ worker: worker({ ...ready, github: false }), signed_out: true })), 'Signed out');
+});

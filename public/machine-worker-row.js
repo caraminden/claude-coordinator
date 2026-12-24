@@ -1,22 +1,21 @@
-// A machine's Minion turns on its row of the Machines page (Build 7 T5): the switch, the one command that makes that PC a
-// worker, its caps, the owner's sign-ins there and the self-test. Citadel changes nothing on that PC: every change is a
-// command its owner runs.
+// A machine's Minion turns on the Machines page (Build 7 T5): the one command that makes that PC a worker, the owner's
+// sign-ins there, the self-test, what fills its disk, and what marked minions reach. Citadel changes nothing on that PC:
+// each of these is a command its owner runs. Its limits save from the page (machine-role-cards.js limitLines).
 import { account, ago, api, h, pacificStamp, view } from './base.js';
-import { statTiles, toneChip } from './look.js';
-import { raiseTurnsCap } from './machine-role-cards.js';
-import { machineSetupWorkerLinux, machineSetupWorkerWindows, WORKER_CAPS, WORKER_CHECKS, workerCapsCommand, workerCommand, WORKER_LIMITS } from './machine-setup.js';
+import { toneChip } from './look.js';
+import { machineSetupWorkerLinux, machineSetupWorkerWindows, WORKER_CHECKS, workerCommand } from './machine-setup.js';
 import { markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 import { failedLine, loadingLine } from './ui/state.js';
 
 /** @import { MachineCheckLine, MachineRow, MachineWorker, MachineWorkerCaps } from './types.js' */
 /** @typedef {() => void} Redraw */
-/** @typedef {{ link: { agent_url: string, token: string } | null, asking: boolean, error: string | null, os: string | null, caps: MachineWorkerCaps | null, capsOver?: string, typed?: Partial<MachineWorkerCaps>, open: Set<string>, folder: { name: string, path: string, write: boolean } }} Kept what the page holds for one row */
+/** @typedef {{ link: { agent_url: string, token: string } | null, asking: boolean, error: string | null, os: string | null, open: Set<string> }} Kept what the page holds for one row */
 
-/** What the page holds for a row between redraws, by machine id: its token and address, the picked OS, caps being typed, open blocks. @type {Map<number, Kept>} */
+/** What the page holds for a row between redraws, by machine id: its token and address, the picked OS, open blocks. @type {Map<number, Kept>} */
 const kept = new Map();
 /** @param {number} id @returns {Kept} */
-const keptFor = (id) => /** @type {Kept} */ (kept.get(id) ?? kept.set(id, { link: null, asking: false, error: null, os: null, caps: null, open: new Set(), folder: { name: '', path: '', write: false } }).get(id));
+const keptFor = (id) => /** @type {Kept} */ (kept.get(id) ?? kept.set(id, { link: null, asking: false, error: null, os: null, open: new Set() }).get(id));
 
 /** Its token was replaced: the command is made again with the new one. @param {number} id */
 export function forgetWorkerLink(id) {
@@ -52,26 +51,14 @@ export function workerState(m) {
   if (w.test && w.test.done && !w.test.ok) return { tone: 'danger', word: 'Self-test failed', why: `No turn starts there until it passes. ${w.test.why ?? 'The checks below say what is wrong.'}`, stopped: true };
   if (w.signed_in === null && w.signin_why) return { tone: 'warn', word: "Can't read its sign-ins", why: `${w.signin_why.replace(/\.$/, '')}. It tries again in a few minutes.` };
   if (w.signed_in === null) return { tone: 'info', word: 'Connecting', why: 'It is checking its sign-ins.' };
-  if (!(m.roles?.find((r) => r.role === 'turns')?.projects ?? m.projects).length) return { tone: 'warn', word: 'Lent to no scheme', why: 'Pick the schemes whose minions may run there on its Minion turns card.' };
-  if (!w.passed) return { tone: 'info', word: 'Not tested yet', why: mine(m) ? 'No turn starts there until its self-test passes: run it below.' : 'No turn starts there until its owner runs its self-test.' };
+  if (!(m.roles?.find((r) => r.role === 'turns')?.projects ?? m.projects).length) return { tone: 'warn', word: 'Lent to no scheme', why: 'Pick the schemes whose minions may run there.' };
+  if (!w.passed) return { tone: 'info', word: 'Not tested yet', why: mine(m) ? 'No turn starts there until its self-test passes. It takes about a minute.' : 'No turn starts there until its owner runs its self-test.' };
   // #2456: a scheme whose repo pins its tools in a mise.toml fails its checks without mise, so its turns go elsewhere.
   if (w.no_mise?.length) {
     const fix = w.image.state === 'own' ? 'To take them too, install mise in its image, at /usr/local/bin/mise (see mise.jdx.dev).' : "Nothing to install on this PC: mise has to go in Citadel's worker image.";
     return { tone: 'warn', word: 'Ready · no mise', why: `Its turns have no mise, so minions of ${w.no_mise.join(', ')}, whose repo pins its tools in a mise.toml, run on perigee or another PC instead. ${fix}` };
   }
   return { tone: 'ok', word: 'Ready', why: `Its owner's minions run there, up to ${heldCaps(m)?.workers ?? '?'} at once.` };
-}
-
-/** The worker is all that computer runs: no agent of Citadel's was ever connected from it. */
-/** @param {MachineRow} m */
-const only = (m) => !m.online && !m.last_seen_at && m.worker?.on;
-
-/** A row's reason with its Minion turns in it; they stand for it where the worker is all that computer runs. @param {MachineRow} m */
-export function workerReason(m) {
-  if (!m.worker?.on) return m.reason;
-  const { word } = workerState(m);
-  const turns = `Minion turns: ${word[0].toLowerCase()}${word.slice(1)}`;
-  return only(m) || word === m.reason || m.reason === 'Runs minion turns' ? turns : `${m.reason} · ${turns}`;
 }
 
 /** A change to the row's worker, shown at once, with its request behind. @param {MachineRow} m @param {Partial<MachineWorker>} fields @param {() => Promise<unknown>} send @param {string} label @param {Redraw} redraw */
@@ -87,24 +74,6 @@ function change(m, fields, send, label, redraw) {
     redraw();
   };
   optimistic({ key: `machine-worker:${m.id}`, sets: `machine-worker:${m.id}:${Object.keys(fields)}`, apply: () => set(fields), send, undo: () => set(was), label });
-}
-
-/** @param {MachineRow} m @param {Redraw} redraw */
-function workerSwitch(m, redraw) {
-  const { on } = /** @type {MachineWorker} */ (m.worker);
-  const why = on || mine(m) ? null : 'Only its owner can switch this on';
-  const flip = () => change(m, { on: !on }, () => api(`api/machines/${m.id}`, { method: 'PATCH', body: { worker: !on } }), `switch Minion turns ${on ? 'off' : 'on'} for ${m.name}`, redraw);
-  return h('button', {
-    type: 'button',
-    class: 'rules-switch',
-    role: 'switch',
-    id: `worker-switch-${m.id}`,
-    'aria-checked': String(on),
-    'aria-label': `Minion turns on ${m.name}`,
-    disabled: !!why,
-    title: why ?? (on ? 'Start no more minions there; the ones running finish' : "Let its owner's minions run there"),
-    onclick: flip,
-  });
 }
 
 /** @param {string} tag @param {string} command */
@@ -123,70 +92,9 @@ function folded(k, id, title, ...inside) {
   return el;
 }
 
-/** The caps being typed, until that PC's own change under them; else its own, or the starting ones. @param {MachineRow} m @param {Kept} k @returns {MachineWorkerCaps} */
-const capsFor = (m, k) => {
-  const own = /** @type {MachineWorker} */ (m.worker).caps;
-  if (!k.caps || k.capsOver !== JSON.stringify(own)) return own ?? WORKER_CAPS;
-  // A cap set on the page has no box here, so what was typed in it before goes back to that PC's own.
-  const page = m.roles?.find((r) => r.role === 'turns')?.caps ?? {};
-  const typed = Object.entries(k.caps).filter(([key]) => page[/** @type {keyof MachineWorkerCaps} */ (key)] == null);
-  return { ...(own ?? WORKER_CAPS), ...Object.fromEntries(typed) };
-};
-
-/** The caps typed for an install: each left blank is sized from that PC (#2250). @param {Kept} k @returns {Partial<MachineWorkerCaps>} */
-const typedCaps = (k) => k.typed ?? {};
-
-/** Four numbers its owner sets; the command below follows them as they are typed. `install`: blank means that PC's own size. @param {MachineRow} m @param {Kept} k @param {() => void} follow @param {boolean} [install] @param {Redraw} [redraw] */
-function capsInputs(m, k, follow, install = false, redraw = () => {}) {
-  const set = install ? typedCaps(k) : capsFor(m, k);
-  /** @param {keyof MachineWorkerCaps} key @param {string} label @param {string} unit */
-  const field = (key, label, unit) => {
-    // A cap set on the page wins over that PC's own, so a number typed here would do nothing (Cara, 2026-12-23).
-    const page = install ? null : m.roles?.find((r) => r.role === 'turns')?.caps[key];
-    if (page != null)
-      return h(
-        'div',
-        { class: 'worker-cap worker-cap-page', 'data-cap': key },
-        h('span', {}, label),
-        h('span', {}, `Set on this page: ${page}${unit ? ` ${unit}` : ''}`),
-        h('button', { type: 'button', class: 'link small', 'aria-label': `Change the ${label} cap set on this page`, onclick: () => raiseTurnsCap(m.id, key, redraw) }, 'Change it'),
-      );
-    const [min, max] = WORKER_LIMITS[key];
-    const input = /** @type {HTMLInputElement} */ (
-      h('input', {
-        type: 'text',
-        inputmode: 'numeric',
-        id: `worker-cap-${m.id}-${key}`,
-        value: String(set[key] ?? ''),
-        placeholder: install ? 'auto' : null,
-        maxlength: String(max).length,
-        title: `${min} to ${max}${unit ? ` ${unit}` : ''}${install ? '; blank: sized from that PC' : ''}`,
-        'aria-label': `${label}${unit ? ` (${unit})` : ''}`,
-      })
-    );
-    input.oninput = () => {
-      const n = /^[1-9]\d*$/.test(input.value.trim()) && Number(input.value) >= min && Number(input.value) <= max ? Number(input.value) : null;
-      const blank = install && !input.value.trim();
-      input.setAttribute('aria-invalid', String(n === null && !blank));
-      if (install && (blank || n !== null)) {
-        const { [key]: _, ...rest } = typedCaps(k);
-        k.typed = blank || n === null ? rest : { ...rest, [key]: n };
-        return follow();
-      }
-      // Half-typed, or out of bounds: the command keeps the last number that was neither.
-      if (n === null) return;
-      k.caps = { ...capsFor(m, k), [key]: n };
-      k.capsOver = JSON.stringify(/** @type {MachineWorker} */ (m.worker).caps);
-      follow();
-    };
-    return h('label', { class: 'worker-cap' }, h('span', {}, label), h('span', { class: 'worker-cap-box' }, input, unit ? h('i', {}, unit) : null));
-  };
-  return h('div', { class: 'worker-caps' }, field('workers', 'Minions at once', ''), field('threads', 'CPU threads', ''), field('memory_gb', 'Memory', 'GB'), field('disk_gb', 'Disk', 'GB'));
-}
-
 /** The install command with this PC's own values. Its token is asked for once, when the block is first seen. @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */
 function installBlock(m, k, redraw) {
-  if (!m.token_showable) return h('p', { class: 'cui-notice', 'data-tone': 'info' }, 'This machine was linked before Citadel kept tokens, so the command can\'t be filled in. Press "New token" below once; then it shows here. Whatever is connected with the old token has to be installed again.');
+  if (!m.token_showable) return h('p', { class: 'cui-notice', 'data-tone': 'info' }, 'This machine was linked before Citadel kept tokens, so the command can\'t be filled in. Press "New token" under This computer once; then it shows here. Whatever is connected with the old token has to be installed again.');
   if (k.error) return failedLine(`Couldn't get this machine's token: ${k.error}`, { retry: () => ((k.error = null), redraw()) });
   if (!k.link) {
     if (!k.asking) {
@@ -204,19 +112,14 @@ function installBlock(m, k, redraw) {
     return loadingLine('Filling in the command…');
   }
   const win = windows(m);
-  const box = h('div', { class: 'worker-command' });
-  const draw = () => {
-    box.replaceChildren(shell(win ? 'powershell' : 'bash', (win ? machineSetupWorkerWindows : machineSetupWorkerLinux)(/** @type {NonNullable<Kept['link']>} */ (k.link).agent_url, /** @type {NonNullable<Kept['link']>} */ (k.link).token, typedCaps(k))));
-  };
-  draw();
+  const box = h('div', { class: 'worker-command' }, shell(win ? 'powershell' : 'bash', (win ? machineSetupWorkerWindows : machineSetupWorkerLinux)(k.link.agent_url, k.link.token)));
   /** @param {string} os @param {string} label */
   const tab = (os, label) => h('button', { type: 'button', class: `chip${(os === 'windows') === win ? ' on' : ''}`, 'aria-pressed': String((os === 'windows') === win), onclick: () => ((k.os = os), redraw()) }, label);
   return h(
     'div',
     { class: 'worker-install' },
     /** @type {MachineWorker} */ (m.worker).host ? null : h('div', { class: 'row worker-os', role: 'group', 'aria-label': 'That PC runs' }, tab('windows', 'Windows'), tab('linux', 'Linux')),
-    capsInputs(m, k, draw, true),
-    h('p', { class: 'muted small' }, 'Left on auto, a cap is sized from that PC: about three quarters of its CPU threads and memory (the rest stays free for you and CI), and a minion per 3 of its threads, with 3 GB of memory for each.'),
+    h('p', { class: 'muted small' }, 'Its limits start sized to that PC: about three quarters of its CPU threads and memory. Change them under For me once it connects.'),
     h('p', { class: 'small' }, win ? 'On that PC, open PowerShell as yourself (not as administrator) and run:' : 'On that PC, open a terminal and run (it asks for your password):'),
     box,
     h(
@@ -228,18 +131,6 @@ function installBlock(m, k, redraw) {
       h('b', {}, "The command holds this machine's token: don't share or screenshot it."),
     ),
   );
-}
-
-/** Changing caps on a worker that is set up: the numbers, and the command that makes them so there. @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */
-function capsBlock(m, k, redraw) {
-  const box = h('div', { class: 'worker-command' });
-  const draw = () => {
-    const caps = capsFor(m, k);
-    const same = Object.keys(WORKER_CAPS).every((key) => caps[/** @type {keyof MachineWorkerCaps} */ (key)] === /** @type {MachineWorker} */ (m.worker).caps?.[/** @type {keyof MachineWorkerCaps} */ (key)]);
-    box.replaceChildren(same ? h('p', { class: 'muted small' }, 'These are its caps now. Change a number to get the command that sets it there.') : shell(/** @type {MachineWorker} */ (m.worker).wsl ? 'powershell' : 'bash', workerCapsCommand(/** @type {MachineWorker} */ (m.worker).wsl, caps)));
-  };
-  draw();
-  return h('div', {}, h('p', { class: 'muted small' }, 'Nothing is saved here: a new number makes a command for you to run on that PC.'), capsInputs(m, k, draw, false, redraw), box);
 }
 
 /** @param {MachineRow} m @param {Kept} k */
@@ -291,16 +182,19 @@ const MARK = { waiting: '○', running: '', ok: '✓', fail: '✕' };
 /** @type {Record<string, string>} */
 const STATE_WORD = { waiting: 'not run yet', running: 'running', ok: 'passed', fail: 'failed' };
 
+/** @type {MachineCheckLine[]} */
+const blank = Object.entries(WORKER_CHECKS).map(([key, name]) => ({ key, name, state: 'waiting', text: '' }));
+/** Start its self-test, shown running at once. @param {MachineRow} m @param {Redraw} redraw */
+export const runSelfTest = (m, redraw) => change(m, { test: { id: '', at: Date.now(), done: null, ok: false, why: null, lines: blank } }, () => api(`api/machines/${m.id}/self-test`, { method: 'POST' }), `run ${m.name}'s self-test`, redraw);
+
 /** @param {MachineRow} m @param {Redraw} redraw */
 function selfTest(m, redraw) {
   const w = /** @type {MachineWorker} */ (m.worker);
-  /** @type {MachineCheckLine[]} */
-  const blank = Object.entries(WORKER_CHECKS).map(([key, name]) => ({ key, name, state: 'waiting', text: '' }));
   const test = w.test;
   const running = !!test && !test.done;
   const building = w.image?.state === 'building';
   const why = !w.here ? "Its worker isn't connected" : building ? 'Once its image is built' : running ? 'Running now' : null;
-  const run = () => change(m, { test: { id: '', at: Date.now(), done: null, ok: false, why: null, lines: blank } }, () => api(`api/machines/${m.id}/self-test`, { method: 'POST' }), `run ${m.name}'s self-test`, redraw);
+  const run = () => runSelfTest(m, redraw);
   const lines = test?.lines ?? blank;
   const passed = lines.filter((l) => l.state === 'ok').length;
   return h(
@@ -337,65 +231,27 @@ function selfTest(m, redraw) {
 const quoted = (win, text) => (win ? `'${text.replaceAll("'", "''")}'` : `'${text.replaceAll("'", "'\\''")}'`);
 const FOLDER_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
-/** The folders its owner lets marked minions use, from the worker's own config there, and the command that changes them. @param {MachineRow} m @param {Kept} k */
-function hostFolders(m, k) {
-  const w = /** @type {MachineWorker} */ (m.worker);
-  const win = w.wsl;
-  const tag = win ? 'powershell' : 'bash';
-  const list = w.folders ?? [];
-  const ask = k.folder;
-  const box = h('div', { class: 'worker-command' });
-  const draw = () => {
-    const name = ask.name.trim();
-    const path = ask.path.trim();
-    box.replaceChildren(FOLDER_NAME.test(name) && path ? shell(tag, workerCommand(win, `folder add ${name} ${quoted(win, path)}${ask.write ? ' --write' : ''}`)) : h('p', { class: 'muted small' }, "Type a short name (a-z, 0-9, - and _) and the folder's full path to get the command that adds it."));
-  };
-  /** @param {'name' | 'path'} key @param {string} label @param {string} place */
-  const field = (key, label, place) => {
-    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', value: ask[key], placeholder: place, 'aria-label': label, spellcheck: 'false', autocomplete: 'off' }));
-    input.oninput = () => {
-      ask[key] = input.value;
-      if (key === 'name') input.setAttribute('aria-invalid', String(!!input.value.trim() && !FOLDER_NAME.test(input.value.trim())));
-      draw();
-    };
-    return h('label', { class: 'worker-cap' }, h('span', {}, label), input);
-  };
-  const write = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: ask.write }));
-  write.onchange = () => {
-    ask.write = write.checked;
-    draw();
-  };
-  draw();
-  return h(
-    'section',
-    { class: 'worker-part' },
-    h('div', { class: 'worker-part-head' }, h('h4', {}, 'Folders minions may use')),
-    h('p', { class: 'muted small' }, `Only a minion marked to run on ${m.name}, on its owner's turn, sees these, at /host/<name>. Every other turn there sees none.`),
-    w.folders === null
-      ? h('p', { class: 'muted small' }, 'Shown once that PC is back.')
-      : list.length
-        ? h('ul', { class: 'worker-reach' }, ...list.map((f) => h('li', {}, h('code', {}, `/host/${f.name}`), h('span', { class: 'worker-reach-path' }, f.path), toneChip(f.write ? 'warn' : 'neutral', f.write ? 'read-write' : 'read-only'), f.ready ? null : toneChip('warn', 'not mounted'))))
-        : h('p', { class: 'muted small' }, 'None yet.'),
-    ...(w.folder_problems ?? []).map((p) => h('p', { class: 'cui-notice', 'data-tone': 'danger' }, p)),
-    h('p', { class: 'small worker-reach-warn' }, h('b', {}, "Citadel can't roll these folders back."), ' What a minion changes or deletes there stays changed. Keep a backup of anything in them you care about, and give write access only where you need it.'),
-    mine(m)
-      ? folded(
-          k,
-          'folders',
-          'Add or remove a folder',
-          h(
-            'div',
-            { class: 'worker-install' },
-            h('div', { class: 'worker-caps worker-folder-ask' }, field('name', 'Name', 'docs'), field('path', 'Path on that PC', win ? 'C:\\Users\\you\\Documents' : '/home/you/docs')),
-            h('label', { class: 'small worker-folder-write' }, write, 'Minions may write there (read-only otherwise)'),
-            h('p', { class: 'small' }, `In ${win ? 'PowerShell' : 'a terminal'} on that PC:`),
-            box,
-            ...list.map((f) => h('div', { class: 'worker-sign' }, h('p', { class: 'small' }, `To remove ${f.name}:`), shell(tag, workerCommand(win, `folder remove ${f.name}`)))),
-          ),
-        )
-      : null,
-  );
+/** A name for a folder from its path, as `folder add` takes it: C:\\Users\\you\\My Docs is my-docs. @param {string} path */
+export const folderName = (path) =>
+  (
+    path
+      .trim()
+      .split(/[\\/]+/)
+      .filter(Boolean)
+      .at(-1) ?? ''
+  )
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[-_]+|-+$/g, '')
+    .slice(0, 40);
+
+/** The command its owner runs there to let only marked minions use a folder, or to take it out; null while the name or path isn't whole. @param {MachineRow} m @param {{ name: string, path: string, write: boolean }} ask */
+export function markedFolderCommand(m, { name, path, write }) {
+  const win = !!m.worker?.wsl;
+  return FOLDER_NAME.test(name) && path.trim() ? shell(win ? 'powershell' : 'bash', workerCommand(win, `folder add ${name} ${quoted(win, path.trim())}${write ? ' --write' : ''}`)) : null;
 }
+/** @param {MachineRow} m @param {string} name */
+export const markedFolderRemove = (m, name) => shell(m.worker?.wsl ? 'powershell' : 'bash', workerCommand(!!m.worker?.wsl, `folder remove ${name}`));
 
 const PROGRAMS_EXAMPLE = `"programs": {
   "notepad": {
@@ -405,8 +261,9 @@ const PROGRAMS_EXAMPLE = `"programs": {
   }
 }`;
 
-/** The programs its owner lets marked minions start (run_on_host), from that PC's agent config, and how to change them. @param {MachineRow} m @param {Kept} k */
-function hostPrograms(m, k) {
+/** The programs its owner lets marked minions start (run_on_host), from that PC's agent config, and how to change them. @param {MachineRow} m */
+export function hostPrograms(m) {
+  const k = keptFor(m.id);
   const list = m.programs;
   return h(
     'section',
@@ -419,7 +276,7 @@ function hostPrograms(m, k) {
         : h('p', { class: 'muted small' }, 'None yet.'),
     // Edited in the card's Details with an agent that can (#2475); by hand in the file with one from before.
     mine(m) && list && m.tasks_here === true
-      ? h('p', { class: 'muted small' }, 'Add, change or take one out under Details on this card: its agent writes the file.')
+      ? h('p', { class: 'muted small' }, 'Add, change or take one out below: its agent writes the file.')
       : mine(m) && list
         ? folded(
             k,
@@ -450,61 +307,64 @@ export function heldCaps(m) {
   return /** @type {Record<keyof MachineWorkerCaps, number | null>} */ (Object.fromEntries(keys.map((k) => [k, page[k] ?? own?.[k] ?? null])));
 }
 
-/** What fills the worker's disk, as a bar up to its cap and in words (#2924); null when it hasn't said. @param {MachineWorker} w @param {number | null} cap */
-function diskBar(w, cap) {
+/** What fills the worker's disk, as a bar up to its limit, its parts under it on a tap (#2924); null when it hasn't said. @param {MachineRow} m */
+export function diskBar(m) {
+  const w = m.worker;
+  if (!w?.disk_gb) return null;
   const p = w.disk_parts;
-  if (!p || !w.disk_gb) return null;
-  const all = /** @type {[string, string, number][]} */ ([
-    ['minions', 'minion files', p.minions],
-    ['images', 'images', p.images],
-    ['caches', 'build caches', p.caches],
-    ['other', 'other', p.other],
-  ]).filter(([, , gb]) => gb >= 0.1);
-  const of = Math.max(cap ?? 0, w.disk_gb);
-  const words = all.map(([, word, gb]) => `${word} ${gb} GB`).join(', ');
+  /** @type {[string, string, number][]} */
+  const all = p
+    ? [
+        ['minions', 'minion files', p.minions],
+        ['images', 'images', p.images],
+        ['caches', 'build caches', p.caches],
+        ['other', 'other', p.other],
+      ]
+    : [['minions', 'used', w.disk_gb]];
+  const parts = all.filter(([, , gb]) => gb >= 0.1);
+  const of = Math.max(heldCaps(m)?.disk_gb ?? 0, w.disk_gb);
   const bar = h(
-    'div',
-    { class: 'mcard-split', role: 'img', 'aria-label': `What fills its disk: ${words}` },
-    ...all.map(([part, , gb]) => {
-      const el = h('div', { class: `disk-${part}` });
+    'span',
+    { class: 'disk-bar', 'aria-hidden': 'true' },
+    ...parts.map(([part, , gb]) => {
+      const el = h('i', { class: `disk-${part}` });
       el.style.setProperty('flex-basis', `${(gb / of) * 100}%`);
       return el;
     }),
   );
-  return h('div', { class: 'mcard-split-wrap worker-disk' }, h('b', { class: 'small' }, 'What fills its disk'), bar, h('div', { class: 'worker-disk-key small' }, ...all.map(([part, word, gb]) => h('span', {}, h('i', { class: `disk-${part}`, 'aria-hidden': 'true' }), `${word} ${gb} GB`))));
-}
-
-/** The Minion turns part of an opened row; inside its role card (`bare`), without its own switch and border. @param {MachineRow} m @param {Redraw} redraw @param {{ bare?: boolean }} [opts] */
-export function workerSection(m, redraw, { bare = false } = {}) {
-  const w = /** @type {MachineWorker} */ (m.worker);
+  const used = `${Math.round(w.disk_gb)} GB used`;
+  if (!p) return h('div', { class: 'disk-fill' }, bar, h('span', { class: 'muted small' }, used));
   const k = keptFor(m.id);
-  const st = workerState(m);
-  const head = h('div', { class: 'worker-head' }, workerSwitch(m, redraw), h('div', { class: 'worker-head-text' }, h('span', { class: 'worker-head-line' }, h('b', {}, 'Minion turns'), w.on ? toneChip(st.tone, st.word) : null), h('span', { class: 'muted small' }, st.why)));
-  if (!w.on) return bare ? h('div', { class: 'worker worker-bare' }) : h('div', { class: 'worker', 'data-tone': 'neutral' }, head);
-  const owner = mine(m);
-  const caps = heldCaps(m);
-  return h(
-    'div',
-    { class: `worker${bare ? ' worker-bare' : ''}`, 'data-tone': st.tone },
-    // On the card, the tile above has said why a stopped one stopped.
-    bare ? (st.stopped ? null : h('span', { class: 'muted small' }, st.why)) : head,
-    w.here && caps && w.caps
-      ? statTiles([caps.workers, 'minions at once', 'running'], [caps.threads, 'CPU threads', 'running'], [`${caps.memory_gb} GB`, 'memory', 'running'], [`${w.disk_gb === null ? caps.disk_gb : Math.round(w.disk_gb)} GB`, w.disk_gb === null ? 'disk' : `disk of ${caps.disk_gb}`, w.full ? 'waiting' : 'running'])
-      : null,
-    diskBar(w, caps?.disk_gb ?? null),
-    owner ? null : h('p', { class: 'muted small' }, 'Its owner sets it up, signs in and sets its caps.'),
-    owner && !w.host ? h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, k, redraw)) : null,
-    owner && w.here ? signIns(m, k) : null,
-    w.host ? hostFolders(m, k) : null,
-    w.host && w.wsl ? hostPrograms(m, k) : null,
-    w.host ? selfTest(m, redraw) : null,
-    owner && w.host ? folded(k, 'caps', bare ? "Change that PC's own caps (used where the page leaves one blank)" : 'Change its caps', capsBlock(m, k, redraw)) : null,
-    // Closed until asked for: its command shows the token, and fetches it only then.
-    owner && w.host ? again(m, k, redraw) : null,
+  const el = h(
+    'details',
+    { class: 'disk-fill', open: k.open.has('disk') },
+    h('summary', { title: parts.map(([, word, gb]) => `${word} ${gb} GB`).join(', ') }, bar, h('span', { class: 'muted small' }, `${used} · `, h('span', { class: 'disk-what' }, "What's in it"))),
+    h('div', { class: 'disk-key small' }, ...parts.map(([part, word, gb]) => h('span', {}, h('i', { class: `disk-${part}`, 'aria-hidden': 'true' }), `${word} ${gb} GB`))),
   );
+  el.addEventListener('toggle', () => k.open[el.open ? 'add' : 'delete']('disk'));
+  return el;
 }
 
-/** Its owner's sign-ins there on their own (take B's For me tile, Build 10 H3): the same steps as in its section. @param {MachineRow} m */
+/** The one command that makes a PC its owner's minions can run on. @param {MachineRow} m @param {Redraw} redraw */
+export const installPart = (m, redraw) => h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, keptFor(m.id), redraw));
+
+/** What is set up once there: the sign-ins, the self-test and the install command again. @param {MachineRow} m @param {Redraw} redraw */
+export function workerSetup(m, redraw) {
+  const w = m.worker;
+  if (!w?.on || !w.host) return null;
+  // Its command shows the token, and fetches it only once opened.
+  return [mine(m) && w.here ? signIns(m, keptFor(m.id)) : null, selfTest(m, redraw), mine(m) ? again(m, keptFor(m.id), redraw) : null];
+}
+
+/** The line that signs in the first Claude account missing there, or the one `verb` names (GitHub's). @param {MachineRow} m @param {string} [verb] */
+export function signInCommand(m, verb) {
+  if (verb) return workerCommand(!!m.worker?.wsl, verb);
+  const list = m.worker?.accounts ?? [];
+  const out = list.find((a) => a.there !== 'in');
+  return workerCommand(!!m.worker?.wsl, out && (list.length > 1 || out.there === 'other') ? `signin ${out.n}` : 'signin');
+}
+
+/** Its owner's sign-ins there on their own: the steps under a row that needs one. @param {MachineRow} m */
 export const signInPart = (m) => signIns(m, keptFor(m.id));
 
 /** The install command again, for an update or a new token, once the block is opened. @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */

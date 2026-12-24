@@ -2,7 +2,7 @@
 // jobs and hours run there, which are facts, and the waiting and paid GitHub minutes it saved, which are the nightly
 // replay's estimates (src/pc-meter.ts), with a bar a day and how close the replay came to the real waits.
 import { h, pacificWeekday as weekday, pacificWeekdayClock as since } from './base.js';
-import { emptyCard, statTiles } from './look.js';
+import { emptyCard, moreHelp, statTiles } from './look.js';
 
 /** @import { MachineMeter } from './machine-types.js' */
 
@@ -40,24 +40,26 @@ export function meterPart(m) {
   return h(
     'div',
     { class: 'mmeter' },
-    h('b', {}, 'What it adds this week'),
+    h(
+      'div',
+      { class: 'mmeter-head' },
+      h('b', {}, 'What it adds this week'),
+      moreHelp(
+        'mmeter',
+        'How “saved” is worked out',
+        h(
+          'p',
+          { class: 'muted' },
+          `${m.perigeeHoursSaved ? `This week it also saved perigee about ${hrs(Math.max(0, m.perigeeHoursSaved))}. ` : ''}Each night Citadel replays the day’s CI jobs through the pool’s own placing, with every PC’s real online hours and spare room, once with this PC and once without it. A job no machine could take for 10 minutes goes where the pool would have sent it: GitHub’s runners, perigee, or on waiting. “Saved” is the difference over every scheme’s jobs, not only this PC’s. It is an estimate: run lengths come from the real week, when this PC was helping, so it reads a little low. Minion turns on PCs aren’t counted yet. A day where the replay of the real pool came more than 30% off the real waits is grey: read it as rough.`,
+        ),
+      ),
+    ),
     statTiles(
-      [String(m.jobs), `job${m.jobs === 1 ? '' : 's'} run`, 'running'],
-      [hrs(m.jobHours), 'of work run', 'running'],
+      [String(m.jobs), `job${m.jobs === 1 ? '' : 's'}, ${hrs(m.jobHours)} of work`, 'running'],
       [m.waitSavedHours === null ? '–' : estimated(saved(m.waitSavedHours, hrs)), 'waiting saved', 'done'],
       [m.paidMinutesSaved === null ? '–' : estimated(saved(m.paidMinutesSaved, (n) => String(Math.round(n)))), 'paid GitHub minutes saved', 'done'],
     ),
     bars(m.days),
     h('div', { class: 'mmeter-line' }, [m.share === null ? null : `${Math.round(m.share * 100)}% of the pool’s work`, m.gap === null ? 'savings show after tonight’s replay' : `replay within ${Math.round(m.gap * 100)}% of real waits`, rough ? 'grey days: replay rough' : null].filter(Boolean).join(' · ')),
-    h(
-      'details',
-      { class: 'mmeter-how small' },
-      h('summary', {}, 'How “saved” is worked out'),
-      h(
-        'p',
-        { class: 'muted' },
-        `${m.perigeeHoursSaved ? `This week it also saved perigee about ${hrs(Math.max(0, m.perigeeHoursSaved))}. ` : ''}Each night Citadel replays the day’s CI jobs through the pool’s own placing, with every PC’s real online hours and spare room, once with this PC and once without it. A job no machine could take for 10 minutes goes where the pool would have sent it: GitHub’s runners, perigee, or on waiting. “Saved” is the difference over every scheme’s jobs, not only this PC’s. It is an estimate: run lengths come from the real week, when this PC was helping, so it reads a little low. Minion turns on PCs aren’t counted yet. A day where the replay of the real pool came more than 30% off the real waits is grey: read it as rough.`,
-      ),
-    ),
   );
 }

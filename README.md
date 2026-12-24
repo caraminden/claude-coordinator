@@ -137,7 +137,7 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   A workspace its owner keeps on a branch (an Obsidian vault with Obsidian Git) sets
   `"git_sync": false`: `git_sync` refuses there, `workspaces` and the Machines page say it's off,
   and an agent whose workspaces all have it off doesn't offer the tool.
-  A folder is added (#2373), and its tasks, read folders, `git_sync` and the `screenshots` switch are edited (#2468), from its card on the Machines page: the agent writes only that entry of the file, keeps the rest byte for byte with a `.bak` beside it, and refuses a file it can't splice safely, naming the line to write by hand. Task hints, `screen`, servers and the jobs block stay hand edits in that file.
+  A folder is added (#2373), and its tasks, read folders, `git_sync` and the `screenshots` switch are edited (#2468), from its row on the Machines page: the agent writes only that entry of the file, keeps the rest byte for byte with a `.bak` beside it, and refuses a file it can't splice safely, naming the line to write by hand. Task hints, `screen`, servers and the jobs block stay hand edits in that file.
   A CI runner host (`tools/ci-runner/`) is added from its own button under the list, with
   its own install line.
   The agent re-reads the file when it changes. Builds still run whatever the repo's project
@@ -231,9 +231,12 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `public/machine-sync.mjs` | The same, the part both sides share and the program a machine runs: worktree snapshots as git commits, packs, and folders by file list |
 | `public/machine-worker.mjs` | The agent's worker: starts placed turns in a container on that computer, syncs their folders, forwards their tools' calls home; `--self-test` checks the container |
 | `public/worker-agent.mjs` | A worker's own program on its owner's PC (Build 7): keeps its image current, holds the owner's caps, says which sign-ins are there, runs the self-test |
-| `public/machine-card.js` | A computer's card on the Machines page (Build 10, take B): the For me and For my schemes switches, Choose what it shares, the thread split bar from live numbers, and the line of others' computers lent to your schemes |
-| `public/machine-agent-copies.js` | A computer's card: "Needs you to sign in" while the copy Windows started at boot holds it, and two copies on one token side by side with Keep this one (#2416) |
-| `public/machine-role-cards.js`, `src/machine-pause.ts` | A machine's role parts the cards use (switching a role, its state, scheme chips, caps, the order line), and Pause all with its one click back |
+| `public/machine-card.js` | A computer's row on the Machines page (#2939): how it is in a word, its one fix button, and what it opens to (For me, For my schemes, Folders, then When it lends, Its work and This computer), and the rows of others' computers lent to your schemes |
+| `public/machine-health.js` | How a computer is, in one toned word and one line, and the one thing that fixes it (Raise, Sign in, Update, Resume), for its row |
+| `public/machine-lending.js` | When it lends and Its work in a computer's opened row: Pause, lending hours, battery, metered and upload limits, and what CI uses there |
+| `public/machine-folders.js` | Folders minions may use, in a computer's opened row: one list and one Add that asks who uses the folder |
+| `public/machine-agent-copies.js` | A computer's row: "Needs you to sign in" while the copy Windows started at boot holds it, and two copies on one token side by side with Keep this one (#2416) |
+| `public/machine-role-cards.js`, `src/machine-pause.ts` | A machine's role parts its row uses (switching a role, its state, scheme chips, limits that save from the page, the order line), and Pause all with its one click back |
 | `src/machine-notices.ts` | Telling a machine's owner when their PC needs them (friends' PCs F2): away, a sign-in, low disk, a failed daily check, build images a ship changed, an agent that keeps restarting or two copies on one token, by push and a line in Home's strip, once per spell and held overnight; and each switched-on role's daily check |
 | `src/machine-fit.ts` | Can this machine take this job now (#2515): the one reason (being removed, offline for the agent the kind needs, the owner's Pause and manners for CI and builds, the jobs' Pause for GPU jobs) every placer reads, and what fills the scheduler's `Place.off` |
 | `src/box-jobs.ts` | The jobs minions started with a PC's workspace tools and whose they are (#2856): reading one's result books no screen or thread, and after a restart a minion's Windows tools go back to the PC that has it |

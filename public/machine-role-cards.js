@@ -3,11 +3,11 @@
 // caps and fill order; and Pause all. Switching a role on lends it to every scheme its owner is
 // in (the server's doing, "Every scheme you're in"); off drains. Only its owner or an admin changes anything, and caps
 // on a person's own machine only its owner. Every click shows at once, with its request behind (ui/optimistic.js).
-import { account, api, h, view } from './base.js';
+import { account, api, h, icon, view } from './base.js';
 import { WORKER_CAPS, WORKER_LIMITS, workerSize } from './machine-setup.js';
 import { removing } from './machine-remove.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
-import { toneChip } from './look.js';
+import { schemeHue, toneChip } from './look.js';
 import { lastRun } from './role-setup.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -15,26 +15,27 @@ import { toast } from './ui/status.js';
 /** @import { MachineRole, MachineRoleCaps, MachineRoleKey, MachineRow } from './types.js' */
 /** @typedef {() => void} Redraw */
 
-// The caps each role's card edits (spec section 7). CI's is the owner's limit: the most CPU threads its jobs there may take (the runner pool's room).
-/** @type {Record<string, [keyof MachineRoleCaps, string, string][]>} */
+// Each role's limits (spec section 7), a line each: its name, its unit, and what an empty one means. CI's threads are the
+// owner's limit: the most its jobs there may take (the runner pool's room).
+/** @type {Record<string, [keyof MachineRoleCaps, string, string, string][]>} */
 const CAPS = {
   turns: [
-    ['workers', 'Minions at once', ''],
-    ['threads', 'CPU threads', ''],
-    ['memory_gb', 'Memory', 'GB'],
-    ['disk_gb', 'Disk', 'GB'],
+    ['workers', 'Minions at once', '', 'Its own'],
+    ['threads', 'CPU threads', '', 'Its own'],
+    ['memory_gb', 'Memory', 'GB', 'Its own'],
+    ['disk_gb', 'Disk for my minions', 'GB', 'Its own'],
   ],
   // Disk: everything Citadel keeps on the PC (friends' PCs F3); left empty, src/runner-pool.ts DISK's default, sized from what its pools and worker need (#2528).
-  // Keep for me (#2544): threads CI never plans into, both of its lines lower by that many; a test-box VM has none (#2362).
+  // Kept free (#2544): threads CI never plans into, both of its lines lower by that many; a test-box VM has none (#2362).
   ci: [
-    ['threads', 'CPU threads', ''],
-    ['disk_gb', 'Disk, all of Citadel', 'GB'],
-    ['keep_threads', 'Keep for me', 'threads'],
+    ['threads', 'CPU threads for CI', '', 'All'],
+    ['disk_gb', 'Disk for everything Citadel keeps', 'GB', 'Automatic'],
+    ['keep_threads', 'Threads kept free for me', '', 'None'],
   ],
   // The most CPU threads a build there may take (H2 sizes each build job to fit under it).
-  builds: [['threads', 'CPU threads', '']],
+  builds: [['threads', 'CPU threads for a build', '', 'All']],
 };
-/** Bounds of each cap on the page; workers may be 0 (none at once). */
+/** Bounds of each limit on the page; workers may be 0 (none at once). */
 /** @type {Record<string, number[]>} */
 const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]], keep_threads: [0, WORKER_LIMITS.threads[1]] };
 
@@ -60,27 +61,13 @@ const failedRun = (r) => {
   return !!run && run.ok === false && !run.interrupted;
 };
 
-/** Which machines have their caps editor open, and what is typed there, over redraws. @type {Map<string, Record<string, string>>} */
-const editing = new Map();
-/** What an empty field holds now, shown as its placeholder, by the editor's key (the CI disk cap's default, #2528). @type {Map<string, Record<string, string>>} */
-const capHints = new Map();
-/**
- * Open a role's caps editor on its card, as its "change" does (the CI card's "Raise the cap", #2528), with `hints` as the empty fields' placeholders.
- * @param {number} machineId @param {string} role @param {Record<string, string>} [hints]
- */
-export function editCaps(machineId, role, hints = {}) {
-  editing.set(`${machineId}:${role}`, {});
-  capHints.set(`${machineId}:${role}`, hints);
-}
-
-/** Open Minion turns' caps editor, the one that saves, at one field (#2924). Its part of the card is open already. @param {number} machineId @param {string} field @param {Redraw} redraw */
-export function raiseTurnsCap(machineId, field, redraw) {
-  if (!editing.has(`${machineId}:turns`)) editCaps(machineId, 'turns');
-  redraw();
-  const input = /** @type {HTMLInputElement | null} */ (document.getElementById(`role-cap-${machineId}-turns-${field}`));
-  input?.scrollIntoView({ block: 'center' });
-  // Selected, so typing a number replaces the one there.
-  input?.select();
+/** The one limit being changed, and what is typed there, over redraws. @type {{ id: string, typed: string | null } | null} */
+let editing = null;
+/** @param {MachineRow} m @param {string} role @param {string} key */
+const capId = (m, role, key) => `role-cap-${m.id}-${role}-${key}`;
+/** Open one limit's box, as a click on its number does. @param {MachineRow} m @param {string} role @param {string} key */
+export function editCap(m, role, key) {
+  editing = { id: capId(m, role, key), typed: null };
 }
 
 /**
@@ -258,6 +245,7 @@ export function schemeChips(m, r, redraw) {
       {
         type: 'button',
         class: `chip${on ? ' on' : ''}${none ? ' no-folder' : ''}`,
+        'data-cat': schemeHue(schemeName(id)),
         'aria-pressed': String(on),
         disabled: !can,
         title: (can ? (on ? `Take ${r.name} on ${m.name} from ${schemeName(id)}: nothing new starts there for it` : `Lend ${r.name} on ${m.name} to ${schemeName(id)}`) : 'Only its owner or an admin changes this') + none,
@@ -292,21 +280,150 @@ export function noFolderLine(m, r) {
 /** Of a screen role's schemes, those with no folder on the PC (none while offline). @param {MachineRow} m @param {MachineRole} r @returns {number[]} */
 const noFolderIds = (m, r) => (r.role === 'screen' ? (m.no_folder ?? []).filter((id) => r.projects.includes(id)) : []);
 
-/** A role's caps: the numbers it holds, and "change" for whoever sets them. @param {MachineRow} m @param {MachineRole} r @param {Redraw} redraw */
-export function capsLine(m, r, redraw) {
-  const key = `${m.id}:${r.role}`;
-  let words;
-  if (r.role === 'ci') {
-    const keep = m.vm_of == null ? (r.caps.keep_threads ?? 0) : 0;
-    const kept = `${keep} kept for ${setsCaps(m) ? 'you' : 'its owner'}`;
-    words = r.caps.threads != null ? `CI jobs take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}${keep ? ` · ${kept}` : ''}` : keep ? `CI jobs may take every CPU thread there but the ${kept}` : 'CI jobs may take every CPU thread there';
-  } else if (r.role === 'builds') words = r.caps.threads != null ? `builds take up to ${r.caps.threads} CPU thread${r.caps.threads === 1 ? '' : 's'}` : 'builds may take every CPU thread there';
-  else {
-    const held = heldCaps(m);
-    words = held ? [`up to ${held.workers ?? '?'} minions at once`, held.threads != null ? `${held.threads} threads` : '', held.memory_gb != null ? `${held.memory_gb} GB memory` : '', held.disk_gb != null ? `${held.disk_gb} GB disk` : ''].filter(Boolean).join(' · ') : 'caps from that PC once it is set up';
+/** What a limit is set to on the page, or null. @param {MachineRow} m @param {MachineRoleKey} role @param {keyof MachineRoleCaps} key @returns {number | null} */
+const capOf = (m, role, key) => /** @type {number | null | undefined} */ (roleOf(m, role)?.caps[key]) ?? null;
+
+/** Save one limit (null clears it) at once, the role's others left as they are, with an Undo. @param {MachineRow} m @param {MachineRoleKey} role @param {keyof MachineRoleCaps} key @param {number | null} to @param {Redraw} redraw */
+export function setCap(m, role, key, to, redraw) {
+  const was = capOf(m, role, key);
+  if (was === to) return redraw();
+  const [, , unit, blank] = /** @type {[string, string, string, string]} */ (CAPS[role].find(([k]) => k === key));
+  const words = (/** @type {number | null} */ n) => (n == null ? blank.toLowerCase() : `${n}${unit ? ` ${unit}` : ''}`);
+  /** @param {number | null} from @param {number | null} n */
+  const save = (from, n) => {
+    /** @param {number | null} v */
+    const set = (v) => {
+      const t = roleOf(m, role);
+      if (t) t.caps = Object.fromEntries(Object.entries({ ...t.caps, [key]: v }).filter(([, x]) => x !== null));
+      redraw();
+    };
+    return optimistic({
+      key: `machine-role:${m.id}:${role}`,
+      sets: `machine-role:${m.id}:${role}:caps:${key}`,
+      apply: () => set(n),
+      send: () => api(`api/machines/${m.id}/roles`, { method: 'PATCH', body: { role, caps: { [key]: n } } }),
+      undo: () => set(from),
+      label: `set ${capLabel(m, role, key)} on ${m.name}`,
+    });
+  };
+  save(was, to);
+  toast(`${capLabel(m, role, key)} on ${m.name}: ${words(to)}`, { undo: { run: async () => void (await save(to, was)), live: () => capOf(m, role, key) === to } });
+}
+
+/** @param {MachineRow} m @param {string} role @param {string} key */
+function capLabel(m, role, key) {
+  const label = /** @type {[string, string, string, string]} */ (CAPS[role].find(([k]) => k === key))[1];
+  return setsCaps(m) ? label : label.replace(' my ', ' its ').replace('for me', 'for its owner');
+}
+
+/** GB free on its drive: the runner pool's measure, else its agent's. @param {MachineRow} m @param {number | null | undefined} [pool] */
+export const freeOf = (m, pool) => pool ?? m.report?.disk_free_gb ?? null;
+
+/**
+ * The most a limit may be there: the PC's threads or memory, or what its drive has room for; never under what is set.
+ * @param {MachineRow} m @param {string} role @param {string} key @param {number | null} now @param {{ free?: number | null, used?: number | null }} disk
+ */
+export function capMax(m, role, key, now, { free = null, used = null } = {}) {
+  const pc = role === 'turns' ? (m.worker?.pc ?? m.report) : (m.report ?? m.worker?.pc);
+  const has = key === 'disk_gb' ? (free == null ? null : free + (used ?? 0)) : key === 'memory_gb' ? pc?.memory_gb : key === 'workers' ? null : pc?.threads;
+  const [min, most] = LIMITS[key];
+  return Math.min(most, Math.max(min, now ?? 0, has == null ? most : Math.floor(has)));
+}
+
+/** Up to the next 10 GB. @param {number} n */
+const tens = (n) => Math.ceil(n / 10) * 10;
+/** What a full disk's button raises it to: half as much again, as far as the drive has room; null when it has none. @param {number} cap @param {number | null} used @param {number} max */
+export function raiseTo(cap, used, max) {
+  const to = Math.min(tens(Math.max(cap, used ?? 0) * 1.5), max);
+  return to > Math.max(cap, used ?? 0) ? to : null;
+}
+
+/** The numbers a limit's box offers. @param {string} key @param {number | null} now @param {number | null} used @param {number} max @param {number | undefined} pc */
+function presets(key, now, used, max, pc) {
+  const base = Math.max(now ?? 0, used ?? 0);
+  const list = key === 'workers' ? [1, 2, 4, 6, 8] : key === 'keep_threads' ? [2, 4, 8] : key === 'disk_gb' ? (base ? [1.25, 1.5, 2].map((x) => tens(base * x)) : [100, 200, 300]) : pc ? [0.25, 0.5, 0.75, 1].map((x) => Math.round(pc * x)) : [];
+  return [...new Set(list)].filter((n) => n >= LIMITS[key][0] && n <= max && n !== now);
+}
+
+/**
+ * A role's limits, a line each: its number is the button that changes it, and what is typed there saves (#2939).
+ * `disk` is what the drive has free and Citadel or its minions use; `under` goes beneath the disk line (what fills it).
+ * @param {MachineRow} m @param {MachineRole} r @param {Redraw} redraw
+ * @param {{ free?: number | null, used?: number | null, under?: Node | null, auto?: number | null }} [disk]
+ */
+export function limitLines(m, r, redraw, disk = {}) {
+  // A test-box VM never steps back for its owner (#2362): threads kept free are the PC's.
+  return CAPS[r.role].filter(([k]) => k !== 'keep_threads' || m.vm_of == null).map((cap) => limitLine(m, r, cap, redraw, cap[0] === 'disk_gb' ? disk : {}));
+}
+
+/** @param {MachineRow} m @param {MachineRole} r @param {[keyof MachineRoleCaps, string, string, string]} cap @param {Redraw} redraw @param {{ free?: number | null, used?: number | null, under?: Node | null, auto?: number | null }} disk */
+function limitLine(m, r, [key, , unit, blank], redraw, disk) {
+  const role = /** @type {MachineRoleKey} */ (r.role);
+  const id = capId(m, role, key);
+  const label = capLabel(m, role, key);
+  const page = capOf(m, role, key);
+  const own = role === 'turns' ? (m.worker?.caps?.[/** @type {'workers'} */ (key)] ?? null) : (disk.auto ?? null);
+  const held = role === 'turns' ? (heldCaps(m)?.[/** @type {'workers'} */ (key)] ?? null) : null;
+  const now = page ?? own ?? held;
+  const with_ = (/** @type {number} */ n) => `${n}${unit ? ` ${unit}` : ''}`;
+  const words = now != null && (page != null || role === 'turns') ? with_(now) : now != null ? `${blank}, ${with_(now)}` : role === 'turns' ? 'Not set up yet' : blank;
+  const pc = role === 'turns' ? (m.worker?.pc ?? m.report) : (m.report ?? m.worker?.pc);
+  const of = key === 'threads' ? pc?.threads : key === 'memory_gb' ? pc?.memory_gb : null;
+  const open = editing?.id === id && setsCaps(m);
+  const value = setsCaps(m)
+    ? h('button', { type: 'button', id: `${id}-value`, class: 'limit-value', 'aria-expanded': String(open), 'aria-label': `${label}: ${words}. Change it`, onclick: () => ((editing = open ? null : { id, typed: null }), redraw(), document.getElementById(id)?.focus()) }, open ? 'Close' : [words, ' ', icon('pencil')])
+    : h('span', { class: 'limit-value' }, words);
+  // The PC takes a new number on its next check; threads and memory above its own take its root helper (#2085).
+  const late = page != null && m.worker?.held && held != null && held !== page;
+  const note = late ? h('p', { class: 'small limit-note' }, `Still ${with_(held)} there: it takes ${with_(page)} within a minute or so.${key === 'threads' || key === 'memory_gb' ? " If it doesn't, run its install command again (This computer)." : ''}`) : null;
+  return h('div', { class: 'limit', 'data-cap': key }, h('div', { class: 'limit-line' }, h('span', { class: 'limit-name' }, label), h('span', { class: 'limit-side' }, value, of ? h('span', { class: 'muted small' }, `of ${with_(of)}`) : null)), disk.under ?? null, note, open ? limitBox() : null);
+
+  function limitBox() {
+    const [min] = LIMITS[key];
+    const max = capMax(m, role, key, now, disk);
+    const save = (/** @type {number | null} */ n) => {
+      editing = null;
+      setCap(m, role, key, n, redraw);
+      document.getElementById(`${id}-value`)?.focus();
+    };
+    const wrong = h('p', { class: 'small limit-wrong', role: 'alert', id: `${id}-wrong` });
+    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', inputmode: 'numeric', id, value: editing?.typed ?? (page != null ? String(page) : ''), placeholder: now != null ? String(now) : '', 'aria-label': `${label}${unit ? ` (${unit})` : ''}`, 'aria-describedby': `${id}-wrong` }));
+    const parse = () => (/^\d+$/.test(input.value.trim()) ? Number(input.value.trim()) : NaN);
+    const check = () => {
+      const bad = !(parse() >= min && parse() <= max);
+      input.setAttribute('aria-invalid', String(bad));
+      return !bad;
+    };
+    input.oninput = () => {
+      if (editing) editing.typed = input.value;
+      wrong.textContent = '';
+      check();
+    };
+    const go = () => {
+      if (check()) return save(parse());
+      wrong.textContent = `A whole number from ${min} to ${max}${unit ? ` ${unit}` : ''}.`;
+      input.focus();
+    };
+    input.onkeydown = (e) => {
+      // Saving puts the focus on the value's button, which this same press would click and open the box again.
+      if (e.key === 'Enter') e.preventDefault(), go();
+      if (e.key === 'Escape') (editing = null), redraw(), document.getElementById(`${id}-value`)?.focus();
+    };
+    const empty = role === 'turns' ? (own != null ? `${blank}, ${with_(own)}` : null) : blank;
+    return h(
+      'div',
+      { class: 'limit-edit' },
+      h(
+        'div',
+        { class: 'limit-picks' },
+        presets(key, now, disk.used ?? null, max, pc?.[key === 'memory_gb' ? 'memory_gb' : 'threads']).map((n) => h('button', { type: 'button', class: 'secondary small', onclick: () => save(n) }, with_(n))),
+        page != null && empty ? h('button', { type: 'button', class: 'secondary small', onclick: () => save(null) }, empty) : null,
+        h('span', { class: 'limit-type' }, input, unit ? h('span', { class: 'muted' }, unit) : null, h('button', { type: 'button', class: 'small', onclick: go }, 'Save')),
+      ),
+      wrong,
+      h('p', { class: 'muted small' }, `${min} to ${max}${unit ? ` ${unit}` : ''}. Saves here; nothing to run on the PC.`),
+    );
   }
-  const change = setsCaps(m) && !editing.has(key) ? h('button', { type: 'button', class: 'link small', onclick: () => (editing.set(key, {}), redraw()) }, 'change') : null;
-  return [h('div', { class: 'small muted role-caps' }, h('span', {}, words), change ? ' · ' : '', change), editing.has(key) ? capsEditor(m, r, redraw) : null];
 }
 
 /**
@@ -347,75 +464,6 @@ export function orderLine(m, redraw) {
     )
   );
   return h('label', { class: 'small muted role-caps role-order', title: 'Minion turns go to your first computer until it is full, then the next' }, 'Fill order ', pick);
-}
-
-/** A whole number in a cap's bounds, or null; blank is "that PC's own". @param {string} key @param {string} text @returns {{ ok: boolean, n: number | null }} */
-const capValue = (key, text) => {
-  const t = text.trim();
-  if (t === '') return { ok: true, n: null };
-  const [min, max] = LIMITS[key];
-  const n = /^\d+$/.test(t) ? Number(t) : NaN;
-  return { ok: Number.isInteger(n) && n >= min && n <= max, n };
-};
-
-/** @param {MachineRow} m @param {MachineRole} r @param {Redraw} redraw */
-function capsEditor(m, r, redraw) {
-  const key = `${m.id}:${r.role}`;
-  const typed = /** @type {Record<string, string>} */ (editing.get(key));
-  // A test-box VM never steps back for its owner (#2362): "Keep for me" is the PC's.
-  const caps = CAPS[r.role].filter(([k]) => k !== 'keep_threads' || m.vm_of == null);
-  const own = /** @type {Record<string, number> | null} */ (r.role === 'turns' ? (m.worker?.caps ?? null) : null);
-  const shown = (/** @type {keyof MachineRoleCaps} */ k) => typed[k] ?? (r.caps[k] != null ? String(r.caps[k]) : '');
-  const fields = caps.map(([k, label, unit]) => {
-    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', inputmode: 'numeric', id: `role-cap-${m.id}-${r.role}-${k}`, value: shown(k), placeholder: capHints.get(key)?.[k] ?? (own?.[k] != null ? String(own[k]) : ''), 'aria-label': `${label}${unit ? ` (${unit})` : ''}` }));
-    input.oninput = () => {
-      typed[k] = input.value;
-      input.setAttribute('aria-invalid', String(!capValue(k, input.value).ok));
-    };
-    return h('label', { class: 'worker-cap' }, h('span', {}, label), h('span', { class: 'worker-cap-box' }, input, unit ? h('i', {}, unit) : null));
-  });
-  const save = h('button', { type: 'button', class: 'small' }, 'Save');
-  const cancel = h('button', { type: 'button', class: 'secondary small', onclick: () => (editing.delete(key), redraw()) }, 'Cancel');
-  save.onclick = () => {
-    /** @type {Record<string, number | null>} */
-    const next = {};
-    for (const [k, label] of caps) {
-      const v = capValue(k, shown(k));
-      if (!v.ok) return toast(`${label}: a whole number from ${LIMITS[k][0]} to ${LIMITS[k][1]}, or blank for ${k === 'keep_threads' ? 'none kept' : r.role === 'ci' || r.role === 'builds' ? 'no cap' : "that PC's own"}`, { tone: 'danger' });
-      next[k] = v.n;
-    }
-    editing.delete(key);
-    // The role keeps only the caps that are set (its other caps stay); null clears one on the server.
-    const was = structuredClone(roleOf(m, r.role)?.caps ?? {});
-    const kept = Object.fromEntries(Object.entries({ ...was, ...next }).filter(([, v]) => v !== null));
-    optimistic({
-      key: `machine-role:${m.id}:${r.role}`,
-      sets: `machine-role:${m.id}:${r.role}:caps`,
-      apply: () => {
-        const t = roleOf(m, r.role);
-        if (t) t.caps = kept;
-        redraw();
-      },
-      send: () => api(`api/machines/${m.id}/roles`, { method: 'PATCH', body: { role: r.role, caps: next } }),
-      undo: () => {
-        const t = roleOf(m, r.role);
-        if (t) t.caps = was;
-        redraw();
-      },
-      label: `set the ${r.name} caps on ${m.name}`,
-    });
-  };
-  // Threads and memory above its own take that PC's root helper (#2085); workers and disk the worker holds itself.
-  const over = own && caps.some(([k]) => (k === 'threads' || k === 'memory_gb') && /** @type {number} */ (capValue(k, typed[k] ?? '').n) > own[k]);
-  const hint =
-    r.role === 'ci'
-      ? `Blank: no thread cap here, every runner registered there may be awake; disk gets Citadel's default, which grows with what the schemes here need.${m.vm_of == null ? ' Keep for me: threads CI never plans into, kept for your own use; blank keeps none.' : ''}`
-      : r.role === 'builds'
-        ? 'Blank: no cap here, a build may take every CPU thread there.'
-        : own
-          ? `Blank uses that PC's own cap; a number here is held there instead, above it too${over ? ". Threads and memory go up to what that PC has; if they don't take, run that PC's install command again" : ''}.`
-          : "Blank is that PC's own cap, once it is set up.";
-  return h('div', { class: 'role-caps-edit' }, h('b', { class: 'small' }, `${r.name} caps, set here`), h('div', { class: 'worker-caps' }, ...fields), h('p', { class: 'muted small' }, hint), h('div', { class: 'row' }, save, cancel));
 }
 
 /**

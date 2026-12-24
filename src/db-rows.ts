@@ -777,10 +777,13 @@ export const PUT_CLAUDE_STATE = `INSERT INTO claude_state (path, project_id, tic
 
 /**
  * SQL, true when turn `t`, whose result is event `e`, ended because someone stopped it or paused all minions (#2951): the
- * runner's note (stopTurn, pauseTurn) comes just before the result, which then says is_error. The note must be the same
- * turn's, so no init or result lies between, and recent: claude is killed 15 s after a stop (stopKillMs), and a turn that
- * fails before its init must not match an old one. Put it after the is_error test, so only failed turns pay for the lookup.
+ * runner's note (stopTurn, pauseTurn) comes just before the result, which then says is_error. The note must be this turn's:
+ * recent (claude is killed 15 s after a stop, stopKillMs), with no other result between, and no message, since a turn after
+ * a stop starts from a new one. Claude's init says nothing here: one read just after the stop is stored after its note.
+ * shortcut: a message sent in the second between a stop and its result makes that turn count as failed.
+ * Ask it only of failed turns: it reads the chat's notes.
  */
 export const TURN_STOPPED = `EXISTS (SELECT 1 FROM events n WHERE n.ticket_id = t.ticket_id AND n.kind = 'note' AND n.id < e.id AND n.created_at >= e.created_at - 60000
   AND (n.data LIKE '{"text":"Stopped by user.%' OR n.data LIKE '%paused all minions: this turn stops here%')
-  AND NOT EXISTS (SELECT 1 FROM events c WHERE c.ticket_id = t.ticket_id AND c.kind = 'claude' AND c.id > n.id AND c.id < e.id AND (c.data LIKE '{"type":"system","subtype":"init"%' OR c.data LIKE '{"type":"result"%')))`;
+  AND NOT EXISTS (SELECT 1 FROM events m WHERE m.ticket_id = t.ticket_id AND m.kind = 'user_message' AND m.id > n.id AND m.id < e.id)
+  AND NOT EXISTS (SELECT 1 FROM events c WHERE c.ticket_id = t.ticket_id AND c.kind = 'claude' AND c.id > n.id AND c.id < e.id AND c.data LIKE '{"type":"result"%'))`;

@@ -850,7 +850,7 @@ export class Store {
   turnOutcomes(from: number, to: number): { turns: number; failed: number; first: number | null; loggedOut: number[] } {
     const ok = this.db
       .prepare(`SELECT COUNT(*) AS n, SUM(e.data LIKE '%"is_error":true%') AS bad, MIN(CASE WHEN e.data LIKE '%"is_error":true%' THEN t.ended_at END) AS first
-        FROM turns t LEFT JOIN events e ON e.id = t.event_id WHERE t.ended_at >= ? AND t.ended_at < ? AND t.keepalive IS NULL AND t.side IS NULL AND NOT COALESCE(e.data LIKE '%"is_error":true%' AND (e.data LIKE '%hit your %limit%' OR e.data LIKE '%Not logged in%' OR ${TURN_STOPPED}), 0)`)
+        FROM turns t LEFT JOIN events e ON e.id = t.event_id WHERE t.ended_at >= ? AND t.ended_at < ? AND t.keepalive IS NULL AND t.side IS NULL AND NOT CASE WHEN e.data LIKE '%"is_error":true%' THEN e.data LIKE '%hit your %limit%' OR e.data LIKE '%Not logged in%' OR ${TURN_STOPPED} ELSE 0 END`)
       .get(from, to) as { n: number; bad: number | null; first: number | null };
     // Through events_errors: without it this read every event of the window (43 ms a day's window, #1178), eventIdAt or not.
     const errs = this.db.prepare("SELECT COUNT(*) AS n, MIN(created_at) AS first FROM events WHERE kind = 'error' AND created_at >= ? AND created_at < ? AND data NOT LIKE '%hit your %limit%' AND data NOT LIKE '%Not logged in%'").get(from, to) as { n: number; first: number | null };

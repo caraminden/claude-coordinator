@@ -537,6 +537,7 @@ function turnsOf(store: Store) {
   };
   return {
     init: (id: number, at: number) => put(id, at, 'claude', { type: 'system', subtype: 'init' }),
+    message: (id: number, at: number) => put(id, at, 'user_message', { text: 'go' }),
     note: (id: number, at: number, text = 'Stopped by user.') => put(id, at, 'note', { text }),
     end: (id: number, at: number, bad: boolean, text = '') => {
       const e = put(id, at, 'claude', { type: 'result', subtype: bad ? 'error_during_execution' : 'success', is_error: bad, result: text, total_cost_usd: 0 });
@@ -558,13 +559,17 @@ test('turns someone stopped or paused are left out of turnOutcomes and turnError
     note(b.id, at + (10 + i) * MIN + 1000, text);
     end(b.id, at + (10 + i) * MIN + 1500, true);
   }
+  // Stopped just as claude started: the server reads the init after it wrote the stop's note.
+  note(b.id, at + 14 * MIN);
+  init(b.id, at + 14 * MIN + 200);
+  end(b.id, at + 14 * MIN + 500, true);
   assert.deepEqual(store.turnOutcomes(at, at + 20 * MIN), { turns: 6, failed: 0, first: null, loggedOut: [] });
   assert.deepEqual(store.turnErrorTexts(at, at + 20 * MIN), []);
 });
 
 test("a stop hides only its own turn: other minions' failures, and the same minion's before and after, still count (#2951)", () => {
   const { store, a, b } = setup();
-  const { init, note, end } = turnsOf(store);
+  const { init, message, note, end } = turnsOf(store);
   const at = 1_000 * MIN;
   init(b.id, at);
   init(a.id, at);
@@ -575,13 +580,17 @@ test("a stop hides only its own turn: other minions' failures, and the same mini
   end(a.id, at + 3500, true, 'the stopped turn');
   end(a.id, at + 4000, true, 'right after, with no init');
   note(a.id, at + 5000); // a stop while it waited for a worker: no turn of its own
+  message(a.id, at + 5500);
   init(a.id, at + 6000);
   end(a.id, at + 7000, true, 'right after, with an init');
   note(a.id, at + 8000);
+  message(a.id, at + 8500);
+  end(a.id, at + 9000, true, 'after a message, with no init');
+  note(a.id, at + 10_000);
   end(a.id, at + 5 * MIN, true, 'long after, with no init');
-  assert.deepEqual(store.turnOutcomes(at, at + 20 * MIN), { turns: 5, failed: 5, first: at + 1000, loggedOut: [] });
+  assert.deepEqual(store.turnOutcomes(at, at + 20 * MIN), { turns: 6, failed: 6, first: at + 1000, loggedOut: [] });
   const texts = store.turnErrorTexts(at, at + 20 * MIN).map((d) => JSON.parse(d).result);
-  assert.deepEqual(texts.sort(), ['another minion', 'before the stop', 'long after, with no init', 'right after, with an init', 'right after, with no init']);
+  assert.deepEqual(texts.sort(), ['after a message, with no init', 'another minion', 'before the stop', 'long after, with no init', 'right after, with an init', 'right after, with no init']);
 });
 
 // #2049: most wakes ended "not mine". A minion is woken only when the readings name a file its commits touched, or the

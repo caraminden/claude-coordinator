@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { Armed } from '../src/armed-handoff.ts';
 import { armedKey, ciReadKey, SWITCHED_KEY } from '../src/db-keys.ts';
@@ -8,7 +8,7 @@ import { Store } from '../src/db.ts';
 import type { App } from '../src/http.ts';
 import { LastGreen } from '../src/last-green.ts';
 import { RISK_KINDS } from '../src/risk-kinds.ts';
-import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, runsCheck, SETTLED_MS, ShipHolds, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
+import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, SETTLED_MS, ShipHolds, shipCheck, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
 import { git } from './git.ts';
 import { addReview, agentToken, bootServer, type Booted, lines, releaseFake, stopProcs, tempRoot, until } from './helpers.ts';
 import { fake as stand } from './typed.ts';
@@ -338,6 +338,7 @@ function selfTested(local: string | null, core: string | null = KIT) {
   const cwd = join(root, `self-${dbs}`);
   mkdirSync(join(cwd, 'tools'), { recursive: true });
   const commit = (file: string, text: string) => {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
     writeFileSync(join(cwd, file), text);
     git(cwd, 'add', '.');
     git(cwd, 'commit', '-qm', file);
@@ -380,13 +381,42 @@ test("a scheme whose ships don't always run the full check still asks", async ()
     assert.match((await why())!, /no passing test run on main on record/, name);
     assert.equal(h.view(id)?.state, 'asking', name);
   }
+  const github = selfTested(null);
+  git(github.cwd, 'checkout', '-q', 'main');
+  github.commit('.github/workflows/citadel-heavy.yml', 'on: workflow_dispatch\n');
+  assert.equal(await github.h.readCheck(github.id), true, "Citadel's own heavy-job workflow tests nothing");
+  github.commit('.github/workflows/ci.yml', 'on: push\n');
+  assert.equal(await github.h.readCheck(github.id), false, 'it tests on GitHub: its first green run there decides, as before');
   const none = selfTested(null, null);
   assert.ok(await none.why(), 'no land.sh');
   const fast = selfTested(null);
   assert.equal(await fast.why(), null, "the kit's default check counts");
   fast.store.setProjectSettings(fast.id, { land_mode: 'fast' });
   assert.match((await fast.why())!, /no passing test run on main on record/, 'fast mode lets known reds through');
-  assert.equal(await runsCheck(fast.cwd, 'no-such-ref'), null, "git couldn't say");
+  assert.equal(await shipCheck(fast.cwd, 'no-such-ref'), null, "git couldn't say");
+});
+
+test('a change to a file the check command names asks: it could empty the check that vouches for it', async () => {
+  const { why, commit } = selfTested("CHECK='cd app && node ../tools/check.mjs && ./gradlew test'\n");
+  commit('app/tools.ts', 'x\n');
+  assert.equal(await why(), null);
+  commit('app/gradlew', 'exit 0\n');
+  assert.match((await why())!, /changes app\/gradlew, part of the test check/);
+  const script = selfTested("CHECK='bash tools/check.sh --all'\n");
+  script.commit('tools/check.sh', 'exit 0\n');
+  assert.match((await script.why())!, /changes tools\/check\.sh, part of the test check/);
+  script.store.setSetting(`last-green:${script.id}`, { sha: 'a'.repeat(40), at: Date.now() });
+  assert.equal(await script.why(), null, 'as before where a green run on main vouches');
+});
+
+test("a moment git can't read main leaves the scheme as it was", async () => {
+  const { h, id, cwd } = selfTested(null);
+  assert.equal(await h.readCheck(id), true);
+  h.deployEnded(id, 'web', false, 7);
+  renameSync(join(cwd, '.git'), join(cwd, 'gone'));
+  assert.equal(await h.readCheck(id), true);
+  assert.ok(h.check(id), 'the hold stays');
+  renameSync(join(cwd, 'gone'), join(cwd, '.git'));
 });
 
 test('a branch from before main got its check asks for a rebase: its own land.sh is what runs', async () => {

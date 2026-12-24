@@ -15,10 +15,14 @@ tests pass as they ship. Hard-to-undo ones (deleting data for good, sign-in, shi
 - What counts is that this ship will run the full check, not that an earlier one passed. land.sh runs `CHECK` on the rebased
   commit before main moves, and a red one stops the ship, so nobody has to click a first ship and no pass is kept on record.
   A ship that ran no check can't be mistaken for a pass, as there is no record to write.
-- `runsCheck` (`src/ship-hold.ts`) reads it from `tools/land.sh` and `tools/land.local.sh`: `CHECK` is set to something other
-  than `true` or `:`, and `CI_WORKFLOWS`, `CI_STATUS` and `LANES` are empty. It is read from main, and from the branch too, whose own copy is
+- `shipCheck` (`src/ship-hold.ts`) reads it from `tools/land.sh` and `tools/land.local.sh`: `CHECK` is set to something other
+  than `true` or `:`, `CI_WORKFLOWS`, `CI_STATUS` and `LANES` are empty, and the repo has no GitHub workflow of its own
+  (`citadel-heavy.yml`, the one Citadel sends jobs to, tests nothing). It is read from main, and from the branch too, whose own copy is
   the one that runs. It can't tell a test command from another one: whatever the scheme named as its check counts.
-- Still asking: a scheme with no check, one whose ships wait for GitHub (until its first green run, as before), one with lanes (a
+- A change to a file `CHECK` names (`tools/check.sh`, `gradlew`) asks: emptied, it would let itself through, and the server
+  can't tell that from a stricter check, which 0062 lets go by itself. Limit: a file the check reads without naming it
+  (`package.json`'s test script, a build file, the tests) isn't seen; the reviewer Grunt every ship has is what looks at those.
+- Still asking: a scheme with no check, one that tests on GitHub (until its first green run, as before), one with lanes (a
   change may take a lane with a smaller check or none), and one in fast mode with no green yet.
 - These schemes go on hold as the others do, for a failed or rolled-back deploy and for a red CI health tracks on main. GitHub
   unread holds nothing there, since it says nothing of their tests.

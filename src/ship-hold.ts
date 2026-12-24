@@ -4,9 +4,9 @@
 // public/shipping.js) ships a high-risk change with no card, but for the kinds that always ask (asksAnyway). While ships or
 // main are in trouble its high-risk ships wait, armed (src/armed-handoff.ts, when 'healthy'), and go by themselves after.
 // What vouches for its tests: a green run on main (last green), or, where GitHub runs none, the full check land.sh runs on
-// each ship before main moves (runsCheck; ADR 0063).
+// each ship before main moves (shipCheck; ADR 0063).
 import { ALWAYS_ASKS } from '../public/shipping.js';
-import type { RedMark } from './ci-problems.ts';
+import { HEAVY_WORKFLOW, type RedMark } from './ci-problems.ts';
 import type { Project, Store, Ticket } from './db.ts';
 import { ciReadKey, SWITCHED_KEY } from './db-keys.ts';
 import { gitOut } from './git.ts';
@@ -75,16 +75,18 @@ export function holdLine(h: Hold, now = Date.now()): string {
 }
 
 /**
- * Whether tools/land.sh, as `ref` has it, runs the scheme's full check on every high-risk ship and nothing on GitHub: a CHECK
- * that does something, no CI gate, no lanes. The kit's land.sh has the defaults and tools/land.local.sh the scheme's own. Null: git couldn't say.
+ * The full check tools/land.sh, as `ref` has it, runs on every high-risk ship where nothing tests on GitHub; '' when it doesn't always:
+ * no CHECK that does something, a CI gate, a workflow of the scheme's own, or lanes. The kit's land.sh has the defaults and
+ * tools/land.local.sh the scheme's settings. Null: git couldn't say.
  * shortcut: reads plain assignments (the last one wins), and a scheme with lanes keeps asking; ask `land.sh --lane` for the change's lane if one with no CI wants it.
  */
-export async function runsCheck(dir: string, ref: string): Promise<boolean | null> {
-  const listed = await gitOut(['ls-tree', '--name-only', ref, 'tools/'], dir);
-  if (listed === null) return null;
+export async function shipCheck(dir: string, ref: string): Promise<string | null> {
+  const listed = (await gitOut(['ls-tree', '--name-only', ref, 'tools/', '.github/workflows/'], dir))?.split('\n');
+  if (!listed) return null;
+  if (listed.some((f) => f.startsWith('.github/workflows/') && !f.endsWith(`/${HEAVY_WORKFLOW}`))) return '';
   const set: Record<string, string> = {};
   for (const file of ['tools/land.sh', 'tools/land.local.sh']) {
-    if (!listed.split('\n').includes(file)) continue;
+    if (!listed.includes(file)) continue;
     const text = await gitOut(['show', `${ref}:${file}`], dir);
     if (text === null) return null;
     for (const [, name, value] of text.matchAll(/^[ \t]*(?:export[ \t]+)?(CHECK|CI_WORKFLOWS|CI_STATUS|LANES)=(.*)$/gm)) {
@@ -95,8 +97,11 @@ export async function runsCheck(dir: string, ref: string): Promise<boolean | nul
         .trim();
     }
   }
-  return !/^(true|:)?$/.test(set.CHECK ?? '') && !set.CI_WORKFLOWS && !set.CI_STATUS && !set.LANES;
+  return set.CI_WORKFLOWS || set.CI_STATUS || set.LANES || /^(true|:)$/.test(set.CHECK) ? '' : (set.CHECK ?? '');
 }
+
+/** The files a check command names ("cd app && node ../tools/typecheck.ts" names tools/typecheck.ts). */
+const checkFiles = (check: string) => check.split(/[\s;&|()'"]+/).map((w) => w.replace(/^(\.\.?\/)+/, ''));
 
 export interface HoldDeps {
   store: Store;
@@ -180,9 +185,13 @@ export class ShipHolds {
     if (was === 'runs') return true;
     const p = store.getProject(projectId);
     // Fast mode lets known reds through and tests main behind the ships, which gives it a last green of its own.
-    const main = p?.repo_dir && p.land_mode !== 'fast' ? await defaultBranch(p.repo_dir) : null;
-    const now = main ? await runsCheck(p!.repo_dir!, main) : false;
-    if (now === null) return was !== null; // git's trouble, not the scheme's: as it was
+    let now = false;
+    if (p?.repo_dir && p.land_mode !== 'fast') {
+      const main = await defaultBranch(p.repo_dir);
+      const check = main && (await shipCheck(p.repo_dir, main));
+      if (check === null) return was !== null; // git's trouble, not the scheme's: as it was
+      now = !!check;
+    }
     if (now !== (was !== null)) {
       store.setSetting(checkKey(projectId), now);
       this.d.changed(projectId);
@@ -293,7 +302,8 @@ export const shipsByItself = (p: Project): boolean => p.go_from === 'auto' && p.
 export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promise<string | null> {
   if (!app.shipHolds || !(await app.shipHolds.readCheck(ticket.project_id))) return "this scheme has no passing test run on main on record, and its ships don't always run the full tests themselves";
   // The branch's own land.sh is what runs, so one forked before main got its check has to rebase first.
-  if (!new LastGreen(app.store).get(ticket.project_id) && !(await runsCheck(ticket.cwd!, 'HEAD'))) return "your branch's tools/land.sh runs no full check, though main's does (rebase onto main and hand it off again)";
+  const check = new LastGreen(app.store).get(ticket.project_id) ? null : await shipCheck(ticket.cwd!, 'HEAD');
+  if (check !== null && !check) return "your branch's tools/land.sh runs no full check, though main's does (rebase onto main and hand it off again)";
   if (typeof kind !== 'string' || !Object.hasOwn(RISK_KINDS, kind)) return `it doesn't say what kind of risk it is (risk_kind: ${Object.keys(RISK_KINDS).join(', ')})`;
   const always = RISK_KINDS[kind];
   if (always) return always;
@@ -307,6 +317,12 @@ export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promi
   const scripts = [...SHIP_FILES, ...pipelinePaths(await onMain('tools/pipeline-files.txt'))];
   const ship = files.find((f) => inPaths(f, scripts));
   if (ship) return `it changes ${ship}, part of how changes ship`;
+  // A ship's own check vouches only while it is the check main has; the server can't tell a stricter script from an emptied one.
+  if (check !== null) {
+    const named = checkFiles((await shipCheck(ticket.cwd!, main)) || check);
+    const own = files.find((f) => named.some((n) => n && (f === n || f.endsWith(`/${n}`))));
+    if (own) return `it changes ${own}, part of the test check that vouches for this scheme's ships`;
+  }
   // Another scheme's list names app code Cara didn't ask to always wait.
   if (!app.shipHolds.ownCode(ticket.project_id)) return null;
   const listed = riskFiles(await onMain('CLAUDE.md'));

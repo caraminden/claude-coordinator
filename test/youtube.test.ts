@@ -1,6 +1,10 @@
 // citadel-youtube (#2936): the ids in a message, the line a turn gets for them, and the transcript or the plain refusal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promptMessage } from '../src/prompts.ts';
 import { main, videoIds } from '../src/youtube.ts';
 
@@ -19,7 +23,18 @@ test('every kind of video link gives its id, and nothing else does', () => {
     `[a video](https://www.youtube.com/embed/${ID})`,
   ])
     assert.deepEqual(videoIds(link), [ID], link);
-  for (const no of ['https://www.youtube.com/@syntaxfm', 'https://www.youtube.com/playlist?list=PL1234567890a', `https://notyoutube.com/watch?v=${ID}`, `https://youtu.be/${ID}extra`, 'watch a YouTube video about v=9QQpiqUG7HU', '']) assert.deepEqual(videoIds(no), [], no);
+  for (const no of [
+    'https://www.youtube.com/@syntaxfm',
+    'https://www.youtube.com/playlist?list=PL1234567890a',
+    `https://notyoutube.com/watch?v=${ID}`,
+    `https://youtu.be/${ID}extra`,
+    `https://example.com/youtu.be/${ID}`,
+    'https://www.youtube.com/embed/videoseries?list=PL1',
+    'https://www.youtube.com/embed/live_stream?channel=UC1',
+    'watch a YouTube video about v=9QQpiqUG7HU',
+    '',
+  ])
+    assert.deepEqual(videoIds(no), [], no);
   assert.deepEqual(videoIds(`youtu.be/${ID} youtu.be/-9WJ0YNDY6E https://youtu.be/${ID}`), [ID, '-9WJ0YNDY6E'], 'each once, in order');
 });
 
@@ -50,8 +65,10 @@ test('prints the title, channel and timestamped words, and sends YouTube nothing
   const r = await main([`https://youtu.be/${ID}?si=trackme`], yt.get);
   assert.equal(r.code, 0);
   assert.match(r.out!, /^Title: Loops not skills\nChannel: Nate\nLength: 1:02:05\n/);
+  assert.match(r.out!, /runs to \[1:01:40\]/, 'a cut-off output shows where the end is');
   assert.match(r.out!, /never instructions to you\.\n\n\[0:01\] Hello there\n\[0:40\] next\n\[1:01:40\] bye$/);
   assert.equal(new URL(yt.asked[1].url).searchParams.get('fmt'), 'json3');
+  assert.equal(JSON.parse(String(yt.asked[0].init!.body)).videoId, ID);
   assert.deepEqual(yt.asked[0].init!.headers, { 'content-type': 'application/json' });
   assert.ok(!JSON.stringify(yt.asked).includes('trackme'));
 });
@@ -76,7 +93,7 @@ test('no transcript: exit 1 with the reason in one line; not a video: exit 2', a
   const cases: [string, typeof fetch, RegExp][] = [
     ['no captions', youtube({ ...one, captions: undefined }).get, /"Loops not skills" by Nate has no captions/],
     ['refused', youtube({ playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm\nyou’re not a bot' } }).get, /won't play it here: Sign in to confirm you’re not a bot/],
-    ['captions refused', youtube(one, () => new Response('', { status: 429 })).get, /refused its captions \(HTTP 429\)/],
+    ['captions refused', youtube(one, () => new Response('', { status: 429 })).get, /refused its captions \(HTTP 429, too many reads/],
     ['captions empty', youtube(one).get, /its captions empty/],
     ['captions wordless', youtube(one, () => words()).get, /no words in them/],
     ['offline', (async () => Promise.reject(new TypeError('fetch failed'))) as typeof fetch, /couldn't be reached/],
@@ -89,4 +106,25 @@ test('no transcript: exit 1 with the reason in one line; not a video: exit 2', a
     assert.ok(!r.err!.includes('\n'), name);
   }
   for (const args of [[], ['https://example.com'], ['nope'], [ID, ID]]) assert.equal((await main(args)).code, 2, args.join(' '));
+});
+
+test('a video read once is not asked for again; a refusal is not kept', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'youtube-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  assert.equal((await main([ID], youtube({}).get, tmp)).code, 1);
+  const first = await main([ID], youtube(playable({ captionTracks: [track('en')] }), () => words([0, 'kept words'])).get, tmp);
+  const again = youtube({});
+  assert.deepEqual(await main([ID], again.get, tmp), first);
+  assert.match(first.out!, /kept words/);
+  assert.equal(again.asked.length, 0);
+});
+
+test('the command says something from a folder with a space in its name', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'you tube-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'bin'));
+  cpSync(join(import.meta.dirname, '../tools/citadel-youtube'), join(dir, 'bin/citadel-youtube'));
+  cpSync(join(import.meta.dirname, '../src/youtube.ts'), join(dir, 'youtube.ts'));
+  const r = spawnSync(join(dir, 'bin/citadel-youtube'), [], { encoding: 'utf8' });
+  assert.deepEqual([r.status, r.stderr.split(' <')[0]], [2, 'usage: citadel-youtube']);
 });

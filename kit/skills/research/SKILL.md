@@ -19,8 +19,8 @@ First look for an earlier report on it in the shared folder's `reports/`: what i
 when, so you check that rather than redo it.
 
 **A YouTube video: run `citadel-youtube <id>` first** and read the whole transcript, before any
-search. When it fails, say you couldn't read the video; its title and other people's summaries don't
-stand in for it.
+search. When it fails, look for the word-for-word transcript published elsewhere; with none,
+say you couldn't read the video, since its title and other people's summaries don't stand in for it.
 
 Write the ask as the questions it holds, each one a thing you could answer in a line. Then scale
 the work to them:

@@ -431,19 +431,20 @@ test('a Rust test gets the whole check longer, and a cold build more time of its
   commit(dir);
   let r = spent(dir);
   assert.match(r.stdout, /^skipped +test\/math\.test\.ts: out of time: base-check stops within 540 s$/m, r.stdout + r.stderr);
-  r = spent(dir, '--cmd', 'mise exec -- cargo test # {file}');
-  assert.match(r.stdout, /: out of time: base-check stops within 1740 s$/m, r.stdout + r.stderr);
+  r = spent(dir, '--cmd', '~/.cargo/bin/run {file}');
+  assert.match(r.stdout, /: out of time: base-check stops within 540 s$/m, r.stdout + r.stderr);
 
   mkdirSync(join(dir, 'app', 'tests'), { recursive: true });
   writeFileSync(join(dir, 'app', 'Cargo.toml'), '[package]\nname = "app"\nversion = "0.1.0"\n');
   writeFileSync(join(dir, 'app', 'tests', 'sum.rs'), '#[test]\nfn sums() {}\n');
   git(dir, 'add', '-A');
   commit(dir);
-  r = spent(dir);
-  for (const file of ['app/tests/sum.rs', 'test/math.test.ts']) assert.ok(r.stdout.includes(`${file}: out of time: base-check stops within 1740 s\n`), r.stdout + r.stderr);
+  for (const args of [[], ['--cmd', 'just test {file}']]) {
+    r = spent(dir, ...args);
+    for (const file of ['app/tests/sum.rs', 'test/math.test.ts']) assert.ok(r.stdout.includes(`${file}: out of time: base-check stops within 1740 s\n`), r.stdout + r.stderr);
+  }
 
-  assert.deepEqual([fileLimit('cargo', null), fileLimit('cmd', 'cargo test {file}')], [900, 900]);
-  assert.deepEqual([fileLimit('node', null), fileLimit('cmd', 'node --test {file}')], [300, 300]);
+  assert.deepEqual([fileLimit('app/tests/sum.rs'), fileLimit('test/math.test.ts')], [900, 300]);
 });
 
 const alive = (pid: number) => {

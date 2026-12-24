@@ -360,7 +360,7 @@ test('with no tests on GitHub, a high-risk change ships by itself where every sh
   const { why, h, id, commit } = selfTested("# CHECK='true'\nexport CHECK='tools/check.sh' # all of it\n# CI_WORKFLOWS='ci.yml'\n");
   assert.equal(h.view(id)?.state, 'asking', 'not read yet');
   assert.equal(await why(), null);
-  assert.deepEqual(h.view(id), { ownTests: true, state: 'healthy', line: 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail. A change to the test script itself still asks.' });
+  assert.deepEqual(h.view(id), { ownTests: true, state: 'healthy', line: 'Deploys work, and each ship runs the tests itself and stops if they fail.' });
   for (const kind of ['data', 'ship', 'signin', 'access', 'guards', undefined]) assert.ok(await why(kind ?? null), String(kind));
   commit('tools/land.local.sh', "CHECK='npm test'\n");
   assert.match((await why())!, /tools\/land\.local\.sh, part of how changes ship/);

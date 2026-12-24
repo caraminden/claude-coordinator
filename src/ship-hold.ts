@@ -257,17 +257,15 @@ export class ShipHolds {
   /**
    * What the Releases page and Minion rules say of a scheme; null when its high-risk ships always ask.
    * `watched`: its deploys' errors, stalls and failed turns count too (the scheme whose code this server runs). `ownTests`:
-   * each ship runs the tests itself, so GitHub unread holds nothing.
+   * each ship runs the tests itself, so no test run on GitHub holds anything, and a change to the test script asks. `state` is drawn beside `line`.
    */
   view(projectId: number): { state: 'healthy' | 'held' | 'asking'; line: string; watched?: true; ownTests?: true } | null {
     if (this.d.store.getProject(projectId)?.go_from !== 'auto') return null;
     const vouched = this.vouched(projectId);
     const extra = { ...(this.d.server(projectId) && { watched: true as const }), ...(vouched === 'ships' && { ownTests: true as const }) };
-    if (!vouched) return { ...extra, state: 'asking', line: "Still asking: no passing test run on main is on record yet, and a ship here doesn't always run the full tests itself. It starts by itself once either is true." };
+    if (!vouched) return { ...extra, state: 'asking', line: "No passing test run on main is on record yet, and a ship here doesn't always run the full tests itself. It starts by itself once either is true." };
     const hold = this.d.store.getSetting<Hold>(holdKey(projectId));
-    return hold
-      ? { ...extra, state: 'held', line: holdLine(hold, this.now()) }
-      : { ...extra, state: 'healthy', line: vouched === 'runs' ? 'Healthy: tests pass on main and deploys work.' : 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail. A change to the test script itself still asks.' };
+    return hold ? { ...extra, state: 'held', line: holdLine(hold, this.now()) } : { ...extra, state: 'healthy', line: vouched === 'runs' ? 'Tests pass on main and deploys work.' : 'Deploys work, and each ship runs the tests itself and stops if they fail.' };
   }
 
   /** Once, when the release that brings it has settled: every scheme that asked on high risk moves to `auto`, and hears what changed. */

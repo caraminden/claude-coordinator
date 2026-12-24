@@ -11,7 +11,8 @@ import { added, caseMean, decide, mean, type Row, sd, smallestGain } from './sta
 import { claudeCommand, cleanEnv, clone, copyTree, git, putFiles, readJson, REPO, runTests, sandbox, type Tests } from './work.ts';
 
 /** One past bug: `base` is the code before its fix, `fix` the commit with the real fix, `test` the test file there whose helpers its hidden checks use. */
-export type Case = { id: string; minion: number; held: boolean; base: string; fix: string; test: string; report: string };
+/** `unfair` names old tests a right fix may break, because they feed the code something the app never makes. */
+export type Case = { id: string; minion: number; held: boolean; base: string; fix: string; test: string; report: string; unfair?: string[] };
 /** `dir` is the folder the set's file is in. */
 export type Set = { dir: string; skill: string; model: string; effort: string; why: string; prompt: string; cases: Case[] };
 export type Version = { name: string; kit: string };
@@ -133,7 +134,7 @@ export function baseline(set: Set, c: Case, out: string): Baseline {
   rmSync(box, { recursive: true, force: true });
   if (green.bad.length || green.ok.length < checksOf(set, c).names.length) throw new Error(`${c.id}: with the real fix, ${green.bad.join('; ') || 'some checks never ran'}: a check it fails says nothing`);
   for (const n of green.ok) if (!(n.startsWith('fix: ') ? red.bad : red.ok).includes(n)) throw new Error(`${c.id}: "${n}" is ${n.startsWith('fix: ') ? 'not red' : 'red'} before the fix`);
-  const made = { checks: green.ok, keep: before.ok.filter((n) => after.ok.includes(n)) };
+  const made = { checks: green.ok, keep: before.ok.filter((n) => after.ok.includes(n) && !c.unfair?.includes(n)) };
   mkdirSync(join(out, 'baseline'), { recursive: true });
   writeFileSync(file, JSON.stringify(made));
   return made;

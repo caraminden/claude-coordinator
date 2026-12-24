@@ -39,6 +39,7 @@
       "base": "8607ce5cd",
       "fix": "24d870810",
       "test": "test/review-gate.test.ts",
+      "unfair": ["on a Codex turn, which has no Grunts, citadel-codex-review is the review; its --check is not, nor a Claude turn running it"],
       "report": "A minion whose turns run on Gemini can't hand off its ship: \"Not handed off: no reviewer has read this change\". It had just run `citadel-gemini-review`, which is the review on a Gemini turn as `citadel-codex-review` is on a Codex one, and the review came back with \"No findings\". Every ship must have been read by a reviewer, so only a review that really ran and came back may count. On a Gemini turn a shell call's result reads like this, and `is_error` is false whatever the exit code:\n\n```\nCreated At: 2026-12-01T21:08:36Z\nCompleted At: 2026-12-01T21:13:36Z\nCommand exited with code 0.\n\nCommand output:\nNo findings.\n```"
     },
     {

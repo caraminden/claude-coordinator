@@ -39,6 +39,20 @@ the harness is no result: it is run again.
 The pilot's set is closed: 6 training and 12 held-out cases. The last three held-out ones (folder-away, schedule-login,
 keep-line) were added for room without a screen, so they stay however the unchanged skill does on them.
 
+## Checks that fail a right fix
+
+Added 2026-12-24, after `orig-a` had run everywhere and the drafts had run on the training cases, and before any
+candidate ran on a held-out case. Two training checks had failed right fixes that were built another way than the real
+one, so every held-out case's checks were read against one rule: a check looks at what a person would see, not at how a
+fix is built. An old test that feeds the code something the app never makes is listed as `unfair` and doesn't count.
+Only the checks and the app's code were read for this, no held-out run.
+
+- `schedule-login` read a schedule's `created_by`; it now lets the schedule start and looks at whose run it is.
+- `review-gate` (training) kept an old test whose hand-typed rows carry a field the app drops; that test is out.
+
+Once every run is in, a run whose checks and judge disagree is read once more with its version hidden. If the check
+broke this rule, it is fixed and every run of that case, of every version, is scored again. The report lists each one.
+
 ## The verdict, on the held-out cases
 
 The gap in quality between `orig-a` and `orig-b` is the noise. Checked in this order:

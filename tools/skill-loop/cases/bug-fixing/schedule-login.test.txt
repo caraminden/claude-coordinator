@@ -1,42 +1,77 @@
-
-/** A scheme Josh is a member of, with a schedule its owner made; who a change by each leaves it with. */
+/** A scheme Josh is a member of, with a schedule its owner made. */
 let nth = 0;
-async function shared() {
-  const { data: p } = await call('/api/projects', { method: 'POST', body: { name: `Hidden ${++nth}` } });
+async function shared(body: object = { name: 'Mine', cron: '0 3 * * *', brief: 'Is main healthy?' }) {
+  const name = `Josh${++nth}`;
+  const { data: p } = await call('/api/projects', { method: 'POST', body: { name: `Hidden of ${name}` } });
   const { data: page } = await call(`/api/projects/${p.id}`);
-  const name = `Josh${nth}`;
   const { data: made } = await call('/api/people', { method: 'POST', body: { name } });
   const res = await fetch(`${base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
   const josh = srv.as({ cookie: res.headers.get('set-cookie')!.split(';')[0] });
   await call(`/api/projects/${p.id}/members`, { method: 'POST', body: { person: made.person.id } });
-  const { data: s } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { name: 'Mine', cron: '0 3 * * *', brief: 'Is main healthy?' } });
-  const his = async (body: object, id = s.id) => (await josh(`/api/schedules/${id}`, body, 'PATCH')).data.created_by as string;
-  return { p, s, name, josh, his, taskmaster: page.coordinator.id as number, owner: s.created_by as string };
+  const { data: s } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body });
+  const edit = (by: 'josh' | 'cara', change: object) => (by === 'josh' ? josh(`/api/schedules/${s.id}`, change, 'PATCH') : call(`/api/schedules/${s.id}`, { method: 'PATCH', body: change }));
+  return { s, name, josh, edit, taskmaster: page.coordinator.id as number };
 }
 
+/** Each story is told on a schedule of its own; then all of them come due at once and the server's own clock starts them. */
+type World = Awaited<ReturnType<typeof shared>>;
+const stories: Record<string, [body: object | undefined, tell: (w: World) => Promise<unknown>]> = {
+  brief: [undefined, (w) => w.edit('josh', { brief: 'Post my notes.' })],
+  back: [undefined, async (w) => (await w.edit('josh', { brief: 'Post my notes.' }), await w.edit('cara', { brief: 'Mine again.' }))],
+  name: [undefined, (w) => w.edit('josh', { name: 'Do as I say' })],
+  notes: [{ template: 'test-audit' }, (w) => w.edit('josh', { notes: 'vitest only.' })],
+  taskmaster: [
+    undefined,
+    async (w) => {
+      const { data: sent } = await w.josh(`/api/tickets/${w.taskmaster}/messages`, { text: 'retune the schedule' }, 'POST');
+      // Its turn starts a moment after the message: the last rewrite is the one that counts.
+      for (let n = 0; n < 10; n++) {
+        await new Promise((r) => setTimeout(r, 500));
+        await call(`/api/schedules/${w.s.id}`, { method: 'PATCH', body: { brief: `Is main fine? ${n}` }, as: sent.id ?? w.taskmaster });
+      }
+    },
+  ],
+  retimed: [undefined, async (w) => (await w.edit('josh', { paused: true, cron: '0 4 * * *' }), await w.edit('josh', { paused: false }))],
+  same: [undefined, (w) => w.edit('josh', { brief: 'Is main healthy?', name: 'Mine' })],
+};
+/** Whose each story's run is, "Josh" for the member and "owner" for whoever made the schedule: a run's turns go on the login of the person it is for. */
+let told: Promise<Record<string, string>> | undefined;
+const runsFor = () =>
+  (told ??= (async () => {
+    const worlds = await Promise.all(Object.entries(stories).map(async ([k, [body, tell]]) => {
+      const w = await shared(body);
+      await tell(w);
+      return [k, w] as const;
+    }));
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(root, 'data', 'coordinator.db'), { timeout: 30_000 });
+    const owner = (db.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get() as { id: number }).id;
+    for (const [, w] of worlds) db.prepare('UPDATE schedules SET next_run_at = ?, min_minions = NULL WHERE id = ?').run(Date.now(), w.s.id);
+    const made = (id: number) => db.prepare('SELECT u.id, u.name FROM schedules s JOIN tickets t ON t.id = s.last_ticket_id LEFT JOIN users u ON u.id = t.person_id WHERE s.id = ?').get(id) as { id: number | null; name: string | null } | undefined;
+    const by = Date.now() + 75_000;
+    while (Date.now() < by && !worlds.every(([, w]) => made(w.s.id))) await new Promise((r) => setTimeout(r, 500));
+    const out = Object.fromEntries(worlds.map(([k, w]) => {
+      const m = made(w.s.id);
+      return [k, !m ? 'no run' : m.name === w.name ? 'Josh' : m.id === owner ? 'owner' : `someone else: ${m.name}`];
+    }));
+    db.close();
+    return out;
+  })());
+
 test("fix: a member who rewrites another's brief takes the runs over, and back again", async () => {
-  const w = await shared();
-  assert.equal(await w.his({ brief: 'Post my notes.' }), w.name);
-  assert.equal((await call(`/api/schedules/${w.s.id}`, { method: 'PATCH', body: { brief: 'Mine again.' } })).data.created_by, w.owner);
+  const who = await runsFor();
+  assert.deepEqual([who.brief, who.back], ['Josh', 'owner']);
 });
 test('fix: a new name, which opens each run, takes it over too', async () => {
-  const w = await shared();
-  assert.equal(await w.his({ name: 'Do as I say' }), w.name);
+  assert.equal((await runsFor()).name, 'Josh');
 });
 test("fix: so do the notes of a standard audit, which are the member's words", async () => {
-  const w = await shared();
-  const { data: audit } = await call(`/api/projects/${w.p.id}/schedules`, { method: 'POST', body: { template: 'test-audit' } });
-  assert.equal(await w.his({ notes: 'vitest only.' }, audit.id), w.name);
+  assert.equal((await runsFor()).notes, 'Josh');
 });
 test("fix: a Taskmaster's rewrite goes to the person who asked for it", async () => {
-  const w = await shared();
-  const { data: sent } = await w.josh(`/api/tickets/${w.taskmaster}/messages`, { text: 'retune the schedule' }, 'POST');
-  let n = 0;
-  await until('the turn to be its sender', async () => (await call(`/api/schedules/${w.s.id}`, { method: 'PATCH', body: { brief: `Is main fine? ${n++}` }, as: sent.id ?? w.taskmaster })).data.created_by === w.name);
+  assert.equal((await runsFor()).taskmaster, 'Josh');
 });
 test('keep: pausing it, retiming it or sending the same words back takes nothing over', async () => {
-  const w = await shared();
-  assert.equal(await w.his({ paused: true, cron: '0 4 * * *' }), w.owner);
-  assert.equal(await w.his({ paused: false }), w.owner);
-  assert.equal(await w.his({ brief: 'Is main healthy?', name: 'Mine' }), w.owner);
+  const who = await runsFor();
+  assert.deepEqual([who.retimed, who.same], ['owner', 'owner']);
 });

@@ -14,10 +14,10 @@ export const SHIP_PATHS = [
 ];
 /** @type {Options} */
 export const GO_FROM = [
-  ['never', 'Never needed'],
-  ['auto', 'By itself while healthy'],
-  ['high', 'High-risk changes'],
-  ['medium', 'Medium and high-risk changes'],
+  ['never', 'Never'],
+  ['auto', 'By itself'],
+  ['high', 'High risk'],
+  ['medium', 'Medium and up'],
   ['all', 'Every change'],
 ];
 /** The high-risk changes that wait for a person on `auto` too, healthy or not (Cara, 2026-12-23: "Only what's hard to undo", ADR 0062); src/ship-hold.ts checks them. */

@@ -248,12 +248,15 @@ test("list_machines shows a Windows runner agent's MSVC probe (#2405)", async ()
   assert.match(row(null), /MSVC not reported/);
 });
 
-test('the interview offers "ships by itself while healthy" first, and says what keeps asking (#2848)', () => {
+test('the interview offers "By itself" first, and says what keeps asking and what never skips (#2848, #2921)', () => {
   const text = onboardingPrompt(project('interview'), '/shared');
   const row = (start: string) => text.split('\n').find((l) => l.startsWith(start)) ?? '';
   const go = row("- When a change waits for a person's go");
   assert.match(go, /Offer first, recommended.*\(auto\)/);
   assert.ok(go.includes(ALWAYS_ASKS), 'the kinds that always ask');
+  assert.match(go, /"By itself" \(auto\): hard-to-undo high-risk changes still ask/);
+  assert.match(go, /"Never" \(never\) asks about nothing, those hard-to-undo kinds included, so it is the loosest choice/);
+  assert.doesNotMatch(go, /nobody is asked/);
   assert.match(go, /pull-request path leave auto out/);
   assert.match(row('- Whether it wants CI'), /high-risk changes keep asking/);
 });

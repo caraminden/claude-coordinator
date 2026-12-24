@@ -244,7 +244,7 @@ test('two quick saves of one thing, both refused, end on what the server has (SP
   };
   const page = await rules();
   await both(page, `seg('persons-go', 'Never').click()`, `seg('persons-go', 'Medium and up').click()`);
-  assert.equal(await page.eval(`row('persons-go').querySelector('.rules-seg [aria-pressed=true]').textContent`), 'High');
+  assert.equal(await page.eval(`row('persons-go').querySelector('.rules-seg [aria-pressed=true]').textContent`), 'High risk');
 
   const people = await open('p/1/people', `/Josh/.test(document.querySelector('.people-list')?.textContent ?? '')`);
   const act = (t: string) => `[...document.querySelectorAll('.people-list button')].find((b) => b.textContent === '${t}').click()`;
@@ -320,7 +320,7 @@ test("a pick or someone's update leaves the number you are typing and your focus
 
 test("someone's first hand rule opens the field without taking your focus (SP15)", { skip }, async () => {
   const page = await open('p/2/approvals', `document.querySelector('#approval-rules')?.hidden`);
-  await page.eval(`document.querySelector('[data-rules-row][data-part="persons-go"]').open = true; seg('persons-go', 'High').focus()`);
+  await page.eval(`document.querySelector('[data-rules-row][data-part="persons-go"]').open = true; seg('persons-go', 'High risk').focus()`);
   await page.eval(`push({ type: 'project', project: { ...scheme(2), approval_rules: 'Bash(josh:*)' } })`);
-  assert.deepEqual(await page.eval(`[document.querySelector('#approval-rules').hidden, document.activeElement.textContent]`), [false, 'High']);
+  assert.deepEqual(await page.eval(`[document.querySelector('#approval-rules').hidden, document.activeElement.textContent]`), [false, 'High risk']);
 });

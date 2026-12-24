@@ -814,8 +814,8 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     live(
       { part: 'persons-go', icon: 'users', hue: 'accent', title: "A person's go" },
       settingsHelp(
-        "Self-review labels each change low, medium or high. From the label picked up, the minion asks with a card and waits for a member's go. By itself: nobody is asked about a high-risk change while ships are healthy.",
-        'On a pull-request path, Every change ticks "Merge a pull request" under Approvals; High or Medium leaves it off and the minion asks by label instead.',
+        "Self-review labels each change low, medium or high. From the label picked up, the minion asks with a card and waits for a member's go. By itself: high-risk changes ship without a card while ships are healthy, except the hard-to-undo ones. Never: asks about nothing.",
+        'On a pull-request path, Every change ticks "Merge a pull request" under Approvals; High risk or Medium and up leaves it off and the minion asks by label instead.',
       ),
       (mount) => {
         const s = stored(),
@@ -825,13 +825,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
         const [red, unread] = ['Tests have been red on main for 30 minutes', "GitHub can't be read"].map((t) => hueRow({ hue: 'waiting' }, t));
         mount.replaceChildren(
           seg(
-            [
-              ['auto', 'By itself'],
-              ['high', 'High'],
-              ['medium', 'Medium and up'],
-              ['all', 'Every change'],
-              ['never', 'Never'],
-            ],
+            ['auto', 'high', 'medium', 'all', 'never'].map((v) => [v, label(GO_FROM, v)]),
             cur,
             (v) => saveShipping({ go_from: /** @type {Scheme['go_from']} */ (v) }, "set when a person's go is needed"),
             (v) => (person && v !== 'all') || (!!pr && v === 'auto'),
@@ -844,14 +838,20 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
                 h('h4', { class: 'look-prose' }, 'High-risk changes wait while'),
                 h('div', { class: 'hue-rows' }, red, hueRow({ hue: 'waiting' }, 'A deploy failed or was rolled back'), unread),
                 h('p', { class: 'look-prose' }, 'Then they ship by themselves, in order. Ship now on the ', h('a', { href: `#/p/${p.id}/releases/${p.id}` }, 'Releases page'), ' skips the wait.'),
-                h('h4', { class: 'look-prose' }, 'High-risk changes that always ask'),
+              ]
+            : []),
+          // Shown whatever is picked, so both can be read first (#2921).
+          ...(pr
+            ? []
+            : [
+                h('h4', { class: 'look-prose' }, 'By itself still asks about these high-risk changes'),
                 h(
                   'div',
                   { class: 'rules-chips' },
                   ASKS_CHIPS.map((t) => toneChip('neutral', t)),
                 ),
-              ]
-            : []),
+              ]),
+          person ? '' : h('p', { class: 'look-prose' }, 'Never asks about nothing, even deletes and sign-in. It is the loosest choice.'),
         );
         return label(GO_FROM, cur);
       },

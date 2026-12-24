@@ -61,8 +61,9 @@ export function answerNow(ticketId, which) {
   if (!hit.length) return () => {};
   const t = itemTicket(view, ticketId);
   const { open_cards: cards, replies } = t ?? {};
-  for (const i of hit) answered.set(i.key, i);
-  holdAnswered(t);
+  // at: the row may be newer than the strip's list, and only an offer made after this answer ends the hold (takeItems).
+  for (const i of hit) answered.set(i.key, { ...i, at: Math.max(i.at, t?.updated_at ?? 0) });
+  hideAnswered(t);
   const redraw = () => import('./sidebar.js').then((m) => m.renderSidebar());
   redraw();
   return () => {
@@ -74,9 +75,20 @@ export function answerNow(ticketId, which) {
 
 /**
  * A minion update from the stream, before the page keeps it: what its person answered here and the server hasn't dropped yet stays off its row.
+ * Its replies gone means the server heard the answer: the hold ends there, so the next turn's replies show (#2940).
  * @param {MinionLike | undefined} ticket
  */
 export function holdAnswered(ticket) {
+  const key = `replies:${ticket?.id}`;
+  if (ticket && !ticket.replies?.length && answered.delete(key)) {
+    inbox.items = inbox.items.filter((i) => i.key !== key);
+    refreshSoon(); // a list asked for before the answer may still land with the old replies
+  }
+  hideAnswered(ticket);
+}
+
+/** @param {MinionLike | undefined} ticket */
+function hideAnswered(ticket) {
   const mine = [...answered.values()].filter((i) => i.ticketId === ticket?.id);
   if (!mine.length) return;
   if (/** @type {MinionLike} */ (ticket).open_cards) /** @type {MinionLike} */ (ticket).open_cards = withoutCards(/** @type {NonNullable<MinionLike['open_cards']>} */ (/** @type {MinionLike} */ (ticket).open_cards), mine);
@@ -107,7 +119,8 @@ let drawnSeq = 0;
 export function takeItems(projectId, items) {
   if (!items || view?.kind !== 'project' || view.projectId !== projectId) return;
   Object.assign(inbox, { projectId, items });
-  for (const k of answered.keys()) if (!items.some((i) => i.key === k)) answered.delete(k); // the server caught up
+  // The server caught up: the item is gone, or it's a newer one under the same key (replies a later turn offered while this page missed the news, #2940).
+  for (const [k, was] of answered) if (!items.some((i) => i.key === k && !(i.at > was.at))) answered.delete(k);
   // A new or gone mention changes its minion's row (#1149), so the whole list redraws; renderSidebar draws the strip too.
   // Imported when needed: sidebar.js imports this module, and loads browser-only code the Node tests can't.
   if (mentionKeys(mentions) !== mentionKeys(mentionMap(items))) import('./sidebar.js').then((m) => m.renderSidebar());

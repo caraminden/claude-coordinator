@@ -2,6 +2,8 @@
 // file, path and name helpers and the type and state tables. It touches no document at load and
 // imports no view, so node tests can import it; the app shell (router, stream, login) is core.js.
 import { setAvatars } from './avatars.js';
+import { applyEvent, createProgress, planPlace } from './progress.js';
+import { itemTicket } from './schemecounts.js';
 import { iconSrc } from './schemes.js';
 
 /** @type {Record<string, string>} */
@@ -39,7 +41,7 @@ export const STATES = {
   limited: { label: 'Hit the usage limit; waiting for it to reset' },
 };
 
-/** @import { Account, Ticket, View } from './types.js' */
+/** @import { Account, EventsPage, Ticket, View } from './types.js' */
 
 /** A thread as the pages name it: a minion or a Taskmaster, or the parts of one that a file or a row carries. @typedef {{ kind: string, id: number, project_id: number | null, number?: number | null, title?: string, properties?: Ticket['properties'] }} ThreadRef */
 
@@ -266,7 +268,24 @@ export async function api(path, opts = {}) {
 // while the live answers come (app.js boot). One chat, one person: signing out or a 401 forgets it.
 const KEPT = 'cc-last-chat';
 const KEPT_CHARS = 1_500_000; // localStorage holds about 5M characters per site, shared with drafts and settings
-export const KEPT_EVENTS = 80;
+const KEPT_EVENTS = 80;
+/**
+ * The part of a chat's page to keep: its newest events, back to the oldest card still waiting (its link names its event, `?e=`), with
+ * the task list brought up to where they start, as a page from the server carries it (src/history.ts planBefore).
+ * shortcut: a TaskCreate whose result falls on the other side of the cut is lost until the chat is next loaded; cut at a turn's start if that bites.
+ * @param {EventsPage} page @param {Pick<View, 'id' | 'merged' | 'coordinator' | 'tickets' | 'taskmasters'>} v the open chat; a merged one's cards are every session's, its task list its own @returns {EventsPage}
+ */
+export function cutToKeep(page, v) {
+  const cards = (v.merged?.parts ?? [{ id: v.id }]).flatMap((p) => itemTicket(v, /** @type {number} */ (p.id))?.open_cards ?? []);
+  const waiting = new Set(cards.map((c) => Number(c.href?.match(/[?&]e=(\d+)/)?.[1])));
+  const card = page.events.findIndex((e) => waiting.has(e.id));
+  const newest = Math.max(0, page.events.length - KEPT_EVENTS);
+  const from = card < 0 ? newest : Math.min(card, newest);
+  if (!from) return page;
+  const p = { ...createProgress(), ...structuredClone(page.plan), tasks: structuredClone(page.tasks) };
+  for (const e of page.events.slice(0, from)) if (e.ticket_id === v.id) applyEvent(p, e.kind, JSON.parse(e.data), e.created_at);
+  return { events: page.events.slice(from), more: true, tasks: p.tasks, plan: planPlace(p) };
+}
 /** Every GET answer this session, newest per path, as text: what a chat's opening asked for. Histories are kept apart. */
 const answers = new Map();
 const ANSWERS_MAX = 200;

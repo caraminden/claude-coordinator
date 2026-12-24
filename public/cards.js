@@ -859,7 +859,7 @@ export function questionCard(ticketId, card, opts = {}) {
           p.other = '';
           for (const input of /** @type {NodeListOf<HTMLInputElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';
         }
-        atts.items.length = 0;
+        atts.remove([...atts.items]);
         status.textContent = '';
         sentNote.hidden = false;
         refresh();

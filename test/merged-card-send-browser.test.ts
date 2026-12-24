@@ -22,7 +22,7 @@ const STUB = pageStub(`
     if (path === 'api/projects/1') return reply(200, { project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets: [minion(7), ...Array.from({ length: 16 }, (_, i) => minion(20 + i))], seen: {}, person_notes: {}, pins: [] });
     if (path === 'api/projects/1/recap') return reply(200, { since: null, turns: {} });
     let m;
-    if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/answer$/))) { sent.push(JSON.parse(init.body)); return new Promise(() => {}); }
+    if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/answer$/))) { sent.push(JSON.parse(init.body)); return window.answers ? reply(200, minion(Number(m[1]))) : new Promise(() => {}); }
     if ((m = path.match(/^api\\/tickets\\/(\\d+)$/))) return reply(200, { ticket: m[1] === '100' ? coordinator : minion(Number(m[1])) });
     if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/events$/))) {
       if (url.search.includes('after=')) return reply(200, []);
@@ -124,4 +124,29 @@ test('picks not yet sent hold a reload, drawn or not (C4)', { skip }, async () =
     await waitFor(page, 'the other chat', `document.getElementById('ticket-head')?.textContent.includes('Minion ${n}')`);
   }
   assert.equal(await held(), true, 'the card is no longer on the page');
+});
+
+test('a start card answered in words lets go of its picture, so it no longer holds a reload (#2940)', { skip }, async () => {
+  const page = await open();
+  await page.eval(`(async () => {
+    window.answers = true;
+    window.cards = await import('/cards.js');
+    window.card = cards.questionCard(7, { id: 'start', startCost: true, questions: [{ question: 'Start it?', options: [{ label: 'Start' }, { label: 'Not now' }] }] });
+    document.body.append(card);
+    const c = document.createElement('canvas');
+    c.width = c.height = 40;
+    const data = new DataTransfer();
+    data.items.add(new File([await new Promise((r) => c.toBlob(r))], 'a.png', { type: 'image/png' }));
+    const box = card.querySelector('.other');
+    box.focus();
+    box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  })()`);
+  await waitFor(page, 'the picture on the card', `card.querySelector('.attachments img')`);
+  await page.eval(`(() => { const box = card.querySelector('.other'); box.value = 'what does this cost?'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await waitFor(page, 'a Send that can go', `(window.go = [...card.querySelectorAll('button')].filter((b) => /send|ask/i.test(b.textContent)).at(-1)) && !go.disabled`);
+  await page.eval('go.click()');
+  await waitFor(page, 'the answer taken', `sent.length === 1 && card.querySelector('.other').value === ''`);
+  assert.equal(await page.eval<number>('sent[0].images.length'), 1, 'the picture went with the words');
+  assert.equal(await page.eval<number>(`card.querySelectorAll('.attachments > *').length`), 0, 'the picture is still on the card');
+  assert.equal(await page.eval<boolean>('cards.unsentCardWork()'), false, 'the card still holds the reload');
 });

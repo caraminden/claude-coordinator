@@ -103,3 +103,42 @@ test('the status line keeps focus while it opens, closes and is updated', { skip
   await waitFor(page, 'the new state', `!/Idle/.test(document.querySelector('#ticket-head .progress-line').textContent)`);
   assert.deepEqual(await page.eval(state), [true, 'false', false, 1, 2]);
 });
+
+// The kept copy of a chat (core.js keepOpenChat) holds its newest 80 events: a waiting card and the task list from before them come along (#2940).
+test('a relaunch keeps a waiting card and the task list with 120 events after them', { skip }, async () => {
+  const stub = pageStub(
+    `
+  window.ready = true;
+  const coordinator = { id: 100, project_id: 1, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 };
+  const b = { id: 102, project_id: 1, kind: 'ticket', number: 2, title: 'Minion B', status: 'idle', state: null, updated_at: 5, created_at: 1, open_cards: [{ minion: 2, kind: 'question', label: 'Which way?', href: '#/p/1/t/2?e=22' }] };
+  const ev = (id, kind, data) => ({ id, ticket_id: 102, kind, data: JSON.stringify(data), created_at: now - 100_000 + id });
+  const todos = (status) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'todo-' + status, name: 'TodoWrite', input: { todos: [{ content: 'Dig the moat', activeForm: 'Digging the moat', status }] } }] } });
+  const events = [ev(1, 'claude', todos('in_progress'))];
+  for (let i = 2; i < 22; i++) events.push(ev(i, 'user_message', { author: 'Cara', text: 'early ' + i }));
+  events.push(ev(22, 'question', { id: 'q1', questions: [{ question: 'Which way?', options: [{ label: 'Left' }, { label: 'Right' }] }] }));
+  for (let i = 23; i <= 142; i++) events.push(ev(i, 'user_message', { author: 'Cara', text: 'line ' + i }));
+  function route(path, url) {
+    if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 1, icon: null }]);
+    if (path === 'api/tickets/102') return reply(200, { ticket: b });
+    if (path === 'api/projects/1') return reply(200, { project: { id: 1, name: 'Alpha', instructions: '' }, coordinator, tickets: [b], dismissed: 0, seen: {}, person_notes: {}, pins: [] });
+    if (/\\/events$/.test(path)) return reply(200, url.search.includes('after=') ? [] : { events, tasks: [], more: false });
+    if (/seen$/.test(path)) return reply(200, { seen_at: now });
+  }
+`,
+    { open: true, hello: true },
+  );
+  const long = await serveApp({ stub });
+  try {
+    const page = await browser.page(`${long.base}#/p/1/t/2`, { width: 1280, height: 800 });
+    const log = `(document.getElementById('log')?.innerText ?? '')`;
+    await waitFor(page, 'the card', `${log}.includes('Which way')`);
+    await waitFor(page, 'the kept chat', `(localStorage.getItem('cc-last-chat') ?? '').includes('line 142')`);
+    await page.eval(`document.title = 'old'; location.reload()`).catch(() => {});
+    await waitFor(page, 'the chat again', `document.title !== 'old' && ${log}.includes('line 142')`);
+    assert.equal(await page.eval<boolean>(`${log}.includes('early 21')`), false, 'drawn from the kept copy, cut at the card');
+    assert.equal(await page.eval<boolean>(`${log}.includes('Which way')`), true, 'the waiting card is gone');
+    assert.deepEqual(await page.eval(`import('/base.js').then((b) => b.view.progress.tasks.map((t) => t.subject + ': ' + t.status))`), ['Dig the moat: in_progress'], 'the task list lost what came before the cut');
+  } finally {
+    await long.close();
+  }
+});

@@ -4,7 +4,7 @@ import { accountLine, combineWindows } from './claudeusage.js';
 import { markCeiling } from './ai-use.js';
 import { shouldReload } from './update-when.js';
 import { inMerged } from './mine.js';
-import { KEPT_EVENTS, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
+import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
 import { noteTicketChange } from './closedlist.js';
 import { catchingUp, chatHoled, holdEvent, resync, showCatchingUp, stopCatchingUp } from './resync.js';
 import { cutEvent } from './eventcut.js';
@@ -19,6 +19,7 @@ import { forgetSchemes, showProject, showReleases, showTicket } from './project.
 import { closeViewer, onArtifactsChanged, showArtifact, showFile, showSharedFile } from './artifacts.js';
 import { bridgeTypedAt, bridgeUnsaved, onArtifactData, refreshFrames, tabBridgeOpen } from './bridge-host.js';
 import { appendEvent, jumpToEvent, renderCardJump } from './thread.js';
+import { jobOf } from './threadstate.js';
 import { renderBranch, renderTicketHead } from './thread-head.js';
 import { replaceHash } from './navstack.js';
 import { onPropertiesChanged, onViewsChanged } from './properties.js';
@@ -407,8 +408,8 @@ function keepOpenChat() {
   const page = eventCache.get(src);
   if (!page) return;
   // Cut as the page is (eventcut.js): live events join the page whole.
-  const events = page.events.slice(-KEPT_EVENTS).map(cutEvent);
-  keepChat(location.hash, v.projectId, v.id, { [eventsUrl(src)]: JSON.stringify({ ...page, events, more: page.more || events.length < page.events.length }) });
+  const kept = cutToKeep(page, v);
+  keepChat(location.hash, v.projectId, v.id, { [eventsUrl(src)]: JSON.stringify({ ...kept, events: kept.events.map(cutEvent) }) });
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') keepOpenChat();
@@ -978,6 +979,7 @@ export function prefetchTopRows() {
 }
 
 /** @param {Ticket} ticket */ export function onTicketUpdate(ticket) {
+  if (ticket.status !== 'running' && !ticket.limit_resume_at && !ticket.approvals && !jobOf(ticket)) stoppingIds.delete(ticket.id); // it stopped, its chat open or not (#2940)
   if (view?.kind !== 'project') return;
   if (view.projectId !== ticket.project_id) return inboxOtherTicket(ticket);
   holdAnswered(ticket); // #1409

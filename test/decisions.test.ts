@@ -111,7 +111,7 @@ The Your PC dialog keeps Connect on top of the bar.
 \`\`\`
 Josh: "No to the drawer".
 
-## Remove the scrubber (#51, 2026-11-16)
+## remove the scrubber (#51, 2026-11-16)
 
 A minion's pick; Cara was away.
 

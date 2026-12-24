@@ -343,7 +343,11 @@ export function parseLog(text: string, names: string[], section?: string): Raw[]
       quote: by?.quotes[0] ?? '',
       quotes: by?.quotes ?? [],
       // A table's decision is a whole paragraph: its bold lead, or its first sentence, names it.
-      rule: (/^\*\*(.+?)\*\*/.exec(rule)?.[1] ?? rule.split(/(?<=[.!?])\s/)[0]).replace(/\*\*/g, '').replace(/[:.]$/, '').slice(0, 160),
+      rule: (/^\*\*(.+?)\*\*/.exec(rule)?.[1] ?? rule.split(/(?<=[.!?])\s/)[0])
+        .replace(/\*\*/g, '')
+        .replace(/[:.]$/, '')
+        .replace(/^\p{Ll}/u, (c) => c.toUpperCase())
+        .slice(0, 160),
       section: under,
       line: line + 1,
       text: snippet(full, 0),

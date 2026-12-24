@@ -36,6 +36,9 @@ weighs the same.
 A run that hits its budget or time cap is scored on the tree it left. A run lost to a usage limit, a login or a crash of
 the harness is no result: it is run again.
 
+The pilot's set is closed: 6 training and 12 held-out cases. The last three held-out ones (folder-away, schedule-login,
+keep-line) were added for room without a screen, so they stay however the unchanged skill does on them.
+
 ## The verdict, on the held-out cases
 
 The gap in quality between `orig-a` and `orig-b` is the noise. Checked in this order:

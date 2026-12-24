@@ -139,6 +139,33 @@
       "fix": "4d038b10f",
       "test": "test/taskmaster-cards.test.ts",
       "report": "After a person presses \"Allow always\" on a Taskmaster's command such as `git fetch`, `git fetch --upload-pack='touch /tmp/x' origin` runs without asking, and that runs another program. `tar xf a.tar --to-command=sh` does the same after `tar xf`. A command whose flags can make it run some other program must ask every time and offer no \"Allow always\"; ordinary ones keep it."
+    },
+    {
+      "id": "folder-away",
+      "minion": 2808,
+      "held": true,
+      "base": "ca7696e49",
+      "fix": "a1ba0c209",
+      "test": "test/machine-pick.test.ts",
+      "report": "When the Windows PC that has a scheme's folder drops off for a moment, a minion's pooled Windows tools get a 409, and the owner of another PC, one without the folder, gets a card asking them to clone the repo there. A PC lent to the scheme that has its folder but can't take the work just now should be waited for: the call gets a 503 that names that PC and says to try again, and no card is posted, also when Citadel has only just restarted. When no PC lent to the scheme has its folder, online or not, the owner still gets the one clone card."
+    },
+    {
+      "id": "schedule-login",
+      "minion": 2776,
+      "held": true,
+      "base": "a22383a3f",
+      "fix": "e6d3f0442",
+      "test": "test/schedules-api.test.ts",
+      "report": "A schedule's runs go on the Claude login of the person who made it (its `created_by`). When another member of the scheme rewrites its brief, its next runs still go on the first person's login, with the other person's words. Whoever last wrote what a schedule's runs are told should be the one whose login they go on, also when they had a Taskmaster write it. Pausing it, changing its times or sending the same words back takes nothing over."
+    },
+    {
+      "id": "keep-line",
+      "minion": 2186,
+      "held": true,
+      "base": "31229c675",
+      "fix": "1c156e167",
+      "test": "test/sent-back-replace.test.ts",
+      "report": "The Taskmaster's line in the sidebar says just \"KEEP\", as if that were its latest reply. When Citadel's link check sends a reply back, the agent may answer with a bare KEEP: \"your first reply then stands as written\". The chat gets that right and shows the first reply, but the KEEP is still taken for the turn's last words elsewhere. It should never be shown or passed on as the minion's latest reply or as what its turn ended on; the reply that stands should. A reply that was really rewritten still counts as the latest."
     }
   ]
 }

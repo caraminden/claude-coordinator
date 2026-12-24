@@ -1,0 +1,30 @@
+
+/** A turn whose reply was sent back and answered with `answer`: the minion after it, and what the turn ended on. */
+const answered = (answer: string, lines = [say('Done: ![x](a.png)'), feedback(), say(answer)]) => {
+  const t = store.createTicket({ project_id: project.id, title: 'K', permission_mode: 'default', created_by: 'Cara' });
+  const ends: (string | null)[] = [];
+  const latest: (string | null)[] = [];
+  for (const l of [...lines, { ...result, result: answer }]) {
+    turn1(t.id, l, (r) => ends.push(r));
+    latest.push(store.getTicket(t.id)!.last_activity);
+  }
+  return { latest, end: ends.at(-1) };
+};
+test('fix: a KEEP is not the latest line once the turn is over', () => assert.equal(answered('KEEP').latest.at(-1), 'Done: ![x](a.png)'));
+test('fix: nor while the turn is still going', () => assert.ok(!answered('KEEP').latest.includes('KEEP')));
+test("fix: nor what the turn ended on: that is the reply that stands", () => assert.equal(answered('KEEP').end, 'Done: ![x](a.png)'));
+test('fix: a KEEP dressed up, as **KEEP.**, is one too', () => {
+  const got = answered('**KEEP.**');
+  assert.ok(!/KEEP/.test(got.latest.at(-1) ?? ''), String(got.latest.at(-1)));
+  assert.equal(got.end, 'Done: ![x](a.png)');
+});
+test('keep: a real rewrite is the latest line and what the turn ended on', () => {
+  const got = answered('Done: ![x](/r/a.png)');
+  assert.equal(got.latest.at(-1), 'Done: ![x](/r/a.png)');
+  assert.equal(got.end, 'Done: ![x](/r/a.png)');
+});
+test('keep: a reply that says KEEP with nothing sent back is shown as it is', () => {
+  const got = answered('KEEP', [say('KEEP')]);
+  assert.equal(got.latest.at(-1), 'KEEP');
+  assert.equal(got.end, 'KEEP');
+});

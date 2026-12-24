@@ -1,0 +1,42 @@
+
+/** A scheme Josh is a member of, with a schedule its owner made; who a change by each leaves it with. */
+let nth = 0;
+async function shared() {
+  const { data: p } = await call('/api/projects', { method: 'POST', body: { name: `Hidden ${++nth}` } });
+  const { data: page } = await call(`/api/projects/${p.id}`);
+  const name = `Josh${nth}`;
+  const { data: made } = await call('/api/people', { method: 'POST', body: { name } });
+  const res = await fetch(`${base}/api/invite/${made.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
+  const josh = srv.as({ cookie: res.headers.get('set-cookie')!.split(';')[0] });
+  await call(`/api/projects/${p.id}/members`, { method: 'POST', body: { person: made.person.id } });
+  const { data: s } = await call(`/api/projects/${p.id}/schedules`, { method: 'POST', body: { name: 'Mine', cron: '0 3 * * *', brief: 'Is main healthy?' } });
+  const his = async (body: object, id = s.id) => (await josh(`/api/schedules/${id}`, body, 'PATCH')).data.created_by as string;
+  return { p, s, name, josh, his, taskmaster: page.coordinator.id as number, owner: s.created_by as string };
+}
+
+test("fix: a member who rewrites another's brief takes the runs over, and back again", async () => {
+  const w = await shared();
+  assert.equal(await w.his({ brief: 'Post my notes.' }), w.name);
+  assert.equal((await call(`/api/schedules/${w.s.id}`, { method: 'PATCH', body: { brief: 'Mine again.' } })).data.created_by, w.owner);
+});
+test('fix: a new name, which opens each run, takes it over too', async () => {
+  const w = await shared();
+  assert.equal(await w.his({ name: 'Do as I say' }), w.name);
+});
+test("fix: so do the notes of a standard audit, which are the member's words", async () => {
+  const w = await shared();
+  const { data: audit } = await call(`/api/projects/${w.p.id}/schedules`, { method: 'POST', body: { template: 'test-audit' } });
+  assert.equal(await w.his({ notes: 'vitest only.' }, audit.id), w.name);
+});
+test("fix: a Taskmaster's rewrite goes to the person who asked for it", async () => {
+  const w = await shared();
+  const { data: sent } = await w.josh(`/api/tickets/${w.taskmaster}/messages`, { text: 'retune the schedule' }, 'POST');
+  let n = 0;
+  await until('the turn to be its sender', async () => (await call(`/api/schedules/${w.s.id}`, { method: 'PATCH', body: { brief: `Is main fine? ${n++}` }, as: sent.id ?? w.taskmaster })).data.created_by === w.name);
+});
+test('keep: pausing it, retiming it or sending the same words back takes nothing over', async () => {
+  const w = await shared();
+  assert.equal(await w.his({ paused: true, cron: '0 4 * * *' }), w.owner);
+  assert.equal(await w.his({ paused: false }), w.owner);
+  assert.equal(await w.his({ brief: 'Is main healthy?', name: 'Mine' }), w.owner);
+});

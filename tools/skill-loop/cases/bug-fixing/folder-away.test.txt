@@ -1,0 +1,80 @@
+
+/** A scheme with a turn running on Windows tools, what those tools answer it, and the clone cards it was sent. */
+async function waiting(name: string, lent: (project: number) => Promise<unknown>) {
+  const p = await call('/api/projects', { name }, 'POST');
+  await call(`/api/projects/${p.id}`, { repo_url: `https://github.com/caraminden/${name.toLowerCase()}` }, 'PATCH');
+  await lent(p.id);
+  const before = turns().length;
+  const minion = await call(`/api/projects/${p.id}/tickets`, { message: 'hello' }, 'POST');
+  const { token } = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  const cards = async () => (await call(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'plan').length;
+  return { id: p.id as number, token: token as string, cards };
+}
+const lendTo = async (pc: { id: number }, projects: number[], everyone = true) => {
+  for (const role of ['screen', 'tools']) await call(`/api/machines/${pc.id}/roles`, { role, on: true, projects, everyone }, 'PATCH');
+};
+const seen = async (name: string) => (await call('/api/machines')).find((m: { name: string }) => m.name === name);
+const waitsFor = async (w: { token: string; cards: () => Promise<number> }, pc: string) => {
+  const got = await pooled(w.token);
+  assert.equal(got.status, 503, JSON.stringify(got));
+  assert.ok(got.text.includes(pc), got.text);
+  assert.equal(await w.cards(), 0, 'no clone card');
+};
+
+test('fix: a PC that has the folder and drops is waited for, and nobody is asked to clone', async () => {
+  let has: Awaited<ReturnType<typeof windowsMachine>>;
+  const w = await waiting('Hidropped', async (id) => {
+    has = await windowsMachine('hid-has', [id], true, false, true);
+  });
+  const lacks = await windowsMachine('hid-lacks', [], true, false, true);
+  await lendTo(lacks, [w.id]);
+  has!.agent.kill();
+  await until('hid-has offline', async () => !(await seen('hid-has')).online);
+  await waitsFor(w, 'hid-has');
+});
+
+test('fix: the same just after a restart, with the PC that lacks the folder back first', async () => {
+  let has: Awaited<ReturnType<typeof windowsMachine>>;
+  const w = await waiting('Hidrestart', async (id) => {
+    has = await windowsMachine('hid-before', [id], true, false, true);
+  });
+  const lacks = await windowsMachine('hid-first', [], true, false, true);
+  await lendTo(lacks, [w.id]);
+  has!.agent.kill();
+  lacks.agent.kill();
+  await until('both offline', async () => !(await seen('hid-before')).online && !(await seen('hid-first')).online);
+  await srv.stop({ keepTurns: true });
+  srv = await bootServer({ root, env: { CLAUDE_BIN: fakeClaude }, stdout: true });
+  procs.push(srv.proc);
+  lacks.start();
+  await until('hid-first back', async () => (await seen('hid-first')).online);
+  await waitsFor(w, 'hid-before');
+});
+
+test('fix: a PC at the Windows sign-in screen that has the folder is waited for too', async () => {
+  const w = await waiting('Hidsignin', async (id) => {
+    await windowsMachine('hid-locked', [id], true, true);
+    await until('it reads as signed out', async () => (await seen('hid-locked')).signed_out);
+  });
+  const lacks = await windowsMachine('hid-empty', [], true, false, true);
+  await lendTo(lacks, [w.id]);
+  await waitsFor(w, 'hid-locked');
+});
+
+test("fix: the asker's own PC with the folder, back after the turn began, is not cloned around", async () => {
+  const w = await waiting('Hidown', async () => {});
+  const own = await windowsMachine('hid-own', [w.id], true, false, true);
+  const lacks = await windowsMachine('hid-spare', [], true, false, true);
+  await lendTo(own, [w.id], false);
+  await lendTo(lacks, [w.id]);
+  await waitsFor(w, 'hid-own');
+});
+
+test('keep: when no PC lent to the scheme has its folder, the owner gets the one card', async () => {
+  const w = await waiting('Hidnone', async () => {});
+  const lacks = await windowsMachine('hid-none', [], true, false, true);
+  await lendTo(lacks, [w.id]);
+  assert.equal((await pooled(w.token)).status, 409);
+  await pooled(w.token);
+  assert.equal(await w.cards(), 1);
+});

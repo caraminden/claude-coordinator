@@ -3,6 +3,7 @@
 // command its owner runs.
 import { account, ago, api, h, pacificStamp, view } from './base.js';
 import { statTiles, toneChip } from './look.js';
+import { raiseTurnsCap } from './machine-role-cards.js';
 import { machineSetupWorkerLinux, machineSetupWorkerWindows, WORKER_CAPS, WORKER_CHECKS, workerCapsCommand, workerCommand, WORKER_LIMITS } from './machine-setup.js';
 import { markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
@@ -44,7 +45,7 @@ export function workerState(m) {
   if (w.twice) return { tone: 'warn', word: 'Two workers', why: "This PC's Citadel agent has a worker block in its config too, and is refused: take that block out. Its minion turns run in citadel-worker." };
   if (w.image?.state === 'failed') return { tone: 'danger', word: 'Image failed', why: `${w.image.text} It tries again in 10 minutes.`, stopped: true };
   if (w.image?.state === 'building') return { tone: 'info', word: 'Building its image', why: w.image.text };
-  if (w.full) return { tone: 'warn', word: 'Disk cap reached', why: `It uses ${w.disk_gb} of ${heldCaps(m)?.disk_gb} GB, so no new turn starts there. It clears old images, caches and closed minions' files by itself; if it stays full, raise its cap or close minions you're done with.`, stopped: true };
+  if (w.full) return { tone: 'warn', word: 'Disk cap reached', why: `It uses ${w.disk_gb} of ${heldCaps(m)?.disk_gb} GB, so no new turn starts there. Old images, caches and closed minions' files clear by themselves; if it stays full, raise the limit or close minions you're done with.`, stopped: true };
   if (!w.image) return { tone: 'info', word: 'Connecting', why: 'It is connected and is checking its image.' };
   if (w.claude_wanted) return { tone: 'warn', word: 'Wrong Claude version', why: `Its Claude is ${w.claude} and this server's is ${w.claude_wanted}. ${w.image.state === 'own' ? "Its image is its owner's own: update it there." : 'It updates itself.'}` };
   if (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in'))) return { tone: 'warn', word: 'Needs a Claude sign-in', why: 'No turn starts there until its owner signs in with one of their linked Claude accounts.' };
@@ -131,11 +132,21 @@ const capsFor = (m, k) => {
 /** The caps typed for an install: each left blank is sized from that PC (#2250). @param {Kept} k @returns {Partial<MachineWorkerCaps>} */
 const typedCaps = (k) => k.typed ?? {};
 
-/** Four numbers its owner sets; the command below follows them as they are typed. `install`: blank means that PC's own size. @param {MachineRow} m @param {Kept} k @param {() => void} follow @param {boolean} [install] */
-function capsInputs(m, k, follow, install = false) {
+/** Four numbers its owner sets; the command below follows them as they are typed. `install`: blank means that PC's own size. @param {MachineRow} m @param {Kept} k @param {() => void} follow @param {boolean} [install] @param {Redraw} [redraw] */
+function capsInputs(m, k, follow, install = false, redraw = () => {}) {
   const set = install ? typedCaps(k) : capsFor(m, k);
   /** @param {keyof MachineWorkerCaps} key @param {string} label @param {string} unit */
   const field = (key, label, unit) => {
+    // A cap set on the page wins over that PC's own, so a number typed here would do nothing (Cara, 2026-12-23).
+    const page = install ? null : m.roles?.find((r) => r.role === 'turns')?.caps[key];
+    if (page != null)
+      return h(
+        'div',
+        { class: 'worker-cap worker-cap-page', 'data-cap': key },
+        h('span', {}, label),
+        h('span', {}, `Set on this page: ${page}${unit ? ` ${unit}` : ''}`),
+        h('button', { type: 'button', class: 'link small', 'aria-label': `Change the ${label} cap set on this page`, onclick: () => raiseTurnsCap(m.id, key, redraw) }, 'Change it'),
+      );
     const [min, max] = WORKER_LIMITS[key];
     const input = /** @type {HTMLInputElement} */ (
       h('input', {
@@ -215,8 +226,8 @@ function installBlock(m, k, redraw) {
   );
 }
 
-/** Changing caps on a worker that is set up: the numbers, and the command that makes them so there. @param {MachineRow} m @param {Kept} k */
-function capsBlock(m, k) {
+/** Changing caps on a worker that is set up: the numbers, and the command that makes them so there. @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */
+function capsBlock(m, k, redraw) {
   const box = h('div', { class: 'worker-command' });
   const draw = () => {
     const caps = capsFor(m, k);
@@ -224,7 +235,7 @@ function capsBlock(m, k) {
     box.replaceChildren(same ? h('p', { class: 'muted small' }, 'These are its caps now. Change a number to get the command that sets it there.') : shell(/** @type {MachineWorker} */ (m.worker).wsl ? 'powershell' : 'bash', workerCapsCommand(/** @type {MachineWorker} */ (m.worker).wsl, caps)));
   };
   draw();
-  return h('div', {}, capsInputs(m, k, draw), box);
+  return h('div', {}, h('p', { class: 'muted small' }, 'Nothing is saved here: a new number makes a command for you to run on that PC.'), capsInputs(m, k, draw, false, redraw), box);
 }
 
 /** @param {MachineRow} m @param {Kept} k */
@@ -471,7 +482,8 @@ export function workerSection(m, redraw, { bare = false } = {}) {
   return h(
     'div',
     { class: `worker${bare ? ' worker-bare' : ''}`, 'data-tone': st.tone },
-    bare ? h('span', { class: 'muted small' }, st.why) : head,
+    // On the card, the tile above has said why a stopped one stopped.
+    bare ? (st.stopped ? null : h('span', { class: 'muted small' }, st.why)) : head,
     w.here && caps && w.caps
       ? statTiles([caps.workers, 'minions at once', 'running'], [caps.threads, 'CPU threads', 'running'], [`${caps.memory_gb} GB`, 'memory', 'running'], [`${w.disk_gb === null ? caps.disk_gb : Math.round(w.disk_gb)} GB`, w.disk_gb === null ? 'disk' : `disk of ${caps.disk_gb}`, w.full ? 'waiting' : 'running'])
       : null,
@@ -482,7 +494,7 @@ export function workerSection(m, redraw, { bare = false } = {}) {
     w.host ? hostFolders(m, k) : null,
     w.host && w.wsl ? hostPrograms(m, k) : null,
     w.host ? selfTest(m, redraw) : null,
-    owner && w.host ? folded(k, 'caps', bare ? "Change that PC's own caps (used where the page leaves one blank)" : 'Change its caps', capsBlock(m, k)) : null,
+    owner && w.host ? folded(k, 'caps', bare ? "Change that PC's own caps (used where the page leaves one blank)" : 'Change its caps', capsBlock(m, k, redraw)) : null,
     // Closed until asked for: its command shows the token, and fetches it only then.
     owner && w.host ? again(m, k, redraw) : null,
   );

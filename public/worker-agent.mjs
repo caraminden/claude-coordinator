@@ -442,7 +442,8 @@ export class WorkerAgent {
       for (const v of BUILD_CACHES) {
         const gone = await this.exec(podman, ['volume', 'rm', v]);
         const made = gone.code ? gone : await this.exec(podman, ['volume', 'create', v]);
-        if (made.code) kept.push(`${v}: ${(made.err || made.out).trim().slice(-120)}`);
+        // One that was never made is no failure: this PC runs no builds.
+        if (made.code && !/no such volume/.test(made.err)) kept.push(`${v}: ${(made.err || made.out).trim().slice(-120)}`);
       }
       const at = await this.exec(podman, ['volume', 'inspect', '--format', '{{.Mountpoint}}', HOME_VOLUME]);
       const home = at.out.trim();

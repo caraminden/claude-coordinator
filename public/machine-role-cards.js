@@ -73,6 +73,15 @@ export function editCaps(machineId, role, hints = {}) {
   capHints.set(`${machineId}:${role}`, hints);
 }
 
+/** Open Minion turns' caps editor, the one that saves, at one field (#2924). Its part of the card is open already. @param {number} machineId @param {string} field @param {Redraw} redraw */
+export function raiseTurnsCap(machineId, field, redraw) {
+  if (!editing.has(`${machineId}:turns`)) editCaps(machineId, 'turns');
+  redraw();
+  const input = document.getElementById(`role-cap-${machineId}-turns-${field}`);
+  input?.scrollIntoView({ block: 'center' });
+  input?.focus();
+}
+
 /**
  * Change one role at once; the request goes behind, and a failure puts it back with a toast and Retry.
  * @param {MachineRow} m

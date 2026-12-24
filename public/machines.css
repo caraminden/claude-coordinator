@@ -434,6 +434,8 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 /* One line, whatever the browser's rounding: on Cara's Windows PC a label in a box of its own width still wrapped, over the row below (#2924). */
 .mcard-ci-acts { display: flex; flex: none; gap: var(--space-2); margin-left: auto; }
 .mcard-ci-acts button, .mcard-open { white-space: nowrap; }
+.mcard-raise { align-self: flex-start; }
+.worker-cap-page { font-size: 0.85em; justify-items: start; }
 .dot.moving { background: var(--running); }
 /* What a lent PC adds (friends' PCs F6, machine-meter.js): tiles, a bar a day, and the replay's words. */
 .mmeter { display: grid; gap: var(--space-2); }

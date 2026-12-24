@@ -214,6 +214,37 @@ test("a sweep tells the owner of a worker at its cap, from the server's own fact
   );
 });
 
+test('a full PC that sleeps and comes back still full tells its owner once; one that got room tells them of the next time (#2924)', async () => {
+  const w = world();
+  w.s.here = true;
+  w.store.setMachineRole(w.m.id, 'turns', { on: true });
+  const start = w.s.now;
+  const full = { used_gb: 61, cap_gb: 60, parts: null };
+  let says: typeof full | null | undefined = full;
+  const notices = new MachineNotices({ ...w.deps, workerFull: () => says });
+  /** Sweeps for longer than the grace and the reopen time. */
+  const pass = async () => {
+    for (let i = 0; i < 4; i++) {
+      await notices.sweep();
+      w.s.now += Math.max(NOTICE.graceMs.worker, NOTICE.reopenMs);
+    }
+  };
+  const told = () => w.pushes.filter((p) => p.msg.tag?.endsWith(':worker')).length;
+  await pass();
+  assert.equal(told(), 1);
+  for (const next of [undefined, full]) {
+    says = next;
+    await pass();
+    assert.equal(told(), 1);
+  }
+  says = null;
+  await pass();
+  says = full;
+  w.s.now = start + 24 * 60 * MIN; // the same hour, clear of the night
+  await pass();
+  assert.equal(told(), 2);
+});
+
 const run = (o: Partial<Run>): Run => ({ id: 'r', role: 'gpu', kind: 'test', at: 0, by: 'Amy', done: 0, ok: true, why: null, admin: null, worker_install: false, steps: [], report: null, shot: null, ...o });
 
 test("a sweep pushes to the machine's owner once, shows a Home line that opens its card, and clears it when it's back", async () => {

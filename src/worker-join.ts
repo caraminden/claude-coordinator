@@ -247,11 +247,12 @@ export class WorkerJoin {
     return !!facts && (facts.tight || facts.full);
   }
 
-  /** Its worker, while here, stopped at its disk cap: the numbers for its owner's notice (src/machine-notices.ts); else null. */
-  atCap(machineId: number): { used_gb: number; cap_gb: number; parts: DiskParts | null } | null {
+  /** Its worker stopped at its disk cap: the numbers for its owner's notice (src/machine-notices.ts); null when it isn't, undefined while it is away or hasn't measured yet. */
+  atCap(machineId: number): { used_gb: number; cap_gb: number; parts: DiskParts | null } | null | undefined {
     const facts = this.here(machineId) ? this.facts.get(machineId) : undefined;
+    if (!facts || facts.disk_gb === null) return undefined;
     const cap = this.diskCapGb(machineId);
-    return facts?.full && facts.disk_gb !== null && cap !== null ? { used_gb: facts.disk_gb, cap_gb: cap, parts: facts.disk_parts } : null;
+    return facts.full && cap !== null ? { used_gb: facts.disk_gb, cap_gb: cap, parts: facts.disk_parts } : null;
   }
 
   /** Why its worker takes no turns now, or null. Green means it can: a worker whose self-test has not passed, or last failed, takes none. One set up by hand has none. */

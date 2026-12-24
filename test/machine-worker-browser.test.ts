@@ -194,6 +194,28 @@ test("at its disk cap the card says Minion turns stopped and what fills the spac
   // Cara's browser wrapped labels in boxes as wide as their text; a hair less room does the same here.
   const lines = await page.eval<number>(`(() => { const b = ${row('my-pc')}.querySelector('.mcard-open'); b.style.width = b.getBoundingClientRect().width - 0.6 + 'px'; const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; })()`);
   assert.equal(lines, 1);
+
+  // "I tried to increase the disk cap on my laptop but it didnt work" (Cara, 2026-12-23): she had typed in the box that only makes a command.
+  const press = (label: string) => page.eval(`[...${row('my-pc')}.querySelectorAll('button')].find((b) => b.textContent === '${label}').click()`);
+  const focused = () => page.eval<string>('document.activeElement?.id');
+  const saves = `role-cap-${id}-turns-disk_gb`;
+  await press('Raise the limit');
+  assert.equal(await focused(), saves);
+  await page.eval(`(() => { const i = document.activeElement; i.value = '150'; i.dispatchEvent(new Event('input')); })()`);
+  await press('Save');
+  const stored = async () =>
+    ok(await srv.call('/api/machines'))
+      .find((m: { id: number }) => m.id === id)
+      .roles.find((r: { role: string }) => r.role === 'turns').caps;
+  await until('the cap to be stored', async () => (await stored()).disk_gb === 150);
+  const own = `${worker('.worker-cap-page')}`;
+  await wait("that PC's own box giving way", `!!${own}`);
+  assert.match(await textOf('.worker-cap-page'), /Disk[^]*Set on this page: 150 GB/);
+  assert.equal(await page.eval(`document.getElementById('worker-cap-${id}-disk_gb')`), null, 'no number to type that would do nothing');
+  assert.match(await cardText(), /Nothing is saved here: a new number makes a command/);
+  await page.eval(`${own}.querySelector('button').click()`);
+  assert.equal(await focused(), saves);
+  await press('Cancel');
   says.disk = { disk_gb: 12, full: false };
   await wait('it clearing', `!/Minion turns stopped/.test(${row('my-pc')}.textContent)`);
 });

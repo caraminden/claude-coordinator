@@ -144,7 +144,7 @@ test("what fills a worker's disk and whether it is short reach the row and the n
   assert.equal(join.tight(7), true, 'full is short, also from a worker that says no more');
   assert.deepEqual(join.atCap(7), { used_gb: 61, cap_gb: 60, parts: null });
   at.now += 10_001;
-  assert.deepEqual([join.tight(7), join.atCap(7)], [false, null], 'away: not known');
+  assert.deepEqual([join.tight(7), join.atCap(7)], [false, undefined], 'away: not known');
 });
 
 /** An agent on a stand-in worker and podman, 90% full: what it asked podman for. */

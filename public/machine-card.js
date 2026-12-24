@@ -6,7 +6,7 @@ import { account, api, h, view } from './base.js';
 import { openMenu } from './ui/menu.js';
 import { optimistic } from './ui/optimistic.js';
 import { hueRow, meter, schemeTag, toneChip } from './look.js';
-import { blocking, cannot, capsLine, changeRole, editCaps, managesRoles, msvcButton, noMsvc, orderLine, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
+import { blocking, cannot, capsLine, changeRole, editCaps, managesRoles, msvcButton, noMsvc, orderLine, raiseTurnsCap, roleNote, roleOf, schemeChips, sizeOfferPart, standing } from './machine-role-cards.js';
 import { heldCaps, signInPart, workerSection, workerState } from './machine-worker-row.js';
 import { meterPart } from './machine-meter.js';
 import { setupPart } from './role-setup-card.js';
@@ -214,6 +214,7 @@ function meTile(m, live, redraw) {
     h('div', { class: 'mcard-big' }, big, held && pool ? h('span', {}, ' ', toneChip('warn', `Held at ${pool.size} of ${pool.cap}`)) : null, noMise ? h('span', {}, ' ', toneChip('warn', 'No mise')) : null),
     h('div', { class: 'muted small' }, sub),
     r?.on && !gone ? sizeOfferPart(m, redraw) : null,
+    st?.word === 'Disk cap reached' && isMine(m) ? h('button', { type: 'button', class: 'secondary small mcard-raise', onclick: () => ((o.me = true), raiseTurnsCap(m.id, 'disk_gb', redraw)) }, 'Raise the limit') : null,
     need && w?.here && !gone ? signInPart(m) : null,
     r?.on && w ? opener(installed ? 'Its worker' : 'Set-up steps', o.me, () => ((o.me = !o.me), redraw())) : null,
   );

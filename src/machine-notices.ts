@@ -88,7 +88,7 @@ export interface NoticeFacts {
   box?: { host: string; cause: 'password' | 'autologon' } | null;
   /** runner-pool.ts lowDisk's words, after the name, or null. */
   diskLow: string | null;
-  /** Its minion worker stopped at its disk cap (worker-join.ts atCap), or null. */
+  /** Its minion worker stopped at its disk cap (worker-join.ts atCap), null when it isn't, or undefined while it can't say. */
   workerFull?: ReturnType<WorkerJoin['atCap']>;
   /** The roles whose last run is a daily check that failed. */
   failed: { role: Role; why: string | null }[];
@@ -341,7 +341,7 @@ export class MachineNotices {
       desktopOut: this.d.desktopOut?.(m.id) ?? false,
       box: this.boxOf(m),
       diskLow: this.d.diskLow(m.id),
-      workerFull: this.d.workerFull?.(m.id) ?? null,
+      workerFull: this.d.workerFull?.(m.id),
       failed,
       images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
@@ -359,7 +359,10 @@ export class MachineNotices {
       if (!owner || owner.disabled_at) continue;
       const tz = personTz(this.d.store, owner.name);
       const was = this.d.store.getSetting<Spells>(spellsKey(m.id)) ?? {};
-      const { spells, send } = step(was, casesOf(this.facts(m, now, was), tz), now, quietAt(tz, now));
+      const facts = this.facts(m, now, was);
+      const { spells, send } = step(was, casesOf(facts, tz), now, quietAt(tz, now));
+      // Asleep isn't fixed: its owner, told once, isn't told again when the PC comes back still full (#2924).
+      if (facts.workerFull === undefined && facts.rolesOn.includes('turns') && was.worker?.sent && was.worker.cleared === undefined) spells.worker = was.worker;
       if (JSON.stringify(spells) !== JSON.stringify(was)) {
         if (Object.keys(spells).length) this.d.store.setSetting(spellsKey(m.id), spells);
         else this.d.store.deleteSetting(spellsKey(m.id));

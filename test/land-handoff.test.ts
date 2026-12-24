@@ -784,7 +784,9 @@ test('a failed app deploy after a stay_open ship with waiting_on names the after
   await s.handoffs.poll();
   assert.equal(s.sent.length, 1);
   assert.match(s.sent[0], /the deploy after it didn't go live:/);
-  assert.match(s.sent[0], /waiting on: Cara trying the aura\. .*waiting_on again/);
+  assert.match(s.sent[0], /Cara trying the aura/, 'the steps still owed');
+  assert.match(s.sent[0], /\bstay_open\b/);
+  assert.match(s.sent[0], /\bwaiting_on\b/);
   const plain = setup('app-fail-stay', { apps: ['peek-auras'], deployOps: failing() });
   await plain.land(APP_LAND, 0, { stayOpen: true });
   await plain.handoffs.poll();

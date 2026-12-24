@@ -1,0 +1,74 @@
+windows	UNKNOWN STEP	﻿2026-12-23T08:00:29.4905684Z Current runner version: '2.339.1'
+windows	UNKNOWN STEP	2026-12-23T08:00:29.4911505Z Runner name: 'pool-m14-w1-j158410258550'
+windows	UNKNOWN STEP	2026-12-23T08:01:21.9032615Z test pin::tests::a_long_aura_stops_at_its_rows_and_says_how_many_more ... ok
+windows	UNKNOWN STEP	2026-12-23T08:01:21.9033285Z test pin::tests::it_says_the_aura_why_and_each_term_in_words_not_colour_alone ... ok
+windows	UNKNOWN STEP	2026-12-23T08:01:21.9034500Z test look_panel::tests::on_windows::the_look_panel_follows_hide_from_recordings ... FAILED
+windows	UNKNOWN STEP	2026-12-23T08:01:21.9035239Z test pin::tests::its_plates_stay_inside_the_window_one_under_another ... ok
+windows	UNKNOWN STEP	2026-12-23T08:01:21.9035902Z test pin::tests::with_no_aura_open_it_says_how_to_open_one ... ok
+windows	UNKNOWN STEP	2026-12-23T08:01:53.0058792Z test desk::tests::every_button_fits_inside_the_window_at_every_scale has been running for over 60 seconds
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7518555Z test desk::tests::every_button_fits_inside_the_window_at_every_scale ... ok
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7518840Z 
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7521065Z failures:
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7521298Z 
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7522069Z ---- look_panel::tests::on_windows::the_look_panel_follows_hide_from_recordings stdout ----
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7522981Z 
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7524082Z thread 'look_panel::tests::on_windows::the_look_panel_follows_hide_from_recordings' (6868) panicked at crates\app\src\look_panel\tests.rs:601:9:
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7524667Z hidden when it opens
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7524828Z 
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7524833Z 
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7524919Z failures:
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7525240Z     look_panel::tests::on_windows::the_look_panel_follows_hide_from_recordings
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7525527Z 
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7527545Z test result: FAILED. 1144 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 68.70s
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7528663Z 
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7890876Z ##[error]peek-auras in crates/app: exit 101, a test failed
+windows	UNKNOWN STEP	2026-12-23T08:01:55.7898693Z      Running peek-fake-game (debug/deps/peek_fake_game-73a102ca8b43f498.exe)
+windows	UNKNOWN STEP	2026-12-23T08:03:03.1006783Z test mirror::a_showcase_on_desktop_duplication_has_the_auras_drawn_in_but_not_its_dot ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:03.1163574Z test lifecycle::presents_once_per_change_and_never_while_nothing_changes ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:03.1325482Z test lifecycle::shows_in_recordings_unless_the_player_hides_it ... FAILED
+windows	UNKNOWN STEP	2026-12-23T08:03:03.1484170Z test lifecycle::styles_keep_it_out_of_the_way ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:03.1956188Z test lifecycle::window_per_display_gives_each_display_its_own_small_window ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:03.5267815Z test mirror::a_mirror_draws_its_pixels_scaled_and_presents_only_when_they_change ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:05.2943544Z test mirror::a_mirror_over_its_own_source_never_reads_itself ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:05.5495418Z test mirror::a_review_shows_the_snap_undimmed_and_a_plain_pick_dims_it ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:08.1068580Z test mirror::a_showcase_video_has_the_auras_in_it_but_not_its_dot ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:08.4087902Z test mirror::find_my_ui_draws_the_selected_boxs_corners_and_asks_one_piece_on_the_show_bar ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:14.8732408Z test parity::the_preview_painter_and_the_overlay_draw_the_same_pictures ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:15.1283154Z test picker::a_box_drawn_in_game_zooms_in_around_itself_with_the_get_it_exact_line ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:15.4630421Z test picker::after_box_one_of_seven_the_picker_says_where_the_next_goes_and_that_done_stops ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:15.7331920Z test picker::the_picker_opens_on_a_zoomed_close_up_that_drags_and_whole_snap_goes_back_to_one_to_one ... ok
+windows	UNKNOWN STEP	2026-12-23T08:03:15.7489308Z test recordings::windows_already_open_follow_hide_from_recordings ... FAILED
+windows	UNKNOWN STEP	2026-12-23T08:03:17.7731990Z REDRAW bar: update median 459 p90 534 max 688 us; draw median 169 p90 190 max 240 us
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3905737Z test taskbar::the_taskbar_looks_the_same_with_and_without_an_aura ... ok
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3906022Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3906095Z failures:
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3906156Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3906305Z ---- lifecycle::shows_in_recordings_unless_the_player_hides_it stdout ----
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3906451Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3906656Z thread 'lifecycle::shows_in_recordings_unless_the_player_hides_it' (8304) panicked at crates\overlay-win\tests\window\lifecycle.rs:204:5:
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3906955Z assertion `left == right` failed
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3907081Z   left: 0
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3907166Z  right: 17
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3907323Z note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3907486Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3907588Z ---- recordings::windows_already_open_follow_hide_from_recordings stdout ----
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3907722Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3907916Z thread 'recordings::windows_already_open_follow_hide_from_recordings' (6872) panicked at crates\overlay-win\tests\window\recordings.rs:28:5:
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3908194Z assertion `left == right` failed: turned on
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3908333Z   left: [0]
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3912168Z  right: [17]
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3912342Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3912347Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3912422Z failures:
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3912629Z     lifecycle::shows_in_recordings_unless_the_player_hides_it
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3912857Z     recordings::windows_already_open_follow_hide_from_recordings
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3912997Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3913137Z test result: FAILED. 61 passed; 2 failed; 4 ignored; 0 measured; 0 filtered out; finished in 136.64s
+windows	UNKNOWN STEP	2026-12-23T08:04:20.3913334Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:20.4343261Z ##[error]window in crates/overlay-win: exit 101, a test failed
+windows	UNKNOWN STEP	2026-12-23T08:04:20.4344884Z      Running peek_test_window_win (debug/deps/peek_test_window_win-a11638675d35735c.exe)
+windows	UNKNOWN STEP	2026-12-23T08:04:22.0578910Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:22.0579311Z running 3 tests
+windows	UNKNOWN STEP	2026-12-23T08:04:23.2701577Z 
+windows	UNKNOWN STEP	2026-12-23T08:04:23.2715995Z prebuilt-tests: 2 of 8 failed: peek-auras window
+windows	UNKNOWN STEP	2026-12-23T08:04:23.2947358Z ##[error]Process completed with exit code 1.

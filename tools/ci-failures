@@ -3,7 +3,7 @@
 //   ci-failures [<run id> | <sha> | <branch>] [-R owner/repo] [--full]
 //   ci-failures --list [-n 20] [<branch>] [-R owner/repo]
 // No argument: the newest run for this worktree's branch or its land/<branch> twin (what tools/land.sh pushes).
-// It prints the run in one line, then each failed job and step, then node's failing tests (name, message, diff),
+// It prints the run in one line, then each failed job and step, then node's or cargo's failing tests (name, message, diff),
 // with timestamps, colour codes and Node's own stack frames taken out. A run that failed some other way shows the
 // end of its failed step. The cleaned log goes to $TMPDIR/ci-<run>.log; --full prints all of it.
 // --list: one line per recent run (branch, conclusion, sha, when, queued and run seconds).
@@ -159,13 +159,47 @@ function trimFailure(lines) {
   return out.length > PER_FAILURE ? [...out.slice(0, PER_FAILURE - 1), `  … ${out.length - PER_FAILURE + 1} more lines in the saved log`] : out;
 }
 
-/** What to print for one job's failed log: node's failing tests when it has them, else the end of the step. */
+/**
+ * cargo's failing tests, as node's blocks: each "test some::name ... FAILED" line, with what its "---- some::name stdout ----"
+ * block says (the panic). A job runs many test binaries, each with its own "failures:" block, and two can hold a test of one name.
+ */
+function cargoFailures(texts) {
+  const blocks = [];
+  let open = []; // this binary's failed tests
+  let cur = null;
+  const add = (name) => { const b = { head: [`✖ ${name}`], name, body: [] }; blocks.push(b); open.push(b); return b; };
+  for (const t of texts) {
+    const failed = /^test (.+?)(?: - should panic)? \.\.\. FAILED\b/.exec(t);
+    const said = /^---- (.+?)(?: - should panic)? stdout ----$/.exec(t);
+    if (failed) add(failed[1]);
+    // A test that prints past the capture breaks its own "... FAILED" line: its block still names it.
+    else if (said) cur = open.find((b) => b.name === said[1]) ?? add(said[1]);
+    else if (/^failures:$/.test(t)) cur = null;
+    else if (/^test result: /.test(t)) { cur = null; open = []; }
+    else if (cur && (t.trim() ? !/^note: run with `RUST_BACKTRACE/.test(t) : cur.body.length)) cur.body.push(t.trim() ? `  ${t}` : '');
+  }
+  return blocks;
+}
+
+/** The blocks as printed: the first MAX_FAILURES whole, the rest by name. */
+function blockLines(blocks) {
+  const lines = [];
+  blocks.forEach((b, i) => {
+    if (i < MAX_FAILURES) lines.push(...b.head, ...trimFailure(b.body), '');
+    else if (i === MAX_FAILURES) lines.push(`… and ${blocks.length - MAX_FAILURES} more:`, ...blocks.slice(MAX_FAILURES).map((x) => `  ${x.head.find((h) => h.startsWith('✖')) ?? x.head[0]}`), '');
+  });
+  return lines;
+}
+
+/** What to print for one job's failed log: node's or cargo's failing tests when it has them, else the end of the step. */
 function summarize(texts) {
   // gh often can't tell the steps apart ("UNKNOWN STEP") and hands over the whole job: the job's cleanup follows its last error.
   const error = texts.findLastIndex((t) => t.startsWith('##[error]'));
   if (error >= 0) texts = texts.slice(0, error + 1);
   const at = texts.findLastIndex((t) => /^✖ failing tests:\s*$/.test(t));
   if (at < 0) {
+    const cargo = cargoFailures(texts);
+    if (cargo.length) return { tests: cargo.length, lines: blockLines(cargo) };
     const body = texts.filter((t) => !/^(?:##\[(?:group|endgroup)\]|✔ )/.test(t) && !/^##\[error\]Process completed/.test(t));
     return { tests: 0, lines: body.slice(-TAIL) };
   }
@@ -184,13 +218,7 @@ function summarize(texts) {
     cur = null;
     if (t.trim() && !/^##\[(?:error\]Process completed|group|endgroup)/.test(t)) after.push(t);
   }
-  const lines = [];
-  blocks.forEach((b, i) => {
-    if (i < MAX_FAILURES) lines.push(...b.head, ...trimFailure(b.body), '');
-    else if (i === MAX_FAILURES) lines.push(`… and ${blocks.length - MAX_FAILURES} more:`, ...blocks.slice(MAX_FAILURES).map((x) => `  ${x.head.find((h) => h.startsWith('✖')) ?? x.head[0]}`), '');
-  });
-  lines.push(...after.slice(-10));
-  return { tests: blocks.length, lines };
+  return { tests: blocks.length, lines: [...blockLines(blocks), ...after.slice(-10)] };
 }
 
 // --- modes ---------------------------------------------------------------------------------------------------------

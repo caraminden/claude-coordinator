@@ -40,6 +40,8 @@ const jobs = (conclusion: string) => ({
 const answers: Record<string, unknown> = {
   'api repos/o/r/actions/runs/1': run(1, 'failure'),
   'api repos/o/r/actions/runs/1/jobs?per_page=100': jobs('failure'),
+  'api repos/o/r/actions/runs/4': run(4, 'failure'),
+  'api repos/o/r/actions/runs/4/jobs?per_page=100': jobs('failure'),
   'api repos/o/r/actions/runs/2': run(2, 'success'),
   'api repos/o/r/actions/runs/2/jobs?per_page=100': jobs('success'),
   'api repos/o/r/actions/runs?per_page=20': { workflow_runs: [run(2, 'success'), run(1, 'failure')] },
@@ -55,6 +57,7 @@ writeFileSync(
 const { readFileSync } = require('node:fs');
 const args = process.argv.slice(2).join(' ');
 if (args === 'run view 1 -R o/r --log-failed') process.stdout.write(readFileSync(${JSON.stringify(join(import.meta.dirname, 'ci-failures.fixture.log'))}));
+else if (args === 'run view 4 -R o/r --log-failed') process.stdout.write(readFileSync(${JSON.stringify(join(import.meta.dirname, 'ci-failures.cargo.fixture.log'))}));
 else {
   const answer = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'answers.json'))}, 'utf8'))[args];
   if (answer === undefined) { process.stderr.write('gh: no fake answer for ' + args + '\\n'); process.exit(1); }
@@ -109,6 +112,36 @@ full log: ${join(dir, 'ci-1.log')}
   assert.match(saved, /generatedMessage: true/);
   assert.doesNotMatch(saved, /\d{4}-\d\d-\d\dT[\d:.]+Z|\^\[|\x1b|UNKNOWN STEP|﻿/);
   assert.equal(ci('1', '--full').stdout.includes('ps -u "$(id -u)"'), true, '--full prints it all');
+});
+
+// #2947: gh's --log-failed output for Peek Auras' run 51279354656, cut down: two test binaries fail in one job.
+test('a red cargo run: each failed test of each binary by name with its panic, not the end of the step', () => {
+  const r = ci('4');
+  assert.equal(r.stderr, '');
+  assert.equal(r.status, 1);
+  assert.equal(
+    r.stdout.split('\n').slice(2).join('\n'),
+    `
+3 failing tests:
+✖ look_panel::tests::on_windows::the_look_panel_follows_hide_from_recordings
+  thread 'look_panel::tests::on_windows::the_look_panel_follows_hide_from_recordings' (6868) panicked at crates\\app\\src\\look_panel\\tests.rs:601:9:
+  hidden when it opens
+
+✖ lifecycle::shows_in_recordings_unless_the_player_hides_it
+  thread 'lifecycle::shows_in_recordings_unless_the_player_hides_it' (8304) panicked at crates\\overlay-win\\tests\\window\\lifecycle.rs:204:5:
+  assertion \`left == right\` failed
+    left: 0
+   right: 17
+
+✖ recordings::windows_already_open_follow_hide_from_recordings
+  thread 'recordings::windows_already_open_follow_hide_from_recordings' (6872) panicked at crates\\overlay-win\\tests\\window\\recordings.rs:28:5:
+  assertion \`left == right\` failed: turned on
+    left: [0]
+   right: [17]
+
+full log: ${join(dir, 'ci-4.log')}
+`,
+  );
 });
 
 test('a green run is one line', () => {

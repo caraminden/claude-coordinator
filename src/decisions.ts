@@ -305,7 +305,7 @@ export function parseAdr(text: string, names: string[]): Raw | null {
 /** A log entry's first quote and who said it: "Cara (12:51Z), on #3's card: "…"", "Josh picked "…"". Quoted labels elsewhere are nobody's words. */
 function said(body: string, who: string): { who: string; quotes: string[] } | null {
   const flat = body.replace(/([^\n])\n(?=[^\n])/g, '$1 ');
-  const m = who ? new RegExp(`(?:^|[^\\p{L}'’])(${who})(?:\\s*\\([^()]*\\)|,)?[^"“”\\n]{0,120}?(?:[:,]|\\b(?:picked|picks|chose|said|answered))\\s+(?:"([^"]{2,})"|“([^”]{2,})”)`, 'u').exec(flat) : null;
+  const m = who ? new RegExp(`(?:^|[^\\p{L}'’])(${who})(?:\\s*\\([^()]*\\)|,)?(?:(?!\\b(?:${who})\\b)[^"“”\\n]){0,120}?(?:[:,]|\\b(?:picked|picks|chose|said|answered))\\s+(?:"([^"]{2,})"|“([^”]{2,})”)`, 'u').exec(flat) : null;
   return m ? { who: m[1], quotes: [(m[2] ?? m[3]).replace(/\s+/g, ' ').trim()] } : null;
 }
 
@@ -334,8 +334,8 @@ export function parseLog(text: string, names: string[], section?: string): Raw[]
   }
   const out: Raw[] = [];
   const add = (line: number, date: string, title: string, full: string, under: string) => {
-    // `"A card's question" → "the pick"`: the pick is what they said.
-    const picks = full.replace(/["“][^"“”]*["”]\s*→\s*(?=["“])/g, '');
+    // `"A card's question" → "the pick"`, or with a colon: the pick is what they said.
+    const picks = full.replace(/["“][^"“”]*["”]\s*[→:]\s*(?=["“])/g, '');
     const inner = parseDecisions(picks, names).filter((d) => d.quote && d.date === date);
     const by = inner[0] ? { who: inner[0].who, quotes: inner.filter((d) => d.who === inner[0].who).flatMap((d) => d.quotes) } : said(picks, who);
     const struck = /^~~[\s\S]*?~~\s*([\s\S]*)$/.exec(title);
@@ -683,11 +683,13 @@ export function searchDecisions(list: Decision[], q: string): Decision[] {
     const hay = norm(`${d.rule} ${d.quote} ${d.full ?? d.text} ${d.who} ${d.date} ${d.section} ${d.places.map((p) => `${p.label} ${p.file ?? ''}`).join(' ')}`);
     return terms.reduce((s, t) => s + (hay.includes(t) ? 1 : 0), 0) / terms.length;
   };
+  // Long log entries hold most words somewhere, so there the closest together win; without a log the order stays by date.
+  const long = list.some((d) => d.full);
   return list
     .map((d) => ({ d, s: score(d) }))
     .filter((x) => x.s >= (terms.length > 2 ? 0.6 : 1))
     .map((x) => ({ ...x, near: near(x.d.full ?? `${x.d.rule} ${x.d.quote} ${x.d.text}`, terms) }))
-    .sort((a, b) => b.s - a.s || b.near.held - a.near.held || b.d.date.localeCompare(a.d.date))
+    .sort((a, b) => b.s - a.s || (long ? b.near.held - a.near.held : 0) || b.d.date.localeCompare(a.d.date))
     .map(({ d, near }) => (d.full ? { ...d, text: near.text } : d));
 }
 

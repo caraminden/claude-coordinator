@@ -114,7 +114,7 @@ export function decisionsPage() {
         /** @type {HTMLButtonElement} */ (pick.querySelector('[data-scope="all"]')).click();
       }
       search.value = '';
-      filter();
+      searched();
       const el = /** @type {{ row: HTMLDetailsElement }} */ (rows.find((r) => r.d.id === id)).row;
       el.open = true;
       el.scrollIntoView({ block: 'center' });

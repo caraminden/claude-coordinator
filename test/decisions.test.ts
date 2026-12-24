@@ -173,6 +173,8 @@ test('parseLog: a pick on a card is the quote, not the question; "picked" and a 
   assert.deepEqual(quote('Josh, on #1408\'s card: "When a friend pastes an aura?" → "Add just that aura".'), [['Josh', 'Add just that aura']]);
   assert.deepEqual(quote('Cara, 2026-12-21: "Which one?" → "The first".'), [['Cara', 'The first']]);
   assert.deepEqual(quote('Cara, on #1353\'s card, 2026-12-21: picked\n"Capture loop into passes".'), [['Cara', 'Capture loop into passes']]);
+  assert.deepEqual(quote('Cara (12:51Z): "Which is right?": "Move target to ~5:00".'), [['Cara', 'Move target to ~5:00']]);
+  assert.deepEqual(quote('On #120\'s card of Josh\'s ideas, Cara picked "4 Mirror display".'), [['Cara', '4 Mirror display']]);
   assert.deepEqual(quote('Cara was away. The header says "Help us test".'), [['', '']]);
 });
 

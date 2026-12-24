@@ -131,6 +131,8 @@ const BRANCH = 'main';
 export const UNNAMED = ['the check', 'CI'];
 /** The unnamed id --verify gives a red that may have hidden this cargo test (its log unread, or cut short); '' for other ids. */
 const hiddenBy = (id: string): string => (id.startsWith('ci:cargo:') ? 'CI' : id.startsWith('cargo:') ? 'the check' : '');
+/** Beside a red cargo test: land.sh's known_red never lets a ship through on one. */
+const CARGO_REFUSES = 'so nobody else is blamed for it, but a ship whose own check fails on a cargo test is still refused, known or not';
 
 /** What --verify printed: green, red with its failing ids, or no verdict. */
 export function verifyResult(output: string): { verdict: 'green' } | { verdict: 'red'; ids: string[] } | { verdict: 'none' } {
@@ -534,6 +536,7 @@ export class FastMode {
     const entry: KnownRed = { ids, sha, ticket, ...(n ? { n } : {}), at };
     s.reds.push(entry);
     const list = ids.map((id) => `- ${id}`).join('\n');
+    const cargo = ids.some((id) => hiddenBy(id));
     const tail = tailOf(output);
     const behind = quick ? 'a quick train' : 'fast-mode ships';
     const what = `The full suite went red on ${BRANCH} behind ${behind}, ${unpinned ?? `on ${sha.slice(0, 12)}, the first ${quick ? "ship's top" : 'commit'} it fails on`}. New failing ${quick ? 'test files' : 'ids'}:\n${list}`;
@@ -542,14 +545,14 @@ export class FastMode {
         ticket,
         quick
           ? `${what}\n\nIt's yours to fix: each file failed alone, twice, on your ship's top and passed on the ship before it. Your fix goes first: Citadel tags you urgent, which puts it at the front of the line. Meanwhile ships that fail only on it go through main's red. Fix it on your branch and hand it off with hand_off_land; once it ships, Citadel runs each file alone on it, and a pass there clears it. If you're sure it isn't yours, tell the Taskmaster why with message_coordinator. Unfixed in 30 minutes, the Taskmaster gets it.${tail ? `\n\n\`\`\`\n${tail}\n\`\`\`` : ''}`
-          : `${what}\n\nIt's yours to fix: your change is the culprit. Each id is in the scheme's known-red ledger, so other ships that fail only on it go through and say you're fixing it; it clears once it passes on ${BRANCH}. Fix it on your branch and hand it off with hand_off_land. If nobody has fixed it in 30 minutes, the Taskmaster gets it.${tail ? `\n\n\`\`\`\n${tail}\n\`\`\`` : ''}`,
+          : `${what}\n\nIt's yours to fix: your change is the culprit. Each id is in the scheme's known-red ledger, ${cargo ? CARGO_REFUSES : "so other ships that fail only on it go through and say you're fixing it"}; it clears once it passes on ${BRANCH}. Fix it on your branch and hand it off with hand_off_land. If nobody has fixed it in 30 minutes, the Taskmaster gets it.${tail ? `\n\n\`\`\`\n${tail}\n\`\`\`` : ''}`,
       );
       return;
     }
     entry.escalated = true;
     this.d.taskmaster(
       projectId,
-      `${what}\n\n${pinned ? 'No minion could be found for that commit' : 'No one minion can be blamed'}, so it's yours: start a fix, or reopen whoever broke it. Each id is a known red until it passes on ${BRANCH}; until then lands that fail only on it go through.${tail ? `\n\n\`\`\`\n${tail}\n\`\`\`` : ''}`,
+      `${what}\n\n${pinned ? 'No minion could be found for that commit' : 'No one minion can be blamed'}, so it's yours: start a fix, or reopen whoever broke it. Each id is a known red until it passes on ${BRANCH}; ${cargo ? CARGO_REFUSES : 'until then lands that fail only on it go through'}.${tail ? `\n\n\`\`\`\n${tail}\n\`\`\`` : ''}`,
     );
   }
 

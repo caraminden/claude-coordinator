@@ -75,7 +75,7 @@ export function mainRedOwnedLine(output: string, owners: RedOwner[]): string | n
   // "ci:<workflow>", "the check") would match every output, so it only ever makes the unsure line.
   const named = (id: string) => {
     const cargo = /^(?:ci:)?cargo:(.+)$/.exec(id)?.[1];
-    if (cargo) return output.includes(`test ${cargo} ... FAILED`);
+    if (cargo) return ['', ' - should panic', ' - compile', ' - compile fail'].some((how) => output.includes(`test ${cargo}${how} ... FAILED`));
     if (UNNAMED.includes(id) || /^ci:/i.test(id)) return false;
     const [file, test] = id.split('::', 2);
     return output.includes(id) || (!!test && output.includes(file) && output.includes(test));

@@ -257,6 +257,7 @@ test('a refusal that hits a red pinned on another minion names that minion, its 
   for (const id of ['cargo:sound::tests::a', 'ci:cargo:sound::tests::a']) {
     const owner = [{ n: 5, title: 'T', what: `${id} is red`, ids: [id] }];
     assert.match(mainRedOwnedLine('test sound::tests::a ... FAILED\n', owner) ?? '', /^Main's red, not yours/);
+    assert.match(mainRedOwnedLine('test sound::tests::a - should panic ... FAILED\n', owner) ?? '', /^Main's red, not yours/);
     assert.match(mainRedOwnedLine('test sound::tests::ab ... FAILED\nerror: test failed\n', owner) ?? '', /^Main has a red another minion is fixing/);
   }
   // "the check", the other unnamed id, is in every check refusal's output: never sure either.

@@ -531,6 +531,8 @@ test("a red that couldn't name all its cargo tests keeps the known ones it left 
     await w.tick();
     await w.finish(red(x));
     assert.deepEqual([w.told.length, w.told[0].ticket], [1, 1]);
+    assert.match(w.told[0].text, /still refused, known or not; it clears once/, 'land.sh never waives a cargo red');
+    assert.doesNotMatch(w.told[0].text, /go through/);
     w.fm.landed(PEEK, 2, w.commit('three'));
     await w.tick();
     await w.finish(red(unnamed));

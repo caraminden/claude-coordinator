@@ -977,14 +977,14 @@ export function braces(s: string): string[] {
   let out = [s];
   for (let round = 0; round < 8; round++) {
     let more = false;
-    out = out
-      .flatMap((x) => {
-        const m = /\{([^{}]*,[^{}]*)\}/.exec(x);
-        if (!m) return [x];
-        more = true;
-        return m[1].split(',').map((alt) => x.slice(0, m.index) + alt + x.slice(m.index + m[0].length));
-      })
-      .slice(0, 65);
+    const next = out.flatMap((x) => {
+      const m = /\{([^{}]*,[^{}]*)\}/.exec(x);
+      if (!m) return [x];
+      more = true;
+      return m[1].split(',').map((alt) => x.slice(0, m.index) + alt + x.slice(m.index + m[0].length));
+    });
+    // Nested lists repeat names: only different ones count towards the cap.
+    out = [...new Set(next)].slice(0, 65);
     if (!more) break;
   }
   return out;
@@ -1130,9 +1130,9 @@ function setVar(st: State, name: string, values: string[] | undefined) {
   st.vars.add(name);
   // After && or ||, the assignment may not run: the variable keeps its old values too (#468 S01-15).
   if (st.maybe && values && st.values.has(name)) values = [...new Set([...st.values.get(name)!, ...values])];
-  // A value built up past any real path (A=$A$A …) counts as unknown.
-  if (values === undefined || values.join('').length > 10_000) st.values.delete(name);
-  else st.values.set(name, values);
+  // A value built up past any real path (A=$A$A …) counts as unknown; a long list keeps the first 63 and an unknown one for the rest, within the 64 expand() reads.
+  if (values === undefined || values.some((v) => v.length > 10_000)) st.values.delete(name);
+  else st.values.set(name, values.join('').length > 10_000 ? [...values.slice(0, 63), `\0${WAS}${name}\0`] : values);
 }
 
 /**

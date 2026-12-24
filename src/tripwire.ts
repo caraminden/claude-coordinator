@@ -946,6 +946,15 @@ const MORE = '/\u2026more';
 /** Every folder the command may be in, as far as they are known. */
 const cwds = (st: State) => [st.cwd, ...(st.others ?? [])].filter((d): d is string => d !== null && d !== MORE);
 
+/** What a folder pattern matches on disk. Outside globstar, bash reads ** as *; read as ** it would walk the whole tree. */
+function matches(pattern: string): string[] {
+  try {
+    return globSync(pattern.replace(/\*+/g, '*'));
+  } catch {
+    return [MORE]; // One Node can't read (too long, `x-[[:digit:]]`): a throw here would let the whole call through.
+  }
+}
+
 /** Each folder a `cd` or `git -C` to this word may lead to from any of `from`, a pattern's matches on disk too: null for one it can't read, MORE for any left out. */
 function foldersOf(word: Word | undefined, from: (string | null)[], st: State, cfg: TripwireConfig): (string | null)[] {
   const lists = from.map((d) => {
@@ -953,8 +962,7 @@ function foldersOf(word: Word | undefined, from: (string | null)[], st: State, c
     const to = word ? expand(word, at, cfg) : [];
     return [...to.map((w) => pathsOf(w, at, cfg)[0] ?? (d === MORE ? MORE : null)), ...(to.length < 32 ? [] : [MORE])];
   });
-  // Outside globstar, bash reads ** as *; read as ** it would walk the whole tree.
-  const all = [...new Set(lists.flat().flatMap((p) => (p && /[*?[]/.test(p) ? [p, ...(p.length > 4096 ? [MORE] : globSync(p.replace(/\*+/g, '*')))] : [p])))];
+  const all = [...new Set(lists.flat().flatMap((p) => (p && /[*?[]/.test(p) ? [p, ...matches(p)] : [p])))];
   if (!all.length) return [null];
   return !all.includes(MORE) && all.length < 32 && !all.some((p) => p && /\{[^{}]*\.\.[^{}]*\}/.test(p)) ? all : [...all.filter((p) => p !== MORE).slice(0, 64), MORE];
 }

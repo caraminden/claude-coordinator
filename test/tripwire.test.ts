@@ -1827,6 +1827,10 @@ test('git over several folders, or a work tree named on the side: every one it c
       // The inner script is the words as given: a last backslash isn't an escaped space.
       "bash <<< 'git stash\\'",
       `cd ${turnTmp}/${'a'.repeat(70_000)}*; git reset --hard`,
+      // A pattern Node's glob throws on doesn't stop the check.
+      `cd ${turnTmp}/run-[[:digit:]]*; rm -rf ${tmp}/state.db`,
+      `cd ${turnTmp}/run-[[:digit:]]; git stash`,
+      `git -C ${turnTmp}/run-[[:digit:]]* clean -fd`,
     ])
       assert.match(at(cmd), /^refused/, `${cmd.slice(0, 60)} … ${cmd.slice(-60)}`);
     // One folder named over and over is one folder: the worktree after it is still judged.

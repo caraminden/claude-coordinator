@@ -921,7 +921,7 @@ function expand(w: Word, st: State, cfg: TripwireConfig): Word[] {
     const known = part.length > 2 && part.startsWith('\0') ? valueOf(part.slice(1, -1), st, cfg) : undefined;
     // A known value may be a template with its unknown parts still marked (see assignment): the word stays unknown there.
     const vals = known ?? [part];
-    alts = alts.flatMap((x) => vals.map((v) => x + v)).slice(0, 64);
+    alts = [...new Set(alts.flatMap((x) => vals.map((v) => x + v)))].slice(0, 64);
   }
   return alts.map((t) => (t.includes('\0') ? { text: w.text, unknown: true, tmpl: t } : { text: t, unknown: false }));
 }
@@ -939,13 +939,17 @@ export function pathsOf(word: Word, st: State, cfg: TripwireConfig): string[] {
 /** Every folder the command may be in, as far as they are known. */
 const cwds = (st: State) => [st.cwd, ...(st.others ?? [])].filter((d) => d !== null);
 
-/** Each folder a `cd` or `git -C` to this word may lead to from any of `from`, a pattern's matches on disk too: null for one it can't read, or past the 64 it follows. */
+/** Stands for the folders past the 64 the tripwire follows, or in a range (`{1..9}`) it doesn't expand: no real path. */
+const MORE = '/\u2026more';
+
+/** Each folder a `cd` or `git -C` to this word may lead to from any of `from`, a pattern's matches on disk too: null for one it can't read, MORE for any left out. */
 function foldersOf(word: Word | undefined, from: (string | null)[], st: State, cfg: TripwireConfig): (string | null)[] {
   const to = word ? expand(word, st, cfg) : [];
-  const paths = from.flatMap((cwd) => to.map((w) => pathsOf(w, { ...st, cwd, others: [] }, cfg)[0] ?? null));
+  const paths = from.flatMap((cwd) => to.map((w) => pathsOf(w, { ...st, cwd: cwd === MORE ? null : cwd, others: [] }, cfg)[0] ?? (cwd === MORE ? MORE : null)));
   // Outside globstar, bash reads ** as *; read as ** it would walk the whole tree.
   const all = [...new Set(paths.flatMap((p) => (p && /[*?[]/.test(p) ? [p, ...globSync(p.replace(/\*+/g, '*'))] : [p])))];
-  return !all.length || all.length >= 64 ? [...all.slice(0, 64), null] : all;
+  if (!all.length) return [null];
+  return to.length < 64 && all.length <= 64 && !all.some((p) => p && /\{[^{}]*\.\.[^{}]*\}/.test(p)) ? all : [...all.filter((p) => p !== MORE).slice(0, 64), MORE];
 }
 
 /** `~/x`, `~` and `~<own name>/x` as the home folder (#468 S01-13). */
@@ -1146,7 +1150,7 @@ function blindWriteReason(word: Word, st: State, cfg: TripwireConfig, name: stri
 function blindReason(w: Word, st: State, cfg: TripwireConfig, name: string): Verdict | null {
   if (w.text.startsWith('-') || /^[A-Za-z_]\w*=/.test(w.text)) return null;
   if (!w.unknown) {
-    if ((st.cwd && !st.others?.includes(null)) || !w.text || isAbsolute(w.text) || w.text.startsWith('~')) return null;
+    if ((st.cwd && !st.others?.some((d) => d === null || d === MORE)) || !w.text || isAbsolute(w.text) || w.text.startsWith('~')) return null;
     // Relative to a folder it lost track of: that folder may be the data dir itself, or a folder in it.
     const p = resolve(cfg.data, w.text);
     if (!w.text.split('/').includes('..') && !under(cfg.data, p) && (dirname(p) !== cfg.data || askable(p, name === 'sqlite3' ? '' : name, cfg))) return null;
@@ -1293,6 +1297,7 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<s
     (sub === 'config' && opts.some((t) => ['--get', '--get-all', '--get-regexp', '--list', '-l'].includes(t))) ||
     (sub === 'reflog' && !['delete', 'expire'].includes(plain[0]));
   if (listing) return null;
+  if ([...dirs, ...sides].includes(MORE)) return hard(`\`git ${sub}\` here is blocked: it reaches more folders than the 64 the tripwire follows, or a range like {1..9} it doesn't expand, so uncommitted work in the rest would go unchecked. Name the folders, at most 60 in one call.`);
   // Until tools/deploy.sh exists, a fast-forward of the live checkout is how deploys happen.
   if ((sub === 'pull' || sub === 'merge') && rest.includes('--ff-only') && !hasDeployScript(cfg) && [...dirs, ...sides].every((d) => d && under(d, cfg.checkout))) return null;
   for (const dir of [...dirs, ...sides]) {
@@ -1468,7 +1473,9 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
     if (script) {
       // What the inner shell gets: the words with the variables we know filled in, the rest left for it to expand.
       const text = (w: Word) => (w.unknown ? w.tmpl!.replace(/\0([A-Za-z_]\w*)\0/g, '${$1}').replace(/\0\0/g, '${__unknown}') : w.text);
-      const scripts = script.reduce((all, w) => all.flatMap((s) => expand(w, st, cfg).map((x) => `${s}${text(x)} `)).slice(0, 64), ['']);
+      const all = script.reduce((all, w) => all.flatMap((s) => expand(w, st, cfg).map((x) => `${s}${text(x)} `)).slice(0, 65), ['']);
+      // Past 64, the script as written too: its git calls then meet the variable's own values, too many to follow.
+      const scripts = all.length < 64 ? all : [...all.slice(0, 64), script.map(text).join(' ')];
       for (const inner of scripts) {
         // `DATA_DIR=… PORT=… bash -c '…'`: the shell starts with the variables set before it (#468 S01-11).
         // Its $1…$9 are its own words, not those of a function it sits in.

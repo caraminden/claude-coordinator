@@ -1803,10 +1803,16 @@ test('git over several folders, or a work tree named on the side: every one it c
     // After a cd it lost track of, a folder named in full is judged, and a push to main still on its words alone.
     assert.match(at(`cd "$(cat f)"; git -C ${wt} reset --hard`), /^refused: Commit first/);
     assert.match(at(`cd "$(cat f)"; git -C ${x} push origin HEAD:main`), /^refused: Pushing to main/);
-    // More folders than it follows: the ones left out could be anyone's.
+    // More folders than it follows, or a range it doesn't expand: the ones left out could be anyone's, whatever the call.
     const many = Array.from({ length: 70 }, (_, k) => join(x, `s${k}`));
     for (const d of many) mkdirSync(d);
-    assert.match(at(`for d in ${many.join(' ')} ${wt}; do git -C $d clean -fd; done`), /^refused/);
+    for (const sub of ['clean -fd', 'checkout main -- src', 'reset --hard', 'switch main', 'commit -am x'])
+      for (const list of [`${many.join(' ')} ${wt}`, `${x}/s*`, `${tmp}/projects/2/tickets/{8..9}`])
+        for (const body of [`git -C $d ${sub}`, `cd $d && git ${sub}`, `cd $d; cd ..; git ${sub}`, `bash -c "git -C $d ${sub}"`, `eval git -C $d ${sub}`]) assert.match(at(`for d in ${list}; do ${body}; done`), /^refused: .*more folders than/, `${list.slice(-40)}: ${body}`);
+    // One folder named over and over is one folder: the worktree after it is still judged.
+    assert.match(at(`for d in ${`${x} `.repeat(66)}${wt}; do git -C $d reset --hard; done`), /^refused: Commit first/);
+    assert.equal(at(`for d in ${many.join(' ')} ${wt}; do git -C $d status; done`), 'passes');
+    assert.equal(at(`for d in ${many.join(' ')} ${wt}; do cd $d; done; cd ${x} && git clean -fd`), 'passes');
 
     // A work tree or git folder named on the side is where git writes, whatever -C says.
     const sides = (sub: string, to: string) => [
@@ -1899,6 +1905,12 @@ test("a folder, `.` or another commit's version checked out or restored: its dif
       ['git restore -s main sub/c.txt sub/added.txt', wt],
       ['git restore --source=main --staged --worktree a.txt', wt],
       ['git restore -SW .', wt],
+      // One worktree reached at two depths, or twice: one patch for all of it, as two would overlap (#2919).
+      ['for d in sub .; do git -C $d checkout -- .; done', wt],
+      ['for d in . sub; do git -C $d checkout -- .; done', wt],
+      ['for d in sub .; do git -C $d checkout main -- .; done', wt],
+      ['for d in sub .; do (cd $d && git restore -SW .); done', wt],
+      ['git checkout -- a.txt; git checkout -- .', wt],
     ] as const) {
       dirty();
       const before = state();

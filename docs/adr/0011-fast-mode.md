@@ -41,7 +41,8 @@ Limits we know about:
 - Ids are what the parser in land.sh (`land_failures`) can name: `file::test` from node's spec and TAP output and pytest,
   the file alone from jest, `ci:<file>` per CI workflow. A known file id or workflow lets through every other
   failure in it until it clears. A failing cargo test is `cargo:<test>` from the check and `ci:cargo:<test>` from CI,
-  read from the red run's own log; two crates' tests of one name share an id. Neither waives a ship's red: cargo stops
+  read from the red run's own log; two crates' tests of one name share an id. "the check" or "CI" beside them says
+  tests may be hidden (a crashed binary, a run without `--no-fail-fast`), so known ones it leaves out stay known. Neither waives a ship's red: cargo stops
   at its first red binary, so a new failure behind a known one would go unseen (#2957). A scheme on another runner
   (go test) overrides `land_failures` in `tools/land.local.sh`, or its failures have no ids.
 - A failing check whose output names no id, run beside a known red, isn't told apart from it at land time. A check that

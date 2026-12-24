@@ -509,8 +509,10 @@ test('--verify: a red cargo run is named by its failing tests, read from the red
   assert.equal(named.last, 'verify: red');
   // A CI_STATUS that prints the log itself, with no run to look up; a doc test, and a test whose own line its output broke.
   const plain = CARGO_LOG.replace(/^[^\t]*\t[^\t]*\t\uFEFF?\S+Z /gm, '');
+  // Under --show-output a passing test has an output block as well, in "successes:".
+  const passed = 'successes:\n\n---- fine::it_passed stdout ----\nhi\n\nsuccesses:\n    fine::it_passed\n\nfailures:\n\n';
   const more = 'test crates/a/src/lib.rs - parse (line 12) - should panic ... FAILED\n---- broke::its_own_line stdout ----\n';
-  assert.deepEqual(cargoVerify('true', plain + more, null).run().failing, ['ci:cargo:broke::its_own_line', 'ci:cargo:crates/a/src/lib.rs - parse (line 12)', ...CARGO_IDS]);
+  assert.deepEqual(cargoVerify('true', plain + passed + more, null).run().failing, ['ci:cargo:broke::its_own_line', 'ci:cargo:crates/a/src/lib.rs - parse (line 12)', ...CARGO_IDS]);
   // The built-in reader's line keeps its workflow id beside the tests'.
   const url = cargoVerify('true', 'ci.yml: completed failure https://github.com/x/y/actions/runs/51281474713\n', CARGO_LOG).run();
   assert.deepEqual(url.failing, [...CARGO_IDS, 'ci:ci.yml'].sort());
@@ -520,6 +522,14 @@ test('--verify: a red the cargo names do not cover still says CI: a second faile
   const lint = cargoVerify('true', RED_RUN, `${CARGO_LOG}lint\tUNKNOWN STEP\t2026-12-23T08:04:22.0578910Z error: unused variable\n`).run();
   assert.deepEqual(lint.failing, ['CI', ...CARGO_IDS]);
   assert.deepEqual(cargoVerify('true', RED_RUN, null).run().failing, ['CI']);
+  // In the job that names a test: a binary that crashed (no "test result:"; the fixture lacks its two "running" lines), and cargo stopping at its first red binary.
+  const line = (...ls: string[]) => ls.map((l) => `windows\tUNKNOWN STEP\t2026-12-23T08:04:22.0578910Z ${l}\n`).join('');
+  assert.deepEqual(cargoVerify('true', RED_RUN, line('running 1148 tests', 'running 67 tests', 'running 3 tests') + CARGO_LOG).run().failing, ['CI', ...CARGO_IDS]);
+  const stopped = line('error: test failed, to rerun pass `--lib`');
+  assert.deepEqual(cargoVerify('true', RED_RUN, CARGO_LOG + stopped).run().failing, ['CI', ...CARGO_IDS]);
+  assert.deepEqual(cargoVerify('true', RED_RUN, CARGO_LOG + stopped + line('error: 1 target failed:')).run().failing, CARGO_IDS, 'with --no-fail-fast every binary ran');
+  const check = cargoVerify('printf "running 1 test\\ntest a::b ... FAILED\\ntest result: FAILED.\\nerror: test failed, to rerun pass\\n"; exit 1', '', null, {});
+  assert.deepEqual(check.run().failing, ['cargo:a::b', 'the check'], 'the check too');
   // Looking for a named test, a red whose log can't be read says nothing of that test, whatever else has an id.
   const url = cargoVerify('true', 'ci.yml: completed failure https://github.com/x/y/actions/runs/51281474713\n', null);
   assert.deepEqual(url.run(CARGO_IDS[0]).failing, ['CI', 'ci:ci.yml']);

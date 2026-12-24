@@ -14,7 +14,8 @@
 #   tools/land.sh --verify  the full check and CI on HEAD, a commit already on main, out of line and without the land
 #       lock: Citadel's fast mode runs it behind the lands. It prints "verify: green", or "verify: failing <id>" for
 #       each failure land_failures finds (below) and "verify: red"; exit 0 green, 1 red, 75 CI gave no verdict.
-#       A red CI run's failing cargo tests are read from the run's own log (ci_cargo), each "ci:cargo:<test>".
+#       A red CI run's failing cargo tests are read from the run's own log (ci_cargo), each "ci:cargo:<test>"; "CI" (or
+#       "the check") beside them says it may have hidden more: run cargo test with --no-fail-fast, so one red hides none.
 #       With LAND_VERIFY_IDS (ids, a line each: fast mode's culprit search), only what those need runs: CI only for a
 #       ci: id, and with CHECK_FILE_CMD set, only their test files in place of the whole CHECK (which a cargo: id needs).
 # Build branches: a major build is a branch build/<n>, checked out nowhere, that feeders merge into and that ships
@@ -330,8 +331,10 @@ land_failures() {
     /^(ok|# Subtest)/ { tap = 0 }
     /^FAILED [^ ]+::/ { print $2; next }
     /^FAIL [^ ]+/ { print $2; next }
-    # cargo: a failed test, or its output block alone when what it printed broke that line.
-    /^test .+ \.\.\. FAILED/ || /^---- .+ stdout ----/ {
+    # cargo: a failed test, or its output block alone when what it printed broke that line (--show-output has blocks
+    # of passing tests too, under "successes:").
+    /^(successes:|failures:|test result: )/ { passing = /^successes:/ }
+    /^test .+ \.\.\. FAILED/ || (!passing && /^---- .+ stdout ----/) {
       n = $0; sub(/^(test|----) /, "", n); sub(/ (\.\.\. FAILED|stdout ----).*$/, "", n); sub(/ - (should panic|compile( fail)?)$/, "", n)
       print "cargo:" n; next
     }
@@ -339,6 +342,9 @@ land_failures() {
     END { flush() }
   '
 }
+# cargo_cut: true when cargo's output on stdin says some tests never got a verdict: a test binary that died before its
+# "test result:", or a run without --no-fail-fast, which stops at its first red binary.
+cargo_cut() { awk '/^running [0-9]+ test/ { n++ } /^test result: / { n-- } /^error: test failed, to rerun/ { stop = 1 } /^error: [0-9]+ targets? failed/ { stop = 0 } END { exit !(n > 0 || stop) }'; }
 LOCAL=$(dirname "${BASH_SOURCE[0]}")/land.local.sh
 if [ -f "$LOCAL" ]; then
   trap 'say "$LOCAL failed (exit $?), so nothing ran: a command in it, or its last line, came out false"' EXIT
@@ -1982,18 +1988,21 @@ ci_down_fresh() {
 # run_log <run id>: its failed jobs' log (gh, 30 s), "<job><TAB><step><TAB><line>" a line, without colours and times.
 run_log() { hub gh run view "$1" -R "$slug" --log-failed 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^([^\t]*\t[^\t]*\t)(\xEF\xBB\xBF)?[0-9-]+T[0-9:.]+Z /\1/'; }
 # ci_cargo: the failing cargo tests of the red runs $cilog names, "ci:cargo:<test>" a line, from $cilog and the runs' own
-# logs (a CI_STATUS rarely prints them). Non-zero when that isn't all of the red: a log unread, or a failed job naming none.
+# logs (a CI_STATUS rarely prints them). Non-zero when that may not be all of the red: a log unread, or a failed job that
+# names none or was cut short (cargo_cut).
 ci_cargo() {
-  local runs id log job got rc=0
+  local runs id log job text got rc=0
   got=$(land_failures <"$cilog" | sed -n 's/^cargo:/ci:&/p')
   runs=$(grep -aE 'failure|timed_out' "$cilog" | grep -aoE '(/runs/|\brun )[0-9]{6,}' | grep -oE '[0-9]+' | sort -u) || true
   [ -n "$got$runs" ] || return 1
   [ -z "$got" ] || printf '%s\n' "$got"
+  [ -n "$runs" ] || ! cargo_cut <"$cilog" || rc=1
   for id in $runs; do
     log=$(run_log "$id") && [ -n "$log" ] || { rc=1; continue; }
     while IFS= read -r job; do
-      got=$(JOB=$job awk -F'\t' '$1 == ENVIRON["JOB"]' <<<"$log" | cut -f3- | land_failures | sed -n 's/^cargo:/ci:&/p')
-      if [ -n "$got" ]; then printf '%s\n' "$got"; else rc=1; fi
+      text=$(JOB=$job awk -F'\t' '$1 == ENVIRON["JOB"]' <<<"$log" | cut -f3-)
+      got=$(land_failures <<<"$text" | sed -n 's/^cargo:/ci:&/p')
+      [ -n "$got" ] && printf '%s\n' "$got" && ! cargo_cut <<<"$text" || rc=1
     done < <(cut -f1 <<<"$log" | sort -u)
   done
   return "$rc"
@@ -3141,8 +3150,8 @@ verify_run() {
     if [ "$rc" != 0 ]; then
       tail -n 40 "$log" >&2
       red=1 ids=$(land_failures <"$log" | sed "s|^$here/||")
-      # A check that hung, or failed on nothing land_failures can name, is one id of its own.
-      if [ -z "$ids" ] || [ "$rc" = 124 ] || [ "$rc" = 137 ]; then ids+=$'\nthe check'; fi
+      # A check that hung, failed on nothing land_failures can name, or never ran all its cargo tests, is one id of its own.
+      if [ -z "$ids" ] || [ "$rc" = 124 ] || [ "$rc" = 137 ] || { grep -q '^cargo:' <<<"$ids" && cargo_cut <"$log"; }; then ids+=$'\nthe check'; fi
     fi
   fi
   if [ -n "$CI_ON" ]; then
@@ -3173,8 +3182,9 @@ verify_run() {
     if [ "$rc" = 1 ]; then
       cat "$cilog" >&2
       red=1 ci=$(land_failures <"$cilog" | sed '/^cargo:/d')
-      # Not all named: "CI" says so, for a red with no other id, or while looking for a cargo test it may have hidden.
-      cargo=$(ci_cargo) || { [ -n "$ci" ] && ! grep -q '^ci:cargo:' <<<"$want"; } || cargo+=$'\nCI'
+      # Not all named: "CI" says so. shortcut: not beside a workflow's id when no log named a cargo test, as nothing tells
+      # a cargo scheme's unread log from any other's; ask by its Cargo.toml if one with the built-in reader goes fast.
+      cargo=$(ci_cargo) || { [ -n "$ci" ] && [ -z "$cargo" ] && ! grep -q '^ci:cargo:' <<<"$want"; } || cargo+=$'\nCI'
       ids+=$'\n'$ci$'\n'$cargo
     fi
   fi

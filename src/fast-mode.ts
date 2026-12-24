@@ -129,6 +129,8 @@ export const QUICK_WAIT_MS = 30 * 60_000;
 const BRANCH = 'main';
 /** The ids land.sh --verify gives a failure it can't name: a red only on one of these says nothing of the other ids. */
 export const UNNAMED = ['the check', 'CI'];
+/** The unnamed id --verify gives a red that may have hidden this cargo test (its log unread, or cut short); '' for other ids. */
+const hiddenBy = (id: string) => (id.startsWith('ci:cargo:') ? 'CI' : id.startsWith('cargo:') ? 'the check' : '');
 
 /** What --verify printed: green, red with its failing ids, or no verdict. */
 export function verifyResult(output: string): { verdict: 'green' } | { verdict: 'red'; ids: string[] } | { verdict: 'none' } {
@@ -447,11 +449,14 @@ export class FastMode {
       return;
     }
     const failing = r.verdict === 'red' ? r.ids : [];
-    // Each id that passes now leaves the ledger; an entry with none left is fixed.
-    for (const e of s.reds) e.ids = e.ids.filter((id) => failing.includes(id));
+    // Each id that passes now leaves the ledger; an entry with none left is fixed. A known cargo test this red may have
+    // hidden stays, and explains the unnamed id, which then blames nobody.
+    const hidden = (id: string) => !failing.includes(id) && failing.includes(hiddenBy(id));
+    for (const e of s.reds) e.ids = e.ids.filter((id) => failing.includes(id) || hidden(id));
     s.reds = s.reds.filter((e) => e.ids.length);
     const known = new Set(s.reds.flatMap((e) => e.ids));
-    const fresh = failing.filter((id) => !known.has(id));
+    const explained = new Set([...known].filter(hidden).map(hiddenBy));
+    const fresh = failing.filter((id) => !known.has(id) && !explained.has(id));
     const from = s.verified;
     s.verified = sha;
     if (r.verdict === 'green') {

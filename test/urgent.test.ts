@@ -253,6 +253,12 @@ test('a refusal that hits a red pinned on another minion names that minion, its 
     ]) ?? '';
   assert.ok(two.startsWith('Main has a red another minion is fixing'), 'unsure');
   assert.ok(two.includes('#5 (T)') && two.includes('#6 (U)'), 'both owners');
+  // A cargo test's id (#2957) is the test's whole name, as cargo prints it; its module's other tests aren't it.
+  for (const id of ['cargo:sound::tests::a', 'ci:cargo:sound::tests::a']) {
+    const owner = [{ n: 5, title: 'T', what: `${id} is red`, ids: [id] }];
+    assert.match(mainRedOwnedLine('test sound::tests::a ... FAILED\n', owner) ?? '', /^Main's red, not yours/);
+    assert.match(mainRedOwnedLine('test sound::tests::ab ... FAILED\nerror: test failed\n', owner) ?? '', /^Main has a red another minion is fixing/);
+  }
   // "the check", the other unnamed id, is in every check refusal's output: never sure either.
   const check = mainRedOwnedLine('land: the check failed on the rebased branch: ✖ test/a.test.ts › b\n', [{ n: 5, title: 'T', what: 'the check is red', ids: ['the check'] }]) ?? '';
   assert.ok(check.startsWith('Main has a red another minion is fixing'), 'unsure');

@@ -516,3 +516,30 @@ test('with a known red in the ledger, a full-gate head still gets its run, which
   await w.finish(GREEN);
   assert.equal(w.fm.view(PEEK).reds.length, 0);
 });
+
+// #2957: a red cargo run is named by its tests, "CI" (or "the check") beside them when it may have hidden some.
+test("a red that couldn't name all its cargo tests keeps the known ones it left out, and blames nobody for that", async () => {
+  for (const [x, unnamed] of [
+    ['ci:cargo:a::x', 'CI'],
+    ['cargo:a::x', 'the check'],
+  ]) {
+    const w = world();
+    w.commit('one');
+    await w.tick();
+    await w.finish(GREEN);
+    w.fm.landed(PEEK, 1, w.commit('two'));
+    await w.tick();
+    await w.finish(red(x));
+    assert.deepEqual([w.told.length, w.told[0].ticket], [1, 1]);
+    w.fm.landed(PEEK, 2, w.commit('three'));
+    await w.tick();
+    await w.finish(red(unnamed));
+    assert.equal(w.told.length, 1, `${unnamed}: it may be ${x}, so three is not blamed`);
+    assert.match(w.fm.knownRed(PEEK), new RegExp(`^${x}\t`), `${x} stays known`);
+    // With the known test named beside it, something else failed too: that is three's successor's.
+    w.fm.landed(PEEK, 3, w.commit('four'));
+    await w.tick();
+    await w.finish(red(x, unnamed));
+    assert.deepEqual([w.told.length, w.told.at(-1)!.ticket], [2, 3]);
+  }
+});

@@ -1112,13 +1112,14 @@ test("messages from people on another plan, sent in the line while a limit's res
     runner.send(id, bo.name, 'first of two');
     runner.send(id, bo.name, 'second of two');
     payers.length = 0;
-    const before = turnsRun();
     setRelease('ok');
     runner.turnLine.setPause(false, 'Cara');
-    await until('its turn', () => turnsRun() > before && !runner.isRunning(id));
-    assert.deepEqual([...new Set(payers)], [bo.id], "nobody else's plan is asked");
-    assert.match(lines(prompts)[before], /first of two[\s\S]*second of two/);
-    assert.doesNotMatch(lines(prompts)[before], /usage limit/i, 'their turn, not the resume');
+    // By its words, not the count of turns: a minion an earlier test left waiting can take a turn here too.
+    const theirs = () => lines(prompts).find((p) => p.includes('first of two'));
+    await until('its turn', () => !!theirs() && !runner.isRunning(id));
+    assert.ok(payers.includes(bo.id) && !payers.includes(ann.id), `the sender's plan is asked, not the resume's: ${payers}`);
+    assert.match(theirs()!, /first of two[\s\S]*second of two/);
+    assert.doesNotMatch(theirs()!, /usage limit/i, 'their turn, not the resume');
     assert.equal(runner.limitWait(id), null);
   } finally {
     runner.turnLine.setPause(false, 'Cara');

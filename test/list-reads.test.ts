@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { MAX_STRETCH } from '../src/load-stretch.ts';
 import { queueKey } from '../src/minion-queue.ts';
 import { bootServer, type Booted } from './helpers.ts';
 
@@ -56,17 +57,21 @@ function seed(n: number): string {
 // The main thread answers (the front's off switch): the counter counts its statements, and readers (#1590) run the same views.
 const boot = (root: string, env: NodeJS.ProcessEnv = {}) => bootServer({ root, env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${COUNTER}`, CITADEL_FRONT: '0', ...env } });
 let s10: Booted, s60: Booted, off: Booted;
-before(async () => {
-  const r60 = seed(60);
-  const rOff = mkdtempSync(join(tmpdir(), 'list-reads-off-'));
-  roots.push(rOff);
-  cpSync(join(r60, 'data'), join(rOff, 'data'), { recursive: true }); // the same rows, before either server writes
-  // One after another: ten copies of this file at once (the ship's burn-in) then boot ten servers together, as any
-  // one-server file does. All three at once made thirty, and none said its port within the 20 s it is given (#2286).
-  s10 = await boot(seed(10));
-  s60 = await boot(r60);
-  off = await boot(rOff, { CITADEL_READ_SCOPE: '0' });
-});
+before(
+  async () => {
+    const r60 = seed(60);
+    const rOff = mkdtempSync(join(tmpdir(), 'list-reads-off-'));
+    roots.push(rOff);
+    cpSync(join(r60, 'data'), join(rOff, 'data'), { recursive: true }); // the same rows, before either server writes
+    // One after another: ten copies of this file at once (the ship's burn-in) then boot ten servers together, as any
+    // one-server file does. All three at once made thirty, and none said its port within the 20 s it is given (#2286).
+    s10 = await boot(seed(10));
+    s60 = await boot(r60);
+    off = await boot(rOff, { CITADEL_READ_SCOPE: '0' });
+    // Room for the three boots' own limits (bootServer): left out, the hook gets one test's 60 s for all of them (#2948).
+  },
+  { timeout: 3 * MAX_STRETCH * 20_000 },
+);
 after(async () => {
   await Promise.all([s10, s60, off].map((s) => s?.stop()));
   for (const r of roots) rmSync(r, { recursive: true, force: true }); // timing-ok: own temp dir

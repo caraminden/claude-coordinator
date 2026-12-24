@@ -23,11 +23,11 @@ export const MAX_UNFIXED = 200;
 /** What src/land.ts writes after the reason, so a fault's text ends where the minion's did ("Landed." is the old "Shipped."). */
 const TAIL = /\. (?:Go: |The ship script formatted \d|Shipped past known flakes |Shipped through main's red |Shipped as a fix without a go|Kept its place in line after |It changed lines other members |Live now\.|Waiting for the restart|Merged into build\/|Not live until |Shipped\.|Landed\.)[^]*$/;
 /** "Not fixed", "left unfixed", or a sentence that opens on "Left" or "Unfixed". */
-const MARK = /\bnot fixed\b|\bleft unfixed\b|(?<=^|[.;] )(?:Left|Unfixed)\b/gi;
+const MARK = /\bnot fixed\b|\bleft unfixed\b|(?<=^|[.;] )(?:Left\b(?!-| (?:column|edge|side|rail|bar|panel|hand)\b)|Unfixed\b)/gi;
 /** "Not fixed: nothing", but not "nothing in x stops y", which is a fault. */
-const NOTHING = /^[\s:,-]*(?:nothing|none)\s*(?:$|[.;,(]|(?:found|real|open|left|known|new|else)\b)/i;
+const NOTHING = /^[\s:,-]*(?:nothing|none|n\/a|no)\s*(?:$|[.;(]|,(?! (?:but|except)\b)|(?:found|real|open|left|known|new|else)\b)/i;
 /** "nothing left unfixed", "no findings left unfixed": right before the mark only, as "no" earlier in the sentence is part of a fault. */
-const NONE_LEFT = /\b(?:nothing|none|no (?:\w+ )?(?:finding|fault|issue|bug|point|note)s?)(?: (?:is|are|was|were))?\s*$/i;
+const NONE_LEFT = /\b(?:nothing|none|(?:no|0) (?:[\w-]+ ){0,2}(?:finding|fault|issue|bug|point|note)s?)(?: (?:is|are|was|were))?\s*$/i;
 
 /** The unfixed part of a ship's risk_reason, from its first real mark to the end; null when it left nothing. */
 export function faultsIn(reason: string): string | null {

@@ -151,9 +151,21 @@ test('unfixedOf reads the faults a ship left out of its note, and nothing where 
   assert.equal(of('Not fixed: nothing. Left: a phone offline for two days'), 'Left: a phone offline for two days');
   assert.equal(of('Text. A', ' The ship script formatted 2 of its files in a commit of its own (ab). Live now.'), null);
   // Faults that hold a "nothing" or a "no" of their own (the first is a real one), beside ones that say there were none.
-  for (const fault of ['Not fixed: nothing in bootServer stops a test reaching GitHub', 'Not fixed: none of the four other callers check it', 'A late save with no sound is not fixed', 'No schema change - Not fixed: a restart loses edits'])
+  for (const fault of ['Not fixed: nothing in bootServer stops a test reaching GitHub', 'Not fixed: none of the four other callers check it', 'Not fixed: nothing, but old rows stay wrong', 'Left out: a slow first load', 'A late save with no sound is not fixed', 'No schema change - Not fixed: a restart loses edits'])
     assert.ok(of(`Text. ${fault}`)?.endsWith(fault.replace(/^No schema change - /, '')), fault);
-  for (const none of ['Text. Not fixed: nothing (review was clean)', 'Text. No findings left unfixed', 'Text. Not fixed: nothing', 'Text; nothing left unfixed', 'Points fixed, none left unfixed', 'Moves the left edge']) assert.equal(of(none), null, none);
+  for (const none of [
+    'Text. Not fixed: nothing (review was clean)',
+    'Text. No findings left unfixed',
+    'Text. No must-fix findings left unfixed',
+    'Text. Not fixed: n/a',
+    'Left-hand rail spacing only',
+    'Left column moves 4px',
+    'Text. Not fixed: nothing',
+    'Text; nothing left unfixed',
+    'Points fixed, none left unfixed',
+    'Moves the left edge',
+  ])
+    assert.equal(of(none), null, none);
   assert.equal(unfixedOf('Ready. Not fixed: a thing'), null, 'only a ship note counts');
 });
 

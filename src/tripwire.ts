@@ -984,7 +984,7 @@ export function braces(s: string): string[] {
         more = true;
         return m[1].split(',').map((alt) => x.slice(0, m.index) + alt + x.slice(m.index + m[0].length));
       })
-      .slice(0, 32);
+      .slice(0, 65);
     if (!more) break;
   }
   return out;

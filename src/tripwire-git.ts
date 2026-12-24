@@ -239,14 +239,15 @@ export function gitHabitReason(sub: string, args: Word[], dir: string | null, cf
 
 /**
  * Files whose uncommitted changes the hook saves under the turn's TMPDIR before a checkout or restore throws them away
- * (#1716); `head`: the index is written too, so staged changes go as well; `undo`: the git command that puts the files back
+ * (#1716); `head`: the index is written too, so staged changes go as well; `undo`: the steps that put the files back
  * where the patches apply (from the index or HEAD), when the call leaves them at another commit's version.
  */
 export interface Save {
   dir: string;
+  top: string;
   head: boolean;
   paths: string[];
-  undo?: string;
+  undo: string[];
 }
 
 // Raw and from the repo's top whatever the config: a textconv, an external diff, colour, noprefix or diff.relative would make a patch `git apply` can't take.
@@ -340,12 +341,12 @@ function savePaths(cmd: string, paths: Word[], source: Word | undefined, index: 
   if (!quiet.includes(1)) return null;
   // The patches apply to HEAD's version (index too) or the index's (worktree only); another source leaves the files elsewhere.
   const back = index ? (source?.text === 'HEAD' && !stray ? '' : 'restore --source=HEAD --staged --worktree') : source ? 'restore' : '';
-  const save: Save = { dir, head: index, paths: texts, ...(back ? { undo: back } : {}) };
+  const top = gitRetry(dir, 'rev-parse', '--show-toplevel')?.out.trim() || dir;
+  const undo = back ? [`git -C ${shq(dir)} ${back} -- ${texts.map(shq).join(' ')}`] : [];
   // The same worktree reached again (a loop over it and a folder in it) joins the first save: of two patches that overlap, the second wouldn't apply.
-  const top = (d: string) => gitRetry(d, 'rev-parse', '--show-toplevel')?.out;
-  const twin = saves.find((s) => s.head === index && top(s.dir) === top(dir));
-  if (!twin) saves.push(save);
-  else Object.assign(twin, save, { paths: [...new Set([twin, save].flatMap((s) => s.paths.map((p) => resolve(s.dir, p))))], undo: twin.undo ?? save.undo });
+  const twin = saves.find((s) => s.head === index && s.top === top);
+  if (twin) Object.assign(twin, { dir, paths: [...new Set([...twin.paths.map((p) => resolve(twin.dir, p)), ...texts.map((p) => resolve(dir, p))])], undo: [...new Set([...twin.undo, ...undo])] });
+  else saves.push({ dir, top, head: index, paths: texts, undo });
   return null;
 }
 
@@ -357,13 +358,12 @@ export function writeSaves(saves: Save[], cfg: TripwireConfig): string {
     .map((s, k) => {
       const name = `${Date.now()}-${k}-${basename(s.paths[0]).replace(/[^\w.-]/g, '_')}${s.paths.length > 1 ? `-and-${s.paths.length - 1}-more` : ''}`;
       // Patches name paths from the repo's top, so they apply from there.
-      const top = git(s.dir, 'rev-parse', '--show-toplevel')?.out.trim() || s.dir;
-      const steps: string[] = s.undo ? [`\`git -C ${shq(s.dir)} ${s.undo} -- ${s.paths.map(shq).join(' ')}\``] : [];
+      const steps = s.undo.map((u) => `\`${u}\``);
       for (const [kind, ...flags] of parts(s.head)) {
         if (git(s.dir, 'diff', '--quiet', ...flags, '--', ...s.paths)?.status === 0) continue;
         const file = join(folder, `${name}.${kind}.patch`);
         if (git(s.dir, 'diff', ...RAW, `--output=${file}`, ...flags, '--', ...s.paths)?.status !== 0) throw new Error(`couldn't save the ${kind} changes of ${s.paths.join(', ')}`);
-        steps.push(`\`git -C ${top} apply${kind === 'staged' ? ' --index' : ''} ${file}\``);
+        steps.push(`\`git -C ${s.top} apply${kind === 'staged' ? ' --index' : ''} ${file}\``);
       }
       return `[tripwire] Saved the uncommitted changes of ${s.paths.join(', ')} before this call throws them away: ${steps.join(', then ')} puts them back.`;
     })

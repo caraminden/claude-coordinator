@@ -232,7 +232,7 @@ export function guardedRm(command: string, cfg: TripwireConfig): string | null {
   };
   const spread = (text: string) => {
     const all = braces(text);
-    // It drops what is past its cap (65); half of that is already more than a call names.
+    // It drops what is past its 32nd.
     if (all.length >= 32) throw new Unsure();
     return all;
   };

@@ -936,11 +936,11 @@ export function pathsOf(word: Word, st: State, cfg: TripwireConfig): string[] {
   return [...new Set(out)];
 }
 
-/** Every folder the command may be in, as far as they are known. */
-const cwds = (st: State) => [st.cwd, ...(st.others ?? [])].filter((d) => d !== null);
-
-/** Stands for the folders past the 64 the tripwire follows, or in a range (`{1..9}`) it doesn't expand: no real path. */
+/** Stands for folders left out: a list of 32 or more (where braces() cuts one), or a range (`{1..9}`) it doesn't expand. No real path. */
 const MORE = '/\u2026more';
+
+/** Every folder the command may be in, as far as they are known. */
+const cwds = (st: State) => [st.cwd, ...(st.others ?? [])].filter((d): d is string => d !== null && d !== MORE);
 
 /** Each folder a `cd` or `git -C` to this word may lead to from any of `from`, a pattern's matches on disk too: null for one it can't read, MORE for any left out. */
 function foldersOf(word: Word | undefined, from: (string | null)[], st: State, cfg: TripwireConfig): (string | null)[] {
@@ -949,7 +949,7 @@ function foldersOf(word: Word | undefined, from: (string | null)[], st: State, c
   // Outside globstar, bash reads ** as *; read as ** it would walk the whole tree.
   const all = [...new Set(paths.flatMap((p) => (p && /[*?[]/.test(p) ? [p, ...globSync(p.replace(/\*+/g, '*'))] : [p])))];
   if (!all.length) return [null];
-  return to.length < 64 && all.length <= 64 && !all.some((p) => p && /\{[^{}]*\.\.[^{}]*\}/.test(p)) ? all : [...all.filter((p) => p !== MORE).slice(0, 64), MORE];
+  return to.length < 32 && all.length < 32 && !all.some((p) => p && /\{[^{}]*\.\.[^{}]*\}/.test(p)) ? all : [...all.filter((p) => p !== MORE).slice(0, 64), MORE];
 }
 
 /** `~/x`, `~` and `~<own name>/x` as the home folder (#468 S01-13). */
@@ -977,14 +977,14 @@ export function braces(s: string): string[] {
   let out = [s];
   for (let round = 0; round < 8; round++) {
     let more = false;
-    const next = out.flatMap((x) => {
-      const m = /\{([^{}]*,[^{}]*)\}/.exec(x);
-      if (!m) return [x];
-      more = true;
-      return m[1].split(',').map((alt) => x.slice(0, m.index) + alt + x.slice(m.index + m[0].length));
-    });
-    // Nested lists repeat names: only different ones count towards the cap.
-    out = [...new Set(next)].slice(0, 65);
+    out = out
+      .flatMap((x) => {
+        const m = /\{([^{}]*,[^{}]*)\}/.exec(x);
+        if (!m) return [x];
+        more = true;
+        return m[1].split(',').map((alt) => x.slice(0, m.index) + alt + x.slice(m.index + m[0].length));
+      })
+      .slice(0, 32);
     if (!more) break;
   }
   return out;
@@ -1130,9 +1130,9 @@ function setVar(st: State, name: string, values: string[] | undefined) {
   st.vars.add(name);
   // After && or ||, the assignment may not run: the variable keeps its old values too (#468 S01-15).
   if (st.maybe && values && st.values.has(name)) values = [...new Set([...st.values.get(name)!, ...values])];
-  // A value built up past any real path (A=$A$A …) counts as unknown; a long list keeps the first 63 and an unknown one for the rest, within the 64 expand() reads.
-  if (values === undefined || values.some((v) => v.length > 10_000)) st.values.delete(name);
-  else st.values.set(name, values.join('').length > 10_000 ? [...values.slice(0, 63), `\0${WAS}${name}\0`] : values);
+  // A value built up past any real path (A=$A$A …) counts as unknown.
+  if (values === undefined || values.join('').length > 10_000) st.values.delete(name);
+  else st.values.set(name, values);
 }
 
 /**
@@ -1297,7 +1297,7 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<s
     (sub === 'config' && opts.some((t) => ['--get', '--get-all', '--get-regexp', '--list', '-l'].includes(t))) ||
     (sub === 'reflog' && !['delete', 'expire'].includes(plain[0]));
   if (listing) return null;
-  if ([...dirs, ...sides].includes(MORE)) return hard(`\`git ${sub}\` here is blocked: it reaches more folders than the 64 the tripwire follows, or a range like {1..9} it doesn't expand, so uncommitted work in the rest would go unchecked. Name the folders, at most 60 in one call.`);
+  if ([...dirs, ...sides].includes(MORE)) return hard(`\`git ${sub}\` here is blocked: it reaches more folders than the 31 the tripwire follows in one call, or a range like {1..9} it doesn't expand, so uncommitted work in the rest could go unchecked. Name the folders, and split a longer list over several calls.`);
   // Until tools/deploy.sh exists, a fast-forward of the live checkout is how deploys happen.
   if ((sub === 'pull' || sub === 'merge') && rest.includes('--ff-only') && !hasDeployScript(cfg) && [...dirs, ...sides].every((d) => d && under(d, cfg.checkout))) return null;
   for (const dir of [...dirs, ...sides]) {
@@ -1456,7 +1456,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
   if (name === 'cd' || name === 'pushd') {
     const to = args.find((w) => !w.text.startsWith('-') || w.text === '-');
     const all = !to ? [cfg.home] : to.text === '-' ? [null] : foldersOf(to, [st.cwd, ...(st.others ?? [])], st, cfg);
-    st.cwd = all.find((d) => d !== null) ?? null;
+    st.cwd = all.find((d) => d !== null && d !== MORE) ?? null;
     st.others = all.filter((d) => d !== st.cwd);
     return null;
   }
@@ -1474,8 +1474,8 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
       // What the inner shell gets: the words with the variables we know filled in, the rest left for it to expand.
       const text = (w: Word) => (w.unknown ? w.tmpl!.replace(/\0([A-Za-z_]\w*)\0/g, '${$1}').replace(/\0\0/g, '${__unknown}') : w.text);
       const all = script.reduce((all, w) => all.flatMap((s) => expand(w, st, cfg).map((x) => `${s}${text(x)} `)).slice(0, 65), ['']);
-      // Past 64, the script as written too: its git calls then meet the variable's own values, too many to follow.
-      const scripts = all.length < 64 ? all : [...all.slice(0, 64), script.map(text).join(' ')];
+      // From 32, the script as written too: its git calls then meet the variable's own values, too many to follow.
+      const scripts = all.length < 32 ? all : [...all.slice(0, 64), script.map(text).join(' ')];
       for (const inner of scripts) {
         // `DATA_DIR=… PORT=… bash -c '…'`: the shell starts with the variables set before it (#468 S01-11).
         // Its $1…$9 are its own words, not those of a function it sits in.

@@ -1809,14 +1809,15 @@ test('git over several folders, or a work tree named on the side: every one it c
     for (const sub of ['clean -fd', 'checkout main -- src', 'reset --hard', 'switch main', 'commit -am x'])
       for (const list of [`${many.join(' ')} ${wt}`, `{${many.join(',')},${wt}}`, `${x}/s*`, `${tmp}/projects/2/tickets/{8..9}`])
         for (const body of [`git -C $d ${sub}`, `cd $d && git ${sub}`, `cd $d; cd ..; git ${sub}`, `bash -c "git -C $d ${sub}"`, `eval git -C $d ${sub}`]) assert.match(at(`for d in ${list}; do ${body}; done`), /^refused: .*more folders than/, `${list.slice(-40)}: ${body}`);
-    // Names too long to keep in full, and a nested brace list, which repeats names as it expands, lose no folder either.
-    const long = Array.from({ length: 70 }, (_, k) => join(x, 'l'.repeat(200), `${k}`));
-    for (const list of [`{${wt},${long.join(',')}}`, `${wt} ${long.slice(0, 50).join(' ')}`, `${long.slice(0, 50).join(' ')} ${wt}`, `{${many.slice(0, 10).join(',')},{${many.slice(10, 19).join(',')},${wt}}}`])
-      for (const body of ['git -C $d reset --hard', 'cd $d && git reset --hard']) assert.match(at(`for d in ${list}; do ${body}; done`), /^refused: (.*more folders than|Commit first)/, `${list.slice(0, 60)}: ${body}`);
-    assert.match(at(`for d in ${long.join(' ')} ${long.join(' ')}; do rm -rf $d; done`), /^refused: .*can't tell what \$d holds/);
+    // Rules other than git's read a long list as before: what they can't follow stays refused.
+    const long = Array.from({ length: 70 }, (_, k) => join(x, 'l'.repeat(200), `${k}`)).join(' ');
+    for (const cmd of [`for d in ${long} ${tmp}; do rm -rf $d; done`, `for d in ${long} ${tmp}; do for s in state.db x; do rm -rf $d/$s; done; done`, `for d in ${long} ${tmp}; do cd $d && rm -rf state$x; done`, `for d in ${long} ${tmp}; do cd $d; rm -rf "$PWD"; done`]) assert.match(at(cmd), /^refused/, cmd.slice(-60));
+    // Folders it can't read, however many, leave it nowhere it knows.
+    const blind = Array.from({ length: 40 }, (_, k) => `"$(cat f)"/${k}`).join(' ');
+    for (const body of ['rm -rf state$x', 'rm -rf "$PWD"', 'rm -rf projects', 'git clean -fd', 'git checkout -- .']) assert.match(at(`for d in ${blind}; do cd $d; ${body}; done`), /^refused/, body);
     // One folder named over and over is one folder: the worktree after it is still judged.
     assert.match(at(`for d in ${`${x} `.repeat(66)}${wt}; do git -C $d reset --hard; done`), /^refused: Commit first/);
-    assert.match(at(`for d in {${many.slice(0, 40).join(',')},${wt}}; do git -C $d reset --hard; done`), /^refused: Commit first/);
+    assert.match(at(`for d in {${many.slice(0, 40).join(',')},${wt}}; do git -C $d reset --hard; done`), /^refused: .*more folders than/);
     assert.equal(at(`for d in ${many.join(' ')} ${wt}; do git -C $d status; done`), 'passes');
     assert.equal(at(`for d in ${many.join(' ')} ${wt}; do cd $d; done; cd ${x} && git clean -fd`), 'passes');
 

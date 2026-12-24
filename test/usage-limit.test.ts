@@ -1000,7 +1000,9 @@ for (const restart of [false, true])
       // Told once: a later unsealed turn finds nothing to put back.
       runner.heldFor = heldFor;
       store.updateTicket(id, { state: null, note: null });
+      const before = turnsRun();
       await turn(id, 'ok');
+      await until('its turn', () => turnsRun() > before && !runner.isRunning(id));
       assert.deepEqual(row(id), { state: null, note: null });
     } finally {
       runner.heldFor = heldFor;
@@ -1012,17 +1014,23 @@ test('a seal outlasts any failed turn, and a minion let go while it waited is no
   const heldFor = runner.heldFor;
   try {
     const id = minion();
+    // Its own turn's end: right after another, `turn` can see the pause before the next one starts.
+    const ran = async (id: number, result: string) => {
+      const before = turnsRun();
+      await turn(id, result);
+      await until('its turn', () => turnsRun() > before && !runner.isRunning(id));
+    };
     store.updateTicket(id, SEAL);
     runner.heldFor = (i) => (i === id ? 'its leader' : null);
     runner.personOf = (author) => (author === 'Cara' ? 1 : null);
-    await turn(id, IDENTITY);
+    await ran(id, IDENTITY);
     assert.equal(store.getTicket(id)!.state, 'blocked');
-    await turn(id, LIMIT);
-    await turn(id, 'ok');
+    await ran(id, LIMIT);
+    await ran(id, 'ok');
     assert.deepEqual(row(id), SEAL, 'after two failures in a row');
-    await turn(id, LIMIT);
+    await ran(id, LIMIT);
     runner.heldFor = heldFor; // its leader shipped
-    await turn(id, 'ok');
+    await ran(id, 'ok');
     assert.equal(store.getTicket(id)!.state, null);
   } finally {
     runner.heldFor = heldFor;

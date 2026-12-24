@@ -2,7 +2,8 @@
 
 Status: accepted, 2026-12-22. Minion #2848, from the big review #2781. Replaces, for schemes that ship through Citadel, the
 rule that a high-risk change waits for a member's go. Which kinds always ask was narrowed on 2026-12-23 by
-[0062](0062-only-what-is-hard-to-undo-asks.md); the rest stands.
+[0062](0062-only-what-is-hard-to-undo-asks.md), and which schemes keep asking by
+[0063](0063-a-ships-own-check-vouches-for-its-tests.md); the rest stands.
 
 ## Her words
 
@@ -33,7 +34,8 @@ rule that a high-risk change waits for a member's go. Which kinds always ask was
 - Held ships wait as armed hand-offs and go in the order they came, each through CI on the new main. A fix for the trouble
   passes: the minion CI health, fast mode, the failed deploy or the watch names, or one handed off with `outage: true` when
   the server can't know (an automatic deploy that failed, a rolled-back app). So does a person's **Ship now**.
-- A scheme with no passing test run on main on record keeps asking until it has one, and is never put on hold.
+- A scheme with no passing test run on main on record keeps asking until it has one, and is never put on hold. (Superseded 2026-12-23
+  by [0063](0063-a-ships-own-check-vouches-for-its-tests.md) where each ship runs the full tests itself.)
 
 ## What the numbers said
 

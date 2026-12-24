@@ -8,7 +8,7 @@ import { Store } from '../src/db.ts';
 import type { App } from '../src/http.ts';
 import { LastGreen } from '../src/last-green.ts';
 import { RISK_KINDS } from '../src/risk-kinds.ts';
-import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, SETTLED_MS, ShipHolds, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
+import { asksAnyway, CLEAN_MS, RED_HOLD_MS, riskFiles, runsCheck, SETTLED_MS, ShipHolds, UNREAD_MS, WORSE_MAX_MS } from '../src/ship-hold.ts';
 import { git } from './git.ts';
 import { addReview, agentToken, bootServer, type Booted, lines, releaseFake, stopProcs, tempRoot, until } from './helpers.ts';
 import { fake as stand } from './typed.ts';
@@ -329,6 +329,90 @@ test('the kinds Cara named always ask, one with no kind asks, and here a listed 
   assert.match((await why('other'))!, /no passing test run on main/);
 });
 
+// ADR 0063 (Cara, 2026-12-23, "Yes, count them"): with no tests on GitHub, the full check each ship runs vouches for it.
+const KIT = "CHECK='npm test'\nCI_WORKFLOWS=''\nCI_STATUS=''\nLANES=''\n";
+/** A scheme's repo on main with this land.local.sh, and no green run on record. */
+function selfTested(local: string | null, core: string | null = KIT) {
+  const s = holds();
+  s.store.deleteSetting(`last-green:${s.id}`);
+  const cwd = join(root, `self-${dbs}`);
+  mkdirSync(join(cwd, 'tools'), { recursive: true });
+  const commit = (file: string, text: string) => {
+    writeFileSync(join(cwd, file), text);
+    git(cwd, 'add', '.');
+    git(cwd, 'commit', '-qm', file);
+  };
+  git(cwd, 'init', '-q', '-b', 'main');
+  commit('README.md', 'x\n');
+  if (core !== null) commit('tools/land.sh', core);
+  if (local !== null) commit('tools/land.local.sh', local);
+  s.store.setProjectRepoDir(s.id, cwd);
+  const t = s.store.createTicket({ project_id: s.id, title: 'M', permission_mode: 'default', created_by: 'Cara' });
+  s.store.setTicketDir(t.id, cwd, 'ticket/1-m');
+  git(cwd, 'checkout', '-q', '-b', 'ticket/1-m');
+  commit('app.ts', 'x\n');
+  const app = stand<App>({ store: s.store, shipHolds: s.h });
+  return { ...s, cwd, commit, why: (kind: unknown = 'other') => asksAnyway(app, s.store.getTicket(t.id)!, kind) };
+}
+
+test('with no tests on GitHub, a high-risk change ships by itself where every ship runs the full check', async () => {
+  const { why, h, id, commit } = selfTested("# CHECK='true'\nexport CHECK='tools/check.sh' # all of it\n# CI_WORKFLOWS='ci.yml'\n");
+  assert.equal(h.view(id)?.state, 'asking', 'not read yet');
+  assert.equal(await why(), null);
+  assert.deepEqual(h.view(id), { ownTests: true, state: 'healthy', line: 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail.' });
+  for (const kind of ['data', 'ship', 'signin', 'access', 'guards', undefined]) assert.ok(await why(kind ?? null), String(kind));
+  commit('tools/land.local.sh', "CHECK='npm test'\n");
+  assert.match((await why())!, /tools\/land\.local\.sh, part of how changes ship/);
+});
+
+test("a scheme whose ships don't always run the full check still asks", async () => {
+  const cases: [string, string | null, string?][] = [
+    ['no check', "CHECK='true'\n"],
+    ['an empty one', 'CHECK=\n'],
+    ['the last one wins', "CHECK='npm test'\nCHECK=true\n"],
+    ['it waits for GitHub', "CHECK='npm test'\nCI_WORKFLOWS='ci.yml'\n"],
+    ['by its own verdict', "CI_STATUS='tools/ci-status.sh'\n"],
+    ['a lane may run less', 'LANES=tools/lanes\n'],
+    ['a land.sh with no such setting', null, 'exec make ship\n'],
+  ];
+  for (const [name, local, core] of cases) {
+    const { why, h, id } = selfTested(local, core);
+    assert.match((await why())!, /no passing test run on main on record/, name);
+    assert.equal(h.view(id)?.state, 'asking', name);
+  }
+  const none = selfTested(null, null);
+  assert.ok(await none.why(), 'no land.sh');
+  const fast = selfTested(null);
+  assert.equal(await fast.why(), null, "the kit's default check counts");
+  fast.store.setProjectSettings(fast.id, { land_mode: 'fast' });
+  assert.match((await fast.why())!, /no passing test run on main on record/, 'fast mode lets known reds through');
+  assert.equal(await runsCheck(fast.cwd, 'no-such-ref'), null, "git couldn't say");
+});
+
+test('a branch from before main got its check asks for a rebase: its own land.sh is what runs', async () => {
+  const { why, cwd, commit } = selfTested("CHECK='true'\n");
+  git(cwd, 'checkout', '-q', 'main');
+  commit('tools/land.local.sh', "CHECK='npm test'\n");
+  git(cwd, 'checkout', '-q', 'ticket/1-m');
+  assert.match((await why())!, /rebase onto main/);
+  git(cwd, 'rebase', '-q', 'main');
+  assert.equal(await why(), null);
+});
+
+test('where ships run the tests themselves a failed deploy holds, GitHub unread does not, and a green run on record comes first', async () => {
+  const { h, id, clock, store } = selfTested(null);
+  h.deployEnded(id, 'web', false, 7);
+  assert.equal(h.check(id), null, 'not read yet: its ships ask');
+  assert.equal(await h.readCheck(id), true);
+  assert.equal(h.check(id)?.why, 'the last deploy of web failed');
+  assert.equal(h.view(id)?.state, 'held');
+  clock.now += UNREAD_MS;
+  h.deployEnded(id, 'web', true, null);
+  assert.equal(h.check(id), null, 'GitHub unread says nothing of its tests');
+  store.setSetting(`last-green:${id}`, { sha: 'a'.repeat(40), at: clock.now });
+  assert.match(h.check(id)!.why, /GitHub can't be read/, 'as in any scheme that tests there');
+});
+
 // On a server, in schemes that aren't Citadel's.
 const fake = releaseFake(root);
 const LIVE = 'land: main is now at abc1234 "#9: change"\ndeploy: live now: the server reloaded the front end (v2); open tabs reload when idle. No restart.\n';
@@ -415,6 +499,25 @@ test('with no green run on record it still asks', async () => {
   const r = await minion().handOff();
   assert.equal(r.status, 400);
   assert.match(r.data.error, /no passing test run on main on record/);
+});
+
+test('with no green run but a full check in every ship it goes by itself, and a failed deploy holds it until one works', async () => {
+  store.deleteSetting(`last-green:${projectId}`);
+  const m = minion();
+  git(m.cwd, 'checkout', '-q', 'main');
+  writeFileSync(join(m.cwd, 'tools', 'land.local.sh'), "CHECK='npm test'\n");
+  git(m.cwd, 'add', '.');
+  git(m.cwd, 'commit', '-qm', 'check');
+  git(m.cwd, 'checkout', '-q', `ticket/${m.state().number}-m`);
+  git(m.cwd, 'rebase', '-q', 'main');
+  store.setProjectRepoDir(projectId, m.cwd);
+  store.setSetting(`ship-trouble:${projectId}`, { deploys: { web: { at: Date.now(), tickets: [] } } });
+  const r = await m.handOff();
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  assert.match(String(r.data.armed), /the last deploy of web failed/);
+  store.setSetting(`ship-trouble:${projectId}`, {});
+  await until('it ships', m.closed);
+  assert.match(m.line(), /Shipped by itself: nobody was asked/);
 });
 
 test('on hold, high-risk ships wait and then go in order with no turn, while low, medium and one with a go ship', async () => {

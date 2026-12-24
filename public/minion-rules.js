@@ -787,8 +787,11 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
       },
     );
   /** How `auto` stands now (#2848): healthy, held since when and why, or still asking. Filled in once read. */
-  /** @param {HTMLElement} mount the row's body: a hold shows on its closed line too */
-  const holdNow = (mount) => {
+  /**
+   * @param {HTMLElement} mount the row's body: a hold shows on its closed line too
+   * @param {HTMLElement} unread the row on GitHub unread: gone where each ship runs the tests itself
+   */
+  const holdNow = (mount, unread) => {
     const line = h('p', { class: 'small settings-help', role: 'status' }, 'Checking how ships are now…');
     api(`api/projects/${p.id}/claims`).then(
       (/** @type {{ hold: import('./release-extras.js').ShipHold | null }} */ { hold }) => {
@@ -796,6 +799,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
         if (hold) line.replaceChildren(chip[hold.state], ` ${hold.line}`);
         else line.remove();
         if (!hold || !line.isConnected) return;
+        if (hold.ownTests) unread.remove();
         if (hold.watched) mount.querySelector('.hue-rows')?.append(...['Errors, stalls or failed turns are up after a deploy', 'After any of these, until the newest deploy has run clean for 20 minutes'].map((t) => hueRow({ hue: 'waiting' }, t)));
         if (hold.state !== 'healthy') mount.closest('.settings-row')?.querySelector('.settings-row-sum')?.prepend(chip[hold.state].cloneNode(true));
       },
@@ -815,6 +819,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
           cur = s.go_from ?? 'high',
           pr = s.ship_path?.startsWith('pr-'),
           person = s.ship_path === 'pr-person';
+        const unread = hueRow({ hue: 'waiting' }, "GitHub can't be read");
         mount.replaceChildren(
           seg(
             [
@@ -832,12 +837,13 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
           person ? h('p', { class: 'muted small settings-help' }, 'A person merges every pull request here, so every change waits for a go.') : pr ? h('p', { class: 'muted small settings-help' }, 'By itself needs "Citadel ships it" above: Citadel can\'t hold back a pull request.') : '',
           ...(cur === 'auto'
             ? [
-                holdNow(mount),
+                holdNow(mount, unread),
                 h('h4', { class: 'look-prose' }, 'High-risk changes wait while'),
                 h(
                   'div',
                   { class: 'hue-rows' },
-                  ['Tests have been red on main for 30 minutes', 'A deploy failed or was rolled back', "GitHub can't be read"].map((t) => hueRow({ hue: 'waiting' }, t)),
+                  ['Tests have been red on main for 30 minutes', 'A deploy failed or was rolled back'].map((t) => hueRow({ hue: 'waiting' }, t)),
+                  unread,
                 ),
                 h('p', { class: 'look-prose' }, 'Then they ship by themselves, in order. Ship now on the ', h('a', { href: `#/p/${p.id}/releases/${p.id}` }, 'Releases page'), ' skips the wait.'),
                 h('h4', { class: 'look-prose' }, 'High-risk changes that always ask'),

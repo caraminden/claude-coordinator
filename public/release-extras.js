@@ -7,7 +7,7 @@ import { hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { settingsRow } from './settings.js';
 
 const claims = new Map(); // projectId → [claim view]
-/** @typedef {{ state: 'healthy' | 'held' | 'asking', line: string, watched?: true, ships: { id: number, number: number | null, title: string }[] }} ShipHold holdView's (src/routes/ship-hold.ts) */
+/** @typedef {{ state: 'healthy' | 'held' | 'asking', line: string, watched?: true, ownTests?: true, ships: { id: number, number: number | null, title: string }[] }} ShipHold holdView's (src/routes/ship-hold.ts) */
 /** @type {Map<number, ShipHold | null>} */
 const holds = new Map(); // each scheme's hold on high-risk ships (#2848)
 /** @typedef {{ name: string, before: string, after: string, worse: boolean }} WatchReading */

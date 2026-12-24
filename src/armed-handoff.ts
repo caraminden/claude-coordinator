@@ -262,6 +262,7 @@ export async function checkHolds(app: App) {
   try {
     app.shipHolds.switchOver();
     for (const p of app.store.listProjects()) {
+      if (p.go_from === 'auto') await app.shipHolds.readCheck(p.id);
       const hold = p.go_from === 'auto' ? app.shipHolds.check(p.id) : null;
       for (const { ticket, armed } of heldShips(app, p.id)) {
         // Read again: an earlier one's ship took seconds, and a Ship now or a new hand-off may have come for this one.

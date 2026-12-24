@@ -3,6 +3,8 @@
 // pipeline cleans up and tests are all happy and passing"). A scheme whose go threshold is `auto` (GO_FROM in
 // public/shipping.js) ships a high-risk change with no card, but for the kinds that always ask (asksAnyway). While ships or
 // main are in trouble its high-risk ships wait, armed (src/armed-handoff.ts, when 'healthy'), and go by themselves after.
+// What vouches for its tests: a green run on main (last green), or, where GitHub runs none, the full check land.sh runs on
+// each ship before main moves (runsCheck; ADR 0063).
 import { ALWAYS_ASKS } from '../public/shipping.js';
 import type { RedMark } from './ci-problems.ts';
 import type { Project, Store, Ticket } from './db.ts';
@@ -63,12 +65,37 @@ export interface Worse {
 
 const holdKey = (projectId: number) => `ship-hold:${projectId}`;
 const suiteKey = (projectId: number) => `ship-suite:${projectId}`;
+const checkKey = (projectId: number) => `ship-check:${projectId}`;
 const troubleKey = (projectId: number) => `ship-trouble:${projectId}`;
 
 /** "Held since 6:40 PM PST: tests are red on main. Ends when they pass." */
 export function holdLine(h: Hold, now = Date.now()): string {
   const since = pacificDay(h.since) === pacificDay(now) ? pacificClock(h.since) : pacificStamp(h.since);
   return `Held since ${since}: ${h.why}. Ends ${h.ends}.`;
+}
+
+/**
+ * Whether tools/land.sh, as `ref` has it, runs the scheme's full check on every high-risk ship and nothing on GitHub: a CHECK
+ * that does something, no CI gate, no lanes. The kit's land.sh has the defaults and tools/land.local.sh the scheme's own. Null: git couldn't say.
+ * shortcut: reads plain assignments (the last one wins), and a scheme with lanes keeps asking; ask `land.sh --lane` for the change's lane if one with no CI wants it.
+ */
+export async function runsCheck(dir: string, ref: string): Promise<boolean | null> {
+  const listed = await gitOut(['ls-tree', '--name-only', ref, 'tools/'], dir);
+  if (listed === null) return null;
+  const set: Record<string, string> = {};
+  for (const file of ['tools/land.sh', 'tools/land.local.sh']) {
+    if (!listed.split('\n').includes(file)) continue;
+    const text = await gitOut(['show', `${ref}:${file}`], dir);
+    if (text === null) return null;
+    for (const [, name, value] of text.matchAll(/^[ \t]*(?:export[ \t]+)?(CHECK|CI_WORKFLOWS|CI_STATUS|LANES)=(.*)$/gm)) {
+      if (file === 'tools/land.sh' && name in set) continue; // its defaults come first
+      set[name] = value
+        .replace(/\s+#.*$/, '')
+        .replace(/^(['"])(.*)\1$/, '$2')
+        .trim();
+    }
+  }
+  return !/^(true|:)?$/.test(set.CHECK ?? '') && !set.CI_WORKFLOWS && !set.CI_STATUS && !set.LANES;
 }
 
 export interface HoldDeps {
@@ -140,8 +167,31 @@ export class ShipHolds {
     return !!t.worse?.tickets.includes(ticketId) || Object.values(t.deploys ?? {}).some((x) => x.tickets.includes(ticketId)) || this.d.redFixes().some((r) => r.project === projectId && r.ticket === ticketId);
   }
 
+  /** What vouches for main's tests: a green run on record, or each ship's own check (as readCheck last saw it). Null: nothing, so high-risk ships ask. */
+  private vouched(projectId: number): 'runs' | 'ships' | null {
+    if (new LastGreen(this.d.store).get(projectId)) return 'runs';
+    return this.d.store.getSetting<boolean>(checkKey(projectId)) ? 'ships' : null;
+  }
+
+  /** Read whether each ship here runs the full check, where no green run is on record; whether anything vouches for main's tests. */
+  async readCheck(projectId: number): Promise<boolean> {
+    const { store } = this.d;
+    const was = this.vouched(projectId);
+    if (was === 'runs') return true;
+    const p = store.getProject(projectId);
+    // Fast mode lets known reds through and tests main behind the ships, which gives it a last green of its own.
+    const main = p?.repo_dir && p.land_mode !== 'fast' ? await defaultBranch(p.repo_dir) : null;
+    const now = main ? await runsCheck(p!.repo_dir!, main) : false;
+    if (now === null) return was !== null; // git's trouble, not the scheme's: as it was
+    if (now !== (was !== null)) {
+      store.setSetting(checkKey(projectId), now);
+      this.d.changed(projectId);
+    }
+    return now;
+  }
+
   /** What holds the scheme's ships now. `held`: it is on hold already, so it ends only on green tests and a deploy that has run clean. */
-  private cause(projectId: number, held: boolean): Omit<Hold, 'since'> | null {
+  private cause(projectId: number, held: boolean, vouched: 'runs' | 'ships'): Omit<Hold, 'since'> | null {
     const { store } = this.d;
     const now = this.now();
     const marks = Object.values(store.getSetting<Record<string, RedMark>>(`ci-health:red:${projectId}`) ?? {});
@@ -162,7 +212,8 @@ export class ShipHolds {
     }
     if (t.worse) store.setSetting(troubleKey(projectId), { deploys: t.deploys } satisfies Trouble);
     // A server just started hasn't read GitHub yet: that starts no hold, but it ends none either.
-    if (now - Math.max(store.getSetting<number>(ciReadKey(projectId)) ?? 0, held ? 0 : this.d.bootAt) >= UNREAD_MS) return { why: "GitHub can't be read, so nobody can say main's tests pass", ends: 'when it can' };
+    // Where each ship runs the tests itself, GitHub has nothing to say of them.
+    if (vouched === 'runs' && now - Math.max(store.getSetting<number>(ciReadKey(projectId)) ?? 0, held ? 0 : this.d.bootAt) >= UNREAD_MS) return { why: "GitHub can't be read, so nobody can say main's tests pass", ends: 'when it can' };
     if (held && suite?.going) return { why: "main's newest commit is still being tested", ends: 'when its tests pass' };
     if (held && server && now - server.newest < CLEAN_MS) return { why: 'the trouble is fixed, and the newest deploy is proving itself', ends: `at ${pacificClock(server.newest + CLEAN_MS)} if it runs clean` };
     return null;
@@ -172,8 +223,9 @@ export class ShipHolds {
   check(projectId: number): Hold | null {
     const { store } = this.d;
     const had = store.getSetting<Hold>(holdKey(projectId));
-    // With no green run on record its high-risk ships ask anyway (asksAnyway).
-    const cause = new LastGreen(store).get(projectId) ? this.cause(projectId, !!had) : null;
+    // With nothing to vouch for its tests its high-risk ships ask anyway (asksAnyway).
+    const vouched = this.vouched(projectId);
+    const cause = vouched && this.cause(projectId, !!had, vouched);
     if (!cause) {
       if (had) {
         store.deleteSetting(holdKey(projectId));
@@ -193,14 +245,18 @@ export class ShipHolds {
     return hold;
   }
 
-  /** What the Releases page and Minion rules say of a scheme; null when its high-risk ships always ask. */
-  /** `watched`: its deploys' errors, stalls and failed turns count too (the scheme whose code this server runs). */
-  view(projectId: number): { state: 'healthy' | 'held' | 'asking'; line: string; watched?: true } | null {
+  /**
+   * What the Releases page and Minion rules say of a scheme; null when its high-risk ships always ask.
+   * `watched`: its deploys' errors, stalls and failed turns count too (the scheme whose code this server runs). `ownTests`:
+   * each ship runs the tests itself, so GitHub unread holds nothing.
+   */
+  view(projectId: number): { state: 'healthy' | 'held' | 'asking'; line: string; watched?: true; ownTests?: true } | null {
     if (this.d.store.getProject(projectId)?.go_from !== 'auto') return null;
-    const watched = this.d.server(projectId) ? { watched: true as const } : {};
-    if (!new LastGreen(this.d.store).get(projectId)) return { ...watched, state: 'asking', line: 'Still asking: no passing test run on main is on record yet. It starts by itself at the first one.' };
+    const vouched = this.vouched(projectId);
+    const extra = { ...(this.d.server(projectId) && { watched: true as const }), ...(vouched === 'ships' && { ownTests: true as const }) };
+    if (!vouched) return { ...extra, state: 'asking', line: "Still asking: no passing test run on main is on record yet, and a ship here doesn't always run the full tests itself. It starts by itself once either is true." };
     const hold = this.d.store.getSetting<Hold>(holdKey(projectId));
-    return hold ? { ...watched, state: 'held', line: holdLine(hold, this.now()) } : { ...watched, state: 'healthy', line: 'Healthy: tests pass on main and deploys work.' };
+    return hold ? { ...extra, state: 'held', line: holdLine(hold, this.now()) } : { ...extra, state: 'healthy', line: vouched === 'runs' ? 'Healthy: tests pass on main and deploys work.' : 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail.' };
   }
 
   /** Once, when the release that brings it has settled: every scheme that asked on high risk moves to `auto`, and hears what changed. */
@@ -235,7 +291,9 @@ export const shipsByItself = (p: Project): boolean => p.go_from === 'auto' && p.
 
 /** Why this high-risk change waits for a person's go whatever the scheme's health, or null when it may ship by itself. */
 export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promise<string | null> {
-  if (!app.shipHolds || !new LastGreen(app.store).get(ticket.project_id)) return 'this scheme has no passing test run on main on record';
+  if (!app.shipHolds || !(await app.shipHolds.readCheck(ticket.project_id))) return "this scheme has no passing test run on main on record, and its ships don't always run the full tests themselves";
+  // The branch's own land.sh is what runs, so one forked before main got its check has to rebase first.
+  if (!new LastGreen(app.store).get(ticket.project_id) && !(await runsCheck(ticket.cwd!, 'HEAD'))) return "your branch's tools/land.sh runs no full check, though main's does (rebase onto main and hand it off again)";
   if (typeof kind !== 'string' || !Object.hasOwn(RISK_KINDS, kind)) return `it doesn't say what kind of risk it is (risk_kind: ${Object.keys(RISK_KINDS).join(', ')})`;
   const always = RISK_KINDS[kind];
   if (always) return always;

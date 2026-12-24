@@ -5,7 +5,8 @@
 //   - a turn that ended here while its machine was away (the 10 minute clock in src/machine-turn.ts, or a person's stop)
 //     marks its copy `away`; when the machine is back, its agent is told to stop that turn and send home what never came
 //     (`rescue`): beside the minion's work, never over it (refs/citadel/away/, the files folder's away/);
-//   - a closed minion's copy is cleared once it is GRACE_MS old (as its worktree here is), after the same rescue, unless
+//   - a closed minion's copy is cleared once it is GRACE_MS old (as its worktree here is), or at once while that machine
+//     is short of disk (#2924), after the same rescue, unless
 //     something only there can't come home (a repo of its own, a key): then it stays, and the chat says why.
 import { dirname } from 'node:path';
 import type { Store } from './db.ts';
@@ -49,6 +50,8 @@ export interface CopiesDeps {
   store: Pick<Store, 'getSetting' | 'setSetting' | 'deleteSetting' | 'getTicket'>;
   /** A line in the minion's chat. */
   note: (ticketId: number, text: string) => unknown;
+  /** Its worker is near or at its disk cap (WorkerJoin.tight): closed minions' copies there don't wait out GRACE_MS (#2924). Left out, never. */
+  tight?: (machineId: number) => boolean;
   now: () => number;
 }
 
@@ -112,17 +115,24 @@ export class MachineCopies {
     this.save(machineId, copies);
   }
 
-  /** The copies the agent is to clear now: a closed minion's once GRACE_MS old, or every one of a machine being removed. */
+  /**
+   * The copies the agent is to clear now, the longest closed first: a closed minion's once GRACE_MS old, or at once where disk
+   * is short (its worktree here still waits), or every one of a machine being removed.
+   */
   clears(machineId: number, held: Set<string>): Clear[] {
     const all = this.removing(machineId);
     const now = this.d.now();
-    return Object.entries(this.all(machineId)).flatMap(([dir, c]): Clear[] => {
+    const grace = this.d.tight?.(machineId) ? 0 : GRACE_MS;
+    const closedAt = (c: Copy) => this.d.store.getTicket(c.ticket)?.closed_at ?? Infinity;
+    const copies = Object.entries(this.all(machineId)).map(([dir, c]) => ({ dir, c, at: closedAt(c) }));
+    copies.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
+    return copies.flatMap(({ dir, c }): Clear[] => {
       // A turn the agent still runs there is cleared after it (a removal waits for it, a stop ends it).
       if (held.has(dir)) return [];
       if (c.away) return [{ ...this.clear(dir, c, all), mode: 'rescue' }];
       if (c.stays && !all) return [];
       const t = this.d.store.getTicket(c.ticket);
-      if (!all && !(t?.status === 'closed' && now - (t.closed_at ?? now) >= GRACE_MS)) return [];
+      if (!all && !(t?.status === 'closed' && now - (t.closed_at ?? now) >= grace)) return [];
       return [this.clear(dir, c, all)];
     });
   }

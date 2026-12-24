@@ -40,6 +40,22 @@ const facts = (o: Partial<NoticeFacts> = {}): NoticeFacts => ({
 const kinds = (cs: Case[]) => cs.map((c) => c.kind);
 const away: Case = { kind: 'away', title: 'amy-pc is away', body: 'b' };
 
+test('the worker at its disk cap: its owner is told once, with the numbers, what fills it and what to do (#2924)', () => {
+  const full = { used_gb: 100.3, cap_gb: 100, parts: { images: 12.4, caches: 3, minions: 80.1, other: 4.8 } };
+  const [c, ...more] = casesOf(facts({ rolesOn: ['turns'], workerFull: full }), LA);
+  assert.deepEqual([c?.kind, more.length], ['worker', 0]);
+  assert.match(c!.title, /amy-pc.*disk cap/);
+  assert.match(c!.body, /100\.3 of 100 GB.*no new turn.*minion files 80\.1 GB, images 12\.4 GB.*Raise/s);
+  assert.deepEqual(casesOf(facts({ rolesOn: ['ci'], workerFull: full }), LA), [], 'with Minion turns off it stops nothing');
+  // Its own cleanup gets a chance first; then one push a spell.
+  const at = (now: number, was = {}) => step(was, [c!], now, false);
+  const opened = at(AFTERNOON);
+  assert.deepEqual(opened.send, []);
+  const sent = at(AFTERNOON + NOTICE.graceMs.worker, opened.spells);
+  assert.deepEqual(kinds(sent.send), ['worker']);
+  assert.deepEqual(at(AFTERNOON + 5 * HOUR, sent.spells).send, []);
+});
+
 test('away: only after 2 hours offline with a role on, counted from the server start, and not while its owner holds it', () => {
   const gone = (o: Partial<NoticeFacts>) => kinds(casesOf(facts({ here: false, lastSeenAt: AFTERNOON - 2 * HOUR, ...o }), LA));
   assert.deepEqual(gone({}), ['away']);
@@ -180,6 +196,23 @@ function world() {
   };
   return { store, amy, scheme, m, pushes, tests, s, deps, notices: new MachineNotices(deps) };
 }
+
+test("a sweep tells the owner of a worker at its cap, from the server's own facts (#2924)", async () => {
+  const w = world();
+  w.s.here = true;
+  w.store.setMachineRole(w.m.id, 'turns', { on: true });
+  const notices = new MachineNotices({ ...w.deps, workerFull: () => ({ used_gb: 61, cap_gb: 60, parts: null }) });
+  await notices.sweep();
+  assert.equal(w.pushes.length, 0);
+  w.s.now += NOTICE.graceMs.worker;
+  await notices.sweep();
+  w.s.now += MIN;
+  await notices.sweep();
+  assert.deepEqual(
+    w.pushes.map((p) => p.msg.tag),
+    [`machine:${w.m.id}:worker`],
+  );
+});
 
 const run = (o: Partial<Run>): Run => ({ id: 'r', role: 'gpu', kind: 'test', at: 0, by: 'Amy', done: 0, ok: true, why: null, admin: null, worker_install: false, steps: [], report: null, shot: null, ...o });
 

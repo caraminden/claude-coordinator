@@ -14,6 +14,7 @@ import { gitOut } from './git.ts';
 import { cleanFolders, type HostFolder } from './host-reach.ts';
 import { type AccountsThere, slotsOf } from './machine-pools.ts';
 import { sameClaude, type WorkerInfo } from './machine-turn.ts';
+import { shippedImages } from './role-setup.ts';
 
 /**
  * A worker that hasn't synced for this long is away (docs/adr/0024-runner-seams.md, T5): it syncs every SYNC_MS, half a
@@ -48,7 +49,27 @@ export type WorkerCaps = { workers: number; threads: number; memory_gb: number; 
 type ImageState = { state: 'ready' | 'building' | 'failed' | 'own'; text: string };
 /** What the worker's PC has (#2250): its threads and whole GB of memory, as that Linux (a WSL distro: its VM) sees them. */
 export type PcSize = { threads: number; memory_gb: number };
-type Facts = { boot: string; at: number; since: number; host: string; wsl: boolean; caps: WorkerCaps | null; held: WorkerCaps | null; pc: PcSize | null; image: ImageState | null; github: boolean | null; signin_why: string | null; disk_gb: number | null; full: boolean; folders: HostFolder[]; folder_problems: string[] };
+/** What fills a worker's disk, in GB (public/worker-agent.mjs diskParts): podman's images, package caches, minions' files, the rest. */
+export type DiskParts = { images: number; caches: number; minions: number; other: number };
+type Facts = {
+  boot: string;
+  at: number;
+  since: number;
+  host: string;
+  wsl: boolean;
+  caps: WorkerCaps | null;
+  held: WorkerCaps | null;
+  pc: PcSize | null;
+  image: ImageState | null;
+  github: boolean | null;
+  signin_why: string | null;
+  disk_gb: number | null;
+  disk_parts: DiskParts | null;
+  full: boolean;
+  tight: boolean;
+  folders: HostFolder[];
+  folder_problems: string[];
+};
 /** Kept over a restart: how the worker was last set up (its newest install, by when that ran) and what its tests said. */
 type Kept = { installed?: number; installs?: Record<string, number>; legacyUntil?: number; host: string; wsl: boolean; caps: WorkerCaps | null; seen: number; test: SelfTest | null; passed: number | null };
 /** A machine's worker as its row shows it. */
@@ -77,6 +98,8 @@ export type WorkerView = {
   /** Why a sign-in could not be read there (#2338): the page says it in place of "checking"; null when both could be. */
   signin_why: string | null;
   disk_gb: number | null;
+  /** What fills disk_gb; null while away or from an older worker. */
+  disk_parts: DiskParts | null;
   full: boolean;
   /** The owner's folders for marked minions (Build 7 T8, src/host-reach.ts), from the worker's own config; null while away. */
   folders: HostFolder[] | null;
@@ -104,6 +127,12 @@ function cleanPc(input: unknown): PcSize | null {
   const v = (input ?? {}) as Record<string, unknown>;
   const [threads, memory_gb] = [count(v.threads, 4096), count(v.memory_gb, 65_536)];
   return threads && memory_gb ? { threads: Math.floor(threads), memory_gb: Math.floor(memory_gb) } : null;
+}
+
+function cleanParts(input: unknown): DiskParts | null {
+  const v = (input ?? {}) as Record<string, unknown>;
+  const [images, caches, minions, other] = [v.images, v.caches, v.minions, v.other].map((n) => count(n, 100_000));
+  return images === null || caches === null || minions === null || other === null ? null : { images, caches, minions, other };
 }
 
 const IMAGE_STATES = ['ready', 'building', 'failed', 'own'] as const;
@@ -212,6 +241,19 @@ export class WorkerJoin {
     return (facts?.held ?? facts?.caps)?.disk_gb ?? null;
   }
 
+  /** Its worker, while here, is near or at its disk cap: what can go there goes now (src/machine-away.ts). */
+  tight(machineId: number): boolean {
+    const facts = this.here(machineId) ? this.facts.get(machineId) : undefined;
+    return !!facts && (facts.tight || facts.full);
+  }
+
+  /** Its worker, while here, stopped at its disk cap: the numbers for its owner's notice (src/machine-notices.ts); else null. */
+  atCap(machineId: number): { used_gb: number; cap_gb: number; parts: DiskParts | null } | null {
+    const facts = this.here(machineId) ? this.facts.get(machineId) : undefined;
+    const cap = this.diskCapGb(machineId);
+    return facts?.full && facts.disk_gb !== null && cap !== null ? { used_gb: facts.disk_gb, cap_gb: cap, parts: facts.disk_parts } : null;
+  }
+
   /** Why its worker takes no turns now, or null. Green means it can: a worker whose self-test has not passed, or last failed, takes none. One set up by hand has none. */
   hold(machineId: number): string | null {
     const facts = this.facts.get(machineId);
@@ -251,6 +293,7 @@ export class WorkerJoin {
       github: facts?.github ?? null,
       signin_why: here ? (facts?.signin_why ?? null) : null,
       disk_gb: facts?.disk_gb ?? null,
+      disk_parts: facts?.disk_parts ?? null,
       full: facts?.full ?? false,
       folders: facts?.folders ?? null,
       folder_problems: facts?.folder_problems ?? [],
@@ -319,7 +362,9 @@ export class WorkerJoin {
       github: yes(body.github),
       signin_why: text(body.signin_why, 300) || null,
       disk_gb: count(body.disk_gb, 100_000),
+      disk_parts: cleanParts(body.disk_parts),
       full: body.full === true,
+      tight: body.tight === true,
       folders: cleanFolders(body.folders),
       folder_problems: (Array.isArray(body.folder_problems) ? body.folder_problems : [])
         .filter((p): p is string => typeof p === 'string')
@@ -332,7 +377,7 @@ export class WorkerJoin {
     this.keep(machine.id, { installs, ...legacy, host: facts.host, wsl: facts.wsl, caps: facts.caps, seen: now - seen > 5 * 60_000 ? now : seen });
     this.heardTest(machine.id, body.test);
     const test = this.tests.get(machine.id);
-    return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id) };
+    return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id), builds: Object.values(shippedImages()) };
   }
 
   /** The caps its owner set on the Machines page for Minion turns (Build 7 M3); the worker holds these where set, raising that PC's threads and memory to them through its root helper (#2085). */

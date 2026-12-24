@@ -1154,7 +1154,7 @@ claudeLink.turnOn = (configDir) => runner.turnIn(configDir);
 runner.onCleared = (person, account) => claudeLink.cleared(person, account);
 runner.onRan = (person, key, account) => claudeLink.ran(person, key, account);
 // What machines hold of each minion, and turns whose machine has been away too long (Build 7 T6, src/machine-away.ts).
-const machineCopies = new MachineCopies({ store, note: (id, text) => runner.emit(id, 'note', { text }), now: Date.now });
+const machineCopies = new MachineCopies({ store, note: (id, text) => runner.emit(id, 'note', { text }), tight: (id) => workers.tight(id), now: Date.now });
 wireCopies(machineCopies, runner.runsOn);
 if (!BOOT_CHECK && !PREVIEW) every('machine away', 5_000, () => awayTick());
 const codexLink = new CodexLink(claudeLink);
@@ -2837,6 +2837,7 @@ machines.notices = new MachineNotices({
   // As the machine's status reads it (machines.ts statusFacts): a worker alone never moves last_seen_at.
   lastSeen: (m) => ((seen) => (seen ? Math.max(seen, m.last_seen_at ?? 0) : (m.last_seen_at ?? null)))(workers.view(m).seen),
   diskLow: (id) => (store.machineRoles(id).some((r) => r.role === 'ci' && r.on) ? lowDisk(diskUse(diskSaid(id), undefined).free) : null),
+  workerFull: (id) => workers.atCap(id),
   reconnects: (id, since) => machines.reconnects(id, since),
   copy: (id) => machines.strayCopy(id),
   // As F4's awake hold reads it (ownerBusy's running), and its owner neither busy nor holding it.

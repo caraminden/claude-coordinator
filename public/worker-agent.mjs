@@ -17,6 +17,18 @@ const REPORT_MS = 2_000;
 const DISK_MS = 5 * 60_000;
 /** Unused images are pruned at most this often (friends' PCs F3). */
 const PRUNE_MS = 30 * 60_000;
+/** The share of its disk cap past which it clears what can be made or fetched again (#2924), so it never gets to the cap where turns stop. */
+const TIGHT = 0.85;
+/** While short of space the package caches go at most this often (at the cap itself, every PRUNE_MS): each time costs the next builds a cold start. */
+const CACHES_MS = 6 * 60 * 60_000;
+/** The Builds role's images, by name, and its cache volumes (machine-agent.mjs BUILD_VOLUMES): on Windows they sit in this worker's podman. */
+const BUILD_IMAGE = /^ghcr\.io\/caraminden\/citadel-build-[a-z0-9-]+@/;
+const BUILD_CACHES = ['citadel-gradle', 'citadel-cargo', 'citadel-npm'];
+const HOME_VOLUME = 'citadel-worker-home';
+/** The package tools' folders in the turns' home, beside the sign-ins, which are never touched. */
+const HOME_CACHES = ['.npm', '.gradle', '.cargo'];
+/** Podman's files for this user. */
+const CONTAINERS = join(homedir(), '.local/share/containers');
 const SIGN_IN_MS = 10_000;
 /** A failed image build is tried again after this long. */
 const BUILD_AGAIN_MS = 10 * 60_000;
@@ -118,6 +130,33 @@ export function hostMounts(folders, mounted) {
   return folders.filter((f) => mounted.has(f.name)).map((f) => ({ src: `${HOST_SRC}/${f.name}`, dst: `/host/${f.name}`, ro: !f.write }));
 }
 
+/** What `du` is asked, each part before the folder it is in: du counts a file once, under the first that has it. @param {string} root @param {string} containers */
+const diskFolders = (root, containers) => {
+  const vols = join(containers, 'storage/volumes');
+  return [join(root, 'fs'), ...BUILD_CACHES.map((v) => join(vols, v, '_data')), ...HOME_CACHES.map((d) => join(vols, HOME_VOLUME, '_data', d)), vols, containers, root];
+};
+
+/**
+ * What `du` said of diskFolders, in GB: the total, and what fills it (#2924). Null when it gave no total.
+ * @param {string} out @param {string} root @param {string} containers
+ * @returns {{ total: number, parts: { images: number, caches: number, minions: number, other: number } } | null}
+ */
+export function diskParts(out, root, containers) {
+  const kb = new Map(
+    out
+      .trim()
+      .split('\n')
+      .map((l) => /** @type {[string, number]} */ ([l.slice(l.indexOf('\t') + 1), Number(l.split('\t')[0])])),
+  );
+  const gb = (/** @type {number} */ n) => Math.round(n / 104858) / 10;
+  const total = kb.get('total');
+  if (!total || !Number.isFinite(total)) return null;
+  const sum = (/** @type {string[]} */ dirs) => dirs.reduce((a, d) => a + (kb.get(d) || 0), 0);
+  const [fs, ...rest] = diskFolders(root, containers);
+  const [minions, caches, images] = [sum([fs]), sum(rest.slice(0, -3)), sum([containers])];
+  return { total: gb(total), parts: { images: gb(images), caches: gb(caches), minions: gb(minions), other: gb(Math.max(0, total - minions - caches - images)) } };
+}
+
 export class WorkerAgent {
   /** @param {{ config: unknown, appUrl: string, token: string, Worker: typeof import('./machine-worker.mjs').Worker, accounts?: { ACCOUNTS: number, accountDir: (n: number) => string }, installed?: number, log?: (...a: unknown[]) => void, run?: typeof run, exit?: (code: number) => void }} o */
   constructor(o) {
@@ -159,7 +198,16 @@ export class WorkerAgent {
     this.signInWhy = null;
     /** @type {number | null} */
     this.disk = null;
-    this.at = { disk: 0, signIn: 0, worker: 0, prune: 0 };
+    /** What fills it (diskParts). @type {NonNullable<ReturnType<typeof diskParts>>['parts'] | null} */
+    this.parts = null;
+    /** The build images the app uses now, by digest: any other of its build images here is an old one. @type {string[]} */
+    this.builds = [];
+    this.measuring = false;
+    /** The package caches are being cleared: no turn starts meanwhile. */
+    this.clearing = false;
+    /** Looks in a row that found it short of space. */
+    this.shortFor = 0;
+    this.at = { disk: 0, signIn: 0, worker: 0, prune: 0, caches: 0 };
     /** The agent code's hash as the app first gave it. @type {string | null} */
     this.code = null;
     /** @type {{ id: string, done: boolean, lines: { key: string, state: string, text: string }[] } | null} */
@@ -251,9 +299,14 @@ export class WorkerAgent {
     return this.disk !== null && this.disk >= this.held().disk_gb;
   }
 
-  /** The owner's most workers, or none while there is no image, it has only just taken this machine over or the disk cap is reached: turns that run go on. */
+  /** Near its disk cap: it clears old images and caches (tidy), and the app has it clear closed minions' copies sooner (src/machine-away.ts). */
+  tight() {
+    return this.disk !== null && this.disk >= this.held().disk_gb * TIGHT;
+  }
+
+  /** The owner's most workers, or none while there is no image, it has only just taken this machine over, the disk cap is reached or its caches are being cleared: turns that run go on. */
   fit() {
-    this.worker.cfg.max = this.wait || this.full() || !(this.image?.state === 'own' || this.image?.state === 'ready') ? 0 : this.held().workers;
+    this.worker.cfg.max = this.wait || this.full() || this.clearing || !(this.image?.state === 'own' || this.image?.state === 'ready') ? 0 : this.held().workers;
     // Threads and memory below what the PC's slice holds go on its containers too (machine-worker.mjs containerArgs).
     const held = this.held();
     const slice = this.slice ?? this.cfg.caps;
@@ -278,7 +331,9 @@ export class WorkerAgent {
       github: this.github,
       signin_why: this.signInWhy ?? this.worker.signedIn.why ?? null,
       disk_gb: this.disk,
+      disk_parts: this.parts,
       full: this.full(),
+      tight: this.tight(),
       test: this.test,
       folders,
       folder_problems: this.cfg.problems,
@@ -299,6 +354,7 @@ export class WorkerAgent {
     }
     this.wait = reply.wait === true;
     this.page = pageCaps(reply.caps);
+    this.builds = Array.isArray(reply.builds) ? reply.builds.filter((/** @type {unknown} */ i) => typeof i === 'string') : [];
     this.fit();
     void this.raise();
     // Newer code at the app: the service starts this again, on it. Turns run on in the container, but a restart can wait for them.
@@ -319,21 +375,10 @@ export class WorkerAgent {
   /** The disk it uses and which sign-ins are there. */
   async keepFacts() {
     const now = Date.now();
-    if (now - this.at.disk >= DISK_MS) {
+    if (now - this.at.disk >= DISK_MS && !this.measuring) {
       this.at.disk = now;
-      // Unused build images go first (friends' PCs F3): the untagged ones a rebuild left behind; tagged images stay, so the
-      // next job needn't build again. Never while an image builds (its layers are untagged until it ends) or a self-test runs.
-      if (!this.building && !this.testing && this.image?.state !== 'building' && now - this.at.prune >= PRUNE_MS) {
-        this.at.prune = now;
-        const pruned = await this.exec('nice', ['-n', '19', this.cfg.podman, 'image', 'prune', '--force'], 10 * 60_000);
-        if (pruned.code !== 0) this.log(`Couldn't prune unused images: ${(pruned.err || pruned.out).trim().slice(-200)}`);
-      }
-      // Inside podman's user namespace: an image's files belong to ids only that can read.
-      const du = await this.exec('nice', ['-n', '19', this.cfg.podman, 'unshare', 'du', '-skxc', this.cfg.root, join(homedir(), '.local/share/containers')], 10 * 60_000);
-      const kb = Number(du.out.trim().split('\n').pop()?.split('\t')[0]);
-      this.disk = Number.isFinite(kb) && kb > 0 ? Math.round(kb / 104858) / 10 : this.disk;
-      this.fit();
-      if (this.full()) this.quiet(`Disk cap reached (${this.disk} of ${this.held().disk_gb} GB): no turn starts here.`);
+      this.measuring = true;
+      await this.keepDisk(now).finally(() => (this.measuring = false));
     }
     if (now - this.at.signIn >= SIGN_IN_MS) {
       this.at.signIn = now;
@@ -346,6 +391,72 @@ export class WorkerAgent {
       // Each account's folder (machine-worker.mjs accountDir): a sign-in made or gone in any of them is read again.
       const known = this.worker.signedIn.slots?.map((s) => s.n) ?? null;
       if (got.slots && String(got.slots.map((s) => s.n)) !== String(known)) await this.worker.checkSignIn(got);
+    }
+  }
+
+  /** Measure the disk it uses, and make room when it is short. @param {number} now */
+  async keepDisk(now) {
+    // Unused build images go first (friends' PCs F3): the untagged ones a rebuild left behind; tagged images stay, so the
+    // next job needn't build again. Never while an image builds (its layers are untagged until it ends) or a self-test runs.
+    if (!this.building && !this.testing && this.image?.state !== 'building' && now - this.at.prune >= PRUNE_MS) {
+      this.at.prune = now;
+      const pruned = await this.exec('nice', ['-n', '19', this.cfg.podman, 'image', 'prune', '--force'], 10 * 60_000);
+      if (pruned.code !== 0) this.log(`Couldn't prune unused images: ${(pruned.err || pruned.out).trim().slice(-200)}`);
+    }
+    // Inside podman's user namespace: an image's files belong to ids only that can read.
+    const du = await this.exec('nice', ['-n', '19', this.cfg.podman, 'unshare', 'du', '-skxc', ...diskFolders(this.cfg.root, CONTAINERS)], 10 * 60_000);
+    const got = diskParts(du.out, this.cfg.root, CONTAINERS);
+    if (got) {
+      this.disk = got.total;
+      this.parts = got.parts;
+    }
+    this.fit();
+    if (this.full()) this.quiet(`Disk cap reached (${this.disk} of ${this.held().disk_gb} GB): no turn starts here.`);
+    this.shortFor = this.tight() ? this.shortFor + 1 : 0;
+    if (this.shortFor) await this.tidy(now);
+  }
+
+  /**
+   * Make room with what can be made or fetched again (#2924): old images at once, and the package caches from the next
+   * look on, if those and the closed minions' copies the app clears weren't enough. The next look measures it.
+   * @param {number} now
+   */
+  async tidy(now) {
+    if (this.building || this.testing || this.image?.state === 'building') return;
+    if (this.image?.state === 'ready') await this.prune(/** @type {string} */ (this.worker.cfg.image));
+    await this.pruneBuilds();
+    // A turn may be reading its caches: only with none here.
+    if (this.shortFor < 2 || this.worker.turns.size || now - this.at.caches < (this.full() ? PRUNE_MS : CACHES_MS)) return;
+    this.at.caches = now;
+    this.clearing = true;
+    this.fit();
+    try {
+      const { podman } = this.cfg;
+      // podman refuses to remove a volume a container has, so a build's cache is never taken from under it.
+      for (const v of BUILD_CACHES) if (!(await this.exec(podman, ['volume', 'rm', v])).code) await this.exec(podman, ['volume', 'create', v]);
+      const at = await this.exec(podman, ['volume', 'inspect', '--format', '{{.Mountpoint}}', HOME_VOLUME]);
+      const home = at.out.trim();
+      // find, which follows no link, rather than rm on a path a turn could have made one in.
+      if (!at.code && isAbsolute(home)) await this.exec(podman, ['unshare', 'find', ...HOME_CACHES.map((d) => join(home, d)), '-maxdepth', '1', '(', '-name', '_cacache', '-o', '-name', 'caches', '-o', '-name', 'registry', ')', '-exec', 'rm', '-rf', '{}', '+'], 10 * 60_000);
+      this.log('Short of disk: cleared the package caches (gradle, cargo, npm).');
+    } finally {
+      this.clearing = false;
+      this.fit();
+    }
+  }
+
+  /** The Builds role's images a newer release replaced. None while the app hasn't said which it uses. */
+  async pruneBuilds() {
+    if (!this.builds.length) return;
+    /** @type {{ Names?: string[] | null, RepoDigests?: string[] | null }[]} */
+    let all = [];
+    try {
+      all = JSON.parse((await this.exec(this.cfg.podman, ['images', '--format', 'json'])).out);
+    } catch {}
+    for (const i of Array.isArray(all) ? all : []) {
+      const names = i.Names ?? [];
+      // One the owner gave a name of their own stays, and podman refuses one a container uses.
+      if (names.length && names.every((n) => BUILD_IMAGE.test(n)) && ![...names, ...(i.RepoDigests ?? [])].some((n) => this.builds.includes(n))) await this.exec(this.cfg.podman, ['rmi', ...names]);
     }
   }
 

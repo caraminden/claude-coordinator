@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { agentConfig, interopOff, WorkerAgent } from '../public/worker-agent.mjs';
+import { diskParts, agentConfig, interopOff, WorkerAgent } from '../public/worker-agent.mjs';
 import { Worker } from '../public/machine-worker.mjs';
 import type { Machine } from '../src/db.ts';
 import { cleanCaps, WorkerJoin } from '../src/worker-join.ts';
@@ -130,6 +130,109 @@ test('one kept before installs were dated here: the PC older by its clock still 
   assert.deepEqual(await say({ boot: 'old', installed: 10 }), { replaced: true }, 'heard within the hour: it stays the older one');
   assert.equal('replaced' in (await say({ boot: 'slow', installed: 5 })), false, 'after the hour the PC clock saved before goes: a new PC with a slow clock wins');
   assert.equal((settings.get('worker-join:7') as { installed?: number }).installed, undefined);
+});
+
+test("what fills a worker's disk and whether it is short reach the row and the notice; its word is checked (#2924)", async () => {
+  const { join, machine, at, say } = joined();
+  const parts = { images: 5, caches: 1.5, minions: 48, other: 0.5 };
+  const reply = (await say({ disk_gb: 55, tight: true, disk_parts: { ...parts, secret: 9 } })) as { builds: string[] };
+  assert.deepEqual(join.view(machine).disk_parts, parts);
+  assert.equal(join.tight(7), true);
+  assert.equal(join.atCap(7), null, 'near its cap, turns still start: nothing to tell');
+  assert.ok(reply.builds.length === 3 && reply.builds.every((i) => /@sha256:/.test(i)), 'the build images in use now, so it can tell old ones');
+  await say({ disk_gb: 61, full: true, disk_parts: { images: 'x' } });
+  assert.equal(join.tight(7), true, 'full is short, also from a worker that says no more');
+  assert.deepEqual(join.atCap(7), { used_gb: 61, cap_gb: 60, parts: null });
+  at.now += 10_001;
+  assert.deepEqual([join.tight(7), join.atCap(7)], [false, null], 'away: not known');
+});
+
+/** An agent on a stand-in worker and podman, 90% full: what it asked podman for. */
+function tidying(o: { kb?: number; images?: object[]; busyVolume?: string } = {}) {
+  const asked: string[] = [];
+  const st = { kb: (o.kb ?? 54) * 1_048_576 };
+  class FakeWorker {
+    cfg: Record<string, unknown>;
+    turns = new Map();
+    signedIn = {};
+    constructor(x: { config: Record<string, unknown> }) {
+      this.cfg = { ...x.config };
+    }
+    call() {}
+    readSignIns = async () => ({ github: null, why: null, slots: null });
+  }
+  const run = async (cmd: string, args: string[]) => {
+    const all = cmd === 'nice' ? args.slice(3) : args;
+    const line = all.join(' ');
+    asked.push(line);
+    const said = (out: string, code = 0) => ({ code, out, err: '' });
+    if (line.startsWith('unshare du')) return said(`${st.kb}\ttotal\n`);
+    if (line === 'images --format json') return said(JSON.stringify(o.images ?? []));
+    if (line.startsWith('images --format')) return said('localhost/citadel-worker:aaaaaa-1\nlocalhost/citadel-worker:bbbbbb-2\ndocker.io/me/mine:1\n');
+    if (line === `volume rm ${o.busyVolume}`) return said('', 2);
+    if (line.startsWith('volume inspect')) return said('/vol/home\n');
+    return said('');
+  };
+  const agent = new WorkerAgent({ config: { root: '/w', ...CAPS }, appUrl: 'http://x', token: 't', Worker: FakeWorker as never, run, exit: () => {} });
+  agent.wait = false;
+  agent.image = { state: 'ready', text: '' };
+  agent.worker.cfg.image = 'localhost/citadel-worker:bbbbbb-2';
+  const look = async () => {
+    asked.length = 0;
+    agent.at.disk = 0;
+    await agent.keepFacts();
+    return [...asked];
+  };
+  return { agent, look, st };
+}
+const BUILD = 'ghcr.io/caraminden/citadel-build-android@sha256:';
+
+test('near its disk cap a worker drops old images first, and package caches only if that was not enough; nothing else (#2924)', async () => {
+  const mine = { Id: 'm', Names: ['docker.io/me/mine:1'], RepoDigests: ['docker.io/me/mine@sha256:1'] };
+  const { agent, look, st } = tidying({
+    images: [{ Id: 'o', Names: [`${BUILD}old`], RepoDigests: [`${BUILD}old`] }, { Id: 'n', Names: [`${BUILD}list`], RepoDigests: [`${BUILD}list`, `${BUILD}new`] }, mine],
+    busyVolume: 'citadel-gradle',
+  });
+  st.kb = 40 * 1_048_576;
+  const removes = (asked: string[]) => asked.filter((l) => /^(rmi|volume (rm|create)|unshare find)/.test(l));
+  agent.builds = [`${BUILD}new`];
+  assert.deepEqual(removes(await look()), [], 'with room it leaves everything');
+  st.kb = 54 * 1_048_576;
+  assert.deepEqual(removes(await look()), ['rmi localhost/citadel-worker:aaaaaa-1', `rmi ${BUILD}old`]);
+  const second = removes(await look());
+  assert.deepEqual(
+    second.filter((l) => l.startsWith('volume')),
+    ['volume rm citadel-gradle', 'volume rm citadel-cargo', 'volume create citadel-cargo', 'volume rm citadel-npm', 'volume create citadel-npm'],
+    'one a build is using is refused by podman and left',
+  );
+  const home = second.find((l) => l.startsWith('unshare find'))!;
+  assert.match(home, /\/vol\/home\/\.npm \/vol\/home\/\.gradle \/vol\/home\/\.cargo -maxdepth 1/);
+  assert.doesNotMatch(home, /claude|config|ssh/, 'the sign-ins stay');
+  assert.deepEqual(
+    removes(await look()).filter((l) => l.startsWith('volume')),
+    [],
+    'not thrown away again at every look',
+  );
+});
+
+test('with a turn running its caches stay, and with no image list from the app no build image goes (#2924)', async () => {
+  const { agent, look } = tidying({ images: [{ Id: 'o', Names: [`${BUILD}old`], RepoDigests: [`${BUILD}old`] }] });
+  agent.worker.turns.set('/t', {} as never);
+  await look();
+  const second = await look();
+  assert.deepEqual(
+    second.filter((l) => /citadel-build|^volume rm|^unshare find/.test(l)),
+    [],
+  );
+  assert.ok(agent.worker.cfg.max !== 0, 'and turns go on starting');
+});
+
+test('a disk listing is read into what fills it (#2924)', () => {
+  const v = (n: string) => `/h/c/storage/volumes/${n}/_data`;
+  const gb = 1_048_576;
+  const out = [`${48 * gb}\t/w/fs`, `${gb}\t${v('citadel-gradle')}`, `${gb}\t${v('citadel-worker-home')}/.npm`, `${4 * gb}\t/h/c/storage/volumes`, `${5 * gb}\t/h/c`, `${2 * gb}\t/w`, `${61 * gb}\ttotal`].join('\n');
+  assert.deepEqual(diskParts(out, '/w', '/h/c'), { total: 61, parts: { images: 5, caches: 2, minions: 48, other: 6 } });
+  assert.equal(diskParts('du: cannot read\n', '/w', '/h/c'), null);
 });
 
 test('no turn until its self-test passes once, nor while it fails, its disk is full or its image is not there', async () => {

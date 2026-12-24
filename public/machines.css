@@ -330,6 +330,14 @@ button.link.mcard-open, .mcard button.link { align-self: flex-start; display: in
 .mcard-split > .free { color: var(--muted); }
 .mcard-split > .other { background: var(--line); color: var(--ink); }
 .mcard-split-wrap { display: grid; gap: 0.2rem; }
+/* What fills a worker's disk (#2924): one hue a part, the same on its key. */
+.worker-disk .mcard-split { height: 0.8rem; }
+.disk-minions { background: var(--held); }
+.disk-images { background: var(--running); }
+.disk-caches { background: var(--waiting); }
+.disk-other { background: var(--muted); }
+.worker-disk-key { display: flex; flex-wrap: wrap; gap: 0.1rem 0.8rem; }
+.worker-disk-key i { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 2px; margin-right: 0.3rem; }
 .mcard-split-wrap > .small { font-size: 0.82em; }
 /* The tiles stack once the card is phone-narrow, wherever it sits (the settings pane beside the lists is). */
 @container (max-width: 34rem) {

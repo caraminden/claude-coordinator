@@ -36,7 +36,7 @@ const offline = (...ids: number[]) => {
 };
 
 /** A store with only what the copies record reads. */
-function copiesOf(tickets: Record<number, { status: string; closed_at?: number }> = {}) {
+function copiesOf(tickets: Record<number, { status: string; closed_at?: number }> = {}, tight?: (machineId: number) => boolean) {
   const settings = new Map<string, unknown>();
   const notes: string[] = [];
   let now = 1_000_000;
@@ -46,7 +46,7 @@ function copiesOf(tickets: Record<number, { status: string; closed_at?: number }
     deleteSetting: (k: string) => void settings.delete(k),
     getTicket: (id: number) => tickets[id],
   };
-  const copies = new MachineCopies({ store: store as never, note: (id, text) => notes.push(`#${id} ${text}`), now: () => now });
+  const copies = new MachineCopies({ store: store as never, note: (id, text) => notes.push(`#${id} ${text}`), now: () => now, tight });
   return { copies, notes, settings, later: (ms: number) => (now += ms) };
 }
 
@@ -169,6 +169,23 @@ test('the copies record: an away copy is rescued when the agent holds no turn fo
   assert.match(notes[0], /could not send home .*no route/);
   assert.deepEqual(Object.keys(copies.all(3)), ['/t/b'], 'the newer copy is the minion copy now');
   assert.equal(copies.held(3, '/t/a'), null);
+});
+
+test("a machine short of space gives up closed minions' copies at once, oldest first; an open one's, one still held and one that can't go stay (#2924)", () => {
+  let short: number | null = 3;
+  const { copies } = copiesOf({ 6: { status: 'closed', closed_at: 999_000 }, 7: { status: 'open' }, 8: { status: 'closed', closed_at: 998_000 }, 9: { status: 'closed', closed_at: 1 }, 10: { status: 'closed', closed_at: 2 } }, (id) => id === short);
+  const at = (ticket: number) => ({ id: 3, name: 'box', ...launch(ticket) }) as never;
+  for (const t of [6, 7, 8, 9, 10]) for (const m of [3, 4]) copies.placed(m, `/t/${t}`, at(t));
+  copies.cleared(3, '/t/10', 'a key');
+  const dirs = (m: number) => copies.clears(m, new Set(['/t/9'])).map((c) => c.dir);
+  assert.deepEqual(dirs(3), ['/t/8', '/t/6']);
+  assert.ok(
+    copies.clears(3, new Set()).every((c) => c.mode === undefined && !c.all),
+    'the usual clear: what it holds comes home first',
+  );
+  assert.deepEqual(dirs(4), [], 'another machine keeps its 3 days');
+  short = null;
+  assert.deepEqual(dirs(3), []);
 });
 
 test("a closed minion's copy is cleared once it is 3 days closed; one with what can't come home stays, and says why", () => {

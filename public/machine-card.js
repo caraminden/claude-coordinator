@@ -669,7 +669,11 @@ function ciPart(c, redraw, mine = false) {
 /** The card's first word: whether anything on this PC is blocking work, and what (the server's `blocks`). @param {MachineRow} m */
 function blockLine(m) {
   const stuck = SHARED_ROLES.flatMap((k) => roleOf(m, k) ?? []).filter((r) => blocking(m, r));
-  return stuck.length ? h('div', { class: 'mcard-blocks small' }, toneChip('danger', 'Blocking work'), ` ${stuck.map((r) => r.name).join(', ')}: work is queued and this PC can't run it yet.`) : h('div', { class: 'mcard-blocks muted small' }, 'Nothing here is blocking work.');
+  if (stuck.length) return h('div', { class: 'mcard-blocks small' }, toneChip('danger', 'Blocking work'), ` ${stuck.map((r) => r.name).join(', ')}: work is queued and this PC can't run it yet.`);
+  // Its owner's own turns queue nowhere the server's `blocks` sees: they run elsewhere, so the worker's state says it (#2924).
+  const st = m.worker?.on && m.worker.here ? workerState(m) : null;
+  if (st?.stopped) return h('div', { class: 'mcard-blocks small' }, toneChip(st.tone, 'Minion turns stopped'), ` ${st.word}: no new turn starts here.`);
+  return h('div', { class: 'mcard-blocks muted small' }, 'Nothing here is blocking work.');
 }
 
 /**

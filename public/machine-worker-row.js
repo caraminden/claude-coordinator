@@ -34,7 +34,7 @@ const mine = (m) => m.owner_id !== null && m.owner_id === account?.id;
 /**
  * How a worker stands, in a word or two and a line: the most pressing thing first.
  * @param {MachineRow} m
- * @returns {{ tone: 'neutral' | 'info' | 'warn' | 'danger' | 'ok', word: string, why: string }}
+ * @returns {{ tone: 'neutral' | 'info' | 'warn' | 'danger' | 'ok', word: string, why: string, stopped?: true }} stopped: something broke or filled up, and no turn starts there
  */
 export function workerState(m) {
   const w = /** @type {MachineWorker} */ (m.worker);
@@ -42,13 +42,13 @@ export function workerState(m) {
   if (!w.here && !w.host) return { tone: 'info', word: 'Not set up yet', why: 'Nothing runs there until that PC is set up: its row follows it from then on.' };
   if (!w.here) return { tone: 'warn', word: 'Away', why: `Last heard from ${w.seen ? ago(w.seen) : 'some time ago'}. ${w.wsl ? 'Signing out of Windows stops it: sign in there, and it comes back by itself.' : 'Turn that PC on; if it is on, "sudo citadel-worker status" there says why.'}` };
   if (w.twice) return { tone: 'warn', word: 'Two workers', why: "This PC's Citadel agent has a worker block in its config too, and is refused: take that block out. Its minion turns run in citadel-worker." };
-  if (w.image?.state === 'failed') return { tone: 'danger', word: 'Image failed', why: `${w.image.text} It tries again in 10 minutes.` };
+  if (w.image?.state === 'failed') return { tone: 'danger', word: 'Image failed', why: `${w.image.text} It tries again in 10 minutes.`, stopped: true };
   if (w.image?.state === 'building') return { tone: 'info', word: 'Building its image', why: w.image.text };
-  if (w.full) return { tone: 'warn', word: 'Disk cap reached', why: `It uses ${w.disk_gb} of ${heldCaps(m)?.disk_gb} GB, so no new turn starts there.` };
+  if (w.full) return { tone: 'warn', word: 'Disk cap reached', why: `It uses ${w.disk_gb} of ${heldCaps(m)?.disk_gb} GB, so no new turn starts there. It clears old images, caches and closed minions' files by itself; if it stays full, raise its cap or close minions you're done with.`, stopped: true };
   if (!w.image) return { tone: 'info', word: 'Connecting', why: 'It is connected and is checking its image.' };
   if (w.claude_wanted) return { tone: 'warn', word: 'Wrong Claude version', why: `Its Claude is ${w.claude} and this server's is ${w.claude_wanted}. ${w.image.state === 'own' ? "Its image is its owner's own: update it there." : 'It updates itself.'}` };
   if (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in'))) return { tone: 'warn', word: 'Needs a Claude sign-in', why: 'No turn starts there until its owner signs in with one of their linked Claude accounts.' };
-  if (w.test && w.test.done && !w.test.ok) return { tone: 'danger', word: 'Self-test failed', why: `No turn starts there until it passes. ${w.test.why ?? 'The checks below say what is wrong.'}` };
+  if (w.test && w.test.done && !w.test.ok) return { tone: 'danger', word: 'Self-test failed', why: `No turn starts there until it passes. ${w.test.why ?? 'The checks below say what is wrong.'}`, stopped: true };
   if (w.signed_in === null && w.signin_why) return { tone: 'warn', word: "Can't read its sign-ins", why: `${w.signin_why.replace(/\.$/, '')}. It tries again in a few minutes.` };
   if (w.signed_in === null) return { tone: 'info', word: 'Connecting', why: 'It is checking its sign-ins.' };
   if (!(m.roles?.find((r) => r.role === 'turns')?.projects ?? m.projects).length) return { tone: 'warn', word: 'Lent to no scheme', why: 'Pick the schemes whose minions may run there on its Minion turns card.' };
@@ -435,6 +435,30 @@ export function heldCaps(m) {
   return /** @type {Record<keyof MachineWorkerCaps, number | null>} */ (Object.fromEntries(keys.map((k) => [k, page[k] ?? own?.[k] ?? null])));
 }
 
+/** What fills the worker's disk, as a bar up to its cap and in words (#2924); null when it hasn't said. @param {MachineWorker} w @param {number | null} cap */
+function diskBar(w, cap) {
+  const p = w.disk_parts;
+  if (!p || !w.disk_gb) return null;
+  const all = /** @type {[string, string, number][]} */ ([
+    ['minions', 'minion files', p.minions],
+    ['images', 'images', p.images],
+    ['caches', 'build caches', p.caches],
+    ['other', 'other', p.other],
+  ]).filter(([, , gb]) => gb >= 0.1);
+  const of = Math.max(cap ?? 0, w.disk_gb);
+  const words = all.map(([, word, gb]) => `${word} ${gb} GB`).join(', ');
+  const bar = h(
+    'div',
+    { class: 'mcard-split', role: 'img', 'aria-label': `What fills its disk: ${words}` },
+    ...all.map(([part, , gb]) => {
+      const el = h('div', { class: `disk-${part}` });
+      el.style.setProperty('flex-basis', `${(gb / of) * 100}%`);
+      return el;
+    }),
+  );
+  return h('div', { class: 'mcard-split-wrap worker-disk' }, h('b', { class: 'small' }, 'What fills its disk'), bar, h('div', { class: 'worker-disk-key small' }, ...all.map(([part, word, gb]) => h('span', {}, h('i', { class: `disk-${part}`, 'aria-hidden': 'true' }), `${word} ${gb} GB`))));
+}
+
 /** The Minion turns part of an opened row; inside its role card (`bare`), without its own switch and border. @param {MachineRow} m @param {Redraw} redraw @param {{ bare?: boolean }} [opts] */
 export function workerSection(m, redraw, { bare = false } = {}) {
   const w = /** @type {MachineWorker} */ (m.worker);
@@ -451,6 +475,7 @@ export function workerSection(m, redraw, { bare = false } = {}) {
     w.here && caps && w.caps
       ? statTiles([caps.workers, 'minions at once', 'running'], [caps.threads, 'CPU threads', 'running'], [`${caps.memory_gb} GB`, 'memory', 'running'], [`${w.disk_gb === null ? caps.disk_gb : Math.round(w.disk_gb)} GB`, w.disk_gb === null ? 'disk' : `disk of ${caps.disk_gb}`, w.full ? 'waiting' : 'running'])
       : null,
+    diskBar(w, caps?.disk_gb ?? null),
     owner ? null : h('p', { class: 'muted small' }, 'Its owner sets it up, signs in and sets its caps.'),
     owner && !w.host ? h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, k, redraw)) : null,
     owner && w.here ? signIns(m, k) : null,

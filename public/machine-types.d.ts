@@ -147,6 +147,8 @@ export interface MachineWorker {
   accounts?: { n: number; there: 'in' | 'out' | 'other' }[] | null;
   github: boolean | null;
   disk_gb: number | null;
+  /** What fills disk_gb, in GB (#2924); null or absent from an older worker or server. */
+  disk_parts?: { images: number; caches: number; minions: number; other: number } | null;
   full: boolean;
   folders: MachineFolder[] | null;
   folder_problems: string[];

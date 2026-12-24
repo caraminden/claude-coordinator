@@ -2,8 +2,8 @@
 // Cara, 2026-11-29, picked "Machines fix themselves": "a friend's PC nobody watches recovers on its own and tells its owner
 // when it can't"). A friend never opens the Machines page, so its dot never reaches them: this does, by push to the
 // owner's own devices and a line in Home's "Broken now" strip, never through a scheme, its CI alerts or a Taskmaster.
-//   - Seven cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
-//     Windows screen on (F1), free disk under the pool's floor (F3), a role's daily check failed, a ship's new build
+//   - Eight cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
+//     Windows screen on (F1), free disk under the pool's floor (F3), its worker stopped at its disk cap (#2924), a role's daily check failed, a ship's new build
 //     images that stopped its Builds until its owner presses Set up (#2794), its agent connecting again and again, and a
 //     second copy on its token (F1).
 //   - One notice per spell: a case opens a spell, the spell sends once (after its grace, so a blip says nothing), and it
@@ -21,6 +21,7 @@ import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
 import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
 import { boxKey, type BoxSetting, boxStatus } from './test-box.ts';
+import type { WorkerJoin } from './worker-join.ts';
 
 /** box-host.ps1's words when the box refuses the PC's saved password (#2581). */
 const BAD_PASSWORD = /saved password for the box doesn't work/;
@@ -36,9 +37,10 @@ export const NOTICE = {
   reconnectWindowMs: 30 * MIN,
   /**
    * How long a case holds before it sends: a sign-in a minute after a restart, or a copy kept off once, says nothing. A
-   * failed check waits out its retry (checkRetryMs, and its run), so only one that fails twice says so.
+   * failed check waits out its retry (checkRetryMs, and its run), so only one that fails twice says so. A worker at its
+   * disk cap clears what it can first (public/worker-agent.mjs tidy, a look every 5 minutes).
    */
-  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, check: 90 * MIN, images: 0, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
+  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, worker: 30 * MIN, check: 90 * MIN, images: 0, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
   /** A case back this soon after its clear is the same spell. */
   reopenMs: 30 * MIN,
   /** Pushes wait from `from` to `to` o'clock in the owner's time zone. */
@@ -53,8 +55,8 @@ export const NOTICE = {
   checkRetryMs: HOUR,
 } as const;
 
-export type NoticeKind = 'away' | 'signin' | 'disk' | 'check' | 'images' | 'restarts' | 'copies';
-export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'check', 'images', 'restarts', 'copies'];
+export type NoticeKind = 'away' | 'signin' | 'disk' | 'worker' | 'check' | 'images' | 'restarts' | 'copies';
+export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'worker', 'check', 'images', 'restarts', 'copies'];
 /** One case open now, in the words the owner reads. */
 export interface Case {
   kind: NoticeKind;
@@ -86,6 +88,8 @@ export interface NoticeFacts {
   box?: { host: string; cause: 'password' | 'autologon' } | null;
   /** runner-pool.ts lowDisk's words, after the name, or null. */
   diskLow: string | null;
+  /** Its minion worker stopped at its disk cap (worker-join.ts atCap), or null. */
+  workerFull?: ReturnType<WorkerJoin['atCap']>;
   /** The roles whose last run is a daily check that failed. */
   failed: { role: Role; why: string | null }[];
   /** Its Builds role lacks a build image, so it gets no build jobs until its owner presses Set up: a ship changed them, or a Test found one missing. */
@@ -125,6 +129,20 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: 'Windows restarted it and nobody has signed in since, so its Windows screen jobs wait. CI and builds still run. Sign in on that PC.' });
   }
   if (f.diskLow && f.rolesOn.length) out.push({ kind: 'disk', title: `${f.name} is low on disk`, body: `It ${f.diskLow}. Free some space on that PC, or lower Citadel's disk cap on its card.` });
+  if (f.workerFull && f.rolesOn.includes('turns')) {
+    const { used_gb, cap_gb, parts } = f.workerFull;
+    const fills = parts
+      ? [['minion files', parts.minions] as const, ['images', parts.images] as const, ['build caches', parts.caches] as const, ['other', parts.other] as const]
+          .filter(([, gb]) => gb >= 0.1)
+          .sort((a, b) => b[1] - a[1])
+          .map(([what, gb]) => `${what} ${gb} GB`)
+      : [];
+    out.push({
+      kind: 'worker',
+      title: `${f.name}: Minion turns is at its disk cap`,
+      body: `It uses ${used_gb} of ${cap_gb} GB, so no new turn starts there, and clearing what it can wasn't enough.${fills.length ? ` It holds ${fills.join(', ')}.` : ''} Raise Minion turns' disk cap on its card, or close minions you're done with that ran there.`,
+    });
+  }
   if (f.failed.length) {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
     out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its card shows each step; press Test there once it's fixed.` });
@@ -244,6 +262,8 @@ export interface NoticeDeps {
   /** Its desktop CI starts are refused for nobody signed in at its console (src/runner-pool.ts signedOut, #2594). Left out, never. */
   desktopOut?(machineId: number): boolean;
   diskLow(machineId: number): string | null;
+  /** Its minion worker stopped at its disk cap (worker-join.ts atCap). Left out, never. */
+  workerFull?(machineId: number): NoticeFacts['workerFull'];
   /** Its agent's connects since `since`, not counting its first since this server started. */
   reconnects(machineId: number, since: number): number;
   copy(machineId: number): { host: string } | null;
@@ -321,6 +341,7 @@ export class MachineNotices {
       desktopOut: this.d.desktopOut?.(m.id) ?? false,
       box: this.boxOf(m),
       diskLow: this.d.diskLow(m.id),
+      workerFull: this.d.workerFull?.(m.id) ?? null,
       failed,
       images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),

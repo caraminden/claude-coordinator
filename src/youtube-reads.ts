@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { lendsRole } from './access.ts';
 import type { Machine, Store } from './db.ts';
 import { readVideo, Refused } from './youtube.ts';
 
@@ -12,15 +13,16 @@ import { readVideo, Refused } from './youtube.ts';
 export const YOUTUBE_AGENT = 11;
 /** How long this server leaves YouTube alone once refused: it was still refused 8 hours on, and each try may extend it. */
 const REST_MS = 60 * 60_000;
-/** PCs one read tries. Two whole reads at the PC's own 20 s a request still end inside a Bash call's 2 minutes. */
+/** PCs one read tries, and how long each request there may take (the PC itself gives YouTube 15 s): with this server's own two at 20 s, a read ends inside the command's 110 s. */
 const TRIES = 2;
-const ANSWER_MS = 25_000;
+const ANSWER_MS = 17_000;
 
 export interface YouTubeDeps {
   dir: string;
-  store: Pick<Store, 'listMachines'>;
-  /** Whether a turn in this scheme that this person asked for gets the PC's tools now: the same gate as every tool on it. */
-  lends: (machine: Machine, projectId: number, asker: number | null) => boolean;
+  store: Store;
+  online: (machineId: number) => boolean;
+  /** Which of its owner's manners hold new work there (hours, battery, metered), or null. */
+  held: (machineId: number) => string | null;
   send: (machineId: number, msg: { youtube: { id: string; url: string; body?: string } }) => boolean;
   get?: typeof fetch;
   now?: () => number;
@@ -45,15 +47,18 @@ export class YouTubeReads {
   }
 
   /** The video as text, from the kept copy or YouTube. Throws with a one-line reason. */
-  async read(video: string, projectId: number, asker: number | null): Promise<string> {
+  async read(video: string, projectId: number): Promise<string> {
     const file = join(this.d.dir, `${video}.txt`);
-    const kept = await readFile(file, 'utf8').catch(() => '');
+    const kept = await readFile(file, 'utf8').catch((err) => {
+      if (err.code !== 'ENOENT') console.warn(`youtube: couldn't read the kept copy of ${video}: ${err.message}`);
+      return '';
+    });
     if (kept) return kept;
-    // By scheme and asker too: theirs may have a PC when another's has none.
-    const key = `${projectId}:${asker}:${video}`;
+    // By scheme too: another scheme may have a PC when this one has none.
+    const key = `${projectId}:${video}`;
     let work = this.reading.get(key);
     if (!work) {
-      work = this.fetchVideo(video, projectId, asker).then(async (text) => {
+      work = this.fetchVideo(video, projectId).then(async (text) => {
         await this.keep(file, text).catch((err) => console.warn(`youtube: couldn't keep ${video}: ${err.message}`));
         return text;
       });
@@ -72,7 +77,7 @@ export class YouTubeReads {
     await rename(part, file);
   }
 
-  private async fetchVideo(video: string, projectId: number, asker: number | null): Promise<string> {
+  private async fetchVideo(video: string, projectId: number): Promise<string> {
     const now = this.d.now ?? Date.now;
     let why = 'YouTube is refusing this server for now';
     if (now() >= this.refusedUntil) {
@@ -80,13 +85,15 @@ export class YouTubeReads {
         return await readVideo(video, this.d.get);
       } catch (err) {
         if (!(err instanceof Refused)) throw err;
-        this.refusedUntil = now() + REST_MS;
+        if (err.resting) this.refusedUntil = now() + REST_MS;
         why = err.message;
       }
     }
-    const pcs = this.pcs(projectId, asker);
-    if (!pcs.length) throw new Error(`${why}, and no PC this turn may use is online to read it`);
+    const pcs = this.pcs(projectId);
+    if (!pcs.length) throw new Error(`${why}, and no PC lent to this scheme is online to read it`);
     for (const pc of pcs) {
+      // Asked again: the PC before it may have taken half a minute.
+      if (!this.lends(pc, projectId)) continue;
       try {
         return await readVideo(video, this.through(pc.id));
       } catch (err) {
@@ -97,12 +104,21 @@ export class YouTubeReads {
     throw new Error(why);
   }
 
+  /**
+   * Its owner lent its tools to every turn in this scheme, and nothing holds work there now. A PC lent only for its owner's own turns
+   * stays out: a side chat on their minion asks with that minion's token, whoever is asking.
+   */
+  private lends(m: Machine, projectId: number): boolean {
+    const project = this.d.store.getProject(projectId);
+    return !!project && this.d.online(m.id) && this.d.held(m.id) === null && lendsRole(this.d.store, m, 'tools', project);
+  }
+
   /** The PCs to try. A VM shares its PC's address, so one of them is enough. */
-  private pcs(projectId: number, asker: number | null): Machine[] {
+  private pcs(projectId: number): Machine[] {
     const hosts = new Set<number>();
     return this.d.store
       .listMachines()
-      .filter((m) => agentVersion(m) >= YOUTUBE_AGENT && this.d.lends(m, projectId, asker))
+      .filter((m) => agentVersion(m) >= YOUTUBE_AGENT && this.lends(m, projectId))
       .filter((m) => !hosts.has(m.vm_of ?? m.id) && hosts.add(m.vm_of ?? m.id))
       .slice(0, TRIES);
   }

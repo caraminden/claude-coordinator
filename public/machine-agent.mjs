@@ -2592,7 +2592,7 @@ export async function relayYouTube(ask, get = fetch) {
   const res = await get(url.href, {
     ...(typeof ask.body === 'string' ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ask.body } : {}),
     redirect: 'error',
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(15_000),
   });
   const body = await res.text();
   if (body.length > YOUTUBE_MAX) throw new Error('the answer is too long');

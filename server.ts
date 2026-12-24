@@ -2676,11 +2676,8 @@ machines.held = (id) => ownerBusy.held(id);
 const youtube = new YouTubeReads({
   dir: join(DATA_DIR, 'youtube'),
   store,
-  lends(m, projectId, asker) {
-    const project = store.getProject(projectId);
-    const askers = asker === null ? [] : [asker];
-    return !!project && machines.isOnline(m.id) && ownerBusy.lendsNow(m, askers) && lendsRole(store, m, 'tools', project, askers);
-  },
+  online: (id) => machines.isOnline(id),
+  held: (id) => ownerBusy.held(id),
   send: (id, msg) => machines.sendSetup(id, msg),
 });
 machines.selfCheck = (id) => poolWatch.check(id);

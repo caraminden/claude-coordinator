@@ -1,6 +1,7 @@
 // A video's transcript for a turn's citadel-youtube command, and the answers of the PCs that read one (#2936, src/youtube-reads.ts).
 import { HttpError, json, readJson, type Route } from '../http.ts';
-import { VIDEO_ID } from '../youtube.ts';
+import { placedNow } from '../machine-turn.ts';
+import { type Answer, VIDEO_ID } from '../youtube.ts';
 
 export const youtubeRoutes: Route[] = [
   {
@@ -11,9 +12,12 @@ export const youtubeRoutes: Route[] = [
     async handler({ res, app, ticket, params }) {
       if (!app.youtube || !VIDEO_ID.test(params.video)) throw new HttpError(404, 'No such video');
       // 200 either way: why YouTube gave none is an answer, and any other status tells the command to ask YouTube itself.
-      const body = await app.youtube.read(params.video, ticket.project_id, app.store.turnAsker(ticket.id)).then(
+      const body: Answer = await app.youtube.read(params.video, ticket.project_id).then(
         (text) => ({ text }),
-        (err: Error) => ({ why: err.message }),
+        async (err: Error) => {
+          const dir = app.runner.turnDir(ticket.id);
+          return { why: err.message, elsewhere: !!dir && !!(await placedNow(dir)) };
+        },
       );
       json(res, 200, body);
     },

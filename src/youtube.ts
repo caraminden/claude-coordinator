@@ -56,8 +56,14 @@ const oneLine = (s: string): string => s.replace(/[\s\p{Cc}]+/gu, ' ').trim();
 /** Seconds of speech under one timestamp: YouTube's own lines are 2 to 4 s, and a stamp on each would double the length. */
 const BLOCK_S = 30;
 
-/** YouTube turned this address away, or couldn't be reached from it: another address may still read the video. */
-export class Refused extends Error {}
+/** No fault of the video's: another address may still read it. `resting`: YouTube is turning this address away, so asking on only prolongs it. */
+export class Refused extends Error {
+  resting: boolean;
+  constructor(why: string, resting = false) {
+    super(why);
+    this.resting = resting;
+  }
+}
 
 /** The video as text to read. Throws, with a reason in one line, when YouTube gives no transcript. */
 export async function readVideo(id: string, get: typeof fetch = fetch): Promise<string> {
@@ -65,7 +71,11 @@ export async function readVideo(id: string, get: typeof fetch = fetch): Promise<
     const res = await get(url, { ...init, signal: AbortSignal.timeout(20_000) }).catch((err) => {
       throw new Refused(`YouTube couldn't be reached for ${what} (${oneLine(String(err?.cause?.message ?? err?.message ?? err))})`);
     });
-    if (!res.ok) throw new Refused(`YouTube refused ${what} (HTTP ${res.status}${res.status === 429 ? ', too many reads from this address; it may work again later' : ''})`);
+    if (!res.ok) {
+      const why = `YouTube refused ${what} (HTTP ${res.status}${res.status === 429 ? ', too many reads from this address; it may work again later' : ''})`;
+      const resting = res.status === 429 || res.status === 403;
+      throw resting || res.status >= 500 ? new Refused(why, resting) : new Error(why);
+    }
     return (res.json() as Promise<T>).catch(() => {
       throw new Error(`YouTube sent ${what} empty or in a form this command can't read`);
     });
@@ -80,7 +90,7 @@ export async function readVideo(id: string, get: typeof fetch = fetch): Promise<
   if (status !== 'OK') {
     const why = `YouTube won't play it here: ${oneLine(reason || status || 'no reason given')}`;
     // "Sign in to confirm you're not a bot" is about the address; every other reason is about the video.
-    throw /\bbot\b/i.test(reason ?? '') ? new Refused(why) : new Error(why);
+    throw /\bbot\b/i.test(reason ?? '') ? new Refused(why, true) : new Error(why);
   }
   const { title = '(no title)', author = '(unknown)', lengthSeconds } = player.videoDetails ?? {};
   const named = `"${oneLine(title)}" by ${oneLine(author)}`;
@@ -124,12 +134,19 @@ async function keep(dir: string, id: string, text: string): Promise<void> {
   await rename(part, join(dir, `${id}.txt`));
 }
 
+/** `elsewhere`: this turn runs on another machine than Citadel, whose address YouTube may still answer. */
+export interface Answer {
+  text?: string;
+  why?: string;
+  elsewhere?: boolean;
+}
+
 /** Citadel's own answer (src/youtube-reads.ts): its kept copy, or a read by it or by a lent PC. Null when this turn can't ask it. */
-async function askCitadel(id: string, env: NodeJS.ProcessEnv): Promise<{ text?: string; why?: string } | null> {
+async function askCitadel(id: string, env: NodeJS.ProcessEnv): Promise<Answer | null> {
   const { COORDINATOR_API: api, COORDINATOR_TOKEN: token, COORDINATOR_TICKET: ticket } = env;
   if (!api || !token || !ticket) return null;
   return fetch(`${api}/api/tickets/${ticket}/youtube/${id}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(110_000) })
-    .then((r) => (r.ok ? (r.json() as Promise<{ text?: string; why?: string }>) : null))
+    .then((r) => (r.ok ? (r.json() as Promise<Answer>) : null))
     .catch(() => null);
 }
 
@@ -142,7 +159,7 @@ export async function main(args: string[], get: typeof fetch = fetch, tmp?: stri
   if (kept) return { code: 0, out: kept };
   try {
     const said = await askCitadel(id, env);
-    if (said?.why) throw new Error(said.why);
+    if (said?.why && !said.elsewhere) throw new Error(said.why);
     const out = said?.text ?? (await readVideo(id, get));
     if (dir) await keep(dir, id, out).catch(() => {});
     return { code: 0, out };

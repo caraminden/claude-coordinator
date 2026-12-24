@@ -256,12 +256,13 @@ function forSchemes(m, p) {
   const { roles, on, plan } = sharing(m);
   if (!roles.length) return null;
   const can = managesRoles(m);
-  const title = !can ? 'Only its owner or an admin changes this' : on.length ? 'Off: what runs finishes, nothing new starts' : 'On: everything it can do, for every scheme you’re in';
+  const going = !on.length && removing(m);
+  const title = !can ? 'Only its owner or an admin changes this' : going ? 'It is being removed: nothing new starts there.' : on.length ? 'Off: what runs finishes, nothing new starts' : 'On: everything it can do, for every scheme you’re in';
   return box(
     isMine(m) ? 'For my schemes' : 'For its owner’s schemes',
     'us',
     on.length ? `Shares ${on.length} thing${on.length === 1 ? '' : 's'}` : 'Shares nothing',
-    flipper({ on: on.length > 0, label: `Share ${m.name}`, disabled: away(m) || !can || !plan.roles.length, title, onclick: () => flipShared(m, p.redraw) }),
+    flipper({ on: on.length > 0, label: `Share ${m.name}`, disabled: away(m) || !can || going || !plan.roles.length, title, onclick: () => flipShared(m, p.redraw) }),
     ...roles.map((r) => roleLine(m, r, p)),
   );
 }

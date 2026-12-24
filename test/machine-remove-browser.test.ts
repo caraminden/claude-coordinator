@@ -103,7 +103,8 @@ test('while it drains (202) the row stays, Removing…, with the command and its
   assert.equal(await page.eval(`${panel('busy-pc')}.querySelector('pre').textContent`), reply.powershell);
   assert.match(await page.eval<string>(`${row('busy-pc')}.querySelector('.mrow-head').textContent`), /Removing…/);
   // Its two switches stay on the row; one being removed can be switched off but nothing new switches on, minion turns included.
-  await wait('nothing to switch on', `[...${row('busy-pc')}.querySelectorAll('.mbox-head .rules-switch, .mrole .rules-switch')].every((s) => s.disabled || s.getAttribute('aria-checked') === 'true')`);
+  // Read at once, not waited for: about 10 s without a check-in greys them out as away, which hid a live Share switch.
+  assert.deepEqual(await page.eval(`[...${row('busy-pc')}.querySelectorAll('.mbox-head .rules-switch, .mrole .rules-switch')].filter((s) => !s.disabled && s.getAttribute('aria-checked') !== 'true').map((s) => s.getAttribute('aria-label'))`), [], 'nothing to switch on');
   assert.equal(await page.eval(`${row('busy-pc')}.querySelector('.mbox.me .rules-switch').disabled`), true, 'no switch to turn minion turns back on');
   // Its copies are cleared (here: removed now, from outside this page): the row goes and the command stays.
   const listed = ok(await srv.call('/api/machines'));

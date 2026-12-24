@@ -169,7 +169,7 @@ test("fits: memory, ToC's check (12.5 GB) beside two Peek builds on a 31.5 GB la
   // 6 own (8 in use, 2 of it the builds') + 5.1 + 5.1 + 12.5 = 28.7, over 27.5.
   const f = fits(laptop(), peekBuilds, job(memKind(12.5), 1));
   assert.deepEqual([f.ok, f.line], [false, 'memory'], f.why);
-  assert.match(f.why, /would be 28\.7 GB, over the 27\.5 GB CI may plan into of 31\.5 GB/);
+  assert.match(f.why, /would be 28\.7 GB, over the 27\.5 GB CI may plan into of 31\.5 GB \(1\.2 GB short\)/);
   // 4 own: 26.7 fits.
   assert.equal(fits(laptop({ mem: { total: 31.5, used: 6, ci: 2 } }), peekBuilds, job(memKind(12.5), 1)).ok, true);
   // The CPU lines alone would have started it.

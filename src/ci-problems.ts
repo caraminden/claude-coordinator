@@ -8,6 +8,8 @@ import { quietUntil } from './alert-wakes.ts';
 import type { Job, Run, Runner } from './ci-health.ts';
 import { LONG_MINUTES, type LongJob } from './long-jobs.ts';
 import type { Oversize } from './pool-oversize.ts';
+import { POOL } from './pool-place.ts';
+import type { StuckJob } from './runner-pool.ts';
 import { type Accepted, stillOk } from './pool-accepted.ts';
 
 /** A runner on one job this long is probably hung. */
@@ -168,6 +170,28 @@ export function strandedProblems(p: { id: number; name: string }, jobs: { job: s
     });
   }
   return out;
+}
+
+/**
+ * #2956: a pool job no machine has had room or a way to take for POOL.stuckMs. It rings: GitHub cancels a queued self-hosted
+ * job after 24 h, and on Dec 23 four flake proofs waited 18 h for memory with only the journal saying so. One per job name.
+ */
+export function waitingProblems(p: { id: number; name: string }, slug: string, stuck: readonly StuckJob[] | null | undefined, open: readonly Problem[] = []): Problem[] {
+  // null: the pool hasn't looked since a restart, so what was open stays rather than clearing and ringing again.
+  if (!stuck) return stuck === null ? open.filter((x) => x.key.startsWith('pool-waiting:')) : [];
+  const hours = POOL.stuckMs / 3600_000;
+  return [...Map.groupBy(stuck, (s) => s.job)].map(([job, list]) => {
+    const [first] = list.toSorted((a, b) => a.queuedAt - b.queuedAt);
+    const drops = clock(first.queuedAt + 24 * 3600_000);
+    const many = list.length > 1 ? ` (${list.length} runs)` : '';
+    return {
+      key: `pool-waiting:${p.id}:${job}`,
+      title: `CI: ${p.name}'s ${job} has waited over ${hours} h for a machine`,
+      why: `${first.why}. Waiting${many}: ${list.map((s) => `https://github.com/${slug}/actions/runs/${s.run}`).join(', ')}`,
+      fix: `make room for it on a machine (stop or shrink what holds it, a test VM say) or bring one on that can take it; don't loosen the memory floor or fit rules. GitHub cancels a job still queued at ${drops}`,
+      plain: { what: `${p.name}'s ${job} job${many} has waited over ${hours} hours for a PC: ${first.why}`, next: `Make room on that PC or bring on another; GitHub drops the job at ${drops}` },
+    };
+  });
 }
 
 /**

@@ -17,6 +17,8 @@ export const POOL = {
   moveUpMs: 10 * 60_000,
   /** A job too big for the room that opens up holds its machine after this long. */
   bigHoldMs: 2 * 60_000,
+  /** A job with no machine this long rings people (CI health); GitHub cancels a queued self-hosted job after 24 h. A starting number. */
+  stuckMs: 2 * 3600_000,
   /**
    * The one bound on a job missing its room by a little of the PC's own use (#2484; Peek's desktop jobs waited 93 minutes
    * beside two idle VMs, 2026-11-29, at "needs 4 threads, 3.9 free"). A PC's measured use counts in whole threads, rounded,

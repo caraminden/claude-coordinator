@@ -341,6 +341,7 @@ function world({ delve = false } = {}) {
     },
     pool: ((p: { id: number }) => able.get(store.getProject(p.id)?.name ?? '') ?? null) as ((p: { id: number }) => string[] | null) | undefined,
     poolRefusals: ((p: { id: number }) => (refused.get(store.getProject(p.id)?.name ?? '') ?? []).map((machine) => ({ machine, why: 'this agent only adds, lists and removes runners' }))) as ((p: { id: number }) => { machine: string; why: string }[]) | undefined,
+    poolStuck: undefined as ((p: { id: number }) => { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string }[] | null) | undefined,
     poolStranded: undefined as ((p: { id: number }) => { job: string; labels: string[] }[]) | undefined,
     poolOversize: undefined as ((p: { id: number }) => { job: string; size: number; line: number; machine: string; threads: number }[]) | undefined,
   };
@@ -2900,4 +2901,24 @@ test("main's run whose job was lost with its machine runs again, reads as queued
   w.store.setSetting(`ci-lost:${w.peek.id}`, []);
   await new CiHealth(w.store, deps).tick(NOW);
   assert.equal(posts.length, 2);
+});
+
+test("#2956: a stuck pool job rings with the pool's reason, stays while the pool hasn't looked, and clears when it starts", async () => {
+  const w = world();
+  let stuck: { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string }[] | null = [1, 2].map((run) => ({ repo: 'o/peek', scheme: w.peek.id, job: 'proof', run, queuedAt: NOW - 3 * HOUR, why: 'cara-desktop has no memory for this proof (10.8 GB short)' }));
+  w.deps.poolStuck = (p) => (p.id === w.peek.id ? stuck : []);
+  const open = async () => {
+    await w.health.tick(NOW);
+    return w.health.snapshot(() => true)[0].problems.filter((x) => x.key.startsWith('pool-waiting:'));
+  };
+  const [x, ...more] = await open();
+  assert.equal(more.length, 0, 'one per job name');
+  assert.ok(!x.quiet);
+  assert.match(x.title, /proof has waited over 2 h/);
+  assert.match(x.plain!.what, /\(2 runs\).*10\.8 GB short/);
+  assert.match(x.fix!, /GitHub cancels/);
+  stuck = null;
+  assert.equal((await open()).length, 1);
+  stuck = [];
+  assert.equal((await open()).length, 0);
 });

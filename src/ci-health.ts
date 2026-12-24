@@ -64,6 +64,7 @@ import { HttpError } from './http.ts';
 import { unstickScheme } from './ci-unstick.ts';
 import type { LongJob } from './long-jobs.ts';
 import type { Oversize } from './pool-oversize.ts';
+import type { StuckJob } from './runner-pool.ts';
 import { accept, acceptedOf, stillOk, unaccept } from './pool-accepted.ts';
 import {
   clock,
@@ -88,6 +89,7 @@ import {
   refusedProblems,
   strandedProblems,
   oversizeProblems,
+  waitingProblems,
   hungProblems,
   starvedProblems,
   ranSince,
@@ -257,6 +259,8 @@ export interface CiHealthDeps {
   poolRefusals?: (p: Project) => { machine: string; why: string }[];
   /** #2385: a pool scheme's queued jobs whose labels no runner serves (src/runner-pool.ts stranded). */
   poolStranded?: (p: Project) => { job: string; labels: string[] }[];
+  /** #2956: the repo's jobs stuck without a machine (src/runner-pool.ts stuck). */
+  poolStuck?: (p: Project, slug: string) => StuckJob[] | null;
   /** #2554: a pool scheme's job kinds over their line, half the CI room of the smallest PC lending them (src/runner-pool.ts oversize). */
   poolOversize?: (p: Project) => Oversize[];
   /** #2231: a scheme's retro-log lines from `since` (its ship script's fallbacks); none, and no fallbacks show or ring. */
@@ -603,6 +607,7 @@ export class CiHealth {
     if (!this.deps.pool?.(p)?.length) out.push(...refusedProblems(p, this.deps.poolRefusals?.(p) ?? []));
     out.push(...strandedProblems(p, this.deps.poolStranded?.(p) ?? []));
     out.push(...oversizeProblems(p, this.deps.poolOversize?.(p) ?? [], acceptedOf(this.store, p.id)));
+    out.push(...waitingProblems(p, slug, this.deps.poolStuck?.(p, slug), saved.problems));
     out.push(...hungProblems(all, now, this.deps.longs?.() ?? []));
 
     const branch = (await this.read(`repos/${slug}`, as))?.default_branch ?? 'main';

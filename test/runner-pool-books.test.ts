@@ -1190,3 +1190,26 @@ test("a scheme's one retry on a PC that kept refusing, itself refused for nobody
   w.pool.pass(w.sight([desk()]));
   assert.equal(w.starts.length, tried + 1, 'checked again once the console may have someone');
 });
+
+test('#2956: a job with no machine for POOL.stuckMs is stuck, with the reason kept, until it leaves the queue', () => {
+  const w = poolWorld({ limit: 4 });
+  const queued = () => w.sight([w.j(w.toc, 11), w.j(w.toc, 12)]);
+  const stuck = () => w.pool.stuck(TOC, w.toc);
+  assert.equal(stuck(), null, 'not looked yet');
+  w.pool.pass(queued());
+  assert.deepEqual(stuck(), []);
+  w.desk.off = 'is offline';
+  w.tick(POOL.stuckMs);
+  w.pool.pass(queued());
+  const s = stuck()!.find((x) => x.job === 'job 12')!;
+  assert.match(s.why, /cara-desktop is offline/);
+  // A look that didn't read the repo keeps it.
+  w.tick(POOL.pollMs);
+  w.pool.pass({ jobs: [], runs: new Set(), known: new Set(), repos: new Set() });
+  assert.ok(stuck()!.some((x) => x.job === 'job 12'));
+  // It starts: gone.
+  w.tick(POOL.pollMs);
+  w.pool.pass(w.sight([w.j(w.toc, 12, { status: 'in_progress', runner: 'DESK-2' })]));
+  assert.ok(!stuck()!.some((x) => x.job === 'job 12'));
+  assert.deepEqual(w.pool.stuck(PEEK, w.toc), [], "another scheme's");
+});

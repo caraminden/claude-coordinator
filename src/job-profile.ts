@@ -392,7 +392,7 @@ export function fits(place: FitPlace, running: readonly FitRunning[], job: FitJo
     const { total } = place.mem;
     const want = r2(Math.max(0, place.mem.used - place.mem.ci) + all.reduce((a, x) => a + memOf(x.j, total, place.id), 0));
     const most = r2(total - memFloorGb(total));
-    if (want > most) return { ok: false, line: 'memory', job: memJob(job, place.id).name, steady, risk: 1, why: `its own memory and every job's peak would be ${want} GB, over the ${most} GB CI may plan into of ${r2(total)} GB` };
+    if (want > most) return { ok: false, line: 'memory', job: memJob(job, place.id).name, steady, risk: 1, why: `its own memory and every job's peak would be ${want} GB, over the ${most} GB CI may plan into of ${r2(total)} GB (${r2(want - most)} GB short)` };
   }
   // In the draws a job counts at most the room the share leaves past the PC's own use: a build bigger than that fills it, no more.
   const room = Math.max(0, share - own);

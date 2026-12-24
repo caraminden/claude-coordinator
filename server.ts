@@ -2259,6 +2259,7 @@ const ciHealth = new CiHealth(store, {
   pool: (p) => runnerPool.able(p.id),
   poolRefusals: (p) => runnerPool.refusals(p.id),
   poolStranded: (p) => runnerPool.stranded(p.id),
+  poolStuck: (p, slug) => runnerPool.stuck(p.id, slug),
   poolOversize: (p) => runnerPool.oversize(p.id),
   get: ghGet,
   as: (p) => (p.repo_dir ? githubOf(p.repo_dir) : undefined),

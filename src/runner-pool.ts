@@ -61,6 +61,11 @@ import {
 export * from './pool-disk.ts';
 export * from './pool-place.ts';
 
+/** A job with no machine for POOL.stuckMs: the pool's reason, and `queuedAt`, when GitHub queued it. */
+export type StuckJob = { repo: string; scheme: number; job: string; run: number; queuedAt: number; why: string };
+/** A reason with its numbers aside, so one whose room count only moves is the same reason. */
+const reasonKind = (why: string) => why.replace(/(?<![\w.-])\d+(\.\d+)?(?![\w-])/g, '#');
+
 type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; books?: number; runner: string | null; ranOn: number | null; startedAt: number | null };
 
 /** A one-job runner the pool started, until its agent says it ended or stopped, its job ends, or it is forgotten. */
@@ -166,6 +171,10 @@ export class RunnerPool {
   private waits = new Map<string, string>();
   /** When each open job's run was last seen pending on GitHub: its wait for a machine starts after (#2484). */
   private pendingAt = new Map<string, number>();
+  /** Jobs that waited POOL.stuckMs for a machine, by `repo#job`, until one leaves GitHub's queue: a runner starting for it, or a list not read, leaves it. */
+  private stuckJobs = new Map<string, StuckJob>();
+  /** Repos a look has read since the start: before that, stuck() doesn't know. */
+  private lookedRepos = new Set<string>();
   private started = new Map<string, Started>();
   /** A job whose runner didn't start: not tried again before `until`, and `why` says what went wrong. */
   private failed = new Map<string, { until: number; why: string }>();
@@ -296,6 +305,12 @@ export class RunnerPool {
   /** The scheme's queued jobs whose labels name no Windows or Linux runner: no machine could ever take them (#2385). */
   stranded(scheme: number): { job: string; labels: string[] }[] {
     return this.strandedJobs.get(scheme) ?? [];
+  }
+
+  /** The repo's jobs stuck without a machine; null before the first look at it since a restart. */
+  stuck(scheme: number, repo: string): StuckJob[] | null {
+    const r = repo.toLowerCase();
+    return this.lookedRepos.has(r) ? [...this.stuckJobs.values()].filter((s) => s.repo === r && s.scheme === scheme) : null;
   }
 
   /** The machines lending the scheme CI that refused their last POOL.refusedAfter starts in a row (its own), with the last refusal (#2320): CI health goes red on them. */
@@ -455,6 +470,24 @@ export class RunnerPool {
         const hit = o.ranOn === s.machine ? runnerCpuOf(o.runner!, o.repo, s.cpu) : null;
         if (hit && hit.at > o.startedAt!) this.take(key, o, hit);
       }
+  }
+
+  private noteStuck(sight: PoolSight, waiting: readonly { job: PoolJob; why: string | null }[], now: number) {
+    const listed = new Map(sight.jobs.map((j) => [`${j.repo}#${j.id}`, j.status]));
+    for (const repo of sight.repos) this.lookedRepos.add(repo);
+    for (const [key, s] of this.stuckJobs) {
+      const status = listed.get(key);
+      const run = `${s.repo}#${s.run}`;
+      const gone = status === undefined && sight.repos.has(s.repo) && !(sight.runs.has(run) && !sight.known.has(run));
+      if (gone || status === 'in_progress' || status === 'completed') this.stuckJobs.delete(key);
+    }
+    for (const { job, why } of waiting) {
+      const key = `${job.repo}#${job.id}`;
+      if (now - Math.max(job.since, this.pendingAt.get(key) ?? 0) < POOL.stuckMs) continue;
+      // The words are kept until the reason changes, so the alert isn't re-sent each time a number moves.
+      const was = this.stuckJobs.get(key);
+      if (!was || reasonKind(was.why) !== reasonKind(why!)) this.stuckJobs.set(key, { repo: job.repo, scheme: job.scheme, job: job.name, run: job.run, queuedAt: job.since, why: why! });
+    }
   }
 
   pass(sight: PoolSight): PoolView {
@@ -876,7 +909,7 @@ export class RunnerPool {
     for (const p of placed) {
       const key = `${p.job.repo}#${p.job.id}`;
       if (p.machine !== null || !p.why || covered.has(key) || p.job.watched) continue;
-      const kind = p.why.replace(/(?<![\w.-])\d+(\.\d+)?(?![\w-])/g, '#');
+      const kind = reasonKind(p.why);
       waits.set(key, kind);
       if (this.waits.get(key) === kind) continue;
       this.d.log(`Runner pool: ${p.job.repo} "${p.job.name}" (job ${p.job.id}) waits: ${p.why}`);
@@ -894,6 +927,11 @@ export class RunnerPool {
     // from when its run stopped being pending (its workflow's own queueing is no wait for a machine).
     for (const k of this.pendingAt.keys()) if (!open.has(k)) this.pendingAt.delete(k);
     this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
+    this.noteStuck(
+      sight,
+      placed.filter((p) => p.machine === null && p.why && !p.job.watched && p.job.needs.os !== null && !covered.has(`${p.job.repo}#${p.job.id}`)),
+      now,
+    );
     // P5: a pool job no machine could take (not one waiting for room there) moves on after FALLBACK.afterMs. Citadel's own
     // ships keep their own fallback (tools/land/ci.sh). A heavy job waits for a machine, as it did for the label handout
     // (src/heavy-place.ts), never sent to GitHub's minutes or perigee.

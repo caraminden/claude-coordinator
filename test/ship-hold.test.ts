@@ -610,9 +610,11 @@ test('with self-review off, or nothing labelling risk, a high-risk change still 
 });
 
 test("a feeder's merge into its build branch is not asked about: the build's go card covers it", async () => {
-  // `deploy: 'no'` is refused by the check after the go check, so nothing is merged.
-  const r = await minion().handOff({ risk_kind: 'data', into: 'build/2', deploy: 'no' });
-  assert.match(r.data.error, /^deploy must be/);
+  const m = minion();
+  git(m.cwd, 'branch', 'build/2', 'main');
+  const r = await m.handOff({ risk_kind: 'data', into: 'build/2', files: [] });
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  await until('its merge runs', () => lines(shipped).map(Number).includes(m.id));
 });
 
 test('with no green run on record it still asks', async () => {

@@ -421,3 +421,14 @@ test("a resume whose Claude can't start keeps the held messages for the next tur
   // Kept as held mail, which rides along after the message that woke the turn (takeQueue).
   assert.match(lastPrompt(), /now\?[\s\S]*held through it all/);
 });
+
+test('a minion dismissed while it waits on the network keeps no note of a resume for a reopen to show', async () => {
+  up = false;
+  const id = minion();
+  const t = await turn(id, OUTAGE);
+  assert.match(t.note!, /resumes once it is back/);
+  void runner.close(id, 'Cara dismissed this minion.');
+  assert.equal(runner.netWait(id), null);
+  assert.equal(store.getTicket(id)!.note, null);
+  up = true;
+});

@@ -258,6 +258,21 @@ test('a dismissed minion leaves no armed hand-off, nor the note of one for a reo
   assert.equal(m.state().state, null);
 });
 
+test('a minion dismissed while it waits out the usage limit promises no resume once reopened', async () => {
+  const m = await minion();
+  fake.setRelease("You've hit your session limit");
+  try {
+    await srv.call(`/api/tickets/${m.id}/messages`, { text: 'go' });
+    await until('the limit', () => m.state().state === 'limited' && m.state().status === 'error');
+  } finally {
+    fake.setRelease('ok');
+  }
+  assert.match(m.state().note!, /^Usage limit, resumes/);
+  await srv.call(`/api/tickets/${m.id}/status`, { status: 'closed' });
+  const { data } = await srv.call(`/api/tickets/${m.id}/status`, { status: 'idle' });
+  assert.deepEqual([data.status, data.state, data.note, data.limit_resume_at], ['idle', null, null, null]);
+});
+
 // #2912: Peek Auras #1447's first ship ended mid-turn, which set its dismissal for the turn's end; the turn handed off a
 // second ship meanwhile, and was dismissed over it.
 test("a hand-off drops a dismissal waiting for the turn's end: the new ship, started or armed, dismisses it instead", async () => {

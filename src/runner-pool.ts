@@ -1051,6 +1051,7 @@ export class RunnerPool {
       if (refusal && job.needs.session && noConsole(why)) {
         const now = this.d.now();
         this.noConsole.set(machine, { since: this.signedOutSince(machine) ?? now, at: now });
+        delete this.slotRefused.get(`${job.scheme}:${machine}`)?.trying; // no answer about the slot: its one retry may go again
         this.d.log(`Runner pool: couldn't start ${name} for ${job.repo} "${job.name}" (job ${job.id}): nobody is signed in at its console; its desktop jobs wait ${POOL.consoleRecheckMs / 60_000} min before it is checked again`);
         return;
       }

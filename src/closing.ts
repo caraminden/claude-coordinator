@@ -18,12 +18,12 @@ import { size } from './build-output.ts';
 import { keepaliveKey } from './keepalive.ts';
 import { startHoldKey } from './minion-budget.ts';
 import type { MinionQueue } from './minion-queue.ts';
-import type { Resumes } from './resumes.ts';
+import { KILL_NOTE, NET_NOTE, type Resumes } from './resumes.ts';
 import type { LinePlaces } from './line-place.ts';
 import type { TurnLine } from './turn-line.ts';
 import type { RunsOn } from './runs-on.ts';
 import type { Urgent } from './urgent.ts';
-import { contextKey, windowKey, closeCancelledKey, turnKey, talkedKey, commandsKey, DEPLOY_WAIT_PREFIX } from './turn-keys.ts';
+import { contextKey, windowKey, closeCancelledKey, sealKey, type Seal, turnKey, talkedKey, commandsKey, DEPLOY_WAIT_PREFIX } from './turn-keys.ts';
 import type { Broadcast, TurnState } from './runner.ts';
 
 /**
@@ -183,6 +183,11 @@ export class Closing {
     this.d.resumes.cancelNetWait(ticketId);
     this.d.resumes.cancelKillWait(ticketId);
     this.d.resumes.cancelFailWait(ticketId);
+    // The wait's label goes with it, or a reopened minion promises a resume nobody holds (#2941): one still sealed reads as sealed.
+    const was = this.d.store.getTicket(ticketId);
+    const seal = this.d.heldFor(ticketId) ? this.d.store.getSetting<Seal>(sealKey(ticketId)) : null;
+    if (was?.state === 'limited') this.d.store.updateTicket(ticketId, seal ?? { state: null, note: null });
+    else if (was?.note === NET_NOTE || was?.note === KILL_NOTE) this.d.store.updateTicket(ticketId, seal ?? { note: null });
     this.d.dropCard(ticketId, 'The minion was dismissed while this waited.');
     this.d.store.deleteSetting(closeCancelledKey(ticketId));
     // Nor wait on its start card (#1674): a person's reopen is its start.
@@ -191,6 +196,7 @@ export class Closing {
     this.d.store.deleteSetting(armedKey(ticketId));
     if (isArmedNote(this.d.store.getTicket(ticketId)?.note)) this.d.store.updateTicket(ticketId, { state: null, note: null });
     this.d.store.deleteSetting(proofKey(ticketId));
+    this.d.store.deleteSetting(sealKey(ticketId));
     // A reopened minion shouldn't offer the go-ahead it had when dismissed.
     if (this.d.store.getTicket(ticketId)?.replies) this.d.store.updateTicket(ticketId, { replies: null });
     this.d.setStatus(ticketId, 'closed');

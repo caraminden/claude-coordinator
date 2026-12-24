@@ -13,7 +13,6 @@ const SAVED: Record<string, string> = {
   closing: 'closing',
   deployedMidTurn: 'deployed',
   turnFrom: 'from',
-  parkedAs: 'parkedAs',
   statuses: 'status',
   keepalives: 'keepalive',
   spends: 'spend',

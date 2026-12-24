@@ -40,6 +40,7 @@ import { Outbox } from '../src/outbox.ts';
 import { RESUME_PROMPT } from '../src/prompts.ts';
 import { Runner } from '../src/runner.ts';
 import type { LimitResume } from '../src/resumes.ts';
+import { sealKey } from '../src/turn-keys.ts';
 import { chainedStep, LiveWaiters, TimedWakes } from '../src/wake.ts';
 import { releaseFake, stopTurns, testPins, followed } from './helpers.ts';
 import { pickRoot } from './shm-root.ts';
@@ -691,7 +692,7 @@ async function record(flow: Flow) {
   };
   rec.probe = () => {
     const r = ctx.runner as any;
-    return { from: r.turnFrom.get(t.id), parkedAs: r.parkedAs.get(t.id), status: r.statuses.get(t.id) };
+    return { from: r.turnFrom.get(t.id), parkedAs: store.getSetting<Mem['parkedAs']>(sealKey(t.id)) ?? undefined, status: r.statuses.get(t.id) };
   };
   rec.start();
   try {
@@ -758,7 +759,7 @@ async function restartAt(flow: Flow, rec: Recorder, cut: Cut, id: number, hooks?
     if (saved && !saved.keepalive && status && started.length && !isDeepStrictEqual((r as any).statuses.get(id), status)) problems.push(`its reply's status trailer ${JSON.stringify(status)} is lost`);
     // shortcut: from its turn record's delete to the put-back, a finished turn's end is one task, so only a hard crash
     // (not a restart) lands there, and it leaves the turn's own state; checked where a turn record or owed resume holds it.
-    const parkedNow = (r as any).parkedAs.get(id) ?? { state: t.state, note: t.note };
+    const parkedNow = store.getSetting(sealKey(id)) ?? { state: t.state, note: t.note };
     if (parkedAs && (saved || owedBefore) && !isDeepStrictEqual(parkedNow, parkedAs)) problems.push(`it was parked as ${JSON.stringify(parkedAs)}, but is now ${JSON.stringify(parkedNow)} with nothing to put that back`);
     // A cut after its result line (2A1): its reply is in, so it ends there and is not told to carry on.
     if (saved?.result && !saved.result.error && started.some((b) => b[0]?.text === RESUME_PROMPT)) problems.push('its reply was in, but it was resumed');

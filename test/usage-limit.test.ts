@@ -964,3 +964,125 @@ test("a turn held at its sender's own ceiling starts as theirs when it resumes, 
     runner.planUsage.claudeCeiling = undefined;
   }
 });
+
+const SEAL = { state: 'parked' as const, note: 'starts when #1 has shipped' };
+
+/** A minion sealed on start_after, whose answer to a message ended on the usage limit. */
+async function sealedAndLimited() {
+  const id = minion();
+  store.updateTicket(id, SEAL);
+  runner.heldFor = (i) => (i === id ? "#1 Leader's work has shipped" : null);
+  runner.personOf = (author) => (author === 'Cara' ? 1 : null); // her message tries before the reset
+  const t = await turn(id, "You've hit your session limit", 'what is this?');
+  assert.equal(t.state, 'limited', 'the wait shows while it lasts');
+  return id;
+}
+const row = (id: number) => (({ state, note }) => ({ state, note }))(store.getTicket(id)!);
+
+for (const restart of [false, true])
+  test(`a sealed minion whose answer hits the limit reads as sealed again once its resume succeeds${restart ? ', across a restart' : ''}`, async () => {
+    const heldFor = runner.heldFor;
+    try {
+      const id = await sealedAndLimited();
+      setRelease('ok');
+      if (restart) {
+        const held = runner.heldFor;
+        store.setSetting(
+          'limit-resumes',
+          store.getSetting<LimitResume[]>('limit-resumes')!.map((w) => ({ ...w, at: Date.now() })),
+        );
+        runner = makeRunner();
+        runner.heldFor = held;
+        runner.recover();
+      } else runner.send(id, 'Cara', 'again');
+      await until('the resume', () => !runner.limitWait(id) && !runner.isRunning(id));
+      assert.deepEqual(row(id), SEAL);
+      // Told once: a later unsealed turn finds nothing to put back.
+      runner.heldFor = heldFor;
+      store.updateTicket(id, { state: null, note: null });
+      await turn(id, 'ok');
+      assert.deepEqual(row(id), { state: null, note: null });
+    } finally {
+      runner.heldFor = heldFor;
+      runner.personOf = undefined;
+    }
+  });
+
+test('a seal outlasts any failed turn, and a minion let go while it waited is not sealed again', async () => {
+  const heldFor = runner.heldFor;
+  try {
+    const id = minion();
+    store.updateTicket(id, SEAL);
+    runner.heldFor = (i) => (i === id ? 'its leader' : null);
+    runner.personOf = (author) => (author === 'Cara' ? 1 : null);
+    await turn(id, IDENTITY);
+    assert.equal(store.getTicket(id)!.state, 'blocked');
+    await turn(id, LIMIT);
+    await turn(id, 'ok');
+    assert.deepEqual(row(id), SEAL, 'after two failures in a row');
+    await turn(id, LIMIT);
+    runner.heldFor = heldFor; // its leader shipped
+    await turn(id, 'ok');
+    assert.equal(store.getTicket(id)!.state, null);
+  } finally {
+    runner.heldFor = heldFor;
+    runner.personOf = undefined;
+    pushes.length = 0;
+  }
+});
+
+test('taking back a message sent to a minion waiting out the limit, before a worker was free for it, leaves it due to resume', async () => {
+  runner.personOf = (author) => (author === 'Cara' ? 1 : null);
+  try {
+    const id = minion();
+    const { note } = await turn(id, LIMIT);
+    const due = runner.limitWait(id)!.at;
+    runner.turnLine.setPause(true, 'Cara'); // no worker for it yet
+    const { event } = runner.send(id, 'Cara', 'never mind');
+    assert.equal(runner.view(store.getTicket(id)!).limit_resume_at, null, 'it goes as soon as a worker is free, not at the reset');
+    assert.equal(runner.unqueue(id, event.id, 'Cara'), true);
+    runner.turnLine.setPause(false, 'Cara');
+    assert.equal(runner.limitWait(id)?.at, due);
+    assert.equal(runner.view(store.getTicket(id)!).limit_resume_at, due);
+    assert.equal(store.getTicket(id)!.note, note);
+    const before = turnsRun();
+    await holds('nothing starts before the reset', () => turnsRun() === before && !runner.isRunning(id), { ms: 200 });
+    assert.equal(runner.stop(id), true);
+  } finally {
+    runner.turnLine.setPause(false, 'Cara');
+    runner.personOf = undefined;
+  }
+});
+
+test("a person's message to a minion waiting out the limit still tries now after a restart in the line", async () => {
+  runner.personOf = (author) => (author === 'Cara' ? 1 : null);
+  try {
+    const id = minion();
+    await turn(id, LIMIT);
+    runner.turnLine.setPause(true, 'Cara');
+    runner.send(id, 'Cara', 'try now, whatever the reset says');
+    const before = turnsRun();
+    setRelease('ok');
+    runner = makeRunner();
+    runner.recover();
+    runner.turnLine.setPause(false, 'Cara');
+    await until('its turn', () => turnsRun() === before + 1 && !runner.isRunning(id));
+    assert.match(lines(prompts).at(-1)!, /try now, whatever the reset says/);
+    assert.equal(runner.limitWait(id), null);
+  } finally {
+    runner.turnLine.setPause(false, 'Cara');
+    runner.personOf = undefined;
+  }
+});
+
+test('a sealed minion dismissed while it waits out the limit is sealed as before if reopened', async () => {
+  const heldFor = runner.heldFor;
+  try {
+    const id = await sealedAndLimited();
+    void runner.close(id, 'Cara dismissed this minion.');
+    assert.deepEqual(row(id), SEAL);
+  } finally {
+    runner.heldFor = heldFor;
+    runner.personOf = undefined;
+  }
+});

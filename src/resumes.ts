@@ -160,6 +160,10 @@ export interface ResumeHost {
   lined(ticketId: number): boolean;
 }
 
+/** A minion's note while it waits: cleared by the next turn's start, or its dismissal. */
+export const NET_NOTE = 'Network outage: resumes once it is back';
+export const KILL_NOTE = 'Killed: resumes by itself shortly';
+
 export class Resumes {
   readonly net: WaitList<NetResume>;
   readonly kill: WaitList<KillResume>;

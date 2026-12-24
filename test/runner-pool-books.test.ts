@@ -1168,3 +1168,25 @@ test("traces are kept and read back on each PC: a busier PC's newer runs don't p
   );
   store.db.close();
 });
+
+test("a scheme's one retry on a PC that kept refusing, itself refused for nobody signed in, lets later tries go there", async () => {
+  const w = poolWorld();
+  const desk = () => w.j(w.peek, 61, { name: 'e2e', labels: ['self-hosted', 'peek-auras-desktop'] });
+  const refuse = async (output: string) => {
+    w.answers.at(-1)!({ ok: false, output });
+    await new Promise((r) => setImmediate(r)); // timing-ok: lets the start's answer settle
+  };
+  for (let k = 0; k < POOL.refusedAfter; k++) {
+    w.pool.pass(w.sight([desk()]));
+    await refuse('runner-slot: the runner copy is broken');
+    w.tick(POOL.startAgainMs + 1);
+  }
+  w.tick(POOL.badSlotMs);
+  w.pool.pass(w.sight([desk()]));
+  const tried = w.starts.length;
+  assert.equal(tried, POOL.refusedAfter + 1, 'its one retry');
+  await refuse('runner-slot: [no-console] nobody is signed in at the console');
+  w.tick(POOL.consoleRecheckMs);
+  w.pool.pass(w.sight([desk()]));
+  assert.equal(w.starts.length, tried + 1, 'checked again once the console may have someone');
+});

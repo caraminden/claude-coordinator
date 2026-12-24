@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { armedKey, proofKey } from '../src/db-keys.ts';
 import { startHoldKey } from '../src/minion-budget.ts';
-import { closeCancelledKey } from '../src/turn-keys.ts';
+import { closeCancelledKey, sealKey } from '../src/turn-keys.ts';
 import { writeOffThread } from '../src/db-writer.ts';
 import { Runner } from '../src/runner.ts';
 import { testPins } from './helpers.ts';
@@ -31,7 +31,7 @@ test('dismissing a minion names its held mail in the chat and deletes its queue 
   store.updateTicket(t.id, { status: 'idle' });
   for (const k of KEYS(t.id)) store.setSetting(k, 1);
   // Nor does it wait on its start card, ship an armed hand-off or keep a cancelled close once dismissed: a reopen starts clean.
-  const gone = [startHoldKey(t.id), armedKey(t.id), proofKey(t.id), closeCancelledKey(t.id)];
+  const gone = [startHoldKey(t.id), armedKey(t.id), proofKey(t.id), closeCancelledKey(t.id), sealKey(t.id)];
   for (const k of gone) store.setSetting(k, { usd: 60 });
   store.setSetting(`minion_budget:${t.id}`, { asked: 1, woke: 2 });
   const runner = new Runner(

@@ -91,7 +91,7 @@ import { clockTime, parseResetTime } from './pacific.ts';
 import { disabledAuthor, payerInScheme, turnPayer } from './access.ts';
 import { MinionQueue, migrateQueues, type OwedResume, type Steer } from './minion-queue.ts';
 import { ACCOUNT_ERROR, isNetworkFailure, missedNeeds, outcome, RETRIES, retriesOf, type Outcome, type Retries, type RetryKind, type TurnEnd, notResumed } from './turn-outcome.ts';
-import { KILL_HOLD_MAX_MS, nextLimitResume, Resumes, retryFailedText, retryFailPrompt, type FailResume, type KillResume, type LimitedAccount, type LimitResume, type NetResume, type WaitList } from './resumes.ts';
+import { KILL_HOLD_MAX_MS, KILL_NOTE, NET_NOTE, nextLimitResume, Resumes, retryFailedText, retryFailPrompt, type FailResume, type KillResume, type LimitedAccount, type LimitResume, type NetResume, type WaitList } from './resumes.ts';
 import type { MinionJobs } from './minion-jobs.ts';
 import { LinePlaces, type OnAccount } from './line-place.ts';
 import { runningTurn, runningTurnOff, START_GRACE_MS, wrapperAlive, wrapperAliveOff, wrapperInProc, type TurnAt } from './running-turn.ts';
@@ -102,7 +102,7 @@ import { Urgent } from './urgent.ts';
 import { realClock, type Clock, type ClockTimer } from './clock.ts';
 import { describeActivity, guessWindow, pushKind, slimEvent } from './stream-events.ts';
 import { type LoadedCommands, type MessageFile, type MessageImage, type QueuedMessage, type Usage } from './turn-messages.ts';
-import { contextKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
+import { contextKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, sealKey, type Seal, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
 import { sleepKey } from './needs.ts';
 import { schemePause } from './scheme-pause.ts';
 import { argInProc, claudePidNow } from './wrapper-alive.ts';
@@ -171,8 +171,6 @@ export interface TurnState {
   deployed?: true;
   /** The minion whose relay started it (Runner.turnFrom): a restart mid-turn keeps whose minion a Taskmaster's create_ticket makes (R3, #1452). */
   from?: number;
-  /** A held minion's state and note at its start (Runner.parkedAs, #261), put back at its end (R4, #1452). */
-  parkedAs?: { state: TicketState | null; note: string | null };
   /** Its reply's last status trailer (Runner.statuses), applied with its result (R6, #1452). */
   status?: StatusFields;
   /** A reply of its was sent back (Runner.sentBack, #281): its rewrite replaces it at the result (#1452). */
@@ -328,13 +326,10 @@ export function allLimitedText(accounts: LimitedAccount[], at: number): string {
 
 /** Network-outage resumes in a row before a thread is left in error for a person. */
 export const MAX_NET_RESUMES = RETRIES.net.cap;
-/** The minion's note while it waits: cleared by the next turn's start. */
-const NET_NOTE = 'Network outage: resumes once it is back';
 const RESUME_NET_PROMPT = `Your last turn died because the network or the model's API was unreachable; it is reachable again now. A command may have half-run when the connection dropped (a ship, a push, a deploy, a fetch), so check the state of your work (git first, then files and background jobs) before you continue where you left off. Don't redo finished steps.`;
 
 /** A turn killed from outside (out of memory, a container stop, a stray signal) is resumed by the server once (RL1, #1364). */
 export const MAX_KILL_RESUMES = RETRIES.kill.cap;
-const KILL_NOTE = 'Killed: resumes by itself shortly';
 const RESUME_KILL_PROMPT = `Your last turn was killed from outside before it finished (out of memory, a container stop or a stray signal), and Citadel resumed it by itself. A command may have half-run when it died (a ship, a push, a deploy, a test run), so check the state of your work (git first, then files and background jobs) before you continue where you left off. Don't redo finished steps, and don't restart whatever heavy job was running without thinking about why the turn was killed.`;
 
 /** Whether the API answers at all: any HTTP response counts, only a failure to connect (DNS, socket, 10 s timeout) doesn't. */
@@ -377,8 +372,6 @@ export class Runner {
   private deployedMidTurn: DeployWaits;
   /** The minion whose relayed message started each ticket's current turn, when a relay came before any person's message. */
   private turnFrom = new Map<number, number>();
-  /** A sealed minion's state and note when a turn answering a message started: put back at its end, while still sealed (#261). */
-  private parkedAs = new Map<number, { state: TicketState | null; note: string | null }>();
   private store: Store;
   private broadcast: Broadcast;
   private claudeBin: string;
@@ -1513,7 +1506,7 @@ export class Runner {
     const start = (t: Ticket, via?: RetryKind, retries?: Retries) => {
       if (t.kind === 'coordinator') return void later.push(() => (via ? this.resume(t.id, via, retries!) : !this.isRunning(t.id) && this.next(t.id)));
       // A saved wait's messages go into its resume.
-      if (via || !(this.limitWait(t.id) || this.netWait(t.id) || this.killWait(t.id) || cardHeld(this.store, t.id))) this.turnLine.enter(t.id, via);
+      if (via || !(this.limitHolds(t.id) || this.netWait(t.id) || this.killWait(t.id) || cardHeld(this.store, t.id))) this.turnLine.enter(t.id, via);
     };
     this.restoreCards();
     this.taskmasterCards.restore();
@@ -1553,7 +1546,6 @@ export class Runner {
           let turn = this.store.getSetting<TurnState>(turnKey(t.id));
           // What the turn set and reads later (#1452): kept for a re-attached turn's end, or the resume that carries it on.
           if (turn?.from) this.turnFrom.set(t.id, turn.from);
-          if (turn?.parkedAs) this.parkedAs.set(t.id, turn.parkedAs);
           // This turn's waiting cards come back: if it is still running, it still polls for them (#209).
           this.approvals.restore(t.id, this.store.eventsOfKinds(t.id, ['approval', 'approval_result']), turn?.startedAt);
           try {
@@ -1569,7 +1561,7 @@ export class Runner {
           const status = turn?.status;
           this.statuses.delete(t.id);
           // With its record gone (a crash after the resume was owed), the owed resume's carry stands.
-          const carry = turn ? { ...(turn.from ? { from: turn.from } : {}), ...(turn.parkedAs ? { parkedAs: turn.parkedAs } : {}), ...(status ? { status } : {}) } : (this.queue.owed(t.id)?.carry ?? {});
+          const carry = turn ? { ...(turn.from ? { from: turn.from } : {}), ...(status ? { status } : {}) } : (this.queue.owed(t.id)?.carry ?? {});
           // Steers it never passed on go back to the queue.
           this.queue.endSteers(t.id, turn?.dir ? unsentSteersAtBoot({ steered: this.queue.steers(t.id), dir: turn.dir }) : []);
           // A line read, or output it never read, says claude had its prompt (#1364): that turn resumes with its batch.
@@ -1886,7 +1878,7 @@ export class Runner {
   /** Held at its person's own Claude ceiling (PlanUsage.holdAtCeiling, #2597), its queue kept; the chat says till when. */
   private ceilingWait(ticket: Ticket, project: Project, person: number | null): boolean {
     const held = this.noTurns ? null : this.planUsage.holdAtCeiling(ticket, project, person);
-    if (held) this.emit(ticket.id, 'note', { text: held }), this.broadcastTicket(ticket.id);
+    if (held) this.queue.tried(ticket.id), this.emit(ticket.id, 'note', { text: held }), this.broadcastTicket(ticket.id);
     return !!held;
   }
 
@@ -1977,6 +1969,11 @@ export class Runner {
     this.resumes.armLimitTimer();
   }
 
+  /** The usage-limit wait that holds its queue, if one does: none while a person's message waits to try now (#477). */
+  private limitHolds(ticketId: number): LimitResume | null {
+    return this.queue.triesNow(ticketId) ? null : this.limitWait(ticketId);
+  }
+
   /** Stop waiting on the usage limit (a stop, a dismissal); true if it was waiting. */
   cancelLimitWait(ticketId: number): boolean {
     return this.resumes.cancelLimitWait(ticketId);
@@ -2016,7 +2013,6 @@ export class Runner {
   /** A cut-off turn's values (OwedResume.carry), back in memory for the resume that carries the turn on (#1452). */
   private carryIn(ticketId: number, carry: OwedResume['carry']) {
     if (carry?.from) this.turnFrom.set(ticketId, carry.from);
-    if (carry?.parkedAs) this.parkedAs.set(ticketId, carry.parkedAs as { state: TicketState | null; note: string | null });
     if (carry?.status) this.statuses.set(ticketId, carry.status as StatusFields);
   }
 
@@ -2211,15 +2207,16 @@ export class Runner {
     // Waiting on its payer's usage limit, a message on another plan carries on now (sender pays): first, so the turn is its sender's.
     const project = ticket && this.store.getProject(ticket.project_id);
     const otherPlan = !!(person && limited && project && this.payerOf(person) !== this.payerOf(this.turnPerson(ticket!, project, [], true)));
+    // A person's own message tries now too: the reset time is only Claude's word, and a reset can come sooner. Still limited, it waits again (#477).
+    // The wait ends when a turn takes the message (startTurn), so one taken back first leaves it as it was (#2941).
+    if (otherPlan || (limited && person && !extra.from)) msg.now = true;
     this.queue.put(ticketId, msg, otherPlan);
     const row = line();
     this.heard(ticketId, ticket, msg);
-    // A person's own message tries now too: the reset time is only Claude's word, and a reset can come sooner. Still limited, it waits again (#477).
-    if (otherPlan || (limited && person && !extra.from)) this.resumes.cancelLimitWait(ticketId);
     if (!this.isRunning(ticketId)) {
       // A network or kill wait's held messages go with it, in a turn that starts now.
       this.next(ticketId, true);
-      const wait = this.limitWait(ticketId);
+      const wait = this.limitHolds(ticketId);
       if (wait) {
         this.emit(ticketId, 'note', { text: `Held for the resume at ${clockTime(wait.at)}, ${wait.ceiling ? 'when Claude is back under the usage ceiling' : 'after the usage limit resets'}.` });
         this.broadcastTicket(ticketId);
@@ -2615,7 +2612,7 @@ export class Runner {
     if (this.held.pauseHolds(ticketId)) return;
     if (!this.queue.size(ticketId) && !this.fresh.freshStep(ticketId) && !this.keepalivePending.has(ticketId)) return;
     // Waiting for the usage limit to reset: the messages go into the resume, not a turn that would fail at once.
-    if (this.limitWait(ticketId)) return;
+    if (this.limitHolds(ticketId)) return;
     // Nor while its card waits on a person: what came since goes into the turn that resumes it (#1916).
     if (cardHeld(this.store, ticketId)) return;
     if (this.netWait(ticketId) || this.killWait(ticketId)) {
@@ -3225,10 +3222,7 @@ export class Runner {
       // sets another state or a person wrote to it (personWrote).
       // A limited minion's note is the server's, about the wait this turn ends; a complete one's says nothing is left (#547).
       // A minion sealed on start_after stays sealed through a turn that answers a message (#261).
-      // One recover() put back is a cut-off turn's, from before that turn could change the state (#1452). A turn
-      // after a resume that never started (a re-run batch, a person's message) keeps it: the minion is still held.
-      const parkedAs = this.parkedAs.get(ticket.id);
-      this.parkedAs.delete(ticket.id);
+      // One already kept is from before a turn that failed or was cut off could change the row (#1452, #2941), so it stands.
       // Any turn wakes an asleep minion (#1636; Cara picked "Anything that starts a turn", 2026-11-22): a card's answer, a message, a wake it asked for. A keepalive never gets here (its gate).
       if (this.store.getSetting(sleepKey(ticket.id))) {
         this.store.deleteSetting(sleepKey(ticket.id));
@@ -3236,10 +3230,12 @@ export class Runner {
       }
       // A trailer is its own turn's: a resume that never started leaves its carried one for nobody.
       if (!resumed) this.statuses.delete(ticket.id);
-      if (this.heldFor(ticket.id)) this.parkedAs.set(ticket.id, parkedAs ?? { state: ticket.state, note: ticket.note });
+      const sealed = !!this.heldFor(ticket.id);
+      if (!sealed) this.store.deleteSetting(sealKey(ticket.id));
+      else if (!this.store.getSetting(sealKey(ticket.id))) this.store.setSetting(sealKey(ticket.id), { state: ticket.state, note: ticket.note } satisfies Seal);
       // A turn that only carries on a cut-off one wakes nobody: a seal set during that one stays (#1958), as it would at its end.
       // A handed-off land's outside is the server's (#962): LandHandoffs replaces it when the land ends. A lead's shift change (#2093) keeps its state.
-      else if (ticket.state && ticket.state !== 'pending-deploy' && !(step && this.store.getCabal(ticket.id)) && !(ticket.state === 'parked' && carriesOn) && !(ticket.state === 'outside' && this.serverWork(ticket.id, true)))
+      if (!sealed && ticket.state && ticket.state !== 'pending-deploy' && !(step && this.store.getCabal(ticket.id)) && !(ticket.state === 'parked' && carriesOn) && !(ticket.state === 'outside' && this.serverWork(ticket.id, true)))
         this.store.updateTicket(ticket.id, ticket.state === 'limited' || ticket.state === 'complete' ? { state: null, note: null } : { state: null });
       this.resumes.cancelLimitWait(ticket.id);
       // A network wait ended when its held messages were taken (takeQueue); its note goes with it.
@@ -3281,7 +3277,6 @@ export class Runner {
       ...(this.deployedMidTurn.has(ticket.id) ? { deployed: true as const } : {}),
       ...(this.closing.has(ticket.id) ? { closing: this.closing.get(ticket.id) } : {}),
       ...(!keepalive && this.turnFrom.has(ticket.id) ? { from: this.turnFrom.get(ticket.id) } : {}),
-      ...(!keepalive && this.parkedAs.has(ticket.id) ? { parkedAs: this.parkedAs.get(ticket.id) } : {}),
     };
     const kept = keepalive ? null : this.cardWaits.get(ticket.id);
     // shortcut: a resumed turn that fails before the call loses its pass, so the call asks again; save it with the retry if that happens often.
@@ -3682,10 +3677,12 @@ export class Runner {
     // A fresh session's handoff is in its transcript once the session exists (#406); then the fresh start's own step, if any.
     if (turn?.handoff && this.store.getTicket(ticketId)?.session_id) this.store.deleteSetting(handoffKey(ticketId));
     this.fresh.endFresh(ticketId, turn ?? null, cleared, stopped);
-    // Still sealed after answering: the row stays sealed, whatever state the turn set. A failed turn keeps its error note.
-    const parkedAs = this.parkedAs.get(ticketId);
-    this.parkedAs.delete(ticketId);
-    if (parkedAs && status !== 'error' && this.heldFor(ticketId)) this.store.updateTicket(ticketId, parkedAs);
+    // Still sealed after answering: the row stays sealed, whatever state the turn set. A failed turn keeps its error note, and the seal for the next one's end.
+    const seal = status === 'error' ? null : this.store.getSetting<Seal>(sealKey(ticketId));
+    if (seal) {
+      if (this.heldFor(ticketId)) this.store.updateTicket(ticketId, seal);
+      this.store.deleteSetting(sealKey(ticketId));
+    }
     if (cleared && !turn?.startNote) this.clearFailNote(ticketId);
     const ran = this.store.getTicket(ticketId);
     const ranIn = ran && this.store.getProject(ran.project_id);

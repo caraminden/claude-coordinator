@@ -20,8 +20,8 @@ export type OwedResume = {
   away?: AwayEnd;
   killTries?: number;
   switchTries?: number;
-  /** What the cut-off turn set and its resume reads (Runner's TurnState from, parkedAs, status, #1452), so a restart before the resume keeps them. */
-  carry?: { from?: number; parkedAs?: { state: string | null; note: string | null }; status?: Record<string, unknown> };
+  /** What the cut-off turn set and its resume reads (Runner's TurnState from, status, #1452), so a restart before the resume keeps them. */
+  carry?: { from?: number; status?: Record<string, unknown> };
 };
 
 /** A steer appended to a running turn's steer.jsonl, with where it ends there; those past steer.sent never reached claude. */
@@ -306,6 +306,19 @@ export class MinionQueue {
         r.paused = r.paused?.filter((m) => !gone(m));
       });
     return out;
+  }
+
+  /** Whether a message waits that a person sent to be tried now, whatever the usage limit's reset time says (#477). */
+  triesNow(id: number): boolean {
+    return this.msgs(id).some((m) => m.now);
+  }
+
+  /** It was tried and still can't run (a usage ceiling): what waits goes with the wait. */
+  tried(id: number) {
+    if (this.triesNow(id))
+      this.edit(id, (r) => {
+        for (const m of r.msgs!) delete m.now;
+      });
   }
 
   /** Take back one queued message (its user_message event id): whether it was waiting. */

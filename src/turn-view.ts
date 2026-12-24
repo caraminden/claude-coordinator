@@ -70,7 +70,8 @@ export function minionViews<V>(store: Store, queue: MinionQueue, view: (ticket: 
 export function minionView(d: TurnViewDeps, ticket: Ticket, list?: ListRead) {
   const once = list?.once ?? (<T>(_key: string, read: () => T) => read());
   const project = once(`project:${ticket.project_id}`, () => d.store.getProject(ticket.project_id));
-  const limit = once(LIMIT_RESUMES, () => d.resumes.limit.all()).find((w) => w.ticket === ticket.id) ?? null;
+  const waits = once(LIMIT_RESUMES, () => d.resumes.limit.all()).find((w) => w.ticket === ticket.id) ?? null;
+  const limit = waits && d.queue.triesNow(ticket.id) ? null : waits; // a person's message goes before the reset
   const closed = ticket.status === 'closed';
   // What steps took against their guesses (#571), which both bars scale the guesses by.
   const ratio = closed ? 1 : once(`ratio:${ticket.project_id}`, () => d.turnProgress.stepRatio(ticket.project_id));

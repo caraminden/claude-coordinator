@@ -14,6 +14,9 @@ export const unreachedKey = (ticketId: number) => `session-unreached:${ticketId}
 export const failNoteKey = (ticketId: number) => `failnote:${ticketId}`;
 /** Why a minion's close_self was cancelled at its turn's end, told to its next turn (#619). */
 export const closeCancelledKey = (ticketId: number) => `close-cancelled:${ticketId}`;
+/** A sealed minion's state and note (Seal) from before a turn that answers a message: put back once one ends well, while it is still sealed (#261). Failed turns, waits and restarts leave it (#2941). */
+export const sealKey = (ticketId: number) => `sealed-as:${ticketId}`;
+export type Seal = Pick<Ticket, 'state' | 'note'>;
 export const turnKey = (ticketId: number) => `turn:${ticketId}`;
 /** A minion's session as the account pick knows it (#793): only one it resumes can be warm, so a fresh start goes where new work goes. */
 export const warmKey = (ticket: Ticket) => (ticket.session_id ? `ticket:${ticket.id}` : undefined);

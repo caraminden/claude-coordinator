@@ -130,7 +130,7 @@ const BRANCH = 'main';
 /** The ids land.sh --verify gives a failure it can't name: a red only on one of these says nothing of the other ids. */
 export const UNNAMED = ['the check', 'CI'];
 /** The unnamed id --verify gives a red that may have hidden this cargo test (its log unread, or cut short); '' for other ids. */
-const hiddenBy = (id: string) => (id.startsWith('ci:cargo:') ? 'CI' : id.startsWith('cargo:') ? 'the check' : '');
+const hiddenBy = (id: string): string => (id.startsWith('ci:cargo:') ? 'CI' : id.startsWith('cargo:') ? 'the check' : '');
 
 /** What --verify printed: green, red with its failing ids, or no verdict. */
 export function verifyResult(output: string): { verdict: 'green' } | { verdict: 'red'; ids: string[] } | { verdict: 'none' } {

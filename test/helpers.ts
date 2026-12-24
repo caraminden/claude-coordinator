@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Auth } from '../src/auth.ts';
 import type { Store } from '../src/db.ts';
 import { freePort, listeningPort } from '../src/ports.ts';
+import { MAX_STRETCH, within } from '../src/load-stretch.ts';
 import { supervisorHome } from '../src/reaper.ts';
 import { procsUnder } from './leak-file.ts';
 import { pinTurnFiles, type TurnPins } from '../src/turn-launch.ts';
@@ -503,7 +504,10 @@ export async function bootServer(opts: { env?: NodeJS.ProcessEnv; root?: string;
   };
   if (opts.stdout) proc.stdout!.pipe(process.stdout);
   if (opts.log) proc.stdout!.pipe(createWriteStream(opts.log, { flags: 'a' }));
-  const port = await listeningPort(proc, opts.portMs).catch(async (err) => {
+  // Its limit follows the load, as the boot check's does (#2009): on a box with 4 runnable processes a core a boot gets a quarter
+  // of one, and a flat 20 s failed 28 of 30 copies of a test with nothing hung (#2948). listeningPort's own limit is only a backstop.
+  const portMs = opts.portMs ?? 20_000;
+  const port = await within(listeningPort(proc, 2 * MAX_STRETCH * portMs), portMs, (limit) => `The server did not say which port it listens on within ${limit}`).catch(async (err) => {
     await stop();
     throw err;
   });

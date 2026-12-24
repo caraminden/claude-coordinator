@@ -1,0 +1,30 @@
+async function dismissed(name: string) {
+  const lead = minion(`Hidden lead ${name}`, null, null, 0);
+  const gone = minion(`Hidden ${name}`, null, null, 0);
+  store.addEvent(gone.id, 'note', { text: 'Shipped abc1234 "x": docs. Risk low: small. Live now.' });
+  store.addEvent(gone.id, 'note', { text: 'Shipped and live, so the server dismissed this minion.' });
+  store.joinCabal(gone.id, lead.id, p.id, gone.title);
+  store.updateTicket(gone.id, { status: 'closed' });
+  return { id: gone.id, b: (await readBoard(store, lead.id, deps))! };
+}
+test('fix: a member the server dismissed after its ship reads shipped', async () => {
+  assert.equal((await dismissed('state')).b.members[0].state, 'shipped');
+});
+test('fix: it counts on the meter', async () => {
+  assert.equal((await dismissed('count')).b.counts.merged, 1);
+});
+test('fix: its risk label shows', async () => {
+  assert.equal((await dismissed('risk')).b.members[0].risk, 'low');
+});
+test("fix: the server's note is no second ship for the timeline and ship failures, which read the same notes", async () => {
+  assert.equal(store.shipNotes((await dismissed('notes')).id).length, 1);
+});
+test('keep: a member closed with no ship does not read shipped', async () => {
+  const lead = minion('Hidden lead none', null, null, 0);
+  const gone = minion('Hidden never shipped', null, null, 0);
+  store.joinCabal(gone.id, lead.id, p.id, gone.title);
+  store.updateTicket(gone.id, { status: 'closed' });
+  const b = (await readBoard(store, lead.id, deps))!;
+  assert.notEqual(b.members[0].state, 'shipped');
+  assert.equal(b.counts.merged, 0);
+});

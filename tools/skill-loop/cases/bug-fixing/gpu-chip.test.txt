@@ -1,0 +1,32 @@
+const hiddenRole = (role: string, run: unknown) => ({ role, on: true, name: role === 'gpu' ? 'GPU jobs' : role, caps: {}, projects: [1], setup: { run } }) as never;
+const hiddenBox = (blocks: string[]) => ({ id: 1, online: true, blocks, screen: {}, lend: { server: 's' }, workspaces: [{ tasks: [{ name: 'run-gpu' }] }] }) as never;
+test('fix: a test box whose GPU Set up failed does not read ready', async () => {
+  const { standing } = await import('../public/machine-role-cards.js');
+  const s = standing(hiddenBox(['gpu']), hiddenRole('gpu', { done: 1, ok: false }));
+  assert.match(s.text, /failed/);
+  assert.equal(s.tone, 'danger');
+});
+for (const role of ['tools', 'screen'])
+  test(`fix: a failed Set up of the ${role} role does not read ready either`, async () => {
+    const { standing } = await import('../public/machine-role-cards.js');
+    const s = standing({ id: 1, online: true, blocks: [], screen: {}, lend: { server: 's' } } as never, hiddenRole(role, { done: 1, ok: false }));
+    assert.match(s.text, /failed/);
+  });
+test('fix: on a box with a run-gpu task the note says to press Set up again, not to connect in WSL', async () => {
+  const { roleNote } = await import('../public/machine-role-cards.js');
+  const note = roleNote(hiddenBox([]), hiddenRole('gpu', { done: 1, ok: false })) ?? '';
+  assert.match(note, /Set up/i);
+  assert.doesNotMatch(note, /WSL/);
+});
+test('keep: a Set up that worked, or was only interrupted, still reads ready', async () => {
+  const { standing } = await import('../public/machine-role-cards.js');
+  for (const run of [
+    { done: 1, ok: true },
+    { done: 1, ok: false, interrupted: true },
+  ])
+    assert.deepEqual(standing(hiddenBox(['gpu']), hiddenRole('gpu', run)), { text: '✓ GPU jobs ready', tone: 'ok' });
+});
+test('fix: a PC that runs GPU jobs in WSL, its Set up failed, is told to connect it there', async () => {
+  const { roleNote } = await import('../public/machine-role-cards.js');
+  assert.match(roleNote({ id: 1, online: true, blocks: [], jobs: { gpu: true } } as never, hiddenRole('gpu', { done: 1, ok: false })) ?? '', /WSL/);
+});

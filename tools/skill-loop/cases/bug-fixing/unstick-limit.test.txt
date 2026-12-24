@@ -1,0 +1,31 @@
+async function sticks(...afters: number[]) {
+  let kept: Unstuck[] = [];
+  const out: { restarted: boolean; told: boolean }[] = [];
+  for (const after of afters) {
+    const s = stuck();
+    const g = gh([s]);
+    kept = await unstick(SLUG, [s], kept, NOW + after, g.deps);
+    out.push({ restarted: g.posts.length === 2, told: unstuckProblems('Peek Auras', kept, [s]).length > 0 });
+  }
+  return out;
+}
+const OK = { restarted: true, told: false },
+  TOLD = { restarted: false, told: true };
+test('fix: a second and a third run stuck within the hour are restarted, and ring nobody', async () => {
+  assert.deepEqual(await sticks(0, 15 * MIN, 30 * MIN), [OK, OK, OK]);
+});
+test('fix: the fourth within the hour is told, not cancelled', async () => {
+  assert.deepEqual(await sticks(0, 15 * MIN, 30 * MIN, 50 * MIN), [OK, OK, OK, TOLD]);
+});
+test('fix: a run that was only told uses up none of the three', async () => {
+  assert.deepEqual((await sticks(0, 15 * MIN, 30 * MIN, 50 * MIN, AGAIN_MS + MIN)).at(-1), OK);
+});
+test('keep: another workflow or branch, an old record and a run GitHub moved itself do not count', async () => {
+  const rec = (f: Partial<Unstuck> = {}): Unstuck => ({ run: 1, workflow: 7, name: 'desktop', branch: 'main', sha: 'x', at: NOW - 20 * MIN, step: 'dispatched', ...f });
+  for (const other of [rec({ at: NOW - AGAIN_MS }), rec({ step: 'moved' }), rec({ workflow: 8 }), rec({ branch: 'feature' })]) {
+    const s = stuck();
+    const g = gh([s]);
+    await unstick(SLUG, [s], [other], NOW, g.deps);
+    assert.equal(g.posts.length, 2, JSON.stringify(other));
+  }
+});

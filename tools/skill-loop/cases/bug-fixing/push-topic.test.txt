@@ -1,0 +1,24 @@
+const topicOf = async (tag: string) => {
+  let header = '';
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    header = new Headers(init?.headers).get('Topic') ?? '';
+    return new Response('', { status: 201 });
+  };
+  await postPush(browser('https://push.example/topic'), { title: 't', body: 'b', tag, url: '/c/' }, loadVapidKeys(root), 'https://app.example', fakeFetch);
+  return header;
+};
+const kinds = Object.keys(NOTICE.graceMs);
+test('fix: a machine notice has a topic a push service takes', async () => {
+  for (const kind of kinds) assert.match(await topicOf(`machine:4:${kind}`), /^[A-Za-z0-9_-]{1,32}$/, kind);
+});
+test('fix: a machine with a long id has one too', async () => {
+  for (const kind of kinds) assert.match(await topicOf(`machine:${Number.MAX_SAFE_INTEGER}:${kind}`), /^[A-Za-z0-9_-]{1,32}$/, kind);
+});
+test("fix: one machine's kinds of notice keep topics of their own that a push service takes", async () => {
+  const all = await Promise.all(kinds.map((kind) => topicOf(`machine:123456:${kind}`)));
+  assert.equal(new Set(all).size, kinds.length);
+  for (const t of all) assert.match(t, /^[A-Za-z0-9_-]{1,32}$/);
+});
+test('keep: a chat push has the topic it had', async () => {
+  assert.equal(await topicOf('thread-1'), 'thread-1');
+});

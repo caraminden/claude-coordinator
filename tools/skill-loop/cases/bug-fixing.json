@@ -11,9 +11,7 @@
       "held": false,
       "base": "b52a7aa0e",
       "fix": "fb0e99e78",
-      "guards": [
-        "every tag shape gives a Topic header a push service takes (RFC 8030: at most 32 URL-safe characters)"
-      ],
+      "test": "test/push.test.ts",
       "report": "Machine warnings never reach anyone's phone. When a machine goes away or runs low on disk, the push for it should ring its owner; the push service answers 400 Bad Request instead, so nothing arrives. Chat pushes to the same phones work."
     },
     {
@@ -22,9 +20,7 @@
       "held": false,
       "base": "fe14415e0",
       "fix": "8e604e082",
-      "guards": [
-        "a member with a Shipped note reads shipped only when not at work (#2451)"
-      ],
+      "test": "test/cabal-board.test.ts",
       "report": "On a Plot's card in the minions list, the meter was all green but one grey (\"7 of 8 shipped\") while one of its members was running, reviewing its next fix. That member had shipped an earlier change and stayed open to do a follow-up. Why isn't it showing with a blue line in the step bar? A member that is back at work should show as at work, not as shipped."
     },
     {
@@ -33,10 +29,35 @@
       "held": false,
       "base": "449a1ee15",
       "fix": "a15106e20",
-      "guards": [
-        "standing: a GPU box with a run-gpu task and a failed last Set up is not ready; an interrupted run is"
-      ],
+      "test": "test/machine-role-cards.test.ts",
       "report": "The Machines page showed \"✓ GPU jobs ready\" for a test box, with no Set up button, while Citadel refused GPU jobs there with \"GPU jobs are switched off … or failed their Set up\". Its last Set up had failed. The page should agree with the server's own rule for a failed Set up. Also, the note about a failed GPU Set up says to run the Linux connect command in WSL. That is right for a PC that runs GPU jobs in WSL, but on a box with a `run-gpu` task pressing Set up again is the fix."
+    },
+    {
+      "id": "review-gate",
+      "minion": 2607,
+      "held": false,
+      "base": "8607ce5cd",
+      "fix": "24d870810",
+      "test": "test/review-gate.test.ts",
+      "report": "A minion whose turns run on Gemini can't hand off its ship: \"Not handed off: no reviewer has read this change\". It had just run `citadel-gemini-review`, which is the review on a Gemini turn as `citadel-codex-review` is on a Codex one, and the review came back with \"No findings\". Every ship must have been read by a reviewer, so only a review that really ran and came back may count. On a Gemini turn a shell call's result reads like this, and `is_error` is false whatever the exit code:\n\n```\nCreated At: 2026-12-01T21:08:36Z\nCompleted At: 2026-12-01T21:13:36Z\nCommand exited with code 0.\n\nCommand output:\nNo findings.\n```"
+    },
+    {
+      "id": "long-name",
+      "minion": 2778,
+      "held": false,
+      "base": "1f735cd29",
+      "fix": "a22383a3f",
+      "test": "test/uploads.test.ts",
+      "report": "Uploading a file with a long Japanese name fails: the page says the server had an error, and the log shows `ENAMETOOLONG: name too long, open '…/ああああ….png'`. The same file uploads under a short name. A long English name is fine, since it gets cut."
+    },
+    {
+      "id": "login-reads",
+      "minion": 2801,
+      "held": false,
+      "base": "0b366503e",
+      "fix": "6e3f0316f",
+      "test": "test/claude-link.test.ts",
+      "report": "Citadel answers slowly while many minions wait in line: p95 is 1.3 s, and the main thread is 80% on CPU. The stall log names `readFile.then.org (src/claude-link.ts)` in most rows: looking up a person's Claude account reads and parses its `.claude.json` again on every call, and a line of 35 waiting minions looks it up all the time. The file rarely changes. Looking up an account must stop costing that."
     },
     {
       "id": "windows-lend",
@@ -44,9 +65,7 @@
       "held": true,
       "base": "d9845bd8d",
       "fix": "3eb0096ef",
-      "guards": [
-        "perigeeLack and metWhere read the Windows lend only for a minion that needs windows"
-      ],
+      "test": "test/machine-needs.test.ts",
       "report": "Citadel's main loop is held for about 10 ms on every pump of the turn line while one minion that needs \"cargo, citadel-test-vm\" waits for a machine. Live stacks show `perigeeLack` reading every machine's lend, through `windows()`, on every call, though that minion doesn't need Windows. It should not pay for that. The answers must stay as they are."
     },
     {
@@ -55,9 +74,7 @@
       "held": true,
       "base": "7c9afc346",
       "fix": "aa595e062",
-      "guards": [
-        "the server's dismissal note after a ship doesn't hide the ship note (#2546)"
-      ],
+      "test": "test/cabal-board.test.ts",
       "report": "What is going on with this Plot? Progress seems wrong and nothing is running. The meter on its board says \"1 of 9 merged\", but four of its members shipped and are live on main. Their rows read \"dismissed\", with no risk label. The one member that reads \"shipped\" closed itself; the other four were dismissed by the server once their change was live."
     },
     {
@@ -66,10 +83,62 @@
       "held": true,
       "base": "589b3aea8",
       "fix": "8f2d2f59e",
-      "guards": [
-        "a git-ignored key only here keeps the copy too, but one inside an ignored folder does not"
-      ],
+      "test": "test/machine-sync.test.ts",
       "report": "Clearing a PC's copy of a scheme deleted a `.env` that existed only on that PC. Clear is meant to keep a copy that holds a key file the server never got, and say so, and it does for an untracked key; this `.env` was git-ignored. A package's own test keys inside an ignored `node_modules` must not start keeping copies."
+    },
+    {
+      "id": "merged-retry",
+      "minion": 2457,
+      "held": true,
+      "base": "7f2740c22",
+      "fix": "4c6376dac",
+      "test": "test/ship-failures.test.ts",
+      "report": "What's going on here? The Releases page shows Citadel as \"1 stuck\": \"#2423 Opt-in Windows test box Citadel makes: its ship failed (failed) · 36m. Nudge #2423 or close it.\" But #2423 had in fact shipped into its Plot 12 seconds after that failure: the retry went through. Its chat has the note \"Merged into build/12: …\"."
+    },
+    {
+      "id": "broken-answer",
+      "minion": 2753,
+      "held": true,
+      "base": "1de66f035",
+      "fix": "2ebd0863c",
+      "test": "test/base.test.js",
+      "report": "A member of one scheme gets \"v.projects.find is not a function\" when he opens a minion's page, and now and then on other pages too. It happens on a Mac on a weak connection; a reload usually fixes it. The server is healthy, its log has no error, and `/api/projects` answers him with a list whenever we try it."
+    },
+    {
+      "id": "side-guard",
+      "minion": 2826,
+      "held": true,
+      "base": "4be255223",
+      "fix": "89b2847b1",
+      "test": "test/side-guard.test.ts",
+      "report": "A side question may only read, so its shell refuses anything that writes. But `gh api -iXDELETE repos/o/r` is let through, and that deletes the repo. A side question must not be able to write through `gh api`, however the command is written; reads such as `gh api repos/o/r/pulls` and `gh api -i …` must still run."
+    },
+    {
+      "id": "unstick-limit",
+      "minion": 2655,
+      "held": true,
+      "base": "3b8db939a",
+      "fix": "d5a491fe5",
+      "test": "test/ci-unstick.test.ts",
+      "report": "CI health rang people's phones at 12:39: a run on a scheme's main sat pending on GitHub, the second within the hour. Citadel had cancelled and restarted the first by itself, and it refused to touch the second. Do we need to do anything to stop that from happening again? Restarting it by hand worked first time, and so has every restart Citadel tried. Have it restart a second stuck run within the hour too, say up to 3 per workflow and branch an hour, and only ring people when a restart fails or that limit is hit."
+    },
+    {
+      "id": "lost-review",
+      "minion": 2867,
+      "held": true,
+      "base": "4d038b10f",
+      "fix": "603be8675",
+      "test": "test/gemini-review.test.ts",
+      "report": "`citadel-gemini-review` ran for four minutes, finished, and then printed only this, so the review was lost: \"Error: ENOTEMPTY: directory not empty, rmdir '/tmp/gemini-review-x1Yk2a/home/.gemini'\". The review it got should come back even when its temp folder can't be deleted. That folder holds a copy of the person's HOME setup, which may include logins, so it must not be left behind silently."
+    },
+    {
+      "id": "allow-always",
+      "minion": 2865,
+      "held": true,
+      "base": "ee964fa75",
+      "fix": "4d038b10f",
+      "test": "test/taskmaster-cards.test.ts",
+      "report": "After a person presses \"Allow always\" on a Taskmaster's command such as `git fetch`, `git fetch --upload-pack='touch /tmp/x' origin` runs without asking, and that runs another program. `tar xf a.tar --to-command=sh` does the same after `tar xf`. A command whose flags can make it run some other program must ask every time and offer no \"Allow always\"; ordinary ones keep it."
     }
   ]
 }

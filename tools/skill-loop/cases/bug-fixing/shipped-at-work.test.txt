@@ -1,0 +1,25 @@
+async function shippedMember(name: string, then: (id: number, lead: number) => void) {
+  const lead = minion(`Hidden lead ${name}`, null, null, 0);
+  const m = minion(`Hidden ${name}`, null, null, 0);
+  store.addEvent(m.id, 'note', { text: 'Shipped #1: x. Risk low: small.' });
+  store.joinCabal(m.id, lead.id, p.id, m.title);
+  then(m.id, lead.id);
+  const b = (await readBoard(store, lead.id, deps))!;
+  return { state: b.members[0].state, merged: b.counts.merged };
+}
+test('fix: a shipped member that is running again reads running', async () => {
+  assert.equal((await shippedMember('running', (id) => store.updateTicket(id, { status: 'running' }))).state, 'running');
+});
+test('fix: a shipped member that is sealed reads sealed', async () => {
+  assert.equal((await shippedMember('sealed', (id) => sealed.add(id))).state, 'sealed');
+});
+test('fix: a shipped member waiting on a blocking ask reads blocked', async () => {
+  assert.equal((await shippedMember('blocked', (id, lead) => store.addCabalAsk(lead, id, 'Need a go', true))).state, 'blocked');
+});
+test('fix: a member back at work is not counted as shipped', async () => {
+  assert.equal((await shippedMember('counted', (id) => store.updateTicket(id, { status: 'running' }))).merged, 0);
+});
+test('keep: a shipped member with nothing going reads shipped, open or closed', async () => {
+  assert.deepEqual(await shippedMember('idle', () => {}), { state: 'shipped', merged: 1 });
+  assert.deepEqual(await shippedMember('closed', (id) => store.updateTicket(id, { status: 'closed' })), { state: 'shipped', merged: 1 });
+});

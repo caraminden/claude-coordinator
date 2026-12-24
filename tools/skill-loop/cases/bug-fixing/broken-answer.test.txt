@@ -1,0 +1,17 @@
+const cutOff = async () => Promise.reject(new TypeError('Load failed'));
+test('fix: a read whose answer broke off fails, so no page takes it for its list', async (t) => {
+  faked(t, async () => ({ ok: true, status: 200, json: cutOff }));
+  await assert.rejects(api('api/projects'));
+});
+test('keep: a read answered with no content is an answer', async (t) => {
+  faked(t, async () => ({ ok: true, status: 204, json: cutOff }));
+  assert.deepEqual(await api('api/nothing'), {});
+});
+test('keep: a write whose answer broke off is not failed, since a retry could do it twice', async (t) => {
+  faked(t, async () => ({ ok: true, status: 200, json: cutOff }));
+  assert.deepEqual(await api('api/projects', { method: 'POST', body: {} }), {});
+});
+test("keep: a refusal's unreadable body still reads as its status", async (t) => {
+  faked(t, async () => ({ ok: false, status: 500, json: cutOff }));
+  await assert.rejects(api('api/boom'), { status: 500, message: 'HTTP 500' });
+});

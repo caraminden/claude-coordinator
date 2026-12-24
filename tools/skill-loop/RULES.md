@@ -1,41 +1,58 @@
-# Rules, fixed before any trimmed copy is made
+# Rules, fixed before any candidate is made
 
-Written 2026-12-23 for the pilot (#2928). A round may set stricter ones; none may loosen these after its first
-candidate exists. `decide` in `stats.ts` applies them, so a report's verdict is the code's, not a reader's.
+Written 2026-12-23 for the pilot (#2928), and rewritten the same evening, still with no candidate made, when Cara
+changed the aim: "lets focus more on optimizing for quality than cost/time. All are important, but quality is the most
+important thing to optimize". A round may set stricter ones; none may loosen these after its first candidate exists.
+`decide` in `stats.ts` applies them, so a report's verdict is the code's, not a reader's.
+
+## Versions
+
+- `orig-a` and `orig-b`: the unchanged skill, run twice as two separate sets.
+- `looped`: an improved copy. It starts from what `orig-a`'s training runs missed or did badly, and changes what would
+  have prevented that. Adding a step is fine. A step is cut only where that costs no quality.
+- `one-shot` (this pilot only; Cara: "do all 3 regardless of budget"): a fresh Opus 5.6 Grunt gets the original skill
+  and "improve this for quality", with no cases, transcripts or findings. Its text is frozen before any held-out run is
+  scored, and it runs on the held-out cases only.
 
 ## Which cases
 
-- **Training cases** (`"held": false`): the only ones whose transcripts may be read to find waste. `run.ts waste`
+- **Training cases** (`"held": false`): the only ones whose transcripts may be read to improve the skill. `run.ts waste`
   refuses the rest.
-- **Held-out cases** (`"held": true`): never opened before the verdict. Only they decide it. Training numbers are
-  reported beside them: a copy that wins in training and not here was fitted to its cases.
+- **Held-out cases** (`"held": true`): nobody opens a run of one before the verdict. Only they decide it. Training
+  numbers are reported beside them: a copy that wins in training and not here was fitted to its cases.
+- **Screening:** a case the unchanged skill always aces can show no gain. One run of the unchanged skill per case, kept
+  as `screen` and counted in no table, says which cases have room. Only its printed line (checks passed, judge, cost) is
+  read for a held-out case. Cases are swapped or change sides only before the first candidate. A few aced ones stay, to
+  catch a step backwards.
 
-## Noise
+## What a run scores
 
-The unchanged skill runs as two sets, `orig-a` and `orig-b`, same kit folder, same cases, same run count. The gap
-between them is what "no change" looks like. Waste is read from `orig-a`; `orig-b` runs side by side with the
-candidate, interleaved, so the box's load and the hour fall on both alike.
+Each case has hidden checks the run never sees. A `fix:` check is red before the real fix and green with it: the
+reported fault, or a related place the real fix, a later review or a later bug showed it also had to cover. A `keep:`
+check is green both before and with it: behaviour a careless fix would break. A run's **quality** is the share of its
+checks that pass, or 0 when it breaks a test that passed before the fix and still passes with the real one. Each case
+weighs the same.
 
-## A pass
+A run that hits its budget or time cap is scored on the tree it left. A run lost to a usage limit, a login or a crash of
+the harness is no result: it is run again.
 
-Every hidden guarding test passes on the run's tree, and no test that passed before the bug fix, and still passes with
-the real fix, fails. A run that hits its budget or time cap is scored on the tree it left. A run lost to a usage limit,
-a login or a crash of the harness is no result: it is run again.
+## The verdict, on the held-out cases
 
-## Worse (any one loses, whatever it saves), on the held-out cases
+The gap in quality between `orig-a` and `orig-b` is the noise. Checked in this order:
 
-1. Fewer passes than the lower of the two original sets.
-2. More runs that broke an existing test than the higher of the two original sets.
-3. The blind judge's mean is below the lower original set by more than the gap between the two sets, or by more than
-   0.5 of 10 when that gap is smaller.
+1. **Worse**, whatever it saves, if any one holds: its quality is below both original sets by more than the noise; more
+   of its runs broke an old test than in either original set; the blind judge's mean is below the lower original set by
+   more than the gap between the two sets, or by more than 0.5 of 10 when that gap is smaller.
+2. **Better**, even when it costs more, if its quality is above both original sets by more than the noise and a
+   permutation test (runs shuffled between versions inside each case, against both original sets together) gives p of
+   0.05 or less. The report says how much more it costs a run and a week.
+3. **As good and cheaper**, if its quality is no lower than the lower original set's and its mean cost is below both sets
+   with p of 0.05 or less. Calls and minutes are reported and never decide.
+4. **Can't tell**, otherwise. The report gives the smallest rise in quality this many runs would have called better 8
+   times in 10, so "can't tell" has a size.
 
-## Better, on the held-out cases
+A judge that prefers a version makes it neither better nor as good. The looped copy counts as adding something over the
+one-shot copy by the same two tests as in rule 2: beyond the noise, and p of 0.05 or less.
 
-Not worse, and its mean cost is below both original sets, and a permutation test (runs shuffled between versions
-inside each case, against both original sets together) gives p of 0.05 or less. Cost decides: it counts every call and
-every token, and the box's load can't move it. Calls and minutes are reported, never decide.
-
-## Otherwise
-
-"No difference seen", with the smallest saving this many runs could have shown. A judge that prefers a version is not
-enough by itself.
+The permutation test speaks for these cases. That the gain holds on other bugs rests on the cases being different from
+each other, which is why a new case is worth more than another run of an old one.

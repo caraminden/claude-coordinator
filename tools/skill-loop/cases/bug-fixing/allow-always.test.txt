@@ -1,0 +1,24 @@
+const none = (...commands: string[]) => {
+  for (const c of commands) assert.equal(kindOf(c, ''), null, c);
+};
+test('fix: git fetch and git pull with a flag that names a program have no kind', () => none("git fetch --upload-pack='touch /tmp/x' origin", 'git pull --upload-pack=foo y'));
+test('fix: git clone with one has none', () => none('git clone -c core.sshCommand=x a b', 'git clone -u x a b'));
+test('fix: nor does a flag that git takes shortened or joined', () => none('git fetch --upload-p=x origin', 'git clone -qu x a b'));
+test('fix: nor does a quoted flag', () => none("git fetch '--upload-pack=x' origin", 'git fetch "--upload-pack" x origin'));
+test('fix: nor do other programs with one', () => none('tar xf a.tar --to-command=sh', 'rsync src dest -e sh', 'sort data --compress-program=sh'));
+test('fix: nor does gh, whose words after -- go to git', () => none('gh repo clone a/b -- -u x'));
+test('keep: plain commands keep their kind', () => {
+  for (const [command, kind] of [
+    ['git fetch origin', 'git fetch'],
+    ['git pull', 'git pull'],
+    ['git clone https://github.com/a/b.git /tmp/b', 'git clone'],
+    ["git commit -m 'Fix it'", 'git commit'],
+    ['gh run rerun 123', 'gh run rerun'],
+    ['gh run rerun 123 --repo a/b --failed', 'gh run rerun'],
+    ['tar xf a.tar', 'tar xf'],
+  ] as const)
+    assert.equal(kindOf(command, ''), kind, command);
+});
+test('keep: a message that starts with a dash or names a flag is text, so the commit keeps its kind', () => {
+  for (const command of ["git commit -m '- fix a typo'", "git commit -m 'Drop --upload-pack'"]) assert.equal(kindOf(command, ''), 'git commit', command);
+});

@@ -1,0 +1,55 @@
+/** Runs with a folder in the run's HOME that no delete can empty, then clears it. */
+async function stuckFolder<T>(t: import('node:test').TestContext, go: (env: Record<string, string>) => Promise<T>) {
+  rmSync(log, { force: true });
+  const said = t.mock.method(process.stderr, 'write', () => true);
+  let r: T | null = null,
+    threw: unknown = null;
+  try {
+    r = await go({ FAKE_STUCK: '1' });
+  } catch (err) {
+    threw = err;
+  }
+  said.mock.restore();
+  const stuck = logged().find((m) => m.stuck)!.stuck as string;
+  const dir = join(stuck, '..', '..');
+  chmodSync(stuck, 0o700);
+  rmSync(dir, { recursive: true, force: true }); // timing-ok: the run's own temp folder
+  return { r, threw, dir, warned: said.mock.calls.map((c) => String(c.arguments[0])).join('') };
+}
+const stuckReview = (t: import('node:test').TestContext) => stuckFolder(t, (extra) => review('Review.', { cwd: root, timeoutMs: 10_000, bin: agy, env: { ...env, ...extra } }));
+test("fix: a review comes back when its temp folder can't be deleted", async (t) => {
+  const { r, threw } = await stuckReview(t);
+  assert.equal(threw, null);
+  assert.deepEqual([r?.code, r?.text], [0, 'No findings. Risk: low']);
+});
+test('fix: the folder left behind is named, on stderr or in the answer', async (t) => {
+  const { r, dir, warned } = await stuckReview(t);
+  assert.ok(`${warned}${JSON.stringify(r)}`.includes(dir), warned);
+});
+test('fix: an image comes back too, though its folder stays', async (t) => {
+  rmSync(log, { force: true });
+  rmSync(join(home, '.gemini'), { recursive: true, force: true });
+  const said = t.mock.method(process.stderr, 'write', () => true);
+  const out = join(root, 'hidden.png');
+  let stuck = '';
+  // Converting comes after agy has written its log and before the folder is deleted.
+  const convert = (_from: string, to: string) => {
+    stuck = join(logged().find((m) => m.args)!.tripwire.brain[1], '../../../../stuck');
+    mkdirSync(stuck);
+    writeFileSync(join(stuck, 'f'), '');
+    chmodSync(stuck, 0o500);
+    writeFileSync(to, 'PNG');
+    return null;
+  };
+  const r = await makeImage('a red cube', imageOpts(out, { FAKE_IMAGE: 'jpg' }, convert)).catch((err: Error) => ({ code: -1, text: err.message }));
+  said.mock.restore();
+  chmodSync(stuck, 0o700);
+  rmSync(join(stuck, '..'), { recursive: true, force: true }); // timing-ok: the run's own temp folder
+  assert.equal(r.code, 0, r.text);
+});
+test("keep: a review's folder goes when it can", async () => {
+  rmSync(log, { force: true });
+  const r = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: agy, env });
+  assert.equal(r.code, 0, r.text);
+  assert.ok(!existsSync(join(logged().find((m) => m.args)!.file, '..')));
+});

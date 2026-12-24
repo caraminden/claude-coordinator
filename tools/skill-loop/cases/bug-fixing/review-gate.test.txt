@@ -1,0 +1,30 @@
+const agy = (code: number, out = '') => ({ is_error: false, content: `Created At: 2026-12-01T21:08:36Z\nCompleted At: 2026-12-01T21:13:36Z\nCommand exited with code ${code}.\n\nCommand output:\n${out}` });
+const GEMINI = geminiModelFor('gemini-4-neon', 'high');
+const after1 = (model: string, command: string, result: object) => {
+  const t = minion();
+  turn(t.id, model);
+  call(t.id, 'Bash', { command }, result);
+  return reviewRefusal(store, t, []);
+};
+test('fix: a Gemini turn that ran citadel-gemini-review can hand off', () => {
+  assert.equal(after1(GEMINI, 'citadel-gemini-review --timeout 540 < b.md', agy(0, 'No findings.')), null);
+});
+test('fix: a Codex turn that ran citadel-codex-review can hand off, its rows stored as the runner stores them', () => {
+  assert.equal(after1(CODEX_MODELS[0][0], 'citadel-codex-review < b.md', {}), null);
+});
+test('keep: a Gemini review that exited non-zero is no review', () => {
+  assert.ok(after1(GEMINI, 'citadel-gemini-review --timeout 540 < b.md', agy(4, 'skipped to save your Gemini quota')));
+});
+test('keep: a search that only names the command is no review', () => {
+  assert.ok(after1(GEMINI, 'rg -n citadel-gemini-review kit && cat kit/skills/self-review/SKILL.md', agy(0, 'kit/x.md:1: citadel-gemini-review')));
+});
+test('keep: its --check is no review', () => {
+  assert.ok(after1(GEMINI, 'citadel-gemini-review --check', agy(0, 'ready')));
+});
+test('keep: a Claude turn running it is not reviewed by it, and its reviewer Grunt still counts', () => {
+  assert.ok(after1('claude-opus-5-5', 'citadel-gemini-review < b.md', {}));
+  const t = minion();
+  turn(t.id, 'claude-opus-5-5');
+  addReview(store, t.id);
+  assert.equal(reviewRefusal(store, t, []), null);
+});

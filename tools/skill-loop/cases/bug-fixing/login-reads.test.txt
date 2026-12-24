@@ -1,0 +1,44 @@
+const hiddenLink = (run?: RunCmd) => {
+  const { link, uid } = linkedPerson([acct(1)], ...((run ? [1, run] : []) as [number, RunCmd] | []));
+  const dir = link.configDir(uid, 1)!;
+  mkdirSync(dir, { recursive: true });
+  const tier = (t: string) => writeFileSync(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: t, organizationRateLimitTier: t } }));
+  return { link, uid, tier, size: () => link.accountList(uid)?.accounts[0].size };
+};
+test('fix: lookups while a read is running share it', async () => {
+  const { link, uid, tier, size } = hiddenLink();
+  tier('default_claude_max_5x');
+  const reads = await readsDuring(async () => {
+    for (let i = 0; i < 50; i++) link.accountList(uid);
+    await until('the first read', () => size() === 5);
+  });
+  assert.ok(reads <= 3, `${reads} reads`);
+});
+test('fix: lookups right after a read do not read again', async () => {
+  const { link, uid, tier, size } = hiddenLink();
+  tier('default_claude_max_5x');
+  await until('the first read', () => size() === 5);
+  const reads = await readsDuring(async () => {
+    for (let i = 0; i < 20; i++) {
+      link.accountList(uid);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  });
+  assert.ok(reads <= 2, `${reads} reads`);
+});
+test('keep: a sign-in through Citadel shows the new plan size at once', async (t) => {
+  const { link, uid, tier, size } = hiddenLink(async () => ({ code: 0, stdout: JSON.stringify({ loggedIn: true, email: 'new@x' }), stderr: '' }));
+  tier('default_claude_max_5x');
+  await until('the old size', () => size() === 5);
+  process.env.FAKE_PODMAN = 'link-then-code';
+  link.ensure = async () => {};
+  await link.link(uid, 1);
+  await until('the sign-in link', () => link.status(uid).state === 'waiting for code');
+  tier('default_claude_max_20x');
+  t.mock.timers.enable({ apis: ['setTimeout'] }); // code()'s one-minute give-up timer would hold this file open
+  await link.code(uid, 'abc');
+  t.mock.timers.reset();
+  size();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(size(), 20);
+});

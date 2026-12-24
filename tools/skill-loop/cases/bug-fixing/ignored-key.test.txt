@@ -1,0 +1,26 @@
+async function ignoring(patterns: string) {
+  const s = await scheme();
+  await s.machine.sync({ start: true });
+  appendFileSync(join(s.prefix + s.repo, '.git', 'info', 'exclude'), patterns);
+  s.mode.copy = true;
+  return s;
+}
+test('fix: a git-ignored .env only on the PC keeps the copy, and is named', async () => {
+  const s = await ignoring('.env\n');
+  put(join(s.there, '.env'), 'KEY=1');
+  assert.match((await s.machine.clear(false)).stays ?? '', /\.env/);
+  assert.ok(existsSync(join(s.there, '.env')));
+});
+test('fix: so does one in a folder of the repo that is not itself ignored', async () => {
+  const s = await ignoring('*.pem\n');
+  put(join(s.there, 'certs', 'server.pem'), 'a key');
+  put(join(s.there, 'certs', 'readme.txt'), 'x');
+  assert.match((await s.machine.clear(false)).stays ?? '', /server\.pem/);
+  assert.ok(existsSync(join(s.there, 'certs', 'server.pem')));
+});
+test("keep: a package's test key in an ignored node_modules does not keep the copy", async () => {
+  const s = await ignoring('node_modules/\n');
+  put(join(s.there, 'node_modules', 'pkg', 'test', 'fixture.pem'), 'not a real key');
+  assert.deepEqual(await s.machine.clear(false), {});
+  assert.ok(!existsSync(s.there));
+});

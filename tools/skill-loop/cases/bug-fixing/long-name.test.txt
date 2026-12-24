@@ -1,0 +1,28 @@
+const LONG = `${'あ'.repeat(146)}.png`; // 150 letters, 442 bytes
+test('fix: a long Japanese file name uploads and keeps its ending', async () => {
+  const f = await saveUpload(join(root, 'hidden-1'), LONG, chunks('a'));
+  assert.ok(f.name.startsWith('あああ') && f.name.endsWith('.png'), f.name);
+  assert.ok(isUploadName(f.name));
+});
+test('fix: a second file of that name uploads beside it', async () => {
+  const dir = join(root, 'hidden-2');
+  const a = await saveUpload(dir, LONG, chunks('a')),
+    b = await saveUpload(dir, LONG, chunks('b'));
+  assert.notEqual(a.name, b.name);
+  assert.ok(b.name.endsWith('.png') && isUploadName(b.name), b.name);
+});
+test('fix: a long folder name is cut to what a disk takes too', () => {
+  const [name] = uploadFolder('あ'.repeat(140));
+  assert.ok(Buffer.byteLength(name) <= 255, String(Buffer.byteLength(name)));
+});
+test('fix: a cut never splits a letter in two', () => {
+  const name = safeFileName(`${'𠀀'.repeat(149)}.png`);
+  assert.ok(Buffer.byteLength(name) <= 255 && !name.includes('\ufffd') && /^𠀀+\.png$/u.test(name), name);
+});
+test('keep: a folder name that fits on the disk is not changed', () => {
+  const folder = 'あ'.repeat(81); // 243 bytes
+  assert.deepEqual(uploadFolder(folder), [folder]);
+});
+test('keep: a long English name is cut where it was', () => {
+  assert.equal(safeFileName(`${'a'.repeat(300)}.png`), `${'a'.repeat(146)}.png`);
+});

@@ -1,0 +1,22 @@
+const asker = { id: 1, project_id: 1 };
+test('fix: perigeeLack reads no lend for a minion that does not need windows', () => {
+  const no = fakeNeeds(['cargo', 'citadel-test-vm'], { cargo: { ok: false, at: 1 }, 'citadel-test-vm': { ok: true, at: 1 } });
+  assert.ok(perigeeLack(no.n, asker, () => 1));
+  assert.equal(no.calls.windows, 0);
+});
+test('fix: metWhere, which has the same read, does not either', () => {
+  const no = fakeNeeds(['cargo'], { cargo: { ok: true, at: 1 } });
+  metWhere(no.n, asker, 1, []);
+  assert.equal(no.calls.windows, 0);
+});
+test('keep: a minion that needs windows is still answered from the lend', () => {
+  const yes = fakeNeeds(['windows'], {});
+  assert.equal(
+    perigeeLack(yes.n, asker, () => 1),
+    null,
+  );
+  assert.ok(yes.calls.windows >= 1);
+  const before = yes.calls.windows;
+  metWhere(yes.n, asker, 1, []);
+  assert.ok(yes.calls.windows > before);
+});

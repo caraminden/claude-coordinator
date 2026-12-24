@@ -1,0 +1,12 @@
+const refused = (...commands: string[]) => {
+  for (const c of commands) assert.notEqual(bashWrites(c), null, c);
+};
+const allowed = (...commands: string[]) => {
+  for (const c of commands) assert.equal(bashWrites(c), null, c);
+};
+test('fix: gh api with the method joined behind -i is refused', () => refused('gh api -iXDELETE repos/o/r', 'gh api -iXPOST repos/o/r/issues'));
+test('fix: gh api with a field joined behind -i is refused, as a string or typed', () => refused('gh api -ifa=b repos/o/r', 'gh api -iFa=b repos/o/r'));
+test("fix: a flag the shell's brace expansion makes is refused", () => refused('gh api {-XDELETE,repos/o/r}', 'find . {-delete,-print}'));
+test("fix: a flag spelled in $'…' quoting is refused", () => refused("gh api $'\\x2dXDELETE' repos/o/r"));
+test('keep: reads through gh api still run', () => allowed('gh api repos/o/r/pulls', 'gh api -i repos/o/r', 'gh api -i repos/o/r -q.fullName', "gh api repos/o/r --jq '{a:.a,b:.b}'"));
+test('keep: braces that are no brace expansion still run', () => allowed('git log HEAD@{1}..HEAD --format="{%h,%s}"', 'git diff stash@{1}..stash@{0}', 'git diff ${A}..${B}', "grep 'a$' x"));

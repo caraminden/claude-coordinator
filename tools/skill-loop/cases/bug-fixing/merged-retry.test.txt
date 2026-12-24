@@ -1,0 +1,26 @@
+const nextAfter = (text: string | null, before = false) => {
+  const w = world();
+  const m = w.minion('Hidden');
+  if (text && before) w.store.addEvent(m.id, 'note', { text });
+  recordFailure(w.store, m.id, TESTS_RED, 1, before ? Date.now() + 60_000 : Date.now() - 60_000);
+  if (text && !before) w.store.addEvent(m.id, 'note', { text });
+  const tv = w.view();
+  attachFailures([tv], { store: w.store, landing: () => false, running: () => false });
+  return String(tv.recent.find((r) => r.changes[0].ticketId === m.id)?.failure?.next?.kind);
+};
+const LEFT = ['idle', 'fixing'];
+test("fix: a failed try followed by a merge into the minion's Plot is not left stuck", () => {
+  assert.ok(!LEFT.includes(nextAfter('Merged into build/12: Opt-in test box. Risk low: x. Merged into build/12, not live until the build ships.')));
+});
+test('fix: nor is one followed by a ship to main that is still waiting for its restart', () => {
+  assert.ok(!LEFT.includes(nextAfter('Shipped abc123 "x": y. Risk low: z. Waiting for the restart.')));
+});
+test('keep: a failed try with nothing after it is stuck', () => {
+  assert.equal(nextAfter(null), 'idle');
+});
+test('keep: so is one whose only ship came before the failure', () => {
+  assert.equal(nextAfter('Shipped abc123 "x": y. Risk low: z. Live now.', true), 'idle');
+});
+test('keep: so is one whose later ship never reached origin', () => {
+  assert.equal(nextAfter('Shipped abc123 "x": y. Risk low: z. Shipped locally, not pushed to origin: the push failed.'), 'idle');
+});

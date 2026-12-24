@@ -29,8 +29,9 @@ count rises. Write the right-hand column instead.
   `execFileSync`: that freezes the test. `test/one-until.test.ts` fails on it (`test/sync-spawn.ts`; `// sync-ok: <why>`).
 - A test that writes chat events writes what the server stores, not the full stream line: run them through `slimEvent` (`src/stream-events.ts`), which drops an assistant row's `message.model` and keeps only `type`, `subtype`, `session_id`, `model` and `cwd` of an init row. Gate tests on the full shape passed while production never had it (ship lessons, Dec 21: #2607, #2691).
 - In a file whose tests share one server, find your turn by its own words, not by a count of all turns (`turnsRun()`): a neighbour
-  that timed out leaves a minion whose turn runs later and gets counted as yours. Three of #2941's follow-up commits fixed that in its new tests.
-  A neighbour that fails as often on main isn't yours: measure both versions once, write the rate down, and go on.
+  that timed out leaves a minion whose turn runs later and gets counted as yours. Two of #2941's new tests went red that way.
+  A neighbour that fails as often on main isn't yours: measure both versions once, put the rate in the hand-off's
+  "Not fixed" (the weekly ship lessons run reads it), and go on.
 - After a `git mv` of a test file the baseline (keyed by name) needs the same regenerate.
 
 ## What a test file leaves behind (#1763)

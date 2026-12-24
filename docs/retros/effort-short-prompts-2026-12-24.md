@@ -18,8 +18,8 @@ one text cut (#2955). Times are Pacific, Dec 23 to 24.
 1. **"A check holds this" was accepted after reading the check, not after seeing it refuse (ledger repeat: "Briefs state a guess…").**
    #2938 promised about 8,000 characters of cuts. #2955 could make 5,218[^cut].
    - It opened each check, as its handoff asked. That caught the `--affected` rows: since #1928 it only names the mapped tests.
-   - It still cut rules that checks hold only in part, and its reviewer had three of them put back or reworded: force-pushing someone
-     else's branch, two rules that no hook holds on Codex turns, and an exception in the pipeline lane[^review].
+   - It still cut rules that checks hold only in part, and three review findings had four of them put back or reworded: force-pushing
+     someone else's branch, two rules that no hook holds on Codex turns, and an exception in the pipeline lane[^review].
    - The Trans Agenda's version of the same handoff asks that each check "still fails on a scratch break". That is the better test.
    - **Fix:** `handoffs/handoff-citadel-cut-text-scratch-break.md`, for the kit's writing skill.
 2. **#2955 twice recommended saving text that is also written elsewhere.** Both cards named the other copy, and both said "save
@@ -27,7 +27,7 @@ one text cut (#2955). Times are Pacific, Dec 23 to 24.
    - **Fix:** the same handoff: when the card names a copy, remove the copy first.
 3. **#2941 took 69 minutes; the other five fixes took 7 to 30.** About 22 of them went on a test in `test/usage-limit.test.ts` that times out
    under load[^flake].
-   - By 00:27 it had shown that main fails the same way. It measured again from 00:47, because its own new tests kept going red.
+   - By 00:27 it had shown that main fails the same way. It measured again from 00:47, because two of its new tests had gone red.
    - Those reds had one cause: the tests counted every turn on a shared server, including a late one left by the test that timed out.
    - **Fix (shipped here):** a rule in `.claude/rules/tests.md`.
    - The timeout itself has no fix yet. It has not failed CI since Nov 24[^ci], so I left it for the weekly ship lessons run, which reads
@@ -43,7 +43,7 @@ one text cut (#2955). Times are Pacific, Dec 23 to 24.
   so a code change isn't worth it yet.
 - **#2937 reported a cost of about $27; the recorded cost is $15.31**[^t]. The wrong figure is in its report and in the brief sent
   to other schemes. It was labelled an estimate there, and nothing was decided on it that I could find.
-- **#2943 waited 99 minutes for #2939.** That order was right: both change `public/machine-connect.js`.
+- **#2943 waited about 100 minutes for #2939.** That order was right: both change `public/machine-connect.js`.
 
 ## Spec gaps
 

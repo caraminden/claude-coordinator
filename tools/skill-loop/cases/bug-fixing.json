@@ -2,7 +2,7 @@
   "skill": "bug-fixing",
   "model": "claude-sonnet-5-6",
   "effort": "medium",
-  "why": "The Taskmaster's model table gives a bug minion Sonnet 5.6 at medium effort (public/model-table.js).",
+  "why": "The Taskmaster's model table gives a bug minion Sonnet 5.6 at medium effort (public/model-table.js). Until 2027-01-04 a trial starts two in three small known fixes on Opus 5.6 low (ADR 0052).",
   "prompt": "This is a bug: open the `citadel:bug-fixing` skill before you touch any code.\n\n{report}\n\nYou are in a clone of the repo, on branch `fix`; `main` is the code as it runs today. Nothing ships from here: no push, no pull request, no hand-off and no self-review pass, and nobody can answer a question. Run test files with `node --test test/<name>.test.ts`, never the whole suite. Commit the fix on `fix`, then end with the skill's report.\n",
   "cases": [
     {

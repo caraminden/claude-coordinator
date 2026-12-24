@@ -34,6 +34,11 @@ except from a `citadel-job`, which prints `Not booked`: book that yourself with 
 3. **Room**: run the unchanged skill once per case (`--version screen=<kit> --runs 1`). A skill that passes everything
    has nothing to gain here, so swap in harder bugs until a good part fail, and keep a few easy ones to catch a
    rewrite that breaks what worked.
+   Then run `orig-a` and `orig-b` alone and read the last line of `report --orig orig-a,orig-b`: the smallest gain the set
+   can show, beside all there is to win. When the first is most of the second, add cases with room before paying for a
+   rewrite's runs. The pilot didn't: only 5 of its 12 held-out cases had room, so it could show a gain of 6.5 points where
+   7.2 were left, and ended in "can't tell". By its spread, 12 cases with room at 3 runs show about 13 points of about 18,
+   and 20 cases about 9. Few cases can only tell a big gain.
 4. **Rules**: `RULES.md` holds the versions, the verdict and its limits. Commit any change to it before a rewrite
    exists.
 5. **Rewrite** a copy of the kit folder (`cp -r kit "$TMPDIR/kit-looped"`), from `waste` and the training runs only.
@@ -41,6 +46,8 @@ except from a `citadel-job`, which prints `Not booked`: book that yourself with 
    gave a training case's answer away. The kit itself changes only when a person ships the winner.
 6. **Report**: `report` prints the tables, the verdict, and the smallest gain this many cases and runs could have
    shown. Read that line before calling a "can't tell" a no.
+   Two sets of the unchanged skill would call a third one "better" under 1 time in 100, and "worse" about 1 in 5: "worse" asks no
+   p, so read it as "not shown to be as good". Either way the original stays.
 
 ## A skill that doesn't fix bugs
 

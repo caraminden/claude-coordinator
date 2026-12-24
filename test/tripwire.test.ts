@@ -1775,7 +1775,8 @@ test('git over several folders, or a work tree named on the side: every one it c
     const v = tripwire({ tool_name: 'Bash', tool_input: { command }, cwd }, c, saves as Parameters<typeof tripwire>[2]);
     return v ? `refused: ${v.reason}` : saves.length ? saves.map((s) => s.dir).join(' ') : 'passes';
   };
-  const loops = (sub: string, a: string, b: string) => [`git -C $d ${sub}`, `git -C ${turnTmp} -C $d ${sub}`, `cd $d && git ${sub}`, `(cd $d; git ${sub})`, `cd $d; (cd src); git ${sub}`, `cd $d/src; cd ..; git ${sub}`, `bash -c "cd $d && git ${sub}"`].map((body) => `for d in ${a} ${b}; do ${body}; done`);
+  const loops = (sub: string, a: string, b: string) =>
+    [`git -C $d ${sub}`, `git -C ${turnTmp} -C $d ${sub}`, `cd $d && git ${sub}`, `(cd $d; git ${sub})`, `cd $d; (cd src); git ${sub}`, `cd $d/src; cd ..; git ${sub}`, `bash -c "cd $d && git ${sub}"`, `eval git -C $d ${sub}`].map((body) => `for d in ${a} ${b}; do ${body}; done`);
   try {
     mkdirSync(join(wt, 'src'), { recursive: true });
     mkdirSync(turnTmp, { recursive: true });
@@ -1792,6 +1793,11 @@ test('git over several folders, or a work tree named on the side: every one it c
       for (const cmd of loops(sub, x, wt)) assert.match(at(cmd), /^refused: Commit first/, cmd);
       for (const cmd of loops(sub, x, y)) assert.equal(at(cmd), 'passes', cmd);
     }
+    // A pattern reaches every folder it matches on disk.
+    for (const body of ['git -C $d reset --hard', 'cd $d && git switch main']) {
+      assert.match(at(`for d in ${tmp}/projects/2/t*/[9x]; do ${body}; done`), /^refused: Commit first/, body);
+      assert.equal(at(`for d in ${turnTmp}/*; do ${body}; done`), 'passes', body);
+    }
     // The live checkout second in the loop is refused, whatever writes there.
     for (const body of ['git -C $d commit -am x', 'cd $d; git commit -am x', 'cd $d; rm -rf src']) assert.match(at(`for d in ${x} ${c.checkout}; do ${body}; done`), /^refused: .*live checkout/, body);
     // After a cd it lost track of, a folder named in full is judged, and a push to main still on its words alone.
@@ -1807,7 +1813,6 @@ test('git over several folders, or a work tree named on the side: every one it c
       `git -C ${x} --work-tree=${to} ${sub}`,
       `git -C ${x} --work-tree ${to} ${sub}`,
       `git --work-tree=${to} -C ${x} ${sub}`,
-      `git -C ${x} -c core.worktree=${to} ${sub}`,
       `GIT_WORK_TREE=${to} git -C ${x} ${sub}`,
       `env GIT_WORK_TREE=${to} git -C ${x} ${sub}`,
       `export GIT_WORK_TREE=${to}; git -C ${x} ${sub}`,

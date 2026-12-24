@@ -26,7 +26,7 @@
 //
 // Run as a hook: node tripwire.ts '<config json>' < hook input; exits 2 with the reason on stderr, or
 // prints a PreToolUse "ask" decision for the approval card.
-import { existsSync, opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, globSync, opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hard, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
@@ -939,10 +939,12 @@ export function pathsOf(word: Word, st: State, cfg: TripwireConfig): string[] {
 /** Every folder the command may be in, as far as they are known. */
 const cwds = (st: State) => [st.cwd, ...(st.others ?? [])].filter((d) => d !== null);
 
-/** Each folder a `cd` or `git -C` to this word may lead to from any of `from`: null for one it can't read, or past the 64 values expand() keeps. */
+/** Each folder a `cd` or `git -C` to this word may lead to from any of `from`, a pattern's matches on disk too: null for one it can't read, or past the 64 it follows. */
 function foldersOf(word: Word | undefined, from: (string | null)[], st: State, cfg: TripwireConfig): (string | null)[] {
   const to = word ? expand(word, st, cfg) : [];
-  const all = [...new Set(from.flatMap((cwd) => to.map((w) => pathsOf(w, { ...st, cwd, others: [] }, cfg)[0] ?? null)))];
+  const paths = from.flatMap((cwd) => to.map((w) => pathsOf(w, { ...st, cwd, others: [] }, cfg)[0] ?? null));
+  // Outside globstar, bash reads ** as *; read as ** it would walk the whole tree.
+  const all = [...new Set(paths.flatMap((p) => (p && /[*?[]/.test(p) ? [p, ...globSync(p.replace(/\*+/g, '*'))] : [p])))];
   return !all.length || all.length >= 64 ? [...all.slice(0, 64), null] : all;
 }
 
@@ -1256,7 +1258,7 @@ function sqlShown(args: Word[]): boolean {
 
 function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<string, string[] | undefined>): Verdict | null {
   let dirs = [st.cwd, ...(st.others ?? [])];
-  // A git folder or work tree named on the side, by option, config or variable: git writes there, not where -C leads (#2919).
+  // A git folder or work tree named on the side, by option or variable: git writes there, not where -C leads (#2919).
   const named = (name: string): Word[] => {
     if (!assigned.has(name) && !st.vars.has(name) && valueOf(name, st, cfg) === undefined) return [];
     const vals = assigned.has(name) ? assigned.get(name) : valueOf(name, st, cfg);
@@ -1272,10 +1274,7 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<s
     // After a cd it lost track of, both count: the folder named, and the words alone, as before.
     if (t === '-C') dirs = [...foldersOf(args[++j], dirs, st, cfg), ...dirs.filter((d) => d === null)];
     else if (side) (side[1] === 'git-dir' ? gitDirs : trees).push(side[2] ? args[j] : (args[++j] ?? { text: '', unknown: true }));
-    else if (t === '-c') {
-      const w = args[++j];
-      if (/^core\.worktree=/i.test(w?.text ?? '')) trees.push({ ...w, text: w.text.slice(14), tmpl: w.tmpl?.slice(14) });
-    } else if (t === '--namespace') j++;
+    else if (t === '-c' || t === '--namespace') j++;
     else if (!t.startsWith('-')) break;
   }
   const at = (ws: Word[]) => (ws.length ? ws.flatMap((w) => foldersOf(w, dirs, st, cfg)) : dirs);
@@ -1469,7 +1468,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
     if (script) {
       // What the inner shell gets: the words with the variables we know filled in, the rest left for it to expand.
       const text = (w: Word) => (w.unknown ? w.tmpl!.replace(/\0([A-Za-z_]\w*)\0/g, '${$1}').replace(/\0\0/g, '${__unknown}') : w.text);
-      const scripts = script.length === 1 ? expand(script[0], st, cfg).map(text) : [script.map((w) => text(expand(w, st, cfg)[0])).join(' ')];
+      const scripts = script.reduce((all, w) => all.flatMap((s) => expand(w, st, cfg).map((x) => `${s}${text(x)} `)).slice(0, 64), ['']);
       for (const inner of scripts) {
         // `DATA_DIR=… PORT=… bash -c '…'`: the shell starts with the variables set before it (#468 S01-11).
         // Its $1…$9 are its own words, not those of a function it sits in.

@@ -86,7 +86,7 @@ export function sideTreeReason(sub: string, args: Word[], sides: (string | null)
   const bad = sides.find((d) => !d || !scratch(d));
   if (bad === undefined) return null;
   return hard(
-    `\`git ${sub}\` with its work tree or git folder named on the side (--work-tree, --git-dir, GIT_WORK_TREE, GIT_DIR or core.worktree) is blocked: ${bad ?? "one the tripwire can't read"} is not an existing folder under your $TMPDIR, so uncommitted work there could go unsaved. Run it as \`git -C <the worktree> ${sub} …\`, which is checked and saved first; to write a commit's files elsewhere, use \`git archive <ref> <paths> | tar -x -C <folder>\`.`,
+    `\`git ${sub}\` with its work tree or git folder named on the side (--work-tree, --git-dir, GIT_WORK_TREE or GIT_DIR) is blocked: ${bad ?? "one the tripwire can't read"} is not an existing folder under your $TMPDIR, and the tripwire doesn't check work there for uncommitted changes. Run it as \`git -C <the worktree> ${sub} …\`, which is checked and saved first; to write a commit's files elsewhere, use \`git archive <ref> <paths> | tar -x -C <folder>\`.`,
   );
 }
 

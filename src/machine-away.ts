@@ -46,6 +46,10 @@ const key = (machineId: number) => `machine-copies:${machineId}`;
 /** The machines being removed: they keep their row until their agent has deleted every copy there. */
 const REMOVING = 'machines-removing';
 
+/** Copies cleared before GRACE_MS go this many at a time, each given this long before the next ones pass it. */
+const EARLY = 3;
+const STUCK_MS = 10 * 60_000;
+
 export interface CopiesDeps {
   store: Pick<Store, 'getSetting' | 'setSetting' | 'deleteSetting' | 'getTicket'>;
   /** A line in the minion's chat. */
@@ -57,6 +61,8 @@ export interface CopiesDeps {
 
 export class MachineCopies {
   private d: CopiesDeps;
+  /** When each copy was first asked for early, by machine and folder. */
+  private early = new Map<string, number>();
   constructor(d: CopiesDeps) {
     this.d = d;
   }
@@ -116,25 +122,33 @@ export class MachineCopies {
   }
 
   /**
-   * The copies the agent is to clear now, the longest closed first: a closed minion's once GRACE_MS old, or at once where disk
-   * is short (its worktree here still waits), or every one of a machine being removed.
+   * The copies the agent is to clear now: a closed minion's once GRACE_MS old, or every one of a machine being removed. Where
+   * disk is short, the longest closed of the younger ones too, EARLY at a time (its worktree here still waits).
    */
   clears(machineId: number, held: Set<string>): Clear[] {
     const all = this.removing(machineId);
     const now = this.d.now();
-    const grace = this.d.tight?.(machineId) ? 0 : GRACE_MS;
-    const closedAt = (c: Copy) => this.d.store.getTicket(c.ticket)?.closed_at ?? Infinity;
-    const copies = Object.entries(this.all(machineId)).map(([dir, c]) => ({ dir, c, at: closedAt(c) }));
-    copies.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
-    return copies.flatMap(({ dir, c }): Clear[] => {
+    const tight = this.d.tight?.(machineId) ?? false;
+    const early: { closed: number; clear: Clear }[] = [];
+    const due = Object.entries(this.all(machineId)).flatMap(([dir, c]): Clear[] => {
       // A turn the agent still runs there is cleared after it (a removal waits for it, a stop ends it).
       if (held.has(dir)) return [];
       if (c.away) return [{ ...this.clear(dir, c, all), mode: 'rescue' }];
       if (c.stays && !all) return [];
       const t = this.d.store.getTicket(c.ticket);
-      if (!all && !(t?.status === 'closed' && now - (t.closed_at ?? now) >= grace)) return [];
-      return [this.clear(dir, c, all)];
+      const closed = t?.closed_at ?? now;
+      if (all || (t?.status === 'closed' && now - closed >= GRACE_MS)) return [this.clear(dir, c, all)];
+      if (tight && t?.status === 'closed') early.push({ closed, clear: this.clear(dir, c, all) });
+      return [];
     });
+    if (!early.length) return due;
+    // The agent starts every clear it is told of at once, beside its turns. One it hasn't managed in STUCK_MS lets the others by.
+    const asked = (dir: string) => this.early.get(`${machineId}:${dir}`);
+    const stuck = (e: { clear: Clear }) => Number(now - (asked(e.clear.dir) ?? now) >= STUCK_MS);
+    early.sort((x, y) => stuck(x) - stuck(y) || x.closed - y.closed);
+    const first = early.slice(0, EARLY).map((e) => e.clear);
+    for (const c of first) if (asked(c.dir) === undefined) this.early.set(`${machineId}:${c.dir}`, now);
+    return [...due, ...first];
   }
 
   private clear(dir: string, c: Copy, all: boolean): Clear {
@@ -147,6 +161,7 @@ export class MachineCopies {
     const c = copies[dir];
     if (!c) return;
     if (c.away) return this.rescued(machineId, dir, null);
+    this.early.delete(`${machineId}:${dir}`);
     if (!stays) delete copies[dir];
     else if (c.stays !== stays) {
       c.stays = stays;

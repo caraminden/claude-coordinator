@@ -188,6 +188,18 @@ test("a machine short of space gives up closed minions' copies at once, oldest f
   assert.deepEqual(dirs(3), []);
 });
 
+test('short of space, copies go three at a time, and one that will not go lets the others by (#2924)', () => {
+  const { copies, later } = copiesOf(Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, { status: 'closed', closed_at: 999_000 + n }])), () => true);
+  for (const t of [1, 2, 3, 4, 5]) copies.placed(3, `/t/${t}`, { id: 3, name: 'box', ...launch(t) } as never);
+  const dirs = () => copies.clears(3, new Set()).map((c) => c.dir);
+  assert.deepEqual(dirs(), ['/t/1', '/t/2', '/t/3']);
+  assert.deepEqual(dirs(), ['/t/1', '/t/2', '/t/3'], 'no more until one is done');
+  copies.cleared(3, '/t/2', null);
+  assert.deepEqual(dirs(), ['/t/1', '/t/3', '/t/4']);
+  later(11 * 60_000);
+  assert.deepEqual(dirs(), ['/t/5', '/t/1', '/t/3']);
+});
+
 test("a closed minion's copy is cleared once it is 3 days closed; one with what can't come home stays, and says why", () => {
   const { copies, notes, later } = copiesOf({ 6: { status: 'closed', closed_at: 1_000_000 }, 7: { status: 'open' } });
   copies.placed(3, '/t/c', { id: 3, name: 'box-3', ...launch(6) });

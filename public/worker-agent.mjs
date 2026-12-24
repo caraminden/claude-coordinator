@@ -25,8 +25,12 @@ const CACHES_MS = 6 * 60 * 60_000;
 const BUILD_IMAGE = /^ghcr\.io\/caraminden\/citadel-build-[a-z0-9-]+@/;
 const BUILD_CACHES = ['citadel-gradle', 'citadel-cargo', 'citadel-npm'];
 const HOME_VOLUME = 'citadel-worker-home';
-/** The package tools' folders in the turns' home, beside the sign-ins, which are never touched. */
-const HOME_CACHES = ['.npm', '.gradle', '.cargo'];
+/** The package tools' folders in the turns' home and the cache in each, beside settings and sign-ins, which are never touched. */
+const HOME_CACHES = [
+  ['.npm', '_cacache'],
+  ['.gradle', 'caches'],
+  ['.cargo', 'registry'],
+];
 /** Podman's files for this user. */
 const CONTAINERS = join(homedir(), '.local/share/containers');
 const SIGN_IN_MS = 10_000;
@@ -133,7 +137,7 @@ export function hostMounts(folders, mounted) {
 /** What `du` is asked, each part before the folder it is in: du counts a file once, under the first that has it. @param {string} root @param {string} containers */
 const diskFolders = (root, containers) => {
   const vols = join(containers, 'storage/volumes');
-  return [join(root, 'fs'), ...BUILD_CACHES.map((v) => join(vols, v, '_data')), ...HOME_CACHES.map((d) => join(vols, HOME_VOLUME, '_data', d)), vols, containers, root];
+  return [join(root, 'fs'), ...BUILD_CACHES.map((v) => join(vols, v, '_data')), ...HOME_CACHES.map(([d]) => join(vols, HOME_VOLUME, '_data', d)), vols, containers, root];
 };
 
 /**
@@ -406,10 +410,10 @@ export class WorkerAgent {
     // Inside podman's user namespace: an image's files belong to ids only that can read.
     const du = await this.exec('nice', ['-n', '19', this.cfg.podman, 'unshare', 'du', '-skxc', ...diskFolders(this.cfg.root, CONTAINERS)], 10 * 60_000);
     const got = diskParts(du.out, this.cfg.root, CONTAINERS);
-    if (got) {
-      this.disk = got.total;
-      this.parts = got.parts;
-    }
+    // No new number: nothing is thrown away on the last one.
+    if (!got) return this.fit();
+    this.disk = got.total;
+    this.parts = got.parts;
     this.fit();
     if (this.full()) this.quiet(`Disk cap reached (${this.disk} of ${this.held().disk_gb} GB): no turn starts here.`);
     this.shortFor = this.tight() ? this.shortFor + 1 : 0;
@@ -432,13 +436,22 @@ export class WorkerAgent {
     this.fit();
     try {
       const { podman } = this.cfg;
+      /** @type {string[]} */
+      const kept = [];
       // podman refuses to remove a volume a container has, so a build's cache is never taken from under it.
-      for (const v of BUILD_CACHES) if (!(await this.exec(podman, ['volume', 'rm', v])).code) await this.exec(podman, ['volume', 'create', v]);
+      for (const v of BUILD_CACHES) {
+        const gone = await this.exec(podman, ['volume', 'rm', v]);
+        const made = gone.code ? gone : await this.exec(podman, ['volume', 'create', v]);
+        if (made.code) kept.push(`${v}: ${(made.err || made.out).trim().slice(-120)}`);
+      }
       const at = await this.exec(podman, ['volume', 'inspect', '--format', '{{.Mountpoint}}', HOME_VOLUME]);
       const home = at.out.trim();
-      // find, which follows no link, rather than rm on a path a turn could have made one in.
-      if (!at.code && isAbsolute(home)) await this.exec(podman, ['unshare', 'find', ...HOME_CACHES.map((d) => join(home, d)), '-maxdepth', '1', '(', '-name', '_cacache', '-o', '-name', 'caches', '-o', '-name', 'registry', ')', '-exec', 'rm', '-rf', '{}', '+'], 10 * 60_000);
-      this.log('Short of disk: cleared the package caches (gradle, cargo, npm).');
+      if (!at.code && isAbsolute(home)) {
+        // find, which follows no link, rather than rm on a path a turn could have made one in. A folder not there is no failure.
+        const names = HOME_CACHES.flatMap(([d, cache], i) => [...(i ? ['-o'] : []), '-path', join(home, d, cache)]);
+        await this.exec(podman, ['unshare', 'find', ...HOME_CACHES.map(([d]) => join(home, d)), '-maxdepth', '1', '(', ...names, ')', '-exec', 'rm', '-rf', '{}', '+'], 10 * 60_000);
+      } else kept.push(`${HOME_VOLUME}: ${at.err.trim().slice(-120)}`);
+      this.log(`Short of disk: cleared the package caches${kept.length ? `, but not ${kept.join('; ')}` : ''}.`);
     } finally {
       this.clearing = false;
       this.fit();

@@ -2,9 +2,9 @@
 // clock of the test's, then the real program (public/worker-agent.mjs) against the real server, with a stand-in podman
 // that runs the "container's" commands here. Real podman, WSL and Windows are not in it.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFile, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { diskParts, agentConfig, interopOff, WorkerAgent } from '../public/worker-agent.mjs';
 import { Worker } from '../public/machine-worker.mjs';
@@ -150,7 +150,7 @@ test("what fills a worker's disk and whether it is short reach the row and the n
 /** An agent on a stand-in worker and podman, 90% full: what it asked podman for. */
 function tidying(o: { kb?: number; images?: object[]; busyVolume?: string } = {}) {
   const asked: string[] = [];
-  const st = { kb: (o.kb ?? 54) * 1_048_576 };
+  const st = { kb: (o.kb ?? 54) * 1_048_576, duFails: false, home: '/vol/home' };
   class FakeWorker {
     cfg: Record<string, unknown>;
     turns = new Map();
@@ -166,11 +166,13 @@ function tidying(o: { kb?: number; images?: object[]; busyVolume?: string } = {}
     const line = all.join(' ');
     asked.push(line);
     const said = (out: string, code = 0) => ({ code, out, err: '' });
-    if (line.startsWith('unshare du')) return said(`${st.kb}\ttotal\n`);
+    if (line.startsWith('unshare du')) return st.duFails ? said('', 1) : said(`${st.kb}\ttotal\n`);
     if (line === 'images --format json') return said(JSON.stringify(o.images ?? []));
     if (line.startsWith('images --format')) return said('localhost/citadel-worker:aaaaaa-1\nlocalhost/citadel-worker:bbbbbb-2\ndocker.io/me/mine:1\n');
     if (line === `volume rm ${o.busyVolume}`) return said('', 2);
-    if (line.startsWith('volume inspect')) return said('/vol/home\n');
+    if (line.startsWith('volume inspect')) return said(`${st.home}\n`);
+    // The real find, on the test's own folder.
+    if (line.startsWith('unshare find') && st.home !== '/vol/home') spawnSync('find', all.slice(2));
     return said('');
   };
   const agent = new WorkerAgent({ config: { root: '/w', ...CAPS }, appUrl: 'http://x', token: 't', Worker: FakeWorker as never, run, exit: () => {} });
@@ -212,6 +214,46 @@ test('near its disk cap a worker drops old images first, and package caches only
     removes(await look()).filter((l) => l.startsWith('volume')),
     [],
     'not thrown away again at every look',
+  );
+});
+
+test("in the worker's home only the three package caches go: settings, sign-ins and what a link points at stay (#2924)", async () => {
+  const dir = join(scratch.dir, 'worker-home');
+  const home = join(dir, 'home');
+  const put = (f: string) => (mkdirSync(dirname(f), { recursive: true }), writeFileSync(f, 'x'));
+  const stay = ['.npm/_logs/a', '.gradle/registry/a', '.gradle/gradle.properties', '.cargo/credentials.toml', '.cargo/caches/a', '.claude/.credentials.json', '.config/gh/hosts.yml', 'caches/a'];
+  const go = ['.npm/_cacache/a', '.gradle/caches/a', '.cargo/registry/a'];
+  for (const f of [...stay, ...go]) put(join(home, f));
+  const { look, st } = tidying();
+  st.home = home;
+  await look();
+  await look();
+  assert.deepEqual(
+    stay.filter((f) => !existsSync(join(home, f))),
+    [],
+  );
+  assert.deepEqual(
+    go.filter((f) => existsSync(join(home, f))),
+    [],
+  );
+
+  put(join(dir, 'elsewhere/caches/a'));
+  renameSync(join(home, '.gradle'), join(dir, 'gradle-before'));
+  symlinkSync(join(dir, 'elsewhere'), join(home, '.gradle'));
+  const again = tidying();
+  again.st.home = home;
+  await again.look();
+  await again.look();
+  assert.ok(existsSync(join(dir, 'elsewhere/caches/a')));
+});
+
+test('a look that could not measure the disk throws nothing away (#2924)', async () => {
+  const { look, st } = tidying();
+  await look();
+  st.duFails = true;
+  assert.deepEqual(
+    (await look()).filter((l) => /^(rmi|volume|unshare find)/.test(l)),
+    [],
   );
 });
 

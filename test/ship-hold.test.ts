@@ -333,7 +333,7 @@ test('the kinds Cara named always ask, one with no kind asks, and here a listed 
   assert.match((await why('other'))!, /no passing test run on main/);
 });
 
-/** A minion's branch off a main holding these files, in a scheme with a green on record. `own`: this server runs its code. */
+/** A minion's branch off a main holding these files, in a scheme with a green on record whose code this server runs; `why` takes another scheme's `ShipHolds`. */
 function branched(files: Record<string, string>) {
   const s = holds(true);
   const cwd = join(root, `branch-${dbs}`);

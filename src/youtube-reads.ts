@@ -90,7 +90,7 @@ export class YouTubeReads {
       }
     }
     const pcs = this.pcs(projectId);
-    if (!pcs.length) throw new Error(`${why}, and no PC lent to this scheme is online to read it`);
+    if (!pcs.length) throw new Error(`${why}, and no PC lent to everyone in this scheme is online to read it`);
     for (const pc of pcs) {
       // Asked again: the PC before it may have taken half a minute.
       if (!this.lends(pc, projectId)) continue;

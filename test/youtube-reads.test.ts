@@ -58,7 +58,7 @@ function world(t: TestContext, get: typeof fetch) {
 test('refused here, the video is read through a PC lent to that scheme, and every scheme then reuses the copy', async (t) => {
   const { reads, lent, other, pc, sent, w } = world(t, refuses);
   pc('desk', plays);
-  await assert.rejects(reads.read(ID, other), /HTTP 429.*no PC lent to this scheme/);
+  await assert.rejects(reads.read(ID, other), /HTTP 429.*no PC lent to everyone in this scheme/);
   assert.equal(sent.length, 0, 'never through a PC that is not lent to the asking scheme');
   const text = await reads.read(ID, lent);
   assert.match(text, /real words/);

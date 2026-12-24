@@ -37,6 +37,12 @@ test('a card that fails a check is refused with why', async () => {
   for (const [name, raw, text] of table) await assert.rejects(cleanQuestions(app, ticket, raw), says(400, text), name);
 });
 
+test('a question may be as long as the ask_question tool says, and no longer', async () => {
+  const long = 'q'.repeat(2000);
+  assert.equal((await cleanQuestions(app, ticket, card(ok, { question: long })))[0].question, long);
+  await assert.rejects(cleanQuestions(app, ticket, card(ok, { question: `${long}q` })), says(400, /Question 1 is too long: 2,?001 characters, at most 2,?000/));
+});
+
 test('what is stored', async () => {
   const stored = async (options: unknown, more: object = {}) => (await cleanQuestions(app, ticket, card(options, more)))[0];
   assert.deepEqual(await stored(ok), { question: 'Which?', multiSelect: false, options: ok });

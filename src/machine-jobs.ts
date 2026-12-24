@@ -504,7 +504,7 @@ export class MachineJobs {
       command: `Command ${k.command.join(' ')}`,
       inputs: `Inputs ${inputs.length ? inputs.map((i) => `${i.name} (${mb(i.size)})`).join(', ') : 'none'}`,
     };
-    // A card's question is at most 500 characters. What it reads, GPU, network and the image stay whole; the inputs,
+    // The card's question is a summary, kept to 500 characters. What it reads, GPU, network and the image stay whole; the inputs,
     // then the command, then the reason give way (down to 40 characters each), and the job's page has them whole.
     let over = Object.values(line).join('\n').length - 500;
     for (const key of ['inputs', 'command', 'who'] as const) {

@@ -108,7 +108,7 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
     const recommended = options.filter((o) => o.recommended).length;
     if (!recommended) throw new HttpError(400, `${n} needs a recommended option: set "recommended": true on the one you would pick (exactly one; any number on a multiSelect question)`);
     if (recommended > 1 && q.multiSelect !== true) throw new HttpError(400, `${n} recommends ${recommended} options; mark just one`);
-    const question = str(q.question, n, 500);
+    const question = str(q.question, n, 2000);
     const untagged = [question, ...options.flatMap((o) => [o.description ?? '', o.why_not ?? ''])].some(untaggedFence);
     if (untagged)
       throw new HttpError(

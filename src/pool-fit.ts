@@ -34,8 +34,15 @@ export const namesFile = (name: string): boolean => / [\w./-]+\.test\.[cm]?[jt]s
  */
 const FILE_START: Profile = { runs: [Array(40).fill(12)], steady: 12, peak: 12, burstSec: 0, burstAt: 0, memGb: 26, guess: true };
 
-/** A kind's profile: its own runs', else the start for one named by a test file, else none (it counts at its labels' size). */
-export const profileFor = (own: Profile | undefined, name: string): Profile | null => own ?? (namesFile(name) ? FILE_START : null);
+/** Steps a file's traced run must last to count alone: the shortest whole proof traced took 4 (117 s), one cancelled in its setup fewer. */
+const FILE_RUN_STEPS = 4;
+
+/**
+ * A kind's profile: its own runs', else none (it counts at its labels' size). One named by a test file has the start above until
+ * a run of it lasted FILE_RUN_STEPS: a proof cancelled while it set up would book the next ten copies at half a GB.
+ * shortcut: a file whose whole proof takes under 90 s keeps the start for good; tell a finished run from a cancelled one if one waits for that.
+ */
+export const profileFor = (own: Profile | undefined, name: string): Profile | null => (!namesFile(name) || own?.runs.some((r) => r.length >= FILE_RUN_STEPS) ? (own ?? null) : { ...FILE_START, memGb: Math.max(FILE_START.memGb!, own?.memGb ?? 0) });
 
 const GB = 1024 ** 3;
 

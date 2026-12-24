@@ -395,12 +395,11 @@ export class RunnerPool {
   }
 
   /** What a job kind's runs measured: its profile's steady level (#2672), else its runs' 90th percentile; and its runs' memory peaks. */
-  private measuredOf(repo: string, name: string, counted: Profile | null): Measured {
-    const profile = counted?.guess ? null : counted;
+  private measuredOf(repo: string, name: string, profile: Profile | null): Measured {
     const k = kindOf(repo, name);
     const runs = countedRuns(this.runs.get(k) ?? []);
-    // A short kind none of whose runs was sampled counts at a floor, which measured nothing (#2819).
-    if (profile?.short === 0) return null;
+    // A short kind none of whose runs was sampled counts at a floor, which measured nothing (#2819), as does a stand-in (#2961).
+    if (profile?.short === 0 || profile?.guess) return null;
     const p = profile ? profile.steady : percentile(runs, POOL.measure.pct);
     if (p === null) return null;
     const mem = countedRuns(this.memRuns.get(k) ?? []);

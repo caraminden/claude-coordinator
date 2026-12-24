@@ -146,7 +146,7 @@ export interface Profile {
   on?: ReadonlyMap<number, Profile>;
   /** Only on a short kind's (shortProfile): how many of its runs were sampled at all. */
   short?: number;
-  /** Only on a stand-in for a kind with no measured run (src/pool-fit.ts profileFor): it counts in a fit, and is never shown as measured. */
+  /** Only on a stand-in for a kind with no measured run to go by (src/pool-fit.ts profileFor): it counts in a fit, and is never shown as measured. */
   guess?: true;
 }
 

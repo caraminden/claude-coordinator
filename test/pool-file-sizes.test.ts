@@ -33,10 +33,10 @@ function proofWorld(store = books()) {
     await watch.tick(w.now());
     return w.pool.pass(last!);
   };
-  /** A proof of `file` run to its end, its runner holding `gib` at its peak. */
-  const prove = async (id: number, title: string, gib: number, event?: string) => {
+  /** A proof of `file` run for `ms`, its runner holding `gib` at its peak. */
+  const prove = async (id: number, title: string, gib: number, event?: string, ms = 120_000) => {
     await look([{ id, title, status: 'in_progress', event }]);
-    for (let i = 0; i < POOL.measure.samples; i++) {
+    for (let i = 0; i < ms / POOL.pollMs; i++) {
       w.desk.cpu = [{ os: 'linux', repo: '', name: '', dir: '/opt/citadel-pool/peek-auras/slot-1', threads: 2, at: w.now() + POOL.pollMs - 1, mem: gib * GIB, pss: true }];
       await look([{ id, title, status: 'in_progress', event }]);
     }
@@ -81,6 +81,21 @@ test('a file never proved starts at 26 GB, not the heaviest one, and is not show
     await near.look([{ id: 2, title: 'flake-proof test/new.test.ts', status: 'queued' }]);
     assert.equal(near.starts.length, starts, `${used} GB in use`);
   }
+});
+
+test("a proof cancelled while it set up doesn't size its file's next one", async () => {
+  const w = proofWorld();
+  await w.prove(1, 'flake-proof test/new.test.ts', 0.6, undefined, 60_000);
+  assert.ok(w.store.rows[0].trace, 'long enough to be traced');
+  // As a file never proved: 26 GB don't fit beside 65 in use, and it isn't shown as measured at 0.6.
+  w.desk.mem!.free = 35 * GIB;
+  const starts = w.starts.length;
+  const v = await w.look([{ id: 2, title: 'flake-proof test/new.test.ts', status: 'queued' }]);
+  assert.equal(w.starts.length, starts);
+  assert.equal(v.line[0].size, 12);
+  assert.equal(v.line[0].measured, null);
+  // One cut short that already held more than the start keeps what it held.
+  assert.equal(profileFor({ runs: [[10]], steady: 10, peak: 10, burstSec: 0, burstAt: 0, memGb: 40 }, 'proof test/new.test.ts')!.memGb, 40);
 });
 
 test('a file never proved holds its 12 threads for as long as a heavy proof takes', () => {

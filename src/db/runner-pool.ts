@@ -52,15 +52,16 @@ export type PoolLook = {
 /** A pool runner's OS from its name (pool-m<machine>-<w|l><slot>-…), as src/pool-watch.ts reads it; NULL for another runner. */
 const RUNNER_OS = "CASE WHEN lower(runner) GLOB 'pool-m[0-9]*-w[0-9]*' THEN 'windows' WHEN lower(runner) GLOB 'pool-m[0-9]*-l[0-9]*' THEN 'linux' END";
 
-/** The flake proofs in the books from before a proof's name carried its test file (#2961), by GitHub run, from each run's title. */
+/** The flake proofs in the books from before a proof's name carried its test file (#2961), by GitHub run, from each run's title; the last 4 were still queued. */
 const PROOFS: Record<string, number[]> = {
-  'access-matrix': [51305523423, 51309158792],
-  'boot-check': [51317317111, 51318822581, 51425218513, 51427447715],
+  'access-matrix': [51305523423, 51309158792, 51487803548],
+  'boot-check': [51317317111, 51318822581, 51425218513, 51427447715, 51431379882],
   'boot-check-probe': [51313577853],
   'citadel-android': [46798820745],
   'cloud-helper': [47197037015, 47197970121],
-  'exit-with-parent': [50983449177, 51163236809, 51163537436],
+  'exit-with-parent': [50983449177, 51163236809, 51163537436, 51467095203],
   'land-tool': [46397494889],
+  'list-reads': [51561405018],
   'turn-launch': [50976064804],
   'turn-supervisor': [51183050450],
 };

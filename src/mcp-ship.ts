@@ -373,7 +373,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       const r = await call<{ total?: number; week: { ships: number; withLines: number }; window: { ships: number; withLines: number }; days: number; lessons: ShipLesson[] }>('GET', `/api/projects/${C().PROJECT}/ship-lessons?${q}`);
       const head =
         args.unfixed === true
-          ? `Ships of the last ${r.days} days that left something unfixed${args.taken ? '' : ', no owner or no yet'}: ${r.total}${r.total! > r.lessons.length ? `; the newest ${r.lessons.length} are below, so mark these and read again for the rest` : ''}.`
+          ? `Ships of the last ${r.days} days that left something unfixed${args.taken ? '' : ', no owner or no yet'}: ${r.total}${r.total! > r.lessons.length ? `; the newest ${r.lessons.length} are below${args.taken ? '' : ', so mark these and read again for the rest'}` : ''}.`
           : `This week: ${r.week.ships} ship${r.week.ships === 1 ? '' : 's'} answered, ${r.week.withLines} with lines. Last ${r.days} days: ${r.window.ships} answered, ${r.window.withLines} with lines.`;
       const rows = r.lessons.map(
         (l) =>

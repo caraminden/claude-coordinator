@@ -11,6 +11,7 @@ import { parseLearned, queueLesson } from '../src/ship-lessons.ts';
 import { shipUnfixed, unfixedOf } from '../src/ship-unfixed.ts';
 import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { git } from './git.ts';
+import { agentEnv, mcpAgent } from './mcp-agent.ts';
 import { json } from './typed.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'ship-lessons-'));
@@ -149,7 +150,10 @@ test('unfixedOf reads the faults a ship left out of its note, and nothing where 
   assert.equal(of('Test only. The setup flake (cause unknown) left unfixed'), 'The setup flake (cause unknown) left unfixed');
   assert.equal(of('Not fixed: nothing. Left: a phone offline for two days'), 'Left: a phone offline for two days');
   assert.equal(of('Text. A', ' The ship script formatted 2 of its files in a commit of its own (ab). Live now.'), null);
-  for (const none of ['Text. Not fixed: nothing', 'Text; nothing left unfixed', 'Points fixed, none left unfixed', 'Moves the left edge']) assert.equal(of(none), null, none);
+  // Faults that hold a "nothing" or a "no" of their own (the first is a real one), beside ones that say there were none.
+  for (const fault of ['Not fixed: nothing in bootServer stops a test reaching GitHub', 'Not fixed: none of the four other callers check it', 'A late save with no sound is not fixed', 'No schema change - Not fixed: a restart loses edits'])
+    assert.ok(of(`Text. ${fault}`)?.endsWith(fault.replace(/^No schema change - /, '')), fault);
+  for (const none of ['Text. Not fixed: nothing (review was clean)', 'Text. No findings left unfixed', 'Text. Not fixed: nothing', 'Text; nothing left unfixed', 'Points fixed, none left unfixed', 'Moves the left edge']) assert.equal(of(none), null, none);
   assert.equal(unfixedOf('Ready. Not fixed: a thing'), null, 'only a ship note counts');
 });
 
@@ -224,6 +228,15 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     assert.deepEqual(row.files.sort(), ['fx.rs', 'tools/land.sh']);
     assert.equal(lessonsCheck(store, project.id).length, 1, 'its first lines added the weekly pass');
 
+    // #2926: a scheme whose ships only ever say "nothing" still gets the weekly pass once one leaves a fault.
+    const quiet = store.createProject('Quiet', null);
+    const q = store.createTicket({ project_id: quiet.id, title: 'Ships quietly', permission_mode: 'default', created_by: 'Cara' });
+    store.setTicketDir(q.id, cwd, null);
+    addReview(store, q.id);
+    assert.equal((await call(q.id, `/api/tickets/${q.id}/land/handoff`, { ...body, learned: 'nothing' })).status, 202);
+    await until("the quiet scheme's land is reported", () => store.getTicket(q.id)!.status === 'closed');
+    assert.equal(lessonsCheck(store, quiet.id).length, 1);
+
     // A pull-request ship logs its lines with log_learned instead.
     const pr = mk('PR ship');
     store.setTicketDir(pr.id, cwd, null);
@@ -246,7 +259,15 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
       faults.map((f) => [f.number, f.lines]),
       [[row.number, 'Not fixed: fx flickers on resize']],
     );
-    assert.deepEqual((await json<{ taken: number[] }>(await call(pr.id, `/api/projects/${project.id}/ship-lessons/take`, { ids: [faults[0].id], note: 'no: cosmetic', unfixed: true }))).taken, [faults[0].id]);
+    const agent = mcpAgent(agentEnv(srv.base, agentToken(srv.data, pr.id), pr));
+    try {
+      const tool = async (args: object) => (await agent.call('tools/call', { name: 'ship_lessons', arguments: args })).content[0].text;
+      assert.match(await tool({ unfixed: true }), new RegExp(`no owner or no yet: 1\\.\\nship ${faults[0].id} · #${row.number} · .+\\n  - Not fixed: fx flickers on resize$`));
+      assert.match(await tool({ unfixed: true, take: [faults[0].id], note: 'no: cosmetic' }), /^Marked 1 taken/);
+      assert.match(await tool({ unfixed: true, taken: true }), /taken: no: cosmetic/);
+    } finally {
+      agent.close();
+    }
     assert.equal((await left()).total, 0);
   } finally {
     await srv.stop();

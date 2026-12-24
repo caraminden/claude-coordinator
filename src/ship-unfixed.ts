@@ -24,19 +24,20 @@ export const MAX_UNFIXED = 200;
 const TAIL = /\. (?:Go: |The ship script formatted \d|Shipped past known flakes |Shipped through main's red |Shipped as a fix without a go|Kept its place in line after |It changed lines other members |Live now\.|Waiting for the restart|Merged into build\/|Not live until |Shipped\.|Landed\.)[^]*$/;
 /** "Not fixed", "left unfixed", or a sentence that opens on "Left" or "Unfixed". */
 const MARK = /\bnot fixed\b|\bleft unfixed\b|(?<=^|[.;] )(?:Left|Unfixed)\b/gi;
-const NOTHING = /^[\s:,-]*(?:nothing|none)\b(?! but| except)/i;
+/** "Not fixed: nothing", but not "nothing in x stops y", which is a fault. */
+const NOTHING = /^[\s:,-]*(?:nothing|none)\s*(?:$|[.;,(]|(?:found|real|open|left|known|new|else)\b)/i;
+/** "nothing left unfixed", "no findings left unfixed": right before the mark only, as "no" earlier in the sentence is part of a fault. */
+const NONE_LEFT = /\b(?:nothing|none|no (?:\w+ )?(?:finding|fault|issue|bug|point|note)s?)(?: (?:is|are|was|were))?\s*$/i;
 
-/** The unfixed part of a ship note's reason, from its first real mark to the reason's end; null when it left nothing or isn't a ship note. */
-export function unfixedOf(text: string): string | null {
-  if (!parseShipNote(text)) return null;
-  const reason = text.replace(/^[^]*?\. Risk (?:low|medium|high)[:.]\s*/, '').replace(TAIL, '');
+/** The unfixed part of a ship's risk_reason, from its first real mark to the end; null when it left nothing. */
+export function faultsIn(reason: string): string | null {
   for (const m of reason.matchAll(MARK)) {
     const after = reason.slice(m.index + m[0].length);
     const start = Math.max(reason.lastIndexOf('. ', m.index), reason.lastIndexOf('; ', m.index));
     const before = reason.slice(start < 0 ? 0 : start + 2, m.index);
-    if (NOTHING.test(after) || /\b(?:nothing|none|no \w+)\b[^,;]*$/i.test(before)) continue;
     // "Not fixed: x" says what after the mark; "x is real but not fixed" says it before, so keep its sentence.
     const label = /^(?:\s*\([^)]*\)| [\w ]{1,25})?:/.test(after) || !before.trim();
+    if (NOTHING.test(after) || (!label && NONE_LEFT.test(before))) continue;
     return reason
       .slice(label ? m.index : m.index - before.length)
       .trim()
@@ -44,6 +45,9 @@ export function unfixedOf(text: string): string | null {
   }
   return null;
 }
+
+/** The same from a whole ship note; null for any other note. */
+export const unfixedOf = (text: string): string | null => (parseShipNote(text) ? faultsIn(text.replace(/^[^]*?\. Risk (?:low|medium|high)[:.]\s*/, '').replace(TAIL, '')) : null);
 
 /** A scheme's ships since `since` that left something, newest first; those already marked only when `taken`. Read on a worker: weeks of notes can be cold on disk (#2869). */
 export async function shipUnfixed(store: Store, projectId: number, opts: { since?: number; taken?: boolean } = {}, now = Date.now()): Promise<{ total: number; lessons: Unfixed[] }> {

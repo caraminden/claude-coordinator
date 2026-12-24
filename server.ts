@@ -105,8 +105,9 @@ import { endPauses, kitSyncSchemes, schemePause } from './src/scheme-pause.ts';
 import { EffortRetros, TroubleRetros } from './src/effort-retros.ts';
 import { HeldStarts } from './src/held-starts.ts';
 import { curatorTarget } from './src/memory-curator.ts';
-import { addAppTurnsChecks, addAreaReviews, addArchitectureChecks, addGlossaryDrifts, addMemoryCurators, backfillStandardAudits } from './src/standard-audits.ts';
+import { addAppTurnsChecks, addAreaReviews, addArchitectureChecks, addGlossaryDrifts, addMemoryCurators, addShipLessons, backfillStandardAudits } from './src/standard-audits.ts';
 import { queueLesson } from './src/ship-lessons.ts';
+import { faultsIn } from './src/ship-unfixed.ts';
 import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
 import { every, stopAll, type Job } from './src/every.ts';
@@ -2449,6 +2450,7 @@ const landHandoffs = new LandHandoffs({
   learned: (id, h) => {
     const t = store.getTicket(id);
     if (t && h.learned !== undefined) queueLesson(store, DATA_DIR, t, h.learned, h.touched ?? [], 'land', (text) => void tellTaskmaster(app, t, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
+    if (t && faultsIn(h.reason)) addShipLessons(store, DATA_DIR, t.project_id); // its weekly run reads the faults ships left too (#2926)
   },
   runnersBack: (id, reason, starved) => {
     const project = store.getProject(store.getTicket(id)?.project_id ?? 0);

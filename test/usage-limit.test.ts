@@ -1094,3 +1094,35 @@ test('a sealed minion dismissed while it waits out the limit is sealed as before
     runner.personOf = undefined;
   }
 });
+
+test("messages from people on another plan, sent in the line while a limit's resume is due, run in order on their own plans", async () => {
+  const [ann, bo] = ['ann2941', 'bo2941'].map((login) => store.createUser({ name: login, login }));
+  for (const u of [ann, bo]) store.addMember(project.id, u.id);
+  runner.personOf = (author) => [ann, bo].find((u) => u.name === author)?.id ?? null;
+  const payers: (number | null)[] = [];
+  runner.placeFor = (person) => (payers.push(person), { host: true });
+  try {
+    const id = minion();
+    setRelease("You've hit your session limit");
+    runner.limitFallbackMs = 1000;
+    runner.send(id, ann.name, 'go');
+    await until('the limit', () => !!runner.limitWait(id) && !runner.isRunning(id));
+    runner.turnLine.setPause(true, 'Cara');
+    await until('the resume to join the line', () => runner.turnLine.has(id));
+    runner.send(id, bo.name, 'first of two');
+    runner.send(id, bo.name, 'second of two');
+    payers.length = 0;
+    const before = turnsRun();
+    setRelease('ok');
+    runner.turnLine.setPause(false, 'Cara');
+    await until('its turn', () => turnsRun() > before && !runner.isRunning(id));
+    assert.deepEqual([...new Set(payers)], [bo.id], "nobody else's plan is asked");
+    assert.match(lines(prompts)[before], /first of two[\s\S]*second of two/);
+    assert.doesNotMatch(lines(prompts)[before], /usage limit/i, 'their turn, not the resume');
+    assert.equal(runner.limitWait(id), null);
+  } finally {
+    runner.turnLine.setPause(false, 'Cara');
+    runner.limitFallbackMs = 60 * 60 * 1000;
+    noAccounts();
+  }
+});

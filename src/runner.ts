@@ -1763,6 +1763,9 @@ export class Runner {
   private resume(ticketId: number, via: RetryKind, retries: Retries, onCodex = false): Promise<void> | undefined {
     const killLine = via === 'kill';
     const failLine = via === 'fail';
+    // A person's message goes before a limit's resume, on its sender's plan (sender pays): the queue's own turn, not this one.
+    const hurried = () => via === 'limit' && this.queue.triesNow(ticketId) && (this.limitStarting.delete(ticketId), true);
+    if (hurried()) return void this.next(ticketId, true);
     const paused = !!this.queue.owed(ticketId)?.paused;
     const resumed = awayResume(this.queue.owed(ticketId)?.away, { note: 'Resumed after a server restart', prompt: RESUME_PROMPT });
     const unstarted = via === 'limit' && !!this.limitWait(ticketId)?.ceiling; // never started, held at its person's own ceiling (#2597): its queue alone
@@ -1798,6 +1801,7 @@ export class Runner {
             if (failLine && !failed) return;
             // So does a limit resume: a stop or a person's message (which tries now) ended it meanwhile.
             if (token && !ours()) return;
+            if (hurried()) return; // the freed lane starts it
             this.dropDisabled(ticketId);
             const person = this.turnPerson(ticket, project, this.waiting(ticketId), !unstarted); // held unstarted: its sender pays, as at send
             if (this.refused(ticketId, person)) {
@@ -2206,7 +2210,7 @@ export class Runner {
     const limited = !!(ticket && this.limitWait(ticketId));
     // Waiting on its payer's usage limit, a message on another plan carries on now (sender pays): first, so the turn is its sender's.
     const project = ticket && this.store.getProject(ticket.project_id);
-    const otherPlan = !!(person && limited && project && this.payerOf(person) !== this.payerOf(this.turnPerson(ticket!, project, [], true)));
+    const otherPlan = !!(person && this.limitHolds(ticketId) && project && this.payerOf(person) !== this.payerOf(this.turnPerson(ticket!, project, [], true)));
     // A person's own message tries now too: the reset time is only Claude's word, and a reset can come sooner. Still limited, it waits again (#477).
     // The wait ends when a turn takes the message (startTurn), so one taken back first leaves it as it was (#2941).
     if (otherPlan || (limited && person && !extra.from)) msg.now = true;
@@ -2251,6 +2255,7 @@ export class Runner {
       this.turnLine.leave(ticketId, true);
       this.runsOn.over(ticketId);
     }
+    this.resumes.armLimitTimer(); // its wait may have come due behind the message (resume)
     const projectId = this.store.getTicket(ticketId)?.project_id;
     if (projectId !== undefined) this.approvals.unsaid(projectId, eventId);
     this.emit(ticketId, 'unqueued', { id: eventId, by });

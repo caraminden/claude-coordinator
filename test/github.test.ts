@@ -663,3 +663,29 @@ test('a check lost with its machine and coming back is not told as failed, nor a
   await w.poll(tk, root, 'o/r');
   assert.match(sent.join(), /CI failed/);
 });
+
+// #2925 (Cara, 2026-12-23: "Let repairs use it"): red CI that failed a ship is sent as one, so its repair may take the quick lane.
+test('red CI is sent as a refused ship only where it failed one', async () => {
+  const store = new Store(join(root, 'red-ship.db'));
+  const project = store.createProject('P', null);
+  const tickets = ['1-t', '2-t'].map((name) => {
+    const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+    store.setTicketDir(t.id, root, `ticket/${name}`);
+    return store.getTicket(t.id)!;
+  });
+  let checks: Check[] = [];
+  const sent: [number, boolean][] = [];
+  const w = new GithubWatcher(
+    store,
+    (id, _text, _fyi, _quiet, refused) => sent.push([id, !!refused]),
+    async () => ({ pr: pr({ hasCi: true, checks }), self: 'cara' }),
+  );
+  w.onCiFailed = (t) => t.id === tickets[0].id;
+  for (const t of tickets) await w.poll(t, root, 'o/r'); // first look
+  checks = [check('build', 'failed')];
+  for (const t of tickets) await w.poll(t, root, 'o/r');
+  assert.deepEqual(sent, [
+    [tickets[0].id, true],
+    [tickets[1].id, false],
+  ]);
+});

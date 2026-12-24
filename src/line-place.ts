@@ -33,8 +33,9 @@ export function heatOf(session: boolean, last: { ended_at: number } | null, now:
 
 /**
  * Whether a message starts its minion in the quick lane (#1986, src/turn-line.ts): a person's own words (a comment on a file
- * too), an answer to a card, a plan or an approval, or the server waking it, GitHub's good news too (CI passed, its PR merged).
- * Another minion's message doesn't, nor a refused ship or red CI to fix, nor a remark on its PR.
+ * too), an answer to a card, a plan or an approval, or the server waking it, a refused ship's repair too (#2925; Cara,
+ * 2026-12-23: "Let repairs use it"), and GitHub's good news (CI passed, its PR merged). Red CI does where it failed a
+ * pull-request scheme's ship (`quick`, server.ts). Another minion's message doesn't, nor a remark on its PR.
  */
 export const quickMessage = (m: QueuedMessage) => m.quick ?? (!m.from && !!(m.own || m.card || m.about || m.author === APP_NAME || (m.author === GITHUB_NAME && m.fyi)));
 

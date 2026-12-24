@@ -7,6 +7,7 @@ import { Store } from '../src/db.ts';
 import { deployApps, LandHandoffs, landConflict, Landings, landPhase, landResult, NO_CODE, outputTail, prepConflict, prepMessage, roomWait, type DeployOps, type HandoffDeps } from '../src/land.ts';
 import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { signalTree } from '../src/ship-stop.ts';
+import { quickMessage } from '../src/line-place.ts';
 import type { App } from '../src/http.ts';
 import { brokenTest, requeueShip, sameChange } from '../src/ship-handoff.ts';
 import { git } from './git.ts';
@@ -34,6 +35,7 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
   const did: string[] = [];
   const sent: string[] = [];
   const light: boolean[] = [];
+  const lane: boolean[] = [];
   const fyi: boolean[] = [];
   const notes: string[] = [];
   const owned: any[] = [];
@@ -51,8 +53,9 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
       emit: (_id, _kind, data: any) => {
         notes.push(data.text);
       },
-      send: (_id, _from, text, _images, extra) => {
+      send: (_id, from, text, _images, extra) => {
         sent.push(text);
+        lane.push(quickMessage({ author: from, text, images: [], quick: extra?.quick }));
         light.push(!!extra?.light);
         fyi.push(!!extra?.fyi);
       },
@@ -108,7 +111,7 @@ function setup(name: string, opts: { owner?: number | null; ownerState?: string 
     assert.ok(await landings.handOff(1, cwd, { PATH: process.env.PATH! }, args, { ...H, ...h }));
     await until('land.sh ends', async () => (await landings.look(1))?.code !== null);
   };
-  return { owned, waits, landings, ticket, did, sent, light, fyi, notes, deps, land, handoffs: new LandHandoffs(deps), data, cwd };
+  return { owned, waits, landings, ticket, did, sent, light, lane, fyi, notes, deps, land, handoffs: new LandHandoffs(deps), data, cwd };
 }
 
 test("a ship that went through ticks the plan's ship step once; a refused or queued one ticks nothing (#2278)", async () => {
@@ -272,6 +275,7 @@ test('stay_open does not change a failed land: it wakes the minion with the outp
   assert.equal(s.sent.length, 1);
   assert.match(s.sent[0], /didn't go through/);
   assert.deepEqual(s.light, [false], "a failure keeps the minion's own effort (#951)");
+  assert.deepEqual(s.lane, [true], 'a refused ship\'s repair may take the quick lane (#2925; Cara, 2026-12-23: "Let repairs use it")');
   assert.equal(s.ticket.state, null);
   assert.ok(!s.did.some((d) => d.startsWith('close')));
 });

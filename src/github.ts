@@ -445,7 +445,8 @@ interface Schedule {
 /** Polls the open PRs of a project's tickets, one gh call at a time, and sends what's new into each ticket. */
 export class GithubWatcher {
   private store: Store;
-  private send: (ticketId: number, text: string, fyi: boolean, quiet?: boolean) => void;
+  /** `refused`: it tells of red CI that failed a ship (onCiFailed). */
+  private send: (ticketId: number, text: string, fyi: boolean, quiet?: boolean, refused?: boolean) => void;
   private fetch: typeof fetchSnapshot;
   private schedule = new Map<number, Schedule>();
   /** Each scheme's origin, read again after REPO_MS (scheme-repo.ts may set a new one); a failed read isn't kept. */
@@ -455,8 +456,8 @@ export class GithubWatcher {
   private timer: Job | null = null;
   /** A ticket's PR was seen merged (or already merged at first look): its scheme's main can catch up (#208). */
   onMerged: (repoDir: string, ticket: Ticket, base: string | undefined) => void = () => {};
-  /** Red CI on a minion's PR, once per head (new, not the first look's baseline): a failed ship in a PR scheme. */
-  onCiFailed: (ticket: Ticket) => void = () => {};
+  /** Red CI on a minion's PR, once per head (new, not the first look's baseline): true where that is a failed ship, in a PR scheme. */
+  onCiFailed: (ticket: Ticket) => boolean = () => false;
   /** The GitHub login a scheme's PRs are read as (#321: its owner's, for a private repo); undefined is the box's. */
   as: (repoDir: string) => GithubEnv = () => undefined;
   /** Whether a run's job lost with its machine is coming back (#2909, src/ci-lost.ts): its red isn't told meanwhile. */
@@ -466,7 +467,7 @@ export class GithubWatcher {
   /** CI finished on a minion's PR head (#715): `fired` when what it armed went out (the CI line goes to held mail), else a note for the wake. */
   onCi: (ticket: Ticket, pr: PrSnapshot, result: 'passed' | 'failed') => Promise<{ fired: boolean; note: string } | null> = async () => null;
 
-  constructor(store: Store, send: (ticketId: number, text: string, fyi: boolean, quiet?: boolean) => void, fetch = fetchSnapshot) {
+  constructor(store: Store, send: (ticketId: number, text: string, fyi: boolean, quiet?: boolean, refused?: boolean) => void, fetch = fetchSnapshot) {
     this.store = store;
     this.send = send;
     this.fetch = fetch;
@@ -601,9 +602,10 @@ export class GithubWatcher {
         handled.map((k) => prefix + k),
         messages.length > 0,
       );
+    let refused = false;
     if (decision.ci?.result === 'failed' && decision.ci.line >= 0)
       try {
-        this.onCiFailed(ticket);
+        refused = this.onCiFailed(ticket);
       } catch (e) {
         console.error('[github] onCiFailed:', e);
       }
@@ -617,7 +619,7 @@ export class GithubWatcher {
       else messages.push(armed.note);
       fyi = quiet = false;
     }
-    if (messages.length) this.send(ticket.id, messages.join('\n\n'), fyi, quiet);
+    if (messages.length) this.send(ticket.id, messages.join('\n\n'), fyi, quiet, refused);
     if (pr.state === 'MERGED' && handled.some((k) => k.startsWith('state:'))) this.onMerged(repoDir, ticket, pr.baseRef);
 
     const open = pr.state === 'OPEN';

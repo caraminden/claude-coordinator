@@ -949,7 +949,7 @@ async function veteran() {
   return id;
 }
 
-test("the quick lane takes people's own words and answers and the server's wake-ups; new minions, refused ships and other minions wait", async () => {
+test("the quick lane takes people's own words and answers and the server's wake-ups, a refused ship's too; new minions and other minions wait", async () => {
   const id = await veteran();
   const mate = minion();
   runner.turnLine.setPause(true, 'Cara');
@@ -962,8 +962,10 @@ test("the quick lane takes people's own words and answers and the server's wake-
     ['your ship went through', true, () => runner.send(id, 'Citadel', 'it went through', [], { light: true })],
     ["a plan's answer", true, () => runner.send(id, 'Cara', 'Plan approved', [], Object.assign({ plan: {} }, { quick: true }))],
     ['CI passed', true, () => runner.send(id, 'GitHub', 'CI passed', [], { fyi: true, light: true })],
-    ['red CI, or a remark on its PR', false, () => runner.send(id, 'GitHub', 'CI failed')],
-    ["a refused ship, or an agent's Unseal", false, () => runner.send(id, 'Citadel', "didn't go through", [], { quick: false })],
+    ['a remark on its PR', false, () => runner.send(id, 'GitHub', 'a review')],
+    ["a refused ship (LandHandoffs' send)", true, () => runner.send(id, 'Citadel', "didn't go through")],
+    ["red CI that failed a pull-request scheme's ship", true, () => runner.send(id, 'GitHub', 'CI failed', [], { quick: true })],
+    ["an agent's Unseal", false, () => runner.send(id, 'Citadel', 'Unsealed you', [], { quick: false })],
     ["another minion's message", false, () => runner.send(id, 'a mate', 'fyi', [], { from: mate })],
     ["a minion's message under a server name", false, () => runner.send(id, 'Citadel', 'fyi', [], { from: mate })],
     ['a script', false, () => runner.send(id, 'Cara', 'from a script')],
@@ -975,7 +977,7 @@ test("the quick lane takes people's own words and answers and the server's wake-
     assert.equal(quick(), yes, what);
     runner.stop(id);
   }
-  runner.send(id, 'Citadel', "didn't go through", [], { quick: false });
+  runner.send(id, 'Citadel', 'Unsealed you', [], { quick: false });
   say(id, 'try this');
   assert.equal(quick(), true, 'mail of another kind beside it holds nothing up');
   runner.stop(id);

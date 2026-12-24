@@ -2192,7 +2192,7 @@ if (!BOOT_CHECK || PREVIEW) {
 
 // Tickets hear about their PR's CI, reviews, comments, merge and close as messages from "GitHub".
 // An fyi is only news of success (CI passed, the PR merged), so it also runs at low effort (#951).
-const github = new GithubWatcher(store, (ticketId, text, fyi, quiet) => (quiet ? runner.leaveMail(ticketId, GITHUB_NAME, text) : runner.send(ticketId, GITHUB_NAME, text, [], fyi ? { fyi, light: true } : {})));
+const github = new GithubWatcher(store, (ticketId, text, fyi, quiet, refused) => (quiet ? runner.leaveMail(ticketId, GITHUB_NAME, text) : runner.send(ticketId, GITHUB_NAME, text, [], fyi ? { fyi, light: true } : refused ? { quick: true } : {})));
 github.as = githubOf;
 github.moving = async (t, run, job) => {
   const p = store.getProject(t.project_id);
@@ -3492,8 +3492,9 @@ github.onCi = (ticket, pr, result) => {
 };
 // A scheme that ships by pull request fails a ship when CI goes red on the PR; land.sh schemes' failed ships come from LandHandoffs.
 github.onCiFailed = (t) => {
-  if (store.getProject(t.project_id)?.ship_path === 'citadel') return;
+  if (store.getProject(t.project_id)?.ship_path === 'citadel') return false;
   runner.places.refused(t.id, true);
+  return true;
 };
 // A minion past four times its budget (#1114): its Taskmaster hears, waking unless cold (no one's around to act on it then).
 runner.onBudgetWake = (ticketId, text) => {

@@ -279,7 +279,7 @@ export interface MachineCopies {
 // The connect, merge, remove, set up and runs-on pages.
 
 /** Where a join code stands (src/machine-join.ts joinState). */
-export type MachineJoinState = 'waiting' | 'expired' | 'joined' | 'connected';
+export type MachineJoinState = 'waiting' | 'expired' | 'refused' | 'joined' | 'connected';
 
 /** A join code just made (POST api/machines/joins, api/machines/:id/join: src/routes/machines.ts). */
 export interface MachineJoin {
@@ -296,6 +296,8 @@ export interface MachineJoinLook {
   id: number;
   expires_at: number;
   state: MachineJoinState;
+  /** Why a used code joined nothing. */
+  refused: string | null;
   machine: MachineRow | null;
 }
 

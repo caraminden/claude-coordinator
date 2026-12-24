@@ -122,8 +122,8 @@ function watchLend(id, on, alive) {
  * @param {{ machine?: (Pick<MachineRow, 'id' | 'name'> & { report?: MachineReport | null }) | null, inside?: string | null, onDone?: () => void, wizard?: boolean, onState?: (state: string, got: MachineRow | null) => void, onLend?: (p: LendProgress | null) => void }} [opts]
  */
 export function openConnectPanel(el, { machine = null, inside = null, onDone = () => {}, wizard = false, onState = () => {}, onLend = () => {} } = {}) {
-  /** @type {{ os: string, join: MachineJoin | null, state: string, got: MachineRow | null, timer: ReturnType<typeof setInterval> | 0, failed: string, closed?: boolean, lend: LendProgress | null, watching: number | null }} */
-  const st = { os: machine?.report?.os ?? guessJoinOs(), join: null, state: 'making', got: null, timer: 0, failed: '', lend: null, watching: null };
+  /** @type {{ os: string, join: MachineJoin | null, state: string, got: MachineRow | null, timer: ReturnType<typeof setInterval> | 0, failed: string, refused: string, closed?: boolean, lend: LendProgress | null, watching: number | null }} */
+  const st = { os: machine?.report?.os ?? guessJoinOs(), join: null, state: 'making', got: null, timer: 0, failed: '', refused: '', lend: null, watching: null };
   /** Watch the lend paste's steps on machine `id`, once. @param {number} id */
   const watch = (id) => {
     if (st.watching === id) return;
@@ -175,8 +175,9 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
         if (r.state === st.state && JSON.stringify(r.machine?.report) === JSON.stringify(st.got?.report)) return;
         st.state = r.state;
         st.got = r.machine;
+        st.refused = r.refused ?? '';
         if (st.got) watch(st.got.id);
-        if (r.state === 'connected' || r.state === 'expired') clearInterval(st.timer || undefined);
+        if (r.state === 'connected' || r.state === 'expired' || r.state === 'refused') clearInterval(st.timer || undefined);
         draw();
       })
       .catch(() => {}); // the next look tries again
@@ -241,6 +242,7 @@ export function openConnectPanel(el, { machine = null, inside = null, onDone = (
     const notice = (tone, ...kids) => h('div', { class: 'cui-notice machine-connect-status', 'data-tone': tone, role: 'status' }, ...kids);
     if (st.state === 'failed') return notice('danger', h('span', {}, `Couldn't make a code: ${st.failed} `), again('Try again'));
     if (st.state === 'making') return '';
+    if (st.state === 'refused') return notice('danger', h('span', {}, h('strong', {}, 'The computer was refused. '), `${st.refused} `), again('New code'));
     const lent = st.lend?.done ? st.lend.steps.at(-1) : null;
     if (lent) return notice(lent.state === 'ok' ? 'ok' : lent.state === 'fail' ? 'danger' : 'warn', h('strong', {}, lent.text));
     // An update's paste needs no code, so a code running out unused doesn't hide what it says.

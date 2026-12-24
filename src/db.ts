@@ -249,6 +249,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   // A job's runner's threads and memory per 30 s step from its start, JSON: its kind's profile comes from these (#2542).
   ['pool_jobs', 'trace', 'ALTER TABLE pool_jobs ADD COLUMN trace TEXT'],
   ['sched_jobs', 'booked_at', 'ALTER TABLE sched_jobs ADD COLUMN booked_at INTEGER'],
+  ['machine_joins', 'refused', 'ALTER TABLE machine_joins ADD COLUMN refused TEXT'],
 ];
 
 /**
@@ -406,6 +407,7 @@ export const SCHEMA_HISTORY = [
   [148, "scheduled runs' own pins taken off once, the old rows in settings.pins_before_2845 (#2845)"],
   [149, 'projects.small_bugs: whether a small low-risk bug starts without a card, per scheme (#2861)'],
   [150, 'ship_unfixed_takes: the owner or the no each ship\'s "Not fixed" part got (#2926)'],
+  [151, 'machine_joins.refused: why a used join code joined nothing, for the panel that showed it (#2943)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

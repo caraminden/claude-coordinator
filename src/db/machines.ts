@@ -4,7 +4,7 @@ import { bookRows, machineJobBook } from '../books.ts';
 import { scoped } from '../read-scope.ts';
 
 /** A row of machine_joins (src/db-schema.ts). */
-export type MachineJoin = { id: number; code_hash: string; asker_id: number | null; created_by: string; owner_id: number | null; machine_id: number | null; created_at: number; expires_at: number; used_at: number | null; joined_id: number | null };
+export type MachineJoin = { id: number; code_hash: string; asker_id: number | null; created_by: string; owner_id: number | null; machine_id: number | null; created_at: number; expires_at: number; used_at: number | null; joined_id: number | null; refused: string | null };
 import { type Caps, type LegacyLend, legacyFromRoles, parseLegacyLend, ROLE_NAMES, ROLES, type Role, type RoleRow, rolesFromLegacy, runnerHost, setupFailed, type Ticks } from '../machine-roles.ts';
 
 export const machineQueries = {
@@ -65,6 +65,11 @@ export const machineQueries = {
   /** The row a used code made or reconnected. */
   setMachineJoined(this: Store, id: number, machineId: number) {
     this.db.prepare('UPDATE machine_joins SET joined_id = ? WHERE id = ?').run(machineId, id);
+  },
+
+  /** Why a used code joined nothing. */
+  setMachineJoinRefused(this: Store, id: number, why: string) {
+    this.db.prepare('UPDATE machine_joins SET refused = ? WHERE id = ?').run(why, id);
   },
 
   /** Codes a day past their end, used or not: the panel that showed one is long closed. */

@@ -183,6 +183,7 @@ export const VALUE_WRITES = [
   'addMachineJoin',
   'takeMachineJoin',
   'setMachineJoined',
+  'setMachineJoinRefused',
   'pruneMachineJoins',
   'updateMachineJob',
   'allowJobKind',

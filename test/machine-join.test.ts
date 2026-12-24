@@ -15,6 +15,7 @@ import { guessJoinOs, reportLine } from '../public/machine-connect.js';
 // machine's token; the row is named from the hostname, and the agent says what the PC can do.
 const repo = join(import.meta.dirname, '..');
 const tmp = tempRoot('machine-join-');
+let refusedState: string | undefined;
 const procs: ChildProcess[] = [];
 let srv: Booted | undefined;
 after(async () => {
@@ -126,6 +127,8 @@ test('a code works once, for 15 minutes, is kept only hashed, and names a new ro
     () => redeemJoin(store, issue, { code: elsewhere.code, report: { ...report, host: 'DESKTOP-G248IJ8' } }, t0 + 7000, () => false, live),
     (e: Error & { status?: number }) => e.status === 409 && /runs on citadel-box/.test(e.message) && /DESKTOP-G248IJ8/.test(e.message),
   );
+  refusedState = joinState(store.machineJoin(elsewhere.id)!, true, t0 + 7000);
+  assert.match(store.machineJoin(elsewhere.id)!.refused ?? '', /runs on citadel-box/, 'why, for the panel');
   assert.equal(store.getMachine(got.id)!.token_hash, 'new', 'its token is as it was');
   const nameless = makeJoin(store, { uid: josh.id, name: 'Josh' }, null, store.getMachine(got.id)!, t0);
   assert.throws(
@@ -136,6 +139,10 @@ test('a code works once, for 15 minutes, is kept only hashed, and names a new ro
   const here = makeJoin(store, { uid: josh.id, name: 'Josh' }, null, store.getMachine(got.id)!, t0);
   assert.equal(redeemJoin(store, issue, { code: here.code, report: { ...report, host: 'CITADEL-BOX' } }, t0 + 8000, () => false, live).id, got.id, 'the same PC, its hostname in any case');
   store.db.close();
+});
+
+test('a refused join code is not told as taken', () => {
+  assert.equal(refusedState, 'refused');
 });
 
 test('the report reads a Windows PC: its version, WSL (whose tools write UTF-16), GPU, screen and admin', async () => {

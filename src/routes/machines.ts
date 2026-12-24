@@ -1098,7 +1098,7 @@ export const machineRoutes: Route[] = [
       if (!join || join.asker_id === null || join.asker_id !== session.uid) throw new HttpError(404, 'No such join code');
       const machine = join.joined_id === null ? undefined : app.store.getMachine(join.joined_id);
       const view = machine ? app.machines.view(machine) : null;
-      return json(res, 200, { id: join.id, expires_at: join.expires_at, state: joinState(join, !!view?.online && view.reported && (view.connected_at ?? 0) >= join.used_at!), machine: view });
+      return json(res, 200, { id: join.id, expires_at: join.expires_at, state: joinState(join, !!view?.online && view.reported && (view.connected_at ?? 0) >= join.used_at!), refused: join.refused, machine: view });
     },
   },
   {

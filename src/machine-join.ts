@@ -133,9 +133,10 @@ export function makeJoin(store: Store, asker: { uid: number | null; name: string
   return { id, code, expires_at: now + JOIN_MS };
 }
 
-/** Where a code stands, for the panel that showed it: waiting, too old, used (its agent not connected yet) or connected: `connected`, its row's agent online and reporting since the code was used. */
-export function joinState(join: MachineJoin, connected: boolean, now = Date.now()): 'waiting' | 'expired' | 'joined' | 'connected' {
+/** Where a code stands, for the panel that showed it: waiting, too old, refused (used, and joined nothing), used (its agent not connected yet) or connected: `connected`, its row's agent online and reporting since the code was used. */
+export function joinState(join: MachineJoin, connected: boolean, now = Date.now()): 'waiting' | 'expired' | 'refused' | 'joined' | 'connected' {
   if (join.used_at === null) return now >= join.expires_at ? 'expired' : 'waiting';
+  if (join.refused !== null) return 'refused';
   return connected ? 'connected' : 'joined';
 }
 
@@ -150,6 +151,17 @@ export function redeemJoin(store: Store, issueToken: (machineId: number) => stri
   const report = cleanReport(body.report);
   const join = store.takeMachineJoin(hashJoinCode(code), now);
   if (!join) throw new HttpError(410, 'This join code is used or more than 15 minutes old: press Connect a computer on the Machines page for a new one');
+  try {
+    return joinWith(store, issueToken, body, report, join, removing, liveHost);
+  } catch (err) {
+    // The code is spent by now: the panel that showed it says why instead of waiting for an agent.
+    store.setMachineJoinRefused(join.id, err instanceof HttpError ? err.message : 'Something went wrong on the server');
+    throw err;
+  }
+}
+
+/** The join itself, for a code just taken. */
+function joinWith(store: Store, issueToken: (machineId: number) => string, body: Record<string, unknown>, report: MachineReport | null, join: MachineJoin, removing: (machineId: number) => boolean, liveHost: (machineId: number) => string | null): { id: number; name: string; token: string } {
   let machine: Machine | undefined;
   if (join.machine_id !== null) {
     machine = store.getMachine(join.machine_id);

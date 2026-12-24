@@ -861,11 +861,14 @@ export class AppServices {
         })
         .finally(async () => {
           await appendFile(log, `== ${view.state} at ${new Date().toISOString()}\n`).catch(() => {});
-          if (this.stopping) await appendFile(log, '== Citadel is restarting: this deploy starts again once it is back.\n').catch(() => {});
+          // Read once: the marker and the report must agree on whether the next server starts it again.
+          const stopping = this.stopping;
+          if (stopping) await appendFile(log, '== Citadel is restarting: this deploy starts again once it is back.\n').catch(() => {});
           else await rm(join(this.opts.logDir, row.name, DEPLOYING), { force: true }).catch(() => {});
           this.busy.delete(row.name);
           view.finished_at = Date.now();
-          this.safely(view);
+          // Cut short, and about to start again from its marker: that run's end is the one reported. A second cut isn't started again.
+          if (!stopping || hooks.resumed || view.state === 'deployed') this.safely(view);
           await this.pruneLogs(row.name).catch(() => {});
         }),
     );

@@ -7,7 +7,9 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { after, beforeEach, test } from 'node:test';
 import { AppServices, folderHolds, manifestOn, parseManifest, serviceOptions, unitFiles, type ServiceOptions } from '../src/app-services.ts';
-import type { ContraptionRow } from '../src/db.ts';
+import { Store, type ContraptionRow } from '../src/db.ts';
+import { LastGreen } from '../src/last-green.ts';
+import { Rollback } from '../src/rollback.ts';
 import { fakeSystemd, settled, tempRoot } from './helpers.ts';
 import { fake as standIn } from './typed.ts';
 import { until } from './wait.ts';
@@ -1458,4 +1460,55 @@ test("startAfterCut starts an installed app's service, and says no for one never
       .slice(calls)
       .some((c) => c.includes('start citadel-app-mandate.service')),
   );
+});
+
+/** A deploy of a fresh app, ended by a Citadel restart (or left alone) in mid-build, with its roll back's pin and what was reported. */
+async function cutShort(over: { resumed?: boolean; stop?: boolean } = {}) {
+  const name = `app${++repoN}`;
+  const r = remote(`cara/${name}`);
+  const sha = r.push({ 'citadel-app.json': appManifest(['sleep 1; exit 143']) });
+  const c = { ...row(name, 1), repo: `cara/${name}`, branch: null, folder: null } as ContraptionRow;
+  const store = new Store(join(root, `${name}.db`));
+  const lastGreen = new LastGreen(store, async () => true);
+  const rollback = new Rollback({
+    lastGreen,
+    repoDir: () => null,
+    contains: async () => true,
+    starters: {},
+    running: () => false,
+    published: () => null,
+    tell: () => {},
+    changed: () => {},
+    get: (k) => store.getSetting(k) ?? undefined,
+    set: (k, v) => store.setSetting(k, v),
+  });
+  const ended: string[] = [];
+  // As server.ts wires it: an ended deploy is recorded, and tells its app's roll back.
+  services.onDeploy = (v) => {
+    if (v.finished_at === null) return;
+    ended.push(v.state);
+    rollback.deployEnded(1, `app:${name}`, v.state === 'deployed', v.to, v.said.at(-1) ?? v.state);
+  };
+  lastGreen.pin(1, `app:${name}`, { sha, from: 'f'.repeat(40), by: 'Cara' });
+  services.deploy(c, 'Cara', [], undefined, { resumed: over.resumed });
+  await until('the build to start', () => services.running(name)?.to, 8_000);
+  if (over.stop !== false) services.stopping = true;
+  await done(name);
+  return { ended, pinned: () => lastGreen.pinned(1, `app:${name}`)?.sha ?? null, sha, again: await services.interrupted() };
+}
+
+test("a deploy a restart cuts short isn't reported as failed, and its roll back keeps its hold: it starts again", async () => {
+  const d = await cutShort();
+  assert.equal(d.again.length, 1);
+  assert.equal(d.again[0].resumed, false, 'the next server starts it again');
+  assert.deepEqual({ ended: d.ended, pinned: d.pinned() }, { ended: [], pinned: d.sha });
+});
+
+test('a deploy that failed by itself, or was cut short a second time, is reported and lets go of its roll back', async () => {
+  for (const over of [{ stop: false }, { resumed: true }]) {
+    const d = await cutShort(over);
+    assert.deepEqual(d.ended, ['failed']);
+    assert.equal(d.pinned(), null);
+    services.stopping = false;
+  }
 });

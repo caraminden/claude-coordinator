@@ -948,6 +948,8 @@ export class ApkReader implements Reader {
 
   async refresh() {
     for (const t of this.d.finder.list('apk')) {
+      // GitHub can list a run just started late: one read that missed it mustn't stand for the next IDLE_MS.
+      if ((this.d.now ?? Date.now)() - (this.sent.get(tkey(t)) ?? -Infinity) < IDLE_MS) this.cache.forget(t);
       await this.cache.read(t);
       if (t.contraption) this.feeds.set(tkey(t), await this.d.feed(t.contraption));
       // With no latest.json its signed runs are its releases, numbered as a CI package's.

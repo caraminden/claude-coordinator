@@ -2716,3 +2716,37 @@ test("#2603: main's own CI run in flight lists its jobs on the card as the Ship 
   await bare.refresh();
   assert.equal(bare.read()[0].next?.ci, undefined, 'no job yet: no list');
 });
+
+for (const late of [0, 5_000, 200_000])
+  test(`an Android release just started isn't offered again while its run goes on, listed by GitHub ${late / 1000} s later`, async () => {
+    const store = new Store(join(root, `c-${++n}.db`));
+    const repo = join(root, `apk-repo-${n}`);
+    mkdirSync(join(repo, 'android/app'), { recursive: true });
+    git(repo, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'android/app/build.gradle'), 'defaultConfig {\n  versionCode 6\n  versionName "1.5"\n}\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'v6');
+    const p = store.createProject('Mandate', 'https://github.com/o/mandate');
+    store.setProjectRepoDir(p.id, repo);
+    const t: Found = { id: 'apk:android-release', projectId: p.id, name: 'Android', kind: 'apk', link: null, branch: 'main', workflow: '.github/workflows/android-release.yml', contraption: 'mandate' };
+    const m = 60_000;
+    let clock = Date.now();
+    const pressed = clock;
+    const runs: Run[] = [run(7, 'completed', 'success', clock - 120 * m, clock - 112 * m)];
+    const { actions } = fakeActions(runs, {});
+    const reader = new ApkReader({ store, finder: finderOf([t]), actions, now: () => clock, feed: async () => ({ versionCode: 5, apk: 'mandate-5.apk', at: clock - 100 * m }) });
+    await reader.refresh();
+    assert.equal(reader.pending(t)?.step, 'dispatch');
+    reader.started(t);
+    const fresh = run(8, 'in_progress', null, clock, clock);
+    // The refresh runs every 20 s or so, for 10 minutes.
+    for (; clock < pressed + 10 * m; clock += 20_000) {
+      if (clock >= pressed + late && !runs.includes(fresh)) runs.unshift(fresh);
+      await reader.refresh();
+      if (runs.includes(fresh)) assert.equal(reader.pending(t), null, `offered ${(clock - pressed) / 1000} s after the press`);
+    }
+    fresh.status = 'completed';
+    fresh.conclusion = 'failure';
+    await reader.refresh();
+    assert.equal(reader.pending(t)?.step, 'dispatch', 'the run failed: Deploy is back');
+  });

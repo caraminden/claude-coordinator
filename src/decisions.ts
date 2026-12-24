@@ -304,8 +304,13 @@ export function parseAdr(text: string, names: string[]): Raw | null {
 
 /** A log entry's first quote and who said it: "Cara (12:51Z), on #3's card: "…"", "Josh picked "…"". Quoted labels elsewhere are nobody's words. */
 function said(body: string, who: string): { who: string; quotes: string[] } | null {
-  const flat = body.replace(/([^\n])\n(?=[^\n])/g, '$1 ');
-  const m = who ? new RegExp(`(?:^|[^\\p{L}'’])(${who})(?:\\s*\\([^()]*\\)|,)?(?:(?!\\b(?:${who})\\b)[^"“”\\n]){0,120}?(?:[:,]|\\b(?:picked|picks|chose|said|answered))\\s+(?:"([^"]{2,})"|“([^”]{2,})”)`, 'u').exec(flat) : null;
+  // An aside in brackets names a time, a thread or an account ("on the Josh account she tests with"), not the speaker; twice, for one inside another.
+  const aside = /\s*\([^()"“”]*\)/g;
+  const flat = body
+    .replace(/([^\n])\n(?=[^\n])/g, '$1 ')
+    .replace(aside, '')
+    .replace(aside, '');
+  const m = who ? new RegExp(`(?:^|[^\\p{L}'’])(${who})(?! account)(?:(?!\\b(?:${who})\\b(?! account))[^"“”\\n]){0,120}?(?:[:,]|\\b(?:picked|picks|chose|said|answered))\\s+(?:"([^"]{2,})"|“([^”]{2,})”)`, 'u').exec(flat) : null;
   return m ? { who: m[1], quotes: [(m[2] ?? m[3]).replace(/\s+/g, ' ').trim()] } : null;
 }
 

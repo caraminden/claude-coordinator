@@ -844,14 +844,14 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
           ...(pr
             ? []
             : [
-                h('h4', { class: 'look-prose' }, 'By itself still asks about these high-risk changes'),
+                h('h4', { class: 'look-prose' }, '“By itself” still asks about these high-risk changes'),
                 h(
                   'div',
                   { class: 'rules-chips' },
                   ASKS_CHIPS.map((t) => toneChip('neutral', t)),
                 ),
               ]),
-          person ? '' : h('p', { class: 'look-prose' }, 'Never asks about nothing, even deletes and sign-in. It is the loosest choice.'),
+          person ? '' : h('p', { class: 'look-prose' }, '“Never” asks about nothing, even deletes and sign-in. It is the loosest choice.'),
         );
         return label(GO_FROM, cur);
       },

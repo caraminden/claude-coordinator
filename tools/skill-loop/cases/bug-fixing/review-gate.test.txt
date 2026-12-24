@@ -1,9 +1,16 @@
 const agy = (code: number, out = '') => ({ is_error: false, content: `Created At: 2026-12-01T21:08:36Z\nCompleted At: 2026-12-01T21:13:36Z\nCommand exited with code ${code}.\n\nCommand output:\n${out}` });
 const GEMINI = geminiModelFor('gemini-4-neon', 'high');
+// Through the store's own trimming (slimEvent), so a fix that reads the turn's first row and one that keeps the model on each message both show.
+const stored = (ticket: number, ev: object) => {
+  const slim = slimEvent(ev as Parameters<typeof slimEvent>[0]);
+  if (slim) store.addEvent(ticket, 'claude', slim);
+};
 const after1 = (model: string, command: string, result: object) => {
   const t = minion();
-  turn(t.id, model);
-  call(t.id, 'Bash', { command }, result);
+  const id = `toolu_h${++n}`;
+  stored(t.id, { type: 'system', subtype: 'init', session_id: 's', model, cwd: '/w', tools: [] });
+  stored(t.id, { type: 'assistant', message: { role: 'assistant', model, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+  stored(t.id, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x', ...result }] } });
   return reviewRefusal(store, t, []);
 };
 test('fix: a Gemini turn that ran citadel-gemini-review can hand off', () => {

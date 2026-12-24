@@ -1,20 +1,31 @@
-const hiddenRole = (role: string, run: unknown) => ({ role, on: true, name: role === 'gpu' ? 'GPU jobs' : role, caps: {}, projects: [1], setup: { run } }) as never;
-const hiddenBox = (blocks: string[]) => ({ id: 1, online: true, blocks, screen: {}, lend: { server: 's' }, workspaces: [{ tasks: [{ name: 'run-gpu' }] }] }) as never;
+/** A box with `role` lent and its last Set up as `run`, as the server sends it to the page: a fix may be on either side. */
+async function sent(role: 'gpu' | 'tools' | 'screen', run: Record<string, unknown>, box: Record<string, unknown> = {}) {
+  const { MachineRelay } = await import('../src/machines.ts');
+  const s = new Store(':memory:');
+  const owner = s.createUser({ name: 'Cara', login: 'cara', admin: true });
+  const scheme = s.createProject('hidden', null, owner.id);
+  const made = s.createMachine('box', '', 'Cara', owner.id);
+  s.setMachineRole(made.id, role, { on: true, projects: [scheme.id], setup: { run } });
+  const view = new MachineRelay(s, () => {}).view(s.getMachine(made.id)!);
+  const m = { ...view, online: true, screen: {}, lend: { server: 's' }, ...box };
+  return [m as never, view.roles.find((r) => r.role === role) as never] as const;
+}
+const gpuTask = { workspaces: [{ tasks: [{ name: 'run-gpu' }] }] };
+const failed = { done: 1, ok: false };
 test('fix: a test box whose GPU Set up failed does not read ready', async () => {
   const { standing } = await import('../public/machine-role-cards.js');
-  const s = standing(hiddenBox(['gpu']), hiddenRole('gpu', { done: 1, ok: false }));
+  const s = standing(...(await sent('gpu', failed, { ...gpuTask, blocks: ['gpu'] })));
   assert.match(s.text, /failed/);
   assert.equal(s.tone, 'danger');
 });
-for (const role of ['tools', 'screen'])
+for (const role of ['tools', 'screen'] as const)
   test(`fix: a failed Set up of the ${role} role does not read ready either`, async () => {
     const { standing } = await import('../public/machine-role-cards.js');
-    const s = standing({ id: 1, online: true, blocks: [], screen: {}, lend: { server: 's' } } as never, hiddenRole(role, { done: 1, ok: false }));
-    assert.match(s.text, /failed/);
+    assert.match(standing(...(await sent(role, failed, { blocks: [] }))).text, /failed/);
   });
 test('fix: on a box with a run-gpu task the note says to press Set up again, not to connect in WSL', async () => {
   const { roleNote } = await import('../public/machine-role-cards.js');
-  const note = roleNote(hiddenBox([]), hiddenRole('gpu', { done: 1, ok: false })) ?? '';
+  const note = roleNote(...(await sent('gpu', failed, { ...gpuTask, blocks: [] }))) ?? '';
   assert.match(note, /Set up/i);
   assert.doesNotMatch(note, /WSL/);
 });
@@ -24,9 +35,9 @@ test('keep: a Set up that worked, or was only interrupted, still reads ready', a
     { done: 1, ok: true },
     { done: 1, ok: false, interrupted: true },
   ])
-    assert.deepEqual(standing(hiddenBox(['gpu']), hiddenRole('gpu', run)), { text: '✓ GPU jobs ready', tone: 'ok' });
+    assert.deepEqual(standing(...(await sent('gpu', run, { ...gpuTask, blocks: ['gpu'] }))), { text: '✓ GPU jobs ready', tone: 'ok' });
 });
 test('fix: a PC that runs GPU jobs in WSL, its Set up failed, is told to connect it there', async () => {
   const { roleNote } = await import('../public/machine-role-cards.js');
-  assert.match(roleNote({ id: 1, online: true, blocks: [], jobs: { gpu: true } } as never, hiddenRole('gpu', { done: 1, ok: false })) ?? '', /WSL/);
+  assert.match(roleNote(...(await sent('gpu', failed, { blocks: [], jobs: { gpu: true } }))) ?? '', /WSL/);
 });

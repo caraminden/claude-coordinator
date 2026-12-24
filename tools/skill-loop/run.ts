@@ -25,6 +25,7 @@ const HELP = `node tools/skill-loop/run.ts <command> --set <cases.json> [--out <
   check                                       build each case and prove its hidden checks: red before the fix, green with it (no model)
   run --version <name>=<kit folder> ... [--runs 3] [--jobs 3] [--case <regex>] [--budget 4]
                                               run, score and judge; what is done already in --out is skipped
+  rescore --case <regex>                      after a hidden check was fixed: score every run of those cases again (no model)
   waste --version <name>                      what the training runs missed and where their calls went (held-out cases are refused)
   report --orig <a>,<b> [--candidate <c>[,<d>]]     the tables and the verdict
 
@@ -248,7 +249,14 @@ async function one(t: Todo, set: Set, out: string, o: { budget: number; judge: s
     const meta: Meta = { cost: spent, minutes: r.ms / 60_000, calls: calls.length, turns: Number(result?.num_turns ?? 0), skillOpened: opened(calls, set.skill), ...(end ? { error: end } : {}) };
     writeFileSync(join(box, 'meta.json'), JSON.stringify(meta));
   }
-  if (!existsSync(join(box, 'score.json'))) writeFileSync(join(box, 'score.json'), JSON.stringify(score(set, t.c, box, out)));
+  if (!existsSync(join(box, 'score.json'))) {
+    // Scored again after a check was fixed: the tree is gone, so it is made again from the base and what the run changed.
+    if (!existsSync(join(box, 'repo'))) {
+      copyTree(clone(t.c, out), join(box, 'repo'));
+      if (readFileSync(join(box, 'change.diff'), 'utf8').trim()) git(join(box, 'repo'), 'apply', '--whitespace=nowarn', join(box, 'change.diff'));
+    }
+    writeFileSync(join(box, 'score.json'), JSON.stringify(score(set, t.c, box, out)));
+  }
   if (!existsSync(join(box, 'judge.json'))) {
     const j = await judge(t.c, box, o.judge);
     spent += j.cost;
@@ -352,7 +360,7 @@ async function main() {
   const arg = (k: string) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : undefined);
   const all = (k: string) => argv.flatMap((a, i) => (a === k ? [argv[i + 1]] : []));
   const cmd = argv[0];
-  if (!['check', 'run', 'waste', 'report'].includes(cmd) || !arg('--set')) {
+  if (!['check', 'run', 'rescore', 'waste', 'report'].includes(cmd) || !arg('--set')) {
     console.log(HELP);
     process.exit(cmd === '--help' ? 0 : 2);
   }
@@ -392,6 +400,17 @@ async function main() {
     if (spent) await bookSpend(spent);
     console.log(`spent $${spent.toFixed(2)}${failed ? `; ${failed} runs unfinished, run again to retry` : ''}`);
     if (failed) process.exitCode = 1;
+  } else if (cmd === 'rescore') {
+    if (!arg('--case')) throw new Error('rescore needs --case <regex>');
+    for (const c of cases) {
+      rmSync(join(out, 'baseline', `${c.id}.json`), { force: true });
+      baseline(set, c, out);
+      for (const v of readdirSync(join(out, 'runs')).map((name) => ({ name, kit: '' })))
+        for (let run = 1; existsSync(join(boxOf(out, { v, c, run }), 'meta.json')); run++) {
+          rmSync(join(boxOf(out, { v, c, run }), 'score.json'), { force: true });
+          await one({ c, v, run }, set, out, { budget: 0, judge: '' });
+        }
+    }
   } else if (cmd === 'waste') {
     const version = arg('--version') ?? '';
     const held = cases.filter((c) => c.held);

@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { access, lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { adrDir, assembleOff, gitEdits, githubHref, memTitle, type Doc, type DecisionList, type Edit, type SourceKind } from './decisions.ts';
+import { adrDir, assembleOff, gitEdits, githubHref, logAt, memTitle, type Doc, type DecisionList, type Edit, type SourceKind } from './decisions.ts';
 import { gitOut } from './git.ts';
 import { mdFilesA } from './rule-overlap.ts';
 import { memoryFoldersA, type MemoryLogin } from './memory-files.ts';
@@ -88,7 +88,8 @@ export async function loadDecisions(app: App, project: Project): Promise<Decisio
   const got = { historyFailed: false };
   const repo = project.repo_dir && (await exists(project.repo_dir)) ? project.repo_dir : null;
   if (repo) {
-    const adr = adrDir(await read(join(repo, 'CLAUDE.md')));
+    const facts = await read(join(repo, 'CLAUDE.md'));
+    const adr = adrDir(facts);
     const rules: string[] = [];
     for (const f of ['CLAUDE.md', 'AGENTS.md']) if (await exists(join(repo, f))) rules.push(f);
     rules.push(...(await mdFilesA(repo, '.claude/rules')));
@@ -105,6 +106,13 @@ export async function loadDecisions(app: App, project: Project): Promise<Decisio
         got,
       )),
     );
+    // Its git history stays unread: entries are only ever added, and hundreds of copies of a long file would be parsed.
+    const log = logAt(facts);
+    const text = log && (await read(join(repo, log.file)));
+    if (text) {
+      const branch = (await gitOut(['rev-parse', '--abbrev-ref', 'HEAD'], repo))?.trim() || 'main';
+      docs.push({ kind: 'log', place: { label: 'Decisions log', file: log.file, href: githubHref(project.repo_url, branch, log.file) }, text, log: { section: log.section } });
+    }
   }
   const citadelUrl = store.getProject(GLOBAL_OWNER)?.repo_url ?? null;
   docs.push(...(await repoDocs(ROOT, citadelUrl, [{ kind: 'kit', files: await mdFilesA(ROOT, 'kit'), paths: ['kit'] }], got)));

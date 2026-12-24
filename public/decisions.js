@@ -20,7 +20,7 @@ const day = pacificDate;
 const external = (href) => /^https?:/.test(href);
 let scope = 'scheme';
 const openRows = new Set();
-const SCHEME_KINDS = ['scheme', 'repo', 'adr', 'memory', 'ideas'];
+const SCHEME_KINDS = ['scheme', 'repo', 'adr', 'log', 'memory', 'ideas'];
 /** In the picked tab: its own scope, or a copy written there (as inScope in src/decisions.ts). */
 /** @param {Decision} d */
 const shows = (d) => scope === 'all' || d.scope === scope || d.places.some((p) => (SCHEME_KINDS.includes(p.kind) ? 'scheme' : 'citadel') === scope);
@@ -51,7 +51,7 @@ export function decisionsPage() {
   let data = null;
   const meta = h('p', { class: 'meta' }, 'Reading the sources…');
   const counts = h('p', { class: 'muted small decision-counts' });
-  const search = h('input', { type: 'search', placeholder: 'Search decisions', 'aria-label': 'Search decisions', oninput: () => filter() });
+  const search = h('input', { type: 'search', placeholder: 'Search decisions', 'aria-label': 'Search decisions', oninput: () => searched() });
   const list = h('div', { class: 'settings-rows decision-list' });
   const empty = h('p', { class: 'muted', hidden: true }, 'No decision matches.');
   const pick = h(
@@ -76,6 +76,27 @@ export function decisionsPage() {
   );
   /** @type {{ row: HTMLDetailsElement, d: Decision }[]} */
   const rows = [];
+  // A decisions log's entries are long, so the server searches their whole text and its hits join the ones seen here.
+  let deep = new Set();
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let wait;
+  const searched = () => {
+    clearTimeout(wait);
+    deep = new Set();
+    filter();
+    const q = search.value.trim();
+    if (!q) return;
+    wait = setTimeout(() => {
+      api(`api/projects/${p.id}/decisions?scope=all&q=${encodeURIComponent(q)}`).then(
+        (r) => {
+          if (search.value.trim() !== q) return;
+          deep = new Set(r.decisions.map((/** @type {Decision} */ d) => d.id));
+          filter();
+        },
+        (err) => toast(`Couldn't search inside the decisions log: ${/** @type {Error} */ (err).message}`, { action: { label: 'Retry', run: searched } }),
+      );
+    }, 250);
+  };
 
   /** @param {Decision} d @param {Map<string | number, Decision>} byId */
   const row = (d, byId) => {
@@ -129,7 +150,7 @@ export function decisionsPage() {
         ),
       );
     }
-    const summary = `${d.reversed ? 'Reversed · ' : ''}${d.quote ? `“${d.quote.length > 90 ? `${d.quote.slice(0, 90)}…` : d.quote}” · ` : ''}${d.who}, ${day(d.date)} · ${sourceName(d) || 'no longer written'}`;
+    const summary = `${d.reversed ? 'Reversed · ' : ''}${d.quote ? `“${d.quote.length > 90 ? `${d.quote.slice(0, 90)}…` : d.quote}” · ` : ''}${d.who ? `${d.who}, ` : ''}${day(d.date)} · ${sourceName(d) || 'no longer written'}`;
     const [el] = settingsRow({ icon: d.reversed ? 'close' : 'doc', hue: d.reversed ? 'held' : d.scope === 'citadel' ? 'teal' : 'running', title: d.rule || d.quote || 'Untitled', summary, open: openRows.has(d.id) }, ...body);
     if (d.reversed) el.classList.add('decision-row-reversed');
     el.addEventListener('toggle', () => openRows[el.open ? 'add' : 'delete'](d.id));
@@ -160,7 +181,7 @@ export function decisionsPage() {
     for (const { row: el, d } of rows) {
       const inScope = shows(d);
       const hay = `${d.rule} ${d.quote} ${d.who} ${d.date} ${d.text} ${d.places.map((pl) => `${pl.label} ${pl.file ?? ''}`).join(' ')}`.toLowerCase();
-      el.hidden = !inScope || !words.every((w) => hay.includes(w));
+      el.hidden = !inScope || (!words.every((w) => hay.includes(w)) && !(words.length && deep.has(d.id)));
       if (!el.hidden) shown++;
     }
     empty.hidden = !words.length || shown > 0;

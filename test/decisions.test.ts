@@ -9,7 +9,7 @@ import type { App } from '../src/http.ts';
 import { fake } from './typed.ts';
 import { until } from './wait.ts';
 import type { Worker } from 'node:worker_threads';
-import { adrDir, assemble, githubHref, inScope, parseAdr, parseDecisions, replay, searchDecisions, type Doc } from '../src/decisions.ts';
+import { adrDir, assemble, githubHref, inScope, logAt, parseAdr, parseDecisions, parseLog, replay, searchDecisions, type Doc } from '../src/decisions.ts';
 
 const NAMES = ['Cara Minden', 'Josh', 'Alex'];
 
@@ -92,6 +92,99 @@ This reverses Cara's 2026-11-10 "Keep failing, log it" (bb475202) for the CI gat
   assert.deepEqual(d.refs, [{ who: 'Cara', date: '2026-11-10', quote: 'Keep failing, log it' }]);
   assert.equal(adrDir('- **Decisions log (ADRs):** `docs/decisions`.'), 'docs/decisions/');
   assert.equal(adrDir('nothing'), 'docs/adr/');
+});
+
+const HEADED = `# Decisions
+
+Newest first.
+
+## 2026-11-17: Player words in the web app, a phone menu (#529)
+
+Cara, 2026-11-17, on #884's card: "fix ALL SIX ranked problems" of a walkthrough.
+${'The header is "Help us test" and names the team. '.repeat(12)}
+The Your PC dialog keeps Connect on top of the bar.
+
+### What stays
+
+\`\`\`
+# 2026-11-01: a comment in code, not an entry
+\`\`\`
+Josh: "No to the drawer".
+
+## Remove the scrubber (#51, 2026-11-16)
+
+A minion's pick; Cara was away.
+
+## Notes with no date
+
+Cara, 2026-11-15: "not an entry".
+`;
+const TABLED = `# Plan
+
+### 6.4 Lighting (2026-10-22)
+
+| Date | Decision | Source |
+|---|---|---|
+| 2026-10-14 | A row of another section. | User |
+
+## 10. Decision & Change Log
+
+| Date | Tags | Decision | Why |
+|---|---|---|---|
+| 2026-10-22 | #ui | **The clues live in the book:** a click opens it, \\| and all. | Cara (12:51Z): "put them in a book" |
+| 2026-10-22 | #ui | ~~**A veteran's post reads one stat**~~ Replaced 2026-10-26 by "No retiree" below. | Josh: "Ok" |
+| soon | #ui | Not dated. | |
+
+## 11. Traceability
+
+| 2026-10-23 | #ui | After the log. | |
+`;
+
+test('parseLog: a dated heading is one entry, whole, with its own title, person and quote', () => {
+  const got = parseLog(HEADED, NAMES);
+  assert.deepEqual(
+    got.map((d) => [d.date, d.who, d.rule, d.quote, d.line]),
+    [
+      ['2026-11-17', 'Cara', 'Player words in the web app, a phone menu (#529)', 'fix ALL SIX ranked problems', 5],
+      ['2026-11-16', '', 'Remove the scrubber (#51)', '', 18],
+    ],
+  );
+  assert.match(got[0].full!, /Connect on top of the bar[\s\S]*No to the drawer/);
+  assert.doesNotMatch(got[1].full!, /not an entry/);
+});
+
+test('parseLog: a dated table row is one entry, only in the section named, and a struck one is reversed', () => {
+  const got = parseLog(TABLED, NAMES, '10');
+  assert.deepEqual(
+    got.map((d) => [d.date, d.who, d.rule, d.quote, d.line, d.struck]),
+    [
+      ['2026-10-22', 'Cara', 'The clues live in the book', 'put them in a book', 13, undefined],
+      ['2026-10-22', 'Josh', "A veteran's post reads one stat", 'Ok', 14, 'Replaced 2026-10-26 by "No retiree" below.'],
+    ],
+  );
+  const doc: Doc = { kind: 'log', place: { label: 'Decisions log', file: 'docs/plan.md', href: null }, text: TABLED, log: { section: '10' } };
+  const { decisions, counts } = assemble([doc], NAMES, []);
+  assert.deepEqual(counts, [{ kind: 'log', label: 'Decisions log', count: 2, files: 1 }]);
+  assert.equal(decisions.find((d) => d.who === 'Josh')!.reversed!.byText, 'a later entry (Replaced 2026-10-26 by "No retiree" below.)');
+});
+
+test('logAt: the log file the Project facts line names; an ADR folder or a section of CLAUDE.md is none', () => {
+  assert.deepEqual(logAt('- **Decisions log (ADRs):** `docs/decisions.md`, newest first.'), { file: 'docs/decisions.md' });
+  assert.deepEqual(logAt('- **Decisions log (ADRs):** `docs/MasterPlan.md` §10, a dated table.'), { file: 'docs/MasterPlan.md', section: '10' });
+  for (const none of ['', '- **Decisions log (ADRs):** `docs/adr/`.', '- **Decisions log (ADRs):** the "Decisions log" section below. The first goes in `docs/adr/`.', '- **Decisions log:** `CLAUDE.md`, a section.', '- **Decisions log:** `../other/decisions.md`.']) assert.equal(logAt(none), null, none);
+});
+
+test('assemble and search: words deep in a log entry find it, also when a rule already quotes it', () => {
+  const log: Doc = { kind: 'log', place: { label: 'Decisions log', file: 'docs/decisions.md', href: null }, text: HEADED, log: {} };
+  const rule: Doc = { kind: 'repo', place: { label: 'CLAUDE.md', file: 'CLAUDE.md', href: null }, text: '- Six fixes (Cara, 2026-11-17: "fix ALL SIX ranked problems").' };
+  for (const docs of [[log], [rule, log]]) {
+    const { decisions } = assemble(docs, NAMES, []);
+    assert.equal(decisions.length, 2);
+    const [hit, ...rest] = searchDecisions(decisions, 'Connect top bar');
+    assert.equal(rest.length, 0);
+    assert.equal(hit.places.at(-1)!.kind, 'log');
+    assert.match(hit.text, /Connect on top of the bar/);
+  }
 });
 
 test('assemble: counts per source, memory repeats join, history reversals link both ways, named reversals and stale copies', () => {
@@ -213,6 +306,28 @@ test("loadDecisions reads a repo's rules but never through a symlink", async () 
   const { decisions } = await loadDecisions(app, store.getProject(project.id)!);
   const rules = decisions.filter((d) => d.places.some((p) => p.kind === 'repo')).map((d) => d.rule);
   assert.deepEqual(rules, ['Real rule']);
+});
+
+test("loadDecisions reads the scheme's own log, once, and a missing one is no error", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'));
+  const store = new Store(join(dir, 'db.sqlite'));
+  store.createUser({ name: 'Cara', login: 'cara' });
+  const project = store.createProject('Logged', null);
+  const repo = join(dir, 'repo');
+  mkdirSync(join(repo, 'docs'), { recursive: true });
+  store.setProjectRepoDir(project.id, repo);
+  const app = fake<App>({ store, claude: fake<App['claude']>({ accounts: () => null, configDir: () => null }), runner: fake<App['runner']>({ leaveMail: () => {} }) });
+  const load = async (facts: string) => {
+    writeFileSync(join(repo, 'CLAUDE.md'), facts);
+    const { decisions, counts } = await loadDecisions(app, store.getProject(project.id)!);
+    return { rules: decisions.filter((d) => d.scope === 'scheme').map((d) => d.rule), log: counts.find((c) => c.kind === 'log')?.count };
+  };
+  const line = '- **Decisions log (ADRs):** `docs/decisions.md`, newest first.\n';
+  assert.deepEqual(await load(line), { rules: [], log: undefined });
+  writeFileSync(join(repo, 'docs', 'decisions.md'), HEADED);
+  assert.deepEqual(await load(line), { rules: ['Player words in the web app, a phone menu (#529)', 'Remove the scrubber (#51)'], log: 2 });
+  const own = '- **Decisions log:** `CLAUDE.md`, "Log" below.\n\n## Log\n\n- Say ship (Cara, 2026-11-19: "Ship").\n';
+  assert.deepEqual(await load(own), { rules: ['Say ship'], log: undefined });
 });
 
 test('a first look whose git history could not be read records nothing, so the next load does not mail every old reversal (2ME8)', () => {

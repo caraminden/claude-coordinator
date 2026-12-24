@@ -28,6 +28,10 @@ export interface Raw {
   own: boolean;
   /** Earlier decisions it names as reversed: "This reverses Cara's 2026-11-10 "Keep failing, log it"". */
   refs: { who: string; date: string; quote: string }[];
+  /** A log entry's whole text, for the search. */
+  full?: string;
+  /** A log entry written struck through (`~~…~~`): what its text says after the strike, '' when nothing. */
+  struck?: string;
 }
 
 const DATE = '(20\\d\\d-\\d\\d-\\d\\d)';
@@ -298,6 +302,99 @@ export function parseAdr(text: string, names: string[]): Raw | null {
   };
 }
 
+/** A log entry's first quote and who said it: "Cara (12:51Z), on #3's card: "…"". Quoted labels elsewhere are nobody's words. */
+function said(body: string, who: string): { who: string; quotes: string[] } | null {
+  const m = who ? new RegExp(`(?:^|[^\\p{L}'’])(${who})(?:\\s*\\([^()]*\\)|,)?[^"“”\\n]{0,120}?[:,]\\s+(?:"([^"]{2,})"|“([^”]{2,})”)`, 'u').exec(body) : null;
+  return m ? { who: m[1], quotes: [(m[2] ?? m[3]).replace(/\s+/g, ' ').trim()] } : null;
+}
+
+/**
+ * A scheme's own decisions log (#2945): one entry per dated heading (its text runs to the next heading that isn't
+ * below it) or dated table row, whoever it quotes. `section` reads only the heading with that number.
+ */
+export function parseLog(text: string, names: string[], section?: string): Raw[] {
+  const who = namesRe(names);
+  const lines = text.split('\n');
+  const heads: { line: number; level: number; title: string }[] = [];
+  let fence = false;
+  lines.forEach((l, line) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const m = fence ? null : /^(#{1,6})\s+(.*?)\s*$/.exec(l);
+    if (m) heads.push({ line, level: m[1].length, title: m[2] });
+  });
+  const endOf = (i: number) => heads.slice(i + 1).find((h) => h.level <= heads[i].level)?.line ?? lines.length;
+  let from = 0,
+    to = lines.length;
+  if (section) {
+    const i = heads.findIndex((h) => h.title.startsWith(section) && !/^\.?\d/.test(h.title.slice(section.length)));
+    if (i < 0) return [];
+    from = heads[i].line + 1;
+    to = endOf(i);
+  }
+  const out: Raw[] = [];
+  const add = (line: number, date: string, title: string, full: string, under: string) => {
+    const inner = parseDecisions(full, names).filter((d) => d.quote && d.date === date);
+    const by = inner[0] ? { who: inner[0].who, quotes: inner.filter((d) => d.who === inner[0].who).flatMap((d) => d.quotes) } : said(full, who);
+    const struck = /^~~[\s\S]*?~~\s*([\s\S]*)$/.exec(title);
+    const rule = (struck ? title.slice(2, title.indexOf('~~', 2)) : title).trim();
+    out.push({
+      who: by?.who ?? (who && new RegExp(`\\b(${who})\\b`, 'u').exec(rule)?.[1]) ?? '',
+      date,
+      quote: by?.quotes[0] ?? '',
+      quotes: by?.quotes ?? [],
+      // A table's decision is a whole paragraph: its bold lead, or its first sentence, names it.
+      rule: (/^\*\*(.+?)\*\*/.exec(rule)?.[1] ?? rule.split(/(?<=[.!?])\s/)[0]).replace(/\*\*/g, '').replace(/[:.]$/, '').slice(0, 160),
+      section: under,
+      line: line + 1,
+      text: snippet(full, 0),
+      own: OWN.test(rule),
+      refs: who ? refsIn(full, who) : [],
+      full,
+      ...(struck ? { struck: struck[1].split(/(?<=\.)\s/)[0].slice(0, 160) } : {}),
+    });
+  };
+  heads.forEach((h, i) => {
+    if (h.line < from || h.line >= to) return;
+    const lead = new RegExp(`^${DATE}\\s*[:,.—–-]*\\s*`).exec(h.title);
+    const tail = lead ? null : new RegExp(`\\s*\\(([^()]*?),?\\s*${DATE}\\)$`).exec(h.title);
+    if (!lead && !tail) return;
+    const title = lead ? h.title.slice(lead[0].length) : h.title.slice(0, tail!.index) + (tail![1] ? ` (${tail![1]})` : '');
+    let end = Math.min(endOf(i), to);
+    // A dated heading below this one is an entry of its own.
+    const next = heads.slice(i + 1).find((x) => x.line < end && new RegExp(`^${DATE}`).test(x.title));
+    if (next) end = next.line;
+    const under = heads.slice(0, i).findLast((x) => x.level < h.level && x.level > 1);
+    add(
+      h.line,
+      (lead ?? tail)!.at(lead ? 1 : 2)!,
+      title || h.title,
+      lines
+        .slice(h.line + 1, end)
+        .join('\n')
+        .trim(),
+      under?.title ?? '',
+    );
+  });
+  const cells = (l: string) =>
+    l
+      .trim()
+      .replace(/^\||\|$/g, '')
+      .split(/(?<!\\)\|/)
+      .map((c) => c.trim());
+  let col = 1;
+  const row = new RegExp(`^\\|\\s*${DATE}\\s*\\|`);
+  for (let l = from; l < to; l++) {
+    if (/^\|[\s:|-]+\|\s*$/.test(lines[l]) && l > from) {
+      const named = cells(lines[l - 1]).findIndex((c, i) => i > 0 && /decision|not doing/i.test(c));
+      col = named > 0 ? named : 1;
+    }
+    const m = row.exec(lines[l]);
+    const c = m && cells(lines[l]);
+    if (c?.[col]) add(l, m![1], c[col], c.slice(1).join(' · '), heads.findLast((h) => h.line < l)?.title ?? '');
+  }
+  return out;
+}
+
 /** One version of a source and the next, as an edit or a commit made them. */
 export interface Edit {
   before: string;
@@ -383,12 +480,13 @@ export function sameDecision(a: Raw, b: Raw): boolean {
 
 // ---- the assembled list
 
-export type SourceKind = 'citadel' | 'scheme' | 'repo' | 'adr' | 'kit' | 'memory' | 'ideas';
+export type SourceKind = 'citadel' | 'scheme' | 'repo' | 'adr' | 'log' | 'kit' | 'memory' | 'ideas';
 export const SOURCE_LABEL: Record<SourceKind, string> = {
   citadel: 'Citadel-wide instructions',
   scheme: 'Scheme instructions',
   repo: 'Repo CLAUDE.md and rules',
   adr: 'ADRs',
+  log: 'Decisions log',
   kit: 'The kit',
   memory: 'Memory',
   ideas: 'Ideas ledger',
@@ -407,6 +505,8 @@ export interface Doc {
   place: Omit<Place, 'line' | 'kind'>;
   text: string;
   adr?: boolean;
+  /** The scheme's decisions log, read as whole entries (parseLog). */
+  log?: { section?: string };
   edits?: Edit[];
   title?: string;
 }
@@ -419,6 +519,8 @@ export interface Decision {
   rule: string;
   section: string;
   text: string;
+  /** All of a log entry's words, which the search reads and the page never gets. */
+  full?: string;
   /** citadel: the Citadel-wide instructions or the kit; scheme: everything of this scheme's. */
   scope: 'citadel' | 'scheme';
   /** Where it is written now; the first is its home. Empty for a reversed decision no source still holds. */
@@ -433,6 +535,13 @@ export interface Decision {
 export interface DecisionList {
   decisions: Decision[];
   counts: { kind: SourceKind; label: string; count: number; files: number }[];
+}
+
+/** One document's decisions, read the way its source writes them. */
+function read(doc: Doc, text: string, names: string[]): Raw[] {
+  if (doc.adr) return [parseAdr(text, names)].filter((r): r is Raw => !!r);
+  const entries = doc.log ? parseLog(text, names, doc.log.section) : [];
+  return entries.length ? entries : parseDecisions(text, names, { title: doc.title });
 }
 
 const idOf = (scope: string, r: Pick<Raw, 'who' | 'date' | 'quotes' | 'rule'>) =>
@@ -457,7 +566,7 @@ export function assemble(docs: Doc[], names: string[], staleKinds: SourceKind[])
     const c = counts.get(doc.kind) ?? { count: 0, files: new Set() };
     counts.set(doc.kind, c);
     c.files.add(doc.place.file ?? doc.place.label);
-    const found = doc.adr ? [parseAdr(doc.text, names)].filter((r): r is Raw => !!r) : parseDecisions(doc.text, names, { title: doc.title });
+    const found = read(doc, doc.text, names);
     c.count += found.length;
     for (const raw of found) {
       const place: Place = { ...doc.place, kind: doc.kind, line: raw.line };
@@ -465,10 +574,12 @@ export function assemble(docs: Doc[], names: string[], staleKinds: SourceKind[])
       const twin = raws.find((x) => x.doc.kind !== doc.kind && x.d.places.length && sameDecision(x.raw, raw) && !raw.own === !x.raw.own);
       if (twin) {
         twin.d.places.push(place);
+        if (raw.full) twin.d.full = `${twin.d.full ?? twin.d.text}\n${raw.rule}\n${raw.full}`;
         continue;
       }
       const d: Decision = {
-        id: idOf(scopeOf(doc.kind), raw),
+        // Two entries of a log can share one quote, so its title counts too.
+        id: idOf(doc.log ? `log|${raw.rule}` : scopeOf(doc.kind), raw),
         who: raw.who,
         date: raw.date,
         quote: raw.quote,
@@ -477,8 +588,9 @@ export function assemble(docs: Doc[], names: string[], staleKinds: SourceKind[])
         text: raw.text,
         scope: scopeOf(doc.kind),
         places: [place],
+        ...(raw.full ? { full: raw.full } : {}),
         own: raw.own,
-        reversed: null,
+        reversed: raw.struck == null ? null : { by: null, byText: `a later entry${raw.struck ? ` (${raw.struck})` : ''}`, at: null, editor: null, href: null, stale: [] },
         reverses: [],
       };
       if (all.some((x) => x.id === d.id)) continue;
@@ -488,7 +600,7 @@ export function assemble(docs: Doc[], names: string[], staleKinds: SourceKind[])
   }
   const byId = new Map(all.map((d) => [d.id, d]));
   const current = (doc: Doc, r: Raw) => raws.find((x) => x.doc === doc && (rawKey(x.raw) === rawKey(r) || (x.raw.who === r.who && x.raw.date === r.date && x.raw.own === r.own && sameDecision(x.raw, r))))?.d ?? null;
-  const parse = (doc: Doc) => (t: string) => (doc.adr ? [parseAdr(t, names)].filter((r): r is Raw => !!r) : parseDecisions(t, names, { title: doc.title }));
+  const parse = (doc: Doc) => (t: string) => read(doc, t, names);
   const reversedOnes: { d: Decision; raw: Raw; doc: Doc | null; by: Decision | null }[] = [];
   // 1. From each source's own edits.
   for (const doc of docs) {
@@ -538,7 +650,7 @@ export function assemble(docs: Doc[], names: string[], staleKinds: SourceKind[])
       for (const p of x.d.places) if (staleKinds.includes(p.kind) && !d.reversed!.stale.some((s) => s.href === p.href && s.line === p.line)) d.reversed!.stale.push(p);
     }
   }
-  const order: SourceKind[] = ['citadel', 'scheme', 'repo', 'adr', 'kit', 'memory', 'ideas'];
+  const order: SourceKind[] = ['citadel', 'scheme', 'repo', 'adr', 'log', 'kit', 'memory', 'ideas'];
   all.sort((a, b) => b.date.localeCompare(a.date) || (b.reversed ? 0 : 1) - (a.reversed ? 0 : 1));
   return {
     decisions: all,
@@ -561,22 +673,44 @@ export function searchDecisions(list: Decision[], q: string): Decision[] {
   const terms = norm(q).split(' ').filter(Boolean);
   if (!terms.length) return list;
   const score = (d: Decision) => {
-    const hay = norm(`${d.rule} ${d.quote} ${d.text} ${d.who} ${d.date} ${d.section} ${d.places.map((p) => `${p.label} ${p.file ?? ''}`).join(' ')}`);
+    const hay = norm(`${d.rule} ${d.quote} ${d.full ?? d.text} ${d.who} ${d.date} ${d.section} ${d.places.map((p) => `${p.label} ${p.file ?? ''}`).join(' ')}`);
     return terms.reduce((s, t) => s + (hay.includes(t) ? 1 : 0), 0) / terms.length;
   };
   return list
     .map((d) => ({ d, s: score(d) }))
     .filter((x) => x.s >= (terms.length > 2 ? 0.6 : 1))
-    .sort((a, b) => b.s - a.s || b.d.date.localeCompare(a.d.date))
-    .map((x) => x.d);
+    .map((x) => ({ ...x, near: near(x.d.full ?? `${x.d.rule} ${x.d.quote} ${x.d.text}`, terms) }))
+    .sort((a, b) => b.s - a.s || b.near.held - a.near.held || b.d.date.localeCompare(a.d.date))
+    .map(({ d, near }) => (d.full ? { ...d, text: near.text } : d));
+}
+
+/** The stretch of an entry that holds the most of the words searched for, as whole words, and how many it holds. */
+function near(full: string, terms: string[]): { text: string; held: number } {
+  const flat = full.replace(/\s+/g, ' ').trim();
+  const found = [...flat.toLowerCase().matchAll(/[a-z0-9]+/g)].filter((m) => terms.includes(m[0]));
+  let best = 0,
+    held = 0;
+  found.forEach((m, i) => {
+    const here = new Set<string>();
+    for (let j = i; j < found.length && found[j].index < m.index + 200; j++) here.add(found[j][0]);
+    if (here.size > held) [best, held] = [m.index, here.size];
+  });
+  return { text: snippet(flat, best), held };
 }
 
 // ---- reading sources from git
 
 /** The files a scheme repo's decisions live in: CLAUDE.md, AGENTS.md, .claude/rules and its ADR folder. */
 export function adrDir(claudeMd: string): string {
-  const m = /Decisions log[^\n]*?:\**\s*`([^`]+)`/.exec(claudeMd);
+  const m = /Decisions log[^\n]*?:\**\s*`([^`]+(?<!\.md))`/.exec(claudeMd);
   return (m?.[1] ?? 'docs/adr/').replace(/^\.\//, '').replace(/\/?$/, '/');
+}
+
+/** The one file a scheme keeps its decisions in, from the same line: null for an ADR folder, or a file already read as rules. */
+export function logAt(claudeMd: string): { file: string; section?: string } | null {
+  const m = /Decisions log[^\n]*?:\**\s*`(?:\.\/)?([^`]+\.md)`(?:,?\s*§\s*(\d+(?:\.\d+)*))?/.exec(claudeMd);
+  if (!m || /^\/|(^|\/)\.\.\/|^(CLAUDE|AGENTS)\.md$|^\.claude\/rules\//.test(m[1])) return null;
+  return { file: m[1], ...(m[2] ? { section: m[2] } : {}) };
 }
 
 /** At most this many scheme/path sets are kept; the oldest goes first. */

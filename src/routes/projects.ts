@@ -1253,7 +1253,9 @@ export const projectRoutes: Route[] = [
       const found = q.trim() ? searchDecisions(shown, q) : shown;
       // The decisions the rows point at (what reversed them, what they reverse), so a reader can name them.
       const ids = new Set(found.flatMap((d) => [d.reversed?.by ?? '', ...d.reverses]));
-      json(res, 200, { decisions: found, counts, all: decisions.length, linked: decisions.filter((d) => ids.has(d.id)) });
+      // A log entry's whole text stays here: Peek's log is 720 KB, and `text` holds the stretch that matched.
+      const slim = (list: typeof found) => list.map(({ full, ...d }) => d);
+      json(res, 200, { decisions: slim(found), counts, all: decisions.length, linked: slim(decisions.filter((d) => ids.has(d.id))) });
     },
   },
   // The plugin folders in the scheme's repo, for the Minion rules page's picker (#1041). Saving them stays admin-only (PATCH).

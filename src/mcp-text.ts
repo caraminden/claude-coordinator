@@ -107,6 +107,7 @@ export interface IdeaRow {
   minion?: { number: number };
 }
 interface Place {
+  kind?: string;
   label: string;
   file?: string;
   line?: number;
@@ -117,6 +118,7 @@ export interface DecisionRow {
   who: string;
   rule: string;
   quote?: string;
+  text?: string;
   places: Place[];
   reversed?: { by: string; byText: string; stale: Place[] } | null;
   reverses: string[];
@@ -150,7 +152,9 @@ export function decisionsText(r: { decisions: DecisionRow[]; linked?: DecisionRo
   const where = (p: Place) => `${p.label}${p.file && p.file !== p.label ? ` ${p.file}` : ''}${p.line ? `:${p.line}` : ''}`;
   const byId = new Map([...(r.linked ?? []), ...r.decisions].map((d) => [d.id, d]));
   const rows = r.decisions.slice(0, limit).map((d) => {
-    const head = `${d.date} · ${d.who} · ${d.rule}${d.quote ? `\n  "${d.quote}"` : ''}`;
+    // A log entry's own words around the hit: its title and first quote often don't hold what was searched for.
+    const words = d.text && d.places.some((p) => p.kind === 'log') ? `\n  Says: ${d.text}` : '';
+    const head = `${d.date} · ${d.who || 'nobody named'} · ${d.rule}${d.quote ? `\n  "${d.quote}"` : ''}${words}`;
     const at = d.places.length ? `\n  Written in: ${d.places.map(where).join('; ')}` : '';
     const by = d.reversed ? byId.get(d.reversed.by) : null;
     const rev = d.reversed ? `\n  REVERSED by ${by ? `${by.date} ${by.who}: ${by.rule}${by.quote ? ` "${by.quote}"` : ''}` : d.reversed.byText}${d.reversed.stale.length ? `. Still written in: ${d.reversed.stale.map(where).join('; ')}` : ''}` : '';

@@ -93,6 +93,7 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
    file: `handoff-overlap` (below) finds the pairs that don't.
 6. **Ruled out or tried**: decisions already made (quoted, dated), what was tried and failed and
    why, what is out of scope. Write "Nothing yet" when that's true, so the minion doesn't go looking.
+   Run `search_decisions` for each screen or behaviour the brief changes, and quote the hits here or write "searched, none".
    A change to how saved things are stored, read or applied (records, settings, saved files, a person's
    own items) also says here what happens to the ones saved before it: migrated, left as they are on
    purpose, or flagged to their owner.

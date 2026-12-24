@@ -130,7 +130,7 @@ export const SEARCH_MEMORY = {
 export const SEARCH_DECISIONS = {
   name: 'search_decisions',
   description:
-    "Search what people decided: every dated, quoted decision written in the Citadel-wide and scheme instructions, the repo's CLAUDE.md, rules and ADRs, the kit and the scheme's memory notes, the same entries as the Orders → Decisions page. Each gives who, when, their words, the rule it backs, where it is written and whether a later decision reversed it (and which copies still say the old one). Use it before asking people something they may already have decided, and to quote a decision with its date. Leave query empty for the newest.",
+    "Search what people decided: every dated, quoted decision written in the Citadel-wide and scheme instructions, the repo's CLAUDE.md, rules, ADRs and decisions log, the kit and the scheme's memory notes, the same entries as the Orders → Decisions page. Each gives who, when, their words, the rule it backs, where it is written and whether a later decision reversed it (and which copies still say the old one). Use it before asking people something they may already have decided, and to quote a decision with its date. Leave query empty for the newest.",
   inputSchema: {
     type: 'object',
     properties: {

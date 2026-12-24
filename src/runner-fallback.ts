@@ -28,7 +28,7 @@ export const FALLBACK = {
   longWaitMs: 20 * 60_000,
   /** GitHub cancels a job still queued for a self-hosted runner after this long; a flake proof's Taskmaster hears `dropSoonMs` before. */
   dropMs: 24 * 60 * 60_000,
-  dropSoonMs: 60 * 60_000,
+  dropSoonMs: 2 * 60 * 60_000,
   /** Private repos' Windows jobs stop going to GitHub once this share of the included minutes is used (specs/ci-hosted-overflow.md's guard). */
   guard: 0.8,
   /** The account's included Actions minutes a month: Pro's 3,000 (specs/ci-hosted-overflow.md). GitHub's API doesn't say it, so Citadel sets it. */
@@ -418,14 +418,14 @@ export class Fallbacks {
    * The first time one has waited FALLBACK.longWaitMs, its run's Taskmaster hears, once a run (kept across restarts; a run
    * still stuck 4 hours on is told again). Nothing is moved: a job with a machine that could take it keeps its place.
    * #2484: Peek's desktop run waited 93 minutes, 2026-11-29, and only the journal said why.
-   * A flake proof's wait is told only in its last hour before GitHub drops it, once (#2961).
+   * A flake proof's wait is told only in its last 2 hours before GitHub drops it, once (#2961).
    */
   waits(jobs: readonly { job: PoolJob; since: number; why: string }[]) {
     const now = this.d.now();
     const due = new Map<string, { job: PoolJob; lines: string[] }>();
     for (const { job, since, why } of jobs) {
       if (isProof(job.name)) {
-        if (now - job.since >= FALLBACK.dropMs - FALLBACK.dropSoonMs) this.dropsSoon(job, why);
+        if (now - since >= FALLBACK.dropMs - FALLBACK.dropSoonMs) this.dropsSoon(job, since, why);
         continue;
       }
       if (now - since < FALLBACK.longWaitMs) continue;
@@ -454,11 +454,11 @@ export class Fallbacks {
     return true;
   }
 
-  private dropsSoon(job: PoolJob, why: string) {
+  private dropsSoon(job: PoolJob, since: number, why: string) {
     if (!this.newWait(`${job.repo.toLowerCase()}#${job.run}!drop`)) return;
     this.d.tell(
       job.repo,
-      `CI: GitHub drops ${job.repo}'s run ${job.run} ("${job.name}") at ${pacificStamp(job.since + FALLBACK.dropMs)}, 24 hours after it was queued, if no machine takes it first. It waits: ${why}. If GitHub drops it, run the workflow again on the same branch once there is room. Until then leave the minion that waits on it alone: a message takes its armed hand-off off.`,
+      `CI: GitHub drops ${job.repo}'s run ${job.run} ("${job.name}") at ${pacificStamp(since + FALLBACK.dropMs)}, 24 hours after it was queued, if no machine takes it first. It waits: ${why}. If GitHub drops it, run the workflow again on the same branch once there is room. Until then leave the minion that waits on it alone: a message takes its armed hand-off off.`,
     );
   }
 

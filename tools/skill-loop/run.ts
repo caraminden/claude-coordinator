@@ -258,10 +258,17 @@ export function readKey(text: string, n: number): boolean[] | null {
   }
 }
 
+const JUDGE_READS = 200_000;
+/** What the judge reads of a text: a picture's bytes in a diff are left out, and a cut is said, so it isn't marked as work left undone. */
+export function legible(text: string): string {
+  const s = text.replace(/^GIT binary patch\n[\s\S]*?(?=^diff --git |(?![\s\S]))/gm, '(a binary file)\n').trim();
+  return s.length > JUDGE_READS ? `${s.slice(0, JUDGE_READS)}\n(cut here: ${s.length - JUDGE_READS} more characters)` : s;
+}
+
 /** An ask's score: the judge, who isn't told the version, marks the reply and the files against the key. Quality is the share met. */
 async function mark(set: Set, c: Ask, box: string, model: string, spend: (usd: number) => void): Promise<{ score: Score; judged: Judged }> {
   const key = keyOf(set, c);
-  const read = (f: string) => readFileSync(join(box, f), 'utf8').slice(0, 60_000).trim();
+  const read = (f: string) => legible(readFileSync(join(box, f), 'utf8'));
   const diff = read('change.diff');
   const input = `# What was asked\n\n${c.report}\n\n# The key\n\n${key.map((k, i) => `${i + 1}. ${k}`).join('\n')}\n\n# The reply\n\n${read('reply.md') || '(none)'}\n\n# The files it wrote\n\n${diff ? `\`\`\`diff\n${diff}\n\`\`\`` : '(none)'}\n`;
   const { said, cost } = await askJudge(KEY_JUDGE(set.judge ?? SCALE), input, box, model, spend);
@@ -496,17 +503,24 @@ async function main() {
     if (failed) process.exitCode = 1;
   } else if (cmd === 'rescore') {
     if (!arg('--case')) throw new Error('rescore needs --case <regex>');
-    let spent = 0;
+    let spent = 0,
+      failed = 0;
     for (const c of cases) {
       if (c.fix !== undefined) baseline(set, c, out);
       for (const v of readdirSync(join(out, 'runs')).map((name) => ({ name, kit: '' })))
         for (const run of runsOf(out, v.name, c.id)) {
           rmSync(join(boxOf(out, { v, c, run }), 'score.json'), { force: true });
           // An ask is marked by the judge, so marking it again is a judge's call; a bug's judge never saw the checks.
-          await one({ c, v, run }, set, out, { budget: 0, judge: c.fix === undefined ? model : '' }, (usd) => (spent += usd));
+          try {
+            await one({ c, v, run }, set, out, { budget: 0, judge: c.fix === undefined ? model : '' }, (usd) => (spent += usd));
+          } catch (err) {
+            failed++;
+            console.log(`${v.name} ${c.id} ${run}: ${thrown(err).message}`);
+          }
         }
     }
     if (spent) await bookSpend(spent);
+    if (failed) throw new Error(`${failed} runs have no score now: rescore again`);
   } else if (cmd === 'waste') {
     const version = arg('--version') ?? '';
     const held = cases.filter((c) => c.held);

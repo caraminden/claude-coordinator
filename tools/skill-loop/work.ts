@@ -24,7 +24,8 @@ export const startOf = (c: Case) => (c.fix === undefined ? (c.head ?? c.base) : 
 /** The case's clone: `main` and `fix` at `at` (an ask with a `head` has `main` at its base), no other ref, remote, reflog or object, so the real fix isn't in it. Kept in `<out>/ws`. */
 export function clone(c: Case, out: string, at = startOf(c)): string {
   const sha = git(REPO, 'rev-parse', `${at}^{commit}`);
-  const dir = join(out, 'ws', `${c.id}-${sha.slice(0, 9)}`);
+  const main = c.fix === undefined ? git(REPO, 'rev-parse', `${c.base}^{commit}`) : sha;
+  const dir = join(out, 'ws', `${c.id}-${sha.slice(0, 9)}${main === sha ? '' : `-${main.slice(0, 9)}`}`);
   if (existsSync(join(dir, '.git', 'loop-ready'))) return dir;
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
@@ -32,7 +33,7 @@ export function clone(c: Case, out: string, at = startOf(c)): string {
   git(dir, 'checkout', '-q', '--detach', sha);
   git(dir, 'remote', 'remove', 'origin');
   for (const r of git(dir, 'for-each-ref', '--format=%(refname)').split('\n').filter(Boolean)) git(dir, 'update-ref', '-d', r);
-  git(dir, 'branch', '-q', 'main', c.fix === undefined ? git(REPO, 'rev-parse', `${c.base}^{commit}`) : sha);
+  git(dir, 'branch', '-q', 'main', main);
   git(dir, 'checkout', '-q', '-b', 'fix');
   git(dir, 'config', 'user.name', 'Minion');
   git(dir, 'config', 'user.email', 'minion@localhost');

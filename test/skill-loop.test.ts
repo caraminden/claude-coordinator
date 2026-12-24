@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { boxOf, checksOf, finished, opened, order, readJudge, readKey, readStream, report, rows, proofOf, runsOf, type Bug, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
+import { boxOf, checksOf, finished, legible, opened, order, readJudge, readKey, readStream, report, rows, proofOf, runsOf, type Bug, type Case, type Set as CaseSet, verdictOf } from '../tools/skill-loop/run.ts';
 import { added, decide, permutation, type Row, smallestGain } from '../tools/skill-loop/stats.ts';
 import { changeOf, claudeCommand, cleanEnv, sandbox } from '../tools/skill-loop/work.ts';
 
@@ -230,6 +230,12 @@ test('an edited check, commit or unfair list is proved again', () => {
   for (const edit of [{ fix: c.base }, { unfair: ['x'] }]) assert.notEqual(proofOf(bugs, { ...c, ...edit }, root), name);
 });
 
+test('the judge reads the files, not a picture in front of them, and is told of a cut', () => {
+  const diff = 'diff --git a/a.png b/a.png\nnew file mode 100644\nGIT binary patch\nliteral 9\nzcmabc\n\nliteral 0\nHcmV\n\ndiff --git a/b.md b/b.md\n+the answer\n';
+  assert.equal(legible(diff), 'diff --git a/a.png b/a.png\nnew file mode 100644\n(a binary file)\ndiff --git a/b.md b/b.md\n+the answer');
+  assert.match(legible('x'.repeat(200_005)), /x\n\(cut here: 5 more characters\)$/);
+});
+
 test('the key is marked line by line, or not at all', () => {
   assert.deepEqual(readKey('{"met": [true, false], "score": 5}', 2), [true, false]);
   for (const bad of ['', '{"met": [true]}', '{"met": [true, "no"]}', '{"met": "all"}']) assert.equal(readKey(bad, 2), null, bad);
@@ -264,7 +270,7 @@ test('asks end to end: scored by their key, a lost run fails the command, and ru
     chmodSync(join(bin, name), 0o755);
   };
   const says = (result: string, o = {}) => `cat <<'END'\n${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.25, num_turns: 1, ...o })}\nEND`;
-  const go = () => spawnSync(process.execPath, [join(TOOL, 'run.ts'), 'run', '--set', join(dir, 'research.json'), '--out', out, '--version', `new=${join(dir, 'kit')}`, '--runs', '2'], { env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
+  const go = (cmd = 'run') => spawnSync(process.execPath, [join(TOOL, 'run.ts'), cmd, '--case', 'q', '--set', join(dir, 'research.json'), '--out', out, '--version', `new=${join(dir, 'kit')}`, '--runs', '2'], { env: { ...cleanEnv(), PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
   const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
   fake('claude', says('{"met": [true, false], "score": 6, "why": "no source"}'));
   fake('bwrap', says("You've hit your limit", { is_error: true }));
@@ -281,12 +287,18 @@ test('asks end to end: scored by their key, a lost run fails the command, and ru
   rmSync(join(out, 'runs', 'new', 'q-2', 'judge.json'));
   assert.match(go().stdout, /spent \$0\.25/);
   assert.equal(calls().length, 7, 'only the lost judging was done again');
+  // Marked again after the key was fixed: one judging fails, the other still counts, and what was paid is said.
+  fake('claude', `[ -e '${dir}/once' ] || { touch '${dir}/once'; echo '{"type":"result","is_error":true,"result":"limit","total_cost_usd":0.5}'; exit; }\n${says('{"met": [true, true], "score": 9, "why": ""}')}`);
+  const again = go('rescore');
+  assert.equal(again.status, 1);
+  assert.match(again.stdout + again.stderr, /the judge gave no score: limit[\s\S]*the eval cost \$0\.75[\s\S]*1 runs have no score now/);
+  assert.equal(go('rescore').status, 0);
   const got = rows(JSON.parse(readFileSync(join(dir, 'research.json'), 'utf8')) as CaseSet, out);
   assert.deepEqual(
     got.map((r) => [r.quality, r.missed]),
     [
-      [0.5, ['Names the source.']],
-      [0.5, ['Names the source.']],
+      [1, []],
+      [1, []],
     ],
   );
 });

@@ -906,7 +906,7 @@ function valueOf(name: string, st: State, cfg: TripwireConfig): string[] | undef
   if (st.values.has(name)) return st.values.get(name);
   if (st.vars.has(name) || name === ONE_NAME) return undefined;
   const env = cfg.env ?? process.env;
-  if (name === 'PWD') return st.cwd ? cwds(st) : undefined;
+  if (name === 'PWD') return st.cwd ? [st.cwd] : undefined;
   // Where a bare mktemp puts its file (see mktempPath).
   if (name === MKTEMP_DIR) return [env.TMPDIR || '/tmp'];
   const v = SECRET_VAR.test(name) ? undefined : env[name];
@@ -932,7 +932,11 @@ const shown = (w: Word) => (w.tmpl ?? w.text).replace(/\0([A-Za-z_]\w*)\0/g, (_,
 /** Paths a word may name: the word itself, an option's or dd operand's value after `=`, brace and glob expansions, and where symlinks lead. */
 export function pathsOf(word: Word, st: State, cfg: TripwireConfig): string[] {
   const out: string[] = [];
-  for (const w of expand(word, st, cfg)) if (!w.unknown && w.text) out.push(...literalPaths(w.text, st, cfg));
+  // Folder by folder, so $PWD is each in turn and adds no values to a list that is cut at 64 (#2919).
+  for (const cwd of cwds(st).length ? cwds(st) : [null]) {
+    const at = { ...st, cwd, others: [] };
+    for (const w of expand(word, at, cfg)) if (!w.unknown && w.text) out.push(...literalPaths(w.text, at, cfg));
+  }
   return [...new Set(out)];
 }
 
@@ -944,12 +948,15 @@ const cwds = (st: State) => [st.cwd, ...(st.others ?? [])].filter((d): d is stri
 
 /** Each folder a `cd` or `git -C` to this word may lead to from any of `from`, a pattern's matches on disk too: null for one it can't read, MORE for any left out. */
 function foldersOf(word: Word | undefined, from: (string | null)[], st: State, cfg: TripwireConfig): (string | null)[] {
-  const to = word ? expand(word, st, cfg) : [];
-  const paths = from.flatMap((cwd) => to.map((w) => pathsOf(w, { ...st, cwd: cwd === MORE ? null : cwd, others: [] }, cfg)[0] ?? (cwd === MORE ? MORE : null)));
+  const lists = from.map((d) => {
+    const at = { ...st, cwd: d === MORE ? null : d, others: [] };
+    const to = word ? expand(word, at, cfg) : [];
+    return [...to.map((w) => pathsOf(w, at, cfg)[0] ?? (d === MORE ? MORE : null)), ...(to.length < 32 ? [] : [MORE])];
+  });
   // Outside globstar, bash reads ** as *; read as ** it would walk the whole tree.
-  const all = [...new Set(paths.flatMap((p) => (p && /[*?[]/.test(p) ? [p, ...globSync(p.replace(/\*+/g, '*'))] : [p])))];
+  const all = [...new Set(lists.flat().flatMap((p) => (p && /[*?[]/.test(p) ? [p, ...(p.length > 4096 ? [MORE] : globSync(p.replace(/\*+/g, '*')))] : [p])))];
   if (!all.length) return [null];
-  return to.length < 32 && all.length < 32 && !all.some((p) => p && /\{[^{}]*\.\.[^{}]*\}/.test(p)) ? all : [...all.filter((p) => p !== MORE).slice(0, 64), MORE];
+  return !all.includes(MORE) && all.length < 32 && !all.some((p) => p && /\{[^{}]*\.\.[^{}]*\}/.test(p)) ? all : [...all.filter((p) => p !== MORE).slice(0, 64), MORE];
 }
 
 /** `~/x`, `~` and `~<own name>/x` as the home folder (#468 S01-13). */
@@ -966,8 +973,8 @@ function literalPaths(text: string, st: State, cfg: TripwireConfig): string[] {
     c = tildeHome(c, cfg);
     // URLs, host:path and the like.
     if (/^[A-Za-z][\w+.@-]*:/.test(c)) continue;
-    const ps = isAbsolute(c) ? [resolve(c)] : c ? cwds(st).map((d) => resolve(d, c)) : [];
-    for (const p of ps) out.push(p, ...globHits(p, cfg), ...realPath(p));
+    const p = isAbsolute(c) ? resolve(c) : st.cwd && c ? resolve(st.cwd, c) : null;
+    if (p) out.push(p, ...globHits(p, cfg), ...realPath(p));
   }
   return out;
 }
@@ -1473,7 +1480,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
     if (script) {
       // What the inner shell gets: the words with the variables we know filled in, the rest left for it to expand.
       const text = (w: Word) => (w.unknown ? w.tmpl!.replace(/\0([A-Za-z_]\w*)\0/g, '${$1}').replace(/\0\0/g, '${__unknown}') : w.text);
-      const all = script.reduce((all, w) => all.flatMap((s) => expand(w, st, cfg).map((x) => `${s}${text(x)} `)).slice(0, 65), ['']);
+      const all = script.reduce((all, w, k) => all.flatMap((s) => expand(w, st, cfg).map((x) => `${s}${k ? ' ' : ''}${text(x)}`)).slice(0, 65), ['']);
       // From 32, the script as written too: its git calls then meet the variable's own values, too many to follow.
       const scripts = all.length < 32 ? all : [...all.slice(0, 64), script.map(text).join(' ')];
       for (const inner of scripts) {

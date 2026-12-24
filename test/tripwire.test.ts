@@ -1815,6 +1815,20 @@ test('git over several folders, or a work tree named on the side: every one it c
     // Folders it can't read, however many, leave it nowhere it knows.
     const blind = Array.from({ length: 40 }, (_, k) => `"$(cat f)"/${k}`).join(' ');
     for (const body of ['rm -rf state$x', 'rm -rf "$PWD"', 'rm -rf projects', 'git clean -fd', 'git checkout -- .']) assert.match(at(`for d in ${blind}; do cd $d; ${body}; done`), /^refused/, body);
+    // $PWD in a loop crowds nothing out of a list, and is each folder in turn.
+    const some = many.slice(0, 20).join(' ');
+    for (const cmd of [
+      `for d in ${some}; do cd $d; for f in $PWD/a $PWD/b $PWD/c $PWD/d ${tmp}/state.db; do rm -rf $f; done; done`,
+      `for d in ${many.slice(0, 31).join(' ')}; do cd $d; for r in ${x}/a ${x}/b ${tmp}/state.db; do rm -rf $r$PWD $r; done; done`,
+      `for d in ${some}; do cd $d; for s in ${wt} ${'$PWD/abc '.repeat(9)}; do git -C $s reset --hard; done; done`,
+      `f() { git -C "$2" reset --hard; }; for d in ${x} "${turnTmp}/b c"; do cd "$d"; f $PWD ${wt}; done`,
+      `for d in ${x} ${wt}; do cd $d; git -C $PWD reset --hard; git -C "$PWD/src" clean -fd; done`,
+      `for d in ${x} ${c.checkout}; do cd $d; rm -rf "$PWD/src"; done`,
+      // The inner script is the words as given: a last backslash isn't an escaped space.
+      "bash <<< 'git stash\\'",
+      `cd ${turnTmp}/${'a'.repeat(70_000)}*; git reset --hard`,
+    ])
+      assert.match(at(cmd), /^refused/, `${cmd.slice(0, 60)} … ${cmd.slice(-60)}`);
     // One folder named over and over is one folder: the worktree after it is still judged.
     assert.match(at(`for d in ${`${x} `.repeat(66)}${wt}; do git -C $d reset --hard; done`), /^refused: Commit first/);
     assert.match(at(`for d in {${many.slice(0, 40).join(',')},${wt}}; do git -C $d reset --hard; done`), /^refused: .*more folders than/);

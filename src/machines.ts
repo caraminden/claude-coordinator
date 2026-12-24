@@ -1308,7 +1308,7 @@ export class MachineRelay {
     let results: CheckResult[] = [];
     for (const server of servers) results.push(await this.checkServer(machineId, { check: machineId }, server, "Citadel's check", timeoutMs));
     // Unticked or swapped meanwhile (#439, #2950): what it says isn't of what is ticked now, which is checked next (lookAgain).
-    if (this.agents.get(machineId) === agent) results = results.filter((r) => !this.cut.has(`${machineId}:${r.server}`));
+    results = results.filter((r) => !this.cut.has(`${machineId}:${r.server}`));
     // A reconnect mid-check is a new agent, and an offline one wasn't tested: keep the last real check.
     if (agent && this.agents.get(machineId) === agent && results.length) {
       const last = only && this.lastCheck(machineId);
@@ -1562,6 +1562,7 @@ export class MachineRelay {
   /** End a machine's sessions of one server (its workspace tools were switched off). */
   endServer(machineId: number, server: MachineServer) {
     this.cut.add(`${machineId}:${server}`);
+    if (this.checks.has(machineId)) this.lookAgain.add(machineId); // a check of it that this cuts short is made again if it is still offered
     for (const [id, s] of this.sessions) if (s.machineId === machineId && s.server === server) this.endSession(id, true);
   }
 

@@ -342,7 +342,8 @@ async function midCheck(folder: boolean) {
   lend('godot-ai', folder ? ['w'] : []);
   assert.deepEqual(started(), ['mcp']);
   const report = (workspaces: object[]) => relay.setInfo(store.getMachine(box.id)!, { v: 2, found: [{ name: 'godot-ai' }], workspaces, config_read: true });
-  return { lend, started, answer, settle, row, kept, report };
+  const end = (server: 'mcp' | 'ws') => relay.endServer(box.id, server);
+  return { lend, started, answer, settle, row, kept, report, end };
 }
 
 test('an MCP server swapped away and back while it is being checked is checked again, not kept as failed (#2950)', async () => {
@@ -393,6 +394,16 @@ test('a folder gone from the computer mid-check is not kept as failed (#2950)', 
   assert.deepEqual(kept(), [['mcp', true]]);
   assert.equal(row().status, 'ready');
   assert.deepEqual(started(), ['mcp', 'ws']);
+});
+
+test('a server still offered whose sessions Citadel ends mid-check is checked again when that check ends (#2950)', async () => {
+  const { started, answer, settle, row, end } = await midCheck(true);
+  await answer();
+  end('ws');
+  await settle();
+  assert.deepEqual(started(), ['mcp', 'ws', 'ws']);
+  await answer();
+  assert.equal(row().status, 'ready');
 });
 
 test('everything unticked mid-check keeps no result, and the row says nothing is ticked (#2950)', async () => {

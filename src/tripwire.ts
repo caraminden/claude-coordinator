@@ -30,7 +30,7 @@ import { existsSync, opendirSync, readFileSync, realpathSync, statSync } from 'n
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hard, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
-import { gitHabitReason, writeSaves, type Save } from './tripwire-git.ts';
+import { gitHabitReason, sideTreeReason, writeSaves, type Save } from './tripwire-git.ts';
 
 export type { TripwireConfig, Verdict } from './tripwire-base.ts';
 
@@ -819,8 +819,10 @@ interface Segment {
 }
 /** What the command has done so far: its folder, and the variables it set, with the values they can take where known (a loop variable takes several). */
 // saves: the diffs the hook writes before the call runs, when the whole call passes (#1716).
+// others: the other folders a `cd "$d"` in a loop may have led to, null for one it can't read (#2919).
 interface State {
   cwd: string | null;
+  others?: (string | null)[];
   vars: Set<string>;
   values: Map<string, string[]>;
   committed?: boolean;
@@ -904,7 +906,7 @@ function valueOf(name: string, st: State, cfg: TripwireConfig): string[] | undef
   if (st.values.has(name)) return st.values.get(name);
   if (st.vars.has(name) || name === ONE_NAME) return undefined;
   const env = cfg.env ?? process.env;
-  if (name === 'PWD') return st.cwd ? [st.cwd] : undefined;
+  if (name === 'PWD') return st.cwd ? cwds(st) : undefined;
   // Where a bare mktemp puts its file (see mktempPath).
   if (name === MKTEMP_DIR) return [env.TMPDIR || '/tmp'];
   const v = SECRET_VAR.test(name) ? undefined : env[name];
@@ -934,6 +936,16 @@ export function pathsOf(word: Word, st: State, cfg: TripwireConfig): string[] {
   return [...new Set(out)];
 }
 
+/** Every folder the command may be in, as far as they are known. */
+const cwds = (st: State) => [st.cwd, ...(st.others ?? [])].filter((d) => d !== null);
+
+/** Each folder a `cd` or `git -C` to this word may lead to from any of `from`: null for one it can't read, or past the 64 values expand() keeps. */
+function foldersOf(word: Word | undefined, from: (string | null)[], st: State, cfg: TripwireConfig): (string | null)[] {
+  const to = word ? expand(word, st, cfg) : [];
+  const all = [...new Set(from.flatMap((cwd) => to.map((w) => pathsOf(w, { ...st, cwd, others: [] }, cfg)[0] ?? null)))];
+  return !all.length || all.length >= 64 ? [...all.slice(0, 64), null] : all;
+}
+
 /** `~/x`, `~` and `~<own name>/x` as the home folder (#468 S01-13). */
 function tildeHome(t: string, cfg: TripwireConfig): string {
   const m = /^~([^/]*)(\/|$)/.exec(t);
@@ -948,8 +960,8 @@ function literalPaths(text: string, st: State, cfg: TripwireConfig): string[] {
     c = tildeHome(c, cfg);
     // URLs, host:path and the like.
     if (/^[A-Za-z][\w+.@-]*:/.test(c)) continue;
-    const p = isAbsolute(c) ? resolve(c) : st.cwd && c ? resolve(st.cwd, c) : null;
-    if (p) out.push(p, ...globHits(p, cfg), ...realPath(p));
+    const ps = isAbsolute(c) ? [resolve(c)] : c ? cwds(st).map((d) => resolve(d, c)) : [];
+    for (const p of ps) out.push(p, ...globHits(p, cfg), ...realPath(p));
   }
   return out;
 }
@@ -1132,7 +1144,7 @@ function blindWriteReason(word: Word, st: State, cfg: TripwireConfig, name: stri
 function blindReason(w: Word, st: State, cfg: TripwireConfig, name: string): Verdict | null {
   if (w.text.startsWith('-') || /^[A-Za-z_]\w*=/.test(w.text)) return null;
   if (!w.unknown) {
-    if (st.cwd || !w.text || isAbsolute(w.text) || w.text.startsWith('~')) return null;
+    if ((st.cwd && !st.others?.includes(null)) || !w.text || isAbsolute(w.text) || w.text.startsWith('~')) return null;
     // Relative to a folder it lost track of: that folder may be the data dir itself, or a folder in it.
     const p = resolve(cfg.data, w.text);
     if (!w.text.split('/').includes('..') && !under(cfg.data, p) && (dirname(p) !== cfg.data || askable(p, name === 'sqlite3' ? '' : name, cfg))) return null;
@@ -1146,7 +1158,7 @@ function blindReason(w: Word, st: State, cfg: TripwireConfig, name: string): Ver
   // A lone name may be `.` or `..`: a writer then lands one folder up, and a remover or find takes the folder itself.
   const oneName = !tmpl.includes('/') && !rest.includes('\0');
   const dots = oneName && /^\.*$/.test(rest);
-  const here = !st.cwd || (dots && (REMOVERS.has(name) || name === 'find' || name === 'truncate')) ? [] : dots ? [st.cwd, dirname(st.cwd)] : [st.cwd];
+  const here = !st.cwd || (dots && (REMOVERS.has(name) || name === 'find' || name === 'truncate')) ? [] : dots ? cwds(st).flatMap((d) => [d, dirname(d)]) : cwds(st);
   const dirs = cut >= 0 ? pathsOf({ text: lit.slice(0, cut) || '/', unknown: false }, st, cfg) : lit || oneName ? here : [];
   const unknowns = [...new Set([...tmpl.matchAll(/\0([A-Za-z_]\w*)?\0/g)].map((m) => (m[1] ? varShown(m[1]) : '$(…)')))].join(' and ');
   if (!dirs.length || dirs.some((d) => under(cfg.data, d))) {
@@ -1242,19 +1254,32 @@ function sqlShown(args: Word[]): boolean {
   return plain.length > 1 && !args.some((w) => /^\s*\.(read|restore|import|load|shell|system)\b/m.test(w.text));
 }
 
-function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null {
-  let dir = st.cwd;
+function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<string, string[] | undefined>): Verdict | null {
+  let dirs = [st.cwd, ...(st.others ?? [])];
+  // A git folder or work tree named on the side, by option, config or variable: git writes there, not where -C leads (#2919).
+  const named = (name: string): Word[] => {
+    if (!assigned.has(name) && !st.vars.has(name) && valueOf(name, st, cfg) === undefined) return [];
+    const vals = assigned.has(name) ? assigned.get(name) : valueOf(name, st, cfg);
+    return vals?.map((v) => ({ text: v, unknown: v.includes('\0'), tmpl: v })) ?? [{ text: '', unknown: true }];
+  };
+  const gitDirs = named('GIT_DIR');
+  const trees = named('GIT_WORK_TREE');
   let j = 0;
   for (; j < args.length; j++) {
     const t = args[j].text;
-    if (t === '-C') {
-      const p = args[j + 1];
-      // git applies each -C in turn, a relative one inside the last.
-      dir = p && dir ? (pathsOf(p, { ...st, cwd: dir }, cfg)[0] ?? null) : null;
-      j++;
-    } else if (t === '-c' || t === '--git-dir' || t === '--work-tree' || t === '--namespace') j++;
+    const side = /^--(git-dir|work-tree)(=|$)/.exec(t);
+    // git applies each -C in turn, a relative one inside the last.
+    // After a cd it lost track of, both count: the folder named, and the words alone, as before.
+    if (t === '-C') dirs = [...foldersOf(args[++j], dirs, st, cfg), ...dirs.filter((d) => d === null)];
+    else if (side) (side[1] === 'git-dir' ? gitDirs : trees).push(side[2] ? args[j] : (args[++j] ?? { text: '', unknown: true }));
+    else if (t === '-c') {
+      const w = args[++j];
+      if (/^core\.worktree=/i.test(w?.text ?? '')) trees.push({ ...w, text: w.text.slice(14), tmpl: w.tmpl?.slice(14) });
+    } else if (t === '--namespace') j++;
     else if (!t.startsWith('-')) break;
   }
+  const at = (ws: Word[]) => (ws.length ? ws.flatMap((w) => foldersOf(w, dirs, st, cfg)) : dirs);
+  const sides = gitDirs.length || trees.length ? [...at(gitDirs), ...at(trees)] : [];
   const sub = args[j]?.text ?? '';
   const rest = args.slice(j + 1).map((w) => w.text);
   const opts = rest.filter((t) => t.startsWith('-'));
@@ -1269,11 +1294,11 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
     (sub === 'config' && opts.some((t) => ['--get', '--get-all', '--get-regexp', '--list', '-l'].includes(t))) ||
     (sub === 'reflog' && !['delete', 'expire'].includes(plain[0]));
   if (listing) return null;
-  const inDir = dir ? writeReason(dir, cfg) : null;
-  if (inDir) {
-    // Until tools/deploy.sh exists, a fast-forward of the live checkout is how deploys happen.
-    if (dir && under(dir, cfg.checkout) && (sub === 'pull' || sub === 'merge') && rest.includes('--ff-only') && !hasDeployScript(cfg)) return null;
-    return hard(`git ${sub} would change ${dir}. ${inDir}`);
+  // Until tools/deploy.sh exists, a fast-forward of the live checkout is how deploys happen.
+  if ((sub === 'pull' || sub === 'merge') && rest.includes('--ff-only') && !hasDeployScript(cfg) && [...dirs, ...sides].every((d) => d && under(d, cfg.checkout))) return null;
+  for (const dir of [...dirs, ...sides]) {
+    const why = dir ? writeReason(dir, cfg) : null;
+    if (why) return hard(`git ${sub} would change ${dir}. ${why}`);
   }
   // A commit or tag message is text, not a path (#468 S01-12).
   const message = textOperands('git', args.slice(j + 1));
@@ -1286,7 +1311,7 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
       : args.slice(j + 1).filter((w) => !message.has(w));
   // Relative paths after -C are relative to that folder.
   for (const w of targets) {
-    for (const p of pathsOf(w, { ...st, cwd: dir }, cfg)) {
+    for (const p of dirs.flatMap((cwd) => pathsOf(w, { ...st, cwd, others: [] }, cfg))) {
       const r = writeReason(p, cfg);
       if (r) return hard(`git ${sub} would change ${p}. ${r}`);
     }
@@ -1297,7 +1322,13 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig): Verdict | null
   if (sub === 'commit') st.committed = true;
   // A reset after a rebase or merge in the same call runs on a HEAD the check can't see yet (not after an abort).
   if (['rebase', 'merge', 'pull'].includes(sub) && !rest.some((t) => /^--(abort|quit|skip)$/.test(t))) st.moved = true;
-  return gitHabitReason(sub, args.slice(j + 1), dir, cfg, committed, moved, st.saves);
+  const side = sides.length ? sideTreeReason(sub, args.slice(j + 1), sides, cfg) : null;
+  if (side) return side;
+  for (const dir of dirs) {
+    const why = gitHabitReason(sub, args.slice(j + 1), dir, cfg, committed, moved, st.saves);
+    if (why) return why;
+  }
+  return null;
 }
 
 function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | null {
@@ -1420,13 +1451,14 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
   }
   if (name === 'cd' || name === 'pushd') {
     const to = args.find((w) => !w.text.startsWith('-') || w.text === '-');
-    if (!to) st.cwd = cfg.home;
-    else if (to.text === '-') st.cwd = null;
-    else st.cwd = pathsOf(to, st, cfg)[0] ?? null;
+    const all = !to ? [cfg.home] : to.text === '-' ? [null] : foldersOf(to, [st.cwd, ...(st.others ?? [])], st, cfg);
+    st.cwd = all.find((d) => d !== null) ?? null;
+    st.others = all.filter((d) => d !== st.cwd);
     return null;
   }
   if (name === 'popd') {
     st.cwd = null;
+    st.others = [];
     return null;
   }
   if (SHELLS.has(name) || name === 'eval') {
@@ -1443,7 +1475,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
         // Its $1…$9 are its own words, not those of a function it sits in.
         const values = new Map(st.values);
         if (name !== 'eval') for (let n = 1; n <= 9; n++) values.delete(`__${n}`);
-        const why = commandReason(inner, { cwd: st.cwd, vars: new Set([...vars, '__unknown', ...(name === 'eval' ? [] : ['__1', '__2', '__3', '__4', '__5', '__6', '__7', '__8', '__9'])]), values, saves: st.saves }, cfg);
+        const why = commandReason(inner, { cwd: st.cwd, others: st.others, vars: new Set([...vars, '__unknown', ...(name === 'eval' ? [] : ['__1', '__2', '__3', '__4', '__5', '__6', '__7', '__8', '__9'])]), values, saves: st.saves }, cfg);
         if (why) return why;
       }
       return null;
@@ -1485,7 +1517,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
   const recursive = name === 'rg' || name === 'ag' || args.some((w) => /^-[a-zA-Z]*[rR]|^--recursive$|^--dereference-recursive$|^--directories=recurse$/.test(w.text));
   if (SEARCHERS.has(name) && recursive) {
     const roots = searchRoots(args);
-    const paths = roots.length ? roots.flatMap((w) => pathsOf(w, st, cfg)) : st.cwd ? [st.cwd] : [];
+    const paths = roots.length ? roots.flatMap((w) => pathsOf(w, st, cfg)) : cwds(st);
     for (const p of paths) {
       const secret = secretInside(p, cfg, follows(name, args));
       if (secret) return hard(`Searching ${p} would read ${secret}.${searchInstead(p, cfg)}`);
@@ -1524,7 +1556,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
     );
   let run = [cmd, ...args];
   if (run[0] && SHELLS.has(basename(run[0].text))) run = fromOperand(run.slice(1));
-  if (run[0] && !run[0].text.startsWith('-') && pathsOf(run[0], st, cfg).includes(deploy)) return null;
+  if (run[0] && !run[0].text.startsWith('-') && pathsOf(run[0], { ...st, others: [] }, cfg).includes(deploy)) return null;
 
   // A command that only prints or searches its words (`echo systemctl …`) doesn't run it (#468 S01-12).
   const sysctl = PRINTERS.test(name) || SEARCHERS.has(name) ? -1 : words.findIndex((w, k) => k >= i && basename(w.text) === 'systemctl');
@@ -1570,7 +1602,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
     );
   }
 
-  if (name === 'git') return gitReason(args, st, cfg);
+  if (name === 'git') return gitReason(args, st, cfg, assigned);
   // xargs hands the command paths from stdin, which can't be read here.
   if (viaXargs && (REMOVERS.has(name) || name === 'truncate')) return hard(`\`xargs ${name}\` takes its paths from its input, so the tripwire can't tell whether they reach ${cfg.data}, the live data dir. Name the paths in the command, or use \`find <folder> … -delete\` on a folder outside it. ${SCRATCH}`);
   for (const w of writeTargets(name, args)) {
@@ -1694,7 +1726,7 @@ function closingBrace(toks: Tok[], from: number): number {
 /** Why this Bash command is blocked, or null. One hard-blocked part makes the whole command a hard block. */
 export function commandReason(command: string, st: State, cfg: TripwireConfig): Verdict | null {
   // Open parens: the folder and variables before each, and for a $( … ), the command it sits in, to pick up after it.
-  const stack: { cwd: string | null; vars: Set<string>; values: Map<string, string[]>; outer?: Segment; redir: string | null; listed: number; anyListed: number }[] = [];
+  const stack: { cwd: string | null; others?: (string | null)[]; vars: Set<string>; values: Map<string, string[]>; outer?: Segment; redir: string | null; listed: number; anyListed: number }[] = [];
   let seg: Segment = { words: [], redirects: [] };
   let redir: string | null = null;
   let asked: Verdict | null = null;
@@ -1804,7 +1836,7 @@ export function commandReason(command: string, st: State, cfg: TripwireConfig): 
       redir = null;
     } else if (tok.kind === 'redir') redir = tok.op;
     else if (tok.text === '$(') {
-      stack.push({ cwd: st.cwd, vars: new Set(st.vars), values: new Map(st.values), outer: seg, redir, listed, anyListed });
+      stack.push({ cwd: st.cwd, others: st.others, vars: new Set(st.vars), values: new Map(st.values), outer: seg, redir, listed, anyListed });
       seg = { words: [], redirects: [] };
       redir = null;
       prevOp = '';
@@ -1829,13 +1861,13 @@ export function commandReason(command: string, st: State, cfg: TripwireConfig): 
       // A cd or a variable set inside ( … ) or $( … ) doesn't outlive it (#468 S01-1 review).
       // `ss -ltnp | ( grep x | xargs kill )`: the pipe carries on into the subshell.
       if (tok.text === '(') {
-        stack.push({ cwd: st.cwd, vars: new Set(st.vars), values: new Map(st.values), redir: null, listed, anyListed });
+        stack.push({ cwd: st.cwd, others: st.others, vars: new Set(st.vars), values: new Map(st.values), redir: null, listed, anyListed });
         anyListed = 0;
       }
       if (tok.text === ')' && stack.length) {
         const open = stack.pop()!;
         const inner = anyListed;
-        ({ cwd: st.cwd, vars: st.vars, values: st.values } = open);
+        ({ cwd: st.cwd, others: st.others, vars: st.vars, values: st.values } = open);
         ({ listed, anyListed } = open);
         if (open.outer) {
           (seg = open.outer), (redir = open.redir);

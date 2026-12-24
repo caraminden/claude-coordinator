@@ -1,6 +1,6 @@
 // The git habits every scheme shares: the tripwire's git rules, which gitReason in src/tripwire.ts runs for each `git` call.
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { hard, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
 
@@ -62,6 +62,32 @@ function scratchClone(dir: string, cfg: TripwireConfig): boolean {
   const tmp = (cfg.env ?? process.env).TMPDIR;
   const top = tmp && under(dir, tmp) ? git(dir, 'rev-parse', '--show-toplevel') : null;
   return !!top && top.status === 0 && under(top.out.trim(), tmp!) && top.out.trim() !== tmp;
+}
+
+/** What overwrites or deletes files in the work tree. */
+const DISCARDS = new Set(['checkout', 'switch', 'restore', 'clean', 'merge', 'rebase', 'pull', 'cherry-pick']);
+
+/**
+ * Why a call that names its git folder or work tree on the side (`--work-tree`, `GIT_DIR`) is blocked: the checks below
+ * ask git about the folder it runs in, so they can't see whose files it writes over. All in scratch passes (#2919).
+ */
+export function sideTreeReason(sub: string, args: Word[], sides: (string | null)[], cfg: TripwireConfig): Verdict | null {
+  if (!DISCARDS.has(sub) && !(sub === 'reset' && args.some((w) => w.unknown || /^--(hard|merge|keep)$/.test(w.text)))) return null;
+  if (sub === 'clean' && cleanDryRun(args)) return null;
+  const tmp = (cfg.env ?? process.env).TMPDIR;
+  const scratch = (dir: string) => {
+    try {
+      const real = realpathSync(dir);
+      return !!tmp && under(real, tmp) && real !== tmp;
+    } catch {
+      return false;
+    }
+  };
+  const bad = sides.find((d) => !d || !scratch(d));
+  if (bad === undefined) return null;
+  return hard(
+    `\`git ${sub}\` with its work tree or git folder named on the side (--work-tree, --git-dir, GIT_WORK_TREE, GIT_DIR or core.worktree) is blocked: ${bad ?? "one the tripwire can't read"} is not an existing folder under your $TMPDIR, so uncommitted work there could go unsaved. Run it as \`git -C <the worktree> ${sub} …\`, which is checked and saved first; to write a commit's files elsewhere, use \`git archive <ref> <paths> | tar -x -C <folder>\`.`,
+  );
 }
 
 /** Whether a merge, rebase, cherry-pick or revert is stopped mid-way in this repo. */

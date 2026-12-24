@@ -1761,6 +1761,75 @@ test("a turn's copies of its app's data are its own to change, and nothing else 
   }
 });
 
+test('git over several folders, or a work tree named on the side: every one it can reach is judged, not the first (#2919)', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2919-'));
+  const turnTmp = join(tmp, 'projects/2/tmp/9');
+  const c = { ...cfg, home: join(tmp, 'home/me'), checkout: join(tmp, 'home/me/claude-coordinator'), data: tmp, env: { TMPDIR: turnTmp } };
+  const wt = join(tmp, 'projects/2/tickets/9');
+  const [x, y] = [join(turnTmp, 'x'), join(turnTmp, 'y')];
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const sh = (cmd: string, cwd = wt) => execSync(cmd, { cwd, stdio: 'pipe', env });
+  /** `refused: why`, the folders whose edits are saved, or `passes`. */
+  const at = (command: string, cwd = turnTmp) => {
+    const saves: { dir: string }[] = [];
+    const v = tripwire({ tool_name: 'Bash', tool_input: { command }, cwd }, c, saves as Parameters<typeof tripwire>[2]);
+    return v ? `refused: ${v.reason}` : saves.length ? saves.map((s) => s.dir).join(' ') : 'passes';
+  };
+  const loops = (sub: string, a: string, b: string) => [`git -C $d ${sub}`, `git -C ${turnTmp} -C $d ${sub}`, `cd $d && git ${sub}`, `(cd $d; git ${sub})`, `cd $d; (cd src); git ${sub}`, `cd $d/src; cd ..; git ${sub}`, `bash -c "cd $d && git ${sub}"`].map((body) => `for d in ${a} ${b}; do ${body}; done`);
+  try {
+    mkdirSync(join(wt, 'src'), { recursive: true });
+    mkdirSync(turnTmp, { recursive: true });
+    sh('git init -q -b main && echo a > src/a.txt && git add . && git commit -qm a && git checkout -qb ticket/9');
+    for (const clone of [x, y]) sh(`git clone -q . ${clone} && git -C ${clone} branch -q main origin/main`);
+    writeFileSync(join(wt, 'src/a.txt'), 'mine\n');
+    for (const sub of ['checkout main -- src', 'checkout -- .', 'restore .', 'restore --source=main src']) {
+      for (const cmd of loops(sub, x, wt)) assert.equal(at(cmd), wt, cmd);
+      for (const cmd of loops(sub, x, y)) assert.equal(at(cmd), 'passes', cmd);
+    }
+    for (const cmd of loops('clean -fd', x, wt)) assert.match(at(cmd), /^refused: `git clean -fd` is blocked/, cmd);
+    for (const cmd of loops('clean -fd', x, y)) assert.equal(at(cmd), 'passes', cmd);
+    for (const sub of ['reset --hard', 'switch main', 'checkout main']) {
+      for (const cmd of loops(sub, x, wt)) assert.match(at(cmd), /^refused: Commit first/, cmd);
+      for (const cmd of loops(sub, x, y)) assert.equal(at(cmd), 'passes', cmd);
+    }
+    // The live checkout second in the loop is refused, whatever writes there.
+    for (const body of ['git -C $d commit -am x', 'cd $d; git commit -am x', 'cd $d; rm -rf src']) assert.match(at(`for d in ${x} ${c.checkout}; do ${body}; done`), /^refused: .*live checkout/, body);
+    // After a cd it lost track of, a folder named in full is judged, and a push to main still on its words alone.
+    assert.match(at(`cd "$(cat f)"; git -C ${wt} reset --hard`), /^refused: Commit first/);
+    assert.match(at(`cd "$(cat f)"; git -C ${x} push origin HEAD:main`), /^refused: Pushing to main/);
+    // More folders than it follows: the ones left out could be anyone's.
+    const many = Array.from({ length: 70 }, (_, k) => join(x, `s${k}`));
+    for (const d of many) mkdirSync(d);
+    assert.match(at(`for d in ${many.join(' ')} ${wt}; do git -C $d clean -fd; done`), /^refused/);
+
+    // A work tree or git folder named on the side is where git writes, whatever -C says.
+    const sides = (sub: string, to: string) => [
+      `git -C ${x} --work-tree=${to} ${sub}`,
+      `git -C ${x} --work-tree ${to} ${sub}`,
+      `git --work-tree=${to} -C ${x} ${sub}`,
+      `git -C ${x} -c core.worktree=${to} ${sub}`,
+      `GIT_WORK_TREE=${to} git -C ${x} ${sub}`,
+      `env GIT_WORK_TREE=${to} git -C ${x} ${sub}`,
+      `export GIT_WORK_TREE=${to}; git -C ${x} ${sub}`,
+      `W=${to}; git -C ${x} --work-tree="$W" ${sub}`,
+      `for d in ${y} ${to}; do git -C ${x} --work-tree=$d ${sub}; done`,
+      `git -C ${x} --git-dir=${to}/.git ${sub}`,
+      `git -C ${x} --git-dir ${to}/.git ${sub}`,
+      `GIT_DIR=${to}/.git git -C ${x} ${sub}`,
+      `cd ${to} && git --git-dir=${x}/.git ${sub}`,
+    ];
+    for (const sub of ['checkout main -- src', 'checkout -- .', 'restore .', 'clean -fd', 'reset --hard', 'switch main']) {
+      for (const cmd of sides(sub, wt)) assert.match(at(cmd), /^refused: .*(work tree|git folder)/, cmd);
+      for (const cmd of sides(sub, y)) assert.equal(at(cmd), 'passes', cmd);
+    }
+    assert.match(at(`git -C ${x} --work-tree="$(cat f)" checkout main -- src`), /^refused/);
+    // Reading through one, and a dry run, stay free.
+    for (const sub of ['status', 'diff', 'log -1', 'clean -nd', 'add src']) assert.equal(at(`git -C ${x} --work-tree=${wt} ${sub}`), 'passes', sub);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
 test("a folder, `.` or another commit's version checked out or restored: its diff is saved, and the note's steps put it back (#2038)", () => {
   const tmp = mkdtempSync(join(tmpdir(), 'tripwire-2038-'));
   const turnTmp = join(tmp, 'projects/2/tmp/9');

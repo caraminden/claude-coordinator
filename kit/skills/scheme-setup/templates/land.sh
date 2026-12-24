@@ -236,20 +236,20 @@ retro_log() { (
   [ -n "$dir" ] || exit 0 # --check runs before $state is known: with no shared folder, nowhere to write
   dir=$dir/$(date -u +%F)
   mkdir -p "$dir" || exit 0
-  [ -e "$dir/land.md" ] || printf '%s\n\n' '# Retro log: land.sh' "Written by the scheme's tools/land.sh (no session id, so one file per day). A line per refusal naming why, before the timing line: land conflict (the conflicted files, and where: at hand-off, before the line or in line), smoke (what the quick checks before the line caught: its first error line, in seconds), check (the check or the guards red in line: its first error line), ci red (the commit and CI's first error line), else refused (the refusal's first words). A timing line per landing that got in line, landed or not. Phase times in whole seconds, - for a phase never reached: line (waiting in line for the lock, or for its batch to reach the front), rebase (the rebase and the check), ci-queue (until a runner took the job), ci-run (until CI's verdict; for a batch member riding another's run, from its batch reaching the front until the batch was green)." >>"$dir/land.md"
+  [ -e "$dir/land.md" ] || printf '%s\n\n' '# Retro log: land.sh' "Written by the scheme's tools/land.sh (no session id, so one file per day). A line per refusal naming why, before the timing line: land conflict (the conflicted files, and where: at hand-off, before the line or in line), smoke (what the quick checks before the line caught: its first failing test, else error line, in seconds), check (the check or the guards red in line: the same), ci red (the commit and the same from CI), else refused (the refusal's first words). A timing line per landing that got in line, landed or not. Phase times in whole seconds, - for a phase never reached: line (waiting in line for the lock, or for its batch to reach the front), rebase (the rebase and the check), ci-queue (until a runner took the job), ci-run (until CI's verdict; for a batch member riding another's run, from its batch reaching the front until the batch was green)." >>"$dir/land.md"
   printf -- '- %sZ · %s\n' "$(date -u +%T)" "$1" >>"$dir/land.md"
 ) >/dev/null 2>&1 || true; } # || true inside: a full disk under set -e mustn't stop the refusal it explains
 # failing_test: the first line on stdin that names a failing test, not a header or a count of them.
 failing_test() { grep -aE '^ *(not ok [0-9]|✖ |× |FAIL |FAILED |--- FAIL: )|\.\.\. FAILED$' | grep -avE '✖ (failing tests:|[0-9]+ problems? \()|^ *FAILED \(' | head -n 1; }
 # first_error: the first failing test on stdin (a passing one can print an error on purpose), else the first line that
-# reads as an error (not a "0 failed" summary, nor a test's ✔ or ok pass line), else its last non-empty line, trimmed
+# reads as an error (not a "0 failed" summary, nor a test's ✔, ✓ or ok pass line), else its last non-empty line, trimmed
 # to 200 characters ("no output" for none): what a refusal's retro line names.
 first_error() {
   local all l
-  all=$(cat) || true
+  all=$(sed 's/\x1b\[[0-9;]*m//g') || true # colours off: they hide how a line starts
   l=$(failing_test <<<"$all") || true
-  [ -n "$l" ] || l=$(grep -aEi 'error|fail|not ok|panic|exception|traceback|✖' <<<"$all" | grep -avEi '(fail|error)[a-z]*[: ]+0([^0-9]|$)|(^|[^0-9])0 (fail|error)|^[[:space:]]*(✔|ok )' | head -n 1) || true
-  [ -n "$l" ] || l=$(grep -a '[^[:space:]]' <<<"$all" | grep -avE '^[[:space:]]*(✔|ok )' | tail -n 1) || true
+  [ -n "$l" ] || l=$(grep -aEi 'error|fail|not ok|panic|exception|traceback|✖' <<<"$all" | grep -avEi '(fail|error)[a-z]*[: ]+0([^0-9]|$)|(^|[^0-9])0 (fail|error)|^[[:space:]]*(✔|✓|ok )' | head -n 1) || true
+  [ -n "$l" ] || l=$(grep -a '[^[:space:]]' <<<"$all" | grep -avE '^[[:space:]]*(✔|✓|ok )' | tail -n 1) || true
   l=${l#land: } l=${l#"${l%%[![:space:]]*}"}
   l=${l:-no output}
   echo "${l:0:200}"
@@ -1976,7 +1976,7 @@ ci_first_error() {
   local l url log='' e; l=$(grep -aE ': (completed )?(failure|timed_out)' "$cilog" | tail -n 1) || true; url=$(grep -aoE 'https://[^ ]+' <<<"$l" | tail -n 1) || true
   [ -z "$slug" ] || ! [[ ${url##*/} =~ ^[0-9]+$ ]] || log=$(hub gh run view "${url##*/}" -R "$slug" --log-failed 2>/dev/null | tail -c 2000000 | cut -f3- | sed -E 's/\x1b\[[0-9;]*m//g; s/^(\xEF\xBB\xBF)?[0-9-]+T[0-9:.]+Z //') || true
   e=$(failing_test <<<"$log") || true
-  [ -n "$e" ] || e=$(grep -aE '^##\[error\]|^error(\[E[0-9]+\])?:|error TS[0-9]' <<<"$log" | grep -av 'Process completed with exit code' | head -n 1) || true
+  [ -n "$e" ] || e=$(grep -aE '^##\[error\]|^error(\[E[0-9]+\])?:|error TS[0-9]|^ERROR: |^ *[0-9]+:[0-9]+ +error ' <<<"$log" | grep -av 'Process completed with exit code' | head -n 1) || true
   e=${e#'##[error]'} e=${e#"${e%%[![:space:]]*}"}
   if [ -n "$e" ]; then echo "${e:0:200} · $l"; else first_error <"$cilog"; fi
 }

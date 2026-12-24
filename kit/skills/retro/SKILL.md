@@ -46,7 +46,7 @@ Create either file when it is first needed.
    day's `retro-log/<date>/land.md`, as it has no session id, beside a `timing` line per ship. Citadel's
    own land.sh also writes likely flakes there (`flake` lines: a test file that failed in the
    ship or deploy run and passed alone, with the load average); a scheme's (the kit's template)
-   writes instead a `check` or `ci red` line with the first error line of a red check or CI,
+   writes instead a `check` or `ci red` line with the first failing test (else error line) of a red check or CI,
    or `refused` with the refusal's first words. The lines minions write at hand-off (`hand_off_land`'s
    `learned`) are the ship lessons queue, read with the `ship_lessons` tool (`taken: true`, or a weekly sweep's taken repeats drop out; at
    most 200 come back, newest first): since hand-offs carry them, most

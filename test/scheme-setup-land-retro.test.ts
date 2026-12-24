@@ -83,6 +83,9 @@ test('a red check in line names the failing test over an error printed above it,
     [[noise, '✔ a failed turn is told (3ms)', '  ✖ late events remind (8ms)', '✖ failing tests:', '✖ late events remind (8ms)'], '✖ late events remind (8ms)'],
     [['✖ failing tests:', '', 'test at test/a.test.ts:3:1', '✖ late events remind (8ms)'], '✖ late events remind (8ms)'],
     [[noise, 'ok 1 - a failed turn is told', 'not ok 2 - late events remind', '# fail 1'], 'not ok 2 - late events remind'],
+    // Colours, as vitest prints them, and its passing test named after an error.
+    [[noise, '\x1b[32m   \x1b[32m✓\x1b[39m tells an error\x1b[39m', '\x1b[31m   \x1b[31m×\x1b[31m late events remind\x1b[39m'], '× late events remind'],
+    [['\x1b[32m ✓\x1b[39m tells an error', '\x1b[31mError: no config\x1b[39m'], 'Error: no config'],
     // A summary that starts like a failing test isn't one: the line above it says more.
     [['ERROR: test_late (cal.Late)', 'AssertionError: 1 != 2', 'FAILED (errors=1)'], 'ERROR: test_late (cal.Late)'],
     [['src/a.js', "  1:7  error  'x' is never used  no-unused-vars", '✖ 1 problem (1 error, 0 warnings)'], "1:7  error  'x' is never used  no-unused-vars"],
@@ -130,6 +133,8 @@ test("red CI names the failed job log's first failing test or error with the run
   for (const [log, first] of [
     [gh(...noise, 'not ok 3 - widget.test.ts renders', '# fail 1', done), 'not ok 3 - widget\\.test\\.ts renders · '],
     [gh(...noise, '##[error]AssertionError: the guide is stale', done), 'AssertionError: the guide is stale · '],
+    [gh(...noise, 'ERROR: test_late (cal.Late)', 'FAILED (errors=1)', done), 'ERROR: test_late \\(cal\\.Late\\) · '],
+    [gh(...noise, "  1:7  error  'x' is never used  no-unused-vars", '✖ 1 problem (1 error, 0 warnings)', done), "1:7  error  'x' is never used  no-unused-vars · "],
     [gh(...noise, done), ''],
     [null, ''],
   ] as const) {

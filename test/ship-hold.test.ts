@@ -360,7 +360,7 @@ test('with no tests on GitHub, a high-risk change ships by itself where every sh
   const { why, h, id, commit } = selfTested("# CHECK='true'\nexport CHECK='tools/check.sh' # all of it\n# CI_WORKFLOWS='ci.yml'\n");
   assert.equal(h.view(id)?.state, 'asking', 'not read yet');
   assert.equal(await why(), null);
-  assert.deepEqual(h.view(id), { ownTests: true, state: 'healthy', line: 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail.' });
+  assert.deepEqual(h.view(id), { ownTests: true, state: 'healthy', line: 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail. A change to the test script itself still asks.' });
   for (const kind of ['data', 'ship', 'signin', 'access', 'guards', undefined]) assert.ok(await why(kind ?? null), String(kind));
   commit('tools/land.local.sh', "CHECK='npm test'\n");
   assert.match((await why())!, /tools\/land\.local\.sh, part of how changes ship/);
@@ -417,6 +417,21 @@ test("a moment git can't read main leaves the scheme as it was", async () => {
   assert.equal(await h.readCheck(id), true);
   assert.ok(h.check(id), 'the hold stays');
   renameSync(join(cwd, 'gone'), join(cwd, '.git'));
+});
+
+test("a branch that adds a GitHub workflow, takes the check out, or that git can't read asks, and says which", async () => {
+  const flow = selfTested(null);
+  flow.commit('.github/workflows/ci.yml', 'on: push\n');
+  assert.match((await flow.why())!, /changes \.github\/workflows\/ci\.yml, and a scheme that tests on GitHub/);
+  const out = selfTested(null);
+  out.commit('tools/land.local.sh', 'CHECK=true\n');
+  assert.match((await out.why())!, /tools\/land\.local\.sh, part of how changes ship/);
+  // land.sh's text gone from git while its trees still read: the diff works, the check doesn't.
+  const lost = selfTested("CHECK='npm test'\n");
+  assert.equal(await lost.why(), null);
+  const blob = git(lost.cwd, 'rev-parse', 'HEAD:tools/land.local.sh').trim();
+  rmSync(join(lost.cwd, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  assert.match((await lost.why())!, /git couldn't read the test check/);
 });
 
 test('a branch from before main got its check asks for a rebase: its own land.sh is what runs', async () => {

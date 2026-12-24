@@ -265,7 +265,9 @@ export class ShipHolds {
     const extra = { ...(this.d.server(projectId) && { watched: true as const }), ...(vouched === 'ships' && { ownTests: true as const }) };
     if (!vouched) return { ...extra, state: 'asking', line: "Still asking: no passing test run on main is on record yet, and a ship here doesn't always run the full tests itself. It starts by itself once either is true." };
     const hold = this.d.store.getSetting<Hold>(holdKey(projectId));
-    return hold ? { ...extra, state: 'held', line: holdLine(hold, this.now()) } : { ...extra, state: 'healthy', line: vouched === 'runs' ? 'Healthy: tests pass on main and deploys work.' : 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail.' };
+    return hold
+      ? { ...extra, state: 'held', line: holdLine(hold, this.now()) }
+      : { ...extra, state: 'healthy', line: vouched === 'runs' ? 'Healthy: tests pass on main and deploys work.' : 'Healthy: deploys work, and each ship runs the tests itself and stops if they fail. A change to the test script itself still asks.' };
   }
 
   /** Once, when the release that brings it has settled: every scheme that asked on high risk moves to `auto`, and hears what changed. */
@@ -301,9 +303,6 @@ export const shipsByItself = (p: Project): boolean => p.go_from === 'auto' && p.
 /** Why this high-risk change waits for a person's go whatever the scheme's health, or null when it may ship by itself. */
 export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promise<string | null> {
   if (!app.shipHolds || !(await app.shipHolds.readCheck(ticket.project_id))) return "this scheme has no passing test run on main on record, and its ships don't always run the full tests themselves";
-  // The branch's own land.sh is what runs, so one forked before main got its check has to rebase first.
-  const check = new LastGreen(app.store).get(ticket.project_id) ? null : await shipCheck(ticket.cwd!, 'HEAD');
-  if (check !== null && !check) return "your branch's tools/land.sh runs no full check, though main's does (rebase onto main and hand it off again)";
   if (typeof kind !== 'string' || !Object.hasOwn(RISK_KINDS, kind)) return `it doesn't say what kind of risk it is (risk_kind: ${Object.keys(RISK_KINDS).join(', ')})`;
   const always = RISK_KINDS[kind];
   if (always) return always;
@@ -317,9 +316,15 @@ export async function asksAnyway(app: App, ticket: Ticket, kind: unknown): Promi
   const scripts = [...SHIP_FILES, ...pipelinePaths(await onMain('tools/pipeline-files.txt'))];
   const ship = files.find((f) => inPaths(f, scripts));
   if (ship) return `it changes ${ship}, part of how changes ship`;
-  // A ship's own check vouches only while it is the check main has; the server can't tell a stricter script from an emptied one.
-  if (check !== null) {
-    const named = checkFiles((await shipCheck(ticket.cwd!, main)) || check);
+  if (!new LastGreen(app.store).get(ticket.project_id)) {
+    // The branch's own land.sh is what runs, and its check vouches only while it is the check main has: the server can't
+    // tell a stricter script from an emptied one.
+    const [check, mains] = await Promise.all([shipCheck(ticket.cwd!, 'HEAD'), shipCheck(ticket.cwd!, main)]);
+    if (check === null || mains === null) return "git couldn't read the test check its ship runs";
+    const workflow = files.find((f) => f.startsWith('.github/workflows/'));
+    if (!check && workflow) return `it changes ${workflow}, and a scheme that tests on GitHub needs a passing run on main first`;
+    if (!check) return "your branch's tools/land.sh runs no full check, though main's does (rebase onto main and hand it off again)";
+    const named = checkFiles(mains || check);
     const own = files.find((f) => named.some((n) => n && (f === n || f.endsWith(`/${n}`))));
     if (own) return `it changes ${own}, part of the test check that vouches for this scheme's ships`;
   }

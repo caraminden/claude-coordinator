@@ -186,6 +186,7 @@ export function pinTurnFiles(dataDir: string): TurnPins {
     'citadel-shot',
     'citadel-stop',
     'citadel-stop.ts',
+    'citadel-youtube',
     // The box a Taskmaster's commands run in (#2834).
     'command-box',
     'box/git',
@@ -215,6 +216,8 @@ export function pinTurnFiles(dataDir: string): TurnPins {
   if (existsSync(REPLAY_BIN)) cpSync(REPLAY_BIN, join(MCP_DIR, 'bin', 'citadel-replay'));
   // citadel-where (#1122): "show me where" links; its shim runs the pinned show-parts.ts beside it.
   pinnedCopy('show-parts.ts');
+  // citadel-youtube (#2936): a video's transcript; its shim (in the tool list above) runs the pinned youtube.ts beside it.
+  pinnedCopy('youtube.ts');
   // A cloud turn's driver (#2153), run in claude's place by the turn's wrapper, and the card rule it imports.
   pinnedCopy('cloud-turn.mjs');
   pinnedCopy('why-not.ts');

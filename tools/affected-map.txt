@@ -229,6 +229,7 @@ kit/agents/reviewer.md: test/reviewer-benchmark.test.ts
 kit/skills/self-review/**: test/reviewer-benchmark.test.ts test/review-set.test.ts
 src/review-backfill.json: test/review-set.test.ts
 tools/citadel-where: test/show-parts.test.ts
+tools/citadel-youtube: test/youtube.test.ts
 kit/skills/ponytail-review/**: test/reviewer-benchmark.test.ts
 kit/skills/citadel-words/**: test/citadel-words.test.ts
 src/wording.ts: test/citadel-words.test.ts

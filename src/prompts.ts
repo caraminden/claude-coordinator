@@ -22,6 +22,7 @@ import { DONE_LINES } from './done-lines.ts';
 import type { QueuedMessage } from './runner.ts';
 import type { ServerTool } from './server-tools.ts';
 import { notOnLine } from './turn-tools.ts';
+import { videoNote } from './youtube.ts';
 
 /** The live checkout: the code this server runs, which Citadel's own Taskmaster may read. */
 export const CHECKOUT = join(import.meta.dirname, '..');
@@ -100,6 +101,9 @@ export function promptMessage(batch: QueuedMessage[], images: Map<string, Buffer
   for (const m of batch) {
     const text = m.text || (m.images.length ? '(sent an image)' : m.files?.length ? '(sent a file)' : '');
     content.push({ type: 'text', text: `[${m.author}${m.about ? ` on ${m.about}` : ''}${m.parked ? `, left while you were sealed, ${m.parked} UTC` : ''}]: ${text}` });
+    // A linked video's transcript command (#2936), where a skill might never be opened. The server's own lines quote rules and handoffs, so they get none.
+    const video = [APP_NAME, 'System'].includes(m.author) ? '' : videoNote(m.text);
+    if (video) content.push({ type: 'text', text: video });
     if (m.files?.length) {
       content.push({ type: 'text', text: [`${m.author} attached ${m.files.length === 1 ? 'a file' : `${m.files.length} files`}, saved on this machine (Read, unzip or copy from there):`, ...m.files.map((f) => `- ${f.path} (${byteSize(f.size)}, ${f.type})`)].join('\n') });
     }

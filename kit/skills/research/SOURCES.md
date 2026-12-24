@@ -11,6 +11,7 @@ with no source was left out.
 | 1 | A delegated part needs an objective, an output format, guidance on tools and sources, and clear boundaries | Same post, "Teach the orchestrator how to delegate" · 2025-06-13 |
 | 1 | Describe what a subagent costs instead of a standing order to delegate | [Prompting Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2) · undated, read 2026-11-18 (via the kit digest) |
 | 1 | Read the last report before searching | Citadel practice: `citadel:skills-survey` step 1 (#346, 2026-11-05) |
+| 1 | Read a video's transcript before anything else | Cara, 2026-12-23: "make sure to actually read the transcript", after an answer built from a title and search results (#2936) |
 | 2.1 | "Start with short, broad queries, evaluate what's available, then progressively narrow focus" | Multi-agent research post, "Start wide, then narrow down" · 2025-06-13 |
 | 2.2 | Think after each tool result to judge its quality, find gaps and refine the next query | Same post, "Guide the thinking process" · 2025-06-13 |
 | 2.3 | Parallel tool calls: subagents ran 3+ tools at once, cutting research time up to 90% on complex queries | Same post, "Parallel tool calling transforms speed and performance" · 2025-06-13 |

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# A YouTube video's title, channel and transcript (#2936): citadel-youtube <link or id>.
+# On a turn's PATH it sits in the pin's bin/ with youtube.ts one folder up; in the repo, in tools/ beside src/.
+here=$(dirname "$(readlink -f "$0")")
+script=$here/../youtube.ts
+[ -f "$script" ] || script=$here/../src/youtube.ts
+exec node "$script" "$@"

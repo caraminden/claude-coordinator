@@ -1168,8 +1168,8 @@ test("messages from people on another plan, sent in the line while a limit's res
   }
 });
 
-test('a minion sealed during a turn that hits a limit or an account error stays sealed, with its note (#2979)', async () => {
-  for (const result of [LIMIT, IDENTITY]) {
+test('a minion sealed during a turn that then fails, or loses the network, keeps its note (#2979)', async () => {
+  for (const result of ['API Error: 500 something broke', "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)"]) {
     const id = minion();
     setRelease(null);
     runner.send(id, 'Cara', 'go');
@@ -1177,10 +1177,11 @@ test('a minion sealed during a turn that hits a limit or an account error stays 
     store.updateTicket(id, { state: 'parked', note: 'until Monday' });
     setRelease(result);
     await until('the turn to end', () => !runner.isRunning(id));
+    assert.ok(runner.failWait(id) || runner.netWait(id), `it waits to resume: ${result}`);
     const t = store.getTicket(id)!;
-    assert.deepEqual([t.status, t.state, t.note], ['error', 'parked', 'until Monday'], result);
+    assert.deepEqual([t.state, t.note], ['parked', 'until Monday'], result);
     runner.stop(id);
     assert.equal(store.getTicket(id)!.note, 'until Monday');
   }
-  pushes.length = 0; // the account error's one push, not the next test's
+  pushes.length = 0;
 });

@@ -3784,14 +3784,14 @@ export class Runner {
 
   /** Write a note about a failure, remembered so the next turn that ends well can clear it. */
   private setFailNote(ticketId: number, fields: { note: string; state?: TicketState }) {
-    if (this.userSealed(ticketId)) return;
+    if (!fields.state && this.userSealed(ticketId)) return;
     this.store.updateTicket(ticketId, fields);
     this.store.setSetting(failNoteKey(ticketId), fields.note);
   }
 
   /**
    * Sealed by a person or the Taskmaster (a chained start's own seal is put back at its turn's end): the note is the
-   * seal's, and no wait or failure of the server's writes over it, since what it writes is cleared later (#2979).
+   * seal's, and no wait or failure label of the server's writes over it, since that label is cleared later (#2979).
    */
   private userSealed(ticketId: number) {
     return this.store.getTicket(ticketId)?.state === 'parked' && !this.heldFor(ticketId);
@@ -3865,8 +3865,8 @@ export class Runner {
     const text = why ? `${why}${reason && stderr ? `\n${stderr}` : ''}\n(${exited})` : exited;
     const first = (why || exited).split('\n')[0];
     const short = (s: string) => (s.length > 60 ? s.slice(0, 59) + '…' : s);
-    // A deploy still waiting to go live keeps its state, so the deploy can dismiss the minion; a seal keeps the minion sealed.
-    const keepState = this.store.getTicket(ticketId)?.state === 'pending-deploy' || this.userSealed(ticketId);
+    // A deploy still waiting to go live keeps its state, so the deploy can dismiss the minion.
+    const keepState = this.store.getTicket(ticketId)?.state === 'pending-deploy';
     // A Taskmaster's handoff turn: its new session starts from the facts sheet (endFresh), so nothing waits to carry on, and nobody has to act.
     if ((out.kind === 'limit' || out.kind === 'net') && !out.retry && !out.spent) {
       this.setFailNote(ticketId, { note: short(first) });

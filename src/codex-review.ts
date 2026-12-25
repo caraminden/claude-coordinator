@@ -15,6 +15,9 @@
 // usage check (only the 80% ceiling, no pace line: #736) and container hop, for the generate_image_codex MCP tool: --image is then a reference or the
 // image to edit, and --out a .png inside the worktree or the shared folders (outPath()).
 //
+// A plan without the review model (#2982) gets one retry on another the account offers, and the review says which;
+// so --check's "ready" holds for it too.
+//
 // Exits 0 with the review on stdout, 3 when it can't run here, 4 when it's skipped to save the
 // person's Codex usage (overPace), 1 when the turn fails, 124 on timeout.
 // It refuses to start without the managed tripwire hook (deploy/claude-container/codex), so Codex
@@ -28,7 +31,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { CODEX_DEFAULT, CODEX_REVIEW, saveGenerated, type GeneratedImage } from './codex.ts';
+import { CODEX_DEFAULT, CODEX_MODELS, CODEX_REVIEW, saveGenerated, type GeneratedImage } from './codex.ts';
 import { codexLock } from './codex-lock.ts';
 import { jsonLines } from './json-lines.ts';
 
@@ -53,6 +56,9 @@ export function notReady(env: Record<string, string | undefined> = process.env, 
   if (!existsSync(join(home, 'auth.json'))) return "This person hasn't signed in to Codex in their container yet (they run `codex login --device-auth` there themselves).";
   return null;
 }
+
+/** Codex's words when the person's ChatGPT plan lacks a model: a failed turn, after thread/start takes it. */
+const MODEL_REFUSED = /model is not supported when using Codex with a ChatGPT account/;
 
 export const DEVELOPER_INSTRUCTIONS =
   'You are a read-only reviewer for Citadel, of code or of the work in the images attached to the brief. Read the code with shell commands (git, rg, sed, cat); never edit, create or delete a file, and never run tests, builds, installs or network commands. A Citadel tripwire blocks some commands and says why: take that as final and carry on without it. Reply with the review only, in the format the brief asks for.';
@@ -94,6 +100,8 @@ interface RpcResult {
   rateLimitsByLimitId?: Record<string, RateLimits> | null;
   rateLimits?: RateLimits | null;
   thread?: { id: string };
+  /** model/list: the models this account is offered. */
+  data?: { model?: string }[];
 }
 
 /** Past this much of a window, reviews leave the rest for the person's own Codex work. */
@@ -271,6 +279,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
     let limits: RateLimits | null = null;
     const errors: string[] = [];
     let done = false;
+    let note = ''; // set once the review moved to a fallback model
     const finish = (code: number, text: string) => {
       if (done) return;
       done = true;
@@ -315,10 +324,31 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
           if (saved) finish(0, `Wrote ${saved}`);
           // The hook's deny reason and errors first, then Codex's own words (a refusal), then the status as a last resort (#738).
           else finish(1, `Codex made no image: ${[...new Set([...errors, turn.error?.message, last].filter(Boolean))].join('\n') || `the turn ended ${turn.status ?? 'without a status'}`}`);
-        } else if (turn.status === 'completed' && last) finish(0, last);
-        else finish(1, `The Codex turn ended ${turn.status ?? 'without a status'}: ${turn.error?.message ?? errors.join('; ')}${last ? `\nIts last message:\n${last}` : ''}`.trim());
+        } else if (turn.status === 'completed' && last) finish(0, note + last);
+        else {
+          const error = turn.error?.message ?? errors.join('; ');
+          const why = `The Codex turn ended ${turn.status ?? 'without a status'}: ${error}${last ? `\nIts last message:\n${last}` : ''}`.trim();
+          if (note || !MODEL_REFUSED.test(error)) finish(1, note + why);
+          else fallback(why).catch((err) => finish(1, `${why}\n${err.message}`));
+        }
       }
     });
+    const ask = async (model: string) => {
+      const { thread } = (await call('thread/start', { model, cwd: opts.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true, developerInstructions: gen ? IMAGE_INSTRUCTIONS : DEVELOPER_INSTRUCTIONS }))!;
+      // An image run names its references for image_gen to read, rather than attaching them to the chat.
+      const input = gen ? [{ type: 'text', text: imageBrief(brief, gen.transparent, opts.images ?? []), text_elements: [] }] : [{ type: 'text', text: brief, text_elements: [] }, ...(opts.images ?? []).map((path) => ({ type: 'localImage', path }))];
+      await call('turn/start', { threadId: thread!.id, input });
+    };
+    // Once, on the best model the account's own list offers: a free plan has neither Astra nor GPT-6.1 Sol (#2982).
+    const fallback = async (why: string) => {
+      const offered = (await call('model/list', {}))?.data?.map((m) => m.model) ?? [];
+      const next = CODEX_MODELS.find(([id]) => id !== CODEX_REVIEW && offered.includes(id));
+      if (!next) return finish(1, why);
+      note = `(${next[1]} reviewed this: this account can't use GPT-6.3 Astra.)\n\n`;
+      last = '';
+      errors.length = 0;
+      await ask(next[0]);
+    };
     (async () => {
       await call('initialize', { clientInfo: { name: 'citadel-codex-review', version: '1' }, capabilities: { experimentalApi: false, requestAttestation: false } });
       send({ method: 'initialized' });
@@ -334,10 +364,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
       const why = [limits, ...imageLimits].map((l) => overPace(l, opts.now?.(), !gen, opts.use)).find(Boolean);
       if (why) return finish(4, `Skipped to save your Codex plan: ${why}.`);
       // Named, so a Codex update can't switch the model by changing its own default (#2764).
-      const { thread } = (await call('thread/start', { model: gen ? CODEX_DEFAULT : CODEX_REVIEW, cwd: opts.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true, developerInstructions: gen ? IMAGE_INSTRUCTIONS : DEVELOPER_INSTRUCTIONS }))!;
-      // An image run names its references for image_gen to read, rather than attaching them to the chat.
-      const input = gen ? [{ type: 'text', text: imageBrief(brief, gen.transparent, opts.images ?? []), text_elements: [] }] : [{ type: 'text', text: brief, text_elements: [] }, ...(opts.images ?? []).map((path) => ({ type: 'localImage', path }))];
-      await call('turn/start', { threadId: thread!.id, input });
+      await ask(gen ? CODEX_DEFAULT : CODEX_REVIEW);
     })().catch((err) => finish(1, `${err.message}${tail(stderr)}`));
   });
 }

@@ -34,3 +34,5 @@ The Sonnet half of this (the one-in-three trial) is replaced by [ADR 0052](0052-
   and all three are picks; each answered a test minion on Cara's login (#2782, #2783, #2784).
 - **Codex code reviews run on GPT-6.3 Astra** (Cara, 2026-12-21, picked "GPT-6.3 Astra" on #2764's card): the review tool
   names its model, so a Codex update can't change it. Image runs and Codex turns with no pick stay on GPT-6.1 Sol.
+  A plan without Astra gets one retry on the best model its own list offers, and the review says which (#2982,
+  2026-12-25: a free plan offered only the Luna models).

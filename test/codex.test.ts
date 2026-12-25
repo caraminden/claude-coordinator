@@ -232,6 +232,7 @@ log({ argv: process.argv.slice(2), tripwire: tw ?? null, tripwireCfg: tw ? JSON.
 const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 const mode = process.env.FAKE_CODEX;
 let imageRun = false;
+let model;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
   log(m);
@@ -247,11 +248,19 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   if (m.method === 'thread/start') {
     imageRun = String(m.params.developerInstructions).includes('image_gen');
+    model = m.params.model;
     send({ id: m.id, result: { thread: { id: 'th1' } } });
   }
+  // A free plan's list, as Codex 0.179.0 cached it for one.
+  if (m.method === 'model/list') send({ id: m.id, result: { data: [{ model: 'gpt-6-luna' }, { model: 'gpt-5.6-luna' }] } });
   if (m.method === 'turn/start') {
     send({ id: m.id, result: { turn: { id: 'tu1' } } });
     if (mode === 'hang') return;
+    // The plan lacks the model: thread/start takes it, the turn fails in these words (Peek Auras, 2026-12-25).
+    if (mode === 'refuses-all' || (mode === 'refuses-astra' && model === 'gpt-6.3-astra')) {
+      const message = "The '" + model + "' model is not supported when using Codex with a ChatGPT account.";
+      return send({ method: 'turn/completed', params: { threadId: 'th1', turn: { id: 'tu1', status: 'failed', error: { message } } } });
+    }
     // An image run (#733): one imageGeneration item, saved by Codex (FAKE_SAVED) or inline, or refused for its limit.
     // The hook blocked image_gen (#738): no image, only Codex saying so.
     if (imageRun && mode === 'image-refused') {
@@ -299,6 +308,28 @@ test('a review starts a read-only, ephemeral thread with no approvals, declines 
   assert.equal(start.cwd, root);
   assert.equal(msgs.find((m) => m.method === 'turn/start').params.input[0].text, 'Review branch x.');
   assert.deepEqual(msgs.find((m) => m.id === 900).result, { decision: 'decline' });
+});
+
+test("a review whose model the account can't use runs once more on the best one it offers, and says which", async () => {
+  rmSync(fakeLog, { force: true });
+  const r = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: fakeCodex, env: { ...process.env, FAKE_CODEX: 'refuses-astra' } });
+  assert.equal(r.code, 0);
+  assert.equal(r.text, "(GPT-6 Luna reviewed this: this account can't use GPT-6.3 Astra.)\n\n1. Must fix: x.ts:3 off by one\nRisk: medium: logic");
+  const starts = () =>
+    logged()
+      .filter((m) => m.method === 'thread/start')
+      .map((m) => m.params.model);
+  assert.deepEqual(starts(), ['gpt-6.3-astra', 'gpt-6-luna']);
+
+  rmSync(fakeLog, { force: true });
+  const both = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: fakeCodex, env: { ...process.env, FAKE_CODEX: 'refuses-all' } });
+  assert.equal(both.code, 1);
+  assert.match(both.text, /'gpt-6-luna' model is not supported/);
+  assert.deepEqual(starts(), ['gpt-6.3-astra', 'gpt-6-luna'], 'one retry, no more');
+
+  rmSync(fakeLog, { force: true });
+  assert.equal((await review('Review.', { cwd: root, timeoutMs: 10_000, bin: fakeCodex, env: { ...process.env, FAKE_CODEX: 'fail' } })).code, 1);
+  assert.deepEqual(starts(), ['gpt-6.3-astra'], 'any other failure is final');
 });
 
 test("a review waits behind the person's Codex turn that holds their lock, but not behind the turn it runs inside (#468 S04-6)", async () => {

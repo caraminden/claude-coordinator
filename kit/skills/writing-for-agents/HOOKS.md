@@ -14,7 +14,7 @@ once* (the call or the stop is refused once, then goes through: one extra model 
 every call its matcher catches. A Stop hook runs once per stop; a PreToolUse hook on `Bash` runs on every command.
 Prefer a narrow matcher and the end of a turn over every call.
 
-## Kit hooks (`kit/hooks/`, `hooks.json`): every scheme, every session
+## Kit hooks (`kit/hooks/`, `hooks.json`): every scheme, every Claude session
 
 | Hook | When | What it does | Mode |
 | --- | --- | --- | --- |

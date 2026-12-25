@@ -148,7 +148,8 @@ export function claude(args: string[], input: string, cwd: string, file: string,
       spent += meta.cost;
       if (!result) return done({ ...meta, text: '', error: `claude exited ${code} with no result: ${err.trim().slice(-300)}` });
       // A usage limit or other failed run comes back as an error result: report it as an error, never as a finished review (#1739).
-      if (result.is_error) return done({ ...meta, text: '', error: String(result.result ?? 'is_error').slice(0, 300) });
+      // Its end, because a run that woke again carries its earlier text first.
+      if (result.is_error) return done({ ...meta, text: '', error: String(result.result ?? 'is_error').slice(-300) });
       done({ ...meta, text: String(result.result ?? '') });
     });
     p.stdin.end(input);

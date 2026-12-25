@@ -24,8 +24,8 @@ Times are Pacific, Dec 23 to 24.
    - They add up turns only. #2928 booked $179.79 of runs, and its alarms counted $23.70[^cost].
    - `tools/review-escapes` never booked anything. #2930, #2962 and #2969 spent about $217 there that no record in Citadel holds[^cost].
    - **Fix (here):** that tool now books its runs. **Handoff:** `handoffs/budget-alarms-count-tool-runs.md`, so the alarms count booked runs.
-3. **Test budgets covered the reviews and little else.** #2962 was briefed at $50 and cost about $90. Its reviews were $43 of the $95 it reported; the rest
-   was judging, blind checks and finding cases[^est]. #2966 went from $50 to about $67.
+3. **Test budgets covered the reviews and little else.** #2962 was briefed at $50 and cost about $90. Reviews were $54 of the $95 it reported; the rest
+   was judging, blind checks, checking the cases and its own turns[^est]. #2966 went from $50 to about $67.
    - #2969 was then briefed at $85, above the $40 to $75 on the option Cara had just picked. It needed a second go and waited three hours for it[^wait].
    - **Fix (here):** the README line on pricing a whole test.
 4. **A fix reached one of two twin tools.** #2928 found that a run which ends its turn, wakes and ends again keeps only its last words, and fixed its own tool.

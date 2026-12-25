@@ -38,6 +38,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/build-branches.test.ts': 2,
     'test/burn-in.test.ts': 3,
     'test/card-links.test.ts': 6,
+    'test/cloud-flakes.test.ts': 1, // stand-ins for id, npm, sqlite3 and Chromium that the VM's setup script runs (#2972): no shared helper plays those
     'test/gemini-turn.test.ts': 1,
     'test/gemini-review.test.ts': 2, // agy's own stream-json, `models` and `-p /usage`, not Claude's; and a podman that logs its argv
     'test/skill-loop.test.ts': 1, // a bwrap and a claude side by side, each with a result and a cost of its own, and a log of which was called

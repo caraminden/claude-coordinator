@@ -54,6 +54,11 @@ case ${1:-} in
         dpkg -s "$lib" >/dev/null 2>&1 || apt-get install -y -qq "$lib" >/dev/null 2>&1 || echo "cloud-flake-vm: no $lib"
       done
     fi
+    # tools/boot-check.ts starts Chromium with its sandbox on, which it refuses as root (#2972). Wrapped here only: this VM is thrown away.
+    bin=$dir/chrome-headless-shell-linux64/chrome-headless-shell
+    if [ "$(id -u)" = 0 ] && [ -x "$bin" ] && [ ! -e "$bin.bin" ]; then
+      mv "$bin" "$bin.bin" && printf '#!/bin/sh\nexec "$0.bin" --no-sandbox "$@"\n' >"$bin" && chmod +x "$bin"
+    fi
     echo "cloud-flake-vm: set up in $((SECONDS - t0)) s: node $(node -v), $(nproc) CPUs, $("$dir/chrome-headless-shell-linux64/chrome-headless-shell" --version 2>/dev/null || echo 'no Chromium'), at $(git rev-parse HEAD)"
     ;;
   run)

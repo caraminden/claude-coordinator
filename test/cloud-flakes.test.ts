@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, mock, test } from 'node:test';
@@ -454,4 +454,27 @@ test("citadel-cloud's live line: one note per step, rewritten in place, and only
   assert.equal((await post({ text: 'x', event: plain.id })).status, 404, 'a note the helper did not write');
   assert.equal((await post({ text: '' })).status, 400);
   assert.equal((await post({ text: 'x'.repeat(401) })).status, 400);
+});
+
+// #2972: the VM is root, and Chromium won't start so with its sandbox on, which tools/boot-check.ts leaves on.
+test("the VM's setup lets its Chromium start as root", () => {
+  const home = mkdtempSync(join(root, 'vm-setup-'));
+  const repo = join(import.meta.dirname, '..');
+  const version = /dir=\$HOME\/(\.cache\/ms-playwright\/chromium_headless_shell-\d+)$/m.exec(readFileSync(join(repo, '.github', 'workflows', 'tests.yml'), 'utf8'))?.[1] ?? '';
+  const chrome = join(home, version, 'chrome-headless-shell-linux64', 'chrome-headless-shell');
+  const stubs = join(home, 'stubs');
+  mkdirSync(join(chrome, '..'), { recursive: true });
+  mkdirSync(stubs);
+  for (const [bin, body] of [
+    [chrome, 'echo "args: $*"'],
+    [join(stubs, 'id'), 'echo 0'],
+    [join(stubs, 'npm'), ':'],
+    [join(stubs, 'sqlite3'), ':'],
+  ] as const)
+    writeFileSync(bin, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const env = { ...process.env, HOME: home, PATH: `${stubs}:${process.env.PATH}` };
+  const setup = () => spawnSync('bash', ['tools/cloud-flake-vm.sh', 'setup', process.versions.node.split('.')[0] as string], { cwd: repo, env, encoding: 'utf8' });
+  // Twice: a second setup must not wrap the wrapper.
+  for (const r of [setup(), setup()]) assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(execFileSync(chrome, ['--headless'], { encoding: 'utf8' }), 'args: --no-sandbox --headless\n');
 });

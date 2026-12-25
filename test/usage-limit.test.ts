@@ -1167,3 +1167,20 @@ test("messages from people on another plan, sent in the line while a limit's res
     noAccounts();
   }
 });
+
+test('a minion sealed during a turn that hits a limit or an account error stays sealed, with its note (#2979)', async () => {
+  for (const result of [LIMIT, IDENTITY]) {
+    const id = minion();
+    setRelease(null);
+    runner.send(id, 'Cara', 'go');
+    await until('the turn to start', () => runner.isRunning(id));
+    store.updateTicket(id, { state: 'parked', note: 'until Monday' });
+    setRelease(result);
+    await until('the turn to end', () => !runner.isRunning(id));
+    const t = store.getTicket(id)!;
+    assert.deepEqual([t.status, t.state, t.note], ['error', 'parked', 'until Monday'], result);
+    runner.stop(id);
+    assert.equal(store.getTicket(id)!.note, 'until Monday');
+  }
+  pushes.length = 0; // the account error's one push, not the next test's
+});

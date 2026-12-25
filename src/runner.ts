@@ -1949,7 +1949,7 @@ export class Runner {
     this.signalPid(live, claudePidNow(live.dir), 'SIGKILL');
     this.resumes.putKill(ticketId, retries);
     this.emit(ticketId, 'note', { text: `${killed}\nCitadel resumes it by itself in a moment, once: killed again, it stops for good. Messages queued behind it go into that resume.` });
-    this.store.updateTicket(ticketId, { note: KILL_NOTE });
+    if (!this.userSealed(ticketId)) this.store.updateTicket(ticketId, { note: KILL_NOTE });
     this.resumes.armKillResumes();
   }
 
@@ -3784,8 +3784,17 @@ export class Runner {
 
   /** Write a note about a failure, remembered so the next turn that ends well can clear it. */
   private setFailNote(ticketId: number, fields: { note: string; state?: TicketState }) {
+    if (this.userSealed(ticketId)) return;
     this.store.updateTicket(ticketId, fields);
     this.store.setSetting(failNoteKey(ticketId), fields.note);
+  }
+
+  /**
+   * Sealed by a person or the Taskmaster (a chained start's own seal is put back at its turn's end): the note is the
+   * seal's, and no wait or failure of the server's writes over it, since what it writes is cleared later (#2979).
+   */
+  private userSealed(ticketId: number) {
+    return this.store.getTicket(ticketId)?.state === 'parked' && !this.heldFor(ticketId);
   }
 
   /** One of Claude's safeguards stopped the turn (#2815), and the chat says so already: it waits to be reworded, and its people and Taskmaster are told. */
@@ -3856,8 +3865,8 @@ export class Runner {
     const text = why ? `${why}${reason && stderr ? `\n${stderr}` : ''}\n(${exited})` : exited;
     const first = (why || exited).split('\n')[0];
     const short = (s: string) => (s.length > 60 ? s.slice(0, 59) + '…' : s);
-    // A deploy still waiting to go live keeps its state, so the deploy can dismiss the minion.
-    const keepState = this.store.getTicket(ticketId)?.state === 'pending-deploy';
+    // A deploy still waiting to go live keeps its state, so the deploy can dismiss the minion; a seal keeps the minion sealed.
+    const keepState = this.store.getTicket(ticketId)?.state === 'pending-deploy' || this.userSealed(ticketId);
     // A Taskmaster's handoff turn: its new session starts from the facts sheet (endFresh), so nothing waits to carry on, and nobody has to act.
     if ((out.kind === 'limit' || out.kind === 'net') && !out.retry && !out.spent) {
       this.setFailNote(ticketId, { note: short(first) });
@@ -3892,7 +3901,7 @@ export class Runner {
     if (out.kind === 'net' && out.retry) {
       this.resumes.waitForNetwork(ticketId, out.retry.retries.net!);
       this.emit(ticketId, 'note', { text: `${text}\nThe network or the API was unreachable, so it resumes by itself once it's back; messages queued behind this turn go into that resume.` });
-      this.store.updateTicket(ticketId, { note: NET_NOTE });
+      if (!this.userSealed(ticketId)) this.store.updateTicket(ticketId, { note: NET_NOTE });
       return;
     }
     const netTries = out.kind === 'net' ? out.spent!.tries : 0;

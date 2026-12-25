@@ -149,20 +149,27 @@ export async function stopTurns(...dirs: string[]) {
       left = procsUnder(dirs);
       if (!left.size) return;
     }
+    // Freeze them all first (#2979): a claude killed while its wrapper still ran had its exit noted, and the next server
+    // took the turn for killed from outside instead of cut off by the restart.
+    for (const pid of left.keys()) if (!isSupervisor(pid)) signalGroup(pid, 'SIGSTOP');
     for (const pid of left.keys()) {
       // A turn supervisor gets TERM, which its unit's Restart=on-failure leaves stopped; KILLed, it came back (#1758). KILL after 2 s.
       const signal = i < 40 && isSupervisor(pid) ? 'SIGTERM' : 'SIGKILL';
-      try {
-        process.kill(-pid, signal); // claude leads a process group of its own, with its tools in it
-      } catch {
-        try {
-          process.kill(pid, signal);
-        } catch {}
-      }
+      signalGroup(pid, signal); // claude leads a process group of its own, with its tools in it
     }
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(`Processes under ${dirs.join(', ')} would not exit`);
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {}
+  }
 }
 
 function isSupervisor(pid: number): boolean {

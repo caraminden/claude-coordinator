@@ -160,6 +160,29 @@ test('a second kill in a row stops with the error and one push, and is not resum
   }
 });
 
+// #2979: the kill line's label overwrote the seal's note, and the resume then cleared it.
+test('a minion sealed during its turn keeps its note through a kill and the resume', async () => {
+  const id = minion();
+  runner.send(id, 'Cara', 'hang while sealed');
+  await until('the turn to start', () => runner.isRunning(id));
+  store.updateTicket(id, { state: 'parked', note: 'until Monday' });
+  await kill(id);
+  assert.equal(store.getTicket(id)!.note, 'until Monday', 'while it waits to resume');
+  await until('the resume to finish', () => turnsOf(id) === 2 && store.getTicket(id)!.status === 'idle' && !runner.isRunning(id));
+  const t = store.getTicket(id)!;
+  assert.deepEqual([t.state, t.note], ['parked', 'until Monday']);
+});
+
+test('a stop while a sealed minion waits to resume leaves its note', async () => {
+  const id = minion();
+  runner.send(id, 'Cara', 'hang then stop');
+  await until('the turn to start', () => runner.isRunning(id));
+  await kill(id);
+  store.updateTicket(id, { state: 'parked', note: 'until Monday' });
+  assert.equal(runner.stop(id), true, 'a stop ends the wait for the resume');
+  assert.deepEqual([store.getTicket(id)!.state, store.getTicket(id)!.note], ['parked', 'until Monday']);
+});
+
 test("a person's Stop is never resumed", async () => {
   const id = minion();
   runner.send(id, 'Cara', 'hang until stopped');

@@ -62,14 +62,15 @@ export class TurnSpend {
   }
 
   /** A tool run was just booked to the minion (#2977): check the marks now, the running turn's estimate included. */
-  booked(ticketId: number) {
+  booked(ticketId: number, usd: number) {
     const ticket = this.d.store.getTicket(ticketId);
     if (ticket?.kind !== 'ticket') return;
-    const cost = this.d.store.ticketCost(ticketId);
     const spend = this.spends.get(ticketId);
-    if (spend) spend.prior = cost; // the running turn's later messages count the booking too
-    const running = this.d.turns.has(ticketId) ? (this.d.store.getSetting<TurnState>(turnKey(ticketId))?.spend?.usd ?? 0) : 0;
-    this.checkBudget(ticketId, budgetFor(this.d.store, ticket), cost + running, true);
+    if (spend) spend.prior += usd; // the running turn's later messages count the booking too
+    const turn = this.d.turns.has(ticketId) ? this.d.store.getSetting<TurnState>(turnKey(ticketId)) : null;
+    // Past its result the turn's cost is already recorded, though its process may live on (a background task).
+    const running = turn && !turn.result ? (turn.spend?.usd ?? 0) : 0;
+    this.checkBudget(ticketId, budgetFor(this.d.store, ticket), this.d.store.ticketCost(ticketId) + running, true);
   }
 
   /**

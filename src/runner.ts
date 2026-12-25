@@ -3982,8 +3982,8 @@ export class Runner {
   }
 
   /** After a booking to a minion (src/turn-spend.ts). */
-  spendBooked(ticketId: number) {
-    this.turnSpend.booked(ticketId);
+  spendBooked(ticketId: number, usd: number) {
+    this.turnSpend.booked(ticketId, usd);
   }
 
   /** Each turn's spend and the minion's budget marks: src/turn-spend.ts. */

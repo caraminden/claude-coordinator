@@ -787,3 +787,6 @@ export const TURN_STOPPED = `EXISTS (SELECT 1 FROM events n WHERE n.ticket_id = 
   AND (n.data LIKE '{"text":"Stopped by user.%' OR n.data LIKE '%paused all minions: this turn stops here%')
   AND NOT EXISTS (SELECT 1 FROM events m WHERE m.ticket_id = t.ticket_id AND m.kind = 'user_message' AND m.id > n.id AND m.id < e.id)
   AND NOT EXISTS (SELECT 1 FROM events c WHERE c.ticket_id = t.ticket_id AND c.kind = 'claude' AND c.id > n.id AND c.id < e.id AND c.data LIKE '{"type":"result"%'))`;
+
+/** What the tools of the minion in tickets row `k` booked: the outside_spend rows of its scheme with `minion:#<number>` as source. */
+export const bookedSql = (k: string) => `(SELECT COALESCE(SUM(o.usd), 0) FROM outside_spend o WHERE o.project_id = ${k}.project_id AND o.source = 'minion:#' || ${k}.number)`;

@@ -91,7 +91,7 @@ export class OutsideSpend {
 /** Book a minion's tool run to its scheme's month, then check its budget marks, as it counts in its own cost (#2977). */
 export function bookSpend(app: { outsideSpend: OutsideSpend; runner: Pick<Runner, 'spendBooked' | 'broadcastTicket'> }, ticket: Pick<Ticket, 'id' | 'number' | 'project_id'>, s: SpendInput) {
   const booked = app.outsideSpend.record(ticket.project_id, s, `minion:#${ticket.number}`);
-  app.runner.spendBooked(ticket.id);
+  app.runner.spendBooked(ticket.id, s.usd);
   app.runner.broadcastTicket(ticket.id); // the list's and page's cost
   return booked;
 }

@@ -670,6 +670,8 @@ export function threadRow(t, href = threadHref(t)) {
   const gone = !coord && st.label === 'Dismissed' ? dismissedWhen(t.closed_at) : null;
   const note = (t.worker_wait ? t.note : t.status === 'running' ? activity : t.note || activity) || (st.rank !== 1 ? '' : st.server ? st.label : t.status === 'new' ? 'Starting…' : 'Working…');
   const share = t.host_cost && weekShare(t.host_cost); // the meter is the server login's plan
+  // Booked tool runs aren't on that meter, so a minion with any shows its dollars instead (#2977).
+  const rowShare = t.tool_cost ? '' : share;
   // People's own note (#146), on a line of its own so the minion's note keeps its place.
   const pnote = !coord && openView().personNotes?.[t.id];
   const details = [
@@ -734,7 +736,7 @@ export function threadRow(t, href = threadHref(t)) {
           : note || ship || gone
             ? h('span', { class: `note${quiet && !unread ? ' t' : ''}` }, ship, gone ? h('span', { class: 'closed-at', title: gone.full }, `Dismissed ${gone.short}`) : '', gone && note ? ' · ' : '', note)
             : '',
-    t.cost && !(share && share.startsWith('<')) ? h('span', { class: 'cost' }, share ? `${share} wk` : costText(t.cost)) : '',
+    t.cost && !(rowShare && rowShare.startsWith('<')) ? h('span', { class: 'cost' }, rowShare ? `${rowShare} wk` : costText(t.cost)) : '',
     pnote ? h('span', { class: 'pnote' }, `✎ ${pnote.text}`) : '',
     bar,
   );

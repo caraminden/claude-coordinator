@@ -1,6 +1,6 @@
 // Turns: what each cost, their steps' times, and spend by minion, day and payer (#1313: src/db.ts by area).
 import { API_ACCOUNT } from '../account-pick.ts';
-import { type FinishedStep, STEP_RATIO, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
+import { type FinishedStep, STEP_RATIO, bookedSql, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
 import type { GruntRow } from '../grunts.ts';
 import type { KeepaliveRow } from '../keepalive.ts';
 import type { PromptHashes } from '../prompt-hashes.ts';
@@ -138,9 +138,9 @@ export const turnQueries = {
     return hostOnly ? turns : turns + this.ticketBooked(ticketId);
   },
 
-  /** What a minion's tools cost outside its turns: the outside_spend rows booked as `minion:#<number>` in its scheme. */
+  /** What a minion's tools cost outside its turns (bookedSql). */
   ticketBooked(this: Store, ticketId: number): number {
-    return scoped(this.db, `booked:${ticketId}`, () => (this.db.prepare(`SELECT COALESCE(SUM(o.usd), 0) AS c FROM tickets k JOIN outside_spend o ON o.project_id = k.project_id AND o.source = 'minion:#' || k.number WHERE k.id = ?`).get(ticketId) as { c: number }).c);
+    return scoped(this.db, `booked:${ticketId}`, () => (this.db.prepare(`SELECT ${bookedSql('k')} AS c FROM tickets k WHERE k.id = ?`).get(ticketId) as { c: number } | undefined)?.c ?? 0);
   },
 
   /**
@@ -152,7 +152,7 @@ export const turnQueries = {
       .prepare(`SELECT (SELECT p.value FROM properties p JOIN property_keys pk ON pk.id = p.key_id
           WHERE p.target_type = 'minion' AND p.target_id = k.id AND pk.key = 'type' LIMIT 1) AS type,
         coalesce(k.model, k.last_model) AS model,
-        c.cost + coalesce((SELECT SUM(o.usd) FROM outside_spend o WHERE o.project_id = k.project_id AND o.source = 'minion:#' || k.number), 0) AS cost
+        c.cost + ${bookedSql('k')} AS cost
       FROM tickets k JOIN (SELECT ticket_id, SUM(cost_usd) AS cost FROM turns GROUP BY ticket_id) c ON c.ticket_id = k.id
       WHERE k.kind = 'ticket' AND k.status = 'closed' AND k.created_at >= ? AND c.cost > 0`)
       .all(since) as unknown as { type: string | null; model: string | null; cost: number }[];

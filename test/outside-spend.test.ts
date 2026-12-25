@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -7,7 +7,7 @@ import { Contraptions } from '../src/contraptions.ts';
 import { Store } from '../src/db.ts';
 import { monthStart } from '../src/openrouter.ts';
 import { OutsideSpend, parseSpend } from '../src/outside-spend.ts';
-import { bootServer, SECRET, stopTurns } from './helpers.ts';
+import { agentToken, bootServer, mintedAgentToken, fakeClaude, SECRET, stopTurns } from './helpers.ts';
 import { json } from './typed.ts';
 
 // Spend on outside APIs (#839): contraptions and minions report it, the bill is per scheme and service
@@ -115,6 +115,26 @@ test("POST /api/contraptions/spend books to the contraption's home scheme; the b
     assert.equal(bill.data.cap_usd, 3);
     assert.deepEqual(bill.data.services, [{ service: 'azure-speech', usd: 3.5 }]);
   } finally {
+    await srv.stop({ keepTurns: false });
+  }
+});
+
+test("a minion's POST spend counts in its own cost (#2977)", { timeout: 60_000 }, async () => {
+  // Its own server: the one above holds people with no Claude login, whose turns don't start.
+  const own = mkdtempSync(join(root, 'booked-'));
+  const release = join(own, 'go');
+  const srv = await bootServer({ root: own, env: { CLAUDE_BIN: fakeClaude(own, { release }) } });
+  try {
+    const { data: p } = await srv.call('/api/projects', { name: 'Booked' });
+    const { data: m } = await srv.call(`/api/projects/${p.id}/tickets`, { message: 'Run the evals' });
+    await mintedAgentToken(join(own, 'data'), m.id);
+    const asMinion = srv.as({ token: agentToken(join(own, 'data'), m.id) });
+    assert.equal((await asMinion(`/api/tickets/${m.id}/spend`, { service: 'claude', usd: 7 }, 'POST')).status, 200);
+    const { ticket } = (await srv.call(`/api/tickets/${m.id}`)).data;
+    assert.equal(ticket.tool_cost, 7);
+    assert.ok(ticket.cost >= 7);
+  } finally {
+    writeFileSync(release, '');
     await srv.stop({ keepTurns: false });
   }
 });

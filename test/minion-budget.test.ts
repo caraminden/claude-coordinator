@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { turnKey } from '../src/turn-keys.ts';
 import { budgetCard, budgetFor, costReason, budgetFrom, budgetKey, CARD, markOf, medians, passed, turnLine, wakeText, ASK, WAKE } from '../src/minion-budget.ts';
 import { readScope } from '../src/read-scope.ts';
-import { Runner } from '../src/runner.ts';
+import { bookSpend, OutsideSpend } from '../src/outside-spend.ts';
+import { type LiveTurn, Runner } from '../src/runner.ts';
 import { stopTurns, testPins } from './helpers.ts';
 import { until } from './wait.ts';
 testPins();
@@ -252,8 +254,8 @@ test('tool runs a minion booked count like its turns: in its cost, its line, its
     store.warmTurnTotals([t.id]);
     assert.deepEqual([store.ticketCost(t.id), store.ticketBooked(t.id), store.ticketCost(t.id, true)], [70, 60, 10]);
   });
-  assert.match(turnLine(budgetFor(store, t)!, 70, 60), /used \$70 so far, \$60 of it on tool runs it booked\./);
-  runner.spendBooked(t.id);
+  assert.match(turnLine(budgetFor(store, t)!, 70, 60), /used \$70 so far, \$60 of it booked by its tools\./);
+  runner.spendBooked(t.id, 60);
   assert.equal(wakes.length, 1);
   assert.match(wakes[0], /used about \$70, over 8x|used about \$70, over 4x/);
   assert.deepEqual(cards, [t.id]);
@@ -283,14 +285,37 @@ test('a booking during a turn counts with the running turn, at once (#2977)', as
   }
   const t = make();
   rmSync(go, { force: true });
-  writeFileSync(script, JSON.stringify({ before: 1, after: 0 }));
+  writeFileSync(script, JSON.stringify({ before: 1, after: 1 }));
   runner.send(t.id, 'Josh', 'go');
   await until('the running estimate', () => Math.round(runner.view(store.getTicket(t.id)!).running_cost) === 10);
   assert.equal(wakes.length, 0);
-  store.db.prepare("INSERT INTO outside_spend (project_id, service, usd, source, created_at) VALUES (?, 'claude', 12, ?, ?)").run(project.id, `minion:#${t.number}`, Date.now());
-  runner.spendBooked(t.id);
-  assert.equal(wakes.length, 1);
-  assert.match(wakes[0], /used about \$22, over 4x/);
+  // Booked through the same call both routes make. $3 stays under the 4x mark of $20; the turn's next $10 message passes it.
+  const app = { outsideSpend: new OutsideSpend(store), runner };
+  const book = (usd: number) => bookSpend(app, store.getTicket(t.id)!, { service: 'claude', usd, units: null, note: null });
+  book(3);
+  assert.equal(wakes.length, 0);
   writeFileSync(go, '');
+  await until('the wake', () => wakes.length === 1);
+  assert.match(wakes[0], /used about \$23, over 4x/);
   await until('the turn to end', () => !runner.isRunning(t.id));
+});
+
+test('a booking after the turn’s result, its process still up, counts that turn once (#2977)', () => {
+  const store = new Store(join(root, 'after.db'));
+  const project = store.createProject('Delve', null);
+  const runner = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fake,
+  );
+  const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Josh' });
+  // Its brief expected $5: the ask at $10.
+  store.setSetting(budgetKey(t.id), { estimate: 5 });
+  store.recordTurn(t.id, { session_id: 's', ended_at: Date.now(), session_cost_usd: 6 });
+  // The turn that cost that $6 has sent its result, and its saved estimate is still there.
+  store.setSetting(turnKey(t.id), { startedAt: 1, result: { isError: false }, spend: { usd: 6, fired: 0 } });
+  runner['turns'].set(t.id, {} as LiveTurn);
+  runner.spendBooked(t.id, 0);
+  assert.deepEqual(store.getSetting(budgetKey(t.id)), { estimate: 5 });
 });

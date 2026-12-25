@@ -131,6 +131,8 @@ export function minionView(d: TurnViewDeps, ticket: Ticket, list?: ListRead) {
     budget: ticket.kind === 'ticket' && !closed ? d.turnSpend.budgetView(ticket, list?.properties) : null,
     // The server login's part of it, the share of its weekly limit the minions list shows (#468 S05-3).
     host_cost: d.store.ticketCost(ticket.id, true),
+    // What its tools booked (#2977), part of `cost`: no plan's weekly meter covers it.
+    tool_cost: d.store.ticketBooked(ticket.id),
     // Whose Claude plan its last turn ran on (the minion's chip), and what re-reading its context costs a new payer.
     payer: once(`payer:${ticket.person_id}`, () => d.planUsage.payerView(ticket.person_id, user)),
     context_tokens: d.store.getSetting<number>(contextKey(ticket.id)),

@@ -2,6 +2,7 @@
 // list in one query, so the Store's scoped single-row reads find it there instead of reading again.
 import type { EventRow, Store } from '../db.ts';
 import { inScope, warm } from '../read-scope.ts';
+import { bookedSql } from '../db-rows.ts';
 
 export const readWarmQueries = {
   /** Inside a read scope (src/read-scope.ts): every one of `keys` in one read, for getSetting. */
@@ -21,9 +22,9 @@ export const readWarmQueries = {
     const rows = this.db
       .prepare(`SELECT j.value AS id, COALESCE(SUM(t.cost_usd), 0) AS c, COALESCE(SUM(CASE WHEN t.payer IS NULL THEN t.cost_usd END), 0) AS h,
         (SELECT ended_at FROM turns WHERE ticket_id = j.value AND side IS NULL ORDER BY id DESC LIMIT 1) AS e,
-        (SELECT COALESCE(SUM(o.usd), 0) FROM tickets k JOIN outside_spend o ON o.project_id = k.project_id AND o.source = 'minion:#' || k.number WHERE k.id = j.value) AS b
+        (SELECT ${bookedSql('k')} FROM tickets k WHERE k.id = j.value) AS b
       FROM json_each(?) j LEFT JOIN turns t ON t.ticket_id = j.value GROUP BY j.value`)
-      .all(JSON.stringify(ids)) as { id: number; c: number; h: number; e: number | null; b: number }[];
+      .all(JSON.stringify(ids)) as { id: number; c: number; h: number; e: number | null; b: number | null }[];
     warm(
       this.db,
       rows.flatMap(
@@ -31,7 +32,7 @@ export const readWarmQueries = {
           [
             [`cost:${r.id}:false`, r.c],
             [`cost:${r.id}:true`, r.h],
-            [`booked:${r.id}`, r.b],
+            [`booked:${r.id}`, r.b ?? 0],
             [`last-turn-end:${r.id}`, r.e ?? null],
           ] as [string, unknown][],
       ),

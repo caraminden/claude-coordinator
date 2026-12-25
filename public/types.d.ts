@@ -176,6 +176,7 @@ export interface Ticket {
   cost: number;
   budget: { usd: number; basis: string; n: number; ask: number; wake: number; card: number; estimate?: number } | null;
   host_cost: number;
+  tool_cost: number;
   payer: { id: number | null; name: string } | null;
   context_tokens: number | null;
   context_window: number;

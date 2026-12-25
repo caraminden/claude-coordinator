@@ -8,6 +8,8 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { thrown } from '../../src/thrown.ts';
+import { bookSpend } from '../prompt-evals/run.ts';
+import { readStream } from '../skill-loop/run.ts';
 import { setUpCopy } from './verifier-copy.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -118,8 +120,11 @@ function workspace(c: Case, out: string): string {
   return dir;
 }
 
-/** One `claude -p`: the stream to `file`, its final text and cost. */
-function claude(args: string[], input: string, cwd: string, file: string, timeoutMs: number, extraEnv: Record<string, string> = {}): Promise<Meta & { text: string }> {
+/** What every claude -p run of this process cost, failed ones too: main books it once when the command ends. */
+let spent = 0;
+
+/** One `claude -p`: the stream to `file`, its text (every part, when it ended its turn and woke again) and cost. */
+export function claude(args: string[], input: string, cwd: string, file: string, timeoutMs: number, extraEnv: Record<string, string> = {}): Promise<Meta & { text: string }> {
   const tmp = join(dirname(file), 'tmp');
   mkdirSync(tmp, { recursive: true });
   const t0 = Date.now();
@@ -138,18 +143,9 @@ function claude(args: string[], input: string, cwd: string, file: string, timeou
     p.on('close', (code) => {
       clearTimeout(timer);
       writeFileSync(file, out);
-      const msgs = out
-        .split('\n')
-        .map((l) => {
-          try {
-            return JSON.parse(l);
-          } catch {
-            return null;
-          }
-        })
-        .filter(Boolean);
-      const result = msgs.findLast((m) => m.type === 'result');
+      const { result } = readStream(out);
       const meta = { cost: Number(result?.total_cost_usd ?? 0), ms: Date.now() - t0, turns: Number(result?.num_turns ?? 0), models: Object.keys(result?.modelUsage ?? {}) };
+      spent += meta.cost;
       if (!result) return done({ ...meta, text: '', error: `claude exited ${code} with no result: ${err.trim().slice(-300)}` });
       // A usage limit or other failed run comes back as an error result: report it as an error, never as a finished review (#1739).
       if (result.is_error) return done({ ...meta, text: '', error: String(result.result ?? 'is_error').slice(0, 300) });
@@ -526,4 +522,9 @@ async function main() {
   console.log(`\nPer defect: ${join(out, 'verdicts.tsv')}`);
 }
 
-await main();
+if (import.meta.main)
+  try {
+    await main();
+  } finally {
+    await bookSpend(spent);
+  }

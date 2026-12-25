@@ -259,7 +259,7 @@ export async function bookSpend(usd: number, env: Record<string, string | undefi
     const res = await post(`${url.replace(/\/$/, '')}/api/tickets/${ticket}/spend`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ service: 'claude-prompt-eval', usd: Math.round(usd * 10_000) / 10_000, note: "tools/prompt-eval's claude -p runs, which no turn counts" }),
+      body: JSON.stringify({ service: 'claude-prompt-eval', usd: Math.round(usd * 10_000) / 10_000, note: 'claude -p runs of a test tool (prompt-eval, skill-loop, review-escapes), which no turn counts' }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) console.error(`Could not book the eval's $${usd.toFixed(2)}: the server said ${res.status}`);

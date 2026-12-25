@@ -20,6 +20,11 @@ except from a `citadel-job`, which prints `Not booked`: book that yourself with 
 
 ## A loop on another skill
 
+0. **Is the wording the problem?** Take 20 or more real failures of the skill and sort each by cause: unclear wording, no
+   rule, a clear rule missed anyway, a fact nobody had. Loop only when wording or a missing rule leads. Two loops skipped
+   this (bug-fixing, the change reviewer), cost about $290 with the pilot's tool, and neither rewrite was adopted. The sort came after,
+   for $6: none of 40 failures was unclear wording. Start later loops only once this and "Room" (3) say yes, not when
+   the first loop's tool ships.
 1. **Cases**: `cases/<skill>.json`, and `cases/<skill>/<id>.test.txt` for each case's hidden checks. `skill`, `model`
    and `effort` are what real minions get. A case has the commit its bug was fixed from (`base`), the fix (`fix`), the
    test file the fix changed (`test`), the report the run is given, and `held`: true keeps it out of the rewriting.

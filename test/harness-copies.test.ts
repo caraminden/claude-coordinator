@@ -42,6 +42,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/gemini-turn.test.ts': 1,
     'test/gemini-review.test.ts': 2, // agy's own stream-json, `models` and `-p /usage`, not Claude's; and a podman that logs its argv
     'test/skill-loop.test.ts': 1, // a bwrap and a claude side by side, each with a result and a cost of its own, and a log of which was called
+    'test/review-escapes-run.test.ts': 1, // a claude that ends its turn twice, each end with its own words and cost: fakeClaude ends once
     'test/chained-minions.test.ts': 5,
     'test/ci-failures.test.ts': 1,
     'test/ci-health.test.ts': 1,

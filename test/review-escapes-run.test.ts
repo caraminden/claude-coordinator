@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { claude } from '../tools/review-escapes/run.ts';
+import { claude, loadSet } from '../tools/review-escapes/run.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'review-escapes-run-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -12,9 +13,12 @@ const bin = join(root, 'bin');
 mkdirSync(bin);
 const end = (result: string, total_cost_usd: number, is_error = false) => JSON.stringify({ type: 'result', subtype: 'success', is_error, result, total_cost_usd, num_turns: 2 });
 // A claude that prints these result lines.
-const run = (...ends: string[]) => {
+const stand = (...ends: string[]) => {
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncat >/dev/null\ncat <<'END'\n${ends.join('\n')}\nEND\n`);
   chmodSync(join(bin, 'claude'), 0o755);
+};
+const run = (...ends: string[]) => {
+  stand(...ends);
   return claude([], 'brief', root, join(root, 'stream.jsonl'), 20_000, { PATH: `${bin}:${process.env.PATH}` });
 };
 
@@ -27,4 +31,18 @@ test('a review that woke into a usage limit names the limit, not the start of th
   const r = await run(end('x'.repeat(400), 0.4), end('usage limit reached', 0.5, true));
   assert.equal(r.text, '');
   assert.match(r.error ?? '', /usage limit reached$/);
+});
+
+test('run says what its reviews and their judges cost, failed ones included', () => {
+  const out = join(root, 'out');
+  // One case's workspace, marked ready, so no clone: the stand-in reads no code.
+  const c = loadSet('all').find((c) => !c.plant)!;
+  const ws = join(out, 'ws', c.id);
+  mkdirSync(ws, { recursive: true });
+  writeFileSync(join(ws, '.ready'), JSON.stringify([c.base, c.head, c.picks, c.plant]));
+  stand(end('usage limit reached', 0.5, true));
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, COORDINATOR_API: '', COORDINATOR_TOKEN: '', COORDINATOR_TICKET: '' };
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, '../tools/review-escapes/run.ts'), 'run', '--case', `^${c.id}$`, '--arms', 'sonnet', '--out', out], { env, encoding: 'utf8' });
+  // The review and its judge, $0.50 each.
+  assert.match(r.stderr, /Not booked: the eval cost \$1\.00/, r.stdout + r.stderr);
 });

@@ -9,7 +9,8 @@ they are." She passed over "Keep one Sonnet review" and "One Opus review".
 ## Decision
 
 - A change that isn't high risk gets two separate `citadel:reviewer` runs (Sonnet, medium), side by side, their findings
-  merged (`citadel:self-review`, section 1). High risk keeps its one Opus review at high.
+  merged (`citadel:self-review`, section 1). A review that goes to Opus at high (a high-risk change, a build's
+  final review) stays one.
 - Only this repo: a `Reviews per change: two` line in CLAUDE.md's Project facts. The kit's default stays one.
 - The rule sits in section 1 and leaves section 2 alone, since the reviewer's recorded benchmark pins section 2 and
   neither reviewer's instructions changed.

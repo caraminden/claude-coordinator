@@ -2,7 +2,7 @@
 
 **Project facts** opens with: *The kit's skills and agents read this repo's paths and commands
 from here. "None" means that skill step is skipped or uses its default.* Then one bullet per
-key, `- **Key:** value`, every key present, "none" written out where it is none. The exceptions are Real-hardware ledger (only a native-app scheme has that line) and Rule homes (only a scheme with a registry).
+key, `- **Key:** value`, every key present, "none" written out where it is none. The exceptions are Real-hardware ledger (only a native-app scheme has that line), Rule homes (only a scheme with a registry) and Reviews per change (only a scheme whose people picked two).
 
 | Key | What to write | Read by | When none |
 |---|---|---|---|
@@ -19,6 +19,7 @@ key, `- **Key:** value`, every key present, "none" written out where it is none.
 | Agent instructions | Prompts, guides and tool descriptions an agent reads beyond the kit, `CLAUDE.md`, `AGENTS.md` and `.claude/` (an app's system prompt, a guides folder) | self-review (Agent instructions lens) | those alone |
 | Numbered things | What minions number in parallel and could both take the same "next" of: migration files, a version, ledger ids. Entries split by `;`: `files <glob with NNNN>`, `ids <glob> "<regex>"`, `version <glob> "<regex>"` (the format is in land.sh's `# Numbered things:` comment, above its check). Only with `tools/land.sh`, which refuses a change that clashes | land.sh | no check |
 | Rule homes | A registry naming each rule's one home and the pointer used everywhere else | self-review (Agent instructions lens: repeating a rule homed elsewhere is Must fix) | no line |
+| Reviews per change | `two`, when a person picked two reviews of every change that doesn't go to Opus | self-review (section 1) | no line: one review |
 | Verifier's copy | How to run the app on scratch data away from the live one, and how to make states on it: a second person, a restart, a failed or limited job, the clock | self-review (the opt-in verifier) | it works the run out from the README and Check commands |
 | Docs test | A test that checks the paths docs name, if one exists | retro | skipped |
 | Real-hardware ledger | Native-app schemes only: `docs/unproven.md`, written as below | self-review | no line |

@@ -51,7 +51,7 @@ Run that Grunt in the foreground (no `run_in_background`): one in the background
 - **Light** for everything else.
 
 **Reviews per change:** one, unless the repo's Project facts has a `Reviews per change: two` line. With it, every
-change you aren't sending to Opus as high risk (2), light or deep, gets two reviews in place of 2's one:
+review you aren't sending to Opus (a high-risk change, a build's final review), light or deep, is two in place of 2's one:
 
 - Two `citadel:reviewer` Agent calls in one message, both in the foreground, with the same brief. Neither is told of the other.
 - One that fails or returns no report is started once more.
@@ -61,7 +61,8 @@ change you aren't sending to Opus as high risk (2), light or deep, gets two revi
 - Two light reviews cost about $0.65 to $1.20 (2's figure is for one), a deep one about $0.35 to $0.60 more, and
   side by side they take about 10 s longer than one.
 
-In such a repo the Risk line in 5 also says `Reviews: <n>`, the reports that came back (1 on a high-risk change).
+In such a repo the Risk line in 5 and the hand-off's `risk_reason` also say `Reviews: <n>`, the reports that came
+back (1 for an Opus review), so ships can be counted later.
 
 **Critics run before any `hand_off_land`.** A diff that matches a critic's `when:` (any `public/` file: `ui-screenshots`, even a timing-only change the shots can't show) is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
 

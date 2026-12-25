@@ -22,7 +22,7 @@ Run the overlap step (method section 3b) every month, over the whole suite; on a
 
 Research only: change no tests and land nothing.
 1. Write reports/test-audit-<YYYY-MM>.md in this scheme's shared folder, naming the commit it audited.
-2. Post one ask_question card for which cut batches to take, your picks marked. Every confirmed finding ends in a handoff or is named on the card as left (not in a batch), and the card and reply give the count of each.
+2. Post one ask_question card for which cut batches to take, your picks marked. Every confirmed finding is in a batch on the card or named on it as left, and the card and reply give the count of each.
 3. Write a handoff in handoffs/ for each batch people pick, and message your Taskmaster each path.
 
 If every scoped file earns its keep, reply in one line and close.

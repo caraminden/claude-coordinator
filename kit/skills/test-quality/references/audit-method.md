@@ -124,7 +124,8 @@ coverage is too slow or not available.
 2. **Delete the per-Grunt files** once the report is written.
 3. **Post an `ask_question` card** asking which batches to do, with your recommendation marked and the CI wall saving (test-seconds saved
    divided by files CI runs at once) next to each speed batch. Also ask whether
-   the habit rules go in the kit.
+   the habit rules go in the kit. Every confirmed finding is in a
+   batch on the card or named on it as left, and the card and reply give the count of each.
 4. **Write one handoff for each batch picked** (`handoffs/handoff-test-audit-<scheme>-<batch>.md`). Each one
    holds:
    - the exact files and line ranges;

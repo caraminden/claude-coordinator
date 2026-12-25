@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { claude, loadSet } from '../tools/review-escapes/run.ts';
+import { claude, loadSet, pool } from '../tools/review-escapes/run.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'review-escapes-run-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -31,6 +31,24 @@ test('a review that woke into a usage limit names the limit, not the start of th
   const r = await run(end('x'.repeat(400), 0.4), end('usage limit reached', 0.5, true));
   assert.equal(r.text, '');
   assert.match(r.error ?? '', /usage limit reached$/);
+});
+
+test('a review that woke and ran out of budget names the budget, not the earlier text', async () => {
+  const r = await run(end('1. Must fix: a.ts:3: the bug', 0.4), JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', is_error: true, total_cost_usd: 6 }));
+  assert.deepEqual([r.text, r.cost, r.error], ['', 6, 'error_max_budget_usd']);
+});
+
+test('a throw waits for the runs under way and starts no more', async () => {
+  const ended: number[] = [];
+  const running = Promise.withResolvers<void>();
+  const work = pool([1, 2, 3], 2, async (n) => {
+    if (n === 1) throw new Error('no such commit');
+    await running.promise;
+    ended.push(n);
+  });
+  setImmediate(running.resolve); // after the throw, which a pool that doesn't wait has passed on by then
+  await assert.rejects(work, /no such commit/);
+  assert.deepEqual(ended, [2]);
 });
 
 test('run says what its reviews and their judges cost, failed ones included', () => {

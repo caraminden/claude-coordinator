@@ -148,8 +148,8 @@ export function claude(args: string[], input: string, cwd: string, file: string,
       spent += meta.cost;
       if (!result) return done({ ...meta, text: '', error: `claude exited ${code} with no result: ${err.trim().slice(-300)}` });
       // A usage limit or other failed run comes back as an error result: report it as an error, never as a finished review (#1739).
-      // Its end, because a run that woke again carries its earlier text first.
-      if (result.is_error) return done({ ...meta, text: '', error: String(result.result ?? 'is_error').slice(-300) });
+      // A budget or turn stop has no text of its own, only its subtype; any other error is at the end, after a woken run's earlier text.
+      if (result.is_error) return done({ ...meta, text: '', error: String(result.subtype ?? 'success') === 'success' ? String(result.result ?? 'is_error').slice(-300) : String(result.subtype) });
       done({ ...meta, text: String(result.result ?? '') });
     });
     p.stdin.end(input);
@@ -346,13 +346,21 @@ async function judge(c: Case, arm: Arm, out: string, model: string): Promise<voi
   writeFileSync(join(dir, 'judge.json'), JSON.stringify({ cost: r.cost, verdicts, raw: verdicts.length ? undefined : r.text }, null, 1));
 }
 
-async function pool<T>(items: T[], jobs: number, fn: (t: T) => Promise<void>) {
+/** Runs `fn` over the items, `jobs` at a time. After a throw it starts no more, and waits for the ones running so their cost is counted. */
+export async function pool<T>(items: T[], jobs: number, fn: (t: T) => Promise<void>) {
   const q = [...items];
+  let failed: { e: unknown } | undefined;
   await Promise.all(
     Array.from({ length: jobs }, async () => {
-      for (let t = q.shift(); t !== undefined; t = q.shift()) await fn(t);
+      try {
+        for (let t = q.shift(); t !== undefined; t = q.shift()) await fn(t);
+      } catch (e) {
+        failed ??= { e };
+        q.length = 0;
+      }
     }),
   );
+  if (failed) throw failed.e;
 }
 
 /** The numbers of one arm on one group of cases (escapes, planted); `summary.json` keeps them for tools/review-escapes/bench.ts. */

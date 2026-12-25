@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { Auth } from '../src/auth.ts';
 import { Contraptions } from '../src/contraptions.ts';
 import { buildOwnerKey, Store } from '../src/db.ts';
+import { LIMIT_RESUMES } from '../src/resumes.ts';
 import { bootServer, PASSWORD, SECRET, type Booted, stopProcs, tempRoot, zoneDay } from './helpers.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
 import { json } from './typed.ts';
@@ -41,6 +42,9 @@ store.setProjectRepoDir(C.id, gitRepo);
 const minion = (p: number, title: string) => store.createTicket({ project_id: p, kind: 'ticket', title, permission_mode: 'default', created_by: 'Cara' });
 const M1 = minion(A.id, 'Asker');
 const M2 = minion(A.id, 'Sibling');
+// Sealed while its turn ran, which then hit the usage limit (#2980).
+store.updateTicket(M1.id, { status: 'error', state: 'parked', note: 'until Monday' });
+store.setSetting(LIMIT_RESUMES, [{ ticket: M1.id, at: Date.now() + 3_600_000, tries: 1 }]);
 const GONE = minion(A.id, 'Dismissed one');
 store.updateTicket(GONE.id, { status: 'closed' });
 const OTHER = minion(B.id, 'Other scheme');
@@ -74,7 +78,7 @@ const get = (path: string, id: number) => fetch(srv.base + path, { headers: { Au
 test('a minion lists its own scheme, leaving out dismissed ones unless asked', async () => {
   const open = await tool('list_tickets', {});
   assert.equal(open.error, false, open.text);
-  assert.match(open.text, /#1 Asker/);
+  assert.match(open.text, /#1 Asker .*status: error, sealed .*note: until Monday .*usage limit: resumes by itself at /);
   assert.match(open.text, /#2 Sibling/);
   assert.match(open.text, new RegExp(`#2 Sibling .*waiting: .*Layout.*#/p/${A.id}/t/2\\?e=${CARD.id}`), 'the card waiting on people, with its link');
   assert.doesNotMatch(open.text, /Dismissed one|Other scheme/);
@@ -99,7 +103,7 @@ test("the route gives a minion only the line's fields, and refuses another schem
   assert.equal(res.status, 200);
   const { tickets } = await json<{ tickets: Line[] }>(res);
   assert.deepEqual(tickets.map((t) => t.title).sort(), ['Asker', 'Sibling']);
-  assert.deepEqual(Object.keys(tickets[0]).sort(), ['branch', 'build', 'closing', 'created_by', 'effort', 'last_activity', 'machines', 'media', 'model', 'note', 'number', 'open_cards', 'parent', 'plugin_dirs', 'properties', 'queued', 'state', 'status', 'title', 'workflow']);
+  assert.deepEqual(Object.keys(tickets[0]).sort(), ['branch', 'build', 'closing', 'created_by', 'effort', 'last_activity', 'limit_resume_at', 'machines', 'media', 'model', 'note', 'number', 'open_cards', 'parent', 'plugin_dirs', 'properties', 'queued', 'state', 'status', 'title', 'workflow']);
   const cross = await get(`/api/projects/${B.id}/tickets`, M1.id);
   assert.equal(cross.status, 403);
   assert.equal((await get(`/api/projects/${B.id}/tickets`, OTHER.id)).status, 200);

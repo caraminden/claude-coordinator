@@ -382,7 +382,7 @@ function visibleSchemes(store: App['store'], who: { uid?: number; admin?: boolea
 }
 
 // What one line of list_tickets shows (ticketLine in src/mcp.ts), and all a minion gets of another.
-export const LINE_FIELDS = ['number', 'title', 'properties', 'build', 'model', 'effort', 'workflow', 'plugin_dirs', 'machines', 'media', 'status', 'state', 'queued', 'closing', 'note', 'branch', 'created_by', 'parent', 'last_activity', 'open_cards'] as const;
+export const LINE_FIELDS = ['number', 'title', 'properties', 'build', 'model', 'effort', 'workflow', 'plugin_dirs', 'machines', 'media', 'status', 'state', 'limit_resume_at', 'queued', 'closing', 'note', 'branch', 'created_by', 'parent', 'last_activity', 'open_cards'] as const;
 
 /** The message ids a Taskmaster session's queue and held mail hold: Mine and Everyone mark other sessions' waiting messages with them (#1853). */
 function queueMarks(app: App, t: Parameters<App['runner']['view']>[0]) {

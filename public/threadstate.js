@@ -244,7 +244,7 @@ export function refTitle(base, number, word) {
  * @param {Row} t @param {(who?: string) => string} waited @param {Usage | null | undefined} usage @param {number} now @returns {RowState}
  */
 function limitState(t, waited, usage, now) {
-  if (t.limit_resume_at) return { rank: 2, fam: 'wait', cell: `resumes ${shortIn(t.limit_resume_at, now)}`, label: t.state === 'parked' ? 'Sealed, resumes after usage limit' : 'Usage limit: resumes by itself' };
+  if (t.limit_resume_at) return { rank: 2, fam: 'wait', cell: `resumes ${shortIn(t.limit_resume_at, now)}`, label: t.state === 'parked' ? 'Sealed, resumes once after limit' : 'Usage limit: resumes by itself' };
   const hit = [usage?.session, usage?.weekly].find((/** @type {UsageWindow | null | undefined} */ w) => w?.status === 'rejected' && Number(w.resetsAt) > now);
   if (hit) return { rank: 2, fam: 'wait', cell: `resets ${shortIn(/** @type {number} */ (hit.resetsAt), now)}`, label: STATES.limited.label };
   if (Number(usage?.updatedAt) > t.updated_at) return { rank: 4, fam: 'idle', cell: waited(), label: 'Idle: the usage limit has reset; send a message to carry on' };

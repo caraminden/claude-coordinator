@@ -193,11 +193,15 @@ export interface ShortRun {
 /**
  * A short kind's profile (SHORT) from its last runs, newest first; null while they don't show one. Its size is its highest
  * sample, not a mean: one or two samples a run are too few to average (Peek's `compliance` reads 3.8 to 6.6 threads).
+ * The run let past SHORT.ms sizes nothing (#2973: Cantrips' `check`, 30 s since its cap, booked 14 threads off one old 137 s
+ * run); when only it was sampled, the kind's size isn't known, so null (the spec) and not the 1 thread of one never sampled.
  */
 export function shortProfile(last: readonly ShortRun[]): Profile | null {
-  const runs = last.slice(0, SHORT.runs);
-  if (runs.length < SHORT.runs || runs.filter((r) => r.ms > SHORT.ms).length > 1 || runs.some((r) => r.ms > SHORT.lateMs)) return null;
+  const kept = last.slice(0, SHORT.runs);
+  if (kept.length < SHORT.runs || kept.filter((r) => r.ms > SHORT.ms).length > 1 || kept.some((r) => r.ms > SHORT.lateMs)) return null;
+  const runs = kept.map((r) => (r.ms > SHORT.ms ? { ...r, read: null } : r));
   const reads = runs.flatMap((r) => (r.read ? [r.read] : []));
+  if (!reads.length && kept.some((r) => r.read)) return null;
   const most = r2(Math.max(SHORT.threads, ...reads.map((r) => r[0])));
   const steps = runs.map((r) => Math.max(1, Math.ceil(r.ms / PROFILE.stepMs)));
   return {

@@ -57,6 +57,17 @@ test('a kind whose last ten runs were all short books 1 thread and 1 GB; nine, o
   assert.equal(world([...history(9), { ...ran(10, 28), cores: 14, mem_gb: 3.1 }]).line().size, 14);
 });
 
+test('the one longer run let into a short kind sizes nothing, nor puts it over its line: its short runs do, else the spec', () => {
+  // Cantrips' check, Dec 24: about 30 s and unsampled since its cap, its last run from before that 137 s at 14 threads.
+  const old = { ...ran(10, 137), cores: 14, mem_gb: 3.1 };
+  const cantrips = world([...history(9), old]);
+  cantrips.desk.limit = 16;
+  assert.equal(cantrips.line().size, 4);
+  assert.deepEqual(cantrips.pool.oversize(TOC), []);
+  const sampled = world([ran(1, 28, '[[6.62,0.31]]'), ...history(9).slice(1), old]).line();
+  assert.deepEqual([sampled.size, sampled.measured?.threads], [6.7, 6.6]);
+});
+
 test("a short kind no run of which was sampled says nothing measured, whatever the same job's runs on the other OS read", () => {
   const long = { ...ran(12, 300, JSON.stringify(Array.from({ length: 10 }, () => [21, 9]))), cores: 21, mem_gb: 9, runner: 'pool-m1-w1-j912' };
   const line = world([...history(10), long]).line();

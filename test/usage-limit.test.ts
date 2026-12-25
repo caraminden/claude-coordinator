@@ -52,6 +52,7 @@ function makeRunner() {
   r.limitDelayMs = 0;
   r.limitGapMs = 0;
   r.limitProvenGapMs = 0;
+  r.failRetryMs = 60 * 60 * 1000; // a failed turn's retry, 60 s on live, landed in a later test's turn count on a loaded box (#2980)
   return r;
 }
 let runner = makeRunner();

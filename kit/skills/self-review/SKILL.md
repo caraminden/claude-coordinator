@@ -50,6 +50,19 @@ Run that Grunt in the foreground (no `run_in_background`): one in the background
 - **Deep** when the change is high in 4, takes the fix route in 5 whatever its size, or the diff is over about 300 lines.
 - **Light** for everything else.
 
+**Reviews per change:** one, unless the repo's Project facts has a `Reviews per change: two` line. With it, every
+change you aren't sending to Opus as high risk (2), light or deep, gets two reviews in place of 2's one:
+
+- Two `citadel:reviewer` Agent calls in one message, both in the foreground, with the same brief. Neither is told of the other.
+- One that fails or returns no report is started once more.
+- Make one list from the two reports before 3: the same defect counts once, a finding only one of them made weighs
+  the same as a shared one, and the higher of the two risk labels is where your label starts.
+- Deep: the finding checker gets that merged list, once.
+- Two light reviews cost about $0.65 to $1.20 (2's figure is for one), a deep one about $0.35 to $0.60 more, and
+  side by side they take about 10 s longer than one.
+
+In such a repo the Risk line in 5 also says `Reviews: <n>`, the reports that came back (1 on a high-risk change).
+
 **Critics run before any `hand_off_land`.** A diff that matches a critic's `when:` (any `public/` file: `ui-screenshots`, even a timing-only change the shots can't show) is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
 
 The review always comes before the hand-off; nothing ships first and is reviewed after.
@@ -198,7 +211,8 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
   the scheme instructions; with neither, open the PR and stop there). The ready note leads
   with the label in a few words, within its 60 characters (`risk medium: runner retries`), and
   the final reply has one line:
-  `Risk: medium: <reason>. Door: two-way · Blast radius: server. Not fixed: <finding: why>` (or
+  `Risk: medium: <reason>. Door: two-way · Blast radius: server. Not fixed: <finding: why>` (`Reviews: <n>` before
+  "Not fixed" where section 1 says so; or
   `Not fixed: nothing`), and a critic's result line under it when one ran
   (`ui-screenshots critic: pass (round 1)`) and the base check's
   (`Base check: 2 red, 1 passes on base (refactor's safety net), 0 skipped`). Every claim in it and in the reply meets "Evidence before claims" in

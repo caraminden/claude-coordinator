@@ -43,6 +43,7 @@ skill step is skipped or uses its default. The detail behind these lines is in `
   run: `tools/ci-failures`. A change that adds a table or column runs two more tests: `.claude/rules/checks.md`. No
   build step. A UI change is also checked in a dev copy (`tools/citadel-dev-copy`) with `node tools/ui-shot.ts`:
   `.claude/rules/ui-checks.md`.
+- **Reviews per change:** two (`citadel:self-review`, section 1; `docs/adr/0064-two-sonnet-reviews-per-change.md`).
 - **Verifier's copy:** `node tools/review-escapes/verifier-copy.ts <scratch folder>`.
 - **Front end:** `public/`, plain JS with no build step.
 - **High risk by file (self-review):** auth (`src/auth.ts`); deploy and restart code

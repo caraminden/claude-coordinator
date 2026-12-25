@@ -109,4 +109,7 @@ Nothing found: `What this repo does:`, then `Healthy. Nothing to fix.` and
 one line on what you checked. With Grunts, their report links and the dropped
 list still go in.
 
+When your brief has you write handoffs or post a card: every confirmed finding ends in a handoff or is named
+on the card as left, and the card and reply give the count of each.
+
 One-shot report, changes no code.

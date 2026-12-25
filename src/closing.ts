@@ -23,7 +23,7 @@ import type { LinePlaces } from './line-place.ts';
 import type { TurnLine } from './turn-line.ts';
 import type { RunsOn } from './runs-on.ts';
 import type { Urgent } from './urgent.ts';
-import { contextKey, windowKey, closeCancelledKey, sealKey, type Seal, turnKey, talkedKey, commandsKey, DEPLOY_WAIT_PREFIX } from './turn-keys.ts';
+import { contextKey, windowKey, closeCancelledKey, sealKey, cutSealKey, type Seal, turnKey, talkedKey, commandsKey, DEPLOY_WAIT_PREFIX } from './turn-keys.ts';
 import type { Broadcast, TurnState } from './runner.ts';
 
 /**
@@ -197,6 +197,7 @@ export class Closing {
     if (isArmedNote(this.d.store.getTicket(ticketId)?.note)) this.d.store.updateTicket(ticketId, { state: null, note: null });
     this.d.store.deleteSetting(proofKey(ticketId));
     this.d.store.deleteSetting(sealKey(ticketId));
+    this.d.store.deleteSetting(cutSealKey(ticketId));
     // A reopened minion shouldn't offer the go-ahead it had when dismissed.
     if (this.d.store.getTicket(ticketId)?.replies) this.d.store.updateTicket(ticketId, { replies: null });
     this.d.setStatus(ticketId, 'closed');

@@ -20,6 +20,7 @@ export interface TicketView {
   status: string;
   state?: string;
   asleep?: { by: string } | null;
+  limit_resume_at?: number | null;
   queued?: number;
   closing?: boolean;
   note?: string;

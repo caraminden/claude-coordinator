@@ -127,6 +127,13 @@ test('rowState: a minion that hit the usage limit counts down, then is idle unti
   assert.equal(pill({ ...limited, limit_resume_at: NOW + 14 * HOUR })[2], 'resumes 14h');
   assert.equal(pill({ ...limited, limit_resume_at: NOW + 49 * HOUR })[2], 'resumes 2d');
   assert.equal(pill({ ...limited, limit_resume_at: NOW - HOUR })[2], 'resumes 1m');
+  // Sealed while that turn ran (#2980): the seal stays on the row, which still counts down, not "Stuck".
+  const sealed = { status: 'error', state: 'parked', note: 'until Monday', limit_resume_at: NOW + 40 * MIN };
+  assert.deepEqual(pill(sealed), [2, 'wait', 'resumes 40m']);
+  const why = rowWhy(t(sealed), rowState(t(sealed), null, NOW), NOW);
+  assert.match(why.title, /^Sealed/);
+  assert.match(why.lines.join(' '), /resumes by itself at .*Note: until Monday/);
+  assert.equal(pill({ ...sealed, limit_resume_at: null })[1], 'broken', 'with no resume due it is stuck');
   // Else the account's window that is still shut.
   const shut = { session: { status: 'rejected', resetsAt: NOW + 90 * MIN }, updatedAt: NOW };
   assert.deepEqual(pill(limited, shut), [2, 'wait', 'resets 1h30']);
@@ -475,6 +482,7 @@ test('rowWhy: every state rowState gives has a title and a reason; cards and rel
     { status: 'new' },
     { status: 'new', parked_for: 'x', wakes_on: 'x', state: 'parked' },
     { state: 'parked' },
+    { status: 'error', state: 'parked', limit_resume_at: NOW + HOUR },
     { state: 'parked', wakes_on: 'the fix in #9 goes live' },
     { state: 'outside', wait },
     { state: 'pending-deploy' },

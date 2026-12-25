@@ -13,6 +13,8 @@ import { Credentials } from '../src/credentials.ts';
 import { geminiUsageKey } from '../src/gemini.ts';
 import { Store, type Ticket } from '../src/db.ts';
 import type { LimitResume } from '../src/resumes.ts';
+import type { App } from '../src/http.ts';
+import { setLabels } from '../src/routes/tickets.ts';
 import { MAX_LIMIT_RESUMES, nextLimitResume, Runner } from '../src/runner.ts';
 import { clockTime, parseResetTime } from '../src/pacific.ts';
 import { RETRIES } from '../src/turn-outcome.ts';
@@ -1183,5 +1185,90 @@ test('a minion sealed during a turn that then fails, or loses the network, keeps
     runner.stop(id);
     assert.equal(store.getTicket(id)!.note, 'until Monday');
   }
+  pushes.length = 0;
+});
+
+/** A minion someone seals while its turn runs; the turn then ends with `result`. */
+async function sealedMidTurn(result: string) {
+  const id = minion();
+  setRelease(null);
+  runner.send(id, 'Cara', 'go');
+  await until('the turn to start', () => runner.isRunning(id));
+  store.updateTicket(id, BY_HAND);
+  setRelease(result);
+  await until('the turn to end', () => !runner.isRunning(id));
+  return id;
+}
+const BY_HAND = { state: 'parked' as const, note: 'until Monday' };
+/** One whole turn of `id`, however it starts. */
+async function next(id: number, result: string, start: () => void) {
+  const before = turnsRun();
+  setRelease(result);
+  start();
+  await until('its turn', () => turnsRun() > before && !runner.isRunning(id));
+}
+
+test('a minion sealed during a turn that hits the usage limit stays sealed with its note, and says when it resumes', async () => {
+  const id = await sealedMidTurn(LIMIT);
+  assert.deepEqual(row(id), BY_HAND, 'while it waits');
+  assert.ok(runner.view(store.getTicket(id)!).limit_resume_at, 'the resume is still due');
+  await next(id, 'ok', () => {
+    store.setSetting(
+      'limit-resumes',
+      store.getSetting<LimitResume[]>('limit-resumes')!.map((w) => (w.ticket === id ? { ...w, at: Date.now() } : w)),
+    );
+    runner['armLimitTimer']();
+  });
+  assert.equal(runner.limitWait(id), null);
+  assert.deepEqual(row(id), BY_HAND, 'after the resume');
+});
+
+test('a minion sealed during a turn that hits an account error stays sealed with its note through its next good turn, once', async () => {
+  const id = await sealedMidTurn(IDENTITY);
+  assert.deepEqual(row(id), BY_HAND, 'while a person sorts the account out');
+  await next(id, IDENTITY, () => runner.send(id, 'Cara', 'fixed it, carry on'));
+  assert.deepEqual(row(id), BY_HAND, 'it was not fixed yet');
+  await next(id, 'ok', () => runner.send(id, 'Cara', 'fixed it now, carry on'));
+  assert.deepEqual(row(id), BY_HAND, 'after its next good turn');
+  await next(id, 'ok', () => runner.send(id, 'Cara', 'back to work'));
+  assert.equal(row(id).state, null, 'then a message unseals it, as any sealed minion');
+  pushes.length = 0;
+});
+
+test("the closing status line of the turn that carries a sealed one on doesn't unseal it; a person's change does", async () => {
+  const id = await sealedMidTurn(LIMIT);
+  const app = { store, runner, notify() {} } as Partial<App> as App;
+  const own = () => setLabels(app, store.getTicket(id)!, { state: 'ready', note: 'all done', replies: ['Ship it'] }, 'Claude', id);
+  own();
+  assert.deepEqual(row(id), BY_HAND);
+  assert.match(store.getTicket(id)!.replies ?? '', /Ship it/, 'the rest of the line counts');
+  setLabels(app, store.getTicket(id)!, { note: 'until Friday' }, 'Cara', null);
+  assert.equal(row(id).note, 'until Friday');
+  setLabels(app, store.getTicket(id)!, { state: 'ready' }, 'Cara', null);
+  own();
+  assert.deepEqual(row(id), { state: 'ready', note: 'all done' }, 'no seal left to keep');
+  runner.stop(id);
+});
+
+test('a sealed minion unsealed while it waits out the limit is not sealed again', async () => {
+  const id = await sealedMidTurn(LIMIT);
+  await next(id, 'ok', () => assert.equal(runner.unpark(id, 'Cara', 'Cara'), true));
+  assert.equal(row(id).state, null);
+});
+
+test('a sealed minion that gave up on the usage limit keeps its seal, and resumes once the limit clears', async () => {
+  const id = await sealedMidTurn(LIMIT);
+  for (let i = 0; i < MAX_LIMIT_RESUMES; i++)
+    await next(id, LIMIT, () => {
+      store.setSetting(
+        'limit-resumes',
+        store.getSetting<LimitResume[]>('limit-resumes')!.map((w) => (w.ticket === id ? { ...w, at: Date.now() } : w)),
+      );
+      runner['armLimitTimer']();
+    });
+  assert.equal(runner.limitWait(id), null, 'it gave up');
+  assert.deepEqual(row(id), BY_HAND);
+  await next(id, 'ok', () => runner['limitCleared'](null));
+  assert.deepEqual(row(id), BY_HAND);
   pushes.length = 0;
 });

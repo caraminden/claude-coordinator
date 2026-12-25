@@ -17,6 +17,9 @@ export const closeCancelledKey = (ticketId: number) => `close-cancelled:${ticket
 /** A sealed minion's state and note (Seal) from before a turn that answers a message: put back once one ends well, while it is still sealed (#261). Failed turns, waits and restarts leave it (#2941). */
 export const sealKey = (ticketId: number) => `sealed-as:${ticketId}`;
 export type Seal = Pick<Ticket, 'state' | 'note'>;
+/** On a minion someone sealed whose turn then hit a usage limit or an account error ('gave-up' once its limit resumes ran out): the seal outlasts the turns that carry that one on, until one ends well (#2980). */
+export const cutSealKey = (ticketId: number) => `seal-cut:${ticketId}`;
+export type CutSeal = 'waits' | 'gave-up';
 export const turnKey = (ticketId: number) => `turn:${ticketId}`;
 /** A minion's session as the account pick knows it (#793): only one it resumes can be warm, so a fresh start goes where new work goes. */
 export const warmKey = (ticket: Ticket) => (ticket.session_id ? `ticket:${ticket.id}` : undefined);

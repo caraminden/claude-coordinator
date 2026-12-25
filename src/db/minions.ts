@@ -72,9 +72,9 @@ export const minionQueries = {
     return this.db.prepare("SELECT number, title FROM tickets WHERE project_id = ? AND status != 'closed' AND kind != 'coordinator' AND number IS NOT NULL ORDER BY number").all(projectId) as { number: number; title: string }[];
   },
 
-  /** Open tickets whose last turn hit the usage limit, in every project. */
+  /** Open tickets whose last turn hit the usage limit, or may have (a sealed one keeps its state: cutSealKey says), in every project. */
   limitedTickets(this: Store): Ticket[] {
-    return this.db.prepare("SELECT * FROM tickets WHERE state = 'limited' AND status != 'closed'").all() as unknown as Ticket[];
+    return this.db.prepare("SELECT * FROM tickets WHERE state IN ('limited', 'parked') AND status != 'closed'").all() as unknown as Ticket[];
   },
 
   /** The scheme owner's Taskmaster: its only one until a split (#919), the owner's own after. */

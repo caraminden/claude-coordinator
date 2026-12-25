@@ -109,9 +109,9 @@ export function setLabels(app: App, ticket: Ticket | TicketView, body: Record<st
     if (caller === id) throw new HttpError(400, "A minion can't put itself on a Plot or take itself off one: ask the Taskmaster");
     if (body.cabal !== null) cabalLead(store, ticket.project_id, body.cabal, id, typeof body.title === 'string' ? body.title : ticket.title);
   }
-  // The view's replies are a list; compare the stored JSON.
+  // The view's replies are a list; compare the stored JSON. Nor does a minion's own status line touch a seal its turn carries on under (#2980).
   const stored = store.getTicket(id)!;
-  for (const k of Object.keys(fields) as (keyof typeof fields)[]) if (fields[k] === stored[k]) delete fields[k];
+  for (const k of Object.keys(fields) as (keyof typeof fields)[]) if (fields[k] === stored[k] || ((k === 'state' || k === 'note') && caller === id && runner.sealKept(id))) delete fields[k];
   // Clearing a sealed minion's state unseals it (#718): update_ticket's way for the Taskmaster. Not the minion's own.
   const unparks = 'state' in fields && fields.state === null && caller !== id && runner.parked(stored);
   if (unparks) delete fields.state;

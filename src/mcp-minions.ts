@@ -4,7 +4,8 @@ import { APP_NAME } from './appname.ts';
 import { cardText, type CardLink } from './card-links.ts';
 import { liveState } from './live-state.ts';
 import { thrown } from './thrown.ts';
-import { NEEDS, NEED_LINES, stateWord } from './needs.ts';
+import { limitText, NEEDS, NEED_LINES, stateWord } from './needs.ts';
+import { pacific } from './pacific.ts';
 import { heldToolText, PLOT_LOOP_LIMIT } from './msg-settings.ts';
 import { workerWaitText } from './worker-wait.ts';
 import type { TicketView, StoredEvent, ClaimView, ErrorsDay, EventData } from './mcp-types.ts';
@@ -369,6 +370,7 @@ function ticketLine(t: TicketView): string {
     t.media ? 'media: on' : '',
     `status: ${t.worker_wait ? workerWaitText(t.worker_wait) : t.status}${t.server_work?.kind === 'job' ? ` (${t.server_work.text}; its end wakes it)` : ''}${t.state ? `, ${stateWord(t.state)}` : ''}${t.asleep ? `, asleep (${t.asleep.by} put it to sleep; any message wakes it)` : ''}${t.queued ? ` (${t.queued} queued)` : ''}${t.closing ? ' (closes after this turn)' : ''}`,
     t.note ? `note: ${t.note}` : '',
+    t.state === 'parked' && t.limit_resume_at ? limitText(pacific(t.limit_resume_at)) : '',
     t.branch ? `branch: ${t.branch}` : '',
     t.worktree ? `worktree: ${t.worktree}` : '',
     `by ${t.created_by}`,

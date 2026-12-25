@@ -25,6 +25,8 @@ export function checkNeed(body: { need?: unknown }): { need: Need } | { error: s
 
 /** The word people and agents read for a minion's state: 'parked' (the stored value, unchanged) reads "sealed" (Cara, 2026-11-22). */
 export const stateWord = (s: string | null | undefined): string | null | undefined => (s === 'parked' ? 'sealed' : s);
+/** What a sealed minion's line says while a turn of its waits out the usage limit, until `at` (a clock time): its note is the seal's, so it doesn't (#2980). */
+export const limitText = (at: string): string => `a turn waits out the usage limit: resumes by itself at ${at}`;
 
 /**
  * Asleep (#1636; Cara, 2026-11-22, "inbetween sealed and active"): a setting per minion, { at, by }, beside its state, so a

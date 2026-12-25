@@ -74,4 +74,9 @@ test('liveFacts says why CI could not be read, and a minion with no branch has n
   assert.match(text, /branch: none/);
   assert.match(text, /nothing wakes it by itself/);
   assert.doesNotMatch(text, /CI/);
+  // Sealed while its turn ran, which then hit the usage limit (#2980).
+  const cut = fakeApp({ id: 70, number: 7, title: 'T', project_id: 3, status: 'error', state: 'parked', branch: null }, { open_cards: [], limit_resume_at: Date.parse('2026-12-25T23:00:00Z') }, project, null);
+  const cutText = factsText(await liveFacts(cut, 70, async () => assert.fail('no branch, no GitHub call')));
+  assert.match(cutText, /sealed, but a turn waits out the usage limit: resumes by itself at Dec 25, 15:00 PST/);
+  assert.doesNotMatch(cutText, /nothing wakes it/);
 });

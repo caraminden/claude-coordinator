@@ -102,7 +102,7 @@ import { Urgent } from './urgent.ts';
 import { realClock, type Clock, type ClockTimer } from './clock.ts';
 import { describeActivity, guessWindow, pushKind, slimEvent } from './stream-events.ts';
 import { type LoadedCommands, type MessageFile, type MessageImage, type QueuedMessage, type Usage } from './turn-messages.ts';
-import { contextKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, sealKey, type Seal, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
+import { contextKey, freshKey, handoffKey, failNoteKey, unreachedKey, closeCancelledKey, sealKey, type Seal, cutSealKey, type CutSeal, turnKey, warmKey, savingKey, commandsKey, schemeCommandsKey } from './turn-keys.ts';
 import { sleepKey } from './needs.ts';
 import { schemePause } from './scheme-pause.ts';
 import { argInProc, claudePidNow } from './wrapper-alive.ts';
@@ -1997,7 +1997,7 @@ export class Runner {
    */
   private limitCleared(payer: number | null, model?: string | null) {
     const list = this.resumes.limit.all();
-    const gaveUp = this.store.limitedTickets().filter((t: Ticket) => t.status === 'error' && t.note?.startsWith('Usage limit: gave up') && !list.some((w) => w.ticket === t.id) && !this.isRunning(t.id));
+    const gaveUp = this.store.limitedTickets().filter((t: Ticket) => t.status === 'error' && (t.state === 'parked' ? this.store.getSetting<CutSeal>(cutSealKey(t.id)) === 'gave-up' : t.note?.startsWith('Usage limit: gave up')) && !list.some((w) => w.ticket === t.id) && !this.isRunning(t.id));
     if (!list.length && !gaveUp.length) return;
     const onPlan = (id: number) => {
       const t = this.store.getTicket(id);
@@ -3243,11 +3243,13 @@ export class Runner {
       // A trailer is its own turn's: a resume that never started leaves its carried one for nobody.
       if (!resumed) this.statuses.delete(ticket.id);
       const sealed = !!this.heldFor(ticket.id);
+      const cutSeal = this.sealKept(ticket.id);
+      if (!cutSeal) this.store.deleteSetting(cutSealKey(ticket.id)); // unsealed since
       if (!sealed) this.store.deleteSetting(sealKey(ticket.id));
       else if (!this.store.getSetting(sealKey(ticket.id)) || (ticket.state === 'parked' && !carriesOn && ![NET_NOTE, KILL_NOTE, this.store.getSetting(failNoteKey(ticket.id))].includes(ticket.note))) this.store.setSetting(sealKey(ticket.id), { state: ticket.state, note: ticket.note } satisfies Seal);
       // A turn that only carries on a cut-off one wakes nobody: a seal set during that one stays (#1958), as it would at its end.
       // A handed-off land's outside is the server's (#962): LandHandoffs replaces it when the land ends. A lead's shift change (#2093) keeps its state.
-      if (!sealed && ticket.state && ticket.state !== 'pending-deploy' && !(step && this.store.getCabal(ticket.id)) && !(ticket.state === 'parked' && carriesOn) && !(ticket.state === 'outside' && this.serverWork(ticket.id, true)))
+      if (!sealed && ticket.state && ticket.state !== 'pending-deploy' && !(step && this.store.getCabal(ticket.id)) && !(ticket.state === 'parked' && (carriesOn || cutSeal)) && !(ticket.state === 'outside' && this.serverWork(ticket.id, true)))
         this.store.updateTicket(ticket.id, ticket.state === 'limited' || ticket.state === 'complete' ? { state: null, note: null } : { state: null });
       this.resumes.cancelLimitWait(ticket.id);
       // A network wait ended when its held messages were taken (takeQueue); its note goes with it.
@@ -3695,6 +3697,7 @@ export class Runner {
       if (this.heldFor(ticketId)) this.store.updateTicket(ticketId, seal);
       this.store.deleteSetting(sealKey(ticketId));
     }
+    if (cleared) this.store.deleteSetting(cutSealKey(ticketId));
     if (cleared && !turn?.startNote) this.clearFailNote(ticketId);
     const ran = this.store.getTicket(ticketId);
     const ranIn = ran && this.store.getProject(ran.project_id);
@@ -3797,6 +3800,11 @@ export class Runner {
     return this.store.getTicket(ticketId)?.state === 'parked' && !this.heldFor(ticketId);
   }
 
+  /** Still sealed since a turn a usage limit or an account error cut off (cutSealKey): the turn that carries it on leaves the seal and its note alone. */
+  sealKept(ticketId: number): boolean {
+    return this.store.getTicket(ticketId)?.state === 'parked' && this.store.getSetting<CutSeal>(cutSealKey(ticketId)) !== null;
+  }
+
   /** One of Claude's safeguards stopped the turn (#2815), and the chat says so already: it waits to be reworded, and its people and Taskmaster are told. */
   private refusedTurn(ticketId: number, line: string) {
     if (this.store.getTicket(ticketId)?.state !== 'pending-deploy') this.setFailNote(ticketId, { note: "Stopped by Claude's safeguards: reword the ask" });
@@ -3866,7 +3874,10 @@ export class Runner {
     const first = (why || exited).split('\n')[0];
     const short = (s: string) => (s.length > 60 ? s.slice(0, 59) + '…' : s);
     // A deploy still waiting to go live keeps its state, so the deploy can dismiss the minion.
-    const keepState = this.store.getTicket(ticketId)?.state === 'pending-deploy';
+    // So does a seal set while the turn ran: its row reads the resume time off the wait instead (#2980).
+    const cut = (out.kind === 'limit' || out.kind === 'account-error') && this.userSealed(ticketId);
+    const keepState = cut || this.store.getTicket(ticketId)?.state === 'pending-deploy';
+    if (cut) this.store.setSetting(cutSealKey(ticketId), (out.kind === 'limit' && out.spent ? 'gave-up' : 'waits') satisfies CutSeal);
     // A Taskmaster's handoff turn: its new session starts from the facts sheet (endFresh), so nothing waits to carry on, and nobody has to act.
     if ((out.kind === 'limit' || out.kind === 'net') && !out.retry && !out.spent) {
       this.setFailNote(ticketId, { note: short(first) });

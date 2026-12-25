@@ -10,7 +10,7 @@ import type { Store, Ticket } from './db.ts';
 import type { Runner } from './runner.ts';
 import type { App } from './http.ts';
 import { pacific } from './pacific.ts';
-import { stateWord } from './needs.ts';
+import { limitText, stateWord } from './needs.ts';
 import { repoSlug } from './prlinks.ts';
 import type { GithubEnv } from './scheme-repo.ts';
 import { workerWaitText } from './worker-wait.ts';
@@ -43,6 +43,8 @@ export interface Facts {
   note: string | null;
   /** What wakes it by itself while sealed (a chain, wake_when_live, runners back), or null. */
   parkedOn: string | null;
+  /** When a turn waiting out the usage limit resumes by itself, ms: a sealed minion can have one too (#2980). */
+  resumesAt: number | null;
   cards: CardLink[];
   /** What it waits on right now (the land line, its landing, a heavy slot, a PR's CI run), in words. */
   waiting: string | null;
@@ -106,6 +108,7 @@ export function storedFacts(store: Store, runner: Pick<Runner, 'view'>, t: Ticke
     state: t.state ?? null,
     note: t.note ?? null,
     parkedOn: v.wakes_on ?? v.parked_for ?? null,
+    resumesAt: v.limit_resume_at ?? null,
     cards: v.open_cards ?? [],
     waiting: v.wait ? v.wait.text : null,
     branch: t.branch ?? null,
@@ -154,7 +157,7 @@ export function factsText(f: Facts): string {
   return [
     `#${f.number} ${f.title} (scheme ${f.scheme})`,
     `status: ${f.status}${f.state ? `, ${stateWord(f.state)}` : ''}${f.note ? ` · note: ${f.note}` : ''}`,
-    f.parkedOn ? `sealed on: ${f.parkedOn}` : f.state === 'parked' ? 'sealed on: nothing wakes it by itself (only a message or Unseal)' : '',
+    f.parkedOn ? `sealed on: ${f.parkedOn}` : f.state !== 'parked' ? '' : f.resumesAt ? `sealed, but ${limitText(pacific(f.resumesAt))}` : 'sealed on: nothing wakes it by itself (only a message or Unseal)',
     f.cards.length ? f.cards.map((c) => `waiting on people: ${cardText(c)}`).join('\n') : 'cards waiting on people: none',
     f.waiting ? `waiting now: ${f.waiting}` : '',
     f.branch ? `branch: ${f.branch}${f.head ? ` @ ${f.head}` : ''}` : 'branch: none',
@@ -185,7 +188,7 @@ export function handoffSheet(store: Store, runner: Pick<Runner, 'view'>, taskmas
   const rows = mine.map((t) => ({ t, f: storedFacts(store, runner, t) }));
   const line = ({ f }: { f: ReturnType<typeof storedFacts> }) => `- #${f.number} ${cut(f.title, 80)}: ${f.status}${f.state ? `, ${stateWord(f.state)}` : ''}${f.note ? ` · ${cut(f.note, 100)}` : ''}`;
   const cards = rows.flatMap(({ f }) => f.cards.map((c) => `- #${f.number}: ${cardText(c)}`)).slice(0, SHEET_MINIONS);
-  const parks = rows.filter(({ f }) => f.state === 'parked').map((r) => `${line(r)} (${r.f.parkedOn ? `wakes on: ${r.f.parkedOn}` : 'nothing wakes it by itself'})`);
+  const parks = rows.filter(({ f }) => f.state === 'parked').map((r) => `${line(r)} (${r.f.parkedOn ? `wakes on: ${r.f.parkedOn}` : r.f.resumesAt ? limitText(pacific(r.f.resumesAt)) : 'nothing wakes it by itself'})`);
   const flight = rows
     .filter(({ f }) => f.status === 'running' || f.status.startsWith('waiting') || (f.state && f.state !== 'parked'))
     .slice(0, SHEET_MINIONS)

@@ -120,6 +120,10 @@ const mentionOf = (t) => {
   return m && (view?.seen?.[t.id] ?? 0) < m.at ? m : null;
 };
 
+/** Its last turn hit the usage limit: state limited, or sealed while that turn ran, which keeps the seal's state and note until the resume (#2980). */
+/** @param {Pick<Row, 'state' | 'status' | 'limit_resume_at'>} t */
+export const limitedTurn = (t) => t.state === 'limited' || (t.state === 'parked' && t.status === 'error' && !!t.limit_resume_at);
+
 /** @param {Row} t @param {Usage | null | undefined} usage @param {number} now @returns {RowState} */
 function baseState(t, usage, now) {
   const steps = t.steps ? ` ${t.steps.done}/${t.steps.total}` : '';
@@ -146,7 +150,7 @@ function baseState(t, usage, now) {
   const job = by === 'server' && jobOf(t);
   if (job && t.status !== 'error' && !(t.pending_card_at && cardsYours(t).length)) return { rank: 1, fam: 'work', cell: steps.trim() || 'working', pulse: true, counted: !!steps, server: true, label: /** @type {string} */ (job.text) };
   if (by === 'server' && !job) return { rank: 1, fam: 'work', cell: rel?.name ?? 'shipping', pulse: true, server: true, label: rel ? `${serverLabel(t.wait)} · ${relLabel}` : serverLabel(t.wait) };
-  if (t.status === 'error' && t.state === 'limited') return limitState(t, waited, usage, now);
+  if (t.status === 'error' && limitedTurn(t)) return limitState(t, waited, usage, now);
   if (t.status === 'error') return { rank: 0, fam: 'broken', cell: waited(), label: 'Stuck: the last turn failed' };
   // Dismissed once landed, its change not live yet (on main waiting for CI, a deploy): still on its way.
   // A wait outside the pipeline past releasemath.js STUCK_MS (a CI runner that never came, a failed build) reads as stuck (#1019).
@@ -240,7 +244,7 @@ export function refTitle(base, number, word) {
  * @param {Row} t @param {(who?: string) => string} waited @param {Usage | null | undefined} usage @param {number} now @returns {RowState}
  */
 function limitState(t, waited, usage, now) {
-  if (t.limit_resume_at) return { rank: 2, fam: 'wait', cell: `resumes ${shortIn(t.limit_resume_at, now)}`, label: 'Usage limit: resumes by itself' };
+  if (t.limit_resume_at) return { rank: 2, fam: 'wait', cell: `resumes ${shortIn(t.limit_resume_at, now)}`, label: t.state === 'parked' ? 'Sealed, but a usage limit cut its turn off: it resumes to finish it, then stays sealed' : 'Usage limit: resumes by itself' };
   const hit = [usage?.session, usage?.weekly].find((/** @type {UsageWindow | null | undefined} */ w) => w?.status === 'rejected' && Number(w.resetsAt) > now);
   if (hit) return { rank: 2, fam: 'wait', cell: `resets ${shortIn(/** @type {number} */ (hit.resetsAt), now)}`, label: STATES.limited.label };
   if (Number(usage?.updatedAt) > t.updated_at) return { rank: 4, fam: 'idle', cell: waited(), label: 'Idle: the usage limit has reset; send a message to carry on' };
@@ -294,7 +298,7 @@ export function rowWhy(t, st, now = Date.now()) {
     else lines.push(t.turnStartedAt ? `Since ${at(t.turnStartedAt)}.` : t.status === 'new' ? 'Setting up its first turn.' : 'Its turn is running.');
     if (t.last_activity && !t.worker_wait) lines.push(`Now: ${t.last_activity}`);
     if (t.steps) lines.push(`${t.steps.done} of ${t.steps.total} steps done${t.steps.since && t.steps.usual ? `; this one ${span(now - t.steps.since)} of ~${span(t.steps.usual * 1000)} guessed` : ''}.`);
-  } else if (t.limit_resume_at && t.state === 'limited') {
+  } else if (t.limit_resume_at && limitedTurn(t)) {
     lines.push(`Hit the usage limit at ${pacific(t.updated_at, now)}; resumes by itself at ${pacific(t.limit_resume_at, now)}.`);
   } else if (!w) {
     lines.push(`Since ${at(jobOf(t)?.since ?? st.since ?? t.updated_at)}.`);

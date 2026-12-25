@@ -314,14 +314,14 @@ export interface AllLimited {
 }
 
 /** The note for a minion whose accounts are all limited: which one is out until when, and which reset it waits for. */
-export function allLimitedText(accounts: LimitedAccount[], at: number): string {
+export function allLimitedText(accounts: LimitedAccount[], at: number, tries = "a person's message tries now"): string {
   const out = (a: LimitedAccount) => `${a.here ? `This account (${a.label})` : a.label} is out until ${clockTime(a.until)}${a.kind ? ` (${a.kind})` : ''}.`;
   const first = accounts.reduce((m, a) => (a.until < m.until ? a : m));
   const when = accounts.length > 1 ? `when ${first.label}'s limit resets` : 'when it resets';
   return `${[...accounts]
     .sort((a, b) => Number(!!b.here) - Number(!!a.here) || a.until - b.until)
     .map(out)
-    .join(' ')} This minion carries on at ${clockTime(at)}, ${when} (or sooner once a turn gets through); a person's message tries now.`;
+    .join(' ')} This minion carries on at ${clockTime(at)}, ${when} (or sooner once a turn gets through); ${tries}.`;
 }
 
 /** Network-outage resumes in a row before a thread is left in error for a person. */
@@ -2489,7 +2489,10 @@ export class Runner {
       const seal = this.heldFor(ticketId) && this.store.getSetting<Seal>(sealKey(ticketId));
       if (seal)
         this.store.updateTicket(ticketId, seal); // as a stop during its turn
-      else this.setFailNote(ticketId, { note: 'Usage limit: stopped, send a message to carry on' });
+      else if (this.sealKept(ticketId)) {
+        this.store.deleteSetting(cutSealKey(ticketId));
+        this.store.updateTicket(ticketId, { status: 'idle' }); // sealed, with nothing left to carry on
+      } else this.setFailNote(ticketId, { note: 'Usage limit: stopped, send a message to carry on' });
       this.emit(ticketId, 'note', { text: "Stopped by user: it won't resume by itself." });
       this.broadcastTicket(ticketId);
       return true;
@@ -3244,7 +3247,9 @@ export class Runner {
       if (!resumed) this.statuses.delete(ticket.id);
       const sealed = !!this.heldFor(ticket.id);
       const cutSeal = this.sealKept(ticket.id);
-      if (!cutSeal) this.store.deleteSetting(cutSealKey(ticket.id)); // unsealed since
+      if (cutSeal)
+        this.store.setSetting(cutSealKey(ticket.id), 'waits' satisfies CutSeal); // no longer given up
+      else this.store.deleteSetting(cutSealKey(ticket.id)); // unsealed since
       if (!sealed) this.store.deleteSetting(sealKey(ticket.id));
       else if (!this.store.getSetting(sealKey(ticket.id)) || (ticket.state === 'parked' && !carriesOn && ![NET_NOTE, KILL_NOTE, this.store.getSetting(failNoteKey(ticket.id))].includes(ticket.note))) this.store.setSetting(sealKey(ticket.id), { state: ticket.state, note: ticket.note } satisfies Seal);
       // A turn that only carries on a cut-off one wakes nobody: a seal set during that one stays (#1958), as it would at its end.
@@ -3895,7 +3900,8 @@ export class Runner {
       // Every one of several accounts limited (#779): the first of them to reset.
       const resetAt = allLimited?.resetAt ?? this.limitResetAt(reason, usage, codexReset);
       const at = this.resumes.waitForLimit(ticketId, resetAt, out.retry!.retries.limit!, allLimited?.accounts);
-      const tail = allLimited?.accounts.length ? allLimitedText(allLimited.accounts, at) : `It resumes by itself at ${clockTime(at)}, or sooner once a turn on this plan gets through (a reset, say); a person's message tries now.`;
+      const tries = cut ? 'unsealing it tries now' : "a person's message tries now"; // a message to a sealed minion waits for that
+      const tail = allLimited?.accounts.length ? allLimitedText(allLimited.accounts, at, tries) : `It resumes by itself at ${clockTime(at)}, or sooner once a turn on this plan gets through (a reset, say); ${tries}.`;
       this.emit(ticketId, 'note', { text: `${reason}\n${tail}` });
       if (!keepState) this.store.updateTicket(ticketId, { state: 'limited', note: `Usage limit, resumes ${clockTime(at)}` });
       return;

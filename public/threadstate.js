@@ -120,9 +120,9 @@ const mentionOf = (t) => {
   return m && (view?.seen?.[t.id] ?? 0) < m.at ? m : null;
 };
 
-/** Its last turn hit the usage limit: state limited, or sealed while that turn ran, which keeps the seal's state and note until the resume (#2980). */
+/** Its last turn hit the usage limit: state limited, or sealed while that turn ran, which keeps the seal's state and note until the resume, or unsealed since by an agent, whose word doesn't try before the reset (#2980). */
 /** @param {Pick<Row, 'state' | 'status' | 'limit_resume_at'>} t */
-export const limitedTurn = (t) => t.state === 'limited' || (t.state === 'parked' && t.status === 'error' && !!t.limit_resume_at);
+const limitedTurn = (t) => t.state === 'limited' || ((!t.state || t.state === 'parked') && t.status === 'error' && !!t.limit_resume_at);
 
 /** @param {Row} t @param {Usage | null | undefined} usage @param {number} now @returns {RowState} */
 function baseState(t, usage, now) {

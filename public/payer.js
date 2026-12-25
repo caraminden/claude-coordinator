@@ -4,7 +4,6 @@
 /** @typedef {(text: string) => unknown} SendText */
 import { account, api, h, me } from './base.js';
 import { usage } from './core.js';
-import { limitedTurn } from './threadstate.js';
 import { optimistic } from './ui/optimistic.js';
 
 /** What re-reading the minion's context costs a new payer, at $8 per million tokens (the handoff's rate). */
@@ -95,7 +94,7 @@ export function payerLine(t, sendText) {
 function basePayerLine(/** @type {Ticket} */ t, /** @type {SendText} */ sendText) {
   if (!account || t.status === 'closed') return coldLine(t);
   const cost = loadCost(t);
-  if (limitedTurn(t) && t.payer) {
+  if (t.state === 'limited' && t.payer) {
     const other = account.turns && !mine(t);
     // Sends the box (and any attachments) the usual way, with a plain "Carry on." when the box is empty.
     const go =

@@ -1226,12 +1226,15 @@ test('a minion sealed during a turn that hits the usage limit stays sealed with 
 test('a minion sealed during a turn that hits an account error stays sealed with its note through its next good turn, once', async () => {
   const id = await sealedMidTurn(IDENTITY);
   assert.deepEqual(row(id), BY_HAND, 'while a person sorts the account out');
-  await next(id, IDENTITY, () => runner.send(id, 'Cara', 'fixed it, carry on'));
+  // A message from the page is held while it is sealed; a card's answer starts a turn.
+  assert.equal(runner.send(id, 'Cara', 'fixed it, carry on', [], { hold: true }).parked, true);
+  const answer = (text: string) => runner.send(id, 'Cara', text, [], { answer: {} });
+  await next(id, IDENTITY, () => answer('yes'));
   assert.deepEqual(row(id), BY_HAND, 'it was not fixed yet');
-  await next(id, 'ok', () => runner.send(id, 'Cara', 'fixed it now, carry on'));
+  await next(id, 'ok', () => answer('yes again'));
   assert.deepEqual(row(id), BY_HAND, 'after its next good turn');
-  await next(id, 'ok', () => runner.send(id, 'Cara', 'back to work'));
-  assert.equal(row(id).state, null, 'then a message unseals it, as any sealed minion');
+  await next(id, 'ok', () => answer('back to work'));
+  assert.equal(row(id).state, null, 'then a turn unseals it, as any sealed minion');
   pushes.length = 0;
 });
 
@@ -1250,10 +1253,29 @@ test("the closing status line of the turn that carries a sealed one on doesn't u
   runner.stop(id);
 });
 
-test('a sealed minion unsealed while it waits out the limit is not sealed again', async () => {
+test('a sealed minion unsealed while it waits out the limit is not sealed again: a person tries now, the Taskmaster at the reset', async () => {
+  runner.personOf = (author) => (author === 'Cara' ? 1 : null);
+  try {
+    const id = await sealedMidTurn(LIMIT);
+    assert.match(events(id, 'note').at(-1)!, /unsealing it tries now\.$/);
+    assert.equal(runner.unpark(id, 'Taskmaster', 'Taskmaster'), true);
+    assert.equal(row(id).state, null);
+    assert.ok(runner.view(store.getTicket(id)!).limit_resume_at, 'its resume is still due');
+    store.updateTicket(id, BY_HAND);
+    await next(id, 'ok', () => assert.equal(runner.unpark(id, 'Cara', 'Cara'), true));
+    assert.equal(row(id).state, null);
+  } finally {
+    runner.personOf = undefined;
+  }
+});
+
+test('stopping a minion sealed mid-turn that waits out the limit leaves it sealed, not failed', async () => {
   const id = await sealedMidTurn(LIMIT);
-  await next(id, 'ok', () => assert.equal(runner.unpark(id, 'Cara', 'Cara'), true));
-  assert.equal(row(id).state, null);
+  assert.equal(runner.stop(id), true);
+  assert.equal(runner.limitWait(id), null);
+  assert.deepEqual(row(id), BY_HAND);
+  assert.equal(store.getTicket(id)!.status, 'idle');
+  assert.equal(runner.sealKept(id), false, 'nothing is left to carry on');
 });
 
 test('a sealed minion that gave up on the usage limit keeps its seal, and resumes once the limit clears', async () => {
@@ -1268,7 +1290,10 @@ test('a sealed minion that gave up on the usage limit keeps its seal, and resume
     });
   assert.equal(runner.limitWait(id), null, 'it gave up');
   assert.deepEqual(row(id), BY_HAND);
-  await next(id, 'ok', () => runner['limitCleared'](null));
+  await next(id, 'Something broke', () => runner['limitCleared'](null));
   assert.deepEqual(row(id), BY_HAND);
+  runner['limitCleared'](null);
+  assert.equal(runner.limitWait(id), null, 'its last failure was no limit');
+  runner.stop(id);
   pushes.length = 0;
 });

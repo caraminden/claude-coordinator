@@ -133,6 +133,7 @@ test('rowState: a minion that hit the usage limit counts down, then is idle unti
   const why = rowWhy(t(sealed), rowState(t(sealed), null, NOW), NOW);
   assert.match(why.title, /^Sealed/);
   assert.match(why.lines.join(' '), /resumes by itself at .*Note: until Monday/);
+  assert.deepEqual(pill({ ...sealed, state: null }), [2, 'wait', 'resumes 40m'], 'unsealed by the Taskmaster since');
   assert.equal(pill({ ...sealed, limit_resume_at: null })[1], 'broken', 'with no resume due it is stuck');
   // Else the account's window that is still shut.
   const shut = { session: { status: 'rejected', resetsAt: NOW + 90 * MIN }, updatedAt: NOW };

@@ -1,9 +1,10 @@
 // Spend on outside APIs (#839): a contraption or a minion reports what a call cost, and a scheme's month shows it
 // per service beside OpenRouter's own calls (openrouter_calls, #717). A scheme may set a cap; crossing it warns the
 // scheme's members once a month. Nothing stops by itself.
-import type { Store } from './db.ts';
+import type { Store, Ticket } from './db.ts';
 import { HttpError } from './http.ts';
 import { monthStart } from './openrouter.ts';
+import type { Runner } from './runner.ts';
 
 export interface SpendInput {
   service: string;
@@ -85,6 +86,14 @@ export class OutsideSpend {
     }
     return { month_usd: m.month_usd, cap_usd: m.cap_usd, over_cap: over, over };
   }
+}
+
+/** Book a minion's tool run to its scheme's month, then check its budget marks, as it counts in its own cost (#2977). */
+export function bookSpend(app: { outsideSpend: OutsideSpend; runner: Pick<Runner, 'spendBooked' | 'broadcastTicket'> }, ticket: Pick<Ticket, 'id' | 'number' | 'project_id'>, s: SpendInput) {
+  const booked = app.outsideSpend.record(ticket.project_id, s, `minion:#${ticket.number}`);
+  app.runner.spendBooked(ticket.id);
+  app.runner.broadcastTicket(ticket.id); // the list's and page's cost
+  return booked;
 }
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6;

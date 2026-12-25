@@ -254,7 +254,7 @@ export class TurnLaunches {
       if (shared) parts.turn.styleGuide = await guideLine(shared);
       // Its budget (#1114) each turn: what its kind of work usually costs and what it has used.
       const budget = ticket.kind === 'ticket' ? budgetFor(this.d.store, ticket) : null;
-      if (budget) parts.turn.budget = [turnLine(budget, this.d.store.ticketCost(ticket.id))];
+      if (budget) parts.turn.budget = [turnLine(budget, this.d.store.ticketCost(ticket.id), this.d.store.ticketBooked(ticket.id))];
       if (ticket.kind === 'ticket' && helpersOn(this.d.store)) parts.turn.cloudHelpers = [CLOUD_HELPER_LINE];
       const jobs = this.d.jobs()?.turnLine(ticket.id);
       if (jobs) parts.turn.jobs = [jobs];

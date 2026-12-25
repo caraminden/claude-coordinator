@@ -129,20 +129,30 @@ export const turnQueries = {
     return scoped(this.db, `last-turn-end:${ticketId}`, () => (this.db.prepare('SELECT ended_at FROM turns WHERE ticket_id = ? AND side IS NULL ORDER BY id DESC LIMIT 1').get(ticketId) as { ended_at: number } | undefined)?.ended_at ?? null);
   },
 
-  /** What a ticket's turns have cost so far; `hostOnly`: the server login's turns only. */
+  /**
+   * What a ticket has cost so far: its turns, plus the tool runs it booked (ticketBooked, #2977). `hostOnly`: the
+   * server login's turns only, as a booking has no payer.
+   */
   ticketCost(this: Store, ticketId: number, hostOnly = false): number {
-    return scoped(this.db, `cost:${ticketId}:${hostOnly}`, () => (this.db.prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS c FROM turns WHERE ticket_id = ?${hostOnly ? ' AND payer IS NULL' : ''}`).get(ticketId) as { c: number }).c);
+    const turns = scoped(this.db, `cost:${ticketId}:${hostOnly}`, () => (this.db.prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS c FROM turns WHERE ticket_id = ?${hostOnly ? ' AND payer IS NULL' : ''}`).get(ticketId) as { c: number }).c);
+    return hostOnly ? turns : turns + this.ticketBooked(ticketId);
+  },
+
+  /** What a minion's tools cost outside its turns: the outside_spend rows booked as `minion:#<number>` in its scheme. */
+  ticketBooked(this: Store, ticketId: number): number {
+    return scoped(this.db, `booked:${ticketId}`, () => (this.db.prepare(`SELECT COALESCE(SUM(o.usd), 0) AS c FROM tickets k JOIN outside_spend o ON o.project_id = k.project_id AND o.source = 'minion:#' || k.number WHERE k.id = ?`).get(ticketId) as { c: number }).c);
   },
 
   /**
    * Every closed minion created since `since` that cost anything (open ones are still short of their final cost), every scheme (#1114): its `type` property (null untyped),
-   * the model it was set to or last ran on, and what its turns cost. src/minion-budget.ts takes the usual cost from these.
+   * the model it was set to or last ran on, and what it cost, booked tool runs counted as in ticketCost so like is compared with like. src/minion-budget.ts takes the usual cost from these.
    */
   minionCosts(this: Store, since: number): { type: string | null; model: string | null; cost: number }[] {
     return this.db
       .prepare(`SELECT (SELECT p.value FROM properties p JOIN property_keys pk ON pk.id = p.key_id
           WHERE p.target_type = 'minion' AND p.target_id = k.id AND pk.key = 'type' LIMIT 1) AS type,
-        coalesce(k.model, k.last_model) AS model, c.cost
+        coalesce(k.model, k.last_model) AS model,
+        c.cost + coalesce((SELECT SUM(o.usd) FROM outside_spend o WHERE o.project_id = k.project_id AND o.source = 'minion:#' || k.number), 0) AS cost
       FROM tickets k JOIN (SELECT ticket_id, SUM(cost_usd) AS cost FROM turns GROUP BY ticket_id) c ON c.ticket_id = k.id
       WHERE k.kind = 'ticket' AND k.status = 'closed' AND k.created_at >= ? AND c.cost > 0`)
       .all(since) as unknown as { type: string | null; model: string | null; cost: number }[];

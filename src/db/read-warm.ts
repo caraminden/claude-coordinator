@@ -15,14 +15,15 @@ export const readWarmQueries = {
     );
   },
 
-  /** Inside a read scope (src/read-scope.ts): ticketCost (both kinds) and lastTurnEnd of every one of `ids`, in one read. */
+  /** Inside a read scope (src/read-scope.ts): ticketCost (both kinds), ticketBooked and lastTurnEnd of every one of `ids`, in one read. */
   warmTurnTotals(this: Store, ids: number[]) {
     if (!inScope(this.db) || !ids.length) return;
     const rows = this.db
       .prepare(`SELECT j.value AS id, COALESCE(SUM(t.cost_usd), 0) AS c, COALESCE(SUM(CASE WHEN t.payer IS NULL THEN t.cost_usd END), 0) AS h,
-        (SELECT ended_at FROM turns WHERE ticket_id = j.value AND side IS NULL ORDER BY id DESC LIMIT 1) AS e
+        (SELECT ended_at FROM turns WHERE ticket_id = j.value AND side IS NULL ORDER BY id DESC LIMIT 1) AS e,
+        (SELECT COALESCE(SUM(o.usd), 0) FROM tickets k JOIN outside_spend o ON o.project_id = k.project_id AND o.source = 'minion:#' || k.number WHERE k.id = j.value) AS b
       FROM json_each(?) j LEFT JOIN turns t ON t.ticket_id = j.value GROUP BY j.value`)
-      .all(JSON.stringify(ids)) as { id: number; c: number; h: number; e: number | null }[];
+      .all(JSON.stringify(ids)) as { id: number; c: number; h: number; e: number | null; b: number }[];
     warm(
       this.db,
       rows.flatMap(
@@ -30,6 +31,7 @@ export const readWarmQueries = {
           [
             [`cost:${r.id}:false`, r.c],
             [`cost:${r.id}:true`, r.h],
+            [`booked:${r.id}`, r.b],
             [`last-turn-end:${r.id}`, r.e ?? null],
           ] as [string, unknown][],
       ),

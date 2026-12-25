@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { budgetCard, budgetFor, costReason, budgetFrom, budgetKey, CARD, markOf, medians, passed, turnLine, wakeText, ASK, WAKE } from '../src/minion-budget.ts';
+import { readScope } from '../src/read-scope.ts';
 import { Runner } from '../src/runner.ts';
 import { stopTurns, testPins } from './helpers.ts';
 import { until } from './wait.ts';
@@ -208,4 +209,88 @@ test('a turn past 2x gets the ask once, in the chat and the turn; its Taskmaster
   assert.equal(notes().length, 1);
   assert.equal(wakes.length, 2);
   assert.equal(cards.length, 1);
+});
+
+test('tool runs a minion booked count like its turns: in its cost, its line, its marks and the usual cost (#2977)', async () => {
+  const store = new Store(join(root, 'booked.db'));
+  const runner = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fake,
+  );
+  const wakes: string[] = [];
+  runner.onBudgetWake = (_t, text) => wakes.push(text);
+  const cards: number[] = [];
+  runner.onBudgetCard = (ticket) => cards.push(ticket);
+  const project = store.createProject('Delve', null);
+  const other = store.createProject('TWI', null);
+  const make = (projectId: number) => {
+    const t = store.createTicket({ project_id: projectId, title: 'T', permission_mode: 'default', created_by: 'Josh' });
+    store.props.set('minion', t.id, projectId, { type: 'feature' }, 'Josh');
+    return t;
+  };
+  const book = (projectId: number, number: number | null, usd: number) => store.db.prepare('INSERT INTO outside_spend (project_id, service, usd, units, note, source, created_at) VALUES (?, ?, ?, NULL, NULL, ?, ?)').run(projectId, 'claude', usd, `minion:#${number}`, Date.now());
+  // Five closed features at $2 of turns and $3 booked: the usual cost is $5.
+  for (let i = 0; i < 5; i++) {
+    const done = make(project.id);
+    store.recordTurn(done.id, { session_id: `b${i}`, ended_at: Date.now(), session_cost_usd: 2 });
+    book(project.id, done.number, 3);
+    store.updateTicket(done.id, { status: 'closed' });
+  }
+  const t = make(project.id);
+  assert.equal(budgetFor(store, t)!.usd, 5);
+  store.recordTurn(t.id, { session_id: 'mine', ended_at: Date.now(), session_cost_usd: 10 });
+  let twin = make(other.id);
+  while (twin.number! < t.number!) twin = make(other.id);
+  assert.equal(twin.number, t.number);
+  book(other.id, twin.number, 500);
+  book(project.id, t.number, 60);
+  assert.equal(store.ticketCost(t.id), 70);
+  assert.equal(store.ticketCost(t.id, true), 10); // a booking has no payer
+  readScope(store.db, () => {
+    store.warmTurnTotals([t.id]);
+    assert.deepEqual([store.ticketCost(t.id), store.ticketBooked(t.id), store.ticketCost(t.id, true)], [70, 60, 10]);
+  });
+  assert.match(turnLine(budgetFor(store, t)!, 70, 60), /used \$70 so far, \$60 of it on tool runs it booked\./);
+  runner.spendBooked(t.id);
+  assert.equal(wakes.length, 1);
+  assert.match(wakes[0], /used about \$70, over 8x|used about \$70, over 4x/);
+  assert.deepEqual(cards, [t.id]);
+});
+
+test('a booking during a turn counts with the running turn, at once (#2977)', async () => {
+  const store = new Store(join(root, 'midturn.db'));
+  const project = store.createProject('Delve', null);
+  const runner = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fake,
+  );
+  const wakes: string[] = [];
+  runner.onBudgetWake = (_t, text) => wakes.push(text);
+  const make = () => {
+    const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Josh' });
+    store.setTicketDir(t.id, root, null);
+    store.updateTicket(t.id, { status: 'idle' });
+    return t;
+  };
+  for (let i = 0; i < 5; i++) {
+    const done = make();
+    store.recordTurn(done.id, { session_id: `m${i}`, ended_at: Date.now(), session_cost_usd: 5 });
+    store.updateTicket(done.id, { status: 'closed' });
+  }
+  const t = make();
+  rmSync(go, { force: true });
+  writeFileSync(script, JSON.stringify({ before: 1, after: 0 }));
+  runner.send(t.id, 'Josh', 'go');
+  await until('the running estimate', () => Math.round(runner.view(store.getTicket(t.id)!).running_cost) === 10);
+  assert.equal(wakes.length, 0);
+  store.db.prepare("INSERT INTO outside_spend (project_id, service, usd, source, created_at) VALUES (?, 'claude', 12, ?, ?)").run(project.id, `minion:#${t.number}`, Date.now());
+  runner.spendBooked(t.id);
+  assert.equal(wakes.length, 1);
+  assert.match(wakes[0], /used about \$22, over 4x/);
+  writeFileSync(go, '');
+  await until('the turn to end', () => !runner.isRunning(t.id));
 });

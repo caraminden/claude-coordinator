@@ -153,10 +153,10 @@ export function startCard(number: number, title: string, estimate: number) {
 const base = (b: Budget) => (b.estimate ? `its brief's expected ${usd(b.usd)}` : `the usual ${usd(b.usd)} for ${b.basis}`);
 
 /** The line at the top of each turn (Josh, "Yes, each turn"): the usual cost, spend so far, and that it isn't a cap. */
-export function turnLine(b: Budget, spent: number): string {
+export function turnLine(b: Budget, spent: number, booked = 0): string {
   const median = `the median of ${b.n} minions in the last 4 weeks, every scheme`;
   const said = !b.estimate ? `${b.basis} has usually cost about ${usd(b.usd)} (${median})` : `its brief expected about ${usd(b.usd)}${b.usual ? ` (${b.basis} has usually cost about ${usd(b.usual)}, ${median})` : ''}`;
-  const head = `Budget: ${said}; this minion has used ${usd(spent)} so far. It is not a cap and quality comes first.`;
+  const head = `Budget: ${said}; this minion has used ${usd(spent)} so far${booked > 0 ? `, ${usd(booked)} of it on tool runs it booked` : ''}. It is not a cap and quality comes first.`;
   // Past the mark, the line carries the ask too: a turn that ended before it could read the ask still gets it.
   return spent >= markOf(b, ASK)
     ? `${head} It is past ${ASK.times}x: if you haven't yet, say in one line starting "${REASON}" why it is costing more, and split off what's left for a fresh minion (citadel:briefing, sent to your Taskmaster) if it splits cleanly.`

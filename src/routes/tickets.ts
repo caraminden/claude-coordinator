@@ -4,7 +4,7 @@ import { answerableCard, answerText } from '../card-answer.ts';
 import { type CardQuestion, choicesDoc, cleanQuestions, type SecretAsk, secretAsk, setWarning } from '../card-questions.ts';
 import { azureSpeech } from '../azure-speech.ts';
 import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../minion-budget.ts';
-import { parseSpend } from '../outside-spend.ts';
+import { bookSpend, parseSpend } from '../outside-spend.ts';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { cleanPluginPicks, lines } from '../approvals.ts';
@@ -1595,7 +1595,7 @@ export const ticketRoutes: Route[] = [
             { roots: ticketRoots(app, ticket) },
             {
               secret: (name) => app.secrets.get('scheme', ticket.project_id, name),
-              book: (s) => app.outsideSpend.record(ticket.project_id, s, `minion:#${ticket.number}`),
+              book: (s) => bookSpend(app, ticket, s),
             },
           ),
         );
@@ -1611,7 +1611,7 @@ export const ticketRoutes: Route[] = [
     who: ['minion'],
     refuse: 'Only the minion itself can report its spend',
     async handler({ req, res, app, ticket }) {
-      return json(res, 200, app.outsideSpend.record(ticket.project_id, parseSpend(await readJson(req)), `minion:#${ticket.number}`));
+      return json(res, 200, bookSpend(app, ticket, parseSpend(await readJson(req))));
     },
   },
   {

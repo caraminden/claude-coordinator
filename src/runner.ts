@@ -3981,6 +3981,11 @@ export class Runner {
       .catch((e) => console.error(`[grunts] minion ${ticketId}:`, e));
   }
 
+  /** After a booking to a minion (src/turn-spend.ts). */
+  spendBooked(ticketId: number) {
+    this.turnSpend.booked(ticketId);
+  }
+
   /** Each turn's spend and the minion's budget marks: src/turn-spend.ts. */
   spendAlert(ticket: Ticket) {
     return this.turnSpend.spendAlert(ticket);

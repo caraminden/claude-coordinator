@@ -478,6 +478,10 @@ test("the VM's setup lets its Chromium start as root", () => {
   const env = { ...process.env, HOME: home, PATH: `${stubs}:${process.env.PATH}`, PLAYWRIGHT_BROWSERS_PATH: cache, CLOUD_FLAKE_NODEDIR: join(home, 'no-node') };
   const setup = () => spawnSync('bash', ['tools/cloud-flake-vm.sh', 'setup', process.versions.node.split('.')[0] as string], { cwd: repo, env, encoding: 'utf8' });
   // Twice: a second setup must not wrap the wrapper.
-  for (const r of [setup(), setup()]) assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const r of [setup(), setup()]) {
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    // Its report runs the build CI names, so a version it can't read shows here.
+    assert.match(r.stdout, /args: --no-sandbox --version/);
+  }
   assert.equal(execFileSync(chrome, ['--headless'], { encoding: 'utf8' }), 'args: --no-sandbox --headless\n');
 });

@@ -324,7 +324,8 @@ test("a review whose model the account can't use runs once more on the best one 
   rmSync(fakeLog, { force: true });
   const both = await review('Review.', { cwd: root, timeoutMs: 10_000, bin: fakeCodex, env: { ...process.env, FAKE_CODEX: 'refuses-all' } });
   assert.equal(both.code, 1);
-  assert.match(both.text, /'gpt-6-luna' model is not supported/);
+  assert.match(both.text, /^Retried on GPT-6 Luna, .*'gpt-6-luna' model is not supported/);
+  assert.doesNotMatch(both.text, /reviewed this/);
   assert.deepEqual(starts(), ['gpt-6.3-astra', 'gpt-6-luna'], 'one retry, no more');
 
   rmSync(fakeLog, { force: true });

@@ -279,7 +279,8 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
     let limits: RateLimits | null = null;
     const errors: string[] = [];
     let done = false;
-    let note = ''; // set once the review moved to a fallback model
+    let retried = ''; // the fallback's name, once the review moved to it
+    const cant = () => `this account can't use ${CODEX_MODELS.find(([id]) => id === CODEX_REVIEW)![1]}`;
     const finish = (code: number, text: string) => {
       if (done) return;
       done = true;
@@ -324,11 +325,12 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
           if (saved) finish(0, `Wrote ${saved}`);
           // The hook's deny reason and errors first, then Codex's own words (a refusal), then the status as a last resort (#738).
           else finish(1, `Codex made no image: ${[...new Set([...errors, turn.error?.message, last].filter(Boolean))].join('\n') || `the turn ended ${turn.status ?? 'without a status'}`}`);
-        } else if (turn.status === 'completed' && last) finish(0, note + last);
+        } else if (turn.status === 'completed' && last) finish(0, retried ? `(${retried} reviewed this: ${cant()}.)\n\n${last}` : last);
         else {
           const error = turn.error?.message ?? errors.join('; ');
           const why = `The Codex turn ended ${turn.status ?? 'without a status'}: ${error}${last ? `\nIts last message:\n${last}` : ''}`.trim();
-          if (note || !MODEL_REFUSED.test(error)) finish(1, note + why);
+          if (retried) finish(1, `Retried on ${retried}, since ${cant()}. ${why}`);
+          else if (!MODEL_REFUSED.test(error)) finish(1, why);
           else fallback(why).catch((err) => finish(1, `${why}\n${err.message}`));
         }
       }
@@ -344,7 +346,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
       const offered = (await call('model/list', {}))?.data?.map((m) => m.model) ?? [];
       const next = CODEX_MODELS.find(([id]) => id !== CODEX_REVIEW && offered.includes(id));
       if (!next) return finish(1, why);
-      note = `(${next[1]} reviewed this: this account can't use GPT-6.3 Astra.)\n\n`;
+      retried = next[1];
       last = '';
       errors.length = 0;
       await ask(next[0]);

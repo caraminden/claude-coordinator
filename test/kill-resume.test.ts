@@ -174,13 +174,19 @@ test('a minion sealed during its turn keeps its note through a kill and the resu
 });
 
 test('a stop while a sealed minion waits to resume leaves its note', async () => {
-  const id = minion();
-  runner.send(id, 'Cara', 'hang then stop');
-  await until('the turn to start', () => runner.isRunning(id));
-  await kill(id);
-  store.updateTicket(id, { state: 'parked', note: 'until Monday' });
-  assert.equal(runner.stop(id), true, 'a stop ends the wait for the resume');
-  assert.deepEqual([store.getTicket(id)!.state, store.getTicket(id)!.note], ['parked', 'until Monday']);
+  starved = true; // holds the resume, so the stop finds the wait
+  try {
+    const id = minion();
+    runner.send(id, 'Cara', 'hang then stop');
+    await until('the turn to start', () => runner.isRunning(id));
+    store.updateTicket(id, { state: 'parked', note: 'until Monday' });
+    await kill(id);
+    assert.ok(runner.killWait(id), 'it waits');
+    assert.equal(runner.stop(id), true);
+    assert.deepEqual([store.getTicket(id)!.state, store.getTicket(id)!.note], ['parked', 'until Monday']);
+  } finally {
+    starved = false;
+  }
 });
 
 test("a person's Stop is never resumed", async () => {

@@ -22,7 +22,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 out=.citadel/out
 mkdir -p "$out"
 results=$out/flake.jsonl
-nodedir=/opt/citadel-node
+nodedir=${CLOUD_FLAKE_NODEDIR:-/opt/citadel-node} # a test of setup names its own, so the VM's is not put before its stand-ins
 [ -x "$nodedir/bin/node" ] && export PATH=$nodedir/bin:$PATH
 
 case ${1:-} in
@@ -40,13 +40,17 @@ case ${1:-} in
     git config --global user.name >/dev/null || git config --global user.name 'Citadel cloud flake run'
     git config --global user.email >/dev/null || git config --global user.email 'cloud-flake@citadel.invalid'
     command -v sqlite3 >/dev/null || { apt-get install -y -qq sqlite3 >/dev/null 2>&1 || (apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq sqlite3 >/dev/null 2>&1) || echo 'cloud-flake-vm: no sqlite3 (tests that need it will skip or fail)'; }
-    # The browser tests' headless Chromium, the build tests.yml installs (its version read from there, so the two stay one).
-    chs=$(sed -n 's|.*v=\([0-9.]*\) dir=\$HOME/\(\.cache/ms-playwright/chromium_headless_shell-[0-9]*\)$|\1 \2|p' .github/workflows/tests.yml | head -1)
-    v=${chs% *} dir=$HOME/${chs#* }
-    if [ -n "$chs" ] && [ ! -x "$dir/chrome-headless-shell-linux64/chrome-headless-shell" ]; then
+    # The browser tests' headless Chromium, the build CI installs (its version read from there, so the two stay one), put
+    # where the tests and tools/boot-check.ts look: $PLAYWRIGHT_BROWSERS_PATH, when the VM's image sets one.
+    cache=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}
+    chs=$(sed -n 's|.*v=\([0-9.]*\) dir=\$HOME/\.cache/ms-playwright/\(chromium_headless_shell-[0-9]*\)$|\1 \2|p' .github/actions/ci-tools/action.yml | head -1)
+    v=${chs% *} dir=$cache/${chs#* }
+    bin=$dir/chrome-headless-shell-linux64/chrome-headless-shell
+    if [ -z "$chs" ]; then echo 'cloud-flake-vm: no Chromium version in .github/actions/ci-tools/action.yml'
+    elif [ ! -x "$bin" ]; then
       zip=$(mktemp) && mkdir -p "$dir" &&
         curl -fsSL -o "$zip" "https://storage.googleapis.com/chrome-for-testing-public/$v/linux64/chrome-headless-shell-linux64.zip" &&
-        python3 -m zipfile -e "$zip" "$dir" && chmod +x "$dir/chrome-headless-shell-linux64/chrome-headless-shell" || echo 'cloud-flake-vm: no headless Chromium (browser tests will skip)'
+        python3 -m zipfile -e "$zip" "$dir" && chmod +x "$bin" || echo 'cloud-flake-vm: no headless Chromium (browser tests will skip)'
       rm -f "$zip"
       # Its shared libraries, best effort: a name this Ubuntu lacks only costs that library.
       apt-get update -qq >/dev/null 2>&1
@@ -55,11 +59,14 @@ case ${1:-} in
       done
     fi
     # tools/boot-check.ts starts Chromium with its sandbox on, which it refuses as root (#2972). Wrapped here only: this VM is thrown away.
-    bin=$dir/chrome-headless-shell-linux64/chrome-headless-shell
-    if [ "$(id -u)" = 0 ] && [ -x "$bin" ] && [ ! -e "$bin.bin" ]; then
-      mv "$bin" "$bin.bin" && printf '#!/bin/sh\nexec "$0.bin" --no-sandbox "$@"\n' >"$bin" && chmod +x "$bin"
+    if [ "$(id -u)" = 0 ]; then
+      for b in "$cache"/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell; do
+        if [ -x "$b" ] && [ ! -e "$b.bin" ]; then
+          mv "$b" "$b.bin" && printf '#!/bin/sh\nexec "$0.bin" --no-sandbox "$@"\n' >"$b" && chmod +x "$b"
+        fi
+      done
     fi
-    echo "cloud-flake-vm: set up in $((SECONDS - t0)) s: node $(node -v), $(nproc) CPUs, $("$dir/chrome-headless-shell-linux64/chrome-headless-shell" --version 2>/dev/null || echo 'no Chromium'), at $(git rev-parse HEAD)"
+    echo "cloud-flake-vm: set up in $((SECONDS - t0)) s: node $(node -v), $(nproc) CPUs, $("$bin" --version 2>/dev/null || echo 'no Chromium'), at $(git rev-parse HEAD)"
     ;;
   run)
     file=${2:?usage: cloud-flake-vm.sh run <test file> <copies>}

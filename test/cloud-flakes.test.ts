@@ -460,8 +460,11 @@ test("citadel-cloud's live line: one note per step, rewritten in place, and only
 test("the VM's setup lets its Chromium start as root", () => {
   const home = mkdtempSync(join(root, 'vm-setup-'));
   const repo = join(import.meta.dirname, '..');
-  const version = /dir=\$HOME\/(\.cache\/ms-playwright\/chromium_headless_shell-\d+)$/m.exec(readFileSync(join(repo, '.github', 'workflows', 'tests.yml'), 'utf8'))?.[1] ?? '';
-  const chrome = join(home, version, 'chrome-headless-shell-linux64', 'chrome-headless-shell');
+  const action = readFileSync(join(repo, '.github', 'actions', 'ci-tools', 'action.yml'), 'utf8');
+  const version = /dir=\$HOME\/\.cache\/ms-playwright\/(chromium_headless_shell-\d+)$/m.exec(action)?.[1];
+  assert.ok(version, 'CI names the Chromium build');
+  const cache = join(home, 'browsers');
+  const chrome = join(cache, version, 'chrome-headless-shell-linux64', 'chrome-headless-shell');
   const stubs = join(home, 'stubs');
   mkdirSync(join(chrome, '..'), { recursive: true });
   mkdirSync(stubs);
@@ -472,7 +475,7 @@ test("the VM's setup lets its Chromium start as root", () => {
     [join(stubs, 'sqlite3'), ':'],
   ] as const)
     writeFileSync(bin, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  const env = { ...process.env, HOME: home, PATH: `${stubs}:${process.env.PATH}` };
+  const env = { ...process.env, HOME: home, PATH: `${stubs}:${process.env.PATH}`, PLAYWRIGHT_BROWSERS_PATH: cache, CLOUD_FLAKE_NODEDIR: join(home, 'no-node') };
   const setup = () => spawnSync('bash', ['tools/cloud-flake-vm.sh', 'setup', process.versions.node.split('.')[0] as string], { cwd: repo, env, encoding: 'utf8' });
   // Twice: a second setup must not wrap the wrapper.
   for (const r of [setup(), setup()]) assert.equal(r.status, 0, r.stdout + r.stderr);

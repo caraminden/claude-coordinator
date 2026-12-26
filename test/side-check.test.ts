@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -40,6 +40,16 @@ test('a check that exits 0 leaves .out as the command wrote it', () => {
 test('a skipped check that wrote nothing does not leave an empty .out', () => {
   const r = runIn(['codex', 'sh', '-c', 'exit 4']);
   assert.equal(r.out, 'side-check codex: did not finish (exit 4). Anything above is partial; finding nothing here is not a clean result.\n');
+});
+
+test('.exit appears only once .out is complete', () => {
+  const t = mkdtempSync(join(tmpdir(), 'sc-'));
+  made.push(t);
+  // The script runs `tail` while it finishes .out: a fake one records whether .exit was there already.
+  writeFileSync(join(t, 'tail'), '#!/bin/sh\n[ -e "$TMPDIR/side-checks/x.exit" ] && touch "$TMPDIR/early"\nPATH=${PATH#*:} exec tail "$@"\n', { mode: 0o755 });
+  spawnSync(script, ['x', 'sh', '-c', 'exit 4'], { env: { ...process.env, TMPDIR: t, PATH: `${t}:${process.env.PATH}` } });
+  assert.ok(!existsSync(join(t, 'early')));
+  assert.equal(readFileSync(join(t, 'side-checks', 'x.exit'), 'utf8'), '4\n');
 });
 
 test("base-check's exit 1 with its Result line is a finished check with findings", () => {

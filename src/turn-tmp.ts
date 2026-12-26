@@ -6,6 +6,7 @@
 import { readdirSync, rmSync } from 'node:fs';
 import { chmod, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { removeTree } from './build-output.ts';
 import { track } from './settled.ts';
 
 // Every async delete here counts as busy until it ends (#1788): a test's teardown waits on settled() before it deletes
@@ -35,9 +36,9 @@ export function clearTmpDir(root: string, ticketId: number) {
   rmSync(tmpDirFor(root, ticketId), { recursive: true, force: true });
 }
 
-/** The same without holding up the server (#526): a minion's folder can hold 20,000 files, over a second of deleting. */
-export function clearTmpDirLater(root: string, ticketId: number): Promise<void> {
-  return deleting(rm(tmpDirFor(root, ticketId), { recursive: true, force: true }));
+/** The same without holding up the server (#526): a minion's folder can hold 20,000 files, over a second of deleting, or many more (removeTree, #2983). */
+export async function clearTmpDirLater(root: string, ticketId: number): Promise<void> {
+  await deleting(removeTree(tmpDirFor(root, ticketId)));
 }
 
 /** Remove every ticket's folder that `keep` refuses; anything else in the root stays. Returns the ids removed. */

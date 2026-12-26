@@ -6,9 +6,11 @@
 // snapshots within MAX_BYTES; the ones a step just took or restored are never pruned by that step. The apps' nightly
 // backups (#828's $DATA_DIR/backups/<day>/ convention) are unchanged: these are for roll backs, and never leave the box.
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { removeTree } from './build-output.ts';
 import { execResult } from './exec.ts';
+import { thrown } from './thrown.ts';
 
 /** How many snapshots an app keeps, newest first. */
 export const KEEP = 3;
@@ -91,7 +93,7 @@ export async function takeSnapshot(data: string, root: string, meta: { commit: s
   try {
     await copy(data, join(part, 'data'));
   } catch (err) {
-    await rm(part, { recursive: true, force: true }).catch(() => {});
+    await removeTree(part).catch(() => {});
     throw err;
   }
   const snap: Snapshot = { id, dir: join(root, id), commit: meta.commit, taken_at: now, why: meta.why, bytes, failed: false };
@@ -111,11 +113,11 @@ export async function restoreSnapshot(data: string, root: string, snap: Snapshot
   let kept: Snapshot | null = null;
   // Copy first, beside the data, so a failed copy leaves the data as it was.
   const incoming = join(dirname(data), `.${basename(data)}.restoring`);
-  await rm(incoming, { recursive: true, force: true });
+  await removeTree(incoming);
   try {
     await copy(join(snap.dir, 'data'), incoming);
   } catch (err) {
-    await rm(incoming, { recursive: true, force: true }).catch(() => {});
+    await removeTree(incoming).catch(() => {});
     throw err;
   }
   if (existsSync(data)) {
@@ -158,7 +160,15 @@ export async function prune(root: string, protect: string[], cap = { keep: KEEP,
     } else gone.push(s);
   }
   const stuck = new Map<string, string>();
-  for (const s of gone) await rm(s.dir, { recursive: true, force: true }).catch((err) => stuck.set(s.id, String(err?.code ?? err?.message ?? err)));
+  for (const s of gone)
+    await removeTree(s.dir).catch((err) =>
+      stuck.set(
+        s.id,
+        String(thrown(err).stderr || thrown(err).message)
+          .trim()
+          .split('\n')[0],
+      ),
+    );
   if (!gone.length) return [];
   const removed = gone.filter((s) => !stuck.has(s.id));
   const byAge = (list: Snapshot[]) =>

@@ -4,7 +4,7 @@
  * A folder is named by its ticket id; nothing but such a folder, directly under the root, is ever removed.
  */
 import { readdirSync, rmSync } from 'node:fs';
-import { chmod, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { chmod, mkdir, readdir, rename } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { removeTree } from './build-output.ts';
 import { track } from './settled.ts';
@@ -69,7 +69,8 @@ export function dropTurnDir(dir: string): Promise<void> {
         () => target,
         () => dir, // already gone, or can't be renamed: the delete copes with both
       )
-      .then((d) => rm(d, { recursive: true, force: true }))
+      .then(removeTree)
+      .then(() => {})
       .catch(() => {}),
   );
 }
@@ -85,5 +86,5 @@ async function sweepDropped(root: string): Promise<void> {
   for (const n of names.filter((n) => /^person-\d+$/.test(n))) {
     for (const m of await readdir(join(root, n)).catch(() => [] as string[])) if (m.endsWith(DROPPED_SUFFIX)) found.push(join(root, n, m));
   }
-  await Promise.all(found.map((d) => rm(d, { recursive: true, force: true }).catch(() => {})));
+  for (const d of found) await removeTree(d).catch(() => {});
 }

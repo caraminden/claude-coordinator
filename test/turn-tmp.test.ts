@@ -41,27 +41,29 @@ test('clearing a folder removes what is in it but never what its symlinks point 
   assert.ok(existsSync(tmpRoot), 'the root stays');
 });
 
-test("clearing a folder of many files doesn't grow the server's memory (#2983)", async () => {
+test("clearing a minion's or a turn's folder of many files doesn't grow the server's memory (#2983)", async () => {
   // In a process of its own, so nothing else this file does moves the reading. Node's own fs.rm kept about 80 MB for these.
   const run = join(root, 'clear-many.mjs');
   writeFileSync(
     run,
     `import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
-import { clearTmpDirLater } from ${JSON.stringify(new URL('../src/turn-tmp.ts', import.meta.url).href)};
-const [root] = process.argv.slice(2);
+import { clearTmpDirLater, dropTurnDir } from ${JSON.stringify(new URL('../src/turn-tmp.ts', import.meta.url).href)};
+const [root, which] = process.argv.slice(2);
 for (let d = 0; d < 60; d++) {
   mkdirSync(root + '/7/d' + d, { recursive: true });
   for (let f = 0; f < 500; f++) writeFileSync(root + '/7/d' + d + '/some-file-name-' + f, '');
 }
 globalThis.gc();
 const before = process.memoryUsage.rss();
-await clearTmpDirLater(root, 7);
+await (which === 'turn' ? dropTurnDir(root + '/7') : clearTmpDirLater(root, 7));
 console.log(JSON.stringify({ left: existsSync(root + '/7'), grew: (process.memoryUsage.rss() - before) / 2 ** 20 }));`,
   );
-  const { stdout } = await promisify(execFile)(process.execPath, ['--expose-gc', run, join(root, 'many')]);
-  const { left, grew } = JSON.parse(stdout);
-  assert.equal(left, false);
-  assert.ok(grew < 30, `deleting 30,000 files grew the process by ${grew.toFixed(0)} MB`);
+  for (const which of ['minion', 'turn']) {
+    const { stdout } = await promisify(execFile)(process.execPath, ['--expose-gc', run, join(root, `many-${which}`), which]);
+    const { left, grew } = JSON.parse(stdout);
+    assert.equal(left, false, which);
+    assert.ok(grew < 30, `deleting a ${which}'s 30,000 files grew the process by ${grew.toFixed(0)} MB`);
+  }
 });
 
 test('the sweep removes only ticket folders it is told to, and leaves anything else in the root alone', async () => {

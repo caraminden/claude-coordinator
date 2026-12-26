@@ -71,7 +71,7 @@ export async function diskUsage(dirs: string[]): Promise<number> {
 export async function clearBuildOutput(worktree: string): Promise<{ dirs: number; bytes: number }> {
   const dirs = await findBuildOutput(worktree);
   const bytes = await diskUsage(dirs);
-  for (const dir of dirs) await removeTree(dir);
+  for (const dir of dirs) await low(['rm', '-rf', '--one-file-system', '--', dir]);
   return { dirs: dirs.length, bytes };
 }
 
@@ -89,8 +89,9 @@ export async function low(cmd: string[], extra: { cwd?: string; env?: NodeJS.Pro
 /**
  * Delete a folder that may hold any number of files, by `rm` in a process of its own. Node's fs.rm walks it in JS with every
  * entry's request open at once, and the process keeps that memory: 650 MB for 300,000 files, 1.6 GB on Dec 24 (#2983).
+ * Without --one-file-system, as fs.rm had it: rm would leave a btrfs subvolume behind, taking it for another disk.
  */
-export const removeTree = (dir: string) => low(['rm', '-rf', '--one-file-system', '--', dir]);
+export const removeTree = (dir: string) => low(['rm', '-rf', '--', dir]);
 
 /** "12.3 GiB", or MiB under one GiB. */
 export const size = (bytes: number) => (bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixed(1)} GiB` : `${Math.round(bytes / 2 ** 20)} MiB`);

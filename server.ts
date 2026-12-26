@@ -23,7 +23,7 @@ import { shellWorker } from './src/shell.ts';
 import { lendsRole, machinesFor, mayReceive, ownerAsked, messagePerson, messageScope, turnPlace, turnRefusal } from './src/access.ts';
 import { ClaudeLink } from './src/claude-link.ts';
 import { ensureGradleInit, GRADLE_CACHE_CAP, gradleCacheDir, trimCache } from './src/build-cache.ts';
-import { diskUsage, removeTree, size } from './src/build-output.ts';
+import { diskUsage, low, size } from './src/build-output.ts';
 import { CodexLink } from './src/codex-link.ts';
 import { GeminiLink } from './src/gemini-link.ts';
 import { LandHandoffs, Landings } from './src/land.ts';
@@ -1673,7 +1673,7 @@ if (!BOOT_CHECK && !PREVIEW) {
       const npmCache = npmCacheDir(DATA_DIR);
       const npmSize = await diskUsage([npmCache]); // 0 before the first install made it
       if (npmSize > NPM_CACHE_CAP && !installsRunning()) {
-        await removeTree(npmCache);
+        await low(['rm', '-rf', '--one-file-system', '--', npmCache]);
         console.log(`npm cache: emptied it at ${size(npmSize)}, over its ${size(NPM_CACHE_CAP)} cap.`);
       }
     },

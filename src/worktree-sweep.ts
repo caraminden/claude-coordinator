@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { diskUsage, exists, low, removeTree } from './build-output.ts';
+import { diskUsage, exists, low } from './build-output.ts';
 import { identity } from './scheme-repo.ts';
 import { thrown } from './thrown.ts';
 
@@ -101,7 +101,7 @@ export async function removeWorktree(repoDir: string, dir: string): Promise<numb
   // Its admin entry now points at a folder that's gone, so prune drops it.
   await git(['worktree', 'prune'], repoDir);
   // Best effort: what it can't delete (files another user owns) stays for clearTrash to report.
-  await removeTree(trash).catch(() => {});
+  await low(['rm', '-rf', '--one-file-system', '--', trash]).catch(() => {});
   return bytes;
 }
 
@@ -115,7 +115,7 @@ export async function clearTrash(parent: string): Promise<{ bytes: number; stuck
     const dir = join(parent, name);
     const before = await diskUsage([dir]);
     try {
-      await removeTree(dir);
+      await low(['rm', '-rf', '--one-file-system', '--', dir]);
       out.bytes += before;
     } catch (err) {
       out.bytes += before - (await diskUsage([dir]));

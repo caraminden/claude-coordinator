@@ -171,6 +171,10 @@ test("Citadel's stalls per day with the longest, ships per day with their median
   await page.sample();
   mem = { total: 100, avail: 5 };
   await page.sample(); // same `at`: replaces the first
+  // What the server's memory is goes in beside its total (#2983).
+  const split = JSON.parse(store.hostSamples(0).at(-1)!.server_mem!);
+  assert.deepEqual(Object.keys(split).sort(), ['arrayBuffers', 'external', 'heapTotal', 'heapUsed']);
+  assert.ok(split.heapUsed > 0 && split.heapUsed <= split.heapTotal);
   const c = (await page.build(viewer(store, josh.id, true))).citadel;
   assert.equal(c.stalls.counts.at(-1), 2);
   assert.equal(c.stalls.longest.at(-1), 6.2);

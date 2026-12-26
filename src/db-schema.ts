@@ -796,7 +796,8 @@ CREATE TABLE IF NOT EXISTS host_samples (
   open_fds INTEGER,
   supervisors INTEGER,
   tmp_used INTEGER,
-  app_mem TEXT
+  app_mem TEXT,
+  server_mem TEXT
 );
 -- One row per test file that failed in a land's or fast mode's run and passed alone (#1063): the CI page's Test health tab counts them.
 CREATE TABLE IF NOT EXISTS flake_events (

@@ -4,8 +4,9 @@
  * A folder is named by its ticket id; nothing but such a folder, directly under the root, is ever removed.
  */
 import { readdirSync, rmSync } from 'node:fs';
-import { chmod, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { chmod, mkdir, readdir, rename } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { removeTree } from './build-output.ts';
 import { track } from './settled.ts';
 
 // Every async delete here counts as busy until it ends (#1788): a test's teardown waits on settled() before it deletes
@@ -35,9 +36,9 @@ export function clearTmpDir(root: string, ticketId: number) {
   rmSync(tmpDirFor(root, ticketId), { recursive: true, force: true });
 }
 
-/** The same without holding up the server (#526): a minion's folder can hold 20,000 files, over a second of deleting. */
-export function clearTmpDirLater(root: string, ticketId: number): Promise<void> {
-  return deleting(rm(tmpDirFor(root, ticketId), { recursive: true, force: true }));
+/** The same without holding up the server (#526): a minion's folder can hold 20,000 files, over a second of deleting, or many more (removeTree, #2983). */
+export async function clearTmpDirLater(root: string, ticketId: number): Promise<void> {
+  await deleting(removeTree(tmpDirFor(root, ticketId)));
 }
 
 /** Remove every ticket's folder that `keep` refuses; anything else in the root stays. Returns the ids removed. */
@@ -68,7 +69,8 @@ export function dropTurnDir(dir: string): Promise<void> {
         () => target,
         () => dir, // already gone, or can't be renamed: the delete copes with both
       )
-      .then((d) => rm(d, { recursive: true, force: true }))
+      .then(removeTree)
+      .then(() => {})
       .catch(() => {}),
   );
 }
@@ -84,5 +86,5 @@ async function sweepDropped(root: string): Promise<void> {
   for (const n of names.filter((n) => /^person-\d+$/.test(n))) {
     for (const m of await readdir(join(root, n)).catch(() => [] as string[])) if (m.endsWith(DROPPED_SUFFIX)) found.push(join(root, n, m));
   }
-  await Promise.all(found.map((d) => rm(d, { recursive: true, force: true }).catch(() => {})));
+  for (const d of found) await removeTree(d).catch(() => {});
 }

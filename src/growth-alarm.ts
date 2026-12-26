@@ -203,7 +203,7 @@ export function checkGrowth(d: GrowthDeps, now: number): Growth[] {
   if (unheard.length && own != null && d.tell && store.getOverlord(own) && quietUntil(now) === null) {
     d.tell(
       own,
-      `Growth alarm on perigee: ${unheard.length === 1 ? 'something keeps' : 'some things keep'} growing.\n${unheard.map(([, o]) => `- ${o.what}`).join('\n')}\n\nThe 5-minute host_samples rows have the readings (rss, open_fds, supervisors, tmp_used, app_mem); 'growth' health events record each. A leak leaves these behind: leftover units, /tmp entries, open files (shared/project/reports/leak-hunt-2026-11.md). Find what's growing; an app's alarm goes to its scheme's Taskmaster to look into. Each rings once until it has been quiet for ${QUIET_AFTER_MS / 3_600_000} hours.`,
+      `Growth alarm on perigee: ${unheard.length === 1 ? 'something keeps' : 'some things keep'} growing.\n${unheard.map(([, o]) => `- ${o.what}`).join('\n')}\n\nThe 5-minute host_samples rows have the readings (rss, open_fds, supervisors, tmp_used, app_mem, and server_mem, the main thread's part of rss: a rise that heapTotal and external don't show is likely worker threads or the allocator's memory, in use or only kept); 'growth' health events record each. A leak leaves these behind: leftover units, /tmp entries, open files (shared/project/reports/leak-hunt-2026-11.md). Find what's growing; an app's alarm goes to its scheme's Taskmaster to look into. Each rings once until it has been quiet for ${QUIET_AFTER_MS / 3_600_000} hours.`,
     );
     for (const [, o] of unheard) o.woke = true;
   }

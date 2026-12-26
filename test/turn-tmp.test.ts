@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFile } from 'node:child_process';
 import { after, test } from 'node:test';
+import { promisify } from 'node:util';
 import { Store } from '../src/db.ts';
 import { clearTmpDir, makeTmpDir, sweepTmpDirs, tmpDirFor } from '../src/turn-tmp.ts';
 import { stopTurns, testPins } from './helpers.ts';
@@ -37,6 +39,31 @@ test('clearing a folder removes what is in it but never what its symlinks point 
   assert.ok(!existsSync(dir));
   assert.ok(existsSync(join(outside, 'keep.txt')));
   assert.ok(existsSync(tmpRoot), 'the root stays');
+});
+
+test("clearing a minion's or a turn's folder of many files doesn't grow the server's memory (#2983)", async () => {
+  // In a process of its own, so nothing else this file does moves the reading. Node's own fs.rm kept about 80 MB for these.
+  const run = join(root, 'clear-many.mjs');
+  writeFileSync(
+    run,
+    `import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { clearTmpDirLater, dropTurnDir } from ${JSON.stringify(new URL('../src/turn-tmp.ts', import.meta.url).href)};
+const [root, which] = process.argv.slice(2);
+for (let d = 0; d < 60; d++) {
+  mkdirSync(root + '/7/d' + d, { recursive: true });
+  for (let f = 0; f < 500; f++) writeFileSync(root + '/7/d' + d + '/some-file-name-' + f, '');
+}
+globalThis.gc();
+const before = process.memoryUsage.rss();
+await (which === 'turn' ? dropTurnDir(root + '/7') : clearTmpDirLater(root, 7));
+console.log(JSON.stringify({ left: existsSync(root + '/7'), grew: (process.memoryUsage.rss() - before) / 2 ** 20 }));`,
+  );
+  for (const which of ['minion', 'turn']) {
+    const { stdout } = await promisify(execFile)(process.execPath, ['--expose-gc', run, join(root, `many-${which}`), which]);
+    const { left, grew } = JSON.parse(stdout);
+    assert.equal(left, false, which);
+    assert.ok(grew < 30, `deleting a ${which}'s 30,000 files grew the process by ${grew.toFixed(0)} MB`);
+  }
 });
 
 test('the sweep removes only ticket folders it is told to, and leaves anything else in the root alone', async () => {

@@ -270,6 +270,7 @@ export class StatusPage {
       const cache = await (this.deps.cache ?? ((n) => this.cacheSampler!.read(n)))(at).catch(() => null);
       const w = this.deps.warm?.() ?? null;
       const g = await this.deps.growth?.read().catch(() => null);
+      const { rss, ...serverMem } = process.memoryUsage();
       const s: HostSample = {
         ...cache,
         ...g,
@@ -280,7 +281,8 @@ export class StatusPage {
         disk_total: disk.total,
         disk_free: disk.free,
         load1: loadavg()[0],
-        rss: process.memoryUsage.rss(),
+        rss,
+        server_mem: JSON.stringify(serverMem),
         cpu_psi: psi.cpu,
         mem_psi: psi.mem,
         io_psi: psi.io,

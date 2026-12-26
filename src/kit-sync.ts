@@ -17,6 +17,7 @@ import { access, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTree } from './build-output.ts';
 import type { User } from './db.ts';
 import type { GithubLink } from './github-link.ts';
 import type { HostJobs } from './host-job.ts';
@@ -615,7 +616,7 @@ export class KitSync {
   }
 
   private async dropMain(x: { project: number; repo: string }) {
-    await rm(this.mainTree(x.project), { recursive: true, force: true });
+    await removeTree(this.mainTree(x.project));
     await tryGit(x.repo, ['worktree', 'prune']);
   }
 
@@ -636,8 +637,8 @@ export class KitSync {
   private async drop(sync: { project: number; repo: string }) {
     const wt = this.worktree(sync.project);
     // Gone before git's remove, which would walk an installed node_modules file by file on the event loop's thread pool.
-    await rm(wt, { recursive: true, force: true });
-    await rm(this.mainTree(sync.project), { recursive: true, force: true });
+    await removeTree(wt);
+    await removeTree(this.mainTree(sync.project));
     try {
       await git(sync.repo, ['worktree', 'prune']);
       for (const b of (await git(sync.repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/kit-sync/'])).split('\n').filter(Boolean)) await git(sync.repo, ['branch', '-q', '-D', b]);

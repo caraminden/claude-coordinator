@@ -10,8 +10,9 @@
  * old"), older than TEST_MIN_AGE_MS, and no process of ours has it open or as its working directory. The stems cover
  * Citadel's own tests and the VoiceAnalyzer, TWIReader and Peek test folders their Taskmasters left to this sweep.
  */
-import { lstat, readdir, readlink, rm } from 'node:fs/promises';
+import { lstat, readdir, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { removeTree } from './build-output.ts';
 import { thrown } from './thrown.ts';
 
 export const MIN_AGE_MS = 60 * 60_000;
@@ -123,7 +124,7 @@ export async function sweepOrphanTmp(roots: string[] = ['/tmp'], now = Date.now(
         } else if (!st.isDirectory() || now - st.mtimeMs < MIN_AGE_MS) continue;
         if (rule?.pid && alive(Number(rule.re.exec(name)![1]))) continue;
         if (cwds.some((c) => c === dir || c.startsWith(`${dir}/`))) continue;
-        await rm(dir, { recursive: true, force: true });
+        await removeTree(dir);
         removed.push(dir);
       } catch {
         // Gone, or not ours to remove: the next pass looks again.

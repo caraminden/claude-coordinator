@@ -44,6 +44,11 @@ export interface HostSample {
   supervisors?: number | null;
   tmp_used?: number | null;
   app_mem?: string | null;
+  /**
+   * What `rss` is, as JSON (#2983): the main thread's heapTotal, heapUsed, external and arrayBuffers, in bytes. What is left of rss
+   * after heapTotal and external is the worker threads' heaps and memory the allocator holds, in use or not. Null before it.
+   */
+  server_mem?: string | null;
 }
 
 export interface ReleaseRow {

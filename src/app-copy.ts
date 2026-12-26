@@ -7,9 +7,10 @@
 //   - The turn's tripwire lets it write there (TripwireConfig.copies) and nowhere else in the live data dir.
 //   - Everyone's rows come along, so each copy leaves a line in the chat naming who asked.
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAX_BYTES } from './app-snapshots.ts';
+import { removeTree } from './build-output.ts';
 import { HttpError, json, readJson, type Ctx } from './http.ts';
 import type { Store, Ticket } from './db.ts';
 import type { CopyResult } from './mcp-text.ts';
@@ -58,7 +59,7 @@ export async function runCopy({ signal, ...ask }: CopyAsk & { signal?: AbortSign
     if (r.error) throw new Error(r.error);
     return r;
   } catch (err) {
-    await rm(ask.to, { recursive: true, force: true });
+    await removeTree(ask.to);
     throw err;
   }
 }
@@ -68,7 +69,7 @@ const copiesRoot = (dataDir: string) => join(dataDir, 'run', 'app-copies');
 /** Remove half-made copies a crash left (a finished one sits in its turn's folder, which has its own sweep): those begun before `before`, so a new one is never touched. */
 export async function sweepAppCopies(dataDir: string, before = Date.now()): Promise<void> {
   const root = copiesRoot(dataDir);
-  for (const n of await readdir(root).catch(() => [] as string[])) if (Number(n.split('-')[1]) < before) await rm(join(root, n), { recursive: true, force: true });
+  for (const n of await readdir(root).catch(() => [] as string[])) if (Number(n.split('-')[1]) < before) await removeTree(join(root, n));
 }
 
 /** One copy at a time: two could each find room on the disk and together take what must stay free. */
@@ -101,7 +102,7 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
     await mkdir(join(turn, COPIES), { mode: 0o700 }).catch((err) => {
       if (err.code !== 'EEXIST') throw err;
     });
-    await rm(dir, { recursive: true, force: true });
+    await removeTree(dir);
     await rename(part, dir);
     runner.emit(ticket.id, 'note', { text: `${asker.name}'s turn took a private copy of the live data of ${c.title} (everyone's rows) to try something on; it is deleted when the turn ends.` });
     json(res, 200, { ...r, dir });
@@ -110,7 +111,7 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
     throw new HttpError(409, `No copy was made. ${thrown(err).message}`);
   } finally {
     clearInterval(watch);
-    await rm(part, { recursive: true, force: true });
+    await removeTree(part);
     copying = false;
   }
 }

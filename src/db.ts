@@ -128,6 +128,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['host_samples', 'supervisors', 'ALTER TABLE host_samples ADD COLUMN supervisors INTEGER'],
   ['host_samples', 'tmp_used', 'ALTER TABLE host_samples ADD COLUMN tmp_used INTEGER'],
   ['host_samples', 'app_mem', 'ALTER TABLE host_samples ADD COLUMN app_mem TEXT'],
+  ['host_samples', 'server_mem', 'ALTER TABLE host_samples ADD COLUMN server_mem TEXT'],
   ['tickets', 'closed_at', 'ALTER TABLE tickets ADD COLUMN closed_at INTEGER'],
   ['tickets', 'kind', "ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'ticket'"],
   ['tickets', 'number', 'ALTER TABLE tickets ADD COLUMN number INTEGER'],
@@ -409,6 +410,7 @@ export const SCHEMA_HISTORY = [
   [150, 'ship_unfixed_takes: the owner or the no each ship\'s "Not fixed" part got (#2926)'],
   [151, 'machine_joins.refused: why a used join code joined nothing, for the panel that showed it (#2943)'],
   [152, "pool_jobs.name of the flake proofs before #2961: each one's test file added, once"],
+  [153, "host_samples.server_mem: what the server's memory is, JS heap or buffers or neither (#2983)"],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

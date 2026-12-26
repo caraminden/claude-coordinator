@@ -149,7 +149,11 @@ test('judges a file: a case passing on the base is flagged; failing, not loading
   );
   const unparsed = judge(e, { status: 1, out: 'boom\nfull output: /tmp/x.log', timedOut: false, parsed: false });
   assert.deepEqual(unparsed, [{ kind: 'red', label: 't.test.ts', detail: 'failed on the base, and its output names no case (2 new or changed cases): boom' }], 'a --cmd failure is not "didn\'t run"');
-  assert.deepEqual(judge({ path: 't.test.ts', cases: [] }, run(0, 'ok 1 - old')), [{ kind: 'skipped', label: 't.test.ts', detail: 'no new or changed case found (only shared setup or helpers changed): judge it by hand' }], 'a file whose cases are all unchanged is not a finding');
+  assert.deepEqual(
+    judge({ path: 't.test.ts', cases: [] }, run(0, 'ok 1 - old')),
+    [{ kind: 'skipped', label: 't.test.ts', detail: "no new or changed case found, so this file's cases were not checked (they may come from a data file, or only shared setup or helpers changed): judge it by hand" }],
+    'a file whose cases are all unchanged is not a finding',
+  );
 });
 
 test("reads citadel-test's output, which names only failures (#1724)", () => {

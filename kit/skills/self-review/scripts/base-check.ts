@@ -234,7 +234,7 @@ export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own' | 'builtOwner'
   const { path, cases } = entry;
   if (run.timedOut) return [{ kind: 'skipped', label: path, detail: 'timed out on the base' }];
   const results = run.parsed ? parseResults(run.out, path) : [];
-  if (cases?.length === 0) return [{ kind: 'skipped', label: path, detail: 'no new or changed case found (only shared setup or helpers changed): judge it by hand' }];
+  if (cases?.length === 0) return [{ kind: 'skipped', label: path, detail: "no new or changed case found, so this file's cases were not checked (they may come from a data file, or only shared setup or helpers changed): judge it by hand" }];
   if (cases === null) {
     if (run.status === 0 && run.parsed && results.length === 0) return [{ kind: 'skipped', label: path, detail: 'ran no tests on the base' }];
     return [run.status === 0 ? { kind: 'flag', label: path, detail: 'the whole file passed on the base' } : { kind: 'red', label: path, detail: firstError(run.out) }];

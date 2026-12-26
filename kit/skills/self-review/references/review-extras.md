@@ -75,7 +75,7 @@ another (#1818). Write `$TMPDIR/review-brief.md` first. Then, in one message and
 
 1. each check that applies, as its own Bash call with `run_in_background: true`, through
    `scripts/side-check.sh <name> <command...>`. It writes `$TMPDIR/side-checks/<name>.out`, `.err`,
-   `.exit` and `.start` / `.end` (epoch seconds), so the output and exit status are kept. Don't redirect it: read `$TMPDIR/side-checks/<name>.out`, because its own stdout is one pointer line;
+   `.exit` and `.start` / `.end` (epoch seconds), so the output and exit status are kept. A check that didn't finish ends its `.out` with a `did not finish` line, which is never a clean result. Don't redirect it: read `$TMPDIR/side-checks/<name>.out`, because its own stdout is one pointer line;
 2. the reviewer Grunt (and fresh eyes), foreground as usual.
 
 When the reviewer returns, wait for each check: you get a notice when its background call exits, or

@@ -22,6 +22,7 @@ test('an empty environment gives every default', () => {
     password: '',
     sessionSecret: '',
     shipHoldsEveryMs: 60_000,
+    waitsEveryMs: 300_000,
     adminName: 'Cara',
     githubClientId: '',
     githubClientSecret: '',

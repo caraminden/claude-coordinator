@@ -131,3 +131,20 @@ test('has: an app deployed at a commit holding the ship; a folder app the ship d
   assert.equal(await has('nosuch', s.first, deployed), false);
   assert.equal(await has('plain', 'not-a-commit', deployed), false, 'git failing is not held');
 });
+
+test("undeployed: a ship whose app's deploy failed, until a deploy that went live holds its commit", async () => {
+  const s = setup();
+  s.app('a');
+  const shipped = s.commit('src/x.ts', '1');
+  const record = (to: string, outcome: string) => s.store.addContraptionDeploy({ name: 'a', from_sha: null, to_sha: to, by: '#1', started_at: 1, finished_at: 2, outcome, stages: '[]', changes: '[]' });
+  const failed = { deployed: { v: [{ name: 'a', ok: false, line: 'a rolled back' }] } };
+  assert.equal(await s.undeployed({}, shipped), false, 'no app was deployed with it');
+  assert.equal(await s.undeployed({ deployed: { v: [{ name: 'a', ok: true, line: 'healthy' }] } }, shipped), false);
+  assert.equal(await s.undeployed(failed, shipped), true, 'no deploy at all');
+  record(s.first, 'deployed');
+  record(shipped, 'rolled back');
+  assert.equal(await s.undeployed(failed, shipped), true, 'the live version is the one before it');
+  record(s.commit('src/y.ts', '2'), 'deployed');
+  record(shipped, 'failed');
+  assert.equal(await s.undeployed(failed, shipped), false, 'a later version that went live holds it');
+});

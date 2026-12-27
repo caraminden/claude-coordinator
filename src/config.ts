@@ -64,6 +64,8 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     memoryEveryMs: Number(env.CITADEL_MEMORY_EVERY_MS) || 60_000,
     /** How often the holds on high-risk ships are looked at (src/ship-hold.ts). */
     shipHoldsEveryMs: Number(env.CITADEL_SHIP_HOLDS_EVERY_MS) || 60_000,
+    /** How often what waits on work going live is looked at, behind the triggers (src/wake.ts check). */
+    waitsEveryMs: Number(env.CITADEL_WAITS_EVERY_MS) || 5 * 60_000,
 
     /** Web push's contact; unset, the stored setting or the pusher's own. */
     pushSubject: env.PUSH_SUBJECT,

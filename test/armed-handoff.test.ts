@@ -332,6 +332,38 @@ test("what is chained on a minion dismissed mid-ship isn't held, and starts by i
   assert.ok(!texts().some((x) => x.includes('dismissed without its work shipping')), 'never held');
 });
 
+/** A clone of the leader's repo, on main and without its work, as its scheme's own: this server doesn't run its code, so live there means on its main. */
+function schemeRepo(leader: Minion, name: string) {
+  const repo = join(root, name);
+  git(root, 'clone', '-q', leader.cwd, repo);
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'work'); // made here: an open leader's own commits are read from its branch's reflog
+  git(repo, 'checkout', '-q', '-b', 'main', 'origin/main');
+  git(repo, 'remote', 'remove', 'origin');
+  store.setProjectRepoDir(projectId, repo);
+  return repo;
+}
+
+// #2991: Peek Auras #1555 was armed on #1557, which shipped and stayed open for its after-ship steps. Only a ship whose
+// minion was dismissed looked at what waits on it, so #1555 started 2 h 20 min later, on something unrelated.
+test('a ship that leaves its minion open starts what is armed or chained on it, by itself and once', async () => {
+  const leader = await minion('src/other.ts');
+  const repo = schemeRepo(leader, 'open-leader-repo');
+  const m = await minion('src/a.ts');
+  await armedFor(m, { live: `#${leader.number}` }, `armed: ships when #${leader.number} is live`);
+  const made = await srv.call(`/api/projects/${projectId}/tickets`, { title: 'Next', message: 'part two', start_after: leader.number, start_when: 'live' });
+  assert.ok(made.data.id, JSON.stringify(made.data));
+  const next = () => store.listEvents(made.data.id).map((e) => String(JSON.parse(e.data).text ?? ''));
+  writeFileSync(holdShip(leader.id), '');
+  assert.equal((await leader.handOff({ stay_open: true, waiting_on: 'Cara testing' })).status, 202);
+  git(repo, 'merge', '-q', '--ff-only', leader.state().branch!);
+  rmSync(holdShip(leader.id));
+  await until('the armed one to ship and close', () => m.state().status === 'closed');
+  await until('the chained one to start', () => next().some((x) => x.includes('part two')));
+  assert.notEqual(leader.state().status, 'closed', 'it stays open for its after-ship steps');
+  assert.equal(m.texts().filter((x) => x.startsWith(`#${leader.number}'s work is live`)).length, 1, 'fired once');
+  assert.equal(next().filter((x) => x.includes('part two')).length, 1, 'started once');
+});
+
 // #2089: two more triggers. `when: "proof"` ships once the flake proof on the armed commit goes green; `when: {live}` once
 // another minion's work or a commit is live, as wake_when_live checks it. Same guards, and once only.
 const PROOF_NOTE = 'armed: ships when the proof is green';
@@ -549,4 +581,30 @@ test('Ship now on a held ship is the newest word: a message before the press doe
   const r = await srv.call(`/api/tickets/${m.id}/ship-now`, {});
   assert.equal(r.status, 200, JSON.stringify(r.data));
   await until('it ships', () => store.getTicket(m.id)!.status === 'closed');
+});
+
+test('work that goes live with nothing to say so is found by the slow check behind the triggers', async () => {
+  const own = tempRoot('slow-check-');
+  const other = await bootServer({ root: own.dir, env: { CITADEL_WAITS_EVERY_MS: '200' } });
+  try {
+    const db = new Store(join(other.data, 'coordinator.db'));
+    const project = (await other.call('/api/projects', { name: 'Slow check' })).data.id;
+    const repo = join(own.dir, 'repo');
+    mkdirSync(repo);
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    const leader = db.createTicket({ project_id: project, title: 'Leader', permission_mode: 'default', created_by: 'Cara' });
+    const cwd = join(own.dir, 'leader');
+    git(repo, 'worktree', 'add', '-q', '-b', 'ticket/leader', cwd);
+    git(cwd, 'commit', '-q', '--allow-empty', '-m', 'work');
+    db.setProjectRepoDir(project, repo);
+    db.setTicketDir(leader.id, cwd, 'ticket/leader');
+    const made = await other.call(`/api/projects/${project}/tickets`, { title: 'Next', message: 'part two', start_after: leader.number, start_when: 'live' });
+    assert.equal(db.getTicket(made.data.id)?.state, 'parked', JSON.stringify(made.data));
+    git(repo, 'merge', '-q', '--ff-only', 'ticket/leader'); // by hand: no ship, dismissal or deploy
+    await until('it to start', () => db.listEvents(made.data.id).some((e) => String(JSON.parse(e.data).text ?? '').includes('part two')));
+  } finally {
+    await other.stop();
+    await own.teardown();
+  }
 });

@@ -318,6 +318,8 @@ export class LiveWaiters {
   hold: (c: Chain, why: string) => void = () => {};
   /** Whether a minion's ship is handed off and not reported yet, whatever its scheme (Landings.hasHandoff; set by the server). */
   shipping: (ticketId: number) => boolean = () => false;
+  /** Whether the app deploy of a minion's last ship failed, with no version holding `commit` live since (shipDeploys' undeployed; set by the server). */
+  undeployed: (ticketId: number, commit: string) => Promise<boolean> = async () => false;
   /** With an outbox: start a chain row's minion, already on its lane (chainedStep, set by the server, which owns the runner). The brief's event, or null when the minion is gone. */
   sendBrief: (c: Chain, why: string, repeat: boolean) => Promise<number | null> = async () => {
     throw new Error('no runner to start chained minions');
@@ -600,7 +602,8 @@ export class LiveWaiters {
    * its scheme's main, or for a feeder its build's branch), 'unshipped' once it was dismissed with its work in neither and no ship of it under way (#2912), else 'wait'. Work
    * means commits it made (since the chain was set, if its tip was on main then), or anything at all once
    * it is dismissed: a dismissed minion that never committed counts as done. A scheme whose
-   * code this server doesn't run can't be live, so there live means merged.
+   * code this server doesn't run can't be live, so there live means merged, unless its ship's app deploy failed. A ship
+   * still running is a wait: elsewhere its work is on main before its app is deployed (#2991).
    */
   private isBuildOwner(t: { id: number; project_id: number; build: number | null }): boolean {
     return t.build != null && this.store.getSetting<number>(buildOwnerKey(t.project_id, t.build)) === t.id;
@@ -616,7 +619,7 @@ export class LiveWaiters {
     const leader = this.store.getTicket(c.after);
     if (!leader) return 'unshipped';
     const closed = leader.status === 'closed';
-    const shipping = closed && this.shipping(c.after); // before git is read: a ship that ends meanwhile is judged by the next check
+    if (this.shipping(c.after)) return 'wait'; // its end checks again
     const b = await this.tip(c.after);
     if (!b) return closed ? 'go' : 'wait'; // no repo: dismissed is all there is to wait for
     if (!closed && !(await this.committed(b.repo, b.branch, c.base ? (c.since ?? Infinity) : 0))) return 'wait';
@@ -627,9 +630,10 @@ export class LiveWaiters {
       // A build's own minion is no feeder: its work being on build/<n> says nothing about the build reaching main.
       const ref = leader.build && !this.isBuildOwner(leader) ? await buildRefOf(b.repo, leader.build) : null;
       if (ref && (await within(b.repo, ref, b.tip))) return c.when === 'merged' || !(await runs(b.repo, this.head)) ? 'go' : 'wait';
-      return closed && !shipping ? 'unshipped' : 'wait';
+      return closed ? 'unshipped' : 'wait';
     }
-    if (c.when === 'merged' || !(await runs(b.repo, this.head))) return 'go';
+    if (c.when === 'merged') return 'go';
+    if (!(await runs(b.repo, this.head))) return (await this.undeployed(c.after, landed)) ? 'wait' : 'go';
     return (await this.live({ ticket: c.ticket, commit: landed, reason: '', since: null })) ? 'go' : 'wait';
   }
 
@@ -639,7 +643,10 @@ export class LiveWaiters {
    */
   async follow(after: number, when: Chain['when']): Promise<{ state: 'go' | 'wait' | 'unshipped'; base: string | null; since: number }> {
     const b = await this.tip(after);
-    const base = b && (await this.landed(b)) ? b.tip : null;
+    // Work on main that isn't out yet (its ship runs, or its app's deploy failed) is what this waits for, not the leader's next commit.
+    const shipping = this.shipping(after);
+    const landed = b && !shipping ? await this.landed(b) : null;
+    const base = landed && !(when === 'live' && (await this.undeployed(after, landed))) ? b!.tip : null;
     const since = Math.floor(Date.now() / 1000);
     return { state: await this.chainState({ ticket: 0, after, when, message: '', from: '', base, since }), base, since };
   }

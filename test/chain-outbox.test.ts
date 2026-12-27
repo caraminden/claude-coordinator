@@ -4,7 +4,7 @@
 // table with every leader kept; Start now and Unpark take the row, so the brief goes once.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
@@ -472,4 +472,66 @@ test('a chained start dropped by anything but a stop is still sent again', async
   await s.outbox.poke({ type: 'tick' });
   assert.equal(s.r.sent.length, 2, 'sent again');
   assert.equal(rows(follower.id)[0].attempts, 1);
+});
+
+// #2991: another scheme's work counts as live once it is on its main, which is before its ship (and its app's deploy) ends.
+for (const when of ['merged', 'live'] as const) {
+  test(`${when}: a leader whose ship still runs starts nothing though its work is on main; the ship's end does, once`, async () => {
+    const s = server();
+    await s.outbox.boot();
+    let shipping = true;
+    s.waiters.shipping = () => shipping;
+    const leader = minion();
+    const early = await chain(s.waiters, leader.id, when);
+    work(leader.branch);
+    merge(leader.branch);
+    assert.equal(await s.waiters.check(), 0, 'on main, still deploying');
+    const late = await chain(s.waiters, leader.id, when); // set while it deploys: this ship is what it waits for, not the leader's next commit
+    assert.equal(await s.waiters.check(), 0);
+    shipping = false;
+    assert.deepEqual(await Promise.all([s.waiters.check(), s.waiters.check()]), [2, 2], 'two checks at once share one');
+    assert.equal(await s.waiters.check(), 0, 'and none starts it again');
+    await s.outbox.poke({ type: 'tick' });
+    assert.deepEqual(s.r.sent.map((x) => x.id).sort(), [early.id, late.id].sort());
+  });
+}
+
+test("a leader whose app's deploy failed isn't live until a deploy holds its work; merged is", async () => {
+  const s = server();
+  await s.outbox.boot();
+  let failed = true;
+  const asked: [number, string][] = [];
+  s.waiters.undeployed = async (id, commit) => (asked.push([id, commit]), failed);
+  const leader = minion();
+  const live = await chain(s.waiters, leader.id, 'live');
+  const merged = await chain(s.waiters, leader.id, 'merged');
+  const tip = work(leader.branch);
+  merge(leader.branch);
+  assert.equal(await s.waiters.check(), 1, 'the merged one');
+  assert.deepEqual(asked.at(-1), [leader.id, tip]);
+  const late = await chain(s.waiters, leader.id, 'live'); // armed after the failure: the redeploy is what it waits for
+  assert.equal(await s.waiters.check(), 0);
+  failed = false;
+  assert.equal(await s.waiters.check(), 2);
+  await s.outbox.poke({ type: 'tick' });
+  assert.deepEqual(s.r.sent.map((x) => x.id).sort(), [live.id, merged.id, late.id].sort());
+});
+
+test('a check with nothing waiting runs no git', async () => {
+  const s = server();
+  await s.outbox.boot();
+  const log = join(root, 'git-trace.log');
+  const leader = minion();
+  const spied = async () => {
+    process.env.GIT_TRACE = log;
+    try {
+      await s.waiters.check();
+    } finally {
+      delete process.env.GIT_TRACE;
+    }
+    return existsSync(log);
+  };
+  assert.equal(await spied(), false);
+  await chain(s.waiters, leader.id);
+  assert.equal(await spied(), true, 'the trace sees a real check');
 });

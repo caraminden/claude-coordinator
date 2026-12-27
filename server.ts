@@ -1457,6 +1457,7 @@ runner.outboxWaits = (t) =>
       .map((w) => ({ kind: 'runners_back', chip: '⇢ CI', what: w.reason, set_by: `minion:${id}`, since: null })),
   ]);
 waiters.shipping = (id) => landings.hasHandoff(id);
+waiters.undeployed = async (id, commit) => shipApps.undeployed(await landings.reported(id), commit);
 // Its leader was dismissed without shipping: it stays parked, and people and the Taskmaster hear once.
 waiters.hold = (c, why) => {
   const t = store.getTicket(c.ticket);
@@ -1880,7 +1881,10 @@ services.onDeploy = (view) => {
   contraptionReader
     .record(view)
     .catch((err) => console.error(`Recording ${view.name}'s deploy failed:`, err))
-    .finally(() => void releases.refresh());
+    .finally(() => void releases.refresh())
+    // Once recorded: a redeploy can be what a minion waits for, after the ship's own deploy failed (#2991).
+    .then(() => waiters.check())
+    .catch((err) => console.error(`Checking waiters after ${view.name}'s deploy failed:`, err));
   const home = store.getContraption(view.name)?.home_scheme;
   const deployer = /^#(\d+)$/.exec(view.by);
   const minion = home != null && deployer ? store.getTicketByNumber(home, Number(deployer[1])) : undefined;
@@ -2483,10 +2487,10 @@ const serverWork = serverWorkWatch(
   () => landings.handoffs(),
   (id) => {
     runner.broadcastTicket(id);
-    // A dismissed minion's ship ended: what is chained on it starts, or is held (#2912).
-    if (store.getTicket(id)?.status !== 'closed' || landings.hasHandoff(id)) return;
+    // Its ship ended, whether or not its minion stays open (#2991): what is armed or chained on it starts, or is held (#2912).
+    if (landings.hasHandoff(id)) return;
     waiters.prs.forget?.();
-    void waiters.check().catch((err) => console.error("Checking waiters after a dismissed minion's ship failed:", err));
+    void waiters.check().catch((err) => console.error('Checking waiters after a ship failed:', err));
   },
 );
 // A turn's start asks fresh: one stat on that minion's own folder, not the list.
@@ -3472,6 +3476,8 @@ if (!BOOT_CHECK && !PREVIEW) {
   wakeCutOff(app);
   // A hold starts, ends and lets its ships go here (#2848).
   every('ship holds', config.shipHoldsEveryMs, () => checkHolds(app));
+  // Behind the triggers (a ship's end, a deploy, a merge, a dismissal), for one that was missed (#2991). With nothing waiting it runs no git.
+  every('waits on live work', config.waitsEveryMs, () => waiters.check());
 }
 // Decisions (#1064): a reversal made in a repo commit reaches its Taskmaster without anyone opening the page. Off the boot's hot path, then daily.
 if (!BOOT_CHECK && !PREVIEW) {

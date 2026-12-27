@@ -33,7 +33,9 @@ const ABOUT_DECISIONS = /\bruled[\s-]*out\b|\bdecisions?\b|\bdecided\b|\bsearch_
 
 /** A sign past decisions were looked up (#2990): a line saying the search found none, or a quoted, dated one where the brief speaks of decisions. */
 function searchedDecisions(text: string): boolean {
-  const lines = text.split('\n');
+  // "searched, none" under "Already shipped on this" is about git, not decisions.
+  const shipped = section(text, 'already shipped');
+  const lines = (shipped ? text.replace(shipped, '\n') : text).split('\n');
   return lines.some((line, i) => {
     if (SHIPPED.test(line)) return false;
     const found = /\b(?:searched|search_decisions|decisions search)\b/i.test(line) && /decision/i.test(line) && /\b(?:none|nothing|no (?:hits|matches))\b/i.test(line);

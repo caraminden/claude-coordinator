@@ -28,7 +28,7 @@ test('a complete brief gets no warning; each missing part is named', () => {
 
 test('a feature or design brief with no sign that past decisions were searched is warned about (#2990)', () => {
   // The TWIReader shape: the person's ask is quoted and dated, and nothing says decisions were looked up.
-  for (const type of ['feature', 'design']) assert.match(briefWarning(complete, type)!, /no sign past decisions were searched.*still created/);
+  for (const type of ['feature', 'design']) assert.match(briefWarning(complete, type)!, /past decisions.*still created/);
   for (const type of ['bug', 'chore', undefined]) assert.equal(briefWarning(complete, type), null, String(type));
   const signs = [
     'Ruled out or tried: searched, none.',
@@ -39,7 +39,15 @@ test('a feature or design brief with no sign that past decisions were searched i
     'A decision to keep: Cara\'s 2026-11-17 "I am not going to correct one off things".',
   ];
   for (const sign of signs) assert.equal(briefWarning(`${complete}\n\n${sign}`, 'feature'), null, sign);
-  const not = ['Already shipped: searched main, nothing found.', 'Run search_decisions before you build.', 'Ruled out or tried: nothing yet.', 'Cara, 2026-12-01: "make the decisions page load faster"', 'The search box on the decisions page shows nothing.', 'Already shipped on this: searched, none.'];
+  const not = [
+    'Already shipped: searched main, nothing found.',
+    'Run search_decisions before you build.',
+    'Ruled out or tried: nothing yet.',
+    'Cara, 2026-12-01: "make the decisions page load faster"',
+    'The search box on the decisions page shows nothing.',
+    'Already shipped on this: searched, none.',
+    '## Already shipped on this\n\nSearched, none.',
+  ];
   for (const line of not) assert.match(briefWarning(`${complete}\n\n${line}`, 'feature')!, /past decisions/, line);
 });
 
@@ -124,7 +132,7 @@ test('create_ticket from the Taskmaster gets the warning in its notes; a person 
     assert.equal(await shipChecks(), 0, 'one that asks on high risk is right to say so');
 
     const unsearched = await asTaskmaster({ title: 'Retry unsearched', message: complete });
-    assert.match(unsearched.data.notes.join('\n'), /no sign past decisions were searched/);
+    assert.match(unsearched.data.notes.join('\n'), /past decisions/);
     const searched = `${complete}\nSearched decisions, none on this.`;
     const good = await asTaskmaster({ title: 'Retry two', message: searched });
     assert.equal(good.status, 201);

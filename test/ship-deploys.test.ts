@@ -145,6 +145,8 @@ test("undeployed: work whose app's deploy failed, until a version that went live
   assert.equal(await s.undeployed(s.t.id, shipped), false, 'nobody tried to deploy it: on main is all there is');
   record(s.first, 'failed');
   assert.equal(await s.undeployed(s.t.id, shipped), false, 'what failed was an older version');
+  record(null, 'failed');
+  assert.equal(await s.undeployed(s.t.id, shipped), false, 'a failure that names no version says nothing about this one');
   record(shipped, 'rolled back');
   assert.equal(await s.undeployed(s.t.id, shipped), true);
   record(s.commit('src/y.ts', '2'), 'deployed');
@@ -158,6 +160,9 @@ test("undeployed: a ship whose app's deploy never started, or whose push failed,
   const shipped = s.commit('src/x.ts', '1');
   s.ship.reported = { deployed: { v: [{ name: 'a', ok: false, line: "a's deploy couldn't start" }] } };
   assert.equal(await s.undeployed(s.t.id, shipped), true);
+  s.app('b');
+  s.store.addContraptionDeploy({ name: 'a', from_sha: null, to_sha: shipped, by: 'Cara', started_at: 1, finished_at: 2, outcome: 'deployed', stages: '[]', changes: '[]' });
+  assert.equal(await s.undeployed(s.t.id, shipped), false, "a was deployed again since, and its failure isn't b's");
   s.ship.reported = { deployed: { v: [{ name: 'a', ok: true, line: 'healthy' }] } };
   assert.equal(await s.undeployed(s.t.id, shipped), false);
   s.ship.run = { output: `land: main is now at ${shipped.slice(0, 7)} "x"\nland: main moved, but the push to origin failed: timed out\n`, code: 1 };

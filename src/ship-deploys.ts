@@ -36,18 +36,16 @@ export function shipDeploys({ store, landings, services, autoDeploy, startDeploy
   };
   /** Whether `commit`, on main, isn't out because its deploy failed: no version of one of the scheme's apps that went live holds it (#2991). An app nobody tried to deploy it to holds nothing up. */
   const undeployed = async (id: number, commit: string): Promise<boolean> => {
-    let failed: boolean | undefined; // its last ship: an app's deploy failed or never started, or main moved here and not on GitHub, where apps deploy from
     for (const name of await apps(id)) {
       const live = store.listContraptionDeploys(name, 1, 'deployed')[0]?.to_sha;
       if (live && (await has(name, commit, live))) continue;
       // The app's own record too: it outlasts the ship's folder, which the minion's next ship replaces.
       const last = store.listContraptionDeploys(name, 1)[0];
-      if (last && last.outcome !== 'deployed' && (!last.to_sha || (await has(name, commit, last.to_sha)))) return true;
-      if (failed === undefined) {
-        const [run, reported] = await Promise.all([landings.look(id), landings.reported(id)]);
-        failed = (run?.code != null && landResult(run.output, run.code).kind === 'unpushed') || ((reported.deployed?.v ?? []) as AppDeploy[]).some((d) => !d.ok);
-      }
-      if (failed) return true;
+      if (last?.to_sha && last.outcome !== 'deployed' && (await has(name, commit, last.to_sha))) return true;
+      // Its last ship: main moved here and not on GitHub, where apps deploy from, or this app's deploy failed or never started.
+      const [run, reported] = await Promise.all([landings.look(id), landings.reported(id)]);
+      if (run?.code != null && landResult(run.output, run.code).kind === 'unpushed') return true;
+      if (((reported.deployed?.v ?? []) as AppDeploy[]).some((d) => d.name === name && !d.ok)) return true;
     }
     return false;
   };

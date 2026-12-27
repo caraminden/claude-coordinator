@@ -1295,12 +1295,14 @@ test("a turn saves its own scheme's memory notes by their claude-accounts path w
         `echo x > ${m}/taskmaster/n.md`,
         `echo x > $TMPDIR/new.md && mv -f $TMPDIR/new.md "${m}/new.md"`,
         `sed -i -e '/old/d' -e '3s|a w |b e |g; $a - [New](new.md) went in' ${m}/a.md`,
+        `sed -i '/old/a\\- [New](new.md)' ${m}/MEMORY.md`,
+        `mv -v ${m}/a.md ${m}/taskmaster/`,
         `for f in a b; do echo x > ${m}/$f.md; done`,
       ])
         assert.equal(sh(command), null, command);
       for (const tool of ['Write', 'Edit']) assert.equal(file(tool, `${m}/a.md`), null, tool);
 
-      // Taking the folder, or a folder in it, and every other command on a note still ask.
+      // Taking the folder, a folder in it or a note away, and every other command on a note still ask.
       for (const command of [
         `rm -rf ${m}`,
         `rm -rf ${m}/*`,
@@ -1334,6 +1336,11 @@ test("a turn saves its own scheme's memory notes by their claude-accounts path w
         `sed -i 's/a/id/e' ${m}/a.md`,
         `sed -i -es/a/b/ ${accounts}/1/2/settings.json ${m}/a.md`,
         `cp $(cat x) ${m}/a.md`,
+        `mv ${m}/a.md $TMPDIR/`,
+        `mv ${m}/a.md /dev/null`,
+        `mv ${m}/a.md ${m}/MEMORY.md $TMPDIR/ -v`,
+        `for d in ${m} $TMPDIR; do mv ${m}/a.md $d; done`,
+        `mv $TMPDIR/*.md ${m}/`,
         `sed -i '${'a;'.repeat(200)}\\' ${m}/a.md`,
       ])
         assert.equal(sh(command)?.ask, true, command);

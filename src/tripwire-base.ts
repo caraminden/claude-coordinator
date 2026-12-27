@@ -2,7 +2,7 @@
 // It imports no local file, and neither tripwire file may import the other back: pinnedCopy in turn-launch.ts
 // follows ./ imports before it writes, so a cycle would recurse until the server fails to start.
 
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface TripwireConfig {
@@ -60,7 +60,7 @@ const NOTE_SAVERS: Record<string, RegExp> = { '': /^$/, cp: /^-[finpuv]+$/, mkdi
 const PLAIN_SED = (() => {
   const line = String.raw`(?:\d+|\$|\/(?:\\.|[^/\\\n])+\/)`;
   const part = String.raw`(?:\\.|(?!\1)[^\\\n])*\1`;
-  return new RegExp(String.raw`^\s*(?:(?:${line}(?:,${line})?\s*)?(?:d|s([/|#,@!~:])${part}${part}[gI\d]*|[aic][^\\\n]*$)\s*(?:;\s*|$))+$`);
+  return new RegExp(String.raw`^\s*(?:(?:${line}(?:,${line})?\s*)?(?:d|s([/|#,@!~:])${part}${part}[gI\d]*|[aic]\\?[^\\\n]*$)\s*(?:;\s*|$))+$`);
 })();
 /** Nothing there, or a plain file with one name: a link or a second hard link would carry a write elsewhere. */
 function plainFile(p: string): boolean {
@@ -94,8 +94,13 @@ export function savesNote(p: string, w: Word, name: string, args: Word[], at: { 
     const [own, notes] = [join(folder, '..'), folder].map((d) => lstatSync(d, { throwIfNoEntry: false }));
     if ((own && !own.isDirectory()) || (notes && !notes.isDirectory())) return false;
     if (notes && readdirSync(folder, { recursive: true, withFileTypes: true }).some((e) => !e.isDirectory() && !plainFile(join(e.parentPath, e.name)))) return false;
-    // What mv takes is a note or a file, never a folder; only its last word may be the folder it goes to.
-    return name !== 'mv' || args.slice(0, -1).every((x) => x.text.startsWith('-') || at.paths(x).every(plainFile));
+    if (name !== 'mv') return true;
+    // mv takes plain files it can see, never a folder, and a note only to another place in the folder: anywhere else deletes it.
+    const words = args.filter((x) => !x.text.startsWith('-'));
+    const to = at.paths(words.pop()!);
+    const from = words.flatMap(at.paths);
+    const inside = (x: string) => under(x, folder) || (!!notes && under(x, realpathSync(folder)));
+    return from.every((x) => !/[*?[]/.test(x) && plainFile(x)) && (to.every(inside) || !from.some(inside));
   } catch {
     return false;
   }

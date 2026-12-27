@@ -245,6 +245,19 @@ test('it goes by slots alone below the limit and without a pressure file, and th
   assert.match(r.stderr, /CPU pressure 49% .*it waits at 40%/);
 });
 
+test('CPU pressure holds no job while most cores are idle, and does on a busy box (#2988)', () => {
+  const { dir, env } = folder(1, 97);
+  const proc = `${dir}-proc`;
+  mkdirSync(proc);
+  writeFileSync(join(proc, 'cpuinfo'), 'processor\t: 0\n\n'.repeat(16));
+  const run = (load: string) => {
+    writeFileSync(join(proc, 'loadavg'), `${load} 5.00 5.00 3/2454 1\n`);
+    return spawnSync(heavy, ['true'], { env: { ...env, CITADEL_HEAVY_PROC: proc, CITADEL_HEAVY_LOAD_WAIT: '0' }, encoding: 'utf8', timeout: 10_000 });
+  };
+  assert.equal(run('6.76').stderr, 'citadel-heavy: placed on perigee, heavy slot 1\n');
+  assert.match(run('40.00').stderr, /CPU pressure 97%/);
+});
+
 test('the slots file can carry comments, digits and all', async () => {
   const { dir, env } = folder(undefined, 5);
   spawnSync(heavy, ['true'], { env });

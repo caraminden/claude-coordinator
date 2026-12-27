@@ -574,13 +574,13 @@ function citadelTiles(c, days, now) {
     tile(
       'Starved',
       host?.cpu_psi == null ? 'No reading yet' : `CPU ${host.cpu_psi}% · memory ${host.mem_psi ?? 0}%`,
-      'How long work waited for a core or for memory over the last minute; background passes pause at 50% CPU or 20% memory, or while Citadel eases off memory',
+      'How long work waited for a core or for memory over the last minute; background passes pause at 50% CPU with the cores busy, at 20% memory, or while Citadel eases off memory',
       hourLine(
         c.host.series.filter((s) => s[4] != null),
         4,
         { from, to: now, label: 'CPU pressure each hour, at its highest', rule: 50, tip: (v) => `CPU pressure ${v}% at its highest` },
       ),
-      { tone: host?.cpu_psi != null && (host.cpu_psi >= 50 || (host.mem_psi ?? 0) >= 20) ? 'warn' : null, key: 'pressure', chart: `CPU pressure %, hourly highest: ${perHour(c.host.series, 4)}; memory pressure %: ${perHour(c.host.series, 5)}` },
+      { tone: c.host.starved ? 'warn' : null, key: 'pressure', chart: `CPU pressure %, hourly highest: ${perHour(c.host.series, 4)}; memory pressure %: ${perHour(c.host.series, 5)}` },
     ),
     tile('Disk', disk === null ? 'No reading yet' : `${disk}% used`, host ? `${bytes(host.disk_free)} free of ${bytes(host.disk_total)}` : 'Read every 5 minutes', hourLine(c.host.series, 2, { from, to: now, label: 'disk used each hour, at its worst' }), {
       tone: disk !== null && disk >= 90 ? 'warn' : null,

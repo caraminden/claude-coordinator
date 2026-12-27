@@ -1033,6 +1033,32 @@ test('a deploy hands over warm, and restarts as before when the handover is off,
   assert.equal(old.restarts, 1);
 });
 
+// #2988: 97 % CPU pressure came from one capped container while about 3 of 16 cores were in use, and held a finished ship 447 s.
+test('a restart is not held by CPU pressure while most cores are idle, and is on a busy box (#2988)', { timeout: 120_000 }, async () => {
+  const run = (name: string, load: string) => {
+    const proc = join(root, `${name}-proc`);
+    mkdirSync(proc);
+    writeFileSync(join(proc, 'cpu'), 'some avg10=97.00 avg60=97.21 avg300=1.00 total=1\n');
+    writeFileSync(join(proc, 'loadavg'), `${load} 5.00 5.00 3/2454 1\n`);
+    writeFileSync(join(proc, 'cpuinfo'), 'processor\t: 0\n\n'.repeat(16));
+    return restartWith(name, (restarts, _n, c) => JSON.stringify({ ok: true, commit: restarts >= 1 ? c.target : c.good, interruptible: 0 }), {
+      DEPLOY_NOW: '',
+      DEPLOY_IDLE_POLL: '0.2',
+      DEPLOY_TEST_IDLE_RECHECK: '0',
+      DEPLOY_PRESSURE_HOLD: '1',
+      DEPLOY_TEST_PSI_CPU: join(proc, 'cpu'),
+      DEPLOY_TEST_PSI_MEMORY: join(proc, 'none'),
+      DEPLOY_TEST_PROC: proc,
+    });
+  };
+  const [idle, busy] = await Promise.all([run('idle-cores', '6.76'), run('busy-cores', '40.00')]);
+  assert.equal(idle.status, 0, idle.stderr);
+  assert.doesNotMatch(idle.stderr, /starved/);
+  assert.equal(idle.restarts, 1);
+  assert.equal(busy.status, 0, busy.stderr);
+  assert.match(busy.stderr, /the box is starved \(CPU pressure 97%\), so the restart waits/);
+});
+
 // #1417: once no turn would be cut off, a box starved by src/pressure.ts's line (CPU "some avg60" at 50 %, memory at 20 %)
 // holds the restart, at most DEPLOY_PRESSURE_HOLD s, then it goes anyway and says so in the report and the ship log. A roll
 // back, a fix's restart (<state>/urgent) and one while lands wait for a fix (<state>/bad) never wait.

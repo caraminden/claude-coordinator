@@ -175,6 +175,8 @@ export interface StatusCitadel {
     cache: [number, number, number, number][];
     latest: StatusHostSample | null;
     cores: number;
+    /** The latest reading is at a starved line (src/pressure.ts). */
+    starved: boolean;
     cpuWarn: number;
     cpuWarnMin: number;
     peak: { at: number; load1: number } | null;

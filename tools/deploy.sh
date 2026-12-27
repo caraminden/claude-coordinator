@@ -52,7 +52,7 @@ REPORT_RETRY=${DEPLOY_REPORT_RETRY:-60} # and how long to keep trying one that n
 REMOTE=${DEPLOY_REMOTE-origin} # set it empty to skip the push (dev copies)
 BACKUPS=${DEPLOY_BACKUPS:-3} # pre-deploy copies of the database to keep
 HOLD=${DEPLOY_PRESSURE_HOLD:-600} # the longest a restart waits for a starved box, then it goes anyway (#1417)
-# The starved line is src/pressure.ts's (and citadel-heavy's): "some avg60" CPU pressure at 50 %, memory at 20 %.
+# The starved line is src/pressure.ts's (and citadel-heavy's): "some avg60" CPU pressure at 50 % with the cores busy too (cores_idle), memory at 20 %.
 MAX_CPU=${CITADEL_HEAVY_MAX_PRESSURE:-50} MAX_MEM=${CITADEL_HEAVY_MAX_MEM_PRESSURE:-20}
 # Tests only (test/deploy.test.ts, test/land-deploy.test.ts, test/land-recover-fixture.ts), so their waits take tenths of a second. Only tests set these
 # (scriptEnv drops every DEPLOY_* a person exports), and the queued restart unit is never handed them.
@@ -63,6 +63,7 @@ LIVE_POLL=${DEPLOY_TEST_LIVE_POLL:-1} # seconds between a deploy's looks for liv
 IDLE_RECHECK=${DEPLOY_TEST_IDLE_RECHECK:-2} # seconds the restart waits before it asks again that no turn started (#1615)
 REPORT_PAUSE=${DEPLOY_TEST_REPORT_PAUSE:-} # set: every pause between a report's tries, in place of the 1, 2, 4 s backoff
 PSI_CPU=${DEPLOY_TEST_PSI_CPU:-/proc/pressure/cpu} PSI_MEM=${DEPLOY_TEST_PSI_MEMORY:-/proc/pressure/memory} # the box's pressure files (#1417)
+PROC=/proc; [ -z "${DEPLOY_TEST_PSI_CPU:-}" ] || PROC=${DEPLOY_TEST_PROC:-/nowhere} # cores_idle's; a made-up pressure never meets the real load
 
 say() { echo "deploy: $*" >&2; }
 git_live() { git -C "$LIVE" "$@"; }
@@ -389,6 +390,15 @@ turns() {
   if [ -n "$names" ]; then echo " ($names)"; else echo; fi
 }
 
+# Most cores are idle: load under 3/4 of them, src/pressure.ts's IDLE_LOAD (#2988: a container held to its own CPU cap reads as
+# pressure on an idle box). Fails when it can't be read. Not nproc, which counts this unit's CPU quota.
+cores_idle() {
+  local cores
+  [[ $(head -n 1 "$PROC/loadavg" 2>/dev/null) =~ ^([0-9]+)\.([0-9]{2}) ]] || return 1
+  cores=$(grep -c '^processor' "$PROC/cpuinfo" 2>/dev/null) || return 1
+  [ $((10#${BASH_REMATCH[1]}${BASH_REMATCH[2]} * 4)) -lt $((cores * 300)) ]
+}
+
 # "CPU pressure 63%" while the box is starved by src/pressure.ts's line, else nothing. No pressure file: not starved.
 starved() {
   local name f max v
@@ -396,7 +406,10 @@ starved() {
     if [ "$name" = CPU ]; then f=$PSI_CPU max=$MAX_CPU; else f=$PSI_MEM max=$MAX_MEM; fi
     [[ $(grep -m1 '^some' "$f" 2>/dev/null) =~ avg60=([0-9]+) ]] || continue
     v=$((10#${BASH_REMATCH[1]}))
-    [ "$v" -lt "$max" ] || { echo "$name pressure $v%"; return 0; }
+    [ "$v" -ge "$max" ] || continue
+    [ "$name" = memory ] || ! cores_idle || continue
+    echo "$name pressure $v%"
+    return 0
   done
 }
 

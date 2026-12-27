@@ -20,6 +20,7 @@
 // appears. Any error here lets the file run.
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpus, loadavg } from 'node:os';
 import { join } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -28,9 +29,9 @@ const env = process.env;
 env.NODE_OPTIONS = (env.NODE_OPTIONS ?? '').replace(/\s*--import=\S*test-gate\.ts/, '');
 const n = (v: string | undefined, d: number) => (v !== undefined && /^\d+$/.test(v) ? Number(v) : d);
 
-/** The places open at this CPU pressure (null: no reading, so the start). Pure, for the tests. */
-export function limitAt(pressure: number | null, start: number, min: number, max: number): number {
-  const l = pressure === null ? start : pressure >= 35 ? min : pressure >= 25 ? start - 1 : pressure < 8 ? max : pressure < 15 ? start + 2 : start;
+/** The places open at this CPU pressure (null: no reading, so the start; so is pressure while most cores are `idle`, #2988). Pure, for the tests. */
+export function limitAt(pressure: number | null, start: number, min: number, max: number, idle = false): number {
+  const l = pressure === null || (idle && pressure >= 15) ? start : pressure >= 35 ? min : pressure >= 25 ? start - 1 : pressure < 8 ? max : pressure < 15 ? start + 2 : start;
   return Math.max(min, Math.min(max, l));
 }
 
@@ -41,6 +42,12 @@ function pressure(): number | null {
   } catch {
     return null;
   }
+}
+
+/** src/pressure.ts's IDLE_LOAD rule, written out: this file is copied and run without src/. A made-up pressure never meets the real load. */
+function coresIdle(): boolean {
+  const cores = cpus().length;
+  return !env.CITADEL_HEAVY_PRESSURE && loadavg()[0] < cores * 0.75;
 }
 
 // Counts the held places, the ones above a shrunk limit too, and takes a free one when fewer than the limit are held; one lock
@@ -112,7 +119,7 @@ async function gate() {
         }
       });
       const p = pressure();
-      const limit = limitAt(p, start, min, max);
+      const limit = limitAt(p, start, min, max, coresIdle());
       const capped = now - firstWait() >= cap;
       // Past the cap it starts whatever is held, still taking a place if one is free, so the others count it.
       if ((capped || live.sort()[0] === me) && (await take(dir, places, capped ? max : limit))) return;

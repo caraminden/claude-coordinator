@@ -39,6 +39,8 @@ test('it holds between calm and starved, and with no reading', () => {
 test('starved, it shrinks by one, from what runs if fewer run, to the floor and no lower', () => {
   assert.equal(nextSize(full, starved, LATER), 9);
   assert.equal(nextSize({ ...full, used: 6 }, starved, LATER), 5);
+  assert.equal(nextSize(full, { ...starved, idle: true }, LATER), 11, 'pressure with most cores idle neither shrinks it nor stops it growing (#2988)');
+  assert.equal(nextSize(full, { ...starved, idle: true, mem: 25 }, LATER), 9, 'memory still does');
   assert.equal(nextSize({ ...full, used: 14 }, starved, LATER), 9, 'turns over the size do not raise it');
   assert.equal(nextSize({ ...full, size: L.min }, starved, LATER), L.min);
   assert.equal(nextSize(full, starved, L.shrinkSec * 1000 - 1), 10);

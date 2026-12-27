@@ -52,6 +52,7 @@ test('the limit steps with CPU pressure: the floor when busy, one less, the star
     [2, 2, 3, 3, 4, 4, 6, 6, 8, 8],
   );
   assert.equal(limitAt(null, 4, 2, 8), 4, 'no reading: the start');
+  assert.deepEqual([limitAt(97, 4, 2, 8, true), limitAt(5, 4, 2, 8, true)], [4, 8], 'pressure with most cores idle says nothing: the start (#2988)');
   assert.equal(limitAt(5, 4, 2, 5), 5, 'never past the ceiling');
   assert.equal(limitAt(40, 1, 2, 8), 2, 'never under the floor');
 });

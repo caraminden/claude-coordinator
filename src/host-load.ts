@@ -2,10 +2,10 @@
 // holds them, the line behind them, the CPU-pressure gate, and a week of waits per scheme from its history file.
 // Read-only: the slot count stays a file (X2 was left unpicked: raising it put the load near 100 on Nov 10).
 import { readFile } from 'node:fs/promises';
-import { hostTextSync, PSI_FILES } from './host-signals.ts';
+import { cores as hostCores, hostTextSync, loadavg, PSI_FILES } from './host-signals.ts';
 import { join } from 'node:path';
 import { median, type HeavyJob, type HeavyJobs } from './waits.ts';
-import { MAX_CPU_PRESSURE } from './pressure.ts';
+import { cpuStarved, MAX_CPU_PRESSURE } from './pressure.ts';
 import { longView, readLongJobs } from './long-jobs.ts';
 
 /** citadel-heavy's defaults (its header): pressure at or above 50% holds a free slot, for at most 5 minutes. */
@@ -142,6 +142,8 @@ export interface HostLoad {
   waiters: (HeavyJob & { scheme: string })[];
   pressure: number | null;
   maxPressure: number;
+  /** The pressure holds a free slot: at the line with the cores busy (#2988). */
+  starved: boolean;
   loadWaitS: number;
   week: SchemeWaits[];
   /** The same week by where the jobs ran (#2109). */
@@ -151,7 +153,8 @@ export interface HostLoad {
   now: number;
 }
 
-export async function hostLoad(dir: string, heavy: HeavyJobs, now = Date.now(), pressureFile?: string, owners?: AppOwners, longs = readLongJobs(dir)): Promise<HostLoad> {
+export async function hostLoad(dir: string, heavy: HeavyJobs, now = Date.now(), pressureFile?: string, owners?: AppOwners, longs = readLongJobs(dir), load: number | null = pressureFile ? null : loadavg()[0], cores = hostCores()): Promise<HostLoad> {
+  const pressure = readPressure(pressureFile);
   const { holders, waiters } = heavy;
   const tag = (j: HeavyJob) => ({ ...j, scheme: schemeOfWho(j.who, owners) });
   let history = '';
@@ -164,8 +167,9 @@ export async function hostLoad(dir: string, heavy: HeavyJobs, now = Date.now(), 
     slots: await slotCount(dir),
     holders: holders.map(tag),
     waiters: waiters.filter((w) => w.reason !== 'ease').map(tag) /* a nested session claude-pace holds is no heavy job */,
-    pressure: readPressure(pressureFile),
+    pressure,
     maxPressure: MAX_PRESSURE,
+    starved: cpuStarved(pressure, load, cores),
     loadWaitS: LOAD_WAIT_S,
     week: parseHistory(history, now - WEEK_MS, owners),
     places: parsePlaces(history, now - WEEK_MS),

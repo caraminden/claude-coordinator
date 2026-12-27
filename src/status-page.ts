@@ -13,7 +13,7 @@ import type { PcView } from './ci-load.ts';
 import type { DiskUse, UnitState } from './app-services.ts';
 import { pacificDay, pacificStamp } from './pacific.ts';
 import { join } from 'node:path';
-import { pressure } from './pressure.ts';
+import { cpuStarved, MAX_MEM_PRESSURE, pressure } from './pressure.ts';
 import { AnswerProbe, parseWindow, alertStep, describe, INTERIM, TARGET, SETTING_P95, SETTING_P99, type AnswerWindow } from './answer-time.ts';
 import { readLedger, ledgerSteps, cpuTable, cpuHours, CPU_GROUPS, type CpuWindow, type CpuHour } from './cpu-ledger.ts';
 import { stopEvent, type StopMark } from './sd-watchdog.ts';
@@ -670,6 +670,7 @@ export class StatusPage {
         latest: latest && { ...latest, cpu_ledger: null },
         sampledFrom: samples[0]?.at ?? null,
         cores,
+        starved: !!latest && (cpuStarved(latest.cpu_psi ?? null, latest.load1, cores) || (latest.mem_psi ?? 0) >= MAX_MEM_PRESSURE),
         cpuWarn: cores * CPU_WARN_PER_CORE,
         cpuWarnMin: CPU_WARN_MS / 60_000,
         peak: peak && { at: peak.at, load1: Math.round(peak.load1 * 10) / 10 },
@@ -813,6 +814,7 @@ export interface CitadelStatus {
     sampledFrom: number | null;
     cores: number;
     cpuWarn: number;
+    starved: boolean;
     cpuWarnMin: number;
     peak: { at: number; load1: number } | null;
     /** CPU by source (#1332): the last hour, day and week as a table, and the week by hour for the stacked chart. */

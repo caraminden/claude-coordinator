@@ -118,25 +118,29 @@ export interface Waiting extends LinePlace {
   since: number;
 }
 
+type PoolReading = Pick<PressureReading, 'cpu' | 'mem' | 'idle'>;
+/** CPU pressure over the shrink line with the cores busy (#2988). */
+const cpuPressed = (r: PoolReading, L: PoolLimits) => r.cpu !== null && r.cpu >= L.shrinkCpu && !r.idle;
+
 /** Which line made Auto shrink, for the tile. */
-function starveWhy(r: Pick<PressureReading, 'cpu' | 'mem'>, box: PoolBox, L: PoolLimits): string {
+function starveWhy(r: PoolReading, box: PoolBox, L: PoolLimits): string {
   if (box.level === 'tight') return 'memory is tight';
-  if (r.cpu !== null && r.cpu >= L.shrinkCpu) return `CPU pressure ${r.cpu}%`;
+  if (cpuPressed(r, L)) return `CPU pressure ${r.cpu}%`;
   if (r.mem !== null && r.mem >= L.shrinkMem) return `memory pressure ${r.mem}%`;
   return `${box.freeGb?.toFixed(1)} GB free`;
 }
 
 /** Whether the box is over a shrink line. Memory level `tight` shrinks whatever the lines are set to. */
-export function starvedBy(r: Pick<PressureReading, 'cpu' | 'mem'>, box: PoolBox, L: PoolLimits): boolean {
-  return box.level === 'tight' || (r.cpu !== null && r.cpu >= L.shrinkCpu) || (r.mem !== null && r.mem >= L.shrinkMem) || (box.freeGb !== null && box.freeGb < L.shrinkFreeGb);
+export function starvedBy(r: PoolReading, box: PoolBox, L: PoolLimits): boolean {
+  return box.level === 'tight' || cpuPressed(r, L) || (r.mem !== null && r.mem >= L.shrinkMem) || (box.freeGb !== null && box.freeGb < L.shrinkFreeGb);
 }
 
 /** Auto's next size. A shrink counts from what runs: a size above that would let a burst (a Resume) start on a starved box. */
-export function nextSize(s: { size: number; at: number; used: number; waiting: number }, r: Pick<PressureReading, 'cpu' | 'mem'>, box: PoolBox, L: PoolLimits, now: number): number {
+export function nextSize(s: { size: number; at: number; used: number; waiting: number }, r: PoolReading, box: PoolBox, L: PoolLimits, now: number): number {
   // A fewest or most set past the size takes effect on the next tick, whatever the box is doing.
   if (s.size > L.max || s.size < L.min) return Math.min(L.max, Math.max(L.min, s.size));
   if (starvedBy(r, box, L)) return now - s.at < L.shrinkSec * 1000 ? s.size : Math.max(L.min, Math.min(s.size, s.used) - 1);
-  const calm = r.cpu !== null && r.cpu < L.growCpu && (r.mem ?? 0) < L.growMem && box.level === 'ok';
+  const calm = r.cpu !== null && (r.cpu < L.growCpu || r.idle) && (r.mem ?? 0) < L.growMem && box.level === 'ok';
   if (!calm || !s.waiting || s.used < s.size || now - s.at < L.growSec * 1000) return s.size;
   return Math.max(s.size, Math.min(L.max, s.size + 1));
 }

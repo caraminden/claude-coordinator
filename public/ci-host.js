@@ -36,13 +36,13 @@ export function hostLoadBlock(l) {
   if (!l) return '';
   const busy = l.holders.length,
     waiting = l.waiters.length;
-  const hot = l.pressure != null && l.pressure >= l.maxPressure;
+  const hot = l.starved;
   const [tone, word] = waiting ? ['warn', `${waiting} waiting`] : hot ? ['warn', 'Box busy'] : busy ? ['info', 'Busy'] : ['ok', 'Quiet'];
-  const gate = l.pressure == null ? 'No CPU pressure reading on this host, so jobs go by slots alone.' : `A free slot still waits while CPU pressure is ${l.maxPressure}% or more, for at most ${span(l.loadWaitS)}, then the job starts anyway.`;
+  const gate = l.pressure == null ? 'No CPU pressure reading on this host, so jobs go by slots alone.' : `A free slot still waits while CPU pressure is ${l.maxPressure}% or more and the cores are busy, for at most ${span(l.loadWaitS)}, then the job starts anyway.`;
 
   const [slots] = settingsRow(
     { key: 'host-slots', icon: 'box', hue: 'running', title: 'Heavy slots', summary: [toneChip(tone, word), pips(busy, l.slots), `${busy} of ${l.slots} busy${l.pressure == null ? '' : ` · CPU ${l.pressure}%`}`] },
-    statTiles([`${busy} of ${l.slots}`, 'slots busy', 'running'], l.pressure != null && [`${l.pressure}%`, `CPU pressure (gate at ${l.maxPressure}%)`, hot ? 'waiting' : 'done'], [String(waiting), 'in line', waiting ? 'waiting' : 'done']),
+    statTiles([`${busy} of ${l.slots}`, 'slots busy', 'running'], l.pressure != null && [`${l.pressure}%`, !hot && l.pressure >= l.maxPressure ? 'CPU pressure, most cores idle' : `CPU pressure (gate at ${l.maxPressure}%)`, hot ? 'waiting' : 'done'], [String(waiting), 'in line', waiting ? 'waiting' : 'done']),
     h(
       'div',
       { class: 'hue-rows' },

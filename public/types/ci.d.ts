@@ -160,6 +160,7 @@ export interface HostLoad {
   waiters: HostHeavyJob[];
   pressure: number | null;
   maxPressure: number;
+  starved: boolean;
   loadWaitS: number;
   week: HostWeek[];
   /** The week by where each job ran: 'here', 'on:<machine>' or 'ci:<owner>/<repo>' (#2109). */

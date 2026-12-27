@@ -5,11 +5,18 @@
 // (turn starts never read this). The box's memory level (#1748, src/memory-ease.ts: free memory and reclaim, which PSI
 // misses on zram swap) counts too once the server hands it over with `useEase`: easing or tight is starved.
 //
+// CPU pressure alone isn't starved (#2988): "some" also counts tasks held back by their own cgroup's cpu.max, so one container
+// capped at 1 CPU read 97 % with 13 of 16 cores idle. The load average (the same minute; a held-back task isn't in it) must
+// also be at IDLE_LOAD of the box's cores. citadel-heavy's and deploy.sh's cores_idle and tools/test-gate.ts are the same rule
+// (test/pressure.test.ts compares them).
+//
 // Small API: `pressure.read()` (the reading), `pressure.gate(name)` (true: run this pass), `createPressure()` (tests).
-import { hostText, PSI_FILES } from './host-signals.ts';
+import { cores as hostCores, hostText, LOADAVG, PSI_FILES } from './host-signals.ts';
 
 /** CPU pressure at or above this percent is starved: tools/citadel-heavy's CITADEL_HEAVY_MAX_PRESSURE default. */
 export const MAX_CPU_PRESSURE = 50;
+/** Load under this share of the cores: most are idle, whatever the CPU pressure says. In the week to 2026-12-26 no starved reading under it used more than 8 of 16 cores (docs/adr/0065-*). */
+export const IDLE_LOAD = 0.75;
 /** Memory pressure at or above this percent is starved: CITADEL_HEAVY_MAX_MEM_PRESSURE's default (#1298). */
 export const MAX_MEM_PRESSURE = 20;
 /** A pass skipped this long in a row runs anyway, so a starved box still indexes eventually. */
@@ -21,6 +28,8 @@ export interface PressureReading {
   cpu: number | null;
   mem: number | null;
   io: number | null;
+  /** Most cores are idle, so `cpu` is tasks held to their own caps. False when the load can't be read; a machine doesn't say. */
+  idle?: boolean;
   starved: boolean;
   why: string;
 }
@@ -32,6 +41,9 @@ export interface PressureOptions {
   cpuFile?: string;
   memFile?: string;
   ioFile?: string;
+  /** Default /proc/loadavg; none when `cpuFile` is a stand-in, so a made-up pressure never meets the real box's load. */
+  loadFile?: string;
+  cores?: number;
   now?: () => number;
   log?: (line: string) => void;
   maxCpu?: number;
@@ -50,10 +62,28 @@ export async function readPsi(file: string): Promise<number | null> {
   }
 }
 
+/** Whether most of `cores` are idle at this 1-minute load; false for no reading. */
+export const coresIdle = (load: number | null, cores: number): boolean => load !== null && load < cores * IDLE_LOAD;
+
+/** The one rule for CPU: pressure at the line and the cores busy. */
+export const cpuStarved = (cpu: number | null, load: number | null, cores: number, max = MAX_CPU_PRESSURE): boolean => cpu !== null && cpu >= max && !coresIdle(load, cores);
+
+/** /proc/loadavg's 1-minute load; null when the file is missing or odd. */
+async function readLoad(file: string): Promise<number | null> {
+  try {
+    const m = (await hostText(file)).match(/^\d+\.\d+/);
+    return m ? Number(m[0]) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createPressure(opts: PressureOptions = {}) {
   const cpuFile = opts.cpuFile ?? process.env.CITADEL_PSI_CPU ?? PSI_FILES.cpu;
   const memFile = opts.memFile ?? process.env.CITADEL_PSI_MEMORY ?? PSI_FILES.memory;
   const ioFile = opts.ioFile ?? process.env.CITADEL_PSI_IO ?? PSI_FILES.io;
+  const loadFile = opts.loadFile ?? (cpuFile === PSI_FILES.cpu ? LOADAVG : '');
+  const cores = opts.cores ?? hostCores();
   const maxCpu = opts.maxCpu ?? (Number(process.env.CITADEL_HEAVY_MAX_PRESSURE) || MAX_CPU_PRESSURE);
   const maxMem = opts.maxMem ?? (Number(process.env.CITADEL_HEAVY_MAX_MEM_PRESSURE) || MAX_MEM_PRESSURE);
   const runAnywayMs = opts.runAnywayMs ?? RUN_ANYWAY_MS;
@@ -64,10 +94,10 @@ export function createPressure(opts: PressureOptions = {}) {
   const skipping = new Map<string, number>(); // pass name -> when its current run of skips began
 
   const look = async (): Promise<PressureReading> => {
-    const [cpu, mem, io] = await Promise.all([readPsi(cpuFile), readPsi(memFile), readPsi(ioFile)]);
+    const [cpu, mem, io, load] = await Promise.all([readPsi(cpuFile), readPsi(memFile), readPsi(ioFile), readLoad(loadFile)]);
     const e = ease?.();
-    const why = cpu !== null && cpu >= maxCpu ? `CPU pressure ${cpu}%` : mem !== null && mem >= maxMem ? `memory pressure ${mem}%` : e && e.level !== 'ok' ? `memory ${e.level}: ${e.why}` : '';
-    return { cpu, mem, io, starved: why !== '', why };
+    const why = cpuStarved(cpu, load, cores, maxCpu) ? `CPU pressure ${cpu}%` : mem !== null && mem >= maxMem ? `memory pressure ${mem}%` : e && e.level !== 'ok' ? `memory ${e.level}: ${e.why}` : '';
+    return { cpu, mem, io, idle: coresIdle(load, cores), starved: why !== '', why };
   };
 
   /** The current reading, at most 5 s old. */

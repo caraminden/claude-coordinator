@@ -35,7 +35,7 @@ function limitRows({ runner, store }: Pick<App, 'runner' | 'store'>, place = 0) 
   return LIMIT_INFO.filter(({ key }) => !place || key !== 'waitHold').map(({ key, label, unit, lo, hi, share }) => ({
     key,
     // Only perigee knows its load (#2988).
-    label: share === 'cpu' && !place ? `${label} (cores busy)` : label,
+    label: share === 'cpu' && !place ? `${label} (counts if cores are busy)` : label,
     unit,
     lo,
     hi,

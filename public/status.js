@@ -574,7 +574,7 @@ function citadelTiles(c, days, now) {
     tile(
       'Starved',
       host?.cpu_psi == null ? 'No reading yet' : `CPU ${host.cpu_psi}% · memory ${host.mem_psi ?? 0}%`,
-      'Share of the last minute work waited. Background work pauses at 50% CPU (cores busy) or 20% memory',
+      'Share of the last minute work waited. Pauses at 50% CPU (cores busy) or 20% memory',
       hourLine(
         c.host.series.filter((s) => s[4] != null),
         4,

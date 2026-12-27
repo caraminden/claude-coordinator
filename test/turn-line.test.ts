@@ -1089,7 +1089,7 @@ test('the Workers tile reads the limits with the last 7 days beside each line, a
   const tile = await workers('GET');
   const row = (key: string) => tile.limits.find((l: { key: string }) => l.key === key);
   assert.deepEqual([row('shrinkCpu').value, row('shrinkCpu').default, row('shrinkCpu').share], [50, 50, 50], '5 of 10 at 50% or more');
-  assert.equal(row('shrinkCpu').label, 'Shrink at CPU pressure (cores busy)');
+  assert.equal(row('shrinkCpu').label, 'Shrink at CPU pressure (counts if cores are busy)');
   assert.deepEqual(store.hostCrossings(now - 3_600_000, [50], [], [], 100).cpu, [0], 'pressure while cores are free crosses nothing (#2988)');
   assert.equal(row('shrinkMem').share, 10);
   assert.equal(row('shrinkFreeGb').share, 20);

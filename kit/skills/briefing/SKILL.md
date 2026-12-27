@@ -196,7 +196,7 @@ Done when
 
 Already shipped on this: nothing found (git log main --grep=usage, main 4c6376dac, 2026-11-19).
 Leave alone: the per-person Costs page.
-Ruled out: a per-person toggle (Cara, same message: "no toggle"). Tried: nothing yet.
+Ruled out: a per-person toggle (Cara, same message: "no toggle"). Tried: nothing yet; searched decisions, none.
 Read first: src/costs.ts (the totals), public/topbar.js (the bar), test/costs.test.ts.
 Model: Sonnet 5.6 medium: known-shape change, one query and one label (table: small feature).
 Expected cost: ~$4 (one small feature's worth).

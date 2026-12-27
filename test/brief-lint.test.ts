@@ -39,7 +39,7 @@ test('a feature or design brief with no sign that past decisions were searched i
     'A decision to keep: Cara\'s 2026-11-17 "I am not going to correct one off things".',
   ];
   for (const sign of signs) assert.equal(briefWarning(`${complete}\n\n${sign}`, 'feature'), null, sign);
-  const not = ['Already shipped: searched main, nothing found.', 'Run search_decisions before you build.', 'Ruled out or tried: nothing yet.'];
+  const not = ['Already shipped: searched main, nothing found.', 'Run search_decisions before you build.', 'Ruled out or tried: nothing yet.', 'Cara, 2026-12-01: "make the decisions page load faster"', 'The search box on the decisions page shows nothing.', 'Already shipped on this: searched, none.'];
   for (const line of not) assert.match(briefWarning(`${complete}\n\n${line}`, 'feature')!, /past decisions/, line);
 });
 

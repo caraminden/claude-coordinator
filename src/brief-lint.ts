@@ -1,9 +1,11 @@
 // The check on a new minion's brief (#1108, citadel:briefing): it warns, never refuses, when the brief
-// an agent wrote has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone".
+// an agent wrote has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone",
+// or, for a feature or design, shows no search of past decisions.
 import { readFile, realpath, stat } from 'node:fs/promises';
 
 /** A person's words in quotes: three or more words between "…" or “…”, or a `>` quote line. */
 const QUOTE = /"[^"\n]*\S\s+\S+\s+\S[^"\n]*"|“[^”\n]*\S\s+\S+\s+\S[^”\n]*”|^\s*>\s*\S/m;
+const QUOTED = /"[^"\n]*"|“[^”\n]*”|^\s*>.*$/gm;
 const DONE_WHEN = /\bdone[\s-]*when\b/i;
 const SHIPPED = /\balready[\s-]*shipped\b/i;
 const LEAVE_ALONE = /\bleave[\s-]*alone\b/i;
@@ -33,11 +35,16 @@ const ABOUT_DECISIONS = /\bruled[\s-]*out\b|\bdecisions?\b|\bdecided\b|\bsearch_
 function searchedDecisions(text: string): boolean {
   const lines = text.split('\n');
   return lines.some((line, i) => {
-    if (/\bsearched,? none\b/i.test(line) || (/search/i.test(line) && /decision/i.test(line) && /\b(?:none|nothing)\b/i.test(line))) return true;
-    if (!ABOUT_DECISIONS.test(line)) return false;
-    // A heading's whole section, else the lines up to a blank one: the person's quoted ask elsewhere doesn't count.
+    if (SHIPPED.test(line)) return false;
+    const found = /\b(?:searched|search_decisions|decisions search)\b/i.test(line) && /decision/i.test(line) && /\b(?:none|nothing|no (?:hits|matches))\b/i.test(line);
+    if (found || /\bsearched,? none\b/i.test(line)) return true;
+    // A person's ask that is about some decisions page isn't the brief speaking of decisions.
+    if (!ABOUT_DECISIONS.test(line.replace(QUOTED, ''))) return false;
+    // A heading's whole section, else the lines up to a blank one (a label's list may start after one).
+    let from = i + 1;
+    if (/^#|:\**\s*$/.test(line)) while (lines[from]?.trim() === '') from++;
     const ends = /^#/.test(line) ? /^#+\s/ : /^\s*$|^#+\s/;
-    const end = lines.findIndex((l, j) => j > i && ends.test(l));
+    const end = lines.findIndex((l, j) => j >= from && ends.test(l));
     const part = lines.slice(i, end < 0 ? undefined : end).join('\n');
     return QUOTE.test(part) && DATE.test(part);
   });
@@ -66,7 +73,6 @@ const ASKING_KIND =
   /\bsaved data\b|\bdelet|\bmigrat|\boverwrit|\bpipeline\b|\bland\.sh\b|\btools\/land|\bdeploy|\brestart|\bship (?:script|code|path)|\bsign-?in\b|\blog-?ins?\b|\bauth\b|\bwho (?:sees|can see)\b|\b(?:access|boot-check)\.ts\b|\bturnPerson\b|\bscheme-setup\b|\btripwire|\bguards?\b|\bsafety check|\brisk_kind\W+(?:data|ship|signin|access|guards)\b/i;
 /** A person asking to see it before it ships, in their quoted words. */
 const WISH = /\b(?:see|look|try|show|ask|check|preview|review)\b.*\b(?:first|before)\b|\bbefore\b.*\b(?:ships?|shipping|live)\b/i;
-const QUOTED = /"[^"\n]*"|“[^”\n]*”|^\s*>.*$/gm;
 
 /**
  * For a scheme whose high-risk changes ship by themselves (go_from `auto`, #2848): a brief that tells the minion to stop

@@ -2,8 +2,8 @@
 // medium lands go live on the smoke check alone (the kit's land.sh, LAND_FAST), and this runs the full check and CI
 // on main behind them: `tools/land.sh --verify` in a worktree of its own, outside the deploy lock, one run per
 // scheme, always on main's newest head (Cara, 2026-11-18: "One run, newest main"). A red that covers several lands
-// is pinned on its culprit by verifying the range's commits oldest first, the head last, even when it is the only one: a
-// test that passes when run again on the commit about to be blamed is a flake, and names nobody (#2993). The culprit's minion is
+// is pinned on its culprit by verifying the range's commits oldest first, the head last, even when it is the only one, so
+// an id has failed twice before anyone is named, and one that passes when the head is run again is a flake (#2993). The culprit's minion is
 // reopened with the failure ("Reopen that minion"); after 30 minutes unfixed, the scheme's Taskmaster gets it. Each failing id is kept
 // in the scheme's known-red ledger until it passes on main: later lands and runs that fail only on those ids blame
 // nobody, and land.sh lets them through (LAND_KNOWN_RED).
@@ -454,8 +454,10 @@ export class FastMode {
       s.verified = pin.head;
       if (pin.ids.length) {
         console.log(`Fast mode for scheme ${projectId}: ${pin.ids.join(', ')} failed behind ${pin.head.slice(0, 12)} and passed when run again, so nobody is blamed.`);
-        // shortcut: only test files are counted (parseFlakes); a workflow, a cargo test or an unnamed failure has the line above alone.
-        this.d.flakes?.(projectId, pin.head, [...pin.ids.map((id) => `land: flake: ${id.split(':')[0]} · behind fast ships`), ...pin.ids, pin.output ?? ''].join('\n'));
+        // shortcut: only *.test.ts files are counted (parseFlakes' FILE); any other id has the line above alone. Widen it for a fast scheme on another runner.
+        // The first run's own flake lines go: they were counted as it ended.
+        const output = (pin.output ?? '').replace(/^(land: flake:|run-tests:).*$/gm, '');
+        this.d.flakes?.(projectId, pin.head, [...pin.ids.map((id) => `land: flake: ${id.split(':')[0]} · behind fast ships`), ...pin.ids, output].join('\n'));
       }
       return;
     }

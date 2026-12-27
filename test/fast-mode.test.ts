@@ -569,7 +569,7 @@ test('one ship: red once and green when run again names nobody, is counted as a 
   const c2 = w.commit('#33: two');
   w.fm.landed(PEEK, 7, c2);
   await w.tick();
-  await w.finish(`✖ look-now wakes nothing\n${red('test/x.test.ts::wakes: nothing')}`);
+  await w.finish(`run-tests: test/slow.test.ts: failed in the full run, passed alone\n${red('test/x.test.ts::wakes: nothing')}`);
   assert.equal(w.told.length, 0, 'nobody is named on one red');
   assert.equal(w.runs.length, 3);
   assert.equal(w.runs[2].sha, c2, 'run again on the same commit');
@@ -580,9 +580,13 @@ test('one ship: red once and green when run again names nobody, is counted as a 
   assert.equal(w.fm.knownRed(PEEK), '');
   assert.deepEqual(
     w.flaked().map((f) => [f.sha, f.file]),
-    [[c2, 'test/x.test.ts']],
+    [
+      [c2, 'test/slow.test.ts'],
+      [c2, 'test/x.test.ts'],
+    ],
+    "x is counted, and the red run's own flake only once",
   );
-  assert.match(w.flaked()[0].detail, /wakes: nothing/, 'with the test that failed');
+  assert.match(w.flaked()[1].detail, /wakes: nothing/, 'with the test that failed');
   await w.tick();
   assert.equal(w.runs.length, 3, 'the head has its verdict');
 });

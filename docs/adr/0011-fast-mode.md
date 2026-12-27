@@ -24,11 +24,12 @@ build, rollback first").
   go on to the next, the head last. Meanwhile they count as known reds ("Citadel is finding
   whose land broke it"), and their 30 minutes start when the red was seen. Over 8 commits, or on the first run after
   fast mode goes on (main may have been red already), the Taskmaster gets it.
-- **Nobody is named on one red** (#2993, 2026-12-26; Peek Auras #1569: "run the failing test again on it before naming
-  anyone, and call it a flake if it passes"): the head is run again on just the failing ids too, even when it is the only
-  ship. An id that passes there is a flake: it blames nobody, leaves the known reds, and its test file is counted with the
-  other flakes. No verdict twice goes to the Taskmaster. For a CI id the run again is on a copy of the commit (same
-  files), as `--verify` takes a red CI run already on the commit for its answer. A real red is named one run later.
+- **An id fails twice before anyone is named** (#2993, 2026-12-26; Peek Auras #1569: "run the failing test again on it
+  before naming anyone, and call it a flake if it passes"): once on the head and once on the commit blamed. The head
+  is run again on just the failing ids too, even when it is the only ship. An id that passes there is a flake: it
+  blames nobody, leaves the known reds, and its file is counted with the other flakes when it is a `*.test.ts`. No
+  verdict twice goes to the Taskmaster. For a CI id the run again is on a copy of the commit (same files), as
+  `--verify` takes a red CI run already on the commit for its answer. A real red is named one run later.
 - **Who fixes a red** (Cara, 2026-11-19: "Reopen that minion"): the culprit commit's minion is the landing that put it on
   main, or the nearest landing after it on main. Failing that, it's the `#N` in the commit's subject. That minion is
   woken with the failing ids and the output's tail. If it isn't fixed in 30 minutes, the Taskmaster is told, once.

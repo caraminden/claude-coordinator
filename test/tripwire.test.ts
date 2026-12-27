@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { Approvals } from '../src/approvals.ts';
+import { memoryDir } from '../src/memory-files.ts';
 import { envBelow, tripwire, tripwireResult, type TripwireConfig } from '../src/tripwire.ts';
 import type { Save } from '../src/tripwire-git.ts';
 import { tripwireHooks } from '../src/turn-launch.ts';
@@ -1256,6 +1257,96 @@ test('git: a checkout in a folder that is not there yet is told to make it in it
       assert.match(why, /doesn't exist yet.* in its own call first/, command);
       assert.doesNotMatch(why, /busy disk/, command);
     }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});
+
+test("a turn saves its own scheme's memory notes by their claude-accounts path with no card; everything around them keeps its verdict (#2989)", () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'tripwire-2989-')));
+  const c = { ...cfg, home: join(tmp, 'home/me'), claudeConfig: join(tmp, 'home/me/.claude'), data: join(tmp, 'data') };
+  const own = { ...c, env: { ...c.env, TMPDIR: join(c.data, 'projects/2/tmp/9') } };
+  const cwd = join(c.data, 'projects/2/tickets/9');
+  const accounts = join(c.data, 'claude-accounts');
+  const sh = (command: string, project = 2) => verdict(command, cwd, { ...own, project });
+  const file = (tool_name: string, file_path: string) => tripwire({ tool_name, tool_input: { file_path }, cwd }, { ...own, ask: true });
+  const notes = (account: string, project: number) => memoryDir(join(accounts, account), join(c.data, `projects/${project}/repo`));
+  try {
+    // As on perigee: account 2 has its own projects folder, account 3's is a link to the one at home.
+    mkdirSync(join(accounts, '1/3'), { recursive: true });
+    mkdirSync(join(c.home, '.claude/projects'), { recursive: true });
+    symlinkSync(join(c.home, '.claude/projects'), join(accounts, '1/3/projects'));
+    for (const account of ['1/2', '1/3']) for (const project of [2, 3]) mkdirSync(join(notes(account, project), 'taskmaster'), { recursive: true });
+    for (const account of ['1/2', '1/3']) writeFileSync(join(notes(account, 2), 'a.md'), 'x');
+
+    for (const m of [notes('1/2', 2), notes('1/3', 2)]) {
+      for (const command of [
+        `echo x > ${m}/new.md`,
+        `cat >> ${m}/MEMORY.md <<'E'\n- x\nE`,
+        `M=${m}; printf x >> "$M/MEMORY.md" && sed -i 's/a/b/' $M/a.md`,
+        `cd ${m} && echo x > new.md`,
+        `echo x | tee -a ${m}/a.md`,
+        `cp $TMPDIR/n.md ${m}/n.md`,
+        `cp $TMPDIR/n.md ${m}/`,
+        `mv $TMPDIR/n.md ${m}/n.md`,
+        `mv $TMPDIR/n.md ${m}/`,
+        `mv ${m}/a.md ${m}/b.md`,
+        `mkdir -p ${m} && touch ${m}/n.md`,
+        `echo x > ${m}/taskmaster/n.md`,
+      ])
+        assert.equal(sh(command), null, command);
+      for (const tool of ['Write', 'Edit']) assert.equal(file(tool, `${m}/a.md`), null, tool);
+
+      // Taking the folder, or a folder in it, and every other command on a note still ask.
+      for (const command of [
+        `rm -rf ${m}`,
+        `rm -rf ${m}/*`,
+        `rm ${m}/a.md`,
+        `mv ${m} $TMPDIR/`,
+        `mv ${m} $TMPDIR/x -v`,
+        `mv -t $TMPDIR ${m}`,
+        `mv --target-directory=$TMPDIR ${m}`,
+        `mv {${m},$TMPDIR/x}`,
+        `mv ${m}/taskmaster $TMPDIR/`,
+        `find ${m} -delete`,
+        `ln -s ${accounts}/1/2/settings.json ${m}/l.md`,
+        `truncate -s0 ${m}/a.md`,
+        `sed -i s/a/b/ ${m}/*.md`,
+      ])
+        assert.equal(sh(command)?.ask, true, command);
+      // Another scheme's notes, and another scheme's turn on these.
+      assert.equal(sh(`echo x > ${m}/new.md`, 3)?.ask, true);
+      assert.equal(sh(`git -C ${m} commit -m x`)?.ask, false);
+    }
+    const m = notes('1/2', 2);
+    const outside = [
+      notes('1/2', 3) + '/a.md',
+      notes('1/3', 3) + '/a.md',
+      `${m}/../s.jsonl`,
+      `${m}/../../${basename(dirname(notes('1/2', 3)))}/memory/a.md`,
+      `${dirname(m)}/s.jsonl`,
+      `${dirname(m)}/memory-x/a.md`,
+      `${accounts}/1/2/settings.json`,
+      `${accounts}/1/projects/${basename(dirname(m))}/memory/a.md`,
+      `${accounts}/*/*/projects/${basename(dirname(m))}/memory/a.md`,
+    ];
+    // Links out of the folder: to a file, to nothing yet, to a folder, and `..` past one, which the kernel resolves where the link leads.
+    mkdirSync(join(accounts, '1/2/session-env/deep'), { recursive: true });
+    writeFileSync(join(accounts, '1/2/settings.json'), '{}');
+    symlinkSync(join(accounts, '1/2/settings.json'), join(m, 'link.md'));
+    symlinkSync(join(accounts, '1/2/not-yet'), join(m, 'dangling.md'));
+    symlinkSync(join(accounts, '1/2/session-env/deep'), join(m, 'dir'));
+    outside.push(`${m}/link.md`, `${m}/dangling.md`, `${m}/dir/x`, `${m}/dir/../x`);
+    for (const p of outside) {
+      for (const command of [`echo x > ${p}`, `P=${p}; echo x >> $P`, `sed -i s/a/b/ ${p}`, `cp $TMPDIR/n ${p}`, `mv $TMPDIR/n ${p}`]) assert.equal(sh(command)?.ask, true, command);
+      assert.equal(file('Write', p)?.ask, false, p);
+    }
+    assert.equal(sh(`cd ${m}/dir && echo x > ../x`)?.ask, true);
+    // The folder itself a link to another scheme's.
+    symlinkSync(dirname(notes('1/2', 3)), dirname(notes('1/2', 4)));
+    assert.equal(sh(`echo x > ${notes('1/2', 4)}/a.md`, 4)?.ask, true);
+    assert.equal(sh(`echo x > ${accounts}/1/2/.credentials.json`)?.ask, false);
+    assert.equal(sh(`cp ${m}/a.md ${c.data}/state.db`)?.ask, false);
   } finally {
     rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
   }

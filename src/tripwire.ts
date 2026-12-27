@@ -26,7 +26,7 @@
 //
 // Run as a hook: node tripwire.ts '<config json>' < hook input; exits 2 with the reason on stderr, or
 // prints a PreToolUse "ask" decision for the approval card.
-import { existsSync, globSync, opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, globSync, lstatSync, opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hard, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
@@ -75,6 +75,27 @@ function strayScratch(p: string, cfg: TripwireConfig): string {
   const [id, ...rest] = p.slice(join(cfg.data, 'tmp').length + 1).split('/');
   const right = own && (id === basename(own) ? join(own, ...rest.filter((x) => x !== '…')) : own);
   return `${join(cfg.data, 'tmp')} is in the live data dir, not a scratch folder: the path is missing its projects/${cfg.project} part.${right ? ` Yours is ${right} (your TMPDIR is ${own}). Run it again with that path.` : ' Use "$TMPDIR/…".'}`;
+}
+
+/** Commands that save a note; `''` is a redirect or a file tool. rm, ln, find and the rest keep writeReason's verdict. */
+const NOTE_SAVERS = new Set(['', 'cp', 'mkdir', 'mv', 'sed', 'tee', 'touch']);
+/**
+ * Whether this write to `p` (from the word `w`), which writeReason refuses, saves one of the scheme's own memory notes by an extra account's path (#2989).
+ * Only the account's `projects` folder may be a link: one below it, a glob or a `..` could lead out. mv may put things in a folder, not take one away.
+ */
+function savesNote(p: string, w: Word, name: string, args: Word[], st: State, cfg: TripwireConfig): boolean {
+  const accounts = join(cfg.data, 'claude-accounts');
+  const [uid, n, projects, slug, memory, ...rest] = under(p, accounts) ? p.slice(accounts.length + 1).split('/') : [];
+  // The folder name is projectSlug's (src/sessions.ts), which the pinned copy doesn't carry.
+  if (!NOTE_SAVERS.has(name) || projects !== 'projects' || memory !== 'memory' || slug !== join(cfg.data, 'projects', String(cfg.project), 'repo').replace(/[^a-zA-Z0-9]/g, '-')) return false;
+  if ([p, ...expand(w, st, cfg).map((x) => x.text)].some((t) => /[*?[{]|(^|[/=])\.\.(\/|$)/.test(t))) return false;
+  try {
+    const found = [slug, memory, ...rest].map((_, k, parts) => lstatSync(join(accounts, uid, n, projects, ...parts.slice(0, k + 1)), { throwIfNoEntry: false }));
+    const into = w === args.at(-1) && !args.some((x) => /^(-[a-zA-Z]*t|--t)/.test(x.text));
+    return !found.some((f) => f?.isSymbolicLink()) && (name !== 'mv' || into || !found.at(-1)?.isDirectory());
+  } catch {
+    return false;
+  }
 }
 
 /** Why reading this absolute path is blocked, or null. */
@@ -1361,7 +1382,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
       const read = readReason(p, cfg);
       if (read) return hard(`The redirect to ${p} is blocked. ${read}`);
       const why = r.op === '<' ? null : writeReason(p, cfg);
-      if (why) return { reason: `The redirect to ${p} is blocked. ${why}`, ask: askable(p, '', cfg) };
+      if (why && !savesNote(p, r.target, '', [], st, cfg)) return { reason: `The redirect to ${p} is blocked. ${why}`, ask: askable(p, '', cfg) };
     }
   }
   const words = seg.words;
@@ -1633,7 +1654,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
     }
     for (const p of pathsOf(w, st, cfg)) {
       const why = writeReason(p, cfg);
-      if (why) return { reason: `\`${name}\` would change ${p}. ${why}`, ask: askable(p, name === 'sqlite3' && !sqlShown(args) ? '' : name, cfg) };
+      if (why && !savesNote(p, w, name, args, st, cfg)) return { reason: `\`${name}\` would change ${p}. ${why}`, ask: askable(p, name === 'sqlite3' && !sqlShown(args) ? '' : name, cfg) };
       if ((REMOVERS.has(name) || name === 'find') && containsProtected(p, cfg)) return hard(`\`${name}\` on ${p} would take protected folders with it (the live checkout, data, config or keys). Name the exact path you mean.`);
       if ((REMOVERS.has(name) || name === 'find') && schemeFolder(p, cfg)) return hard(`\`${name}\` on ${p} would take a whole part of your scheme's folder with it (its main checkout, every minion's worktree, the shared folder or every TMPDIR). Name the exact path you mean, one level further down.`);
       if ((REMOVERS.has(name) || name === 'find') && hostFolder(p)) return hard(`\`${name}\` on ${p} would take a whole folder of its owner's PC with it, and Citadel can't roll those back. Name the exact files you mean inside it.`);
@@ -1935,7 +1956,8 @@ export function tripwire(input: HookCall | null, cfg: TripwireConfig, saves?: Sa
   const file = ti.file_path ?? ti.notebook_path ?? ti.path ?? (tool === 'Glob' && /^[/~]/.test(String(ti.pattern)) ? String(ti.pattern).replace(/\/[^/]*[*?[{].*$/, '') || '/' : undefined);
   if (typeof file !== 'string' || !file) return null;
   const st = { cwd, vars: new Set<string>(), values: new Map<string, string[]>() };
-  const all = pathsOf({ text: file, unknown: false }, st, cfg);
+  const word = { text: file, unknown: false };
+  const all = pathsOf(word, st, cfg);
   const p = all[0];
   if (!p) return null;
   // Where it really is counts too (#2609): a Gemini turn's HOME links its folders to the person's.
@@ -1948,7 +1970,7 @@ export function tripwire(input: HookCall | null, cfg: TripwireConfig, saves?: Sa
   if (env) return hard(`Grep of ${p} could print .env files (${env}). ${ENV_FILE_WHY} Give it a \`glob\` such as "*.ts", or use grep with \`--exclude='.env*'\`.`);
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     const why = writeReason(p, cfg);
-    if (why) return hard(`${tool} of ${p} is blocked. ${why}`);
+    if (why && !savesNote(p, word, '', [], st, cfg)) return hard(`${tool} of ${p} is blocked. ${why}`);
   }
   return null;
 }

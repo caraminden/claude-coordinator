@@ -117,7 +117,7 @@ export function minionHits(app: App, hits: MemoryHit[]): (MemoryHit & { owner: s
 
 // A new minion, from a person (`caller` null) or a Taskmaster (`caller` its ticket). `picked` (#2050): a person's pick on
 // minion `caller`'s card: the agent's checks run, but the minion is the picker's (`session`) and runs on their login. `cabal` (#2091): cabal_start's row and the dollars its forming card approved (no start card up to them).
-export async function createMinion(app: App, project: Project, body: Awaited<ReturnType<typeof readJson>>, session: Session, caller: Ticket | null, picked = false, cabal?: { row: number; usd: number | null }): Promise<TicketView & { notes: string[] }> {
+export async function createMinion(app: App, project: Project, body: Awaited<ReturnType<typeof readJson>>, session: Session, caller: Ticket | null, picked = false, cabal?: { row: number; usd: number | null }): Promise<TicketView & { notes: string[]; warnings: string[] }> {
   if (app.preview) throw new HttpError(403, "A preview can't start minions");
   const { store, runner, waiters } = app;
   // Every new minion gets a git worktree in the scheme's real repo.
@@ -313,6 +313,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
     notes.push("Plots get a branch by default: a Plot goes without one only when the scheme's Builds setting is off, or all its members are in other schemes (they ship to their own main). Otherwise make it with build and build_owner: true, as the Taskmaster prompt says. It was still created.");
   const where = whereLine(app, { id, project_id: project.id });
   if (where) notes.push(where);
+  const from = notes.length; // the brief's warnings are the notes from here on
   // A brief an agent wrote (the Taskmaster's) is checked for its person's words and done-when (#1108); a person's own typed ask is already their words.
   if (caller) {
     const warning = briefWarning(briefText, planned.type?.[0]);
@@ -327,5 +328,5 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   }
   // The Taskmaster's create_ticket checks for look-alikes before it creates (#488); startChecks covers the rest.
   void startChecks(app, project.id, id, session.name, caller, `${title}\n${message}`);
-  return { ...ticketView(app, id), notes };
+  return { ...ticketView(app, id), notes, warnings: notes.slice(from) };
 }

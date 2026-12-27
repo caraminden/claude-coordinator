@@ -147,6 +147,7 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
   const project = store.getProject(owner.project_id)!;
   const started: string[] = [];
   const refused: string[] = [];
+  const warned: string[] = []; // for the Taskmaster: nobody reads a pick's create reply (#2994)
   for (const s of starts) {
     if (starting.has(s.handoff)) {
       refused.push(`${s.title}: another pick is starting ${s.handoff} right now`);
@@ -184,6 +185,7 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
         true,
       );
       if (t.number != null) number.set(s.handoff, t.number);
+      if (t.warnings.length) warned.push(`\n#${t.number} brief warnings: ${t.warnings.join(' ')}`);
       const waits = store.getSetting(startHoldKey(t.id)) ? `, waiting for its start card (its brief expects over ${money(START_CARD_USD)})` : t.state === 'parked' ? `, sealed until #${after}'s work is in` : '';
       started.push(`#${t.number} ${t.title} (${t.model ?? ''} ${t.effort ?? ''}, from ${s.handoff}${waits})`.replace(/\( +/, '('));
     } catch (err) {
@@ -195,7 +197,7 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
   const lines = [...(started.length ? [`Citadel started ${started.join('; ')}, as ${session.name}'s.`] : []), ...(refused.length ? [`Not started: ${refused.join('; ')}.`] : [])];
   if (started.length) {
     app.runner.emit(owner.id, 'note', { text: lines[0] });
-    await tellTaskmaster(app, owner, `(for your tracking; nothing to do) ${session.name} picked on #${owner.number}'s card, and ${lines.join(' ')}`, false, false, 'fyi', true); // notice: a reply the minion owes another Taskmaster keeps its way back
+    await tellTaskmaster(app, owner, `(for your tracking${warned.length ? '' : '; nothing to do'}) ${session.name} picked on #${owner.number}'s card, and ${lines.join(' ')}${warned.join('')}`, false, false, 'fyi', true); // notice: a reply the minion owes another Taskmaster keeps its way back
   }
   // Held only when the pick was all starts and all of them went: anything else is the owner's to act on.
   const held = !refused.length && picks.every((o) => o?.start);

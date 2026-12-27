@@ -109,6 +109,10 @@ test("a plain pick of a start option starts that minion as the picker's; a typed
         (await held(tm.id)).some((m) => m.text.includes(`#${a.number} Do a`)),
         "the Taskmaster's held mail names what started",
       );
+      // Each new minion's brief warnings ride in that line (#2994): handoff a has no "Leave alone". Read whole from the
+      // chat: the held list clips it.
+      const fyi = ((await s.call(`/api/tickets/${tm.id}/events?after=0`)).data as Ev[]).find((e) => e.kind === 'user_message' && e.data.includes('picked on #'))!;
+      assert.match(JSON.parse(fyi.data).text, new RegExp(`\\n#${a.number} brief warnings: .*Leave alone.*\\n#${b.number} brief warnings: `));
 
       // The same handoff again, on a new card: refused, and the owner is woken with why.
       const again = await posted([opt('a', {}, true), none]);

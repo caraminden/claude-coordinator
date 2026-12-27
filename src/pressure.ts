@@ -15,7 +15,7 @@ import { cores as hostCores, hostText, LOADAVG, PSI_FILES } from './host-signals
 
 /** CPU pressure at or above this percent is starved: tools/citadel-heavy's CITADEL_HEAVY_MAX_PRESSURE default. */
 export const MAX_CPU_PRESSURE = 50;
-/** Load under this share of the cores: most are idle, whatever the CPU pressure says. In the week to 2026-12-26 no starved reading under it used more than 8 of 16 cores (docs/adr/0065-*). */
+/** Load under this share of the cores: cores are free, whatever the CPU pressure says. In the week to 2026-12-26 no starved reading under it used more than 8 of 16 cores (docs/adr/0065-*). */
 export const IDLE_LOAD = 0.75;
 /** Memory pressure at or above this percent is starved: CITADEL_HEAVY_MAX_MEM_PRESSURE's default (#1298). */
 export const MAX_MEM_PRESSURE = 20;

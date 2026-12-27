@@ -574,7 +574,7 @@ test('one ship: red once and green when run again names nobody, is counted as a 
   assert.equal(w.runs.length, 3);
   assert.equal(w.runs[2].sha, c2, 'run again on the same commit');
   assert.equal(w.runs[2].env.LAND_VERIFY_IDS, 'test/x.test.ts::wakes: nothing', 'only the failing id');
-  assert.match(w.fm.knownRed(PEEK), /Citadel is finding whose change broke it/, 'known red meanwhile, so no ship is refused for it');
+  assert.equal(w.fm.knownRed(PEEK), 'test/x.test.ts::wakes: nothing\tCitadel is finding whose change broke it', 'known red meanwhile, so no ship is refused for it');
   await w.finish(GREEN);
   assert.deepEqual([w.told.length, w.tm.length], [0, 0]);
   assert.equal(w.fm.knownRed(PEEK), '');
@@ -670,6 +670,32 @@ test('the run again with no verdict is no pass: once more, then the Taskmaster h
     assert.deepEqual([w.told.length, w.tm.length, w.flaked().length], [0, 1, 0], `${first}, then ${nothing.trim()}`);
     assert.match(w.tm[0], /no verdict twice/);
     assert.equal(w.fm.knownRed(PEEK), `${first}\tthe Taskmaster has it`);
+  }
+});
+
+test('a CI id missing from a red on something else is no pass, as land.sh leaves out a CI that never answered: it is run again alone', async () => {
+  for (const [last, tm, flaked] of [
+    ['verify: no verdict\n', 1, 0],
+    [GREEN, 0, 0],
+  ] as const) {
+    const w = world();
+    w.commit('one');
+    await w.tick();
+    await w.finish(GREEN);
+    const c2 = w.commit('two');
+    w.fm.landed(PEEK, 7, c2);
+    await w.tick();
+    await w.finish(red('test/x.test.ts', 'ci:windows.yml'));
+    await w.finish(red('test/x.test.ts'));
+    assert.deepEqual(
+      w.told.map((t) => t.ticket),
+      [7],
+      'x is named',
+    );
+    assert.equal(w.runs.at(-1)!.env.LAND_VERIFY_IDS, 'ci:windows.yml');
+    await w.finish(last);
+    assert.deepEqual([w.told.length, w.tm.length, w.flaked().length], [1, tm, flaked]);
+    assert.equal(w.fm.knownRed(PEEK), `test/x.test.ts\t#70 is fixing it${tm ? '\nci:windows.yml\tthe Taskmaster has it' : ''}`);
   }
 });
 

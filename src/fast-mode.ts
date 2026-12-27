@@ -130,6 +130,8 @@ export const QUICK_WAIT_MS = 30 * 60_000;
 const BRANCH = 'main';
 /** The ids land.sh --verify gives a failure it can't name: a red only on one of these says nothing of the other ids. */
 export const UNNAMED = ['the check', 'CI'];
+/** An id only CI can answer: a workflow's, a cargo test's in CI, or CI's unnamed failure. */
+const inCi = (id: string) => id === 'CI' || id.startsWith('ci:');
 /** The unnamed id --verify gives a red that may have hidden this cargo test (its log unread, or cut short); '' for other ids. */
 const hiddenBy = (id: string): string => (id.startsWith('ci:cargo:') ? 'CI' : id.startsWith('cargo:') ? 'the check' : '');
 /** Beside a red cargo test: land.sh's known_red never lets a ship through on one. */
@@ -345,7 +347,7 @@ export class FastMode {
     const ids = s.pin ? s.pin.ids : (recheck?.ids ?? []);
     // The head's CI was red already, and land.sh takes a red on the commit as its answer with no new run: run it on a copy
     // (same files, parents and author), whose trailer makes it another sha.
-    if (s.pin && !q && sha === s.pin.head && ids.some((id) => id === 'CI' || id.startsWith('ci:'))) {
+    if (s.pin && !q && sha === s.pin.head && ids.some(inCi)) {
       const plain = ['user.name=Citadel', 'user.email=citadel@localhost', 'core.hooksPath=/dev/null', 'commit.gpgsign=false'].flatMap((c) => ['-c', c]);
       await this.git(wt, ...plain, 'commit', '-q', '--amend', '--no-edit', '--allow-empty', '--trailer', `Citadel-run-again: ${this.now()}`);
     }
@@ -428,9 +430,10 @@ export class FastMode {
       // No verdict, or red on a failure it couldn't name (which may have kept the rest from running): the ids left
       // neither passed nor failed on this commit, so they are run again once, then the pin stops rather than blame a
       // later commit's minion.
-      // On the head, so does a red with no ids, or one on something else while an unnamed failure is what's asked about.
+      // On the head, so does a red with no ids, one on something else while an unnamed failure is what's asked about, or one
+      // with nothing of CI's while a CI id is (land.sh leaves out a CI that never answered beside a red check).
       const known = new Set(s.reds.flatMap((e) => e.ids));
-      const unclear = !q && sha === pin.head && r.verdict === 'red' && (!r.ids.length || (pin.ids.some((id) => UNNAMED.includes(id)) && r.ids.some((id) => !known.has(id))));
+      const unclear = !q && sha === pin.head && r.verdict === 'red' && (!r.ids.length || (pin.ids.some((id) => UNNAMED.includes(id)) && r.ids.some((id) => !known.has(id))) || (pin.ids.some(inCi) && !r.ids.some(inCi)));
       if (pin.ids.length && (unclear || r.verdict === 'none' || (r.verdict === 'red' && r.ids.some((id) => UNNAMED.includes(id))))) {
         if (!pin.retried) {
           pin.retried = true;

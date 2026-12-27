@@ -2,6 +2,9 @@
 // It imports no local file, and neither tripwire file may import the other back: pinnedCopy in turn-launch.ts
 // follows ./ imports before it writes, so a cycle would recurse until the server fails to start.
 
+import { lstatSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
 export interface TripwireConfig {
   home: string;
   /** The live data dir (DATA_DIR of the server that started the turn). */
@@ -49,4 +52,51 @@ export interface Word {
   text: string;
   unknown: boolean;
   tmpl?: string;
+}
+
+/** The commands that may save a memory note, with the options each may carry; `''` is a redirect or a file tool. Any other option can link, move a folder out or name a second target. */
+const NOTE_SAVERS: Record<string, RegExp> = { '': /^$/, cp: /^-[finpuv]+$/, mkdir: /^-p$/, mv: /^-[finuv]+$/, sed: /^(-[Er]?i|--in-place|-[Ere])$/, tee: /^(-a|--append)$/, touch: /^$/ };
+/** A sed script that only changes lines (s, d, and a, i or c last, whose text runs to the end): `w` writes another file and `e` runs a command. */
+const PLAIN_SED = (() => {
+  const line = String.raw`(?:\d+|\$|\/(?:\\.|[^/\\\n])+\/)`;
+  const part = String.raw`(?:\\.|(?!\1)[^\\\n])*\1`;
+  return new RegExp(String.raw`^\s*(?:(?:${line}(?:,${line})?\s*)?(?:d|s([/|#,@!~:])${part}${part}[gI\d]*|[aic][^\\\n]*$)\s*(?:;\s*|$))+$`);
+})();
+/** Nothing there, or a plain file with one name: a link or a second hard link would carry a write elsewhere. */
+function plainFile(p: string): boolean {
+  const f = lstatSync(p, { throwIfNoEntry: false });
+  return !f || (f.isFile() && f.nlink === 1);
+}
+
+/**
+ * Whether this write to `p` (from the word `w`), refused for being in the data dir, saves one of the scheme's own memory notes by an extra
+ * account's path (#2989). Only plain forms do: anything it can't read in full, and any link in the folder, keeps the refusal. `at` reads a
+ * word as src/tripwire.ts does: the values it may hold, and the paths those name.
+ */
+export function savesNote(p: string, w: Word, name: string, args: Word[], at: { values: (w: Word) => Word[]; paths: (w: Word) => string[] }, cfg: TripwireConfig): boolean {
+  const accounts = join(cfg.data, 'claude-accounts');
+  const [uid, n, projects, slug, memory] = under(p, accounts) ? p.slice(accounts.length + 1).split('/') : [];
+  // The folder's name is projectSlug's (src/sessions.ts), which a file here can't import.
+  if (projects !== 'projects' || memory !== 'memory' || slug !== join(cfg.data, 'projects', String(cfg.project), 'repo').replace(/[^a-zA-Z0-9]/g, '-')) return false;
+  // `!`, and a `+` or `@` at the end, is how the lexer leaves an extglob: it cuts the word at the `(`.
+  if ([p, ...at.values(w).map((v) => v.text)].some((t) => /[*?[{!]|[+@]$|(^|[/=])\.\.(\/|$)/.test(t))) return false;
+  const options = Object.hasOwn(NOTE_SAVERS, name) ? NOTE_SAVERS[name] : null;
+  if (!options || args.some((x) => !x.unknown && /^[-{]/.test(x.text) && !options.test(x.text))) return false;
+  // The shell may split a variable's value into more words, or read it as an option.
+  if ([w, ...args].some((x) => at.values(x).some((v) => v.unknown || (x.unknown && /^-|\s/.test(v.text))))) return false;
+  if (name === 'sed') {
+    const given = args.filter((_, k) => args[k - 1]?.text === '-e');
+    const scripts = given.length ? given : args.filter((x) => !x.text.startsWith('-')).slice(0, 1);
+    if (!scripts.every((x) => at.values(x).every((v) => PLAIN_SED.test(v.text)))) return false;
+  }
+  try {
+    const folder = join(accounts, uid, n, projects, slug, memory);
+    const [own, notes] = [join(folder, '..'), folder].map((d) => lstatSync(d, { throwIfNoEntry: false }));
+    if ((own && !own.isDirectory()) || (notes && !notes.isDirectory())) return false;
+    if (notes && readdirSync(folder, { recursive: true, withFileTypes: true }).some((e) => !e.isDirectory() && !plainFile(join(e.parentPath, e.name)))) return false;
+    // What mv takes is a note or a file, never a folder; only its last word may be the folder it goes to.
+    return name !== 'mv' || args.slice(0, -1).every((x) => x.text.startsWith('-') || at.paths(x).every(plainFile));
+  } catch {
+    return false;
+  }
 }

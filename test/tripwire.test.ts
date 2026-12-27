@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -1293,6 +1293,9 @@ test("a turn saves its own scheme's memory notes by their claude-accounts path w
         `mv ${m}/a.md ${m}/b.md`,
         `mkdir -p ${m} && touch ${m}/n.md`,
         `echo x > ${m}/taskmaster/n.md`,
+        `echo x > $TMPDIR/new.md && mv -f $TMPDIR/new.md "${m}/new.md"`,
+        `sed -i -e '/old/d' -e '3s|a w |b e |g; $a - [New](new.md) went in' ${m}/a.md`,
+        `for f in a b; do echo x > ${m}/$f.md; done`,
       ])
         assert.equal(sh(command), null, command);
       for (const tool of ['Write', 'Edit']) assert.equal(file(tool, `${m}/a.md`), null, tool);
@@ -1312,6 +1315,26 @@ test("a turn saves its own scheme's memory notes by their claude-accounts path w
         `ln -s ${accounts}/1/2/settings.json ${m}/l.md`,
         `truncate -s0 ${m}/a.md`,
         `sed -i s/a/b/ ${m}/*.md`,
+        // Forms that link, take the folder with them, or reach a second file (#2989's reviews).
+        `cp -s ${accounts}/1/2/settings.json ${m}/l.md`,
+        `cp -l ${c.data}/state.db ${m}/l.md`,
+        `cp -r $TMPDIR/d ${m}/`,
+        `cp -vt ${accounts}/1/2 ${m}/a.md`,
+        `cp {-t,${accounts}/1/2} ${m}/a.md`,
+        `echo ${accounts}/1/2/settings.json | xargs cp ${m}/a.md`,
+        `mv --exchange -T $TMPDIR/e ${m}`,
+        `mv -bT $TMPDIR/e ${m}`,
+        `F=-t; mv $F $TMPDIR ${m}`,
+        `F="${m}/ $TMPDIR/x"; mv $F`,
+        `F="${m}/a.md ${accounts}/1/2/settings.json"; sed -i s/a/b/ $F`,
+        `shopt -s extglob; mv ${m}/!(x) $TMPDIR/`,
+        `shopt -s extglob; mv ${m}/+(x) $TMPDIR/`,
+        `sed -i 'w ${c.data}/state.db' ${m}/a.md`,
+        `sed -i 's/a/b/w ${c.data}/state.db' ${m}/a.md`,
+        `sed -i 's/a/id/e' ${m}/a.md`,
+        `sed -i -es/a/b/ ${accounts}/1/2/settings.json ${m}/a.md`,
+        `cp $(cat x) ${m}/a.md`,
+        `sed -i '${'a;'.repeat(200)}\\' ${m}/a.md`,
       ])
         assert.equal(sh(command)?.ask, true, command);
       // Another scheme's notes, and another scheme's turn on these.
@@ -1330,21 +1353,30 @@ test("a turn saves its own scheme's memory notes by their claude-accounts path w
       `${accounts}/1/projects/${basename(dirname(m))}/memory/a.md`,
       `${accounts}/*/*/projects/${basename(dirname(m))}/memory/a.md`,
     ];
-    // Links out of the folder: to a file, to nothing yet, to a folder, and `..` past one, which the kernel resolves where the link leads.
-    mkdirSync(join(accounts, '1/2/session-env/deep'), { recursive: true });
-    writeFileSync(join(accounts, '1/2/settings.json'), '{}');
-    symlinkSync(join(accounts, '1/2/settings.json'), join(m, 'link.md'));
-    symlinkSync(join(accounts, '1/2/not-yet'), join(m, 'dangling.md'));
-    symlinkSync(join(accounts, '1/2/session-env/deep'), join(m, 'dir'));
-    outside.push(`${m}/link.md`, `${m}/dangling.md`, `${m}/dir/x`, `${m}/dir/../x`);
-    for (const p of outside) {
+    const asks = (p: string) => {
       for (const command of [`echo x > ${p}`, `P=${p}; echo x >> $P`, `sed -i s/a/b/ ${p}`, `cp $TMPDIR/n ${p}`, `mv $TMPDIR/n ${p}`]) assert.equal(sh(command)?.ask, true, command);
       assert.equal(file('Write', p)?.ask, false, p);
+    };
+    outside.forEach(asks);
+    // A link in the folder could carry a write out, also when only the folder is named (cp follows it) or `..` steps past it: to a file, to nothing yet, to a folder, or a second hard link.
+    const settings = join(accounts, '1/2/settings.json');
+    mkdirSync(join(accounts, '1/2/session-env/deep'), { recursive: true });
+    writeFileSync(settings, '{}');
+    const link = join(m, 'link.md');
+    for (const make of [() => symlinkSync(settings, link), () => symlinkSync(join(accounts, '1/2/not-yet'), link), () => symlinkSync(join(accounts, '1/2/session-env/deep'), link), () => linkSync(settings, link)]) {
+      make();
+      for (const p of [link, `${link}/x`, `${link}/../x`]) asks(p);
+      for (const command of [`cp $TMPDIR/link.md ${m}/`, `cd ${link} && echo x > ../x`, `cd -P ${link}/.. && echo x > x`]) assert.equal(sh(command)?.ask, true, command);
+      unlinkSync(link);
     }
-    assert.equal(sh(`cd ${m}/dir && echo x > ../x`)?.ask, true);
+    // mv brings a link in as it is, for the rest of the command to write through.
+    mkdirSync(own.env.TMPDIR, { recursive: true });
+    symlinkSync(settings, join(own.env.TMPDIR, 'link.md'));
+    assert.equal(sh(`mv $TMPDIR/link.md ${m}/new.md && echo x > ${m}/new.md`)?.ask, true);
     // The folder itself a link to another scheme's.
     symlinkSync(dirname(notes('1/2', 3)), dirname(notes('1/2', 4)));
     assert.equal(sh(`echo x > ${notes('1/2', 4)}/a.md`, 4)?.ask, true);
+    assert.equal(sh(`mkdir -p ${notes('1/2', 5)} && echo x > ${notes('1/2', 5)}/a.md`, 5), null, 'the first note of a scheme with no folder yet');
     assert.equal(sh(`echo x > ${accounts}/1/2/.credentials.json`)?.ask, false);
     assert.equal(sh(`cp ${m}/a.md ${c.data}/state.db`)?.ask, false);
   } finally {

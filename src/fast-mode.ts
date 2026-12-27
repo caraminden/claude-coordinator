@@ -2,8 +2,9 @@
 // medium lands go live on the smoke check alone (the kit's land.sh, LAND_FAST), and this runs the full check and CI
 // on main behind them: `tools/land.sh --verify` in a worktree of its own, outside the deploy lock, one run per
 // scheme, always on main's newest head (Cara, 2026-11-18: "One run, newest main"). A red that covers several lands
-// is pinned on its culprit by verifying the range's commits oldest first. The culprit's minion is reopened with the
-// failure ("Reopen that minion"); after 30 minutes unfixed, the scheme's Taskmaster gets it. Each failing id is kept
+// is pinned on its culprit by verifying the range's commits oldest first, the head last, even when it is the only one: a
+// test that passes when run again on the commit about to be blamed is a flake, and names nobody (#2993). The culprit's minion is
+// reopened with the failure ("Reopen that minion"); after 30 minutes unfixed, the scheme's Taskmaster gets it. Each failing id is kept
 // in the scheme's known-red ledger until it passes on main: later lands and runs that fail only on those ids blame
 // nobody, and land.sh lets them through (LAND_KNOWN_RED).
 // The quick scheme (#2244, quick train piece 4; tools/land/behind.sh): Citadel's own lands are never fast, but a quick train
@@ -37,7 +38,7 @@ export interface KnownRed {
 interface Pinning {
   /** Main's head the red run was on, where the run moves on to once the culprit is found. */
   head: string;
-  /** The range's commits before `head`, oldest first, and which of them is next. */
+  /** The range's commits before `head`, oldest first (none for one ship), and which of them is next; past the last, `head` itself. */
   shas: string[];
   next: number;
   /** The run on `shas[next]` gave no verdict once and is being run again; a second goes to the Taskmaster unpinned. */
@@ -93,7 +94,7 @@ export interface FastModeDeps {
   taskmaster: (projectId: number, text: string) => void;
   /** Main's head went green: last green for the roll back (src/last-green.ts). */
   green: (projectId: number, sha: string) => void;
-  /** A verify run's output, for the flakes it names (#1063). */
+  /** A verify run's output, for the flakes it names (#1063), and the pin's own "land: flake:" lines for ids that passed when run again (#2993). */
   flakes?: (projectId: number, sha: string, output: string) => void;
   now?: () => number;
   git?: (cwd: string, ...args: string[]) => Promise<string>;
@@ -284,7 +285,7 @@ export class FastMode {
       await this.quickNext(projectId, repo, quick, s);
       return save();
     }
-    const next = s.pin ? s.pin.shas[s.pin.next] : await this.git(repo, 'rev-parse', `refs/heads/${BRANCH}`);
+    const next = s.pin ? (s.pin.shas[s.pin.next] ?? s.pin.head) : await this.git(repo, 'rev-parse', `refs/heads/${BRANCH}`);
     if (next && !s.pin && next !== s.verified && (await this.gated(repo, s, next))) {
       // A ship that took the full gate: CI's full lane already passed this very commit, so a run would only repeat it (#2334).
       s.verified = next;
@@ -342,6 +343,12 @@ export class FastMode {
     const n = q?.owners[sha];
     const who = q ? (n ? this.d.ticketOf(projectId, n) : null) : this.owner(s, sha);
     const ids = s.pin ? s.pin.ids : (recheck?.ids ?? []);
+    // The head's CI was red already, and land.sh takes a red on the commit as its answer with no new run: run it on a copy
+    // (same files, parents and author), whose trailer makes it another sha.
+    if (s.pin && !q && sha === s.pin.head && ids.some((id) => id === 'CI' || id.startsWith('ci:'))) {
+      const plain = ['user.name=Citadel', 'user.email=citadel@localhost', 'core.hooksPath=/dev/null', 'commit.gpgsign=false'].flatMap((c) => ['-c', c]);
+      await this.git(wt, ...plain, 'commit', '-q', '--amend', '--no-edit', '--allow-empty', '--trailer', `Citadel-run-again: ${this.now()}`);
+    }
     const env = { ...this.d.env(projectId, recheck ? recheck.ticket : who), LAND_KNOWN_RED: '', LAND_FAST: '', LAND_VERIFY_IDS: ids.join('\n'), ...(q ? { LAND_VERIFY_BASE: q.base } : {}) };
     this.d.jobs.start({ dir: join(this.d.dir(projectId), 'job'), cwd: wt, argv: ['bash', 'tools/land.sh', '--verify'], env, unit: `citadel-fast-verify-${projectId}-${Date.now()}`, description: `tools/land.sh --verify ${sha.slice(0, 9)} (fast mode)`, ticketId: 0 });
     s.running = { sha, at: this.now(), ...(quick ? { quick } : {}), ...(recheck ? { recheck: recheck.ticket } : {}) };
@@ -408,8 +415,8 @@ export class FastMode {
 
   private async read(projectId: number, repo: string, s: FastState, sha: string, r: ReturnType<typeof verifyResult>, output: string, quick?: QuickRun) {
     if (s.pin) {
-      // Each id is blamed on the first commit failing it; the rest go on to the next commit, and what's left at the
-      // end is the head's own commit's (the quick scheme's: nobody's, as its head is run too).
+      // Each id is blamed on the first commit failing it; the rest go on to the next commit, the head last. What's left
+      // then passed when run again on the very commit it was red on: a flake, which blames nobody.
       const pin = s.pin;
       const q = pin.quick;
       const hit = r.verdict === 'red' ? pin.ids.filter((id) => r.ids.includes(id)) : [];
@@ -421,7 +428,10 @@ export class FastMode {
       // No verdict, or red on a failure it couldn't name (which may have kept the rest from running): the ids left
       // neither passed nor failed on this commit, so they are run again once, then the pin stops rather than blame a
       // later commit's minion.
-      if (pin.ids.length && (r.verdict === 'none' || (r.verdict === 'red' && r.ids.some((id) => UNNAMED.includes(id))))) {
+      // On the head, so does a red with no ids, or one on something else while an unnamed failure is what's asked about.
+      const known = new Set(s.reds.flatMap((e) => e.ids));
+      const unclear = !q && sha === pin.head && r.verdict === 'red' && (!r.ids.length || (pin.ids.some((id) => UNNAMED.includes(id)) && r.ids.some((id) => !known.has(id))));
+      if (pin.ids.length && (unclear || r.verdict === 'none' || (r.verdict === 'red' && r.ids.some((id) => UNNAMED.includes(id))))) {
         if (!pin.retried) {
           pin.retried = true;
           return;
@@ -430,7 +440,7 @@ export class FastMode {
         if (!q) s.verified = pin.head;
         return this.open(projectId, repo, s, pin.head, pin.ids, pin.output ?? '', `on ${pin.head.slice(0, 12)}; pinning it on ${sha.slice(0, 12)} gave no verdict twice, so no culprit was found`, pin.at, q);
       }
-      if (pin.ids.length && pin.next + 1 < pin.shas.length) {
+      if (pin.ids.length && pin.next + (q ? 1 : 0) < pin.shas.length) {
         pin.next++;
         delete pin.retried;
         return;
@@ -442,7 +452,11 @@ export class FastMode {
         return;
       }
       s.verified = pin.head;
-      if (pin.ids.length) await this.open(projectId, repo, s, pin.head, pin.ids, pin.output ?? '', undefined, pin.at);
+      if (pin.ids.length) {
+        console.log(`Fast mode for scheme ${projectId}: ${pin.ids.join(', ')} failed behind ${pin.head.slice(0, 12)} and passed when run again, so nobody is blamed.`);
+        // shortcut: only test files are counted (parseFlakes); a workflow, a cargo test or an unnamed failure has the line above alone.
+        this.d.flakes?.(projectId, pin.head, [...pin.ids.map((id) => `land: flake: ${id.split(':')[0]} · behind fast ships`), ...pin.ids, pin.output ?? ''].join('\n'));
+      }
       return;
     }
     if (quick) return this.readQuick(projectId, repo, s, sha, r, output, quick);
@@ -469,7 +483,6 @@ export class FastMode {
     // The first run since fast mode went on: main was red before any fast land, so no minion's land is to blame.
     if (!from) return this.open(projectId, repo, s, sha, fresh, output, `on ${sha.slice(0, 12)}, the first run since fast mode went on, so it was red before any fast ship`);
     const range = (await this.git(repo, 'rev-list', '--reverse', '--first-parent', `${from}..${sha}`).catch(() => '')).split('\n').filter(Boolean);
-    if (range.length <= 1) return this.open(projectId, repo, s, sha, fresh, output);
     if (range.length - 1 > PIN_MAX) return this.open(projectId, repo, s, sha, fresh, output, `on ${sha.slice(0, 12)}, after ${range.length} ships: more than ${PIN_MAX} to pin the culprit`);
     s.verified = from;
     s.pin = { head: sha, shas: range.slice(0, -1), next: 0, ids: fresh, at: this.now(), output: tailOf(output) };

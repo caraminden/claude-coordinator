@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { askerKey, Store } from '../src/db.ts';
 import { HttpError } from '../src/http.ts';
+import type { Landing } from '../src/land.ts';
 import { shipDeploys } from '../src/ship-deploys.ts';
 import { git, makeRepo } from './git.ts';
 
@@ -34,8 +35,10 @@ function setup(opts: { off?: string; refuse?: Error; running?: boolean; noClone?
   const asked: unknown[][] = [];
   const started: unknown[][] = [];
   const last = { state: 'deployed', to: first, said: [], log: '' };
+  const ship: { run: Landing | null; reported: Record<string, { v?: unknown }> } = { run: null, reported: {} };
   const d = shipDeploys({
     store,
+    landings: { look: async () => ship.run, reported: async () => ship.reported },
     services: { opts: { off: opts.off ?? null }, running: () => opts.running ?? null, lastDeploy: async (name) => (name === 'a' ? last : null), folder: () => dir },
     autoDeploy: {
       deployNow: async (...a) => {
@@ -51,7 +54,7 @@ function setup(opts: { off?: string; refuse?: Error; running?: boolean; noClone?
   });
   const app = (name: string, fields: object = {}) =>
     store.createContraption({ name, title: name, icon: null, port: 9000 + n, home_scheme: project.id, open_paths: '[]', relay_paths: '[]', repo: 'https://x/y', branch: null, folder: null, default_model: null, turn_cap: null, identity_public: 'x', identity_private: 'x', key_hash: `${name}${n}`, keys_at: 0, ...fields });
-  return { ...d, commit, first, store, project, t, cara, asked, started, app, last };
+  return { ...d, ship, commit, first, store, project, t, cara, asked, started, app, last };
 }
 
 test("apps: the scheme's own apps on main with a repo, and a folder app once its manifest is on main", async () => {
@@ -132,19 +135,31 @@ test('has: an app deployed at a commit holding the ship; a folder app the ship d
   assert.equal(await has('plain', 'not-a-commit', deployed), false, 'git failing is not held');
 });
 
-test("undeployed: a ship whose app's deploy failed, until a deploy that went live holds its commit", async () => {
+test("undeployed: work whose app's deploy failed, until a version that went live holds it", async () => {
+  const s = setup();
+  const shipped = s.commit('src/x.ts', '1');
+  const record = (to: string | null, outcome: string) => s.store.addContraptionDeploy({ name: 'a', from_sha: null, to_sha: to, by: '#1', started_at: 1, finished_at: 2, outcome, stages: '[]', changes: '[]' });
+  assert.equal(await s.undeployed(s.t.id, shipped), false, 'no app');
+  s.app('a');
+  record(s.first, 'deployed');
+  assert.equal(await s.undeployed(s.t.id, shipped), false, 'nobody tried to deploy it: on main is all there is');
+  record(s.first, 'failed');
+  assert.equal(await s.undeployed(s.t.id, shipped), false, 'what failed was an older version');
+  record(shipped, 'rolled back');
+  assert.equal(await s.undeployed(s.t.id, shipped), true);
+  record(s.commit('src/y.ts', '2'), 'deployed');
+  record(shipped, 'failed');
+  assert.equal(await s.undeployed(s.t.id, shipped), false, 'a later version that went live holds it');
+});
+
+test("undeployed: a ship whose app's deploy never started, or whose push failed, left no deploy of its own", async () => {
   const s = setup();
   s.app('a');
   const shipped = s.commit('src/x.ts', '1');
-  const record = (to: string, outcome: string) => s.store.addContraptionDeploy({ name: 'a', from_sha: null, to_sha: to, by: '#1', started_at: 1, finished_at: 2, outcome, stages: '[]', changes: '[]' });
-  const failed = { deployed: { v: [{ name: 'a', ok: false, line: 'a rolled back' }] } };
-  assert.equal(await s.undeployed({}, shipped), false, 'no app was deployed with it');
-  assert.equal(await s.undeployed({ deployed: { v: [{ name: 'a', ok: true, line: 'healthy' }] } }, shipped), false);
-  assert.equal(await s.undeployed(failed, shipped), true, 'no deploy at all');
-  record(s.first, 'deployed');
-  record(shipped, 'rolled back');
-  assert.equal(await s.undeployed(failed, shipped), true, 'the live version is the one before it');
-  record(s.commit('src/y.ts', '2'), 'deployed');
-  record(shipped, 'failed');
-  assert.equal(await s.undeployed(failed, shipped), false, 'a later version that went live holds it');
+  s.ship.reported = { deployed: { v: [{ name: 'a', ok: false, line: "a's deploy couldn't start" }] } };
+  assert.equal(await s.undeployed(s.t.id, shipped), true);
+  s.ship.reported = { deployed: { v: [{ name: 'a', ok: true, line: 'healthy' }] } };
+  assert.equal(await s.undeployed(s.t.id, shipped), false);
+  s.ship.run = { output: `land: main is now at ${shipped.slice(0, 7)} "x"\nland: main moved, but the push to origin failed: timed out\n`, code: 1 };
+  assert.equal(await s.undeployed(s.t.id, shipped), true);
 });

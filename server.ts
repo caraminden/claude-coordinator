@@ -1457,7 +1457,7 @@ runner.outboxWaits = (t) =>
       .map((w) => ({ kind: 'runners_back', chip: '⇢ CI', what: w.reason, set_by: `minion:${id}`, since: null })),
   ]);
 waiters.shipping = (id) => landings.hasHandoff(id);
-waiters.undeployed = async (id, commit) => shipApps.undeployed(await landings.reported(id), commit);
+waiters.undeployed = (id, commit) => shipApps.undeployed(id, commit);
 // Its leader was dismissed without shipping: it stays parked, and people and the Taskmaster hear once.
 waiters.hold = (c, why) => {
   const t = store.getTicket(c.ticket);
@@ -2407,7 +2407,7 @@ const flakeFixes = new FlakeFixes({
   },
 });
 if (!BOOT_CHECK && !PREVIEW) every('flake fixes', 5 * 60_000, () => flakeFixes.tick(store.listProjects().filter((p) => p.repo_dir)));
-const shipApps = shipDeploys({ store, services, autoDeploy, startDeploy: (row, by, uid) => startDeploy(app, row, by, null, uid) });
+const shipApps = shipDeploys({ store, landings, services, autoDeploy, startDeploy: (row, by, uid) => startDeploy(app, row, by, null, uid) });
 const shipLane = new ShipLane({
   store,
   busy: (id) => runner.busy(id),

@@ -318,7 +318,7 @@ export class LiveWaiters {
   hold: (c: Chain, why: string) => void = () => {};
   /** Whether a minion's ship is handed off and not reported yet, whatever its scheme (Landings.hasHandoff; set by the server). */
   shipping: (ticketId: number) => boolean = () => false;
-  /** Whether the app deploy of a minion's last ship failed, with no version holding `commit` live since (shipDeploys' undeployed; set by the server). */
+  /** Whether a minion's `commit`, on main, isn't out because its app's deploy failed (shipDeploys' undeployed; set by the server). */
   undeployed: (ticketId: number, commit: string) => Promise<boolean> = async () => false;
   /** With an outbox: start a chain row's minion, already on its lane (chainedStep, set by the server, which owns the runner). The brief's event, or null when the minion is gone. */
   sendBrief: (c: Chain, why: string, repeat: boolean) => Promise<number | null> = async () => {

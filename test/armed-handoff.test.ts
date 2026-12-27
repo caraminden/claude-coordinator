@@ -583,26 +583,43 @@ test('Ship now on a held ship is the newest word: a message before the press doe
   await until('it ships', () => store.getTicket(m.id)!.status === 'closed');
 });
 
-test('work that goes live with nothing to say so is found by the slow check behind the triggers', async () => {
+test("work that goes live with nothing to say so is found by the slow check, and work whose app's deploy failed isn't live", async () => {
   const own = tempRoot('slow-check-');
-  const other = await bootServer({ root: own.dir, env: { CITADEL_WAITS_EVERY_MS: '200' } });
+  // App services on, with a systemctl that does nothing: the scheme's app is read, never deployed.
+  const env = { CITADEL_WAITS_EVERY_MS: '200', CITADEL_SYSTEMCTL: '/bin/true', XDG_CONFIG_HOME: join(own.dir, 'config'), CITADEL_GIT_BASE: own.dir };
+  const other = await bootServer({ root: own.dir, env });
   try {
     const db = new Store(join(other.data, 'coordinator.db'));
-    const project = (await other.call('/api/projects', { name: 'Slow check' })).data.id;
-    const repo = join(own.dir, 'repo');
-    mkdirSync(repo);
-    git(repo, 'init', '-q', '-b', 'main');
-    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
-    const leader = db.createTicket({ project_id: project, title: 'Leader', permission_mode: 'default', created_by: 'Cara' });
-    const cwd = join(own.dir, 'leader');
-    git(repo, 'worktree', 'add', '-q', '-b', 'ticket/leader', cwd);
-    git(cwd, 'commit', '-q', '--allow-empty', '-m', 'work');
-    db.setProjectRepoDir(project, repo);
-    db.setTicketDir(leader.id, cwd, 'ticket/leader');
-    const made = await other.call(`/api/projects/${project}/tickets`, { title: 'Next', message: 'part two', start_after: leader.number, start_when: 'live' });
-    assert.equal(db.getTicket(made.data.id)?.state, 'parked', JSON.stringify(made.data));
-    git(repo, 'merge', '-q', '--ff-only', 'ticket/leader'); // by hand: no ship, dismissal or deploy
-    await until('it to start', () => db.listEvents(made.data.id).some((e) => String(JSON.parse(e.data).text ?? '').includes('part two')));
+    const text = (id: number) => db.listEvents(id).map((e) => String(JSON.parse(e.data).text ?? ''));
+    /** A scheme with an open minion's commit, and one chained on it being live. */
+    const chained = async (name: string) => {
+      const project = (await other.call('/api/projects', { name })).data.id;
+      const repo = join(own.dir, name);
+      mkdirSync(repo);
+      git(repo, 'init', '-q', '-b', 'main');
+      git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+      const leader = db.createTicket({ project_id: project, title: 'Leader', permission_mode: 'default', created_by: 'Cara' });
+      const cwd = join(own.dir, `${name}-leader`);
+      git(repo, 'worktree', 'add', '-q', '-b', 'ticket/leader', cwd);
+      git(cwd, 'commit', '-q', '--allow-empty', '-m', 'work');
+      db.setProjectRepoDir(project, repo);
+      db.setTicketDir(leader.id, cwd, 'ticket/leader');
+      const made = await other.call(`/api/projects/${project}/tickets`, { title: 'Next', message: 'part two', start_after: leader.number, start_when: 'live' });
+      assert.equal(db.getTicket(made.data.id)?.state, 'parked', JSON.stringify(made.data));
+      // By hand: no ship, dismissal or deploy says so.
+      return { project, repo, tip: git(cwd, 'rev-parse', 'HEAD').trim(), merge: () => git(repo, 'merge', '-q', '--ff-only', 'ticket/leader'), started: () => text(made.data.id).some((x) => x.includes('part two')) };
+    };
+    const failed = await chained('failed-app');
+    db.createContraption({ name: 'slow-app', title: 'App', icon: null, port: 1, home_scheme: failed.project, open_paths: '[]', relay_paths: '[]', repo: 'x/y', branch: null, folder: failed.repo, default_model: null, turn_cap: null, identity_public: 'x', identity_private: 'x', key_hash: 'x', keys_at: 0 });
+    const deploy = (outcome: string) => db.addContraptionDeploy({ name: 'slow-app', from_sha: null, to_sha: failed.tip, by: '#1', started_at: 1, finished_at: 2, outcome, stages: '[]', changes: '[]' });
+    deploy('rolled back');
+    const plain = await chained('no-app');
+    failed.merge();
+    plain.merge();
+    await until('the one with no app to start', plain.started);
+    assert.equal(failed.started(), false, 'on main, but its app was rolled back');
+    deploy('deployed');
+    await until('it to start once a version that went live holds the work', failed.started);
   } finally {
     await other.stop();
     await own.teardown();

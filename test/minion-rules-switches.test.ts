@@ -77,7 +77,7 @@ test("the shot line names a tool the scheme's repo has, else the kit's, else non
   const repo = mkdtempSync(join(tmpdir(), 'shot-tool-'));
   try {
     const line = async (project: Project = p) => shotLine(project, await shotTool(repo));
-    const kit = `UI change shots: 768, 390 px, dark theme (for a web page: \`scripts/ui-measure.mjs --shots <dir>\` in the \`citadel:critique\` skill). ${rest}`;
+    const kit = `UI change shots: 768, 390 px, dark theme (for a web page: \`scripts/ui-measure.mjs <url> --widths 768,390 --shots <dir>\` in the \`citadel:critique\` skill, \`--dark\` for dark). ${rest}`;
     assert.equal(await line(), kit, 'no tools folder');
     assert.equal(await line({ ...p, skills_off: 'critique' }), `UI change shots: 768, 390 px, dark theme. ${rest}`);
     mkdirSync(join(repo, 'tools'));

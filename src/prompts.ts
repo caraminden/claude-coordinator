@@ -339,7 +339,9 @@ export function shotLine(project: Partial<Pick<Project, 'shot_widths' | 'shot_th
   const widths = (project.shot_widths ?? '1440,390').split(',').join(', '),
     themes = (project.shot_themes ?? 'light').split(',').join(' and ');
   const required = project.shots_required ?? 1;
-  const by = tool === UI_SHOT ? ` (\`${UI_SHOT}\` defaults to these)` : tool ? ` (this repo's tool: \`${tool}\`)` : offSkills(project).includes('critique') ? '' : ' (for a web page: `scripts/ui-measure.mjs --shots <dir>` in the `citadel:critique` skill)';
+  const dark = themes.includes('dark') ? ', `--dark` for dark' : '';
+  const kit = offSkills(project).includes('critique') ? '' : ` (for a web page: \`scripts/ui-measure.mjs <url> --widths ${widths.replaceAll(' ', '')} --shots <dir>\` in the \`citadel:critique\` skill${dark})`;
+  const by = tool === UI_SHOT ? ` (\`${UI_SHOT}\` defaults to these)` : tool ? ` (this repo's tool: \`${tool}\`)` : kit;
   return `UI change shots: ${widths} px, ${themes} theme${by}. ${required ? 'Put them in your ready note.' : 'Ready-note shots optional.'}${project.shot_note ? ` ${project.shot_note.replace(/[.\s]*$/, '')}.` : ''}`;
 }
 

@@ -1,7 +1,7 @@
 // Project checkouts and per-ticket working directories.
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { buildOwnerKey, type Store, type Ticket } from './db.ts';
@@ -197,6 +197,14 @@ export async function landsBuilds(repoDir: string | null): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The screenshot tool a scheme's repo has, as `tools/<name>` (#2992): tools/ui-shot.ts first, else one named like it (shot.mjs, shots.ts, screenshot.sh); null for none. */
+export async function shotTool(repoDir: string | null): Promise<string | null> {
+  if (!repoDir) return null;
+  const names = await readdir(join(repoDir, 'tools')).catch((): string[] => []);
+  const name = names.includes('ui-shot.ts') ? 'ui-shot.ts' : names.sort().find((n) => /^(ui-)?(screen)?shots?\.(ts|mjs|js|sh|py)$/.test(n));
+  return name ? `tools/${name}` : null;
 }
 
 /**

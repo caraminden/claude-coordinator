@@ -122,11 +122,22 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
   const picks = questions.flatMap((q, i) => (answers[i]?.selected ?? []).map((label) => q.options.find((o) => o.label === label)));
   const picked = [...new Map(picks.flatMap((o) => (o?.start ? [[o.start.handoff, o.start] as const] : []))).values()];
   if (!picked.length) return null;
-  // Leaders first: a follower's `after` option is started before it, and the follower chains on its new number.
+  // The nearest picked option before `s` on its chain, past the ones not picked (#2992); resolveAfters refused loops at the post.
+  const offered = questions.flatMap((q) => q.options.flatMap((o) => o.start ?? []));
+  const leadOf = (s: CardStart) => {
+    const skipped: string[] = [];
+    for (let a = s.after; a; a = offered.find((x) => x.handoff === a)?.after) {
+      const lead = picked.find((x) => x.handoff === a);
+      if (lead) return { lead, skipped };
+      skipped.push(a);
+    }
+    return { lead: undefined, skipped };
+  };
+  // Leaders first: a follower's leader is started before it, and the follower chains on its new number.
   const starts: CardStart[] = [];
   const place = (s: CardStart) => {
     if (starts.includes(s)) return;
-    const lead = s.after && picked.find((x) => x.handoff === s.after);
+    const { lead } = leadOf(s);
     if (lead) place(lead);
     starts.push(s);
   };
@@ -141,7 +152,7 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
       refused.push(`${s.title}: another pick is starting ${s.handoff} right now`);
       continue;
     }
-    const lead = s.after ? picked.find((x) => x.handoff === s.after) : undefined;
+    const { lead, skipped } = leadOf(s);
     if (lead && !number.has(lead.handoff)) {
       refused.push(`${s.title}: it waits for ${lead.title}, which didn't start`);
       continue;
@@ -152,15 +163,15 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
       const shared = projectSharedDir(app.dataDir, owner.project_id);
       const text = await readFile(await handoffPath(shared, s.handoff), 'utf8');
       const leader = lead ? number.get(lead.handoff) : undefined;
-      // A leader that wasn't picked: this one starts on its own, and its brief says so.
-      const alone = s.after && !lead ? `\n\nNote: this handoff was written to start after "${s.after}", which was not picked with it. Check that its work is on main before you rely on it.` : '';
+      // Pieces before it that weren't picked: its brief names them.
+      const unpicked = skipped.length ? `\n\nNote: this handoff was written to start after ${skipped.map((a) => `"${a}"`).join(' and ')}, which ${skipped.length > 1 ? 'were' : 'was'} not picked with it. Check that ${skipped.length > 1 ? 'their' : 'its'} work is on main before you rely on it.` : '';
       const after = leader ?? s.start_after;
       const t = await createMinion(
         app,
         project,
         {
           title: s.title,
-          message: handoffBrief(startBrief(s.handoff), text, s.type, shared) + alone, // #2153
+          message: handoffBrief(startBrief(s.handoff), text, s.type, shared) + unpicked, // #2153
           properties: { type: s.type },
           model: s.model ?? null,
           effort: s.effort ?? null,

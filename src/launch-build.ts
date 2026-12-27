@@ -11,7 +11,7 @@ import { basename, dirname, join } from 'node:path';
 import { buildOwnerKey, onboardingOpen, type EventRow, type Project, type Store, type Ticket, type TicketFields } from './db.ts';
 import { fableMeter } from './costs.ts';
 import { restoreSession, transcriptPath } from './sessions.ts';
-import { buildBranchLater, landsBuilds, surveyReports } from './workspace.ts';
+import { buildBranchLater, landsBuilds, shotTool, surveyReports } from './workspace.ts';
 import { thrown } from './thrown.ts';
 import { publicAddress } from './http.ts';
 import { buildPreviewPath } from './previews.ts';
@@ -228,6 +228,7 @@ export class TurnLaunches {
         serverTools,
         handed.notOn,
         ticket.kind !== 'coordinator' && ticket.media !== 1,
+        await shotTool(project.repo_dir),
       );
       // A warm session keeps the prompt it last ran with (#1276): a changed byte would re-write its whole cached conversation.
       // Codex has no such cache to keep.

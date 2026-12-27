@@ -233,6 +233,52 @@ test("a card's options chain on each other: A first, B after A merged, C after A
   }
 });
 
+test('a picked piece waits for the nearest picked one before it when the pieces between are not picked (#2992)', async () => {
+  const s = await bootServer();
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Delve' });
+    const { data: owner } = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Ideas', message: 'Find ideas.', model: 'claude-sonnet-5-5', effort: 'medium' });
+    await mintedAgentToken(s.data, owner.id);
+    await until(`#${owner.number} idle`, async () => (await s.call(`/api/tickets/${owner.id}`)).data.ticket.status !== 'running');
+    const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    // A card of four pieces, each after the one before; the last waits only for a merge.
+    const pick = async (card: string, selected: number[]) => {
+      const options = [1, 2, 3, 4].map((n) => {
+        const handoff = join(handoffs, `${card}${n}.md`);
+        writeFileSync(handoff, `# Handoff ${card}${n}\n\n## Goal\nDo ${card}${n}.\n`);
+        const after = n > 1 ? { after: `${card}${n - 1}` } : {};
+        return { label: `${card}${n}`, ...(n === 1 ? { recommended: true } : { why_not: 'Later' }), start: { handoff, title: `Do ${card}${n}`, type: 'feature', ...after, ...(n === 4 ? { when: 'merged' } : {}) } };
+      });
+      const r = await fetch(`${s.base}/api/tickets/${owner.id}/questions`, { method: 'POST', headers: { Authorization: `Bearer ${agentToken(s.data, owner.id)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ questions: [{ question: 'Which?', multiSelect: true, options }], not_duplicate: true }) });
+      const { id } = await json<{ id: string }>(r);
+      assert.equal((await s.call(`/api/tickets/${owner.id}/answer`, { questionId: id, answers: [{ selected: selected.map((n) => `${card}${n}`) }] })).status, 202);
+    };
+    await pick('x', [4, 1]); // the follower picked first: the leader still starts first
+    await pick('y', [4]);
+    const db = new DatabaseSync(join(s.data, 'coordinator.db'), { readOnly: true, timeout: 30_000 });
+    try {
+      const row = (title: string) => db.prepare('SELECT id, number, state FROM tickets WHERE title = ? AND project_id = ?').get(title, p.id) as { id: number; number: number; state: string | null };
+      const chain = (id: number) => db.prepare("SELECT when_kind, when_arg FROM deliveries WHERE kind = 'chain' AND to_id = ?").get(id) as { when_kind: string; when_arg: string } | undefined;
+      const [first, last, alone] = ['Do x1', 'Do x4', 'Do y4'].map(row);
+      assert.notEqual(first.state, 'parked', 'the first piece starts at once');
+      assert.equal(last.state, 'parked', 'the last piece is sealed behind the first');
+      assert.equal(chain(last.id)?.when_kind, 'merged', "its own `when`, not a skipped piece's");
+      assert.equal(JSON.parse(chain(last.id)!.when_arg).after, first.id);
+      assert.notEqual(alone.state, 'parked', 'with no piece before it picked, it starts at once');
+      // A sealed piece's brief waits in its chain row, a started one's is its first message.
+      const texts = [JSON.stringify(db.prepare('SELECT * FROM deliveries WHERE to_id = ?').all(last.id)), JSON.stringify((await s.call(`/api/tickets/${alone.id}/events?after=0`)).data)];
+      assert.match(texts[0], /x3\.md\W+ and \W+\S*x2\.md\W+, which were not picked with it/);
+      assert.doesNotMatch(texts[0], /x1\.md/);
+      assert.match(texts[1], /which were not picked with it/);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await s.stop();
+  }
+});
+
 test('an all-started pick dismisses its owner when nothing is left for people, and not while another card waits (#2175)', async () => {
   const s = await bootServer();
   try {

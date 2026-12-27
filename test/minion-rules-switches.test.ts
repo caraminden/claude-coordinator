@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Project, Ticket } from '../src/db.ts';
 import { tableText } from '../public/model-table.js';
 import { fake } from './typed.ts';
-import { BUILDS_LINE, CABALS_LINE, minionRulesLines, onboardingPrompt, systemPrompt } from '../src/prompts.ts';
+import { BUILDS_LINE, CABALS_LINE, minionRulesLines, onboardingPrompt, shotLine, systemPrompt } from '../src/prompts.ts';
+import { shotTool } from '../src/workspace.ts';
 
 // Minion rules switches (#1045): each value of a per-scheme setting changes one prompt line.
 
@@ -65,4 +69,26 @@ test('Small bugs: start states the rule for minions and the Taskmaster, ask adds
 test('the setup interview asks what to do with small bugs', () => {
   const text = onboardingPrompt(fake<Project>({ ...base, onboarding: 'interview', onboarding_mode: 'first-run' }), '/p');
   assert.match(text, /\(recommended\)[^\n]*Sets small_bugs/);
+});
+
+test("the shot line names a tool the scheme's repo has, else the kit's, else none (#2992)", async () => {
+  const p = { ...base, shot_widths: '768,390', shot_themes: 'dark', shots_required: 1, shot_note: 'Phone first' } as const;
+  const rest = 'Put them in your ready note. Phone first.';
+  const repo = mkdtempSync(join(tmpdir(), 'shot-tool-'));
+  try {
+    const line = async (project: Project = p) => shotLine(project, await shotTool(repo));
+    const kit = `UI change shots: 768, 390 px, dark theme (for a web page: \`scripts/ui-measure.mjs --shots <dir>\` in the \`citadel:critique\` skill). ${rest}`;
+    assert.equal(await line(), kit, 'no tools folder');
+    assert.equal(await line({ ...p, skills_off: 'critique' }), `UI change shots: 768, 390 px, dark theme. ${rest}`);
+    mkdirSync(join(repo, 'tools'));
+    for (const n of ['shotgun.ts', 'overlay-shots', 'export-shot.ts']) writeFileSync(join(repo, 'tools', n), '');
+    assert.equal(await line(), kit, 'none of these is a general screenshot tool');
+    writeFileSync(join(repo, 'tools', 'shot.mjs'), '');
+    assert.equal(await line(), `UI change shots: 768, 390 px, dark theme (this repo's tool: \`tools/shot.mjs\`). ${rest}`);
+    writeFileSync(join(repo, 'tools', 'ui-shot.ts'), '');
+    assert.equal(await line(), `UI change shots: 768, 390 px, dark theme (\`tools/ui-shot.ts\` defaults to these). ${rest}`);
+    assert.equal(await shotTool(null), null);
+  } finally {
+    rmSync(repo, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
 });

@@ -325,18 +325,22 @@ export const systemPrompt = (...args: Parameters<typeof promptParts>): string =>
 /** The per-minion and volatile lines for the start of every turn's message (#878); '' when there are none. Arguments as promptParts. */
 export const turnContext = (...args: Parameters<typeof promptParts>): string => promptText(promptParts(...args).turn);
 
+/** Citadel's own screenshot tool. */
+const UI_SHOT = 'tools/ui-shot.ts';
+
 /**
  * A turn's prompt in two halves (#878): `system` for system-prompt.md, the same across a scheme's minions and turns,
  * and `turn` for the start of the turn message: who and where the minion is, and what changes between turns.
  * `deploys`: the server runs this scheme's code (runsRepo), so tools/deploy.sh and pending-deploy
  * mean something here; elsewhere those lines are left out.
  */
-/** The UI-checks line (#1044): this scheme's screenshot widths and themes, whether the ready note carries them, and its own note. tools/ui-shot.ts takes the same widths and themes from the turn's env. */
-export function shotLine(project: Partial<Pick<Project, 'shot_widths' | 'shot_themes' | 'shots_required' | 'shot_note'>>): string {
+/** The UI-checks line (#1044): this scheme's screenshot widths and themes, whether the ready note carries them, and its own note. `tool` is the repo's own (shotTool), else the kit's ui-measure is named, unless its skill is off. Only tools/ui-shot.ts takes the widths and themes from the turn's env. */
+export function shotLine(project: Partial<Pick<Project, 'shot_widths' | 'shot_themes' | 'shots_required' | 'shot_note' | 'skills_off'>>, tool: string | null): string {
   const widths = (project.shot_widths ?? '1440,390').split(',').join(', '),
     themes = (project.shot_themes ?? 'light').split(',').join(' and ');
   const required = project.shots_required ?? 1;
-  return `UI change shots: ${widths} px, ${themes} theme (\`tools/ui-shot.ts\` defaults to these). ${required ? 'Put them in your ready note.' : 'Ready-note shots optional.'}${project.shot_note ? ` ${project.shot_note.replace(/[.\s]*$/, '')}.` : ''}`;
+  const by = tool === UI_SHOT ? ` (\`${UI_SHOT}\` defaults to these)` : tool ? ` (this repo's tool: \`${tool}\`)` : offSkills(project).includes('critique') ? '' : ' (for a web page: `scripts/ui-measure.mjs --shots <dir>` in the `citadel:critique` skill)';
+  return `UI change shots: ${widths} px, ${themes} theme${by}. ${required ? 'Put them in your ready note.' : 'Ready-note shots optional.'}${project.shot_note ? ` ${project.shot_note.replace(/[.\s]*$/, '')}.` : ''}`;
 }
 
 export function promptParts(
@@ -363,6 +367,7 @@ export function promptParts(
   serverTools: ServerTool[] = [],
   notOn: string[] = [],
   mediaOff = false,
+  shotTool: string | null = UI_SHOT, // the default is Citadel's own prompt, for the callers that render it
 ): { system: PromptSections; turn: PromptSections } {
   const layers = { app: appInstructions(appText), rules: minionRulesLines(project), scheme: projectInstructions(project, !!appText.trim()) };
   if (ticket.kind === 'coordinator') {
@@ -402,7 +407,7 @@ export function promptParts(
         // The dev copy line moved to .claude/rules/dev-copy.md (#1574): Citadel only, it loads where a dev copy starts.
         "A command or folder your work needs isn't where you run: call `need` with it, commit, end your turn; a carry-on turn starts where it is, with this session. Its `on` names a machine only when the work is for that machine.",
         `Stop your processes by pid (\`$!\`, or \`ss -ltnp 'sport = :<port>'\`): every turn, ${APP_NAME} and its apps run as one account, so a kill by name reaches theirs too.`,
-        shotLine(project),
+        shotLine(project, shotTool),
         "Wait for your own background job inside the turn with `citadel-wait pid <pid>` (or `port <n>`, `file <path>`, `cmd '<test>'`) and a Bash timeout of 600000, repeated on exit 124. Run heavy commands of 2+ minutes as `citadel-job <command>`: they outlive the turn. Exit 75 from either: the server has it; end the turn, its end wakes you. A Grunt runs in the foreground unless its Agent call passes `run_in_background: true`.",
         'When each lookup only names the next, do every hop in one script that prints only the answer (capped). A Grunt starts fresh at about 15k tokens and hands back its conclusion; each file you read stays in your context, re-read on every later call. So a sweep you need only the conclusion of goes to an `Explore` Grunt on Sonnet; a few targeted reads, or reads you will act on, stay inline (citadel:subagents).',
         "Before changing what a function, method or type does, find its callers, twins (fakes, copies) and pinning tests with `who-uses <file or symbol>` or one batched `rg -n -w 'name' .` from the repo root; update them together.",

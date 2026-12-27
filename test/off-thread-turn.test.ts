@@ -110,6 +110,8 @@ test("a minion's turn starts, takes a message and ends with no blocking disk cal
   // The start did its work: the prompt says it is in a build that merges into its branch.
   assert.match(readFileSync(join(dir, 'prompt.jsonl'), 'utf8'), /Go/);
   assert.match(readFileSync(join(dir, 'system-prompt.md'), 'utf8') + readFileSync(join(dir, 'prompt.jsonl'), 'utf8'), /build\/3/);
+  // #2992: this scheme's repo has no tools/ui-shot.ts, so its prompt names the kit's tool.
+  assert.match(readFileSync(join(dir, 'system-prompt.md'), 'utf8'), /UI change shots: .*ui-measure\.mjs/);
 
   // A message into the running turn: in its steer file, in order, with the first one's end where the second starts.
   const steered = await syncCallsUnder(data, async () => {

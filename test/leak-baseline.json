@@ -31,7 +31,6 @@
  "missing-args.test.ts": { "tmp": 2 },
  "model-effort.test.ts": { "tmp": 1 },
  "openrouter.test.ts": { "tmp": 1 },
- "pressure.test.ts": { "tmp": 6 },
  "prlinks.test.ts": { "tmp": 2 },
  "release-key-cards.test.ts": { "tmp": 1 },
  "runner-agent.test.ts": { "tmp": 1 },

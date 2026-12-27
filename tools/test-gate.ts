@@ -8,6 +8,7 @@
 // How many places: CITADEL_TEST_FILES (4 to start; 0 = off), moved by the host's CPU pressure ("some avg60" of
 // /proc/pressure/cpu, the reading the worker pool in src/turn-limits.ts uses, whose pool grows under 35% and shrinks at 50%):
 //   under 8%: ceiling (CITADEL_TEST_FILES_MAX, 8) | under 15%: start + 2 | 15-24%: start | 25-34%: start - 1 | 35% and up: floor (_MIN, 2)
+//   at 15% and up with cores free (load under 3/4 of them, src/pressure.ts): start, as that pressure is tasks held to their own caps (#2988)
 // Tests give way first: they shed at 25%, ten points before the pool stops growing, and are down to the floor at 35%, so the
 // pressure our own test files raise never carries the pool past its grow mark, and the pool, which only shrinks at 50%, never
 // sees tests holding its reading up. The limit is read at each file's start: files already running finish, none is killed.
@@ -29,7 +30,7 @@ const env = process.env;
 env.NODE_OPTIONS = (env.NODE_OPTIONS ?? '').replace(/\s*--import=\S*test-gate\.ts/, '');
 const n = (v: string | undefined, d: number) => (v !== undefined && /^\d+$/.test(v) ? Number(v) : d);
 
-/** The places open at this CPU pressure (null: no reading, so the start; so is pressure while most cores are `idle`, #2988). Pure, for the tests. */
+/** The places open at this CPU pressure (null: no reading, so the start; so is pressure while cores are free, `idle`, #2988). Pure, for the tests. */
 export function limitAt(pressure: number | null, start: number, min: number, max: number, idle = false): number {
   const l = pressure === null || (idle && pressure >= 15) ? start : pressure >= 35 ? min : pressure >= 25 ? start - 1 : pressure < 8 ? max : pressure < 15 ? start + 2 : start;
   return Math.max(min, Math.min(max, l));

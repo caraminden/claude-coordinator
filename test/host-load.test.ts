@@ -119,7 +119,7 @@ test('pressure and the whole read from a folder', async () => {
   assert.equal(l.slots, 3);
   assert.deepEqual([l.pressure, l.starved], [63, true]);
   const at = async (load: number) => (await hostLoad(root, await readHeavyA(root), Date.now(), psi, undefined, [], load, 16)).starved;
-  assert.deepEqual([await at(3), await at(20)], [false, true], 'most cores idle: jobs are not held (#2988)');
+  assert.deepEqual([await at(3), await at(20)], [false, true], 'cores free: jobs are not held (#2988)');
   assert.equal(l.week[0].longestS, 40);
   assert.deepEqual(l.holders, []);
   writeFileSync(join(root, 'wait-1-2'), `Delve #4\na nested Claude session\n${Math.floor(Date.now() / 1000)}\nease\n`);

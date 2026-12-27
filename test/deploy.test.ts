@@ -1034,7 +1034,7 @@ test('a deploy hands over warm, and restarts as before when the handover is off,
 });
 
 // #2988: 97 % CPU pressure came from one capped container while about 3 of 16 cores were in use, and held a finished ship 447 s.
-test('a restart is not held by CPU pressure while most cores are idle, and is on a busy box (#2988)', { timeout: 120_000 }, async () => {
+test('a restart is not held by CPU pressure while cores are free, and is on a busy box (#2988)', { timeout: 120_000 }, async () => {
   const run = (name: string, load: string) => {
     const proc = join(root, `${name}-proc`);
     mkdirSync(proc);

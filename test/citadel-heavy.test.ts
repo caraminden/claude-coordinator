@@ -245,7 +245,7 @@ test('it goes by slots alone below the limit and without a pressure file, and th
   assert.match(r.stderr, /CPU pressure 49% .*it waits at 40%/);
 });
 
-test('CPU pressure holds no job while most cores are idle, and does on a busy box (#2988)', () => {
+test('CPU pressure holds no job while cores are free, and does on a busy box (#2988)', () => {
   const { dir, env } = folder(1, 97);
   const proc = `${dir}-proc`;
   mkdirSync(proc);

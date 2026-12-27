@@ -28,7 +28,7 @@ export interface PressureReading {
   cpu: number | null;
   mem: number | null;
   io: number | null;
-  /** Most cores are idle, so `cpu` is tasks held to their own caps. False when the load can't be read; a machine doesn't say. */
+  /** At least a quarter of the cores are free, so `cpu` is tasks held to their own caps. False when the load can't be read; a machine doesn't say. */
   idle?: boolean;
   starved: boolean;
   why: string;
@@ -62,7 +62,7 @@ export async function readPsi(file: string): Promise<number | null> {
   }
 }
 
-/** Whether most of `cores` are idle at this 1-minute load; false for no reading. */
+/** Whether at least a quarter of `cores` are free at this 1-minute load; false for no reading. */
 export const coresIdle = (load: number | null, cores: number): boolean => load !== null && load < cores * IDLE_LOAD;
 
 /** The one rule for CPU: pressure at the line and the cores busy. */

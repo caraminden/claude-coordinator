@@ -390,7 +390,7 @@ turns() {
   if [ -n "$names" ]; then echo " ($names)"; else echo; fi
 }
 
-# Most cores are idle: load under 3/4 of them, src/pressure.ts's IDLE_LOAD (#2988: a container held to its own CPU cap reads as
+# Cores are free: load under 3/4 of them, src/pressure.ts's IDLE_LOAD (#2988: a container held to its own CPU cap reads as
 # pressure on an idle box). Fails when it can't be read. Not nproc, which counts this unit's CPU quota.
 cores_idle() {
   local cores

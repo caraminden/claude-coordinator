@@ -8,17 +8,25 @@ the fix". The number and the reading below are the minion's pick, which that car
 ## Decision
 
 - The box is starved of CPU when "some avg60" is at 50 % **and** the 1-minute load is at three quarters of the box's cores or
-  more (12 of 16). Below that most cores are idle. The 50 % line itself is unchanged, and so is memory's 20 %.
+  more (12 of 16). Below that at least a quarter of the cores are free. The 50 % line itself is unchanged, and so is memory's 20 %.
 - One rule, `cpuStarved` in `src/pressure.ts`, for every reader: background passes and held starts, the restart hold
   (`tools/deploy.sh`), heavy jobs (`tools/citadel-heavy`), the worker pool, the test-file limit, the CI and Status pages. The
   two scripts and `tools/test-gate.ts` write it out, and `test/pressure.test.ts` holds them to it.
+- The worker pool may also grow at any CPU pressure while that many cores are free; its own numbers are unchanged, and its tile's
+  "how often the last 7 days crossed it" counts only samples with the cores busy.
 - A load that can't be read leaves pressure alone to decide, as before.
 
 ## Why
 
 Pressure also counts tasks held back by their own cgroup's CPU cap. On 2026-12-26 the box read 91 % with 63 % of its CPU time
-idle: one container capped at 1 CPU was 90 % pressed on its own while using exactly 1.00 cores. A 4-loop test capped to 1 CPU
-read 25 to 30 % in its own cgroup; the same loops without a cap, 1 to 9 %.
+idle: one container capped at 1 CPU was 90 % pressed on its own while using exactly 1.00 cores. Forty busy loops in a unit of
+our own capped at 1 CPU, whole box, 6 s before and 6 s during, three times:
+
+| Host pressure | Idle |
+|---|---|
+| 2.0 % to 100.0 % | 82.5 % to 82.8 % (2.8 of 16 cores used both times) |
+| 35.9 % to 99.3 % | 41.7 % to 62.1 % |
+| 48.0 % to 99.5 % | 11.5 % to 10.3 % |
 
 Load rather than idle time from `/proc/stat`: it covers the same minute, needs no earlier reading to compare with, a held-back
 task isn't in it, and the host samples already store it.

@@ -42,7 +42,7 @@ export function hostLoadBlock(l) {
 
   const [slots] = settingsRow(
     { key: 'host-slots', icon: 'box', hue: 'running', title: 'Heavy slots', summary: [toneChip(tone, word), pips(busy, l.slots), `${busy} of ${l.slots} busy${l.pressure == null ? '' : ` · CPU ${l.pressure}%`}`] },
-    statTiles([`${busy} of ${l.slots}`, 'slots busy', 'running'], l.pressure != null && [`${l.pressure}%`, !hot && l.pressure >= l.maxPressure ? 'CPU pressure, most cores idle' : `CPU pressure (gate at ${l.maxPressure}%)`, hot ? 'waiting' : 'done'], [String(waiting), 'in line', waiting ? 'waiting' : 'done']),
+    statTiles([`${busy} of ${l.slots}`, 'slots busy', 'running'], l.pressure != null && [`${l.pressure}%`, !hot && l.pressure >= l.maxPressure ? 'CPU pressure, cores free' : `CPU pressure (gate at ${l.maxPressure}%)`, hot ? 'waiting' : 'done'], [String(waiting), 'in line', waiting ? 'waiting' : 'done']),
     h(
       'div',
       { class: 'hue-rows' },

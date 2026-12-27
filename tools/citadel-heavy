@@ -11,8 +11,8 @@
 #
 # Box load (#503): a free slot isn't enough on its own. The job next in line also reads the host's CPU
 # pressure, /proc/pressure/cpu's "some avg60": the share of the last minute in which some task was
-# waiting for a CPU (containers see the host's). At 50% or more, with a load of 3/4 of the cores or more (under it most
-# cores are idle and the pressure is some container held to its own CPU cap, #2988), the CPUs are full, so it waits
+# waiting for a CPU (containers see the host's). At 50% or more, with a load of 3/4 of the cores or more (under it a
+# quarter are free and the pressure is some container held to its own CPU cap, #2988), the CPUs are full, so it waits
 # even with a slot free. After waiting 5 min on load it takes the free slot anyway, so nothing waits
 # forever: under sustained load, one more heavy job starts every 5 min at most. Without the pressure file
 # (no PSI) it goes by slots alone. CITADEL_HEAVY_MAX_PRESSURE, CITADEL_HEAVY_LOAD_WAIT (seconds) and
@@ -412,7 +412,7 @@ read_pressure() {
   [[ $line =~ avg60=([0-9]+) ]] || return 1
   pressure=$((10#${BASH_REMATCH[1]}))
 }
-# Most cores are idle: load under 3/4 of them, src/pressure.ts's IDLE_LOAD (#2988: a container held to its own CPU cap reads as
+# Cores are free: load under 3/4 of them, src/pressure.ts's IDLE_LOAD (#2988: a container held to its own CPU cap reads as
 # pressure on an idle box). Fails when it can't be read. Not nproc, which counts this unit's CPU quota.
 cores_idle() {
   local cores

@@ -1,14 +1,16 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { coresIdle, cpuStarved, createPressure, IDLE_LOAD, MAX_CPU_PRESSURE, MAX_MEM_PRESSURE, RUN_ANYWAY_MS } from '../src/pressure.ts';
 
 const psi = (avg60: number) => `some avg10=0.00 avg60=${avg60.toFixed(2)} avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n`;
+const root = mkdtempSync(join(tmpdir(), 'psi-'));
+after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'psi-'));
+  const dir = mkdtempSync(join(root, 'box-'));
   const cpuFile = join(dir, 'cpu'),
     memFile = join(dir, 'memory'),
     ioFile = join(dir, 'io');
@@ -111,7 +113,7 @@ test("deploy.sh's starved-box hold and pressure.ts agree on the line (#1417)", (
 
 // #2988: "some" CPU pressure also counts tasks held back by their own cgroup's cap, so one container capped at 1 CPU read 97 %
 // with 13 of 16 cores idle. Load under IDLE_LOAD of the cores says nobody else waits.
-test('high CPU pressure with most cores idle is not starved; a busy box, memory and an unreadable load are as before (#2988)', async () => {
+test('high CPU pressure with cores free is not starved; a busy box, memory and an unreadable load are as before (#2988)', async () => {
   const s = setup();
   const loadFile = join(s.dir, 'loadavg');
   const p = createPressure({ cpuFile: s.cpuFile, memFile: s.memFile, ioFile: s.ioFile, loadFile, cores: 16, now: () => 0, log: () => {} });
@@ -132,7 +134,7 @@ test('high CPU pressure with most cores idle is not starved; a busy box, memory 
 });
 
 test("citadel-heavy's and deploy.sh's cores_idle and test-gate's line are pressure.ts's rule (#2988)", () => {
-  const dir = mkdtempSync(join(tmpdir(), 'idle-'));
+  const dir = mkdtempSync(join(root, 'idle-'));
   const text = (f: string) => readFileSync(new URL(`../tools/${f}`, import.meta.url), 'utf8');
   const cases: [string, number][] = [
     ['0.00', 1],

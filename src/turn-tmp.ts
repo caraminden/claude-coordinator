@@ -8,6 +8,7 @@ import { chmod, mkdir, readdir, rename } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { removeTree } from './build-output.ts';
 import { track } from './settled.ts';
+import { thrown } from './thrown.ts';
 
 // Every async delete here counts as busy until it ends (#1788): a test's teardown waits on settled() before it deletes
 // the data folder, and rmSync({ force: true }) meeting a delete still running there stops half way without an error.
@@ -41,7 +42,7 @@ export async function clearTmpDirLater(root: string, ticketId: number): Promise<
   await deleting(removeTree(tmpDirFor(root, ticketId)));
 }
 
-/** Remove every ticket's folder that `keep` refuses; anything else in the root stays. Returns the ids removed. */
+/** Remove every ticket's folder that `keep` refuses; anything else in the root stays. One that can't be deleted is logged and left (#2985). Returns the ids removed. */
 export function sweepTmpDirs(root: string, keep: (ticketId: number) => boolean): number[] {
   let names: string[];
   try {
@@ -49,9 +50,16 @@ export function sweepTmpDirs(root: string, keep: (ticketId: number) => boolean):
   } catch {
     return [];
   }
-  const gone = names.filter((n) => TICKET_NAME.test(n) && !keep(Number(n))).map(Number);
-  for (const id of gone) clearTmpDir(root, id);
-  return gone;
+  const left = names.filter((n) => TICKET_NAME.test(n) && !keep(Number(n))).map(Number);
+  return left.filter((id) => {
+    try {
+      clearTmpDir(root, id);
+      return true;
+    } catch (err) {
+      console.error(`Could not clear the temp folder ${tmpDirFor(root, id)}: ${thrown(err).message}`);
+      return false;
+    }
+  });
 }
 
 /** A finished turn's folder renamed aside, awaiting its delete: not `<minion>-<ms>`, so no sweep takes it for a turn. */

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -78,6 +78,26 @@ test('the sweep removes only ticket folders it is told to, and leaves anything e
     sweepTmpDirs(join(root, 'missing'), () => false),
     [],
   );
+});
+
+test('a folder the sweep cannot delete is logged and left, and the others still go (#2985)', async (t) => {
+  const tmpRoot = join(root, 'stuck');
+  // The bad one sits in the middle, so whichever way the folder lists, a good one comes after it.
+  for (const id of [1, 2, 3]) await makeTmpDir(tmpRoot, id);
+  const locked = join(tmpRoot, '2', 'locked');
+  mkdirSync(locked);
+  writeFileSync(join(locked, 'file'), 'x');
+  chmodSync(locked, 0o500);
+  const logged = t.mock.method(console, 'error', () => {});
+  try {
+    assert.deepEqual(sweepTmpDirs(tmpRoot, () => false).sort(), [1, 3]);
+    assert.ok(existsSync(join(locked, 'file')));
+    for (const id of ['1', '3']) assert.ok(!existsSync(join(tmpRoot, id)), id);
+    assert.equal(logged.mock.callCount(), 1);
+    assert.match(String(logged.mock.calls[0]!.arguments[0]), /stuck\/2\b.*EACCES/);
+  } finally {
+    chmodSync(locked, 0o700);
+  }
 });
 
 test("dismissing a minion clears its temp folder, and a restart sweeps those of dismissed minions (#218), not of minions it can't find (#259)", async () => {

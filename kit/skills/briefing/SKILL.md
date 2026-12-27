@@ -212,7 +212,8 @@ constraints that matter most first and again at the end.
 ## The check on new minions
 
 create_ticket, and a person's Start on a handoff, warn when the brief (with any handoff file it
-names) has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone". The minion is still created: add the
+names) has no quoted words from a person, no "Done when", no "Already shipped on this" or no "Leave alone", or, for a
+feature or design, no sign past decisions were searched (part 6: a quoted, dated decision or "searched, none"). The minion is still created: add the
 missing part with message_ticket in the same turn, or say in the brief why there is none. create_ticket
 also notes a missing "Expected cost" line; that minion starts anyway, its alarms counted from the usual cost.
 A proof brief (its title or Goal says prove, or its machine needs name a machine) also warns when it

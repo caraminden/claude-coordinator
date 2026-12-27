@@ -49,7 +49,7 @@ Prefer a narrow matcher and the end of a turn over every call.
 
 | Check | Where | What it does |
 | --- | --- | --- |
-| Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words, no "Done when", no "Already shipped on this" or no "Leave alone" |
+| Brief lint | `src/brief-lint.ts`, on create_ticket | Warns when a brief has no person's quoted words, no "Done when", no "Already shipped on this" or no "Leave alone", or a feature or design brief with no sign past decisions were searched |
 | Status line | `src/status-trailer.ts`, at a turn's end | Reads the reply's status line; clips an over-long note, reads `null` as state null |
 | Land preflight | `src/ship-handoff.ts` (`checkHandoff`), on hand_off_land | Refuses a ship land.sh would refuse at once |
 

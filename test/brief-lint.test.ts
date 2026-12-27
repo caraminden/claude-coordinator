@@ -26,6 +26,23 @@ test('a complete brief gets no warning; each missing part is named', () => {
   assert.match(noDone!, /never|still created/, 'it says the minion was made');
 });
 
+test('a feature or design brief with no sign that past decisions were searched is warned about (#2990)', () => {
+  // The TWIReader shape: the person's ask is quoted and dated, and nothing says decisions were looked up.
+  for (const type of ['feature', 'design']) assert.match(briefWarning(complete, type)!, /no sign past decisions were searched.*still created/);
+  for (const type of ['bug', 'chore', undefined]) assert.equal(briefWarning(complete, type), null, String(type));
+  const signs = [
+    'Ruled out or tried: searched, none.',
+    'Searched decisions, none on this check.',
+    '- search_decisions for keys in Sort: nothing that settles this.',
+    'Ruled out or tried: Cara, 2026-11-17: "I am not going to correct one off things"',
+    '## Ruled out or tried\n\n- One-off fixes (Cara, Nov 17): "I am not going to correct one off things"',
+    'A decision to keep: Cara\'s 2026-11-17 "I am not going to correct one off things".',
+  ];
+  for (const sign of signs) assert.equal(briefWarning(`${complete}\n\n${sign}`, 'feature'), null, sign);
+  const not = ['Already shipped: searched main, nothing found.', 'Run search_decisions before you build.', 'Ruled out or tried: nothing yet.'];
+  for (const line of not) assert.match(briefWarning(`${complete}\n\n${line}`, 'feature')!, /past decisions/, line);
+});
+
 test('a brief that stops a high-risk ship for a go the scheme does not ask for is warned about (#2906)', () => {
   const warns = [
     // Mandate #258's and Peek Auras #1495's own lines.
@@ -106,7 +123,10 @@ test('create_ticket from the Taskmaster gets the warning in its notes; a person 
     await s.call(`/api/projects/${p.id}`, { go_from: 'high' }, 'PATCH');
     assert.equal(await shipChecks(), 0, 'one that asks on high risk is right to say so');
 
-    const good = await asTaskmaster({ title: 'Retry two', message: complete });
+    const unsearched = await asTaskmaster({ title: 'Retry unsearched', message: complete });
+    assert.match(unsearched.data.notes.join('\n'), /no sign past decisions were searched/);
+    const searched = `${complete}\nSearched decisions, none on this.`;
+    const good = await asTaskmaster({ title: 'Retry two', message: searched });
     assert.equal(good.status, 201);
     assert.deepEqual(
       good.data.notes.filter((n: string) => n.startsWith('Brief check')),
@@ -116,7 +136,7 @@ test('create_ticket from the Taskmaster gets the warning in its notes; a person 
     // A handoff in the scheme's shared folder, named by a pointer brief, counts as the brief.
     const shared = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
     mkdirSync(shared, { recursive: true });
-    writeFileSync(join(shared, 'handoff-retry.md'), complete);
+    writeFileSync(join(shared, 'handoff-retry.md'), searched);
     const pointer = await asTaskmaster({ title: 'Retry three', message: `Start from the handoff ${join(shared, 'handoff-retry.md')}.` });
     assert.deepEqual(
       pointer.data.notes.filter((n: string) => n.startsWith('Brief check')),

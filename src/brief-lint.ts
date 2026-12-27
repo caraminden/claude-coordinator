@@ -26,13 +26,32 @@ export async function namedFiles(text: string, shared: string): Promise<string> 
   return (await Promise.all(read)).join('\n');
 }
 
-/** What the brief (with the files it names) is missing, as one warning line, or null when it has both parts. */
-export function briefWarning(text: string): string | null {
+const DATE = /\b20\d\d-\d\d-\d\d\b|\b(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.? \d{1,2}\b/;
+const ABOUT_DECISIONS = /\bruled[\s-]*out\b|\bdecisions?\b|\bdecided\b|\bsearch_decisions\b/i;
+
+/** A sign past decisions were looked up (#2990): a line saying the search found none, or a quoted, dated one where the brief speaks of decisions. */
+function searchedDecisions(text: string): boolean {
+  const lines = text.split('\n');
+  return lines.some((line, i) => {
+    if (/\bsearched,? none\b/i.test(line) || (/search/i.test(line) && /decision/i.test(line) && /\b(?:none|nothing)\b/i.test(line))) return true;
+    if (!ABOUT_DECISIONS.test(line)) return false;
+    // A heading's whole section, else the lines up to a blank one: the person's quoted ask elsewhere doesn't count.
+    const ends = /^#/.test(line) ? /^#+\s/ : /^\s*$|^#+\s/;
+    const end = lines.findIndex((l, j) => j > i && ends.test(l));
+    const part = lines.slice(i, end < 0 ? undefined : end).join('\n');
+    return QUOTE.test(part) && DATE.test(part);
+  });
+}
+
+/** What the brief (with the files it names) is missing, as one warning line, or null when it has every part. `type` is the minion's. */
+export function briefWarning(text: string, type?: string): string | null {
   const missing = [
     !QUOTE.test(text) && 'no quoted words from a person (their ask in quotes, with who and the date)',
     !DONE_WHEN.test(text) && 'no "Done when" (the end state a person can see or check)',
     !SHIPPED.test(text) && 'no "Already shipped on this" (what git and the minions list show today, with the main sha it was checked on, and the date, or "nothing found")',
     !LEAVE_ALONE.test(text) && 'no "Leave alone" (what the minion must not touch)',
+    // Features and designs only: a bug or chore rarely reopens a decision, and most of their briefs would warn.
+    (type === 'feature' || type === 'design') && !searchedDecisions(text) && 'no sign past decisions were searched (run search_decisions; quote the hits with who and the date, or write "searched, none")',
   ].filter(Boolean);
   if (!missing.length) return null;
   return `Brief check (citadel:briefing): it has ${missing.join(' and ')}. The minion was still created: send the missing part with message_ticket now, or ignore this if there is none to give.`;

@@ -315,7 +315,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   if (where) notes.push(where);
   // A brief an agent wrote (the Taskmaster's) is checked for its person's words and done-when (#1108); a person's own typed ask is already their words.
   if (caller) {
-    const warning = briefWarning(briefText);
+    const warning = briefWarning(briefText, planned.type?.[0]);
     if (warning) notes.push(warning);
     const stops = shipsByItself(project) ? shipGoWarning(briefText) : null;
     if (stops) notes.push(stops);

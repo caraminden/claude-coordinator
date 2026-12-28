@@ -18,6 +18,7 @@ import { isMember } from './releases.js';
 import { attentionStrip, emptyCard, moreHelp, toneChip } from './look.js';
 import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { testBoxPart } from './test-box-part.js';
+import { thisComputerCard, thisComputerRows } from './this-computer.js';
 import { copyText, markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -25,6 +26,7 @@ import { toast } from './ui/status.js';
 // ---------- machines ----------
 
 export function onMachinesUpdate(machines) {
+  thisComputerRows(machines);
   if (view?.kind !== 'project') return;
   keepSignIns(machines);
   view.machines = machines;
@@ -308,7 +310,13 @@ function renderMachineList() {
   const others = account?.admin ? sorted(all.filter((m) => !isMine(m))) : [];
   const theirs = others.length ? h('details', { class: 'machine-others', open: !!view?.machineOthersOpen }, h('summary', { class: 'small' }, `Everyone else's computers (${others.length}, as an admin)`), ...others.map((m) => rowOf(m))) : '';
   if (theirs) theirs.addEventListener('toggle', () => view && (view.machineOthersOpen = theirs.open));
-  el.replaceChildren(...(mine.length ? mine.map((m) => rowOf(m)) : [emptyMachines()]), lentRows(all, live, renderMachineList) ?? '', theirs);
+  // In the desktop app: the PC it runs on first, its settings row under its card, then the rest (this-computer.js).
+  const here = thisComputerCard(all, live, { redraw: renderMachineList, open: (m) => (openMachine(m), renderMachineList()), connect: () => connectComputer() });
+  const rows = mine.filter((m) => m.id !== here?.id).map((m) => rowOf(m));
+  const its = mine.filter((m) => m.id === here?.id).map((m) => rowOf(m));
+  const label = (/** @type {string} */ text) => h('h4', { class: 'this-pc-label' }, text);
+  const list = mine.length || here ? rows : [emptyMachines()];
+  el.replaceChildren(...(here ? [label('This computer'), here.card, ...its, ...(rows.length ? [label('Your other computers')] : [])] : []), ...list, lentRows(all, live, renderMachineList) ?? '', theirs);
   document.querySelector('.machines-bar .machine-connect-toggle')?.toggleAttribute('hidden', !mine.length);
   const count = document.getElementById('machine-count');
   if (count) count.textContent = mine.length ? `${mine.filter((m) => health(m, live).up).length} of ${mine.length} ready` : '';

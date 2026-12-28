@@ -12,6 +12,14 @@ contextBridge.exposeInMainWorld('citadelDesktop', {
   savedLogin: () => ipcRenderer.invoke('citadel:login-saved'),
   saveLogin: (login, password) => ipcRenderer.invoke('citadel:login-save', login, password),
   forgetLogin: () => ipcRenderer.invoke('citadel:login-forget'),
+  // This PC (#3035, public/this-computer.js). Each is one named action; main.cjs checks who asks and what they send.
+  thisPc: () => ipcRenderer.invoke('citadel:this-pc'),
+  startWithWindows: (on) => ipcRenderer.invoke('citadel:start-with-windows', on),
+  trayState: (state) => ipcRenderer.send('citadel:tray-state', state),
+  onTrayPause: (cb) => { ipcRenderer.on('citadel:tray-pause', (_e, kind) => cb(kind)); },
+  // The app's own page for when Citadel can't load (offline.html); main.cjs answers no other page.
+  whyOffline: () => ipcRenderer.invoke('citadel:why-offline'),
+  openTailscale: () => ipcRenderer.send('citadel:open-tailscale'),
 });
 
 // The window's controls sit over the page (main.cjs titleBarOverlay) and Chromium reports their strip

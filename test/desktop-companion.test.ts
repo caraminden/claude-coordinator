@@ -1,0 +1,96 @@
+// The desktop app's word on the PC it runs on (#3035): its connection's name from the scheduled tasks, why Citadel can't
+// load, the tray's dot and menu, who may ask the app for any of it, and how the page works out the state they show.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const need = createRequire(import.meta.url);
+const { connectionNames, cpuBetween } = need('../desktop/this-pc.cjs');
+const { failed, fromOwnPage, gone, tailscaleState, whyNot } = need('../desktop/reach.cjs');
+const { cleanState, drawDot, menuOf } = need('../desktop/tray.cjs');
+
+test("the connection's name comes from its scheduled task, once for both of its tasks, and nothing else in the list counts", () => {
+  const csv = ['"\\Coordinator agent (caras-laptop)","12/28/2026 2:20:00 PM","Running"', '"\\Coordinator agent (caras-laptop) at boot","N/A","Ready"', '"\\Microsoft\\Windows\\Coordinator agent (fake)","N/A","Ready"', '"\\OneDrive (x)","N/A","Ready"'].join('\r\n');
+  assert.deepEqual(connectionNames(csv), ['caras-laptop']);
+  assert.deepEqual(connectionNames(''), []);
+});
+
+test('CPU is the busy share between two readings, and unknown on the first', () => {
+  const core = (user: number, idle: number) => ({ times: { user, nice: 0, sys: 0, idle, irq: 0 } });
+  assert.equal(cpuBetween(null, [core(1, 1)]), null);
+  assert.equal(cpuBetween([core(0, 0), core(0, 0)], [core(50, 50), core(0, 100)]), 25);
+});
+
+test('why Citadel is out of reach: the internet first, then Tailscale, then Citadel itself', async () => {
+  const say = (internet: boolean, tailscale: string) => whyNot({ internet: async () => internet, tailscale: async () => tailscale });
+  assert.equal(await say(false, 'signed-out'), 'internet');
+  assert.equal(await say(true, 'signed-out'), 'signed-out');
+  assert.equal(await say(true, 'stopped'), 'stopped');
+  assert.equal(await say(true, 'up'), 'citadel');
+  assert.equal(tailscaleState('{"BackendState":"Running"}'), 'up');
+  assert.equal(tailscaleState('{"BackendState":"NeedsLogin"}'), 'signed-out');
+  assert.equal(tailscaleState('{"BackendState":"Stopped"}'), 'stopped');
+  assert.equal(tailscaleState('failed to connect to local Tailscale service'), 'stopped');
+});
+
+test('a load the app cancelled is no failure, and a proxy with nothing behind it is one', () => {
+  assert.equal(failed(-3), false);
+  assert.equal(failed(-105), true);
+  assert.deepEqual([502, 503, 504, 200, 401, 500].map(gone), [true, true, true, false, false, false]);
+});
+
+test("the tray takes only a known tone and short lines from the page, and drops a call it doesn't know", () => {
+  assert.deepEqual(cleanState({ tone: 'ok', word: ' Connected\n', line: 'x'.repeat(200), pause: 'rm -rf', extra: 1 }), { tone: 'ok', word: 'Connected', line: 'x'.repeat(80), pause: null });
+  for (const bad of [null, 'ok', {}, { tone: 'constructor', word: 'x' }, { tone: 'ok', word: 7 }, { tone: 'ok', word: '' }]) assert.equal(cleanState(bad), null);
+});
+
+test("the tray's menu offers the pause choices or Resume, and says quitting leaves the PC connected", () => {
+  const asked: unknown[] = [];
+  const on = { pause: (k: unknown) => asked.push(k), open: () => {}, quit: () => {} };
+  type Item = { label?: string; click?: () => void };
+  const labels = (state: unknown) => (menuOf(state, on) as Item[]).flatMap((i) => i.label?.trim() ?? []);
+  assert.deepEqual(labels({ tone: 'ok', word: 'Connected', line: '', pause: 'pause' }), ['Connected', 'Pause this PC', 'For 1 hour', 'Until 8 AM', 'Until I resume', 'Open Citadel', 'Quit (this PC stays connected)']);
+  assert.deepEqual(labels({ tone: 'paused', word: 'Paused', line: '', pause: 'resume' }), ['Paused', 'Resume now', 'Open Citadel', 'Quit (this PC stays connected)']);
+  assert.deepEqual(labels(null), ['Open Citadel', 'Quit Citadel']);
+  for (const i of menuOf({ tone: 'ok', word: 'x', line: '', pause: 'pause' }, on) as Item[]) if (/hour|8 AM|resume/.test(i.label ?? '')) i.click?.();
+  assert.deepEqual(asked, ['hour', 'tomorrow', 'resumed']);
+});
+
+test('the dot is drawn in its colour at the lower right, and the rest of the icon stays', () => {
+  const size = 16;
+  const at = (b: Buffer, x: number, y: number) => [...b.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)];
+  const b = drawDot(Buffer.alloc(size * size * 4, 9), size, 'trouble');
+  assert.deepEqual(at(b, 11, 11), [38, 38, 220, 255]);
+  assert.deepEqual(at(b, 2, 2), [9, 9, 9, 9]);
+});
+
+test("only Citadel's own top page, or the app's built-in one, gets an answer from the app", () => {
+  const page = 'file:///C:/app/offline.html';
+  assert.equal(fromOwnPage({ url: page, parent: null }, page), true);
+  assert.equal(fromOwnPage({ url: page, parent: {} }, page), false);
+  assert.equal(fromOwnPage({ url: 'https://citadel.zip/c/', parent: null }, page), false);
+  assert.equal(fromOwnPage(null, page), false);
+  const main = readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
+  for (const channel of ['this-pc', 'start-with-windows', 'tray-state', 'why-offline', 'open-tailscale']) {
+    const body = main.split(new RegExp(`ipcMain\\.(?:on|handle)\\('citadel:${channel}'`))[1]?.slice(0, 200) ?? '';
+    assert.match(body, /fromCitadel\(e\.senderFrame, START\)|fromOffline\(e\)/, channel);
+  }
+  // Every file the app needs is in its zip.
+  const packed = /cp "\$here"\/\{([^}]+)\}/.exec(readFileSync(new URL('../desktop/build.sh', import.meta.url), 'utf8'))![1].split(',');
+  for (const [, file] of main.matchAll(/(?:require\('\.\/|__dirname, ')([\w.-]+)'/g)) assert.ok(packed.includes(file), file);
+});
+
+test('the page finds this PC by its connection, then by its own name, and its state puts trouble before the rest', async () => {
+  const { pcRow, standing } = await import('../public/this-computer.js');
+  const row = (name: string, owner_id: number, more = {}) => ({ name, owner_id, host: null, vms: [], ...more });
+  const pc = { names: ['box'], host: 'BOX-PC' };
+  assert.equal(pcRow([row('other', 1), row('box', 1)], pc, 1)?.name, 'box');
+  assert.equal(pcRow([row('renamed', 1, { host: 'box-pc' })], pc, 1)?.name, 'renamed');
+  assert.equal(pcRow([row('theirs', 2, { host: 'box-pc' }), row('mine', 1, { host: 'box-pc' })], { names: [], host: 'box-pc' }, 1)?.name, 'mine');
+  assert.equal(pcRow([row('other', 1)], pc, 1), null);
+  assert.equal(standing(null, null, { names: [] }).tone, 'none');
+  type Row = NonNullable<Parameters<typeof standing>[0]>;
+  const m = (more: Partial<Row>) => ({ id: 1, name: 'box', owner_id: 1, online: true, roles: [], paused: null, ...more }) as Row;
+  assert.deepEqual([standing(m({ online: false, last_seen_at: Date.now() }), null, pc).tone, standing(m({ paused: ['ci'], paused_until: { until: 1, words: 'until 8:00 AM PST' } }), null, pc).word], ['trouble', 'Paused until 8:00 AM PST']);
+});

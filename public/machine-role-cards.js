@@ -519,43 +519,55 @@ export function sizeOfferPart(m, redraw) {
   );
 }
 
+/** @typedef {'hour' | 'tomorrow' | 'resumed'} PauseFor how long a pause of the whole PC lasts (src/owner-busy.ts PAUSE_FOR) */
+
+/** A pause's words until the server's own arrive. @param {PauseFor} kind */
+const pauseGuess = (kind) => ({ until: null, words: kind === 'hour' ? 'for an hour' : kind === 'tomorrow' ? 'until 8 AM' : 'until resumed' });
+
+/**
+ * Pause everything a computer does (`kind`: for how long), or with null put back what the pause switched off. Shown at
+ * once; a refusal puts it back with a toast and a retry. @param {MachineRow} m @param {PauseFor | null} kind @param {Redraw} redraw
+ */
+export function pausePc(m, kind, redraw) {
+  const c = current(m);
+  const was = { paused: c.paused ?? null, until: c.paused_until ?? null, on: Object.fromEntries((c.roles ?? []).map((r) => [r.role, r.on])) };
+  /** @param {MachineRoleKey[] | null} pausedTo @param {MachineRow['paused_until']} until @param {(r: MachineRole) => boolean} onOf */
+  const set = (pausedTo, until, onOf) => {
+    const now = current(m);
+    now.paused = pausedTo;
+    now.paused_until = until;
+    for (const r of now.roles ?? []) r.on = onOf(r);
+    redraw();
+  };
+  const back = was.paused ?? [];
+  const on = Object.entries(was.on)
+    .filter(([, v]) => v)
+    .map(([k]) => k);
+  optimistic({
+    key: `machine-pause:${m.id}`,
+    sets: `machine-pause:${m.id}`,
+    apply: () => (kind ? set([...back, .../** @type {MachineRoleKey[]} */ (on)], pauseGuess(kind), () => false) : set(null, null, (r) => r.on || back.includes(r.role))),
+    send: () =>
+      api(`api/machines/${m.id}/pause`, { method: 'POST', body: kind ? { pause: true, for: kind } : { pause: false } }).then((res) => {
+        if (res?.errors?.length) toast(`Some of ${m.name}'s roles stayed off: ${res.errors.join('; ')}`, { tone: 'danger' });
+      }),
+    undo: () => set(was.paused, was.until, (r) => was.on[r.role] ?? r.on),
+    label: kind ? `pause ${m.name}` : `resume ${m.name}`,
+  });
+}
+
 /** Pause all, or Resume once paused: every role that's on goes off (draining), and one click puts them back. @param {MachineRow} m @param {Redraw} redraw */
 export function pauseButton(m, redraw) {
   if (!managesRoles(m)) return null;
   const paused = !!m.paused?.length;
-  const anyOn = m.roles?.some((r) => r.on);
-  if (!paused && !anyOn) return null;
+  if (!paused && !m.roles?.some((r) => r.on)) return null;
   return h(
     'button',
     {
       type: 'button',
       class: 'secondary small',
       title: paused ? `Switch ${/** @type {MachineRoleKey[]} */ (m.paused).map((r) => m.roles?.find((x) => x.role === r)?.name ?? r).join(', ')} back on` : 'Switch every role off: what runs finishes, nothing new starts. One click puts them back.',
-      onclick: () => {
-        const was = { paused: current(m).paused ?? null, on: Object.fromEntries((current(m).roles ?? []).map((r) => [r.role, r.on])) };
-        /** @param {MachineRoleKey[] | null} pausedTo @param {(r: MachineRole) => boolean} onOf */
-        const set = (pausedTo, onOf) => {
-          const c = current(m);
-          c.paused = pausedTo;
-          for (const r of c.roles ?? []) r.on = onOf(r);
-          redraw();
-        };
-        const back = was.paused ?? [];
-        const on = Object.entries(was.on)
-          .filter(([, v]) => v)
-          .map(([k]) => k);
-        optimistic({
-          key: `machine-pause:${m.id}`,
-          sets: `machine-pause:${m.id}`,
-          apply: () => (paused ? set(null, (r) => r.on || back.includes(r.role)) : set([...back, .../** @type {MachineRoleKey[]} */ (on)], () => false)),
-          send: () =>
-            api(`api/machines/${m.id}/pause`, { method: 'POST', body: { pause: !paused } }).then((res) => {
-              if (res?.errors?.length) toast(`Some of ${m.name}'s roles stayed off: ${res.errors.join('; ')}`, { tone: 'danger' });
-            }),
-          undo: () => set(was.paused, (r) => was.on[r.role] ?? r.on),
-          label: paused ? `resume ${m.name}` : `pause ${m.name}`,
-        });
-      },
+      onclick: () => pausePc(m, paused ? null : 'resumed', redraw),
     },
     paused ? 'Resume' : 'Pause all',
   );

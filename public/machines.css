@@ -431,3 +431,22 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
   .mrow .rules-switch { min-height: 1.3rem; }
   .mrow .rules-switch::before { inset: calc((1.3rem - var(--citadel-control-h)) / 2) -0.3rem; }
 }
+/* This computer (#3035, this-computer.js): in the desktop app, the PC it runs on, above the list. */
+.this-pc-label { margin: 0.4rem 0 0.1rem; font-size: 0.85em; color: var(--muted); }
+.this-pc { display: flex; flex-direction: column; gap: 0.7rem; padding: 0.9rem 1rem; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--h); border-radius: 10px; }
+.this-pc p { margin: 0; }
+.this-pc-head { display: flex; align-items: center; gap: 0.75rem; }
+.this-pc-head strong { font-size: 1.1em; }
+.this-pc-tile { flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 9px; color: var(--h); background: color-mix(in srgb, var(--h) 14%, var(--panel)); }
+.this-pc-work { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 1.9rem; color: inherit; text-decoration: none; }
+.this-pc-work > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.this-pc-work:hover > span:first-child { text-decoration: underline; }
+.this-pc-numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.this-pc-numbers > div { display: flex; flex-direction: column; gap: 0.15rem; }
+.this-pc-acts:empty { display: none; }
+.this-pc-acts, .this-pc-pause { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.this-pc-start { display: flex; align-items: center; gap: 0.5rem; padding-top: 0.6rem; border-top: 1px solid var(--line); cursor: pointer; }
+@media (max-width: 600px) {
+  .this-pc-work, .this-pc-start { min-height: var(--citadel-control-h, 44px); }
+  .this-pc-numbers { grid-template-columns: 1fr; gap: 0.6rem; }
+}

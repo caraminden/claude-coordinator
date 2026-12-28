@@ -6,13 +6,18 @@
 // updates it: it starts this build, and this build says it started by writing the file CITADEL_STARTED_FILE names.
 // Settings and the sign-in cookie live in %APPDATA%\Citadel (Electron's userData), never in the read-only build folder.
 // Closing the window keeps it in the tray, so notifications (core.js desktopNotify) still come; Quit is the tray's menu.
-const { app, BrowserWindow, Menu, Tray, nativeTheme, safeStorage, screen, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, net, safeStorage, screen, shell, ipcMain } = require('electron');
+const { spawn } = require('node:child_process');
 const { copyFileSync, existsSync, readFileSync, watchFile, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { route, launcherOf } = require('./route.cjs');
 const { reloadKey, devtoolsKey } = require('./keys.cjs');
 const { appFrame } = require('./app-frame.cjs');
 const { savedLogin, fromCitadel } = require('./saved-login.cjs');
+const { thisPc } = require('./this-pc.cjs');
+const { failed, fromOwnPage, gone, whyNot, tailscaleApp } = require('./reach.cjs');
+const { cleanState, drawDot, menuOf } = require('./tray.cjs');
 
 const START = new URL(process.env.CITADEL_URL || 'https://citadel.zip/c/');
 /** Citadel's other addresses: a link to one of these opens here, on START's host, rather than in a browser. */
@@ -119,6 +124,15 @@ function open(url = START.href) {
       return { action: 'deny' };
     });
   });
+  wc.on('did-fail-load', (_e, code, _why, url, main) => { if (main && failed(code)) goOffline(url); });
+  wc.on('did-navigate', (_e, url, status) => {
+    if (url === OFFLINE) return;
+    pageState = null;
+    drawTray();
+    if (gone(status)) goOffline(url);
+    // The page's own copy (its service worker's) opens with no server behind it, and then sits empty: look for the server too.
+    else reaches().then((ok) => { if (!ok && win?.webContents.getURL().split('#')[0] === url.split('#')[0]) goOffline(url); });
+  });
   wc.on('will-navigate', (e) => {
     const r = route(e.url, START, ALIASES);
     // A popup address (a Download button's same-window link) goes through: the response is an in-app download.
@@ -198,13 +212,76 @@ function show() {
   win.focus();
 }
 
-/** The tray icon: click to show the window, right-click for Quit. */
+/** The tray icon: click to show the window, right-click for this PC's state, its pause and Quit (tray.cjs). */
 function makeTray() {
   tray = new Tray(ICON);
-  tray.setToolTip('Citadel');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Citadel', click: show }, { type: 'separator' }, { label: 'Quit Citadel', click: () => app.quit() }]));
   tray.on('click', show);
+  drawTray();
 }
+
+/** What the tray shows: Citadel's page said it (public/this-computer.js), or null until one has. */
+let pageState = null;
+let trayShows = '';
+const icons = new Map();
+
+/** The app's icon with this state's dot, at the sizes Windows draws a tray icon at 100% to 200%. */
+function dotted(tone) {
+  if (tone === 'none') return ICON;
+  if (!icons.has(tone)) {
+    const image = nativeImage.createEmpty();
+    for (const scaleFactor of [1, 1.25, 1.5, 2]) {
+      const size = 16 * scaleFactor;
+      const plain = nativeImage.createFromPath(ICON).resize({ width: size, height: size, quality: 'best' });
+      image.addRepresentation({ scaleFactor, width: size, height: size, buffer: nativeImage.createFromBitmap(drawDot(plain.toBitmap(), size, tone), { width: size, height: size }).toPNG() });
+    }
+    icons.set(tone, image);
+  }
+  return icons.get(tone);
+}
+
+function drawTray() {
+  if (!tray) return;
+  const state = offline ? { tone: 'trouble', word: 'Can’t reach Citadel', line: OFFLINE_WORDS[offline.why] ?? '', pause: null } : pageState;
+  // An open menu closes when it is set again, so only on a change.
+  if (JSON.stringify([state]) === trayShows) return;
+  trayShows = JSON.stringify([state]);
+  tray.setImage(dotted(state?.tone ?? 'none'));
+  tray.setToolTip(state && state.tone !== 'none' ? `Citadel: ${state.word}` : 'Citadel');
+  tray.setContextMenu(Menu.buildFromTemplate(menuOf(state, { pause: (kind) => win?.webContents.send('citadel:tray-pause', kind), open: show, quit: () => app.quit() })));
+}
+
+// ---------- when Citadel can't load (#3035) ----------
+
+const OFFLINE = pathToFileURL(join(__dirname, 'offline.html')).href;
+const OFFLINE_WORDS = { internet: 'No internet', 'signed-out': 'Tailscale is signed out', stopped: 'Tailscale is off', missing: 'Tailscale isn’t installed', citadel: 'Citadel isn’t answering' };
+/** While the built-in page shows: { url: what to load again, why: reach.cjs's word, or null until known }. */
+let offline = null;
+
+/** Whether Citadel's server answers: any answer but a proxy's "nothing there". */
+async function reaches() {
+  try { return !gone((await net.fetch(new URL('api/health', START).href, { cache: 'no-store', bypassCustomProtocolHandlers: true, signal: AbortSignal.timeout(8000) })).status); } catch { return false; }
+}
+
+/** Show the built-in page, and look every 5 s (hidden in the tray too) until Citadel answers; then load what was wanted. */
+async function goOffline(url) {
+  if (offline || !win) return;
+  const mine = (offline = { url: fromHere(url) ? url : START.href, why: null });
+  drawTray();
+  win.loadURL(OFFLINE).catch(() => {});
+  while (win && offline === mine) {
+    if (await reaches()) {
+      offline = null;
+      drawTray();
+      win?.loadURL(mine.url).catch(() => {});
+      return;
+    }
+    mine.why = await whyNot().catch(() => null);
+    drawTray();
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  if (offline === mine) offline = null;
+}
+const fromHere = (url) => { try { return new URL(url).origin === START.origin; } catch { return false; } };
 
 /**
  * Start menu and desktop shortcuts to #1148's launcher (two folders up from this build, versions\<n>\), so updates
@@ -247,6 +324,24 @@ const saved = () => savedLogin(app.getPath('userData'), safeStorage);
 ipcMain.handle('citadel:login-saved', (e) => (fromCitadel(e.senderFrame, START) ? { canSave: saved().available(), login: saved().get() } : null));
 ipcMain.handle('citadel:login-save', (e, login, password) => fromCitadel(e.senderFrame, START) && saved().save(login, password));
 ipcMain.handle('citadel:login-forget', (e) => fromCitadel(e.senderFrame, START) && saved().forget());
+// This PC (#3035): only Citadel's own top page asks, and only these; the built-in page has its own two.
+const readPc = thisPc();
+/** Its start with Windows: the launcher, so updates run, told to keep the window in the tray (kit/desktop-launcher's TrayRestart). */
+const startsWith = () => ({ path: launcherOf(process.execPath, existsSync), args: ['--tray-restart'] });
+const startsNow = () => (startsWith().path ? app.getLoginItemSettings(startsWith()).executableWillLaunchAtLogin : null);
+ipcMain.handle('citadel:this-pc', async (e) => (fromCitadel(e.senderFrame, START) ? { ...(await readPc()), startWithWindows: startsNow() } : null));
+ipcMain.handle('citadel:start-with-windows', (e, on) => {
+  if (!fromCitadel(e.senderFrame, START) || typeof on !== 'boolean' || !startsWith().path) return null;
+  app.setLoginItemSettings({ ...startsWith(), openAtLogin: on, enabled: on });
+  return startsNow();
+});
+ipcMain.on('citadel:tray-state', (e, state) => {
+  const next = fromCitadel(e.senderFrame, START) && cleanState(state);
+  if (next) { pageState = next; drawTray(); }
+});
+const fromOffline = (e) => fromOwnPage(e.senderFrame, OFFLINE);
+ipcMain.handle('citadel:why-offline', (e) => (fromOffline(e) ? (offline?.why ?? null) : null));
+ipcMain.on('citadel:open-tailscale', (e) => { if (fromOffline(e)) spawn(tailscaleApp(), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); });
 app.on('second-instance', show);
 app.on('before-quit', () => { remember(); quitting = true; });
 // The second copy only hands over (second-instance above): it quits before making a window or a tray icon.

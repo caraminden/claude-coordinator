@@ -20,7 +20,8 @@
 //     git merge <ref> with the driver above, <ref> kept: how a build minion takes main in by hand (src/prompts.ts).
 //   adr <onto> [<name>]
 //     After the rebase or merge: each docs/adr/NNNN-*.md this branch adds whose number <onto> already has gets the next
-//     free number. Links to its file name are rewritten everywhere; "ADR NNNN" only on lines this branch added. Prints
+//     free number. Links to its file name are rewritten everywhere, a link's "[NNNN]" text with them; "ADR NNNN" and a
+//     bare "docs/adr/NNNN" only on lines this branch added; the record's own "# NNNN" title too. Prints
 //     one line per rename ("ADR 0016 → 0020: main took 0016", <name> in place of <onto>) and stages what it changed; land.sh commits it.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -134,13 +135,15 @@ function adr(onto: string, name = onto.replace(/^refs\/heads\//, '')): void {
   const clashing = mine.filter((f) => taken.has(num(f))).sort();
   if (!clashing.length) return;
   let next = Math.max(...[...ontoFiles, ...list('HEAD')].map((f) => Number(num(f) ?? 0))) + 1;
-  // The lines this branch added, by file, as they read before any rewrite here.
-  const addedLines = new Map<string, Set<string>>();
+  // The line numbers this branch added, by file: by place, as a line main has may read the same.
+  const addedLines = new Map<string, Set<number>>();
   let file = '';
+  let at = 0;
   for (const line of git('-c', 'core.quotePath=false', 'diff', '-U0', '--no-renames', '--no-color', onto, 'HEAD').split('\n')) {
     if (line.startsWith('+++ '))
       file = line.startsWith('+++ b/') ? line.slice(6).replace(/\t$/, '') : ''; // git ends a name with a space in a tab
-    else if (line.startsWith('+') && file) (addedLines.get(file) ?? addedLines.set(file, new Set()).get(file)!).add(line.slice(1));
+    else if (line.startsWith('@@ ')) at = Number(/ \+(\d+)/.exec(line)![1]);
+    else if (line.startsWith('+') && file) (addedLines.get(file) ?? addedLines.set(file, new Set()).get(file)!).add(at++);
   }
   const renames: [string, string, string, string][] = []; // old number, new number, old name, new name
   for (const f of clashing) {
@@ -156,12 +159,12 @@ function adr(onto: string, name = onto.replace(/^refs\/heads\//, '')): void {
     const text = readFileSync(path, 'utf8');
     const out = text
       .split('\n')
-      .map((l) => {
-        if (!lines.has(l)) return l;
+      .map((l, i) => {
+        if (!lines.has(i + 1)) return l;
         for (const [n, m, from] of renames) {
-          if (path === `docs/adr/${from}`) l = l.replace(new RegExp(`^# ${n}:`), `# ${m}:`);
+          if (path === `docs/adr/${from}`) l = l.replace(new RegExp(`^# ${n}\\b`), `# ${m}`);
           if (ontoFiles.some((f) => num(f) === n && l.includes(f))) continue;
-          l = l.replace(new RegExp(`\\bADR([- ])${n}\\b`, 'g'), `ADR$1${m}`).replace(new RegExp(`\\bdocs/adr/${n}(?![\\w-])`, 'g'), `docs/adr/${m}`);
+          l = l.replace(new RegExp(`\\bADR([- ])${n}\\b`, 'g'), `ADR$1${m}`).replace(new RegExp(`\\bdocs/adr/${n}(?!\\w|-\\w)`, 'g'), `docs/adr/${m}`);
         }
         return l;
       })

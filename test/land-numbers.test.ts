@@ -49,13 +49,18 @@ test("a plain land whose schema number main took ships with the next one, its ve
 
 test("a branch whose ADR number main took ships it under the next one, with its links and its own mentions, and main's mentions left alone", () => {
   const r = start();
-  write(r.wt, { 'docs/adr/0002-mine.md': '# ADR 0002: mine\n\nAfter ADR 0001.\n', 'notes.md': 'Per ADR 0002 ([mine](docs/adr/0002-mine.md)).\n' }, '#1: ADR 0002 mine');
+  // main's own line about its 0002, which the branch's code.ts repeats word for word further down
+  write(r.source, { 'code.ts': '// docs/adr/0002.\n' }, 'code.ts');
+  git(r.wt, 'merge', '-q', '--ff-only', 'main');
+  write(r.wt, { 'docs/adr/0002-mine.md': '# 0002: mine\n\nAfter ADR 0001.\n', 'notes.md': 'Per ADR 0002 ([mine](docs/adr/0002-mine.md)).\n', 'docs/index.md': 'Narrows [0002](adr/0002-mine.md): docs/adr/0002-*, docs/adr/0002.\n', 'code.ts': '// docs/adr/0002.\nmine();\n// docs/adr/0002.\n' }, '#1: ADR 0002 mine');
   write(r.source, { 'docs/adr/0002-theirs.md': '# ADR 0002: theirs\n', 'docs/theirs.md': 'Per ADR 0002.\n' }, '#2: ADR 0002 theirs');
   writeFileSync(join(r.wt, 'scratch.txt'), 'not for main\n');
   const res = r.run();
   assert.equal(res.status, 0, res.stderr);
   assert.equal(git(r.source, 'rev-parse', 'main'), git(r.wt, 'rev-parse', 'HEAD'), 'it landed');
-  assert.equal(show(r, 'main', 'docs/adr/0003-mine.md'), '# ADR 0003: mine\n\nAfter ADR 0001.');
+  assert.equal(show(r, 'main', 'docs/adr/0003-mine.md'), '# 0003: mine\n\nAfter ADR 0001.');
+  assert.equal(show(r, 'main', 'docs/index.md'), 'Narrows [0003](adr/0003-mine.md): docs/adr/0003-*, docs/adr/0003.');
+  assert.equal(show(r, 'main', 'code.ts'), '// docs/adr/0002.\nmine();\n// docs/adr/0003.');
   assert.equal(show(r, 'main', 'notes.md'), 'Per ADR 0003 ([mine](docs/adr/0003-mine.md)).');
   assert.equal(show(r, 'main', 'docs/theirs.md'), 'Per ADR 0002.', "main's own mention stays");
   assert.equal(show(r, 'main', 'docs/adr/0002-theirs.md'), '# ADR 0002: theirs');
@@ -140,30 +145,17 @@ test("a version check main added too, word for word, still moves with the branch
 
 test("an ADR renumber reaches a file with a space in its name, and leaves a mention beside a link to main's ADR of that number", () => {
   const r = start();
-  write(r.wt, { 'docs/adr/0002-mine.md': '# ADR 0002: mine\n', 'my notes.md': 'Per ADR 0002.\nUnlike ADR 0002 ([theirs](docs/adr/0002-theirs.md)).\n' }, '#1: ADR 0002 mine');
+  write(r.wt, { 'docs/adr/0002-mine.md': '# ADR 0002: mine\n', 'my notes.md': 'Per ADR 0002.\nUnlike ADR 0002 ([theirs](docs/adr/0002-theirs.md)).\nNot docs/adr/0002 ([theirs](docs/adr/0002-theirs.md)).\n' }, '#1: ADR 0002 mine');
   write(r.source, { 'docs/adr/0002-theirs.md': '# ADR 0002: theirs\n' }, '#2: ADR 0002 theirs');
   const res = r.run();
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(show(r, 'main', 'my notes.md'), 'Per ADR 0003.\nUnlike ADR 0002 ([theirs](docs/adr/0002-theirs.md)).');
-});
-
-test("an ADR renumber moves the record's own `# NNNN:` title and a bare docs/adr/NNNN, and leaves one beside a link to main's ADR of that number", () => {
-  const r = start();
-  write(r.wt, { 'docs/adr/0002-mine.md': '# 0002: mine\n', 'docs/index.md': 'Narrows [0002](adr/0002-mine.md).\n', 'notes.md': '// docs/adr/0002.\nUnlike docs/adr/0002 ([theirs](docs/adr/0002-theirs.md)).\n' }, '#1: ADR 0002 mine');
-  write(r.source, { 'docs/adr/0002-theirs.md': '# 0002: theirs\n', 'theirs.md': 'See docs/adr/0002.\n' }, '#2: ADR 0002 theirs');
-  const res = r.run();
-  assert.equal(res.status, 0, res.stderr);
-  assert.equal(show(r, 'main', 'docs/adr/0003-mine.md'), '# 0003: mine');
-  assert.equal(show(r, 'main', 'notes.md'), '// docs/adr/0003.\nUnlike docs/adr/0002 ([theirs](docs/adr/0002-theirs.md)).');
-  assert.equal(show(r, 'main', 'docs/index.md'), 'Narrows [0003](adr/0003-mine.md).');
-  assert.equal(show(r, 'main', 'docs/adr/0002-theirs.md'), '# 0002: theirs');
-  assert.equal(show(r, 'main', 'theirs.md'), 'See docs/adr/0002.', "main's own mention stays");
+  assert.equal(show(r, 'main', 'my notes.md'), 'Per ADR 0003.\nUnlike ADR 0002 ([theirs](docs/adr/0002-theirs.md)).\nNot docs/adr/0002 ([theirs](docs/adr/0002-theirs.md)).');
 });
 
 test("every ADR whose title carries a number carries its file name's", () => {
   const dir = join(import.meta.dirname, '..', 'docs', 'adr');
   const wrong = readdirSync(dir).filter((f) => {
-    const titled = /^# (?:ADR )?(\d{4})\b/m.exec(readFileSync(join(dir, f), 'utf8'))?.[1];
+    const titled = /^# (?:ADR )?(\d{4})\b/.exec(readFileSync(join(dir, f), 'utf8'))?.[1];
     return titled !== undefined && !f.startsWith(`${titled}-`);
   });
   assert.deepEqual(wrong, []);

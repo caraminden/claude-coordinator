@@ -113,8 +113,8 @@ export class WorkerSignIns {
       return this.signedIn(machineId, s.n);
     }
     // The id stands in for a code: nothing printed holds it, and the program there masked the real one.
-    const last = signInOutcome(out, s.id);
-    this.to(s, 'failed', `${s.step === 'starting' ? 'Claude Code stopped before it showed a link' : s.step === 'link' ? 'Claude Code stopped before a code was pasted' : "The code didn't work"}. It said: ${last}`);
+    const last = signInOutcome(out.replace(/Paste code here[^>\n]*>[ \t]*(\[code\])?/g, ''), s.id).trim();
+    this.to(s, 'failed', `${s.step === 'starting' ? 'Claude Code stopped before it showed a link' : s.step === 'link' ? 'Claude Code stopped before a code was pasted' : "The code didn't work"}.${last ? ` It said: ${last}` : ''}`);
   }
 
   /** End one that took too long or whose computer went away, `seen` when it last spoke; then its result leaves the row. */

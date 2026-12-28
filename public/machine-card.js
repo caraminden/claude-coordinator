@@ -29,7 +29,7 @@ import { toast } from './ui/status.js';
  * @typedef {{
  *   live: Live | null, redraw: Redraw, host?: string,
  *   fix: (m: MachineRow) => Node | null, due: (m: MachineRow) => { say: string, button: Node, more?: Node } | null, connect: (m: MachineRow) => void,
- *   folders: (m: MachineRow) => Node | null, extras: (m: MachineRow, role: MachineRoleKey) => Node | null, computer: (m: MachineRow) => (Node | null)[],
+ *   folders: (m: MachineRow) => Node | null, extras: (m: MachineRow, role: MachineRoleKey) => Node | null, computer: (m: MachineRow, signsUp: boolean) => (Node | null)[],
  * }} RowParts
  */
 
@@ -267,8 +267,8 @@ function forSchemes(m, p) {
   );
 }
 
-/** When it lends, Its work and This computer, collapsed until asked for. @param {MachineRow} m @param {RowParts} p */
-function folds(m, p) {
+/** When it lends, Its work and This computer, collapsed until asked for. @param {MachineRow} m @param {RowParts} p @param {boolean} up its sign-ins show above already */
+function folds(m, p, up) {
   const c = ciOf(m, p.live);
   const w = m.meter;
   const lends = SHARED_ROLES.some((k) => roleOf(m, k)?.on);
@@ -288,7 +288,7 @@ function folds(m, p) {
       jobsNow(c),
       meterPart(w ?? null) ?? (c ? null : h('p', { class: 'muted small' }, 'The jobs it runs for your schemes show here.')),
     ),
-    row('computer', iconOf(m), 'accent', m.vm_of == null ? 'This computer' : 'This VM', specWords(m) || 'Name, notes, token, remove', ...p.computer(m)),
+    row('computer', iconOf(m), 'accent', m.vm_of == null ? 'This computer' : 'This VM', specWords(m) || 'Name, notes, token, remove', ...p.computer(m, up)),
   );
 }
 
@@ -323,8 +323,10 @@ function fixButton(st, m, p) {
       return btn(async () => {
         steps = { id: on.id, kind: 'signin' };
         // Claude signs in from this page (#3025); GitHub, or an older worker, by the line pasted there.
-        if (!act.verb && on.worker?.signs) return signInHere(on, redraw);
+        const here = !act.verb && on.worker?.signs;
+        if (here) signInHere(on, redraw);
         redraw();
+        if (here) return;
         const copied = await copyText(signInCommand(on, act.verb));
         toast(copied ? `Copied. Paste it in ${on.worker?.wsl ? 'PowerShell' : 'a terminal'} on ${on.name}` : 'Couldn’t copy it: the line is under the row', copied ? {} : { tone: 'warn' });
       });
@@ -342,13 +344,16 @@ function fixButton(st, m, p) {
   }
 }
 
-/** Under the fix: the sign-in steps, or what a new computer is for: `st.on`, a VM of the row's computer when the fix is the VM's. @param {ReturnType<typeof health>} st @param {Redraw} redraw */
-function stepsPart(st, redraw) {
+/** Whether a computer's sign-ins show under its row's head: asked for there, or one under way (or just over) while the row is closed. @param {ReturnType<typeof health>} st @param {boolean} opened */
+const signsUp = ({ on, act }, opened) => (steps?.kind === 'signin' && steps.id === on.id && (act?.kind === 'signin' || !!on.worker?.signin)) || (!opened && isMine(on) && !!on.worker?.signin);
+
+/** Under the fix: the sign-in steps, or what a new computer is for: `st.on`, a VM of the row's computer when the fix is the VM's. @param {ReturnType<typeof health>} st @param {boolean} opened @param {Redraw} redraw */
+function stepsPart(st, opened, redraw) {
   const { on } = st;
-  // A sign-in started here stays until it has said how it ended, though the row needs none any more.
-  const signing = steps?.kind === 'signin' && !!on.worker?.signin;
-  if (!steps || steps.id !== on.id || (st.act?.kind !== steps.kind && !signing)) return null;
-  if (steps.kind === 'signin') return h('div', { class: 'mrow-steps' }, signInPart(on, redraw));
+  if (signsUp(st, opened)) return h('div', { class: 'mrow-steps' }, signInPart(on, redraw));
+  // Over: the next one, started further down in the open row, shows there.
+  if (steps?.kind === 'signin' && steps.id === on.id) steps = null;
+  if (steps?.kind !== 'setup' || steps.id !== on.id || st.act?.kind !== 'setup') return null;
   const pick = (/** @type {string} */ label, /** @type {string} */ sub, /** @type {boolean} */ me, /** @type {boolean} */ us) => {
     const turns = roleOf(on, 'turns');
     const why = me && turns ? cannot(on, turns) : null;
@@ -373,7 +378,9 @@ export function machineRow(m, p) {
   const st = health(m, p.live);
   const vm = m.vm_of != null;
   const opened = (vm ? openVm : openId) === m.id;
-  const fix = st.why && (st.act || st.need) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), fixButton(st, m, p)) : null;
+  // The sign-in it asks for shows below with its own buttons.
+  const signing = st.act?.kind === 'signin' && !!st.on.worker?.signin && signsUp(st, opened);
+  const fix = st.why && (st.act || st.need) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
   // A closed row asks for one thing: with a fix there already, an update that is due waits at the top of the opened row.
   const due = !fix || opened ? p.due(m) : null;
   const update = due ? h('div', { class: 'mrow-fix' }, h('p', {}, due.say), due.button, due.more) : null;
@@ -394,9 +401,11 @@ export function machineRow(m, p) {
       h('span', { class: 'mrow-chev' }, icon('forward')),
     ),
     fix,
-    stepsPart(st, p.redraw),
+    stepsPart(st, opened, p.redraw),
     update,
-    opened ? h('div', { class: 'mrow-body' }, signInLine(m), copiesPart(m, p.redraw, isMine(m) || !!account?.admin), forMe(m, p), forSchemes(m, p), p.folders(m), folds(m, p), managesRoles(m) ? null : h('p', { class: 'muted small' }, `Only ${ownerName(m, p.live)} can change it.`)) : null,
+    opened
+      ? h('div', { class: 'mrow-body' }, signInLine(m), copiesPart(m, p.redraw, isMine(m) || !!account?.admin), forMe(m, p), forSchemes(m, p), p.folders(m), folds(m, p, st.on.id === m.id && signsUp(st, true)), managesRoles(m) ? null : h('p', { class: 'muted small' }, `Only ${ownerName(m, p.live)} can change it.`))
+      : null,
   );
 }
 

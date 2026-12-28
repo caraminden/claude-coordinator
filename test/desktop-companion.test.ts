@@ -55,6 +55,8 @@ test("the tray's menu offers the pause choices or Resume, and says quitting leav
   assert.deepEqual(labels(null), ['Open Citadel', 'Quit (this PC stays connected)']);
   assert.deepEqual(labels(null, false), ['Open Citadel', 'Quit Citadel']);
   assert.deepEqual(labels({ tone: 'trouble', word: 'Can’t reach Citadel', line: 'Tailscale is off', pause: null, tailscale: true }).slice(1, 3), ['Tailscale is off', 'Open Tailscale']);
+  assert.deepEqual(labels({ tone: 'trouble', word: 'Not connected', line: '', pause: null, fix: true }).slice(0, 2), ['Not connected', 'Fix it']);
+  assert.deepEqual([cleanState({ tone: 'trouble', word: 'x', fix: true })!.fix, 'fix' in cleanState({ tone: 'trouble', word: 'x', fix: 'cmd' })!], [true, false]);
   assert.equal('tailscale' in cleanState({ tone: 'ok', word: 'x', tailscale: true })!, false);
   for (const i of menuOf({ tone: 'ok', word: 'x', line: '', pause: 'pause' }, on, true) as Item[]) if (/hour|8 AM|resume/.test(i.label ?? '')) i.click?.();
   assert.deepEqual(asked, ['hour', 'morning', 'resumed']);
@@ -75,9 +77,9 @@ test("only Citadel's own top page, or the app's built-in one, gets an answer fro
   assert.equal(fromOwnPage({ url: 'https://citadel.zip/c/', parent: null }, page), false);
   assert.equal(fromOwnPage(null, page), false);
   const main = readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
-  for (const channel of ['this-pc', 'start-with-windows', 'tray-state', 'why-offline', 'open-tailscale']) {
+  for (const channel of ['this-pc', 'start-with-windows', 'tray-state', 'why-offline', 'open-tailscale', 'fix-pc', 'pc-log']) {
     const body = main.split(new RegExp(`ipcMain\\.(?:on|handle)\\('citadel:${channel}'`))[1]?.split('ipcMain.')[0] ?? '';
-    assert.match(body, /fromCitadel\(e\.senderFrame, START\)|fromOffline\(e\)/, channel);
+    assert.match(body, /fromCitadel\(e\.senderFrame, START\)|fromOffline\(e\)|await ofThisPc\(e, name\)/, channel);
   }
   // Every file the app needs is in its zip.
   const packed = /cp "\$here"\/\{([^}]+)\}/.exec(readFileSync(new URL('../desktop/build.sh', import.meta.url), 'utf8'))![1].split(',');

@@ -17,6 +17,11 @@ contextBridge.exposeInMainWorld('citadelDesktop', {
   startWithWindows: (on) => ipcRenderer.invoke('citadel:start-with-windows', on),
   trayState: (state) => ipcRenderer.send('citadel:tray-state', state),
   onTrayPause: (cb) => { ipcRenderer.on('citadel:tray-pause', (_e, kind) => cb(kind)); },
+  // Fix it (#3036): run Citadel's own script for the connection this PC has by that name; the log; how the run stands.
+  fixPc: (name) => ipcRenderer.invoke('citadel:fix-pc', name),
+  pcLog: (name) => ipcRenderer.invoke('citadel:pc-log', name),
+  onFix: (cb) => { ipcRenderer.on('citadel:fix', (_e, run) => cb(run)); },
+  onTrayFix: (cb) => { ipcRenderer.on('citadel:tray-fix', () => cb()); },
   // The app's own page for when Citadel can't load (offline.html); main.cjs answers no other page.
   whyOffline: () => ipcRenderer.invoke('citadel:why-offline'),
   openTailscale: () => ipcRenderer.send('citadel:open-tailscale'),

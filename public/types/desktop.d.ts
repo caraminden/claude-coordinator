@@ -21,6 +21,25 @@ export interface CitadelDesktop {
   trayState?(state: TrayState): void;
   /** The tray's pause and Resume (null), handed to the page. */
   onTrayPause?(cb: (kind: 'hour' | 'morning' | 'resumed' | null) => void): void;
+  // Fix it (#3036): an app that has these also gives thisPc's `steadyFor`.
+  /** Install its connection again and start it; `name` is one of thisPc's. Resolves when it ends; false: not started. */
+  fixPc?(name: string): Promise<boolean>;
+  /** The end of that connection's log and what the last fix said, tokens cut out. */
+  pcLog?(name: string): Promise<string | null>;
+  onFix?(cb: (run: FixRun) => void): void;
+  /** The tray's Fix it, handed to the page. */
+  onTrayFix?(cb: () => void): void;
+}
+
+/** One run of Fix it (desktop/connect-script.cjs). */
+export interface FixRun {
+  name: string;
+  state: 'running' | 'done' | 'failed';
+  steps: { key: string; state: 'running' | 'ok' | 'warn' | 'fail'; text: string }[];
+  /** Why it failed, in plain words. */
+  why: string;
+  /** When it ended; 0 while it runs. */
+  at: number;
 }
 
 export interface ThisPc {
@@ -32,6 +51,10 @@ export interface ThisPc {
   memory: { used: number; total: number };
   /** Whether it starts with Windows; null: this copy has no launcher to start. */
   startWithWindows: boolean | null;
+  /** How long this PC has been awake and reached Citadel, in ms; an app without Fix it leaves it out. */
+  steadyFor?: number;
+  /** The last Fix it since the app started. */
+  fix?: FixRun | null;
 }
 
 export interface TrayState {
@@ -41,6 +64,7 @@ export interface TrayState {
   line: string;
   /** What its menu offers. */
   pause: 'pause' | 'resume' | null;
+  fix?: boolean;
 }
 
 declare global {

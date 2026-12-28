@@ -6,9 +6,10 @@
 // updates it: it starts this build, and this build says it started by writing the file CITADEL_STARTED_FILE names.
 // Settings and the sign-in cookie live in %APPDATA%\Citadel (Electron's userData), never in the read-only build folder.
 // Closing the window keeps it in the tray, so notifications (core.js desktopNotify) still come; Quit is the tray's menu.
-const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, net, safeStorage, screen, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, net, powerMonitor, safeStorage, screen, shell, ipcMain } = require('electron');
 const { spawn } = require('node:child_process');
 const { copyFileSync, existsSync, readFileSync, watchFile, writeFileSync } = require('node:fs');
+const os = require('node:os');
 const { dirname, join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { route, launcherOf } = require('./route.cjs');
@@ -16,6 +17,7 @@ const { reloadKey, devtoolsKey } = require('./keys.cjs');
 const { appFrame } = require('./app-frame.cjs');
 const { savedLogin, fromCitadel } = require('./saved-login.cjs');
 const { thisPc } = require('./this-pc.cjs');
+const { connectScript } = require('./connect-script.cjs');
 const { failed, fromOwnPage, gone, whyNot, tailscaleApp } = require('./reach.cjs');
 const { cleanState, drawDot, menuOf } = require('./tray.cjs');
 
@@ -166,7 +168,7 @@ function watchQuit() {
   const file = process.env.CITADEL_QUIT_FILE;
   if (!file) return;
   watchFile(file, { interval: 2000 }, (now) => {
-    if (!now.mtimeMs || (win && !win.isDestroyed() && win.isVisible())) return;
+    if (!now.mtimeMs || (win && !win.isDestroyed() && win.isVisible()) || fixer.now()?.state === 'running') return;
     app.quit();
   });
 }
@@ -248,7 +250,7 @@ function drawTray() {
   trayShows = JSON.stringify([state, linked]);
   tray.setImage(dotted(state?.tone ?? 'none'));
   tray.setToolTip(state && state.tone !== 'none' ? `Citadel: ${state.word}` : 'Citadel');
-  tray.setContextMenu(Menu.buildFromTemplate(menuOf(state, { pause: (kind) => win?.webContents.send('citadel:tray-pause', kind), open: show, quit: () => app.quit(), tailscale: openTailscale }, linked)));
+  tray.setContextMenu(Menu.buildFromTemplate(menuOf(state, { pause: (kind) => win?.webContents.send('citadel:tray-pause', kind), fix: () => { show(); win?.webContents.send('citadel:tray-fix'); }, open: show, quit: () => app.quit(), tailscale: openTailscale }, linked)));
 }
 
 // ---------- when Citadel can't load (#3035) ----------
@@ -263,6 +265,9 @@ let away = null;
 const TAILSCALE_OFF = new Set(['signed-out', 'stopped']);
 const openTailscale = () => spawn(tailscaleApp(), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
 
+/** Since when this PC is awake and reaches Citadel: its connection's own retry gets its 5 minutes from then before Fix it shows. */
+let steadyAt = Date.now() - os.uptime() * 1000;
+
 /** Look every 15 s whether the page still has its server; two misses running count. */
 async function watchReach() {
   for (let misses = 0; ; ) {
@@ -270,6 +275,7 @@ async function watchReach() {
     if (offline || !win || (await reaches())) misses = 0;
     else misses++;
     const why = misses >= 2 ? await whyNot().catch(() => null) : null;
+    if (away && !misses && !offline) steadyAt = Date.now();
     away = misses >= 2 && !offline ? { why } : null;
     if (away && win && TAILSCALE_OFF.has(why)) goOffline(win.webContents.getURL());
     drawTray();
@@ -294,6 +300,7 @@ async function goOffline(url) {
     if (!win || offline !== mine) break;
     if (await reaches()) {
       offline = null;
+      steadyAt = Date.now();
       drawTray();
       win?.loadURL(mine.url).catch(() => {});
       return;
@@ -360,12 +367,17 @@ async function readPc() {
 /** Its start with Windows: the launcher, so updates run, told to keep the window in the tray (kit/desktop-launcher's TrayRestart). */
 const startsWith = () => ({ path: launcherOf(process.execPath, existsSync), args: ['--tray-restart'] });
 const startsNow = () => (startsWith().path ? app.getLoginItemSettings(startsWith()).executableWillLaunchAtLogin : null);
-ipcMain.handle('citadel:this-pc', async (e) => (fromCitadel(e.senderFrame, START) ? { ...(await readPc()), startWithWindows: startsNow() } : null));
+ipcMain.handle('citadel:this-pc', async (e) => (fromCitadel(e.senderFrame, START) ? { ...(await readPc()), startWithWindows: startsNow(), steadyFor: Date.now() - steadyAt, fix: fixer.now() } : null));
 ipcMain.handle('citadel:start-with-windows', (e, on) => {
   if (!fromCitadel(e.senderFrame, START) || typeof on !== 'boolean' || !startsWith().path) return null;
   app.setLoginItemSettings({ ...startsWith(), openAtLogin: on, enabled: on });
   return startsNow();
 });
+// Fix it (#3036): the page names a connection, and only one of this PC's own is taken; the address is Citadel's own.
+const fixer = connectScript({ get: (url) => net.fetch(url, { cache: 'no-store', bypassCustomProtocolHandlers: true, signal: AbortSignal.timeout(30_000) }), changed: (run) => win?.webContents.send('citadel:fix', run) });
+const ofThisPc = async (e, name) => fromCitadel(e.senderFrame, START) && typeof name === 'string' && (await readPc()).names.includes(name);
+ipcMain.handle('citadel:fix-pc', async (e, name) => (await ofThisPc(e, name)) && fixer.run(name, new URL(`/api/connection/${name}/fix`, START).href));
+ipcMain.handle('citadel:pc-log', async (e, name) => ((await ofThisPc(e, name)) ? fixer.log(name) : null));
 ipcMain.on('citadel:tray-state', (e, state) => {
   const next = fromCitadel(e.senderFrame, START) && cleanState(state);
   if (next) { pageState = next; drawTray(); }
@@ -376,4 +388,4 @@ ipcMain.on('citadel:open-tailscale', (e) => { if (fromOffline(e)) openTailscale(
 app.on('second-instance', show);
 app.on('before-quit', () => { remember(); quitting = true; });
 // The second copy only hands over (second-instance above): it quits before making a window or a tray icon.
-if (first) app.whenReady().then(() => { open(); makeTray(); shortcuts(); watchQuit(); readPc(); watchReach(); });
+if (first) app.whenReady().then(() => { powerMonitor.on('resume', () => { steadyAt = Date.now(); }); open(); makeTray(); shortcuts(); watchQuit(); readPc(); watchReach(); });

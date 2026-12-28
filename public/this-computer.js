@@ -6,13 +6,14 @@ import { account, ago, api, h, icon, me } from './base.js';
 import { away, health } from './machine-health.js';
 import { meter } from './look.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
+import { fixActs, fixPc, fixState, fixSteps } from './this-computer-fix.js';
 import { toast } from './ui/status.js';
 
 /** @import { MachineRow } from './types.js' */
 /** @import { Live } from './machine-card.js' */
 /** @import { ThisPc, TrayState } from './types/desktop.js' */
 /** @typedef {{ scheme: number, number: number | null, title: string }} Minion */
-/** @typedef {TrayState & { why?: string, fix?: boolean }} Standing how this PC stands: `why` a sentence more, `fix` its row below has what to do */
+/** @typedef {TrayState & { why?: string, row?: boolean, mend?: ReturnType<typeof fixState> }} Standing how this PC stands: `why` a sentence more, `row` its row below has what to do, `mend` where Fix it stands */
 
 const bridge = globalThis.window?.citadelDesktop;
 /** Whether this window is a desktop app that can speak for its PC. */
@@ -33,25 +34,30 @@ export function pcRow(machines, pc, me) {
   return all.find((m) => pc.names.includes(m.name)) ?? all.find((m) => host && (m.report?.host ?? m.host ?? '').toLowerCase() === host) ?? null;
 }
 
-/** How this PC stands, for its card and the tray. @param {MachineRow | null} m @param {Live | null} live @param {Pick<ThisPc, 'names'>} pc @returns {Standing} */
+/** How this PC stands, for its card and the tray. @param {MachineRow | null} m @param {Live | null} live @param {Pick<ThisPc, 'names' | 'steadyFor' | 'fix'>} pc @returns {Standing} */
 export function standing(m, live, pc) {
   if (!m) {
     if (!pc.names.length) return { tone: 'none', word: 'Not connected yet', line: 'This PC isn’t part of Citadel', pause: null };
     return { tone: 'none', word: 'Not one of your computers', line: `It’s connected as ${pc.names[0]}, which isn’t on your list`, pause: null };
   }
   const can = managesRoles(m);
+  const seen = Math.max(m.last_seen_at ?? 0, m.worker?.seen ?? 0);
+  const mend = fixState(m, pc, { gone: away(m), seen });
+  if (mend === 'run') return { tone: 'trouble', word: 'Fixing it', line: 'This takes a moment', mend, pause: null };
   const until = m.paused_until?.words ?? 'until resumed';
   // A role switched back on by hand during a pause takes work: the rest waits.
   if (m.paused?.length && m.roles?.some((r) => r.on)) return { tone: 'paused', word: `Partly paused ${until}`, line: 'Only what is switched on takes work', pause: can ? 'resume' : null };
   if (m.paused?.length) return { tone: 'paused', word: `Paused ${until}`, line: 'Nothing new starts here', why: 'What was running finishes. New work goes to your other computers or the shared server.', pause: can ? 'resume' : null };
   if (away(m)) {
-    const seen = Math.max(m.last_seen_at ?? 0, m.worker?.seen ?? 0);
-    return { tone: 'trouble', word: 'Not connected', line: seen ? `Last heard from ${ago(seen)}` : 'Nothing has connected from it yet', why: 'The connection in the background isn’t reaching Citadel. It tries again by itself every 5 minutes.', fix: true, pause: null };
+    const line = seen ? `Last heard from ${ago(seen)}` : 'Nothing has connected from it yet';
+    if (mend === 'failed') return { tone: 'trouble', word: 'Fix it didn’t work', line, why: pc.fix?.why, mend, fix: true, pause: null };
+    if (mend === 'offer') return { tone: 'trouble', word: 'Not connected', line, why: 'It tries to start again every 5 minutes, and that hasn’t worked. Fix it closes what’s stuck and installs a fresh copy.', mend, fix: true, pause: null };
+    return { tone: 'trouble', word: 'Not connected', line, why: `The connection in the background isn’t reaching Citadel. It tries again by itself every 5 minutes.${mend ? ' If that doesn’t work, you can fix it here.' : ''}`, row: true, pause: null };
   }
   const pause = can && m.roles?.some((r) => r.on) ? 'pause' : null;
   const x = health(m, live);
-  if (x.need || x.tone === 'danger') return { tone: x.tone === 'danger' ? 'trouble' : 'needs', word: x.word, line: x.say, why: x.why, fix: true, pause };
-  return { tone: 'ok', word: 'Connected', line: x.say, pause };
+  if (x.need || x.tone === 'danger') return { tone: x.tone === 'danger' ? 'trouble' : 'needs', word: x.word, line: x.say, why: x.why, row: true, pause };
+  return { tone: 'ok', word: mend === 'again' ? 'Connected again' : 'Connected', line: x.say, pause };
 }
 
 /** Whether a line only counts what runs, which the card's list says itself; one with a reason ("…, not lending: on battery") stays. @param {string} line */
@@ -60,8 +66,17 @@ export const onlyCounts = (line) => /^Running [^,]+$/.test(line);
 const mine = () => pcRow(now.machines, now.pc, account?.id);
 
 /** Only what the tray shows crosses. @param {TrayState} s */
-const tellTray = ({ tone, word, line, pause }) => bridge?.trayState?.({ tone, word, line, pause });
+const tellTray = ({ tone, word, line, pause, fix }) => bridge?.trayState?.({ tone, word, line, pause, fix });
 const report = () => now.pc && tellTray(standing(mine(), now.live, now.pc));
+
+/** Fix this PC's connection, and show how it goes. */
+function fix() {
+  const m = mine();
+  if (!m || !now.pc) return;
+  const show = () => (redrawCard(), report());
+  fixPc(m, now.pc)?.then(show);
+  show();
+}
 
 /** New rows, from the page's list or the live stream (a pause pressed in any browser reaches the tray at once). @param {MachineRow[]} machines @param {Live | null} [live] */
 export function thisComputerRows(machines, live) {
@@ -98,6 +113,17 @@ if (speaksForPc) {
     const m = mine();
     if (m) pausePc(m, kind, () => (redrawCard(), report())); // the page's redraw brings its own copy of the row first
   });
+  bridge?.onFix?.((run) => {
+    if (now.pc) now.pc.fix = run;
+    redrawCard();
+    report();
+  });
+  // The window comes up too (main.cjs): its Machines page shows the steps.
+  bridge?.onTrayFix?.(() => {
+    const scheme = /^#(?:\/home)?\/p\/(\d+)/.exec(location.hash)?.[1];
+    if (scheme) location.hash = `#/p/${scheme}/machines`;
+    fix();
+  });
   let readAt = 0;
   setInterval(() => {
     if (me) {
@@ -117,6 +143,8 @@ if (speaksForPc) {
 /** The page's own redraw, while its card shows. */
 let redrawCard = () => {};
 let ticking = 0;
+/** The card's word, so a tick redraws it when time alone changed it (a retry that failed, Connected again). */
+let word = '';
 /** The machine id the card's ticks read for; 0: none. */
 let shown = -1;
 
@@ -149,6 +177,11 @@ function tick(id) {
     if (!document.getElementById('this-pc')) return clearInterval(ticking);
     await readPc();
     document.getElementById('this-pc-numbers')?.replaceWith(numbers());
+    const s = now.pc && standing(mine(), now.live, now.pc);
+    if (s && s.word + s.why !== word) {
+      redrawCard();
+      report();
+    }
     if (id && ++n % 3 === 0) minions();
   }, 5000);
   if (id) minions();
@@ -205,6 +238,8 @@ export function thisComputerCard(machines, live, on) {
   const m = mine();
   const s = standing(m, now.live, now.pc);
   if (!document.getElementById('this-pc') || shown !== (m?.id ?? 0)) tick((shown = m?.id ?? 0));
+  word = s.word + s.why;
+  const mend = m && (s.mend === 'offer' || s.mend === 'failed') ? fixActs(m, now.pc, s.mend === 'failed', fix, on.redraw) : null;
   const work = m && !away(m) ? doing(m) : null;
   const card = h(
     'section',
@@ -216,15 +251,17 @@ export function thisComputerCard(machines, live, on) {
       h('div', {}, h('strong', { role: 'status' }, s.word), h('div', { class: 'muted small' }, [m?.name, work && onlyCounts(s.line) ? null : s.line].filter(Boolean).join(' · '))),
     ),
     s.why ? h('p', { class: 'small' }, s.why) : null,
-    work,
+    s.mend === 'run' && now.pc.fix ? fixSteps(now.pc.fix) : work,
     m && !away(m) ? numbers() : null,
     h(
       'div',
       { class: 'this-pc-acts' },
       !m ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
-      m && s.fix ? h('button', { type: 'button', onclick: () => on.open(m) }, away(m) ? 'Open its settings' : 'See what it needs') : null,
+      ...(mend?.buttons ?? []),
+      m && s.row ? h('button', { type: 'button', onclick: () => on.open(m) }, away(m) ? 'Open its settings' : 'See what it needs') : null,
       m && s.pause === 'resume' ? h('button', { type: 'button', onclick: () => pausePc(m, null, on.redraw) }, 'Resume now') : null,
     ),
+    mend?.log ?? null,
     m && s.pause === 'pause' ? h('div', { class: 'this-pc-pause' }, h('span', { class: 'muted small' }, 'Pause this PC'), h('div', {}, ...PAUSES.map(([kind, label]) => h('button', { type: 'button', class: 'secondary small', onclick: () => pausePc(m, kind, on.redraw) }, label)))) : null,
     startSwitch(),
   );

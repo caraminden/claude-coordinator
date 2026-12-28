@@ -57,17 +57,27 @@ const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 /**
  * The paste for a new PC (`code`) or an update of `machine` (`machineId`: its id, which starts its token, for a PC renamed since it
- * joined), with `resume` for its run at sign-in after a restart: the
- * header, then lend.ps1 with the agent's task lines in (`task`: a test's stand-in). Plain ASCII, for Windows PowerShell 5.1.
+ * joined), with `resume` for its run at sign-in after a restart, or `fix` for the desktop app's Fix it (#3036: the connection
+ * only, each step a line the app reads): the header, then lend.ps1 with the agent's task lines in (`task`: a test's stand-in). Plain ASCII, for Windows PowerShell 5.1.
  */
-export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; machineId?: number | null; resume?: boolean; box?: boolean; node?: string; task?: string }): Promise<string> {
+export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; machineId?: number | null; resume?: boolean; box?: boolean; fix?: boolean; node?: string; task?: string }): Promise<string> {
   const node = o.node ?? process.version;
   if (!/^v\d+\.\d+\.\d+$/.test(node)) throw new Error(`no Node version to fetch: ${node}`);
   if (!/^https?:\/\/[A-Za-z0-9.:-]+$/.test(o.url)) throw new Error(`the address ${o.url} isn't one the script can hold`);
   const body = await readFile(join(LEND, 'lend.ps1'), 'utf8');
   if (!body.includes(AGENT_TASK)) throw new Error(`lend.ps1 has no ${AGENT_TASK} line`);
   const task = o.task ?? machineRelinkWindows(o.url);
-  const head = [`$CitadelUrl = ${psq(o.url)}`, `$JoinCode = ${psq(o.code ?? '')}`, `$Machine = ${psq(o.machine ?? '')}`, `$MachineId = ${Number.isSafeInteger(o.machineId) ? o.machineId : 0}`, `$NodeVersion = ${psq(node)}`, `$Resume = $${o.resume ? 'true' : 'false'}`, `$Box = $${o.box ? 'true' : 'false'}`];
+  const head = [
+    `$CitadelUrl = ${psq(o.url)}`,
+    `$JoinCode = ${psq(o.code ?? '')}`,
+    `$Machine = ${psq(o.machine ?? '')}`,
+    `$MachineId = ${Number.isSafeInteger(o.machineId) ? o.machineId : 0}`,
+    `$NodeVersion = ${psq(node)}`,
+    `$Resume = $${o.resume ? 'true' : 'false'}`,
+    `$Box = $${o.box ? 'true' : 'false'}`,
+    `$App = $${o.fix ? 'true' : 'false'}`,
+    `$Fix = $${o.fix ? 'true' : 'false'}`,
+  ];
   // A function replacement, so a `$&` or `$'` in the task lines stays as written.
   return `${head.join('\r\n')}\r\n${body.replace(AGENT_TASK, () => task)}`.replace(/\r?\n/g, '\r\n');
 }
@@ -83,6 +93,9 @@ const sendScript = (res: Ctx['res'], text: string) => {
 
 /** The machines' own address, as the joins route gives it to the page. */
 const machinesOrigin = (ctx: Ctx) => ctx.app.machinesUrl?.origin ?? publicOrigin(ctx.req, ctx.app.preview);
+
+/** The update of the PC called `name`. Its id isn't secret (the token's secret part is the rest); a name no machine has gets 0 and finds its task by name only. */
+const updateScript = (ctx: Ctx, name: string, how: { resume?: boolean; fix?: boolean }) => lendScript({ url: machinesOrigin(ctx), machine: name, machineId: ctx.app.store.listMachines().find((m) => m.name === name)?.id ?? null, ...how });
 
 /** A route a machine's agent (here, its paste) calls with its token, as routes/role-setup.ts's. */
 const agent = (method: string, path: string, handler: (ctx: Ctx, machine: Machine) => unknown): Route => ({
@@ -117,9 +130,7 @@ export const lendAgentRoutes: Route[] = [
       async handler(ctx) {
         const name = ctx.params.name ?? '';
         if (!NAME.test(name)) return sendScript(ctx.res, refusal("That isn't a machine's update line: copy it again from Update this PC on its card."));
-        // Its id isn't secret (the token's secret part is the rest); a name no machine has gets 0 and finds its task by name only.
-        const id = ctx.app.store.listMachines().find((m) => m.name === name)?.id ?? null;
-        return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), machine: name, machineId: id, resume: path.endsWith('/resume') }));
+        return sendScript(ctx.res, await updateScript(ctx, name, { resume: path.endsWith('/resume') }));
       },
     }),
   ),
@@ -156,6 +167,19 @@ export const lendRoutes: Route[] = [
       const { res, machine, session } = ctx;
       if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
       return json(res, 200, { agent_url: machinesOrigin(ctx), name: machine.name, progress: lendProgress(machine.id) });
+    },
+  },
+  {
+    // The desktop app's Fix it (#3036): the update script, only its connection part. On Citadel's own address, as the app asks
+    // with its window's sign-in; it holds no secret. A preview's would move the PC's connection onto the preview.
+    method: 'GET',
+    path: '/api/connection/:name/fix',
+    ...people,
+    async handler(ctx) {
+      if (ctx.app.preview) throw new HttpError(403, 'Machines connect to the live app, not a preview');
+      const name = ctx.params.name ?? '';
+      if (!NAME.test(name)) throw new HttpError(404, 'No such machine');
+      return sendScript(ctx.res, await updateScript(ctx, name, { fix: true }));
     },
   },
   ...testBoxRoutes,

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -11,6 +12,7 @@ import { lendLine, machineRelinkWindows } from '../public/machine-setup.js';
 import { HttpError } from '../src/http.ts';
 import { AGENT_TASK, cleanLend, lendScript, resumes } from '../src/routes/machine-lend.ts';
 
+const { stepOf } = createRequire(import.meta.url)('../desktop/connect-script.cjs');
 const dir = mkdtempSync(join(tmpdir(), 'machine-lend-'));
 // timing-ok: own temp dir
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -99,7 +101,7 @@ test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async (
  * with an agent's task holding TOKEN, Start-Process (the UAC prompt) writes the admin step's result, and
  * Invoke-RestMethod keeps what it would post. Returns each post's body and the admin step's arguments.
  */
-async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean }) {
+async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean; fix?: 'closes' | 'stuck' }) {
   const home = mkdtempSync(join(dir, 'home-'));
   const node = join(home, 'coordinator-agent', 'node-v24.11.1');
   mkdirSync(node, { recursive: true });
@@ -111,6 +113,15 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
   const stubs = [
     // The wsl.exe that ships with Windows, with WSL not installed: its words go to stderr, which a paste under Stop must not end on.
     ...(o.wslMissing ? ["function wsl.exe { Write-Error 'The Windows Subsystem for Linux is not installed.'; $global:LASTEXITCODE = 1 }"] : []),
+    // Fix it: one hung agent, which goes when it is stopped, or won't.
+    ...(o.fix
+      ? [
+          '$global:hung = $true',
+          'function Stop-ScheduledTask { param([Parameter(ValueFromPipeline)]$t) process {} }',
+          "function Get-CimInstance { param($Class, $Filter) if ($global:hung) { [pscustomobject]@{ ProcessId = 42; CommandLine = 'node.exe machine-agent.mjs --log machine-agent-sams-pc.log' }; [pscustomobject]@{ ProcessId = 43; CommandLine = 'node.exe machine-agent-other-pc.log' } } }",
+          `function Stop-Process { param($Id, [switch]$Force) if ($Id -ne 42) { throw "stopped $Id" }; ${o.fix === 'closes' ? '$global:hung = $false' : ''} }`,
+        ]
+      : []),
     `$env:USERPROFILE = '${home}'`,
     "$env:PROCESSOR_ARCHITECTURE = 'AMD64'",
     "function curl.exe { $i = [array]::IndexOf($args, '-fsSLo'); if ($i -ge 0) { Set-Content -Path $args[$i + 1] -Value 'stub' }; $global:LASTEXITCODE = 0 }",
@@ -127,6 +138,7 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
     code: o.code ?? null,
     machine: o.machine ?? null,
     machineId: o.machineId ?? null,
+    fix: !!o.fix,
     node: 'v24.11.1',
     task: `'${o.agentSays ?? 'It runs in the background now, also after you close this window. To have it start with the PC, paste this again in PowerShell run as administrator.'}'`,
   });
@@ -196,6 +208,31 @@ test('an update finds its token in the task it replaces and registers nothing ne
   assert.equal(renamed.r.status, 0, renamed.r.stderr);
   assert.equal(renamed.posts.at(-1)!.body.steps.at(-1)!.text, 'sams-pc is up to date.');
   assert.equal((await runPaste({ machine: 'sams-laptop', machineId: 8 })).posts.length, 0, "another machine's id finds no task");
+});
+
+test('Fix it stops at the connection: a fresh copy, the old one closed, started again, each step a line for the app, and no admin or word to Citadel', { skip, timeout: 120_000 }, async () => {
+  const steps = (out: string) => {
+    const last = new Map<string, string>();
+    for (const l of out.split('\n')) {
+      const s = stepOf(l.trim());
+      if (s) last.set(s.key, `${s.state} ${s.text}`);
+    }
+    return [...last];
+  };
+  const { r, posts, adminArgs } = await runPaste({ machine: 'sams-pc', fix: 'closes' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(
+    steps(r.stdout).map(([key, s]) => `${key} ${s.split(' ')[0]}`),
+    ['reach ok', 'node ok', 'fresh ok', 'join ok', 'close ok', 'agent ok', 'done ok'],
+  );
+  assert.equal(posts.length, 0);
+  assert.equal(adminArgs, null);
+  assert.doesNotMatch(r.stdout, /ccm_/);
+  const why = async (o: Parameters<typeof runPaste>[0]) => steps((await runPaste({ machine: 'sams-pc', fix: 'closes', ...o })).r.stdout).at(-1)!;
+  assert.deepEqual(await why({ fix: 'stuck' }), ['stopped', "fail The old copy won't close (process 42). Restart this PC: it connects again by itself."]);
+  assert.deepEqual(await why({ agentSays: 'It has not connected yet' }), ['stopped', "fail The fresh copy started, but it hasn't reached Citadel. The log says why."]);
+  assert.match((await why({ agentSays: 'The app rejected this token.' }))[1], /^fail Citadel no longer knows this connection\. Connect this computer again/);
+  assert.match((await why({ machine: 'not-here' }))[1], /^fail Windows no longer has the task that runs not-here's connection/);
 });
 
 test('A PC whose wsl.exe says WSL is not installed goes on to the admin step, with no raw error', { skip, timeout: 120_000 }, async () => {

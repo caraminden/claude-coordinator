@@ -5,6 +5,8 @@
 # It gets a portable Node, joins (or finds its token), starts the agent, makes the WSL disks sparse, asks Windows for
 # admin once (tools/lend/lend-admin.ps1), and after a WSL install runs again by itself at the next sign-in. Each step
 # goes to Citadel as it happens, so the Connect page in the browser shows it live.
+# $App: Citadel's desktop app runs it (desktop/connect-script.cjs), hidden, and reads each step from a line of its output.
+# $Fix (#3036, the app's Fix it): only the connection, closed and started again on a fresh copy; no WSL, no admin, no word to Citadel.
 # Plain ASCII only: Windows PowerShell 5.1 reads a downloaded script in the system code page.
 & {
   $ErrorActionPreference = 'Stop'
@@ -15,22 +17,24 @@
   $steps = [ordered]@{}
   $token = $null
   $name = $Machine
+  $again = if ($App) { 'try again' } else { 'paste this again' }
 
   # Every step so far, to Citadel (once there is a token to send them with). Best effort: the window says it all too.
   function Send-Step([bool]$Done) {
-    if (-not $token) { return }
+    if (-not $token -or $Fix) { return }
     $body = @{ steps = @($steps.Values); done = $Done; resume = $Resume; update = (-not $JoinCode -or $Box) } | ConvertTo-Json -Depth 4 -Compress
     try { Invoke-RestMethod -Method Post -Uri "$url/api/machines/lend" -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 15 | Out-Null } catch { Write-Verbose "progress not sent: $_" }
   }
   function Write-Step([string]$Key, [string]$State, [string]$Text) {
     $steps[$Key] = [ordered]@{ key = $Key; state = $State; text = $Text }
     $color = switch ($State) { 'ok' { 'Green' } 'fail' { 'Red' } 'warn' { 'Yellow' } default { 'Gray' } }
-    Write-Host $Text -ForegroundColor $color
+    if ($App) { Write-Host "CITADEL-STEP $($steps[$Key] | ConvertTo-Json -Compress)" }
+    else { Write-Host $Text -ForegroundColor $color }
     Send-Step $false
   }
   function Get-File([string]$From, [string]$To) {
     curl.exe -fsSLo $To $From
-    if ($LASTEXITCODE) { throw "Could not download $From (curl exit $LASTEXITCODE): paste this again." }
+    if ($LASTEXITCODE) { throw "Could not download $From (curl exit $LASTEXITCODE): $again." }
   }
 
   try {
@@ -60,7 +64,7 @@
       $zip = Join-Path $env:TEMP "$zipName.zip"
       Get-File "$dist/$zipName.zip" $zip
       $sum = (curl.exe -fsSL "$dist/SHASUMS256.txt") | Select-String -Pattern "^([0-9a-f]{64})  $([regex]::Escape("$zipName.zip"))$" | Select-Object -First 1
-      if (-not $sum -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $sum.Matches[0].Groups[1].Value) { throw "The Node download doesn't match nodejs.org's checksum: paste this again." }
+      if (-not $sum -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $sum.Matches[0].Groups[1].Value) { throw "The Node download doesn't match nodejs.org's checksum: $again." }
       $tmp = Join-Path $env:TEMP "citadel-$zipName"
       if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
       New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -74,9 +78,12 @@
     }
     $env:Path = "$nodeDir;$env:Path"
 
-    # 2. The agent, and a new PC's join code swapped for its token; an update finds the token in the task it runs.
+    # 2. The agent (before anything is stopped, so a failed download leaves the old one as it was), and a new PC's join code
+    # swapped for its token; an update finds the token in the task it runs.
+    if ($Fix) { Write-Step 'fresh' 'running' 'Getting a fresh copy of the agent...' }
     Get-File "$url/machine-agent.mjs" (Join-Path $dir 'machine-agent.mjs')
     Get-File "$url/machine-boot-task.mjs" (Join-Path $dir 'machine-boot-task.mjs')
+    if ($Fix) { Write-Step 'fresh' 'ok' 'Got a fresh copy of the agent' }
     if ($JoinCode) {
       Write-Step 'join' 'running' 'Joining with the code...'
       $j = & $node (Join-Path $dir 'machine-agent.mjs') $url --join $JoinCode --config (Join-Path $dir 'machine-agent.json') --json
@@ -93,9 +100,26 @@
         if ($task) { $name = [regex]::Match($task.TaskName, '^Coordinator agent \((.+)\)$').Groups[1].Value }
       }
       $found = if ($task) { [regex]::Match("$(@($task.Actions)[0].Arguments)", 'ccm_\d+_[\w-]{43}') } else { $null }
+      if ($Fix -and (-not $found -or -not $found.Success)) { throw "Windows no longer has the task that runs $name's connection, so there is nothing to start. Connect this computer again on the Machines page." }
       if (-not $found -or -not $found.Success) { throw "This PC has no agent for $name. Paste this on the PC that is $name, or use Connect a computer for a new one." }
       $token = $found.Value
       Write-Step 'join' 'ok' "Found $name's agent: it keeps its token, roles and schemes"
+    }
+
+    # What is left of the old one goes before the fresh one starts, a hung one included; what won't go is named, not waited on.
+    if ($Fix) {
+      Write-Step 'close' 'running' 'Closing what is left of the old one...'
+      Get-ScheduledTask -TaskName "Coordinator agent ($name)", "Coordinator agent ($name) at boot" -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
+      foreach ($i in 1..20) {
+        $left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like "*machine-agent-$name.log*")
+        if (-not $left.Count) { break }
+        $left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Milliseconds 500
+      }
+      if ($left.Count) { throw "The old copy won't close (process $($left[0].ProcessId)). Restart this PC: it connects again by itself." }
+      # An update cut off part way puts the old file back as the agent starts: this copy is fresh, so there is none to finish.
+      Remove-Item -Force (Join-Path $dir 'machine-agent.update.json') -ErrorAction SilentlyContinue
+      Write-Step 'close' 'ok' 'Closed the old one'
     }
 
     # 3. Its task, started now and at every sign-in, and its first connect.
@@ -105,8 +129,14 @@
     )
     # Its last lines say how to start it with the PC as administrator: the admin step below does that.
     $said | Where-Object { "$_" -notmatch '^It runs in the background now' } | ForEach-Object { Write-Host "  $_" }
+    if ($Fix -and "$said" -match 'rejected this token') { throw "Citadel no longer knows this connection. Connect this computer again on the Machines page." }
+    if ($Fix -and -not ("$said" -match 'It runs in the background now')) { throw "The fresh copy started, but it hasn't reached Citadel. The log says why." }
     if (-not ("$said" -match 'It runs in the background now')) { throw 'The agent has not connected: the lines above say why.' }
     Write-Step 'agent' 'ok' "The agent runs as $name, in the background"
+    if ($Fix) {
+      Write-Step 'done' 'ok' 'Connected again'
+      return
+    }
 
     # 4. WSL's disks give back what they free (F3): each distro once, stopped while it changes. Only on WSL 3.0.2 and
     # later; older ones want --allow-unsafe (a corruption risk), so they are left as they are.

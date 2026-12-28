@@ -313,6 +313,19 @@ test('a scheme whose branch is master is held to the same lines', async () => {
   assert.match((await m.ships()) ?? '', /^Not handed off: 80 lines changed/);
 });
 
+test("a rebase onto origin's main counts none of its lines while the local main lags behind", async () => {
+  const m = working('lagging');
+  m.review();
+  m.git('checkout', '-q', '--detach', 'main');
+  m.write('other.txt', lines('o', 400));
+  m.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  m.git('checkout', '-q', 'ticket/1');
+  m.git('rebase', '-q', 'origin/main');
+  assert.equal(await m.ships(), null);
+  m.write('late.txt', lines('l', 80));
+  assert.match((await m.ships()) ?? '', /^Not handed off: 80 lines changed/);
+});
+
 test("a Codex turn's review is of what was committed when it ended, and when its re-read can't run a person's go ships it", async () => {
   const m = working('codex');
   m.at(() => {

@@ -150,7 +150,9 @@ async function linesSince(cwd: string, at: number, base: string): Promise<{ line
       ?.split(' ')[0];
     if (was) break;
   }
-  const onto = was && (await gitOut(['merge-base', base, 'HEAD'], cwd));
+  // Origin's copy too, where a minion has rebased onto that and the local one lags: git takes the nearer.
+  const theirs = `origin/${base.replace(/^(refs\/heads|origin)\//, '')}`;
+  const onto = was && ((await gitOut(['merge-base', 'HEAD', base, theirs], cwd)) || (await gitOut(['merge-base', 'HEAD', base], cwd)));
   if (!was || !onto) return null;
   // It exits 1 on a conflict, with the tree still made: the two sides between markers.
   const merge = ['-c', 'merge.conflictStyle=merge', 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', was, onto];

@@ -166,7 +166,7 @@ test("a day's replay takes the CI in a PC's test VM, and what Windows misses of 
   const day = '2026-12-05';
   const [start, end] = dayBounds(day);
   const t0 = start + 600 * MIN;
-  const waited = (name: string, o: { cpu: number; slot: number; vmCpu: number; jobs: { on: 'pc' | 'vm'; threads: number }[] }) => {
+  const waited = (name: string, o: { cpu: number; slot: number; vmCpu: number; jobs: { on: 'pc' | 'vm'; threads: number; after?: number }[] }) => {
     const store = new Store(join(root, `${name}.db`));
     const cara = store.createUser({ name: 'Cara', login: 'cara' });
     const peek = store.createProject('Peek', 'https://github.com/o/r', cara.id);
@@ -180,8 +180,8 @@ test("a day's replay takes the CI in a PC's test VM, and what Windows misses of 
     }
     const jobs = o.jobs.map((j, k) => ({ ...j, id: k + 1, m: j.on === 'pc' ? pc.id : vm.id }));
     store.poolLook({
-      seen: jobs.map((j) => ({ repo: 'o/r', job_id: j.id, run_id: j.id, project_id: peek.id, name: j.on, labels: JSON.stringify(['self-hosted', j.on === 'pc' ? 'peek-ci' : 'peek-desktop']), size: 4, ship: 0, first_seen: t0 })),
-      ran: jobs.map((j) => ({ repo: 'o/r', job_id: j.id, runner: `pool-m${j.m}-w1-${j.id}`, ran_on: j.m, started_at: t0 })),
+      seen: jobs.map((j) => ({ repo: 'o/r', job_id: j.id, run_id: j.id, project_id: peek.id, name: j.on, labels: JSON.stringify(['self-hosted', j.on === 'pc' ? 'peek-ci' : 'peek-desktop']), size: 4, ship: 0, first_seen: t0 + (j.after ?? 0) })),
+      ran: jobs.map((j) => ({ repo: 'o/r', job_id: j.id, runner: `pool-m${j.m}-w1-${j.id}`, ran_on: j.m, started_at: t0 + (j.after ?? 0) })),
       placed: [],
       ended: [],
       at: t0,
@@ -210,7 +210,7 @@ test("a day's replay takes the CI in a PC's test VM, and what Windows misses of 
       vmCpu: 50,
       jobs: [
         { on: 'vm', threads: 5 },
-        { on: 'pc', threads: 3 },
+        { on: 'pc', threads: 3, after: MIN },
       ],
     }),
     0,

@@ -275,7 +275,7 @@ export function buildLines(b: BuildRole | null, cabal: CabalRole | null = null):
     ];
   }
   // Its steps are the citadel:cabal skill's: the prompt keeps only where the build stands.
-  const where = `\`${br}\`${b.branch ? '' : ", which you make first (the skill's build steps)"}.${b.preview ? ` Its preview, the tip of \`${br}\` on a fresh copy of the live data, is at ${b.preview}: put it on the board's log and the go card.` : ''}`;
+  const where = `\`${br}\`${b.branch ? '' : ", which you make first (the skill's build steps)"}.${b.preview ? ` Its preview, the tip of \`${br}\` on a fresh copy of the live data, is at ${b.preview}: put it on ${c?.lead ? "the board's log and " : ''}the go card.` : ''}`;
   // An owner with no board (a build begun before cabals) isn't told of the skill by cabalLines.
   return [c?.lead ? `Your Plot is Plot ${n}, on ${where}` : `You own Plot ${n}: open citadel:cabal for its steps. It is on ${where}`];
 }

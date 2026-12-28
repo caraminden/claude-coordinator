@@ -112,7 +112,7 @@ export function effortsDue(tickets: Ticket[], effortOf: Map<number, string>, sin
     const last = Math.max(...waited.map((t) => t.closed_at ?? t.updated_at));
     if (now - last < QUIET_MS) continue;
     members.sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
-    // A major build's retro (citadel:retro, the build minion's step 5) already covers an effort that is mostly that build.
+    // A major build's retro (citadel:cabal, "Closing") already covers an effort that is mostly that build.
     const [top, n] = most(members, (t) => (t.build != null && majorBuild(t.build) ? t.build : null));
     const [lead, led] = most(members, (t) => cabalOf(t)?.lead ?? null);
     const cabal = lead != null && led * 2 > members.length ? members.map(cabalOf).find((c) => c?.lead === lead) : null;

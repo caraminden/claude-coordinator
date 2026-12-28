@@ -16,7 +16,11 @@ work that isn't code is a minion of its own.
   which commit that was, and `git merge-tree` brings that commit onto the base the branch has now, so a rebase, a merge of
   main or a squash counts nothing. In a file whose rebase conflicted only lines that neither side had count.
 - Tests count: about 45% of the lines in the replay below, and a fix that loosens a test is what a second reader is for.
-  Lockfiles and files marked `linguist-generated` don't: nobody writes them.
+  Lockfiles and files marked `linguist-generated` don't: nobody writes them. This repo marks none, so its own snapshots
+  and baselines count; they were 1% of the lines in the replay.
+- A build's own ship counts what its feeders merged after the whole-build review: each had a reviewer, but none read it with
+  the rest. So a build's retro and the end of its claims file now come before that review (`src/prompts.ts`).
+- The gate knows that a new reviewer came back, not what its brief told it to read, as with the first review.
 - A reviewer resumed after its report isn't a new reader. A person's go doesn't stand in for the re-read, except on a Codex
   or Gemini turn whose review can't run, as for the first one.
 - A review that began before the first hand-off after this went live isn't compared, and a ship already in line isn't checked

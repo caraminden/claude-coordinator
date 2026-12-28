@@ -10,6 +10,7 @@ import { LATE_LINES_SINCE } from './db-keys.ts';
 import type { Store } from './db.ts';
 import { GEMINI_MODELS } from './gemini.ts';
 import { gitOut } from './git.ts';
+import { defaultBranch } from './release-targets.ts';
 import { parseShipNote } from './ship-risk.ts';
 import { offSkills } from './skills.ts';
 
@@ -117,6 +118,7 @@ export function reviewsSinceShip(store: Store, ticketId: number): { read: number
         continue;
       }
       // A Codex or Gemini review has no rows of its own: its turn waited for it, so it read what was there when it ended.
+      // shortcut: a commit after the review in the same command counts as read; the usual one there comes before it.
       if (!failed(b, was)) cameBack(b.tool_use_id, began.get(b.tool_use_id) ?? created_at);
       else if (was !== 'grunt') codexFailed = true;
     }
@@ -124,10 +126,10 @@ export function reviewsSinceShip(store: Store, ticketId: number): { read: number
   return { read, codexFailed };
 }
 
-/** More lines than this changed since the last review need a new reader (Cara, 2026-12-27: "about 50", a starting value). */
+/** More lines than this changed since the last review need a new reader: a starting value, from the "about 50" of the option Cara said yes to (docs/adr/0066). */
 const LATE_LINES = 50;
 /** Files nobody writes by hand. Tests do count: a fix that loosens one is what a second reader is for. */
-const GENERATED = ['*.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml'].map((f) => `:(exclude,glob)**/${f}`).concat(':(exclude,attr:linguist-generated)');
+const GENERATED = ['*.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml'].map((f) => `:(exclude,glob)**/${f}`).concat(':(exclude,attr:linguist-generated)', ':(exclude,attr:linguist-generated=true)');
 
 /**
  * The lines added and removed on the branch at `cwd` since `at` (ms), and the tree they are counted from: the branch as it
@@ -141,10 +143,12 @@ async function linesSince(cwd: string, at: number, base: string): Promise<{ line
   // HEAD's own log for a branch started after the review; the branch's first, as it outlives a worktree made again.
   for (const ref of [branch, 'HEAD']) {
     const log = ref && (await gitOut(['log', '-g', '--format=%H %gd', '--date=unix', ref, '--'], cwd));
-    was ??= (log || '')
+    // Its times are whole seconds, so a commit counts from the end of its second.
+    was = (log || '')
       .split('\n')
-      .find((l) => Number(/@\{(\d+)\}$/.exec(l)?.[1] ?? Infinity) * 1000 <= at)
+      .find((l) => (Number(/@\{(\d+)\}$/.exec(l)?.[1] ?? Infinity) + 1) * 1000 <= at)
       ?.split(' ')[0];
+    if (was) break;
   }
   const onto = was && (await gitOut(['merge-base', base, 'HEAD'], cwd));
   if (!was || !onto) return null;
@@ -175,7 +179,7 @@ export async function reviewRefusal(store: Store, ticket: { id: number; project_
   // A Codex or Gemini turn that tried and couldn't be reviewed has no other reviewer, so a person decides.
   if (codexFailed && go) return null;
   if (read !== null) {
-    const late = read >= since && ticket.cwd ? await linesSince(ticket.cwd, read, args[0] === '--into' ? `refs/heads/${args[1]}` : 'main') : null;
+    const late = read >= since && ticket.cwd ? await linesSince(ticket.cwd, read, args[0] === '--into' ? `refs/heads/${args[1]}` : ((await defaultBranch(ticket.cwd)) ?? 'main')) : null;
     if (!late || late.lines <= LATE_LINES) return null;
     return `Not handed off: ${late.lines} lines changed since the last review began, more than ${LATE_LINES}, and only you have read them (tests count, and so does what wasn't committed when it began; lockfiles and what your base brought in don't). Have a new reviewer read just those: \`git diff ${late.from.slice(0, 12)} HEAD\` in your worktree shows them. Start one citadel:reviewer Grunt in the foreground, not an earlier one resumed, its description starting "Re-read" and its brief saying the change is that diff, not main...HEAD (on a Codex turn, citadel-codex-review with that brief; on a Gemini turn, citadel-gemini-review; when that fails, ask a person with a ship card and name their go). Fix what is real and hand off again: up to ${LATE_LINES} more lines ship without another (self-review skill, section 3, "Re-read")`;
   }

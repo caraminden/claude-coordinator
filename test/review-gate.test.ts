@@ -255,7 +255,7 @@ test('a rebase after the review counts none of the lines main brought, a conflic
   assert.match((await m.ships()) ?? '', /^Not handed off: 6[01] lines changed/);
 });
 
-test("a merge of main, a squash, a rename and a lockfile are no new lines; a feeder's are counted from its build", async () => {
+test("a merge of main, a squash, a rename, a lockfile and a generated file are no new lines; a feeder's are counted from its build", async () => {
   const m = working('merged');
   m.review();
   m.git('checkout', '-q', 'main');
@@ -264,6 +264,9 @@ test("a merge of main, a squash, a rename and a lockfile are no new lines; a fee
   m.git('merge', '-q', '-m', 'main', 'main');
   m.git('mv', 'mine.txt', 'moved.txt');
   m.write('package-lock.json', lines('p', 500));
+  m.write('.gitattributes', 'made.txt linguist-generated\nbuilt.txt linguist-generated=true\n');
+  m.write('made.txt', lines('g', 500));
+  m.write('built.txt', lines('g', 500));
   assert.equal(await m.ships(), null);
   m.git('reset', '-q', '--soft', 'main');
   m.git('commit', '-qm', 'squashed');
@@ -290,6 +293,24 @@ test('the review counts from what its reviewer first read, and one resumed is no
   assert.ok(await m.ships(), 'the same reviewer again');
   m.review();
   assert.equal(await m.ships(), null);
+  const front = { id: `toolu_${++n}`, agent: 'afront' };
+  m.at(() => {
+    row(m.t.id, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: front.id, name: 'Agent', input: { subagent_type: 'citadel:reviewer' } }] } });
+    row(m.t.id, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: front.id, content: `${REPORT}\nagentId: ${front.agent}` }] } });
+  });
+  m.write('after.txt', lines('f', 80));
+  m.at(() => resume(m.t.id, front.agent));
+  m.at(() => reads(m.t.id, front.id));
+  m.at(() => says(m.t.id, front.id, REPORT));
+  assert.match((await m.ships()) ?? '', /^Not handed off: 80 lines changed/, 'one that ran in the foreground, resumed');
+});
+
+test('a scheme whose branch is master is held to the same lines', async () => {
+  const m = working('master');
+  m.git('branch', '-m', 'main', 'master');
+  m.review();
+  m.write('late.txt', lines('l', 80));
+  assert.match((await m.ships()) ?? '', /^Not handed off: 80 lines changed/);
 });
 
 test("a Codex turn's review is of what was committed when it ended, and when its re-read can't run a person's go ships it", async () => {

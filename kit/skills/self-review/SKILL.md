@@ -139,16 +139,17 @@ a dev copy (`citadel:contraption-ui`, `references/worst-case-data.md`) and fix w
 new page, view or flow also gets that skill's dogfood pass (`references/dogfood.md`).
 
 **Re-read (every repo):** over 50 lines changed since the last review began, and a reviewer new to the change reads
-them (Cara, 2026-12-27: "we should use new agents with different context to judge a minions work"). Section 2's "Don't
-re-review after fixes" holds up to there. The server counts from the commit the branch was at when that review began to
+them (Cara, 2026-12-27: "we should use new agents with different context to judge a minions work"). Section 2's last
+line, its exception for high-row code included, holds up to there. The server counts from the commit the branch was at when that review began to
 read, so commit before every review. Lines added and removed both count, tests too; lockfiles, files marked
 `linguist-generated` and what your base brought in don't. Commit your fixes, then:
 
 1. Start one `citadel:reviewer` Grunt in the foreground, in a two-review repo too, on the model 2 gives the change. A
-   new one: an earlier one resumed doesn't count. Its `description` starts `Re-read`.
+   new one: an earlier one resumed doesn't count. Its `description` starts `Re-read`. On a Codex or Gemini turn, run
+   `citadel-codex-review` or `citadel-gemini-review` with the brief of step 2.
 2. Its brief is 2's, with the change given as `git diff <the commit the last review read> HEAD`. After a rebase that diff
    holds main's lines too: hand off, and the refusal names the diff without them.
-3. Fix what's real. Up to 50 lines of that ship with no further review; more take another re-read.
+3. Fix what's real. Up to 50 lines of that ship without another (high-row code as in 2); more take another re-read.
 
 The Risk line and `risk_reason` then say `Re-reads: <n>`, beside `Reviews: <n>` where the repo has one.
 

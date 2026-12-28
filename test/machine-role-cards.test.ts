@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { pausedRoles } from '../src/machine-pause.ts';
+import { pausedRoles, pausedUntil } from '../src/machine-pause.ts';
 import { OwnerBusy } from '../src/owner-busy.ts';
-import { dropMachine, patchRoles, pauseMachine } from '../src/routes/machines.ts';
+import { dropMachine, endTimedPauses, patchRoles, pauseMachine } from '../src/routes/machines.ts';
 import { containerArgs, workerConfig } from '../public/machine-worker.mjs';
 import { pageCaps, WorkerAgent } from '../public/worker-agent.mjs';
 import { WorkerJoin } from '../src/worker-join.ts';
@@ -76,6 +76,44 @@ test("Resume by an admin brings back what it may; Minion turns, its owner's alon
   assert.deepEqual(on(), ['tools', 'gpu']);
   assert.match(res.errors.join(), /Minion turns: Only its owner can switch Minion turns on/);
   assert.equal(pausedRoles(s, m.id), null);
+});
+
+test('a timed pause ends by itself, brings back only the roles it switched off, and survives a restart', async () => {
+  const { s, app, as, m, josh, on } = setup();
+  await patchRoles(app, as(josh), m, { role: 'gpu', on: false });
+  const was = on();
+  assert.ok(was.length && !was.includes('gpu'));
+  await assert.rejects(pauseMachine(app, as(josh), m, { pause: true, for: 'week' }), /for must be/);
+  const from = Date.now();
+  await pauseMachine(app, as(josh), m, { pause: true, for: 'hour' });
+  const until = pausedUntil(s, m.id)!.until!;
+  assert.ok(until >= from + 3_600_000 && until <= Date.now() + 3_600_000);
+  await endTimedPauses(app, until - 1);
+  assert.deepEqual(on(), []);
+  // A server started after the end knows it from the database alone.
+  const again = new Store(s.path);
+  await endTimedPauses({ ...app, store: again }, until + 86_400_000);
+  assert.deepEqual(on(), was);
+  assert.equal(pausedUntil(s, m.id), null);
+  // Nothing left to end: a role its owner switches off afterwards stays off.
+  await patchRoles(app, as(josh), m, { role: was[0], on: false });
+  await endTimedPauses(app, until + 86_400_001);
+  assert.deepEqual(on(), was.slice(1));
+});
+
+test("a paused PC's end can be changed, a pause with no end never ends by itself, and Resume drops the end", async () => {
+  const { s, app, as, m, josh, on } = setup();
+  const was = on();
+  await pauseMachine(app, as(josh), m, { pause: true });
+  assert.deepEqual(pausedUntil(s, m.id), { until: null, words: 'until resumed' });
+  await endTimedPauses(app, Date.now() + 10 * 86_400_000);
+  assert.deepEqual(on(), []);
+  await pauseMachine(app, as(josh), m, { pause: true, for: 'tomorrow' });
+  assert.match(pausedUntil(s, m.id)!.words, /8:00 AM/);
+  assert.deepEqual(pausedRoles(s, m.id), was);
+  await pauseMachine(app, as(josh), m, { pause: false });
+  await pauseMachine(app, as(josh), m, { pause: true });
+  assert.equal(pausedUntil(s, m.id)!.until, null);
 });
 
 test('a removed machine takes its Pause all with it, so a new PC given the same id has nothing to Resume', async () => {

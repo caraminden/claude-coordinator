@@ -213,6 +213,8 @@ export interface MachineRow {
   roles?: MachineRole[];
   /** The roles Pause all switched off; null when it isn't paused. */
   paused: MachineRoleKey[] | null;
+  /** When that ends (ms, null: when resumed), with its words; null when it isn't paused. */
+  paused_until?: { until: number | null; words: string } | null;
   priority: number | null;
   worker: MachineWorker | null;
   report: MachineReport | null;

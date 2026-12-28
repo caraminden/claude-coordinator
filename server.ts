@@ -138,7 +138,7 @@ import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, js
 import { publishLive } from './src/reader-live.ts';
 import { KIT_FILE, listenThroughFront, readyFile, staticAnswer, stampServerTime, upgrades, type Statics } from './src/front.ts';
 import { shellOff } from './src/shell.ts';
-import { agentRoutes, dropRemoved, withMeter } from './src/routes/machines.ts';
+import { agentRoutes, dropRemoved, endTimedPauses, withMeter } from './src/routes/machines.ts';
 import { CiNumbers } from './src/ci-numbers.ts';
 import { readRetro } from './src/land-reds.ts';
 import { CodeCounts, countApart } from './src/code-counts.ts';
@@ -3503,6 +3503,7 @@ if (!BOOT_CHECK && !PREVIEW) {
   every('ship holds', config.shipHoldsEveryMs, () => checkHolds(app));
   // Behind the triggers (a ship's end, a deploy, a merge, a dismissal), for one that was missed (#2991). With nothing waiting it runs no git.
   every('waits on live work', config.waitsEveryMs, () => waiters.check());
+  every('timed pauses of a computer', 20_000, () => endTimedPauses(app));
 }
 // Decisions (#1064): a reversal made in a repo commit reaches its Taskmaster without anyone opening the page. Off the boot's hot path, then daily.
 if (!BOOT_CHECK && !PREVIEW) {

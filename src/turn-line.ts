@@ -278,6 +278,11 @@ export class TurnLine {
     return [...this.granted.values()].filter((g) => g.place === place && !g.lent && !inLane(g)).length;
   }
 
+  /** The tickets whose turns run at that place now. */
+  ticketsAt(place: number): number[] {
+    return [...this.granted].filter(([, g]) => g.place === place).map(([id]) => id);
+  }
+
   /** Where a turn that holds a worker runs: 0 perigee, CLOUD_PLACE the cloud, else a machine. */
   placeOf(ticketId: number): number {
     return this.granted.get(ticketId)?.place ?? 0;

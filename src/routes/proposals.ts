@@ -380,7 +380,7 @@ export const proposalRoutes: Route[] = [
       const input = isRecord(body.input) ? body.input : {};
       const use = typeof body.tool_use_id === 'string' ? body.tool_use_id.slice(0, 200) : undefined;
       const project = store.getProject(ticket.project_id)!;
-      // A Taskmaster's access rules left this call open, so it always gets a card (#2762); a typed go covers minions' merges only.
+      // A Taskmaster's access rules left this call open, so it gets a card (#2762) unless its box settles it below (#3028); a typed go covers minions' merges only.
       const taskmaster = ticket.kind === 'coordinator';
       const rules = taskmaster || lines(project.approval_rules).length > 0;
       const goes = !taskmaster && rules && runner.approvals.hasGo(project.id);

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { until } from './wait.ts';
 import { WorkspaceHost, expand, joinScreenLine, leaveScreenLine, loadConfig, screenLine, screenState, workspaceReply } from '../public/machine-agent.mjs';
-import { JOB_WORDS } from '../src/box-jobs.ts';
+import { JOB_WORDS, waitingJob } from '../src/box-jobs.ts';
 
 // The parts of the agent's answers these tests read.
 type Answered = { result: { tools: { name: string }[]; isError: boolean } };
@@ -484,6 +484,7 @@ test('a task waits for room on the PC, then runs and says done; a build task ask
   const waiting = await call('run_task', { workspace: 'peek', task: 'shell', args: ['x'], wait: 0 });
   const id = waiting.text.match(/job (\w+)\)/)![1];
   assert.match(waiting.text, /waiting for room on this computer/);
+  assert.deepEqual(waitingJob(waiting.text), { job: id, what: 'shell in peek' }, 'what Citadel follows it by');
   assert.ok(!existsSync(join(root, 'screen-line')) || !readdirSync(join(root, 'screen-line')).some((f) => f.includes(id)), 'not in the screen line while it waits');
   await until('a second ask', () => asks.filter((a) => a === `ask:${id}`).length >= 2);
   answer = 'start';

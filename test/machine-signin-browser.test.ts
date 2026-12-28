@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { accountDir, ACCOUNTS, Worker } from '../public/machine-worker.mjs';
 import { WorkerAgent } from '../public/worker-agent.mjs';
-import { chromium, launch, skipMessage, waitFor, type Browser, type Page } from './browser.ts';
+import { chromium, launch, skipMessage, type Browser, type Page } from './browser.ts';
 import { bootServer, ok, tempRoot, until, type Booted } from './helpers.ts';
 import { signInPod } from './worker-signin-pod.ts';
 
@@ -48,13 +48,27 @@ const row = `document.querySelector('.mrow[data-name="pc"]')`;
 const flow = `${row}.querySelector('.worker-login-flow')`;
 const input = `${flow}.querySelector('input')`;
 const button = (label: string) => `[...${row}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
-const wait = (what: string, expression: string) => waitFor(page, what, `(() => { try { return ${expression}; } catch { return false; } })()`);
+/** The "it hung" deadline, not waitFor's 10 s: the computer's program is on this box too, beside other tests. A timeout says what the row showed. */
+async function wait(what: string, expression: string) {
+  let seen = '';
+  await until(
+    what,
+    async () => {
+      const [yes, text] = await page.eval<[boolean, string]>(`(() => { const text = ${row}?.innerText ?? 'no row'; try { return [!!(${expression}), text]; } catch { return [false, text]; } })()`).catch(() => [false, 'no page'] as [boolean, string]);
+      seen = text;
+      return yes;
+    },
+    undefined,
+    () => seen,
+  );
+}
 const paste = (code: string) => page.eval(`(() => { const i = ${input}; i.focus(); i.value = ${JSON.stringify(code)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 
 test('from the closed row: progress in the click itself, the link, a half-typed code kept through redraws, then signed in', { skip }, async () => {
   await wait('the word', `/Needs sign-in/.test(${row}.textContent)`);
   const now = await page.eval<string>(`(() => { ${button('Sign in')}.click(); return ${flow}?.textContent ?? ''; })()`);
   assert.match(now, /Starting Claude Code's sign-in on pc/, 'shown in the click, before the server answers');
+  assert.equal(await page.eval(`!!${button('Sign in')}`), false, 'no second button to start it while it goes on');
   await wait('the link', `${flow}.querySelector('a').href === 'https://claude.com/cai/oauth/authorize?code=true&state=abc'`);
   assert.equal(await page.eval(`${flow}.querySelector('a').target`), '_blank');
   await paste('good-');
@@ -79,7 +93,7 @@ test('a wrong code says why and offers another go; Cancel puts it away; the old 
   assert.equal(await page.eval(`${input}.value`), '', 'the last code is not kept');
   await paste('bad-code');
   await page.eval(`${button('Finish signing in')}.click()`);
-  await wait('why', `/status code 400/.test(${flow}.querySelector('[role=alert]').textContent)`);
+  await wait('why', `/It said: Login failed: Request failed with status code 400/.test(${flow}.querySelector('[role=alert]').textContent)`);
   assert.doesNotMatch(await page.eval<string>(`${row}.textContent`), /bad-code/);
   assert.equal(pod.file('.claude/.credentials.json'), 'new login');
   await page.eval(`${button('Try again')}.click()`);
@@ -88,6 +102,24 @@ test('a wrong code says why and offers another go; Cancel puts it away; the old 
   await wait('it put away', `!${flow}`);
   await until('claude to end', () => !pod.alive());
   assert.match(await page.eval<string>(`${row}.textContent`), /Claude: signed in/);
+});
+
+test('it shows in one place: where it was started in the open row, under the closed row, and after a reload', { skip }, async () => {
+  const flows = `${row}.querySelectorAll('.worker-login-flow').length`;
+  const inSteps = `!!${row}.querySelector('.mrow-steps .worker-login-flow')`;
+  const head = `${row}.querySelector('.mrow-head').click()`;
+  await wait('its button', `!${button('Sign in again')}.disabled`);
+  await page.eval(`${button('Sign in again')}.click()`);
+  await wait('the box', `!!${input}`);
+  assert.deepEqual(await page.eval(`[${flows}, ${inSteps}]`), [1, false]);
+  await page.eval(head);
+  await wait('it under the closed row', `${flows} === 1 && ${inSteps}`);
+  await page.send('Page.reload');
+  await wait('it after a reload', `${flows} === 1 && ${inSteps} && !!${input}`);
+  await page.eval(`${button('Cancel')}.click()`);
+  await wait('it put away', `!${flow}`);
+  await until('claude to end', () => !pod.alive());
+  await page.eval(head);
 });
 
 test('a start the server refuses goes back to the button, saying why', { skip }, async () => {

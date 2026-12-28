@@ -167,12 +167,17 @@ function signIns(m, k, redraw) {
   /** @param {Login} a */
   const line = (a) => {
     const its = going?.n === a.n ? going : null;
-    const why = cannot ?? (signingIn(going) ? (its ? 'Under way' : `Account ${going?.n} is being signed in`) : null);
+    const why = cannot ?? (signingIn(going) ? `Account ${going?.n} is being signed in` : null);
     const label = its?.step === 'failed' ? 'Try again' : a.is || (w.here && a.word) ? 'Sign in again' : 'Sign in';
     return h(
       'div',
       { class: 'worker-login' },
-      h('div', { class: 'worker-login-head' }, chip(a.name, a.is, a.word), h('button', { type: 'button', class: a.is ? 'secondary small' : 'small', disabled: !!why, title: why ?? undefined, 'aria-label': several ? `${label}: ${a.name}` : undefined, onclick: () => startSignIn(m, a.n, redraw) }, label)),
+      h(
+        'div',
+        { class: 'worker-login-head' },
+        chip(a.name, a.is, a.word),
+        its && signingIn(its) ? null : h('button', { type: 'button', class: a.is ? 'secondary small' : 'small', disabled: !!why, title: why ?? undefined, 'aria-label': several ? `${label}: ${a.name}` : undefined, onclick: () => startSignIn(m, a.n, redraw) }, label),
+      ),
       a.word === other && !its ? h('p', { class: 'small' }, `This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`) : null,
       its ? signInFlow(m, its, several ? listed(a.n) : ['your Claude account'], redraw) : null,
     );
@@ -370,12 +375,12 @@ export function diskBar(m) {
 /** The one command that makes a PC its owner's minions can run on. @param {MachineRow} m @param {Redraw} redraw */
 export const installPart = (m, redraw) => h('section', { class: 'worker-part' }, h('div', { class: 'worker-part-head' }, h('h4', {}, 'Run once on that PC')), installBlock(m, keptFor(m.id), redraw));
 
-/** What is set up once there: the sign-ins, the self-test and the install command again. @param {MachineRow} m @param {Redraw} redraw */
-export function workerSetup(m, redraw) {
+/** What is set up once there: the sign-ins, the self-test and the install command again. @param {MachineRow} m @param {Redraw} redraw @param {boolean} [signsUp] its sign-ins show elsewhere on its row */
+export function workerSetup(m, redraw, signsUp = false) {
   const w = m.worker;
   if (!w?.on || !w.host) return null;
   // Its command shows the token, and fetches it only once opened.
-  return [mine(m) && (w.here || w.signin) ? signIns(m, keptFor(m.id), redraw) : null, selfTest(m, redraw), mine(m) ? again(m, keptFor(m.id), redraw) : null];
+  return [mine(m) && !signsUp && (w.here || w.signin) ? signIns(m, keptFor(m.id), redraw) : null, selfTest(m, redraw), mine(m) ? again(m, keptFor(m.id), redraw) : null];
 }
 
 /** The line that signs in the first Claude account missing there, or the one `verb` names (GitHub's). @param {MachineRow} m @param {string} [verb] */

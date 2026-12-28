@@ -330,7 +330,7 @@ const rowOf = (m, host = null) =>
     connect: (on) => connectComputer(on, on.id === m.id ? host : m.name),
     folders: (on) => foldersPart(on, hooks),
     extras: extrasOf,
-    computer: (on) => computerPart(on, host),
+    computer: (on, signsUp) => computerPart(on, host, signsUp),
   });
 
 /** No computers yet (take B's empty scene): what they're for, and the one button. */
@@ -600,8 +600,8 @@ let ciUpdateOpen = 0;
 const hooks = { change: updateRow, put: putRow, patch: (m, fields, label) => patchMachine(m, fields, label, renderMachineList), redraw: renderMachineList };
 
 /** This computer: the computer itself, its sign-ins and tests, its VMs, name, notes and token, then what acts on the whole of it.
- * @param {Row} m @param {string | null} host @returns {(Node | null)[]} */
-function computerPart(m, host) {
+ * @param {Row} m @param {string | null} host @param {boolean} [signsUp] its sign-ins show under its row's head already @returns {(Node | null)[]} */
+function computerPart(m, host, signsUp = false) {
   const gone = removing(m);
   const check = h('button', { type: 'button', class: 'secondary small', disabled: !m.online || m.checking, title: m.online ? "Start its tools and list them, as a minion's turn would" : 'It is offline' }, m.checking ? 'Checking…' : 'Check now');
   check.onclick = () => checkMachine(m, check);
@@ -633,7 +633,7 @@ function computerPart(m, host) {
       kv('Notes', machineNotes(m)),
       tokenIsMine(m) ? kv('Token', machineTokenShow(m)) : [],
     ),
-    ...(workerSetup(m, renderMachineList) ?? []),
+    ...(workerSetup(m, renderMachineList, signsUp) ?? []),
     m.worker ? orderLine(m, renderMachineList) : null,
     testBoxPart(m, renderMachineList, { mine: isMine(m), update }),
     m.vms?.length || vms.length

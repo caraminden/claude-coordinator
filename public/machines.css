@@ -187,8 +187,13 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .worker-login-head { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; justify-self: stretch; min-height: 1.9rem; }
 .worker-login-head button { margin-left: auto; }
 .worker-login-flow { justify-self: stretch; padding: 0.65rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; }
+/* Over: only its notice, which is a box of its own. */
+.worker-login-flow:has(> .cui-notice:only-child) { padding: 0; border: 0; }
+.worker-login-flow > .cui-notice { justify-self: stretch; }
 .worker-login-flow a { color: var(--accent); }
-.worker-login-busy, .worker-login-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.worker-login-busy, .worker-login-acts { display: flex; gap: 0.5rem; align-items: center; }
+.worker-login-acts { flex-wrap: wrap; }
+.worker-login-busy .cui-spin { flex: none; }
 .worker-login-code { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-self: stretch; }
 .worker-login-code input { flex: 1 1 12rem; min-width: 0; }
 .worker-os .chip { cursor: pointer; }

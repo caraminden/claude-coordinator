@@ -441,10 +441,10 @@ test('status line check: a hand-off or close that went through excuses the line 
   ];
   const check = (...entries: unknown[]) => statusLineCheck(readTurn(jsonl(prompt('go'), ...entries, say('Handed off.')), 'p1'));
   for (const name of ['mcp__thread__hand_off_land', 'mcp__thread__close_self']) {
-    assert.deepEqual(check(call(name, 0), calls(after)), [], name);
+    assert.deepEqual(check(calls([name, ...after])), [], name);
     assert.equal(check(refused(name), calls(after)).length, 1, `refused ${name}`);
     assert.equal(check(refused(name)).length, 1, `refused ${name} as the last call`);
-    assert.deepEqual(check(refused(name), call(name, 1), calls(after)), [], `${name} again, and it went through`);
+    assert.deepEqual(check(refused(name), calls([name, ...after])), [], `${name} again, and it went through`);
   }
 });
 

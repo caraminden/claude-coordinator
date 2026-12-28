@@ -47,7 +47,7 @@ export const ASK_QUESTION = () => ({
                   why_not: { type: 'string', maxLength: 200, description: 'Required unless recommended: the reason why not' },
                   start: {
                     type: 'object',
-                    description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?}.',
+                    description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?, machines?}. machines: names its first turn has, e.g. ["windows"].',
                   },
                 },
                 required: ['label'],

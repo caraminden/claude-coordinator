@@ -16,10 +16,12 @@ Status: accepted, 2026-11-25. Built by #2050. Reverses Cara's "Not now" of 2026-
 ## The rule now
 
 - An `ask_question` option on a minion's own card can carry `start: {handoff, title, type, model?, effort?, start_after?,
-  build?}`. It is checked when the card is posted: the handoff is a `.md` file in the scheme's shared folder, the type a
+  build?, after?, when?, machines?}`. It is checked when the card is posted: the handoff is a `.md` file in the scheme's shared folder, the type a
   type of that scheme, and model and effort from the lists create_ticket takes (left out: the model table's pick for the
   type). Given, the pair must be a tier of the model table (`TIERS` in `public/model-table.js`; no Fable tier where
   the scheme turned Fable off). Ship cards, cards for everyone and a Taskmaster's cards can't carry one: a Taskmaster starts its own minions with create_ticket.
+- `machines` (#2998; Cara, 2026-12-27, "Add it") names what the minion has from its first turn, as create_ticket's does. A
+  name not lent to the scheme is refused when the card is posted, with the names it may use.
 - A person's plain pick (no typed words, no picture or file) starts each picked option's minion through the
   Taskmaster's own create path: brief "Start from the handoff <path>", parent the card's owner, the picker's own
   (assigned, requested by, and run on the picker's login), the worker pool's line, the start card over $50 (below), and the

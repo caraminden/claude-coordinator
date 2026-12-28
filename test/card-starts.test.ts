@@ -403,3 +403,55 @@ test('leftForPeople keeps an owner open for its state, a turn, a card, a lead, a
     rmSync(repo, { recursive: true, force: true }); // timing-ok: own temp dir
   }
 });
+
+test("a start's machines are its minion's from the start; one not lent to the scheme is refused when posted, with the names it may use (#2998)", async () => {
+  const s = await bootServer();
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Delve' });
+    const { data: other } = await s.call('/api/projects', { name: 'Elsewhere' });
+    for (const [name, scheme] of [
+      ['desk', p],
+      ['far-box', other],
+    ]) {
+      const { machine } = (await s.call('/api/machines', { name })).data;
+      for (const role of ['tools', 'screen']) assert.equal((await s.call(`/api/machines/${machine.id}/roles`, { role, on: true, projects: [scheme.id], everyone: true }, 'PATCH')).status, 200);
+    }
+    const { data: owner } = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Ideas', message: 'Find ideas.', model: 'claude-sonnet-5-5', effort: 'medium' });
+    await mintedAgentToken(s.data, owner.id);
+    await until(`#${owner.number} idle`, async () => (await s.call(`/api/tickets/${owner.id}`)).data.ticket.status !== 'running');
+    const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    for (const n of ['a', 'b']) writeFileSync(join(handoffs, `${n}.md`), `# Handoff ${n}\n\n## Goal\nDo ${n}.\n`);
+    const post = async (machines: unknown) => {
+      const start = (n: string) => ({ handoff: join(handoffs, `${n}.md`), title: `Do ${n}`, type: 'feature' });
+      const options = [
+        { label: 'a', recommended: true, start: { ...start('a'), machines } },
+        { label: 'b', why_not: 'Later', start: start('b') },
+      ];
+      const r = await fetch(`${s.base}/api/tickets/${owner.id}/questions`, { method: 'POST', headers: { Authorization: `Bearer ${agentToken(s.data, owner.id)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ questions: [{ question: 'Which?', multiSelect: true, options }] }) });
+      return { status: r.status, data: await json<{ id: string; error?: string }>(r) };
+    };
+    // A machine lent only to another scheme, a made-up name, and a bare string.
+    for (const bad of [['far-box'], ['windows', 'nope']]) {
+      const r = await post(bad);
+      assert.equal(r.status, 400);
+      assert.match(String(r.data.error), /option 1 start\.machines: No machine or server tool named (far-box|nope) here\. It can name: .*desk.*windows/);
+      assert.doesNotMatch(String(r.data.error).split('It can name:')[1], /far-box/);
+    }
+    assert.equal((await post('windows')).status, 400);
+
+    const card = await post(['windows', 'desk']);
+    assert.equal(card.status, 201, JSON.stringify(card.data));
+    assert.equal((await s.call(`/api/tickets/${owner.id}/answer`, { questionId: card.data.id, answers: [{ selected: ['a', 'b'] }] })).status, 202);
+    const db = new DatabaseSync(join(s.data, 'coordinator.db'), { readOnly: true, timeout: 30_000 });
+    try {
+      const machines = (title: string) => (db.prepare('SELECT machines FROM tickets WHERE title = ? AND project_id = ?').get(title, p.id) as { machines: string }).machines;
+      assert.equal(machines('Do a'), 'windows\ndesk');
+      assert.equal(machines('Do b'), '', 'a start that names none gets none, as before');
+    } finally {
+      db.close();
+    }
+  } finally {
+    await s.stop();
+  }
+});

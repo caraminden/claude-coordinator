@@ -16,6 +16,7 @@ import { buildNumber, HttpError, oneOf, str, type App } from './http.ts';
 import { money, START_CARD_USD, startHoldKey } from './minion-budget.ts';
 import { createMinion } from './minion-create.ts';
 import { thrown } from './thrown.ts';
+import { cleanMachineNames, namedTools, offeredMachineNames } from './turn-tools.ts';
 import { projectSharedDir } from './workspace.ts';
 import { TIERS, tierLabel } from '../public/model-table.js';
 
@@ -32,6 +33,8 @@ export interface CardStart {
   after?: string;
   /** With `after`: wait until the sibling is live (default) or merged. */
   when?: 'live' | 'merged';
+  /** The machines and server tools its minion has from its first turn, as create_ticket's `machines`. */
+  machines?: string[];
 }
 
 /** The handoff's path inside the scheme's shared folder (the folder's own spelling, not a link's target), or why not. */
@@ -53,7 +56,7 @@ async function handoffPath(shared: string, raw: string, where = ''): Promise<str
 
 /** Check an option's `start` when the card is posted, so a bad one is refused to its author rather than at the pick. */
 export async function cleanStart(app: App, projectId: number, raw: unknown, where: string): Promise<CardStart> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, `${where} start must be an object: { handoff, title, type, model?, effort?, start_after?, build? }`);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, `${where} start must be an object: { handoff, title, type, model?, effort?, start_after?, build?, after?, when?, machines? }`);
   const s = raw as Record<string, unknown>;
   const handoff = await handoffPath(projectSharedDir(app.dataDir, projectId), str(s.handoff, `${where} start.handoff`, 1000), `${where} `);
   const title = str(s.title, `${where} start.title`, 120);
@@ -76,7 +79,14 @@ export async function cleanStart(app: App, projectId: number, raw: unknown, wher
   const when = oneOf(s.when ?? null, ['live', 'merged'], `${where} start.when`) as 'live' | 'merged' | null;
   if (when && !after) throw new HttpError(400, `${where} start.when needs start.after`);
   if (after && s.start_after != null) throw new HttpError(400, `${where} start: give start_after (a minion that exists) or after (a sibling option), not both`);
-  return { handoff, title, type, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(s.start_after != null ? { start_after: s.start_after as number } : {}), ...(build ? { build } : {}), ...(after ? { after } : {}), ...(when ? { when } : {}) };
+  // Only what is lent to the scheme now (create_ticket also takes a machine not lent yet), so the first turn has it.
+  let machines: string[] = [];
+  try {
+    if (s.machines != null) machines = namedTools(cleanMachineNames(s.machines, offeredMachineNames(app.store, projectId)));
+  } catch (err) {
+    throw new HttpError(400, `${where} start.machines: ${thrown(err).message}`);
+  }
+  return { handoff, title, type, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(s.start_after != null ? { start_after: s.start_after as number } : {}), ...(build ? { build } : {}), ...(after ? { after } : {}), ...(when ? { when } : {}), ...(machines.length ? { machines } : {}) };
 }
 
 /** Once every option is cleaned: turn each `after` (a sibling's label or handoff) into that sibling's handoff, refusing an unknown sibling, itself, or a loop. */
@@ -178,6 +188,7 @@ export async function startPicked(app: App, owner: Ticket, questions: Question[]
           effort: s.effort ?? null,
           parent: owner.number,
           ...(after != null ? { start_after: after, ...(leader != null && s.when ? { start_when: s.when } : {}) } : {}),
+          machines: s.machines ?? null,
           build: s.build ?? null, // a pick joins no build or chain unless its start says so, never the card owner's
         },
         session,

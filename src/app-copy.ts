@@ -93,6 +93,7 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
   const watch = setInterval(() => runner.turnFolder(ticket.id) !== turn && ended.abort(), 1000);
   const root = copiesRoot(app.dataDir);
   const part = join(root, `${ticket.id}-${Date.now()}`);
+  let copied: CopyResult & { dir: string };
   try {
     await mkdir(root, { recursive: true, mode: 0o700 });
     const r = await runCopy({ from: app.services.dataDir(c), to: part, files: files === true, cap: MAX_BYTES, spare: SPARE, signal: ended.signal });
@@ -105,7 +106,7 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
     await removeTree(dir);
     await rename(part, dir);
     runner.emit(ticket.id, 'note', { text: `${asker.name}'s turn took a private copy of the live data of ${c.title} (everyone's rows) to try something on; it is deleted when the turn ends.` });
-    json(res, 200, { ...r, dir });
+    copied = { ...r, dir };
   } catch (err) {
     if (ended.signal.aborted || runner.turnFolder(ticket.id) !== turn) throw new HttpError(409, 'The turn that asked has ended, so its copy was removed');
     throw new HttpError(409, `No copy was made. ${thrown(err).message}`);
@@ -114,4 +115,6 @@ export async function copyAppData({ req, res, app, params, caller }: Ctx) {
     await removeTree(part);
     copying = false;
   }
+  // Only now: a turn that asks again on this answer must not meet its own copy still under way.
+  json(res, 200, copied);
 }

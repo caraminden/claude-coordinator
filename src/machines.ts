@@ -30,7 +30,7 @@ import type { RoleSetups } from './role-setup.ts';
 import { FolderEdits, foldersHere, stillTicked, tasksHere } from './machine-folders.ts';
 import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
-import { pausedRoles, setPaused } from './machine-pause.ts';
+import { pausedRoles, pausedUntil, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
 import { BoxJobs, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall, unendedJob, waitingJob } from './box-jobs.ts';
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
@@ -664,6 +664,7 @@ export class MachineRelay {
       no_folder: noFolder(this.store.machineRoles(machine.id), agent ? agent.workspaces : null, storedLend(this.store, machine)?.workspaces ?? [], (id) => this.store.getProject(id), this.store.listProjects()),
       /** The roles Pause all switched off, to come back on one click; null when it isn't paused. */
       paused: pausedRoles(this.store, machine.id),
+      paused_until: pausedUntil(this.store, machine.id), // when that ends by itself (#3035)
       /** Each role its PC can't do, with why (One kind of machine H2): the page greys it and PATCH roles won't switch it on. */
       cannot: rolesCannot(storedReport(machine), this.gpuFound(machine)),
       ...this.demand(machine),

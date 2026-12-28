@@ -4,11 +4,14 @@
 import { managesMachine } from '../access.ts';
 import { attention, type Facts } from '../attention.ts';
 import { front, HttpError, json, type Route } from '../http.ts';
-import { pausedRoles } from '../machine-pause.ts';
+import { pausedRoles, pausedUntil } from '../machine-pause.ts';
 import { ROLE_NAMES } from '../machine-roles.ts';
 import { orLast } from '../last-known.ts';
 import { CITADEL_TARGET } from '../releases.ts';
 import { signInMissing } from '../worker-join.ts';
+
+/** How a Pause all reads in the strip: its end too, when it has one (#3035). */
+const withAll = (p: ReturnType<typeof pausedUntil>) => (p?.until ? `with Pause all, ${p.words}` : 'with Pause all');
 
 type Ctx = Parameters<Route['handler']>[0];
 
@@ -69,7 +72,7 @@ async function facts({ app, session, req }: Pick<Ctx, 'app' | 'session' | 'req'>
     const use = app.ownerBusy?.use(m.id) ?? pool?.machines.find((x) => x.id === m.id)?.use ?? null;
     const manages = managesMachine(session, m);
     if (use?.pause) pauses.push({ machine: m.id, name: m.name, by: use.pause.by ?? null, words: use.pause.words, kind: 'ci', schemes: lent, manages });
-    else if (pausedRoles(store, m.id)?.includes('ci')) pauses.push({ machine: m.id, name: m.name, by: null, words: 'with Pause all', kind: 'all', schemes: lent, manages });
+    else if (pausedRoles(store, m.id)?.includes('ci')) pauses.push({ machine: m.id, name: m.name, by: null, words: withAll(pausedUntil(store, m.id)), kind: 'all', schemes: lent, manages });
     const { blocks } = app.machines.demand(m);
     for (const r of roles) {
       const run = r.setup?.run as { id?: string; ok?: boolean | null; done?: number | null; kind?: string } | undefined;

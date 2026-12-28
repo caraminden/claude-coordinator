@@ -339,6 +339,9 @@ test("a Codex turn's review is of what was committed when it ended, and when its
   assert.equal(await reviewRefusal(store, m.t, [], true), null);
   m.at(() => call(m.t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {}));
   assert.equal(await m.ships(), null);
+  // The good one can run again, so the failure before it no longer lets a go past what was written since.
+  m.write('later.txt', lines('m', 80));
+  assert.match((await reviewRefusal(store, m.t, [], true)) ?? '', /^Not handed off: 80 lines changed/);
 });
 
 test("a review from before this check went live, or one git can't place, is not compared", async () => {

@@ -9,6 +9,7 @@ import { isCodexModel } from './codex.ts';
 import type { Store, Ticket } from './db.ts';
 import { GEMINI_MODELS } from './gemini.ts';
 import { HttpError, type App } from './http.ts';
+import { failed, words } from './review-gate.ts';
 import { offSkills } from './skills.ts';
 
 type Row = { type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
@@ -26,14 +27,14 @@ const MEDIA = /^\.(png|jpe?g|gif|webp|svg|mp4|webm|mov|mp3|wav|ogg)$/;
 const LIMIT = /usage limit|rate limit|hit your .{0,20}limit|overloaded|API Error/i;
 
 const blocks = (e: Row) => (Array.isArray(e.message?.content) ? e.message.content : []) as ContentBlock[];
-const words = (b: ContentBlock): string => (typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map((c) => String((c as { text?: unknown }).text ?? '')).join('\n') : '');
 /** A judge's whole answer is Claude's own word that it couldn't run. */
 const stopped = (s: string) => s.length < 600 && LIMIT.test(s);
 const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 160);
 
 /** The judges this minion ran, oldest first, from its stored chat. A Codex or Gemini turn has no Grunts: its outside review command is its judge. */
 export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'last_model'>): JudgeRun[] {
-  const outside = outsider(ticket) !== null;
+  const outside = outsider(ticket);
+  const kind = outside === 'citadel-gemini-review' ? 'gemini' : undefined;
   const runs = new Map<string, JudgeRun>();
   const background = new Set<string>();
   const first = store.db.prepare(`SELECT id FROM events WHERE ticket_id = ? AND kind = 'claude' AND (data LIKE '%"subagent_type"%'${outside ? " OR data LIKE '%-review%'" : ''}) ORDER BY id LIMIT 1`).get(ticket.id) as { id: number } | undefined;
@@ -65,7 +66,8 @@ export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'l
         if (!run) continue;
         const text = words(b);
         if (text.startsWith('Async agent launched')) background.add(b.tool_use_id);
-        else if (b.is_error || stopped(text) || (run.agent === 'outside' && /\bexit(?:ed with)?(?: code)? [1-9]/.test(text))) Object.assign(run, { end: 'failed', why: firstLine(text) });
+        // An outside review says it couldn't run by how it exits; its words are its report.
+        else if (run.agent === 'outside' ? failed(b, kind) : b.is_error || stopped(text)) Object.assign(run, { end: 'failed', why: firstLine(text) });
         else run.end = 'back';
       }
     }

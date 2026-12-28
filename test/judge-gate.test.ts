@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store, type Ticket } from '../src/db.ts';
-import { pageCheck, picturesCheck, planCheck, replyCheck } from '../src/judge-gate.ts';
+import { judgeRuns, pageCheck, picturesCheck, planCheck, replyCheck } from '../src/judge-gate.ts';
 import { check } from '../src/link-check.ts';
 import { addJudge, addReview } from './helpers.ts';
 
@@ -140,6 +140,40 @@ test('a Codex turn, which has no Grunts, passes on its outside review command', 
   assert.doesNotMatch(asked, /Grunt/, 'a Codex turn has none');
   run('citadel-codex-review < brief.md', 'No findings');
   assert.deepEqual(planCheck(store, t), {});
+});
+
+test("an outside review's own words never make it a failure: only its error, side-check's exit line or Gemini's exit code", () => {
+  const read = (model: string, result: object) => {
+    const t = minion(model);
+    const id = 'toolu_outside';
+    const command = `citadel-${model.startsWith('gpt') ? 'codex' : 'gemini'}-review < brief.md`;
+    store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+    store.addEvent(t.id, 'claude', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, ...result }] } });
+    return judgeRuns(store, t)[0].end;
+  };
+  const agy = (code: number, out: string) => ({ content: `Created At: x\nCommand exited with code ${code}.\n\nCommand output:\n${out}` });
+  const said = 'P2: the plan ignores exit code 2 from grep.';
+  assert.equal(read('gpt-6-astra', { content: said }), 'back');
+  assert.equal(read('gpt-6-astra', { content: 'P2: nothing handles the rate limit.' }), 'back');
+  assert.equal(read('gemini-4-neon-high', agy(0, `${said}\nP3: the rate limit is unhandled.`)), 'back');
+  assert.equal(read('gpt-6-astra', { content: 'x', is_error: true }), 'failed');
+  assert.equal(read('gpt-6-astra', { content: 'side-check codex: exit 1; output in /tmp/x' }), 'failed');
+  assert.equal(read('gemini-4-neon-high', agy(4, 'skipped to save your quota')), 'failed');
+  assert.equal(read('gemini-4-neon-high', { content: 'Command is running in the background.' }), 'failed');
+});
+
+test("a long report naming a limit is a report; a Taskmaster's chat, a scheme with critique off and the code reviewer's read of a plan or pictures are their own cases", () => {
+  const t = minion();
+  addJudge(store, t.id, 'the plan', { content: `${'The plan retries too often. '.repeat(30)}It will hit the rate limit.` });
+  assert.equal(judgeRuns(store, t)[0].end, 'back');
+  const code = minion();
+  addJudge(store, code.id, 'review the plan', {}, 'citadel:reviewer');
+  assert.ok(planCheck(store, code).refusal);
+  assert.ok(picturesCheck(store, code).refusal);
+  assert.deepEqual(planCheck(store, { ...code, kind: 'coordinator' }), {});
+  const quiet = store.createProject('Quiet', null);
+  store.setProjectSettings(quiet.id, { skills_off: 'critique' });
+  assert.deepEqual(planCheck(store, { ...code, project_id: quiet.id }), {});
 });
 
 test('the reply check sends the reply back once with what to run, then lets it go and tells the server it was the last time', async () => {

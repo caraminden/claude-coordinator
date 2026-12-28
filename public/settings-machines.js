@@ -313,11 +313,13 @@ function renderMachineList() {
   // In the desktop app: the PC it runs on first, its settings row under its card, then the rest (this-computer.js).
   const here = thisComputerCard(all, live, { redraw: renderMachineList, open: (m) => (openMachine(m), renderMachineList()), connect: () => connectComputer() });
   const rows = mine.filter((m) => m.id !== here?.id).map((m) => rowOf(m));
-  const its = mine.filter((m) => m.id === here?.id).map((m) => rowOf(m));
+  const its = mine.filter((m) => m.id === here?.id).map((m) => rowOf(m, null, true));
   const label = (/** @type {string} */ text) => h('h4', { class: 'this-pc-label' }, text);
   const list = mine.length || here ? rows : [emptyMachines()];
   el.replaceChildren(...(here ? [label('This computer'), here.card, ...its, ...(rows.length ? [label('Your other computers')] : [])] : []), ...list, lentRows(all, live, renderMachineList) ?? '', theirs);
-  document.querySelector('.machines-bar .machine-connect-toggle')?.toggleAttribute('hidden', !mine.length && here?.id == null); // the empty list, or the card with no row, has the button
+  const connect = document.querySelector('.machines-bar .machine-connect-toggle');
+  connect?.classList.toggle('secondary', !!here && here.id == null); // the card's own Connect is the one to press
+  connect?.toggleAttribute('hidden', !mine.length && here?.id == null); // the empty list, or the card with no row, has the button
   const count = document.getElementById('machine-count');
   if (count) count.textContent = mine.length ? `${mine.filter((m) => health(m, live).up).length} of ${mine.length} ready` : '';
   const back = at && document.getElementById(at.id);
@@ -329,9 +331,10 @@ function renderMachineList() {
   if (at.selectionStart != null) back.setSelectionRange(at.selectionStart, at.selectionEnd);
 }
 
-/** One computer's row, or a VM's inside its host's. @param {Row} m @param {string | null} [host] @returns {HTMLElement} */
-const rowOf = (m, host = null) =>
+/** One computer's row, or a VM's inside its host's. @param {Row} m @param {string | null} [host] @param {boolean} [carded] its card is above it @returns {HTMLElement} */
+const rowOf = (m, host = null, carded = false) =>
   machineRow(m, {
+    carded,
     live,
     redraw: renderMachineList,
     host: host ?? undefined,

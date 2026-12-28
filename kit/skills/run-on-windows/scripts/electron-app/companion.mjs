@@ -29,8 +29,9 @@ const ps = (cmd) => execFileSync('powershell.exe', ['-NoProfile', '-Command', `$
 const FEED = 'https://citadel.zip/api/desktop/2/citadel';
 const kept = path.join(process.env.TEMP, 'citadel-keys');
 mkdirSync(kept, { recursive: true });
+const exeIn = (d) => [d, ...(existsSync(d) ? readdirSync(d).map((f) => path.join(d, f)) : [])].find((x) => existsSync(path.join(x, 'Citadel.exe')));
 let base = readdirSync(kept)
-  .filter((d) => /^build-\d+$/.test(d))
+  .filter((d) => /^build-\d+$/.test(d) && exeIn(path.join(kept, d))) // %TEMP% cleaners have taken an old build's exe
   .sort((a, b) => Number(b.slice(6)) - Number(a.slice(6)))[0];
 if (!base) {
   const { build } = await (await fetch(`${FEED}/feed.json`)).json();
@@ -38,8 +39,7 @@ if (!base) {
   execFileSync('curl.exe', ['-fsSL', '-o', path.join(kept, `${base}.zip`), `${FEED}/citadel-${build}.zip`]);
   ps(`Expand-Archive -Force '${path.join(kept, `${base}.zip`)}' '${path.join(kept, base)}'`);
 }
-base = path.join(kept, base);
-if (!existsSync(path.join(base, 'Citadel.exe'))) base = path.join(base, readdirSync(base)[0]);
+base = exeIn(path.join(kept, base));
 const dir = mkdtempSync(path.join(os.tmpdir(), 'citadel-companion-'));
 const build = path.join(dir, 'versions', '1');
 const launcher = path.join(dir, 'citadel.exe');
@@ -94,6 +94,17 @@ const cut = (on) => {
   dead = on;
   if (on) for (const s of socks) s.destroy();
 };
+
+/** A stand-in for this PC's agent, so the dev copy sees it connected: it lends nothing, and calls in past the cut. */
+let beats;
+const off = new AbortController();
+async function agent(token) {
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const res = await fetch(`http://${cfg.upstream}/api/machines/connect?v=2&command=rig&instance=rig&host=${encodeURIComponent(os.hostname())}`, { headers, signal: off.signal });
+  if (!res.ok) throw new Error(`the stand-in agent could not connect: ${res.status}`);
+  res.body.pipeTo(new WritableStream()).catch(() => {});
+  beats = setInterval(() => fetch(`http://${cfg.upstream}/api/machines/send`, { method: 'POST', headers, body: '{"beat":true}' }).catch(() => {}), 20_000);
+}
 
 // ---------- the app ----------
 const profile = path.join(dir, 'profile');
@@ -203,9 +214,11 @@ try {
     const ask = (url, method, body) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const all = await fetch('/api/machines').then((r) => r.json());
     const m = (all.machines ?? all).find((x) => x.name === ${JSON.stringify(name)}) ?? (await (await ask('/api/machines', 'POST', { name: ${JSON.stringify(name)} })).json()).machine;
+    window.rigToken = (await fetch('/api/machines/' + m.id + '/token').then((r) => r.json())).token;
     return (await ask('/api/machines/' + m.id + '/roles', 'PATCH', { role: 'turns', on: true })).status;
   })()`);
   check(made === 200, `the dev copy has a computer named ${name}, with Minion turns on (${made})`);
+  await agent(await c.ev('window.rigToken'));
   await c.ev(`location.reload()`);
   await sleep(1500);
   await c.until('the card', `!!${CARD}`);
@@ -334,6 +347,8 @@ try {
 }
 
 c?.close();
+clearInterval(beats);
+off.abort();
 await input('menu-close');
 mouse.stdin.end();
 await stop();

@@ -30,6 +30,7 @@ import { toast } from './ui/status.js';
  *   live: Live | null, redraw: Redraw, host?: string,
  *   fix: (m: MachineRow) => Node | null, due: (m: MachineRow) => { say: string, button: Node, more?: Node } | null, connect: (m: MachineRow) => void,
  *   folders: (m: MachineRow) => Node | null, extras: (m: MachineRow, role: MachineRoleKey) => Node | null, computer: (m: MachineRow, signsUp: boolean) => (Node | null)[],
+ *   carded?: boolean, // This computer's card is above it (this-computer.js), so the row says less
  * }} RowParts
  */
 
@@ -380,7 +381,8 @@ export function machineRow(m, p) {
   const opened = (vm ? openVm : openId) === m.id;
   // The sign-in it asks for shows below with its own buttons.
   const signing = st.act?.kind === 'signin' && !!st.on.worker?.signin && signsUp(st, opened);
-  const fix = st.why && (st.act || st.need) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
+  // Its card above says how it is, and has its Resume.
+  const fix = st.why && (st.act || st.need) && !(p.carded && st.act?.kind === 'resume') ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
   // A closed row asks for one thing: with a fix there already, an update that is due waits at the top of the opened row.
   const due = !fix || opened ? p.due(m) : null;
   const update = due ? h('div', { class: 'mrow-fix' }, h('p', {}, due.say), due.button, due.more) : null;
@@ -396,7 +398,7 @@ export function machineRow(m, p) {
       'button',
       { type: 'button', class: 'mrow-head', id: `machine-row-${m.id}`, 'aria-expanded': String(opened), onclick: toggle },
       h('span', { class: 'mrow-icon' }, icon(iconOf(m))),
-      h('span', { class: 'mrow-text' }, h('b', { class: 'mrow-name' }, m.name), h('span', { class: 'muted mrow-say' }, st.say)),
+      h('span', { class: 'mrow-text' }, h('b', { class: 'mrow-name' }, m.name), h('span', { class: 'muted mrow-say' }, p.carded ? 'What it does, its folders and its limits' : st.say)),
       toneChip(st.tone, st.word),
       h('span', { class: 'mrow-chev' }, icon('forward')),
     ),

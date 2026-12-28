@@ -88,7 +88,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/1-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/1-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-1\",\"roots\":[\"<ROOT>/ticket-1\",\"<ROOT>/projects/1/shared/project\"],\"nudged\":\"<ROOT>/run/turns/1-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/1-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/1-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/1-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-1\",\"roots\":[\"<ROOT>/ticket-1\",\"<ROOT>/projects/1/shared/project\"],\"nudged\":\"<ROOT>/run/turns/1-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/1-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -299,7 +299,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/2-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/2-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-2\",\"roots\":[\"<ROOT>/ticket-2\",\"<ROOT>/projects/2/shared/2\",\"<ROOT>/projects/2/shared/project\"],\"nudged\":\"<ROOT>/run/turns/2-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/2-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/2-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/2-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-2\",\"roots\":[\"<ROOT>/ticket-2\",\"<ROOT>/projects/2/shared/2\",\"<ROOT>/projects/2/shared/project\"],\"nudged\":\"<ROOT>/run/turns/2-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/2-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -1017,7 +1017,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/5-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/5-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-5\",\"roots\":[\"<ROOT>/ticket-5\",\"<ROOT>/projects/4/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/5-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/5-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/5-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/5-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-5\",\"roots\":[\"<ROOT>/ticket-5\",\"<ROOT>/projects/4/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/5-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/5-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -1224,7 +1224,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/6-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/6-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-6\",\"roots\":[\"<ROOT>/ticket-6\",\"<ROOT>/projects/5/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/6-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/6-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/6-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/6-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-6\",\"roots\":[\"<ROOT>/ticket-6\",\"<ROOT>/projects/5/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/6-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/6-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -1437,7 +1437,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/7-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/7-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-7\",\"roots\":[\"<ROOT>/ticket-7\",\"<ROOT>/projects/6/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/7-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/7-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/7-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/7-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-7\",\"roots\":[\"<ROOT>/ticket-7\",\"<ROOT>/projects/6/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/7-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/7-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -1665,7 +1665,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/8-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/8-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-8\",\"roots\":[\"<ROOT>/ticket-8\",\"<ROOT>/projects/7/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/8-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/8-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/8-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/8-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-8\",\"roots\":[\"<ROOT>/ticket-8\",\"<ROOT>/projects/7/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/8-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/8-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -1896,7 +1896,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/9-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/9-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-9\",\"roots\":[\"<ROOT>/ticket-9\",\"<ROOT>/projects/8/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/9-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/9-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-2/9-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-2/9-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-9\",\"roots\":[\"<ROOT>/ticket-9\",\"<ROOT>/projects/8/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-2/9-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-2/9-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -2109,7 +2109,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-1/10-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-1/10-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-10\",\"roots\":[\"<ROOT>/ticket-10\",\"<ROOT>/projects/9/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-1/10-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-1/10-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/person-1/10-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/person-1/10-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-10\",\"roots\":[\"<ROOT>/ticket-10\",\"<ROOT>/projects/9/shared/project\"],\"nudged\":\"<ROOT>/run/turns/person-1/10-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/person-1/10-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -2326,7 +2326,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/11-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/11-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-11\",\"roots\":[\"<ROOT>/ticket-11\",\"<ROOT>/projects/10/shared/project\"],\"nudged\":\"<ROOT>/run/turns/11-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/11-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/11-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/11-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-11\",\"roots\":[\"<ROOT>/ticket-11\",\"<ROOT>/projects/10/shared/project\"],\"nudged\":\"<ROOT>/run/turns/11-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/11-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -2540,7 +2540,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/12-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/12-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-12\",\"roots\":[\"<ROOT>/ticket-12\",\"<ROOT>/projects/11/shared/project\"],\"nudged\":\"<ROOT>/run/turns/12-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/12-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/12-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/12-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-12\",\"roots\":[\"<ROOT>/ticket-12\",\"<ROOT>/projects/11/shared/project\"],\"nudged\":\"<ROOT>/run/turns/12-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/12-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]
@@ -2746,7 +2746,7 @@
       "hooks": [
        {
         "type": "command",
-        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/13-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/13-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-13\",\"roots\":[\"<ROOT>/ticket-13\",\"<ROOT>/projects/12/shared/project\"],\"nudged\":\"<ROOT>/run/turns/13-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/13-<TIME>/scheme-refs.json\"}'",
+        "command": "NODE_COMPILE_CACHE='<ROOT>/run/turns/13-<TIME>/pin/.compile-cache' '<NODE>' '<ROOT>/run/turns/13-<TIME>/pin/link-check.ts' '{\"cwd\":\"<ROOT>/ticket-13\",\"roots\":[\"<ROOT>/ticket-13\",\"<ROOT>/projects/12/shared/project\"],\"nudged\":\"<ROOT>/run/turns/13-<TIME>/link-check-nudged\",\"refs\":\"<ROOT>/run/turns/13-<TIME>/scheme-refs.json\",\"judge\":true}'",
         "timeout": 10
        }
       ]

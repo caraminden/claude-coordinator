@@ -8,6 +8,7 @@ import { APP_NAME } from '../appname.ts';
 import { cardHref } from '../card-links.ts';
 import { keyFiles } from '../release-key.ts';
 import { originRepo } from '../github.ts';
+import { judgedFirst, planCheck } from '../judge-gate.ts';
 import { lineDiff } from '../instructions.ts';
 import { parseMerge, prInfo } from '../merge-card.ts';
 import { judge } from '../tripwire-judge.ts';
@@ -51,6 +52,7 @@ export const proposalRoutes: Route[] = [
       const plan = str(body.plan, 'Plan', 20_000);
       const summary = str(body.summary, 'Summary', 200);
       const to = addressee(app, ticket, body.to);
+      judgedFirst(app, ticket, planCheck(store, ticket));
       const event = postPlan(app, id, { summary, plan, ...(to ? { to } : {}) });
       return json(res, 201, { id: JSON.parse(event.data).id, href: cardHref(ticket, event.id) });
     },

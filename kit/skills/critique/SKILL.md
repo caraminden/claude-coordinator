@@ -25,6 +25,9 @@ they moved into the set. The rubric format, with what every key means:
 `<kit>` below is the absolute path two folders up from this skill's base directory (shown when it
 loaded). Every Grunt brief starts with the Grunt line from your system prompt, quoted whole.
 
+A report, plan, design, mock or piece about to reach a person, with no rubric round asked for, needs only one fresh
+read: [`references/fresh-judge.md`](references/fresh-judge.md) says which judge, and when none.
+
 ## 1. Pick the rubrics
 
 Read each rubric in the review set's folder (frontmatter first) and keep those whose `when:` matches:

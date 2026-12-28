@@ -353,8 +353,8 @@ export function sideGuardHook(script = turnPins().SIDE_GUARD) {
  * (ticketRoots in routes/files.ts), its working directory first. `nudged` is a file in the turn's
  * folder the check leaves once it has sent the reply back. `refs` is the scheme-refs snapshot (writeSchemeRefs).
  */
-export function linkCheckHooks(roots: string[], script = turnPins().LINK_CHECK, nudged?: string, refs?: string) {
-  const command = hookCommand(script, JSON.stringify({ cwd: roots[0], roots, ...(nudged ? { nudged } : {}), ...(refs ? { refs } : {}) }));
+export function linkCheckHooks(roots: string[], script = turnPins().LINK_CHECK, nudged?: string, refs?: string, judge = false) {
+  const command = hookCommand(script, JSON.stringify({ cwd: roots[0], roots, ...(nudged ? { nudged } : {}), ...(refs ? { refs } : {}), ...(judge ? { judge } : {}) }));
   return { Stop: [{ hooks: [{ type: 'command', command, timeout: 10 }] }] };
 }
 
@@ -1030,6 +1030,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
         pinned(pins.LINK_CHECK),
         join(notes, 'link-check-nudged'),
         refsFile,
+        ticket.kind !== 'coordinator',
       )
     : {};
   // The coordinator gets tools to manage the project's tickets; a ticket gets one to set its own

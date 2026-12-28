@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { Store, type Ticket } from '../src/db.ts';
+import { pageCheck, planCheck, replyCheck } from '../src/judge-gate.ts';
+import { check } from '../src/link-check.ts';
+import { addJudge, addReview } from './helpers.ts';
+
+const root = mkdtempSync(join(tmpdir(), 'judge-gate-'));
+const store = new Store(join(root, 'test.db'));
+after(() => {
+  store.db.close();
+  rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+});
+const scheme = store.createProject('Elsewhere', null);
+const shared = join(root, 'shared');
+const cwd = join(root, 'work');
+for (const d of [join(shared, 'handoffs'), cwd]) mkdirSync(d, { recursive: true });
+const file = (path: string) => {
+  writeFileSync(path, 'x');
+  return path;
+};
+const minion = (model?: string): Ticket => {
+  const t = store.createTicket({ project_id: scheme.id, title: 'M', permission_mode: 'default', created_by: 'Josh' });
+  store.db.prepare('UPDATE tickets SET cwd = ?, created_at = ?, last_model = ? WHERE id = ?').run(cwd, Date.now() - 60_000, model ?? null, t.id);
+  return store.getTicket(t.id)!;
+};
+const reply = (t: Ticket, files: string[], state: string | null = 'complete', since = Date.now()) => replyCheck(store, t, files, state, since);
+const report = file(join(shared, 'loot-2026-12.md'));
+
+test('a report is sent back until a judge whose brief names it has reported, in any scheme, in complete, ready or no state', async () => {
+  const t = minion();
+  for (const state of ['complete', 'ready', null]) {
+    const v = await reply(t, [report], state);
+    assert.match(v.refusal ?? '', /^No fresh judge has read loot-2026-12\.md\..*citadel:critic with the kit's rubrics\/grounded-claims\.md/);
+    assert.ok(v.refusal!.includes(report), 'names the file to hand the judge');
+    assert.equal(v.files, 'loot-2026-12.md');
+  }
+  addJudge(store, t.id, 'Judge another-report.md');
+  addReview(store, t.id); // a code reviewer didn't read a report outside the worktree
+  assert.ok((await reply(t, [report])).refusal);
+  addJudge(store, t.id, `Judge ${report}`, {}, 'citadel:critic');
+  assert.deepEqual(await reply(t, [report]), {});
+});
+
+test('work that is not handed over, or not its own new work, needs no judge', async () => {
+  const t = minion();
+  for (const state of ['outside', 'sealed', 'blocked', 'pending-deploy']) assert.deepEqual(await reply(t, [report], state), {});
+  const old = file(join(shared, 'old.md'));
+  utimesSync(old, 1, 1);
+  assert.deepEqual(await reply(t, [], 'complete'), {}, 'a chat answer');
+  assert.deepEqual(await reply(t, [old, file(join(shared, 'handoffs', 'next.md')), file(join(shared, 'proof.png'))]), {}, 'an older report, a handoff, a proof picture');
+  // Linked in an earlier turn: already handed over. A worktree file is kept by its relative path.
+  const doc = file(join(cwd, 'notes.md'));
+  store.db.prepare('INSERT INTO artifacts (project_id, ticket_id, path, size, mtime, created_at) VALUES (?, ?, ?, 1, 1, 10), (?, ?, ?, 1, 1, 10)').run(scheme.id, t.id, report, scheme.id, t.id, 'notes.md');
+  assert.deepEqual(await reply(t, [report, doc]), {});
+  assert.ok((await reply(t, [report], 'complete', 5)).refusal, 'first linked in this very turn');
+});
+
+test("a document in the worktree passes on the change's own reviewer; an art minion's picture needs a judge", async () => {
+  const t = minion();
+  const doc = file(join(cwd, 'retro.md'));
+  assert.ok((await reply(t, [doc])).refusal);
+  addReview(store, t.id);
+  assert.deepEqual(await reply(t, [doc]), {});
+  const art = minion();
+  const key = store.db.prepare("SELECT id FROM property_keys WHERE key = 'type'").get() as { id: number };
+  store.db.prepare("INSERT OR REPLACE INTO properties (target_type, target_id, key_id, value, set_by, set_at) VALUES ('minion', ?, ?, 'art', 'x', 1)").run(art.id, key.id);
+  const png = file(join(shared, 'fox.png'));
+  assert.ok((await reply(art, [png])).refusal);
+  addJudge(store, art.id, 'every PNG on the sheet', {}, 'citadel:critic');
+  assert.deepEqual(await reply(art, [png]), {});
+});
+
+test("a judge that couldn't run lets the work through with a line saying so; one still reading does not", async () => {
+  const t = minion();
+  addJudge(store, t.id, `Judge ${report}`, { content: "You've hit your usage limit, resets 3pm" });
+  const v = await reply(t, [report]);
+  assert.equal(v.refusal, undefined);
+  assert.match(v.note ?? '', /No fresh judge read loot-2026-12\.md.*couldn't run \(You've hit your usage limit/);
+  const b = minion();
+  const id = addJudge(store, b.id, `Judge ${report}`, { content: 'Async agent launched successfully.' });
+  assert.match((await reply(b, [report])).refusal ?? '', /still reading/);
+  const say = (content: object[]) => store.addEvent(b.id, 'claude', { type: 'assistant', parent_tool_use_id: id, message: { role: 'assistant', content } });
+  say([
+    { type: 'text', text: 'Reading.' },
+    { type: 'tool_use', id: 'x', name: 'Read', input: {} },
+  ]);
+  assert.match((await reply(b, [report])).refusal ?? '', /still reading/);
+  say([{ type: 'text', text: 'report: pass' }]);
+  assert.deepEqual(await reply(b, [report]), {});
+});
+
+test('a choices page needs a judge that named it, once; a first plan needs any judge, a revision none', () => {
+  const t = minion();
+  const page = join(shared, 'takes.html');
+  assert.match(pageCheck(store, t, page).refusal ?? '', /takes\.html\. .*citadel:fresh-eyes/);
+  assert.match(planCheck(store, t).refusal ?? '', /this plan/);
+  // An instructions edit is kept as a plan card too, and is no plan.
+  store.addEvent(t.id, 'plan', { id: 'a', summary: 's', plan: 'p', instructions: {}, status: 'pending' });
+  assert.ok(planCheck(store, t).refusal);
+  store.addEvent(t.id, 'plan', { id: 'b', summary: 's', plan: 'p', status: 'revising' });
+  assert.deepEqual(planCheck(store, t), {});
+  addJudge(store, t.id, `The work: ${page}`);
+  assert.deepEqual(pageCheck(store, t, page), {});
+  const again = minion();
+  store.addEvent(again.id, 'question', { id: 'c', questions: [], doc: { path: page, title: 'T' } });
+  assert.deepEqual(pageCheck(store, again, page), {});
+});
+
+test('a Codex turn, which has no Grunts, passes on its outside review command', () => {
+  const t = minion('gpt-6-astra');
+  const run = (command: string, content: string) => {
+    const id = `toolu_${command.length}`;
+    store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+    store.addEvent(t.id, 'claude', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+  };
+  run('citadel-codex-review --check', 'ready');
+  assert.ok(planCheck(store, t).refusal);
+  run('citadel-codex-review < brief.md', 'No findings');
+  assert.deepEqual(planCheck(store, t), {});
+});
+
+test('the reply check sends the reply back once with what to run, then lets it go and tells the server it was the last time', async () => {
+  const asked: { files: string[]; state?: unknown; last: boolean }[] = [];
+  const srv = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      const b = JSON.parse(body);
+      asked.push(b);
+      res.end(JSON.stringify({ refusal: b.last ? null : 'No fresh judge has read it.' }));
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  const keep = { ...process.env };
+  Object.assign(process.env, { COORDINATOR_API: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`, COORDINATOR_TOKEN: 't', COORDINATOR_TICKET: '1' });
+  try {
+    const cfg = { cwd, roots: [cwd, shared], nudged: join(root, 'nudged'), judge: true };
+    const input = { last_assistant_message: `[Report](${report})\n<!-- status: {"state":"complete","note":"read it"} -->`, prompt_id: 'p' };
+    assert.match((await check(input, cfg))?.reason ?? '', /No fresh judge has read it\./);
+    assert.equal(await check(input, cfg), null);
+    assert.deepEqual(asked, [
+      { files: [report], state: 'complete', last: false },
+      { files: [report], state: 'complete', last: true },
+    ]);
+    assert.equal(await check({ ...input, prompt_id: 'q', last_assistant_message: 'Just an answer.' }, cfg), null);
+    assert.equal(await check({ ...input, prompt_id: 'r' }, { ...cfg, judge: false }), null, "a Taskmaster's reply isn't asked about");
+    assert.equal(asked.length, 2);
+    srv.close();
+    process.env.COORDINATOR_API = 'http://127.0.0.1:1';
+    assert.equal(await check({ ...input, prompt_id: 's' }, cfg), null, "a server that can't be reached never holds a reply");
+  } finally {
+    srv.close();
+    process.env = keep;
+  }
+});

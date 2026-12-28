@@ -264,7 +264,14 @@ export const BUILT_INS: { slug: string; name: string; kind: string; source: stri
     what: 'Runs the change on a scratch copy the way a person would, sets up the states bugs hide in, and reports what it saw go wrong. Starts off in every scheme; about $1 and 10 minutes a change. In a small test it named 3 of 11 past bugs (the pre-ship review named 0 or 1) and raised findings on all 3 changes no bug was traced to.',
     off: true,
   },
-  { slug: 'fresh-eyes', name: 'Fresh eyes', kind: 'reviewer', source: 'kit:citadel:fresh-eyes', when: 'Feature PRs, after the retro', what: "Reads the requester's own words against the PR and says what was built that they didn't ask for, and what they asked for that wasn't built." },
+  {
+    slug: 'fresh-eyes',
+    name: 'Fresh eyes',
+    kind: 'reviewer',
+    source: 'kit:citadel:fresh-eyes',
+    when: 'Feature PRs, after the retro; plans, designs, mocks and choices pages before a person gets them',
+    what: "Reads the requester's own words against the work and says what was built that they didn't ask for, and what they asked for that wasn't built.",
+  },
   // A teacher (#1089): it runs only when a critic hands it a stubborn fail, so the page hangs it under those critics.
   {
     slug: 'professor',

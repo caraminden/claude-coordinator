@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { bootServer, jsonLines, withoutTurnNote, until, stopProcs, stopTurns, ok, type Booted, fakeClaude } from './helpers.ts';
+import { Store } from '../src/db.ts';
+import { addJudge, bootServer, jsonLines, withoutTurnNote, until, stopProcs, stopTurns, ok, type Booted, fakeClaude } from './helpers.ts';
 
 // Plan cards through the real server: a minion proposes, only a person approves or sends it back,
 // and a newer plan supersedes the open one. A stand-in `claude -p` records each turn's prompt and
@@ -46,6 +47,9 @@ before(async () => {
   ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'run the plan back to me' } });
   [turn] = await until('the first turn', () => turns().length >= 1 && turns());
   await idle(ticket.id);
+  const store = new Store(join(root, 'data', 'coordinator.db'));
+  addJudge(store, ticket.id); // a first plan needs a fresh judge (#3000)
+  store.db.close();
 });
 
 const propose = (summary: string) => call(`/api/tickets/${ticket.id}/plans`, { method: 'POST', token: live(), body: { summary, plan: `## ${summary}\n\n- step one` } });

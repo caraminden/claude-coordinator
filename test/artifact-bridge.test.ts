@@ -10,7 +10,7 @@ import { Auth } from '../src/auth.ts';
 import { Store } from '../src/db.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 import { attachBridge, bridgeTypedAt, bridgeUnsaved, onArtifactData, ownPicture, readRequest, takeWrite, TAG } from '../public/bridge-host.js';
-import { bootServer, PASSWORD, SECRET, tempRoot, type Booted } from './helpers.ts';
+import { addJudge, bootServer, PASSWORD, SECRET, tempRoot, type Booted } from './helpers.ts';
 import { mcpOnce } from './mcp-agent.ts';
 import { json } from './typed.ts';
 
@@ -449,6 +449,9 @@ test('a choices card names a page with pick bars, and only such a page (#804)', 
   assert.match((await askDoc('picker.html')).data.error, /mock kit page with pick bars/);
   assert.match((await askDoc('notes.md')).data.error, /must be an HTML page/);
   assert.match((await askDoc('../work-b/theirs.html')).data.error, /must be an HTML page/);
+  // No page goes on a card before a fresh judge whose brief names it (#3000).
+  assert.match((await askDoc('choices.html')).data.error, /No fresh judge has read choices\.html.*citadel:fresh-eyes/);
+  addJudge(store, M.id, 'Their words: x. The work: work/choices.html');
   const r = await askDoc('choices.html');
   assert.equal(r.status, 201, JSON.stringify(r.data));
   choicesCard = r.data.id;

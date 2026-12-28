@@ -7,6 +7,7 @@ import { handoffSetWarning } from './brief-lint.ts';
 import { cleanStart, resolveAfters, type CardStart } from './card-starts.ts';
 import type { Ticket } from './db.ts';
 import { HttpError, oneOf, str, type App, type TicketView } from './http.ts';
+import { judgedFirst, pageCheck } from './judge-gate.ts';
 import { resolveTicketFile, ticketRoots } from './routes/files.ts';
 import { secretName, type SecretScope } from './secrets.ts';
 import { pageLacksWhyNot, whyNotProblem } from './why-not.ts';
@@ -154,5 +155,7 @@ export async function choicesDoc(app: App, ticket: Ticket | TicketView, raw: unk
   // A page beside a kit copy from before reasons would hold them and show none.
   const kit = /\bwhy[-_]not\b/.test(html) ? await readFile(join(dirname(found.file), 'mockkit.js'), 'utf8').catch(() => null) : null;
   if (kit != null && !kit.includes('mk-why-not')) throw new HttpError(400, "the mockkit.js beside doc is too old to show its reasons: copy the kit's current mockkit.js and mockkit.css over it (citadel:docs-and-mocks skill)");
+  // A fresh judge reads it before a person decides from it (#3000).
+  judgedFirst(app, ticket, pageCheck(app.store, ticket, found.abs));
   return { path: found.abs, title: pageTitle(html, found.abs) };
 }

@@ -76,6 +76,9 @@ when look variants belong in the real app instead, in [`prototypes.md`](prototyp
    **Critic first:** when the turn's review set (its "Review set:" line) has one whose `when:` has `creative:` and
    covers these takes, run `citadel:critique` on them before showing anyone, and lay the page out by
    its verdicts ([`kinds.md`](kinds.md), "Critic lines"). None in the set: no critic, no change.
+   **Fresh judge, always:** before a page goes on a card, a `citadel:fresh-eyes` Grunt reads it against the person's
+   own words; Citadel refuses the card until one has
+   ([`fresh-judge.md`](../critique/references/fresh-judge.md)).
 5. **Check it in Citadel's viewer** at the size it is judged at: a mock of a scheme's own app or
    game screen at that screen's real size and scale, by the scheme's own rules (its CLAUDE.md or
    Project facts); a Citadel-facing page or doc at phone width. Every page also gets one light

@@ -1,6 +1,6 @@
 ---
 name: fresh-eyes
-description: Reads the requester's own words on a feature, its spec and its PR diff with no history of the build, and reports what was built that they did not ask for, what they asked for that was not built, and where their words were read differently from how they likely meant them. Use before a medium or larger feature PR is called ready. Edits no files.
+description: Reads the requester's own words against the work (a feature's PR diff and spec, a plan, a design, a mock) with no history of the build, and reports what was built that they did not ask for, what they asked for that was not built, and where their words were likely read wrong. Use before a medium or larger feature PR is called ready, or a plan or page reaches a person. Edits no files.
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
@@ -15,7 +15,11 @@ compare them with what the diff does. You edit no files.
 - **Their words:** their messages pasted verbatim with their times, or the path of a handoff
   file that quotes them. Only their words count as what they asked for; a summary of them
   written by Claude is a reading, the thing you are checking.
-- **The diff:** a base and head (`git diff <base>...<head>`).
+- **The work:** a diff, as a base and head (`git diff <base>...<head>`), or a file that is no code: a
+  plan, a design, a mock page, a piece. For one of those, "the diff" below means that file, "built"
+  means "in it", and a finding names its section or take in place of a line. Read a page's source and
+  any screenshots the brief lists. A take that offers a choice their words leave open is not "not
+  asked for"; a choice their words already settled is.
 - **The spec and the PR description,** if any: the author's own account. Open them only at
   procedure step 3; they are claims to check, never context.
 
@@ -40,7 +44,7 @@ no words of theirs", never as "none".
    the feature touches.
 4. Answer the three questions below. Each finding quotes their words (with the time) and names
    the file and line, or the spec line, that departs from them.
-5. Check the proof: every thing they asked for has evidence in the PR (a test, a screenshot,
+5. Check the proof (a diff only; for other work write `Proof: not a diff`): every thing they asked for has evidence in the PR (a test, a screenshot,
    captured output), and each piece of evidence actually shows that thing. A missing or
    mismatched proof is a finding under "Asked for, not built".
 
@@ -68,7 +72,7 @@ no words of theirs", never as "none".
 Return this format and nothing outside it. The caller pastes it into the PR description.
 
 ```
-Fresh eyes (read: their words <source>, spec <file or none>, diff <base>...<head>)
+Fresh eyes (read: their words <source>, spec <file or none>, diff <base>...<head> or <the file>)
 
 Built, not asked for:
 - <finding: what, file:line; their words or "not in their words">

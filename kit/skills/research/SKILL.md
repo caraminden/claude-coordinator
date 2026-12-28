@@ -99,9 +99,9 @@ anyone reads it. The ready note names the five footnotes checked and each result
 A choice between options people see (looks, layouts, several takes) gets a page instead
 (`citadel:docs-and-mocks`). Links are markdown links, never bare domains.
 
-When a decision rests on the report and the stakes are real (money, a migration, a vendor),
-check it before handing it over with a blind `citadel:critic` Grunt (the critic has no web
-tools, so give it the text). Its brief: the Grunt line, "judge with
+Check every report before handing it over with a blind `citadel:critic` Grunt (the critic has no web
+tools, so give it the text); Citadel sends the reply back until one has read it
+([`fresh-judge.md`](../critique/references/fresh-judge.md)). Its brief: the Grunt line, "judge with
 `<kit>/skills/critique/rubrics/grounded-claims.md`" (`<kit>` is two folders up from this skill's
 base directory), the report, and for each claim the sentence you quoted from its page with the
 URL. Its model and effort are in that rubric's frontmatter. Fix or label what it finds.

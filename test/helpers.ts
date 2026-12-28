@@ -37,6 +37,14 @@ export function addReview(store: Pick<Store, 'addEvent'>, ticketId: number, id =
   store.addEvent(ticketId, 'claude', { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'No findings.' }] } });
 }
 
+/** A fresh judge's Grunt and its report in a minion's chat, which the judge gate (src/judge-gate.ts) wants before a plan, page or report reaches a person. */
+export function addJudge(store: Pick<Store, 'addEvent'>, ticketId: number, brief = 'judge the plan', result: object = {}, agent = 'citadel:fresh-eyes', id = `toolu_judge_${++judges}`) {
+  store.addEvent(ticketId, 'claude', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Agent', input: { subagent_type: agent, prompt: brief } }] } });
+  store.addEvent(ticketId, 'claude', { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Fresh eyes: none', ...result }] } });
+  return id;
+}
+let judges = 0;
+
 /**
  * Stop servers a test started and wait until they have exited: a server still finishing its requests
  * can write into its folder while the test deletes it (ENOTEMPTY on a disk-backed TMPDIR, #218).

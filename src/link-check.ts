@@ -30,6 +30,8 @@ export interface LinkCheckConfig {
   nudged?: string;
   /** The scheme's minions and the other schemes' names (SchemeRefs in src/scheme-refs.ts), a file in the turn's folder. */
   refs?: string;
+  /** A minion's turn: the documents its reply hands over need a fresh judge (src/judge-gate.ts). */
+  judge?: boolean;
 }
 
 /** How a send-back starts, which the runner looks for to swap the reply for its rewrite (turn-events.ts replaceSentBack). */
@@ -222,6 +224,25 @@ function readMarker(file: string): string | null {
   }
 }
 
+/** The fresh-judge gate's refusal (src/judge-gate.ts, #3000) for the files a reply hands over, from the server's records; null when it can't be asked. */
+async function judgeRefusal(reply: string, status: { state?: unknown } | null, last: boolean, cfg: LinkCheckConfig): Promise<string | null> {
+  const { COORDINATOR_API: api, COORDINATOR_TOKEN: token, COORDINATOR_TICKET: ticket } = process.env;
+  if (!cfg.judge || !api || !token || !ticket) return null;
+  const files = (await Promise.all([...linkedPaths([reply.replace(CODE, '')], cfg.cwd)].map((abs) => resolveFile(abs, cfg.cwd, cfg.roots)))).flatMap((f) => (f ? [f.abs] : []));
+  if (!files.length) return null;
+  try {
+    const r = await fetch(`${api}/api/tickets/${ticket}/judge-check`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: [...new Set(files)], ...(status && 'state' in status ? { state: status.state } : {}), last }),
+      signal: AbortSignal.timeout(5000),
+    });
+    return r.ok ? (((await r.json()) as { refusal?: string | null }).refusal ?? null) : null;
+  } catch {
+    return null; // a server that is restarting never holds a reply
+  }
+}
+
 /** The Stop hook's answer for this input: a block with the reason, or null to let the turn end. */
 export async function check(input: { stop_hook_active?: boolean; last_assistant_message?: string; prompt_id?: string; transcript_path?: string }, cfg: LinkCheckConfig) {
   // One nudge per prompt (a steered turn holds several), noted in the turn's own marker:
@@ -230,7 +251,10 @@ export async function check(input: { stop_hook_active?: boolean; last_assistant_
   const prompt = String(input.prompt_id ?? '');
   // The status line (#711) is hidden from the chat, and its note can't hold a link: only what people read is checked.
   const { text: reply, status } = takeStatus(input.last_assistant_message ?? '');
-  if (!reply || (cfg.nudged ? readMarker(cfg.nudged) === prompt : input.stop_hook_active)) return null;
+  if (!reply) return null;
+  const last = cfg.nudged ? readMarker(cfg.nudged) === prompt : !!input.stop_hook_active;
+  const unjudged = await judgeRefusal(reply, status, last, cfg);
+  if (last) return null;
   const broken = await brokenLinks(reply, cfg);
   const misused = misusedWords(reply);
   const refs = readRefs(cfg.refs);
@@ -244,7 +268,7 @@ export async function check(input: { stop_hook_active?: boolean; last_assistant_
   const asked = proseChoice(reply, status, input.transcript_path);
   const waiting = !(Array.isArray(status?.replies) && status.replies.length) && postedCard(input.transcript_path) === false ? waitingNoCard(reply) : null;
   const closing = closingClaim(reply, status, input.transcript_path, refs ? (refs.self ?? null) : undefined);
-  if (!asked && !broken.length && !misused.length && !strays.length && !cards.length && !misplaced.length && !stale.length && !rolled.length && !choices.length && !closing && !waiting) return null;
+  if (!asked && !broken.length && !misused.length && !strays.length && !cards.length && !misplaced.length && !stale.length && !rolled.length && !choices.length && !closing && !waiting && !unjudged) return null;
   if (cfg.nudged) {
     try {
       writeFileSync(cfg.nudged, prompt);
@@ -283,7 +307,8 @@ export async function check(input: { stop_hook_active?: boolean; last_assistant_
   const wording = misused.length ? `${explain(misused)}\n` : '';
   const scheme = strays.length ? `${explainStrays(strays, refs!.scheme)}\n` : '';
   const card = (cards.length ? `${explainCards(cards, refs!.self ?? null)}\n` : '') + (misplaced.length ? `${explainMisplaced(misplaced)}\n` : '') + (stale.length ? `${explainStale(stale, refs!.self ?? null)}\n` : '');
-  return { decision: 'block', reason: `${SENT_BACK}\n${links}${pages}${choice}${ask}${close}${wait}${wording}${scheme}${card}Write the reply again in full, or, if nothing above needs changing, answer with just ${KEEP}: your first reply then stands as written.` };
+  const judge = unjudged ? `${unjudged} When the rule leaves this work out (a scheduled check that found nothing), answer ${KEEP}: the chat then says no judge read it.\n` : '';
+  return { decision: 'block', reason: `${SENT_BACK}\n${judge}${links}${pages}${choice}${ask}${close}${wait}${wording}${scheme}${card}Write the reply again in full, or, if nothing above needs changing, answer with just ${KEEP}: your first reply then stands as written.` };
 }
 
 // In a function, never awaited at the top level: a thread that loads this module would abort the process if it were terminated mid-start (test/worker-tla.test.ts).

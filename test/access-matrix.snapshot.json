@@ -4429,6 +4429,16 @@
   "m1": "404 No job #1",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/judge-check": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion's own turn asks whether its work was judged",
+  "member": "403 Only a minion's own turn asks whether its work was judged",
+  "outsider": "403 Only a minion's own turn asks whether its work was judged",
+  "tmA": "403 Only a minion's own turn asks whether its work was judged",
+  "tmB": "403 Only a minion's own turn asks whether its work was judged",
+  "m1": "200",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/tickets/:minion1/land": {
   "anon": "401 Not logged in",
   "person": "403 Only the minion itself can ship its branch",
@@ -5606,6 +5616,16 @@
   "outsider": "403 Only a minion queues jobs here",
   "tmA": "403 Only a minion queues jobs here",
   "tmB": "403 Only a minion queues jobs here",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/judge-check": {
+  "anon": "401 Not logged in",
+  "person": "403 Only a minion's own turn asks whether its work was judged",
+  "member": "403 Only a minion's own turn asks whether its work was judged",
+  "outsider": "403 Only a minion's own turn asks whether its work was judged",
+  "tmA": "403 Only a minion's own turn asks whether its work was judged",
+  "tmB": "403 Only a minion's own turn asks whether its work was judged",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

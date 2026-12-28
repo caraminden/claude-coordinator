@@ -74,7 +74,6 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     Object.assign(machineLink, link);
     r.detachAll();
     await stopTurns(tmp.dir);
-    store.db.close();
   });
   const texts = (id: number) => store.eventsOfKinds(id, ['note', 'error']).map((e) => JSON.parse(e.data).text as string);
   /** The laptop runs minion `id`'s turn, which its sign-in fails at once. */

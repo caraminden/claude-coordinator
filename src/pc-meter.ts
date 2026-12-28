@@ -88,7 +88,7 @@ export interface ReplayJob {
   pub: boolean | null;
   /** How long it really ran. */
   runMs: number;
-  /** When the pool placed it on a runner (else when it started), for the all-machines check. */
+  /** When the pool placed it on the machine it ran on (else when it started), for the all-machines check. */
   placed: number;
 }
 
@@ -373,7 +373,8 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
         fit: fitOf(r, needs),
         pub: s.pub,
         runMs: r.ended_at! - r.started_at!,
-        placed: r.placed_at ?? r.started_at!,
+        // A placing counts only when the job ran there: a failed start or a swapped runner leaves it on the row.
+        placed: r.ran_on !== null && r.ran_on === r.placed_machine ? (r.placed_at ?? r.started_at!) : r.started_at!,
       },
     ];
   });

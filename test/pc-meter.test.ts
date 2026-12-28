@@ -168,14 +168,15 @@ test("a day's real waits stop where the pool placed a job, as the replay's do: a
   const peek = store.createProject('Peek', 'https://github.com/o/r', cara.id);
   const pc = store.createMachine('desk', 'h-desk', 'cara', cara.id);
   for (let t = START; t < END; t += 30_000) store.addRunnerLoad(pc.id, t, JSON.stringify({ os: 'windows', cores: 10, cpu: 0, hv: null, mem_total: 64 * 1024 ** 3, mem_free: 60 * 1024 ** 3, runners: [] }));
-  const seen = [1, 2].map((id) => ({ repo: 'o/r', job_id: id, run_id: id, project_id: peek.id, name: 'test', labels: JSON.stringify(['self-hosted', 'peek-ci']), size: 4, ship: 0, first_seen: T0 }));
+  const seen = [1, 2, 3].map((id) => ({ repo: 'o/r', job_id: id, run_id: id, project_id: peek.id, name: 'test', labels: JSON.stringify(['self-hosted', 'peek-ci']), size: 2, ship: 0, first_seen: T0 }));
   const ran = (id: number, at: number) => ({ repo: 'o/r', job_id: id, runner: `pool-m${pc.id}-w1-${id}`, ran_on: pc.id, started_at: at });
-  // Job 1 is placed after a minute and starts a minute later; job 2 was never placed, so it waited until it started.
-  store.poolLook({ seen, ran: [], placed: [{ repo: 'o/r', job_id: 1, machine: pc.id }], ended: [], at: T0 + MIN });
-  store.poolLook({ seen: [], ran: [ran(1, T0 + 2 * MIN), ran(2, T0 + 3 * MIN)], placed: [], ended: [], at: T0 + 3 * MIN });
-  store.poolLook({ seen: [], ran: [], placed: [], ended: [1, 2].map((id) => ({ repo: 'o/r', job_id: id })), at: T0 + 30 * MIN });
+  // Job 1 is placed after a minute and starts a minute later; job 2 was never placed, so it waited until it started; job 3's
+  // placing never ran it (a failed start, or its runner took another job): GitHub did at 20 minutes, and it waited that long.
+  store.poolLook({ seen, ran: [], placed: [1, 3].map((job_id) => ({ repo: 'o/r', job_id, machine: pc.id })), ended: [], at: T0 + MIN });
+  store.poolLook({ seen: [], ran: [ran(1, T0 + 2 * MIN), ran(2, T0 + 3 * MIN), { repo: 'o/r', job_id: 3, runner: 'GitHub Actions 4', ran_on: null, started_at: T0 + 20 * MIN }], placed: [], ended: [], at: T0 + 20 * MIN });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [1, 2, 3].map((id) => ({ repo: 'o/r', job_id: id })), at: T0 + 30 * MIN });
   const r = replayDay(store.db, { db: '', day: '2026-11-20', machines: [{ id: pc.id, name: 'desk', priority: null, vm: false, schemes: [peek.id], cap: 10, msvc: null }], schemes: [{ id: peek.id, name: 'Peek', rust: false, repo: 'o/r', pub: true }], first: null });
-  assert.deepEqual([r.jobs, r.realWaitMs, totalOf(r.all.wait)], [2, 4 * MIN, 0]);
+  assert.deepEqual([r.jobs, r.realWaitMs, totalOf(r.all.wait)], [3, 24 * MIN, 0]);
   store.db.close();
 });
 

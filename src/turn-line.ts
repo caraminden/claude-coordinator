@@ -397,7 +397,7 @@ export class TurnLine {
   wait(ticketId: number): WorkerWait | null {
     const entry = this.entries.find((e) => e.ticket === ticketId);
     if (!entry) return null;
-    const quick = !this.away(ticketId) && this.line().find((w) => w.ticket === ticketId)?.quick;
+    const quick = !this.away(ticketId, entry.via) && this.line().find((w) => w.ticket === ticketId)?.quick;
     return { since: entry.since, place: this.order().indexOf(ticketId) + 1, of: this.entries.length, paused: this.paused()?.by ?? null, held: this.heldBy(entry), ...(quick ? { quick: true as const } : {}), ...this.machineWait(entry) };
   }
 

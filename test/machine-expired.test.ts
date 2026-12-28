@@ -11,6 +11,7 @@ import { MachinePools } from '../src/machine-pools.ts';
 import { machineLink, syncTurns, workerInfo } from '../src/machine-turn.ts';
 import { Runner } from '../src/runner.ts';
 import { stopTurns, tempRoot, testPins } from './helpers.ts';
+import { holds } from './holds.ts';
 import { until } from './wait.ts';
 
 // #3022: caras-laptop held an expired sign-in for account 1 while the same account worked on perigee. Three turns failed
@@ -173,8 +174,7 @@ test('the retry waits for that other computer while it is busy, and Start now do
   await until('it to wait in the line', () => s.r.turnLine.has(id));
   s.r.turnLine.force(id);
   s.r.turnLine.pump();
-  await new Promise((done) => setTimeout(done, 100));
-  assert.equal(s.r.turnLine.has(id), true);
+  await holds('it to stay in the line', () => s.r.turnLine.has(id), { ms: 150 });
   s.shipping.clear();
   s.r.turnLine.pump();
   await until('it to start on the desktop', () => !s.r.turnLine.has(id) && s.r.turnLine.placeOf(id) === s.rest[0].id);

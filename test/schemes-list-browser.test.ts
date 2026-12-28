@@ -116,7 +116,7 @@ test('Home sits above two or more schemes, and with one or none nothing is writt
   const mine = (n: number) => `document.querySelectorAll('#schemes-shelf > .scheme-row').length === ${n}`;
   const looseText = `[...document.querySelector('#schemes-shelf').childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.data)`;
   await waitFor(page, 'both schemes', mine(2));
-  assert.equal(await page.eval(`document.querySelector('#schemes-shelf > h3').nextElementSibling.className`), 'home-shelf', 'Home is first with two schemes');
+  assert.ok(await page.eval(`document.querySelector('#schemes-shelf > h3').nextElementSibling.matches('.home-shelf')`), 'Home is first with two schemes');
   await page.eval(`schemes[0].member = true; schemes[1].member = false; location.hash = '#/p/2'`);
   await waitFor(page, 'one scheme of yours', mine(1));
   assert.deepEqual(await page.eval(looseText), [], 'no stray text with one scheme');

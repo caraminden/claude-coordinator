@@ -1,4 +1,4 @@
-# 0068: The server's own Claude login can be marked expired
+# 0069: The server's own Claude login can be marked expired
 
 Status: accepted, 2026-12-28. Minion #3020.
 

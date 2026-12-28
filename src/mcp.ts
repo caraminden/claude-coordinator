@@ -170,7 +170,7 @@ const THREAD_TOOLS = () => [
   { ...LIST_TICKETS, description: `${LIST_TICKETS.description} Read-only: each one's line with its branch, worktree and latest activity line, not its conversation (read_minion reads that).` },
   LIST_PROPERTIES,
   MINION_SET_PROPERTIES,
-  MESSAGE_COORDINATOR,
+  MESSAGE_COORDINATOR(),
   MESSAGE_MINION(),
   READ_MINION,
   ...(C().CABAL ? [CABAL_BOARD] : []),
@@ -272,7 +272,7 @@ function toolListAll() {
           ...APP_TOOLS,
           ...deploy,
           MANDATE_ITEM,
-          REVIEW_SET,
+          REVIEW_SET(),
           RECORD_VERDICT,
           CONTRAPTION_READ,
           ...audit,
@@ -280,7 +280,7 @@ function toolListAll() {
           ...host,
           ...approve,
         ]
-      : [...TOOLS(), WAKE_AT, WAKE_WHEN_FILE, CI_RUNNERS, CI_FILES, CI_ACCEPT_OVERSIZE, PUBLISH_DESKTOP, ORDER_SHIP_LINE, MARK_URGENT, ...APP_TOOLS, ...deploy, MANDATE_ITEM, REVIEW_SET, RECORD_VERDICT, CONTRAPTION_READ, ...audit, ...memory, ...host, ...approve];
+      : [...TOOLS(), WAKE_AT, WAKE_WHEN_FILE, CI_RUNNERS, CI_FILES, CI_ACCEPT_OVERSIZE, PUBLISH_DESKTOP, ORDER_SHIP_LINE, MARK_URGENT, ...APP_TOOLS, ...deploy, MANDATE_ITEM, REVIEW_SET(), RECORD_VERDICT, CONTRAPTION_READ, ...audit, ...memory, ...host, ...approve];
   return [
     ...THREAD_TOOLS(),
     RUNNER_PROBE,
@@ -300,7 +300,7 @@ function toolListAll() {
     EDIT_INSTRUCTIONS,
     ...(C().JOB_MACHINES.length ? [QUEUE_JOB(), JOB_STATUS, STOP_JOB] : []),
     MANDATE_ITEM,
-    REVIEW_SET,
+    REVIEW_SET(),
     RECORD_VERDICT,
     CONTRAPTION_READ,
     CONTRAPTION_REQUEST,

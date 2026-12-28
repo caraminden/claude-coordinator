@@ -85,7 +85,7 @@ export const ASK_QUESTION = () => ({
         },
         required: ['name'],
       },
-      when_ci_passes: WHEN_CI_PASSES,
+      ...(C().PR_SHIPS ? { when_ci_passes: WHEN_CI_PASSES } : {}),
     },
   },
 });

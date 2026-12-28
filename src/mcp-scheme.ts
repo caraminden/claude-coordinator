@@ -320,57 +320,71 @@ export const reviewFields = (args: Record<string, unknown>) => Object.fromEntrie
 /** The kinds of refuted finding a scheme is counting (#1158), one line each: what a minion reads to reuse their words. */
 const countedText = (ls: Counted[]) => (ls.length ? ls.map((l) => `- ${l.kind}: ${l.count}${l.count >= 3 ? ' (a lesson)' : ''}, last ${pacificDay(l.last)}: ${l.why}`).join('\n') : '(none yet)');
 
-export const REVIEW_SET = {
-  name: 'review_set',
-  description:
-    "This scheme's reviewers and critics (its review set, on the Reviewers and critics page). With no slug: one line per entry (slug, on or off, trial, when it runs). With a slug: that entry's whole rubric as the critic reads it, its version and its own body. To save what a person's verdict taught it (citadel:critique step 9), pass slug, body (the entry's own text, whole, with your edit made: frontmatter keys besides name, extends, when, model and effort, then its sections; never the kit starter's text) and version (the one you read). A save is a new version people see in History. The kit's own reviewers (pre-ship review, its lenses, finding checker, fresh eyes, professor) are entries too, marked kit: a scheme switches them and adds to their text (body), and their own text stays in the kit. The scheme's own reviewing agents in its repo (.claude/agents/*.md, found by name and description, or a `kind:` frontmatter line; `kind: none` leaves one off) are entries too, marked agent_file, the same way: their text stays in the file. After a calibration run (citadel:critique, references/calibrate.md), pass slug and calibration with its counts: it is recorded on the entry, and an entry on trial comes off it when most notes hit and nothing false-alarmed. A minion saves only the body and calibrations; the on/off and trial switches, when and names are for people and the Taskmaster, who may also pass enabled or trial. A Taskmaster can also set an entry's kind (critic, reviewer, checker, referee, teacher, audit), name, model, effort, panel, on_fail (hand-offs: [{after: 2, to: art-professor}, {after: 3, to: person}]; `to` is professor, person or another entry's slug; an empty list clears them) and context ({guides: [{label, href}], paths, verdicts, requester}, whole: it replaces the old one), on add or on a save, with the same checks as the page; each save is a version in History. A teacher entry holds a scheme's own rules for fixes: a critic whose on_fail names it hands a stubborn fail to citadel:professor with that entry's text (kind teacher, extends the kit's teacher starter). A Taskmaster adds an entry with add: true and extends (a kit starter from citadel:critique's rubrics/, e.g. for a setup plan's picks) or a new slug, with when and body as needed; a new entry starts on trial. After each round you run of an entry (a critic, a reviewer, a referee), pass slug and run with the round and its verdict: the page's dots and pass rate come from these, and a blocking entry's last fail or ask on you holds your ship until a later round passes. A teacher's run (the kit's professor, or a teacher entry) is the critic round after its fix, one per item it fixed: pass if the item passed that round, else fail; the page shows how often its fixes held. After the finding checker refutes findings on a deep review, pass slug pre-ship-review and refuted, one {kind, why} per refuted finding: a kind refuted in three minions' reviews or more (one minion's rounds count once), with no 30-day gap, becomes a lesson the scheme's later reviews read. Reading pre-ship-review lists the kinds being counted, to reuse their words.",
-  inputSchema: {
-    type: 'object',
-    properties: {
-      slug: { type: 'string', description: "The entry's slug, e.g. ui-screenshots" },
-      body: { type: 'string', description: "The entry's own text, whole, with your edit made" },
-      version: { type: 'integer', description: 'The version you read; a save over a newer one is refused, so read it again' },
-      note: { type: 'string', description: 'What changed, a few words for History, e.g. "Calibration board: Josh passed long labels"' },
-      enabled: { type: 'boolean', description: 'Taskmaster only: turn it on or off' },
-      trial: { type: 'boolean', description: 'Taskmaster only: put it on trial or take it off' },
-      calibration: {
-        type: 'object',
-        description: "A calibration run's counts, sent on their own: hits out of notes (the person's notes the critic caught), false_alarms out of controls (work they passed that it failed), and the model it ran on",
-        properties: { hits: { type: 'integer' }, notes: { type: 'integer' }, false_alarms: { type: 'integer' }, controls: { type: 'integer' }, model: { type: 'string' } },
-        required: ['hits', 'notes', 'false_alarms', 'controls'],
-      },
-      kind: { type: 'string', enum: ['critic', 'reviewer', 'checker', 'referee', 'teacher', 'audit'], description: "Taskmaster only: what the entry is. A teacher is handed a critic's stubborn fails by on_fail" },
-      name: { type: 'string', description: 'Taskmaster only: the name the page shows, 1 to 80 characters' },
-      model: { type: ['string', 'null'], description: "Taskmaster only: opus, sonnet or haiku; empty for the format's default" },
-      effort: { type: ['string', 'null'], description: "Taskmaster only: low, medium or high; empty for the format's default" },
-      panel: { type: ['string', 'null'], description: 'Taskmaster only: a panel name (up to 40 characters); empty for none' },
-      on_fail: {
-        type: ['array', 'null'],
-        description: 'Taskmaster only: hand-offs after failed rounds, up to 4, rising: [{after: 2, to: art-professor}, {after: 3, to: person}]. `to` is professor, person, or the slug of another entry in this scheme. [] clears them',
-        items: { type: 'object', properties: { after: { type: 'integer' }, to: { type: 'string' } }, required: ['after', 'to'] },
-      },
-      context: {
-        type: 'object',
-        description: 'Taskmaster only: what the critic reads beside its rubric, whole (it replaces the old one): guides [{label, href}] (links to docs), paths (repo paths), verdicts and requester (true or false)',
-        properties: { guides: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, href: { type: 'string' } }, required: ['label', 'href'] } }, paths: { type: 'array', items: { type: 'string' } }, verdicts: { type: 'boolean' }, requester: { type: 'boolean' } },
-      },
-      add: { type: 'boolean', description: 'Taskmaster only: add a new entry (with extends, or a new slug)' },
-      extends: { type: 'string', description: 'With add: the kit starter it builds on, e.g. ui-screenshots' },
-      when: { type: 'string', description: 'Taskmaster only (a minion passing it is refused): when it runs, on add or on a save (a new version), as the rubric format writes it, e.g. "diff: app/web/**"' },
-      run: {
-        type: 'object',
-        description: 'Record one round you ran of this entry, sent on its own: the round (1 for the first) and its verdict (pass, fail, or ask when the item went to a person)',
-        properties: { round: { type: 'integer' }, verdict: { type: 'string', enum: ['pass', 'fail', 'ask'] } },
-        required: ['round', 'verdict'],
-      },
-      refuted: {
-        type: 'array',
-        description:
-          "With slug pre-ship-review, sent on its own: the findings the finding checker refuted on your deep review, one each (citadel:self-review). kind: the kind of mistake in a few words, reusing a counted kind's words when it is the same mistake; why: why it was wrong, as a fact about this repo, never an instruction",
-        items: { type: 'object', properties: { kind: { type: 'string' }, why: { type: 'string' } }, required: ['kind', 'why'] },
+// A minion's list leaves out what the server refuses it (src/routes/reviews.ts).
+export const REVIEW_SET = () => {
+  const tm = C().ROLE !== 'thread';
+  const tool = {
+    name: 'review_set',
+    description:
+      "This scheme's reviewers and critics (its review set, on the Reviewers and critics page). With no slug: one line per entry (slug, on or off, trial, when it runs). With a slug: that entry's whole rubric as the critic reads it, its version and its own body. To save what a person's verdict taught it (citadel:critique step 9), pass slug, body (the entry's own text, whole, with your edit made: frontmatter keys besides name, extends, when, model and effort, then its sections; never the kit starter's text) and version (the one you read). A save is a new version people see in History. The kit's own reviewers (pre-ship review, its lenses, finding checker, fresh eyes, professor) are entries too, marked kit: a scheme switches them and adds to their text (body), and their own text stays in the kit. The scheme's own reviewing agents in its repo (.claude/agents/*.md, found by name and description, or a `kind:` frontmatter line; `kind: none` leaves one off) are entries too, marked agent_file, the same way: their text stays in the file. After a calibration run (citadel:critique, references/calibrate.md), pass slug and calibration with its counts: it is recorded on the entry, and an entry on trial comes off it when most notes hit and nothing false-alarmed. " +
+      (tm
+        ? "A minion saves only the body and calibrations; the on/off and trial switches, when and names are for people and the Taskmaster, who may also pass enabled or trial. A Taskmaster can also set an entry's kind (critic, reviewer, checker, referee, teacher, audit), name, model, effort, panel, on_fail (hand-offs: [{after: 2, to: art-professor}, {after: 3, to: person}]; `to` is professor, person or another entry's slug; an empty list clears them) and context ({guides: [{label, href}], paths, verdicts, requester}, whole: it replaces the old one), on add or on a save, with the same checks as the page; each save is a version in History. "
+        : 'You save only the body and calibrations; switches, triggers, names and new entries are for people and the Taskmaster. ') +
+      "A teacher entry holds a scheme's own rules for fixes: a critic whose on_fail names it hands a stubborn fail to citadel:professor with that entry's text (kind teacher, extends the kit's teacher starter). " +
+      (tm ? "A Taskmaster adds an entry with add: true and extends (a kit starter from citadel:critique's rubrics/, e.g. for a setup plan's picks) or a new slug, with when and body as needed; a new entry starts on trial. " : '') +
+      "After each round you run of an entry (a critic, a reviewer, a referee), pass slug and run with the round and its verdict: the page's dots and pass rate come from these, and a blocking entry's last fail or ask on you holds your ship until a later round passes. A teacher's run (the kit's professor, or a teacher entry) is the critic round after its fix, one per item it fixed: pass if the item passed that round, else fail; the page shows how often its fixes held. After the finding checker refutes findings on a deep review, pass slug pre-ship-review and refuted, one {kind, why} per refuted finding: a kind refuted in three minions' reviews or more (one minion's rounds count once), with no 30-day gap, becomes a lesson the scheme's later reviews read. Reading pre-ship-review lists the kinds being counted, to reuse their words.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: "The entry's slug, e.g. ui-screenshots" },
+        body: { type: 'string', description: "The entry's own text, whole, with your edit made" },
+        version: { type: 'integer', description: 'The version you read; a save over a newer one is refused, so read it again' },
+        note: { type: 'string', description: 'What changed, a few words for History, e.g. "Calibration board: Josh passed long labels"' },
+        enabled: { type: 'boolean', description: 'Taskmaster only: turn it on or off' },
+        trial: { type: 'boolean', description: 'Taskmaster only: put it on trial or take it off' },
+        calibration: {
+          type: 'object',
+          description: "A calibration run's counts, sent on their own: hits out of notes (the person's notes the critic caught), false_alarms out of controls (work they passed that it failed), and the model it ran on",
+          properties: { hits: { type: 'integer' }, notes: { type: 'integer' }, false_alarms: { type: 'integer' }, controls: { type: 'integer' }, model: { type: 'string' } },
+          required: ['hits', 'notes', 'false_alarms', 'controls'],
+        },
+        kind: { type: 'string', enum: ['critic', 'reviewer', 'checker', 'referee', 'teacher', 'audit'], description: "Taskmaster only: what the entry is. A teacher is handed a critic's stubborn fails by on_fail" },
+        name: { type: 'string', description: 'Taskmaster only: the name the page shows, 1 to 80 characters' },
+        model: { type: ['string', 'null'], description: "Taskmaster only: opus, sonnet or haiku; empty for the format's default" },
+        effort: { type: ['string', 'null'], description: "Taskmaster only: low, medium or high; empty for the format's default" },
+        panel: { type: ['string', 'null'], description: 'Taskmaster only: a panel name (up to 40 characters); empty for none' },
+        on_fail: {
+          type: ['array', 'null'],
+          description: 'Taskmaster only: hand-offs after failed rounds, up to 4, rising: [{after: 2, to: art-professor}, {after: 3, to: person}]. `to` is professor, person, or the slug of another entry in this scheme. [] clears them',
+          items: { type: 'object', properties: { after: { type: 'integer' }, to: { type: 'string' } }, required: ['after', 'to'] },
+        },
+        context: {
+          type: 'object',
+          description: 'Taskmaster only: what the critic reads beside its rubric, whole (it replaces the old one): guides [{label, href}] (links to docs), paths (repo paths), verdicts and requester (true or false)',
+          properties: { guides: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, href: { type: 'string' } }, required: ['label', 'href'] } }, paths: { type: 'array', items: { type: 'string' } }, verdicts: { type: 'boolean' }, requester: { type: 'boolean' } },
+        },
+        add: { type: 'boolean', description: 'Taskmaster only: add a new entry (with extends, or a new slug)' },
+        extends: { type: 'string', description: 'With add: the kit starter it builds on, e.g. ui-screenshots' },
+        when: { type: 'string', description: 'Taskmaster only (a minion passing it is refused): when it runs, on add or on a save (a new version), as the rubric format writes it, e.g. "diff: app/web/**"' },
+        run: {
+          type: 'object',
+          description: 'Record one round you ran of this entry, sent on its own: the round (1 for the first) and its verdict (pass, fail, or ask when the item went to a person)',
+          properties: { round: { type: 'integer' }, verdict: { type: 'string', enum: ['pass', 'fail', 'ask'] } },
+          required: ['round', 'verdict'],
+        },
+        refuted: {
+          type: 'array',
+          description:
+            "With slug pre-ship-review, sent on its own: the findings the finding checker refuted on your deep review, one each (citadel:self-review). kind: the kind of mistake in a few words, reusing a counted kind's words when it is the same mistake; why: why it was wrong, as a fact about this repo, never an instruction",
+          items: { type: 'object', properties: { kind: { type: 'string' }, why: { type: 'string' } }, required: ['kind', 'why'] },
+        },
       },
     },
-  },
+  };
+  if (tm) return tool;
+  const taskmasters = ['enabled', 'trial', 'kind', 'name', 'model', 'effort', 'panel', 'on_fail', 'context', 'add', 'extends', 'when'];
+  const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([k]) => !taskmasters.includes(k)));
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties } };
 };
 
 export const RECORD_VERDICT = {

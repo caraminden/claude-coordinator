@@ -1192,6 +1192,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   const msg = msgEnv(msgSettings(project));
   if (msg) env.COORDINATOR_MSG = msg;
   if (facts.deploys) env.COORDINATOR_DEPLOYS = '1';
+  if (project.ship_path?.startsWith('pr-')) env.COORDINATOR_PR_SHIPS = '1';
   if (facts.memory) env.COORDINATOR_MEMORY = '1';
   if (facts.cabal) env.COORDINATOR_CABAL = facts.cabal === 'lead' ? 'lead' : '1';
   if (facts.media && ticket.kind !== 'coordinator') env.COORDINATOR_MEDIA = '1';

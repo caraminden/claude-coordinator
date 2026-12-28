@@ -506,6 +506,18 @@ test("a feature minion's first turn opens with the done-lines rule, moved out of
   assert.doesNotMatch((await turn('ticket', 'connected', {}, undefined, undefined, { type: 'bug' })).message, /Done lines/);
 });
 
+test('a scheme that ships by pull request tells its tools so (#3039)', async () => {
+  for (const [ship_path, want] of [
+    ['pr-minion', '1'],
+    ['pr-auto', '1'],
+    ['pr-person', '1'],
+    ['citadel', undefined],
+  ] as const) {
+    const t = await turn('ticket', 'connected', {}, undefined, undefined, {}, (_id, projectId) => store.setProjectSettings(projectId, { ship_path }));
+    assert.equal(t.env.COORDINATOR_PR_SHIPS, want, ship_path);
+  }
+});
+
 test('only the scheme whose code this server runs hears about deploys, pending-deploy and previews', async () => {
   const repo = join(root, 'served-repo');
   mkdirSync(repo, { recursive: true });

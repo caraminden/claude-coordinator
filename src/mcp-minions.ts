@@ -501,7 +501,7 @@ export const SET_THREAD_STATUS = () => ({
   inputSchema: { type: 'object', properties: { title: TITLE, state: stateSchema(C().DEPLOYS), note: NOTE, replies: REPLIES, build: BUILD } },
 });
 
-export const MESSAGE_COORDINATOR = {
+export const MESSAGE_COORDINATOR = () => ({
   name: 'message_coordinator',
   description:
     // Always loaded: the rest of its rules are in its results (fyi, held) and its need parameter (#1575).
@@ -511,12 +511,12 @@ export const MESSAGE_COORDINATOR = {
     properties: {
       text: { type: 'string', maxLength: 10000, description: 'What you need, self-contained: name minions as #N and give file paths in full. At most 10,000 characters (`message` is accepted too)' },
       need: NEED,
-      wake: { type: 'boolean', description: 'false: held mail, read on its next turn, for news that needs no action now. Default true: it runs now, or after its current turn. A need of fyi is always held mail' },
-      when_ci_passes: WHEN_CI_PASSES,
+      wake: { type: 'boolean', description: 'false: held mail, read on its next turn, for news that needs no action now. Default true: it runs now, or after its current turn.' },
+      ...(C().PR_SHIPS ? { when_ci_passes: WHEN_CI_PASSES } : {}),
     },
     required: ['text', 'need'],
   },
-};
+});
 
 export const MESSAGE_MINION = () => ({
   name: 'message_minion',

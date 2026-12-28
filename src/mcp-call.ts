@@ -21,6 +21,8 @@ function config(env: NodeJS.ProcessEnv) {
     APPROVALS: env.COORDINATOR_APPROVALS === '1',
     // A minion of the scheme whose code this server runs (runner.ts): only there do deploys and previews mean anything.
     DEPLOYS: env.COORDINATOR_DEPLOYS === '1',
+    /** The scheme ships by pull request (ship path pr-*): only there can a card or message wait for PR CI. */
+    PR_SHIPS: env.COORDINATOR_PR_SHIPS === '1',
     /** This turn runs in its person's Claude container (#213), where tools/land.sh can't: any scheme's (#574). */
     IN_CONTAINER: env.COORDINATOR_CONTAINER === '1',
     /** This turn runs on a lent machine (#2539): like a container turn, it reads the live database through host_check. */
@@ -69,7 +71,7 @@ export const TICKET_ID = { type: 'integer', description: 'Minion number in this 
 export const WHEN_CI_PASSES = {
   type: 'boolean',
   description:
-    'true: hold it until CI passes on the commit you pushed (your HEAD), then the server posts it with no turn for you; the CI line reaches you as held mail. For a step that only relays green CI (a ship card, "ready to ship" to the Taskmaster) in a scheme whose PRs run CI. Leave it out when you must look at CI\'s results yourself first (screenshots, test counts), or the scheme ships with land.sh (no PR CI: refused). Push first. CI failing, a new push or a turn still running drops it, and you\'re woken as usual.',
+    'true: hold it until CI passes on the commit you pushed (your HEAD), then the server posts it with no turn for you; the CI line reaches you as held mail. For a step that only relays green CI (a ship card, "ready to ship" to the Taskmaster) in a scheme whose PRs run CI. Leave it out when you must look at CI\'s results yourself first (screenshots, test counts). Push first. CI failing, a new push or a turn still running drops it, and you\'re woken as usual.',
 };
 
 /** On a refusal of a call from a turn on a PC: nothing ran, its files are still coming home (src/routes/machines.ts turnCall), and the call sent again with it goes on waiting. */

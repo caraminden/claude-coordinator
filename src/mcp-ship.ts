@@ -135,11 +135,11 @@ export const RUNNER_PROBE = {
 export const CI_RUNNERS = {
   name: 'ci_runners',
   description:
-    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. add and remove are retired (the runner pool, 2026-11-29): the pool starts a one-job runner for each CI job on a machine that lends the scheme CI, so no scheme needs runners added or taken off by hand. op logs (read-only) returns a PC's runner-pool logs in one call: the agent's own log (host-wide: it names every scheme's slots on that PC), and with `slot` that slot's slot.log, slot.prev.log and runner-console.log, last 100 lines each. Waits up to 10 minutes; posts no note.",
+    "List the self-hosted GitHub Actions runner services on the PCs that host CI (more than one can; `host` names one, by its machine name from list_machines or its hostname, left out every PC), through the CI runner agent on each (tools/ci-runner/README.md): which are Citadel's, and with os linux the Linux runners in WSL. op logs (read-only) returns a PC's runner-pool logs in one call: the agent's own log (host-wide: it names every scheme's slots on that PC), and with `slot` that slot's slot.log, slot.prev.log and runner-console.log, last 100 lines each. Waits up to 10 minutes; posts no note.",
   inputSchema: {
     type: 'object',
     properties: {
-      op: { type: 'string', enum: ['add', 'list', 'logs', 'remove'], description: "list; logs (read-only): the PC's runner agent's log (last 100 lines) and, with slot, that slot's slot.log, slot.prev.log and runner-console.log, secrets blanked; add and remove are retired and only say so" },
+      op: { type: 'string', enum: ['list', 'logs'], description: "list; logs (read-only): the PC's runner agent's log (last 100 lines) and, with slot, that slot's slot.log, slot.prev.log and runner-console.log, secrets blanked" },
       slot: { type: 'number', description: 'With logs: the pool slot (1 to 16) of this scheme whose logs to read' },
       host: { type: 'string', description: 'Which PC: its machine name or hostname. Left out: every PC' },
       os: { type: 'string', enum: ['windows', 'linux'], description: 'Which runners: windows (the default) or linux, which the Linux runner agent there (in WSL on a Windows PC, or on plain Linux) lists' },

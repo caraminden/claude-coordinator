@@ -41,13 +41,13 @@ export const ASK_QUESTION = () => ({
                   image: {
                     type: 'string',
                     maxLength: 1000,
-                    description: 'Optional picture: a path in your working directory or shared folder to an image, mp4, webm or mov; pictured options show as a gallery.',
+                    description: 'Picture: a path in your working directory or shared folder to an image, mp4, webm or mov; shown as a gallery.',
                   },
                   recommended: { type: 'boolean', description: 'true on the option you recommend, listed first; the card labels it "(Recommended)".' },
                   why_not: { type: 'string', maxLength: 200, description: 'Required unless recommended: the reason why not' },
                   start: {
                     type: 'object',
-                    description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?, machines?}. machines: names its first turn has, e.g. ["windows"].',
+                    description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?, machines? (["windows"])}.',
                   },
                 },
                 required: ['label'],

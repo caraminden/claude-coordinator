@@ -95,10 +95,13 @@ test('the page offers Fix it once a retry has failed, not before, nor for an app
 test("Fix it's failure reaches the card and the tray in its own words", async () => {
   const { standing } = await import('../public/this-computer.js');
   type Row = NonNullable<Parameters<typeof standing>[0]>;
-  const m = { id: 1, name: 'box', owner_id: 1, online: false, roles: [], paused: null, last_seen_at: 1 } as unknown as Row;
+  const m = { id: 1, name: 'box', owner_id: 1, online: false, roles: [], paused: null, last_seen_at: 1 } as Partial<Row> as Row;
   const pc = { names: ['box'], steadyFor: 1e9, fix: { name: 'box', state: 'failed' as const, steps: [], why: 'No room', at: 1 } };
   const s = standing(m, null, pc);
   assert.deepEqual([s.word, s.why, s.fix], ['Fix it didn’t work', 'No room', true]);
   assert.equal(standing(m, null, { names: ['box'] }).fix, undefined);
+  // Just fixed, it says so before what else the PC needs.
+  const back = standing({ ...m, online: true, roles: [{ role: 'turns', on: true }] as Row['roles'] }, null, { ...pc, fix: { ...pc.fix, state: 'done', at: Date.now() } });
+  assert.deepEqual([back.word, back.tone], ['Connected again', 'ok']);
   assert.match(readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8'), /\/api\/connection\/\$\{name\}\/fix`, START/);
 });

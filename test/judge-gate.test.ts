@@ -154,7 +154,19 @@ test('an outside review counts as a judge only when it is run, not when a search
     ['gemini-4-neon-high', 'citadel-gemini-review'],
   ]) {
     const kind = name.split('-')[1];
-    const named = [`rg -n ${name} kit`, `timeout 60 rg -n ${name} kit`, `grep -rn "side-check\\|${name}" kit`, `rg -n 'side-check|${name}' kit`, `cat tools/${name}`, `${name} --image-gen "a cat" --out cat.png`, `${name} --check`];
+    const named = [
+      `rg -n ${name} kit`,
+      `timeout 60 rg -n ${name} kit`,
+      `grep -rn "side-check\\|${name}" kit`,
+      `rg -n 'side-check|${name}' kit`,
+      `cat tools/${name}`,
+      `rg -n '(${name})' kit`,
+      `rg -n 'a; ${name}' kit`,
+      `msg="fix ${name}"`,
+      `f=tools/${name}; cat "$f"`,
+      `${name} --image-gen "a cat" --out cat.png`,
+      `${name} --check`,
+    ];
     const run = [
       `${name} < brief.md`,
       `/opt/kit/bin/${name} --timeout 540 < brief.md`,
@@ -162,6 +174,9 @@ test('an outside review counts as a judge only when it is run, not when a search
       `$K/scripts/side-check.sh ${kind} ${name} --timeout 540 < "$TMPDIR/brief.md"`,
       `bash "$K/scripts/side-check.sh" ${kind} ${name} < brief.md`,
       `cd kit && timeout -k 5 560 ${name} < brief.md`,
+      `  ${name} < brief.md`,
+      `out="$(${name} < brief.md)"; echo "$out"`,
+      `B="my brief.md" ${name} < brief.md`,
       `TMPDIR=/x nohup ${name} < brief.md`,
       `out="$(cat brief.md | ${name} | tail -50)"`,
       `cat > brief.md <<'EOF'\nDon't trust the plan | read it\nEOF\n${name} < brief.md # it's the judge`,

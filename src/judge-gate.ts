@@ -31,16 +31,19 @@ const blocks = (e: Row) => (Array.isArray(e.message?.content) ? e.message.conten
 const stopped = (s: string) => s.length < 600 && LIMIT.test(s);
 const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 160);
 
-/** What starts a command without being it: `timeout 560`, `nohup`, `bash <script>`, `NAME=value`. */
-const LAUNCHERS = /(^|[;&|(\n]\s*)(?:(?:timeout(?: -\S+| [\d.]+[smhd]?)+|nohup|setsid(?: -\S+)*|time|env|(?:ba)?sh|\w+=\S*) +)+/g;
+/** What starts a command without being it: `timeout 560`, `nohup`, `bash <script>`, `NAME=value` (also on its own, unless its value is a `$(...)`). */
+const LAUNCHERS = /(^|[;&|(\n]\s*)(?:(?:timeout(?: -\S+| [\d.]+[smhd]?)+|nohup|setsid(?: -\S+)*|time|env|(?:ba)?sh|\w+=(?:"(?:(?!\$\()[^"\n])*"|'[^'\n]*'|[^\s"'();&|])*)(?: +|(?=[;&|\n)]|$)))+/g;
 
 /** Whether a command runs an outside review, as either CLI's turn stores it. */
 const judges = (command: string) => {
   // Codex stores every command as its shell's: /bin/sh -lc '<command>'.
   const shell = /^\S*sh -l?c (["'])([\s\S]*)\1$/.exec(command);
   const own = !shell ? command : shell[1] === '"' ? shell[2].replace(/\\(["$`\\])/g, '$1') : shell[2].replace(/'\\''/g, "'");
-  // A | in a quoted search pattern isn't the shell's; one in "$(...)" is.
-  const bare = own.replace(/"[^"\n]*"|'[^'\n]*'/g, (q) => (q.includes('|') && !q.includes('$(') ? '""' : q)).replace(LAUNCHERS, '$1');
+  // A | or ( in a quoted search pattern isn't the shell's; one in "$(...)" is.
+  const bare = own
+    .trim()
+    .replace(/"[^"\n]*"|'[^'\n]*'/g, (q) => (/[;&|(]/.test(q) && !q.includes('$(') ? '""' : q))
+    .replace(LAUNCHERS, '$1');
   return runsReview(bare, 'codex') || runsReview(bare, 'gemini');
 };
 

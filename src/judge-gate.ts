@@ -31,22 +31,6 @@ const blocks = (e: Row) => (Array.isArray(e.message?.content) ? e.message.conten
 const stopped = (s: string) => s.length < 600 && LIMIT.test(s);
 const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 160);
 
-/** What starts a command without being it: `timeout 560`, `nohup`, `bash <script>`, `NAME=value` (also on its own, unless its value is a `$(...)`). */
-const LAUNCHERS = /(^|[;&|(\n]\s*)(?:(?:timeout(?: -\S+| [\d.]+[smhd]?)+|nohup|setsid(?: -\S+)*|time|env|(?:ba)?sh|\w+=(?:"(?:(?!\$\()[^"\n])*"|'[^'\n]*'|[^\s"'();&|])*)(?: +|(?=[;&|\n)]|$)))+/g;
-
-/** Whether a command runs an outside review, as either CLI's turn stores it. */
-const judges = (command: string) => {
-  // Codex stores every command as its shell's: /bin/sh -lc '<command>'.
-  const shell = /^\S*sh -l?c (["'])([\s\S]*)\1$/.exec(command);
-  const own = !shell ? command : shell[1] === '"' ? shell[2].replace(/\\(["$`\\])/g, '$1') : shell[2].replace(/'\\''/g, "'");
-  // A | or ( in a quoted search pattern isn't the shell's; one in "$(...)" is.
-  const bare = own
-    .trim()
-    .replace(/"[^"\n]*"|'[^'\n]*'/g, (q) => (/[;&|(]/.test(q) && !q.includes('$(') ? '""' : q))
-    .replace(LAUNCHERS, '$1');
-  return runsReview(bare, 'codex') || runsReview(bare, 'gemini');
-};
-
 /** The judges this minion ran, oldest first, from its stored chat. A Codex or Gemini turn has no Grunts: its outside review command is its judge. */
 export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'last_model'>): JudgeRun[] {
   const outside = outsider(ticket);
@@ -79,7 +63,7 @@ export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'l
         const agent = JUDGE.exec(String(input.subagent_type ?? ''))?.[1];
         const command = String(input.command ?? '');
         if (agent && (b.name === 'Agent' || b.name === 'Task')) runs.set(b.id, { agent, brief: String(input.prompt ?? ''), end: 'running', at: id });
-        else if (outside && judges(command)) runs.set(b.id, { agent: 'outside', brief: command, end: 'running', at: id });
+        else if (outside && (runsReview(command, 'codex') || runsReview(command, 'gemini'))) runs.set(b.id, { agent: 'outside', brief: command, end: 'running', at: id });
       } else if (b.type === 'tool_result' && b.tool_use_id) {
         const run = runs.get(b.tool_use_id);
         if (!run) continue;

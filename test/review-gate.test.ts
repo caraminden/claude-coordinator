@@ -161,6 +161,31 @@ test('on a Codex turn, which has no Grunts, citadel-codex-review is the review, 
   assert.equal(await reviewRefusal(store, t, []), null);
 });
 
+test('an outside review counts however its turn stored the command, inside its shell or behind timeout; a search naming it does not', async () => {
+  // As a Codex turn stores every command.
+  const sh = (c: string) => `/bin/sh -lc '${c.replaceAll("'", "'\\''")}'`;
+  const reviewed = (model: string, command: string) => {
+    const t = minion();
+    turn(t.id, model);
+    call(t.id, 'Bash', { command }, { content: 'Command exited with code 0\n' });
+    return reviewsSinceShip(store, t.id).read !== null;
+  };
+  for (const [model, kind] of [
+    [CODEX_MODELS[0][0], 'codex'],
+    [geminiModelFor('gemini-4-neon', 'high'), 'gemini'],
+  ]) {
+    const name = `citadel-${kind}-review`;
+    for (const run of [`${name} < b.md`, `timeout 540 ${name} < b.md`, `bash "$S/side-check.sh" ${kind} ${name} < b.md`]) {
+      assert.ok(reviewed(model, run), run);
+      assert.ok(reviewed(model, sh(run)), sh(run));
+    }
+    for (const search of [`rg -n 'side-check|${name}' kit`, `timeout 60 rg -n ${name} kit`]) {
+      assert.ok(!reviewed(model, search), search);
+      assert.ok(!reviewed(model, sh(search)), sh(search));
+    }
+  }
+});
+
 test("on a Gemini turn, citadel-gemini-review is the review once agy's output says it exited 0; not its --check, a search naming it, a non-zero exit (side-check.sh's too), nor another turn running it", async () => {
   const ran = (code: number, out = '') => ({ is_error: false, content: `Created At: 2026-12-01T21:08:36Z\nCompleted At: 2026-12-01T21:13:36Z\nCommand exited with code ${code}.\n\nCommand output:\n${out}` });
   const t = minion();

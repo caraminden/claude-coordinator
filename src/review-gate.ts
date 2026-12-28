@@ -17,8 +17,24 @@ import { offSkills } from './skills.ts';
 type Block = { type?: string; text?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; content?: unknown; input?: { subagent_type?: unknown; command?: unknown; run_in_background?: unknown } };
 type ClaudeRow = { type?: string; subtype?: string; model?: string; parent_tool_use_id?: string | null; message?: { model?: string; content?: unknown } };
 
-/** Whether a command runs an outside review (bare, by its path, or through self-review's side-check.sh), not its --check or an image run, nor a search or a read naming it. */
-export const runsReview = (cmd: string, which: 'codex' | 'gemini') => !/--(?:check|help|image-gen)\b/.test(cmd) && new RegExp(`(?:^|[;&|(\\n]\\s*)(?:"?[^\\s"]*(?:side-check\\.sh|\\$\\{?\\w+\\}?)"? [\\w-]+ )?"?[^\\s"]*\\bcitadel-${which}-review\\b`).test(cmd);
+/** What starts a command without being it: `timeout 560`, `nohup`, `bash <script>`, `NAME=value` (also on its own, unless its value is a `$(...)`). */
+const LAUNCHERS = /(^|[;&|(\n]\s*)(?:(?:timeout(?: -\S+| [\d.]+[smhd]?)+|nohup|setsid(?: -\S+)*|time|env|(?:ba)?sh|\w+=(?:"(?:(?!\$\()[^"\n])*"|'[^'\n]*'|[^\s"'();&|])*)(?: +|(?=[;&|\n)]|$)))+/g;
+
+/**
+ * Whether a command, as either CLI's turn stores it, runs an outside review (bare, by its path, behind a launcher, or
+ * through self-review's side-check.sh), not its --check or an image run, nor a search or a read naming it.
+ */
+export function runsReview(command: string, which: 'codex' | 'gemini'): boolean {
+  // Codex stores every command as its shell's: /bin/sh -lc '<command>'.
+  const shell = /^\S*sh -l?c (["'])([\s\S]*)\1$/.exec(command);
+  const own = !shell ? command : shell[1] === '"' ? shell[2].replace(/\\(["$`\\])/g, '$1') : shell[2].replace(/'\\''/g, "'");
+  // A | or ( in a quoted search pattern isn't the shell's; one in "$(...)" is.
+  const bare = own
+    .trim()
+    .replace(/"[^"\n]*"|'[^'\n]*'/g, (q) => (/[;&|(]/.test(q) && !q.includes('$(') ? '""' : q))
+    .replace(LAUNCHERS, '$1');
+  return !/--(?:check|help|image-gen)\b/.test(bare) && new RegExp(`(?:^|[;&|(\\n]\\s*)(?:"?[^\\s"]*(?:side-check\\.sh|\\$\\{?\\w+\\}?)"? [\\w-]+ )?"?[^\\s"]*\\bcitadel-${which}-review\\b`).test(bare);
+}
 
 /**
  * Whether a call runs a review: the kit's reviewer as a Grunt, or on a Codex or Gemini turn, which have no Grunts (agy's

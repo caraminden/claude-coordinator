@@ -1,6 +1,6 @@
 ---
 name: retro
-description: The retrospective that closes a milestone. It covers what the spec left Claude to invent, what the skills, agents, hooks and tools got wrong, stale or slow, and the few edits that fix them. Use when a milestone PR is ready for review, when a Plot is ready for its go card, for a scheduled monthly or effort retro, or when someone asks how the process went.
+description: The retrospective that closes a milestone. It covers what the spec left Claude to invent, what the skills, agents, hooks and tools got wrong, stale or slow, and the few edits that fix them. Use when a milestone PR is ready for review, when a Plot is live or its last member is done, for a scheduled monthly or effort retro, or when someone asks how the process went.
 ---
 
 # Retro

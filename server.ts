@@ -3471,7 +3471,7 @@ claudeLink.notices = new LoginNotices({
   store,
   post: (chat, to, notice) => postCard(app, chat, { questions: [], to, notice }).id,
   settle: (chat, card) => (runner.settleCard(chat, card, APP_NAME), runner.broadcastTicket(chat)),
-  push: (name, title, body) => void pusher.tell(name, { title, body, tag: 'claude-sign-in', url: '/c/#/account' }),
+  push: (name, title, body) => void pusher.tell(name, { title, body, tag: 'claude-sign-in', url: '/c/' }),
 });
 if (!BOOT_CHECK && !PREVIEW) every('claude sign-ins', 60_000, () => claudeLink.watchSignIns(), 30_000);
 folderWatch = () => folderCheck(app);

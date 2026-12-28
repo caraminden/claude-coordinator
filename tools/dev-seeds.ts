@@ -31,6 +31,7 @@ import { flowSeed } from './dev-seeds-flow.ts';
 import { cabalSeeds } from './dev-seeds-cabal.ts';
 import { testBoxSeed } from './dev-seeds-testbox.ts';
 import { scheduleSeeds } from './dev-seeds-schedules.ts';
+import { loginSeed } from './dev-seeds-login.ts';
 import { shipHoldSeed } from './dev-seeds-hold.ts';
 import { requestCardsSeed } from './dev-seeds-requests.ts';
 import { taskmasterCardSeed } from './dev-seeds-taskmaster.ts';
@@ -692,6 +693,7 @@ mock.boards('#takes', { boards: [
       return route(c, t, e);
     },
   },
+  'login-expired': loginSeed,
   'limit-accounts': {
     about: 'a minion waiting on the usage limit with two linked Claude accounts both limited: one weekly, one 5-hour (#819), for the banner',
     seed(c) {

@@ -10,7 +10,7 @@ import { ceilingFields, reviewBox } from './ai-use.js';
 import { hideButton } from './hidden.js';
 import { openJoin } from './join-check.js';
 import { meter, toneChip } from './look.js';
-import { copyText } from './ui/markdown.js';
+import { copyText, markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 import { loadingLine } from './ui/state.js';
 
@@ -450,9 +450,12 @@ function replayCard() {
   );
 }
 
-/** @typedef {{ n: number, email?: string, expired?: boolean, ready?: boolean, limitedUntil: number, plan?: string, size?: number | null, sizeSet?: number, sizeReported?: number }} ClaudeAccount */
+/** @typedef {{ n: number, email?: string, expired?: boolean, endsAt?: number, ready?: boolean, limitedUntil: number, plan?: string, size?: number | null, sizeSet?: number, sizeReported?: number }} ClaudeAccount */
 /** @typedef {{ last4: string, cap_usd: number, spent_usd: number, failed: boolean, ready: boolean, limitedUntil?: number }} ApiAccount */
-/** @typedef {{ error?: string, accounts?: ClaudeAccount[], host?: boolean, state?: string, linking: number, url?: string, pinned?: number, inUse?: number, why?: string, usage?: ClaudeUsage, api?: ApiAccount }} ClaudeState */
+/** @typedef {{ error?: string, accounts?: ClaudeAccount[], host?: boolean, state?: string, linking: number, url?: string, signIn?: { computer: string, shell: string, line: string }, pinned?: number, inUse?: number, why?: string, usage?: ClaudeUsage, api?: ApiAccount }} ClaudeState */
+
+/** How long before a sign-in runs out the page says so (src/claude-link.ts, SIGN_IN_SOON_MS). */
+const SIGN_IN_SOON_MS = 3 * 86_400_000;
 
 /** A plan's week as of its last turn: "41%, resets Mon 9:00 AM", or null before its first turn. */
 const weekText = (/** @type {MeterWindow | null | undefined} */ w) => (w ? `${Math.round(Math.min(1, Math.max(0, w.utilization)) * 100)}%${w.resetsAt ? `, resets ${new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}` : null);
@@ -620,25 +623,35 @@ function claudeCard() {
     const rows = accounts.map((a) => {
       const own = st.host && a.n === 1;
       const same = st.usage?.accounts?.find((x) => x.n === a.n)?.same;
-      const [chip, cls] = a.expired ? ['Needs linking again', 'warn'] : a.limitedUntil > now ? [`Limited until ${clock(a.limitedUntil)}`, 'warn'] : a.n === st.pinned ? ['Pinned', 'use'] : a.n === st.inUse ? ['Next up', 'use'] : ['Ready', 'ok'];
+      const [chip, cls] = a.expired ? [own ? 'Needs signing in' : 'Needs linking again', 'warn'] : a.limitedUntil > now ? [`Limited until ${clock(a.limitedUntil)}`, 'warn'] : a.n === st.pinned ? ['Pinned', 'use'] : a.n === st.inUse ? ['Next up', 'use'] : ['Ready', 'ok'];
+      const ends = !a.expired && a.endsAt && a.endsAt - now < SIGN_IN_SOON_MS ? a.endsAt : 0;
+      const how = own && (a.expired || ends) ? st.signIn : null;
       return h(
         'li',
         { class: `acct${a.n === st.inUse ? ' in-use' : ''}` },
         h('span', { class: 'n' }, String(a.n)),
-        h('span', { class: 'who' }, h('strong', {}, own ? 'Server login' : a.email || `Account ${a.n}`), h('span', { class: `link-chip ${cls}` }, chip), same ? h('span', { class: 'link-chip warn' }, `Same Claude account as ${same}`) : ''),
+        h(
+          'span',
+          { class: 'who' },
+          h('strong', {}, own ? 'Server login' : a.email || `Account ${a.n}`),
+          h('span', { class: `link-chip ${cls}` }, chip),
+          ends ? h('span', { class: 'link-chip warn' }, `Sign-in ${ends > now ? 'runs' : 'ran'} out ${clock(ends)}`) : '',
+          same ? h('span', { class: 'link-chip warn' }, `Same Claude account as ${same}`) : '',
+        ),
         sizePick(a),
-        h('span', { class: 'acts' }, a.expired && !own ? link('Link again', a.n) : '', accounts.length < 2 ? '' : a.n === st.pinned ? pin(a, false) : a.expired ? '' : pin(a, true), own ? '' : unlink(a)),
+        h('span', { class: 'acts' }, (a.expired || ends) && !own ? link('Link again', a.n) : '', accounts.length < 2 ? '' : a.n === st.pinned ? pin(a, false) : a.expired ? '' : pin(a, true), own ? '' : unlink(a)),
         h('span', { class: 'meters' }, meterText(usageFor(a.n)) || 'No turns on it yet'),
+        how ? h('div', { class: 'again md' }, h('p', {}, `${a.expired ? 'Anthropic stopped accepting this sign-in, so no turn runs on it. ' : ''}To sign in again, run this in a terminal on ${how.computer}. Citadel notices within a minute.`), markdownElement(`\`\`\`${how.shell}\n${how.line}\n\`\`\``)) : '',
       );
     });
     const ready = accounts.filter((a) => a.ready).length;
     const allExpired = accounts.every((a) => a.expired);
     const full = accounts.length >= 3;
-    const chip = st.host ? ['Server login', 'ok'] : allExpired ? ['Needs linking again', 'warn'] : accounts.length > 1 ? [`${ready} of ${accounts.length} ready`, ready ? 'ok' : 'warn'] : ['Linked', 'ok'];
+    const chip = allExpired ? [st.host ? 'Needs signing in' : 'Needs linking again', 'warn'] : st.host && !accounts.some((a) => a.expired) ? ['Server login', 'ok'] : accounts.length > 1 ? [`${ready} of ${accounts.length} ready`, ready && !accounts.some((a) => a.expired) ? 'ok' : 'warn'] : ['Linked', 'ok'];
     return card.replaceChildren(
       title(.../** @type {[string, string]} */ (chip)),
       errLine,
-      allExpired ? h('p', {}, 'Anthropic stopped accepting your sign-in (signed out or expired). Your messages wait in the chat until you link again.') : '',
+      allExpired ? h('p', {}, st.host ? 'None of your Claude sign-ins work, so your turns stop until you sign one in again.' : 'Anthropic stopped accepting your sign-in (signed out or expired). Your messages wait in the chat until you link again.') : '',
       accounts.length > 1
         ? h(
             'p',

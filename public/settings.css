@@ -205,6 +205,8 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
 .acct .n { color: var(--muted); font-variant-numeric: tabular-nums; grid-row: span 3; align-self: start; }
 .acct .who { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 .acct .meters { grid-column: 2; font-size: 0.85em; color: var(--muted); }
+.acct .again { grid-column: 2 / -1; min-width: 0; }
+.acct .again p { margin: 0.35rem 0; font-size: 0.9em; }
 .acct .acts { grid-row: span 3; display: flex; gap: 0.4rem; align-self: start; }
 .acct .acts:empty { display: none; }
 /* The plan size (#2486): its own line under the name, quiet until it's unknown, where it asks to be set. */
@@ -215,6 +217,7 @@ a.settings-page-link .settings-row-title { display: inline-flex; align-items: ce
   .acct { grid-template-columns: 1.2rem 1fr; }
   .acct .acts { grid-row: auto; grid-column: 2; order: 3; }
   .acct .meters { order: 2; }
+  .acct .again { order: 4; }
   .acct .acct-size { order: 1; }
 }
 /* The API-key overflow account (#2487), under the plan accounts. */

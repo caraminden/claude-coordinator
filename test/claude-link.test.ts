@@ -775,6 +775,6 @@ test("a Claude turn waits at its own person's ceiling only: the same usage under
   assert.equal(cara.link.limitedView(cara.uid, 1, Date.now() + 60_000)?.next, null);
   assert.equal(josh.link.limitedView(josh.uid, 1, Date.now() + 60_000)?.next?.n, 2, 'under his own ceiling, it moves');
   // Nor does a sign-in that dies (#2791).
-  assert.deepEqual(cara.link.expire(cara.uid, 1), { next: null, pastCeiling: true });
-  assert.deepEqual([josh.link.expire(josh.uid, 1).next?.n, josh.link.expire(josh.uid, 2)], [2, { next: null, pastCeiling: false }]);
+  assert.deepEqual(cara.link.expire(cara.uid, 1), { next: null, pastCeiling: true, fix: 'link it again in Settings → Your account → Claude' });
+  assert.deepEqual([josh.link.expire(josh.uid, 1).next?.n, josh.link.expire(josh.uid, 2)], [2, { next: null, pastCeiling: false, fix: 'link it again in Settings → Your account → Claude' }]);
 });

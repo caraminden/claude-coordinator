@@ -301,7 +301,7 @@ test('a sign-in Anthropic refuses mid-turn marks the link expired and says so', 
   const expired: number[] = [];
   r.onAuthFailure = (p) => {
     expired.push(p);
-    return { next: null, pastCeiling: false, fix: 'link it again' };
+    return { next: null, pastCeiling: false, fix: 'link it again in Settings → Your account → Claude' };
   };
   r.send(id, 'Josh', 'expired');
   await until('notes(id).some((n) => /sign-in expired/.test(n))', () => notes(id).some((n) => /sign-in expired/.test(n)));
@@ -309,7 +309,7 @@ test('a sign-in Anthropic refuses mid-turn marks the link expired and says so', 
   // What they send before they link again is refused and dropped, so the note promises no waiting message.
   const said = notes(id).find((n) => /sign-in expired/.test(n))!;
   assert.doesNotMatch(said, /messages wait/);
-  assert.match(said, /Link Claude again in Settings → Your account → Claude, then send a message to carry on\.$/);
+  assert.match(said, /To carry on, link it again in Settings → Your account → Claude, then send a message\.$/);
 });
 
 test('a container turn whose heartbeat stops counts as gone, whatever its pid says', () => {

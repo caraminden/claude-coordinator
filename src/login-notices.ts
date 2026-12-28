@@ -7,7 +7,7 @@
 import { userInfo } from 'node:os';
 import type { Ticket } from './db-rows.ts';
 import type { Store } from './db.ts';
-import { clockTime } from './pacific.ts';
+import { pacificStamp } from './pacific.ts';
 
 /** Whose sign-in, which account, and the computer that holds it. */
 export interface LoginAt {
@@ -52,7 +52,7 @@ export const loginNoticeKey = (l: LoginAt) => `login_notice:${l.uid}:${l.n}:${l.
 /** The card's words: what happened, what it means for their turns, and how to sign in. */
 export function loginWords(l: LoginTrouble): string {
   const who = `Account ${l.n}${l.label === `account ${l.n}` ? '' : ` (${l.label})`} on ${l.computer}`;
-  const what = l.endsAt === undefined ? `Claude sign-in expired: ${who}.` : `Claude sign-in runs out ${clockTime(l.endsAt)} Pacific: ${who}.`;
+  const what = l.endsAt === undefined ? `Claude sign-in expired: ${who}.` : `Claude sign-in runs out ${pacificStamp(l.endsAt)}: ${who}.`;
   const turns = l.endsAt !== undefined ? (l.covered ? 'After that your turns use your other accounts.' : 'After that your turns stop.') : l.covered ? 'Your turns carry on with another account.' : 'No other account of yours can take over, so your turns stop until you sign in.';
   const how = l.command ? `To sign in again, run this in a terminal on ${l.computer} as ${userInfo().username}:\n\`\`\`${l.command.shell}\n${l.command.line}\n\`\`\`` : 'To sign in again: Settings → Your account → Claude.';
   return `${what} ${turns} ${how}`;
@@ -74,7 +74,7 @@ export class LoginNotices {
     const name = store.getUser(l.uid)?.name;
     if (!name) return;
     this.settle(told);
-    const chat = (l.project == null ? undefined : store.coordinatorFor(l.project, l.uid)) ?? store.ownTaskmaster(l.uid);
+    const chat = (l.project == null ? undefined : store.coordinatorFor(l.project, l.uid)) ?? store.ownTaskmaster(l.uid) ?? this.soleChat(l.uid);
     const words = loginWords(l);
     if (!chat) this.d.push(name, state === 'soon' ? 'A Claude sign-in runs out soon' : 'A Claude sign-in expired', words.split('\n')[0]);
     store.setSetting(key, { state, ...(chat ? { ticket: chat.id, card: this.d.post(chat, name, words) } : {}) } satisfies Told);
@@ -86,6 +86,12 @@ export class LoginNotices {
     if (!told) return;
     this.settle(told);
     this.d.store.deleteSetting(loginNoticeKey(l));
+  }
+
+  /** The Taskmaster of a scheme they own that nobody else has written in: it is theirs, though not marked so. */
+  private soleChat(uid: number) {
+    const own = this.d.store.listProjects().find((p) => p.owner_id === uid);
+    return own && this.d.store.coordinatorFor(own.id, uid);
   }
 
   private settle(told: Told | null | undefined) {

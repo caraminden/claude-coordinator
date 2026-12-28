@@ -570,7 +570,7 @@ function linkedRunner(accounts: { n: number; expired?: number }[], results: Reco
   };
   runner.claudeAccounts = (uid) => link.accountList(uid);
   runner.onLimit = (uid, n, until) => link.limitedView(uid, n, until);
-  runner.onAuthFailure = (uid, n) => link.expire(uid, n);
+  runner.onAuthFailure = (uid, n, met) => link.expire(uid, n, { since: met.since });
   runner.onCleared = (uid, n) => link.cleared(uid, n);
   const week = (n: number, utilization: number) => store.setSetting(accountUsageKey(null, n), { weekly: { utilization, resetsAt: Date.now() + 86_400_000 }, session: null } satisfies Meter);
   const done = () => {
@@ -636,6 +636,44 @@ test('a model changed mid-turn: the turn that ends well frees the minions waitin
   assert.equal(store.getTicket(opus)!.state, null);
   assert.equal(runner.limitWait(sonnet)?.at, at, 'no Sonnet turn got through');
   runner.stop(sonnet);
+});
+
+// The server's own login (account 1) stopped working on 2026-12-28 and turns were tried on it again and again (#3020).
+const CANNOT_RENEW = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.';
+
+test("the server's own login expiring mid-turn moves the turn onto another of the person's accounts (#3020)", async () => {
+  const c = linkedRunner([{ n: 1 }, { n: 2 }], { 1: CANNOT_RENEW, 2: 'ok' }, 1);
+  try {
+    c.week(1, 0.1);
+    c.week(2, 0.1);
+    const id = minion();
+    const before = turnsRun();
+    runner.send(id, c.who.name, 'go');
+    await until('the turn on account 2', () => turnsRun() === before + 2 && !runner.isRunning(id));
+    assert.equal(c.ran.at(-1), 2, 'one try on account 1, then account 2');
+    assert.equal(store.getTicket(id)!.status, 'idle');
+    assert.match(events(id, 'note').join('\n'), /Claude sign-in expired: sign in again by running `[^`]*claude auth login` in a terminal on [^\n]+\.\nCarrying on with account 2/);
+    await go(id, c.who.name);
+    assert.deepEqual([turnsRun(), c.ran.at(-1)], [before + 3, 2], 'the next turn skips the expired account');
+  } finally {
+    c.done();
+  }
+});
+
+test("the server's own login expiring with no other account says how to sign in and isn't tried again (#3020)", async () => {
+  const c = linkedRunner([{ n: 1 }], { 1: CANNOT_RENEW });
+  try {
+    const id = minion();
+    const before = turnsRun();
+    await go(id, c.who.name);
+    await holds('no second try', () => turnsRun() === before + 1, { ms: 200 });
+    const notes = events(id, 'note').filter((n) => /sign-in expired/.test(n));
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /To carry on, sign in again by running `[^`]*claude auth login` in a terminal on .+, then send a message\./);
+    assert.equal(store.getTicket(id)!.status, 'error');
+  } finally {
+    c.done();
+  }
 });
 
 test("a sign-in that dies mid-turn doesn't move the turn onto an account past its person's own ceiling (#2791)", async () => {

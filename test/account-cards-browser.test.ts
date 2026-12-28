@@ -70,6 +70,31 @@ test('Cancel sends a request that cannot remove a linked account; Unlink and Sig
   assert.deepEqual(await page.eval('window.sent'), ['DELETE api/me/claude?account=1&unlink=1', 'DELETE api/me/codex?unlink=1']);
 });
 
+const SIGN_IN = `{ computer: 'perigee', shell: 'fish', line: 'claude auth login' }`;
+
+test("the server's own expired sign-in says so, with the command and the computer, also while another account works (#3020)", { skip }, async () => {
+  const page = await accountPage(`window.claude = { state: 'linked', host: true, inUse: 2, signIn: ${SIGN_IN}, accounts: [{ n: 1, expired: 1, ready: false }, { n: 2, email: 'two@x', ready: true }] }`);
+  assert.equal(await page.eval(chip('Claude')), '1 of 2 ready');
+  const row = `${card('Claude')}.querySelectorAll('.acct')[0]`;
+  assert.equal(await page.eval(`${row}.querySelector('.link-chip').textContent`), 'Needs signing in');
+  assert.match(String(await page.eval(`${row}.querySelector('.again').textContent`)), /in a terminal on perigee/);
+  assert.match(String(await page.eval(`${row}.querySelector('.again pre').textContent`)), /claude auth login/);
+  assert.equal(await page.eval(`${card('Claude')}.querySelectorAll('.again').length`), 1);
+
+  const alone = await accountPage(`window.claude = { state: 'linked', host: true, inUse: 1, signIn: ${SIGN_IN}, accounts: [{ n: 1, expired: 1, ready: false }] }`);
+  assert.equal(await alone.eval(chip('Claude')), 'Needs signing in');
+  assert.match(String(await alone.eval(`${card('Claude')}.textContent`)), /your turns stop until you sign one in again/);
+});
+
+test('a sign-in that runs out within three days says when, with a way to renew it now; one further off says nothing (#3020)', { skip }, async () => {
+  const page = await accountPage(
+    `window.claude = { state: 'linked', host: true, inUse: 1, signIn: ${SIGN_IN}, accounts: [{ n: 1, ready: true, endsAt: Date.now() + 2 * 86400000 }, { n: 2, email: 'two@x', ready: true, endsAt: Date.now() + 86400000 }, { n: 3, email: 'three@x', ready: true, endsAt: Date.now() + 9 * 86400000 }] }`,
+  );
+  assert.equal(await page.eval(chip('Claude')), 'Server login', 'every account still works');
+  const rows = await page.eval(`[...${card('Claude')}.querySelectorAll('.acct')].map((r) => [/Sign-in runs out/.test(r.textContent), !!r.querySelector('.again'), /Link again/.test(r.textContent)].join())`);
+  assert.deepEqual(rows, ['true,true,false', 'true,false,true', 'false,false,false']);
+});
+
 test('a refused code re-reads the sign-in, so a card nobody waits on stops offering the code box', { skip }, async () => {
   const page = await accountPage(`window.claude = window.codeBox`);
   await page.eval(`window.claude = window.linkedClaude; const i = ${card('Claude')}.querySelector('input'); i.value = 'abc'; i.form.requestSubmit()`);

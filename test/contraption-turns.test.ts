@@ -108,7 +108,7 @@ take().then((m) => {
     process.exit(JSON.parse(said.at(-1)).is_error ? 1 : 0);
   }
   if (prompt.includes('plan limit')) { out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); }
-  if (prompt.includes('expired')) { out({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 401 authentication_error OAuth token has expired' }); process.exit(1); }
+  if (prompt.includes('expired') && !(prompt.includes('on account 1') && /claude2$/.test(process.env.CLAUDE_CONFIG_DIR ?? ''))) { out({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 401 authentication_error OAuth token has expired' }); process.exit(1); }
   // A turn on an API key (#2489): it says the key back (what the app must never see), and reports the session's running total.
   if (prompt.includes('on the key')) {
     const key = process.env.ANTHROPIC_API_KEY;
@@ -252,6 +252,7 @@ const expired: number[] = [];
 let caraCodex: TurnPlace | null = null;
 // Cara's second Claude account (#785): which one turns run on, and what the link was told about limits.
 let caraOn = 1;
+let caraMet: { account?: number; since?: number } | null = null;
 let caraLimits: { n: number; until: number }[] = [];
 let caraSpare = false;
 // Josh's API key (#2489): a real ClaudeLink keeps its cap, holds and spend; once `joshOnKey` (every plan full), his turns that may overflow run on it.
@@ -279,8 +280,13 @@ const places: ClaudePlaces = {
   },
   // Cara's Codex-only container (#341), once a test gives her one.
   codexPlace: (uid) => (uid === cara.id ? caraCodex : null),
-  expire: (uid, account) => {
+  expire: (uid, account, met) => {
     expired.push(uid);
+    if (uid === cara.id && account !== API_ACCOUNT) {
+      caraMet = { account, since: met?.since };
+      if (caraSpare) caraOn = 2;
+      return { next: caraSpare ? { n: 2, label: 'account 2' } : null };
+    }
     if (account === API_ACCOUNT) link.expire(uid, API_ACCOUNT);
     if (account === API_ACCOUNT) joshOnKey = false;
   },
@@ -1658,6 +1664,26 @@ test('a session that moved to account 2 and carried on there brings its newer tr
   // Account 1's copy is the newest now, so a turn there keeps it as it is.
   await turn(mandate, { session: 'there-and-back', prompt: 'again on one' });
   assert.match(readFileSync(transcriptIn(claudeDir), 'utf8'), /back on one[\s\S]*again on one/);
+});
+
+test("an app turn whose sign-in on the server's own login expired carries on on another account, and stops when there is none (#3020)", async () => {
+  caraOn = 1;
+  caraSpare = true;
+  caraMet = null;
+  try {
+    const before = Date.now();
+    assert.equal(errorOf(await turn(mandate, { session: 'host-expired', prompt: 'expired on account 1' })), undefined, 'the second account ran it');
+    assert.equal(caraOn, 2);
+    assert.ok(caraMet!.since! >= before && caraMet!.since! <= Date.now(), 'since is when the turn started');
+    caraOn = 1;
+    caraSpare = false;
+    const asked = expired.length;
+    assert.equal(errorOf(await turn(mandate, { session: 'host-expired-alone', prompt: 'expired on account 1' })), 'no_plan');
+    assert.equal(expired.length, asked + 1, 'one try on the dead sign-in');
+  } finally {
+    caraOn = 1;
+    caraSpare = false;
+  }
 });
 
 test("an app turn's plan meter goes to the account it ran on (#793)", async () => {

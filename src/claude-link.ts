@@ -202,6 +202,8 @@ export interface ClaudeStatus {
   pinned?: number;
   /** The account a sign-in in progress is for. */
   linking?: number;
+  /** How to sign the server login's account 1 in again, which Citadel can't do from the page: what to run, and where. */
+  signIn?: { computer: string; shell: string; line: string };
   /** Their API-key overflow account (#2487), never the key. */
   api?: ApiView;
 }
@@ -428,6 +430,7 @@ export class ClaudeLink {
       ...(pick ? { why: pick.why } : {}),
       ...(set?.pinned ? { pinned: set.pinned } : {}),
       ...(login ? { linking: login.n } : {}),
+      ...(host ? { signIn: { computer: hostname(), ...this.signInCommand(uid, 1)! } } : {}),
       ...(api ? { api } : {}),
     };
     if (login && !login.error) return { ...base, state: login.url ? 'waiting for code' : 'starting', ...(login.url ? { url: login.url } : {}) };

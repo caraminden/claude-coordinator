@@ -491,6 +491,20 @@ test('the GPU jobs switch (#1175): off, run-gpu is refused before it reaches the
   relay.fromAgent(box, stopper.session, { message: { jsonrpc: '2.0', id: stopper.message.id, result: {} } });
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(agent.sent.find((m) => m.session === stopper.session && m.message?.method === 'tools/call').message.params, { name: 'stop_job', arguments: { id: '77aa0011' } });
+
+  // And one still waiting for room on the PC (#3014).
+  relay.setLend(box.id, { server: null, workspaces: ['w'] });
+  task(10, 'run-gpu');
+  relay.fromAgent(box, session, { message: { jsonrpc: '2.0', id: 10, result: { content: [{ type: 'text', text: 'run-gpu in w is waiting for room on this computer (job 55ee0022), 50 s so far.' }] } } });
+  const room = agent.sent.length;
+  relay.setLend(box.id, { server: null, workspaces: ['w'], gpu_off: true });
+  const stopped = [];
+  for (const m of agent.sent.slice(room).filter((m) => m.message?.method === 'initialize')) {
+    relay.fromAgent(box, m.session, { message: { jsonrpc: '2.0', id: m.message.id, result: {} } });
+    await new Promise((r) => setImmediate(r));
+    stopped.push(agent.sent.find((x) => x.session === m.session && x.message?.method === 'tools/call')?.message.params.arguments.id);
+  }
+  assert.ok(stopped.includes('55ee0022'), 'the switch stops it');
 });
 
 test("a test box's beats carry who has its screen and who waits (#1422), cut to size, to the Machines page", () => {
@@ -598,6 +612,7 @@ function followed() {
 }
 
 const QUEUED = 'run in w is waiting in line for the screen (job ab12cd34), 50 s so far: desktop CI job for GitHub Actions has the screen; it is next, 1 in line. Nothing has started yet.';
+const ROOM = 'run in w is waiting for room on this computer (job ab12cd34), 200 s so far: Citadel is holding it until this computer has room for it. Nothing has started yet.';
 const RUNNING = 'run in w is still running after 3 s (job ab12cd34). Call job with id "ab12cd34" to wait for it.';
 const ENDED = 'run in w FAILED (exit 2) after 40 s. Job ab12cd34; full log on that computer: C:\\jobs\\ab12cd34.log\n--- last 2 lines ---\nassert failed\nsee above';
 
@@ -622,7 +637,7 @@ test("a minion whose job waits for the test box's screen can end its turn (#1425
   assert.equal(call.params.arguments.wait, 50, 'running: it waits as long as the box allows');
   assert.equal(wakes.length, 1);
   assert.equal(wakes[0].id, minion.id);
-  assert.match(wakes[0].text, /^Your job ab12cd34 on box \(run in w\) has the screen now and is running\./);
+  assert.match(wakes[0].text, /^Your job ab12cd34 on box \(run in w\) has started and is running\./);
   await answer(init.session, RUNNING);
   assert.equal(wakes.length, 1, 'its start is told once');
 
@@ -633,16 +648,41 @@ test("a minion whose job waits for the test box's screen can end its turn (#1425
   assert.deepEqual(store.getSetting('box-watches'), []);
 });
 
+test("a job waiting for room on the PC is followed through the screen's line to its end, as its reply promises (#3014)", async () => {
+  const { relay, wakes, minionCalls, opened, answer } = followed();
+  const reply = minionCalls(5, 'run_task', { workspace: 'w', task: 'run' }, ROOM);
+  assert.match(reply, /Citadel is following job ab12cd34 for you.*you can end your turn now/s);
+  assert.deepEqual(
+    relay.boxWatches().map((w) => [w.job, w.what]),
+    [['ab12cd34', 'run in w']],
+  );
+  const [init] = opened(/^Citadel, following job ab12cd34 for Peek #1$/);
+  await answer(init.session, null);
+  for (const waiting of [ROOM, ROOM, QUEUED]) assert.equal((await answer(init.session, waiting)).params.name, 'job', 'it goes on asking, which keeps the job in line');
+  assert.equal(relay.boxWatches().length, 1);
+  assert.equal(wakes.length, 0);
+  await answer(init.session, RUNNING);
+  assert.match(wakes[0].text, /^Your job ab12cd34 on box \(run in w\) has started and is running\./);
+  await answer(init.session, ENDED);
+  assert.match(wakes[1].text, /^Your job ab12cd34 on box \(run in w\) has ended\./);
+  assert.deepEqual(relay.boxWatches(), []);
+});
+
 test("a minion whose turn is stopped, or that is closed, takes its waiting job out of the screen's line (#1425)", async () => {
-  for (const how of ['stopped', 'closed'] as const) {
+  for (const [how, waiting] of [
+    ['stopped', QUEUED],
+    ['closed', QUEUED],
+    ['stopped', ROOM],
+    ['closed', ROOM],
+  ] as const) {
     const { store, relay, minion, wakes, minionCalls, opened, answer } = followed();
-    minionCalls(5, 'run_task', { workspace: 'w', task: 'run' }, QUEUED);
+    minionCalls(5, 'run_task', { workspace: 'w', task: 'run' }, waiting);
     const [init] = opened(/^Citadel, following/);
     await answer(init.session, null);
     if (how === 'stopped') relay.minionStopped(minion.id);
     else {
       store.updateTicket(minion.id, { status: 'closed' });
-      await answer(init.session, QUEUED);
+      await answer(init.session, waiting);
     }
     const [stopper] = opened(how === 'stopped' ? /^Citadel, for Peek #1 \(its turn was stopped\)$/ : /^Citadel, for Peek #1 \(it was closed\)$/);
     assert.ok(stopper, how);
@@ -722,7 +762,7 @@ test("a job still in line when Citadel's 12 hours of following run out leaves th
       assert.match(wakes[0].text, /^Citadel stopped following your job ab12cd34 on box \(run in w\) after 12 hours\. Call job/);
       assert.equal(stopper.length, 0, 'a running job is left to its own 30 minute limit');
     } else {
-      assert.match(wakes[0].text, /^Your job ab12cd34 on box \(run in w\) waited 12 hours in line for the screen without getting it, so Citadel took it out of the line: nothing was started\. Run run_task again/);
+      assert.match(wakes[0].text, /^Your job ab12cd34 on box \(run in w\) waited 12 hours without starting, so Citadel stopped it: nothing was started\. Run run_task again/);
       assert.equal(stopper.length, 1, 'it leaves the line now');
       next.fromAgent(box, stopper[0].session, { message: { jsonrpc: '2.0', id: stopper[0].message.id, result: {} } });
       for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
@@ -743,7 +783,7 @@ test("a followed job ends on its report's head, not on box words its own output 
   await answer(init.session, null);
   await answer(init.session, `${RUNNING}\n--- latest output ---\nlog: x. Job ab12cd34; full log on that computer: C:\\y`);
   assert.equal(relay.boxWatches().length, 1, 'its output quoting an end is no end');
-  assert.match(wakes[0].text, /has the screen now/);
+  assert.match(wakes[0].text, /has started and is running/);
   await answer(init.session, `${ENDED}\nrun in w is waiting in line for the screen (job ab12cd34), 1 s so far`);
   assert.deepEqual(relay.boxWatches(), [], 'its tail quoting a wait is no wait');
   assert.match(wakes[1].text, /has ended\. Its report/);

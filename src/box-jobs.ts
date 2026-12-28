@@ -18,6 +18,17 @@ export const replyText = (reply: RpcReply): string => String(reply?.result?.cont
 /** A job reply's head, without the output tail, which can quote any of JOB_WORDS. */
 export const replyHead = (text: string): string => text.split('\n--- ')[0];
 
+/** A job not started yet, waiting for room or in the screen's line: its id and "<task> in <workspace>". */
+export function waitingJob(head: string): { job: string; what: string } | null {
+  const job = (JOB_WORDS.room.exec(head) ?? JOB_WORDS.queued.exec(head))?.[1];
+  return job ? { job, what: /^(.+?) is waiting (?:for room|in line)/.exec(head)?.[1]?.slice(0, 200) ?? 'a task' } : null;
+}
+/** The job a reply says is still on the PC, waiting or running. */
+export function unendedJob(reply: RpcReply): string | undefined {
+  const head = replyHead(replyText(reply));
+  return waitingJob(head)?.job ?? JOB_WORDS.running.exec(head)?.[1];
+}
+
 /** A tools/call's name and the arguments read here. */
 export type ToolCall = { name?: string; arguments?: { task?: string; id?: unknown; workspace?: unknown } };
 type BoxJob = { machine: number; job: string; ticket: number; project: number; workspace: string };

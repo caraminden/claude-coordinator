@@ -362,6 +362,17 @@ test("the screen's line serves CI jobs before minion tasks, each kind in arrival
   assert.match((await boxCall('job', { id, wait: 10 })).text, /succeeded/);
 });
 
+test('a screen task that is asked after keeps its place however long it waited for room (#3014)', async () => {
+  let go = 'wait';
+  const roomy = new WorkspaceHost({ configFile: boxFile, jobsDir: join(root, 'long-room-jobs'), linePollMs: 30, roomPollMs: 20, room: async (op: string) => (op === 'ask' ? go : undefined) });
+  const call = (tool: string, args: object) => roomy.call(tool, args, '#121 in Peek Auras', async () => '');
+  const id = jobId((await call('run_task', { workspace: 'peek', task: 'shell', wait: 0 })).text);
+  roomy.jobs.get(id).seen = Date.now() - 4 * 60_000;
+  const asked = call('job', { id, wait: 10 }); // as Citadel's follow does
+  go = 'start';
+  assert.match((await asked).text, /shell in peek succeeded/);
+});
+
 test("the screen's line drops waiters that died or went quiet, and keeps a fresh one it can't read yet", () => {
   const old = (Date.now() - 2 * 60_000) / 1000;
   const live = ciWaiter(process.ppid, 3);

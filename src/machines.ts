@@ -32,7 +32,7 @@ import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
-import { BoxJobs, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall } from './box-jobs.ts';
+import { BoxJobs, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall, unendedJob, waitingJob } from './box-jobs.ts';
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import { noFolder } from './folder-asks.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
@@ -358,9 +358,9 @@ const WATCH_RUNNING_WAIT_S = 50;
 /** No answer this long: the session is closed and another opened. */
 const WATCH_ASK_MS = 90_000;
 const WATCH_RETRY_MS = 15_000;
-/** Past the line's worst case (CI's 40 minute take and 30 minute holds) and a 30 minute run: Citadel stops and says so, taking a job still in line out of it. */
+/** Past the line's worst case (CI's 40 minute take and 30 minute holds) and a 30 minute run: Citadel stops and says so, taking a job not started yet off the PC. */
 const WATCH_MAX_MS = 12 * 60 * 60_000;
-const { queued: QUEUED_JOB, running: RUNNING_JOB, ended: ENDED_JOB, gone: NO_JOB } = JOB_WORDS;
+const { running: RUNNING_JOB, ended: ENDED_JOB, gone: NO_JOB } = JOB_WORDS;
 const watchKey = (w: Pick<BoxWatch, 'machine' | 'job'>) => `${w.machine}:${w.job}`;
 
 function cleanWatches(v: unknown): BoxWatch[] {
@@ -1358,7 +1358,7 @@ export class MachineRelay {
     return [...this.watches.values()].map(({ done: _, cancel: __, ...w }) => w);
   }
 
-  /** A person stopped this minion's turn: Citadel stops following its jobs, and one still waiting for the screen leaves the line. */
+  /** A person stopped this minion's turn: Citadel stops following its jobs, and one still waiting to start is stopped. */
   minionStopped(ticketId: number): number {
     const mine = [...this.watches.values()].filter((w) => w.ticket === ticketId);
     for (const w of mine) this.unwatch(w, 'stopped');
@@ -1380,14 +1380,14 @@ export class MachineRelay {
     this.store.setSetting(BOX_WATCHES, this.boxWatches());
   }
 
-  /** Stop following a job. A minion stopped or closed takes a job still waiting for the screen out of the line, as its turn ending did before. */
+  /** Stop following a job. A minion stopped or closed takes a job still waiting for room or the screen with it, as its turn ending did before. */
   private unwatch(w: LiveWatch, why: 'seen' | 'told' | 'stopped' | 'closed' | 'unlent' | 'capped') {
     if (w.done) return;
     w.done = true;
     if (this.watches.get(watchKey(w)) === w) this.watches.delete(watchKey(w));
     this.saveWatches();
     w.cancel?.();
-    const because = { stopped: 'its turn was stopped', closed: 'it was closed', unlent: 'the box is no longer lent to its scheme', capped: `it waited ${WATCH_MAX_MS / 3_600_000} hours in line` } as Record<string, string>;
+    const because = { stopped: 'its turn was stopped', closed: 'it was closed', unlent: 'the box is no longer lent to its scheme', capped: `it waited ${WATCH_MAX_MS / 3_600_000} hours to start` } as Record<string, string>;
     if (because[why] && !w.started) this.stopJob(w.machine, w.job, `Citadel, for ${this.minionName(w.ticket)} (${because[why]})`);
   }
 
@@ -1421,18 +1421,18 @@ export class MachineRelay {
     }
     if (!this.store.roleTicked(w.machine, 'tools', t.project_id)) {
       this.unwatch(w, 'unlent');
-      this.tell(w, `Citadel stopped following your job ${w.job} on ${this.machineName(w.machine)} (${w.what}): that computer is no longer lent to this scheme${w.started ? '' : ', so the job left the line'}.`);
+      this.tell(w, `Citadel stopped following your job ${w.job} on ${this.machineName(w.machine)} (${w.what}): that computer is no longer lent to this scheme${w.started ? '' : ', so the job was stopped before it started'}.`);
       return true;
     }
     if (Date.now() - w.since > WATCH_MAX_MS) {
-      // Still in line at the cap: it leaves now and says so, rather than wait on unfollowed and leave later unseen.
+      // Still waiting at the cap: it is stopped now and says so, rather than wait on unfollowed and leave later unseen.
       this.unwatch(w, 'capped');
       const hours = WATCH_MAX_MS / 3_600_000;
       this.tell(
         w,
         w.started
           ? `Citadel stopped following your job ${w.job} on ${this.machineName(w.machine)} (${w.what}) after ${hours} hours. Call job with id "${w.job}" there to see where it is.`
-          : `Your job ${w.job} on ${this.machineName(w.machine)} (${w.what}) waited ${hours} hours in line for the screen without getting it, so Citadel took it out of the line: nothing was started. Run run_task again if you still need it.`,
+          : `Your job ${w.job} on ${this.machineName(w.machine)} (${w.what}) waited ${hours} hours without starting, so Citadel stopped it: nothing was started. Run run_task again if you still need it.`,
       );
       return true;
     }
@@ -1460,17 +1460,17 @@ export class MachineRelay {
       const text = replyText(reply);
       if (reply?.error) throw new Error(text || JSON.stringify(reply.error));
       const head = replyHead(text);
-      if (QUEUED_JOB.exec(head)?.[1] === w.job) continue;
+      if (waitingJob(head)?.job === w.job) continue;
       if (RUNNING_JOB.exec(head)?.[1] === w.job) {
         if (!w.started) {
           w.started = true;
           this.saveWatches();
-          this.tell(w, `Your job ${w.job} on ${box} (${w.what}) has the screen now and is running. Citadel messages you again when it ends, with its exit code and last lines. While it runs you can take a screenshot, or stop it with stop_job (id "${w.job}"); if you're only waiting for its result, end your turn.`);
+          this.tell(w, `Your job ${w.job} on ${box} (${w.what}) has started and is running. Citadel messages you again when it ends, with its exit code and last lines. While it runs you can take a screenshot, or stop it with stop_job (id "${w.job}"); if you're only waiting for its result, end your turn.`);
         }
         continue;
       }
       // Told before the watch is dropped: a restart between the two repeats the message rather than losing it.
-      if (ENDED_JOB.exec(head)?.[1] === w.job) this.tell(w, `Your job ${w.job} on ${box} (${w.what}) ${w.started ? 'has ended' : 'got the screen and has ended'}. Its report:\n${asData(box, text)}`);
+      if (ENDED_JOB.exec(head)?.[1] === w.job) this.tell(w, `Your job ${w.job} on ${box} (${w.what}) ${w.started ? 'has ended' : 'started and has ended'}. Its report:\n${asData(box, text)}`);
       else if (NO_JOB.test(head)) this.tell(w, `Your job ${w.job} on ${box} (${w.what}) is gone: the box's agent restarted and forgot it, so whether it ${w.started ? 'finished' : 'ran'} is unknown (its log, if any, stays on that computer). Run it again if you still need it.`);
       else this.tell(w, `Citadel stopped following your job ${w.job} on ${box} (${w.what}): the box answered\n${asData(box, text)}`);
       this.unwatch(w, 'told');
@@ -1478,17 +1478,16 @@ export class MachineRelay {
     return [];
   }
 
-  /** A minion heard of a job (#1425): one waiting for the screen gets a watch, and the reply says so; one it saw start or end needs no message for that. */
+  /** A minion heard of a job (#1425): one waiting for room or the screen gets a watch, and the reply says so; one it saw start or end needs no message for that. */
   private heardJob(s: Session, reply: RpcReply): RpcReply {
     if (s.ticketId === null || !this.wake || reply?.error) return reply;
     const text = replyHead(replyText(reply));
-    const queued = QUEUED_JOB.exec(text)?.[1];
-    if (queued) {
-      const what = /^(.+?) is waiting in line for the screen/.exec(text)?.[1]?.slice(0, 200) ?? 'a task';
-      const had = this.watches.get(watchKey({ machine: s.machineId, job: queued }));
+    const waiting = waitingJob(text);
+    if (waiting) {
+      const had = this.watches.get(watchKey({ machine: s.machineId, job: waiting.job }));
       if (had) return reply; // already followed: said once, in the reply that queued it
-      if (!this.watch({ machine: s.machineId, job: queued, ticket: s.ticketId, what, since: Date.now() })) return reply;
-      const note = `\n\nCitadel is following job ${queued} for you, which keeps its place in line: you can end your turn now. A message comes to this chat when it gets the screen and again when it ends, with its exit code and last lines. Calling job yourself still works too.`;
+      if (!this.watch({ machine: s.machineId, ...waiting, ticket: s.ticketId, since: Date.now() })) return reply;
+      const note = `\n\nCitadel is following job ${waiting.job} for you, which keeps its place: you can end your turn now. A message comes to this chat when it starts and again when it ends, with its exit code and last lines. Calling job yourself still works too.`;
       const content = [...reply!.result!.content!];
       content[0] = { ...content[0], text: `${content[0].text}${note}` };
       return { ...reply, result: { ...reply!.result, content } };
@@ -1589,9 +1588,8 @@ export class MachineRelay {
     }
     const reply = body.message as RpcReply;
     if (s.gpuAsks?.delete(reply?.id)) {
-      // The agent's report of a job that outlasted the call's wait: "... still running after 50 s (job 1a2b3c4d).",
-      // or one still waiting in the screen's line (#1422): "... is waiting in line for the screen (job 1a2b3c4d)".
-      const job = /(?:still running after \d+ s|waiting in line for the screen) \(job ([0-9a-f]+)\)/.exec(String(reply?.result?.content?.[0]?.text ?? ''))?.[1];
+      // A job that outlasted the call's wait: still running, or waiting for room or in the screen's line (#1422).
+      const job = unendedJob(reply);
       if (job) {
         const jobs = this.gpuJobs.get(s.machineId) ?? new Set();
         this.gpuJobs.set(s.machineId, jobs.add(job));

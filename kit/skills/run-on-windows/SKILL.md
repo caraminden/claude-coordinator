@@ -49,9 +49,10 @@ Citadel's `tools/win-test-box/README.md`. The loop below is the same through eit
    the screen, a `run`, `run-gpu` or other screen task takes a place in the box's one line, which
    CI desktop jobs share. It comes back "waiting in line for the screen (job …)", naming who has
    the screen and how many are ahead. It starts by itself when its turn comes, and its 30 minutes
-   count from then. Citadel follows a queued job for you, which keeps its place: end your turn,
-   and a message comes to your chat when it gets the screen and again when it ends, with its exit
-   code and last lines. Calling `job` yourself still works if you'd rather keep your turn. If your
+   count from then. Citadel follows a job waiting in line, or for room on the PC ("waiting
+   for room on this computer", builds too), for you, which keeps its place: end your turn, and a
+   message comes to your chat when it starts and again when it ends, with its exit code and last
+   lines. Calling `job` yourself still works if you'd rather keep your turn. If your
    turn is stopped or you're closed while it waits, it leaves the line. `stop_job` leaves it too.
 6. **To see the app:**
    - `run_task {task: "run", args: ["cargo run --release"], wait: 5}`. It comes back still running,

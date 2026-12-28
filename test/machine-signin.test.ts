@@ -344,9 +344,9 @@ test('over the real server: its owner alone starts it, sees the link and pastes 
     // Minion turns switched off midway: it ends there too.
     ok(await srv.call(at, { account: 1 }));
     await until('the link', async () => (await view()).signin?.step === 'link');
-    ok(await srv.call(`/api/machines/${machine.id}`, { worker: false }, 'PATCH'));
+    ok(await srv.call(`/api/machines/${machine.id}/roles`, { role: 'turns', on: false }, 'PATCH'));
     await gone(pod);
-    ok(await srv.call(`/api/machines/${machine.id}`, { worker: true }, 'PATCH'));
+    ok(await srv.call(`/api/machines/${machine.id}/roles`, { role: 'turns', on: true }, 'PATCH'));
     assert.equal((await view()).signin, null);
 
     agent.stop();

@@ -64,7 +64,7 @@ review you aren't sending to Opus (a high-risk change, a build's final review), 
 In such a repo the Risk line in 5 and the hand-off's `risk_reason` also say `Reviews: <n>`, the reports that came
 back (1 for an Opus review; a re-read is counted apart, 3), so ships can be counted later.
 
-**Critics run before any `hand_off_land`.** A diff that matches a critic's `when:` (any `public/` file: `ui-screenshots`, even a timing-only change the shots can't show) is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
+**Critics run before any `hand_off_land`.** Run each critic in your scheme's review set whose `when:` matches the diff; none matches, none is needed. Names and globs are each scheme's own (Citadel's `ui-screenshots` takes any `public/` file, even a timing-only change the shots can't show; another may call its UI critic `ui`, or have none). A diff that matches a critic not on trial is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
 
 The review always comes before the hand-off; nothing ships first and is reviewed after.
 

@@ -320,7 +320,7 @@ export const HAND_OFF_LAND = () => ({
   // Always loaded (ALWAYS_LOAD, #1275), so every word here is in every minion's prompt: the how-to lives in the self-review skill.
   description:
     // Its other rules are in its refusals (uncommitted work, a conflict, a missing go) and its result (#1575).
-    'Ship: the server runs tools/land.sh in your worktree (a public/ diff needs the ui-screenshots critic run first, self-review 3; "Not done:" takes its card\'s link).',
+    'Ship: the server runs tools/land.sh in your worktree (run each review-set critic whose when: matches first, self-review 3; "Not done:" takes its card\'s link).',
   inputSchema: {
     type: 'object',
     properties: {

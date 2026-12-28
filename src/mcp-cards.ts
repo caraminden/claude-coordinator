@@ -47,7 +47,7 @@ export const ASK_QUESTION = () => ({
                   why_not: { type: 'string', maxLength: 200, description: 'Required unless recommended: the reason why not' },
                   start: {
                     type: 'object',
-                    description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?, machines? (["windows"])}.',
+                    description: 'Starts: {handoff, title, type, model?, effort?, start_after?, build?, after?, when?, machines? (["windows"])}. model: a full id (claude-opus-5-6; "opus" is refused). after: another option on this card (label or handoff); start_after: an existing minion\'s number.',
                   },
                 },
                 required: ['label'],

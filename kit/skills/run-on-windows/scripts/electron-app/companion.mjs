@@ -134,6 +134,7 @@ async function connect() {
   for (let i = 0; i < 60 && !page; i++) (page = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'page')) ?? (await sleep(500));
   const s = (await send('Target.attachToTarget', { targetId: page.targetId, flatten: true })).sessionId;
   await send('Runtime.enable', {}, s);
+  await send('Page.enable', {}, s); // without it, addScriptToEvaluateOnNewDocument does nothing
   const ev = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, s)).result.value;
   return {
     ev,
@@ -155,7 +156,7 @@ const input = (cmd) => new Promise((r) => (asked.push(r), mouse.stdin.write(`${c
 /** The tray icon and what is round it, saved; its place, or null. */
 async function icon(name) {
   const at = await input('tray ^Citadel');
-  if (!/^\d/.test(at)) return null;
+  if (!/^\d/.test(at)) return (console.log('tray buttons:', await input('tray-list')), null);
   const [x, y, w, h] = at.split(' ').map(Number);
   if (name) await input(`shot ${path.join(shots, `${name}.png`)} ${x - 40} ${y - 8} ${w + 80} ${h + 16}`);
   return { x: Math.round(x + w / 2), y: Math.round(y + h / 2) };
@@ -179,7 +180,20 @@ const pick = async (re) => {
 const CARD = `document.querySelector('#this-pc [role=status]')?.textContent`;
 const runEntries = () => ps(`(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').PSObject.Properties | Where-Object { "$($_.Value)" -like '*${path.basename(dir)}*' } | ForEach-Object { $_.Name + '=' + $_.Value }`);
 
+/** One part; a failure in it leaves the rest to run. */
+async function part(what, run) {
+  try {
+    await run();
+  } catch (e) {
+    check(false, `${what}: ${e.message}`);
+    console.log('seen', await c?.ev(`location.href + ' ' + (document.getElementById('this-pc') ?? document.body).innerText.slice(0, 300)`).catch((x) => String(x)));
+    await input(`shot ${path.join(shots, `failed-${what}.png`)}`);
+    await input('menu-close');
+  }
+}
+
 let c;
+let items = '';
 try {
   launch();
   c = await connect();
@@ -230,118 +244,135 @@ try {
   check(/\d+%/.test(await c.ev(`document.getElementById('this-pc-numbers').innerText`)), 'the card shows real CPU and memory');
   await c.shot('1-card');
 
-  // Every dot, as the page can ask for them.
-  for (const tone of ['ok', 'paused', 'needs', 'trouble']) {
-    await c.ev(`window.citadelDesktop.trayState({ tone: '${tone}', word: 'Rig ${tone}', line: '', pause: null })`);
-    await sleep(700);
-    check(!!(await icon(`2-dot-${tone}`)), `the tray icon shows for ${tone}`);
-  }
-  await c.ev(`window.citadelDesktop.trayState({ tone: 'ok', word: 'Connected', line: 'Ready for work', pause: 'pause' })`);
-  await sleep(500);
-  let items = await menu('3-menu');
-  console.log('menu:', items);
-  check(/Connected \| Ready for work.*Pause this PC.*For 1 hour.*Until 8 AM.*Until I resume.*Open Citadel.*Quit \(this PC stays connected\)/.test(items), 'the menu: state, pause choices, Open Citadel, Quit');
-
-  // Pause from the menu goes through the page to the server.
-  console.log('picked:', await pick('For 1 hour'));
-  await c.until('the card to say paused', `/^Paused until/.test(${CARD})`);
-  check(true, `the menu's pause reached the card: ${await c.ev(CARD)}`);
-  await c.shot('4-paused');
-  items = await menu('5-menu-paused');
-  check(/Paused until.*Resume now/.test(items), 'the menu then offers Resume now');
-  await pick('Resume now');
-  await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
-  check(true, 'Resume now in the menu resumes it');
-
-  // The card's own buttons do the same.
-  await c.ev(`[...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === 'Until 8 AM').click()`);
-  await c.until('the card to say paused', `/^Paused until .*8:00 AM/.test(${CARD})`);
-  check(true, `the card's own button pauses too: ${await c.ev(CARD)}`);
-  await c.ev(`[...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === 'Resume now').click()`);
-  await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
-
-  // Citadel drops out under an open page: it stays up and the tray says why; with Tailscale signed out, the built-in page comes.
-  await c.ev(`window.rigSame = true`);
-  cut(true);
-  const lost = async (re) => {
-    for (const t0 = Date.now(); Date.now() - t0 < 70_000; await sleep(4000)) {
-      const got = await menu();
-      if (re.test(got)) return got;
-      await input('menu-close');
+  await part('dots', async () => {
+    // Every dot, as the page can ask for them.
+    for (const tone of ['ok', 'paused', 'needs', 'trouble']) {
+      await c.ev(`window.citadelDesktop.trayState({ tone: '${tone}', word: 'Rig ${tone}', line: '', pause: null })`);
+      await sleep(700);
+      check(!!(await icon(`2-dot-${tone}`)), `the tray icon shows for ${tone}`);
     }
-    return '';
-  };
-  items = await lost(/Can’t reach Citadel \| Citadel isn’t answering/);
-  check(!!items && (await c.ev(`window.rigSame === true`)), 'dropped out under an open page: the tray says why, and the page stays');
-  await input('menu-close');
-  say('NeedsLogin');
-  await c.until('the built-in page by itself', `document.getElementById('why')?.textContent === 'Tailscale is signed out on this PC'`, 60000);
-  check(true, 'Tailscale signed out under an open page: the built-in page comes by itself');
-  items = await menu('6-menu-signed-out');
-  check(/Tailscale is signed out.*Open Tailscale/.test(items), 'the tray offers Open Tailscale');
-  await input('menu-close');
+    await c.ev(`window.citadelDesktop.trayState({ tone: 'ok', word: 'Connected', line: 'Ready for work', pause: 'pause' })`);
+    await sleep(500);
+    items = await menu('3-menu');
+    console.log('menu:', items);
+    check(/Connected \| Ready for work.*Pause this PC.*For 1 hour.*Until 8 AM.*Until I resume.*Open Citadel.*Quit \(this PC stays connected\)/.test(items), 'the menu: state, pause choices, Open Citadel, Quit');
+  });
+
+  await part('tray pause', async () => {
+    // Pause from the menu goes through the page to the server.
+    console.log('picked:', await pick('For 1 hour'));
+    await c.until('the card to say paused', `/^Paused until/.test(${CARD})`);
+    check(true, `the menu's pause reached the card: ${await c.ev(CARD)}`);
+    await c.shot('4-paused');
+    items = await menu('5-menu-paused');
+    check(/Paused until.*Resume now/.test(items), 'the menu then offers Resume now');
+    await pick('Resume now');
+    await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
+    check(true, 'Resume now in the menu resumes it');
+  });
+
+  await part('card pause', async () => {
+    // The card's own buttons do the same.
+    await c.ev(`[...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === 'Until 8 AM').click()`);
+    await c.until('the card to say paused', `/^Paused until .*8:00 AM/.test(${CARD})`);
+    check(true, `the card's own button pauses too: ${await c.ev(CARD)}`);
+    await c.ev(`[...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === 'Resume now').click()`);
+    await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
+  });
+
+  await part('drop-out', async () => {
+    // Citadel drops out under an open page: it stays up and the tray says why; with Tailscale signed out, the built-in page comes.
+    await c.ev(`window.rigSame = true`);
+    cut(true);
+    const lost = async (re) => {
+      for (const t0 = Date.now(); Date.now() - t0 < 70_000; await sleep(4000)) {
+        const got = await menu();
+        if (re.test(got)) return got;
+        await input('menu-close');
+      }
+      return '';
+    };
+    items = await lost(/Can’t reach Citadel \| Citadel isn’t answering/);
+    check(!!items && (await c.ev(`window.rigSame === true`)), 'dropped out under an open page: the tray says why, and the page stays');
+    await input('menu-close');
+    say('NeedsLogin');
+    await c.until('the built-in page by itself', `document.getElementById('why')?.textContent === 'Tailscale is signed out on this PC'`, 60000);
+    check(true, 'Tailscale signed out under an open page: the built-in page comes by itself');
+    items = await menu('6-menu-signed-out');
+    check(/Tailscale is signed out.*Open Tailscale/.test(items), 'the tray offers Open Tailscale');
+    await input('menu-close');
+    say('Running');
+    cut(false);
+    await c.until('Citadel again', `location.origin === ${JSON.stringify(origin)} && !!${CARD}`, 40000);
+    check(true, 'and it comes back by itself');
+  });
+
   say('Running');
   cut(false);
-  await c.until('Citadel again', `location.origin === ${JSON.stringify(origin)} && !!${CARD}`, 40000);
-  check(true, 'and it comes back by itself');
+  await part('built-in page', async () => {
+    // A load that finds nothing: the built-in page, each reason, and back by itself.
+    cut(true);
+    await c.send('Page.reload', {});
+    const WHY = `document.getElementById('why')?.textContent`;
+    await c.until('the built-in page', `location.protocol === 'file:' && ${WHY} === 'Citadel isn’t answering'`, 40000);
+    check(true, 'Citadel not answering: the built-in page says so');
+    await c.shot('7-citadel');
+    items = await menu('7-menu-citadel');
+    check(/Can’t reach Citadel \| Citadel isn’t answering/.test(items), `the tray says so too (${items.slice(0, 60)})`);
+    await input('menu-close');
+    for (const [state, want] of [
+      ['NeedsLogin', 'Tailscale is signed out on this PC'],
+      ['Stopped', 'Tailscale is off on this PC'],
+    ]) {
+      say(state);
+      await c.until(want, `${WHY} === ${JSON.stringify(want)}`);
+      check(true, `${state}: ${want}`);
+      await c.shot(`8-${state}`);
+    }
+    await c.ev(`document.getElementById('tail').click()`);
+    for (let i = 0; i < 20 && !existsSync(path.join(tail, 'opened')); i++) await sleep(250);
+    check(existsSync(path.join(tail, 'opened')), 'Open Tailscale opens it');
+    check((await c.ev(`window.citadelDesktop.thisPc()`)) === null, 'the built-in page can’t ask for the PC’s details');
+    say('Running');
+    cut(false);
+    await c.until('Citadel again', `location.origin === ${JSON.stringify(origin)} && !!${CARD}`, 40000);
+    check(true, 'it comes back by itself, to the page it was on');
+  });
 
-  // A load that finds nothing: the built-in page, each reason, and back by itself.
-  cut(true);
-  await c.send('Page.reload', {});
-  const WHY = `document.getElementById('why')?.textContent`;
-  await c.until('the built-in page', `location.protocol === 'file:' && ${WHY} === 'Citadel isn’t answering'`, 40000);
-  check(true, 'Citadel not answering: the built-in page says so');
-  await c.shot('7-citadel');
-  items = await menu('7-menu-citadel');
-  check(/Can’t reach Citadel \| Citadel isn’t answering/.test(items), `the tray says so too (${items.slice(0, 60)})`);
-  await input('menu-close');
-  for (const [state, want] of [
-    ['NeedsLogin', 'Tailscale is signed out on this PC'],
-    ['Stopped', 'Tailscale is off on this PC'],
-  ]) {
-    say(state);
-    await c.until(want, `${WHY} === ${JSON.stringify(want)}`);
-    check(true, `${state}: ${want}`);
-    await c.shot(`8-${state}`);
-  }
-  await c.ev(`document.getElementById('tail').click()`);
-  for (let i = 0; i < 20 && !existsSync(path.join(tail, 'opened')); i++) await sleep(250);
-  check(existsSync(path.join(tail, 'opened')), 'Open Tailscale opens it');
-  check((await c.ev(`window.citadelDesktop.thisPc()`)) === null, 'the built-in page can’t ask for the PC’s details');
   say('Running');
   cut(false);
-  await c.until('Citadel again', `location.origin === ${JSON.stringify(origin)} && !!${CARD}`, 40000);
-  check(true, 'it comes back by itself, to the page it was on');
-
-  // Start with Windows: the real switch, the Run entry, and what that entry starts.
-  check(!runEntries(), 'Start with Windows is off at first');
-  check(await c.ev(`!document.getElementById('this-pc-start').checked`), 'its tickbox is unticked');
-  await c.ev(`document.getElementById('this-pc-start').click()`);
-  await sleep(1500);
-  const entry = runEntries();
-  console.log('run entry:', entry);
-  check(entry.toLowerCase().includes(launcher.toLowerCase()) && /--tray-restart/.test(entry), 'ticked: Windows starts the launcher, hidden');
-  await c.ev(`location.reload()`);
-  await sleep(1500);
-  await c.until('the tickbox still ticked', `document.getElementById('this-pc-start')?.checked`);
-  check(true, 'still ticked after a reload');
-  await c.shot('9-start-on');
-  c.close();
-  await stop();
-  launch('--tray-restart');
-  c = await connect();
-  await c.until('the page', `!!document.body`);
-  await sleep(3000);
-  check(!showing(), 'started that way, no window shows');
-  check(!!(await icon()), 'and its tray icon is there');
-  await c.until('the bridge', `!!window.citadelDesktop?.startWithWindows`);
-  await c.ev(`window.citadelDesktop.startWithWindows(false)`);
-  await sleep(1000);
-  check(!runEntries(), 'switched off: the Run entry is gone');
-  items = await menu();
-  await pick('^Quit');
-  for (let i = 0; i < 20 && mine().length; i++) await sleep(500);
-  check(!mine().length, 'Quit in the menu ends the app and its launcher');
+  await part('start with Windows', async () => {
+    await c.until('Citadel again', `!!${CARD}`, 40000);
+    // Start with Windows: the real switch, the Run entry, and what that entry starts.
+    check(!runEntries(), 'Start with Windows is off at first');
+    check(await c.ev(`!document.getElementById('this-pc-start').checked`), 'its tickbox is unticked');
+    await c.ev(`document.getElementById('this-pc-start').click()`);
+    await sleep(1500);
+    const entry = runEntries();
+    console.log('run entry:', entry);
+    check(entry.toLowerCase().includes(launcher.toLowerCase()) && /--tray-restart/.test(entry), 'ticked: Windows starts the launcher, hidden');
+    await c.ev(`location.reload()`);
+    await sleep(1500);
+    await c.until('the tickbox still ticked', `document.getElementById('this-pc-start')?.checked`);
+    check(true, 'still ticked after a reload');
+    await c.shot('9-start-on');
+    c.close();
+    await stop();
+    launch('--tray-restart');
+    c = await connect();
+    await c.until('the page', `!!document.body`);
+    await sleep(3000);
+    check(!showing(), 'started that way, no window shows');
+    check(!!(await icon()), 'and its tray icon is there');
+    await c.until('the bridge', `!!window.citadelDesktop?.startWithWindows`);
+    await c.ev(`window.citadelDesktop.startWithWindows(false)`);
+    await sleep(1000);
+    check(!runEntries(), 'switched off: the Run entry is gone');
+    items = await menu();
+    await pick('^Quit');
+    for (let i = 0; i < 20 && mine().length; i++) await sleep(500);
+    check(!mine().length, 'Quit in the menu ends the app and its launcher');
+  });
 } catch (e) {
   console.log(`FAIL ${e.message}`);
   failed++;

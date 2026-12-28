@@ -1,5 +1,6 @@
 // Artifacts and files: the shelf, the browser, and viewers for artifacts and linked or shared files.
 import { ago, api, baseName, fileExt, fileKind, fileUrl, fileHref, formatSize, h, icon, isCoordinator, isLocalPath, joinPath, loadPanelState, me, savePanelState, sharedHref, sharedUrl, shortPath, taskmasterName, threadHref, threadLabel, view } from './base.js';
+import { watchKeyboard } from './keyboard-watch.js';
 import { followChat, markdownDoc, reloadWhenIdle, routeSeq, scrollToBottom, sending, setSending } from './core.js';
 import { attachBridge, openWithBridge } from './bridge-host.js';
 import { attachImage, loadDraft, saveDraft, sendableImage } from './composer.js';
@@ -356,7 +357,7 @@ function openViewer(ticket, file, inPlace) {
     document.body.append(dialog);
     dialog.showModal();
     viewer = /** @type {Viewer} */ (/** @type {unknown} */ ({ dialog, stage, bar, chat, placeholder, inPlace, scrollY })); // its ticket and file follow at once, below
-    viewer.stopKeyboard = watchKeyboard(dialog);
+    viewer.stopKeyboard = fullPageWhileTyping(dialog);
     // Keep the clicked embed in sight in the narrower chat, unless you were following the end.
     const link = [...chat.querySelectorAll('#log a[href]')].reverse().find((a) => a.getAttribute('href') === location.hash);
     // A card's picture keeps the card in sight, so its pick shows beside the picture.
@@ -494,39 +495,19 @@ export function closeViewer() {
  * the keyboard closes. Only a class and a height change, so nothing else moves.
  */
 /** @param {HTMLDialogElement} dialog */
-function watchKeyboard(dialog) {
+function fullPageWhileTyping(dialog) {
   const vv = window.visualViewport;
-  if (!vv) return () => {};
-  let tallest = Math.max(vv.height, innerHeight);
-  const stop = () => {
-    vv.removeEventListener('resize', update);
-    vv.removeEventListener('scroll', update);
-    removeEventListener('focusin', update);
-    removeEventListener('blur', onBlur, true);
-    screen.orientation?.removeEventListener('change', onTurn);
-  };
-  const update = () => {
+  // closeViewer stops it: left on screen.orientation, the listener would keep every closed viewer (#1760).
+  const stop = watchKeyboard((open) => {
     if (!dialog.isConnected) return stop();
-    tallest = Math.max(tallest, vv.height, innerHeight);
-    const typing = document.activeElement?.classList.contains('artifact-frame') && matchMedia('(max-width: 800px)').matches && vv.height < tallest - 120;
-    dialog.classList.toggle('kb-page', !!typing);
+    const typing = open && !!document.activeElement?.classList.contains('artifact-frame');
+    dialog.classList.toggle('kb-page', typing);
     // Chrome on Android shrinks only the visual viewport: size and place the dialog to it.
-    dialog.style.height = typing ? `${vv.height}px` : '';
-    dialog.style.top = typing ? `${vv.offsetTop}px` : '';
+    dialog.style.height = typing ? `${vv?.height}px` : '';
+    dialog.style.top = typing ? `${vv?.offsetTop}px` : '';
     dialog.style.bottom = typing ? 'auto' : '';
-  };
-  const onBlur = () => setTimeout(update);
-  // A rotated phone has a new tallest height.
-  const onTurn = () => {
-    tallest = 0;
-    update();
-  };
-  screen.orientation?.addEventListener('change', onTurn);
-  vv.addEventListener('resize', update);
-  vv.addEventListener('scroll', update);
-  addEventListener('focusin', update);
-  addEventListener('blur', onBlur, true);
-  return stop; // closeViewer calls it: left on screen.orientation, the listener would keep every closed viewer (#1760)
+  });
+  return stop;
 }
 
 /** × or Esc: back to the chat, as the browser's back button would when it was opened from there. */

@@ -124,13 +124,14 @@ test('opening and closing the file viewer leaves nothing behind', { skip }, asyn
     await page.send('Runtime.releaseObjectGroup', { objectGroup: 'turns' });
     return listeners.filter((l: any) => l.type === 'change').length;
   };
-  assert.equal(await turns(), 0, `${ROUNDS * 5} closed viewers left their watch on the phone turning`);
+  // One listens always: the chat's own keyboard watch (keyboard-watch.js, #3029).
+  assert.equal(await turns(), 1, `${ROUNDS * 5} closed viewers left their watch on the phone turning`);
   await page.eval(`location.hash = '#/f/${ticketId}/' + encodeURIComponent('last.txt')`);
   await waitFor(page, 'the viewer', `!!document.querySelector('dialog.viewer[open]')`);
-  assert.equal(await turns(), 1, 'an open viewer watches for the phone turning');
+  assert.equal(await turns(), 2, 'an open viewer watches for the phone turning');
   await page.eval(`location.hash = '#/p/${projectId}'`);
   await waitFor(page, 'the viewer to close', `!document.querySelector('dialog.viewer')`);
-  assert.equal(await turns(), 0, 'a closed viewer stops watching');
+  assert.equal(await turns(), 1, 'a closed viewer stops watching');
 });
 
 test('closed bridge frames are let go', { skip }, async () => {

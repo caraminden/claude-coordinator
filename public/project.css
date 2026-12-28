@@ -490,7 +490,7 @@ dialog.viewer .composer :is(.picker, .plugin-picker, .settings-picker) { display
   /* The page is already open, so its card's reminder strip (Open the page, #821) has nothing to add: the page gets the room (#831). */
   dialog.viewer #chat-waiting { display: none; }
   dialog.viewer .ticket-head { margin-bottom: 0.5rem; }
-  /* The keyboard is up for a field in the page: the page takes the screen, the chat comes back with the keyboard's close (watchKeyboard). */
+  /* The keyboard is up for a field in the page: the page takes the screen, the chat comes back with the keyboard's close (artifacts.js fullPageWhileTyping). */
   dialog.viewer.kb-page { grid-template-rows: minmax(0, 1fr); }
   dialog.viewer.kb-page > .chat { display: none; }
 }

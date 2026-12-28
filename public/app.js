@@ -6,6 +6,7 @@ import { renderSidebar } from './sidebar.js';
 import { initDrawers } from './drawers.js';
 import { mountDialogs } from './ui/dialog.js';
 import { wcoHint } from './wco-hint.js';
+import { hideComposerForCardFields } from './keyboard-watch.js';
 import './context-menu.js'; // Citadel's right-click menu (#1663)
 
 /** @import { Account } from './types.js' */
@@ -21,6 +22,7 @@ new ResizeObserver(() => {
   const r = topbar.getBoundingClientRect();
   document.documentElement.style.setProperty('--topbar-h', `${r.width > r.height ? r.height : 0}px`);
 }).observe(topbar);
+hideComposerForCardFields();
 // A click on a dialog's backdrop closes it (the kit's cui-dialog).
 mountDialogs();
 // Phones: edge swipes pull out the overview (left) and threads (right) panels as drawers. Views redraw

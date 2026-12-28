@@ -70,7 +70,7 @@ export function signInFlow(m, s, which, redraw) {
   const id = `machine-signin-code-${m.id}`;
   const code = h('input', { id, value: link.code, placeholder: 'Paste the code here', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', required: true, maxlength: 2000 });
   code.addEventListener('input', () => (link.code = code.value));
-  const form = h('form', { class: 'worker-login-code' }, code, h('button', { type: 'submit', class: 'small' }, 'Finish signing in'));
+  const form = h('form', { class: 'worker-login-code' }, code, h('div', { class: 'worker-login-acts' }, h('button', { type: 'submit', class: 'small' }, 'Finish signing in'), cancel));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const typed = code.value.trim();
@@ -80,5 +80,5 @@ export function signInFlow(m, s, which, redraw) {
       () => {},
     );
   });
-  return row(h('p', {}, '1. ', h('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer' }, "Open Anthropic's sign-in"), ' and sign in with ', ...which, '.'), h('label', { for: id }, '2. Paste the code it shows you:'), form, h('div', { class: 'worker-login-acts' }, cancel));
+  return row(h('p', {}, '1. ', h('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer' }, "Open Anthropic's sign-in"), ' and sign in with ', ...which, '.'), h('label', { for: id }, '2. Paste the code it shows you:'), form);
 }

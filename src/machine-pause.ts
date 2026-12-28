@@ -4,11 +4,15 @@
 // until 8 AM) keeps it in a setting of its own, so one from before has none and stays until resumed. Pure apart from the store it is given.
 import type { Store } from './db.ts';
 import { isRole, type Role } from './machine-roles.ts';
-import { pauseEnd, pauseWords, type PauseFor } from './owner-busy.ts';
+import { pauseEnd, pauseWords } from './owner-busy.ts';
+import { pacificDay, pacificDayStart } from './pacific.ts';
 
 const PAUSED = 'machines-paused';
 /** When a timed pause ends (ms), by machine id; a pause until resumed has no row. */
 const ENDS = 'machines-pause-ends';
+/** How long a whole computer is paused: an hour, until the next 8 AM Pacific, or until resumed. */
+export const PC_PAUSES = ['hour', 'morning', 'resumed'] as const;
+export type PcPauseFor = (typeof PC_PAUSES)[number];
 type Kept = Record<string, Role[]>;
 type Settings = Pick<Store, 'getSetting' | 'setSetting' | 'deleteSetting'>;
 
@@ -35,8 +39,15 @@ function setEnd(store: Settings, machineId: number, until: number | null) {
   else store.deleteSetting(ENDS);
 }
 
-/** Set when a machine's pause ends, from now: an hour, 8 AM tomorrow, or only when resumed. */
-export const endPauseIn = (store: Settings, machineId: number, kind: PauseFor, now = Date.now()) => setEnd(store, machineId, pauseEnd(kind, now));
+/** When a pause pressed at `now` ends. Before 8 AM, 'morning' is today's: at 1 AM it means seven hours, not tomorrow's (owner-busy.ts 'tomorrow'). */
+export function pcPauseEnd(kind: PcPauseFor, now: number): number | null {
+  if (kind !== 'morning') return pauseEnd(kind, now);
+  const today = pauseEnd('tomorrow', pacificDayStart(pacificDay(now))! - 1)!;
+  return today > now ? today : pauseEnd('tomorrow', now);
+}
+
+/** Set when a machine's pause ends, from now. */
+export const endPauseIn = (store: Settings, machineId: number, kind: PcPauseFor, now = Date.now()) => setEnd(store, machineId, pcPauseEnd(kind, now));
 
 /** When a machine's pause ends, with its words ("until 9:42 PM PST"); null when it isn't paused. */
 export function pausedUntil(store: Pick<Store, 'getSetting'>, machineId: number, now = Date.now()): { until: number | null; words: string } | null {

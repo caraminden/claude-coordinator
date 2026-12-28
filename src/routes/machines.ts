@@ -17,7 +17,7 @@ import { readHeavyA, testCounts } from '../waits.ts';
 import { ciJobReadRoutes, ciNumbersRoute, ciUploadRoute } from './ci-store.ts';
 import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend, forgetKept, isVm } from '../machines.ts';
 import { forgetNotices } from '../machine-notices.ts';
-import { mannersKey, PAUSE_FOR, type PauseFor } from '../owner-busy.ts';
+import { mannersKey } from '../owner-busy.ts';
 import { machineOff } from '../machine-fit.ts';
 import { POOLED_WINDOWS } from '../machine-pick.ts';
 import { askedMachine, folderNeeded, schemeFolder } from '../folder-asks.ts';
@@ -26,7 +26,7 @@ import type { Machine, Project, Ticket } from '../db.ts';
 import type { Session } from '../auth.ts';
 import { hostReach, startedLine } from '../host-reach.ts';
 import { cleanCaps, isRole, ROLE_NAMES, ROLES, type Role, type RoleRow, roleCannot } from '../machine-roles.ts';
-import { endPauseIn, pausedRoles, pausesOver, setPaused, unpause } from '../machine-pause.ts';
+import { endPauseIn, PC_PAUSES, pausedRoles, pausesOver, setPaused, unpause, type PcPauseFor } from '../machine-pause.ts';
 import { KIT_FILE } from '../front.ts';
 import { HttpError, json, publicOrigin, ownWrites, readJson, str, type App, type Ctx, type Route } from '../http.ts';
 import { uploadsDir } from './files.ts';
@@ -193,13 +193,14 @@ export async function patchRoles(app: Ctx['app'], session: Ctx['session'], machi
  * Pause all on a machine's row (spec section 7, "drains, one click back"): each role that's on goes off through
  * patchRoles, as its own switch would, and the setting keeps which, for the click back. Resume switches those on again;
  * one that can't come back (Minion turns by someone other than its owner) stays off and its words come back. `for` (#3035)
- * says when it ends by itself (owner-busy.ts PAUSE_FOR; left out: until resumed), and on a paused machine changes that.
+ * says when it ends by itself (machine-pause.ts PC_PAUSES; left out: until resumed), and on a paused machine changes that.
  */
-export async function pauseMachine(app: Ctx['app'], session: Ctx['session'], machine: Machine, body: Record<string, unknown>) {
+export async function pauseMachine(app: Ctx['app'], session: Ctx['session'], machine: Machine, body: Record<string, unknown>, byItself = false) {
   if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
   if (typeof body.pause !== 'boolean') throw new HttpError(400, 'pause must be true or false');
-  if (body.for !== undefined && !PAUSE_FOR.includes(body.for as PauseFor)) throw new HttpError(400, 'for must be "hour", "tomorrow" or "resumed"');
+  if (body.for !== undefined && !PC_PAUSES.includes(body.for as PcPauseFor)) throw new HttpError(400, 'for must be "hour", "morning" or "resumed"');
   const errors: string[] = [];
+  const stuck: Role[] = [];
   if (body.pause) {
     const on: Role[] = app.store
       .machineRoles(machine.id)
@@ -207,9 +208,11 @@ export async function pauseMachine(app: Ctx['app'], session: Ctx['session'], mac
       .map((r) => r.role);
     const already = pausedRoles(app.store, machine.id);
     if (!on.length && !(already && body.for)) throw new HttpError(409, `Nothing is switched on on ${machine.name}`);
+    // The end switches Minion turns back on, which only the owner may do (patchRoles): nobody else gives their pause one.
+    if (already && body.for && body.for !== 'resumed' && machine.owner_id !== session.uid) throw new HttpError(403, `Only its owner can change when ${machine.name}'s pause ends`);
     // Kept first, so a role that is switched off by now is one the click back brings back.
     setPaused(app.store, machine.id, [...(already ?? []), ...on]);
-    endPauseIn(app.store, machine.id, (body.for as PauseFor | undefined) ?? 'resumed');
+    endPauseIn(app.store, machine.id, (body.for as PcPauseFor | undefined) ?? 'resumed');
     for (const role of on) await patchRoles(app, session, machine, { role, on: false });
   } else {
     for (const role of pausedRoles(app.store, machine.id) ?? []) {
@@ -217,9 +220,12 @@ export async function pauseMachine(app: Ctx['app'], session: Ctx['session'], mac
         await patchRoles(app, session, machine, { role, on: true });
       } catch (err) {
         errors.push(`${ROLE_NAMES[role]}: ${(err as Error).message}`);
+        stuck.push(role);
       }
     }
-    setPaused(app.store, machine.id, []);
+    setPaused(app.store, machine.id, []); // its end goes with it
+    // A pause that ended by itself had nobody to tell: what couldn't come back stays paused, and Resume says why.
+    if (byItself) setPaused(app.store, machine.id, stuck);
   }
   await ownWrites();
   app.broadcast({ type: 'machines', machines: app.machines.list() });
@@ -284,7 +290,7 @@ export async function endTimedPauses(app: Ctx['app'], now = Date.now()) {
       continue;
     }
     try {
-      const { errors } = await pauseMachine(app, { uid: machine.owner_id ?? undefined, name: 'Citadel', admin: true, exp: Infinity }, machine, { pause: false });
+      const { errors } = await pauseMachine(app, { uid: machine.owner_id ?? undefined, name: 'Citadel', admin: true, exp: Infinity }, machine, { pause: false }, true);
       console.log(`Machines: ${machine.name}'s pause ended by itself${errors.length ? `; stayed off: ${errors.join('; ')}` : ''}`);
     } catch (err) {
       console.error(`Machines: ${machine.name}'s pause didn't end:`, err);
@@ -1184,7 +1190,7 @@ export const machineRoutes: Route[] = [
     handler: managed(async ({ req, res, app, machine, session }) => json(res, 200, await patchRoles(app, session, machine, await readJson(req)))),
   },
   {
-    // Pause all (Build 7 M3): { pause: true } switches every role that's on off, draining; { pause: false } puts them back. for: "hour" | "tomorrow" | "resumed" (#3035).
+    // Pause all (Build 7 M3): { pause: true } switches every role that's on off, draining; { pause: false } puts them back. for: "hour" | "morning" | "resumed" (#3035).
     method: 'POST',
     path: '/api/machines/:machine/pause',
     ...people,

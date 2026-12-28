@@ -317,7 +317,7 @@ function renderMachineList() {
   const label = (/** @type {string} */ text) => h('h4', { class: 'this-pc-label' }, text);
   const list = mine.length || here ? rows : [emptyMachines()];
   el.replaceChildren(...(here ? [label('This computer'), here.card, ...its, ...(rows.length ? [label('Your other computers')] : [])] : []), ...list, lentRows(all, live, renderMachineList) ?? '', theirs);
-  document.querySelector('.machines-bar .machine-connect-toggle')?.toggleAttribute('hidden', !mine.length);
+  document.querySelector('.machines-bar .machine-connect-toggle')?.toggleAttribute('hidden', !mine.length && here?.id == null); // the empty list, or the card with no row, has the button
   const count = document.getElementById('machine-count');
   if (count) count.textContent = mine.length ? `${mine.filter((m) => health(m, live).up).length} of ${mine.length} ready` : '';
   const back = at && document.getElementById(at.id);

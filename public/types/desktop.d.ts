@@ -20,7 +20,7 @@ export interface CitadelDesktop {
   /** What the tray's dot and menu show. */
   trayState?(state: TrayState): void;
   /** The tray's pause and Resume (null), handed to the page. */
-  onTrayPause?(cb: (kind: 'hour' | 'tomorrow' | 'resumed' | null) => void): void;
+  onTrayPause?(cb: (kind: 'hour' | 'morning' | 'resumed' | null) => void): void;
 }
 
 export interface ThisPc {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { pausedRoles, pausedUntil } from '../src/machine-pause.ts';
+import { pausedRoles, pausedUntil, pcPauseEnd } from '../src/machine-pause.ts';
 import { OwnerBusy } from '../src/owner-busy.ts';
 import { dropMachine, endTimedPauses, patchRoles, pauseMachine } from '../src/routes/machines.ts';
 import { containerArgs, workerConfig } from '../public/machine-worker.mjs';
@@ -108,8 +108,11 @@ test("a paused PC's end can be changed, a pause with no end never ends by itself
   assert.deepEqual(pausedUntil(s, m.id), { until: null, words: 'until resumed' });
   await endTimedPauses(app, Date.now() + 10 * 86_400_000);
   assert.deepEqual(on(), []);
-  await pauseMachine(app, as(josh), m, { pause: true, for: 'tomorrow' });
+  await pauseMachine(app, as(josh), m, { pause: true, for: 'morning' });
   assert.match(pausedUntil(s, m.id)!.words, /8:00 AM/);
+  // Somebody else who manages it can't put an end on its owner's pause: the end switches Minion turns back on.
+  const other = { ...as(josh), uid: josh.id + 1000, admin: true };
+  await assert.rejects(pauseMachine(app, other, m, { pause: true, for: 'hour' }), /Only its owner/);
   assert.deepEqual(pausedRoles(s, m.id), was);
   await pauseMachine(app, as(josh), m, { pause: false });
   await pauseMachine(app, as(josh), m, { pause: true });
@@ -339,4 +342,23 @@ test('demand: a queued GPU job or build asks for its role; it blocks only while 
   const fake = (gpu: boolean) => ({ store: { machineJobs: () => jobs, machineRoles: () => roles }, gpuFound: () => gpu });
   assert.deepEqual(MachineRelay.prototype.demand.call(fake(false) as never, { id: 1 } as never), { asked: ['gpu', 'builds'], blocks: ['gpu'] });
   assert.deepEqual(MachineRelay.prototype.demand.call(fake(true) as never, { id: 1 } as never), { asked: ['gpu', 'builds'], blocks: [] });
+});
+
+test("'Until 8 AM' is the next 8 AM: today's in the small hours, tomorrow's after it", () => {
+  const at = (h: number, min = 0) => Date.UTC(2026, 11, 29, h + 8, min); // Dec 29, Pacific
+  assert.equal(pcPauseEnd('morning', at(1)), at(8));
+  assert.equal(pcPauseEnd('morning', at(8)), at(32));
+  assert.equal(pcPauseEnd('morning', at(23, 30)), at(32));
+  assert.equal(pcPauseEnd('hour', at(1)), at(2));
+});
+
+test("a role that can't come back when a timed pause ends stays paused, so Resume still offers it and says why", async () => {
+  const { s, app, as, m, josh } = setup();
+  await pauseMachine(app, as(josh), m, { pause: true, for: 'hour' });
+  const [first, ...rest] = pausedRoles(s, m.id)!;
+  const fails = Object.assign(Object.create(s), { setMachineRole: (id: number, role: string, x: object) => (role === first ? assert.fail('gone from this PC') : s.setMachineRole(id, role as never, x as never)) });
+  await endTimedPauses({ ...app, store: fails }, Date.now() + 7_200_000);
+  assert.deepEqual(pausedRoles(s, m.id), [first]);
+  assert.equal(pausedUntil(s, m.id)!.until, null);
+  assert.ok(rest.every((r) => s.machineRoles(m.id).find((x) => x.role === r)?.on));
 });

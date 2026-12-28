@@ -237,14 +237,46 @@ try {
   await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
   check(true, 'Resume now in the menu resumes it');
 
-  // Citadel goes away: the built-in page, each reason, and back by itself.
+  // The card's own buttons do the same.
+  await c.ev(`[...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === 'Until 8 AM').click()`);
+  await c.until('the card to say paused', `/^Paused until .*8:00 AM/.test(${CARD})`);
+  check(true, `the card's own button pauses too: ${await c.ev(CARD)}`);
+  await c.ev(`[...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === 'Resume now').click()`);
+  await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
+
+  // Citadel drops out under an open page: it stays up and the tray says why; with Tailscale signed out, the built-in page comes.
+  await c.ev(`window.rigSame = true`);
+  cut(true);
+  const lost = async (re) => {
+    for (const t0 = Date.now(); Date.now() - t0 < 70_000; await sleep(4000)) {
+      const got = await menu();
+      if (re.test(got)) return got;
+      await input('menu-close');
+    }
+    return '';
+  };
+  items = await lost(/Can’t reach Citadel \| Citadel isn’t answering/);
+  check(!!items && (await c.ev(`window.rigSame === true`)), 'dropped out under an open page: the tray says why, and the page stays');
+  await input('menu-close');
+  say('NeedsLogin');
+  await c.until('the built-in page by itself', `document.getElementById('why')?.textContent === 'Tailscale is signed out on this PC'`, 60000);
+  check(true, 'Tailscale signed out under an open page: the built-in page comes by itself');
+  items = await menu('6-menu-signed-out');
+  check(/Tailscale is signed out.*Open Tailscale/.test(items), 'the tray offers Open Tailscale');
+  await input('menu-close');
+  say('Running');
+  cut(false);
+  await c.until('Citadel again', `location.origin === ${JSON.stringify(origin)} && !!${CARD}`, 40000);
+  check(true, 'and it comes back by itself');
+
+  // A load that finds nothing: the built-in page, each reason, and back by itself.
   cut(true);
   await c.send('Page.reload', {});
   const WHY = `document.getElementById('why')?.textContent`;
   await c.until('the built-in page', `location.protocol === 'file:' && ${WHY} === 'Citadel isn’t answering'`, 40000);
   check(true, 'Citadel not answering: the built-in page says so');
-  await c.shot('6-citadel');
-  items = await menu('7-menu-offline');
+  await c.shot('7-citadel');
+  items = await menu('7-menu-citadel');
   check(/Can’t reach Citadel \| Citadel isn’t answering/.test(items), `the tray says so too (${items.slice(0, 60)})`);
   await input('menu-close');
   for (const [state, want] of [

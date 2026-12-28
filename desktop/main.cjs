@@ -125,13 +125,13 @@ function open(url = START.href) {
     });
   });
   wc.on('did-fail-load', (_e, code, _why, url, main) => { if (main && failed(code)) goOffline(url); });
-  wc.on('did-navigate', (_e, url, status) => {
+  wc.on('did-navigate', (_e, url) => {
     if (url === OFFLINE) return;
     pageState = null;
     drawTray();
-    if (gone(status)) goOffline(url);
-    // The page's own copy (its service worker's) opens with no server behind it, and then sits empty: look for the server too.
-    else reaches().then((ok) => { if (!ok && win?.webContents.getURL().split('#')[0] === url.split('#')[0]) goOffline(url); });
+    // Asked of the server, not taken from the page: one page may answer 502 for itself (a preview that didn't start), and the
+    // page's own copy (its service worker's) opens with no server behind it and then sits empty.
+    reaches().then((ok) => { if (!ok && win?.webContents.getURL().split('#')[0] === url.split('#')[0]) goOffline(url); });
   });
   wc.on('will-navigate', (e) => {
     const r = route(e.url, START, ALIASES);
@@ -241,13 +241,14 @@ function dotted(tone) {
 
 function drawTray() {
   if (!tray) return;
-  const state = offline ? { tone: 'trouble', word: 'Can’t reach Citadel', line: OFFLINE_WORDS[offline.why] ?? '', pause: null } : pageState;
+  const lost = offline ?? away;
+  const state = lost ? { tone: 'trouble', word: 'Can’t reach Citadel', line: OFFLINE_WORDS[lost.why] ?? '', pause: null, tailscale: TAILSCALE_OFF.has(lost.why) } : pageState;
   // An open menu closes when it is set again, so only on a change.
-  if (JSON.stringify([state]) === trayShows) return;
-  trayShows = JSON.stringify([state]);
+  if (JSON.stringify([state, linked]) === trayShows) return;
+  trayShows = JSON.stringify([state, linked]);
   tray.setImage(dotted(state?.tone ?? 'none'));
   tray.setToolTip(state && state.tone !== 'none' ? `Citadel: ${state.word}` : 'Citadel');
-  tray.setContextMenu(Menu.buildFromTemplate(menuOf(state, { pause: (kind) => win?.webContents.send('citadel:tray-pause', kind), open: show, quit: () => app.quit() })));
+  tray.setContextMenu(Menu.buildFromTemplate(menuOf(state, { pause: (kind) => win?.webContents.send('citadel:tray-pause', kind), open: show, quit: () => app.quit(), tailscale: openTailscale }, linked)));
 }
 
 // ---------- when Citadel can't load (#3035) ----------
@@ -256,6 +257,24 @@ const OFFLINE = pathToFileURL(join(__dirname, 'offline.html')).href;
 const OFFLINE_WORDS = { internet: 'No internet', 'signed-out': 'Tailscale is signed out', stopped: 'Tailscale is off', missing: 'Tailscale isn’t installed', citadel: 'Citadel isn’t answering' };
 /** While the built-in page shows: { url: what to load again, why: reach.cjs's word, or null until known }. */
 let offline = null;
+/** While a page that had loaded can't reach Citadel: { why }. It stays up (a restart or a blip mends itself, and someone may be reading). */
+let away = null;
+/** What the person has to mend in Tailscale itself: a page left up for these would wait for ever, so the built-in one takes over. */
+const TAILSCALE_OFF = new Set(['signed-out', 'stopped']);
+const openTailscale = () => spawn(tailscaleApp(), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+
+/** Look every 15 s whether the page still has its server; two misses running count. */
+async function watchReach() {
+  for (let misses = 0; ; ) {
+    await new Promise((r) => setTimeout(r, 15_000));
+    if (offline || !win || (await reaches())) misses = 0;
+    else misses++;
+    const why = misses >= 2 ? await whyNot().catch(() => null) : null;
+    away = misses >= 2 && !offline ? { why } : null;
+    if (away && win && TAILSCALE_OFF.has(why)) goOffline(win.webContents.getURL());
+    drawTray();
+  }
+}
 
 /** Whether Citadel's server answers: any answer but a proxy's "nothing there". */
 async function reaches() {
@@ -265,10 +284,14 @@ async function reaches() {
 /** Show the built-in page, and look every 5 s (hidden in the tray too) until Citadel answers; then load what was wanted. */
 async function goOffline(url) {
   if (offline || !win) return;
-  const mine = (offline = { url: fromHere(url) ? url : START.href, why: null });
+  const mine = (offline = { url: fromHere(url) ? url : START.href, why: away?.why ?? null });
+  away = null;
   drawTray();
   win.loadURL(OFFLINE).catch(() => {});
   while (win && offline === mine) {
+    // Before the first look too: a page that fails while the server answers is tried again at this pace, not at once for ever.
+    await new Promise((r) => setTimeout(r, 2000));
+    if (!win || offline !== mine) break;
     if (await reaches()) {
       offline = null;
       drawTray();
@@ -277,7 +300,7 @@ async function goOffline(url) {
     }
     mine.why = await whyNot().catch(() => null);
     drawTray();
-    await new Promise((r) => setTimeout(r, 5000));
+    await new Promise((r) => setTimeout(r, 3000));
   }
   if (offline === mine) offline = null;
 }
@@ -325,7 +348,15 @@ ipcMain.handle('citadel:login-saved', (e) => (fromCitadel(e.senderFrame, START) 
 ipcMain.handle('citadel:login-save', (e, login, password) => fromCitadel(e.senderFrame, START) && saved().save(login, password));
 ipcMain.handle('citadel:login-forget', (e) => fromCitadel(e.senderFrame, START) && saved().forget());
 // This PC (#3035): only Citadel's own top page asks, and only these; the built-in page has its own two.
-const readPc = thisPc();
+const pcReader = thisPc();
+/** Whether this PC has a connection, which stays up when the app quits. */
+let linked = false;
+async function readPc() {
+  const pc = await pcReader();
+  linked = pc.names.length > 0;
+  drawTray();
+  return pc;
+}
 /** Its start with Windows: the launcher, so updates run, told to keep the window in the tray (kit/desktop-launcher's TrayRestart). */
 const startsWith = () => ({ path: launcherOf(process.execPath, existsSync), args: ['--tray-restart'] });
 const startsNow = () => (startsWith().path ? app.getLoginItemSettings(startsWith()).executableWillLaunchAtLogin : null);
@@ -341,8 +372,8 @@ ipcMain.on('citadel:tray-state', (e, state) => {
 });
 const fromOffline = (e) => fromOwnPage(e.senderFrame, OFFLINE);
 ipcMain.handle('citadel:why-offline', (e) => (fromOffline(e) ? (offline?.why ?? null) : null));
-ipcMain.on('citadel:open-tailscale', (e) => { if (fromOffline(e)) spawn(tailscaleApp(), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); });
+ipcMain.on('citadel:open-tailscale', (e) => { if (fromOffline(e)) openTailscale(); });
 app.on('second-instance', show);
 app.on('before-quit', () => { remember(); quitting = true; });
 // The second copy only hands over (second-instance above): it quits before making a window or a tray icon.
-if (first) app.whenReady().then(() => { open(); makeTray(); shortcuts(); watchQuit(); });
+if (first) app.whenReady().then(() => { open(); makeTray(); shortcuts(); watchQuit(); readPc(); watchReach(); });

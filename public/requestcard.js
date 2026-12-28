@@ -89,7 +89,7 @@ export function requestCard(ticketId, card, projectId) {
   const picker = /** @type {HTMLInputElement} */ (h('input', { type: 'file', multiple: true, hidden: true }));
   let declining = false;
 
-  /** One click's move: drawn at once, sent behind, put back with a toast and Retry on a refusal. @param {string} action @param {Partial<RequestCard>} shows @param {() => Promise<object>} body @param {string} label */
+  /** One click's move: drawn at once, sent behind, put back with a toast and Retry on a refusal. @param {string} action @param {() => Partial<RequestCard>} shows @param {() => Promise<object>} body @param {string} label */
   const act = (action, shows, body, label) => {
     let was = c;
     let wasDeclining = false;
@@ -101,11 +101,11 @@ export function requestCard(ticketId, card, projectId) {
         wasDeclining = declining;
         declining = false;
         was = c;
-        draw((mine = { ...c, ...shows, endedBy: me, how: 'citadel', endedAt: Date.now() }));
+        draw((mine = { ...c, ...shows(), endedBy: me, how: 'citadel', endedAt: Date.now() }));
       },
       send: async () => api(`api/tickets/${ticketId}/requests/${c.id}/${action}`, { method: 'POST', body: await body() }),
       undo: () => {
-        declining ||= wasDeclining;
+        declining ||= wasDeclining && !!reason.value; // Back meanwhile emptied it: stay closed
         draw(c === mine ? was : c); // else it moved on meanwhile, and that stands
       },
       label,
@@ -118,7 +118,12 @@ export function requestCard(ticketId, card, projectId) {
   const upload = (list) => {
     if (!list.length || c.status !== 'open') return;
     const names = list.map((f) => `inbox/${c.app}/…/${f.name}`);
-    act('upload', { status: 'answered', files: names, progress: null }, async () => ({ files: await encoded(list) }), `answer ${c.appTitle}'s request with ${count(list.length, 'file')}`);
+    act(
+      'upload',
+      () => ({ status: 'answered', files: names, progress: null }),
+      async () => ({ files: await encoded(list) }),
+      `answer ${c.appTitle}'s request with ${count(list.length, 'file')}`,
+    );
   };
   picker.addEventListener('change', () => {
     upload([...(picker.files ?? [])]);
@@ -140,9 +145,15 @@ export function requestCard(ticketId, card, projectId) {
   // The reason box is made once per card, so a redraw keeps the words in it.
   const reason = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: 1, enterkeyhint: 'send', maxlength: 200, placeholder: 'Why not? The minion reads this', 'aria-label': "Why you can't do it" }));
   const sendNo = () => {
-    const why = reason.value.trim();
+    let why = reason.value.trim();
     if (!why) return reason.focus();
-    act('decline', { status: 'declined', note: why, progress: null }, async () => ({ reason: why }), `decline ${c.appTitle}'s request`);
+    // The toast's Retry sends the words as they are by then: a refusal opens the box again to edit.
+    act(
+      'decline',
+      () => ({ status: 'declined', note: (why = reason.value.trim() || why), progress: null }),
+      async () => ({ reason: why }),
+      `decline ${c.appTitle}'s request`,
+    );
   };
   const decline = () => {
     declining = true;
@@ -187,7 +198,13 @@ export function requestCard(ticketId, card, projectId) {
         {
           type: 'button',
           class: 'small secondary',
-          onclick: () => act('cancel', { status: 'cancelled', progress: null }, async () => ({}), `cancel ${c.appTitle}'s request`),
+          onclick: () =>
+            act(
+              'cancel',
+              () => ({ status: 'cancelled', progress: null }),
+              async () => ({}),
+              `cancel ${c.appTitle}'s request`,
+            ),
         },
         'Cancel request',
       ),

@@ -125,6 +125,10 @@ test('a refused Send on a request card opens the reason box again with its words
   await page.eval(`held[0](500, { error: 'No.' })`);
   await toasted(page);
   assert.equal(await page.eval(`box()?.value`), 'half a reason');
+  await page.eval(`box().value = 'the whole reason'`);
+  await page.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Retry').click()`);
+  await waitFor(page, 'the retry sent', 'held.length === 2');
+  assert.deepEqual(JSON.parse(await page.eval(`held[1].body`)), { reason: 'the whole reason' }, 'Retry sends the words as edited');
 });
 
 test('a refused Send after a progress update still opens the reason box again, and keeps the progress', { skip }, async () => {
@@ -135,6 +139,18 @@ test('a refused Send after a progress update still opens the reason box again, a
   await page.eval(`held[0](500, { error: 'No.' })`);
   await toasted(page);
   assert.deepEqual(await page.eval(`[box()?.value, card.innerText.includes('Take 2 of 5')]`), ['half a reason', true]);
+});
+
+test('a refused Send leaves the reason box closed when Back was pressed meanwhile', { skip }, async () => {
+  const page = await halfTyped('r6');
+  await page.eval(`press(/^send$/i)`);
+  await waitFor(page, 'the reason sent', 'held.length === 1');
+  await page.eval(`view.cards.get('r6').settle(rq)`);
+  await page.eval(`press(/can't do it/i)`);
+  await page.eval(`press(/^back$/i)`);
+  await page.eval(`held[0](500, { error: 'No.' })`);
+  await toasted(page);
+  assert.equal(await page.eval(`!!box()`), false);
 });
 
 test('Enter twice sends a file comment once, and words typed while it sends are kept', { skip }, async () => {

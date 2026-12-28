@@ -796,7 +796,7 @@ test("a followed job ends on its report's head, not on box words its own output 
   await next.answer(watch.session, QUEUED);
   const [stopper] = next.opened(/^Citadel, for Peek #1 \(the box is no longer lent to its scheme\)$/);
   assert.deepEqual((await next.answer(stopper.session, null)).params, { name: 'stop_job', arguments: { id: 'ab12cd34' } });
-  assert.match(next.wakes[0].text, /no longer lent to this scheme, so the job left the line/);
+  assert.match(next.wakes[0].text, /no longer lent to this scheme, so the job was stopped before it started/);
   assert.equal(next.relay.minionStopped(next.minion.id), 0, 'nothing left to stop');
 });
 

@@ -344,7 +344,7 @@ interface Session {
 }
 
 /**
- * A test-box job waiting in line for the screen that Citadel follows for its minion (#1425), so the minion can end
+ * A test-box job waiting for room or in line for the screen that Citadel follows for its minion (#1425), so the minion can end
  * its turn: Citadel calls job for it, which keeps its place in the line, and messages the minion's chat when it gets
  * the screen and when it ends. Kept in a setting, so a restart carries on following it.
  */

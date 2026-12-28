@@ -52,22 +52,21 @@ function connectScript({ get, changed, start = powershell, home = os.homedir(), 
       // Once it has ended, a child it left holding its output says nothing to the next run.
       const end = () => { clearTimeout(timer); p.stdout.destroy(); p.stderr.destroy(); p.removeAllListeners('close'); done(); };
       const timer = setTimeout(() => { p.kill(); fail('It took more than 10 minutes, so it was stopped.'); end(); }, limitMs);
-      let rest = '';
       const line = (l) => {
         const step = stepOf(l);
         said = [...said, step ? step.text : l].slice(-200);
         if (step && run.state === 'running') set({ steps: [...run.steps.filter((s) => s.key !== step.key), step] });
       };
-      const read = (d) => {
-        const lines = (rest + d).split(/\r?\n/);
-        rest = lines.pop();
+      // Each stream's own unfinished line, so words on one never run into a step on the other.
+      const rest = ['', ''];
+      [p.stdout, p.stderr].forEach((s, i) => s.setEncoding('utf8').on('data', (d) => {
+        const lines = (rest[i] + d).split(/\r?\n/);
+        rest[i] = lines.pop();
         lines.forEach(line);
-      };
-      p.stdout.setEncoding('utf8').on('data', read);
-      p.stderr.setEncoding('utf8').on('data', read);
+      }));
       p.on('error', () => { fail('Windows PowerShell didn’t start on this PC.'); end(); });
       p.on('close', () => {
-        if (rest) line(rest);
+        rest.filter(Boolean).forEach(line);
         const last = run.steps.at(-1);
         if (last?.key === 'done' && last.state === 'ok') set({ state: 'done', at: Date.now() });
         else fail(last?.state === 'fail' ? last.text : 'It stopped part way without saying why.');

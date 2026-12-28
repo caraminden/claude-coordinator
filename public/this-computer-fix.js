@@ -48,6 +48,10 @@ export function fixSteps(run) {
 
 /** @type {string | null} */
 let log = null;
+/** Nothing to fix any more: the next time starts with it closed. */
+export const closeLog = () => {
+  log = null;
+};
 
 /** Start it, from the card or the tray. @param {{ name: string }} m @param {ThisPc} pc */
 export function fixPc(m, pc) {
@@ -55,11 +59,9 @@ export function fixPc(m, pc) {
   if (!name || pc.fix?.state === 'running') return;
   log = null;
   // Shown at once; the app's own word replaces it.
-  pc.fix = { name, state: 'running', steps: [], why: '', at: 0 };
-  const failed = () => {
-    if (pc.fix?.state === 'running') pc.fix = { name, state: 'failed', steps: [], why: 'The app didn’t start it. Try again.', at: Date.now() };
-  };
-  return bridge?.fixPc?.(name).then((ok) => ok || failed(), failed);
+  const run = (pc.fix = /** @type {FixRun} */ ({ name, state: 'running', steps: [], why: '', at: 0 }));
+  const failed = () => Object.assign(run, { state: 'failed', why: 'The app didn’t start it. Try again.', at: Date.now() });
+  return bridge?.fixPc?.(name).then((ok) => void (ok || failed()), failed);
 }
 
 /** The buttons for 'offer' and 'failed', and the log under them. @param {{ name: string }} m @param {ThisPc} pc @param {boolean} failed @param {() => void} go @param {() => void} redraw */

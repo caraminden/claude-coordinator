@@ -27,6 +27,13 @@ async function run(out: string[], o: { get?: () => Promise<Response>; limitMs?: 
 }
 const step = (key: string, state: string, text = key) => `CITADEL-STEP ${JSON.stringify({ key, state, text })}`;
 
+test('words on the error stream never run into a step', async () => {
+  const js = `process.stdin.resume().on('end', () => { process.stderr.write('curl: (22) no newline'); setTimeout(() => console.log(${JSON.stringify(step('done', 'ok'))}), 200) })`;
+  const fixer = connectScript({ get: answer(SCRIPT), changed: () => {}, start: () => spawn(process.execPath, ['-e', js]), home });
+  await fixer.run('box', 'https://citadel.example/api/connection/box/fix');
+  assert.equal(fixer.now().state, 'done');
+});
+
 test('each step is said as it comes, and it is done only when the script says so', async () => {
   const { seen, end } = await run([step('fresh', 'running'), 'curl noise', step('fresh', 'ok'), step('agent', 'ok'), step('done', 'ok')]);
   assert.equal(end.state, 'done');

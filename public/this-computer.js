@@ -6,7 +6,7 @@ import { account, ago, api, h, icon, me } from './base.js';
 import { away, health } from './machine-health.js';
 import { meter } from './look.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
-import { fixActs, fixPc, fixState, fixSteps } from './this-computer-fix.js';
+import { closeLog, fixActs, fixPc, fixState, fixSteps } from './this-computer-fix.js';
 import { toast } from './ui/status.js';
 
 /** @import { MachineRow } from './types.js' */
@@ -55,7 +55,7 @@ export function standing(m, live, pc) {
     const pause = can && m.paused?.length ? 'resume' : null;
     if (mend === 'failed') return { tone: 'trouble', word: 'Fix it didn’t work', line, why: pc.fix?.why, mend, fix: true, pause };
     const word = away(m) ? 'Not connected' : 'Partly connected';
-    if (mend === 'offer') return { tone: 'trouble', word, line, why: 'It tries to start again every 5 minutes, and that hasn’t worked. Fix it closes what’s stuck and installs a fresh copy.', mend, fix: true, pause };
+    if (mend === 'offer') return { tone: 'trouble', word, line, why: 'This PC’s connection tries to start again every 5 minutes, and that hasn’t worked. Fix it closes what’s stuck and installs a fresh copy.', mend, fix: true, pause };
     return { tone: 'trouble', word, line, why: `The connection in the background isn’t reaching Citadel. It tries again by itself every 5 minutes.${mend ? ' If that doesn’t work, you can fix it here.' : ''}`, row: true, pause };
   }
   const pause = can && m.roles?.some((r) => r.on) ? 'pause' : null;
@@ -92,7 +92,9 @@ export function thisComputerRows(machines, live) {
 }
 
 async function readPc() {
-  now.pc = (await bridge?.thisPc?.().catch(() => null)) ?? now.pc;
+  const pc = await bridge?.thisPc?.().catch(() => null);
+  // Until the app has a run of its own, the one just asked for here stands (started, or refused).
+  if (pc) now.pc = { ...pc, fix: pc.fix ?? now.pc?.fix };
 }
 
 /** Read everything the tray needs, on whatever page the app is. */
@@ -244,7 +246,7 @@ export function thisComputerCard(machines, live, on) {
   const s = standing(m, now.live, now.pc);
   if (!document.getElementById('this-pc') || shown !== (m?.id ?? 0)) tick((shown = m?.id ?? 0));
   word = s.word + s.why;
-  const mend = m && (s.mend === 'offer' || s.mend === 'failed') ? fixActs(m, now.pc, s.mend === 'failed', fix, on.redraw) : null;
+  const mend = m && (s.mend === 'offer' || s.mend === 'failed') ? fixActs(m, now.pc, s.mend === 'failed', fix, on.redraw) : closeLog();
   const work = m && !away(m) ? doing(m) : null;
   const card = h(
     'section',
@@ -263,7 +265,7 @@ export function thisComputerCard(machines, live, on) {
       { class: 'this-pc-acts' },
       !m ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
       ...(mend?.buttons ?? []),
-      m && s.row ? h('button', { type: 'button', onclick: () => on.open(m) }, away(m) ? 'Open its settings' : 'See what it needs') : null,
+      m && s.row ? h('button', { type: 'button', class: away(m) ? 'secondary' : null, onclick: () => on.open(m) }, away(m) ? 'Open its settings' : 'See what it needs') : null,
       m && s.pause === 'resume' ? h('button', { type: 'button', onclick: () => pausePc(m, null, on.redraw) }, 'Resume now') : null,
     ),
     mend?.log ?? null,

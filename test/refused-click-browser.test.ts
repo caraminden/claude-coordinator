@@ -77,6 +77,19 @@ test('a request that ended keeps saying so when the click that raced it is refus
   assert.equal(now, ended);
 });
 
+test("Can't do it on a request card puts the cursor in its reason box", { skip }, async () => {
+  const page = await open(`#/t/${ticketId}`);
+  await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);
+  await page.eval(`(async () => {
+    const { requestCard } = await import('/c/requestcard.js');
+    const rq = { id: 'r2', status: 'open', app: 'voice', appTitle: 'Voice', title: 'Record a line', what: 'a line', at: Date.now(), createdAt: Date.now(), items: [], files: [] };
+    window.card = requestCard(${ticketId}, rq, ${projectId}); document.body.append(card);
+    [...card.querySelectorAll('button')].find((b) => b.textContent === "Can't do it").click();
+  })()`);
+  assert.equal(await page.eval(`card.querySelectorAll('.rq-decline textarea').length`), 1);
+  assert.equal(await page.eval(`document.activeElement === card.querySelector('.rq-decline textarea')`), true);
+});
+
 test('Enter twice sends a file comment once, and words typed while it sends are kept', { skip }, async () => {
   const page = await open(`#/t/${ticketId}`);
   await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);

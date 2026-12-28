@@ -153,6 +153,12 @@ export function requestCard(ticketId, card, projectId) {
       if (!why) return reason.focus();
       act('decline', { status: 'declined', note: why, progress: null }, async () => ({ reason: why }), `decline ${c.appTitle}'s request`);
     };
+    const decline = () => {
+      declining = true;
+      draw(c);
+      // draw made a new box: `reason` here is the one it replaced.
+      /** @type {HTMLElement | null} */ (el.querySelector('.rq-decline textarea'))?.focus();
+    };
     reason.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
@@ -194,7 +200,7 @@ export function requestCard(ticketId, card, projectId) {
             { class: 'rq-actions' },
             c.open ? h('a', { class: 'button small', href: c.open }, `Open in ${c.appTitle}`) : '',
             h('button', { type: 'button', class: 'small secondary', onclick: () => picker.click() }, 'Upload instead'),
-            h('button', { type: 'button', class: 'small secondary', onclick: () => ((declining = true), draw(c), reason.focus()) }, "Can't do it"),
+            h('button', { type: 'button', class: 'small secondary', onclick: decline }, "Can't do it"),
             picker,
           )
         : '',

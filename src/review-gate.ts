@@ -17,6 +17,9 @@ import { offSkills } from './skills.ts';
 type Block = { type?: string; text?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; content?: unknown; input?: { subagent_type?: unknown; command?: unknown; run_in_background?: unknown } };
 type ClaudeRow = { type?: string; subtype?: string; model?: string; parent_tool_use_id?: string | null; message?: { model?: string; content?: unknown } };
 
+/** Whether a command runs an outside review (bare, by its path, or through self-review's side-check.sh), not its --check or an image run, nor a search or a read naming it. */
+export const runsReview = (cmd: string, which: 'codex' | 'gemini') => !/--(?:check|help|image-gen)\b/.test(cmd) && new RegExp(`(?:^|[;&|(\\n]\\s*)(?:"?[^\\s"]*(?:side-check\\.sh|\\$\\{?\\w+\\}?)"? [\\w-]+ )?"?[^\\s"]*\\bcitadel-${which}-review\\b`).test(cmd);
+
 /**
  * Whether a call runs a review: the kit's reviewer as a Grunt, or on a Codex or Gemini turn, which have no Grunts (agy's
  * own subagents aren't the kit's reviewer), citadel-codex-review or citadel-gemini-review. Opening the self-review skill isn't one.
@@ -27,12 +30,11 @@ function isReview(b: Block, model?: string): 'grunt' | 'background' | 'codex' | 
   if (b.name === 'Agent' || b.name === 'Task') return !/(?:^|:)reviewer$/.test(String(b.input?.subagent_type ?? '')) ? null : background ? 'background' : 'grunt';
   const cmd = String(b.input?.command ?? '');
   // A background command answers at once, before anything was read.
-  if (background || b.name !== 'Bash' || /--(?:check|help|image-gen)\b/.test(cmd)) return null;
+  if (background || b.name !== 'Bash') return null;
   // A Gemini turn reports agy's id, its thinking level on the end (gemini-4-neon-high).
   const gemini = GEMINI_MODELS.some(([id]) => model?.startsWith(id));
   const which = isCodexModel(model) ? 'codex' : gemini ? 'gemini' : null;
-  // Run as a command (bare, by its path, or through self-review's side-check.sh), not named in a search or a read.
-  return which && new RegExp(`(?:^|[;&|(\\n]\\s*)(?:"?[^\\s"]*(?:side-check\\.sh|\\$\\{?\\w+\\}?)"? [\\w-]+ )?"?[^\\s"]*\\bcitadel-${which}-review\\b`).test(cmd) ? which : null;
+  return which && runsReview(cmd, which) ? which : null;
 }
 
 /** A result's words: stored rows hold a string, the raw stream a list of texts. */

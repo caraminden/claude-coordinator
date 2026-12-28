@@ -9,7 +9,7 @@ import { isCodexModel } from './codex.ts';
 import type { Store, Ticket } from './db.ts';
 import { GEMINI_MODELS } from './gemini.ts';
 import { HttpError, type App } from './http.ts';
-import { failed, words } from './review-gate.ts';
+import { failed, runsReview, words } from './review-gate.ts';
 import { offSkills } from './skills.ts';
 
 type Row = { type?: string; model?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
@@ -30,6 +30,12 @@ const blocks = (e: Row) => (Array.isArray(e.message?.content) ? e.message.conten
 /** A judge's whole answer is Claude's own word that it couldn't run. */
 const stopped = (s: string) => s.length < 600 && LIMIT.test(s);
 const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 160);
+
+/** A command that runs an outside review. A quoted search pattern ("a|citadel-codex-review") is blanked first: its | isn't the shell's. */
+const judges = (command: string) => {
+  const bare = command.replace(/"[^"\n]*"|'[^'\n]*'/g, (q) => (q.includes('|') ? '""' : q));
+  return runsReview(bare, 'codex') || runsReview(bare, 'gemini');
+};
 
 /** The judges this minion ran, oldest first, from its stored chat. A Codex or Gemini turn has no Grunts: its outside review command is its judge. */
 export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'last_model'>): JudgeRun[] {
@@ -63,7 +69,7 @@ export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'l
         const agent = JUDGE.exec(String(input.subagent_type ?? ''))?.[1];
         const command = String(input.command ?? '');
         if (agent && (b.name === 'Agent' || b.name === 'Task')) runs.set(b.id, { agent, brief: String(input.prompt ?? ''), end: 'running', at: id });
-        else if (outside && /\bcitadel-(?:codex|gemini)-review\b/.test(command) && !/--(?:check|help)\b/.test(command)) runs.set(b.id, { agent: 'outside', brief: command, end: 'running', at: id });
+        else if (outside && judges(command)) runs.set(b.id, { agent: 'outside', brief: command, end: 'running', at: id });
       } else if (b.type === 'tool_result' && b.tool_use_id) {
         const run = runs.get(b.tool_use_id);
         if (!run) continue;

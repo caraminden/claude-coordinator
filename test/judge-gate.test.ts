@@ -143,6 +143,30 @@ test('a Codex turn, which has no Grunts, passes on its outside review command', 
   assert.deepEqual(planCheck(store, t), {});
 });
 
+test('an outside review counts as a judge only when it is run, not when a search, a file read or an image run names it', () => {
+  const judges = (model: string, command: string) => {
+    const t = minion(model);
+    store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r', name: 'Bash', input: { command } }] } });
+    return judgeRuns(store, t).length;
+  };
+  for (const [model, name] of [
+    ['gpt-6-astra', 'citadel-codex-review'],
+    ['gemini-4-neon-high', 'citadel-gemini-review'],
+  ]) {
+    const kind = name.split('-')[1];
+    for (const command of [`rg -n ${name} kit`, `grep -rn "side-check\\|${name}" kit`, `rg -n 'side-check|${name}' kit`, `cat tools/${name}`, `${name} --image-gen "a cat" --out cat.png`, `${name} --check`]) assert.equal(judges(model, command), 0, command);
+    for (const command of [
+      `${name} < brief.md`,
+      `/opt/kit/bin/${name} --timeout 540 < brief.md`,
+      `"$K/bin/${name}" < brief.md`,
+      `$K/scripts/side-check.sh ${kind} ${name} --timeout 540 < "$TMPDIR/brief.md"`,
+      `"$K/scripts/side-check.sh" ${kind} ${name} < brief.md`,
+      `cat > brief.md <<'EOF'\nDon't trust the plan | read it\nEOF\n${name} < brief.md # it's the judge`,
+    ])
+      assert.equal(judges(model, command), 1, command);
+  }
+});
+
 test("an outside review's own words never make it a failure: only its error, side-check's exit line or Gemini's exit code", () => {
   const read = (model: string, result: object) => {
     const t = minion(model);

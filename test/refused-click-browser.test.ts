@@ -90,6 +90,53 @@ test("Can't do it on a request card puts the cursor in its reason box", { skip }
   assert.equal(await page.eval(`document.activeElement === card.querySelector('.rq-decline textarea')`), true);
 });
 
+/** A request card on the page with its reason box open and "half a reason" typed, the cursor after "half". @param id the request's id */
+async function halfTyped(id: string) {
+  const page = await open(`#/t/${ticketId}`);
+  await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);
+  await page.eval(`(async () => {
+    const { requestCard } = await import('/c/requestcard.js');
+    window.view = (await import('/c/base.js')).view;
+    window.rq = { id: '${id}', status: 'open', app: 'voice', appTitle: 'Voice', title: 'Record a line', what: 'a line', at: Date.now(), createdAt: Date.now(), items: [], files: [] };
+    window.card = requestCard(${ticketId}, rq, ${projectId}); document.body.append(card);
+    window.press = (re) => [...card.querySelectorAll('button')].find((b) => re.test(b.textContent)).click();
+    window.box = () => card.querySelector('.rq-decline textarea');
+    holdRe = /POST .*requests\\/${id}/;
+    press(/can't do it/i);
+    box().value = 'half a reason';
+    box().setSelectionRange(4, 4);
+  })()`);
+  return page;
+}
+
+test('a progress update on a request card leaves a half-typed reason, its cursor and the focus alone', { skip }, async () => {
+  const page = await halfTyped('r3');
+  await page.eval(`view.cards.get('r3').settle({ ...rq, progress: { line: 'Take 2 of 5', done: 2, of: 5 } })`);
+  assert.deepEqual(await page.eval(`[box()?.value, box()?.selectionStart, document.activeElement === box(), card.innerText.includes('Take 2 of 5'), card.querySelectorAll('.rq-head').length]`), ['half a reason', 4, true, true, 1]);
+  await page.eval(`view.cards.get('r3').settle({ ...rq, status: 'answered', endedAt: Date.now(), endedBy: 'Voice', how: 'app' })`);
+  assert.deepEqual(await page.eval(`[!!box(), /Answered by Voice/.test(card.innerText)]`), [false, true]);
+});
+
+test('a refused Send on a request card opens the reason box again with its words', { skip }, async () => {
+  const page = await halfTyped('r4');
+  await page.eval(`press(/^send$/i)`);
+  await waitFor(page, 'the reason sent', 'held.length === 1');
+  assert.equal(await page.eval(`!!box()`), false, 'the card shows Declined at once');
+  await page.eval(`held[0](500, { error: 'No.' })`);
+  await toasted(page);
+  assert.equal(await page.eval(`box()?.value`), 'half a reason');
+});
+
+test('a refused Send after a progress update still opens the reason box again, and keeps the progress', { skip }, async () => {
+  const page = await halfTyped('r5');
+  await page.eval(`press(/^send$/i)`);
+  await waitFor(page, 'the reason sent', 'held.length === 1');
+  await page.eval(`view.cards.get('r5').settle({ ...rq, progress: { line: 'Take 2 of 5', done: 2, of: 5 } })`);
+  await page.eval(`held[0](500, { error: 'No.' })`);
+  await toasted(page);
+  assert.deepEqual(await page.eval(`[box()?.value, card.innerText.includes('Take 2 of 5')]`), ['half a reason', true]);
+});
+
 test('Enter twice sends a file comment once, and words typed while it sends are kept', { skip }, async () => {
   const page = await open(`#/t/${ticketId}`);
   await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);

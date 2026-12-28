@@ -92,17 +92,22 @@ export function requestCard(ticketId, card, projectId) {
   /** One click's move: drawn at once, sent behind, put back with a toast and Retry on a refusal. @param {string} action @param {Partial<RequestCard>} shows @param {() => Promise<object>} body @param {string} label */
   const act = (action, shows, body, label) => {
     let was = c;
+    let wasDeclining = false;
     /** @type {RequestCard} */
     let mine;
     optimistic({
       key: `request:${c.id}`,
       apply: () => {
+        wasDeclining = declining;
         declining = false;
         was = c;
         draw((mine = { ...c, ...shows, endedBy: me, how: 'citadel', endedAt: Date.now() }));
       },
       send: async () => api(`api/tickets/${ticketId}/requests/${c.id}/${action}`, { method: 'POST', body: await body() }),
-      undo: () => c === mine && draw(was), // else it ended meanwhile, and that stands
+      undo: () => {
+        declining ||= wasDeclining;
+        draw(c === mine ? was : c); // else it moved on meanwhile, and that stands
+      },
       label,
     }).then(
       (/** @type {RequestCard} */ now) => now?.id === c.id && draw(now),
@@ -132,6 +137,32 @@ export function requestCard(ticketId, card, projectId) {
     upload([...(e.dataTransfer?.files ?? [])]);
   });
 
+  // The reason box is made once per card, so a redraw keeps the words in it.
+  const reason = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: 1, enterkeyhint: 'send', maxlength: 200, placeholder: 'Why not? The minion reads this', 'aria-label': "Why you can't do it" }));
+  const sendNo = () => {
+    const why = reason.value.trim();
+    if (!why) return reason.focus();
+    act('decline', { status: 'declined', note: why, progress: null }, async () => ({ reason: why }), `decline ${c.appTitle}'s request`);
+  };
+  const decline = () => {
+    declining = true;
+    draw(c);
+    reason.focus();
+  };
+  const back = () => {
+    declining = false;
+    reason.value = '';
+    draw(c);
+  };
+  reason.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      sendNo();
+    }
+    if (e.key === 'Escape') back();
+  });
+  const declineRow = h('div', { class: 'rq-decline' }, reason, h('button', { type: 'button', class: 'small', onclick: sendNo }, 'Send'), h('button', { type: 'button', class: 'small secondary', onclick: back }, 'Back'));
+
   /** @param {RequestCard} next */
   function draw(next) {
     c = next;
@@ -147,28 +178,6 @@ export function requestCard(ticketId, card, projectId) {
     const bar = open && p ? h('div', { class: 'rq-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': p.of ?? 1, 'aria-valuenow': p.done ?? 0 }, h('i')) : null;
     // A bar with no counts runs the whole way, as a busy line; the CSP refuses style="", so the width goes through the CSSOM.
     bar?.querySelector('i')?.style.setProperty('width', `${p?.of ? Math.min(100, Math.round(((p.done ?? 0) / p.of) * 100)) : 100}%`);
-    const reason = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: 1, enterkeyhint: 'send', maxlength: 200, placeholder: 'Why not? The minion reads this', 'aria-label': "Why you can't do it" }));
-    const sendNo = () => {
-      const why = reason.value.trim();
-      if (!why) return reason.focus();
-      act('decline', { status: 'declined', note: why, progress: null }, async () => ({ reason: why }), `decline ${c.appTitle}'s request`);
-    };
-    const decline = () => {
-      declining = true;
-      draw(c);
-      // draw made a new box: `reason` here is the one it replaced.
-      /** @type {HTMLElement | null} */ (el.querySelector('.rq-decline textarea'))?.focus();
-    };
-    reason.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) {
-        e.preventDefault();
-        sendNo();
-      }
-      if (e.key === 'Escape') {
-        declining = false;
-        draw(c);
-      }
-    });
     const menu = h(
       'details',
       { class: 'rq-menu' },
@@ -184,7 +193,7 @@ export function requestCard(ticketId, card, projectId) {
       ),
     );
     const ended = endLine(c);
-    el.replaceChildren(
+    const rows = [
       h('div', { class: 'rq-head' }, icon(c), h('b', {}, `${c.appTitle} · ${c.title}`), toneChip(tone, word), open ? menu : ''),
       c.says ? h('div', { class: 'rq-says' }, c.says) : '',
       h('div', { class: 'rq-why muted' }, `Asks ${who(c.asked)}${c.asked ? '' : ' on the scheme'} · ${c.why} · asked\u00a0${ago(c.at)}`),
@@ -193,7 +202,6 @@ export function requestCard(ticketId, card, projectId) {
       c.status === 'answered' ? h('div', { class: 'rq-end muted' }, ended, c.note ? h('span', { class: 'rq-note' }, ` · Note: “${c.note}”`) : '') : '',
       c.status === 'answered' ? (files(c, projectId) ?? '') : '',
       c.status === 'answered' && c.open ? h('div', { class: 'rq-actions' }, h('a', { class: 'button small secondary', href: c.open }, `See it in ${c.appTitle}`)) : '',
-      open && declining ? h('div', { class: 'rq-decline' }, reason, h('button', { type: 'button', class: 'small', onclick: sendNo }, 'Send'), h('button', { type: 'button', class: 'small secondary', onclick: () => ((declining = false), draw(c)) }, 'Back')) : '',
       open && !declining
         ? h(
             'div',
@@ -204,7 +212,12 @@ export function requestCard(ticketId, card, projectId) {
             picker,
           )
         : '',
-    );
+    ];
+    // An open reason box stays where it is while the rest is redrawn around it: moving it would drop its focus and cursor.
+    if (open && declining && declineRow.parentNode === el) {
+      while (el.firstChild !== declineRow) el.firstChild?.remove();
+      declineRow.before(...rows);
+    } else el.replaceChildren(...rows, open && declining ? declineRow : '');
   }
 
   draw(card);

@@ -335,7 +335,7 @@ interface Session {
   res: ServerResponse;
   /** Its GPU_TASK calls waiting on the agent's answer, by JSON-RPC id, to learn the job's id. */
   gpuAsks?: Set<unknown>;
-  /** A minion's run_task, job and stop_job calls waiting on the agent's answer, by JSON-RPC id: a job waiting for the screen gets a box watch (#1425). A run_task's with its workspace (src/box-jobs.ts). */
+  /** A minion's run_task, job and stop_job calls waiting on the agent's answer, by JSON-RPC id: a job waiting for room or the screen gets a box watch (#1425). A run_task's with its workspace (src/box-jobs.ts). */
   jobAsks?: Map<unknown, string | null>;
   /** The pooled Windows tools' session on a screen machine: a screen job in the books (Plot 13 S0). */
   screen?: true;
@@ -345,8 +345,8 @@ interface Session {
 
 /**
  * A test-box job waiting for room or in line for the screen that Citadel follows for its minion (#1425), so the minion can end
- * its turn: Citadel calls job for it, which keeps its place in the line, and messages the minion's chat when it gets
- * the screen and when it ends. Kept in a setting, so a restart carries on following it.
+ * its turn: Citadel calls job for it, which keeps its place in the line, and messages the minion's chat when it starts
+ * and when it ends. Kept in a setting, so a restart carries on following it.
  */
 export type BoxWatch = { machine: number; job: string; ticket: number; what: string; since: number; started?: true };
 /** A watch while Citadel follows it: `cancel` ends the call it is waiting on, closing its session. */
@@ -478,7 +478,7 @@ export class MachineRelay {
    * shortcut: a job switched off inside its run_task call's first wait (50 s at most) is stopped when that answer comes, not at once.
    */
   private gpuJobs = new Map<number, Set<string>>();
-  /** Test-box jobs waiting for the screen that Citadel follows for their minions (#1425), by machine and job. */
+  /** Test-box jobs, not started when first heard of, that Citadel follows for their minions (#1425), by machine and job. */
   private watches = new Map<string, LiveWatch>();
   /** The jobs minions started, so reading one's result books no screen (#2856). */
   private boxJobs: BoxJobs;
@@ -1470,7 +1470,7 @@ export class MachineRelay {
         continue;
       }
       // Told before the watch is dropped: a restart between the two repeats the message rather than losing it.
-      if (ENDED_JOB.exec(head)?.[1] === w.job) this.tell(w, `Your job ${w.job} on ${box} (${w.what}) ${w.started ? 'has ended' : 'started and has ended'}. Its report:\n${asData(box, text)}`);
+      if (ENDED_JOB.exec(head)?.[1] === w.job) this.tell(w, `Your job ${w.job} on ${box} (${w.what}) has ended. Its report:\n${asData(box, text)}`);
       else if (NO_JOB.test(head)) this.tell(w, `Your job ${w.job} on ${box} (${w.what}) is gone: the box's agent restarted and forgot it, so whether it ${w.started ? 'finished' : 'ran'} is unknown (its log, if any, stays on that computer). Run it again if you still need it.`);
       else this.tell(w, `Citadel stopped following your job ${w.job} on ${box} (${w.what}): the box answered\n${asData(box, text)}`);
       this.unwatch(w, 'told');

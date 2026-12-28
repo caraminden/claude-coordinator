@@ -668,6 +668,15 @@ test("a job waiting for room on the PC is followed through the screen's line to 
   assert.deepEqual(relay.boxWatches(), []);
 });
 
+test('a followed job that ends before it was seen running is not said to have started (#3014)', async () => {
+  const { wakes, minionCalls, opened, answer } = followed();
+  minionCalls(5, 'run_task', { workspace: 'w', task: 'run' }, ROOM);
+  const [init] = opened(/^Citadel, following/);
+  await answer(init.session, null);
+  await answer(init.session, ENDED.replace('(exit 2)', '(Stopped by the GPU jobs switch on the Machines page)'));
+  assert.match(wakes[0].text, /^Your job ab12cd34 on box \(run in w\) has ended\./);
+});
+
 test("a minion whose turn is stopped, or that is closed, takes its waiting job out of the screen's line (#1425)", async () => {
   for (const [how, waiting] of [
     ['stopped', QUEUED],

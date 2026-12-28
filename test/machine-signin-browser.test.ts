@@ -136,3 +136,14 @@ test('the pasted command stays, folded', { skip }, async () => {
   assert.equal(await page.eval(`${fold}.open`), false);
   assert.match(await page.eval<string>(`${fold}.textContent`), /citadel-worker signin/);
 });
+
+test('signed in to another organization than that account: it says so, never that it worked', { skip }, async () => {
+  const said = await page.eval<string>(`(async () => {
+    const { signInPart } = await import('/machine-worker-row.js');
+    const [m] = await (await fetch('/api/machines')).json();
+    Object.assign(m.worker, { accounts: [{ n: 1, there: 'other' }], signin: { id: 'x', n: 1, step: 'done', why: null } });
+    return signInPart(m, () => {}).textContent;
+  })()`);
+  assert.match(said, /signed in to a different Claude organization than your account 1/);
+  assert.doesNotMatch(said, /use this login/);
+});

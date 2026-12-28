@@ -27,6 +27,8 @@ const AWAY_MS = 30_000;
 export class WorkerSignIns {
   private now: () => number;
   private all = new Map<number, SignIn>();
+  /** The computers heard from since this server started. */
+  private met = new Set<number>();
 
   constructor(now: () => number) {
     this.now = now;
@@ -88,9 +90,16 @@ export class WorkerSignIns {
 
   /** What the program there says of the one it runs: what it printed, with the code already masked, and how it exited. */
   heard(machineId: number, input: unknown) {
+    const said = (input ?? {}) as { id?: unknown; n?: unknown; out?: unknown; coded?: unknown; exit?: unknown; there?: unknown };
     const s = this.running(machineId);
+    const first = !this.met.has(machineId);
+    this.met.add(machineId);
+    // One it still runs from before this server started: sign-ins are kept in memory alone, so say how that one ended.
+    if (!s && first && typeof said.id === 'string' && Number.isInteger(said.n)) {
+      const done = said.exit === 0 && said.there !== false;
+      this.all.set(machineId, { id: said.id, n: Number(said.n), step: done ? 'done' : 'failed', why: done ? null : 'Citadel restarted during the sign-in.', since: this.now(), url: null, code: null, taken: true });
+    }
     if (!s) return;
-    const said = (input ?? {}) as { id?: unknown; out?: unknown; coded?: unknown; exit?: unknown; there?: unknown };
     if (said.id !== s.id) {
       if (s.taken) this.to(s, 'failed', 'Its worker restarted during the sign-in.');
       return;

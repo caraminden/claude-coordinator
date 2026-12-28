@@ -64,7 +64,7 @@ export const TIERS = [
     short: 'for risky work and the hardest',
   },
   // The medium trial on the hardest work (#3030; Cara, 2026-12-28, "Try medium on half"; ADR 0068). The creation date picks the arm, so nobody
-  // saves medium for the easier ones. Stays after the high row: src/flake-fixes.ts takes the first intermittent one, so the server's flake starts stay high. Taken out on 2027-01-18.
+  // saves medium for the easier ones. Stays after the high row, which its words point back to as "the row above"; the server's flake starts take that row, so stay high. Taken out on 2027-01-18.
   {
     work: 'until 2027-01-18, the row above’s hardest work (not its ship pipeline or runner, tripwire or other safety check, sign-in, saved data or migration, security or risk review, or art work: those stay high every day) when the minion is created on an even day of the month, Pacific: the date decides, not how hard it looks (odd days: high). Write “hard-work trial” in the brief’s model line on both days',
     model: 'claude-opus-5-6',

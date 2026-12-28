@@ -442,8 +442,8 @@ const PODMAN_FAILED = new Set([125, 126, 127]);
  * with a review-mode Codex config (the container turns' one: Bash only, read-only), and `podman exec` runs
  * the copy in `cwd` (the worktree, mounted at the same path) with the same arguments and brief (`self`: this driver, or
  * citadel-gemini-review's, #2589, which runs in the same container). The turn's
- * pinned kit is copied too, and the brief's paths into it point at the copy: its `Follow <kit>/agents/reviewer.md`
- * line would otherwise name a folder the container can't see. That copy checks the hook, the config and the sign-in itself, so the exit codes and the `Codex usage:` line are
+ * pinned kit, `review-kit` and `review-set` are copied too, and the brief's paths into them point at the copies: its
+ * `Follow <kit>/agents/reviewer.md` line would otherwise name a folder the container can't see. That copy checks the hook, the config and the sign-in itself, so the exit codes and the `Codex usage:` line are
  * the container's own; a container that isn't there is exit 3. The copy is removed once it ends.
  */
 export function inContainer(args: string[], cfg: CodexConfig & { container: ReviewContainer }, cwd: string, podman = 'podman', self = fileURLToPath(import.meta.url)): Promise<number> {
@@ -451,7 +451,9 @@ export function inContainer(args: string[], cfg: CodexConfig & { container: Revi
   const check = args.includes('--check');
   let dir = '';
   const file = () => join(dir, 'codex-tripwire.json');
-  const kit = join(dirname(fileURLToPath(import.meta.url)), 'kit');
+  const pin = dirname(fileURLToPath(import.meta.url));
+  // The folders a brief points into: the pinned kit, and the scheme's review additions and rubrics beside the pin (launch-build.ts).
+  const folders = [join(pin, 'kit'), join(dirname(pin), 'review-kit'), join(dirname(pin), 'review-set')];
   let brief = check ? null : readFileSync(0, 'utf8');
   try {
     mkdirSync(c.turnsDir, { recursive: true });
@@ -459,9 +461,11 @@ export function inContainer(args: string[], cfg: CodexConfig & { container: Revi
     copyPinned(self, dir);
     copyPinned(cfg.script, dir);
     writeFileSync(file(), JSON.stringify({ script: join(dir, basename(cfg.script)), config: cfg.config, ...(cfg.use ? { use: cfg.use } : {}) }), { mode: 0o444 }); // use: the person's ceilings, read inside (#2597)
-    if (brief !== null && existsSync(kit)) {
-      cpSync(kit, join(dir, 'kit'), { recursive: true });
-      brief = brief.replaceAll(kit, join(dir, 'kit'));
+    for (const from of folders) {
+      if (brief === null || !existsSync(from)) continue;
+      const to = join(dir, basename(from));
+      cpSync(from, to, { recursive: true });
+      brief = brief.replaceAll(from, to);
     }
   } catch (err) {
     if (dir) rmSync(dir, { recursive: true, force: true });

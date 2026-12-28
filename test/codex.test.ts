@@ -743,6 +743,26 @@ test("a host turn's review runs in the Codex container the runner named, read-on
   assert.deepEqual(readdirSync(personTurns), [], 'the copy goes once the review ends');
 });
 
+test("a brief naming a file in the turn's review-kit or review-set reaches the container with a path that opens there (#3053)", () => {
+  const folders = ['review-kit', 'review-set'];
+  for (const f of folders) {
+    mkdirSync(join(turnDir, f));
+    writeFileSync(join(turnDir, f, 'rules.md'), `the scheme's ${f}`);
+  }
+  try {
+    for (const f of folders) {
+      const r = cli([], 'ok', hostTurn, `Follow ${join(turnDir, f)}/rules.md then review the diff.\n`);
+      assert.equal(r.status, 0, r.stderr);
+      const [call] = podCalls();
+      assert.equal(call.kitRef, join(dirname(call.script), f, 'rules.md'));
+      assert.equal(call.kitSeen, `the scheme's ${f}`);
+      assert.deepEqual(readdirSync(personTurns), [], 'the copy goes once the review ends');
+    }
+  } finally {
+    for (const f of folders) rmSync(join(turnDir, f), { recursive: true });
+  }
+});
+
 test("a host turn's review carries the person's ceilings into the container, where the driver reads them (#2597)", () => {
   // The driver only hops for the turn's own config (runnerConfig): this turn's, with the ceilings, then back.
   const use = { codex: { week: 70 }, gemini: { quota: 50 } };

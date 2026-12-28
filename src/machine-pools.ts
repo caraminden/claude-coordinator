@@ -16,6 +16,8 @@ export interface Block {
   why: string;
   never?: true;
   since?: number;
+  /** It ends by itself in a while: worth a turn's wait. */
+  soon?: true;
 }
 
 export interface MachinePlace {
@@ -221,13 +223,13 @@ export class MachinePools {
   }
 
   private block(m: Machine, info: WorkerInfo | null, away: number | null): Block | null {
-    if (!this.d.online(m.id)) return away === null ? { why: 'reconnecting' } : away ? { why: `away since ${pacificStamp(away)}`, since: away } : { why: 'it has not connected yet' };
+    if (!this.d.online(m.id)) return away === null ? { why: 'reconnecting', soon: true } : away ? { why: `away since ${pacificStamp(away)}`, since: away } : { why: 'it has not connected yet' };
     if (!info) return { why: 'its agent has not said it can run turns' };
     const hold = this.d.hold?.(m.id);
     if (hold) return { why: hold };
     const home = this.homeClaude();
-    if (!sameClaude(home, info.claude)) return { why: home ? `its Claude is ${info.claude ?? 'not known'}, and this server's is ${home}` : 'checking its Claude' };
-    return this.d.ships(m.id) ? { why: "a ship's tests are running there" } : null;
+    if (!sameClaude(home, info.claude)) return home ? { why: `its Claude is ${info.claude ?? 'not known'}, and this server's is ${home}` } : { why: 'checking its Claude', soon: true };
+    return this.d.ships(m.id) ? { why: "a ship's tests are running there", soon: true } : null;
   }
 
   /** This server's claude, asked again by itself as it ages; null until the first answer. */
@@ -275,11 +277,11 @@ export class MachinePools {
 
   /**
    * Why a turn moving off a sign-in that expired skips this server: none of its person's works here, and one on a computer
-   * of theirs does (#3022). One that is only busy for a moment is worth the wait. Else null.
+   * of theirs does (#3022). One whose block ends by itself is worth the wait. Else null.
    */
   notHere(ticketId: number, person: number | null): Block | null {
     if (person === null || this.d.worksHere?.(person) !== false) return null;
-    return this.machines().some((m) => m.owner === person && m.away === null && !this.d.takes?.(m.id, ticketId)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
+    return this.machines().some((m) => m.owner === person && (!m.block || m.block.soon) && !this.d.takes?.(m.id, ticketId)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
   }
 
   nameOf(machineId: number): string {

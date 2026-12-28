@@ -46,12 +46,14 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
   );
   const clock = { behind: 0 };
   const shipping = new Set<number>();
+  const faults = new Map<number, string>();
   const pools = new MachinePools({
     store,
     online: () => true,
     lends: () => true,
     info: workerInfo,
     ships: (id) => shipping.has(id),
+    hold: (id) => faults.get(id) ?? null,
     accountsThere: (_p, s) => ({ linked: [1], usable: s.map((x) => x.n), ready: s.length > 0 }),
     claude: () => Promise.resolve('1'),
     worksHere: () => next !== null,
@@ -97,7 +99,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     await sync([{ dir, put: { 'exit.json': JSON.stringify({ code: 1, signal: null }) } }]);
     await until('the turn to end', () => live()?.dir !== dir);
   };
-  return { store, r, pools, m, rest, shipping, cara, minion, texts, asked, slots, clock, sync, failThere };
+  return { store, r, pools, m, rest, shipping, faults, cara, minion, texts, asked, slots, clock, sync, failThere };
 }
 
 test('a turn whose sign-in expired on a computer goes on elsewhere, and no turn goes back there on it', async (t) => {
@@ -178,6 +180,36 @@ test('the retry waits for that other computer while it is busy, and Start now do
   s.shipping.clear();
   s.r.turnLine.pump();
   await until('it to start on the desktop', () => !s.r.turnLine.has(id) && s.r.turnLine.placeOf(id) === s.rest[0].id);
+});
+
+test('Start now while every worker of that other computer is taken keeps the retry in the line too', async (t) => {
+  const s = await setup(t, null, ['desktop']);
+  const busy = [s.minion(), s.minion()];
+  for (const b of busy) {
+    s.r.runsOn.set(b, { machine: s.rest[0].id, name: 'desktop' }, 'Cara');
+    s.r.send(b, 'Cara', 'go');
+    await until('the desktop to take it', () => s.r.turnLine.placeOf(b) === s.rest[0].id);
+  }
+  const id = s.minion();
+  s.r.runsOn.set(id, { machine: s.m.id, name: 'laptop' }, 'Cara');
+  s.r.send(id, 'Cara', 'go');
+  s.r.runsOn.set(id, null, 'Cara');
+  await s.failThere(id);
+  await until('it to wait in the line', () => s.r.turnLine.has(id));
+  s.r.turnLine.force(id);
+  await holds('it to stay in the line', () => s.r.turnLine.has(id), { ms: 150 });
+});
+
+test('another computer that takes no turns until someone fixes it is no place to go on: the turn stops and says so', async (t) => {
+  const s = await setup(t, null, ['desktop']);
+  const id = s.minion();
+  s.r.runsOn.set(id, { machine: s.m.id, name: 'laptop' }, 'Cara');
+  s.r.send(id, 'Cara', 'go');
+  s.r.runsOn.set(id, null, 'Cara');
+  s.faults.set(s.rest[0].id, 'its self-test failed');
+  await s.failThere(id);
+  assert.match(s.texts(id).join('\n'), /no other sign-in of theirs works now/);
+  assert.equal(s.r.turnLine.has(id), false);
 });
 
 test('a turn set to run at perigee is never held for another computer: it stops and says so', async (t) => {

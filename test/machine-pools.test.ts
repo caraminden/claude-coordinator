@@ -217,7 +217,7 @@ test('a launch gets the machine, or why not any more', () => {
   const turn = { project_id: t.project.id };
   assert.deepEqual(t.pools.launch(t.m.id, turn, t.josh.id), { id: t.m.id, name: 'desk' });
   t.s.ships = true;
-  assert.deepEqual(t.pools.launch(t.m.id, turn, t.josh.id), { why: "a ship's tests are running there" });
+  assert.deepEqual(t.pools.launch(t.m.id, turn, t.josh.id), { why: "a ship's tests are running there", soon: true });
   assert.equal((t.pools.launch(t.m.id, turn, t.cara.id) as { never?: true }).never, true);
 });
 

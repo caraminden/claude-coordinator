@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { pausedRoles } from '../src/machine-pause.ts';
+import { OwnerBusy } from '../src/owner-busy.ts';
 import { dropMachine, patchRoles, pauseMachine } from '../src/routes/machines.ts';
 import { containerArgs, workerConfig } from '../public/machine-worker.mjs';
 import { pageCaps, WorkerAgent } from '../public/worker-agent.mjs';
@@ -108,6 +109,21 @@ test("a new PC given a removed machine's id starts clean: not connected yet, and
   now += 3_600_000;
   assert.equal(after.machines()[0].block?.why, 'it has not connected yet', 'after a restart too');
   assert.equal(before.machines()[0].block?.why, 'it has not connected yet');
+});
+
+test("a new PC given a removed machine's id starts with no CI pause, busy spell or word on its power", async () => {
+  const { s, app, m, josh } = setup();
+  const busy = new OwnerBusy({ store: s, now: () => Date.now(), sample: () => null, owner: () => 'Josh' });
+  app.ownerBusy = busy;
+  busy.pause(m.id, 'resumed', 'Josh');
+  busy.front(m.id, 'game', { power: 'battery', metered: false });
+  const old = busy.look(m.id, 4);
+  assert.ok(old.pause && old.busy && old.held, 'the old PC is paused, busy and on battery');
+  await dropMachine(app, m);
+  const pc = s.createMachine('new-pc', '', 'Josh', josh.id);
+  assert.equal(pc.id, m.id, 'the id is reused');
+  assert.deepEqual(busy.use(pc.id), { pause: null, busy: null, held: null });
+  assert.equal(busy.look(pc.id, 4).busy, null, "nor the old PC's game at the next look");
 });
 
 test("the page's caps reach the worker: it holds them where set, and puts threads and memory below its slice's on its containers", async () => {

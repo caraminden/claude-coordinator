@@ -390,6 +390,13 @@ export class OwnerBusy {
     return this.use(machine);
   }
 
+  /** A removed machine's pause, busy spell and last word go: ids are reused, and a new PC must not inherit them. */
+  forget(machine: number) {
+    this.d.store.deleteSetting(pauseKey(machine));
+    this.watches.delete(machine);
+    this.fronts.delete(machine);
+  }
+
   /** "Run CI anyway" for this busy spell; false when it isn't busy. */
   anyway(machine: number): boolean {
     return this.watches.get(machine)?.anyway() ?? false;

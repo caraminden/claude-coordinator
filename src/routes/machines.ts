@@ -289,6 +289,7 @@ export async function dropMachine(app: App, machine: Machine) {
   app.machineCopies?.forget(machine.id);
   app.runner.turnLine.forget(machine.id);
   app.ciLoad.forget(machine.id);
+  app.ownerBusy?.forget(machine.id);
   app.machines.workers?.forget(machine.id);
   app.runner.pools?.forget(machine.id);
   forgetMachine(machine.id); // its worker's answers and last sync, which a new PC given this id must not inherit

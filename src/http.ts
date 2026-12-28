@@ -471,7 +471,7 @@ export interface App {
   /** What each lent PC adds, for its card (friends' PCs F6, src/pc-meter.ts); absent in a test that builds none. */
   meter?: Pick<PcMeter, 'views'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */
-  ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use' | 'held' | 'lendsNow'>;
+  ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use' | 'held' | 'lendsNow' | 'forget'>;
   /** The heavy jobs each place holds or has waiting (src/heavy-now.ts, #2109); absent in tests that don't need it. */
   heavyNow?: (canSee: (projectId: number) => boolean, owns: (machineId: number) => boolean) => HeavyNow;
   /** What each lent PC has booked and which turns wait, from the books (src/booked-now.ts, #2491); absent in tests that don't need it. */

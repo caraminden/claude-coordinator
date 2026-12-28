@@ -6,7 +6,9 @@
 //   spells and room, once with every machine in and once per machine left out. A job no machine could take for
 //   FALLBACK.afterMs takes the fallback the pool would have (src/runner-fallback.ts routeOf). "Saved" is the difference
 //   over every job, not only the PC's own, and is an estimate wherever it shows; the all-machines run against the real
-//   waits says how good the estimate is. It runs nightly in tools/pool-replay.ts, on perigee's heavy slot.
+//   waits says how good the estimate is. Since #3019 it places by the measured profiles, as the pool does. Still left out,
+//   and why it reads under the real waits: a runner's start (about half a minute a job), standbys, swap sets, refused
+//   slots, an owner being busy and CI pauses. It runs nightly in tools/pool-replay.ts, on perigee's heavy slot.
 // Turns on machines are left out (a turn's machine is only in a file, src/machine-turn.ts).
 import { type ToolId, type ToolsFound, toolsOf } from './ci-tools.ts';
 import type { DatabaseSync } from 'node:sqlite';

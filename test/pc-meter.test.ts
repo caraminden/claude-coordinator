@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { dayBounds, endedDays, PcMeter, type ReplayAsk, type ReplayJob, type ReplayMachine, type ReplayResult, replay, savedBy, spellsOf, totalOf } from '../src/pc-meter.ts';
+import { dayBounds, endedDays, pcLoad, PcMeter, type ReplayAsk, type ReplayJob, type ReplayMachine, type ReplayResult, replay, replayDay, savedBy, spellsOf, totalOf } from '../src/pc-meter.ts';
+import type { Sample } from '../src/ci-load.ts';
+import { type FitJob, PROFILE, profileOf } from '../src/job-profile.ts';
 import { FALLBACK } from '../src/runner-fallback.ts';
 import { pacificDayStart } from '../src/pacific.ts';
 
@@ -48,6 +50,65 @@ test("a PC busy with its owner's own use has no room, and its jobs wait rather t
   assert.equal(r.paid[1], undefined);
 });
 
+// A kind measured at a flat `threads` for 30 minutes, and a PC read quiet all day.
+const measured = (threads: number): FitJob => ({ profile: profileOf([Array.from({ length: 60 }, () => [threads, 1] as [number, number])]), spec: 4 });
+const quiet = (threads: number): ReplayMachine['load'] => Array.from({ length: (END - START) / 60_000 }, (_, k) => [START + k * MIN, threads, 0]);
+
+test('the replay places by what a kind measured and the PC has room for, not its booked size, as the live pool does (#3019)', () => {
+  // 10 threads, 8 of them CI's: three jobs booked at 4 pass that, three that measured 1 don't.
+  const pc = [machine(1, { load: quiet(10) })];
+  const three = (fit: FitJob, size: number) =>
+    totalOf(
+      run(
+        [1, 2, 3].map((id) => job(id, { fit, needs: { os: 'windows', session: false, size } })),
+        pc,
+        null,
+      ).wait,
+    );
+  assert.equal(three(measured(1), 4), 0, 'three light jobs run at once');
+  assert.ok(three(measured(5), 1) > 0, "a heavy kind waits for the replay's own running jobs, whatever it was booked at");
+});
+
+test("a test VM's jobs count on the PC it runs on (#3019)", () => {
+  const vm = machine(2, { vm: true, session: true, host: 1 });
+  const desk = job(1, { needs: { os: 'windows', session: true, size: 4 }, fit: measured(5) });
+  const waits = (host?: number) => totalOf(run([desk, job(2, { since: T0 + MIN, fit: measured(5) })], [machine(1, { load: quiet(10) }), { ...vm, host }], null).wait);
+  assert.equal(waits(undefined), 0);
+  assert.ok(waits(1) > 0, 'the PC has 8 threads for CI and its VM is using 5');
+});
+
+test("a PC's own use leaves out what its real CI took: its Windows slots corrected, WSL's and its VMs' (#3019)", () => {
+  const GB = 1024 ** 3;
+  const s = (os: Sample['os'], at: number, cpu: number, ci: number): Sample => ({
+    at,
+    host: 'pc',
+    os,
+    cores: 10,
+    cpu,
+    mem_total: 32 * GB,
+    mem_free: 20 * GB,
+    disk_total: null,
+    disk_free: null,
+    queue: null,
+    pressure: null,
+    idle_sec: null,
+    temp: null,
+    hv: null,
+    runners: [{ name: 'r', repo: 'o/r', dir: 'd', cpu: ci, mem: 2 * GB }],
+    restarts: [],
+  });
+  const load = pcLoad(
+    new Map([
+      ['windows', [s('windows', T0, 90, 10), s('windows', T0 + 30_000, 80, 10)]],
+      ['linux', [s('linux', T0, 20, 20)]],
+    ]),
+    2,
+    () => 1,
+  );
+  // The most of the last minute, 9 threads, less 1 x 2 of Windows's, 2 of WSL's and 1 of a VM's; 12 GB in use less both runners' 2.
+  assert.deepEqual(load[1], [T0 + 30_000, 10, 4, { total: 32, used: 8 }]);
+});
+
 test('spells split where the samples stop for more than 90 seconds', () => {
   assert.deepEqual(spellsOf([60_000, 0, 30_000, 300_000]), [
     [0, 90_000],
@@ -63,6 +124,34 @@ test('a plain job kept off a test VM for a PC that is off falls back after the u
   const off = run([job(1)], [machine(1, { spells: [] }), vm], null);
   assert.equal(totalOf(off.wait), FALLBACK.afterMs, "GitHub's runners take it");
   assert.equal(totalOf(run([job(1)], [machine(1, { spells: [] }), vm], 1).wait), 0, 'with that PC left out, the VM takes it at once');
+});
+
+test("a day's replay reads each kind's profile from the books, as they stood when the day ended (#3019)", () => {
+  const store = new Store(join(root, 'profiles.db'));
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const peek = store.createProject('Peek', 'https://github.com/o/r', cara.id);
+  const pc = store.createMachine('desk', 'h-desk', 'cara', cara.id);
+  for (let t = START; t < END; t += 30_000) store.addRunnerLoad(pc.id, t, JSON.stringify({ os: 'windows', cores: 10, cpu: 0, hv: null, mem_total: 64 * 1024 ** 3, mem_free: 60 * 1024 ** 3, runners: [] }));
+  const ran = (ids: number[], at: number, threads: number) => {
+    store.poolLook({
+      seen: ids.map((id) => ({ repo: 'o/r', job_id: id, run_id: id, project_id: peek.id, name: 'test', labels: JSON.stringify(['self-hosted', 'peek-ci']), size: 4, ship: 0, first_seen: at })),
+      ran: ids.map((id) => ({ repo: 'o/r', job_id: id, runner: `pool-m${pc.id}-w1-${id}`, ran_on: pc.id, started_at: at })),
+      placed: [],
+      ended: [],
+      at,
+    });
+    store.poolLook({ seen: [], ran: [], placed: [], ended: ids.map((id) => ({ repo: 'o/r', job_id: id, cores: threads, trace: JSON.stringify(Array(60).fill([threads, 1])) })), at: at + 30 * MIN });
+  };
+  ran([1, 2, 3], T0, 1);
+  // The next day the kind grew: that day's own replay counts it, this one doesn't.
+  ran(
+    Array.from({ length: PROFILE.runs }, (_, k) => 10 + k),
+    END + 60 * MIN,
+    7,
+  );
+  const r = replayDay(store.db, { db: '', day: '2026-11-20', machines: [{ id: pc.id, name: 'desk', priority: null, vm: false, schemes: [peek.id], cap: 10, msvc: null }], schemes: [{ id: peek.id, name: 'Peek', rust: false, repo: 'o/r', pub: true }], first: null });
+  assert.deepEqual([r.jobs, totalOf(r.all.wait)], [3, 0], 'three jobs booked at 4 threads that measured 1 start at once on 8');
+  store.db.close();
 });
 
 test('the nightly books and replay write machine_days for good, and the card reads them, empty state included', async () => {

@@ -78,7 +78,7 @@ export function signInFlow(m, s, which, redraw) {
   const cancel = h('button', { type: 'button', class: 'secondary small', disabled: !s.id, onclick: () => putAway(m, s, redraw) }, 'Cancel');
   const row = (/** @type {(Node | string | null)[]} */ ...inside) => h('div', { class: 'worker-login-flow' }, ...inside);
   if (s.step === 'done') return row(h('p', { class: 'cui-notice', 'data-tone': 'ok', role: 'status' }, `Signed in. Your minions on ${m.name} use this login from now on.`));
-  if (s.step === 'failed') return row(h('p', { class: 'cui-notice', 'data-tone': 'danger', role: 'alert' }, `${(s.why ?? 'It did not work').replace(/[.\s]*$/, '.')} Any login it had there is unchanged.`));
+  if (s.step === 'failed') return row(h('p', { class: 'cui-notice', 'data-tone': 'danger', role: 'alert' }, `${(s.why ?? 'It did not work').replace(/[.\s]*$/, '.')} Any login it had there is unchanged.${m.worker?.here ? '' : ' Try again once it is back online.'}`));
   if (s.step === 'checking') return row(busy(`Checking the code on ${m.name}…`));
   if (s.step === 'starting') return row(busy(`Starting Claude Code's sign-in on ${m.name}. The link takes a few seconds…`), cancel);
   const link = linkOf(m, s, redraw);

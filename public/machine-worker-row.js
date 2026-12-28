@@ -180,14 +180,15 @@ function signIns(m, k, redraw) {
         chip(a.name, a.is, a.word),
         its && signingIn(its) ? null : h('button', { type: 'button', class: a.is ? 'secondary small' : 'small', disabled: !!why, title: why ?? undefined, 'aria-label': several ? `${label}: ${a.name}` : undefined, onclick: () => startSignIn(m, a.n, redraw) }, label),
       ),
-      wrong ? h('p', { class: 'small' }, `This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`) : null,
+      wrong ? h('p', { class: 'cui-notice', 'data-tone': 'warn', role: 'status' }, `This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`) : null,
       its && !wrong ? signInFlow(m, its, several ? listed(a.n) : ['your Claude account'], redraw) : null,
     );
   };
-  // The pasted commands: shown while the button can't be used and something is missing, else folded as the other way.
+  // The pasted commands, each with its own login: shown while the button can't be used and something is missing, else folded as the other way.
   const bare = w.signs == null ? claude.filter((a) => a.is === false) : [];
-  const folds = [...claude.filter((a) => !bare.includes(a)).map(byHand), ...(w.github === false ? [] : [github()])];
-  const shown = [...bare.map(byHand), ...(w.github === false ? [github()] : [])];
+  const rest = claude.filter((a) => !bare.includes(a));
+  const from = win ? 'PowerShell' : 'a terminal';
+  const typed = () => h('p', { class: 'small' }, `In ${from} on that PC:`);
   const head = h('div', { class: 'worker-part-head' }, h('h4', {}, 'Sign-ins there'));
   if (!w.here) return h('section', { class: 'worker-part' }, head, ...claude.map(line));
   return h(
@@ -198,11 +199,11 @@ function signIns(m, k, redraw) {
     w.signs == null ? h('p', { class: 'muted small' }, 'Its worker is an older version, so the button waits: it updates itself once no turn runs there.') : null,
     w.signs === false ? h('p', { class: 'muted small' }, 'You can sign in once its image is built.') : null,
     ...claude.map(line),
-    h('div', { class: 'worker-login' }, h('div', { class: 'worker-login-head' }, chip('GitHub', w.github))),
-    shown.length ? h('p', { class: 'small' }, `In ${win ? 'PowerShell' : 'a terminal'} on that PC:`) : null,
-    ...shown,
+    ...(bare.length ? [typed(), ...bare.map(byHand)] : []),
     h('p', { class: 'muted small' }, "Claude Code signs in on that PC, and the login stays there. Citadel passes on only Anthropic's link and the code you paste.", several ? ' A turn there runs on one of your accounts signed in there.' : ''),
-    folds.length ? folded(k, 'sign', `Or sign in from ${win ? 'PowerShell' : 'a terminal'} on that PC`, ...folds) : null,
+    rest.length ? folded(k, 'sign', `Or sign in from ${from} on that PC`, ...rest.map(byHand)) : null,
+    h('div', { class: 'worker-login' }, h('div', { class: 'worker-login-head' }, chip('GitHub', w.github))),
+    ...(w.github === false ? [typed(), github()] : [folded(k, 'sign-github', `Sign in to GitHub from ${from} on that PC`, github())]),
   );
 }
 

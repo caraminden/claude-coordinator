@@ -98,7 +98,7 @@ test('a wrong code says why and offers another go; Cancel puts it away; the old 
   assert.equal(await page.eval(`${input}.value`), '', 'the last code is not kept');
   await paste('bad-code');
   await page.eval(`${button('Finish signing in')}.click()`);
-  await wait('why', `/It said: Login failed: Request failed with status code 400/.test(${flow}.querySelector('[role=alert]').textContent)`);
+  await wait('why', `/Anthropic didn't take that code/.test(${flow}.querySelector('[role=alert]').textContent)`);
   assert.doesNotMatch(await page.eval<string>(`${row}.textContent`), /bad-code/);
   assert.equal(pod.file('.claude/.credentials.json'), 'new login');
   await page.eval(`${button('Try again')}.click()`);
@@ -163,12 +163,15 @@ test('the pasted command stays, folded', { skip }, async () => {
 });
 
 test('signed in to another organization than that account: it says so, never that it worked', { skip }, async () => {
-  const said = await page.eval<string>(`(async () => {
+  const [said, away] = await page.eval<string[]>(`(async () => {
     const { signInPart } = await import('/machine-worker-row.js');
     const [m] = await (await fetch('/api/machines')).json();
     Object.assign(m.worker, { accounts: [{ n: 1, there: 'other' }], signin: { id: 'x', n: 1, step: 'done', why: null } });
-    return signInPart(m, () => {}).textContent;
+    const org = signInPart(m, () => {}).textContent;
+    Object.assign(m.worker, { here: false, signin: { id: 'x', n: 1, step: 'failed', why: 'It went offline.' } });
+    return [org, signInPart(m, () => {}).textContent];
   })()`);
   assert.match(said, /signed in to a different Claude organization than your account 1/);
   assert.doesNotMatch(said, /use this login/);
+  assert.match(away, /unchanged\. Try again once it is back online/);
 });

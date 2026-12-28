@@ -1567,7 +1567,7 @@ export const ticketRoutes: Route[] = [
       }
       const unjudged = await criticRefusal(app.store.reviews, ticket, args, body?.fix === true);
       if (unjudged) throw new HttpError(400, unjudged);
-      const unread = reviewRefusal(app.store, ticket, args);
+      const unread = await reviewRefusal(app.store, ticket, args);
       if (unread) throw new HttpError(400, unread);
       return json(res, 202, await app.landings.start(ticket.id, ticket.cwd, env, args));
     },

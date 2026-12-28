@@ -26,3 +26,6 @@ export const APP_INSTRUCTIONS = 'app_instructions';
 
 /** When the wait records began (#1992, src/db/wait-records.ts), ms. */
 export const WAITS_SINCE_KEY = 'wait_records_since';
+
+/** When the review gate began comparing a ship with what its last review read (#2999, src/review-gate.ts), ms: an older review isn't compared. */
+export const LATE_LINES_SINCE = 'late-lines-since';

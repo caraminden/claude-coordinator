@@ -2,9 +2,14 @@
 // picked "Refuse every one": "It's ok for no human to review, but we should ALWAYS have at least minion reviews". Until
 // then a hook only logged it, and 204 of 326 low ships over four days went out with no reviewer at all.
 // Every scheme that ships with hand_off_land or the land tool; a pull-request ship never passes here.
+// Since #2999 (Cara, 2026-12-27, "we should use new agents with different context to judge a minions work") what was
+// written after that review needs a new reader too, once it is more than LATE_LINES: docs/adr/0066.
+import { execFile } from 'node:child_process';
 import { isCodexModel } from './codex.ts';
+import { LATE_LINES_SINCE } from './db-keys.ts';
 import type { Store } from './db.ts';
 import { GEMINI_MODELS } from './gemini.ts';
+import { gitOut } from './git.ts';
 import { parseShipNote } from './ship-risk.ts';
 import { offSkills } from './skills.ts';
 
@@ -46,14 +51,15 @@ function failed(b: Block, kind: string | undefined): boolean {
 }
 
 /**
- * The reviews since the minion's last ship or merge into a build (any, when it has none): whether one came back, and
- * whether a Codex or Gemini turn's failed (its plan is nearly used, or its reviews aren't set up), where nothing else can review.
+ * The reviews since the minion's last ship or merge into a build (any, when it has none): when the newest one that came
+ * back began to read (`read`, ms; null for none), and whether a Codex or Gemini turn's has failed since (its plan is
+ * nearly used, or its reviews aren't set up), where nothing else can review.
  * A reviewer in the background, or resumed with SendMessage, only launches in its result. Its report comes later as a
  * message of its own under its first call's id, and nothing else stored says it ended (#2798): that report counts, once
- * the run was launched or resumed since the ship and has read something since.
+ * the run was launched or resumed since the ship and has read something since. One resumed after its report isn't a
+ * new reader, so what it reads then doesn't count.
  */
-export function reviewsSinceShip(store: Store, ticketId: number): { done: boolean; codexFailed: boolean } {
-  // shortcut: commits made after the review aren't compared with what it read; a fix of its findings is the usual one.
+export function reviewsSinceShip(store: Store, ticketId: number): { read: number | null; codexFailed: boolean } {
   let after = 0;
   for (const e of store.db.prepare("SELECT id, json_extract(data, '$.text') AS text FROM events WHERE ticket_id = ? AND kind = 'note' ORDER BY id DESC").iterate(ticketId) as Iterable<{ id: number; text: string | null }>) {
     if (!parseShipNote(e.text ?? '')) continue;
@@ -64,16 +70,25 @@ export function reviewsSinceShip(store: Store, ticketId: number): { done: boolea
   let model = (store.db.prepare('SELECT json_extract(data, \'$.model\') AS model FROM events WHERE ticket_id = ? AND id <= ? AND kind = \'claude\' AND data LIKE \'{"type":"system","subtype":"init"%\' ORDER BY id DESC LIMIT 1').get(ticketId, after) as { model: string | null } | undefined)?.model ?? undefined;
   const rows = store.db
     .prepare(
-      "SELECT id, data FROM events WHERE ticket_id = ? AND kind = 'claude' AND (data LIKE '%reviewer\"%' OR data LIKE '%agentId: %' OR (id > ? AND (data LIKE '{\"type\":\"system\",\"subtype\":\"init\"%' OR data LIKE '%risk%' OR data LIKE '%citadel-codex-review%' OR data LIKE '%citadel-gemini-review%' OR data LIKE '%\"tool_result\"%'))) ORDER BY id",
+      "SELECT id, data, created_at FROM events WHERE ticket_id = ? AND kind = 'claude' AND (data LIKE '%reviewer\"%' OR data LIKE '%agentId: %' OR (id > ? AND (data LIKE '{\"type\":\"system\",\"subtype\":\"init\"%' OR data LIKE '%risk%' OR data LIKE '%citadel-codex-review%' OR data LIKE '%citadel-gemini-review%' OR data LIKE '%\"tool_result\"%'))) ORDER BY id",
     )
-    .iterate(ticketId, after) as Iterable<{ id: number; data: string }>;
+    .iterate(ticketId, after) as Iterable<{ id: number; data: string; created_at: number }>;
   const open = new Map<string, string>();
   // Reviewer Grunts by their agent id, from before the ship too: what a resume names.
   const agents = new Map<string, string>();
-  // The calls whose later report counts, and whether each has read anything since the ship.
-  const due = new Map<string, boolean>();
+  // The calls whose later report counts.
+  const due = new Set<string>();
+  // When each reviewer first read something since the ship, or since its resume: later than a commit made in the same message as its call.
+  const began = new Map<string, number>();
+  const back = new Set<string>();
+  let read: number | null = null;
   let codexFailed = false;
-  for (const { id, data } of rows) {
+  const cameBack = (call: string, at: number) => {
+    back.add(call);
+    read = Math.max(read ?? 0, at);
+    codexFailed = false;
+  };
+  for (const { id, data, created_at } of rows) {
     const e = JSON.parse(data) as ClaudeRow;
     const fresh = id > after;
     const run = e.parent_tool_use_id;
@@ -83,36 +98,86 @@ export function reviewsSinceShip(store: Store, ticketId: number): { done: boolea
       if (kind) {
         // One from before the ship is kept only for a resume to name: its own result never counts.
         open.set(b.id!, fresh ? kind : 'old');
-      } else if (fresh && run && e.type === 'assistant' && b?.type === 'text' && due.get(run) && REPORT.test(b.text ?? '')) return { done: true, codexFailed };
+      } else if (fresh && run && e.type === 'assistant' && b?.type === 'text' && due.has(run) && began.has(run) && REPORT.test(b.text ?? '')) cameBack(run, began.get(run)!);
       if (e.type !== 'user' || b?.type !== 'tool_result' || !b.tool_use_id) continue;
-      if (fresh && run && due.has(run) && !b.is_error) due.set(run, true);
+      if (fresh && run && !b.is_error && !began.has(run)) began.set(run, created_at);
       const text = words(b);
       const resumed = fresh && agents.get(/^\{"success":true\b.*"resumedAgentId":"(\w+)"/s.exec(text)?.[1] ?? '');
-      if (resumed && !due.has(resumed)) due.set(resumed, false);
+      if (resumed && !due.has(resumed) && !back.has(resumed)) {
+        due.add(resumed);
+        began.delete(resumed);
+      }
       const was = open.get(b.tool_use_id);
       if (!was) continue;
       const agent = [...text.matchAll(/^agentId: (\w+)/gm)].at(-1)?.[1];
       if (agent) agents.set(agent, b.tool_use_id);
       if (!fresh || was === 'old') continue;
       if (was === 'background' || text.startsWith('Async agent launched')) {
-        due.set(b.tool_use_id, false);
+        due.add(b.tool_use_id);
         continue;
       }
-      if (!failed(b, was)) return { done: true, codexFailed };
-      if (was !== 'grunt') codexFailed = true;
+      // A Codex or Gemini review has no rows of its own: its turn waited for it, so it read what was there when it ended.
+      if (!failed(b, was)) cameBack(b.tool_use_id, began.get(b.tool_use_id) ?? created_at);
+      else if (was !== 'grunt') codexFailed = true;
     }
   }
-  return { done: false, codexFailed };
+  return { read, codexFailed };
 }
 
-/** A ship's refusal for having no review, or null. Not a build's take-in of main, nor a scheme whose people switched the review off. */
-export function reviewRefusal(store: Store, ticket: { id: number; project_id: number }, args: string[], go = false): string | null {
+/** More lines than this changed since the last review need a new reader (Cara, 2026-12-27: "about 50", a starting value). */
+const LATE_LINES = 50;
+/** Files nobody writes by hand. Tests do count: a fix that loosens one is what a second reader is for. */
+const GENERATED = ['*.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml'].map((f) => `:(exclude,glob)**/${f}`).concat(':(exclude,attr:linguist-generated)');
+
+/**
+ * The lines added and removed on the branch at `cwd` since `at` (ms), and the tree they are counted from: the branch as it
+ * was then, with what it has since taken from its base merged in, so a rebase, a merge or a squash counts nothing. The
+ * branch's reflog says where it was. Null when git can't say (a branch made anew since, a git error).
+ * A build's own ship counts its feeders' later merges: each had a reviewer, but none read them with the rest.
+ */
+async function linesSince(cwd: string, at: number, base: string): Promise<{ lines: number; from: string } | null> {
+  const branch = await gitOut(['symbolic-ref', '-q', 'HEAD'], cwd);
+  let was: string | undefined;
+  // HEAD's own log for a branch started after the review; the branch's first, as it outlives a worktree made again.
+  for (const ref of [branch, 'HEAD']) {
+    const log = ref && (await gitOut(['log', '-g', '--format=%H %gd', '--date=unix', ref, '--'], cwd));
+    was ??= (log || '')
+      .split('\n')
+      .find((l) => Number(/@\{(\d+)\}$/.exec(l)?.[1] ?? Infinity) * 1000 <= at)
+      ?.split(' ')[0];
+  }
+  const onto = was && (await gitOut(['merge-base', base, 'HEAD'], cwd));
+  if (!was || !onto) return null;
+  // It exits 1 on a conflict, with the tree still made: the two sides between markers.
+  const merge = ['-c', 'merge.conflictStyle=merge', 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', was, onto];
+  const [from, ...conflicts] = await new Promise<string[]>((done) => execFile('git', merge, { cwd, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => done(err && err.code !== 1 ? [] : out.split('\0').filter(Boolean))));
+  const stat = from && (await gitOut(['diff', '--numstat', '-z', '-M', from, 'HEAD', '--', '.', ...GENERATED], cwd));
+  if (!from || stat == null) return null;
+  let lines = 0;
+  // A renamed file's row ends at the tab, its two names after it; a binary file counts "-".
+  for (const [, added, removed, name] of stat.matchAll(/(?:^|\0)(\d+)\t(\d+)\t([^\0]*)/g)) {
+    // shortcut: in a file whose rebase conflicted only lines neither side had count, so what was only deleted there doesn't.
+    lines += Number(added) + (conflicts.includes(name) ? 0 : Number(removed));
+  }
+  return { lines, from };
+}
+
+/** A ship's refusal for having no review, or too much written since it, or null. Not a build's take-in of main, nor a scheme whose people switched the review off. */
+export async function reviewRefusal(store: Store, ticket: { id: number; project_id: number; cwd?: string | null }, args: string[], go = false): Promise<string | null> {
   if (args.includes('--full')) return null;
   const pre = store.reviews.kit(ticket.project_id, 'pre-ship-review');
   const project = store.getProject(ticket.project_id);
   if ((pre && !pre.enabled) || (project && offSkills(project).includes('self-review'))) return null;
-  const { done, codexFailed } = reviewsSinceShip(store, ticket.id);
+  // Set by the first ship after this went live, so one reviewed before that isn't sent back for a rule its minion never saw.
+  const since = store.getSetting<number>(LATE_LINES_SINCE) ?? Date.now();
+  store.setSetting(LATE_LINES_SINCE, since);
+  const { read, codexFailed } = reviewsSinceShip(store, ticket.id);
   // A Codex or Gemini turn that tried and couldn't be reviewed has no other reviewer, so a person decides.
-  if (done || (codexFailed && go)) return null;
-  return 'Not handed off: no reviewer has read this change. Every ship is reviewed first, whatever its size or risk (Josh, 2026-11-25: "we should ALWAYS have at least minion reviews"). Run citadel:self-review: start its citadel:reviewer Grunt in the foreground; one in the background or resumed with SendMessage counts only once its report is back, `Risk:` line included, after reading the change, and a review from before your last ship never does, even for a one-line fix (on a Codex turn, citadel-codex-review; on a Gemini turn, citadel-gemini-review; when that fails, ask a person with a ship card and name their go), fix what is real, then hand off again. Opening the skill is not a review; review the final commit, since a fix after the review is not re-checked, and once the hand-off is armed, end your turn: a turn of yours after that disarms it';
+  if (codexFailed && go) return null;
+  if (read !== null) {
+    const late = read >= since && ticket.cwd ? await linesSince(ticket.cwd, read, args[0] === '--into' ? `refs/heads/${args[1]}` : 'main') : null;
+    if (!late || late.lines <= LATE_LINES) return null;
+    return `Not handed off: ${late.lines} lines changed since the last review began, more than ${LATE_LINES}, and only you have read them (tests count; lockfiles and what your base brought in don't). Have a new reviewer read just those: \`git diff ${late.from.slice(0, 12)} HEAD\` in your worktree shows them. Start one citadel:reviewer Grunt in the foreground, not an earlier one resumed, its description starting "Re-read" and its brief saying the change is that diff, not main...HEAD (on a Codex turn, citadel-codex-review with that brief; on a Gemini turn, citadel-gemini-review; when that fails, ask a person with a ship card and name their go). Fix what is real and hand off again: up to ${LATE_LINES} more lines ship without another (self-review skill, section 3, "Re-read")`;
+  }
+  return `Not handed off: no reviewer has read this change. Every ship is reviewed first, whatever its size or risk (Josh, 2026-11-25: "we should ALWAYS have at least minion reviews"). Run citadel:self-review: start its citadel:reviewer Grunt in the foreground; one in the background or resumed with SendMessage counts only once its report is back, \`Risk:\` line included, after reading the change, and a review from before your last ship never does, even for a one-line fix (on a Codex turn, citadel-codex-review; on a Gemini turn, citadel-gemini-review; when that fails, ask a person with a ship card and name their go), fix what is real, then hand off again. Opening the skill is not a review; a fix of more than ${LATE_LINES} lines after the review needs a new reviewer, and once the hand-off is armed, end your turn: a turn of yours after that disarms it`;
 }

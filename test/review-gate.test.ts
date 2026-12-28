@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { CODEX_MODELS } from '../src/codex.ts';
+import { LATE_LINES_SINCE } from '../src/db-keys.ts';
 import { Store } from '../src/db.ts';
 import { geminiModelFor } from '../src/gemini.ts';
 import type { ClaudeEvent } from '../src/claude-events.ts';
 import { reviewsSinceShip, reviewRefusal } from '../src/review-gate.ts';
 import { slimEvent } from '../src/stream-events.ts';
+import { gitAt, makeRepo } from './git.ts';
 import { addReview } from './helpers.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'review-gate-'));
@@ -28,23 +30,23 @@ const call = (ticket: number, name: string, input: object, result: object | null
 /** A turn starting, stored as the runner stores it (slimEvent): its model is on this row alone, never on its messages. */
 const turn = (ticket: number, model: string) => store.addEvent(ticket, 'claude', slimEvent({ type: 'system', subtype: 'init', session_id: 's', model, cwd: '/w', tools: [] })!);
 
-test('a ship with no reviewer is refused in any scheme, whatever else ran; a review that came back lets it through', () => {
+test('a ship with no reviewer is refused in any scheme, whatever else ran; a review that came back lets it through', async () => {
   const t = minion();
-  assert.match(reviewRefusal(store, t, []) ?? '', /^Not handed off: no reviewer has read this change/);
+  assert.match((await reviewRefusal(store, t, [])) ?? '', /^Not handed off: no reviewer has read this change/);
   call(t.id, 'Skill', { skill: 'citadel:self-review' }, {});
   call(t.id, 'Agent', { subagent_type: 'Explore', prompt: 'read kit/agents/reviewer.md' }, {});
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer' }, null);
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer' }, { is_error: true });
   call(t.id, 'Agent', { subagent_type: 'citadel:reviewer', run_in_background: true }, {});
-  assert.match(reviewRefusal(store, t, []) ?? '', /in the foreground.*background or resumed.*only once its report is back.*turn of yours after that disarms it/s, 'it names what counts and the disarm');
-  assert.ok(reviewRefusal(store, t, [], true), "a person's go is no review");
-  assert.ok(reviewRefusal(store, t, []), 'the skill alone, another Grunt, an unfinished review, a failed one and one only launched are no review');
-  assert.ok(reviewRefusal(store, t, ['--into', 'build/2']), "a feeder's merge too");
-  assert.ok(reviewRefusal(store, t, ['--build']), "a build's ship too");
-  assert.equal(reviewRefusal(store, t, ['--into', 'build/2', '--full']), null, "a build's take-in of main");
+  assert.match((await reviewRefusal(store, t, [])) ?? '', /in the foreground.*background or resumed.*only once its report is back.*turn of yours after that disarms it/s, 'it names what counts and the disarm');
+  assert.ok(await reviewRefusal(store, t, [], true), "a person's go is no review");
+  assert.ok(await reviewRefusal(store, t, []), 'the skill alone, another Grunt, an unfinished review, a failed one and one only launched are no review');
+  assert.ok(await reviewRefusal(store, t, ['--into', 'build/2']), "a feeder's merge too");
+  assert.ok(await reviewRefusal(store, t, ['--build']), "a build's ship too");
+  assert.equal(await reviewRefusal(store, t, ['--into', 'build/2', '--full']), null, "a build's take-in of main");
   addReview(store, t.id);
-  assert.equal(reviewRefusal(store, t, []), null);
-  assert.ok(reviewRefusal(store, minion(), []), "another minion's review doesn't count");
+  assert.equal(await reviewRefusal(store, t, []), null);
+  assert.ok(await reviewRefusal(store, minion(), []), "another minion's review doesn't count");
 });
 
 /** Real rows of a background reviewer (#2705, minion 5480), stored as the runner stores them. Its report is its own message, under its call's id: the chat holds no other word that it ended. */
@@ -68,21 +70,21 @@ const reads = (ticket: number, id: string, is_error = false) => {
 const resume = (ticket: number, agent: string) => call(ticket, 'SendMessage', { to: agent, message: 'Re-review' }, { content: JSON.stringify({ success: true, message: `Resuming agent ${agent.slice(0, 7)}`, resumedAgentId: agent }) });
 const REPORT = 'Audit: read the diff.\n\n1. Nice to have: x.\n\nRisk: medium: other code\nDoor: two-way · Blast radius: one page';
 
-test('a background reviewer counts once its report is back, whether the call asked for the background or the result says so', () => {
+test('a background reviewer counts once its report is back, whether the call asked for the background or the result says so', async () => {
   for (const input of [{ run_in_background: true }, {}]) {
     const t = minion();
     const { id } = launch(t.id, input);
-    assert.ok(reviewRefusal(store, t, []), 'only launched');
+    assert.ok(await reviewRefusal(store, t, []), 'only launched');
     reads(t.id, id);
     says(t.id, id, 'Output is truncated; read the file directly.');
     says(t.id, id, 'CLAUDE.md lists this file as high risk: high by file. Now reading the diff itself.');
-    assert.ok(reviewRefusal(store, t, []), 'still reading');
+    assert.ok(await reviewRefusal(store, t, []), 'still reading');
     says(t.id, id, REPORT);
-    assert.equal(reviewRefusal(store, t, []), null);
+    assert.equal(await reviewRefusal(store, t, []), null);
   }
 });
 
-test('a background reviewer with an empty report, an error or nothing read does not count, nor another Grunt with a Risk line', () => {
+test('a background reviewer with an empty report, an error or nothing read does not count, nor another Grunt with a Risk line', async () => {
   const t = minion();
   const empty = launch(t.id);
   reads(t.id, empty.id);
@@ -102,64 +104,64 @@ test('a background reviewer with an empty report, an error or nothing read does 
   const other = launch(t.id, {}, 'Explore');
   reads(t.id, other.id);
   says(t.id, other.id, REPORT);
-  assert.ok(reviewRefusal(store, t, []));
+  assert.ok(await reviewRefusal(store, t, []));
 });
 
-test('a reviewer resumed with SendMessage counts when its reply is back, even one started before the last ship; without a resume that one does not', () => {
+test('a reviewer resumed with SendMessage counts when its reply is back, even one started before the last ship; without a resume that one does not', async () => {
   const t = minion();
   const { id, agent } = launch(t.id);
   reads(t.id, id);
   says(t.id, id, REPORT);
   const late = launch(t.id);
   store.addEvent(t.id, 'note', { text: 'Shipped abc1234: x. Risk low: docs. Live now.' });
-  assert.ok(reviewRefusal(store, t, []), 'from before the ship');
+  assert.ok(await reviewRefusal(store, t, []), 'from before the ship');
   reads(t.id, late.id);
   says(t.id, late.id, REPORT);
-  assert.ok(reviewRefusal(store, t, []), 'started before the ship on the old change, back after it');
+  assert.ok(await reviewRefusal(store, t, []), 'started before the ship on the old change, back after it');
   const slow = minion();
   row(slow.id, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_slow', name: 'Agent', input: { subagent_type: 'citadel:reviewer' } }] } });
   store.addEvent(slow.id, 'note', { text: 'Shipped abc1234: x. Risk low: docs. Live now.' });
   row(slow.id, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_slow', content: REPORT }] } });
   reads(slow.id, 'toolu_slow');
   says(slow.id, 'toolu_slow', REPORT);
-  assert.ok(reviewRefusal(store, slow, []), 'one whose result and report come after the ship it started before');
+  assert.ok(await reviewRefusal(store, slow, []), 'one whose result and report come after the ship it started before');
   resume(t.id, agent);
-  assert.ok(reviewRefusal(store, t, []), 'only resumed');
+  assert.ok(await reviewRefusal(store, t, []), 'only resumed');
   says(t.id, id, REPORT);
-  assert.ok(reviewRefusal(store, t, []), 'answered without reading the new change');
+  assert.ok(await reviewRefusal(store, t, []), 'answered without reading the new change');
   reads(t.id, id);
   says(t.id, id, REPORT);
-  assert.equal(reviewRefusal(store, t, []), null);
+  assert.equal(await reviewRefusal(store, t, []), null);
 });
 
-test('a ship or a merge into a build uses the review up; a failed ship and other notes do not', () => {
+test('a ship or a merge into a build uses the review up; a failed ship and other notes do not', async () => {
   const t = minion();
   addReview(store, t.id);
   store.addEvent(t.id, 'note', { text: 'Your ship failed: main moved. Risk high.' });
-  assert.ok(reviewsSinceShip(store, t.id).done);
+  assert.ok(reviewsSinceShip(store, t.id).read);
   for (const text of ['Shipped abc1234: x. Risk low: docs. Live now.', 'Merged into build/2: x. Risk medium: y. ']) {
     store.addEvent(t.id, 'note', { text });
-    assert.ok(!reviewsSinceShip(store, t.id).done, text);
+    assert.equal(reviewsSinceShip(store, t.id).read, null, text);
     addReview(store, t.id, `toolu_r${++n}`);
-    assert.ok(reviewsSinceShip(store, t.id).done);
+    assert.ok(reviewsSinceShip(store, t.id).read);
   }
 });
 
-test('on a Codex turn, which has no Grunts, citadel-codex-review is the review, by the model its turn started on; its --check is not, nor a Claude turn running it', () => {
+test('on a Codex turn, which has no Grunts, citadel-codex-review is the review, by the model its turn started on; its --check is not, nor a Claude turn running it', async () => {
   const t = minion();
   turn(t.id, CODEX_MODELS[0][0]);
   call(t.id, 'Bash', { command: 'citadel-codex-review --check' }, {});
   call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, { is_error: true });
   turn(t.id, 'claude-opus-5-5');
   call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {});
-  assert.ok(reviewRefusal(store, t, []));
-  assert.equal(reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
+  assert.ok(await reviewRefusal(store, t, []));
+  assert.equal(await reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
   turn(t.id, CODEX_MODELS[0][0]);
   call(t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {});
-  assert.equal(reviewRefusal(store, t, []), null);
+  assert.equal(await reviewRefusal(store, t, []), null);
 });
 
-test("on a Gemini turn, citadel-gemini-review is the review once agy's output says it exited 0; not its --check, a search naming it, a non-zero exit (side-check.sh's too), nor another turn running it", () => {
+test("on a Gemini turn, citadel-gemini-review is the review once agy's output says it exited 0; not its --check, a search naming it, a non-zero exit (side-check.sh's too), nor another turn running it", async () => {
   const ran = (code: number, out = '') => ({ is_error: false, content: `Created At: 2026-12-01T21:08:36Z\nCompleted At: 2026-12-01T21:13:36Z\nCommand exited with code ${code}.\n\nCommand output:\n${out}` });
   const t = minion();
   turn(t.id, geminiModelFor('gemini-4-neon', 'high'));
@@ -172,20 +174,148 @@ test("on a Gemini turn, citadel-gemini-review is the review once agy's output sa
   call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {});
   turn(t.id, 'claude-opus-5-5');
   call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, {});
-  assert.ok(reviewRefusal(store, t, []));
-  assert.equal(reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
+  assert.ok(await reviewRefusal(store, t, []));
+  assert.equal(await reviewRefusal(store, t, [], true), null, "its review can't run, so a person's go ships it");
   turn(t.id, geminiModelFor('gemini-4-carbon', 'low'));
   call(t.id, 'Bash', { command: '"$S" gemini citadel-gemini-review --timeout 540 < "$TMPDIR/review-brief.md"' }, ran(0, 'side-check gemini: exit 0; output in /tmp/side-checks/gemini.out, .err'));
-  assert.equal(reviewRefusal(store, t, []), null);
+  assert.equal(await reviewRefusal(store, t, []), null);
   store.addEvent(t.id, 'note', { text: 'Shipped abc1234: x. Risk low: docs. Live now.' });
-  assert.ok(reviewRefusal(store, t, []), 'a ship uses the review up');
+  assert.ok(await reviewRefusal(store, t, []), 'a ship uses the review up');
   call(t.id, 'Bash', { command: 'citadel-gemini-review < b.md' }, ran(0, 'No findings.'));
-  assert.equal(reviewRefusal(store, t, []), null, "a review later in the turn that shipped runs on that turn's model");
+  assert.equal(await reviewRefusal(store, t, []), null, "a review later in the turn that shipped runs on that turn's model");
 });
 
-test("a scheme whose people switched its pre-ship review off is not refused: each ship waits for a person's go there", () => {
-  const t = minion();
-  store.reviews.ensureBuiltIns(scheme.id);
-  store.reviews.save(scheme.id, 'pre-ship-review', { enabled: false }, 'Josh', 'off');
-  assert.equal(reviewRefusal(store, t, []), null);
+test("a scheme whose people switched its pre-ship review off is not refused: each ship waits for a person's go there", async () => {
+  const off = store.createProject('Off', null);
+  const t = store.createTicket({ project_id: off.id, title: 'M', permission_mode: 'default', created_by: 'Josh' });
+  store.reviews.ensureBuiltIns(off.id);
+  store.reviews.save(off.id, 'pre-ship-review', { enabled: false }, 'Josh', 'off');
+  assert.equal(await reviewRefusal(store, t, []), null);
+});
+
+/** A minion on its own branch of a real repo, its clock turned by hand: `write` commits, `review` is a reviewer Grunt that came back. */
+function working(name: string) {
+  store.setSetting(LATE_LINES_SINCE, 0);
+  const cwd = makeRepo(join(root, name));
+  let clock = Date.now() - 3_600_000;
+  const git = (...args: string[]) => gitAt((clock += 10_000), cwd, ...args);
+  const write = (file: string, text: string) => {
+    writeFileSync(join(cwd, file), text);
+    git('add', '-A');
+    git('commit', '-qm', file);
+  };
+  write('main.txt', lines('m', 200));
+  git('checkout', '-qb', 'ticket/1');
+  write('mine.txt', lines('a', 300));
+  const t = { ...minion(), cwd };
+  /** The rows stored by `add`, dated now by the turned clock. */
+  const at = (add: () => void) => {
+    const last = (store.db.prepare('SELECT max(id) AS id FROM events').get() as { id: number | null }).id ?? 0;
+    add();
+    store.db.prepare('UPDATE events SET created_at = ? WHERE id > ?').run((clock += 10_000), last);
+  };
+  const review = () => at(() => addReview(store, t.id, `toolu_w${++n}`));
+  return { t, cwd, git, write, review, at, ships: (args: string[] = []) => reviewRefusal(store, t, args) };
+}
+const lines = (word: string, count: number, from = 0) => Array.from({ length: count }, (_, i) => `${word} ${i + from}\n`).join('');
+
+test('a small fix after the review ships; a big one is refused until a new reviewer has read it, and a small fix of what that one found ships', async () => {
+  const m = working('late');
+  m.review();
+  assert.equal(await m.ships(), null, 'nothing changed since');
+  m.write('mine.txt', lines('a', 280) + lines('b', 20));
+  assert.equal(await m.ships(), null, '40 lines: 20 out, 20 in');
+  m.write('late.test.txt', lines('t', 31));
+  const no = (await m.ships()) ?? '';
+  assert.match(no, /^Not handed off: 71 lines changed since the last review/, 'the small one counts on, and so do tests');
+  const [, from] = /`git diff (\w+) HEAD`/.exec(no) ?? [];
+  assert.equal(m.git('diff', '--shortstat', from, 'HEAD'), '2 files changed, 51 insertions(+), 20 deletions(-)', 'the command it gives shows those lines alone');
+  assert.match(no, /citadel:reviewer.*Re-read/s);
+  assert.ok(await reviewRefusal(store, m.t, [], true), "a person's go is no review");
+  m.review();
+  assert.equal(await m.ships(), null);
+  m.write('late.test.txt', lines('t', 30));
+  assert.equal(await m.ships(), null, "a small fix of the re-read's finding");
+});
+
+test('a rebase after the review counts none of the lines main brought, a conflict in it included, but still counts a big fix', async () => {
+  const m = working('rebased');
+  m.write('main.txt', lines('m', 199) + 'mine\n');
+  m.review();
+  m.git('checkout', '-q', 'main');
+  m.write('main.txt', lines('main', 150) + lines('m', 49, 150) + 'theirs\n');
+  m.write('other.txt', lines('o', 400));
+  m.git('checkout', '-q', 'ticket/1');
+  assert.throws(() => m.git('rebase', 'main'), /conflict/i);
+  writeFileSync(join(m.cwd, 'main.txt'), `${lines('main', 150)}${lines('m', 49, 150)}theirs and mine\n`);
+  m.git('add', '-A');
+  m.git('-c', 'core.editor=true', 'rebase', '--continue');
+  assert.equal(await m.ships(), null);
+  m.write('mine.txt', lines('a', 300) + lines('b', 60));
+  assert.match((await m.ships()) ?? '', /^Not handed off: 6[01] lines changed/);
+});
+
+test("a merge of main, a squash, a rename and a lockfile are no new lines; a feeder's are counted from its build", async () => {
+  const m = working('merged');
+  m.review();
+  m.git('checkout', '-q', 'main');
+  m.write('other.txt', lines('o', 400));
+  m.git('checkout', '-q', 'ticket/1');
+  m.git('merge', '-q', '-m', 'main', 'main');
+  m.git('mv', 'mine.txt', 'moved.txt');
+  m.write('package-lock.json', lines('p', 500));
+  assert.equal(await m.ships(), null);
+  m.git('reset', '-q', '--soft', 'main');
+  m.git('commit', '-qm', 'squashed');
+  assert.equal(await m.ships(), null);
+  m.git('checkout', '-q', '-b', 'build/2', 'main');
+  m.write('build.txt', lines('x', 90));
+  m.git('checkout', '-q', 'ticket/1');
+  m.git('rebase', '-q', 'build/2');
+  assert.equal(await m.ships(['--into', 'build/2']), null);
+});
+
+test('the review counts from what its reviewer first read, and one resumed is no new reader of the fixes', async () => {
+  const m = working('background');
+  let run = { id: '', agent: '' };
+  m.at(() => (run = launch(m.t.id)));
+  m.write('in-time.txt', lines('i', 80));
+  m.at(() => reads(m.t.id, run.id));
+  m.write('while.txt', lines('w', 80));
+  m.at(() => says(m.t.id, run.id, REPORT));
+  assert.match((await m.ships()) ?? '', /^Not handed off: 80 lines changed/, 'written while it read');
+  m.at(() => resume(m.t.id, run.agent));
+  m.at(() => reads(m.t.id, run.id));
+  m.at(() => says(m.t.id, run.id, REPORT));
+  assert.ok(await m.ships(), 'the same reviewer again');
+  m.review();
+  assert.equal(await m.ships(), null);
+});
+
+test("a Codex turn's review is of what was committed when it ended, and when its re-read can't run a person's go ships it", async () => {
+  const m = working('codex');
+  m.at(() => {
+    turn(m.t.id, CODEX_MODELS[0][0]);
+    call(m.t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {});
+  });
+  m.write('late.txt', lines('l', 80));
+  assert.match((await reviewRefusal(store, m.t, [], true)) ?? '', /^Not handed off: 80 lines changed/);
+  m.at(() => call(m.t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, { is_error: true }));
+  assert.ok(await m.ships());
+  assert.equal(await reviewRefusal(store, m.t, [], true), null);
+  m.at(() => call(m.t.id, 'Bash', { command: 'citadel-codex-review < b.md' }, {}));
+  assert.equal(await m.ships(), null);
+});
+
+test("a review from before this check went live, or one git can't place, is not compared", async () => {
+  const m = working('before');
+  m.review();
+  m.write('late.txt', lines('l', 80));
+  assert.ok(await m.ships());
+  store.setSetting(LATE_LINES_SINCE, null);
+  assert.equal(await m.ships(), null, 'its first look sets the time it counts from');
+  assert.ok((store.getSetting<number>(LATE_LINES_SINCE) ?? 0) > 0);
+  store.setSetting(LATE_LINES_SINCE, 0);
+  rmSync(join(m.cwd, '.git', 'logs'), { recursive: true }); // timing-ok: own temp dir
+  assert.equal(await m.ships(), null);
 });

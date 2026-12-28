@@ -83,6 +83,9 @@ test('a case added below another, with its comment or a helper, leaves the one a
     assert.deepEqual(changedCases(one, one.replace('s, 1', 's, 2'), lang), ['one'], q);
     assert.deepEqual(changedCases(one, `${one}\nconst HELPER = 1;\n`, lang), [], q);
   }
+  const tight = '#[cfg(test)]\nmod tests {\n    use super::a;\n    #[ignore]\n    #[test]\n    fn one() {}\n}\n';
+  assert.deepEqual(changedCases(tight, tight.replace('super::a', 'super::b'), 'rs'), []);
+  assert.deepEqual(changedCases(tight, tight.replace('    #[ignore]\n', ''), 'rs'), ['one']);
   const marked = `${py}\n@mark(\n    [1],\n)\ndef test_two(n):\n    assert n\n`;
   assert.deepEqual(changedCases(marked, marked.replace('[1]', '[1, 2]'), 'py'), ['test_two'], 'its decorator is its own');
 

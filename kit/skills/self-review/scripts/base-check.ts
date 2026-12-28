@@ -191,7 +191,7 @@ export function casesOf(text: string, lang: 'js' | 'rs' | 'py'): Map<string, str
             .slice(hits[k - 1]?.end ?? 0, m.index)
             .split(/\n[ \t]*\n/)
             .at(-1)!;
-    const mark = lead.search(lang === 'py' ? /^[ \t]*@/m : /^[ \t]*#\[/m);
+    const mark = lead.search(lang === 'py' ? /^[ \t]*@/m : /(?:^[ \t]*#\[.*\n)+[ \t]*$(?![^])/m);
     let body = mark < 0 ? '' : lead.slice(mark);
     let at = m.index;
     for (const inner of hits.slice(k + 1)) {

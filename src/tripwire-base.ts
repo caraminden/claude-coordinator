@@ -1,9 +1,9 @@
-// The tripwire's shared types and two helpers, for src/tripwire.ts and src/tripwire-git.ts.
+// The tripwire's shared types and helpers, for src/tripwire.ts and src/tripwire-git.ts.
 // It imports no local file, and neither tripwire file may import the other back: pinnedCopy in turn-launch.ts
 // follows ./ imports before it writes, so a cycle would recurse until the server fails to start.
 
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export interface TripwireConfig {
   home: string;
@@ -46,12 +46,63 @@ export const under = (p: string, root: string) => p === root || p.startsWith(roo
  * A word of the command. `unknown` when it holds an expansion the lexer can't see through; then `tmpl`
  * is its text with each expansion marked: \0NAME\0 for a variable (\0__1\0 for $1, which a call of a
  * function binds), \0__name\0 for a $(basename …), \0\0 for anything else ($(…), $@, ${x%/*}), so a
- * variable the command sets, or the turn's environment, can fill it in later.
+ * variable the command sets, or the turn's environment, can fill it in later. `src` is the expansion as
+ * written, for a word that is one expansion and nothing else (after a `P=` or `--ppid=`): see ownPids.
  */
 export interface Word {
   text: string;
   unknown: boolean;
   tmpl?: string;
+  src?: string;
+}
+
+/** A word that is one expansion and nothing else, after a `P=` or `--ppid=`; its name, if it has one. */
+export const SOLE = /^(?:[A-Za-z_]\w*=|--ppid=)?\0(\w*)\0$/;
+
+/**
+ * Which pids a command shows are its own (#3021): `$!`, `$$`, `$(cat x.pid)` on a pidfile in the turn's TMPDIR or
+ * worktree, and a variable the command has set from one of those and never named as a plain word or set otherwise
+ * (`read P`, `P=1`). shortcut: trusts what the pidfile holds, as a plain `kill $(cat x.pid)` does, and misses `((P++))` and
+ * a sourced file that sets P; tighten it if a turn trips over one. `paths` reads a path as the command wrote it, [] when it holds something unknown.
+ */
+export function ownPids(cfg: TripwireConfig, paths: (path: string) => string[]) {
+  const tied = new Set<string>();
+  const other = new Set<string>();
+  const scheme = join(cfg.data, 'projects', String(cfg.project));
+  const tmp = (cfg.env ?? process.env).TMPDIR;
+  const mine = tmp && dirname(tmp) === join(scheme, 'tmp') ? [tmp, join(scheme, 'tickets', basename(tmp))] : [];
+  const has = (w: Word | undefined): boolean => {
+    const name = SOLE.exec(w?.tmpl ?? '')?.[1];
+    const src = w?.src ?? '';
+    // Not `${P:-1}`: its default is somebody else's.
+    if (name) return tied.has(name) && !other.has(name) && src.replace(/^\$\{(.*)\}$/, '$$$1') === `$${name}`;
+    if (src === '$!' || src === '$$') return true;
+    const file = /^\s*cat\s+("?)([^\s"'`;|&<>()*?[\]\\,]+)\1\s*$/.exec(src)?.[2];
+    const at = file && /pid[^/]*$/i.test(file) ? paths(file) : [];
+    return at.length > 0 && at.every((p) => mine.some((d) => under(p, d)));
+  };
+  const note = (words: Word[]) => {
+    const alone = words.every((w) => /^[A-Za-z_]\w*=/.test(w.text));
+    for (const w of words) {
+      const m = /^([A-Za-z_]\w*)(\+?=|$)/.exec(w.text);
+      if (m) (alone && has(w) ? tied : other).add(m[1]);
+    }
+  };
+  return { has, note };
+}
+
+/** Whether a ps lists the children of your own processes and nothing else: ps adds up what its options pick, so any option but a format refuses. */
+export function ownChildren(args: Word[], own: (w: Word | undefined) => boolean): boolean {
+  let parent = false;
+  for (let k = 0; k < args.length; k++) {
+    const t = args[k].text;
+    if (t === '--ppid' || t.startsWith('--ppid=')) {
+      if (!own(t === '--ppid' ? args[++k] : args[k])) return false;
+      parent = true;
+    } else if (args[k].unknown || !/^(-o.*|--format(=.*)?|--no-headers?|--noheaders?)$/.test(t)) return false;
+    else if ((t === '-o' || t === '--format') && args[++k]?.unknown !== false) return false;
+  }
+  return parent;
 }
 
 /** The commands that may save a memory note, with the options each may carry; `''` is a redirect or a file tool. Any other option can link, move a folder out or name a second target. */

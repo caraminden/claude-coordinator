@@ -29,7 +29,7 @@
 import { existsSync, globSync, opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hard, savesNote, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
+import { hard, ownChildren, ownPids, savesNote, SOLE, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
 import { gitHabitReason, sideTreeReason, writeSaves, type Save } from './tripwire-git.ts';
 
 export type { TripwireConfig, Verdict } from './tripwire-base.ts';
@@ -476,6 +476,7 @@ export function lex(s: string, home: string): Tok[] {
   const heredocs: { delim: string; strip: boolean; body: Word }[] = [];
   let text = '';
   let tmpl = '';
+  let src = ''; // the last expansion as written
   let unknown = false;
   let inWord = false;
   let quotedStart = false;
@@ -505,7 +506,7 @@ export function lex(s: string, home: string): Tok[] {
       if (text === '[[' && (!t || t.kind === 'op' || (t.kind === 'word' && KEYWORDS.has(t.word.text)))) cond = true;
       else if (text === ']]') cond = false;
     }
-    if (inWord) toks.push({ kind: 'word', word: unknown ? { text, unknown, tmpl } : { text, unknown } });
+    if (inWord) toks.push({ kind: 'word', word: unknown ? { text, unknown, tmpl, ...(SOLE.test(tmpl) && { src }) } : { text, unknown } });
     text = '';
     tmpl = '';
     unknown = false;
@@ -528,7 +529,8 @@ export function lex(s: string, home: string): Tok[] {
     const w = parens.pop();
     if (!w) return;
     ({ text, tmpl, quotedStart, dq, cond } = w);
-    tmpl += mktempPath(s.slice(w.start, end), home) ?? '\0\0';
+    src = s.slice(w.start, end);
+    tmpl += mktempPath(src, home) ?? '\0\0';
     unknown = inWord = true;
   };
   const n = s.length;
@@ -562,6 +564,7 @@ export function lex(s: string, home: string): Tok[] {
     else {
       unknown = true;
       tmpl += `\0${name}\0`;
+      src = s.slice(i, j);
     }
     inWord = true;
     return j;
@@ -1307,6 +1310,9 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<s
   const plain = rest.filter((t) => !t.startsWith('-'));
   const listing =
     GIT_READ.has(sub) ||
+    (/^diff-(tree|index|files)$/.test(sub) && !args.slice(j + 1).some((w) => expand(w, st, cfg).some((x) => /(^|\s)--o/.test(x.text)))) ||
+    // One name reads it; a second one, or -d, writes.
+    (sub === 'symbolic-ref' && plain.length === 1 && !args.slice(j + 1).some((w) => w.unknown) && opts.every((t) => /^(-q|--quiet|--short|--(no-)?recurse)$/.test(t))) ||
     (sub === 'branch' && !opts.some((t) => /^-[a-zA-Z]*[dDmMcCf]|^--(delete|move|copy|force|set-upstream|unset-upstream|edit)/.test(t)) && (plain.length === 0 || opts.some((t) => ['-a', '-r', '-l', '--list', '--contains', '--merged', '--no-merged', '--points-at'].includes(t)))) ||
     (sub === 'tag' && (plain.length === 0 || opts.some((t) => t === '-l' || t === '--list' || t === '--contains'))) ||
     (sub === 'remote' && (plain.length === 0 || ['show', 'get-url'].includes(plain[0]))) ||
@@ -1668,15 +1674,15 @@ const PROCESSES = 2;
 
 /**
  * Every socket on the account, left for grep or awk to narrow down (ss with no port filter, netstat,
- * lsof -i with no port), or every process picked by a pattern (pgrep, ps without -p): which, or 0.
+ * lsof -i with no port), or every process picked by a pattern (pgrep, ps without -p or a --ppid of your own): which, or 0.
  */
-function wholeListing({ name, args }: { name: string; args: Word[] }): number {
+function wholeListing({ name, args }: { name: string; args: Word[] }, own: (w: Word | undefined) => boolean): number {
   if (name === 'netstat') return SOCKETS;
   if (name === 'ss') return args.some((w) => /\b([sd]port|src|dst)\b/.test(w.text)) ? 0 : SOCKETS;
   const inet = (t: string) => /^-[a-zA-Z]*i/.test(t);
   if (name === 'lsof') return args.some((w) => inet(w.text)) && !args.some((w, k) => w.text.includes(':') && (inet(w.text) || /^-[a-zA-Z]*i$/.test(args[k - 1]?.text ?? ''))) ? SOCKETS : 0;
   if (name === 'pgrep') return PROCESSES;
-  if (name === 'ps') return args.some((w) => /^-[a-zA-Z]*[pq]$|^--(pid|quick-pid)\b/.test(w.text)) ? 0 : PROCESSES;
+  if (name === 'ps') return args.some((w) => /^-[a-zA-Z]*[pq]$|^--(pid|quick-pid)\b/.test(w.text)) || ownChildren(args, own) ? 0 : PROCESSES;
   return 0;
 }
 
@@ -1688,7 +1694,7 @@ const LISTING_KILL_WHY =
 const PROCESS_KILL_WHY =
   "That `kill` takes its pids from a process listing (ps or pgrep) picked by a pattern, which is `pkill -f` spelled out: every turn, Citadel, its contraptions and other people's dev servers run as the one account, so it reaches them all (on 2026-11-03 `pkill -f app/dev/dev.ts` killed two minions' shells, #299). " +
   STOP_BY_PID +
-  ' To go through matches, check each one first: `[ "$(readlink /proc/$p/cwd)" = "$PWD" ] && kill $p`.';
+  ' For what your own process started: `kill $(ps -o pid= --ppid $!)`, with `$!`, `$$` or `$(cat $TMPDIR/<name>.pid)` as the parent. To go through matches, check each one first: `[ "$(readlink /proc/$p/cwd)" = "$PWD" ] && kill $p`.';
 
 /**
  * The functions a command defines (`f() { … }`, `function f() { … }`) whose every call it can see: run
@@ -1767,6 +1773,10 @@ export function commandReason(command: string, st: State, cfg: TripwireConfig): 
   let listed = 0;
   let anyListed = 0;
   let prevOp = '';
+  const pids = ownPids(cfg, (path) => {
+    const w = lex(path, cfg.home)[0];
+    return w?.kind === 'word' && !expand(w.word, st, cfg).some((x) => x.unknown) ? pathsOf(w.word, st, cfg) : [];
+  });
   const listingKill = (s: Segment): Verdict | null => {
     const c = commandOf(s);
     const from = listed | (fed.get(s) ?? 0);
@@ -1781,7 +1791,8 @@ export function commandReason(command: string, st: State, cfg: TripwireConfig): 
       const names = !c.name ? s.words.map((w) => w.text.split('=')[0]) : c.name === 'for' ? c.args.slice(0, 1).map((w) => w.text) : c.name === 'read' ? c.args.filter((w) => !w.text.startsWith('-')).map((w) => w.text) : [];
       for (const n of names) tainted.set(n, (tainted.get(n) ?? 0) | from), checked.delete(n);
     } else if (!c.name) for (const w of s.words) tainted.delete(w.text.split('=')[0]);
-    const kind = wholeListing(c) | (fed.get(s) ?? 0);
+    pids.note(s.words);
+    const kind = wholeListing(c, pids.has) | (fed.get(s) ?? 0);
     listed |= kind;
     anyListed |= kind;
     return null;

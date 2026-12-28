@@ -2215,3 +2215,92 @@ test('a variable with no visible value, or one from $(…), read or a sourced fi
   // An end from a $(…) stays unknown, as the brief asks: the variable is refused whole.
   assert.match(bash('D=$TMPDIR/$(cat x); rm -rf $D') ?? '', /can't tell what \$D holds/);
 });
+
+// #3021: refused until then, though they only read (Cara, 2026-12-28, "Fix both").
+test('reading another repo with git symbolic-ref, diff-tree, diff-index or diff-files passes; writing with them does not', () => {
+  const other = `git -C ${data}/projects/1/repo`;
+  const elsewhere = `${data}/projects/1/x.patch`;
+  for (const ok of [
+    `${other} symbolic-ref HEAD`,
+    `${other} symbolic-ref --short HEAD`,
+    `${other} symbolic-ref -q --short refs/remotes/origin/HEAD`,
+    `cd ${data}/projects/1/repo && git symbolic-ref --short HEAD`,
+    `${other} diff-tree --no-commit-id --name-only -r HEAD`,
+    `${other} diff-tree -p $SHA`,
+    `${other} diff-index --quiet HEAD --`,
+    `${other} diff-files --name-status`,
+    'git -C ~/claude-coordinator diff-index --name-only HEAD',
+    'git diff-tree -p HEAD --output=$TMPDIR/x.patch',
+  ])
+    assert.equal(bash(ok), null, ok);
+  for (const no of [
+    `${other} symbolic-ref HEAD refs/heads/x`,
+    `${other} symbolic-ref -m why HEAD refs/heads/x`,
+    `${other} symbolic-ref HEAD $REF`,
+    `${other} symbolic-ref $ARGS`,
+    `${other} symbolic-ref -d HEAD`,
+    `${other} symbolic-ref -qd HEAD`,
+    `${other} symbolic-ref --delete HEAD`,
+    `${other} symbolic-ref`,
+    `${other} diff-tree -p HEAD --output=out.patch`,
+    `git diff-tree -p HEAD --output=${elsewhere}`,
+    `git diff-tree -p HEAD --output ${elsewhere}`,
+    `git diff-index -p HEAD --output=${elsewhere}`,
+    `git diff-files -p --output=${elsewhere}`,
+    `O=--output=${elsewhere}; git diff-files -p $O`,
+    `O="-p --output=${elsewhere}"; git diff-files $O`,
+  ])
+    assert.match(bash(no) ?? 'passes', /would change/, no);
+});
+
+test('a kill may take the children of a process the command shows is its own, and of no other', () => {
+  for (const ok of [
+    'kill $(ps -o pid= --ppid $!)',
+    'node x.ts & sleep 1; kill $(ps -o pid= --ppid "$!") $!',
+    'kill $(ps --ppid=$! -o pid= --no-headers)',
+    'kill $(ps -o pid= --ppid $$)',
+    'ps -o pid= --ppid $! | xargs -r kill',
+    'kill $(ps -o pid= --ppid $(cat $TMPDIR/dev.pid))',
+    'kill $(ps -o pid= --ppid "$(cat "$TMPDIR/dev.pid")")',
+    'kill $(ps -o pid= --ppid $(cat dev.pid))',
+    'node x.ts & P=$!; kill $(ps -o pid= --ppid $P) $P',
+    // as minions wrote it
+    'P=$(cat $TMPDIR/B.pid); K=$(ps -o pid= --ppid $P); echo "run $P child $K"; kill $P $K',
+    'P=$(cat $TMPDIR/dev.pid); for c in $(ps -o pid= --ppid $P); do kill $c; done; kill $P 2>/dev/null',
+  ])
+    assert.equal(bash(ok), null, ok);
+  for (const no of [
+    'kill $(ps -o pid= --ppid 1)',
+    'kill $(ps -o pid= --ppid=1)',
+    'kill $(ps -o pid= --ppid 41234)',
+    'kill $(ps -o pid= --ppid $PPID)',
+    'kill $(ps -o pid= --ppid $P)',
+    'kill $(ps -o pid= --ppid)',
+    // another process as well as your own
+    'kill $(ps -o pid= --ppid $! --ppid 1)',
+    'kill $(ps -o pid= --ppid $!,1)',
+    'kill $(ps -e -o pid= --ppid $!)',
+    'kill $(ps aux --ppid $!)',
+    'kill $(ps -o pid= -C node --ppid $!)',
+    'kill $(ps -o pid= $MORE --ppid $!)',
+    'kill $(ps -o $MORE --ppid $!)',
+    'kill $(ps -o pid= --ppid $!; pgrep node)',
+    // a pid from somewhere else
+    'kill $(ps -o pid= --ppid $(cat /tmp/dev.pid))',
+    'kill $(ps -o pid= --ppid $(cat ../10/dev.pid))',
+    'cd /tmp && kill $(ps -o pid= --ppid $(cat dev.pid))',
+    'kill $(ps -o pid= --ppid $(cat $D/dev.pid))',
+    'kill $(ps -o pid= --ppid $(cat $TMPDIR/dev.pid /tmp/dev.pid))',
+    'kill $(ps -o pid= --ppid $(cat $TMPDIR/dev.pid; echo 1))',
+    'kill $(ps -o pid= --ppid $(cat $TMPDIR/ports.txt))',
+    'kill $(ps -o pid= --ppid $(pgrep -o node))',
+    // a variable that may hold another pid
+    'P=1; kill $(ps -o pid= --ppid $P)',
+    'P=1; [ -n "$X" ] && P=$!; kill $(ps -o pid= --ppid $P)',
+    'P=$!; P=1; kill $(ps -o pid= --ppid $P)',
+    'P=$!; read P < f; kill $(ps -o pid= --ppid $P)',
+    'P=$!; for P in 1 2; do kill $(ps -o pid= --ppid $P); done',
+    'P=$!$X; kill $(ps -o pid= --ppid $P)',
+  ])
+    assert.match(bash(no) ?? 'passes', /process listing/, no);
+});

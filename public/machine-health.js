@@ -75,7 +75,7 @@ function found(m, live) {
     return { tone: m.status === 'down' ? 'warn' : 'neutral', word: 'Away', say: `Last heard from ${ago(seen)}` };
   }
   if (m.copies && !m.copies.picked) return { tone: 'warn', word: 'Two copies', say: 'Two copies of its agent run there', why: 'Two copies of its agent use one token, and one is kept off. Pick the one that stays.', act: { kind: 'role', label: 'Pick one' }, need: true };
-  if (m.paused?.length) return { tone: 'neutral', word: 'Paused', say: 'Everything it does is paused', why: 'What ran there finished, and nothing new starts until you resume it.', act: { kind: 'resume', label: 'Resume' } };
+  if (m.paused?.length) return { tone: 'neutral', word: 'Paused', say: m.paused_until?.until ? `Paused ${m.paused_until.words}` : 'Everything it does is paused', why: 'What ran there finished, and nothing new starts until you resume it.', act: { kind: 'resume', label: 'Resume' } };
   const setups = on.map((r) => ({ r, run: lastRun(r) })).filter((x) => x.run);
   if (!turns?.on && !w?.host && !roles.some((r) => r.projects.length) && !setups.length) return { tone: 'info', word: 'New', say: 'Connected, not doing anything yet', why: 'What should it do?', act: { kind: 'setup', label: 'Set it up' }, need: true };
   const busy = setups.find((x) => !x.run?.done && !x.run?.interrupted);

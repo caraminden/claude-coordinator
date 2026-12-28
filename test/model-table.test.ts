@@ -53,6 +53,13 @@ test("the Taskmaster's prompt carries the table, with every tier's model and eff
   assert.doesNotMatch(prompt, /leave both out/i);
 });
 
+test('the medium trial row names what stays high and stays after the high row, which the flake starts take (ADR 0068)', () => {
+  const [first, trial] = TIERS.filter((t) => /hardest work/.test(t.work));
+  assert.equal(first.effort, 'high');
+  assert.equal(trial.effort, 'medium');
+  for (const word of ['pipeline', 'runner', 'tripwire', 'sign-in', 'saved data', 'migration', 'review', 'art']) assert.ok(trial.work.includes(word), word);
+});
+
 test('the picked-because line names who chose (#1061)', async () => {
   const { pickReason } = await import('../public/model-table.js');
   assert.equal(pickReason('table', 'bug', 'claude-sonnet-5-5', 'medium'), 'bug → Sonnet 5.5 medium');

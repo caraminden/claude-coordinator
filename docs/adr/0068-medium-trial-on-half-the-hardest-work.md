@@ -18,24 +18,26 @@ Status: accepted, 2026-12-28. Minion #3030. Narrows the "hardest bugs" part of
   so nobody saves medium for the easier ones.
 - **Stays high every day:** sign-in, saved data and migrations, the ship pipeline and runner, the tripwire and other safety
   checks, a high-risk change's security and risk reviews, and art.
-- The server's own flake-fix starts follow the same date rule, and stay high for test files named after the pipeline, safety
-  checks, sign-in or saved data (`intermittentTier`, `src/flake-fixes.ts`).
+- The server's own flake-fix starts are not in the trial and stay high: it can't tell from a test file's name whether the
+  fix is safety or saved-data work.
+- A minion started from a card takes the model and effort written on the card, so its date is the day the card was written.
 
 ## How it is judged
 
-Quality first: reopened work, failed ships, fixes that didn't hold, and step-ups to high. Cost second. Medium wins only if
+Quality first: reopened work, failed ships, fixes that didn't hold, and step-ups to high. No column counts "didn't hold":
+read the reopened minions' chats and any later minion on the same bug. Cost second. Medium wins only if
 its quality is no worse; a cheaper arm that comes back more often loses.
 
 ## Finding the two groups
 
-Both arms carry "hard-work trial" in the first message (the brief's model line, or the flake brief's). The arm is the effort
+Both arms carry "hard-work trial" in the brief's model line. The arm is the effort
 the minion started on, its first `ticket_picks` row, so a step-up stays in its arm:
 
 ```sql
 SELECT k.number, p.effort FROM tickets k
 JOIN ticket_picks p ON p.id = (SELECT min(id) FROM ticket_picks WHERE ticket_id = k.id)
 WHERE EXISTS (SELECT 1 FROM events e WHERE e.ticket_id = k.id AND e.kind = 'user_message' AND e.data LIKE '%hard-work trial%')
-  AND k.id <> 3030 ORDER BY p.effort, k.number;
+  AND k.number <> 3030 ORDER BY p.effort, k.number;
 ```
 
 Run it with `citadel-db`, leave out any minion that only talks about the trial, and read the per-minion columns of
@@ -45,5 +47,5 @@ minion uncounted.
 ## Ending it
 
 On 2027-01-18, compare the arms, then take the trial row out of `TIERS` (`public/model-table.js`) or make medium the rule
-for the hardest work. Either way remove the trial sentences in `src/mcp-call.ts`, `kit/skills/briefing/SKILL.md`,
-`kit/skills/subagents/SKILL.md` and the date rule in `src/flake-fixes.ts`. The server's date rule stops by itself on that day.
+for the hardest work. Either way remove the trial sentences in `src/mcp-call.ts`, `kit/skills/briefing/SKILL.md`
+and `kit/skills/subagents/SKILL.md`, and the row's test in `test/model-table.test.ts`.

@@ -9,7 +9,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TIERS, pickFor } from '../public/model-table.js';
-import { pacificDay, pacificStamp } from './pacific.ts';
+import { pacificStamp } from './pacific.ts';
 import type { Job, Run } from './ci-health.ts';
 import type { FlakeFix, Project, Store } from './db.ts';
 import { classifyFlake } from './flake-evidence.ts';
@@ -26,19 +26,10 @@ const SAME_SIGHTING_MS = 30 * 60_000;
 /** A broken-test line (tools/known-flakes.ts, #1487) moves its file's fix to the front of the line once it waits there, for a day. */
 const BROKEN_FRONT_MS = 24 * 3_600_000;
 
-/** Tests of the ship pipeline, safety checks, sign-in or saved data stay out of the medium trial, by file name: a wrong hit only keeps high. */
-const STAYS_HIGH = /land|ship|deploy|burn-in|run-?tests|runner|boot|restart|tripwire|guard|auth|login|access|secur|secret|db|migrat/;
-
-/**
- * The model and effort of the model table's row for an intermittent bug (#1719); the bug tier if that row is ever taken out.
- * Until 2027-01-18 an even Pacific day starts medium (ADR 0068); `note` marks both arms in the brief.
- */
-export function intermittentTier(file: string, now = Date.now()): { model: string; effort: string; note: string } {
+/** The model and effort of the model table's row for an intermittent bug (#1719); the bug tier if that row is ever taken out. */
+export function intermittentTier(): { model: string; effort: string } {
   const row = TIERS.find((t) => /\bintermittent\b/.test(t.work)) ?? pickFor('bug');
-  const day = pacificDay(now);
-  if (day >= '2027-01-18' || STAYS_HIGH.test(file)) return { model: row.model, effort: row.effort, note: '' };
-  const effort = Number(day.slice(-2)) % 2 ? row.effort : 'medium';
-  return { model: row.model, effort, note: `\nModel and effort: hard-work trial, started on ${effort} (ADR 0068).\n` };
+  return { model: row.model, effort: row.effort };
 }
 
 /** A file's latest fix from the scheme's repo (src/flakes.ts latestFix), its flake-fix minion's branch included; null with no repo. */
@@ -306,9 +297,7 @@ export class FlakeFixes {
         id = fix.id;
       }
       try {
-        const { note, ...tier } = intermittentTier(file);
-        const brief = flakeBrief(file, kept.length, store.flakeDetails(project.id, file, 3, fixAt ?? 0));
-        const m = await this.d.start(project, { ...brief, message: brief.message + note, ...tier });
+        const m = await this.d.start(project, { ...flakeBrief(file, kept.length, store.flakeDetails(project.id, file, 3, fixAt ?? 0)), ...intermittentTier() });
         store.updateFlakeFix(id, { ticket_id: m.id });
         started++;
       } catch (err) {

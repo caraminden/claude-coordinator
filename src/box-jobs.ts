@@ -1,7 +1,7 @@
 // The jobs minions started with a PC's workspace tools, and whose they are (#2856). The pooled Windows tools book the
-// PC's screen at a session's first call; reading a finished job needs neither the screen nor a thread, so such a call
-// goes through without booking, for a job (or its folder) this server saw the same scheme start. The PC's agent knows no
-// schemes, so any other job's read still waits for the screen as new work does. Kept in a setting: a job outlives a restart.
+// PC's screen at a session's first call; reading a job's result or stopping it needs neither the screen nor a thread, so
+// such a call goes through without booking, for a job (or its folder) this server saw the same scheme start. The PC's agent knows no
+// schemes, so a call on any other job still waits for the screen as new work does. Kept in a setting: a job outlives a restart.
 import type { Store } from './db.ts';
 
 /** The agent's words (public/machine-agent.mjs report()) for a job waiting, running, ended, or forgotten by a restart. */
@@ -60,11 +60,11 @@ export class BoxJobs {
     );
   }
 
-  /** Whether a call only reads what a job of this scheme left on that PC, so it needs no screen and no thread there. */
-  reads(machine: number, project: number | null, call: ToolCall | undefined): boolean {
+  /** Whether a call only reads what a job of this scheme left on that PC, or stops one (which frees room, #3049), so it needs no screen and no thread there. */
+  needsNoRoom(machine: number, project: number | null, call: ToolCall | undefined): boolean {
     const { id, workspace } = call?.arguments ?? {};
     if (call?.name === 'workspaces') return true;
-    if (call?.name === 'job') return this.all().some((j) => j.machine === machine && j.project === project && j.job === id);
+    if (call?.name === 'job' || call?.name === 'stop_job') return this.all().some((j) => j.machine === machine && j.project === project && j.job === id);
     if (!['read_file', 'list_files', 'fetch_file'].includes(call?.name ?? '')) return false;
     return this.all().some((j) => j.machine === machine && j.project === project && j.workspace === workspace);
   }

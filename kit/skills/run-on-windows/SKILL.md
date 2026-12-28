@@ -64,7 +64,8 @@ Citadel's `tools/win-test-box/README.md`. The loop below is the same through eit
 7. **Files the tests wrote** (their own screenshots, logs) come back with `fetch_file`.
 8. **Read your finished job without waiting,** in a later turn too: `job {id}`, then `read_file`, `list_files` or `fetch_file` in the
    workspace it ran in. These answer at once even while another minion holds the PC or its
-   cores are busy, and hold nothing. Starting a task, `git_sync`, `screenshot` and `stop_job` still wait their turn.
+   cores are busy, and hold nothing; so does `stop_job` on your scheme's own job. Starting a task, `git_sync` and
+   `screenshot` still wait their turn.
    `job` shows at most the last 400 lines (`lines: 400`), and the agent forgets a job when it restarts or once 50 newer
    ones have run: for a longer or lasting result, write it to a file in the workspace.
 

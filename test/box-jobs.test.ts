@@ -1,5 +1,6 @@
 // Reading a finished job's result on a test PC (#2856): it books no screen and no thread, so it is answered while
-// another minion holds the PC or its cores are busy; new work and another scheme's job still wait.
+// another minion holds the PC or its cores are busy, and so is stopping a job (#3049); new work and another scheme's
+// job still wait.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { ServerResponse } from 'node:http';
@@ -82,9 +83,25 @@ for (const [what, busy] of [
       assert.equal(a.call(tool, args).reached, true, tool);
     assert.equal(w.asks, 0, 'the scheduler was asked for nothing');
     assert.equal(w.store.schedJobs({ kind: 'screen' }).filter((r) => r.ended_at === null).length, 0, 'and the PC is not taken from its holder');
-    for (const tool of ['run_task', 'git_sync', 'screenshot', 'stop_job']) assert.deepEqual(a.call(tool, { workspace: 'citadel', task: 'run', id: JOB }), { reached: false, heard: busy }, `${tool} still waits its turn`);
+    for (const tool of ['run_task', 'git_sync', 'screenshot']) assert.deepEqual(a.call(tool, { workspace: 'citadel', task: 'run', id: JOB }), { reached: false, heard: busy }, `${tool} still waits its turn`);
   });
 }
+
+test("a minion's own hung job stops while the PC has no free thread, booking nothing; an unknown job or another scheme's still waits", (t) => {
+  const w = world(t);
+  const a = w.open(1, 1);
+  a.call('run_task', { workspace: 'citadel', task: 'run' }, `run in citadel is still running after 50 s (job ${JOB}). Call job with id "${JOB}" to wait for it.\n--- latest output ---\n`);
+  a.out.end();
+  w.asks = 0;
+  w.busy = FULL;
+  const stopped = `run in citadel was stopped after 60 s: Stopped by #1. Job ${JOB}; full log on that computer: C:\\jobs\\${JOB}.log`;
+  const later = w.open(1, 1);
+  assert.deepEqual(later.call('stop_job', { id: JOB }, stopped), { reached: true, heard: stopped });
+  assert.equal(w.asks, 0, 'the scheduler was asked for nothing');
+  assert.equal(w.store.schedJobs({ kind: 'screen' }).filter((r) => r.ended_at === null).length, 0, 'and nothing is booked');
+  assert.deepEqual(later.call('stop_job', { id: 'ffffffff' }), { reached: false, heard: FULL }, 'a job Citadel never saw start');
+  assert.deepEqual(w.open(2, 2).call('stop_job', { id: JOB }), { reached: false, heard: FULL }, "another scheme's");
+});
 
 test("another scheme's job and folder don't skip the wait, nor does a job named only in a busy folder's refusal", (t) => {
   const w = world(t);
@@ -145,6 +162,6 @@ test("a busy PC's jobs never push out a quiet PC's", () => {
   const ran = (machine: number, job: string) => jobs.started({ machine, ticket: machine, project: 1, workspace: 'w' }, { result: { content: [{ text: `run in w is still running after 50 s (job ${job}).` }] } });
   ran(1, 'aa');
   for (let i = 0; i < 100; i++) ran(2, `b${i.toString(16)}`);
-  const reads = (machine: number, id: string) => jobs.reads(machine, 1, { name: 'job', arguments: { id } });
+  const reads = (machine: number, id: string) => jobs.needsNoRoom(machine, 1, { name: 'job', arguments: { id } });
   assert.deepEqual([reads(1, 'aa'), reads(2, 'b63'), reads(2, 'b0')], [true, true, false]);
 });

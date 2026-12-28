@@ -1603,7 +1603,7 @@ export class MachineRelay {
     }
     const ran = s.jobAsks?.get(reply?.id);
     if (ran && s.ticketId !== null && s.projectId !== null) this.boxJobs.started({ machine: s.machineId, ticket: s.ticketId, project: s.projectId, workspace: ran }, reply);
-    // A job still running keeps its minion's hold on the screen, when nobody else has it: a screenshot or stop_job comes next.
+    // A job still running keeps its minion's hold on the screen, when nobody else has it: a screenshot comes next.
     if (s.screen && !s.booked && s.jobAsks?.has(reply?.id) && RUNNING_JOB.test(replyHead(replyText(reply))) && !this.screens?.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId })) this.bookScreen(s, sessionId);
     const message = s.jobAsks?.delete(reply?.id) ? this.heardJob(s, reply) : body.message;
     s.res.write(`data: ${JSON.stringify({ message })}\n\n`);
@@ -1653,8 +1653,8 @@ export class MachineRelay {
       }
       (s.gpuAsks ??= new Set()).add(call.id);
     }
-    // Reading a job's result books nothing (#2856): it never waits for the screen or takes it from its holder.
-    if (s.screen && !s.booked && call?.method === 'tools/call' && !this.boxJobs.reads(s.machineId, s.projectId, call.params)) {
+    // Reading a job's result (#2856) or stopping it (#3049) books nothing: it never waits for the screen or takes it from its holder.
+    if (s.screen && !s.booked && call?.method === 'tools/call' && !this.boxJobs.needsNoRoom(s.machineId, s.projectId, call.params)) {
       const text = this.screens ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
       if (text) {
         s.res.write(`data: ${JSON.stringify({ message: { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text }], isError: true } } })}\n\n`);

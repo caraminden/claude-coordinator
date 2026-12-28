@@ -1,7 +1,7 @@
 // The tray icon's dot and menu (#3035), kept apart from Electron so test/desktop-companion.test.ts can run them. What they show
 // comes from Citadel's page (public/this-computer.js), or from the app itself while the page can't load.
 const DOTS = { ok: [22, 163, 74], paused: [130, 130, 130], needs: [217, 119, 6], trouble: [220, 38, 38] };
-const PAUSES = { hour: 'For 1 hour', tomorrow: 'Until 8 AM', resumed: 'Until I resume' };
+const PAUSES = { hour: 'For 1 hour', morning: 'Until 8 AM', resumed: 'Until I resume' };
 
 /** What a page may ask the tray to show, or null: a known tone, two short lines and which of the two actions to offer. */
 function cleanState(s) {
@@ -26,14 +26,18 @@ function drawDot(bitmap, size, tone) {
   return bitmap;
 }
 
-/** The menu's items. `state`: cleanState's, or null before the page has said; `on`: { pause(kind | null), open, quit }. */
-function menuOf(state, on) {
+/**
+ * The menu's items. `state`: cleanState's, or null before the page has said; `on`: { pause(kind | null), open, quit, tailscale };
+ * `linked`: this PC has a connection, which stays up without the app. The app itself sets state.tailscale, never a page.
+ */
+function menuOf(state, on, linked) {
   const items = [];
   if (state) items.push({ label: state.word, enabled: false }, ...(state.line ? [{ label: state.line, enabled: false }] : []));
+  if (state?.tailscale) items.push({ label: 'Open Tailscale', click: on.tailscale });
   if (state?.pause === 'resume') items.push({ label: 'Resume now', click: () => on.pause(null) });
   if (state?.pause === 'pause') items.push({ type: 'separator' }, { label: 'Pause this PC', enabled: false }, ...Object.entries(PAUSES).map(([kind, label]) => ({ label: `    ${label}`, click: () => on.pause(kind) })));
   if (items.length) items.push({ type: 'separator' });
-  return [...items, { label: 'Open Citadel', click: on.open }, { label: state && state.tone !== 'none' ? 'Quit (this PC stays connected)' : 'Quit Citadel', click: on.quit }];
+  return [...items, { label: 'Open Citadel', click: on.open }, { label: linked ? 'Quit (this PC stays connected)' : 'Quit Citadel', click: on.quit }];
 }
 
 module.exports = { cleanState, drawDot, menuOf };

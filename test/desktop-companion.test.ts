@@ -47,14 +47,17 @@ test("the tray takes only a known tone and short lines from the page, and drops 
 
 test("the tray's menu offers the pause choices or Resume, and says quitting leaves the PC connected", () => {
   const asked: unknown[] = [];
-  const on = { pause: (k: unknown) => asked.push(k), open: () => {}, quit: () => {} };
+  const on = { pause: (k: unknown) => asked.push(k), open: () => {}, quit: () => {}, tailscale: () => asked.push('tailscale') };
   type Item = { label?: string; click?: () => void };
-  const labels = (state: unknown) => (menuOf(state, on) as Item[]).flatMap((i) => i.label?.trim() ?? []);
+  const labels = (state: unknown, linked = true) => (menuOf(state, on, linked) as Item[]).flatMap((i) => i.label?.trim() ?? []);
   assert.deepEqual(labels({ tone: 'ok', word: 'Connected', line: '', pause: 'pause' }), ['Connected', 'Pause this PC', 'For 1 hour', 'Until 8 AM', 'Until I resume', 'Open Citadel', 'Quit (this PC stays connected)']);
   assert.deepEqual(labels({ tone: 'paused', word: 'Paused', line: '', pause: 'resume' }), ['Paused', 'Resume now', 'Open Citadel', 'Quit (this PC stays connected)']);
-  assert.deepEqual(labels(null), ['Open Citadel', 'Quit Citadel']);
-  for (const i of menuOf({ tone: 'ok', word: 'x', line: '', pause: 'pause' }, on) as Item[]) if (/hour|8 AM|resume/.test(i.label ?? '')) i.click?.();
-  assert.deepEqual(asked, ['hour', 'tomorrow', 'resumed']);
+  assert.deepEqual(labels(null), ['Open Citadel', 'Quit (this PC stays connected)']);
+  assert.deepEqual(labels(null, false), ['Open Citadel', 'Quit Citadel']);
+  assert.deepEqual(labels({ tone: 'trouble', word: 'Can’t reach Citadel', line: 'Tailscale is off', pause: null, tailscale: true }).slice(1, 3), ['Tailscale is off', 'Open Tailscale']);
+  assert.equal('tailscale' in cleanState({ tone: 'ok', word: 'x', tailscale: true })!, false);
+  for (const i of menuOf({ tone: 'ok', word: 'x', line: '', pause: 'pause' }, on, true) as Item[]) if (/hour|8 AM|resume/.test(i.label ?? '')) i.click?.();
+  assert.deepEqual(asked, ['hour', 'morning', 'resumed']);
 });
 
 test('the dot is drawn in its colour at the lower right, and the rest of the icon stays', () => {
@@ -73,7 +76,7 @@ test("only Citadel's own top page, or the app's built-in one, gets an answer fro
   assert.equal(fromOwnPage(null, page), false);
   const main = readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
   for (const channel of ['this-pc', 'start-with-windows', 'tray-state', 'why-offline', 'open-tailscale']) {
-    const body = main.split(new RegExp(`ipcMain\\.(?:on|handle)\\('citadel:${channel}'`))[1]?.slice(0, 200) ?? '';
+    const body = main.split(new RegExp(`ipcMain\\.(?:on|handle)\\('citadel:${channel}'`))[1]?.split('ipcMain.')[0] ?? '';
     assert.match(body, /fromCitadel\(e\.senderFrame, START\)|fromOffline\(e\)/, channel);
   }
   // Every file the app needs is in its zip.
@@ -93,4 +96,5 @@ test('the page finds this PC by its connection, then by its own name, and its st
   type Row = NonNullable<Parameters<typeof standing>[0]>;
   const m = (more: Partial<Row>) => ({ id: 1, name: 'box', owner_id: 1, online: true, roles: [], paused: null, ...more }) as Row;
   assert.deepEqual([standing(m({ online: false, last_seen_at: Date.now() }), null, pc).tone, standing(m({ paused: ['ci'], paused_until: { until: 1, words: 'until 8:00 AM PST' } }), null, pc).word], ['trouble', 'Paused until 8:00 AM PST']);
+  assert.equal(standing(m({ paused: ['ci'], roles: [{ role: 'gpu', on: true }] as Row['roles'] }), null, pc).word, 'Partly paused until resumed');
 });

@@ -519,10 +519,10 @@ export function sizeOfferPart(m, redraw) {
   );
 }
 
-/** @typedef {'hour' | 'tomorrow' | 'resumed'} PauseFor how long a pause of the whole PC lasts (src/owner-busy.ts PAUSE_FOR) */
+/** @typedef {'hour' | 'morning' | 'resumed'} PauseFor how long a pause of the whole PC lasts (src/machine-pause.ts PC_PAUSES) */
 
 /** A pause's words until the server's own arrive. @param {PauseFor} kind */
-const pauseGuess = (kind) => ({ until: null, words: kind === 'hour' ? 'for an hour' : kind === 'tomorrow' ? 'until 8 AM' : 'until resumed' });
+const pauseGuess = (kind) => ({ until: null, words: kind === 'hour' ? 'for an hour' : kind === 'morning' ? 'until 8 AM' : 'until resumed' });
 
 /**
  * Pause everything a computer does (`kind`: for how long), or with null put back what the pause switched off. Shown at

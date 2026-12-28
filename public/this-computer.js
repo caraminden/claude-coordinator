@@ -40,7 +40,10 @@ export function standing(m, live, pc) {
     return { tone: 'none', word: 'Not one of your computers', line: `Its connection, ${pc.names[0]}, isn’t on your list`, pause: null };
   }
   const can = managesRoles(m);
-  if (m.paused?.length) return { tone: 'paused', word: `Paused ${m.paused_until?.words ?? 'until resumed'}`, line: 'Nothing new starts here', why: 'What was running finishes. New work goes to your other computers or the shared server.', pause: can ? 'resume' : null };
+  const until = m.paused_until?.words ?? 'until resumed';
+  // A role switched back on by hand during a pause takes work: the rest waits.
+  if (m.paused?.length && m.roles?.some((r) => r.on)) return { tone: 'paused', word: `Partly paused ${until}`, line: 'Only what is switched on takes work', pause: can ? 'resume' : null };
+  if (m.paused?.length) return { tone: 'paused', word: `Paused ${until}`, line: 'Nothing new starts here', why: 'What was running finishes. New work goes to your other computers or the shared server.', pause: can ? 'resume' : null };
   const pause = can && m.roles?.some((r) => r.on) ? 'pause' : null;
   if (away(m)) {
     const seen = Math.max(m.last_seen_at ?? 0, m.worker?.seen ?? 0);
@@ -171,7 +174,7 @@ function startSwitch() {
 const HUES = { ok: 'done', paused: 'muted', needs: 'waiting', trouble: 'danger', none: 'running' };
 const PAUSES = /** @type {const} */ ([
   ['hour', '1 hour'],
-  ['tomorrow', 'Until 8 AM'],
+  ['morning', 'Until 8 AM'],
   ['resumed', 'Until I resume'],
 ]);
 
@@ -201,7 +204,7 @@ export function thisComputerCard(machines, live, on) {
     h(
       'div',
       { class: 'this-pc-acts' },
-      !m && !now.pc.names.length ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
+      !m ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
       m && s.fix ? h('button', { type: 'button', onclick: () => on.open(m) }, 'See what it needs') : null,
       m && s.pause === 'resume' ? h('button', { type: 'button', onclick: () => pausePc(m, null, on.redraw) }, 'Resume now') : null,
     ),

@@ -63,7 +63,7 @@ function step(m, next, send, label, redraw) {
     send: async () => {
       mine.heard = false; // anything heard until now was about the click before it
       const { machine } = await send();
-      const it = last() ? mine : sending.get(m.id);
+      const it = sending.get(m.id);
       // An update since it was sent is newer than its answer.
       if (it && !it.heard) it.was = machine.worker?.signin ?? null;
       back();

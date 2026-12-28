@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { bootServer, jsonLines, tempRoot, until, ok, type Booted, fakeClaude, PROMPT_AND_TOKEN } from './helpers.ts';
+import { judged, bootServer, jsonLines, tempRoot, until, ok, type Booted, fakeClaude, PROMPT_AND_TOKEN } from './helpers.ts';
 import { agentEnv, type McpResult, mcpOnce } from './mcp-agent.ts';
 
 // A minion proposes a machine's notes (#617, Josh: "Minion proposes, owner approves"): a plan card that only the
@@ -108,6 +108,7 @@ test('only the owner or an admin approves; anyone in the scheme may reject, with
 
 test('a newer proposal for the machine supersedes the open one, and a plan card is left alone', async () => {
   const notes = await propose('josh-box', 'Third');
+  judged(root, ticket.id); // the card needs a fresh judge (#3000)
   const plan = await call('minion', `/api/tickets/${ticket.id}/plans`, { method: 'POST', body: { summary: 'A plan', plan: 'Steps' } });
   const fourth = await propose('josh-box', 'Fourth');
   const status = Object.fromEntries((await events('plan')).map((c) => [c.id, c.status]));

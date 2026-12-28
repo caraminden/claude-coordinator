@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { bootServer, jsonLines, tempRoot, until, ok, type Booted } from './helpers.ts';
+import { judged, bootServer, jsonLines, tempRoot, until, ok, type Booted } from './helpers.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
 
 // An app's release key (#837; Cara, 2026-11-17, "Both"): make_release_key posts a card any member of the app's scheme
@@ -110,6 +110,7 @@ test("a minion asks for a key: a card naming where it goes, never the password; 
 
 test('a plan card and a key card for another app leave it open; a newer one for the same app supersedes it', async () => {
   const first = (await events('plan')).at(-1);
+  judged(root, ticket.id); // the card needs a fresh judge (#3000)
   await call('minion', `/api/tickets/${ticket.id}/plans`, { method: 'POST', body: { summary: 'A plan', plan: 'Steps' } });
   const later = await ask('later');
   let status = Object.fromEntries((await events('plan')).map((c: Card) => [c.id, c.status]));

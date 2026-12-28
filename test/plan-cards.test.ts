@@ -4,8 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { Store } from '../src/db.ts';
-import { addJudge, bootServer, jsonLines, withoutTurnNote, until, stopProcs, stopTurns, ok, type Booted, fakeClaude } from './helpers.ts';
+import { judged, bootServer, jsonLines, withoutTurnNote, until, stopProcs, stopTurns, ok, type Booted, fakeClaude } from './helpers.ts';
 
 // Plan cards through the real server: a minion proposes, only a person approves or sends it back,
 // and a newer plan supersedes the open one. A stand-in `claude -p` records each turn's prompt and
@@ -47,15 +46,8 @@ before(async () => {
   ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'run the plan back to me' } });
   [turn] = await until('the first turn', () => turns().length >= 1 && turns());
   await idle(ticket.id);
-  judged();
+  judged(root, ticket.id); // a first plan, and one after an approved plan, needs a fresh judge (#3000)
 });
-
-/** A first plan, and one after an approved plan, needs a fresh judge (#3000). */
-function judged() {
-  const store = new Store(join(root, 'data', 'coordinator.db'));
-  addJudge(store, ticket.id);
-  store.db.close();
-}
 
 const propose = (summary: string) => call(`/api/tickets/${ticket.id}/plans`, { method: 'POST', token: live(), body: { summary, plan: `## ${summary}\n\n- step one` } });
 const plans = async () => (await call(`/api/tickets/${ticket.id}/events?after=0`)).filter((e: Ev) => e.kind === 'plan').map((e: Ev) => JSON.parse(e.data));
@@ -117,7 +109,7 @@ test('Approve sends the go once and records who and when', async () => {
   await idle(ticket.id);
   // An approved plan stays approved when a later one arrives.
   await assert.rejects(propose('Third plan'), /409 Not posted: No fresh judge has read this plan/);
-  judged();
+  judged(root, ticket.id);
   await propose('Third plan');
   assert.deepEqual(
     (await plans()).map((p: { status: string }) => p.status),

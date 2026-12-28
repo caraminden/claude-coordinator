@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Auth } from '../src/auth.ts';
-import type { Store } from '../src/db.ts';
+import { Store } from '../src/db.ts';
 import { freePort, listeningPort } from '../src/ports.ts';
 import { MAX_STRETCH, within } from '../src/load-stretch.ts';
 import { supervisorHome } from '../src/reaper.ts';
@@ -44,6 +44,12 @@ export function addJudge(store: Pick<Store, 'addEvent'>, ticketId: number, brief
   return id;
 }
 let judges = 0;
+/** addJudge on a booted server's database, for a test that reaches it only over HTTP. */
+export function judged(root: string, ticketId: number) {
+  const store = new Store(join(root, 'data', 'coordinator.db'));
+  addJudge(store, ticketId);
+  store.db.close();
+}
 
 /**
  * Stop servers a test started and wait until they have exited: a server still finishing its requests

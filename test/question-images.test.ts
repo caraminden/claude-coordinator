@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { bootServer, jsonLines, withoutTurnNote, until, stopProcs, stopTurns, ok, type Booted, fakeClaude } from './helpers.ts';
+import { judged, bootServer, jsonLines, withoutTurnNote, until, stopProcs, stopTurns, ok, type Booted, fakeClaude } from './helpers.ts';
 
 // Option pictures on question cards and comments on files, through the real server. A stand-in
 // `claude -p` records each turn's prompt, folder and thread token, then ends the turn.
@@ -64,6 +64,7 @@ const ask = (images: (string | undefined)[]) =>
   });
 
 test("a question card keeps option pictures from the thread's folders", async () => {
+  judged(root, ticket.id); // the card needs a fresh judge (#3000)
   const { id } = await ask(['takes/a.png', join(turn.cwd, 'takes/b.gif'), join(shared, 'c.mp4'), undefined]);
   const card = (await call<Event[]>(`/api/tickets/${ticket.id}/events?after=0`)).find((e) => e.kind === 'question' && JSON.parse(e.data).id === id)!;
   assert.deepEqual(

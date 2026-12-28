@@ -3,8 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { Store } from '../src/db.ts';
-import { addJudge, bootServer, jsonLines, withoutTurnNote, until, stopProcs, tempRoot, ok, type Booted, fakeClaude, PROMPT_AND_TOKEN } from './helpers.ts';
+import { judged, bootServer, jsonLines, withoutTurnNote, until, stopProcs, tempRoot, ok, type Booted, fakeClaude, PROMPT_AND_TOKEN } from './helpers.ts';
 
 // Dismiss (#1593): a person takes an open question or plan card that is no longer relevant out of the waiting list; its
 // minion is told, as it is told an answer. Only people can; a ship go keeps its own buttons.
@@ -56,9 +55,7 @@ before(async () => {
   ticket = await call(`/api/projects/${project.id}/tickets`, { method: 'POST', body: { message: 'hi' } });
   await until('the first turn', () => turns().length >= 1);
   await idle();
-  const store = new Store(join(root, 'data', 'coordinator.db'));
-  addJudge(store, ticket.id); // a first plan needs a fresh judge (#3000)
-  store.db.close();
+  judged(root, ticket.id); // a first plan needs a fresh judge (#3000)
 });
 
 test('a person dismisses an open question card: it settles as dismissed and the minion is told', async () => {

@@ -26,12 +26,10 @@ const AWAY_MS = 30_000;
 
 export class WorkerSignIns {
   private now: () => number;
-  private signedIn: (machineId: number, n: number) => void;
   private all = new Map<number, SignIn>();
 
-  constructor(now: () => number, signedIn: (machineId: number, n: number) => void = () => {}) {
+  constructor(now: () => number) {
     this.now = now;
-    this.signedIn = signedIn;
   }
 
   private running(machineId: number): SignIn | null {
@@ -109,8 +107,7 @@ export class WorkerSignIns {
     if (typeof said.exit !== 'number') return;
     if (said.exit === 0) {
       if (said.there === false) return this.to(s, 'failed', "Claude Code said it finished, but that account's folder holds no sign-in.");
-      this.to(s, 'done');
-      return this.signedIn(machineId, s.n);
+      return this.to(s, 'done');
     }
     // The id stands in for a code: nothing printed holds it, and the program there masked the real one.
     const last = signInOutcome(out.replace(/Paste code here[^>\n]*>[ \t]*(\[code\])?/g, ''), s.id).trim();

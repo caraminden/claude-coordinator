@@ -2,6 +2,8 @@
 // (src/worker-signin.ts), then the computer's program running its real script against a fake claude, then both together
 // over the real server. Real podman, a real worker image and Anthropic are not in it.
 import assert from 'node:assert/strict';
+import { utimesSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { accountDir, ACCOUNTS, Worker } from '../public/machine-worker.mjs';
 import { WorkerAgent } from '../public/worker-agent.mjs';
@@ -20,11 +22,7 @@ const MIN = 60_000;
 /** The server's side alone, on machine 7. */
 function rules() {
   const at = { now: 1_000_000, seen: 1_000_000 };
-  const signed: number[][] = [];
-  const s = new WorkerSignIns(
-    () => at.now,
-    (...a) => void signed.push(a),
-  );
+  const s = new WorkerSignIns(() => at.now);
   const say = (over: Record<string, unknown> = {}) => s.heard(7, { id: s.view(7)?.id, out: PRINTED, coded: false, exit: null, there: null, ...over });
   const pass = (ms: number, here = true) => {
     at.now += ms;
@@ -36,7 +34,7 @@ function rules() {
     say();
     return id;
   };
-  return { s, say, pass, toLink, signed, step: () => s.view(7)?.step, why: () => s.view(7)?.why ?? '' };
+  return { s, say, pass, toLink, step: () => s.view(7)?.step, why: () => s.view(7)?.why ?? '' };
 }
 
 test('a sign-in goes from its start to its link, the code and signed in; the row never shows the link or the code', () => {
@@ -59,7 +57,6 @@ test('a sign-in goes from its start to its link, the code and signed in; the row
   assert.deepEqual(t.s.ask(7), { id, n: 2 }, 'handed over once, then kept nowhere');
   t.say({ coded: true, exit: 0, there: true });
   assert.equal(t.step(), 'done');
-  assert.deepEqual(t.signed, [[7, 2]], 'whoever marks a login expired hears of it');
   assert.equal(t.s.ask(7), null, 'the computer has nothing left to run');
   t.pass(MIN + 1);
   assert.equal(t.s.view(7), null);
@@ -135,7 +132,6 @@ test('one that stopped early, or says it finished and left no login, is not sign
   t.s.code(7, t.toLink(), 'x');
   t.say({ exit: 0, there: false });
   assert.match(t.why(), /holds no sign-in/);
-  assert.deepEqual(t.signed, []);
 });
 
 /** The computer's program with its stand-in podman, told things as each reply from Citadel would. */
@@ -163,7 +159,8 @@ test("the computer signs an account in, in that account's own folder, and nothin
   assert.equal(agent.signin!.there, true);
   assert.equal(pod.file('.claude-2/.credentials.json'), 'new login');
   assert.equal(pod.file('.claude/.credentials.json'), 'account one');
-  assert.deepEqual(agent.worker.signedIn.slots?.at(-1), { n: 2, org: 'org-new' }, 'what the page shows is read again at once');
+  const slot = agent.worker.signedIn.slots?.at(-1);
+  assert.deepEqual([slot?.n, slot?.org], [2, 'org-new'], 'what the page shows is read again at once');
   assert.match(said(), /\[code\]/);
   assert.doesNotMatch(said() + log.join(), /good-code/);
   agent.keepSignIn(null);
@@ -191,6 +188,23 @@ for (const code of ['wrong', 'wipe'])
     assert.equal(pod.file('.claude/.credentials.json'), 'old login');
     assert.equal(pod.file('.claude/.credentials.before-signin'), null, 'and only under its own name');
   });
+
+test('an expired mark (#3022) goes by when the login changed: a failed sign-in leaves that as it was, a good one moves it', async () => {
+  const { pod, agent, link } = computer();
+  pod.put('.claude/.credentials.json', 'old login');
+  const then = new Date('2026-12-01T00:00:00Z');
+  utimesSync(join(pod.home, '.claude/.credentials.json'), then, then);
+  const changed = async () => (await agent.worker.readSignIns()).slots?.[0].changed ?? 0;
+  for (const code of ['wrong', 'wipe', 'good-code']) {
+    await link(code);
+    agent.keepSignIn({ id: code, n: 1, code });
+    await until('its end', () => agent.signin?.exit != null);
+    if (code === 'good-code') assert.ok((await changed()) > then.getTime());
+    else assert.equal(await changed(), then.getTime(), code);
+    agent.keepSignIn(null);
+  }
+  await gone(pod);
+});
 
 test('one put aside by a cut-off sign-in comes back at the next', async () => {
   const { pod, agent, link } = computer();

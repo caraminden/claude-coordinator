@@ -164,8 +164,6 @@ export interface WorkerJoinDeps {
   expiredAt?: (machineId: number) => number[];
   /** The schemes its turns are lent to whose repo needs mise (src/machine-needs.ts). */
   noMise?: (m: Machine) => string[];
-  /** Its owner just signed account `n` in there from the page. */
-  signedIn?: (machineId: number, n: number) => void;
   /** HERE_MS, which a test turns down (CITADEL_WORKER_HERE_MS). */
   hereMs?: number;
   now: () => number;
@@ -189,7 +187,7 @@ export class WorkerJoin {
 
   constructor(d: WorkerJoinDeps) {
     this.d = d;
-    this.signIns = new WorkerSignIns(d.now, d.signedIn);
+    this.signIns = new WorkerSignIns(d.now);
     this.hereMs = d.hereMs ?? HERE_MS;
   }
   private readonly hereMs: number;

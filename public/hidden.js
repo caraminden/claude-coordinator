@@ -212,8 +212,7 @@ export function renderSchemesShelf() {
   rememberHomeLine(!!home);
   el.replaceChildren(
     h('h3', {}, gloss('scheme', 'Schemes'), h('span', { class: 'spacer' }), statusChipEl, schemesChip, releasesChipEl),
-    // A finding kept as it was (#2026): with under two schemes home is null, which replaceChildren writes as the text "null".
-    /** @type {Node} */ (home),
+    ...(home ? [home] : []),
     // Each scheme's targets sit under its row (#626): what it ships and how far the next release is.
     ...shown.flatMap((p) => [row(p), ...(p.paused ? [/** @type {Node} */ (pausedLine(p))] : []), releaseRows(p.id)]),
     h('button', { type: 'button', class: 'nav-item add', onclick: openNewScheme }, '+ New scheme'),

@@ -110,3 +110,18 @@ test("a scheme you can open but aren't a member of is listed apart under Other s
   await page.eval(`location.hash = '#/p/3'`);
   await waitFor(page, 'Gamma to open, its row showing', `document.querySelector('.scheme-crumb [data-project-name="3"]') && ${other}.open && ${other}.querySelector('.nav-item.active')`);
 });
+
+test('Home sits above two or more schemes, and with one or none nothing is written in its place', { skip }, async () => {
+  const page = await browser.page(`${base}#/p/1`, { width: 1280, height: 800 });
+  const mine = (n: number) => `document.querySelectorAll('#schemes-shelf > .scheme-row').length === ${n}`;
+  const looseText = `[...document.querySelector('#schemes-shelf').childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.data)`;
+  await waitFor(page, 'both schemes', mine(2));
+  assert.equal(await page.eval(`document.querySelector('#schemes-shelf > h3').nextElementSibling.className`), 'home-shelf', 'Home is first with two schemes');
+  await page.eval(`schemes[0].member = true; schemes[1].member = false; location.hash = '#/p/2'`);
+  await waitFor(page, 'one scheme of yours', mine(1));
+  assert.deepEqual(await page.eval(looseText), [], 'no stray text with one scheme');
+  assert.equal(await page.eval(`document.querySelector('#schemes-shelf .home-shelf')`), null, 'no Home with one scheme');
+  await page.eval(`schemes[0].member = false; location.hash = '#/p/1'`);
+  await waitFor(page, 'no schemes of yours', mine(0));
+  assert.deepEqual(await page.eval(looseText), [], 'no stray text with no schemes');
+});

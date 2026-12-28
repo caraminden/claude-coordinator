@@ -41,7 +41,7 @@ export const ASK_QUESTION = () => ({
                   image: {
                     type: 'string',
                     maxLength: 1000,
-                    description: 'Picture: a path in your working or shared folder to an image, mp4, webm or mov; pictured options show as a gallery.',
+                    description: 'A path in your working or shared folder to an image, mp4, webm or mov; pictured options show as a gallery.',
                   },
                   recommended: { type: 'boolean', description: 'true on the option you recommend, listed first; the card labels it "(Recommended)".' },
                   why_not: { type: 'string', maxLength: 200, description: 'Required unless recommended: the reason why not' },

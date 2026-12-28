@@ -88,11 +88,12 @@ test("the card's button works on the first tap and does not move under the finge
   const where = () => page.eval(`document.querySelector('#log .qcard .send').getBoundingClientRect().top`);
   const before = await where();
   const { x, y } = await page.centre('#log .qcard .send');
-  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+  // A held finger first, then a tap: touch sends focus changes after the finger lifts, unlike a mouse.
+  await page.touch('touchStart', x, y);
   await frames(page);
-  assert.equal(await shown(page), false, 'still hidden mid-press, though the field lost focus');
+  assert.equal(await shown(page), false, 'still hidden while the finger is down');
   assert.equal(await where(), before);
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  await page.touch('touchEnd');
   await waitFor(page, 'the composer back', `getComputedStyle(document.querySelector('.chat > .composer')).display !== 'none'`);
   assert.equal(await page.eval('window.sent'), 1);
 });

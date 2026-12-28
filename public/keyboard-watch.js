@@ -1,6 +1,7 @@
 // Phones: the on-screen keyboard has no event of its own. The visual viewport shrinks for it (in the installed app the
 // whole page does), and closing it with Android's back gesture leaves the field focused, so focus alone can't tell.
 import { followChat, scrollToBottom } from './core.js';
+import { renderCardJump } from './thread.js';
 import { fitHeight } from './ui/composer.js';
 
 /**
@@ -11,12 +12,15 @@ import { fitHeight } from './ui/composer.js';
 export function watchKeyboard(update) {
   const vv = window.visualViewport;
   if (!vv) return () => {};
-  let tallest = Math.max(vv.height, innerHeight);
+  // Times the scale, so a pinch zoom doesn't read as a keyboard.
+  const height = () => vv.height * vv.scale;
+  let tallest = Math.max(height(), innerHeight);
   const run = () => {
-    tallest = Math.max(tallest, vv.height, innerHeight);
-    update(matchMedia('(max-width: 800px)').matches && vv.height < tallest - 120);
+    tallest = Math.max(tallest, height(), innerHeight);
+    update(matchMedia('(max-width: 800px)').matches && height() < tallest - 120);
   };
-  const onBlur = () => setTimeout(run);
+  // Focus moves in the middle of a tap (on mousedown): look after its click.
+  const later = () => setTimeout(run);
   // A rotated phone has a new tallest height.
   const onTurn = () => {
     tallest = 0;
@@ -25,13 +29,13 @@ export function watchKeyboard(update) {
   screen.orientation?.addEventListener('change', onTurn);
   vv.addEventListener('resize', run);
   vv.addEventListener('scroll', run);
-  addEventListener('focusin', run);
-  addEventListener('blur', onBlur, true);
+  addEventListener('focusin', later);
+  addEventListener('blur', later, true);
   return () => {
     vv.removeEventListener('resize', run);
     vv.removeEventListener('scroll', run);
-    removeEventListener('focusin', run);
-    removeEventListener('blur', onBlur, true);
+    removeEventListener('focusin', later);
+    removeEventListener('blur', later, true);
     screen.orientation?.removeEventListener('change', onTurn);
   };
 }
@@ -56,6 +60,8 @@ export function hideComposerForCardFields() {
     if (!hide && box?.value) fitHeight(box);
     if (follow) scrollToBottom();
     field?.scrollIntoView({ block: 'nearest' });
+    // The hidden composer measured every card as out of sight (thread.js openCardsOutOfView).
+    renderCardJump();
   };
   watchKeyboard((up) => {
     open = up;

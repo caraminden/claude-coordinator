@@ -5,12 +5,13 @@
 // serves the real one (lendScript), its files and the connection; all else the app reads is the dev copy's (wco/rig.ts up).
 //   node fix-it.mjs <config URL from rig.ts up's box line>
 // Prints PASS/FAIL lines (exit 1 on a FAIL); shots land in companion-rig\ in the checkout (fetch_file reads them).
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { cfg, check, connect, cut, finish, input, launch, menu, origin, own, pick, ps, repo, shots, sleep } from './app-rig.mjs';
 
 const { lendScript } = await import(new URL(`file:///${repo.replaceAll('\\', '/')}/src/routes/machine-lend.ts`));
@@ -66,7 +67,9 @@ const CARD = `document.querySelector('#this-pc [role=status]')?.textContent`;
 let c;
 try {
   console.log('this shell is', ps(`if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) { 'elevated' } else { 'not elevated' }`));
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', machineSetupWindows(url, name, token)], { env: { ...process.env, USERPROFILE: home }, stdio: ['ignore', 'pipe', 'inherit'] });
+  // Not the sync call: the setup downloads from the server above, which this process has to answer.
+  await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', machineSetupWindows(url, name, token)], { env: { ...process.env, USERPROFILE: home }, timeout: 120_000 });
+  for (let i = 0; i < 60 && !connects; i++) await sleep(500);
   check(connects === 1 && procs().length >= 2, `the rig's own agent, ${name}, runs and is connected (${connects}, ${procs().length} processes)`);
 
   launch([], { USERPROFILE: home });

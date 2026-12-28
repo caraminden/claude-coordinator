@@ -110,7 +110,13 @@ function run(store: Store, ticket: Minion, first: string, gives: string): string
   return `${first} Start a ${wordsJudge(store, ticket)} Grunt in the foreground whose brief ${brief}; a scheme critic marked \`creative:\` that covers it runs too, and Codex or Gemini as an extra when its review's --check prints ready.`;
 }
 
-const named = (runs: JudgeRun[], path: string) => runs.filter((r) => r.agent === 'outside' || r.brief.includes(basename(path)));
+/** The brief names this very file: "mypage.html" doesn't name "page.html". */
+const names = (brief: string, file: string) =>
+  brief
+    .split(file)
+    .slice(0, -1)
+    .some((before) => !/[\w.-]$/.test(before));
+const named = (runs: JudgeRun[], path: string) => runs.filter((r) => r.agent === 'outside' || names(r.brief, basename(path)));
 
 /** A choices page about to go on a card. One already on a card in this chat was handed over before. */
 export function pageCheck(store: Store, ticket: Minion, path: string): Judged {

@@ -445,6 +445,23 @@ const cardData = (id: string) =>
     .find((q) => q.id === id);
 let choicesCard = '';
 
+test('a reply that hands over an unjudged report is refused once, then the chat says no judge read it (#3000)', async () => {
+  writeFileSync(join(M.cwd, 'fresh-report.md'), '# Report');
+  const ask = (last: boolean) =>
+    fetch(`${srv.base}/api/tickets/${M.id}/judge-check`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokens.agentToken(M.id)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: [join(M.cwd, 'fresh-report.md')], state: 'complete', last }),
+    }).then((r) => json<{ refusal: string | null }>(r));
+  const said = () => store.eventsOfKinds(M.id, ['note']).filter((e) => JSON.parse(e.data).text === 'No fresh judge read fresh-report.md before it was handed over.').length;
+  assert.match((await ask(false)).refusal ?? '', /^No fresh judge has read fresh-report\.md/);
+  assert.equal(said(), 0);
+  assert.equal((await ask(true)).refusal, null);
+  assert.equal(said(), 1);
+  addJudge(store, M.id, 'The work: fresh-report.md');
+  assert.equal((await ask(false)).refusal, null);
+});
+
 test('a choices card names a page with pick bars, and only such a page (#804)', async () => {
   assert.match((await askDoc('picker.html')).data.error, /mock kit page with pick bars/);
   assert.match((await askDoc('notes.md')).data.error, /must be an HTML page/);

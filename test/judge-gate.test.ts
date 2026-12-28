@@ -40,7 +40,7 @@ test('a report is sent back until a judge whose brief names it has reported, in 
     assert.ok(v.refusal!.includes(report), 'names the file to hand the judge');
     assert.equal(v.files, 'loot-2026-12.md');
   }
-  addJudge(store, t.id, 'Judge another-report.md');
+  addJudge(store, t.id, 'Judge another-loot-2026-12.md');
   addReview(store, t.id); // a code reviewer didn't read a report outside the worktree
   assert.ok((await reply(t, [report])).refusal);
   addJudge(store, t.id, `Judge ${report}`, {}, 'citadel:critic');
@@ -172,6 +172,10 @@ test('the reply check sends the reply back once with what to run, then lets it g
       { files: [report], state: 'complete', last: false },
       { files: [report], state: 'complete', last: true },
     ]);
+    // A later reply sent back for something else: its KEEP isn't about the first one's report.
+    assert.ok(await check({ last_assistant_message: '[Gone](/nowhere/gone.md)', prompt_id: 'g' }, cfg));
+    assert.equal(await check({ last_assistant_message: 'KEEP', prompt_id: 'g' }, cfg), null);
+    assert.ok(!asked.splice(2).some((a) => a.files.length));
     assert.equal(await check({ ...input, prompt_id: 'q', last_assistant_message: 'Just an answer.' }, cfg), null);
     assert.equal(await check({ ...input, prompt_id: 'r' }, { ...cfg, judge: false }), null, "a Taskmaster's reply isn't asked about");
     assert.equal(asked.length, 2);

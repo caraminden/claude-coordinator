@@ -233,10 +233,12 @@ async function judgeRefusal(reply: string, status: { state?: unknown } | null, l
   let asked: object = { files: [...new Set(files)], ...(status && 'state' in status ? { state: status.state } : {}) };
   // A bare KEEP hands over the first reply, whose files were kept beside the marker.
   const kept = cfg.nudged && `${cfg.nudged}-files`;
-  if (last && kept && reply.replace(/[^a-z]/gi, '').toUpperCase() === KEEP) asked = JSON.parse(readMarker(kept) || '{"files":[]}');
-  else if (!files.length) return null;
+  const keeps = last && reply.replace(/[^a-z]/gi, '').toUpperCase() === KEEP;
   try {
-    if (!last && kept) await writeFile(kept, JSON.stringify(asked));
+    if (keeps && kept) asked = JSON.parse(readMarker(kept) || '{"files":[]}');
+    // Every first reply writes it, with no files too, so a KEEP never reads an earlier prompt's.
+    else if (!last && kept) await writeFile(kept, JSON.stringify(asked));
+    if (!files.length && !keeps) return null;
     const r = await fetch(`${api}/api/tickets/${ticket}/judge-check`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

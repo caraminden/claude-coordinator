@@ -120,8 +120,7 @@ const TOOLS = () => [
         ...ASK_QUESTION().inputSchema.properties,
         for_everyone: {
           type: 'boolean',
-          description:
-            "true: a question for the whole scheme, not just your person (the pipeline lane, a Citadel-wide rule, a build). The card goes to the Overlord's chat, which every member sees, and the first answer settles it for everyone; the answer still comes back to you, and you act on it. Questions only: no to, doc, notice, secret or when_ci_passes. Ignored before the scheme has per-person Taskmasters.",
+          description: `true: a question for the whole scheme, not just your person (the pipeline lane, a Citadel-wide rule, a build). The card goes to the Overlord's chat, which every member sees, and the first answer settles it for everyone; the answer still comes back to you, and you act on it. Questions only: no to, doc, notice${C().PR_SHIPS ? ', secret or when_ci_passes' : ' or secret'}. Ignored before the scheme has per-person Taskmasters.`,
         },
       },
     },

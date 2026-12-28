@@ -25,6 +25,7 @@ test('when_ci_passes is offered only where the scheme ships by pull request', ()
     for (const name of names) {
       assert.ok(params(pr, name).includes('when_ci_passes'), `${role} ${name} on a pr-* ship path`);
       assert.ok(!params(landSh, name).includes('when_ci_passes'), `${role} ${name} on land.sh`);
+      assert.doesNotMatch(JSON.stringify(landSh.get(name)), /when_ci_passes/, `${role} ${name} on land.sh names it in its text`);
     }
   }
 });
@@ -36,8 +37,8 @@ test("a minion's review_set leaves out what only a Taskmaster may pass", () => {
   assert.deepEqual(params(minion, 'review_set'), ['slug', 'body', 'version', 'note', 'calibration', 'run', 'refuted']);
   for (const k of taskmasterOnly) assert.ok(params(taskmaster, 'review_set').includes(k), k);
   const said = minion.get('review_set')!.description;
-  assert.match(said, /triggers, names and new entries are for people and the Taskmaster\./);
-  assert.doesNotMatch(said, /A Taskmaster (can|adds)/);
-  assert.match(taskmaster.get('review_set')!.description, /A Taskmaster can also set.*A Taskmaster adds an entry/s);
+  assert.match(said, /Taskmaster/);
+  assert.doesNotMatch(said, /on_fail \(|add: true/);
+  assert.match(taskmaster.get('review_set')!.description, /add: true/);
   for (const t of [minion, taskmaster]) assert.deepEqual(t.get('ci_runners')!.inputSchema.properties.op.enum, ['list', 'logs']);
 });

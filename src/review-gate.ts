@@ -3,7 +3,7 @@
 // then a hook only logged it, and 204 of 326 low ships over four days went out with no reviewer at all.
 // Every scheme that ships with hand_off_land or the land tool; a pull-request ship never passes here.
 // Since #2999 (Cara, 2026-12-27, "we should use new agents with different context to judge a minions work") what was
-// written after that review needs a new reader too, once it is more than LATE_LINES: docs/adr/0066.
+// written after that review needs a new reader too, once it is more than LATE_LINES: docs/adr/0067.
 import { execFile } from 'node:child_process';
 import { isCodexModel } from './codex.ts';
 import { LATE_LINES_SINCE } from './db-keys.ts';
@@ -145,7 +145,7 @@ export function reviewsSinceShip(store: Store, ticketId: number): { read: number
   return { read, codexFailed };
 }
 
-/** More lines than this changed since the last review need a new reader: a starting value, from the "about 50" of the option Cara said yes to (docs/adr/0066). */
+/** More lines than this changed since the last review need a new reader: a starting value, from the "about 50" of the option Cara said yes to (docs/adr/0067). */
 const LATE_LINES = 50;
 /** Files nobody writes by hand. Tests do count: a fix that loosens one is what a second reader is for. */
 const GENERATED = ['*.lock', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml'].map((f) => `:(exclude,glob)**/${f}`).concat(':(exclude,attr:linguist-generated)', ':(exclude,attr:linguist-generated=true)');

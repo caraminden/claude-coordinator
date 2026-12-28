@@ -148,8 +148,9 @@ function adr(onto: string, name = onto.replace(/^refs\/heads\//, '')): void {
     const m = String(next++).padStart(4, '0');
     renames.push([n, m, f, m + f.slice(4)]);
   }
-  // "ADR NNNN" on the branch's own added lines (not one that links <onto>'s ADR of that number: that mention is its),
-  // then links to the old file names anywhere.
+  // "ADR NNNN" and a bare "docs/adr/NNNN" on the branch's own added lines (not one that links <onto>'s ADR of that
+  // number: that mention is its) and the renamed record's "# NNNN:" title; then links to the old file names anywhere, a link's "[NNNN]" text with
+  // them.
   const touched = new Set<string>();
   for (const [path, lines] of addedLines) {
     const text = readFileSync(path, 'utf8');
@@ -157,15 +158,20 @@ function adr(onto: string, name = onto.replace(/^refs\/heads\//, '')): void {
       .split('\n')
       .map((l) => {
         if (!lines.has(l)) return l;
-        for (const [n, m] of renames) if (!ontoFiles.some((f) => num(f) === n && l.includes(f))) l = l.replace(new RegExp(`\\bADR([- ])${n}\\b`, 'g'), `ADR$1${m}`);
+        for (const [n, m, from] of renames) {
+          if (path === `docs/adr/${from}`) l = l.replace(new RegExp(`^# ${n}:`), `# ${m}:`);
+          if (ontoFiles.some((f) => num(f) === n && l.includes(f))) continue;
+          l = l.replace(new RegExp(`\\bADR([- ])${n}\\b`, 'g'), `ADR$1${m}`).replace(new RegExp(`\\bdocs/adr/${n}(?![\\w-])`, 'g'), `docs/adr/${m}`);
+        }
         return l;
       })
       .join('\n');
     if (out !== text) writeFileSync(path, out), touched.add(path);
   }
-  for (const [, , from, to] of renames) {
+  for (const [n, m, from, to] of renames) {
+    const linked = new RegExp(`\\[${n}\\](?=\\((?:[^)\\s]*/)?${to.replaceAll('.', '\\.')}[)#])`, 'g'); // a "[NNNN](its file)" link's text
     const hits = spawnSync('git', ['grep', '-lzF', from], { encoding: 'utf8' }).stdout.split('\0').filter(Boolean);
-    for (const path of hits) writeFileSync(path, readFileSync(path, 'utf8').split(from).join(to)), touched.add(path);
+    for (const path of hits) writeFileSync(path, readFileSync(path, 'utf8').split(from).join(to).replace(linked, `[${m}]`)), touched.add(path);
     renameSync(join('docs/adr', from), join('docs/adr', to));
     touched.add(join('docs/adr', from)).add(join('docs/adr', to));
   }

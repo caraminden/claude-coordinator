@@ -1,4 +1,4 @@
-# 0021: A ship's reruns alone get a CI window of their own
+# 0022: A ship's reruns alone get a CI window of their own
 
 Date: 2026-11-20. Minion #1374, with #1372's handoff on the same problem (its option (a)).
 Cara, 2026-11-20 ~19:40 PST, on the Taskmaster's line that a run hit its 6-minute limit before it could rerun its

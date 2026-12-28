@@ -4,7 +4,7 @@
 // number to take.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -145,6 +145,28 @@ test("an ADR renumber reaches a file with a space in its name, and leaves a ment
   const res = r.run();
   assert.equal(res.status, 0, res.stderr);
   assert.equal(show(r, 'main', 'my notes.md'), 'Per ADR 0003.\nUnlike ADR 0002 ([theirs](docs/adr/0002-theirs.md)).');
+});
+
+test("an ADR renumber moves the record's own `# NNNN:` title and a bare docs/adr/NNNN, and leaves one beside a link to main's ADR of that number", () => {
+  const r = start();
+  write(r.wt, { 'docs/adr/0002-mine.md': '# 0002: mine\n', 'docs/index.md': 'Narrows [0002](adr/0002-mine.md).\n', 'notes.md': '// docs/adr/0002.\nUnlike docs/adr/0002 ([theirs](docs/adr/0002-theirs.md)).\n' }, '#1: ADR 0002 mine');
+  write(r.source, { 'docs/adr/0002-theirs.md': '# 0002: theirs\n', 'theirs.md': 'See docs/adr/0002.\n' }, '#2: ADR 0002 theirs');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(show(r, 'main', 'docs/adr/0003-mine.md'), '# 0003: mine');
+  assert.equal(show(r, 'main', 'notes.md'), '// docs/adr/0003.\nUnlike docs/adr/0002 ([theirs](docs/adr/0002-theirs.md)).');
+  assert.equal(show(r, 'main', 'docs/index.md'), 'Narrows [0003](adr/0003-mine.md).');
+  assert.equal(show(r, 'main', 'docs/adr/0002-theirs.md'), '# 0002: theirs');
+  assert.equal(show(r, 'main', 'theirs.md'), 'See docs/adr/0002.', "main's own mention stays");
+});
+
+test("every ADR whose title carries a number carries its file name's", () => {
+  const dir = join(import.meta.dirname, '..', 'docs', 'adr');
+  const wrong = readdirSync(dir).filter((f) => {
+    const titled = /^# (?:ADR )?(\d{4})\b/m.exec(readFileSync(join(dir, f), 'utf8'))?.[1];
+    return titled !== undefined && !f.startsWith(`${titled}-`);
+  });
+  assert.deepEqual(wrong, []);
 });
 
 test("the build minion's own merge of main (ship-numbers take) moves the build's schema lines after main's", () => {

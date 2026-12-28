@@ -1,4 +1,4 @@
-# 0042: A ship's CI runs on GitHub's runners, 20 ways; the desktop is the fallback
+# 0043: A ship's CI runs on GitHub's runners, 20 ways; the desktop is the fallback
 
 Date: 2026-11-27. Minion #2209, from #2198's research (`reports/github-free-runners-suite-timing-2026-11-26.md` in the
 shared folder). Reverses ADR 0028's "Not picked: GitHub's own runners (Actions minutes)": on a public repo they cost

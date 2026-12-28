@@ -1,4 +1,4 @@
-# 0032: Citadel type-checks every ship, as a ratchet, and counts `any`
+# 0034: Citadel type-checks every ship, as a ratchet, and counts `any`
 
 Status: accepted, 2026-11-24. Minion #1789.
 

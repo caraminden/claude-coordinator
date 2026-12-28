@@ -1,4 +1,4 @@
-# 0057: A Taskmaster's commands run in a box, not past a card
+# 0059: A Taskmaster's commands run in a box, not past a card
 
 Status: accepted, 2026-12-22. Minion #2834. Replaces, where the box works, the part of
 [ADR 0053](0053-taskmaster-approval-cards.md) that sends a shell command its access rules don't settle to a card; the

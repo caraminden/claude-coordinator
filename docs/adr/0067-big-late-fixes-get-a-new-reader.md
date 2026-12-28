@@ -1,4 +1,4 @@
-# 0066: Over 50 lines written after the review need a new reader
+# 0067: Over 50 lines written after the review need a new reader
 
 Status: accepted, 2026-12-27. Minion #2999.
 

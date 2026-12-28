@@ -80,7 +80,7 @@ async function facts({ app, session, req }: Pick<Ctx, 'app' | 'session' | 'req'>
       const setsUp = m.owner_id !== null && m.owner_id === session.uid;
       if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed, setting, manages: setsUp, run: run?.id || null });
     }
-    // The viewer's own worker whose row reads "Needs a Claude sign-in": what public/machine-worker-row.js workerState checks first stays its own.
+    // The viewer's own worker with a sign-in to make that no card asks for (signInMissing): what public/machine-worker-row.js workerState checks first stays its own.
     const w = m.owner_id !== null && m.owner_id === session.uid ? app.machines.workers?.view(m) : null;
     const before = !w?.on || !w.here || w.twice || !w.image || w.image.state === 'failed' || w.image.state === 'building' || w.full || !!w.claude_wanted;
     if (w && !before && signInMissing(w)) signIns.push({ machine: m.id, name: m.name, schemes: roles.find((r) => r.role === 'turns')?.projects ?? [] });

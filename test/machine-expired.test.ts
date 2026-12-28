@@ -44,15 +44,17 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     '/bin/false',
   );
   const clock = { behind: 0 };
+  const shipping = new Set<number>();
   const pools = new MachinePools({
     store,
     online: () => true,
     lends: () => true,
     info: workerInfo,
-    ships: () => false,
+    ships: (id) => shipping.has(id),
     accountsThere: (_p, s) => ({ linked: [1], usable: s.map((x) => x.n), ready: s.length > 0 }),
     claude: () => Promise.resolve('1'),
     worksHere: () => next !== null,
+    takes: (id, ticket) => (r.machineHost.mark(ticket) === 0 ? { why: 'here' } : r.machineHost.takes(id, ticket, 'switch')),
     changed: () => r.turnLine.pump(),
     now: () => Date.now() - clock.behind,
   });
@@ -63,7 +65,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
   r.onAuthFailure = (person, account, { machine, since, ticket }) => {
     asked.push([person, account, machine?.name]);
     if (machine) pools.expire(machine.id, account ?? 1, since - clock.behind);
-    return { next, pastCeiling: false, elsewhere: !!pools.notHere(store.getTicket(ticket)!, person), fix: 'sign in again there' };
+    return { next, pastCeiling: false, elsewhere: !!pools.notHere(ticket, person), fix: 'sign in again there' };
   };
   const link = { ...machineLink };
   machineLink.online = () => true;
@@ -94,7 +96,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     await sync([{ dir, put: { 'exit.json': JSON.stringify({ code: 1, signal: null }) } }]);
     await until('the turn to end', () => live()?.dir !== dir);
   };
-  return { store, r, pools, m, rest, cara, minion, texts, asked, slots, clock, sync, failThere };
+  return { store, r, pools, m, rest, shipping, cara, minion, texts, asked, slots, clock, sync, failThere };
 }
 
 test('a turn whose sign-in expired on a computer goes on elsewhere, and no turn goes back there on it', async (t) => {
@@ -160,6 +162,35 @@ test('with none that works here but one on another computer, the turn goes on th
   assert.equal(s.asked.length, 1);
 });
 
+test('the retry waits for that other computer while it is busy, and Start now does not send it to perigee', async (t) => {
+  const s = await setup(t, null, ['desktop']);
+  const id = s.minion();
+  s.r.runsOn.set(id, { machine: s.m.id, name: 'laptop' }, 'Cara');
+  s.r.send(id, 'Cara', 'go');
+  s.r.runsOn.set(id, null, 'Cara');
+  s.shipping.add(s.rest[0].id);
+  await s.failThere(id);
+  await until('it to wait in the line', () => s.r.turnLine.has(id));
+  s.r.turnLine.force(id);
+  s.r.turnLine.pump();
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(s.r.turnLine.has(id), true);
+  s.shipping.clear();
+  s.r.turnLine.pump();
+  await until('it to start on the desktop', () => !s.r.turnLine.has(id) && s.r.turnLine.placeOf(id) === s.rest[0].id);
+});
+
+test('a turn set to run at perigee is never held for another computer: it stops and says so', async (t) => {
+  const s = await setup(t, null, ['desktop']);
+  const id = s.minion();
+  s.r.runsOn.set(id, { machine: s.m.id, name: 'laptop' }, 'Cara');
+  s.r.send(id, 'Cara', 'go');
+  s.r.runsOn.set(id, { machine: null, name: 'perigee' }, 'Cara');
+  await s.failThere(id);
+  assert.match(s.texts(id).join('\n'), /no other sign-in of theirs works now/);
+  assert.equal(s.r.turnLine.has(id), false);
+});
+
 test("a computer says how long ago each sign-in's file changed, and the server dates it by its own clock", async () => {
   const home = join(tmp.dir, 'home');
   mkdirSync(join(home, '.claude'), { recursive: true });
@@ -192,6 +223,7 @@ test('its person is told once, naming the computer, and the card goes with the m
   assert.equal(lost.next?.n, 1, 'the same account goes on here');
   link.expireOn(cara.id, 1, laptop, { project: project.id });
   assert.equal(posted.length, 1);
+  assert.doesNotMatch(posted[0], /server's own/);
   assert.match(posted[0], /^Cara: Claude sign-in expired: Account 1 .*on laptop\. Your turns carry on where a sign-in still works\. To sign in again: its row on the Machines page\.$/);
   link.expireOn(cara.id, 1, { id: 8, name: 'desktop' }, { project: project.id });
   assert.equal(posted.length, 2, 'another computer is another sign-in');

@@ -1004,7 +1004,7 @@ export class ClaudeLink {
   expireOn(uid: number, n: number, machine: { id: number; name: string }, met: { project?: number | null; elsewhere?: boolean; tell?: boolean } = {}): SignInLost {
     const on = { ...this.goesOn(uid), elsewhere: met.elsewhere };
     const lost = this.accounts(uid)?.accounts.find((a) => a.n === n);
-    if (met.tell !== false) this.notices?.tell({ uid, n, machine, label: lost ? this.label(uid, lost) : `account ${n}`, computer: machine.name, command: null, covered: !!on.next || on.pastCeiling || !!on.elsewhere, project: met.project });
+    if (met.tell !== false) this.notices?.tell({ uid, n, machine, label: lost?.email ?? `account ${n}`, computer: machine.name, command: null, covered: !!on.next || on.pastCeiling || !!on.elsewhere, project: met.project });
     return { ...on, fix: `sign in again there, from its row on the Machines page` };
   }
 

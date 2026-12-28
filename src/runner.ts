@@ -2764,7 +2764,7 @@ export class Runner {
   }
 
   /** What the line asks of the machines, with what each minion's next turn is. */
-  private readonly machineHost: MachineHost = {
+  readonly machineHost: MachineHost = {
     machines: () => this.pools?.machines() ?? [],
     mark: (id) => nextMark(this.runsOn.needs(id), this.queue.owed(id)?.away, () => this.fresh.freshStep(id)),
     nameOf: (machineId, id) => (id !== undefined && this.runsOn.get(id)?.machine === machineId ? this.runsOn.get(id)!.name : (this.pools?.nameOf(machineId) ?? `machine ${machineId}`)),
@@ -2784,7 +2784,7 @@ export class Runner {
       const project = ticket && this.store.getProject(ticket.project_id);
       if (!ticket || !project) return null;
       const person = () => this.turnPerson(ticket, project, this.waiting(id), !!via);
-      const out = via === 'switch' ? this.pools?.notHere(ticket, person()) : null;
+      const out = via === 'switch' ? this.pools?.notHere(id, person()) : null;
       return out || !this.needs || this.needsWait.anyway(id) ? (out ?? null) : perigeeLack(this.needs, ticket, person);
     },
     unmet: (waiting) => this.needsWait.check(waiting.map((w) => ({ ticket: w, met: this.whereMet(w) }))),
@@ -2885,7 +2885,7 @@ export class Runner {
     const on = away || here ? null : this.pools?.launch(at, ticket, person, this.runsOn.get(ticket.id)?.name);
     if (on && 'id' in on) return on;
     // So does one whose computer is the scheduler's while perigee is full (Plot 13 S4): no turn starts past perigee's size. And one with no sign-in that works here (#3022).
-    if (need || (via === 'switch' && this.pools?.notHere(ticket, person)) || !this.turnLine.comeHome(ticket.id)) {
+    if (need || (via === 'switch' && this.pools?.notHere(ticket.id, person)) || !this.turnLine.comeHome(ticket.id)) {
       this.turnLine.join(ticket.id, via);
       return 'wait';
     }

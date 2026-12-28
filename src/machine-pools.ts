@@ -89,6 +89,8 @@ export interface MachinePoolsDeps {
   changed: () => void;
   /** Whether a turn of that person's has a sign-in to run on on this server (ClaudeLink.worksHere). */
   worksHere?: (person: number) => boolean;
+  /** Why a turn moving off a lost sign-in may not go to that computer: its Runs on, a runner that stays here, or the computer's own reasons (Runner.machineHost). */
+  takes?: (machineId: number, ticketId: number) => Block | null;
   /** Account `n`'s mark on that computer went: it was signed in to there again, or the computer was removed. */
   unexpired?: (m: Machine, n: number) => void;
   now: () => number;
@@ -271,10 +273,13 @@ export class MachinePools {
     return this.accountsOn(machineId, person)?.usable;
   }
 
-  /** Why a turn moving off a sign-in that expired skips this server: none of its person's works here, and one on a computer of theirs does (#3022). Else null. */
-  notHere(ticket: Pick<Ticket, 'project_id'> & { id?: number }, person: number | null): Block | null {
+  /**
+   * Why a turn moving off a sign-in that expired skips this server: none of its person's works here, and one on a computer
+   * of theirs does (#3022). One that is only busy for a moment is worth the wait. Else null.
+   */
+  notHere(ticketId: number, person: number | null): Block | null {
     if (person === null || this.d.worksHere?.(person) !== false) return null;
-    return this.machines().some((m) => m.owner === person && !m.block && !this.refuses(m.id, ticket, person)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
+    return this.machines().some((m) => m.owner === person && m.away === null && !this.d.takes?.(m.id, ticketId)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
   }
 
   nameOf(machineId: number): string {

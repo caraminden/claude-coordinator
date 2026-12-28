@@ -462,7 +462,7 @@ export class TurnLine {
     const entry = this.entries.find((e) => e.ticket === ticketId);
     if (!entry) return;
     // A machine's size and its owner's cap hold for everyone: there it only goes first; a cloud-bound turn goes there.
-    if (this.away(ticketId)) return this.pumpIn(0);
+    if (this.away(ticketId, entry.via)) return this.pumpIn(0);
     if (this.admitting === null && !this.host.busy(ticketId) && !this.heldBy(entry)) this.admit(entry, 0);
   }
 
@@ -661,7 +661,7 @@ export class TurnLine {
     this.tickMachines(now);
     this.pumpIn(0);
     if (p.fixed) return;
-    const size = nextSize({ ...p, used: this.used(), waiting: this.entries.filter((e) => !this.away(e.ticket)).length }, reading, box, this.limits(), now);
+    const size = nextSize({ ...p, used: this.used(), waiting: this.entries.filter((e) => !this.away(e.ticket, e.via)).length }, reading, box, this.limits(), now);
     if (size === p.size) return;
     this.host.store.setSetting(SIZE, { size, at: now, why: size < p.size ? starveWhy(reading, box, this.limits()) : 'perigee is calm and turns wait' });
     this.pump();
@@ -760,7 +760,7 @@ export class TurnLine {
   /** It may start in perigee's quick lane now: a quick turn not marked for a machine, first among those the lane may take. */
   private laneFor(me: LineEntry, via?: RetryKind): boolean {
     const asks = this.host.asks(me.ticket, via);
-    if (!asks.quick || this.away(me.ticket) || this.full(asks.person)) return false;
+    if (!asks.quick || this.away(me.ticket, via ?? me.via) || this.full(asks.person)) return false;
     if (this.used() < this.size() || this.laneUsed() >= POOL.lane[this.level]) return false;
     return this.isFirst(me, this.laneReady(), true);
   }

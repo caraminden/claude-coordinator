@@ -64,7 +64,8 @@ tier is on Fable, which is only for when a person asks):
 
 Moved here from the Citadel-wide Settings (#1576):
 - Nothing above high effort unless a person asks, for a Grunt, a minion, a schedule or an app's turn, except the hardest
-  work's step-up: Opus 5.6 high, then xhigh, the last step (Cara, 2026-12-21). Never max. Fable only when a person asks.
+  work's step-up: Opus 5.6 high, then xhigh, the last step (Cara, 2026-12-21; until 2027-01-18 half of the hardest
+  minions start on medium, the model table's trial row). Never max. Fable only when a person asks.
 - Models by kind of work: the Taskmaster's model table (`public/model-table.js`) is their one home; this skill and `citadel:briefing` part 8 render its tiers (Josh, 2026-11-13: "only for really complex or high risk things").
 
 ## The test

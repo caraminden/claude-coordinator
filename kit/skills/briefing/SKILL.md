@@ -104,7 +104,7 @@ goes on working out what was meant. Eight parts, in this order, cut that down.
 8. **Model and effort**, with one line of why from the Taskmaster's model table: `Opus 5.6 high:
    a change to the ship pipeline`. create_ticket takes the pick in `model` and `effort`; the
    line in the brief is the why. Nothing above high unless a person asks, or as a step-up: the hardest work starts on Opus 5.6
-   high, then xhigh, the last step; Fable only when a person asks (`citadel:subagents`).
+   high (the model table's trial row puts half of it on medium first until 2027-01-18), then xhigh, the last step; Fable only when a person asks (`citadel:subagents`).
    Work tied to a command or folder only some places have (cargo, a bench folder under `~/.local/share`,
    Windows tools) passes create_ticket's `needs`, or a **`Machine needs: cargo, ~/data`** line in the
    brief: its turns then go where those are, and the reply says where that is. Name a machine

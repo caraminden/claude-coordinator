@@ -57,11 +57,20 @@ export const TIERS = [
     short: 'for features and design',
   },
   {
-    work: 'the ship pipeline, runner, tripwire, auth, data migrations, art, a high-risk change’s security and risk reviews, and the hardest work (big multi-part architecture, intermittent bugs, a bug whose first repro failed, fixes that failed to hold)',
+    work: 'the ship pipeline, runner, tripwire and other safety checks, sign-in, saved data and data migrations, art, a high-risk change’s security and risk reviews, and the hardest work (big multi-part architecture or features, intermittent bugs, a bug whose first repro failed, fixes that failed to hold)',
     model: 'claude-opus-5-6',
     effort: 'high',
     then: 'xhigh',
     short: 'for risky work and the hardest',
+  },
+  // The medium trial on the hardest work (#3030; Cara, 2026-12-28, "Try medium on half"; ADR 0068). The creation date picks the arm, so nobody
+  // saves medium for the easier ones. Stays after the high row (src/flake-fixes.ts takes the first intermittent one). Taken out on 2027-01-18.
+  {
+    work: 'until 2027-01-18, the row above’s hardest work (not its pipeline, safety, sign-in, data, review or art work, which stays high every day) when the minion is created on an even day of the month, Pacific: the date decides, not how hard it looks (odd days: high). Write “hard-work trial” in the brief’s model line on both days',
+    model: 'claude-opus-5-6',
+    effort: 'medium',
+    then: 'high, then xhigh',
+    short: 'instead for the hardest work (never risky work) on even Pacific days until 2027-01-18',
   },
 ];
 

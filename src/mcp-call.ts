@@ -163,7 +163,8 @@ export const MODEL = {
 export const EFFORT = {
   type: 'string',
   enum: EFFORT_IDS,
-  description: "The effort for the minion's turns, as in its composer. Required: the effort the model table pairs with your model for this kind of work. The hardest work starts on Opus 5.6 high, then xhigh, the last step: xhigh only as that step or when a person asks; never max.",
+  description:
+    "The effort for the minion's turns, as in its composer. Required: the effort the model table pairs with your model for this kind of work. The hardest work starts on Opus 5.6 high (until 2027-01-18, on even Pacific days, on medium, then high: the table's trial row; never risky work), then xhigh, the last step: xhigh only as that step or when a person asks; never max.",
 };
 
 export const PROPERTIES = {

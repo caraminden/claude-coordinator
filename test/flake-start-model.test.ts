@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { FlakeFixes } from '../src/flake-fixes.ts';
-import { TIERS } from '../public/model-table.js';
+import { FlakeFixes, intermittentTier } from '../src/flake-fixes.ts';
 
 // The flake auto-starter (#1719): 61 "Flaky test" minions ran on the default Opus high because its start named no model.
 const root = mkdtempSync(join(tmpdir(), 'flake-start-model-'));
@@ -30,10 +29,20 @@ test("an auto-started flake minion carries the model table's intermittent-bug mo
     jobs: async () => [],
   });
   await fx.tick([project]);
-  const row = TIERS.find((r) => /intermittent/.test(r.work))!;
+  const tier = intermittentTier('test/x.test.ts');
   assert.equal(briefs.length, 1);
-  assert.equal(briefs[0].model, row.model);
-  assert.equal(briefs[0].effort, row.effort);
+  assert.equal(briefs[0].model, tier.model);
+  assert.equal(briefs[0].effort, tier.effort);
+});
+
+test('the medium trial takes even Pacific days until 2027-01-18, never pipeline or safety tests (ADR 0068)', () => {
+  const at = (iso: string, file = 'test/x.test.ts') => intermittentTier(file, Date.parse(iso)).effort;
+  assert.equal(at('2026-12-30T20:00:00Z'), 'medium');
+  assert.equal(at('2026-12-31T03:00:00Z'), 'medium', 'still the 30th in Pacific');
+  assert.equal(at('2026-12-31T20:00:00Z'), 'high');
+  assert.equal(at('2027-01-18T20:00:00Z'), 'high', 'the trial is over');
+  assert.equal(at('2026-12-30T20:00:00Z', 'test/land-queue.test.ts'), 'high');
+  assert.equal(at('2026-12-30T20:00:00Z', 'test/tripwire.test.ts'), 'high');
 });
 
 test("server.ts hands the flake brief's model and effort to newMinion", () => {

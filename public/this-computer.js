@@ -56,8 +56,9 @@ export function standing(m, live, pc) {
   }
   const pause = can && m.roles?.some((r) => r.on) ? 'pause' : null;
   const x = health(m, live);
+  if (mend === 'again') return { tone: 'ok', word: 'Connected again', line: x.say, pause }; // a minute, before anything else it needs
   if (x.need || x.tone === 'danger') return { tone: x.tone === 'danger' ? 'trouble' : 'needs', word: x.word, line: x.say, why: x.why, row: true, pause };
-  return { tone: 'ok', word: mend === 'again' ? 'Connected again' : 'Connected', line: x.say, pause };
+  return { tone: 'ok', word: 'Connected', line: x.say, pause };
 }
 
 /** Whether a line only counts what runs, which the card's list says itself; one with a reason ("…, not lending: on battery") stays. @param {string} line */

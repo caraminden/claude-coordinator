@@ -1,7 +1,7 @@
 # Anthropic's guidance, as it bears on how we write
 
-**Last refreshed: 2026-12-21** for Opus 5.6 and Sonnet 5.6 (report `using-5-6-2026-12`): the
-"5.6 models" section is new, and the items below it keep the date they were last read. The
+**Last refreshed: 2026-12-28** (report `anthropic-guidance-audit-2026-12-28`): two claude.dev posts
+from December are new here, and an item not read again keeps its older date. The
 "Anthropic guidance check" schedule refreshes this file monthly and after each new model; when you
 refresh it, change the date above and each item's source date below. It reads
 [claude.dev](https://claude.dev/blog/) too, where the Claude Code team posts, besides Anthropic's
@@ -18,17 +18,18 @@ comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
 ## The 5.6 models
 
 - **Keep a prompt that works on Opus 5.5;** change it only for a behaviour you see. The page's
-  sample texts are for apps that call the API, not for Claude Code. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+  sample texts are for apps that call the API, not for Claude Code. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-28
 - **Give the whole problem, how it will be judged and a way to check it,** and leave the steps
   open. Say how much testing you want. [Getting the most out of Opus 5.6](https://claude.dev/blog/getting-the-most-out-of-opus-5-6/) · 2026-12-21
 - **For a full record, such as an audit, set no word, page or item target.** The page's text for
-  this made legal and research answers 25 to 35% longer and 15 to 25% dearer, so not by default. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+  this made legal and research answers 25 to 35% longer and 15 to 25% dearer, so not by default. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-28
 - **Telling it to treat other agents' warnings as things to check** cuts needless check-ins, but
-  makes it likelier to miss some instructions and to disrupt another agent's work: test it first. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-21
+  makes it likelier to miss some instructions and to disrupt another agent's work: test it first. [Opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6) · undated, read 2026-12-28
 - **Sonnet 5.6 follows formatting rules very closely,** so an old one can do more than you meant.
-  Ask its final report for what failed, what it assumed and what it didn't test. [Sonnet 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) · undated, read 2026-12-21
+  Ask its final report for what failed, what it assumed and what it didn't test. [Sonnet 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) · undated, read 2026-12-28
 - **Drop "verify twice" and "be maximally thorough":** they add cost (measured on an earlier
-  Opus). [Cost guide](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) · undated, read 2026-12-21
+  Opus). On Anthropic's small support-desk test, a "look it up again" rule cost 23% more and "be
+  extra careful" 11% more. Check finished work once, against clear criteria. [Cost guide](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) · undated, read 2026-12-21; [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) · 2026-12-08
 
 ## Wording a rule
 
@@ -37,7 +38,7 @@ comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
 - **Give the reason, and say what to do.** Claude generalises from why a rule exists; "write
   flowing prose" beats "no markdown". [Best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) · undated, read 2026-11-18
 - **Cut emphasis.** "CRITICAL: MUST" now over-triggers. A rule that must never bend belongs in a
-  hook or deny rule, not louder prose. [Best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices), [Claude Code best practices](https://code.claude.com/docs/en/best-practices) · undated, read 2026-11-18
+  hook, deny rule or CI check, not louder prose. [Rethinking Claude Code best practices](https://claude.dev/blog/rethinking-claude-code-best-practices/) · 2026-12-16; [Best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices), [Claude Code best practices](https://code.claude.com/docs/en/best-practices) · undated, read 2026-11-18
 - **Pick a side on action.** Say whether the default is to act or to hold back, and which
   destructive steps need a confirmation. [Best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) · undated, read 2026-11-18
 - **Right altitude.** The smallest set of high-signal tokens: not brittle if-else lists, not vague
@@ -51,7 +52,8 @@ comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
 - **Keep scope to the ask.** For Sonnet 5.5: report when the requested work is done, and mention
   extra tests, docs or refactors instead of doing them. [Sonnet 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5) · undated, read 2026-11-18
 - **Don't hand a standing "delegate" order.** Describe what a subagent costs and when it pays;
-  fixed triggers over-delegate. [Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2) · undated, read 2026-11-18
+  fixed triggers over-delegate. In the support-desk test, requiring a specialist cost 55% more than
+  offering one. [Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2) · undated, read 2026-11-18; [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) · 2026-12-08
 - **Require evidence of done.** A real test, build or screenshot, and say which check could not
   run. [Sonnet 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5), [Claude Code best practices](https://code.claude.com/docs/en/best-practices) · undated, read 2026-11-18
 - **Low effort skips checks and searches.** Don't prompt around it with "think less"; pick the
@@ -70,7 +72,9 @@ comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
   checkable ("run `npm test`"), not "test your changes". `@` imports don't save context. [Memory](https://code.claude.com/docs/en/memory), [Claude Code best practices](https://code.claude.com/docs/en/best-practices) · undated, read 2026-11-18
 - **Area rules are path-scoped** (`.claude/rules/` with `paths:`) so they load only where they
   apply. [Claude Code best practices](https://code.claude.com/docs/en/best-practices) · undated, read 2026-11-18
-- **Run `/doctor prompt-audit`** as a cheap first pass over a big instruction set. [Memory](https://code.claude.com/docs/en/memory) · undated, read 2026-11-18
+- **Run `/doctor prompt-audit`** as a cheap first pass over a big instruction set, and again after
+  each new model. It reads `CLAUDE.md`, rules, skills and agents; for prompts and tool descriptions
+  kept in code, use `/claude-api prompt-audit`. [Memory](https://code.claude.com/docs/en/memory) · undated, read 2026-12-28; [Rethinking Claude Code best practices](https://claude.dev/blog/rethinking-claude-code-best-practices/) · 2026-12-16; [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) · 2026-12-08
 
 ## Skills and tool descriptions
 

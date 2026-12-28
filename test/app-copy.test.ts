@@ -136,9 +136,14 @@ test('a database is copied whatever its name; secret files and folders, and a fi
   chmodSync(join(from, 'shut.txt'), 0);
   const to = scratch();
   const r = await copy({ from, to, files: true });
-  assert.deepEqual(tree(to), ['plain.txt', 'secret-santa/draws.db', 'token-ledger.db']);
-  assert.deepEqual(r.left_out.sort(), ['api-token.txt', 'secret-santa/list.txt', 'secrets', 'shut.txt']);
-  assert.equal(r.files, 1);
+  // Root (the cloud sweep's VM) reads a mode-0 file, so there it is copied like any other.
+  const shut = process.getuid?.() === 0 ? ['shut.txt'] : [];
+  assert.deepEqual(tree(to), ['plain.txt', 'secret-santa/draws.db', ...shut, 'token-ledger.db']);
+  assert.deepEqual(
+    r.left_out.sort(),
+    ['api-token.txt', 'secret-santa/list.txt', 'secrets', 'shut.txt'].filter((f) => !shut.includes(f)),
+  );
+  assert.equal(r.files, 1 + shut.length);
 });
 
 test('a copy stopped half way leaves nothing', async () => {

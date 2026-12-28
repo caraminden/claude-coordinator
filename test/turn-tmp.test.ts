@@ -89,6 +89,13 @@ test('a folder the sweep cannot delete is logged and left, and the others still 
   writeFileSync(join(locked, 'file'), 'x');
   chmodSync(locked, 0o500);
   const logged = t.mock.method(console, 'error', () => {});
+  // Root (the cloud sweep's VM) deletes through any mode, so there nothing is stuck and all three go.
+  if (process.getuid?.() === 0) {
+    assert.deepEqual(sweepTmpDirs(tmpRoot, () => false).sort(), [1, 2, 3]);
+    assert.ok(!existsSync(join(tmpRoot, '2')));
+    assert.equal(logged.mock.callCount(), 0);
+    return;
+  }
   try {
     assert.deepEqual(sweepTmpDirs(tmpRoot, () => false).sort(), [1, 3]);
     assert.ok(existsSync(join(locked, 'file')));

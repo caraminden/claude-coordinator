@@ -163,11 +163,16 @@ test("a folder that can't be deleted keeps the review and its exit code, and is 
   said.mock.restore();
   const stuck = logged().find((m) => m.stuck)!.stuck as string;
   const dir = join(stuck, '..', '..');
-  chmodSync(stuck, 0o700);
+  const root0 = process.getuid?.() === 0;
+  const left = existsSync(dir);
+  if (left) chmodSync(stuck, 0o700);
   rmSync(dir, { recursive: true, force: true }); // timing-ok: the run's own temp folder
   assert.equal(r.code, 0, r.text);
   assert.equal(r.text, 'No findings. Risk: low');
+  assert.equal(left, !root0);
   const warned = said.mock.calls.map((c) => String(c.arguments[0])).join('');
+  // Root (the cloud sweep's VM) deletes through any mode, so there the folder goes and nothing is said.
+  if (root0) return assert.ok(!warned.includes(dir), warned);
   assert.ok(warned.includes(dir) && /copy of your HOME setup/.test(warned), warned);
 });
 

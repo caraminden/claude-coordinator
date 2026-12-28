@@ -446,6 +446,7 @@ a.this-pc-work:hover > span:first-child { text-decoration: underline; }
 .this-pc-acts:empty { display: none; }
 .this-pc-acts, .this-pc-pause { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .this-pc-start { display: flex; align-items: center; gap: 0.5rem; padding-top: 0.6rem; border-top: 1px solid var(--line); cursor: pointer; }
+.this-pc-start input { flex: none; width: auto; margin: 0; }
 @media (max-width: 600px) {
   .this-pc-work, .this-pc-start { min-height: var(--citadel-control-h, 44px); }
   .this-pc-numbers { grid-template-columns: 1fr; gap: 0.6rem; }

@@ -199,7 +199,13 @@ try {
     await c.shot('0-not-connected');
   }
   const name = pc.names[0] ?? 'rig-pc';
-  check((await c.ev(`fetch('/api/machines', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ name }))} }).then((r) => r.status)`)) < 410, `the dev copy has a computer named ${name}`);
+  const made = await c.ev(`(async () => {
+    const ask = (url, method, body) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const all = await fetch('/api/machines').then((r) => r.json());
+    const m = (all.machines ?? all).find((x) => x.name === ${JSON.stringify(name)}) ?? (await (await ask('/api/machines', 'POST', { name: ${JSON.stringify(name)} })).json()).machine;
+    return (await ask('/api/machines/' + m.id + '/roles', 'PATCH', { role: 'turns', on: true })).status;
+  })()`);
+  check(made === 200, `the dev copy has a computer named ${name}, with Minion turns on (${made})`);
   await c.ev(`location.reload()`);
   await sleep(1500);
   await c.until('the card', `!!${CARD}`);
@@ -222,17 +228,14 @@ try {
 
   // Pause from the menu goes through the page to the server.
   console.log('picked:', await pick('For 1 hour'));
-  const canPause = await c.ev(`fetch('/api/machines').then((r) => r.json()).then((d) => !!(d.machines ?? d).find((m) => m.name === ${JSON.stringify(name)})?.roles?.some((r) => r.on) || /^Paused/.test(${CARD}))`);
-  if (canPause) {
-    await c.until('the card to say paused', `/^Paused until/.test(${CARD})`);
-    check(true, `the menu's pause reached the card: ${await c.ev(CARD)}`);
-    await c.shot('4-paused');
-    items = await menu('5-menu-paused');
-    check(/Paused until.*Resume now/.test(items), 'the menu then offers Resume now');
-    await pick('Resume now');
-    await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
-    check(true, 'Resume now in the menu resumes it');
-  } else console.log('NOTE this computer has no role switched on in the dev copy, so there was nothing to pause');
+  await c.until('the card to say paused', `/^Paused until/.test(${CARD})`);
+  check(true, `the menu's pause reached the card: ${await c.ev(CARD)}`);
+  await c.shot('4-paused');
+  items = await menu('5-menu-paused');
+  check(/Paused until.*Resume now/.test(items), 'the menu then offers Resume now');
+  await pick('Resume now');
+  await c.until('the card to resume', `!/^Paused/.test(${CARD})`);
+  check(true, 'Resume now in the menu resumes it');
 
   // Citadel goes away: the built-in page, each reason, and back by itself.
   cut(true);

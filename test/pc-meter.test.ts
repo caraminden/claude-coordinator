@@ -16,7 +16,7 @@ const T0 = pacificDayStart('2026-11-20')! + 10 * 60 * MIN;
 const [START, END] = dayBounds('2026-11-20');
 
 const machine = (id: number, o: Partial<ReplayMachine> = {}): ReplayMachine => ({ id, name: `pc${id}`, priority: null, os: ['windows', 'linux'], session: false, vm: false, schemes: [1], msvc: null, cap: 8, spells: [[START, END + 12 * 60 * MIN]], load: [], ...o });
-const job = (id: number, o: Partial<ReplayJob> = {}): ReplayJob => ({ key: `r#${id}`, repo: 'o/r', id, run: id, scheme: 1, name: `job ${id}`, ship: false, first: false, since: T0, needs: { os: 'windows', session: false, size: 4 }, fit: { profile: null, spec: 4 }, pub: true, runMs: 30 * MIN, started: T0, ...o });
+const job = (id: number, o: Partial<ReplayJob> = {}): ReplayJob => ({ key: `r#${id}`, repo: 'o/r', id, run: id, scheme: 1, name: `job ${id}`, ship: false, first: false, since: T0, needs: { os: 'windows', session: false, size: 4 }, fit: { profile: null, spec: 4 }, pub: true, runMs: 30 * MIN, placed: T0, ...o });
 const run = (jobs: ReplayJob[], machines: ReplayMachine[], without: number | null) => replay({ start: START, end: END, jobs, machines }, without);
 
 test('a PC that took load saves the waits of the jobs that would have queued behind the others', () => {
@@ -159,6 +159,23 @@ test("a day's replay reads each kind's profile from the books, as they stood whe
   );
   const r = replayDay(store.db, { db: '', day: '2026-11-20', machines: [{ id: pc.id, name: 'desk', priority: null, vm: false, schemes: [peek.id], cap: 10, msvc: null }], schemes: [{ id: peek.id, name: 'Peek', rust: false, repo: 'o/r', pub: true }], first: null });
   assert.deepEqual([r.jobs, totalOf(r.all.wait)], [3, 0], 'three jobs booked at 4 threads that measured 1 start at once on 8');
+  store.db.close();
+});
+
+test("a day's real waits stop where the pool placed a job, as the replay's do: a runner's start counts on neither side (#3031)", () => {
+  const store = new Store(join(root, 'starting.db'));
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const peek = store.createProject('Peek', 'https://github.com/o/r', cara.id);
+  const pc = store.createMachine('desk', 'h-desk', 'cara', cara.id);
+  for (let t = START; t < END; t += 30_000) store.addRunnerLoad(pc.id, t, JSON.stringify({ os: 'windows', cores: 10, cpu: 0, hv: null, mem_total: 64 * 1024 ** 3, mem_free: 60 * 1024 ** 3, runners: [] }));
+  const seen = [1, 2].map((id) => ({ repo: 'o/r', job_id: id, run_id: id, project_id: peek.id, name: 'test', labels: JSON.stringify(['self-hosted', 'peek-ci']), size: 4, ship: 0, first_seen: T0 }));
+  const ran = (id: number, at: number) => ({ repo: 'o/r', job_id: id, runner: `pool-m${pc.id}-w1-${id}`, ran_on: pc.id, started_at: at });
+  // Job 1 is placed after a minute and starts a minute later; job 2 was never placed, so it waited until it started.
+  store.poolLook({ seen, ran: [], placed: [{ repo: 'o/r', job_id: 1, machine: pc.id }], ended: [], at: T0 + MIN });
+  store.poolLook({ seen: [], ran: [ran(1, T0 + 2 * MIN), ran(2, T0 + 3 * MIN)], placed: [], ended: [], at: T0 + 3 * MIN });
+  store.poolLook({ seen: [], ran: [], placed: [], ended: [1, 2].map((id) => ({ repo: 'o/r', job_id: id })), at: T0 + 30 * MIN });
+  const r = replayDay(store.db, { db: '', day: '2026-11-20', machines: [{ id: pc.id, name: 'desk', priority: null, vm: false, schemes: [peek.id], cap: 10, msvc: null }], schemes: [{ id: peek.id, name: 'Peek', rust: false, repo: 'o/r', pub: true }], first: null });
+  assert.deepEqual([r.jobs, r.realWaitMs, totalOf(r.all.wait)], [2, 4 * MIN, 0]);
   store.db.close();
 });
 

@@ -88,8 +88,8 @@ export interface ReplayJob {
   pub: boolean | null;
   /** How long it really ran. */
   runMs: number;
-  /** When it really started, for the all-machines check. */
-  started: number;
+  /** When the pool placed it on a runner (else when it started), for the all-machines check. */
+  placed: number;
 }
 
 export interface ReplayIn {
@@ -373,7 +373,7 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
         fit: fitOf(r, needs),
         pub: s.pub,
         runMs: r.ended_at! - r.started_at!,
-        started: r.started_at!,
+        placed: r.placed_at ?? r.started_at!,
       },
     ];
   });
@@ -432,7 +432,7 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
   const input: ReplayIn = { start, end, jobs, machines };
   const without: Record<number, Totals> = {};
   for (const m of machines) without[m.id] = replay(input, m.id);
-  return { day: ask.day, spells, all: replay(input, null), without, jobs: jobs.length, realWaitMs: jobs.reduce((n, j) => n + Math.max(0, j.started - j.since), 0) };
+  return { day: ask.day, spells, all: replay(input, null), without, jobs: jobs.length, realWaitMs: jobs.reduce((n, j) => n + Math.max(0, j.placed - j.since), 0) };
 }
 
 /** How far the all-machines replay is from the real waits, as a share of them (floored, METER.floorWaitMs a job). */

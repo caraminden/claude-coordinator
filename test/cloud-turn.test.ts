@@ -103,11 +103,10 @@ if (args[0] === '-p') {
     return;
   }
   // The trust screen as 2.1.358 draws it (words set apart by cursor moves). Shortly after it shows it is drawn again with the
-  // cursor back where it started, so an Enter sent before that lands there. The older layout, Yes first, has no redraw here.
+  // cursor back where it started, so a key sent before that is one too early. The older layout, Yes first, has no redraw here.
   const names = mode === 'trust-no-first' ? ['No,\\x1b[8Gexit', 'Yes,\\x1b[9GI\\x1b[11Gtrust\\x1b[17Gthis\\x1b[22Gfolder'] : ['Yes,\\x1b[9GI\\x1b[11Gtrust\\x1b[17Gthis\\x1b[22Gfolder', 'No,\\x1b[8Gexit'];
   let at = 0;
   let settled = mode === 'trust-yes-first';
-  let held = false;
   const draw = () => process.stdout.write('\\x1b[2GTrust\\x1b[8Gthis\\x1b[13Gfolder?\\n' + names.map((n, i) => (i === at ? '\\x1b[2G\\u276f\\x1b[4G' : '\\x1b[4G') + n + '\\n').join('') + 'enter\\x1b[8Gto\\x1b[11Gconfirm\\n');
   const enter = () => {
     if (names[at].startsWith('No')) { process.stdout.write("Claude Code didn't start because this folder isn't trusted.\\n"); process.exit(1); }
@@ -116,13 +115,14 @@ if (args[0] === '-p') {
     begin();
   };
   process.stdin.on('data', (b) => {
+    if (!settled) { process.stdout.write('A key before the redraw.\\n'); process.exit(1); }
     for (const k of String(b).match(/\\x1b\\[[AB]|\\r/g) ?? []) {
-      if (k === '\\r') { if (settled) enter(); else held = true; }
+      if (k === '\\r') enter();
       else { at = Math.max(0, Math.min(1, at + (k.endsWith('B') ? 1 : -1))); draw(); }
     }
   });
   draw();
-  if (!settled) setTimeout(() => { settled = true; at = 0; draw(); if (held) enter(); }, 600);
+  if (!settled) setTimeout(() => { settled = true; at = 0; draw(); }, 600);
 }
 `,
 );
@@ -314,7 +314,7 @@ test('a follow-up the session refuses lets the session go, so the next turn runs
 
 test('a start whose id never shows still reads its result off the branch, so perigee does not redo the job', async () => {
   const branch = 'cloud/t7-n';
-  const evs = await drive({ branch, text: `Push to ${branch}.`, startMs: 1500 }, { FAKE_MODE: 'noid' });
+  const evs = await drive({ branch, text: `Push to ${branch}.`, startMs: 5000 }, { FAKE_MODE: 'noid' });
   assert.match(texts(evs).at(-1)!, /^first/);
   assert.equal((evs.at(-1) as { is_error: boolean }).is_error, false);
   assert.equal(git(origin, 'branch', '--list', branch), '');

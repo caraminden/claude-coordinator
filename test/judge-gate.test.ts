@@ -154,16 +154,22 @@ test('an outside review counts as a judge only when it is run, not when a search
     ['gemini-4-neon-high', 'citadel-gemini-review'],
   ]) {
     const kind = name.split('-')[1];
-    for (const command of [`rg -n ${name} kit`, `grep -rn "side-check\\|${name}" kit`, `rg -n 'side-check|${name}' kit`, `cat tools/${name}`, `${name} --image-gen "a cat" --out cat.png`, `${name} --check`]) assert.equal(judges(model, command), 0, command);
-    for (const command of [
+    const named = [`rg -n ${name} kit`, `timeout 60 rg -n ${name} kit`, `grep -rn "side-check\\|${name}" kit`, `rg -n 'side-check|${name}' kit`, `cat tools/${name}`, `${name} --image-gen "a cat" --out cat.png`, `${name} --check`];
+    const run = [
       `${name} < brief.md`,
       `/opt/kit/bin/${name} --timeout 540 < brief.md`,
       `"$K/bin/${name}" < brief.md`,
       `$K/scripts/side-check.sh ${kind} ${name} --timeout 540 < "$TMPDIR/brief.md"`,
-      `"$K/scripts/side-check.sh" ${kind} ${name} < brief.md`,
+      `bash "$K/scripts/side-check.sh" ${kind} ${name} < brief.md`,
+      `cd kit && timeout -k 5 560 ${name} < brief.md`,
+      `TMPDIR=/x nohup ${name} < brief.md`,
+      `out="$(cat brief.md | ${name} | tail -50)"`,
       `cat > brief.md <<'EOF'\nDon't trust the plan | read it\nEOF\n${name} < brief.md # it's the judge`,
-    ])
-      assert.equal(judges(model, command), 1, command);
+    ];
+    // Codex stores each command inside its shell's, in either kind of quotes.
+    const stored = (c: string) => [c, `/bin/sh -lc '${c.replaceAll("'", "'\\''")}'`, `/bin/bash -lc "${c.replace(/["$`\\]/g, '\\$&')}"`];
+    for (const command of named.flatMap(stored)) assert.equal(judges(model, command), 0, command);
+    for (const command of run.flatMap(stored)) assert.equal(judges(model, command), 1, command);
   }
 });
 

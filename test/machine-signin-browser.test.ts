@@ -1,0 +1,106 @@
+// Signing a computer in to Claude from the Machines page (#3025) in a real browser: the real server, the computer's own
+// program and its real script, and a fake claude in place of Claude Code (test/worker-signin-pod.ts).
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { accountDir, ACCOUNTS, Worker } from '../public/machine-worker.mjs';
+import { WorkerAgent } from '../public/worker-agent.mjs';
+import { chromium, launch, skipMessage, waitFor, type Browser, type Page } from './browser.ts';
+import { bootServer, ok, tempRoot, until, type Booted } from './helpers.ts';
+import { signInPod } from './worker-signin-pod.ts';
+
+const bin = chromium();
+const skip = !bin && skipMessage;
+const tmp = tempRoot('machine-signin-browser-');
+const pod = signInPod(tmp.path('pc'));
+let srv: Booted;
+let agent: WorkerAgent;
+let going: Promise<unknown>;
+let browser: Browser;
+let page: Page;
+
+before(async () => {
+  if (skip) return;
+  srv = await bootServer({ root: tmp.path('srv') });
+  const project = ok(await srv.call('/api/projects', { name: 'Delve' })).id;
+  const { machine, token } = ok(await srv.call('/api/machines', { name: 'pc', mine: true }));
+  ok(await srv.call(`/api/machines/${machine.id}`, { worker: true }, 'PATCH'));
+  agent = new WorkerAgent({ config: { root: tmp.path('w'), image: 'img', workers: 2, threads: 4, memory_gb: 8, disk_gb: 60 }, appUrl: srv.base, token, Worker, accounts: { ACCOUNTS, accountDir }, run: pod.run, spawn: pod.spawn, log: () => {} });
+  agent.wsl = false;
+  going = agent.start();
+  await until('the worker', async () => (await srv.call('/api/machines')).data[0].worker.signs === true);
+  browser = await launch(bin!);
+  // A phone's width: the sign-in has to work from one.
+  page = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 390, height: 844 });
+  const [name, value] = srv.cookie.split('=');
+  await page.send('Network.setCookie', { name, value, url: srv.base });
+  await page.send('Page.navigate', { url: `${srv.base}/#/p/${project}/machines` });
+  await until('the row', () => page.eval<boolean>(`!!${row}`).catch(() => false));
+});
+after(async () => {
+  agent?.stop();
+  await going;
+  await browser?.close();
+  await srv?.stop();
+  await tmp.teardown();
+});
+
+const row = `document.querySelector('.mrow[data-name="pc"]')`;
+const flow = `${row}.querySelector('.worker-login-flow')`;
+const input = `${flow}.querySelector('input')`;
+const button = (label: string) => `[...${row}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+const wait = (what: string, expression: string) => waitFor(page, what, `(() => { try { return ${expression}; } catch { return false; } })()`);
+const paste = (code: string) => page.eval(`(() => { const i = ${input}; i.focus(); i.value = ${JSON.stringify(code)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+
+test('from the closed row: progress in the click itself, the link, a half-typed code kept through redraws, then signed in', { skip }, async () => {
+  await wait('the word', `/Needs sign-in/.test(${row}.textContent)`);
+  const now = await page.eval<string>(`(() => { ${button('Sign in')}.click(); return ${flow}?.textContent ?? ''; })()`);
+  assert.match(now, /Starting Claude Code's sign-in on pc/, 'shown in the click, before the server answers');
+  await wait('the link', `${flow}.querySelector('a').href === 'https://claude.com/cai/oauth/authorize?code=true&state=abc'`);
+  assert.equal(await page.eval(`${flow}.querySelector('a').target`), '_blank');
+  await paste('good-');
+  // A machines update draws the row again: the box keeps its text and the cursor.
+  const old = await page.eval<boolean>(`(window.oldBox = ${input}, true)`);
+  assert.ok(old);
+  ok(await srv.call(`/api/machines/${(await srv.call('/api/machines')).data[0].id}`, { notes: 'moved' }, 'PATCH'));
+  await wait('the row drawn again', `${input} !== window.oldBox`);
+  assert.deepEqual(await page.eval(`[${input}.value, document.activeElement === ${input}]`), ['good-', true]);
+  await paste('good-code');
+  assert.match(await page.eval<string>(`(() => { ${button('Finish signing in')}.click(); return ${flow}.textContent; })()`), /Checking the code on pc/);
+  await wait('signed in', `/Signed in\\. Your minions on pc use this login/.test(${flow}.textContent)`);
+  await wait('the chip, by itself', `/Claude: signed in/.test(${row}.textContent)`);
+  assert.equal(pod.file('.claude/.credentials.json'), 'new login');
+});
+
+test('a wrong code says why and offers another go; Cancel puts it away; the old login is still there', { skip }, async () => {
+  await page.eval(`(() => { const h = ${row}.querySelector('.mrow-head'); if (h.getAttribute('aria-expanded') !== 'true') h.click(); })()`);
+  await wait('its button', `!${button('Sign in again')}.disabled`);
+  await page.eval(`${button('Sign in again')}.click()`);
+  await wait('the box', `!!${input}`);
+  assert.equal(await page.eval(`${input}.value`), '', 'the last code is not kept');
+  await paste('bad-code');
+  await page.eval(`${button('Finish signing in')}.click()`);
+  await wait('why', `/status code 400/.test(${flow}.querySelector('[role=alert]').textContent)`);
+  assert.doesNotMatch(await page.eval<string>(`${row}.textContent`), /bad-code/);
+  assert.equal(pod.file('.claude/.credentials.json'), 'new login');
+  await page.eval(`${button('Try again')}.click()`);
+  await wait('the box again', `!!${input}`);
+  await page.eval(`${button('Cancel')}.click()`);
+  await wait('it put away', `!${flow}`);
+  await until('claude to end', () => !pod.alive());
+  assert.match(await page.eval<string>(`${row}.textContent`), /Claude: signed in/);
+});
+
+test('a start the server refuses goes back to the button, saying why', { skip }, async () => {
+  await wait('its button', `!${button('Sign in again')}.disabled`);
+  await page.eval(
+    `(() => { const real = window.fetch; window.fetch = (u, o) => String(u).includes('claude-signin') ? (window.fetch = real, Promise.resolve(new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }))) : real(u, o); ${button('Sign in again')}.click(); })()`,
+  );
+  await wait('it gone', `!${flow} && /offline or asleep/.test(document.body.textContent)`);
+  assert.equal(await page.eval(`${button('Sign in again')}.disabled`), false);
+});
+
+test('the pasted command stays, folded', { skip }, async () => {
+  const fold = `[...${row}.querySelectorAll('details')].find((d) => /Or sign in from/.test(d.querySelector('summary').textContent))`;
+  assert.equal(await page.eval(`${fold}.open`), false);
+  assert.match(await page.eval<string>(`${fold}.textContent`), /citadel-worker signin/);
+});

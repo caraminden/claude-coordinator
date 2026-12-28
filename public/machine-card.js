@@ -345,7 +345,9 @@ function fixButton(st, m, p) {
 /** Under the fix: the sign-in steps, or what a new computer is for: `st.on`, a VM of the row's computer when the fix is the VM's. @param {ReturnType<typeof health>} st @param {Redraw} redraw */
 function stepsPart(st, redraw) {
   const { on } = st;
-  if (!steps || steps.id !== on.id || st.act?.kind !== steps.kind) return null;
+  // A sign-in started here stays until it has said how it ended, though the row needs none any more.
+  const signing = steps?.kind === 'signin' && !!on.worker?.signin;
+  if (!steps || steps.id !== on.id || (st.act?.kind !== steps.kind && !signing)) return null;
   if (steps.kind === 'signin') return h('div', { class: 'mrow-steps' }, signInPart(on, redraw));
   const pick = (/** @type {string} */ label, /** @type {string} */ sub, /** @type {boolean} */ me, /** @type {boolean} */ us) => {
     const turns = roleOf(on, 'turns');

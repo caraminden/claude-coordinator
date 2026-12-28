@@ -30,13 +30,13 @@ export function signInPod(dir: string) {
         return false;
       }
     },
-    spawn: ((_cmd: string, args: string[]) => {
-      pod.runs.push(args);
+    spawn: ((_cmd: string, args: readonly string[]) => {
+      pod.runs.push([...args]);
       const env = args.flatMap((a, i) => (args[i - 1] === '-e' ? [a.replace('/home/worker', home)] : []));
       const inside = args.slice(args.indexOf('sh')).map((a) => a.replace('/home/worker', home));
       child = spawn(inside[0], inside.slice(1), { cwd: home, env: { PATH: `${bin}:${process.env.PATH}`, ...Object.fromEntries(env.map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])) }, stdio: ['pipe', 'pipe', 'pipe'] });
       return child;
-    }) as unknown as typeof spawn,
+    }) as typeof spawn,
     run: async (_cmd: string, args: string[]) => {
       if (args[0] === 'stop' && args.at(-1) === 'citadel-worker-signin') {
         pod.stops++;

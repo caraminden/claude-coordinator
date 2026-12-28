@@ -1119,6 +1119,46 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "DELETE /api/machines/:m/claude-signin": {
+  "anon": "401 Not logged in",
+  "person": "403 Only its owner can sign it in to Claude",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only people manage machines",
+  "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "GET /api/machines/:m/claude-signin": {
+  "anon": "401 Not logged in",
+  "person": "403 Only its owner can sign it in to Claude",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only people manage machines",
+  "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/machines/:m/claude-signin": {
+  "anon": "401 Not logged in",
+  "person": "403 Only its owner can sign it in to Claude",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only people manage machines",
+  "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/machines/:m/claude-signin/code": {
+  "anon": "401 Not logged in",
+  "person": "403 Only its owner can sign it in to Claude",
+  "member": "404 No such machine",
+  "outsider": "404 No such machine",
+  "tmA": "403 Only people manage machines",
+  "tmB": "403 Only people manage machines",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
  "GET /api/machines/:m/config": {
   "anon": "401 Not logged in",
   "person": "409 mx is offline",

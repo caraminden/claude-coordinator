@@ -223,6 +223,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/machine-remove-browser.test.ts': 1,
     'test/openrouter.test.ts': 1,
     'test/rail-browser.test.ts': 2,
+    'test/machine-signin-browser.test.ts': 1, // as send-queue's: the real server answers all but the one start it refuses
     'test/reconnect-browser.test.ts': 1,
     'test/reviews-page-browser.test.ts': 2,
     'test/schemes.test.js': 2,

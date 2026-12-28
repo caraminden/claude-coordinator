@@ -667,3 +667,23 @@ test('a build that fails says why and is not tried again for a while; nothing is
   await agent.keepImage('2.4.12; rm -rf /', want);
   assert.equal(agent.worker.cfg.image, 'localhost/citadel-worker:abcdef12-2.4.12');
 });
+
+test('a sign-in that expired there reads expired on the row, and the others as they are (#3022)', () => {
+  const machine = { id: 7, name: 'pc', owner_id: 1 } as Machine;
+  const join = new WorkerJoin({
+    store: { getSetting: ((_k: string, d: unknown) => d) as never, setSetting: (() => {}) as never, listMachines: () => [machine] },
+    lends: () => true,
+    ships: () => false,
+    info: () => ({ claude: null, max: 2, at: 1_000_000, signedIn: true, accounts: [1, 2].map((n) => ({ n, org: null })) }),
+    accountsThere: (_owner, slots) => ({ linked: [1, 2, 3], usable: slots.map((s) => s.n), ready: true }),
+    expiredAt: (id) => (id === 7 ? [1] : []),
+    claude: async () => null,
+    changed: () => {},
+    now: () => 1_000_000,
+  });
+  assert.deepEqual(join.view(machine).accounts, [
+    { n: 1, there: 'expired' },
+    { n: 2, there: 'in' },
+    { n: 3, there: 'out' },
+  ]);
+});

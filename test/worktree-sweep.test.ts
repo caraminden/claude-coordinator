@@ -190,8 +190,14 @@ test('a removal cut short leaves nothing a reopen trips on: .removing-* folders 
   chmodSync(join(stuck, 'ro'), 0o500);
   const later = minion(s, 4);
   const next = (await runner.sweepWorktrees()).get(s.id)!;
-  chmodSync(join(stuck, 'ro'), 0o700);
-  assert.match(next.kept.join('\n'), /tickets\/\.removing-98 \(can't delete/);
+  // Root (the cloud sweep's VM) deletes through any mode, so there it goes like the rest and nothing is named.
+  if (process.getuid?.() === 0) {
+    assert.ok(!existsSync(stuck));
+    assert.doesNotMatch(next.kept.join('\n'), /removing-98/);
+  } else {
+    chmodSync(join(stuck, 'ro'), 0o700);
+    assert.match(next.kept.join('\n'), /tickets\/\.removing-98 \(can't delete/);
+  }
   assert.ok(!existsSync(later.dir), 'the rest of the sweep still runs');
   store.updateTicket(half.id, { status: 'idle' });
   await runner.reopened(half.id);

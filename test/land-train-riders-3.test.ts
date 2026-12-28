@@ -1,7 +1,7 @@
 // Part 3 of 3 of the land-train-riders tests (#2208); the shared setup is in land-train-riders-setup.ts.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -237,9 +237,10 @@ test("a rider whose file its front removes as it reads it is back in line, like 
   assert.ok(body, 'tools/land.sh has no train_verdict()');
   const dir = mkdtempSync(join(tmpdir(), 'land-verdict-read-'));
   try {
-    // The race in one step: a look at the file says it has text, and opening it fails.
-    writeFileSync(join(dir, '7'), 'riding ticket/2-x\n');
-    chmodSync(join(dir, '7'), 0);
+    // The race in one step: a look at the file says it has text, and reading it fails.
+    // A folder, not a mode-0 file: root reads that. It holds a file, as an empty folder has no size on btrfs.
+    mkdirSync(join(dir, '7'));
+    writeFileSync(join(dir, '7', 'f'), 'riding ticket/2-x\n');
     for (const [held, riding, want] of [
       ['', '', 'rc=0 riding=\n'],
       ['', '1', 'phase: waiting\nland: back in line on its own: the ship train went without ticket/7-x\nrc=0 riding=\n'],

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { accountDir, ACCOUNTS, Worker } from '../public/machine-worker.mjs';
 import { WorkerAgent } from '../public/worker-agent.mjs';
-import { WorkerSignIns } from '../src/worker-signin.ts';
+import { TOO_LONG, WorkerSignIns } from '../src/worker-signin.ts';
 import { bootServer, ok, tempRoot, until } from './helpers.ts';
 import { signInPod } from './worker-signin-pod.ts';
 
@@ -92,15 +92,15 @@ test('no link, a link nobody uses, no answer to the code: each ends with why, an
   t.pass(2 * MIN);
   assert.equal(t.step(), 'starting');
   t.pass(1);
-  assert.match(t.why(), /didn't show a sign-in link within 2 minutes/);
+  assert.equal(t.why(), TOO_LONG.starting);
   assert.equal(t.s.ask(7), null);
   t.toLink();
   t.pass(10 * MIN + 1);
-  assert.match(t.why(), /Nobody pasted a code within 10 minutes/);
+  assert.equal(t.why(), TOO_LONG.link);
   assert.equal(t.s.ask(7), null);
   t.s.code(7, t.toLink(), 'x');
   t.pass(90_001);
-  assert.match(t.why(), /didn't say whether the code worked/);
+  assert.equal(t.why(), TOO_LONG.checking);
   assert.equal(t.s.ask(7), null);
   t.pass(10 * MIN + 1);
   assert.equal(t.s.view(7), null, 'and leaves the row in the end');
@@ -253,6 +253,16 @@ test('cancelled or abandoned, no sign-in is left running and the old login stays
   await gone(pod);
 });
 
+test('a computer removed from Citadel, or that cannot reach it, stops its sign-in once Citadel has given it up', async () => {
+  const { pod, agent, link } = computer();
+  await link('a');
+  agent.unheard(new Error('fetch failed'));
+  assert.equal(agent.signin!.stopped, false, 'a dropped connection is not the end of it');
+  agent.heardAt -= 31_000;
+  agent.unheard(new Error('Unknown machine token'));
+  await gone(pod);
+});
+
 test('a stop before its container is there is asked again until it ends', async () => {
   const { pod, agent } = computer();
   pod.put('mode', 'silent');
@@ -330,6 +340,14 @@ test('over the real server: its owner alone starts it, sees the link and pastes 
     await gone(pod);
     assert.equal(pod.file('.claude/.credentials.json'), 'new login');
     assert.doesNotMatch(log.join(), /good-code|oauth/);
+
+    // Minion turns switched off midway: it ends there too.
+    ok(await srv.call(at, { account: 1 }));
+    await until('the link', async () => (await view()).signin?.step === 'link');
+    ok(await srv.call(`/api/machines/${machine.id}`, { worker: false }, 'PATCH'));
+    await gone(pod);
+    ok(await srv.call(`/api/machines/${machine.id}`, { worker: true }, 'PATCH'));
+    assert.equal((await view()).signin, null);
 
     agent.stop();
     await going;

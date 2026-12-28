@@ -21,12 +21,21 @@ export const signingIn = (s) => !!s && s.step !== 'done' && s.step !== 'failed';
 
 /** Show the sign-in as `next` at once, with its request behind. @param {MachineRow} m @param {SignIn | null} next @param {() => Promise<unknown>} send @param {string} label @param {Redraw} redraw */
 function step(m, next, send, label, redraw) {
-  const was = worker(m).signin ?? null;
+  const at = worker(m);
+  const was = at.signin ?? null;
   const set = (/** @type {SignIn | null} */ s) => {
     worker(m).signin = s;
     redraw();
   };
-  return optimistic({ key: `machine-signin:${m.id}`, sets: `machine-signin:${m.id}`, apply: () => set(next), send, undo: () => set(was), label });
+  return optimistic({
+    key: `machine-signin:${m.id}`,
+    sets: `machine-signin:${m.id}`,
+    apply: () => set(next),
+    send,
+    // What Citadel has said of it since stands: the one that was there may have ended.
+    undo: () => (worker(m) === at ? set(was) : redraw()),
+    label,
+  });
 }
 
 const path = (/** @type {MachineRow} */ m) => `api/machines/${m.id}/claude-signin`;

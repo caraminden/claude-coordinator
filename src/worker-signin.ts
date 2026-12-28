@@ -14,7 +14,7 @@ type SignIn = SignInView & { since: number; url: string | null; code: string | n
 
 /** How long each step may take, and how long its end stays on the row. Together under the 15 minutes the container gives itself. */
 const LIMIT_MS: Record<Step, number> = { starting: 2 * 60_000, link: 10 * 60_000, checking: 90_000, done: 60_000, failed: 10 * 60_000 };
-const TOO_LONG: Record<Step, string> = {
+export const TOO_LONG: Record<Step, string> = {
   starting: "Claude Code didn't show a sign-in link within 2 minutes.",
   link: 'Nobody pasted a code within 10 minutes, so it was stopped.',
   checking: "Claude Code didn't say whether the code worked.",

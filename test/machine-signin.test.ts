@@ -349,6 +349,7 @@ test('over the real server: its owner alone starts it, sees the link and pastes 
     ok(await srv.call(at, { account: 1 }));
     await until('the link', async () => (await view()).signin?.step === 'link');
     ok(await srv.call(`/api/machines/${machine.id}/roles`, { role: 'turns', on: false }, 'PATCH'));
+    assert.equal((await view()).signin, null, 'gone from the row at once, that computer heard from or not');
     await gone(pod);
     ok(await srv.call(`/api/machines/${machine.id}/roles`, { role: 'turns', on: true }, 'PATCH'));
     assert.equal((await view()).signin, null);

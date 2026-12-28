@@ -1,8 +1,8 @@
 # Effort retro: chain from #3005 (Dec 28, 2026)
 
 The code health run (#3004) found one small bug in how Citadel reads a Codex or Gemini review. Each fix's reviewers then found the
-next gap in the same few lines, so one bug became a chain of four minions. All four fixes are right, tested and live. **None has
-mattered to a real minion yet**. Times are Pacific.
+next gap in the same few lines, so one bug became a chain of four minions. All four fixes are right, tested and live. **No real
+minion is known to have hit any of them**. Times are Pacific.
 
 | | |
 |---|---|
@@ -14,14 +14,16 @@ mattered to a real minion yet**. Times are Pacific.
 ## Findings
 
 1. **Nobody counted before starting.** The bugs only matter on a minion that runs on Codex or Gemini.
-   - Five such minions exist, the newest from Dec 22. Four are test runs[^who]. The judge check itself went live on Dec 28, so none has met it.
+   - Seven minions have ever run on one[^who]. Three did real work, all by Nov 13, before the ship gate (Nov 25) or the judge check (Dec 28)
+     existed. The other four, Dec 1 and Dec 21, were test runs.
    - #3004 knew it was rare ("1 of 6,044 chats") and still sent it. #3006 wrote "I don't know if it has ever blocked a real ship".
      #3008 was the first told to look, and found no refused ship.
    - #3009's brief then said to report any further gap with how often it has really happened, "rather than writing another handoff
      for a case nobody has hit". Its reviewers did find one more gap, and the chain ended there.
    - **Handoff:** `handoffs/handoff-citadel-count-before-chaining-bugs.md` puts that line in the briefing skill.
 2. **The same question was answered in two places.** "Did this command run a review?" already had an answer in `src/review-gate.ts`.
-   #3000 wrote a second, looser one in `src/judge-gate.ts`, which didn't skip image runs[^copy]. That was #3006's bug.
+   #3000 wrote a second, looser one in `src/judge-gate.ts`, which matched the command's name
+   anywhere, so a search or a file read counted, and didn't skip image runs[^copy]. That was #3006's bug.
    - #3006 found the ship gate's version was wrong too, but its brief said to leave that gate alone. So #3008 moved #3006's new code
      over and repaired it: it read only one pair of quotes.
    - The split did buy something: #3006 shipped at once, and only the part that loosens a safety check waited for Cara.
@@ -43,6 +45,6 @@ mattered to a real minion yet**. Times are Pacific.
 [^cost]: `citadel-db "SELECT ticket_id, round(sum(cost_usd),2), round(sum(duration_ms)/60000.0,1) FROM turns WHERE ticket_id IN (6044,6045,6049,6051) GROUP BY 1"`, Dec 28: $1.31, $1.80, $1.94, $1.56; 9.9, 12.2, 10.3, 14.3 min.
 [^wait]: Same events query: card in event 2037445 (14:17:19 UTC), Ship It in event 2040836 (16:52:14 UTC).
 [^land]: `grep -E '300(5|6|8|9)-' retro-log/2026-12-28/land.md` in the shared folder, Dec 28: 4 `timing` lines, all "landed"; one `flake rerun`, green (`test/machine-worker-browser.test.ts`, #3005's ship).
-[^who]: `citadel-db "SELECT number, coalesce(last_model,model), title, datetime(created_at/1000,'unixepoch') FROM tickets WHERE coalesce(last_model,model) LIKE '%gemini%' OR coalesce(last_model,model) LIKE '%gpt%' OR coalesce(last_model,model) LIKE '%codex%'"`, Dec 28: #634, #2595, #2782, #2783, #2784. It reads each minion's latest model, so one that switched away is missed.
-[^copy]: `git show 10a8b1614:src/judge-gate.ts` line 63 skips `--check` and `--help`; `git show 10a8b1614:src/review-gate.ts` line 24 also skips `--image-gen`.
+[^who]: On `events.db`, read-only, Dec 28 (ids up to 2056752): `SELECT ticket_id, json_extract(data,'$.model') m, count(*), min(created_at) FROM events WHERE kind='claude' AND substr(data,1,60) LIKE '%"subtype":"init"%' AND (m LIKE 'gpt%' OR m LIKE 'gemini%') GROUP BY 1,2`: #628, #634, #635 (Nov 12 and 13), #2595 (Dec 1), #2782 to #2784 (Dec 21), and one Taskmaster chat, left out. The minions list alone shows five: it keeps only a minion's latest model.
+[^copy]: `git show 10a8b1614:src/judge-gate.ts` line 63 matches the name anywhere and skips only `--check` and `--help`; `git show 10a8b1614:src/review-gate.ts` line 24 also skips `--image-gen`.
 [^early]: Events 2036490 (13:30:57 UTC, the brief) and 2036669 (13:33:42 UTC, the correction).

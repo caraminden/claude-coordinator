@@ -418,7 +418,7 @@ export const proposalRoutes: Route[] = [
       // The same caution on a Taskmaster's command, which its turn's box holds whatever Claude Code took it for (#3028).
       if (taskmaster && !judged.verdict && tool === 'Bash' && !merge) {
         const turn = store.getSetting<TurnState>(turnKey(id));
-        const settled = !!turn?.dir && (await boxSettles(String(input.command), turn.dir, turn.configDir ?? claudeConfigDir(process.env)));
+        const settled = !!turn?.dir && (await boxSettles(String(input.command), turn.dir, turn.configDir ?? claudeConfigDir(process.env), lines(project.approval_rules)));
         if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
         if (settled) return json(res, 200, { allowed: true });
       }

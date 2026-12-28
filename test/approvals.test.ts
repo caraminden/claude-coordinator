@@ -449,6 +449,8 @@ test("a boxed Taskmaster's command Claude Code took for an edit runs with no car
     for (const command of reads) assert.deepEqual(await ask(command), { allowed: true }, command);
     for (const more of ['git push origin main', 'gh pr merge 5 --squash', 'gh api -X PUT repos/a/b/pulls/5/merge', 'npm publish', 'rm -rf "$TMPDIR/a"']) assert.ok((await ask(`${reads[1]}\n${more}`)).id, `a card for ${more}`);
     assert.match((await ask(`${reads[1]}\nsystemctl --user stop claude-coordinator`)).refused ?? '', /tripwire/i);
+    rmSync(join(dir, 'settings.json'));
+    assert.ok((await ask(`${reads[1]}\nnpm publish # gone`)).id, "the scheme's rule holds with the turn's settings gone");
     // Rules that can't be read are not taken for none.
     writeFileSync(join(dir, 'settings.json'), '{');
     assert.ok((await ask(`${reads[1]} # again`)).id, 'a card when the rules are unreadable');

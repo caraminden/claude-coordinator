@@ -24,6 +24,8 @@ const HIDDEN = "'[hidden]'";
 /** Pragmas that only describe the schema. */
 const PRAGMAS = new Set(['table_info', 'table_xinfo', 'table_list', 'index_list', 'index_info', 'index_xinfo', 'foreign_key_list']);
 export const MAX_ROWS = 1000;
+/** Rows stop here, under host-check's MAX_OUTPUT: its cut keeps the tail, which would drop the header and first rows. */
+const MAX_CHARS = 59_000;
 
 /**
  * Open `file` read-only with every table that holds a secret shadowed by a temp view of the same name (unqualified
@@ -57,18 +59,25 @@ export function openMasked(file: string): DatabaseSync {
 export function query(db: DatabaseSync, sql: string): string {
   const stmt = db.prepare(sql);
   const lines: string[] = [];
-  let header = false;
+  let size = 0;
   for (const row of stmt.iterate() as Iterable<Record<string, unknown>>) {
-    if (!header) lines.push(Object.keys(row).join('|')), (header = true);
+    if (!lines.length) size = lines[lines.push(Object.keys(row).join('|')) - 1].length;
     if (lines.length > MAX_ROWS) {
       lines.push(`… stopped at ${MAX_ROWS} rows: add a LIMIT or narrow the WHERE`);
       break;
     }
-    lines.push(
-      Object.values(row)
-        .map((v) => (v === null ? '' : v instanceof Uint8Array ? `<blob ${v.length} bytes>` : String(v)))
-        .join('|'),
-    );
+    const line = Object.values(row)
+      .map((v) => (v === null ? '' : v instanceof Uint8Array ? `<blob ${v.length} bytes>` : String(v)))
+      .join('|');
+    if (size + 1 + line.length > MAX_CHARS) {
+      // A first row too long on its own shows its start: a header alone says nothing.
+      const first = lines.length === 1;
+      if (first) lines.push(line.slice(0, Math.max(0, MAX_CHARS - size - 1)));
+      lines.push(`… cut ${first ? 'inside the first row' : `after ${lines.length - 1} rows`} to fit one answer: add a LIMIT, narrow the WHERE or select less (substr), or on perigee use sqlite3 -readonly`);
+      break;
+    }
+    size += 1 + line.length;
+    lines.push(line);
   }
   return lines.length ? lines.join('\n') : '(no rows)';
 }

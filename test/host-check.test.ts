@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { Store } from '../src/db.ts';
 import { SECRET } from '../src/db-view.ts';
-import { hostCheck, hostCheckAnswer } from '../src/host-check.ts';
+import { hostCheck, hostCheckAnswer, MAX_OUTPUT } from '../src/host-check.ts';
 import { slowJson } from '../src/http.ts';
 import { runShipTool } from '../src/mcp-ship.ts';
 import { turnStore } from '../src/pool-context.ts';
@@ -36,7 +36,8 @@ store.db.close();
 
 // Stand-ins that print what they were asked.
 const echo = join(root, 'echo-args');
-writeFileSync(echo, `#!/bin/sh\necho "$(basename "$0") $*"\n`);
+// `-g LONG` prints more than one answer holds.
+writeFileSync(echo, `#!/bin/sh\ncase "$*" in *"-g LONG") echo FIRST; head -c 60000 /dev/zero | tr '\\0' x; echo; echo LAST; exit;; esac\necho "$(basename "$0") $*"\n`);
 chmodSync(echo, 0o755);
 const opts = { db, systemctl: echo, journalctl: echo };
 const sql = (q: string) => hostCheck(opts, { what: 'db', sql: q });
@@ -243,4 +244,25 @@ test('citadel-db sends its SQL as a db check with the turn token, prints the row
   assert.equal((await run(['SELECT', '1'], env)).code, 2, 'unquoted SQL is a usage error, not half a query');
   assert.match((await run(['SELECT 1'], {})).err, /no Citadel server here/);
   assert.equal(asked.length, 3);
+});
+
+test('a db read too long for one answer keeps its header and first whole rows and says it was cut; a journal keeps its tail (#3045)', async () => {
+  // Each row is two lines, so a cut at any line would leave half a row.
+  const rows = (n: number, width: number) => `WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < ${n}) SELECT n, printf('%.*c', ${width}, 'x') || char(10) || 'end' AS pad FROM r`;
+  // 2,000 rows is over both limits.
+  const out = await sql(rows(2000, 200));
+  assert.ok(out.length <= MAX_OUTPUT);
+  const lines = out.split('\n');
+  assert.equal(lines[0], 'n|pad');
+  assert.equal(lines[1], `1|${'x'.repeat(200)}`);
+  assert.equal(lines.at(-2), 'end', 'the last row is whole');
+  assert.match(lines.at(-1)!, /^… cut .*LIMIT.*WHERE.*sqlite3 -readonly/);
+  // One row longer than the whole answer still shows its start.
+  const one = await sql(rows(1, 100_000));
+  assert.ok(one.length <= MAX_OUTPUT);
+  assert.match(one, /^n\|pad\n1\|x{1000}/);
+  assert.match(one.split('\n').at(-1)!, /^… cut /);
+  const journal = await hostCheck(opts, { what: 'journal', grep: 'LONG' });
+  assert.match(journal, /^… \(earlier output cut\)\nx/);
+  assert.match(journal, /\nLAST$/);
 });

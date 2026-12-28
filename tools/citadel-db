@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // citadel-db (#2539): one read-only SQL statement on Citadel's live database, from any turn's Bash and its Grunts',
 // on perigee, in a container or on a lent machine. It asks the server's /api/host-check (src/host-check.ts), as the
-// host_check tool does, so secrets come back [hidden], at most 1,000 rows, and events.db is attached as `events`.
+// host_check tool does, so secrets come back [hidden], at most 1,000 rows or about 59,000 characters (the first ones,
+// with a last line saying so), and events.db is attached as `events`.
 //   citadel-db "SELECT id, number, title FROM tickets ORDER BY id DESC LIMIT 5"
 // Exits 0 with the rows, 1 with the server's refusal or when it can't be reached, 2 on a usage error.
 import { writeFileSync } from 'node:fs';

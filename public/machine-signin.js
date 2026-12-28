@@ -36,12 +36,12 @@ export function keepSignIns(machines) {
   }
 }
 
-/** Show the sign-in as `next` at once, with its request behind. @param {MachineRow} m @param {SignIn | null} next @param {() => Promise<unknown>} send @param {string} label @param {Redraw} redraw */
+/** Show the sign-in as `next` at once, with its request behind. @param {MachineRow} m @param {SignIn | null} next @param {() => Promise<{ machine: { worker: MachineWorker | null } }>} send @param {string} label @param {Redraw} redraw */
 function step(m, next, send, label, redraw) {
   /** @type {Sending} */
   let mine;
   const last = () => sending.get(m.id) === mine; // a Cancel can still be on its way when the next start is clicked
-  /** What the server last said stands again. */
+  /** Answered: what the server last said shows. */
   const back = () => {
     if (!last()) return;
     sending.delete(m.id);
@@ -62,12 +62,11 @@ function step(m, next, send, label, redraw) {
     },
     send: async () => {
       mine.heard = false; // anything heard until now was about the click before it
-      await send();
-      const later = sending.get(m.id);
-      if (later && !last()) later.was = next;
-      // Taken: `next` stays until the server's word on it comes, or gives way to it when that came first.
-      else if (mine.heard) back();
-      else sending.delete(m.id);
+      const { machine } = await send();
+      const it = last() ? mine : sending.get(m.id);
+      // An update since it was sent is newer than its answer.
+      if (it && !it.heard) it.was = machine.worker?.signin ?? null;
+      back();
     },
     undo: back,
     label,

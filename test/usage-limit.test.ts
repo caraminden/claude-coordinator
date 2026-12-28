@@ -653,8 +653,10 @@ test("the server's own login expiring mid-turn moves the turn onto another of th
     assert.equal(c.ran.at(-1), 2, 'one try on account 1, then account 2');
     assert.equal(store.getTicket(id)!.status, 'idle');
     assert.match(events(id, 'note').join('\n'), /Claude sign-in expired: sign in again by running `[^`]*claude auth login` in a terminal on [^\n]+\.\nCarrying on with account 2/);
-    await go(id, c.who.name);
-    assert.deepEqual([turnsRun(), c.ran.at(-1)], [before + 3, 2], 'the next turn skips the expired account');
+    const tried = c.ran.length;
+    runner.send(id, c.who.name, 'again');
+    await until('the next turn', () => turnsRun() === before + 3 && !runner.isRunning(id));
+    assert.ok(!c.ran.slice(tried).includes(1), 'the next turn skips the expired account');
   } finally {
     c.done();
   }

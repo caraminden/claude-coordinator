@@ -69,6 +69,14 @@ test('the replay places by what a kind measured and the PC has room for, not its
   assert.ok(three(measured(5), 1) > 0, "a heavy kind waits for the replay's own running jobs, whatever it was booked at");
 });
 
+test('a job falls back by its measured size on each PC, as in the live pool: over every CI limit it moves on, else it waits (#3019)', () => {
+  const pc = [machine(1, { load: quiet(20) })];
+  const big = run([job(1, { fit: measured(9) })], pc, null);
+  assert.equal(big.wait[1], FALLBACK.afterMs, 'booked at 4 but measured at 9, over the limit of 8');
+  const busy = run([job(1, { fit: measured(8) }), job(2, { pub: false, since: T0 + MIN, fit: measured(5), needs: { os: 'windows', session: false, size: 12 } })], pc, null);
+  assert.deepEqual([busy.paid[1], busy.wait[1]! > FALLBACK.afterMs], [undefined, true], 'booked at 12 but measured at 5: it waits for the PC and spends no GitHub minutes');
+});
+
 test("a test VM's jobs count on the PC it runs on (#3019)", () => {
   const vm = machine(2, { vm: true, session: true, host: 1 });
   const desk = job(1, { needs: { os: 'windows', session: true, size: 4 }, fit: measured(5) });
@@ -152,6 +160,63 @@ test("a day's replay reads each kind's profile from the books, as they stood whe
   const r = replayDay(store.db, { db: '', day: '2026-11-20', machines: [{ id: pc.id, name: 'desk', priority: null, vm: false, schemes: [peek.id], cap: 10, msvc: null }], schemes: [{ id: peek.id, name: 'Peek', rust: false, repo: 'o/r', pub: true }], first: null });
   assert.deepEqual([r.jobs, totalOf(r.all.wait)], [3, 0], 'three jobs booked at 4 threads that measured 1 start at once on 8');
   store.db.close();
+});
+
+test("a day's replay takes the CI in a PC's test VM, and what Windows misses of its own, off the owner's use (#3019)", () => {
+  const day = '2026-12-05';
+  const [start, end] = dayBounds(day);
+  const t0 = start + 600 * MIN;
+  const waited = (name: string, o: { cpu: number; slot: number; vmCpu: number; jobs: { on: 'pc' | 'vm'; threads: number }[] }) => {
+    const store = new Store(join(root, `${name}.db`));
+    const cara = store.createUser({ name: 'Cara', login: 'cara' });
+    const peek = store.createProject('Peek', 'https://github.com/o/r', cara.id);
+    const [pc, vm] = ['desk', 'desk-vm'].map((n) => store.createMachine(n, `h-${n}`, 'cara', cara.id));
+    const GB = 1024 ** 3;
+    for (let t = start; t < end; t += 30_000) {
+      const on = t >= t0 && t < t0 + 30 * MIN;
+      const sample = (cpu: number, slot: number) => JSON.stringify({ os: 'windows', cores: 10, cpu: on ? cpu : 0, hv: null, mem_total: 64 * GB, mem_free: 60 * GB, runners: on && slot ? [{ name: 'r', repo: 'o/r', dir: 'd', cpu: slot, mem: GB }] : [] });
+      store.addRunnerLoad(pc.id, t, sample(o.cpu, o.slot));
+      store.addRunnerLoad(vm.id, t, sample(o.vmCpu, o.vmCpu));
+    }
+    const jobs = o.jobs.map((j, k) => ({ ...j, id: k + 1, m: j.on === 'pc' ? pc.id : vm.id }));
+    store.poolLook({
+      seen: jobs.map((j) => ({ repo: 'o/r', job_id: j.id, run_id: j.id, project_id: peek.id, name: j.on, labels: JSON.stringify(['self-hosted', j.on === 'pc' ? 'peek-ci' : 'peek-desktop']), size: 4, ship: 0, first_seen: t0 })),
+      ran: jobs.map((j) => ({ repo: 'o/r', job_id: j.id, runner: `pool-m${j.m}-w1-${j.id}`, ran_on: j.m, started_at: t0 })),
+      placed: [],
+      ended: [],
+      at: t0,
+    });
+    store.poolLook({ seen: [], ran: [], placed: [], ended: jobs.map((j) => ({ repo: 'o/r', job_id: j.id, cores: j.threads, trace: JSON.stringify(Array(60).fill([j.threads, 1])) })), at: t0 + 30 * MIN });
+    const m = { priority: null, schemes: [peek.id], cap: 10, msvc: null };
+    const r = replayDay(store.db, {
+      db: '',
+      day,
+      machines: [
+        { ...m, id: pc.id, name: 'desk', vm: false },
+        { ...m, id: vm.id, name: 'desk-vm', vm: true, host: pc.id },
+      ],
+      schemes: [{ id: peek.id, name: 'Peek', rust: false, repo: 'o/r', pub: true }],
+      first: null,
+    });
+    store.db.close();
+    assert.equal(r.jobs, o.jobs.length);
+    return totalOf(r.all.wait);
+  };
+  // The PC's 5 busy threads are all the VM's job: 5 there and 3 beside it fill CI's 8.
+  assert.equal(
+    waited('guest', {
+      cpu: 50,
+      slot: 0,
+      vmCpu: 50,
+      jobs: [
+        { on: 'vm', threads: 5 },
+        { on: 'pc', threads: 3 },
+      ],
+    }),
+    0,
+  );
+  // Windows reads 2 of a job's 4 threads: at 4 each two fit in CI's 8, and a third waits.
+  assert.ok(waited('slots', { cpu: 40, slot: 20, vmCpu: 0, jobs: Array.from({ length: 3 }, () => ({ on: 'pc' as const, threads: 2 })) }) > 0);
 });
 
 test('the nightly books and replay write machine_days for good, and the card reads them, empty state included', async () => {

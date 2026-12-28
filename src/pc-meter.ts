@@ -22,7 +22,7 @@ import { pacificDay, pacificDayStart } from './pacific.ts';
 import { profileFor } from './pool-fit.ts';
 import { kindOf, kwinReadings, profilesOf } from './pool-watch.ts';
 import { FALLBACK, noMachine, routeOf, type Minutes } from './runner-fallback.ts';
-import { needsOf, place, POOL, slackOf, type Needs, type Os, type PoolJob, type PoolMachine } from './runner-pool.ts';
+import { limitSize, needsOf, place, POOL, slackOf, type Needs, type Os, type PoolJob, type PoolMachine } from './runner-pool.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -196,6 +196,7 @@ function machineAt(m: ReplayMachine, t: number, running: readonly Running[]): Po
   return { ...fit, id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, tools: m.tools, limit: m.cap, cap: m.cap, free, most, left, aged, off: on ? null : 'is offline' };
 }
 
+const NONE_STARTING: ReadonlyMap<string, number> = new Map();
 const poolJob = (j: ReplayJob): PoolJob => ({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: j.scheme, ship: j.ship, first: j.first, since: j.since, needs: j.needs });
 
 /**
@@ -228,7 +229,8 @@ export function replay(i: ReplayIn, without: number | null): Totals {
     for (let k = running.length - 1; k >= 0; k--) if (running[k].end <= t) running.splice(k, 1);
     const now = machines.map((m) => machineAt(m, t, running));
     for (const j of [...waiting]) {
-      if (!noMachine(j, now)) {
+      // Its size on each machine as place() asks it: the measured one on a PC (src/runner-pool.ts asks the same).
+      if (!noMachine(j, now, (m) => limitSize(poolJob(j), m, NONE_STARTING, () => j.fit))) {
         none.delete(j.key);
         continue;
       }

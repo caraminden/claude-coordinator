@@ -26,7 +26,14 @@ const FAMILY_HUE = [
 
 /** The tiers, the step-ups, and what each type starts on, all from the table: a row per tier, then one line. */
 export function modelTable() {
-  const rows = tierRows().map((r) => hueRow({ hue: FAMILY_HUE.find(([re]) => re.test(r.model))?.[1] ?? 'done' }, h('div', { class: 'tier-name' }, h('b', {}, r.tier)), h('div', { class: 'tier-work' }, r.work), r.then ? h('div', { class: 'tier-then muted' }, `Stalls: ${r.then}`) : ''));
+  const rows = tierRows().map((r) =>
+    hueRow(
+      { hue: FAMILY_HUE.find(([re]) => re.test(r.model))?.[1] ?? 'done' },
+      h('div', { class: 'tier-name' }, h('b', {}, /^until /.test(r.work) ? `${r.tier} · trial until ${r.work.slice(6, 16)}` : r.tier)),
+      h('div', { class: 'tier-work' }, r.work),
+      r.then ? h('div', { class: 'tier-then muted' }, `Stalls: ${r.then}`) : '',
+    ),
+  );
   return h(
     'div',
     { class: 'models-table' },

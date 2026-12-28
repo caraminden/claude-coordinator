@@ -121,6 +121,24 @@ test('a computer that drops out or whose worker restarts ends its sign-in; a sho
   assert.equal(t.step(), 'starting', 'one it has not been told of yet is no restart');
 });
 
+test('a restart of Citadel mid sign-in says so once it hears from that computer, and has it stopped', () => {
+  for (const [exit, step] of [
+    [null, 'failed'],
+    [1, 'failed'],
+    [0, 'done'],
+  ] as const) {
+    const t = rules();
+    t.s.heard(7, { id: 'before', n: 2, out: PRINTED, coded: false, exit, there: exit === 0 });
+    assert.deepEqual([t.step(), t.s.view(7)?.n, t.s.ask(7)], [step, 2, null]);
+  }
+  const t = rules();
+  t.s.heard(7, null);
+  t.toLink();
+  t.s.cancel(7, t.s.view(7)?.id);
+  t.s.heard(7, { id: 'cancelled', n: 2, out: '', exit: null });
+  assert.equal(t.s.view(7), null, 'one being stopped after a cancel is no restart');
+});
+
 test('one that stopped early, or says it finished and left no login, is not signed in', () => {
   const t = rules();
   t.s.start(7, 1);
@@ -154,6 +172,7 @@ test("the computer signs an account in, in that account's own folder, and nothin
   await link('a', 2);
   assert.ok(pod.runs[0].includes('CLAUDE_CONFIG_DIR=/home/worker/.claude-2'));
   assert.ok(pod.runs[0].includes('citadel-worker-home:/home/worker:U'));
+  assert.equal(pod.runs[0][pod.runs[0].indexOf('--stop-signal') + 1], 'SIGTERM', "the image's own signal would skip putting the old login back");
   agent.keepSignIn({ id: 'a', n: 2, code: 'good-code' });
   await until('its end', () => agent.signin?.exit === 0);
   assert.equal(agent.signin!.there, true);
@@ -178,7 +197,7 @@ test('account 1 is signed in in the default folder, and with a turn running ther
   await gone(pod);
 });
 
-for (const code of ['wrong', 'wipe'])
+for (const code of ['wrong', 'wipe', 'empty'])
   test(`the login that was there survives a sign-in that fails (${code})`, async () => {
     const { pod, agent, link } = computer();
     pod.put('.claude/.credentials.json', 'old login');

@@ -41,15 +41,15 @@ const SIGN_IN_BOX = 'citadel-worker-signin';
 const SIGN_IN_OUT = 8_000;
 /**
  * Claude Code's own sign-in in its container, for the account folder $1, on a terminal wide enough for its link. While it
- * runs, a second name for the login already there (a hard link: nothing reads or copies it) brings that back should a
- * sign-in that failed leave none; one cut off by a power cut is put right by the next. It ends at a stop (TERM), and by itself after 15 minutes.
+ * runs, a copy beside the login already there (in that same folder, with its time kept) brings that back should a
+ * sign-in that failed leave none, or an empty one; one cut off by a power cut is put right by the next. It ends at a stop (TERM), and by itself after 15 minutes.
  */
 export const SIGN_IN_SH = `c="$1/.credentials.json"
 k="$1/.credentials.before-signin"
 back() { [ -s "$c" ] || [ ! -s "$k" ] || mv -f "$k" "$c"; rm -f "$k"; }
 mkdir -p "$1"
 back
-[ ! -s "$c" ] || ln "$c" "$k" || exit 1
+[ ! -s "$c" ] || cp -p "$c" "$k" || exit 1
 exec 3<&0
 timeout --foreground -k 5 900 script -qfec 'stty cols 4000; claude auth login --claudeai' /dev/null <&3 &
 p=$!
@@ -192,7 +192,7 @@ export class WorkerAgent {
     this.appUrl = o.appUrl;
     this.token = o.token;
     this.Worker = o.Worker;
-    /** The account folders to watch for a sign-in: machine-worker.mjs's own (ACCOUNTS, accountDir), so a raised count follows; without them (an older copy of it) the first only. */
+    /** The account folders: machine-worker.mjs's own (ACCOUNTS, accountDir), so a raised count follows. Without them (an older copy of it) only the first is watched for a sign-in, and none can be signed in from the page. */
     this.accounts = o.accounts;
     this.log = o.log ?? (() => {});
     this.exec = o.run ?? run;
@@ -367,7 +367,7 @@ export class WorkerAgent {
       signin_why: this.signInWhy ?? this.worker.signedIn.why ?? null,
       // It can be signed in to Claude from the page: true with an image to do it in. An older copy of this says nothing.
       signs: this.accounts ? this.worker.cfg.image !== NO_IMAGE : null,
-      signin: this.signin && { id: this.signin.id, out: this.masked(this.signin), coded: this.signin.code !== null, exit: this.signin.exit, there: this.signin.there },
+      signin: this.signin && { id: this.signin.id, n: this.signin.n, out: this.masked(this.signin), coded: this.signin.code !== null, exit: this.signin.exit, there: this.signin.there },
       disk_gb: this.disk,
       disk_parts: this.parts,
       full: this.full(),
@@ -459,6 +459,9 @@ export class WorkerAgent {
         '--replace',
         '-i',
         '--init',
+        // The image's own (SIGRTMIN+3, for systemd) would end the script before it puts the old login back.
+        '--stop-signal',
+        'SIGTERM',
         '--name',
         SIGN_IN_BOX,
         '--userns=keep-id',

@@ -168,6 +168,8 @@ function signIns(m, k, redraw) {
   const line = (a) => {
     const its = going?.n === a.n ? going : null;
     const why = cannot ?? (signingIn(going) ? `Account ${going?.n} is being signed in` : null);
+    // Signed in, but to another organization than this account's: no turn uses it, so it is not said to have worked.
+    const wrong = a.word === other && (!its || its.step === 'done');
     const label = its?.step === 'failed' ? 'Try again' : a.is || (w.here && a.word) ? 'Sign in again' : 'Sign in';
     return h(
       'div',
@@ -178,8 +180,8 @@ function signIns(m, k, redraw) {
         chip(a.name, a.is, a.word),
         its && signingIn(its) ? null : h('button', { type: 'button', class: a.is ? 'secondary small' : 'small', disabled: !!why, title: why ?? undefined, 'aria-label': several ? `${label}: ${a.name}` : undefined, onclick: () => startSignIn(m, a.n, redraw) }, label),
       ),
-      a.word === other && !its ? h('p', { class: 'small' }, `This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`) : null,
-      its ? signInFlow(m, its, several ? listed(a.n) : ['your Claude account'], redraw) : null,
+      wrong ? h('p', { class: 'small' }, `This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`) : null,
+      its && !wrong ? signInFlow(m, its, several ? listed(a.n) : ['your Claude account'], redraw) : null,
     );
   };
   // The pasted commands: shown while the button can't be used and something is missing, else folded as the other way.

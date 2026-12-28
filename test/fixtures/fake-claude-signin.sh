@@ -16,6 +16,7 @@ case $code in
     printf 'new login' > "$d/.credentials.json"
     printf '{"oauthAccount":{"organizationUuid":"org-new"}}' > "$d/.claude.json"
     echo 'Login successful.' ;;
+  empty*) : > "$d/.credentials.json"; echo 'Login failed: could not save'; exit 1 ;;
   wipe*) rm -f "$d/.credentials.json"; echo 'Login failed: could not save'; exit 1 ;;
   *) echo "Login failed: Request failed with status code 400 for $code"; exit 1 ;;
 esac

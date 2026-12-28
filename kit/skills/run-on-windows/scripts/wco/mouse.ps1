@@ -51,8 +51,8 @@ function TrayIcon($re) {
   foreach ($w in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
     if ($w.Current.ClassName -notmatch '^(Shell_TrayWnd|NotifyIconOverflowWindow|TopLevelWindowForOverflowXamlIsland)$') { continue }
     foreach ($c in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))) {
-      # A running app's own taskbar button has its name too (Windows 11: Taskbar.TaskListButtonAutomationPeer).
-      if ($c.Current.ClassName -notlike 'Taskbar.*' -and $c.Current.Name -match $re -and -not $c.Current.IsOffscreen -and $c.Current.BoundingRectangle.Width -gt 0) { $c }
+      # Windows 11 starts a tray icon's name with a space. A running app's own taskbar button has its name too (Windows 11: Taskbar.TaskListButtonAutomationPeer).
+      if ($c.Current.ClassName -notlike 'Taskbar.*' -and $c.Current.Name.Trim() -match $re -and -not $c.Current.IsOffscreen -and $c.Current.BoundingRectangle.Width -gt 0) { $c }
     }
   }
 }
@@ -118,7 +118,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'tray' {
         $c = TrayIcon $rest | Select-Object -First 1
         if (-not $c) {
-          $more = TrayIcon '^(Show Hidden Icons|Notification Chevron)' | Select-Object -First 1
+          $more = TrayIcon '^(Show Hidden Icons(?!\s+Hide)|Notification Chevron)' | Select-Object -First 1
           if ($more) { $r = $more.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 900; $c = TrayIcon $rest | Select-Object -First 1 }
         }
         if (-not $c) { 'none' } else { $r = $c.Current.BoundingRectangle; "$([int]$r.X) $([int]$r.Y) $([int]$r.Width) $([int]$r.Height)" }

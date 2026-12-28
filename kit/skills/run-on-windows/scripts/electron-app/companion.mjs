@@ -130,7 +130,7 @@ async function connect() {
     waits.delete(d.id);
     if (w) d.error ? w.j(new Error(d.error.message)) : w.r(d.result);
   };
-  const send = (method, params = {}, sessionId) => new Promise((r, j) => (waits.set(++id, { r, j }), ws.send(JSON.stringify({ id, method, params, sessionId }))));
+  const send = (method, params = {}, sessionId) => new Promise((r, j) => (ws.readyState !== 1 ? j(new Error('the app is closed')) : (waits.set(++id, { r, j }), ws.send(JSON.stringify({ id, method, params, sessionId })))));
   let page;
   for (let i = 0; i < 60 && !page; i++) (page = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'page')) ?? (await sleep(500));
   const s = (await send('Target.attachToTarget', { targetId: page.targetId, flatten: true })).sessionId;
@@ -188,7 +188,7 @@ async function part(what, run) {
   } catch (e) {
     check(false, `${what}: ${e.message}`);
     console.log('seen', await c?.ev(`location.href + ' ' + (document.getElementById('this-pc') ?? document.body).innerText.slice(0, 300)`).catch((x) => String(x)));
-    await input(`shot ${path.join(shots, `failed-${what}.png`)}`);
+    await input(`shot ${path.join(shots, `failed-${what.replaceAll(' ', '-')}.png`)}`);
     await input('menu-close');
   }
 }

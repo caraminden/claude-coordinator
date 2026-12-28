@@ -179,6 +179,8 @@ test('an outside review counts however its turn stored the command, inside its s
       assert.ok(reviewed(model, run), run);
       assert.ok(reviewed(model, sh(run)), sh(run));
     }
+    // Stored in several quoted pieces, as Codex joins them when a command holds both ' and $; and after a message of several lines.
+    for (const stored of [`/bin/sh -lc "sed -n '1,40p' a.md; ${name} < \\""'$TMPDIR/b.md"'`, `/bin/sh -lc '${name} < '"'b.md' | sed -n 1p"`, `git commit -qm "one\ntwo (x)." && "$S" ${kind} ${name} < "b.md"`]) assert.ok(reviewed(model, stored), stored);
     for (const search of [`rg -n 'side-check|${name}' kit`, `timeout 60 rg -n ${name} kit`]) {
       assert.ok(!reviewed(model, search), search);
       assert.ok(!reviewed(model, sh(search)), sh(search));

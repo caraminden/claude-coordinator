@@ -25,13 +25,14 @@ const LAUNCHERS = /(^|[;&|(\n]\s*)(?:(?:timeout(?: -\S+| [\d.]+[smhd]?)+|nohup|s
  * through self-review's side-check.sh), not its --check or an image run, nor a search or a read naming it.
  */
 export function runsReview(command: string, which: 'codex' | 'gemini'): boolean {
-  // Codex stores every command as its shell's: /bin/sh -lc '<command>'.
-  const shell = /^\S*sh -l?c (["'])([\s\S]*)\1$/.exec(command);
-  const own = !shell ? command : shell[1] === '"' ? shell[2].replace(/\\(["$`\\])/g, '$1') : shell[2].replace(/'\\''/g, "'");
+  // Codex stores every command as one word of its shell's: /bin/sh -lc, then quoted pieces joined ("a"'$b').
+  const shell = /^\S*sh -l?c ((?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s'"\\])+)$/.exec(command);
+  const own = !shell ? command : shell[1].replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/g, (_, single, double, escaped) => single ?? double?.replace(/\\(["$`\\])/g, '$1') ?? escaped);
   // A | or ( in a quoted search pattern isn't the shell's; one in "$(...)" is.
   const bare = own
     .trim()
-    .replace(/"[^"\n]*"|'[^'\n]*'/g, (q) => (/[;&|(]/.test(q) && !q.includes('$(') ? '""' : q))
+    // A quote opens only after a space or an operator, so the one closing a message of several lines doesn't.
+    .replace(/(?<![^\s=;&|(])(?:"[^"\n]*"|'[^'\n]*')/g, (q) => (/[;&|(]/.test(q) && !q.includes('$(') ? '""' : q))
     .replace(LAUNCHERS, '$1');
   return !/--(?:check|help|image-gen)\b/.test(bare) && new RegExp(`(?:^|[;&|(\\n]\\s*)(?:"?[^\\s"]*(?:side-check\\.sh|\\$\\{?\\w+\\}?)"? [\\w-]+ )?"?[^\\s"]*\\bcitadel-${which}-review\\b`).test(bare);
 }

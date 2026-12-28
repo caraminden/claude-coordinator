@@ -757,7 +757,7 @@ test("a job still in line when Citadel's 12 hours of following run out leaves th
     assert.deepEqual(store.getSetting('box-watches'), []);
     assert.equal(wakes.length, 1);
     assert.equal(wakes[0].id, minion.id);
-    const stopper = agent.sent.filter((m) => m.message?.method === 'initialize' && /^Citadel, for Peek #1 \(it waited 12 hours in line\)$/.test(m.who));
+    const stopper = agent.sent.filter((m) => m.message?.method === 'initialize' && /^Citadel, for Peek #1 \(it waited 12 hours to start\)$/.test(m.who));
     if (started) {
       assert.match(wakes[0].text, /^Citadel stopped following your job ab12cd34 on box \(run in w\) after 12 hours\. Call job/);
       assert.equal(stopper.length, 0, 'a running job is left to its own 30 minute limit');

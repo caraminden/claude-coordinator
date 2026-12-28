@@ -16,3 +16,5 @@ Set up without pasting; Login ran out".
   or got back to Citadel. Until then the card says the retry is coming.
 - When Citadel is out of reach the app's own page names that, and neither it nor the tray offers Fix it.
 - The log people can open has any token cut out.
+- A connection set up from an admin PowerShell may be an administrator's to change. Then Fix it says so and names Update this PC,
+  pasted as administrator, rather than asking for admin itself: the stuck copy is closed by then, and its task starts the fresh one.

@@ -101,7 +101,7 @@ test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async (
  * with an agent's task holding TOKEN, Start-Process (the UAC prompt) writes the admin step's result, and
  * Invoke-RestMethod keeps what it would post. Returns each post's body and the admin step's arguments.
  */
-async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean; fix?: 'closes' | 'stuck'; cut?: boolean }) {
+async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean; fix?: 'closes' | 'stuck'; cut?: boolean; denied?: boolean }) {
   const home = mkdtempSync(join(dir, 'home-'));
   const node = join(home, 'coordinator-agent', 'node-v24.11.1');
   mkdirSync(node, { recursive: true });
@@ -141,7 +141,7 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
     machineId: o.machineId ?? null,
     fix: !!o.fix,
     node: 'v24.11.1',
-    task: `'${o.agentSays ?? 'It runs in the background now, also after you close this window. To have it start with the PC, paste this again in PowerShell run as administrator.'}'`,
+    task: o.denied ? "Write-Error 'Zugriff verweigert' -ErrorId 'HRESULT 0x80070005,Register-ScheduledTask' -ErrorAction Stop" : `'${o.agentSays ?? 'It runs in the background now, also after you close this window. To have it start with the PC, paste this again in PowerShell run as administrator.'}'`,
   });
   const file = join(home, 'paste.ps1');
   writeFileSync(file, `${stubs.join('\n')}\n${script}`);
@@ -233,6 +233,7 @@ test('Fix it stops at the connection: a fresh copy, the old one closed, started 
   assert.equal(adminArgs, null);
   assert.doesNotMatch(r.stdout, /ccm_/);
   const why = async (o: Parameters<typeof runPaste>[0]) => steps((await runPaste({ machine: 'sams-pc', fix: 'closes', ...o })).r.stdout).at(-1)!;
+  assert.match((await why({ denied: true }))[1]!, /^fail This connection was set up as administrator, .* press Update this PC/);
   assert.deepEqual(await why({ fix: 'stuck' }), ['stopped', "fail The old copy won't close (process 42). Restart this PC: it connects again by itself."]);
   assert.deepEqual(await why({ agentSays: 'It has not connected yet' }), ['stopped', "fail The fresh copy started, but it hasn't reached Citadel. The log says why."]);
   assert.match((await why({ agentSays: 'The app rejected this token.' }))[1], /^fail Citadel no longer knows this connection\. Connect this computer again/);

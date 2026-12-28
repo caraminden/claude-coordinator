@@ -242,7 +242,10 @@
     # boot task or runner agent that didn't move to this Node still runs the old one.
     if (-not $bad.Count) { Get-ChildItem $dir -Directory -Filter 'node-v*' | Where-Object { $_.FullName -ne $nodeDir } | ForEach-Object { Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue } }
   } catch {
-    Write-Step 'stopped' 'fail' "$($_.Exception.Message)"
+    $why = "$($_.Exception.Message)"
+    # A task made from an admin PowerShell is only an administrator's to change. By its code: the words are in Windows' language.
+    if ($Fix -and "$($_.FullyQualifiedErrorId)" -match '0x80070005') { $why = "This connection was set up as administrator, so Windows won't let the app change it. The stuck copy is closed, and Windows tries it again within 5 minutes. If it stays away, press Update this PC on the Machines page and paste its line in PowerShell run as administrator." }
+    Write-Step 'stopped' 'fail' $why
     Send-Step $true
   } finally {
     if ($Resume) { Start-Sleep -Seconds 30 }

@@ -91,13 +91,38 @@ if (args[0] === '-p') {
   else process.stdout.write('\\x1b[2Jtranscript...\\nCITADEL-RESULT-BEGIN\\n{"reply":"from teleport","files":[]}\\nCITADEL-RESULT-END\\n');
   setInterval(() => {}, 1000);
 } else {
-  process.stdout.write('Welcome\\n\\x1b[1mPress Enter to continue\\x1b[0m\\n');
-  process.stdin.setRawMode?.(true);
-  process.stdin.once('data', () => {
+  const begin = () => {
     push(args[1], 'first');
     if (mode !== 'noid') process.stdout.write('Created https://claude.ai/code/session_01FAKEabc123\\n');
     setInterval(() => {}, 1000);
+  };
+  process.stdin.setRawMode?.(true);
+  if (!mode.startsWith('trust-')) {
+    process.stdout.write('Welcome\\n\\x1b[1mPress Enter to continue\\x1b[0m\\n');
+    process.stdin.once('data', begin);
+    return;
+  }
+  // The trust screen as 2.1.358 draws it (words set apart by cursor moves). Shortly after it shows it is drawn again with the
+  // cursor back where it started, so an Enter sent before that lands there. The older layout, Yes first, has no redraw here.
+  const names = mode === 'trust-no-first' ? ['No,\\x1b[8Gexit', 'Yes,\\x1b[9GI\\x1b[11Gtrust\\x1b[17Gthis\\x1b[22Gfolder'] : ['Yes,\\x1b[9GI\\x1b[11Gtrust\\x1b[17Gthis\\x1b[22Gfolder', 'No,\\x1b[8Gexit'];
+  let at = 0;
+  let settled = mode === 'trust-yes-first';
+  let held = false;
+  const draw = () => process.stdout.write('\\x1b[2GTrust\\x1b[8Gthis\\x1b[13Gfolder?\\n' + names.map((n, i) => (i === at ? '\\x1b[2G\\u276f\\x1b[4G' : '\\x1b[4G') + n + '\\n').join('') + 'enter\\x1b[8Gto\\x1b[11Gconfirm\\n');
+  const enter = () => {
+    if (names[at].startsWith('No')) { process.stdout.write("Claude Code didn't start because this folder isn't trusted.\\n"); process.exit(1); }
+    process.stdin.removeAllListeners('data');
+    process.stdout.write('\\x1b[2J');
+    begin();
+  };
+  process.stdin.on('data', (b) => {
+    for (const k of String(b).match(/\\x1b\\[[AB]|\\r/g) ?? []) {
+      if (k === '\\r') { if (settled) enter(); else held = true; }
+      else { at = Math.max(0, Math.min(1, at + (k.endsWith('B') ? 1 : -1))); draw(); }
+    }
   });
+  draw();
+  if (!settled) setTimeout(() => { settled = true; at = 0; draw(); if (held) enter(); }, 600);
 }
 `,
 );
@@ -156,6 +181,13 @@ test('a start presses through the first-run screen, reads the result off its bra
   assert.equal(git(origin, 'branch', '--list', branch), '', 'deleted after the fetch');
   assert.equal(git(work, 'for-each-ref', 'refs/citadel-cloud'), '');
 });
+
+for (const mode of ['trust-no-first', 'trust-yes-first'])
+  test(`a start answers the trust screen Yes, the cursor starting on ${mode === 'trust-no-first' ? 'No' : 'Yes'}`, async () => {
+    const branch = `cloud/t7-${mode}`;
+    const evs = await drive({ branch, text: `Push your result to ${branch}.`, startMs: 15_000 }, { FAKE_MODE: mode });
+    assert.match(texts(evs).at(-1)!, /^first/);
+  });
 
 test('a follow-up goes to the same session with -p and reads its next push', async () => {
   const branch = 'cloud/t7-b';
@@ -248,7 +280,12 @@ test('the result from outside is checked before anything is done with it', () =>
   assert.equal(readResult(printedResult(drawn) ?? '').reply, 'Cloud flake run at 39b637bd:\n- test/a.test.ts: clean, 0 of 10 failed, 28 s', 'its words keep their spaces, and the wrap reads as one');
   assert.deepEqual(sessionIn('\x1b[32mhttps://claude.ai/code/session_01Ab-c_d\x1b[0m'), { session: 'session_01Ab-c_d', url: 'https://claude.ai/code/session_01Ab-c_d' });
   assert.equal(sessionIn('nothing yet'), null);
-  assert.equal(keyFor('Yes, I trust this folder'), '\x1b[B\r');
+  assert.equal(keyFor('\u276f\x1b[4GNo,\x1b[8Gexit\n\x1b[4GYes,\x1b[9GI\x1b[11Gtrust\x1b[17Gthis\x1b[22Gfolder\nenter to confirm'), '\x1b[B', 'on No, Yes below: move only');
+  assert.equal(keyFor('\x1b[4GNo, exit\n\u276f\x1b[4GYes, I trust this folder'), '\r', 'on Yes: confirm');
+  assert.equal(keyFor('\u276f 1. Yes, I trust this folder\n  2. No, exit'), '\r', 'Yes first, cursor on it');
+  assert.equal(keyFor('  1. Yes, I trust this folder\n\u276f 2. No, exit'), '\x1b[A', 'on No, Yes above');
+  assert.equal(keyFor('\u276f No, exit  Yes, I trust this folder  \x1b[2J No, exit \u276f Yes, I trust this folder'), '\r', 'the latest drawing counts');
+  assert.equal(keyFor('Yes, I trust this folder  enter to confirm'), null, 'no cursor read: never a blind Enter');
   assert.equal(keyFor('Press  Enter to continue'), '\r');
   assert.equal(keyFor('working'), null);
 });

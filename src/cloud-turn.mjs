@@ -60,10 +60,19 @@ export function sessionIn(screen) {
   return { session: m[1], url: m[0].startsWith('http') ? m[0] : null };
 }
 
-/** What to press on a first-run screen: the trust prompt takes the option below the cursor (as #2147's driver did), the rest Enter. @param {string} screen */
+/**
+ * What to press on a first-run screen. The trust prompt is answered by where its cursor is, read off the latest drawing: an
+ * arrow alone towards Yes, and Enter only once the cursor shows on Yes (#3050: the layouts differ, and a key order picked
+ * No). The other screens take Enter. @param {string} screen
+ */
 export function keyFor(screen) {
   const flat = plain(screen).slice(-3000).replace(/\s+/g, '');
-  if (/Itrustthisfolder/i.test(flat)) return '\x1b[B\r';
+  const cursor = [...flat.matchAll(/\u276f(?:\d\.)?(Yes,Itrust|No,exit)/gi)].at(-1)?.[1];
+  if (/Itrustthisfolder/i.test(flat)) {
+    if (!cursor) return null;
+    if (cursor.startsWith('Yes')) return '\r';
+    return flat.lastIndexOf('Itrustthisfolder') > flat.lastIndexOf('No,exit') ? '\x1b[B' : '\x1b[A';
+  }
   if (/Choosethetextstyle|Syntaxtheme|Pressenter|Entertoconfirm|Yes,proceed|Securitynotes|Entertocontinue/i.test(flat)) return '\r';
   return null;
 }
@@ -183,6 +192,9 @@ async function underPty(job, flag, value, cwd, ms, done, more = {}) {
   children.add(child);
   let screen = '';
   let lastKey = 0;
+  /** @type {string | null} */
+  let next = null;
+  let since = 0;
   /** @type {T | null} */
   let found = null;
   child.stdin.on('error', () => {});
@@ -200,7 +212,12 @@ async function underPty(job, flag, value, cwd, ms, done, more = {}) {
     found = done(screen);
     if (found) break;
     const key = keyFor(screen.slice(-20_000));
-    if (key && Date.now() - lastKey > 3000) {
+    if (key !== next) {
+      next = key;
+      since = Date.now();
+    }
+    // A screen is left to settle first: 2.1.358 redraws the trust prompt just after showing it, the cursor back on No.
+    if (key && Date.now() - since >= 1000 && Date.now() - lastKey > 3000) {
       child.stdin.write(key);
       lastKey = Date.now();
       screen = '';

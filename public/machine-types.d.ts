@@ -144,7 +144,7 @@ export interface MachineWorker {
   /** Why a sign-in could not be read there (#2338), or null. */
   signin_why?: string | null;
   /** Each linked Claude account and whether it is signed in there (#2061): in, out, or to another organization; null when not known. */
-  accounts?: { n: number; there: 'in' | 'out' | 'other' }[] | null;
+  accounts?: { n: number; there: 'in' | 'out' | 'other' | 'expired' }[] | null;
   github: boolean | null;
   disk_gb: number | null;
   /** What fills disk_gb, in GB (#2924); null or absent from an older worker or server. */

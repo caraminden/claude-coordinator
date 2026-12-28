@@ -81,29 +81,37 @@ export function workerConfig(raw) {
 export const ACCOUNTS = 3;
 export const accountDir = (/** @type {number} */ n) => (n === 1 ? '.claude' : `.claude-${n}`);
 
+/** A sign-in held here: `changed` is when its file last changed, by this computer's clock; null when that couldn't be read. @typedef {{ n: number, org: string | null, changed: number | null }} Slot */
+
 /**
  * The accounts signed in to in the home at `home` (the worker's home volume on this computer): each whose folder holds a
  * sign-in, that the file is there and never what is in it, with the Claude organization its .claude.json names (null
- * when it can't say), so the server can tell an account signed in to another organization than its own of that number.
- * @param {string} home @returns {{ n: number, org: string | null }[]}
+ * when it can't say), so the server can tell an account signed in to another organization than its own of that number, and
+ * when the file last changed (#3022): how the server knows a sign-in it saw expire was made again.
+ * @param {string} home @returns {Slot[]}
  */
 export function signedSlots(home) {
   const slots = [];
   for (let n = 1; n <= ACCOUNTS; n++) {
-    if (!(size(join(home, accountDir(n), '.credentials.json')) > 0)) continue;
+    const file = join(home, accountDir(n), '.credentials.json');
+    if (!(size(file) > 0)) continue;
     // Account 1 signed in with no CLAUDE_CONFIG_DIR keeps .claude.json beside its folder.
     const json = read(join(home, accountDir(n), '.claude.json')) ?? (n === 1 ? read(join(home, '.claude.json')) : null);
     let org = null;
+    let changed = null;
+    try {
+      changed = Math.floor(statSync(file).mtimeMs / 1000) * 1000; // whole seconds, as SIGNIN_SH's stat says it
+    } catch {}
     try {
       const o = JSON.parse(json ?? '')?.oauthAccount?.organizationUuid;
       org = typeof o === 'string' && /^[\w-]{1,80}$/.test(o) ? o : null;
     } catch {}
-    slots.push({ n, org });
+    slots.push({ n, org, changed });
   }
   return slots;
 }
 
-/** Run by `podman unshare sh -c … sh <volume folder>`: prints `ok` once the folder is readable, `gh` for a GitHub sign-in, `cred N` per signed-in account and `org N <id>`, then `done`. Never a token. */
+/** Run by `podman unshare sh -c … sh <volume folder>`: prints `ok` once the folder is readable, `gh` for a GitHub sign-in, `cred N` per signed-in account, `at N <seconds>` for when its file last changed and `org N <id>`, then `done`. Never a token. */
 export const SIGNIN_SH = `[ -d "$1" ] && [ -r "$1" ] || exit 0
 echo ok
 [ -s "$1/.config/gh/hosts.yml" ] && echo gh
@@ -112,6 +120,7 @@ for d in ${Array.from({ length: ACCOUNTS }, (_, i) => accountDir(i + 1)).join(' 
   n=$((n+1))
   [ -s "$1/$d/.credentials.json" ] || continue
   echo "cred $n"
+  at=$(stat -c %Y "$1/$d/.credentials.json" 2>/dev/null) && echo "at $n $at"
   f="$1/$d/.claude.json"
   [ -r "$f" ] || { [ $n = 1 ] && f="$1/.claude.json"; }
   [ -r "$f" ] && grep -o '"organizationUuid"[[:space:]]*:[[:space:]]*"[A-Za-z0-9_-]*"' "$f" 2>/dev/null | head -1 | sed -e 's/.*:[[:space:]]*"//' -e 's/"$//' -e "s/^/org $n /"
@@ -119,15 +128,17 @@ done
 echo done
 exit 0`;
 
-/** SIGNIN_SH's output as the worker's facts; null when the folder wasn't readable there. @param {string} out @returns {{ slots: { n: number, org: string | null }[], github: boolean } | null} */
+/** SIGNIN_SH's output as the worker's facts; null when the folder wasn't readable there. @param {string} out @returns {{ slots: Slot[], github: boolean } | null} */
 export function parseSignIns(out) {
   const lines = out.split('\n').map((l) => l.trim());
   // A read cut short (killed, timed out) has no `done`: it says nothing rather than "signed out".
   if (!lines.includes('ok') || !lines.includes('done')) return null;
   const slots = [];
+  /** @param {string} key @param {number} n @param {string} value */
+  const said = (key, n, value) => lines.map((l) => l.match(new RegExp(`^${key} ${n} (${value})$`))?.[1]).find(Boolean);
   for (const l of lines) {
     const n = Number(l.match(/^cred (\d+)$/)?.[1]);
-    if (n >= 1 && n <= ACCOUNTS) slots.push({ n, org: lines.map((o) => o.match(new RegExp(`^org ${n} ([\\w-]{1,80})$`))?.[1]).find(Boolean) ?? null });
+    if (n >= 1 && n <= ACCOUNTS) slots.push({ n, org: said('org', n, '[\\w-]{1,80}') ?? null, changed: Number(said('at', n, '\\d{1,12}') ?? 0) * 1000 || null });
   }
   return { slots, github: lines.includes('gh') };
 }
@@ -285,7 +296,7 @@ export class Worker {
     this.probing = false;
     this.reprobe = false;
     this.load = { at: 0, now: hostLoad() };
-    /** Signed in to Claude here at all, and which accounts (signedSlots); null when it couldn't tell. @type {{ at: number, now: boolean | null, slots: { n: number, org: string | null }[] | null, why: string | null }} */
+    /** Signed in to Claude here at all, and which accounts (signedSlots); null when it couldn't tell. @type {{ at: number, now: boolean | null, slots: Slot[] | null, why: string | null }} */
     this.signedIn = { at: 0, now: null, slots: null, why: null };
     this.busy = false;
     this.again = false;
@@ -902,14 +913,16 @@ export class Worker {
       void this.checkSignIn();
     }
     if (this.how && now - this.hasAt >= NEEDS_MS) void this.probe();
-    return { load: this.load.now, signedIn: this.signedIn.now, accounts: this.signedIn.slots, mise: this.mise, has: this.has };
+    // How long ago each sign-in's file changed, not when: the server's clock isn't this one's.
+    const accounts = this.signedIn.slots?.map(({ n, org, changed }) => ({ n, org, ...(changed ? { age: Math.max(0, now - changed) } : {}) })) ?? null;
+    return { load: this.load.now, signedIn: this.signedIn.now, accounts, mise: this.mise, has: this.has };
   }
 
   /**
    * What the worker's home volume holds, read from inside podman's user namespace (`podman unshare`): rootless podman's
    * storage is the container user's, and a folder it maps through the namespace is unreadable from plain host
    * processes (#2392). Falls back to reading the folder here. Only whether a sign-in is there and its org id, never a token.
-   * @returns {Promise<{ slots: { n: number, org: string | null }[] | null, github: boolean | null, why: string | null }>}
+   * @returns {Promise<{ slots: Slot[] | null, github: boolean | null, why: string | null }>}
    */
   async readSignIns() {
     const vol = await this.exec(this.cfg.podman, ['volume', 'inspect', '--format', '{{.Mountpoint}}', `${this.cfg.container}-home`]);

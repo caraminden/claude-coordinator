@@ -90,6 +90,7 @@ import { type SpendState } from './spend-alert.ts';
 import { clockTime, parseResetTime } from './pacific.ts';
 import { disabledAuthor, payerInScheme, turnPayer } from './access.ts';
 import { MinionQueue, migrateQueues, type OwedResume, type Steer } from './minion-queue.ts';
+import { movedWords, stoppedWords, type LostTurn } from './login-notices.ts';
 import { ACCOUNT_ERROR, isNetworkFailure, missedNeeds, outcome, RETRIES, retriesOf, type Outcome, type Retries, type RetryKind, type TurnEnd, notResumed } from './turn-outcome.ts';
 import { KILL_HOLD_MAX_MS, KILL_NOTE, NET_NOTE, nextLimitResume, Resumes, retryFailedText, retryFailPrompt, type FailResume, type KillResume, type LimitedAccount, type LimitResume, type NetResume, type WaitList } from './resumes.ts';
 import type { MinionJobs } from './minion-jobs.ts';
@@ -559,7 +560,7 @@ export class Runner {
   /** Start the server login's Codex container if it isn't running, for its host turns' Codex reviews (#398). */
   wakeCodex?: (person: number) => void;
   /** A turn's Claude sign-in or API key was refused, so that person has to link it again: where the turn moves on to (ClaudeLink.expire). */
-  onAuthFailure?: (person: number, account: number | undefined, met: { since: number; ticket: number }) => import('./claude-link.ts').SignInLost;
+  onAuthFailure?: (person: number, account: number | undefined, met: { since: number; ticket: number; machine: { id: number; name: string } | null }) => import('./claude-link.ts').SignInLost;
   /**
    * A person's Claude accounts (#779), in order, with the one turns run on now; null when they have none.
    * The ClaudeLink's, set by the server.
@@ -3835,8 +3836,11 @@ export class Runner {
    * after the account pick.
    */
   private endFailed(ticketId: number, live: LiveTurn, turn: TurnState | null, end: TurnEnd, out: Outcome, stderr: string, code: number | null): Outcome {
-    // A sign-in that stopped working: the account is marked, and its person told how to sign in again.
-    const lost = (out.authFailed && this.onAuthFailure?.(turn!.person!, turn!.account, { since: live.startedAt, ticket: ticketId })) || null;
+    // Its sign-in where it ran stopped working: its person's turns there wait or move on until they sign in again. A connected
+    // computer's own (#3022) stops turns on that computer alone.
+    const at = (out.authFailed && turn!.machine) || null;
+    const lost = (out.authFailed && this.onAuthFailure?.(turn!.person!, turn!.account, { since: live.startedAt, ticket: ticketId, machine: at })) || null;
+    const bound = !!at && this.runsOn.get(ticketId)?.machine === at.id;
     const payer = this.payerOf(turn?.person);
     const usage = this.store.getSetting<Usage>(accountUsageKey(payer, turn?.account));
     const codexReset = turn?.codex && turn.person ? codexResetAt(this.store.getSetting<CodexUsage>(codexUsageKey(turn.person))) : turn?.gemini ? null : undefined; // Gemini's reset time isn't known (#2583)
@@ -3844,11 +3848,14 @@ export class Runner {
     let pick: ReturnType<Runner['pickAccount']> = null;
     if (out.askAccount) {
       pick = limit ? this.pickAccount(turn!, out.reason!, usage) : (lost?.next ?? null);
-      out = outcome({ ...end, account: pick ? ('resetAt' in pick ? 'all-limited' : 'ready') : null });
+      // One set to run on that computer goes back in the line, which starts it once it is signed in to there.
+      out = outcome({ ...end, account: pick && 'resetAt' in pick ? 'all-limited' : pick || bound ? 'ready' : null });
     }
-    if (out.kind === 'switch-account' && out.retry && pick && !('resetAt' in pick)) {
-      const why = limit ? out.reason! : turn!.account === API_ACCOUNT ? `Your API key stopped working (${out.reason}): it's off until you add it again in Settings → Your account → Claude.` : `This account's Claude sign-in expired: ${lost!.fix}.`;
-      this.emit(ticketId, 'note', { text: `${why}\nCarrying on with ${pick.label} (account ${pick.n}): this turn picks up where it stopped.` });
+    const says: LostTurn = { who: this.store.getUser(turn?.person ?? -1)?.name ?? 'This person', key: turn?.account === API_ACCOUNT, at, lost };
+    const next = pick && !('resetAt' in pick) ? pick : null;
+    if (out.kind === 'switch-account' && out.retry && (next || bound)) {
+      const waits = bound && !!this.pools?.refuses(at.id, this.store.getTicket(ticketId)!, turn!.person!);
+      this.emit(ticketId, 'note', { text: limit && next ? `${out.reason}\nCarrying on with ${next.label} (account ${next.n}): this turn picks up where it stopped.` : movedWords(says, out.reason!, next, waits) });
       // Owed until its turn takes it (takeQueue): it waits behind this turn's save, and the turn's own record is gone,
       // so a restart meanwhile would otherwise leave nothing to say it carries on (A1, #1286).
       this.queue.owe(ticketId, owedOf('switch', out.retry.retries));
@@ -3856,14 +3863,7 @@ export class Runner {
       return out;
     }
     if (out.switchesSpent) this.emit(ticketId, 'note', { text: `It has already switched Claude accounts ${out.switchesSpent} times in a row, so it stops switching.` });
-    if (out.authFailed) {
-      const key = turn!.account === API_ACCOUNT;
-      const what = `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${key ? 'API key stopped working' : 'Claude sign-in expired'}`;
-      const text = lost?.pastCeiling
-        ? `${what}, and their ${key ? '' : 'other '}Claude accounts are past the usage ceiling they set, so this turn stops here. Send a message to carry on: it starts once one has room under the ceiling, or once you ${key ? 'add the key again in Settings → Your account → Claude' : lost.fix}.`
-        : `${what}. To carry on, ${lost?.fix ?? 'link Claude again in Settings → Your account → Claude'}, then send a message.`;
-      this.emit(ticketId, 'note', { text });
-    }
+    if (out.authFailed) this.emit(ticketId, 'note', { text: stoppedWords(says) });
     // Killed from outside before it finished: the server resumes it once (#1364); a second kill in a row stops.
     if (out.kind === 'killed' && out.retry) this.waitForKillResume(ticketId, live, out.retry.retries, out.killed!);
     else this.turnFailed(ticketId, out, stderr, code, usage, codexReset, pick && 'resetAt' in pick ? pick : undefined);

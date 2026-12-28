@@ -92,8 +92,8 @@ export type WorkerView = {
   signed_in: boolean | null;
   /** The schemes its turns are lent to whose repo needs mise, when its worker said its turns have none (#2456): their turns run elsewhere. */
   no_mise: string[];
-  /** Each of its owner's linked Claude accounts there (#2061): signed in, not, or signed in to another organization than that account here; null while away or not known. */
-  accounts: { n: number; there: 'in' | 'out' | 'other' }[] | null;
+  /** Each of its owner's linked Claude accounts there (#2061): signed in, not, signed in to another organization than that account here, or its sign-in there expired (#3022); null while away or not known. */
+  accounts: { n: number; there: 'in' | 'out' | 'other' | 'expired' }[] | null;
   github: boolean | null;
   /** Why a sign-in could not be read there (#2338): the page says it in place of "checking"; null when both could be. */
   signin_why: string | null;
@@ -154,6 +154,8 @@ export interface WorkerJoinDeps {
   changed: () => void;
   /** Its owner's Claude accounts against the sign-ins it holds (MachinePools' own). */
   accountsThere?: AccountsThere;
+  /** The accounts whose sign-in there expired (MachinePools.expiredAt). */
+  expiredAt?: (machineId: number) => number[];
   /** The schemes its turns are lent to whose repo needs mise (src/machine-needs.ts). */
   noMise?: (m: Machine) => string[];
   /** HERE_MS, which a test turns down (CITADEL_WORKER_HERE_MS). */
@@ -291,7 +293,7 @@ export class WorkerJoin {
       claude_wanted: here && home && info?.claude && !sameClaude(home, info.claude) ? home : null,
       signed_in: here ? (info?.signedIn ?? null) : null,
       no_mise: here && info?.mise === false ? (this.d.noMise?.(machine) ?? []) : [],
-      accounts: here && info && typeof info.signedIn === 'boolean' && machine.owner_id !== null ? this.accountsOf(machine.owner_id, info) : null,
+      accounts: here && info && typeof info.signedIn === 'boolean' && machine.owner_id !== null ? this.accountsOf(id, machine.owner_id, info) : null,
       github: facts?.github ?? null,
       signin_why: here ? (facts?.signin_why ?? null) : null,
       disk_gb: facts?.disk_gb ?? null,
@@ -305,10 +307,11 @@ export class WorkerJoin {
     };
   }
 
-  private accountsOf(owner: number, info: WorkerInfo): WorkerView['accounts'] {
+  private accountsOf(machineId: number, owner: number, info: WorkerInfo): WorkerView['accounts'] {
     const slots = slotsOf(info);
     const there = this.d.accountsThere?.(owner, slots);
-    return there ? there.linked.map((n) => ({ n, there: there.usable.includes(n) ? 'in' : slots.some((s) => s.n === n) ? 'other' : 'out' })) : null;
+    const dead = this.d.expiredAt?.(machineId) ?? [];
+    return there ? there.linked.map((n) => ({ n, there: there.usable.includes(n) ? (dead.includes(n) ? 'expired' : 'in') : slots.some((s) => s.n === n) ? 'other' : 'out' })) : null;
   }
 
   /** The app's own side of a worker: its claude's version, the image's build files and the agent's code. */

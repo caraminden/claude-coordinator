@@ -84,9 +84,9 @@ export interface EndedTurn {
   codex?: true;
   gemini?: true;
   container?: string;
-  /** The connected computer it ran on; null or absent on this server. */
-  machine?: { id: number } | null;
   account?: number;
+  /** The connected computer it ran on, with that computer's own sign-in (#2061). */
+  machine?: { id: number; name: string } | null;
   retries?: Retries;
   resumes?: number;
   limitTries?: number;
@@ -202,16 +202,16 @@ export function outcome(end: TurnEnd): Outcome {
   }
   const startError = exit?.error ? `Could not start claude: ${exit.error}` : null;
   const reason = killed || resultError?.trim() || startError;
-  // Its account's sign-in on this server (a container's, the server's own login's) stopped working. Not a Codex turn's: its
-  // 401 is OpenAI's, and says nothing about the Claude sign-in. Nor account 1's on a connected computer, which has a sign-in
-  // of its own: this server's still works (#3020).
+  // Its account's sign-in where it ran (a container's, the server's own login's, a connected computer's own) stopped working.
+  // Not a Codex turn's: its 401 is OpenAI's, and says nothing about the Claude sign-in.
   const limit = !!reason && USAGE_LIMIT.test(reason);
   // An API key's account problem (its credit used up, a key revoked) is its key's: the key stops and the turn goes back to a plan (#2487).
   // Claude's own result words decide when it has them: a tool server's 401 on stderr must not sign the account out.
   const told = resultError?.trim() || end.stderr.join('\n');
-  const authFailed = !!turn?.person && !turn.codex && !turn.gemini && !(turn.machine && (turn.account ?? 1) === 1) && (isAuthFailure(told) || (turn.account === API_ACCOUNT && ACCOUNT_ERROR.test(told)));
-  // Another of its person's Claude accounts carries a limited or signed-out turn on, first of all.
-  const switchable = !!turn?.person && !turn.codex && !turn.gemini && turn.account !== undefined && (limit || authFailed);
+  const authFailed = !!turn?.person && !turn.codex && !turn.gemini && (isAuthFailure(told) || (turn.account === API_ACCOUNT && ACCOUNT_ERROR.test(told)));
+  // Another of its person's Claude accounts carries a limited or signed-out turn on, first of all; one signed out on a
+  // computer, the same account too, where it still works (#3022).
+  const switchable = !!turn?.person && !turn.codex && !turn.gemini && ((turn.account !== undefined && (limit || authFailed)) || (!!turn.machine && authFailed));
   if (switchable && end.account === undefined) return { kind: 'switch-account', followUps: [], reason, killed, authFailed, askAccount: true };
   const switches = r.switch ?? 0;
   const ready = switchable && end.account === 'ready' && !end.sheeted;

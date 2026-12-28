@@ -47,7 +47,8 @@ export function workerState(m) {
   if (w.full) return { tone: 'warn', word: 'Disk cap reached', why: `It uses ${w.disk_gb} of ${heldCaps(m)?.disk_gb} GB, so no new turn starts there. Old images, caches and closed minions' files clear by themselves; if it stays full, raise the limit or close minions you're done with.`, stopped: true };
   if (!w.image) return { tone: 'info', word: 'Connecting', why: 'It is connected and is checking its image.' };
   if (w.claude_wanted) return { tone: 'warn', word: 'Wrong Claude version', why: `Its Claude is ${w.claude} and this server's is ${w.claude_wanted}. ${w.image.state === 'own' ? "Its image is its owner's own: update it there." : 'It updates itself.'}` };
-  if (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in'))) return { tone: 'warn', word: 'Needs a Claude sign-in', why: 'No turn starts there until its owner signs in with one of their linked Claude accounts.' };
+  if (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in')))
+    return { tone: 'warn', word: 'Needs a Claude sign-in', why: w.accounts?.some((a) => a.there === 'expired') ? 'Its Claude sign-in there expired, so no turn starts there until its owner signs in again.' : 'No turn starts there until its owner signs in with one of their linked Claude accounts.' };
   if (w.test && w.test.done && !w.test.ok) return { tone: 'danger', word: 'Self-test failed', why: `No turn starts there until it passes. ${w.test.why ?? 'The checks below say what is wrong.'}`, stopped: true };
   if (w.signed_in === null && w.signin_why) return { tone: 'warn', word: "Can't read its sign-ins", why: `${w.signin_why.replace(/\.$/, '')}. It tries again in a few minutes.` };
   if (w.signed_in === null) return { tone: 'info', word: 'Connecting', why: 'It is checking its sign-ins.' };
@@ -155,9 +156,9 @@ function signIns(m, k) {
         a.there === 'in',
         `signin ${a.n}`,
         a.there === 'other' ? [`This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`] : ['Sign in with the account that ', yours(), ` lists as account ${a.n}.`],
-        a.there === 'other' ? 'other organization' : undefined,
+        a.there === 'other' ? 'other organization' : a.there === 'expired' ? 'sign-in expired' : undefined,
       ])
-    : [['Claude', one ? one.there === 'in' : w.signed_in, 'signin', [claudeNote]]];
+    : [['Claude', one ? one.there === 'in' : w.signed_in, 'signin', [claudeNote], one?.there === 'expired' ? 'sign-in expired' : undefined]];
   /** @type {SignStep[]} */
   const steps = [...claude, ['GitHub', w.github, 'signin-github', ['So turns can push and open pull requests as you.']]];
   /** @param {SignStep} step */

@@ -245,3 +245,58 @@ test("the agent reads its computer's pressure and free memory, and says null for
   delete files['/proc/pressure/memory'];
   assert.deepEqual(hostLoad(read), { cpu: null, mem: null, freeGb: 20 });
 });
+
+test('a sign-in that expired on one computer stops turns there on that account alone, until it is made again there (#3022)', () => {
+  const turn = { project_id: t.project.id };
+  const back: [number, number][] = [];
+  const deps: Partial<MachinePoolsDeps> = {
+    // Josh has accounts 1 and 2 linked here, both working.
+    accountsThere: (_p, slots) => ({ linked: [1, 2], usable: slots.map((s) => s.n).filter((k) => k < 3), ready: slots.length > 0 }),
+    unexpired: (m, k) => void back.push([m.id, k]),
+  };
+  const pools = t.build(deps);
+  t.s.info!.accounts = [
+    { n: 1, org: null, changed: T - 60 * MIN },
+    { n: 2, org: null, changed: T - 60 * MIN },
+  ];
+  pools.expire(t.m.id, 1, T - MIN);
+  assert.deepEqual(pools.accountsAt(t.m.id, t.josh.id), [2]);
+  assert.equal(pools.refuses(t.m.id, turn, t.josh.id), null, 'account 2 still runs there');
+  assert.deepEqual(pools.expiredAt(t.m.id + 1), [], 'and account 1 on every other computer');
+  pools.expire(t.m.id, 2, T - MIN);
+  const refused = { why: "Josh's Claude sign-in there expired: it needs signing in again" };
+  assert.deepEqual(pools.refuses(t.m.id, turn, t.josh.id), refused, 'a wait, never a never');
+  // Kept over a restart of this server, and while the computer is away or can't read its sign-ins.
+  const after = t.build(deps);
+  assert.deepEqual(after.refuses(t.m.id, turn, t.josh.id), refused);
+  const info = t.s.info!;
+  t.s.info = null;
+  after.sweepExpired();
+  assert.deepEqual(after.expiredAt(t.m.id), [1, 2]);
+  t.s.info = info;
+  // The failing turn's own write of the file is no new sign-in.
+  info.accounts![0].changed = T + 2000;
+  assert.deepEqual(after.expiredAt(t.m.id), [1, 2]);
+  const woken = t.s.changed;
+  info.accounts![0].changed = T + MIN;
+  after.sweepExpired();
+  assert.deepEqual([after.accountsAt(t.m.id, t.josh.id), after.refuses(t.m.id, turn, t.josh.id)], [[1], null]);
+  assert.deepEqual([back, t.s.changed], [[[t.m.id, 1]], woken + 1], 'what waited for it starts');
+  after.sweepExpired();
+  assert.equal(back.length, 1);
+  t.s.now = T + 10 * MIN;
+  after.expire(t.m.id, 1, T);
+  assert.deepEqual(after.expiredAt(t.m.id), [2], 'signed in again while an older turn was still failing: it works');
+  after.expire(t.m.id, 1, t.s.now);
+  assert.deepEqual(after.expiredAt(t.m.id), [1, 2]);
+  after.forget(t.m);
+  assert.deepEqual(
+    back.slice(1),
+    [
+      [t.m.id, 1],
+      [t.m.id, 2],
+    ],
+    'a removed computer takes its notices with it',
+  );
+  assert.deepEqual(t.build(deps).expiredAt(t.m.id), [], 'a new PC given its id starts clean');
+});

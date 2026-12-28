@@ -991,14 +991,28 @@ export class ClaudeLink {
       this.withAccounts(uid, (set) => {
         for (const a of set.accounts) if (a.n === n) a.expired = met.since ?? Date.now();
       });
+    const on = this.goesOn(uid);
+    const lost = this.accounts(uid)?.accounts.find((a) => a.n === n);
+    const command = this.signInCommand(uid, n);
+    if (lost) this.notices?.tell({ ...this.trouble(uid, lost), covered: !!on.next || on.pastCeiling, project: met.project });
+    return { ...on, fix: command ? `sign in again by running \`${command.line}\` in a terminal on ${hostname()}` : 'link it again in Settings → Your account → Claude' };
+  }
+
+  /** Account `n`'s own sign-in on a connected computer went bad (#3022): its person is told, and every account here stays as it is, the same one too. */
+  expireOn(uid: number, n: number, machine: { id: number; name: string }, project?: number | null): SignInLost {
+    const on = this.goesOn(uid);
+    const lost = this.accounts(uid)?.accounts.find((a) => a.n === n);
+    this.notices?.tell({ uid, n, machine, label: lost ? this.label(uid, lost) : `account ${n}`, computer: machine.name, command: null, covered: !!on.next || on.pastCeiling, project });
+    return { ...on, fix: `sign in again there, from its row on the Machines page` };
+  }
+
+  /** Where a turn of `uid`'s that lost its sign-in goes on, as things stand. */
+  private goesOn(uid: number): Omit<SignInLost, 'fix'> {
     const set = this.accounts(uid);
     const p = set && this.pick(uid, set);
     // Unlike limited(), one still at its limit will do: the turn waits out that limit there, with nothing for the person to do.
     const next = set && this.moveTo(uid, set, p);
-    const lost = set?.accounts.find((a) => a.n === n);
-    const command = this.signInCommand(uid, n);
-    if (lost) this.notices?.tell({ ...this.trouble(uid, lost), covered: !!next || p?.why === 'ceiling', project: met.project });
-    return { next: next && { n: next.n, label: this.label(uid, next) }, pastCeiling: p?.why === 'ceiling', fix: command ? `sign in again by running \`${command.line}\` in a terminal on ${hostname()}` : 'link it again in Settings → Your account → Claude' };
+    return { next: next && { n: next.n, label: this.label(uid, next) }, pastCeiling: p?.why === 'ceiling' };
   }
 
   /** An account in trouble, for its person's notice: which it is, where it signs in, and how. */

@@ -392,9 +392,9 @@ export class WorkerAgent {
       // A read that gave null says why (#2338), so the page never shows "checking" for a check that already failed.
       this.signInWhy = got.why;
       // The worker looks for itself every few minutes; a sign-in just made there shows at once.
-      // Each account's folder (machine-worker.mjs accountDir): a sign-in made or gone in any of them is read again.
-      const known = this.worker.signedIn.slots?.map((s) => s.n) ?? null;
-      if (got.slots && String(got.slots.map((s) => s.n)) !== String(known)) await this.worker.checkSignIn(got);
+      // Each account's folder (machine-worker.mjs accountDir): a sign-in made, made again (#3022) or gone in any of them is read again.
+      const said = (/** @type {typeof got.slots} */ slots) => String(slots?.map((s) => `${s.n}@${s.changed}`) ?? null);
+      if (got.slots && said(got.slots) !== said(this.worker.signedIn.slots)) await this.worker.checkSignIn(got);
     }
   }
 

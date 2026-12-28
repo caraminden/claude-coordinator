@@ -291,7 +291,7 @@ export async function dropMachine(app: App, machine: Machine) {
   app.ciLoad.forget(machine.id);
   app.ownerBusy?.forget(machine.id);
   app.machines.workers?.forget(machine.id);
-  app.runner.pools?.forget(machine.id);
+  app.runner.pools?.forget(machine);
   forgetMachine(machine.id); // its worker's answers and last sync, which a new PC given this id must not inherit
   app.machines.folderEdits?.clones.delete(machine.id);
   app.machines.disconnect(machine.id);

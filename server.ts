@@ -1088,10 +1088,15 @@ const workers = new WorkerJoin({
   claude: serverClaude,
   changed: machinesChanged,
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
+  expiredAt: (id) => runner.pools?.expiredAt(id) ?? [],
   now: Date.now,
 });
 machines.workers = workers;
-if (!BOOT_CHECK) every('worker rows', 1000, () => workers.tick());
+if (!BOOT_CHECK)
+  every('worker rows', 1000, () => {
+    runner.pools?.sweepExpired();
+    workers.tick();
+  });
 // A role's Set up and self-test (Build 7 M4).
 machines.roleSetups = new RoleSetups({
   store,
@@ -1138,6 +1143,7 @@ runner.pools = new MachinePools({
   hold: (id) => workers.hold(id),
   github: (id) => workers.github(id),
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
+  unexpired: (m, n) => m.owner_id !== null && claudeLink.notices?.clear({ uid: m.owner_id, n, machine: m }),
   claude: serverClaude,
   changed: () => runner.turnLine.pump(),
   now: Date.now,
@@ -1146,7 +1152,12 @@ runner.refuseTurn = (ticket, author, from, asker) => turnRefusal(store, ticket, 
 runner.placeFor = (person, warm, taskmaster, only, launch) => turnPlace(store, claudeLink, person, warm, taskmaster, only, launch);
 runner.accountFor = (person, warm) => claudeLink.accountFor(person, warm);
 runner.planUsage.claudeCeiling = (person, warm) => claudeLink.ceilingWait(person, warm);
-runner.onAuthFailure = (person, account, met) => claudeLink.expire(person, account, { since: met.since, project: store.getTicket(met.ticket)?.project_id });
+runner.onAuthFailure = (person, account = 1, { since, ticket, machine }) => {
+  const project = store.getTicket(ticket)?.project_id;
+  if (!machine) return claudeLink.expire(person, account, { since, project });
+  runner.pools?.expire(machine.id, account, since);
+  return claudeLink.expireOn(person, account, machine, project);
+};
 // Several Claude accounts per person (#779): which one turns run on, and moving on from one at its limit.
 runner.claudeAccounts = (person) => claudeLink.accountList(person);
 runner.onLimit = (person, account, until) => claudeLink.limitedView(person, account, until);

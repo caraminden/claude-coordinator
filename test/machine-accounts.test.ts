@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { syncTurns, workerInfo } from '../src/machine-turn.ts';
@@ -35,14 +35,16 @@ test('the worker says which accounts hold a sign-in there, and their organizatio
   put('.claude-2/.claude.json', JSON.stringify({ oauthAccount: { organizationUuid: 'org-two' } }));
   put('.claude-3/.credentials.json', '');
   put('.claude-3/.claude.json', JSON.stringify({ oauthAccount: { organizationUuid: 'org-three' } }));
+  const at = 1_798_000_000;
+  for (const d of ['.claude', '.claude-2']) utimesSync(join(home, d, '.credentials.json'), at, at);
   const slots = signedSlots(home);
   assert.deepEqual(slots, [
-    { n: 1, org: 'org-one' },
-    { n: 2, org: 'org-two' },
+    { n: 1, org: 'org-one', changed: at * 1000 },
+    { n: 2, org: 'org-two', changed: at * 1000 },
   ]);
   assert.doesNotMatch(JSON.stringify(slots), /secret|c@x/);
   put('.claude-2/.claude.json', '{"oauthAccount":{"organizationUuid":"not an id; rm -rf"}}');
-  assert.deepEqual(signedSlots(home)[1], { n: 2, org: null }, 'an organization that is not an id is not said');
+  assert.deepEqual(signedSlots(home)[1], { n: 2, org: null, changed: at * 1000 }, 'an organization that is not an id is not said');
 });
 
 test("a turn picked for account 2 runs from account 2's folder there; account 1, or none said, from Claude Code's default", () => {
@@ -147,7 +149,7 @@ test('a volume folder the agent cannot read from outside still shows its sign-in
     },
   });
   const got = await w.readSignIns();
-  assert.deepEqual(got, { slots: [{ n: 2, org: 'org-abc' }], github: true, why: null });
+  assert.deepEqual(got, { slots: [{ n: 2, org: 'org-abc', changed: null }], github: true, why: null });
   await w.checkSignIn();
   assert.equal(w.signedIn.now, true);
   assert.equal(w.signedIn.why, null);
@@ -165,7 +167,11 @@ test('a folder neither the agent nor podman can read says why, and a failed unsh
     token: 't',
     run: async (_c: string, args: string[]) => (args[0] === 'volume' ? { code: 0, out: `${there}\n`, err: '' } : { code: 1, out: '', err: 'no unshare' }),
   });
-  assert.deepEqual((await w.readSignIns()).slots, [{ n: 1, org: null }], 'unshare failing, the plain read still works');
+  assert.deepEqual(
+    (await w.readSignIns()).slots?.map((s) => s.n),
+    [1],
+    'unshare failing, the plain read still works',
+  );
   there = join(tmp.dir, `file-${++n}`);
   writeFileSync(there, 'x');
   assert.equal((await w.readSignIns()).slots, null, 'a path that exists but can\'t be listed, with unshare failing, is not "signed out"');
@@ -179,10 +185,10 @@ test('what the in-namespace read prints is parsed to slots, and a folder it coul
   assert.equal(parseSignIns(''), null);
   assert.equal(parseSignIns('ok\ncred 1\n'), null, 'a read cut short says nothing');
   assert.deepEqual(parseSignIns('ok\ndone\n'), { slots: [], github: false });
-  assert.deepEqual(parseSignIns('ok\ncred 1\ncred 3\norg 3 x_y-1\ndone\n'), {
+  assert.deepEqual(parseSignIns('ok\ncred 1\ncred 3\nat 3 1798000000\norg 3 x_y-1\ndone\n'), {
     slots: [
-      { n: 1, org: null },
-      { n: 3, org: 'x_y-1' },
+      { n: 1, org: null, changed: null },
+      { n: 3, org: 'x_y-1', changed: 1_798_000_000_000 },
     ],
     github: false,
   });
@@ -197,7 +203,8 @@ test('the in-namespace script, run for real, reports sign-ins and org ids and ne
   writeFileSync(join(home, '.config/gh/hosts.yml'), 'x');
   writeFileSync(join(home, '.claude-2', '.credentials.json'), 'SECRET-TOKEN');
   writeFileSync(join(home, '.claude-2', '.claude.json'), '{"oauthAccount":{"organizationUuid": "org-9"}}');
+  utimesSync(join(home, '.claude-2', '.credentials.json'), 1_798_000_000, 1_798_000_000);
   const out = execFileSync('sh', ['-c', SIGNIN_SH, 'sh', home], { encoding: 'utf8' });
   assert.doesNotMatch(out, /SECRET/);
-  assert.deepEqual(parseSignIns(out), { slots: [{ n: 2, org: 'org-9' }], github: true });
+  assert.deepEqual(parseSignIns(out), { slots: [{ n: 2, org: 'org-9', changed: 1_798_000_000_000 }], github: true });
 });

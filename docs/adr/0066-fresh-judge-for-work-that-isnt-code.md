@@ -12,12 +12,12 @@ gemini/codex (although we should use them as much as we can)". Where the line fa
   gets it. The judge sees the ask and the work, not the author's reasons. The rule, with which judge reads what:
   `kit/skills/critique/references/fresh-judge.md`. It reuses the critic and fresh-eyes; there is no new agent.
 - The server checks it from the minion's stored chat (`src/judge-gate.ts`), in every scheme, at three places: a reply that
-  links the work and ends the turn, a card that opens a choices page, and a minion's first plan card.
+  links the work and ends the turn, a card with takes to pick from (a choices page or pictured options), and a plan card.
 - Any verdict lets the work through; what is still open is shown with it. A judge that couldn't run lets it through with a
   line in the chat. A reply is sent back once at most, then goes out with that line.
 - Codex or Gemini is an extra reader when it is ready, never the only one, except on a turn that itself runs on Codex or
   Gemini: those have no Grunts, so there the outside review is the judge.
-- A scheme switches it off with the critique skill.
+- Switching a scheme's critique skill off switches this off too, since that skill holds the rule.
 
 ## The line
 
@@ -29,13 +29,16 @@ minion, a file it already linked in an earlier turn, a plan's revisions, screens
 pictures, a document in the diff that the change's reviewer read, and a Taskmaster's own chat. Work handed over before this
 shipped is left as it is.
 
-A judge is matched to a file by the file's name in its brief. A plan has no file on its card, so any judge the minion ran
-counts for its first plan.
+A judge is matched to a file by the file's name in its brief. A plan has no file on its card, so a judge
+whose brief says "plan" counts, and after an approved plan the next one needs its own. A card's pictures may be judged as a
+sheet or a folder, so any judge the minion ran counts for them. So does any outside review on a Codex or Gemini turn, whose
+brief isn't in the chat's record. Files are documents (.md, .html, .pdf, .docx, .pptx) and an art, design or ideation
+minion's media; data files are not asked about.
 
 ## Numbers
 
 Replayed on the same 14 days, the reply check sends back 24 replies. All 24 link a report no judge had read. There were 31
-choices-page cards and 3 plan cards.
+choices-page cards, 9 cards with pictured options and 3 minions' first plans.
 
 Three real, unjudged pieces, judged for this:
 
@@ -45,7 +48,7 @@ Three real, unjudged pieces, judged for this:
 | A choices page | fresh-eyes (Opus) | $0.76 | 1.6 |
 | A plan | fresh-eyes (Opus) | $0.40 | 1.0 |
 
-At those prices two weeks cost about $30, 0.7 % of the $4,364 all turns cost. The author's own time to fix findings comes on
+At those prices two weeks cost about $30 to $40, under 1 % of the $4,364 all turns cost. The author's own time to fix findings comes on
 top and wasn't measured.
 
 ## What would reverse it

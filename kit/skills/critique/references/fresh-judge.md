@@ -5,7 +5,7 @@ work, never your reasoning. (Cara, 2026-12-27: "we should use new agents with di
 work", "not just for code, for all kinds of work".) Code has its own: `citadel:self-review`.
 
 Citadel checks it from your chat's record when you link a document in a reply that ends your turn, post a choices
-page on a card, or post a plan card, and sends you back when no judge has read the work.
+page or pictured options on a card, or post a plan card, and sends you back when no judge has read the work.
 
 ## Which judge
 
@@ -31,7 +31,8 @@ extra (the skill's section 7 has the command). It never replaces the judge, and 
 
 1. **Brief it** in the foreground: the Grunt line, the work's absolute path (Citadel matches the judge to the work by
    its file name), the person's words pasted whole with their times, the sources. Leave out why you made it this way
-   and what you think of it: a judge told the reasons tends to agree with them. A plan goes in a file first.
+   and what you think of it: a judge told the reasons tends to agree with them. A plan goes in a file first,
+   named `plan-<what>.md`.
 2. **Fix what is right,** and say in one line why a finding is wrong when it is. A person's pick or standing decision
    stands over any judge.
 3. **One more round** only when a fix changed what the work says or offers. Two rounds are the most, unless the

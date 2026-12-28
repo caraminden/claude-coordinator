@@ -13,7 +13,7 @@ import { offSkills } from './skills.ts';
 
 type Row = { type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
 /** One judge a minion ran: what it was, its brief, and whether it reported, is still going, or couldn't run (`why`). */
-export type JudgeRun = { agent: string; brief: string; end: 'back' | 'running' | 'failed'; why?: string };
+export type JudgeRun = { agent: string; brief: string; end: 'back' | 'running' | 'failed'; why?: string /** The event that started it. */; at: number };
 
 type Minion = Pick<Ticket, 'id' | 'project_id' | 'kind' | 'cwd' | 'created_at' | 'model' | 'last_model'>;
 
@@ -33,14 +33,13 @@ const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 160);
 
 /** The judges this minion ran, oldest first, from its stored chat. A Codex or Gemini turn has no Grunts: its outside review command is its judge. */
 export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'last_model'>): JudgeRun[] {
-  const model = ticket.last_model ?? ticket.model;
-  const outside = isCodexModel(model) || GEMINI_MODELS.some(([id]) => model?.startsWith(id));
+  const outside = outsider(ticket) !== null;
   const runs = new Map<string, JudgeRun>();
   const background = new Set<string>();
   const first = store.db.prepare(`SELECT id FROM events WHERE ticket_id = ? AND kind = 'claude' AND (data LIKE '%"subagent_type"%'${outside ? " OR data LIKE '%-review%'" : ''}) ORDER BY id LIMIT 1`).get(ticket.id) as { id: number } | undefined;
   if (!first) return [];
-  const rows = store.db.prepare("SELECT data FROM events WHERE ticket_id = ? AND id >= ? AND kind = 'claude' ORDER BY id").iterate(ticket.id, first.id) as Iterable<{ data: string }>;
-  for (const { data } of rows) {
+  const rows = store.db.prepare("SELECT id, data FROM events WHERE ticket_id = ? AND id >= ? AND kind = 'claude' ORDER BY id").iterate(ticket.id, first.id) as Iterable<{ id: number; data: string }>;
+  for (const { id, data } of rows) {
     const e = JSON.parse(data) as Row;
     const own = e.parent_tool_use_id ? runs.get(e.parent_tool_use_id) : undefined;
     // A background judge has reported when its latest message is words with no call beside them.
@@ -59,8 +58,8 @@ export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'l
         const input = (b.input ?? {}) as { subagent_type?: unknown; prompt?: unknown; command?: unknown };
         const agent = JUDGE.exec(String(input.subagent_type ?? ''))?.[1];
         const command = String(input.command ?? '');
-        if (agent && (b.name === 'Agent' || b.name === 'Task')) runs.set(b.id, { agent, brief: String(input.prompt ?? ''), end: 'running' });
-        else if (outside && /\bcitadel-(?:codex|gemini)-review\b/.test(command) && !/--(?:check|help)\b/.test(command)) runs.set(b.id, { agent: 'outside', brief: command, end: 'running' });
+        if (agent && (b.name === 'Agent' || b.name === 'Task')) runs.set(b.id, { agent, brief: String(input.prompt ?? ''), end: 'running', at: id });
+        else if (outside && /\bcitadel-(?:codex|gemini)-review\b/.test(command) && !/--(?:check|help)\b/.test(command)) runs.set(b.id, { agent: 'outside', brief: command, end: 'running', at: id });
       } else if (b.type === 'tool_result' && b.tool_use_id) {
         const run = runs.get(b.tool_use_id);
         if (!run) continue;
@@ -97,24 +96,51 @@ function wordsJudge(store: Store, ticket: Minion): string {
   return eyes && !eyes.enabled ? 'citadel:critic' : 'citadel:fresh-eyes';
 }
 
+/** A Codex or Gemini turn has no Grunts: its outside review is its judge. */
+const outsider = (ticket: Pick<Minion, 'model' | 'last_model'>): string | null => {
+  const model = ticket.last_model ?? ticket.model;
+  return isCodexModel(model) ? 'citadel-codex-review' : GEMINI_MODELS.some(([id]) => model?.startsWith(id)) ? 'citadel-gemini-review' : null;
+};
+
+/** What to run, with `gives` for the work the brief names. */
+function run(store: Store, ticket: Minion, first: string, gives: string): string {
+  const own = outsider(ticket);
+  const brief = `gives ${gives} and the person's own words, not your reasons`;
+  if (own) return `${first} Run \`${own} < <brief file>\` with a brief that ${brief}.`;
+  return `${first} Start a ${wordsJudge(store, ticket)} Grunt in the foreground whose brief ${brief}; a scheme critic marked \`creative:\` that covers it runs too, and Codex or Gemini as an extra when its review's --check prints ready.`;
+}
+
 const named = (runs: JudgeRun[], path: string) => runs.filter((r) => r.agent === 'outside' || r.brief.includes(basename(path)));
 
 /** A choices page about to go on a card. One already on a card in this chat was handed over before. */
 export function pageCheck(store: Store, ticket: Minion, path: string): Judged {
   if (off(store, ticket) || store.eventsOfKinds(ticket.id, ['question']).some((e) => JSON.parse(e.data).doc?.path === path)) return {};
-  return settle(named(judgeRuns(store, ticket), path), basename(path), `Start a ${wordsJudge(store, ticket)} Grunt in the foreground whose brief gives ${path} and the person's own words, not your reasons; a scheme critic marked \`creative:\` that covers it runs too.`);
+  return settle(named(judgeRuns(store, ticket), path), basename(path), run(store, ticket, "Have it read against the person's own words.", path));
 }
 
 /** A propose_plan card's own fields: a memory, machine or instructions edit is kept as a plan too, with a field of its own. */
 const PLAN_KEYS = new Set(['id', 'summary', 'plan', 'to', 'status', 'by', 'at']);
 
-/** A plan about to go on a card: the minion's first one. A revision answers the person's notes on a plan already read. */
+/** A plan about to go on a card: the first one, or a new one after an approved plan. A revision answers a person's notes on a plan already read. */
 export function planCheck(store: Store, ticket: Minion): Judged {
-  if (off(store, ticket) || store.eventsOfKinds(ticket.id, ['plan']).some((e) => Object.keys(JSON.parse(e.data)).every((k) => PLAN_KEYS.has(k)))) return {};
+  if (off(store, ticket)) return {};
+  const before = store
+    .eventsOfKinds(ticket.id, ['plan'])
+    .map((e) => ({ id: e.id, card: JSON.parse(e.data) as { status?: string } }))
+    .filter((p) => Object.keys(p.card).every((k) => PLAN_KEYS.has(k)))
+    .at(-1);
+  if (before && before.card.status !== 'approved') return {};
+  const read = judgeRuns(store, ticket).filter((r) => r.at > (before?.id ?? 0) && (r.agent === 'outside' || (r.agent !== 'reviewer' && /plan/i.test(r.brief))));
+  return settle(read, 'this plan', run(store, ticket, "Save the plan to a file named plan-<what>.md, then have it read against the person's own words.", 'its path'));
+}
+
+/** Pictured options about to go on a question card: takes to pick from. A sheet or folder can stand for them, so any judge of the minion's counts. */
+export function picturesCheck(store: Store, ticket: Minion): Judged {
+  if (off(store, ticket)) return {};
   return settle(
     judgeRuns(store, ticket).filter((r) => r.agent !== 'reviewer'),
-    'this plan',
-    `Save the plan to a file and start a ${wordsJudge(store, ticket)} Grunt in the foreground whose brief gives its path and the person's own words, not your reasons.`,
+    "this card's pictures",
+    run(store, ticket, "Have them read against the person's own words.", "the pictures' paths"),
   );
 }
 
@@ -124,7 +150,7 @@ async function deliverables(store: Store, ticket: Minion, files: string[], since
   const before = store.db.prepare('SELECT 1 FROM artifacts WHERE ticket_id = ? AND path IN (?, ?) AND created_at < ?');
   const kept = files.filter((f) => {
     const ext = extname(f).toLowerCase();
-    if (!(['.md', '.html', '.pdf'].includes(ext) || (MEDIA.test(ext) && MAKERS.has(type)))) return false;
+    if (!(['.md', '.html', '.pdf', '.docx', '.pptx'].includes(ext) || (MEDIA.test(ext) && MAKERS.has(type)))) return false;
     // A handoff is a brief for a minion (citadel:briefing), not work a person relies on.
     return !f.includes('/handoffs/') && !before.get(ticket.id, f, relative(ticket.cwd, f), since);
   });
@@ -156,7 +182,9 @@ export async function replyCheck(store: Store, ticket: Minion, files: string[], 
   const names = paths.map((p) => basename(p)).join(', ');
   const waiting = refused.find((x) => judges(x.f).some((r) => r.end === 'running'));
   if (waiting) return { refusal: waiting.v.refusal, files: names };
-  const how = `Start a fresh Grunt in the foreground whose brief gives ${paths.join(', ')} and the ask in the person's own words, not your reasons: for a report, citadel:critic with the kit's rubrics/grounded-claims.md and the sources; for a design, mock, plan or piece, ${wordsJudge(store, ticket)}, and the scheme's \`creative:\` critic when it has one.`;
+  const how = outsider(ticket)
+    ? run(store, ticket, 'Have it read first.', paths.join(', '))
+    : `Start a fresh Grunt in the foreground whose brief gives ${paths.join(', ')} and the ask in the person's own words, not your reasons: for a report, citadel:critic with the kit's rubrics/grounded-claims.md and the sources; for a design, mock, plan or piece, ${wordsJudge(store, ticket)}, and the scheme's \`creative:\` critic when it has one. Codex or Gemini reads it too when its review's --check prints ready.`;
   return { ...settle([], names, how), files: names };
 }
 

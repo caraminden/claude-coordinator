@@ -7,7 +7,7 @@ import { handoffSetWarning } from './brief-lint.ts';
 import { cleanStart, resolveAfters, type CardStart } from './card-starts.ts';
 import type { Ticket } from './db.ts';
 import { HttpError, oneOf, str, type App, type TicketView } from './http.ts';
-import { judgedFirst, pageCheck } from './judge-gate.ts';
+import { judgedFirst, pageCheck, picturesCheck } from './judge-gate.ts';
 import { resolveTicketFile, ticketRoots } from './routes/files.ts';
 import { secretName, type SecretScope } from './secrets.ts';
 import { pageLacksWhyNot, whyNotProblem } from './why-not.ts';
@@ -134,6 +134,7 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
     }
   }
   resolveAfters(questions);
+  if (questions.some((q) => q.options.some((o) => o.image))) judgedFirst(app, ticket, picturesCheck(app.store, ticket));
   return questions;
 }
 

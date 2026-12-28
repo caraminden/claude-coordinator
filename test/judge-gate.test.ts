@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store, type Ticket } from '../src/db.ts';
-import { pageCheck, planCheck, replyCheck } from '../src/judge-gate.ts';
+import { pageCheck, picturesCheck, planCheck, replyCheck } from '../src/judge-gate.ts';
 import { check } from '../src/link-check.ts';
 import { addJudge, addReview } from './helpers.ts';
 
@@ -107,6 +107,21 @@ test('a choices page needs a judge that named it, once; a first plan needs any j
   assert.deepEqual(planCheck(store, t), {});
   addJudge(store, t.id, `The work: ${page}`);
   assert.deepEqual(pageCheck(store, t, page), {});
+  // After an approved plan, the next one is new work: a judge that read the first doesn't count.
+  const p = minion();
+  addJudge(store, p.id, 'The work: plan-one.md');
+  assert.deepEqual(planCheck(store, p), {});
+  store.addEvent(p.id, 'plan', { id: 'd', summary: 's', plan: 'p', status: 'approved' });
+  assert.ok(planCheck(store, p).refusal);
+  addJudge(store, p.id, `The work: ${page}`);
+  assert.ok(planCheck(store, p).refusal, 'a judge of something else');
+  addJudge(store, p.id, 'The work: plan-two.md');
+  assert.deepEqual(planCheck(store, p), {});
+  // Pictured options are takes too.
+  const q = minion();
+  assert.match(picturesCheck(store, q).refusal ?? '', /this card's pictures.*citadel:fresh-eyes/);
+  addJudge(store, q.id, 'The work: takes/');
+  assert.deepEqual(picturesCheck(store, q), {});
   const again = minion();
   store.addEvent(again.id, 'question', { id: 'c', questions: [], doc: { path: page, title: 'T' } });
   assert.deepEqual(pageCheck(store, again, page), {});
@@ -120,7 +135,9 @@ test('a Codex turn, which has no Grunts, passes on its outside review command', 
     store.addEvent(t.id, 'claude', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
   };
   run('citadel-codex-review --check', 'ready');
-  assert.ok(planCheck(store, t).refusal);
+  const asked = planCheck(store, t).refusal ?? '';
+  assert.match(asked, /Run `citadel-codex-review < <brief file>`/);
+  assert.doesNotMatch(asked, /Grunt/, 'a Codex turn has none');
   run('citadel-codex-review < brief.md', 'No findings');
   assert.deepEqual(planCheck(store, t), {});
 });
@@ -145,6 +162,13 @@ test('the reply check sends the reply back once with what to run, then lets it g
     assert.match((await check(input, cfg))?.reason ?? '', /No fresh judge has read it\./);
     assert.equal(await check(input, cfg), null);
     assert.deepEqual(asked, [
+      { files: [report], state: 'complete', last: false },
+      { files: [report], state: 'complete', last: true },
+    ]);
+    // Answering KEEP hands over the first reply, so its files are asked about again.
+    assert.ok(await check({ ...input, prompt_id: 'k' }, cfg));
+    assert.equal(await check({ last_assistant_message: '**KEEP**', prompt_id: 'k' }, cfg), null);
+    assert.deepEqual(asked.splice(2), [
       { files: [report], state: 'complete', last: false },
       { files: [report], state: 'complete', last: true },
     ]);

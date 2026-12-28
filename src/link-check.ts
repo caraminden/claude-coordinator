@@ -12,6 +12,7 @@
 //
 // Run as a hook: node link-check.ts '<config json>' < Stop hook input; prints a "block" decision or nothing.
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { choicesPage, fileType, findByName, linkedPaths, resolveFile } from './artifacts.ts';
@@ -229,12 +230,17 @@ async function judgeRefusal(reply: string, status: { state?: unknown } | null, l
   const { COORDINATOR_API: api, COORDINATOR_TOKEN: token, COORDINATOR_TICKET: ticket } = process.env;
   if (!cfg.judge || !api || !token || !ticket) return null;
   const files = (await Promise.all([...linkedPaths([reply.replace(CODE, '')], cfg.cwd)].map((abs) => resolveFile(abs, cfg.cwd, cfg.roots)))).flatMap((f) => (f ? [f.abs] : []));
-  if (!files.length) return null;
+  let asked: object = { files: [...new Set(files)], ...(status && 'state' in status ? { state: status.state } : {}) };
+  // A bare KEEP hands over the first reply, whose files were kept beside the marker.
+  const kept = cfg.nudged && `${cfg.nudged}-files`;
+  if (last && kept && reply.replace(/[^a-z]/gi, '').toUpperCase() === KEEP) asked = JSON.parse(readMarker(kept) || '{"files":[]}');
+  else if (!files.length) return null;
   try {
+    if (!last && kept) await writeFile(kept, JSON.stringify(asked));
     const r = await fetch(`${api}/api/tickets/${ticket}/judge-check`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ files: [...new Set(files)], ...(status && 'state' in status ? { state: status.state } : {}), last }),
+      body: JSON.stringify({ ...asked, last }),
       signal: AbortSignal.timeout(5000),
     });
     return r.ok ? (((await r.json()) as { refusal?: string | null }).refusal ?? null) : null;

@@ -317,7 +317,7 @@ export class WorkerJoin {
       github: facts?.github ?? null,
       signin_why: here ? (facts?.signin_why ?? null) : null,
       signs: facts?.signs ?? null,
-      signin: this.signIns.view(id),
+      signin: this.d.lends(machine) ? this.signIns.view(id) : null,
       disk_gb: facts?.disk_gb ?? null,
       disk_parts: facts?.disk_parts ?? null,
       full: facts?.full ?? false,
@@ -406,7 +406,7 @@ export class WorkerJoin {
     this.heardTest(machine.id, body.test);
     this.signIns.heard(machine.id, body.signin);
     const on = this.d.lends(machine);
-    if (!on) this.signIns.forget(machine.id); // turned off or paused midway: the page no longer shows it, so it ends there
+    if (!on) this.signIns.forget(machine.id); // turned off or paused midway
     const test = this.tests.get(machine.id);
     return { ...(await this.wanted()), on, test: test ? test.id : null, signin: this.signIns.ask(machine.id), ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id), builds: Object.values(shippedImages()) };
   }

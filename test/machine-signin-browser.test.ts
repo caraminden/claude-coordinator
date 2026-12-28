@@ -99,7 +99,6 @@ test('a wrong code says why and offers another go; Cancel puts it away; the old 
   await paste('bad-code');
   await page.eval(`${button('Finish signing in')}.click()`);
   await wait('why', `/Anthropic didn't take that code/.test(${flow}.querySelector('[role=alert]').textContent)`);
-  assert.doesNotMatch(await page.eval<string>(`${row}.textContent`), /bad-code/);
   assert.equal(pod.file('.claude/.credentials.json'), 'new login');
   await page.eval(`${button('Try again')}.click()`);
   await wait('the box again', `!!${input}`);

@@ -807,7 +807,7 @@ export function questionCard(ticketId, card, opts = {}) {
   const lock = (on) => {
     answered = on;
     el.classList.toggle('answered', on);
-    for (const input of /** @type {NodeListOf<HTMLButtonElement | HTMLInputElement>} */ (el.querySelectorAll('.opt:not(.pic), .other'))) input.disabled = on;
+    for (const input of /** @type {NodeListOf<HTMLButtonElement | HTMLTextAreaElement>} */ (el.querySelectorAll('.opt:not(.pic), .other'))) input.disabled = on;
     sendBtn.hidden = on;
     attach.hidden = on || !!card.job;
     if (pictures) refreshViewerBar();
@@ -857,7 +857,7 @@ export function questionCard(ticketId, card, opts = {}) {
         lock(false);
         for (const [i, p] of picks.entries()) {
           p.other = '';
-          for (const input of /** @type {NodeListOf<HTMLInputElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';
+          for (const input of /** @type {NodeListOf<HTMLTextAreaElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';
         }
         atts.remove([...atts.items]);
         status.textContent = '';
@@ -873,7 +873,8 @@ export function questionCard(ticketId, card, opts = {}) {
   /** @param {Q} q @param {number} i */
   const drawQ = (q, i) => {
     // Sent along with the pick, or alone (Cara, 2026-11-14: "Cards should always pass along the text in addition to the selection").
-    const other = h('input', { type: 'text', class: 'other', placeholder: 'Type your own answer or expand on the selection', maxlength: 2000, value: picks[i].other });
+    // A textarea, as Chrome on Android puts its password/card/address bar over any one-line field (#3029).
+    const other = h('textarea', { class: 'other', rows: 1, enterkeyhint: 'send', placeholder: 'Type your own answer or expand on the selection', maxlength: 2000 }, picks[i].other);
     other.addEventListener('input', () => {
       picks[i].other = other.value;
       refresh();
@@ -1052,7 +1053,7 @@ export function questionCard(ticketId, card, opts = {}) {
       }
       answers.forEach((a, i) => {
         picks[i].selected = new Set(a.selected);
-        const other = /** @type {HTMLInputElement} */ (el.querySelector(`[data-q="${i}"] .other`));
+        const other = /** @type {HTMLTextAreaElement} */ (el.querySelector(`[data-q="${i}"] .other`));
         other.value = a.other ?? '';
         other.hidden = !a.other;
         other.disabled = true;
@@ -1070,8 +1071,8 @@ export function questionCard(ticketId, card, opts = {}) {
       cardPicks.delete(card.id);
       cardPictures.delete(card.id);
       el.classList.add('answered');
-      for (const input of /** @type {NodeListOf<HTMLButtonElement | HTMLInputElement>} */ (el.querySelectorAll('.opt:not(.pic), .other'))) input.disabled = true;
-      for (const other of /** @type {NodeListOf<HTMLInputElement>} */ (el.querySelectorAll('.other'))) other.hidden = true;
+      for (const input of /** @type {NodeListOf<HTMLButtonElement | HTMLTextAreaElement>} */ (el.querySelectorAll('.opt:not(.pic), .other'))) input.disabled = true;
+      for (const other of /** @type {NodeListOf<HTMLTextAreaElement>} */ (el.querySelectorAll('.other'))) other.hidden = true;
       sendBtn.hidden = true;
       dismiss.hidden = true;
       attach.hidden = true;

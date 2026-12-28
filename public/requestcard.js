@@ -147,14 +147,17 @@ export function requestCard(ticketId, card, projectId) {
     const bar = open && p ? h('div', { class: 'rq-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': p.of ?? 1, 'aria-valuenow': p.done ?? 0 }, h('i')) : null;
     // A bar with no counts runs the whole way, as a busy line; the CSP refuses style="", so the width goes through the CSSOM.
     bar?.querySelector('i')?.style.setProperty('width', `${p?.of ? Math.min(100, Math.round(((p.done ?? 0) / p.of) * 100)) : 100}%`);
-    const reason = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: 200, placeholder: 'Why not? The minion reads this', 'aria-label': "Why you can't do it" }));
+    const reason = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: 1, enterkeyhint: 'send', maxlength: 200, placeholder: 'Why not? The minion reads this', 'aria-label': "Why you can't do it" }));
     const sendNo = () => {
       const why = reason.value.trim();
       if (!why) return reason.focus();
       act('decline', { status: 'declined', note: why, progress: null }, async () => ({ reason: why }), `decline ${c.appTitle}'s request`);
     };
     reason.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') sendNo();
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        sendNo();
+      }
       if (e.key === 'Escape') {
         declining = false;
         draw(c);

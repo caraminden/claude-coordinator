@@ -104,3 +104,41 @@ test('a wide window keeps the composer', { skip }, async () => {
   await keyboard(page, true, 1280);
   assert.equal(await shown(page), true);
 });
+
+// Chrome on Android puts its password/card/address bar over a one-line field, never over a textarea (#3029).
+test("a question card's typed answer is a textarea: one line, grows as it wraps, sends on Enter", { skip }, async () => {
+  const page = await open(390);
+  // The load cover holds the page still until it goes.
+  await waitFor(page, 'the load cover gone', '!document.querySelector("#splash")');
+  await page.eval(`(async () => {
+    const { questionCard } = await import('/c/cards.js');
+    document.getElementById('log').append(questionCard(1, { id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] }));
+  })()`);
+  const box = `document.querySelector('#log textarea.other')`;
+  const height = () => page.eval<number>(`${box}.getBoundingClientRect().height`);
+  const oneLine = await height();
+  assert.ok(oneLine < 48, `starts one line tall, not ${oneLine}`);
+  await focus(page, '#log textarea.other');
+  await page.eval(`new MutationObserver(() => (window.locked ||= ${box}.disabled)).observe(${box}, { attributes: true })`);
+  await page.send('Input.insertText', { text: 'a long answer that has to wrap '.repeat(4) });
+  assert.ok((await height()) > oneLine, 'grows');
+  for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
+  // Sending locks the card while the request runs.
+  await waitFor(page, 'the answer sent', 'window.locked');
+  assert.ok(!(await page.eval<string>(`${box}.value`)).includes('\n'), 'Enter adds no line');
+});
+
+test("the card's Send row stays on the keyboard when the card runs on below it", { skip }, async () => {
+  const page = await open(390);
+  // The load cover holds the page still until it goes.
+  await waitFor(page, 'the load cover gone', '!document.querySelector("#splash")');
+  await page.eval(`(async () => {
+    const { questionCard } = await import('/c/cards.js');
+    const q = (question) => ({ question, options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] });
+    document.getElementById('log').append(questionCard(1, { id: 'q1', questions: [q('One?'), q('Two?'), q('Three?')] }));
+  })()`);
+  await focus(page, '#log textarea.other');
+  await keyboard(page, true);
+  const bottom = `document.querySelector('#log .qcard textarea.other').closest('.qcard').querySelector(':scope > .row').getBoundingClientRect().bottom`;
+  await waitFor(page, 'the row on the keyboard', `Math.abs(${bottom} - innerHeight) < 12`);
+});

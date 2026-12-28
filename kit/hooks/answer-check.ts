@@ -47,10 +47,11 @@ const ACTIONS = ['ask_question', 'ask_steps', 'message_coordinator', 'message_ta
 const isAction = (name: string) => /(^|__)propose_/.test(name) || ACTIONS.some((a) => name === a || name.endsWith(`__${a}`));
 
 /** What one turn did, read from its transcript. */
-export type Turn = { toolCalls: string[]; finalText: string; steered: boolean; cardText?: string; commands?: string[]; prompt?: string; titled?: boolean; requested?: boolean };
+export type Turn = { toolCalls: string[]; finalText: string; steered: boolean; cardText?: string; commands?: string[]; prompt?: string; titled?: boolean; requested?: boolean; handedOff?: boolean };
 // `cardText`: the question and option description text of the turn's ask_question calls, where a command can sit too.
 // `commands` and `prompt`: the turn's Bash commands and its prompt's text, for the live-claim check's reads.
 // `titled`: the turn called set_thread_status with a title, for the title check.
+// `handedOff`: a hand_off_land or close_self call went through (its result is no error), for the status line check.
 // `steered` covers every turn cut short rather than ended: a steer, a stop, a usage-limit or API error.
 
 const isNotification = (text: string) => /^\s*<task-notification>/.test(text);
@@ -81,12 +82,14 @@ export function readTurn(transcript: string, promptId?: string): Turn {
   if (start >= 0) turn.prompt = textOf(entries[start]?.message?.content);
   let waiting = 0;
   const requestCalls = new Set<string>();
+  const leaveCalls = new Set<string>();
   for (const e of entries.slice(Math.max(start, 0) + 1)) {
     if (e?.isSidechain) continue;
     // A contraption_request whose answer says Citadel posted its request card (#2551): a listing, a cancel or an app's instant answer posts none.
     if (e?.type === 'user' && Array.isArray(e.message?.content)) {
       for (const b of e.message.content) {
         if (b?.type === 'tool_result' && requestCalls.has(String(b.tool_use_id)) && /posted a request card/.test(typeof b.content === 'string' ? b.content : textOf(b.content))) turn.requested = true;
+        if (b?.type === 'tool_result' && !b.is_error && leaveCalls.has(String(b.tool_use_id))) turn.handedOff = true;
       }
     }
     if (e?.type === 'assistant') {
@@ -99,6 +102,7 @@ export function readTurn(transcript: string, promptId?: string): Turn {
         if (b?.type === 'tool_use') {
           turn.toolCalls.push(String(b.name ?? ''));
           if (/(^|__)contraption_request$/.test(String(b.name ?? ''))) requestCalls.add(String(b.id));
+          if (/(^|__)(hand_off_land|close_self)$/.test(String(b.name ?? ''))) leaveCalls.add(String(b.id));
           if (b.name === 'Bash' && typeof b.input?.command === 'string') (turn.commands ??= []).push(b.input.command);
           if (/(^|__)set_thread_status$/.test(String(b.name ?? '')) && typeof b.input?.title === 'string' && b.input.title.trim()) turn.titled = true;
           if (/(^|__)ask_question$/.test(String(b.name ?? ''))) {
@@ -321,8 +325,8 @@ export function statusLineCheck(turn: Turn): string[] {
   const text = turn.finalText.trimEnd();
   // No closing text at all is the thin-message check's to count, not a missing line's.
   if (turn.steered || !text) return [];
-  // The turn after hand_off_land or close_self ends on a short reply the server follows up itself, and a bare KEEP has no state to give.
-  if (isBareReply(text) || /(?:^|__)(?:hand_off_land|close_self)$/.test(turn.toolCalls[turn.toolCalls.length - 1] ?? '')) return [];
+  // A turn that handed off or closed ends on a short reply the server follows up itself, and a bare KEEP has no state to give.
+  if (isBareReply(text) || turn.handedOff) return [];
   const m = STATUS_TRAILER.exec(text);
   if (!m) return [`no status line · "…${text.replace(/\s+/g, ' ').slice(-80)}"`];
   try {

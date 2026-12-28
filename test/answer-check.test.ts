@@ -416,7 +416,7 @@ test('the minion checks run for minions only, and only count', () => {
   assert.deepEqual(answerHook(input, { ...env, COORDINATOR_ROLE: 'coordinator' }), [], 'a Taskmaster has no status line, title or ship of its own');
 });
 
-test('exempt shapes: KEEP, a bare full stop, a hand_off_land or close_self last call and a fresh_session handoff log nothing; real misses still hit', () => {
+test('exempt shapes: KEEP, a bare full stop, a successful hand_off_land or close_self and a fresh_session handoff log nothing; real misses still hit', () => {
   const t = (names: string[], final: string) => readTurn(jsonl(prompt('go'), calls(names), say(final)), 'p1');
   for (const final of ['KEEP', 'keep.', '.']) {
     const turn = t(FIVE, final);
@@ -431,7 +431,21 @@ test('exempt shapes: KEEP, a bare full stop, a hand_off_land or close_self last 
   assert.equal(answerCheck(t(FIVE, ':')).length, 1);
   assert.equal(answerCheck(t(FIVE, 'Now the tests.')).length, 1);
   assert.equal(statusLineCheck(t(['Bash', 'Edit'], 'Shipped it.')).length, 1);
-  assert.equal(statusLineCheck(t(['mcp__thread__hand_off_land', 'Bash'], 'Shipped it.')).length, 1, 'only the last call counts');
+});
+
+test('status line check: a hand-off or close that went through excuses the line whatever the turn called after; a refused one does not (#3013)', () => {
+  const after = ['mcp__thread__plan', 'mcp__thread__set_thread_status', 'mcp__thread__set_properties', 'Bash'];
+  const refused = (name: string) => [
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'r1', name, input: {} }] } },
+    { type: 'user', promptId: 'p1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r1', is_error: true, content: 'Error: Not shipped' }] } },
+  ];
+  const check = (...entries: unknown[]) => statusLineCheck(readTurn(jsonl(prompt('go'), ...entries, say('Handed off.')), 'p1'));
+  for (const name of ['mcp__thread__hand_off_land', 'mcp__thread__close_self']) {
+    assert.deepEqual(check(call(name, 0), calls(after)), [], name);
+    assert.equal(check(refused(name), calls(after)).length, 1, `refused ${name}`);
+    assert.equal(check(refused(name)).length, 1, `refused ${name} as the last call`);
+    assert.deepEqual(check(refused(name), call(name, 1), calls(after)), [], `${name} again, and it went through`);
+  }
 });
 
 test("by-hand ask without a card (#2474): #2429's closing line is a hit; nothing, a read, a card link or a posted card are not", () => {

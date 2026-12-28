@@ -214,8 +214,8 @@ test("a day's replay takes the CI in a PC's test VM, and what Windows misses of 
   };
   assert.equal(waited('guest', guest), 0);
   assert.equal(waited('lull', { ...guest, forMs: MIN }), 0, "the VM's use is its most of the last minute, as the PC's own is");
-  // Windows reads 2 of a job's 4 threads: at 4 each two fit in CI's 8, and a third waits.
-  assert.ok(waited('slots', { cpu: 40, slot: 20, vmCpu: 0, jobs: Array.from({ length: 3 }, () => ({ on: 'pc' as const, threads: 2 })) }) > 0);
+  // Windows reads 2 of a job's 4 threads: at 4 each two fit in CI's 8, and a third waits out their 30 minutes.
+  assert.equal(waited('slots', { cpu: 40, slot: 20, vmCpu: 0, jobs: Array.from({ length: 3 }, () => ({ on: 'pc' as const, threads: 2 })) }), 30 * MIN);
 });
 
 test('the nightly books and replay write machine_days for good, and the card reads them, empty state included', async () => {

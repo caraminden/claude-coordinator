@@ -143,6 +143,10 @@ export interface MachineWorker {
   no_mise?: string[];
   /** Why a sign-in could not be read there (#2338), or null. */
   signin_why?: string | null;
+  /** Whether its owner can sign it in to Claude from here (#3025): false until its image is built, null while away or from an older worker. */
+  signs?: boolean | null;
+  /** The sign-in its owner started here, or how the last one just ended (src/worker-signin.ts). */
+  signin?: { id: string; n: number; step: 'starting' | 'link' | 'checking' | 'done' | 'failed'; why: string | null } | null;
   /** Each linked Claude account and whether it is signed in there (#2061): in, out, or to another organization; null when not known. */
   accounts?: { n: number; there: 'in' | 'out' | 'other' | 'expired' }[] | null;
   github: boolean | null;

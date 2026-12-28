@@ -1,4 +1,4 @@
-// The tray icon's dot and menu (#3035), kept apart from Electron so test/desktop-tray.test.ts can run them. What they show
+// The tray icon's dot and menu (#3035), kept apart from Electron so test/desktop-companion.test.ts can run them. What they show
 // comes from Citadel's page (public/this-computer.js), or from the app itself while the page can't load.
 const DOTS = { ok: [22, 163, 74], paused: [130, 130, 130], needs: [217, 119, 6], trouble: [220, 38, 38] };
 const PAUSES = { hour: 'For 1 hour', tomorrow: 'Until 8 AM', resumed: 'Until I resume' };

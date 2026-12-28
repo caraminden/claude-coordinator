@@ -1842,7 +1842,7 @@ test('hanging up while the pictures load starts no turn', { timeout: 60_000 }, a
   const loaded = join(home, 'loaded');
   // Holds the picture until the server has seen the hang-up, so no timing decides which comes first.
   writeFileSync(join(bin, 'magick'), `#!/bin/sh\ncat >/dev/null\ntouch '${loading}'\nwhile [ ! -e '${loaded}' ]; do sleep 0.05; done\nprintf x\n`, { mode: 0o755 });
-  const srv = await bootServer({ env: { CLAUDE_BIN: fake, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
+  const srv = await bootServer({ env: { CLAUDE_BIN: fake, HOME: home, PATH: `${bin}:${process.env.PATH}`, CITADEL_FRONT: '0' } });
   after(() => srv.stop());
   const made = await srv.call('/api/contraptions', { name: 'mandate', title: 'Mandate', port: 9102, default_model: 'haiku' });
   const key = readFileSync(join(made.data.keys_dir, 'contraption.key'), 'utf8');
@@ -1857,7 +1857,8 @@ test('hanging up while the pictures load starts no turn', { timeout: 60_000 }, a
   req.end(JSON.stringify({ person: me.id, session: 'pic', prompt: 'look', images: ['a.png'] }));
   await until('the picture to start loading', () => existsSync(loading));
   // Hang up our half only: the server closes its own once it has seen ours, which an abort (it returns at once) can't show.
-  // Its next answer comes after it has marked the request closed.
+  // CITADEL_FRONT=0 above: else the front thread closes it, before the main thread, which starts turns, has seen it.
+  // The main thread's next answer comes after it has marked the request closed.
   req.socket!.end();
   await gone;
   assert.deepEqual(await sessions(), []);

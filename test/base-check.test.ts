@@ -71,6 +71,21 @@ test('a case added below another, with its comment or a helper, leaves the one a
   const raw = '#[test]\nfn one() {\n    let s = r#"\n{ "a": 1 }\nplain\n"#;\n    assert!(s);\n}\n';
   assert.deepEqual(changedCases(raw, raw.replace('assert!(s)', 'assert!(!s)'), 'rs'), ['one']);
 
+  // A quote in a regex, a char, a comment or another string opens nothing: neither end moves.
+  for (const [q, lang] of [
+    ['const q = \'`\' + "`"; // `', 'js'],
+    ['assert.match(s, /[`/]`/);', 'js'],
+    ['let q = \'"\'; // "', 'rs'],
+    ['let q = r#"a " b"#;', 'rs'],
+  ] as const) {
+    const [head, str] = lang === 'js' ? ["test('one', () => {", '`\nmargin\n`'] : ['#[test]\nfn one() {', '"\nmargin\n"'];
+    const one = `${head}\n  ${q}\n  const s = ${str};\n  check(s, 1);\n}${lang === 'js' ? ')' : ''}\n`;
+    assert.deepEqual(changedCases(one, one.replace('s, 1', 's, 2'), lang), ['one'], q);
+    assert.deepEqual(changedCases(one, `${one}\nconst HELPER = 1;\n`, lang), [], q);
+  }
+  const marked = `${py}\n@mark(\n    [1],\n)\ndef test_two(n):\n    assert n\n`;
+  assert.deepEqual(changedCases(marked, marked.replace('[1]', '[1, 2]'), 'py'), ['test_two'], 'its decorator is its own');
+
   // Nested cases: the outer one keeps its own lines, before and after them, and not theirs.
   const nest = "test('outer', async (t) => {\n  await t.test('in', () => {});\n  t.test('inner', () => {\n    assert.ok(a);\n  });\n  assert.ok(end);\n});\n";
   assert.deepEqual(changedCases(nest, nest.replace('ok(a)', 'ok(b)'), 'js'), ['inner']);
@@ -292,16 +307,20 @@ test('end to end: a fix whose new test fails on main is not flagged; a test that
 
 test('a test file it has no runner for is named, whatever it is called; a helper is not (#3051)', () => {
   const dir = repo('lua');
-  mkdirSync(join(dir, 'addon', 'tests'), { recursive: true });
-  for (const f of ['addon/tests/probe.lua', 'addon/tests/standin.lua', 'addon/skin_test.lua', 'addon/Main.lua']) writeFileSync(join(dir, f), 'print(1)\n');
+  mkdirSync(join(dir, 'addon', 'tests', 'fixtures'), { recursive: true });
+  for (const f of ['addon/tests/fixtures/page.lua', 'addon/tests/probe.lua', 'addon/tests/standin.lua', 'addon/skin_test.lua', 'addon/Main.lua']) writeFileSync(join(dir, f), 'print(1)\n');
   git(dir, 'add', '-A');
   commit(dir);
   const r = check(dir);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^skipped +addon\/tests\/probe\.lua: no runner for this kind of test file: run it on the base by hand$/m);
   assert.match(r.stdout, /^skipped +addon\/skin_test\.lua: no runner/m);
-  assert.doesNotMatch(r.stdout, /standin|Main/);
+  assert.doesNotMatch(r.stdout, /standin|Main|page/);
   assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 2 skipped$/m);
+  // With --cmd, one named as a test runs, from the branch's copy though it sits outside a test folder.
+  const ran = spawnSync(process.execPath, [SCRIPT, '--cmd', 'grep print {file} && exit 3'], { cwd: dir, env, encoding: 'utf8' });
+  assert.match(ran.stdout, /^red +addon\/skin_test\.lua: print\(1\)$/m, ran.stdout + ran.stderr);
+  assert.match(ran.stdout, /^skipped +addon\/tests\/probe\.lua: no runner/m);
 });
 
 test("a Rust file whose tests live in a file of their own isn't reported; tests in a file nothing marks as one are (#3051)", () => {

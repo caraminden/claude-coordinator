@@ -115,7 +115,37 @@ function langOf(p: string): 'js' | 'rs' | 'py' | null {
 }
 
 const COMMENT = { js: /^\s*(?:\/\/|\/?\*)/, rs: /^\s*(?:\/\/|\/?\*)/, py: /^\s*#/ };
-const QUOTE = { js: /\\.|(`)/gs, rs: /\\.|(")/gs, py: /\\.|("\""|''')/gs };
+// Outside a string that can span lines: what may hold its quote without opening one, then the quote (a Rust raw string's hashes before it).
+const OPENS = {
+  js: /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\/\/.*|(?<=(?:^|[(,=:[!&|?{};>])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+\/|(`)/g,
+  rs: /'(?:\\.|[^'\\])'|\/\/.*|\br(?=#*")(#*)(")|(")/g,
+  py: /'(?!'')(?:\\.|[^'\\])*'|"(?!"")(?:\\.|[^"\\])*"|#.*|("""|''')/g,
+};
+
+/** What closes the string still open at the end of a line, or null; `open` is what closes the one it starts in. */
+function openAfter(line: string, open: string | null, lang: 'js' | 'rs' | 'py'): string | null {
+  for (let i = 0; ; ) {
+    if (open) {
+      const at = line.indexOf(open, i);
+      const esc = open.includes('#') ? -1 : line.indexOf('\\', i); // a raw string has no escapes
+      if (at < 0) return open;
+      if (esc >= 0 && esc < at) {
+        i = esc + 2;
+        continue;
+      }
+      i = at + open.length;
+      open = null;
+      continue;
+    }
+    const re = OPENS[lang];
+    re.lastIndex = i;
+    const m = re.exec(line);
+    if (!m) return null;
+    i = m.index + m[0].length;
+    if (lang === 'rs') open = m[2] ? `"${m[1]}` : (m[3] ?? null);
+    else open = m[1] ?? null;
+  }
+}
 
 /**
  * Where a case that starts at `from` (its name read up to `named`) ends, by indentation: at the first line of code no deeper
@@ -127,19 +157,19 @@ function caseEnd(text: string, from: number, named: number, lang: 'js' | 'rs' | 
   const own = indentOf(text.slice(text.lastIndexOf('\n', from) + 1).split('\n', 1)[0]);
   let at = named;
   let end = named;
-  let inString = false;
+  let open: string | null = null;
   for (;;) {
     const nl = text.indexOf('\n', at);
     const stop = nl < 0 ? text.length : nl;
     const line = text.slice(at, stop);
-    if (at !== named && !inString && line.trim()) {
+    if (at !== named && !open && line.trim()) {
       const indent = indentOf(line);
       if (!COMMENT[lang].test(line) && (indent < own || (indent === own && !/^\s*[{})\]]/.test(line)))) return end;
     }
     // A comment moves the end only once code of this case follows it.
-    if (line.trim() && (inString || !COMMENT[lang].test(line))) {
+    if (line.trim() && (open || !COMMENT[lang].test(line))) {
       end = stop;
-      if ([...line.matchAll(QUOTE[lang])].filter((m) => m[1]).length % 2) inString = !inString;
+      open = openAfter(line, open, lang);
     }
     if (nl < 0) return end;
     at = nl + 1;
@@ -153,7 +183,16 @@ export function casesOf(text: string, lang: 'js' | 'rs' | 'py'): Map<string, str
   const out = new Map<string, string>();
   hits.forEach(({ m, end }, k) => {
     const name = lang === 'js' ? m[2].replace(/\\(.)/g, '$1') : m[1];
-    let body = '';
+    // Its attributes or decorators (a pytest.mark.parametrize's rows, say) are its own.
+    const lead =
+      lang === 'js'
+        ? ''
+        : text
+            .slice(hits[k - 1]?.end ?? 0, m.index)
+            .split(/\n[ \t]*\n/)
+            .at(-1)!;
+    const mark = lead.search(lang === 'py' ? /^[ \t]*@/m : /^[ \t]*#\[/m);
+    let body = mark < 0 ? '' : lead.slice(mark);
     let at = m.index;
     for (const inner of hits.slice(k + 1)) {
       if (inner.m.index >= end) break;
@@ -431,9 +470,9 @@ function plan(root: string, base: string, changes: Change[], cmd: string | null)
       continue;
     }
     const name = basename(c.path);
-    if (NO_RUNNER.test(name) && (ANY_TEST.test(name) || (inTests && !HELPER.test(name)))) {
-      if (inTests) writes.set(c.path, null);
+    if (NO_RUNNER.test(name) && (ANY_TEST.test(name) || (inTests && !HELPER.test(name) && !/(?:^|\/)(?:fixtures|testdata)\//.test(c.path)))) {
       const runner = cmd && ANY_TEST.test(name) ? 'cmd' : null;
+      if (inTests || runner) writes.set(c.path, null);
       entries.push({ path: c.path, runner, why: 'no runner for this kind of test file: run it on the base by hand', cases: null });
       continue;
     }

@@ -120,6 +120,8 @@ export class WorkerSignIns {
     }
     // The id stands in for a code: nothing printed holds it, and the program there masked the real one.
     const last = signInOutcome(out.replace(/Paste code here[^>\n]*>[ \t]*(\[code\])?/g, ''), s.id).trim();
+    // Anthropic's refusal of a code is a bare 400, which tells a person nothing.
+    if (s.step === 'checking' && /status code 400\b/.test(last)) return this.to(s, 'failed', "Anthropic didn't take that code. It may be mistyped or too old: try again for a new link.");
     this.to(s, 'failed', `${s.step === 'starting' ? 'Claude Code stopped before it showed a link' : s.step === 'link' ? 'Claude Code stopped before a code was pasted' : "The code didn't work"}.${last ? ` It said: ${last}` : ''}`);
   }
 

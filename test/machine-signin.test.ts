@@ -71,13 +71,17 @@ test('two clicks at once share one sign-in; another account waits its turn', () 
   assert.throws(() => t.s.start(8, 1.5), /numbered 1 to 3/);
 });
 
-test('a wrong code says what Claude Code said, and starting again gives a new sign-in that a late code cannot reach', () => {
+test('a wrong code says so in plain words, any other end what Claude Code said, and starting again gives a new sign-in that a late code cannot reach', () => {
   const t = rules();
   const old = t.toLink();
   t.s.code(7, old, 'bad');
   t.say({ coded: true, out: `${PRINTED}[code]\nLogin failed: status code 400\n`, exit: 1 });
   assert.equal(t.step(), 'failed');
-  assert.match(t.why(), /^The code didn't work\. It said: .*Login failed: status code 400/);
+  assert.match(t.why(), /^Anthropic didn't take that code/);
+  const other = t.toLink();
+  t.s.code(7, other, 'fine');
+  t.say({ coded: true, out: `${PRINTED}[code]\nLogin failed: disk full\n`, exit: 1 });
+  assert.match(t.why(), /^The code didn't work\. It said: Login failed: disk full/);
   assert.throws(() => t.s.code(7, old, 'late'), /has ended/);
   const next = t.toLink();
   assert.notEqual(next, old);

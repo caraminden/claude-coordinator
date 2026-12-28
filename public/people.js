@@ -641,7 +641,14 @@ function claudeCard() {
         sizePick(a),
         h('span', { class: 'acts' }, (a.expired || ends) && !own ? link('Link again', a.n) : '', accounts.length < 2 ? '' : a.n === st.pinned ? pin(a, false) : a.expired ? '' : pin(a, true), own ? '' : unlink(a)),
         h('span', { class: 'meters' }, meterText(usageFor(a.n)) || 'No turns on it yet'),
-        how ? h('div', { class: 'again md' }, h('p', {}, `${a.expired ? 'Anthropic stopped accepting this sign-in, so no turn runs on it. ' : ''}To sign in again, run this in a terminal on ${how.computer}. Citadel notices within a minute.`), markdownElement(`\`\`\`${how.shell}\n${how.line}\n\`\`\``)) : '',
+        how
+          ? h(
+              'div',
+              { class: 'again md' },
+              h('p', {}, `${a.expired ? 'Anthropic stopped accepting this sign-in, so no turn runs on it. ' : ''}To sign in again, run this in a terminal on ${how.computer}. Citadel notices within ${a.expired ? 'a minute' : '10 minutes'}.`),
+              markdownElement(`\`\`\`${how.shell}\n${how.line}\n\`\`\``),
+            )
+          : '',
       );
     });
     const ready = accounts.filter((a) => a.ready).length;

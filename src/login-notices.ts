@@ -49,6 +49,9 @@ interface Deps {
 
 export const loginNoticeKey = (l: LoginAt) => `login_notice:${l.uid}:${l.n}:${l.machine?.id ?? 0}`;
 
+/** A notice as a ping's plain text: a command block becomes its bare line. */
+export const plainNotice = (words: string) => words.replace(/\n```\S*\n([\s\S]*?)\n```/g, ' $1');
+
 /** The card's words: what happened, what it means for their turns, and how to sign in. */
 export function loginWords(l: LoginTrouble): string {
   const who = `Account ${l.n}${l.label === `account ${l.n}` ? '' : ` (${l.label})`} on ${l.computer}`;
@@ -76,7 +79,7 @@ export class LoginNotices {
     this.settle(told);
     const chat = (l.project == null ? undefined : store.coordinatorFor(l.project, l.uid)) ?? store.ownTaskmaster(l.uid) ?? this.soleChat(l.uid);
     const words = loginWords(l);
-    if (!chat) this.d.push(name, state === 'soon' ? 'A Claude sign-in runs out soon' : 'A Claude sign-in expired', words.split('\n')[0]);
+    if (!chat) this.d.push(name, state === 'soon' ? 'A Claude sign-in runs out soon' : 'A Claude sign-in expired', plainNotice(words));
     store.setSetting(key, { state, ...(chat ? { ticket: chat.id, card: this.d.post(chat, name, words) } : {}) } satisfies Told);
   }
 

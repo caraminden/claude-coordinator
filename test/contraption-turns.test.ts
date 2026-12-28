@@ -108,6 +108,7 @@ take().then((m) => {
     process.exit(JSON.parse(said.at(-1)).is_error ? 1 : 0);
   }
   if (prompt.includes('plan limit')) { out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit · resets 3pm" }); process.exit(1); }
+  if (prompt.includes('tool server refused')) { console.error('MCP server "x": HTTP 401'); out({ type: 'result', subtype: 'success', is_error: true, result: 'Something broke' }); process.exit(1); }
   if (prompt.includes('expired') && !(prompt.includes('on account 1') && /claude2$/.test(process.env.CLAUDE_CONFIG_DIR ?? ''))) { out({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 401 authentication_error OAuth token has expired' }); process.exit(1); }
   // A turn on an API key (#2489): it says the key back (what the app must never see), and reports the session's running total.
   if (prompt.includes('on the key')) {
@@ -1680,6 +1681,8 @@ test("an app turn whose sign-in on the server's own login expired carries on on 
     const asked = expired.length;
     assert.equal(errorOf(await turn(mandate, { session: 'host-expired-alone', prompt: 'expired on account 1' })), 'no_plan');
     assert.equal(expired.length, asked + 1, 'one try on the dead sign-in');
+    assert.equal(errorOf(await turn(mandate, { session: 'host-tool-401', prompt: 'tool server refused' })), 'failed');
+    assert.equal(expired.length, asked + 1, "a tool server's 401 says nothing about the sign-in");
   } finally {
     caraOn = 1;
     caraSpare = false;

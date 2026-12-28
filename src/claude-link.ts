@@ -1033,7 +1033,7 @@ export class ClaudeLink {
       return;
     }
     const key = `${uid}:${a.n}`;
-    const soon = (t?: number) => !!t && t > now && t - now < SIGN_IN_SOON_MS;
+    const soon = (t?: number) => !!t && t - now < SIGN_IN_SOON_MS;
     if (now - (this.endsRead.get(key) ?? 0) < (soon(a.endsAt) ? 10 * 60_000 : 6 * 3600_000)) return;
     if (!host && (await this.containers.status(this.name(uid))).state !== 'running') return;
     this.endsRead.set(key, now);
@@ -1042,6 +1042,7 @@ export class ClaudeLink {
     if (!endsAt || !cur || cur.expired) return;
     if (!soon(endsAt)) return this.signedIn(uid, a.n, endsAt);
     if (cur.endsAt !== endsAt) this.withAccounts(uid, (s) => void (s.accounts.find((x) => x.n === a.n)!.endsAt = endsAt));
+    if (endsAt <= now) return; // told ahead; the turn that meets it says the rest
     this.notices?.tell({ ...this.trouble(uid, cur), endsAt, covered: this.accounts(uid)!.accounts.some((x) => x.n !== a.n && !x.expired) });
   }
 

@@ -332,7 +332,7 @@ export interface ClaudePlaces {
   ran?(uid: number, key: string, account: number): void;
   /** The server login's Codex-only container (#341), whose place() is the host. */
   codexPlace(uid: number): TurnPlace | null;
-  expire(uid: number, account?: number, met?: { since?: number; project?: number | null }): Pick<SignInLost, 'next'> | void;
+  expire(uid: number, account?: number, met?: { since?: number; project?: number | null }): (Pick<SignInLost, 'next'> & { fix?: string }) | void;
   /** Every linked account's config folder: a session left on another account's (after a switch) is carried over before it resumes. */
   configDirs(uid: number): string[];
   /** A turn on `account` hit its limit, which resets at `until` (ClaudeLink.limitedView, the minions' path): the account turns move on to, or null when none is ready, and the first reset. */
@@ -1054,7 +1054,10 @@ export class ContraptionTurns {
       }
       return { outcome: 'end', usage };
     }
-    const why = [typeof result?.result === 'string' ? result.result : '', ...(Array.isArray(result?.errors) ? result.errors.map(String) : []), stderr].join('\n').trim();
+    const own = [typeof result?.result === 'string' ? result.result : '', ...(Array.isArray(result?.errors) ? result.errors.map(String) : [])].join('\n').trim();
+    const why = `${own}\n${stderr}`.trim();
+    // Claude's own words decide about its sign-in when it has them: a tool server's 401 on stderr isn't one (as in turn-outcome.ts).
+    const told = own || stderr;
     // One of Claude's safeguards (#2815): its own code, so an app that retries a `failed` turn doesn't send the same words again.
     if (refused && result?.stop_reason === 'refusal') {
       const hit: SafeguardHit = refused;
@@ -1072,18 +1075,18 @@ export class ContraptionTurns {
     }
     // An API key's account problem (its credit used up, a key revoked) is its key's (#2489, as a minion's turn, #2487): the key
     // stops, and the turn goes back to a plan while nothing has gone out.
-    if (!alt && place.account === API_ACCOUNT && (isAuthFailure(why) || ACCOUNT_ERROR.test(why))) {
+    if (!alt && place.account === API_ACCOUNT && (isAuthFailure(told) || ACCOUNT_ERROR.test(told))) {
       this.claude.expire(req.person, API_ACCOUNT);
       // Never onto a plan past the person's own ceiling (#2791), as no turn starts there (above).
       if (canRetry() && !live.stopped && !this.claude.ceilingWait?.(req.person)) return { outcome: 'retry', usage, retry: true };
       return error('no_plan', `This person's API key stopped working (${why.split('\n')[0].slice(0, 200)}): it's off until they add it again in Citadel (Settings → Your account → Claude)`);
     }
     // A Codex or Gemini turn's 401 is OpenAI's or Google's: it says nothing about the Claude sign-in.
-    if (!alt && isAuthFailure(why)) {
+    if (!alt && isAuthFailure(told)) {
       // On to another of their accounts, as at a limit, while nothing has gone out.
       const lost = this.claude.expire(req.person, place.account, { since: live.startedAt });
       if (lost?.next && canRetry() && !live.stopped) return { outcome: 'retry', usage, retry: true };
-      return error('no_plan', "This person's Claude sign-in was refused: they need to link it again in Citadel (Settings → Your account → Claude)");
+      return error('no_plan', `This person's Claude sign-in was refused: they need to ${lost?.fix ?? 'link it again in Citadel (Settings → Your account → Claude)'}`);
     }
     // SIGTERM from outside the turn (#1382): a Citadel restart (systemd stops every process of the service, claude
     // with it, while the server lingers a few seconds), or a stray `pkill`. Its work so far is in the session's

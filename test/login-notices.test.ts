@@ -87,7 +87,7 @@ test('a person with no Taskmaster chat still gets the ping', () => {
   notices.tell(trouble(user.id));
   assert.equal(posted.length, 0);
   assert.deepEqual(pushed, [{ name: user.name, title: 'A Claude sign-in expired', body: pushed[0].body }]);
-  assert.match(pushed[0].body, /Account 1 on perigee/);
+  assert.match(pushed[0].body, /Account 1 on perigee\..* as \S+: claude auth login$/);
 });
 
 test('one account expired on two computers is two notices, each naming its computer', () => {
@@ -176,8 +176,10 @@ test('a sign-in about to run out is told ahead once, and signing in early takes 
   assert.equal(posted.length, 1);
   assert.match(posted[0].notice, /^Claude sign-in runs out .* After that your turns stop\./);
   assert.equal(at(1).expired, undefined, 'it still works');
+  await link.watchSignIns(now + 2 * DAY + 60_000);
+  assert.deepEqual([posted.length, settled], [1, []], 'its end passing with no new sign-in takes nothing back');
   signIn(1, now, now + 30 * DAY);
-  await link.watchSignIns(now + 8 * 3600_000);
+  await link.watchSignIns(now + 2 * DAY + 11 * 60_000);
   assert.deepEqual(settled, ['card1']);
   assert.equal(at(1).endsAt, Date.parse(new Date(now + 30 * DAY).toISOString()));
 });

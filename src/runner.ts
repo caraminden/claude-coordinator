@@ -3835,7 +3835,7 @@ export class Runner {
    * after the account pick.
    */
   private endFailed(ticketId: number, live: LiveTurn, turn: TurnState | null, end: TurnEnd, out: Outcome, stderr: string, code: number | null): Outcome {
-    // A container's sign-in that stopped working: their turns are refused until they link again.
+    // A sign-in that stopped working: the account is marked, and its person told how to sign in again.
     const lost = (out.authFailed && this.onAuthFailure?.(turn!.person!, turn!.account, { since: live.startedAt, ticket: ticketId })) || null;
     const payer = this.payerOf(turn?.person);
     const usage = this.store.getSetting<Usage>(accountUsageKey(payer, turn?.account));

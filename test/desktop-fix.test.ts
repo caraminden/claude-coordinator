@@ -87,6 +87,8 @@ test('the page offers Fix it once a retry has failed, not before, nor for an app
   assert.deepEqual([at(fix('running'), gone(0)), at(fix('running'), { gone: false, seen: 0 }), at(fix('done'), gone(9 * min)), at(fix('done'), { gone: false, seen: 0 })], ['run', 'run', 'run', 'again']);
   assert.deepEqual([at(fix('done', 2 * min), { gone: false, seen: 0 }), at(fix('done', 6 * min), gone(6 * min)), at(fix('failed'), gone(9 * min)), at(fix('failed'), { gone: false, seen: 0 })], [null, 'offer', 'failed', null]);
   assert.equal(at({ ...fix('failed'), name: 'other' }, gone(9 * min)), 'offer');
+  // It came back by itself after the failure, then dropped again: a new time, with its own retry first.
+  assert.equal(at(fix('failed', 60 * min), gone(2 * min)), 'wait');
   // Renamed in Citadel since it joined; with two connections there is no telling which it is.
   assert.equal(connectionOf({ name: 'new' }, { names: ['old'] }), 'old');
   assert.equal(connectionOf({ name: 'new' }, { names: ['old', 'older'] }), null);
@@ -103,5 +105,12 @@ test("Fix it's failure reaches the card and the tray in its own words", async ()
   // Just fixed, it says so before what else the PC needs.
   const back = standing({ ...m, online: true, roles: [{ role: 'turns', on: true }] as Row['roles'] }, null, { ...pc, fix: { ...pc.fix, state: 'done', at: Date.now() } });
   assert.deepEqual([back.word, back.tone], ['Connected again', 'ok']);
-  assert.match(readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8'), /\/api\/connection\/\$\{name\}\/fix`, START/);
+  // Paused, or with its minions' worker still here, a broken connection is still offered Fix it.
+  const old = { names: ['box'], steadyFor: 1e9 };
+  const paused = standing({ ...m, paused: ['ci'], paused_until: null }, null, old);
+  assert.deepEqual([paused.word, paused.fix, paused.pause], ['Not connected', true, 'resume']);
+  const partly = standing({ ...m, worker: { here: true } as Row['worker'] }, null, old);
+  assert.deepEqual([partly.word, partly.fix], ['Partly connected', true]);
+  // Below Citadel's own address, as the page's calls are: citadel.zip/c/api, not citadel.zip/api.
+  assert.match(readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8'), /new URL\(`api\/connection\/\$\{name\}\/fix`, START/);
 });

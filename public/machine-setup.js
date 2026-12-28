@@ -77,7 +77,7 @@ export function machineJoinWindows(url, code) {
  * @param {string} url
  */
 export function machineRelinkWindows(url) {
-  return windowsScript(url, '$name', '$token', psJoined, []);
+  return windowsScript(url, '$name', '$token', psJoined, [], false);
 }
 
 /**
@@ -97,7 +97,7 @@ export function lendLine(url, path) {
  * @param {(s: string) => string} say
  * @param {string[]} join
  */
-function windowsScript(url, name, token, say, join) {
+function windowsScript(url, name, token, say, join, fetch = true) {
   const task = taskName(name);
   // Both tasks: the logon one and its twin at boot, which machine-boot-task.mjs adds from an admin PowerShell (#2416, "<task> at boot").
   const both = `Get-ScheduledTask -TaskName "${task}", "${task} at boot" -ErrorAction SilentlyContinue`;
@@ -115,8 +115,7 @@ function windowsScript(url, name, token, say, join) {
     '$node = (Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source',
     'if (-not $node -or [version](& $node -v).TrimStart("v") -lt [version]"18.0") { throw "Node 18 or newer is not on this PowerShell\'s PATH. Install it (winget install OpenJS.NodeJS.LTS), open a new PowerShell window and paste this again." }',
     '$dir = "$env:USERPROFILE\\coordinator-agent"; New-Item -ItemType Directory -Force $dir | Out-Null',
-    `curl.exe -fsSLo "$dir\\machine-agent.mjs" ${url}/machine-agent.mjs`,
-    'if ($LASTEXITCODE) { throw "Could not download machine-agent.mjs (curl exit $LASTEXITCODE)." }',
+    ...(fetch ? [`curl.exe -fsSLo "$dir\\machine-agent.mjs" ${url}/machine-agent.mjs`, 'if ($LASTEXITCODE) { throw "Could not download machine-agent.mjs (curl exit $LASTEXITCODE)." }'] : []),
     ...join,
     `$log = "$dir\\machine-agent-${name}.log"`,
     // --supervise (#2337): it runs the agent as its child and starts it again on the new file when it updates itself.

@@ -9,7 +9,7 @@ Set up without pasting; Login ran out".
 
 - One script: Fix it runs `tools/lend/lend.ps1`, which "Update this PC" pastes, with `$Fix` on. It stops once the connection is
   up, so it never touches WSL's disks or the CI runner agent, and never asks for admin. It gets the fresh copy before it stops
-  anything, so a failed download leaves the PC as it was.
+  anything, each file beside the old one and then moved over it, so a download that fails or breaks off leaves the PC as it was.
 - The app fetches it from Citadel's own address (`/api/connection/<name>/fix`, signed in) and runs it hidden
   (`desktop/connect-script.cjs`). A page only names a connection, and the app takes only a name its own scheduled tasks have.
 - It is offered once the connection's own retry has failed: 5.5 minutes after the PC was last heard from, and after it last woke

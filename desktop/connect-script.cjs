@@ -49,7 +49,9 @@ function connectScript({ get, changed, start = powershell, home = os.homedir(), 
   function play(text) {
     return new Promise((done) => {
       const p = start();
-      const timer = setTimeout(() => { p.kill(); fail('It took more than 10 minutes, so it was stopped.'); }, limitMs);
+      // Once it has ended, a child it left holding its output says nothing to the next run.
+      const end = () => { clearTimeout(timer); p.stdout.destroy(); p.stderr.destroy(); p.removeAllListeners('close'); done(); };
+      const timer = setTimeout(() => { p.kill(); fail('It took more than 10 minutes, so it was stopped.'); end(); }, limitMs);
       let rest = '';
       const line = (l) => {
         const step = stepOf(l);
@@ -63,15 +65,13 @@ function connectScript({ get, changed, start = powershell, home = os.homedir(), 
       };
       p.stdout.setEncoding('utf8').on('data', read);
       p.stderr.setEncoding('utf8').on('data', read);
-      p.on('error', () => { clearTimeout(timer); fail('Windows PowerShell didn’t start on this PC.'); done(); });
+      p.on('error', () => { fail('Windows PowerShell didn’t start on this PC.'); end(); });
       p.on('close', () => {
-        clearTimeout(timer);
         if (rest) line(rest);
         const last = run.steps.at(-1);
-        if (run.state !== 'running') return done();
         if (last?.key === 'done' && last.state === 'ok') set({ state: 'done', at: Date.now() });
         else fail(last?.state === 'fail' ? last.text : 'It stopped part way without saying why.');
-        done();
+        end();
       });
       p.stdin.on('error', () => {}).end(text);
     });

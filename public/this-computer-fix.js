@@ -26,7 +26,8 @@ export function fixState(m, pc, { gone, seen }) {
   const fresh = !!run && Date.now() - run.at < FRESH_MS;
   if (run?.state === 'running' || (run?.state === 'done' && gone && fresh)) return 'run';
   if (!gone) return run?.state === 'done' && fresh ? 'again' : null;
-  if (run?.state === 'failed') return 'failed';
+  // One that failed before the PC was last here says nothing about this time.
+  if (run?.state === 'failed' && seen < run.at) return 'failed';
   return Math.min(pc.steadyFor, Date.now() - seen) > RETRIED_MS ? 'offer' : 'wait';
 }
 

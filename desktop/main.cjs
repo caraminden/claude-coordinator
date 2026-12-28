@@ -266,7 +266,8 @@ const TAILSCALE_OFF = new Set(['signed-out', 'stopped']);
 const openTailscale = () => spawn(tailscaleApp(), { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
 
 /** Since when this PC is awake and reaches Citadel: its connection's own retry gets its 5 minutes from then before Fix it shows. */
-let steadyAt = Date.now() - os.uptime() * 1000;
+// Windows' fast startup doesn't start uptime again, so a copy started with the PC counts from its own start.
+let steadyAt = startHidden ? Date.now() : Date.now() - os.uptime() * 1000;
 
 /** Look every 15 s whether the page still has its server; two misses running count. */
 async function watchReach() {
@@ -376,7 +377,7 @@ ipcMain.handle('citadel:start-with-windows', (e, on) => {
 // Fix it (#3036): the page names a connection, and only one of this PC's own is taken; the address is Citadel's own.
 const fixer = connectScript({ get: (url) => net.fetch(url, { cache: 'no-store', bypassCustomProtocolHandlers: true, signal: AbortSignal.timeout(30_000) }), changed: (run) => win?.webContents.send('citadel:fix', run) });
 const ofThisPc = async (e, name) => fromCitadel(e.senderFrame, START) && typeof name === 'string' && (await readPc()).names.includes(name);
-ipcMain.handle('citadel:fix-pc', async (e, name) => (await ofThisPc(e, name)) && fixer.run(name, new URL(`/api/connection/${name}/fix`, START).href));
+ipcMain.handle('citadel:fix-pc', async (e, name) => (await ofThisPc(e, name)) && fixer.run(name, new URL(`api/connection/${name}/fix`, START).href));
 ipcMain.handle('citadel:pc-log', async (e, name) => ((await ofThisPc(e, name)) ? fixer.log(name) : null));
 ipcMain.on('citadel:tray-state', (e, state) => {
   const next = fromCitadel(e.senderFrame, START) && cleanState(state);

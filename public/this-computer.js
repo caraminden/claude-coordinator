@@ -41,18 +41,22 @@ export function standing(m, live, pc) {
     return { tone: 'none', word: 'Not one of your computers', line: `It’s connected as ${pc.names[0]}, which isn’t on your list`, pause: null };
   }
   const can = managesRoles(m);
-  const seen = Math.max(m.last_seen_at ?? 0, m.worker?.seen ?? 0);
-  const mend = fixState(m, pc, { gone: away(m), seen });
+  // The agent's own word: a worker (minion turns in WSL) can reach Citadel while the connection is down.
+  const mend = fixState(m, pc, { gone: !m.online, seen: m.last_seen_at ?? 0 });
   if (mend === 'run') return { tone: 'trouble', word: 'Fixing it', line: 'This takes a moment', mend, pause: null };
+  const broken = mend === 'offer' || mend === 'failed';
   const until = m.paused_until?.words ?? 'until resumed';
   // A role switched back on by hand during a pause takes work: the rest waits.
-  if (m.paused?.length && m.roles?.some((r) => r.on)) return { tone: 'paused', word: `Partly paused ${until}`, line: 'Only what is switched on takes work', pause: can ? 'resume' : null };
-  if (m.paused?.length) return { tone: 'paused', word: `Paused ${until}`, line: 'Nothing new starts here', why: 'What was running finishes. New work goes to your other computers or the shared server.', pause: can ? 'resume' : null };
-  if (away(m)) {
-    const line = seen ? `Last heard from ${ago(seen)}` : 'Nothing has connected from it yet';
-    if (mend === 'failed') return { tone: 'trouble', word: 'Fix it didn’t work', line, why: pc.fix?.why, mend, fix: true, pause: null };
-    if (mend === 'offer') return { tone: 'trouble', word: 'Not connected', line, why: 'It tries to start again every 5 minutes, and that hasn’t worked. Fix it closes what’s stuck and installs a fresh copy.', mend, fix: true, pause: null };
-    return { tone: 'trouble', word: 'Not connected', line, why: `The connection in the background isn’t reaching Citadel. It tries again by itself every 5 minutes.${mend ? ' If that doesn’t work, you can fix it here.' : ''}`, row: true, pause: null };
+  if (!broken && m.paused?.length && m.roles?.some((r) => r.on)) return { tone: 'paused', word: `Partly paused ${until}`, line: 'Only what is switched on takes work', pause: can ? 'resume' : null };
+  if (!broken && m.paused?.length) return { tone: 'paused', word: `Paused ${until}`, line: 'Nothing new starts here', why: 'What was running finishes. New work goes to your other computers or the shared server.', pause: can ? 'resume' : null };
+  if (away(m) || broken || mend === 'wait') {
+    const seen = Math.max(m.last_seen_at ?? 0, m.worker?.seen ?? 0);
+    const line = !away(m) ? 'Your minions still run here' : seen ? `Last heard from ${ago(seen)}` : 'Nothing has connected from it yet';
+    const pause = can && m.paused?.length ? 'resume' : null;
+    if (mend === 'failed') return { tone: 'trouble', word: 'Fix it didn’t work', line, why: pc.fix?.why, mend, fix: true, pause };
+    const word = away(m) ? 'Not connected' : 'Partly connected';
+    if (mend === 'offer') return { tone: 'trouble', word, line, why: 'It tries to start again every 5 minutes, and that hasn’t worked. Fix it closes what’s stuck and installs a fresh copy.', mend, fix: true, pause };
+    return { tone: 'trouble', word, line, why: `The connection in the background isn’t reaching Citadel. It tries again by itself every 5 minutes.${mend ? ' If that doesn’t work, you can fix it here.' : ''}`, row: true, pause };
   }
   const pause = can && m.roles?.some((r) => r.on) ? 'pause' : null;
   const x = health(m, live);
@@ -120,9 +124,9 @@ if (speaksForPc) {
     report();
   });
   // The window comes up too (main.cjs): its Machines page shows the steps.
-  bridge?.onTrayFix?.(() => {
-    const scheme = /^#(?:\/home)?\/p\/(\d+)/.exec(location.hash)?.[1];
-    if (scheme) location.hash = `#/p/${scheme}/machines`;
+  bridge?.onTrayFix?.(async () => {
+    const { LAST_SCHEME } = await import('./sidebar.js'); // it needs a page, which this file's tests have none of
+    location.hash = `#/p/${/^#(?:\/home)?\/p\/(\d+)/.exec(location.hash)?.[1] ?? localStorage.getItem(LAST_SCHEME) ?? 2}/machines`;
     fix();
   });
   let readAt = 0;

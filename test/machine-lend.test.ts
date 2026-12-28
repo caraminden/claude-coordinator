@@ -101,13 +101,14 @@ test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async (
  * with an agent's task holding TOKEN, Start-Process (the UAC prompt) writes the admin step's result, and
  * Invoke-RestMethod keeps what it would post. Returns each post's body and the admin step's arguments.
  */
-async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean; fix?: 'closes' | 'stuck' }) {
+async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean; fix?: 'closes' | 'stuck'; cut?: boolean }) {
   const home = mkdtempSync(join(dir, 'home-'));
   const node = join(home, 'coordinator-agent', 'node-v24.11.1');
   mkdirSync(node, { recursive: true });
   // The portable Node is here already; as the join it answers with the new machine's name and token.
   writeFileSync(join(node, 'node.exe'), `#!/bin/sh\necho '{"name":"sams-pc","token":"${TOKEN}"}'\n`);
   chmodSync(join(node, 'node.exe'), 0o755);
+  writeFileSync(join(home, 'coordinator-agent', 'machine-agent.mjs'), 'old');
   const log = join(home, 'posts.jsonl');
   const admin = o.admin === 'no' ? null : (o.admin ?? { git: 'installed', runner: 'installed', wsl: 'here', boot: 'added', restart: false, why: {} });
   const stubs = [
@@ -124,7 +125,7 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
       : []),
     `$env:USERPROFILE = '${home}'`,
     "$env:PROCESSOR_ARCHITECTURE = 'AMD64'",
-    "function curl.exe { $i = [array]::IndexOf($args, '-fsSLo'); if ($i -ge 0) { Set-Content -Path $args[$i + 1] -Value 'stub' }; $global:LASTEXITCODE = 0 }",
+    `function curl.exe { $i = [array]::IndexOf($args, '-fsSLo'); if ($i -ge 0) { Set-Content -Path $args[$i + 1] -Value 'stub' }; $global:LASTEXITCODE = ${o.cut ? 18 : 0} }`,
     `function Get-ScheduledTask { param($TaskName) if ($TaskName -eq 'Coordinator agent (sams-pc)' -or $TaskName -eq 'Coordinator agent (*)') { [pscustomobject]@{ TaskName = 'Coordinator agent (sams-pc)'; Actions = @([pscustomobject]@{ Arguments = '--headless "C:\\node.exe" "C:\\a\\machine-agent.mjs" --supervise ${URL_} ${TOKEN} --config "C:\\a\\machine-agent.json"' }) } } }`,
     `function Invoke-RestMethod { param($Method, $Uri, $Headers, $ContentType, $Body, $TimeoutSec) Add-Content -Path '${log}' -Value (@{ uri = $Uri; auth = $Headers.Authorization; body = ([Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json) } | ConvertTo-Json -Depth 6 -Compress) }`,
     // RunOnce, for its run at the next sign-in.
@@ -219,8 +220,11 @@ test('Fix it stops at the connection: a fresh copy, the old one closed, started 
     }
     return [...last];
   };
-  const { r, posts, adminArgs } = await runPaste({ machine: 'sams-pc', fix: 'closes' });
+  const { r, posts, adminArgs, home } = await runPaste({ machine: 'sams-pc', fix: 'closes' });
   assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(home, 'coordinator-agent', 'machine-agent.mjs'), 'utf8').trim(), 'stub');
+  // The task's own lines fetch nothing more, after the old one is closed.
+  assert.doesNotMatch(machineRelinkWindows(URL_), /machine-agent\.mjs https?:/);
   assert.deepEqual(
     steps(r.stdout).map(([key, s]) => `${key} ${s.split(' ')[0]}`),
     ['reach ok', 'node ok', 'fresh ok', 'join ok', 'close ok', 'agent ok', 'done ok'],
@@ -232,6 +236,10 @@ test('Fix it stops at the connection: a fresh copy, the old one closed, started 
   assert.deepEqual(await why({ fix: 'stuck' }), ['stopped', "fail The old copy won't close (process 42). Restart this PC: it connects again by itself."]);
   assert.deepEqual(await why({ agentSays: 'It has not connected yet' }), ['stopped', "fail The fresh copy started, but it hasn't reached Citadel. The log says why."]);
   assert.match((await why({ agentSays: 'The app rejected this token.' }))[1], /^fail Citadel no longer knows this connection\. Connect this computer again/);
+  // Cut off part way: the agent that was there is whole, and nothing was stopped.
+  const half = await runPaste({ machine: 'sams-pc', fix: 'closes', cut: true });
+  assert.deepEqual(steps(half.r.stdout).at(-1), ['stopped', 'fail A download broke off (curl exit 18). Try again in a minute.']);
+  assert.equal(readFileSync(join(half.home, 'coordinator-agent', 'machine-agent.mjs'), 'utf8'), 'old');
   assert.match((await why({ machine: 'not-here' }))[1], /^fail Windows no longer has the task that runs not-here's connection/);
 });
 

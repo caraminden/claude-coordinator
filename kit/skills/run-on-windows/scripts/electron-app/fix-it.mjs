@@ -40,7 +40,7 @@ const url = await new Promise((r) => machines.listen(0, '127.0.0.1', () => r(`ht
 
 let signedIn = null;
 own.answer = async (request) => {
-  if (!request.startsWith(`GET /api/connection/${name}/fix `)) return null;
+  if (!request.startsWith(`GET /c/api/connection/${name}/fix `)) return null;
   // The real route is for signed-in people only: the dev copy says whether the app's fetch carried the window's sign-in.
   const cookie = /^cookie: (.*)$/im.exec(request)?.[1] ?? '';
   signedIn = (await fetch(`http://${cfg.upstream}/api/machines`, { headers: { cookie } })).status;
@@ -162,7 +162,8 @@ try {
   await c.until('Fix it', `!!document.getElementById('this-pc-fix')`);
   await c.ev(`document.getElementById('this-pc-fix').click()`);
   await c.until('the failure', `document.getElementById('this-pc-fix')?.textContent === 'Try again'`, 60_000);
-  check(true, `a fix that fails says why: ${JSON.stringify(await c.ev(`document.getElementById('this-pc').innerText`))}`);
+  const said = await c.ev(`document.getElementById('this-pc').innerText`);
+  check(/A download broke off .* Try again in a minute\./.test(said), `a fix that fails says why: ${JSON.stringify(said)}`);
   check(kept.length >= 2 && kept.every((id) => procs().includes(id)), 'and leaves the old agent running');
   await c.ev(`document.getElementById('this-pc-log').click()`);
   await c.until('the log', `!!document.querySelector('.this-pc-log')`);

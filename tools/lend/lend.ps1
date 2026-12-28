@@ -33,8 +33,11 @@
     Send-Step $false
   }
   function Get-File([string]$From, [string]$To) {
-    curl.exe -fsSLo $To $From
+    # Beside it first: a download cut off part way leaves the old file whole.
+    curl.exe -fsSLo "$To.part" $From
+    if ($LASTEXITCODE -and $App) { throw "A download broke off (curl exit $LASTEXITCODE). Try again in a minute." }
     if ($LASTEXITCODE) { throw "Could not download $From (curl exit $LASTEXITCODE): $again." }
+    Move-Item -Force "$To.part" $To
   }
 
   try {

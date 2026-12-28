@@ -23,12 +23,12 @@ const now = { pc: null, machines: [], live: null, minions: [] };
 
 /**
  * The row of the PC the app runs on: by its connection's name, or, for one renamed since, by the PC's own name. Someone's
- * own computer comes before one they only manage. @template {{ name: string, owner_id: number | null, host?: string | null, report?: { host?: string } | null, vms?: any[] }} M
+ * own computer comes before one they only manage. @template {{ name: string, owner_id: number | null, host?: string | null, report?: { host?: string } | null, vms?: unknown[] }} M
  * @param {M[]} machines @param {Pick<ThisPc, 'names' | 'host'> | null} pc @param {number | null | undefined} me @returns {M | null}
  */
 export function pcRow(machines, pc, me) {
   if (!pc) return null;
-  const all = machines.flatMap((m) => [m, ...(m.vms ?? [])]).toSorted((a, b) => Number(b.owner_id === me) - Number(a.owner_id === me));
+  const all = machines.flatMap((m) => [m, .../** @type {M[]} */ (m.vms ?? [])]).toSorted((a, b) => Number(b.owner_id === me) - Number(a.owner_id === me));
   const host = pc.host.toLowerCase();
   return all.find((m) => pc.names.includes(m.name)) ?? all.find((m) => host && (m.report?.host ?? m.host ?? '').toLowerCase() === host) ?? null;
 }

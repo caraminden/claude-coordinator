@@ -126,6 +126,8 @@ test("a question card's typed answer is a textarea: one line, grows as it wraps,
   // Sending locks the card while the request runs.
   await waitFor(page, 'the answer sent', 'window.locked');
   assert.ok(!(await page.eval<string>(`${box}.value`)).includes('\n'), 'Enter adds no line');
+  // A card closed with nothing typed hides the box.
+  assert.equal(await page.eval(`(() => { const hidden = ${box}; hidden.hidden = true; return getComputedStyle(hidden).display; })()`), 'none');
 });
 
 test("the card's Send row stays on the keyboard when the card runs on below it", { skip }, async () => {

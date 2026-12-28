@@ -98,7 +98,8 @@ const cut = (on) => {
 // ---------- the app ----------
 const profile = path.join(dir, 'profile');
 const dbg = 20000 + Math.floor(Math.random() * 9000);
-const env = { ...process.env, ProgramFiles: programs, CITADEL_URL: `${origin}/c/` };
+// Both: Windows sets ProgramFiles again from ProgramW6432 as it starts the launcher.
+const env = { ...process.env, ProgramFiles: programs, ProgramW6432: programs, CITADEL_URL: `${origin}/c/` };
 const launch = (...first) => spawn(launcher, [...first, `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`], { env, stdio: 'ignore' });
 const mine = () => ps(`Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('${dir}', 'OrdinalIgnoreCase') } | ForEach-Object Id`).split(/\s+/).filter(Boolean);
 const stop = async () => {

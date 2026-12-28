@@ -7,7 +7,8 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { pausedRoles, pausedUntil, pcPauseEnd } from '../src/machine-pause.ts';
 import { OwnerBusy } from '../src/owner-busy.ts';
-import { dropMachine, endTimedPauses, patchRoles, pauseMachine } from '../src/routes/machines.ts';
+import { dropMachine, endTimedPauses, machineRoutes, patchRoles, pauseMachine } from '../src/routes/machines.ts';
+import { TurnLine } from '../src/turn-line.ts';
 import { containerArgs, workerConfig } from '../public/machine-worker.mjs';
 import { pageCaps, WorkerAgent } from '../public/worker-agent.mjs';
 import { WorkerJoin } from '../src/worker-join.ts';
@@ -361,4 +362,20 @@ test("a role that can't come back when a timed pause ends stays paused, so Resum
   assert.deepEqual(pausedRoles(s, m.id), [first]);
   assert.equal(pausedUntil(s, m.id)!.until, null);
   assert.ok(rest.every((r) => s.machineRoles(m.id).find((x) => x.role === r)?.on));
+});
+
+test("a PC's minions are the ones whose turns run there, and only those in schemes the asker can see", async () => {
+  const { s, app, runner, as, m, josh, cara, mine } = setup();
+  const hers = s.createProject('cara-scheme', null, cara.id);
+  const minion = (project_id: number, title: string) => s.createTicket({ project_id, title, permission_mode: 'default', created_by: 'x' });
+  const [there, elsewhere, hidden] = [minion(mine.id, 'there'), minion(mine.id, 'elsewhere'), minion(hers.id, 'hidden')];
+  const line = new TurnLine({ store: s } as never);
+  const at = { [there.id]: m.id, [elsewhere.id]: m.id + 1, [hidden.id]: m.id };
+  Object.assign(line, { granted: new Map(Object.entries(at).map(([id, place]) => [Number(id), { place }])) });
+  runner.turnLine = line as never;
+  const route = machineRoutes.find((r) => r.path === '/api/machines/:machine/minions')!;
+  let said = '';
+  const res = { writeHead: () => res, setHeader: () => {}, end: (b: string) => void (said = b) };
+  await route.handler({ req: { headers: {} }, res, app, machine: m, session: as(josh) } as never);
+  assert.deepEqual(JSON.parse(said), [{ scheme: mine.id, number: there.number, title: 'there' }]);
 });

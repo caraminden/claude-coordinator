@@ -2,7 +2,7 @@
 // starts with a card for the PC the app runs on, and the app's tray icon shows the same state. Both are worked out here,
 // from machine-health.js, so they can't disagree; the app (desktop/main.cjs) only draws what it is told and passes its
 // tray's clicks back. In a browser, or an app from before this, nothing here shows or asks anything.
-import { account, ago, api, h, icon } from './base.js';
+import { account, ago, api, h, icon, me } from './base.js';
 import { away, health } from './machine-health.js';
 import { meter } from './look.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
@@ -37,18 +37,18 @@ export function pcRow(machines, pc, me) {
 export function standing(m, live, pc) {
   if (!m) {
     if (!pc.names.length) return { tone: 'none', word: 'Not connected yet', line: 'This PC isn’t part of Citadel', pause: null };
-    return { tone: 'none', word: 'Not one of your computers', line: `Its connection, ${pc.names[0]}, isn’t on your list`, pause: null };
+    return { tone: 'none', word: 'Not one of your computers', line: `It’s connected as ${pc.names[0]}, which isn’t on your list`, pause: null };
   }
   const can = managesRoles(m);
   const until = m.paused_until?.words ?? 'until resumed';
   // A role switched back on by hand during a pause takes work: the rest waits.
   if (m.paused?.length && m.roles?.some((r) => r.on)) return { tone: 'paused', word: `Partly paused ${until}`, line: 'Only what is switched on takes work', pause: can ? 'resume' : null };
   if (m.paused?.length) return { tone: 'paused', word: `Paused ${until}`, line: 'Nothing new starts here', why: 'What was running finishes. New work goes to your other computers or the shared server.', pause: can ? 'resume' : null };
-  const pause = can && m.roles?.some((r) => r.on) ? 'pause' : null;
   if (away(m)) {
     const seen = Math.max(m.last_seen_at ?? 0, m.worker?.seen ?? 0);
-    return { tone: 'trouble', word: 'Not connected', line: seen ? `Last heard from ${ago(seen)}` : 'Nothing has connected from it yet', why: 'The connection in the background isn’t reaching Citadel. It tries again by itself every 5 minutes.', fix: true, pause };
+    return { tone: 'trouble', word: 'Not connected', line: seen ? `Last heard from ${ago(seen)}` : 'Nothing has connected from it yet', why: 'The connection in the background isn’t reaching Citadel. It tries again by itself every 5 minutes.', fix: true, pause: null };
   }
+  const pause = can && m.roles?.some((r) => r.on) ? 'pause' : null;
   const x = health(m, live);
   if (x.need || x.tone === 'danger') return { tone: x.tone === 'danger' ? 'trouble' : 'needs', word: x.word, line: x.say, why: x.why, fix: true, pause };
   return { tone: 'ok', word: 'Connected', line: x.say, pause };
@@ -78,26 +78,34 @@ async function readAll() {
   if (!now.pc) return;
   try {
     const [machines, desk, workers, ci] = await Promise.all([api('api/machines'), api('api/ci-desktop').catch(() => null), api('api/workers').catch(() => null), api('api/ci/pool').catch(() => null)]);
+    if (!me) return; // signed out meanwhile
     now.machines = machines;
     now.live = { ...now.live, pcs: desk?.pcs ?? [], pool: workers?.machines ?? [], ci: ci?.machines ?? [] };
     report();
   } catch {
-    tellTray({ tone: 'trouble', word: 'Can’t reach Citadel', line: 'It reconnects by itself', pause: null });
+    if (me) tellTray({ tone: 'trouble', word: 'Can’t reach Citadel', line: 'It reconnects by itself', pause: null });
   }
 }
 
 // Keep the tray told, whatever page the app is on, and take its Pause and Resume. It starts itself (core.js, which loads
-// this with the Machines page, has no room for a call) and waits for the sign-in.
+// this with the Machines page, has no room for a call), reads once someone is signed in and then each minute, and forgets
+// them when they sign out or are signed out (a 401 leaves `account`, so it asks `me`).
 if (speaksForPc) {
   bridge?.onTrayPause?.((kind) => {
     const m = mine();
-    if (m) pausePc(m, kind, () => (report(), redrawCard()));
+    if (m) pausePc(m, kind, () => (redrawCard(), report())); // the page's redraw brings its own copy of the row first
   });
-  setInterval(() => account && readAll(), 60_000);
-  const first = setInterval(() => {
-    if (!account) return;
-    clearInterval(first);
-    readAll();
+  let readAt = 0;
+  setInterval(() => {
+    if (me) {
+      if (Date.now() - readAt < 60_000) return;
+      readAt = Date.now();
+      readAll();
+    } else if (readAt) {
+      readAt = 0;
+      Object.assign(now, { machines: [], live: null, minions: [] });
+      tellTray({ tone: 'none', word: 'Signed out', line: 'Sign in to see how this PC is doing', pause: null });
+    }
   }, 500);
 }
 
@@ -147,11 +155,11 @@ function tick(id) {
 function doing(m) {
   const jobs = now.live?.ci?.find((c) => c.id === m.id)?.running ?? [];
   const rows = [
-    ...now.minions.map((t) => h('a', { class: 'this-pc-work', href: t.number ? `#/p/${t.scheme}/t/${t.number}` : `#/p/${t.scheme}` }, h('span', {}, t.title), h('span', { class: 'muted small' }, t.number ? `#${t.number}` : ''))),
+    ...now.minions.map((t) => h('a', { class: 'this-pc-work', href: t.number ? `#/p/${t.scheme}/t/${t.number}` : `#/p/${t.scheme}` }, h('span', {}, t.title), h('span', { class: 'muted small' }, t.number ? `#${t.number}` : ''), icon('forward'))),
     ...jobs.map((j) => h('div', { class: 'this-pc-work' }, h('span', {}, j.name), h('span', { class: 'muted small' }, 'CI'))),
   ];
   const more = rows.length - 6;
-  return rows.length ? h('div', { class: 'this-pc-doing' }, ...rows.slice(0, 6), more > 0 ? h('div', { class: 'muted small' }, `and ${more} more`) : null) : null;
+  return rows.length ? h('div', { class: 'this-pc-doing' }, h('div', { class: 'muted small' }, 'Running here'), ...rows.slice(0, 6), more > 0 ? h('div', { class: 'muted small' }, `and ${more} more`) : null) : null;
 }
 
 /** The switch, off at first; not shown by a copy with no launcher to start. */
@@ -194,28 +202,24 @@ export function thisComputerCard(machines, live, on) {
   const m = mine();
   const s = standing(m, now.live, now.pc);
   if (!document.getElementById('this-pc') || shown !== (m?.id ?? 0)) tick((shown = m?.id ?? 0));
+  const work = m && !away(m) ? doing(m) : null;
+  // The list says what runs, so the line over it doesn't count it again.
+  const line = work && s.tone === 'ok' ? null : s.line;
   const card = h(
     'section',
     { id: 'this-pc', class: 'this-pc', 'data-hue': HUES[s.tone], 'aria-label': 'This computer' },
-    h('div', { class: 'this-pc-head' }, h('span', { class: 'this-pc-tile', 'aria-hidden': 'true' }, icon(s.tone === 'paused' ? 'pause' : 'monitor')), h('div', {}, h('strong', { role: 'status' }, s.word), h('div', { class: 'muted small' }, m ? `${m.name} · ${s.line}` : s.line))),
+    h('div', { class: 'this-pc-head' }, h('span', { class: 'this-pc-tile', 'aria-hidden': 'true' }, icon(s.tone === 'paused' ? 'pause' : 'monitor')), h('div', {}, h('strong', { role: 'status' }, s.word), h('div', { class: 'muted small' }, [m?.name, line].filter(Boolean).join(' · ')))),
     s.why ? h('p', { class: 'small' }, s.why) : null,
-    m ? doing(m) : null,
-    m && s.tone !== 'trouble' ? numbers() : null,
+    work,
+    m && !away(m) ? numbers() : null,
     h(
       'div',
       { class: 'this-pc-acts' },
       !m ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
-      m && s.fix ? h('button', { type: 'button', onclick: () => on.open(m) }, 'See what it needs') : null,
+      m && s.fix ? h('button', { type: 'button', onclick: () => on.open(m) }, away(m) ? 'Open its settings' : 'See what it needs') : null,
       m && s.pause === 'resume' ? h('button', { type: 'button', onclick: () => pausePc(m, null, on.redraw) }, 'Resume now') : null,
     ),
-    m && s.pause === 'pause'
-      ? h(
-          'div',
-          { class: 'this-pc-pause' },
-          h('span', { class: 'muted small' }, 'Pause this PC'),
-          PAUSES.map(([kind, label]) => h('button', { type: 'button', class: 'secondary small', onclick: () => pausePc(m, kind, on.redraw) }, label)),
-        )
-      : null,
+    m && s.pause === 'pause' ? h('div', { class: 'this-pc-pause' }, h('span', { class: 'muted small' }, 'Pause this PC'), h('div', {}, ...PAUSES.map(([kind, label]) => h('button', { type: 'button', class: 'secondary small', onclick: () => pausePc(m, kind, on.redraw) }, label)))) : null,
     startSwitch(),
   );
   return { card, id: m?.id ?? null };

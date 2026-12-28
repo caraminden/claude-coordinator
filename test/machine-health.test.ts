@@ -44,3 +44,8 @@ test('signed in to Claude but not GitHub, a Ready computer still asks for its ow
   assert.equal(h.up, true);
   assert.equal(word(pc({ worker: worker({ ...ready, github: false }), signed_out: true })), 'Signed out');
 });
+
+test('a PC paused in part says so on its row, as its card does, and one paused whole says Paused', () => {
+  const paused = (on: boolean) => health(pc({ paused: ['ci'], roles: [role('gpu', { on })] }));
+  assert.deepEqual([paused(true).word, paused(false).word], ['Partly paused', 'Paused']);
+});

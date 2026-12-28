@@ -127,7 +127,7 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 /* One line until the words wrap. */
 .qcard textarea.other, .rqcard .rq-decline textarea { display: block; field-sizing: content; resize: none; max-height: 8rem; }
 .qcard textarea.other[hidden] { display: none; }
-.qcard textarea.other::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qcard textarea.other::placeholder, .rqcard .rq-decline textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qcard .row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85em; }
 .qcard .opt:disabled { opacity: 1; color: var(--ink); cursor: default; }
 .qcard.answered .opt:not(.picked) { opacity: 0.5; }

@@ -5,6 +5,8 @@
 #   menu-close              Escape posted to each open menu's window (posted, so it gets past UIPI); "closed <n>"
 #   menu-invoke <regex>     invokes (UI Automation, no real click) the first item of it whose name matches; "none" if none
 #   uia-list <name regex>   names of the buttons and checkboxes in Edge's windows matching it
+#   tray <name regex>       "X Y W H" of the first tray icon whose name matches (the hidden icons are opened first when it
+#                           isn't on the taskbar); "none" if there is none
 #   uia-click <name regex>  real click on the first visible one whose name matches; "none" if there is none
 # The UI Automation and Forms types come from the Add-Type below, which the lint can't follow.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleTypes', '')]
@@ -40,6 +42,16 @@ function MenuItems($windows) {
     if ($w.Current.ClassName -notlike 'Chrome_WidgetWin*') { continue }
     $items = @($w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $item) | Where-Object { -not $_.Current.IsOffscreen })
     if ($windows) { if ($items.Count) { $w } } else { $items }
+  }
+}
+
+# A tray icon by name: on the taskbar, or among the hidden icons (a window of their own).
+function TrayIcon($re) {
+  foreach ($w in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+    if ($w.Current.ClassName -notmatch '^(Shell_TrayWnd|NotifyIconOverflowWindow|TopLevelWindowForOverflowXamlIsland)$') { continue }
+    foreach ($c in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))) {
+      if ($c.Current.Name -match $re -and -not $c.Current.IsOffscreen -and $c.Current.BoundingRectangle.Width -gt 0) { $c }
+    }
   }
 }
 
@@ -100,6 +112,14 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'uia-click' {
         $c = Controls $rest | Select-Object -First 1
         if (-not $c) { 'none' } else { $r = $c.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); 'clicked ' + $c.Current.Name }
+      }
+      'tray' {
+        $c = TrayIcon $rest | Select-Object -First 1
+        if (-not $c) {
+          $more = TrayIcon '^(Show Hidden Icons|Notification Chevron)' | Select-Object -First 1
+          if ($more) { $r = $more.Current.BoundingRectangle; Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 900; $c = TrayIcon $rest | Select-Object -First 1 }
+        }
+        if (-not $c) { 'none' } else { $r = $c.Current.BoundingRectangle; "$([int]$r.X) $([int]$r.Y) $([int]$r.Width) $([int]$r.Height)" }
       }
       default { 'unknown ' + $a[0] }
     }

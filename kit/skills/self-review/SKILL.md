@@ -44,7 +44,7 @@ Before your final test run, rebase onto your base once (the one "take a newer ba
 A ship that is all a command's output (a reformat, a regenerated baseline or generated files, and nothing else) goes with the trailers `Regenerate: <command>` and `Regenerate-files: <patterns>` on one of its commits: tools/land.sh then makes those files again on the newest main instead of refusing on their conflicts, and the ship holds the line, first and alone (behind only ships a person placed), until it ships (#1827). A feature that also moves a baseline doesn't declare: it would jump the line. Ships by pull request ignore the trailers.
 
 Every ship is reviewed, whatever its size or risk (Josh, 2026-11-25: "It's ok for no human to review, but we
-should ALWAYS have at least minion reviews"): the hand-off refuses one with no reviewer Grunt since your last ship.
+should ALWAYS have at least minion reviews"): the hand-off refuses one with no reviewer Grunt since your last ship, and one with over 50 lines changed since that Grunt began (3, "Re-read").
 Run that Grunt in the foreground (no `run_in_background`): one in the background or resumed counts only once it has read the change and its report, `Risk:` line included, is back.
 
 - **Deep** when the change is high in 4, takes the fix route in 5 whatever its size, or the diff is over about 300 lines.
@@ -62,7 +62,7 @@ review you aren't sending to Opus (a high-risk change, a build's final review), 
   side by side they take about 10 s longer than one.
 
 In such a repo the Risk line in 5 and the hand-off's `risk_reason` also say `Reviews: <n>`, the reports that came
-back (1 for an Opus review), so ships can be counted later.
+back (1 for an Opus review; a re-read is counted apart, 3), so ships can be counted later.
 
 **Critics run before any `hand_off_land`.** A diff that matches a critic's `when:` (any `public/` file: `ui-screenshots`, even a timing-only change the shots can't show) is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
 
@@ -137,6 +137,20 @@ is one, rather than writing a browser script. When the
 change draws data (names, counts, lists), take those screenshots again with worst-case data in
 a dev copy (`citadel:contraption-ui`, `references/worst-case-data.md`) and fix what it breaks; a
 new page, view or flow also gets that skill's dogfood pass (`references/dogfood.md`).
+
+**Re-read (every repo):** over 50 lines changed since the last review began, and a reviewer new to the change reads
+them (Cara, 2026-12-27: "we should use new agents with different context to judge a minions work"). Section 2's "Don't
+re-review after fixes" holds up to there. The server counts from the commit the branch was at when that review began to
+read, so commit before every review. Lines added and removed both count, tests too; lockfiles, files marked
+`linguist-generated` and what your base brought in don't. Commit your fixes, then:
+
+1. Start one `citadel:reviewer` Grunt in the foreground, in a two-review repo too, on the model 2 gives the change. A
+   new one: an earlier one resumed doesn't count. Its `description` starts `Re-read`.
+2. Its brief is 2's, with the change given as `git diff <the commit the last review read> HEAD`. After a rebase that diff
+   holds main's lines too: hand off, and the refusal names the diff without them.
+3. Fix what's real. Up to 50 lines of that ship with no further review; more take another re-read.
+
+The Risk line and `risk_reason` then say `Re-reads: <n>`, beside `Reviews: <n>` where the repo has one.
 
 When the turn's "Review set:" line names rubrics, run `citadel:critique` for each one whose `when:` matches
 this diff, after the reviewer's fixes. Its blockers are findings like the reviewer's: fixed, or in

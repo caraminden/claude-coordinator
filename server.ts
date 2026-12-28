@@ -1141,6 +1141,7 @@ runner.pools = new MachinePools({
   info: workerInfo,
   ships: (id) => machines.shipsAtWorker(id),
   hold: (id) => workers.hold(id),
+  renews: (id) => workers.renews(id),
   github: (id) => workers.github(id),
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
   worksHere: (person) => claudeLink.worksHere(person),

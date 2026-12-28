@@ -56,6 +56,18 @@ test('what the worker itself holds turns for (its disk cap, its self-test) is th
   assert.equal(t.why(), 'its self-test failed');
 });
 
+test('an older Claude there ends by itself only where its agent makes its own image', () => {
+  t.s.claude = '2.2.0';
+  const soon = (renews: boolean) => t.build({ renews: () => renews });
+  const [own, byHand] = [soon(true), soon(false)];
+  own.machines();
+  byHand.machines();
+  return new Promise((done) => setImmediate(done)).then(() => {
+    assert.match(own.machines()[0].block!.why, /and this server's is 2\.2\.0/);
+    assert.deepEqual([own.machines()[0].block?.soon, byHand.machines()[0].block?.soon], [true, undefined]);
+  });
+});
+
 test('an agent from before its load was said has none, never zero', () => {
   t.s.info = { claude: '2.1.0 (Claude Code)', max: 4, at: T };
   assert.equal(t.pools.machines()[0].load, null);

@@ -312,6 +312,7 @@ test('a disk listing is read into what fills it (#2924)', () => {
 test('no turn until its self-test passes once, nor while it fails, its disk is full or its image is not there', async () => {
   const { join, machine, at, say } = joined();
   assert.equal(join.hold(7), null, 'one set up by hand has no self-test of this kind');
+  assert.equal(join.renews(7), false, 'nor an agent that updates its Claude');
   await say();
   assert.match(join.hold(7)!, /not passed yet/);
   await say({ test: all(join.startTest(machine).id) });
@@ -320,8 +321,12 @@ test('no turn until its self-test passes once, nor while it fails, its disk is f
   assert.equal(join.hold(7), 'it is at its disk cap (61 of 60 GB)');
   await say({ image: { state: 'building', text: '' } });
   assert.match(join.hold(7)!, /being built/);
+  assert.equal(join.renews(7), true, 'which ends by itself');
+  await say({ image: { state: 'building', text: '' }, full: true, disk_gb: 61 });
+  assert.equal(join.renews(7), false, 'a full disk does not');
   await say({ image: { state: 'failed', text: '' } });
   assert.match(join.hold(7)!, /could not be built/);
+  assert.equal(join.renews(7), false);
   await say();
   await say({ test: all(join.startTest(machine).id, { link: 'fail' }) });
   assert.match(join.hold(7)!, /self-test failed/);

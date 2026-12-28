@@ -20,6 +20,7 @@ const tmp = tempRoot('machine-expired-');
 testPins(tmp.dir);
 after(() => tmp.teardown());
 const EXPIRED = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.';
+const BUILDING = 'its image is being built';
 let n = 0;
 
 async function setup(t: TestContext, next: { n: number; label: string } | null = { n: 1, label: 'cara@x' }, others: string[] = []) {
@@ -54,6 +55,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     info: workerInfo,
     ships: (id) => shipping.has(id),
     hold: (id) => faults.get(id) ?? null,
+    renews: (id) => faults.get(id) === BUILDING,
     accountsThere: (_p, s) => ({ linked: [1], usable: s.map((x) => x.n), ready: s.length > 0 }),
     claude: () => Promise.resolve('1'),
     worksHere: () => next !== null,
@@ -198,6 +200,20 @@ test('Start now while every worker of that other computer is taken keeps the ret
   await until('it to wait in the line', () => s.r.turnLine.has(id));
   s.r.turnLine.force(id);
   await holds('it to stay in the line', () => s.r.turnLine.has(id), { ms: 150 });
+});
+
+test('a computer that is only making its new image is worth the wait: the turn starts there once it is done', async (t) => {
+  const s = await setup(t, null, ['desktop']);
+  const id = s.minion();
+  s.r.runsOn.set(id, { machine: s.m.id, name: 'laptop' }, 'Cara');
+  s.r.send(id, 'Cara', 'go');
+  s.r.runsOn.set(id, null, 'Cara');
+  s.faults.set(s.rest[0].id, BUILDING);
+  await s.failThere(id);
+  await until('it to wait in the line', () => s.r.turnLine.has(id));
+  s.faults.clear();
+  s.r.turnLine.pump();
+  await until('it to start on the desktop', () => s.r.turnLine.placeOf(id) === s.rest[0].id);
 });
 
 test('another computer that takes no turns until someone fixes it is no place to go on: the turn stops and says so', async (t) => {

@@ -273,6 +273,13 @@ export class WorkerJoin {
     return kept.passed ? null : 'its self-test has not passed yet';
   }
 
+  /** Whether only its image can keep turns off it now, and its agent makes that image itself: such a wait ends with nobody doing anything. */
+  renews(machineId: number): boolean {
+    const facts = this.facts.get(machineId);
+    const kept = this.kept(machineId);
+    return !!kept?.passed && kept.test?.ok !== false && !facts?.full && (facts?.image?.state === 'building' || facts?.image?.state === 'ready');
+  }
+
   view(machine: Machine): WorkerView {
     const id = machine.id;
     const info = this.d.info(id);

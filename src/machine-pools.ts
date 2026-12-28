@@ -75,6 +75,8 @@ export interface MachinePoolsDeps {
   ships: (machineId: number) => boolean;
   /** Why its worker takes no turns now (src/worker-join.ts), or null. */
   hold?: (machineId: number) => string | null;
+  /** Whether that, or an older Claude there, ends by itself: its agent is making its new image (WorkerJoin.renews). */
+  renews?: (machineId: number) => boolean;
   /** Whether a GitHub login is signed in on its worker (src/worker-join.ts github), or null: not known. */
   github?: (machineId: number) => boolean | null;
   /** Which of a person's Claude accounts a worker holding these sign-ins runs turns on, and whether one is ready (ClaudeLink.accountsThere). */
@@ -226,9 +228,10 @@ export class MachinePools {
     if (!this.d.online(m.id)) return away === null ? { why: 'reconnecting', soon: true } : away ? { why: `away since ${pacificStamp(away)}`, since: away } : { why: 'it has not connected yet' };
     if (!info) return { why: 'its agent has not said it can run turns' };
     const hold = this.d.hold?.(m.id);
-    if (hold) return { why: hold };
+    const soon = this.d.renews?.(m.id) ? { soon: true as const } : {};
+    if (hold) return { why: hold, ...soon };
     const home = this.homeClaude();
-    if (!sameClaude(home, info.claude)) return home ? { why: `its Claude is ${info.claude ?? 'not known'}, and this server's is ${home}` } : { why: 'checking its Claude', soon: true };
+    if (!sameClaude(home, info.claude)) return home ? { why: `its Claude is ${info.claude ?? 'not known'}, and this server's is ${home}`, ...soon } : { why: 'checking its Claude', soon: true };
     return this.d.ships(m.id) ? { why: "a ship's tests are running there", soon: true } : null;
   }
 

@@ -51,11 +51,24 @@ export type Turn = { toolCalls: string[]; finalText: string; steered: boolean; c
 // `cardText`: the question and option description text of the turn's ask_question calls, where a command can sit too.
 // `commands` and `prompt`: the turn's Bash commands and its prompt's text, for the live-claim check's reads.
 // `titled`: the turn called set_thread_status with a title, for the title check.
-// `handedOff`: a hand_off_land or close_self call went through (its result is no error), for the status line check.
+// `handedOff`: a hand_off_land or close_self call went through, or its ship was still in line when the turn started (CITADEL_SHIP_IN_LINE), for the status line check.
 // `steered` covers every turn cut short rather than ended: a steer, a stop, a usage-limit or API error.
 
 const isNotification = (text: string) => /^\s*<task-notification>/.test(text);
 const textOf = (content: unknown): string => (typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: TranscriptBlock | null) => (b?.type === 'text' ? String(b.text ?? '') : '')).join('\n') : '');
+
+/** Whether a hand_off_land or close_self call among `entries` went through: its result is no error. */
+function wentThrough(entries: (TranscriptEntry | null)[]): boolean {
+  const ids = new Set<string>();
+  for (const e of entries) {
+    if (e?.isSidechain || !Array.isArray(e?.message?.content)) continue;
+    for (const b of e.message.content) {
+      if (e.type === 'assistant' && b?.type === 'tool_use' && /(^|__)(hand_off_land|close_self)$/.test(String(b.name ?? ''))) ids.add(String(b.id));
+      if (e.type === 'user' && b?.type === 'tool_result' && !b.is_error && ids.has(String(b.tool_use_id))) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * The turn of `promptId` in a transcript (JSONL): its tool calls, its last text, and whether a
@@ -80,16 +93,18 @@ export function readTurn(transcript: string, promptId?: string): Turn {
   if (start < 0) start = entries.findLastIndex(isPrompt);
   const turn: Turn = { toolCalls: [], finalText: '', steered: false };
   if (start >= 0) turn.prompt = textOf(entries[start]?.message?.content);
+  // A Grunt's or background command's notice opens a prompt of its own in the turn that started it, so that turn's hand-off counts (#3016).
+  let from = start;
+  while (from > 0 && isNotification(textOf(entries[from]?.message?.content))) from = entries.slice(0, from).findLastIndex(isPrompt);
+  if (wentThrough(entries.slice(Math.max(from, 0) + 1))) turn.handedOff = true;
   let waiting = 0;
   const requestCalls = new Set<string>();
-  const leaveCalls = new Set<string>();
   for (const e of entries.slice(Math.max(start, 0) + 1)) {
     if (e?.isSidechain) continue;
     // A contraption_request whose answer says Citadel posted its request card (#2551): a listing, a cancel or an app's instant answer posts none.
     if (e?.type === 'user' && Array.isArray(e.message?.content)) {
       for (const b of e.message.content) {
         if (b?.type === 'tool_result' && requestCalls.has(String(b.tool_use_id)) && /posted a request card/.test(typeof b.content === 'string' ? b.content : textOf(b.content))) turn.requested = true;
-        if (b?.type === 'tool_result' && !b.is_error && leaveCalls.has(String(b.tool_use_id))) turn.handedOff = true;
       }
     }
     if (e?.type === 'assistant') {
@@ -102,7 +117,6 @@ export function readTurn(transcript: string, promptId?: string): Turn {
         if (b?.type === 'tool_use') {
           turn.toolCalls.push(String(b.name ?? ''));
           if (/(^|__)contraption_request$/.test(String(b.name ?? ''))) requestCalls.add(String(b.id));
-          if (/(^|__)(hand_off_land|close_self)$/.test(String(b.name ?? ''))) leaveCalls.add(String(b.id));
           if (b.name === 'Bash' && typeof b.input?.command === 'string') (turn.commands ??= []).push(b.input.command);
           if (/(^|__)set_thread_status$/.test(String(b.name ?? '')) && typeof b.input?.title === 'string' && b.input.title.trim()) turn.titled = true;
           if (/(^|__)ask_question$/.test(String(b.name ?? ''))) {
@@ -393,6 +407,8 @@ export function answerHook(input: HookInput, env = process.env, refusal?: { stat
   let turn: Turn = { toolCalls: [], finalText: '', steered: false };
   const transcript = input?.transcript_path ? readFileSync(input.transcript_path, 'utf8') : '';
   if (transcript) turn = readTurn(transcript, input.prompt_id ?? undefined);
+  // A late wake while its ship is in line (#3016): the server keeps the minion's state until that ends, and drops a status line's.
+  if (env.CITADEL_SHIP_IN_LINE) turn.handedOff = true;
   // Claude Code's own copy of the last message beats the transcript, which may not be flushed yet.
   if (typeof input?.last_assistant_message === 'string' && input.last_assistant_message.trim()) turn.finalText = input.last_assistant_message;
   const hits = [...answerCheck(turn), ...liveClaimCheck(turn, env.COORDINATOR_NUMBER)];

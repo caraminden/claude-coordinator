@@ -501,6 +501,8 @@ export class Runner {
   wait: (ticketId: number) => Wait | null = () => null;
   /** What the server is doing for it with no turn of its own (#727): today its handed-off land (src/land.ts), set by the server. */
   serverWork: (ticketId: number, fresh?: boolean) => { kind: string; text?: string; since?: number } | null = () => null;
+  /** Whether its handed-off ship is still in line (src/ship-handoff.ts), asked as a turn starts; set by the server. */
+  shipInLine: (ticketId: number) => Promise<boolean> = async () => false;
   /** The jobs it runs on the server past its turns (#1890, src/minion-jobs.ts), set by the server. */
   jobs: Pick<MinionJobs, 'stop' | 'running' | 'turnLine'> | null = null;
   /** Each stream event of a turn as it arrived, the ones not stored too (the cut-off commands, #1992); never throws. */
@@ -1061,6 +1063,7 @@ export class Runner {
       serverTools: (p, kind) => this.serverTools(p, kind),
       needsOf: (t) => this.needs?.of(t) ?? null,
       refsText: (t) => this.refs.refsText(t),
+      shipInLine: (id) => this.shipInLine(id),
       codexWhy: (person) => this.planUsage.altStartWhy('codex', person),
       geminiWhy: (person) => this.planUsage.altStartWhy('gemini', person),
       codexPlaceFor: (person) => this.codexPlaceFor?.(person),

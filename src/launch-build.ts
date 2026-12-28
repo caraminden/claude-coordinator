@@ -90,6 +90,7 @@ export interface TurnLaunchesDeps {
   /** Its whole needs list (machine needs N2): a declared `windows`, its own or its scheme's, hands it the pooled Windows tools. */
   needsOf?: (ticket: Ticket) => string[] | null;
   refsText: (ticket: Ticket) => string;
+  shipInLine: (ticketId: number) => Promise<boolean>;
   codexWhy: (person: number | null) => string | null;
   /** Why the person's turns can't use Gemini (#2583), or null: signed in to it. */
   geminiWhy: (person: number | null) => string | null;
@@ -349,6 +350,7 @@ export class TurnLaunches {
         appTurnsRun: ticket.kind !== 'coordinator' && homeOf.length > 0 && isAppTurnsRun(this.d.store, ticket),
         everyScheme,
         cloudHelpers: !!parts.turn.cloudHelpers,
+        shipInLine: ticket.kind !== 'coordinator' && (await this.d.shipInLine(ticket.id)),
         // A version whose turns started as if bare is skipped on perigee (#2691); a machine runs its own claude.
         claudeBin: f.worker ? this.d.claudeBin : await turnClaude(this.d.store, this.d.claudeBin),
         ...(f.side ? { side: true } : {}),

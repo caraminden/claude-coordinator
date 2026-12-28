@@ -448,6 +448,29 @@ test('status line check: a hand-off or close that went through excuses the line 
   }
 });
 
+test("status line check: a wake while the hand-off's ship is still in line needs none; any other wake does (#3016)", () => {
+  const shared = mkdtempSync(join(tmpdir(), 'answer-check-wake-'));
+  after(() => rmSync(shared, { recursive: true, force: true }));
+  const path = join(shared, 't.jsonl');
+  const hits = (inLine: boolean, last: string, ...before: unknown[]) => {
+    writeFileSync(path, jsonl(...before, prompt(last, 'p9'), say('Noted.')));
+    return answerHook({ transcript_path: path, prompt_id: 'p9', session_id: 's' }, { COORDINATOR_ROLE: 'thread', COORDINATOR_SHARED_DIR: shared, ...(inLine ? { CITADEL_SHIP_IN_LINE: '1' } : {}) }).filter((h) => h.includes('status line'));
+  };
+  const handed = [prompt('go'), call('mcp__thread__hand_off_land', 1), say('Handed off.')];
+  // A wake is a new turn: the server says at its start whether the ship is still in line.
+  const job = '[Citadel]: The job you handed over has ended: `x` exited 0 after 2 min.';
+  assert.deepEqual(hits(true, job, ...handed), []);
+  assert.equal(hits(false, job, ...handed).length, 1, 'the ship is over, or never was in line');
+  assert.equal(hits(false, "[Citadel]: Your handed-off land didn't go through: tools/land.sh exited 1. Fix the cause, re-test and hand it off again.", ...handed).length, 1);
+  assert.equal(hits(false, '[Citadel]: Your handed-off land went through (1a2b3c4). Someone wrote to you while it was in line, so the server left this minion open.', ...handed).length, 1);
+  // A Grunt's or a background command's notice opens a prompt inside the turn that handed off, whose start knew of no ship.
+  const grunt = '<task-notification>\n<task-id>a1</task-id>\n</task-notification>';
+  assert.deepEqual(hits(false, grunt, ...handed), []);
+  assert.deepEqual(hits(false, grunt, ...handed, prompt(grunt, 'p2'), say('Noted.')), [], 'a second notice in a row');
+  assert.equal(hits(false, grunt, prompt('go'), say('Waiting on the Grunt.')).length, 1, 'nothing was handed off');
+  assert.equal(hits(false, grunt, ...handed, prompt("[Citadel]: Your handed-off land didn't go through", 'p2'), say('Looking.')).length, 1, 'the ship failed since');
+});
+
 test("by-hand ask without a card (#2474): #2429's closing line is a hit; nothing, a read, a card link or a posted card are not", () => {
   const line = '**Needs from you:** do the Shift-held restart, then paste outputs';
   const body = 'The service is deployed and the tests pass; the fix needs a restart held open on your machine.\n\n';

@@ -918,6 +918,8 @@ export interface TurnFacts {
   side?: boolean;
   /** A minion's turn while the Cloud helpers switch is on (#2667): its heavy nudge names citadel-cloud. */
   cloudHelpers?: boolean;
+  /** Its handed-off ship is still in line as this turn starts (#3016): the kit's status line check asks for none. */
+  shipInLine?: boolean;
   /** The systemd unit it runs in, or null for a plain child (and in a container). */
   unit: string | null;
   /** Its Citadel tools and machine links come from its place's shared tool server (#1259), not helpers of its own. Never a Codex turn's. */
@@ -1158,6 +1160,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // COORDINATOR_: those count toward the cached prefix's fingerprint (src/keepalive.ts), which a rename doesn't change.
   // The kit's open-cards check (#2760) reads this minion's own open cards from the turn's live scheme-refs snapshot.
   if (ticket.kind !== 'coordinator') Object.assign(env, { CITADEL_MINION_TITLE: ticket.title, CITADEL_SCHEME_REFS: join(dir, 'scheme-refs.json') });
+  if (facts.shipInLine) env.CITADEL_SHIP_IN_LINE = '1';
   // The server login's extra Claude account (#779): its own config folder, so nothing of the host's own login may win over it.
   if (place.host && place.env) {
     for (const v of AUTH_VARS) delete env[v];

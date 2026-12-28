@@ -27,7 +27,7 @@ import { diskUsage, low, size } from './src/build-output.ts';
 import { CodexLink } from './src/codex-link.ts';
 import { GeminiLink } from './src/gemini-link.ts';
 import { LandHandoffs, Landings } from './src/land.ts';
-import { requeueShip } from './src/ship-handoff.ts';
+import { requeueShip, shipInLine } from './src/ship-handoff.ts';
 import { shipPrepKey } from './src/waits-on.ts';
 import { everyLine, ShipTrail } from './src/ship-trail.ts';
 import { watchLoopLag } from './src/loop-lag.ts';
@@ -2495,6 +2495,7 @@ const serverWork = serverWorkWatch(
 );
 // A turn's start asks fresh: one stat on that minion's own folder, not the list.
 runner.serverWork = (id, fresh) => (fresh ? (landings.hasHandoff(id) ? { kind: 'land' as const } : null) : (serverWork.of(id) ?? minionJobs.work(id)));
+runner.shipInLine = (id) => shipInLine(landings, id);
 // Every ship line, for the time log's record of each ship (#1992): Citadel's as last polled, every other scheme's read now.
 const shipTrail = new ShipTrail({
   store,

@@ -488,3 +488,15 @@ test('every turn type gets exactly the machines and tools it names, with everyth
     Object.assign(runner, before);
   }
 });
+
+test("a minion's turn that starts while its ship is in line is told so, for the status line check (#3016)", async () => {
+  const before = runner.shipInLine;
+  try {
+    runner.shipInLine = async () => true;
+    assert.equal((await launch({})).spec.env.CITADEL_SHIP_IN_LINE, '1');
+    runner.shipInLine = async () => false;
+    assert.equal((await launch({})).spec.env.CITADEL_SHIP_IN_LINE, undefined);
+  } finally {
+    runner.shipInLine = before;
+  }
+});

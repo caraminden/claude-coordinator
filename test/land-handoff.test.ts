@@ -9,7 +9,7 @@ import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { signalTree } from '../src/ship-stop.ts';
 import { quickMessage } from '../src/line-place.ts';
 import type { App } from '../src/http.ts';
-import { brokenTest, requeueShip, sameChange } from '../src/ship-handoff.ts';
+import { brokenTest, requeueShip, sameChange, shipInLine } from '../src/ship-handoff.ts';
 import { git } from './git.ts';
 import { spawnSync } from 'node:child_process';
 import { tripwire, type TripwireConfig } from '../src/tripwire.ts';
@@ -127,6 +127,20 @@ test("a ship that went through ticks the plan's ship step once; a refused or que
   await queued.land('land: CI gave no verdict\n', 75);
   await queued.handoffs.poll();
   assert.equal(queued.did.includes('tick'), false);
+});
+
+test('a ship counts as in line until land.sh ends, so the wake that reports a failed one never does (#3016)', async () => {
+  const s = setup('in-line');
+  assert.equal(await shipInLine(s.landings, 1), false, 'nothing handed off');
+  const go = join(s.cwd, 'go');
+  writeFileSync(join(s.cwd, 'tools', 'land.sh'), `until [ -e '${go}' ]; do sleep 0.05; done\necho 'land: refused: tests failed'\nexit 1\n`);
+  assert.ok(await s.landings.handOff(1, s.cwd, { PATH: process.env.PATH! }, [], H));
+  assert.equal(await shipInLine(s.landings, 1), true);
+  writeFileSync(go, '');
+  await until('land.sh ends', async () => (await s.landings.look(1))?.code !== null);
+  // The wake is sent before the hand-off is settled, so a turn it starts at once finds the hand-off still there.
+  assert.equal(s.landings.hasHandoff(1), true);
+  assert.equal(await shipInLine(s.landings, 1), false);
 });
 
 test('a ship let through on known flakes says so in its shipped line (#1419)', async () => {

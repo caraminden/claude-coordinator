@@ -54,6 +54,12 @@ function lostTitle(cwd: string, env: Record<string, string>, args: string[]): Pr
 }
 
 /**
+ * Whether a minion's handed-off ship is still in line or running (#3016). hasHandoff alone stays true while a ship that
+ * ended is being reported, which is when its wake starts. Unread is false: the kit's status line check then judges as usual.
+ */
+export const shipInLine = async (landings: Pick<App['landings'], 'hasHandoff' | 'look'>, ticketId: number) => landings.hasHandoff(ticketId) && (await landings.look(ticketId).catch(() => null))?.code === null;
+
+/**
  * Every check a hand-off must pass; throws the refusal. `caller` is the calling turn's token, or with no turn calling, what
  * throws if one has started meanwhile: minting a token here would cut that turn off its tools.
  */

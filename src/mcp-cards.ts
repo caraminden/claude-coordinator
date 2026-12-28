@@ -85,7 +85,8 @@ export const ASK_QUESTION = () => ({
         },
         required: ['name'],
       },
-      ...(C().PR_SHIPS ? { when_ci_passes: WHEN_CI_PASSES } : {}),
+      // A Taskmaster has no branch, so the server always refuses it one (src/ci-armed.ts).
+      ...(C().PR_SHIPS && C().ROLE === 'thread' ? { when_ci_passes: WHEN_CI_PASSES } : {}),
     },
   },
 });

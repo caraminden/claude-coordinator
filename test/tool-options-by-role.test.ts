@@ -15,19 +15,14 @@ function tools(role: 'thread' | 'coordinator', prShips: boolean): Map<string, To
 
 const params = (t: Map<string, Tool>, name: string) => Object.keys(t.get(name)!.inputSchema.properties);
 
-test('when_ci_passes is offered only where the scheme ships by pull request', () => {
-  for (const [role, names] of [
-    ['thread', ['ask_question', 'message_coordinator']],
-    ['coordinator', ['ask_question']],
-  ] as const) {
-    const pr = tools(role, true);
-    const landSh = tools(role, false);
-    for (const name of names) {
-      assert.ok(params(pr, name).includes('when_ci_passes'), `${role} ${name} on a pr-* ship path`);
-      assert.ok(!params(landSh, name).includes('when_ci_passes'), `${role} ${name} on land.sh`);
-      assert.doesNotMatch(JSON.stringify(landSh.get(name)), /when_ci_passes/, `${role} ${name} on land.sh names it in its text`);
-    }
+test('when_ci_passes is offered only to a minion where the scheme ships by pull request', () => {
+  const pr = tools('thread', true);
+  const landSh = tools('thread', false);
+  for (const name of ['ask_question', 'message_coordinator']) {
+    assert.ok(params(pr, name).includes('when_ci_passes'), `${name} on a pr-* ship path`);
+    assert.doesNotMatch(JSON.stringify(landSh.get(name)), /when_ci_passes/, `${name} on land.sh`);
   }
+  for (const prShips of [true, false]) assert.doesNotMatch(JSON.stringify(tools('coordinator', prShips).get('ask_question')), /when_ci_passes/, `a Taskmaster, PR ships ${prShips}`);
 });
 
 test("a minion's review_set leaves out what only a Taskmaster may pass", () => {

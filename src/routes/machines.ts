@@ -39,7 +39,7 @@ import { readsDisk, stateCall, syncScript, type StateDeps } from '../machine-syn
 import { FILES_COMING } from '../mcp-call.ts';
 import { askCheckpoint, AWAY_MS, endAway, forgetMachine, heardAt, liveOn, machineLink, owned, placedNow, sendFolder, syncTurns } from '../machine-turn.ts';
 import { UNINSTALL } from '../machine-away.ts';
-import { BLOB_BYTES } from '../worker-join.ts';
+import { BLOB_BYTES, type WorkerJoin } from '../worker-join.ts';
 import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.ts';
 import { roleSetupAgentRoutes } from './role-setup.ts';
 import { ownerBusyAgentRoutes } from './owner-busy.ts';
@@ -588,6 +588,12 @@ const managed = (handler: (ctx: Ctx) => unknown) => (ctx: Ctx) => {
   if (!managesMachine(ctx.session, ctx.machine)) throw new HttpError(404, 'No such machine');
   return handler(ctx);
 };
+/** A route about signing a computer in to Claude: its owner's alone, since the login is theirs. */
+const ownSignIn = (handler: (ctx: Ctx, workers: WorkerJoin) => unknown) =>
+  managed((ctx) => {
+    if (ctx.machine.owner_id !== ctx.session.uid) throw new HttpError(403, 'Only its owner can sign it in to Claude');
+    return handler(ctx, workersOf(ctx.app));
+  });
 const turns = { who: ['minion'], refuse: "Only a minion's turn can use a machine" } as const;
 
 /** The machines this Taskmaster's turn may see (#307), each as the Machines page shows it plus whom it goes to. */
@@ -1203,6 +1209,55 @@ export const machineRoutes: Route[] = [
       if (workers.testing(machine.id)) throw new HttpError(409, 'Its self-test is already running');
       workers.startTest(machine);
       return json(res, 202, { machine: app.machines.view(machine) });
+    }),
+  },
+  // Sign it in to Claude from any browser (#3025, src/worker-signin.ts): how it goes comes over the machines broadcast,
+  // which an admin gets too, so its link is asked for here, by its owner alone.
+  {
+    method: 'POST',
+    path: '/api/machines/:machine/claude-signin',
+    ...people,
+    handler: ownSignIn(async ({ req, res, app, machine }, workers) => {
+      const { account = 1 } = (await readJson(req)) as { account?: unknown };
+      const w = workers.view(machine);
+      if (!w.on) throw new HttpError(409, `Minion turns are off for ${machine.name}`);
+      if (!w.here) throw new HttpError(409, `${machine.name} is offline or asleep: turn it on, then try again`);
+      if (w.signs === null) throw new HttpError(409, `${machine.name}'s worker is an older version: it updates itself once no turn runs there`);
+      if (!w.signs) throw new HttpError(409, `${machine.name}'s image is not built yet`);
+      if (w.accounts?.length && !w.accounts.some((a) => a.n === account)) throw new HttpError(400, 'Link that account in Settings → Your account first');
+      workers.signIns.start(machine.id, account as number);
+      workers.tick();
+      return json(res, 202, { machine: app.machines.view(machine) });
+    }),
+  },
+  {
+    method: 'GET',
+    path: '/api/machines/:machine/claude-signin',
+    ...people,
+    handler: ownSignIn(({ res, machine }, workers) => json(res, 200, { link: workers.signIns.link(machine.id) })),
+  },
+  {
+    method: 'POST',
+    path: '/api/machines/:machine/claude-signin/code',
+    ...people,
+    handler: ownSignIn(async ({ req, res, app, machine }, workers) => {
+      const body = await readJson(req);
+      const code = String(body.code ?? '').trim();
+      // It is typed into the sign-in's terminal: printable characters only, so nothing can act as a key press.
+      if (!/^[\x21-\x7e]{1,2000}$/.test(code)) throw new HttpError(400, 'Paste the code Anthropic showed you');
+      workers.signIns.code(machine.id, body.id, code);
+      workers.tick();
+      return json(res, 202, { machine: app.machines.view(machine) });
+    }),
+  },
+  {
+    method: 'DELETE',
+    path: '/api/machines/:machine/claude-signin',
+    ...people,
+    handler: ownSignIn(({ res, url, app, machine }, workers) => {
+      workers.signIns.cancel(machine.id, url.searchParams.get('id'));
+      workers.tick();
+      return json(res, 200, { machine: app.machines.view(machine) });
     }),
   },
   {

@@ -181,6 +181,16 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .role-setup-shot img { display: block; width: min(100%, 22rem); height: auto; aspect-ratio: 16 / 9; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; }
 .worker-install, .worker-sign { display: grid; gap: 0.5rem; }
 .worker-os { display: flex; gap: 0.4rem; }
+/* Each login there: its chip, its button, and under it how a sign-in from this page stands (#3025, machine-signin.js). */
+.worker-login, .worker-login-flow { display: grid; gap: 0.5rem; justify-items: start; }
+.worker-login > *, .worker-login-flow > * { min-width: 0; max-width: 100%; margin: 0; }
+.worker-login-head { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; justify-self: stretch; min-height: 1.9rem; }
+.worker-login-head button { margin-left: auto; }
+.worker-login-flow { justify-self: stretch; padding: 0.65rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; }
+.worker-login-flow a { color: var(--accent); }
+.worker-login-busy, .worker-login-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.worker-login-code { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-self: stretch; }
+.worker-login-code input { flex: 1 1 12rem; min-width: 0; }
 .worker-os .chip { cursor: pointer; }
 .worker-command .cui-md > :first-child { margin-top: 0; }
 .worker-command .cui-md > :last-child { margin-bottom: 0; }

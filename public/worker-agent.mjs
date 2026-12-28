@@ -6,7 +6,7 @@
 // connection of its own, because that computer's agent holds the machine's one connection.
 //   node worker-agent.mjs <app url> <config.json>
 import { randomBytes } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, homedir, hostname, totalmem } from 'node:os';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
@@ -34,6 +34,30 @@ const HOME_CACHES = [
 /** Podman's files for this user. */
 const CONTAINERS = join(homedir(), '.local/share/containers');
 const SIGN_IN_MS = 10_000;
+/** While its owner signs it in to Claude from the page (#3025), it reports this often. */
+const SIGNING_MS = 500;
+/** The container a sign-in runs in, and the most it says of what one printed. */
+const SIGN_IN_BOX = 'citadel-worker-signin';
+const SIGN_IN_OUT = 8_000;
+/**
+ * Claude Code's own sign-in in its container, for the account folder $1, on a terminal wide enough for its link. While it
+ * runs, a second name for the login already there (a hard link: nothing reads or copies it) brings that back should a
+ * sign-in that failed leave none; one cut off by a power cut is put right by the next. It ends at a stop (TERM), and by itself after 15 minutes.
+ */
+export const SIGN_IN_SH = `c="$1/.credentials.json"
+k="$1/.credentials.before-signin"
+back() { [ -s "$c" ] || [ ! -s "$k" ] || mv -f "$k" "$c"; rm -f "$k"; }
+mkdir -p "$1"
+back
+[ ! -s "$c" ] || ln "$c" "$k" || exit 1
+exec 3<&0
+timeout --foreground -k 5 900 script -qfec 'stty cols 4000; claude auth login --claudeai' /dev/null <&3 &
+p=$!
+trap 'kill "$p" 2>/dev/null; wait "$p"; back; exit 143' TERM INT HUP
+wait "$p"
+code=$?
+back
+exit $code`;
 /** A failed image build is tried again after this long. */
 const BUILD_AGAIN_MS = 10 * 60_000;
 const BUILD_MS = 60 * 60_000;
@@ -162,15 +186,17 @@ export function diskParts(out, root, containers) {
 }
 
 export class WorkerAgent {
-  /** @param {{ config: unknown, appUrl: string, token: string, Worker: typeof import('./machine-worker.mjs').Worker, accounts?: { ACCOUNTS: number, accountDir: (n: number) => string }, installed?: number, log?: (...a: unknown[]) => void, run?: typeof run, exit?: (code: number) => void }} o */
+  /** @param {{ config: unknown, appUrl: string, token: string, Worker: typeof import('./machine-worker.mjs').Worker, accounts?: { ACCOUNTS: number, accountDir: (n: number) => string }, installed?: number, log?: (...a: unknown[]) => void, run?: typeof run, exit?: (code: number) => void, spawn?: typeof spawn }} o */
   constructor(o) {
     this.cfg = agentConfig(o.config);
     this.appUrl = o.appUrl;
     this.token = o.token;
     this.Worker = o.Worker;
     /** The account folders to watch for a sign-in: machine-worker.mjs's own (ACCOUNTS, accountDir), so a raised count follows; without them (an older copy of it) the first only. */
+    this.accounts = o.accounts;
     this.log = o.log ?? (() => {});
     this.exec = o.run ?? run;
+    this.spawn = o.spawn ?? spawn;
     /** @type {typeof run} */
     this.podman = (cmd, args, timeout) => (args.includes(NO_IMAGE) ? Promise.resolve({ code: 1, out: '', err: 'no image yet' }) : this.exec(cmd, args, timeout));
     this.exit = o.exit ?? ((code) => process.exit(code));
@@ -216,6 +242,10 @@ export class WorkerAgent {
     this.code = null;
     /** @type {{ id: string, done: boolean, lines: { key: string, state: string, text: string }[] } | null} */
     this.test = null;
+    /** The sign-in to Claude its owner started on the page (signIn). @type {{ id: string, n: number, out: string, code: string | null, exit: number | null, there: boolean | null, child: import('node:child_process').ChildProcess | null, stopped: boolean, stopping: boolean } | null} */
+    this.signin = null;
+    /** One an earlier run of this program left behind, being stopped: minions' containers outlive a restart, and so does its. @type {Promise<unknown>} */
+    this.left = Promise.resolve();
   }
 
   /** @param {string} container @param {string} root @param {string} image */
@@ -232,12 +262,13 @@ export class WorkerAgent {
   async start() {
     this.worker.cfg.host = hostMounts(this.cfg.folders, mountedFolders());
     await this.worker.start();
+    this.left = this.exec(this.cfg.podman, ['stop', '-t', '5', SIGN_IN_BOX]);
     this.fit();
     this.log(`Minion turns: up to ${this.cfg.caps.workers} at once, in ${this.cfg.root}`);
     for (;;) {
       await this.report().catch((err) => this.quiet(`Could not reach the app (${err.message})`));
       if (this.stopped) return;
-      await sleep(REPORT_MS);
+      await sleep(this.signin ? SIGNING_MS : REPORT_MS);
     }
   }
 
@@ -334,6 +365,9 @@ export class WorkerAgent {
       image: this.image,
       github: this.github,
       signin_why: this.signInWhy ?? this.worker.signedIn.why ?? null,
+      // It can be signed in to Claude from the page: true with an image to do it in. An older copy of this says nothing.
+      signs: this.accounts ? this.worker.cfg.image !== NO_IMAGE : null,
+      signin: this.signin && { id: this.signin.id, out: this.masked(this.signin), coded: this.signin.code !== null, exit: this.signin.exit, there: this.signin.there },
       disk_gb: this.disk,
       disk_parts: this.parts,
       full: this.full(),
@@ -352,6 +386,7 @@ export class WorkerAgent {
       await this.exec(this.cfg.podman, ['rm', '-f', '-t', '0', 'citadel-worker']);
       // And a marked minion's own container, with the owner's folders (T8).
       await this.exec(this.cfg.podman, ['rm', '-f', '-t', '0', 'citadel-worker-host']);
+      await this.exec(this.cfg.podman, ['stop', '-t', '5', SIGN_IN_BOX]);
       this.worker.turns.clear();
       this.worker.save();
       return this.exit(REPLACED);
@@ -360,10 +395,11 @@ export class WorkerAgent {
     this.page = pageCaps(reply.caps);
     this.builds = Array.isArray(reply.builds) ? reply.builds.filter((/** @type {unknown} */ i) => typeof i === 'string') : [];
     this.fit();
+    this.keepSignIn(reply.signin);
     void this.raise();
     // Newer code at the app: the service starts this again, on it. Turns run on in the container, but a restart can wait for them.
     this.code ??= reply.agent;
-    if (reply.agent !== this.code && !this.worker.turns.size && !this.building && !this.testing) {
+    if (reply.agent !== this.code && !this.worker.turns.size && !this.building && !this.testing && !this.signin) {
       this.log('The app has newer worker code: starting again on it.');
       this.stop();
       return this.exit(0);
@@ -374,6 +410,89 @@ export class WorkerAgent {
     void this.keepFacts();
     if (reply.test && reply.test !== this.test?.id && !this.testing) void this.selfTest(reply.test);
     else if (!reply.test && this.test?.done) this.test = null;
+  }
+
+  /** What a sign-in printed, as it may be told: its end, with the pasted code masked. @param {NonNullable<WorkerAgent['signin']>} s */
+  masked(s) {
+    return (s.code ? s.out.split(s.code).join('[code]') : s.out).slice(-SIGN_IN_OUT);
+  }
+
+  /** Run the sign-in the app asks for, hand it the code once it is pasted, and stop any other. @param {{ id: string, n: number, code?: string } | null | undefined} ask */
+  keepSignIn(ask) {
+    const s = this.signin;
+    if (s && s.id !== ask?.id) {
+      if (s.exit !== null) this.signin = null;
+      else {
+        s.stopped = true;
+        // Asked again until it has ended: its container may not have been there yet.
+        if (!s.stopping) {
+          s.stopping = true;
+          void this.exec(this.cfg.podman, ['stop', '-t', '5', SIGN_IN_BOX]).finally(() => (s.stopping = false));
+        }
+      }
+    } else if (s && ask?.code && s.code === null && s.child?.stdin?.writable) {
+      s.code = ask.code;
+      s.child.stdin.write(`${s.code}\r`);
+    } else if (!s && ask) void this.signIn(ask.id, ask.n);
+  }
+
+  /**
+   * Sign account `n` in to Claude there: Claude Code's own sign-in, in a container of its own with the minions' home, in
+   * that account's own folder (#3025). The app reads its link in what it prints; the login itself stays in that home.
+   * @param {string} id @param {number} n
+   */
+  async signIn(id, n) {
+    /** @type {NonNullable<WorkerAgent['signin']>} */
+    const s = (this.signin = { id, n, out: '', code: null, exit: null, there: null, child: null, stopped: false, stopping: false });
+    const { podman } = this.cfg;
+    try {
+      const image = this.worker.cfg.image;
+      if (!this.accounts || !(Number.isInteger(n) && n >= 1 && n <= this.accounts.ACCOUNTS) || image === NO_IMAGE) throw new Error('This worker cannot sign that account in.');
+      await this.left;
+      if (s.stopped) throw new Error('stopped');
+      const dir = `/home/worker/${this.accounts.accountDir(n)}`;
+      // Account 1 is Claude Code's default folder, as a turn on it has it. podman's :U walks the whole home, and fails on a file
+      // a turn takes away meanwhile; with a turn there the home is this user's already.
+      const args = [
+        'run',
+        '--rm',
+        '--replace',
+        '-i',
+        '--init',
+        '--name',
+        SIGN_IN_BOX,
+        '--userns=keep-id',
+        '--network=host',
+        '-e',
+        'HOME=/home/worker',
+        ...(n === 1 ? [] : ['-e', `CLAUDE_CONFIG_DIR=${dir}`]),
+        '-w',
+        '/home/worker',
+        '-v',
+        `${HOME_VOLUME}:/home/worker${this.worker.turns.size ? '' : ':U'}`,
+        image,
+        'sh',
+        '-c',
+        SIGN_IN_SH,
+        'sh',
+        dir,
+      ];
+      const child = (s.child = this.spawn(podman, args, { stdio: ['pipe', 'pipe', 'pipe'] }));
+      child.stdin?.on('error', () => {}); // it may have ended already
+      for (const from of [child.stdout, child.stderr]) from?.setEncoding('utf8').on('data', (/** @type {string} */ d) => (s.out = (s.out + d).slice(-20_000)));
+      const code = await new Promise((done, failed) => child.on('error', failed).on('close', (c) => done(c ?? 1)));
+      if (code === 0) {
+        // Read at once, whichever accounts were there before: the page's chip follows, and a login to another organization shows.
+        const got = await this.worker.readSignIns();
+        s.there = got.slots && got.slots.some((/** @type {{ n: number }} */ a) => a.n === n);
+        await this.worker.checkSignIn(got);
+      }
+      s.exit = code;
+      this.log(`The sign-in to Claude account ${n} from the Machines page ended (${code}).`);
+    } catch (err) {
+      s.out += `\n${err.message}`;
+      s.exit = 1;
+    }
   }
 
   /** The disk it uses and which sign-ins are there. */

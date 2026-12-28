@@ -15,6 +15,7 @@ import { cleanFolders, type HostFolder } from './host-reach.ts';
 import { type AccountsThere, slotsOf } from './machine-pools.ts';
 import { sameClaude, type WorkerInfo } from './machine-turn.ts';
 import { shippedImages } from './role-setup.ts';
+import { type SignInView, WorkerSignIns } from './worker-signin.ts';
 
 /**
  * A worker that hasn't synced for this long is away (docs/adr/0024-runner-seams.md, T5): it syncs every SYNC_MS, half a
@@ -62,6 +63,7 @@ type Facts = {
   pc: PcSize | null;
   image: ImageState | null;
   github: boolean | null;
+  signs: boolean | null;
   signin_why: string | null;
   disk_gb: number | null;
   disk_parts: DiskParts | null;
@@ -97,6 +99,10 @@ export type WorkerView = {
   github: boolean | null;
   /** Why a sign-in could not be read there (#2338): the page says it in place of "checking"; null when both could be. */
   signin_why: string | null;
+  /** Whether its owner can sign it in to Claude from the page (#3025): false until its image is built, null while away or from an older worker. */
+  signs: boolean | null;
+  /** The sign-in its owner started on the page, or how the last one just ended. */
+  signin: SignInView | null;
   disk_gb: number | null;
   /** What fills disk_gb; null while away or from an older worker. */
   disk_parts: DiskParts | null;
@@ -158,6 +164,8 @@ export interface WorkerJoinDeps {
   expiredAt?: (machineId: number) => number[];
   /** The schemes its turns are lent to whose repo needs mise (src/machine-needs.ts). */
   noMise?: (m: Machine) => string[];
+  /** Its owner just signed account `n` in there from the page. */
+  signedIn?: (machineId: number, n: number) => void;
   /** HERE_MS, which a test turns down (CITADEL_WORKER_HERE_MS). */
   hereMs?: number;
   now: () => number;
@@ -168,6 +176,8 @@ export const signInMissing = (w: Pick<WorkerView, 'signed_in' | 'accounts'>) => 
 
 export class WorkerJoin {
   private d: WorkerJoinDeps;
+  /** Its owners' sign-ins to Claude from the Machines page. */
+  readonly signIns: WorkerSignIns;
   private facts = new Map<number, Facts>();
   private twice = new Map<number, number>();
   private tests = new Map<number, SelfTest & { heard: number }>();
@@ -179,6 +189,7 @@ export class WorkerJoin {
 
   constructor(d: WorkerJoinDeps) {
     this.d = d;
+    this.signIns = new WorkerSignIns(d.now, d.signedIn);
     this.hereMs = d.hereMs ?? HERE_MS;
   }
   private readonly hereMs: number;
@@ -204,6 +215,7 @@ export class WorkerJoin {
     this.facts.delete(machineId);
     this.tests.delete(machineId);
     this.scratch.delete(machineId);
+    this.signIns.forget(machineId);
     if (this.kept(machineId)) this.d.store.setSetting(`worker-join:${machineId}`, null);
   }
 
@@ -306,6 +318,8 @@ export class WorkerJoin {
       accounts: here && info && typeof info.signedIn === 'boolean' && machine.owner_id !== null ? this.accountsOf(id, machine.owner_id, info) : null,
       github: facts?.github ?? null,
       signin_why: here ? (facts?.signin_why ?? null) : null,
+      signs: facts?.signs ?? null,
+      signin: this.signIns.view(id),
       disk_gb: facts?.disk_gb ?? null,
       disk_parts: facts?.disk_parts ?? null,
       full: facts?.full ?? false,
@@ -375,6 +389,7 @@ export class WorkerJoin {
       pc: cleanPc(body.pc),
       image: cleanImage(body.image),
       github: yes(body.github),
+      signs: yes(body.signs),
       signin_why: text(body.signin_why, 300) || null,
       disk_gb: count(body.disk_gb, 100_000),
       disk_parts: cleanParts(body.disk_parts),
@@ -391,8 +406,9 @@ export class WorkerJoin {
     const seen = kept?.seen ?? 0;
     this.keep(machine.id, { installs, ...legacy, host: facts.host, wsl: facts.wsl, caps: facts.caps, seen: now - seen > 5 * 60_000 ? now : seen });
     this.heardTest(machine.id, body.test);
+    this.signIns.heard(machine.id, body.signin);
     const test = this.tests.get(machine.id);
-    return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id), builds: Object.values(shippedImages()) };
+    return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, signin: this.signIns.ask(machine.id), ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id), builds: Object.values(shippedImages()) };
   }
 
   /** The caps its owner set on the Machines page for Minion turns (Build 7 M3); the worker holds these where set, raising that PC's threads and memory to them through its root helper (#2085). */
@@ -493,6 +509,7 @@ export class WorkerJoin {
       if (now - Math.max(at, test.at) > 60_000) this.endTest(id, 'The worker went away during the test.');
       else if (now - test.heard > QUIET_TEST_MS) this.endTest(id, 'The worker stopped reporting on the test.');
     }
+    this.signIns.tick((id) => this.facts.get(id)?.at ?? 0);
     const views = JSON.stringify(
       this.d.store
         .listMachines()

@@ -3,6 +3,7 @@
 // each of these is a command its owner runs. Its limits save from the page (machine-role-cards.js limitLines).
 import { account, ago, api, h, pacificStamp, view } from './base.js';
 import { toneChip } from './look.js';
+import { signInFlow, signingIn, startSignIn } from './machine-signin.js';
 import { machineSetupWorkerLinux, machineSetupWorkerWindows, WORKER_CHECKS, workerCommand } from './machine-setup.js';
 import { markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
@@ -134,8 +135,8 @@ function installBlock(m, k, redraw) {
   );
 }
 
-/** @param {MachineRow} m @param {Kept} k */
-function signIns(m, k) {
+/** @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */
+function signIns(m, k, redraw) {
   const w = /** @type {MachineWorker} */ (m.worker);
   const win = w.wsl;
   const tag = win ? 'powershell' : 'bash';
@@ -143,38 +144,58 @@ function signIns(m, k) {
   const chip = (name, is, word) => toneChip(is ? 'ok' : is === false ? 'warn' : 'neutral', `${name}: ${word ?? (is ? 'signed in' : is === false ? 'not signed in' : w.signin_why ? "couldn't check" : 'checking')}`);
   const claudeNote = 'Claude Code opens its own sign-in. Type /exit once it says you are in.';
   // Linked accounts (#2061): each signs in there into its own folder, and a turn runs only on one signed in there. One account
-  // keeps the single Claude step, unless it is signed in there to another organization: that says which and why.
+  // keeps the single Claude line, unless it is signed in there to another organization: that says which and why.
   const one = w.accounts?.length === 1 ? w.accounts[0] : null;
   const several = (w.accounts?.length ?? 0) > 1 || one?.there === 'other';
   const scheme = location.hash.match(/^#\/p\/(\d+)/)?.[1];
   const yours = () => (scheme ? h('a', { href: `#/p/${scheme}/account` }, 'Settings → Your account') : 'Settings → Your account');
-  /** @typedef {[string, boolean | null, string, (string | Node)[], string?]} SignStep */
-  /** @type {SignStep[]} */
-  const claude = several
-    ? (w.accounts ?? []).map((a) => [
-        `Claude account ${a.n}`,
-        a.there === 'in',
-        `signin ${a.n}`,
-        a.there === 'other' ? [`This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`] : ['Sign in with the account that ', yours(), ` lists as account ${a.n}.`],
-        a.there === 'other' ? 'other organization' : a.there === 'expired' ? 'sign-in expired' : undefined,
-      ])
-    : [['Claude', one ? one.there === 'in' : w.signed_in, 'signin', [claudeNote], one?.there === 'expired' ? 'sign-in expired' : undefined]];
-  /** @type {SignStep[]} */
-  const steps = [...claude, ['GitHub', w.github, 'signin-github', ['So turns can push and open pull requests as you.']]];
-  /** @param {SignStep} step */
-  const how = ([name, , verb, note]) => h('div', { class: 'worker-sign' }, h('p', { class: 'small' }, h('b', {}, `${name}:`), ' ', ...note), shell(tag, workerCommand(win, verb)));
-  const todo = steps.filter(([, is]) => is === false);
-  const done = steps.filter(([, is]) => is !== false);
+  const listed = (/** @type {number} */ n) => ['the account that ', yours(), ` lists as account ${n}`];
+  /** @typedef {{ name: string, n: number, is: boolean | null, word?: string }} Login */
+  const other = 'other organization';
+  /** @param {{ there: string }} a */
+  const wordOf = (a) => (a.there === 'other' ? other : a.there === 'expired' ? 'sign-in expired' : undefined);
+  /** @type {Login[]} */
+  const claude = several ? (w.accounts ?? []).map((a) => ({ name: `Claude account ${a.n}`, n: a.n, is: a.there === 'in', word: wordOf(a) })) : [{ name: 'Claude', n: one?.n ?? 1, is: one ? one.there === 'in' : w.signed_in, word: one ? wordOf(one) : undefined }];
+  /** @param {string} name @param {string} verb @param {(Node | string)[]} note */
+  const how = (name, verb, ...note) => h('div', { class: 'worker-sign' }, h('p', { class: 'small' }, h('b', {}, `${name}:`), ' ', ...note), shell(tag, workerCommand(win, verb)));
+  const byHand = (/** @type {Login} */ a) => how(a.name, several || a.n > 1 ? `signin ${a.n}` : 'signin', ...(several ? ['Sign in with ', ...listed(a.n), '. '] : []), claudeNote);
+  const github = () => how('GitHub', 'signin-github', 'So turns can push and open pull requests as you.');
+  const going = w.signin ?? null;
+  // Gone mid sign-in: only how that stands, its account's line being all that is still known.
+  if (!w.here && going) claude.splice(0, claude.length, { name: going.n > 1 ? `Claude account ${going.n}` : 'Claude', n: going.n, is: null, word: 'offline' });
+  const cannot = !w.here ? 'It is offline' : !w.signs ? (w.signs === false ? 'Once its image is built' : 'Its worker is an older version') : null;
+  /** @param {Login} a */
+  const line = (a) => {
+    const its = going?.n === a.n ? going : null;
+    const why = cannot ?? (signingIn(going) ? (its ? 'Under way' : `Account ${going?.n} is being signed in`) : null);
+    const label = its?.step === 'failed' ? 'Try again' : a.is || (w.here && a.word) ? 'Sign in again' : 'Sign in';
+    return h(
+      'div',
+      { class: 'worker-login' },
+      h('div', { class: 'worker-login-head' }, chip(a.name, a.is, a.word), h('button', { type: 'button', class: a.is ? 'secondary small' : 'small', disabled: !!why, title: why ?? undefined, 'aria-label': several ? `${label}: ${a.name}` : undefined, onclick: () => startSignIn(m, a.n, redraw) }, label)),
+      a.word === other && !its ? h('p', { class: 'small' }, `This PC is signed in to a different Claude organization than your account ${a.n} in Citadel: sign in again and pick that account's organization.`) : null,
+      its ? signInFlow(m, its, several ? listed(a.n) : ['your Claude account'], redraw) : null,
+    );
+  };
+  // The pasted commands: shown while the button can't be used and something is missing, else folded as the other way.
+  const bare = w.signs == null ? claude.filter((a) => a.is === false) : [];
+  const folds = [...claude.filter((a) => !bare.includes(a)).map(byHand), ...(w.github === false ? [] : [github()])];
+  const shown = [...bare.map(byHand), ...(w.github === false ? [github()] : [])];
+  const head = h('div', { class: 'worker-part-head' }, h('h4', {}, 'Sign-ins there'));
+  if (!w.here) return h('section', { class: 'worker-part' }, head, ...claude.map(line));
   return h(
     'section',
     { class: 'worker-part' },
-    h('div', { class: 'worker-part-head' }, h('h4', {}, 'Sign-ins there'), ...steps.map(([name, is, , , word]) => chip(name, is, word))),
-    steps.some(([, is]) => is === null) && w.signin_why ? h('p', { class: 'muted small' }, `Couldn't check: ${w.signin_why.replace(/\.$/, '')}. It tries again in a few minutes.`) : null,
-    w.image?.state === 'building' && todo.length ? h('p', { class: 'muted small' }, 'These work once its image is built.') : null,
-    todo.length ? h('p', { class: 'small' }, `In ${win ? 'PowerShell' : 'a terminal'} on that PC:`, several && todo.some(([name]) => name !== 'GitHub') ? ` ${claudeNote}` : '') : null,
-    ...todo.map(how),
-    h('p', { class: 'muted small' }, several ? "You sign in on that PC yourself. Citadel sees only whether a sign-in is there, and its organization's id. A turn there runs on one of your accounts signed in there." : 'You sign in on that PC yourself. Citadel sees only whether a sign-in is there.'),
-    done.length ? folded(k, 'sign', 'Sign in again', ...done.map(how)) : null,
+    head,
+    [...claude, { is: w.github }].some((a) => a.is === null) && w.signin_why ? h('p', { class: 'muted small' }, `Couldn't check: ${w.signin_why.replace(/\.$/, '')}. It tries again in a few minutes.`) : null,
+    w.signs == null ? h('p', { class: 'muted small' }, 'Its worker is an older version, so the button waits: it updates itself once no turn runs there.') : null,
+    w.signs === false ? h('p', { class: 'muted small' }, 'You can sign in once its image is built.') : null,
+    ...claude.map(line),
+    h('div', { class: 'worker-login' }, h('div', { class: 'worker-login-head' }, chip('GitHub', w.github))),
+    shown.length ? h('p', { class: 'small' }, `In ${win ? 'PowerShell' : 'a terminal'} on that PC:`) : null,
+    ...shown,
+    h('p', { class: 'muted small' }, "Claude Code signs in on that PC, and the login stays there. Citadel passes on only Anthropic's link and the code you paste.", several ? ' A turn there runs on one of your accounts signed in there.' : ''),
+    folds.length ? folded(k, 'sign', `Or sign in from ${win ? 'PowerShell' : 'a terminal'} on that PC`, ...folds) : null,
   );
 }
 
@@ -354,7 +375,7 @@ export function workerSetup(m, redraw) {
   const w = m.worker;
   if (!w?.on || !w.host) return null;
   // Its command shows the token, and fetches it only once opened.
-  return [mine(m) && w.here ? signIns(m, keptFor(m.id)) : null, selfTest(m, redraw), mine(m) ? again(m, keptFor(m.id), redraw) : null];
+  return [mine(m) && (w.here || w.signin) ? signIns(m, keptFor(m.id), redraw) : null, selfTest(m, redraw), mine(m) ? again(m, keptFor(m.id), redraw) : null];
 }
 
 /** The line that signs in the first Claude account missing there, or the one `verb` names (GitHub's). @param {MachineRow} m @param {string} [verb] */
@@ -362,11 +383,16 @@ export function signInCommand(m, verb) {
   if (verb) return workerCommand(!!m.worker?.wsl, verb);
   const list = m.worker?.accounts ?? [];
   const out = list.find((a) => a.there !== 'in');
-  return workerCommand(!!m.worker?.wsl, out && (list.length > 1 || out.there === 'other') ? `signin ${out.n}` : 'signin');
+  return workerCommand(!!m.worker?.wsl, out && (list.length > 1 || out.n > 1 || out.there === 'other') ? `signin ${out.n}` : 'signin');
 }
 
-/** Its owner's sign-ins there on their own: the steps under a row that needs one. @param {MachineRow} m */
-export const signInPart = (m) => signIns(m, keptFor(m.id));
+/** Its owner's sign-ins there on their own: the steps under a row that needs one. @param {MachineRow} m @param {Redraw} redraw */
+export const signInPart = (m, redraw) => signIns(m, keptFor(m.id), redraw);
+
+/** Start signing in the first Claude account missing there, from here. @param {MachineRow} m @param {Redraw} redraw */
+export function signInHere(m, redraw) {
+  if (!signingIn(m.worker?.signin)) void startSignIn(m, m.worker?.accounts?.find((a) => a.there !== 'in')?.n ?? 1, redraw);
+}
 
 /** The install command again, for an update or a new token, once the block is opened. @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */
 function again(m, k, redraw) {

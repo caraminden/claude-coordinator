@@ -10,7 +10,7 @@ import { ciUsePart, jobsNow, keepsLine, mannersPart, mannersWords, resumeCi } fr
 import { meterPart } from './machine-meter.js';
 import { removing } from './machine-remove.js';
 import { blocking, cannot, changeRole, editCap, limitLines, managesRoles, msvcButton, noMsvc, pauseButton, roleNote, roleOf, schemeChips, setCap, sizeOfferPart, standing } from './machine-role-cards.js';
-import { diskBar, installPart, runSelfTest, signInCommand, signInPart, workerState } from './machine-worker-row.js';
+import { diskBar, installPart, runSelfTest, signInCommand, signInHere, signInPart, workerState } from './machine-worker-row.js';
 import { lastRun } from './role-setup.js';
 import { setupPart } from './role-setup-card.js';
 import { copyText } from './ui/markdown.js';
@@ -322,6 +322,8 @@ function fixButton(st, m, p) {
     case 'signin':
       return btn(async () => {
         steps = { id: on.id, kind: 'signin' };
+        // Claude signs in from this page (#3025); GitHub, or an older worker, by the line pasted there.
+        if (!act.verb && on.worker?.signs) return signInHere(on, redraw);
         redraw();
         const copied = await copyText(signInCommand(on, act.verb));
         toast(copied ? `Copied. Paste it in ${on.worker?.wsl ? 'PowerShell' : 'a terminal'} on ${on.name}` : 'Couldn’t copy it: the line is under the row', copied ? {} : { tone: 'warn' });
@@ -344,7 +346,7 @@ function fixButton(st, m, p) {
 function stepsPart(st, redraw) {
   const { on } = st;
   if (!steps || steps.id !== on.id || st.act?.kind !== steps.kind) return null;
-  if (steps.kind === 'signin') return h('div', { class: 'mrow-steps' }, signInPart(on));
+  if (steps.kind === 'signin') return h('div', { class: 'mrow-steps' }, signInPart(on, redraw));
   const pick = (/** @type {string} */ label, /** @type {string} */ sub, /** @type {boolean} */ me, /** @type {boolean} */ us) => {
     const turns = roleOf(on, 'turns');
     const why = me && turns ? cannot(on, turns) : null;

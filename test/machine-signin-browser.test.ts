@@ -161,6 +161,44 @@ test('a code refused because the sign-in had ended leaves no dead link and box u
   await wait('it gone', `!${flow}`);
 });
 
+test('Cancel, then Sign in before the cancel is answered: each answer settles its own click', { skip }, async () => {
+  // Each request waits for its turn: window.answer(true) lets it through, (false) refuses it.
+  const hold = () =>
+    page.eval(
+      `(() => { const real = (window.realFetch ??= window.fetch); window.fetch = async (u, o) => { if (!String(u).includes('claude-signin') || !o?.method || o.method === 'GET') return real(u, o); const yes = await new Promise((r) => (window.answer = r)); window.answer = null; return yes ? real(u, o) : new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }); }; })()`,
+    );
+  const answer = async (yes: boolean) => {
+    await wait('the request', 'window.answer');
+    await page.eval(`window.answer(${yes})`);
+  };
+  const shown = () => page.eval<string>(`${flow}?.textContent ?? 'gone'`);
+  const overlap = async () => {
+    await wait('the box', `!!${input}`);
+    await hold();
+    await page.eval(`(() => { ${button('Cancel')}.click(); ${button('Sign in again')}.click(); })()`);
+    assert.match(await shown(), /Starting Claude Code/);
+  };
+  await wait('its button', `!${button('Sign in again')}.disabled`);
+  await page.eval(`${button('Sign in again')}.click()`);
+
+  // Both refused: the one still going on that computer is back.
+  await overlap();
+  await answer(false);
+  await answer(false);
+  await wait('the first one back', `!!${input}`);
+
+  // The cancel taken, its update in while the start waits, and the start refused: the button is back.
+  await overlap();
+  await answer(true);
+  await wait('the start to be sent', 'window.answer');
+  await redrawn('moved after the cancel');
+  assert.match(await shown(), /Starting Claude Code/);
+  await answer(false);
+  await wait('it gone', `!${flow}`);
+  await until('claude to end', () => !pod.alive());
+  await page.eval('window.fetch = window.realFetch');
+});
+
 test('the pasted command stays, folded', { skip }, async () => {
   const fold = `[...${row}.querySelectorAll('details')].find((d) => /Or sign in from/.test(d.querySelector('summary').textContent))`;
   assert.equal(await page.eval(`${fold}.open`), false);

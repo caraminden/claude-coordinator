@@ -273,7 +273,12 @@ test('a sign-in that expired on one computer stops turns there on that account a
   t.s.info = null;
   after.sweepExpired();
   assert.deepEqual(after.expiredAt(t.m.id), [1, 2]);
+  t.s.info = { ...info, signedIn: null, accounts: null };
+  assert.deepEqual(after.refuses(t.m.id, turn, t.josh.id), refused, "it can't read its sign-ins now: still none of these");
   t.s.info = info;
+  // Claude refreshed it while the turn ran, before it failed.
+  info.accounts![0].changed = T - 1000 * 30;
+  assert.deepEqual(after.expiredAt(t.m.id), [1, 2]);
   // The failing turn's own write of the file is no new sign-in.
   info.accounts![0].changed = T + 2000;
   assert.deepEqual(after.expiredAt(t.m.id), [1, 2]);
@@ -285,9 +290,9 @@ test('a sign-in that expired on one computer stops turns there on that account a
   after.sweepExpired();
   assert.equal(back.length, 1);
   t.s.now = T + 10 * MIN;
-  after.expire(t.m.id, 1, T);
+  assert.equal(after.expire(t.m.id, 1, T), false);
   assert.deepEqual(after.expiredAt(t.m.id), [2], 'signed in again while an older turn was still failing: it works');
-  after.expire(t.m.id, 1, t.s.now);
+  assert.equal(after.expire(t.m.id, 1, t.s.now), true);
   assert.deepEqual(after.expiredAt(t.m.id), [1, 2]);
   after.forget(t.m);
   assert.deepEqual(

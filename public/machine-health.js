@@ -103,7 +103,14 @@ function ofTurns(m, live) {
     case 'Not set up yet':
       return { tone: 'warn', word: 'Needs set-up', say: 'Your minions can’t run here yet', why: 'Your minions run here once you run one line on that computer.', act: { kind: 'role', label: 'Show the line', role: 'turns' }, need: true };
     case 'Needs a Claude sign-in':
-      return { tone: 'warn', word: 'Needs sign-in', say: 'No minion of yours starts here', why: 'Your minions need you signed in to Claude on that computer.', act: { kind: 'signin', label: 'Sign in' }, need: true };
+      return {
+        tone: 'warn',
+        word: 'Needs sign-in',
+        say: 'No minion of yours starts here',
+        why: w.accounts?.some((a) => a.there === 'expired') ? 'Your Claude sign-in on that computer expired: sign in again there.' : 'Your minions need you signed in to Claude on that computer.',
+        act: { kind: 'signin', label: 'Sign in' },
+        need: true,
+      };
     case 'Disk cap reached': {
       const cap = heldCaps(m)?.disk_gb ?? w.disk_gb ?? 0;
       const page = roleOf(m, 'turns')?.caps.disk_gb;

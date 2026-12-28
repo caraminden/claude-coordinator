@@ -8,6 +8,7 @@ import { pausedRoles } from '../machine-pause.ts';
 import { ROLE_NAMES } from '../machine-roles.ts';
 import { orLast } from '../last-known.ts';
 import { CITADEL_TARGET } from '../releases.ts';
+import { signInMissing } from '../worker-join.ts';
 
 type Ctx = Parameters<Route['handler']>[0];
 
@@ -82,7 +83,7 @@ async function facts({ app, session, req }: Pick<Ctx, 'app' | 'session' | 'req'>
     // The viewer's own worker whose row reads "Needs a Claude sign-in": what public/machine-worker-row.js workerState checks first stays its own.
     const w = m.owner_id !== null && m.owner_id === session.uid ? app.machines.workers?.view(m) : null;
     const before = !w?.on || !w.here || w.twice || !w.image || w.image.state === 'failed' || w.image.state === 'building' || w.full || !!w.claude_wanted;
-    if (w && !before && (w.signed_in === false || (w.accounts?.length && !w.accounts.some((a) => a.there === 'in')))) signIns.push({ machine: m.id, name: m.name, schemes: roles.find((r) => r.role === 'turns')?.projects ?? [] });
+    if (w && !before && signInMissing(w)) signIns.push({ machine: m.id, name: m.name, schemes: roles.find((r) => r.role === 'turns')?.projects ?? [] });
   }
   // A job is a pause's only when no machine lending its scheme CI is free of one (a busy or full one frees by itself).
   const lenders = (scheme: number) => store.listMachines().filter((m) => store.machineRoles(m.id).some((r) => r.role === 'ci' && r.projects.includes(scheme)));

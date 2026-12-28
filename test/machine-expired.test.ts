@@ -21,17 +21,22 @@ after(() => tmp.teardown());
 const EXPIRED = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again.';
 let n = 0;
 
-async function setup(t: TestContext, next: { n: number; label: string } | null = { n: 1, label: 'cara@x' }) {
+async function setup(t: TestContext, next: { n: number; label: string } | null = { n: 1, label: 'cara@x' }, others: string[] = []) {
   const store = new Store(join(tmp.dir, `r${++n}.db`));
   const cara = store.createUser({ name: 'Cara', login: 'cara' });
   const project = store.createProject('P', null);
   store.addMember(project.id, cara.id);
-  const m = store.createMachine('laptop', 'h', 'Cara', cara.id);
-  store.setMachineProjects(m.id, [project.id]);
-  store.setMachineRole(m.id, 'turns', { on: true, projects: [project.id] });
+  const [m, ...rest] = ['laptop', ...others].map((name) => {
+    const it = store.createMachine(name, 'h', 'Cara', cara.id);
+    store.setMachineProjects(it.id, [project.id]);
+    store.setMachineRole(it.id, 'turns', { on: true, projects: [project.id] });
+    return it;
+  });
   const slots = [{ n: 1, org: null, age: 3_600_000 }];
-  const sync = (turns: unknown[] = []) => syncTurns(m.id, { worker: { claude: '1', max: 2, signedIn: true, accounts: slots, load: { cpu: 0, mem: 0, freeGb: 9 } }, turns });
+  const worker = { claude: '1', max: 2, signedIn: true, load: { cpu: 0, mem: 0, freeGb: 9 } };
+  const sync = (turns: unknown[] = []) => syncTurns(m.id, { worker: { ...worker, accounts: slots }, turns });
   await sync();
+  for (const it of rest) await syncTurns(it.id, { worker: { ...worker, accounts: [{ n: 1, org: null, age: 3_600_000 }] }, turns: [] });
   const r = new Runner(
     store,
     () => {},
@@ -47,6 +52,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     ships: () => false,
     accountsThere: (_p, s) => ({ linked: [1], usable: s.map((x) => x.n), ready: s.length > 0 }),
     claude: () => Promise.resolve('1'),
+    worksHere: () => next !== null,
     changed: () => r.turnLine.pump(),
     now: () => Date.now() - clock.behind,
   });
@@ -54,10 +60,10 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
   r.personOf = () => cara.id;
   const asked: unknown[] = [];
   r.placeFor = (_p, _w, _t, only) => ({ host: true, account: only?.[0] ?? 1 });
-  r.onAuthFailure = (person, account, { machine, since }) => {
+  r.onAuthFailure = (person, account, { machine, since, ticket }) => {
     asked.push([person, account, machine?.name]);
     if (machine) pools.expire(machine.id, account ?? 1, since - clock.behind);
-    return { next, pastCeiling: false, fix: 'sign in again there' };
+    return { next, pastCeiling: false, elsewhere: !!pools.notHere(store.getTicket(ticket)!, person), fix: 'sign in again there' };
   };
   const link = { ...machineLink };
   machineLink.online = () => true;
@@ -88,7 +94,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     await sync([{ dir, put: { 'exit.json': JSON.stringify({ code: 1, signal: null }) } }]);
     await until('the turn to end', () => live()?.dir !== dir);
   };
-  return { store, r, pools, m, cara, minion, texts, asked, slots, clock, sync, failThere };
+  return { store, r, pools, m, rest, cara, minion, texts, asked, slots, clock, sync, failThere };
 }
 
 test('a turn whose sign-in expired on a computer goes on elsewhere, and no turn goes back there on it', async (t) => {
@@ -142,6 +148,18 @@ test('with no other sign-in that works, the turn stops and says so', async (t) =
   assert.equal(s.r.turnLine.has(id), false);
 });
 
+test('with none that works here but one on another computer, the turn goes on there', async (t) => {
+  const s = await setup(t, null, ['desktop']);
+  const id = s.minion();
+  s.r.runsOn.set(id, { machine: s.m.id, name: 'laptop' }, 'Cara');
+  s.r.send(id, 'Cara', 'go');
+  s.r.runsOn.set(id, null, 'Cara');
+  await s.failThere(id);
+  assert.match(s.texts(id).join('\n'), /sign in again there\.\nCarrying on where a sign-in still works/);
+  await until('the retry, on the desktop', () => s.r.turnLine.placeOf(id) === s.rest[0].id);
+  assert.equal(s.asked.length, 1);
+});
+
 test("a computer says how long ago each sign-in's file changed, and the server dates it by its own clock", async () => {
   const home = join(tmp.dir, 'home');
   mkdirSync(join(home, '.claude'), { recursive: true });
@@ -170,15 +188,17 @@ test('its person is told once, naming the computer, and the card goes with the m
   const settled: string[] = [];
   link.notices = new LoginNotices({ store, post: (_chat, to, notice) => `card${posted.push(`${to}: ${notice}`)}`, settle: (_chat, card) => void settled.push(card), push: () => {} });
   const laptop = { id: 7, name: 'laptop' };
-  const lost = link.expireOn(cara.id, 1, laptop, project.id);
+  const lost = link.expireOn(cara.id, 1, laptop, { project: project.id });
   assert.equal(lost.next?.n, 1, 'the same account goes on here');
-  link.expireOn(cara.id, 1, laptop, project.id);
+  link.expireOn(cara.id, 1, laptop, { project: project.id });
   assert.equal(posted.length, 1);
   assert.match(posted[0], /^Cara: Claude sign-in expired: Account 1 .*on laptop\. Your turns carry on where a sign-in still works\. To sign in again: its row on the Machines page\.$/);
-  link.expireOn(cara.id, 1, { id: 8, name: 'desktop' }, project.id);
+  link.expireOn(cara.id, 1, { id: 8, name: 'desktop' }, { project: project.id });
   assert.equal(posted.length, 2, 'another computer is another sign-in');
   link.notices.clear({ uid: cara.id, n: 1, machine: laptop });
   assert.deepEqual(settled, ['card1']);
-  link.expireOn(cara.id, 1, laptop, project.id);
+  link.expireOn(cara.id, 1, laptop, { project: project.id, tell: false });
+  assert.equal(posted.length, 2, 'signed in to again while an older turn was still failing: nothing to tell');
+  link.expireOn(cara.id, 1, laptop, { project: project.id });
   assert.equal(posted.length, 3, 'expired again after a new sign-in: told again');
 });

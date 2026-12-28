@@ -58,12 +58,7 @@ const CLAUDE_MS = 10 * 60_000;
 /** A machine's last moment connected is saved this often, so "away since" outlives a crash of this server. */
 const SEEN_MS = 5 * 60_000;
 const SEEN = 'worker-seen';
-/** A sign-in that expired on a computer: when the turn it failed started, and ended. */
-interface Expired {
-  since: number;
-  at: number;
-}
-/** Those, by machine id and account. */
+/** When each sign-in that expired on a computer failed, by machine id and account. */
 const EXPIRED = 'worker-expired';
 /** A sign-in file changed this soon after its failure is the failing turn's own write (or the wire's delay), not a person signing in. */
 const SAME_FAILURE_MS = 5000;
@@ -92,6 +87,8 @@ export interface MachinePoolsDeps {
   claude: () => Promise<string | null>;
   /** A machine may take turns it couldn't a moment ago. */
   changed: () => void;
+  /** Whether a turn of that person's has a sign-in to run on on this server (ClaudeLink.worksHere). */
+  worksHere?: (person: number) => boolean;
   /** Account `n`'s mark on that computer went: it was signed in to there again, or the computer was removed. */
   unexpired?: (m: Machine, n: number) => void;
   now: () => number;
@@ -109,13 +106,15 @@ export class MachinePools {
   private d: MachinePoolsDeps;
   private home: { version: string | null; at: number; asking?: true } = { version: null, at: -Infinity };
   private seen: Record<string, number>;
-  private expired: Record<string, Record<string, Expired>>;
+  private expired: Record<string, Record<string, number>>;
+  /** When each sign-in was last made again after it expired, by "machine:account". shortcut: in memory, so after a restart a turn from before it that fails marks it again; save it if that is ever seen. */
+  private readonly made = new Map<string, number>();
   private readonly began: number;
 
   constructor(d: MachinePoolsDeps) {
     this.d = d;
     this.seen = d.store.getSetting<Record<string, number>>(SEEN) ?? {};
-    this.expired = d.store.getSetting<Record<string, Record<string, Expired>>>(EXPIRED) ?? {};
+    this.expired = d.store.getSetting<Record<string, Record<string, number>>>(EXPIRED) ?? {};
     this.began = d.now();
   }
 
@@ -130,25 +129,27 @@ export class MachinePools {
   /**
    * Account `n`'s sign-in on that computer stopped working (#3022): no turn runs on it there until it is signed in to
    * again. The same account here and on other computers goes on: each holds a sign-in of its own. `since`: when the turn
-   * that failed started.
+   * that failed started; false: it was signed in to again since, so that turn's failure says nothing of the new one.
    */
-  expire(machineId: number, n: number, since: number) {
-    this.saveExpired(machineId, { ...this.expired[machineId], [n]: { since, at: this.d.now() } });
+  expire(machineId: number, n: number, since: number): boolean {
+    this.sweepExpired();
+    if (since < (this.made.get(`${machineId}:${n}`) ?? 0)) return false;
+    this.saveExpired(machineId, { ...this.expired[machineId], [n]: this.d.now() });
+    return true;
   }
 
   /**
-   * The accounts whose sign-in on that computer expired and wasn't made again since: after the failure, or while an older
-   * turn was still running into it. A change right at the failure is that turn's own.
+   * The accounts whose sign-in on that computer expired and wasn't made again since. A change before the failure is Claude
+   * refreshing it mid-turn, and one right at it is that turn's own.
    */
   expiredAt(machineId: number): number[] {
-    const slots = this.d.info(machineId)?.accounts;
-    const again = (n: number, { since, at }: Expired) => {
-      const changed = slots?.find((s) => s.n === n)?.changed ?? 0;
-      return changed > since && Math.abs(changed - at) > SAME_FAILURE_MS;
-    };
     return Object.entries(this.expired[machineId] ?? {})
-      .filter(([n, mark]) => !again(Number(n), mark))
+      .filter(([n, at]) => this.changedAt(machineId, Number(n)) <= at + SAME_FAILURE_MS)
       .map(([n]) => Number(n));
+  }
+
+  private changedAt(machineId: number, n: number): number {
+    return this.d.info(machineId)?.accounts?.find((s) => s.n === n)?.changed ?? 0;
   }
 
   /** Drop the marks of sign-ins made again since, and let what waited for them start: asked every second (server.ts). */
@@ -160,6 +161,7 @@ export class MachinePools {
         .map(Number)
         .filter((n) => !still.includes(n));
       if (!m || !back.length) continue;
+      for (const n of back) this.made.set(`${id}:${n}`, this.changedAt(Number(id), n));
       this.unmark(m, back);
       this.d.changed();
     }
@@ -171,17 +173,18 @@ export class MachinePools {
     for (const n of back) this.d.unexpired?.(m, n);
   }
 
-  private saveExpired(machineId: number, marks: Record<string, Expired>) {
+  private saveExpired(machineId: number, marks: Record<string, number>) {
     const { [machineId]: _, ...rest } = this.expired;
     this.d.store.setSetting(EXPIRED, (this.expired = Object.keys(marks).length ? { ...rest, [machineId]: marks } : rest));
   }
 
-  /** The person's accounts against the sign-ins that computer holds, the expired ones left out; null when it can't say. */
+  /** The person's accounts against the sign-ins that computer holds, the expired ones left out; null when it can't say. One that can't read its sign-ins now may hold any but those. */
   private accountsOn(machineId: number, person: number | null) {
     const info = this.d.info(machineId);
-    if (!info || !known(info) || person === null || !this.d.accountsThere) return null;
+    if (!info || person === null || !this.d.accountsThere) return null;
     const dead = this.expiredAt(machineId);
-    const slots = slotsOf(info);
+    if (!known(info) && !dead.length) return null;
+    const slots = known(info) ? slotsOf(info) : this.d.accountsThere(person, []).linked.map((n) => ({ n, org: null }));
     const there = this.d.accountsThere(person, dead.length ? slots.filter((s) => !dead.includes(s.n)) : slots);
     return { ...there, expired: dead.length > 0 && this.d.accountsThere(person, slots).usable.some((n) => dead.includes(n)) };
   }
@@ -266,6 +269,12 @@ export class MachinePools {
   /** The accounts a turn of `person`'s on that machine may run on, for the account pick; undefined when it can't say (no worker facts yet). */
   accountsAt(machineId: number, person: number | null): number[] | undefined {
     return this.accountsOn(machineId, person)?.usable;
+  }
+
+  /** Why a turn moving off a sign-in that expired skips this server: none of its person's works here, and one on a computer of theirs does (#3022). Else null. */
+  notHere(ticket: Pick<Ticket, 'project_id'> & { id?: number }, person: number | null): Block | null {
+    if (person === null || this.d.worksHere?.(person) !== false) return null;
+    return this.machines().some((m) => m.owner === person && !m.block && !this.refuses(m.id, ticket, person)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
   }
 
   nameOf(machineId: number): string {

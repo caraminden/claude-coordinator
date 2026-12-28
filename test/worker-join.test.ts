@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { diskParts, agentConfig, interopOff, WorkerAgent } from '../public/worker-agent.mjs';
 import { Worker } from '../public/machine-worker.mjs';
 import type { Machine } from '../src/db.ts';
-import { cleanCaps, WorkerJoin } from '../src/worker-join.ts';
+import { cleanCaps, signInMissing, WorkerJoin } from '../src/worker-join.ts';
 import { bootServer, ok, tempRoot, until } from './helpers.ts';
 
 const scratch = tempRoot('worker-join-');
@@ -686,4 +686,20 @@ test('a sign-in that expired there reads expired on the row, and the others as t
     { n: 2, there: 'in' },
     { n: 3, there: 'out' },
   ]);
+});
+
+test('Needs you lists a computer with no sign-in at all, not one whose sign-in expired: that has its own card (#3022)', () => {
+  assert.equal(
+    signInMissing({
+      signed_in: true,
+      accounts: [
+        { n: 1, there: 'expired' },
+        { n: 2, there: 'out' },
+      ],
+    }),
+    false,
+  );
+  assert.equal(signInMissing({ signed_in: true, accounts: [{ n: 1, there: 'out' }] }), true);
+  assert.equal(signInMissing({ signed_in: false, accounts: null }), true);
+  assert.equal(signInMissing({ signed_in: null, accounts: null }), false);
 });

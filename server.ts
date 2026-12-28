@@ -1143,6 +1143,7 @@ runner.pools = new MachinePools({
   hold: (id) => workers.hold(id),
   github: (id) => workers.github(id),
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
+  worksHere: (person) => claudeLink.worksHere(person),
   unexpired: (m, n) => m.owner_id !== null && claudeLink.notices?.clear({ uid: m.owner_id, n, machine: m }),
   claude: serverClaude,
   changed: () => runner.turnLine.pump(),
@@ -1153,10 +1154,12 @@ runner.placeFor = (person, warm, taskmaster, only, launch) => turnPlace(store, c
 runner.accountFor = (person, warm) => claudeLink.accountFor(person, warm);
 runner.planUsage.claudeCeiling = (person, warm) => claudeLink.ceilingWait(person, warm);
 runner.onAuthFailure = (person, account = 1, { since, ticket, machine }) => {
-  const project = store.getTicket(ticket)?.project_id;
+  const t = store.getTicket(ticket)!;
+  const project = t.project_id;
   if (!machine) return claudeLink.expire(person, account, { since, project });
-  runner.pools?.expire(machine.id, account, since);
-  return claudeLink.expireOn(person, account, machine, project);
+  const { pools } = runner;
+  const tell = pools?.expire(machine.id, account, since);
+  return claudeLink.expireOn(person, account, machine, { project, tell, elsewhere: !!pools?.notHere(t, person) });
 };
 // Several Claude accounts per person (#779): which one turns run on, and moving on from one at its limit.
 runner.claudeAccounts = (person) => claudeLink.accountList(person);

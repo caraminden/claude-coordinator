@@ -163,6 +163,9 @@ export interface WorkerJoinDeps {
   now: () => number;
 }
 
+/** Its owner has a sign-in to make there that nothing else tells them of: one that expired has a card of its own (#3022, src/login-notices.ts). */
+export const signInMissing = (w: Pick<WorkerView, 'signed_in' | 'accounts'>) => w.signed_in === false || (!!w.accounts?.length && !w.accounts.some((a) => a.there === 'in' || a.there === 'expired'));
+
 export class WorkerJoin {
   private d: WorkerJoinDeps;
   private facts = new Map<number, Facts>();

@@ -2782,8 +2782,10 @@ export class Runner {
     home: (id, via) => {
       const ticket = this.store.getTicket(id);
       const project = ticket && this.store.getProject(ticket.project_id);
-      if (!ticket || !project || !this.needs || this.needsWait.anyway(id)) return null;
-      return perigeeLack(this.needs, ticket, () => this.turnPerson(ticket, project, this.waiting(id), !!via));
+      if (!ticket || !project) return null;
+      const person = () => this.turnPerson(ticket, project, this.waiting(id), !!via);
+      const out = via === 'switch' ? this.pools?.notHere(ticket, person()) : null;
+      return out || !this.needs || this.needsWait.anyway(id) ? (out ?? null) : perigeeLack(this.needs, ticket, person);
     },
     unmet: (waiting) => this.needsWait.check(waiting.map((w) => ({ ticket: w, met: this.whereMet(w) }))),
     waitsFor: (id) => this.needsWait.reason(id),
@@ -2882,8 +2884,8 @@ export class Runner {
     const here = away ? null : this.turnAtHome(ticket, project, person);
     const on = away || here ? null : this.pools?.launch(at, ticket, person, this.runsOn.get(ticket.id)?.name);
     if (on && 'id' in on) return on;
-    // So does one whose computer is the scheduler's while perigee is full (Plot 13 S4): no turn starts past perigee's size.
-    if (need || !this.turnLine.comeHome(ticket.id)) {
+    // So does one whose computer is the scheduler's while perigee is full (Plot 13 S4): no turn starts past perigee's size. And one with no sign-in that works here (#3022).
+    if (need || (via === 'switch' && this.pools?.notHere(ticket, person)) || !this.turnLine.comeHome(ticket.id)) {
       this.turnLine.join(ticket.id, via);
       return 'wait';
     }
@@ -3849,11 +3851,11 @@ export class Runner {
     if (out.askAccount) {
       pick = limit ? this.pickAccount(turn!, out.reason!, usage) : (lost?.next ?? null);
       // One set to run on that computer goes back in the line, which starts it once it is signed in to there.
-      out = outcome({ ...end, account: pick && 'resetAt' in pick ? 'all-limited' : pick || bound ? 'ready' : null });
+      out = outcome({ ...end, account: pick && 'resetAt' in pick ? 'all-limited' : pick || bound || lost?.elsewhere ? 'ready' : null });
     }
     const says: LostTurn = { who: this.store.getUser(turn?.person ?? -1)?.name ?? 'This person', key: turn?.account === API_ACCOUNT, at, lost };
     const next = pick && !('resetAt' in pick) ? pick : null;
-    if (out.kind === 'switch-account' && out.retry && (next || bound)) {
+    if (out.kind === 'switch-account' && out.retry && (next || bound || lost?.elsewhere)) {
       const waits = bound && !!this.pools?.refuses(at.id, this.store.getTicket(ticketId)!, turn!.person!);
       this.emit(ticketId, 'note', { text: limit && next ? `${out.reason}\nCarrying on with ${next.label} (account ${next.n}): this turn picks up where it stopped.` : movedWords(says, out.reason!, next, waits) });
       // Owed until its turn takes it (takeQueue): it waits behind this turn's save, and the turn's own record is gone,

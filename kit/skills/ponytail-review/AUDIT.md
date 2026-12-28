@@ -8,7 +8,7 @@ description: >
   "find bloat", "what can I delete", /ponytail-audit.
 ---
 
-Audit the whole repo like the developer who just inherited it and
+Audit the whole repo like the senior developer who just inherited it and
 will be paged when it breaks. Order of importance: correct, safe, holds under
 load, tested, fast, lean. Lean still matters: every extra line must be read,
 tested and fixed later. This is a report the user asked for, so give it in full.

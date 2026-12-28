@@ -19,14 +19,28 @@ function worker(m) {
 /** Whether one is under way, so no other can start. @param {SignIn | null | undefined} s */
 export const signingIn = (s) => !!s && s.step !== 'done' && s.step !== 'failed';
 
+/** What was clicked and not answered yet, by machine id: `next` shows; `was` is what the server says beneath it, in the row's worker `at`. @type {Map<number, { next: SignIn | null, was: SignIn | null, at: MachineWorker, heard: boolean }>} */
+const sending = new Map();
+
+/** A machines update came before the answer: what was clicked stays on show over it. @param {MachineRow[]} machines */
+export function keepSignIns(machines) {
+  for (const m of machines) {
+    const it = sending.get(m.id);
+    if (!it || !m.worker || m.worker === it.at) continue;
+    const now = m.worker.signin ?? null;
+    if (now?.id !== it.was?.id || now?.step !== it.was?.step) it.heard = true;
+    Object.assign(it, { was: now, at: m.worker });
+    m.worker.signin = it.next;
+  }
+}
+
 /** Show the sign-in as `next` at once, with its request behind. @param {MachineRow} m @param {SignIn | null} next @param {() => Promise<unknown>} send @param {string} label @param {Redraw} redraw */
 function step(m, next, send, label, redraw) {
-  /** @type {MachineWorker} */
-  let at;
-  /** @type {SignIn | null} */
-  let was;
-  const set = (/** @type {SignIn | null} */ s) => {
-    worker(m).signin = s;
+  /** What the server last said stands again. */
+  const back = () => {
+    const it = sending.get(m.id);
+    sending.delete(m.id);
+    if (it) it.at.signin = it.was;
     redraw();
   };
   return optimistic({
@@ -34,13 +48,14 @@ function step(m, next, send, label, redraw) {
     sets: `machine-signin:${m.id}`,
     // Read here, not above: a Retry runs this again, on the row as it is then.
     apply: () => {
-      at = worker(m);
-      was = at.signin ?? null;
-      set(next);
+      const at = worker(m);
+      sending.set(m.id, { next, was: at.signin ?? null, at, heard: false });
+      at.signin = next;
+      redraw();
     },
-    send,
-    // What Citadel has said of it since stands: the one that was there may have ended.
-    undo: () => (worker(m) === at ? set(was) : redraw()),
+    // Taken: `next` stays until the server's word on it comes, or gives way to it when that came first.
+    send: () => send().then(() => (sending.get(m.id)?.heard ? back() : void sending.delete(m.id))),
+    undo: back,
     label,
   });
 }

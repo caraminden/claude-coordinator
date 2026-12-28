@@ -853,6 +853,11 @@ something. Citadel answers yes itself when the call holds one of those shapes, n
 `.claude` or `.git` folder, and no command an approval rule names (the scheme's, or an `ask` rule in the repo's or the login's settings). Anything else gets the card, or the
 refusal in a scheme with no rules, as before.
 
+A boxed Taskmaster's command doesn't either when all Claude Code has against it is a caution of its own (#3028, `boxSettles`
+in `src/command-box.ts`). It takes `sed -n '/x/,$p' file` for an edit of the file, and asks about any edit under
+`~/.claude`, where a turn's own saved output is. The box holds the command whatever it does, so Citadel answers yes. A
+push, a merge, a command an approval rule names, and one with a word that removes something still get the card.
+
 **Tripwire.** Every turn, Taskmaster or minion in any scheme, gets a `PreToolUse`
 hook (`src/tripwire.ts`) in its `--settings`, alongside the repo's own hooks. It
 blocks known accidents and says why and what to do instead: writes to the live data

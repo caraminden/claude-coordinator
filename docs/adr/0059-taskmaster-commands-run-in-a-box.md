@@ -32,6 +32,10 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
 - The hook (`src/command-box.ts`) allows a command once the turn's first call found that boxes work. `git push` and a
   pull request merge (`gh pr merge`), or either through `gh api` (a merge, a branch or a file written), still ask: no
   box holds what happens on GitHub. So do the scheme's approval rules, now also for its Taskmaster.
+- The hook's allow doesn't lift one prompt: Claude Code takes `sed -n '/x/,$p' file` for an edit and always asks about an
+  edit under `~/.claude`, where a turn's saved output is. All three Taskmaster cards from 2026-12-23 to 28 were that one.
+  So the server answers yes itself when the turn's box is on (`boxSettles`, #3028), but not for a push, a merge, a call an
+  approval rule names, or one with a word that removes something: those keep the card.
 - Whether boxes work is settled once a turn. If not, the turn runs as ADR 0053 has it. If so, a command whose box then
   fails isn't run at all.
 - The turn's own hooks run in the same box, matched word for word, plus the turn's folder and its session's transcript

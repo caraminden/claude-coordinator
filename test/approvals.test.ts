@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
@@ -417,6 +417,41 @@ test('through the route, a call Claude Code only misread is allowed with no card
       const twin = await ask(`${script}\nrm -rf "$TMPDIR/a"`);
       assert.ok(rules ? twin.id : twin.refused, JSON.stringify(twin));
     }
+  } finally {
+    await srv.stop();
+  }
+});
+
+// Both commands put a card in front of Cara on 2026-12-28. Claude Code takes a sed program past `1,5p` for an edit of its file, and asks about
+// any edit under ~/.claude, whatever a hook allowed (replayed in Claude Code 2.1.358).
+test("a boxed Taskmaster's command Claude Code took for an edit runs with no card; what leaves the machine, removes or has a rule still asks, and so does all of it with no box (#3028)", async () => {
+  const forever = foreverClaude();
+  const home = tmp.path('srv-boxed');
+  const srv = await bootServer({ root: home, env: { CLAUDE_BIN: forever, NODE_NO_WARNINGS: '1', HOME: home } });
+  try {
+    await srv.call('/api/projects', { name: 'First' });
+    const project = (await srv.call('/api/projects', { name: 'Peek' })).data;
+    await srv.call(`/api/projects/${project.id}`, { approval_rules: 'Bash(npm publish:*)' }, 'PATCH');
+    const tm = (await srv.call(`/api/projects/${project.id}`)).data.coordinator;
+    await srv.call(`/api/tickets/${tm.id}/messages`, { text: 'read it' });
+    const headers = { Authorization: `Bearer ${await mintedAgentToken(srv.data, tm.id)}`, 'Content-Type': 'application/json' };
+    await until('the saved turn', () => turnSaved(srv.data, tm.id));
+    const ask = async (command: string) => json<{ id?: string; refused?: string; allowed?: true }>(await fetch(`${srv.base}/api/tickets/${tm.id}/approvals`, { method: 'POST', headers, body: JSON.stringify({ tool_name: 'Bash', input: { command } }) }));
+    const kept = join(home, '.claude/projects/p/s/tool-results');
+    const reads = [`T=${kept}; cut -c1-700 $T/x.txt | sed -n '30,75p'; echo ======REVIEWS; sed -n '/^=======/,$p' $T/x.txt | head -c 11000`, `f=${kept}/x.txt; sed -n 33,75p $f; echo; echo ----; sed -n '/2026-12-24: Mark a run/,$p' $f`];
+    const turns = join(srv.data, 'run/turns');
+    const dir = join(turns, readdirSync(turns).find((n) => n.startsWith(`${tm.id}-`))!);
+    for (const state of [null, 'off: no Landlock']) {
+      if (state) writeFileSync(join(dir, 'box-state'), state);
+      assert.ok((await ask(`${reads[0]} # ${state}`)).id, `a card with box-state ${state}`);
+    }
+    writeFileSync(join(dir, 'box-state'), 'on');
+    for (const command of reads) assert.deepEqual(await ask(command), { allowed: true }, command);
+    for (const more of ['git push origin main', 'gh pr merge 5 --squash', 'gh api -X PUT repos/a/b/pulls/5/merge', 'npm publish', 'rm -rf "$TMPDIR/a"']) assert.ok((await ask(`${reads[1]}\n${more}`)).id, `a card for ${more}`);
+    assert.match((await ask(`${reads[1]}\nsystemctl --user stop claude-coordinator`)).refused ?? '', /tripwire/i);
+    // Rules that can't be read are not taken for none.
+    writeFileSync(join(dir, 'settings.json'), '{');
+    assert.ok((await ask(`${reads[1]} # again`)).id, 'a card when the rules are unreadable');
   } finally {
     await srv.stop();
   }

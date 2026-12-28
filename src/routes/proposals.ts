@@ -16,6 +16,7 @@ import { tripwireConfig, turnPins } from '../turn-launch.ts';
 import { tmpDirFor } from '../turn-tmp.ts';
 import { callOf } from '../card-wait.ts';
 import { kindOf } from '../taskmaster-cards.ts';
+import { boxSettles } from '../command-box.ts';
 import { askRules, misread } from '../scratch.ts';
 import type { TurnState } from '../runner.ts';
 import { turnKey } from '../turn-keys.ts';
@@ -413,6 +414,13 @@ export const proposalRoutes: Route[] = [
         const own = turn?.dir ? await askRules([join(turn.dir, 'settings.json'), ...settings]) : null;
         if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
         if (own && misread(String(input.command), own)) return json(res, 200, { allowed: true });
+      }
+      // The same caution on a Taskmaster's command, which its turn's box holds whatever Claude Code took it for (#3028).
+      if (taskmaster && !judged.verdict && tool === 'Bash' && !merge) {
+        const turn = store.getSetting<TurnState>(turnKey(id));
+        const settled = !!turn?.dir && (await boxSettles(String(input.command), turn.dir, turn.configDir ?? claudeConfigDir(process.env)));
+        if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
+        if (settled) return json(res, 200, { allowed: true });
       }
       const always = taskmaster && tool === 'Bash' && !merge ? kindOf(input.command, project.approval_rules, project.repo_dir) : taskmaster ? null : undefined;
       const shown = merge ? { ...merge, pr } : undefined;

@@ -7,6 +7,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { HookResult } from './pre-tool-hook.ts';
+import { askRules, onlyCaution } from './scratch.ts';
 import type { ReadPlaces } from './taskmaster-reads.ts';
 import { under } from './tripwire-base.ts';
 import { lex } from './tripwire.ts';
@@ -111,6 +112,21 @@ export async function boxResult(stdin: string, launcher: string): Promise<HookRe
   const settled = await readFile(join(dirname(launcher), '../../box-state'), 'utf8').catch(() => null);
   const works = settled?.startsWith('on') ?? (await new Promise<boolean>((done) => execFile(launcher, ['--probe'], { timeout: 4000 }, (err) => done(!err))));
   return works ? { stdout: boxed } : {};
+}
+
+/**
+ * Whether a boxed turn's prompt for a command needs no person (#3028). Claude Code takes a `sed` program past `1,5p` for an edit of
+ * its file, and asks about any edit under ~/.claude, a turn's own kept output included, whatever the hook above allowed (real
+ * runs, 2.1.358, 2026-12-28); the prompt's answer does lift it. The box holds the command either way, so only what it can't hold
+ * still asks: what goes out, an `ask` rule's call, and a removal, which could empty the turn's own folders.
+ * `dir` is the turn's folder: no boxed command can write its box-state.
+ */
+export async function boxSettles(command: string, dir: string, configDir: string): Promise<boolean> {
+  const state = await readFile(join(dir, 'box-state'), 'utf8').catch(() => '');
+  if (!state.startsWith('on') || goesOut(command)) return false;
+  // A boxed turn reads its own settings and its login's, no folder's (--setting-sources user).
+  const rules = await askRules([join(dir, 'settings.json'), join(configDir, 'settings.json')]);
+  return !!rules && onlyCaution(command, rules);
 }
 
 /** How old a folder's list may be before a turn's start has it looked through again: some 2 million files, 5 s warm and over a minute cold. */

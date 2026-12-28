@@ -296,21 +296,29 @@ const REMOVES = /(?<![\w.-])(rm|rmdir|unlink|shred|zf_\w+)(?!\w)|-delete\b|--(de
 /** Claude Code asks about these for a reason of their own. */
 const PROTECTED = /\.(claude|git)\b/;
 
+/** As typed, and with the quotes and backslashes that can split a word (`r''m`) gone. */
+const texts = (command: string) => [command, command.replace(/["'\\]/g, '')];
+
 /**
- * Is this prompt only Claude Code misreading a call that removes nothing (#2855)? Neither the prompt nor a hook is told why it
- * asks, and a hook's `allow` doesn't lift this one (real runs, Claude Code 2.1.355, 2026-12-22), so the prompt's answer does.
- * A call an `ask` rule may be about (the scheme's `rules`, and `askRules`) is never that: the rule's first word anywhere in it, or a rule with none.
+ * Whether a call has no word that may remove something, and no `ask` rule may be about it: a rule may when its first word stands
+ * anywhere in the call, or when it has none. Then what is left of Claude Code's reasons to ask is its own caution.
  */
-export function misread(command: string, rules: string[]): boolean {
-  if (!MISREADS.some((r) => r.test(command))) return false;
-  // As typed, and with the quotes and backslashes that can split a word (`r''m`) gone.
-  const texts = [command, command.replace(/["'\\]/g, '')];
-  if (texts.some((t) => REMOVES.test(t) || PROTECTED.test(t))) return false;
+export function onlyCaution(command: string, rules: string[]): boolean {
+  if (texts(command).some((t) => REMOVES.test(t))) return false;
   return rules.every((rule) => {
     if (!/^(Bash\b|\*)/.test(rule)) return true;
     const [, word, glob] = /^Bash\(([\w./-]+)(\*?)/.exec(rule) ?? [];
-    return !!word && !texts.some((t) => new RegExp(`(?<![\\w.-])${word.replaceAll('.', '\\.')}${glob ? '' : '(?!\\w)'}`).test(t));
+    return !!word && !texts(command).some((t) => new RegExp(`(?<![\\w.-])${word.replaceAll('.', '\\.')}${glob ? '' : '(?!\\w)'}`).test(t));
   });
+}
+
+/**
+ * Is this prompt only Claude Code misreading a call that removes nothing (#2855)? Neither the prompt nor a hook is told why it
+ * asks, and a hook's `allow` doesn't lift this one (real runs, Claude Code 2.1.355, 2026-12-22), so the prompt's answer does.
+ * `rules`: the scheme's, and `askRules`.
+ */
+export function misread(command: string, rules: string[]): boolean {
+  return MISREADS.some((r) => r.test(command)) && !texts(command).some((t) => PROTECTED.test(t)) && onlyCaution(command, rules);
 }
 
 /** The `ask` rules in the settings a turn runs with (its own as launched, its worktree's, its login's); null when one can't be read, so nobody can say what it asks about. */

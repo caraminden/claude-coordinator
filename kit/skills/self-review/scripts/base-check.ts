@@ -10,7 +10,7 @@
 //   PASSES ON BASE  a finding: fix the test, or say why it's fine (it says so when the case calls code in the test file)
 //   red             failed on the base, or the file didn't load or build there (a new file that can't compile
 //                   without the change counts as red)
-//   skipped         not checked, and why: a stack it doesn't know, a missing tool, a timeout, no changed case
+//   skipped         not checked, and why: a stack it doesn't know (Lua and the like: every file in a test folder but helpers), a missing tool, a timeout, no changed case
 //                   found in a changed file, a case the run's output never names (it may never have run: never
 //                   read as a pass), a new Rust test module the base can't compile in. All files together stop
 //                   within 540 s, or 1740 s when one is a Rust test (a cold crate build takes minutes): run it in the
@@ -49,6 +49,10 @@ const SH_TEST = /[-_]test\.sh$/; // a shell test; test-lib.sh could be a helper,
 const PY_TEST = /(?:^test_.*|_test)\.py$/;
 // A test file by its name in any language (math_test.rb, test_x.lua, FooTest.php), as against a helper or fixture.
 const ANY_TEST = /^tests?[_.-]|[._-](?:tests?|spec)\.\w+$|Tests?\.\w+$/;
+// A stack with no runner here. Its test folder can hold tests with plain names (tests/probe.lua), so every file there that
+// isn't named as a helper is said to be unjudged.
+const NO_RUNNER = /\.(?:lua|rb|php|ps1|pl|exs?|swift|dart|c|cc|cpp)$/;
+const HELPER = /helper|util|common|support|fixture|stub|mock|stand-?in/i;
 const OTHER_TEST: [RegExp, string][] = [
   [/\.cs$/, 'dotnet tests'],
   [/\.(?:kt|kts|java)$/, 'Gradle and JVM tests'],
@@ -110,17 +114,56 @@ function langOf(p: string): 'js' | 'rs' | 'py' | null {
   return /\.[cm]?[jt]sx?$/.test(p) ? 'js' : p.endsWith('.rs') ? 'rs' : p.endsWith('.py') ? 'py' : null;
 }
 
-/** Each test case's name and its text (to the next case), closers and whitespace at the end dropped. */
+const COMMENT = { js: /^\s*(?:\/\/|\/?\*)/, rs: /^\s*(?:\/\/|\/?\*)/, py: /^\s*#/ };
+const QUOTE = { js: /\\.|(`)/gs, rs: /\\.|(")/gs, py: /\\.|("\""|''')/gs };
+
+/**
+ * Where a case that starts at `from` (its name read up to `named`) ends, by indentation: at the first line of code no deeper
+ * than its own that isn't a closer. What follows it (the next case's comment, a helper) isn't its text.
+ * A line inside a string that spans lines never ends it.
+ */
+function caseEnd(text: string, from: number, named: number, lang: 'js' | 'rs' | 'py'): number {
+  const indentOf = (l: string) => l.length - l.trimStart().length;
+  const own = indentOf(text.slice(text.lastIndexOf('\n', from) + 1).split('\n', 1)[0]);
+  let at = named;
+  let end = named;
+  let inString = false;
+  for (;;) {
+    const nl = text.indexOf('\n', at);
+    const stop = nl < 0 ? text.length : nl;
+    const line = text.slice(at, stop);
+    if (at !== named && !inString && line.trim()) {
+      const indent = indentOf(line);
+      if (!COMMENT[lang].test(line) && (indent < own || (indent === own && !/^\s*[{})\]]/.test(line)))) return end;
+    }
+    // A comment moves the end only once code of this case follows it.
+    if (line.trim() && (inString || !COMMENT[lang].test(line))) {
+      end = stop;
+      if ([...line.matchAll(QUOTE[lang])].filter((m) => m[1]).length % 2) inString = !inString;
+    }
+    if (nl < 0) return end;
+    at = nl + 1;
+  }
+}
+
+/** Each test case's name and its own text: a case nested in another (t.test) is left out of the outer one's. */
 export function casesOf(text: string, lang: 'js' | 'rs' | 'py'): Map<string, string> {
   const re = new RegExp(CASE_RE[lang].source, CASE_RE[lang].flags);
-  const hits = [...text.matchAll(re)];
+  const hits = [...text.matchAll(re)].map((m) => ({ m, end: caseEnd(text, m.index, m.index + m[0].length, lang) }));
   const out = new Map<string, string>();
-  hits.forEach((m, k) => {
+  hits.forEach(({ m, end }, k) => {
     const name = lang === 'js' ? m[2].replace(/\\(.)/g, '$1') : m[1];
-    const body = text
-      .slice(m.index, hits[k + 1]?.index ?? text.length)
-      .replace(/(?:\n[ \t]*[})\];,]*[ \t]*)+$/, '')
-      .trimEnd();
+    let body = '';
+    let at = m.index;
+    for (const inner of hits.slice(k + 1)) {
+      if (inner.m.index >= end) break;
+      if (inner.m.index < at) continue;
+      const lines = text.slice(at, inner.m.index).trimEnd().split('\n');
+      while (lines.length > 1 && (!lines.at(-1)!.trim() || COMMENT[lang].test(lines.at(-1)!))) lines.pop(); // the nested case's own comment
+      body += lines.join('\n');
+      at = inner.end;
+    }
+    body = (body + text.slice(at, Math.max(at, end))).trimEnd();
     out.set(name, (out.get(name) ?? '') + body);
   });
   return out;
@@ -364,8 +407,11 @@ function plan(root: string, base: string, changes: Change[], cmd: string | null)
     if (head === null) continue;
     const baseText = c.status === 'A' ? null : show(root, base, c.old);
     const lang = langOf(c.path);
+    const inTests = isTestPath(c.path, pkgScript(root, c.path), pkgRel(root, c.path));
     // A Rust source file holding its own tests: only its test module comes from HEAD.
-    if (!isTestPath(c.path, pkgScript(root, c.path), pkgRel(root, c.path)) && c.path.endsWith('.rs') && /^#\[cfg\(test\)\]/m.test(head)) {
+    if (!inTests && c.path.endsWith('.rs') && /^#\[cfg\(test\)\]/m.test(head)) {
+      // `mod tests;` keeps them in a file of their own, judged by itself: this one has none.
+      if (!casesOf(head, 'rs').size && !/#\[cfg\([^\n]*\btest\b[^\n]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([\w:]+\))?\s+)?mod\s+\w+\s*\{/.test(head)) continue;
       const h = rustTestTail(head);
       const headTail = h === null ? null : head.split('\n').slice(h).join('\n');
       const b = baseText === null ? null : rustTestTail(baseText);
@@ -384,9 +430,19 @@ function plan(root: string, base: string, changes: Change[], cmd: string | null)
       entries.push({ path: c.path, runner: cmd ? 'cmd' : 'cargo', cases: changedCases(baseText, head, 'rs'), spliced: true });
       continue;
     }
-    if (!isTestPath(c.path, pkgScript(root, c.path), pkgRel(root, c.path))) continue;
-    writes.set(c.path, null);
     const name = basename(c.path);
+    if (NO_RUNNER.test(name) && (ANY_TEST.test(name) || (inTests && !HELPER.test(name)))) {
+      if (inTests) writes.set(c.path, null);
+      const runner = cmd && ANY_TEST.test(name) ? 'cmd' : null;
+      entries.push({ path: c.path, runner, why: 'no runner for this kind of test file: run it on the base by hand', cases: null });
+      continue;
+    }
+    if (!inTests) {
+      // A Rust file its parent declares under #[cfg(test)], or whose tests sit among its code: its name doesn't say which.
+      if (c.path.endsWith('.rs') && changedCases(baseText, head, 'rs').length) entries.push({ path: c.path, runner: null, why: 'it holds tests, but neither its name nor a #[cfg(test)] module sets them apart from code: run them on the base by hand', cases: null });
+      continue;
+    }
+    writes.set(c.path, null);
     const other = OTHER_TEST.find(([re]) => re.test(name));
     let runner: Runner | null = null;
     let why: string | undefined;
@@ -402,6 +458,7 @@ function plan(root: string, base: string, changes: Change[], cmd: string | null)
     else if (other) why = `${other[1]} are not supported yet: run it on the base by hand`;
     else if (SH_TEST.test(name)) runner = 'sh';
     else if (ANY_TEST.test(name)) why = 'no runner for this kind of test file: run it on the base by hand';
+    else if (lang && changedCases(baseText, head, lang).length) why = 'it holds tests, but no runner here is known to run it: run it on the base by hand';
     else continue; // a helper or fixture: copied in, run through the tests that use it
     entries.push({ path: c.path, runner, why, cases: lang && runner ? changedCases(baseText, head, lang) : null, own: lang === 'js' ? ownCodeCases(head) : [], builtOwner: lang === 'js' ? builtOwner(head) : undefined });
   }
@@ -532,6 +589,11 @@ async function main(argv: string[]): Promise<number> {
     for (const e of entries) {
       if (!e.runner) {
         verdicts.push({ kind: 'skipped', label: e.path, detail: e.why! });
+        continue;
+      }
+      // Nothing in it to judge: say so without a build (minutes, for a Rust crate).
+      if (e.cases?.length === 0) {
+        verdicts.push(...judge(e, { status: 0, out: '', timedOut: false, parsed: true }));
         continue;
       }
       // A --cmd may run cargo too (behind a wrapper, say); it shares a target only when the caller's CARGO_TARGET_DIR names one.

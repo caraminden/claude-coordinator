@@ -55,6 +55,29 @@ test('finds the new and changed cases, not the untouched ones', () => {
   assert.deepEqual([...casesOf('class T:\n    def test_a(self):\n        pass\ndef helper(): pass\ndef test_b(): pass\n', 'py').keys()], ['test_a', 'test_b']);
 });
 
+test('a case added below another, with its comment or a helper, leaves the one above unchanged (#3051)', () => {
+  const rs = 'mod tests {\n    #[test]\n    fn one() {\n        assert!(true);\n    }\n}\n';
+  const rsAdded = rs.replace(/\}\n$/, '\n    /// Why two.\n    #[cfg(unix)]\n    #[test]\n    fn two() {}\n\n    fn helper() {}\n}\n');
+  assert.deepEqual(changedCases(rs, rsAdded, 'rs'), ['two']);
+  const js = "test('one', () => {\n  assert.ok(a);\n});\n";
+  assert.deepEqual(changedCases(js, `${js}\n/**\n * Why two.\n */\nconst helper = () => 1;\n\n// And this.\ntest('two', () => assert.ok(b));\n`, 'js'), ['two']);
+  const py = 'def test_one():\n    assert a\n';
+  assert.deepEqual(changedCases(py, `${py}\n# Why two.\n@mark\ndef test_two():\n    assert b\n`, 'py'), ['test_two']);
+
+  // Its own later lines still count: after a string or a comment at the margin, or on the closing line.
+  const long = "test('one', () => {\n  const s = `\nat the margin\n});\n`;\n// at the margin too\n  assert.equal(s, 1);\n}, 500);\n";
+  assert.deepEqual(changedCases(long, long.replace('s, 1', 's, 2'), 'js'), ['one']);
+  assert.deepEqual(changedCases(long, long.replace('500', '900'), 'js'), ['one']);
+  const raw = '#[test]\nfn one() {\n    let s = r#"\n{ "a": 1 }\nplain\n"#;\n    assert!(s);\n}\n';
+  assert.deepEqual(changedCases(raw, raw.replace('assert!(s)', 'assert!(!s)'), 'rs'), ['one']);
+
+  // Nested cases: the outer one keeps its own lines, before and after them, and not theirs.
+  const nest = "test('outer', async (t) => {\n  await t.test('in', () => {});\n  t.test('inner', () => {\n    assert.ok(a);\n  });\n  assert.ok(end);\n});\n";
+  assert.deepEqual(changedCases(nest, nest.replace('ok(a)', 'ok(b)'), 'js'), ['inner']);
+  assert.deepEqual(changedCases(nest, nest.replace('ok(end)', 'ok(fin)'), 'js'), ['outer']);
+  assert.deepEqual(changedCases(nest, nest.replace('  assert.ok(end)', "\n  // More.\n  t.test('more', () => {});\n  assert.ok(end)"), 'js'), ['more']);
+});
+
 test("splices the branch's trailing Rust test module onto the base's code", () => {
   const base = 'pub fn f() -> u8 { 1 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn one() { assert_eq!(f(), 1); }\n}\n';
   const head = 'pub fn f() -> u8 { 2 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn one() { assert_eq!(f(), 2); }\n}\n';
@@ -267,6 +290,43 @@ test('end to end: a fix whose new test fails on main is not flagged; a test that
   assert.match(r.stdout, /nothing to check: the diff changes no test files/);
 });
 
+test('a test file it has no runner for is named, whatever it is called; a helper is not (#3051)', () => {
+  const dir = repo('lua');
+  mkdirSync(join(dir, 'addon', 'tests'), { recursive: true });
+  for (const f of ['addon/tests/probe.lua', 'addon/tests/standin.lua', 'addon/skin_test.lua', 'addon/Main.lua']) writeFileSync(join(dir, f), 'print(1)\n');
+  git(dir, 'add', '-A');
+  commit(dir);
+  const r = check(dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^skipped +addon\/tests\/probe\.lua: no runner for this kind of test file: run it on the base by hand$/m);
+  assert.match(r.stdout, /^skipped +addon\/skin_test\.lua: no runner/m);
+  assert.doesNotMatch(r.stdout, /standin|Main/);
+  assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 2 skipped$/m);
+});
+
+test("a Rust file whose tests live in a file of their own isn't reported; tests in a file nothing marks as one are (#3051)", () => {
+  const dir = repo('rust-app');
+  const write = (body: string) => {
+    mkdirSync(join(dir, 'app', 'src', 'panel'), { recursive: true });
+    writeFileSync(join(dir, 'app', 'src', 'panel', 'mod.rs'), `#[cfg(test)]\nuse crate::Rect;\n#[cfg(test)]\nmod tests;\npub fn f() -> u8 { ${body} }\n`);
+    writeFileSync(join(dir, 'app', 'src', 'panel', 'tests.rs'), `// ${body}\n#[test]\nfn f_works() {}\n`);
+    writeFileSync(join(dir, 'app', 'src', 'shots.rs'), `#[test]\nfn shot() {\n    assert!(${body} > 0);\n}\n`);
+  };
+  write('1');
+  git(dir, 'add', '-A');
+  commit(dir);
+  git(dir, 'branch', '-f', 'main');
+  write('2');
+  commit(dir);
+  const r = check(dir);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /panel\/mod\.rs/);
+  assert.match(r.stdout, /^skipped +app\/src\/shots\.rs: it holds tests, but neither its name nor/m);
+  // Only a comment above its cases changed: said without building the crate.
+  assert.match(r.stdout, /^skipped +app\/src\/panel\/tests\.rs: no new or changed case found/m);
+  assert.doesNotMatch(r.stdout, /^ {2}ran /m);
+});
+
 test('a case whose name is built is judged by the names it reported; a literal case keeps its own (#2886)', () => {
   const dir = repo('built');
   writeFileSync(join(dir, 'math.ts'), 'export const double = (n: number) => n * 2 + 0;\n');
@@ -394,8 +454,7 @@ test('a new case after a top-level await is judged red on the base, never passed
   commit(dir);
   const r = check(dir);
   assert.match(r.stdout, /^red +test\/math\.test\.ts › negative zero doubles to zero$/m, r.stdout + r.stderr);
-  // The await line sits in the first case's text, so it counts as changed, and it really does pass on the base.
-  assert.match(r.stdout, /^PASSES ON BASE +test\/math\.test\.ts › doubles$/m);
+  assert.doesNotMatch(r.stdout, /› doubles/, "the await line after it is not the first case's text (#3051)");
 });
 
 test('a new Rust test module is "can\'t judge" on the base, not run and not dropped (#1724)', () => {

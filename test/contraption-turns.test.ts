@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import fsp from 'node:fs/promises';
+import { request } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1839,7 +1840,7 @@ test('hanging up while the pictures load starts no turn', { timeout: 60_000 }, a
   const loading = join(home, 'loading');
   mkdirSync(bin, { recursive: true });
   const loaded = join(home, 'loaded');
-  // Holds the picture until the test has hung up, so no timing decides which comes first.
+  // Holds the picture until the server has seen the hang-up, so no timing decides which comes first.
   writeFileSync(join(bin, 'magick'), `#!/bin/sh\ncat >/dev/null\ntouch '${loading}'\nwhile [ ! -e '${loaded}' ]; do sleep 0.05; done\nprintf x\n`, { mode: 0o755 });
   const srv = await bootServer({ env: { CLAUDE_BIN: fake, HOME: home, PATH: `${bin}:${process.env.PATH}` } });
   after(() => srv.stop());
@@ -1850,13 +1851,17 @@ test('hanging up while the pictures load starts no turn', { timeout: 60_000 }, a
   mkdirSync(join(home, '.local/share/mandate'), { recursive: true });
   writeFileSync(join(home, '.local/share/mandate/a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
-  const hang = new AbortController();
-  const gone = fetch(`${srv.base}/api/contraptions/turns`, { method: 'POST', headers, signal: hang.signal, body: JSON.stringify({ person: me.id, session: 'pic', prompt: 'look', images: ['a.png'] }) }).catch(() => null);
-  await until('the picture to start loading', () => existsSync(loading));
-  hang.abort();
-  await gone;
-  writeFileSync(loaded, '');
   const sessions = async () => (await (await fetch(`${srv.base}/api/contraptions/sessions?person=${me.id}`, { headers })).json()) as unknown[];
+  const req = request(`${srv.base}/api/contraptions/turns`, { method: 'POST', headers });
+  const gone = new Promise((done) => req.on('error', () => {}).on('close', done));
+  req.end(JSON.stringify({ person: me.id, session: 'pic', prompt: 'look', images: ['a.png'] }));
+  await until('the picture to start loading', () => existsSync(loading));
+  // Hang up our half only: the server closes its own once it has seen ours, which an abort (it returns at once) can't show.
+  // Its next answer comes after it has marked the request closed.
+  req.socket!.end();
+  await gone;
+  assert.deepEqual(await sessions(), []);
+  writeFileSync(loaded, '');
   // Past the picture's load and the turn that used to follow it.
   await holds('a turn in the hung-up session', async () => (await sessions()).length === 0, { ms: 2500 });
 });

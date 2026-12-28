@@ -19,7 +19,9 @@ function worker(m) {
 /** Whether one is under way, so no other can start. @param {SignIn | null | undefined} s */
 export const signingIn = (s) => !!s && s.step !== 'done' && s.step !== 'failed';
 
-/** What was clicked and not answered yet, by machine id: `next` shows; `was` is what the server says beneath it, in the row's worker `at`. @type {Map<number, { next: SignIn | null, was: SignIn | null, at: MachineWorker, heard: boolean }>} */
+/** @typedef {{ next: SignIn | null, was: SignIn | null, at: MachineWorker, heard: boolean }} Sending `next` shows; `was` is what the server says beneath it, in the row's worker `at` */
+
+/** The last click not answered yet, by machine id. @type {Map<number, Sending>} */
 const sending = new Map();
 
 /** A machines update came before the answer: what was clicked stays on show over it. @param {MachineRow[]} machines */
@@ -36,11 +38,14 @@ export function keepSignIns(machines) {
 
 /** Show the sign-in as `next` at once, with its request behind. @param {MachineRow} m @param {SignIn | null} next @param {() => Promise<unknown>} send @param {string} label @param {Redraw} redraw */
 function step(m, next, send, label, redraw) {
+  /** @type {Sending} */
+  let mine;
+  const last = () => sending.get(m.id) === mine; // a Cancel can still be on its way when the next start is clicked
   /** What the server last said stands again. */
   const back = () => {
-    const it = sending.get(m.id);
+    if (!last()) return;
     sending.delete(m.id);
-    if (it) it.at.signin = it.was;
+    mine.at.signin = mine.was;
     redraw();
   };
   return optimistic({
@@ -49,12 +54,21 @@ function step(m, next, send, label, redraw) {
     // Read here, not above: a Retry runs this again, on the row as it is then.
     apply: () => {
       const at = worker(m);
-      sending.set(m.id, { next, was: at.signin ?? null, at, heard: false });
+      const before = sending.get(m.id);
+      mine = { next, was: before?.at === at ? before.was : (at.signin ?? null), at, heard: false };
+      sending.set(m.id, mine);
       at.signin = next;
       redraw();
     },
-    // Taken: `next` stays until the server's word on it comes, or gives way to it when that came first.
-    send: () => send().then(() => (sending.get(m.id)?.heard ? back() : void sending.delete(m.id))),
+    send: async () => {
+      mine.heard = false; // anything heard until now was about the click before it
+      await send();
+      const later = sending.get(m.id);
+      if (later && !last()) later.was = next;
+      // Taken: `next` stays until the server's word on it comes, or gives way to it when that came first.
+      else if (mine.heard) back();
+      else sending.delete(m.id);
+    },
     undo: back,
     label,
   });

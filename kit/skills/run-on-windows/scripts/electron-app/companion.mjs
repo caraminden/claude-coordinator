@@ -95,17 +95,6 @@ const cut = (on) => {
   if (on) for (const s of socks) s.destroy();
 };
 
-/** A stand-in for this PC's agent, so the dev copy sees it connected: it lends nothing, and calls in past the cut. */
-let beats;
-const off = new AbortController();
-async function agent(token) {
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const res = await fetch(`http://${cfg.upstream}/api/machines/connect?v=2&command=rig&instance=rig&host=${encodeURIComponent(os.hostname())}`, { headers, signal: off.signal });
-  if (!res.ok) throw new Error(`the stand-in agent could not connect: ${res.status}`);
-  res.body.pipeTo(new WritableStream()).catch(() => {});
-  beats = setInterval(() => fetch(`http://${cfg.upstream}/api/machines/send`, { method: 'POST', headers, body: '{"beat":true}' }).catch(() => {}), 20_000);
-}
-
 // ---------- the app ----------
 const profile = path.join(dir, 'profile');
 const dbg = 20000 + Math.floor(Math.random() * 9000);
@@ -214,11 +203,25 @@ try {
     const ask = (url, method, body) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const all = await fetch('/api/machines').then((r) => r.json());
     const m = (all.machines ?? all).find((x) => x.name === ${JSON.stringify(name)}) ?? (await (await ask('/api/machines', 'POST', { name: ${JSON.stringify(name)} })).json()).machine;
-    window.rigToken = (await fetch('/api/machines/' + m.id + '/token').then((r) => r.json())).token;
     return (await ask('/api/machines/' + m.id + '/roles', 'PATCH', { role: 'turns', on: true })).status;
   })()`);
   check(made === 200, `the dev copy has a computer named ${name}, with Minion turns on (${made})`);
-  await agent(await c.ev('window.rigToken'));
+  // A dev copy takes no machine's connection, so the page is told this PC is connected; all else it reads is the server's.
+  await c.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      const mark = (x) => {
+        if (x && typeof x === 'object') {
+          if (x.name === ${JSON.stringify(name)} && 'online' in x) x.online = true;
+          Object.values(x).forEach(mark);
+        }
+        return x;
+      };
+      const parse = JSON.parse;
+      JSON.parse = (...a) => mark(parse(...a));
+      const json = Response.prototype.json;
+      Response.prototype.json = async function () { return mark(await json.call(this)); };
+    })()`,
+  });
   await c.ev(`location.reload()`);
   await sleep(1500);
   await c.until('the card', `!!${CARD}`);
@@ -347,8 +350,6 @@ try {
 }
 
 c?.close();
-clearInterval(beats);
-off.abort();
 await input('menu-close');
 mouse.stdin.end();
 await stop();

@@ -256,12 +256,15 @@ test('a db read too long for one answer keeps its header and first whole rows an
   assert.equal(lines[0], 'n|pad');
   assert.equal(lines[1], `1|${'x'.repeat(200)}`);
   assert.equal(lines.at(-2), 'end', 'the last row is whole');
-  assert.match(lines.at(-1)!, /^… cut .*LIMIT.*WHERE.*sqlite3 -readonly/);
+  assert.match(lines.at(-1)!, /^… cut /);
+  for (const hint of ['LIMIT', 'WHERE', 'sqlite3 -readonly']) assert.ok(lines.at(-1)!.includes(hint), hint);
   // One row longer than the whole answer still shows its start.
   const one = await sql(rows(1, 100_000));
   assert.ok(one.length <= MAX_OUTPUT);
   assert.match(one, /^n\|pad\n1\|x{1000}/);
   assert.match(one.split('\n').at(-1)!, /^… cut /);
+  // The cut lands inside an emoji's two code units.
+  assert.ok((await sql("SELECT printf('%.*c', 58997, 'x') || char(128512) AS a")).isWellFormed());
   const journal = await hostCheck(opts, { what: 'journal', grep: 'LONG' });
   assert.match(journal, /^… \(earlier output cut\)\nx/);
   assert.match(journal, /\nLAST$/);

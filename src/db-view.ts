@@ -72,8 +72,9 @@ export function query(db: DatabaseSync, sql: string): string {
     if (size + 1 + line.length > MAX_CHARS) {
       // A first row too long on its own shows its start: a header alone says nothing.
       const first = lines.length === 1;
-      if (first) lines.push(line.slice(0, Math.max(0, MAX_CHARS - size - 1)));
-      lines.push(`… cut ${first ? 'inside the first row' : `after ${lines.length - 1} rows`} to fit one answer: add a LIMIT, narrow the WHERE or select less (substr), or on perigee use sqlite3 -readonly`);
+      // Never half of an emoji's pair at the end.
+      if (first) lines.push(line.slice(0, Math.max(0, MAX_CHARS - size - 1)).replace(/[\uD800-\uDBFF]$/, ''));
+      lines.push(`… cut ${first ? 'inside the first row' : `after ${lines.length - 1} rows`} to fit one answer: add a LIMIT, narrow the WHERE or select less (substr), or (a minion on perigee) use sqlite3 -readonly`);
       break;
     }
     size += 1 + line.length;

@@ -17,8 +17,9 @@ test('build lines are given only to a minion in a build with its branch made, an
   assert.deepEqual(buildLines(null), []);
   assert.deepEqual(buildLines({ build: 7, branch: null, owner: false }), [], 'no branch yet (or Delve): nothing');
   assert.ok(buildLines({ build: 7, branch: 'build/7', owner: false }).length > 0);
-  const owner = (branch: string | null, preview?: string) => buildLines({ build: 7, branch, owner: true, preview }).join('\n');
-  assert.ok(owner(null).includes('which you make first'), 'the build minion makes the branch first');
+  const lead: CabalRole = { lead: true, name: 'Build 7', overseer: "Build 7's Overseer", ref: '#12', build: 7 };
+  const owner = (branch: string | null, preview?: string) => buildLines({ build: 7, branch, owner: true, preview }, lead).join('\n');
+  assert.ok(owner(null).includes('which you make first'), 'the Overseer makes the branch first');
   assert.ok(!owner('build/7').includes('which you make first'), 'made already');
   assert.ok(owner('build/7', 'https://x.example/p/').includes('https://x.example/p/'));
   assert.ok(!buildLines({ build: 7, branch: 'build/7', owner: false, preview: 'https://x.example/p/' }).join('\n').includes('https://x.example/p/'), 'feeders get no preview link');
@@ -32,8 +33,8 @@ test('build lines are given only to a minion in a build with its branch made, an
 });
 
 // Cabals (#2095): an Overseer's steps are the citadel:cabal skill, a member works from the board. A build begun before
-// cabals (its build minion leads no board, like Build 7) keeps its feeders' text; its owner gets a line naming the skill.
-test('an Overseer gets the skill in place of the build steps, a member the board, and an owner with no board a pointer to the skill', () => {
+// cabals (its build minion leads no board, like Build 7) keeps its feeders' text; its owner asks the Taskmaster.
+test('an Overseer gets the skill in place of the build steps, a member the board, and an owner with no board a line to ask the Taskmaster', () => {
   const turn = (build: BuildRole | null, cabal: CabalRole | null) => turnContext(project, minion, null, null, '/tickets', null, [], true, '', null, [], build, true, null, null, false, null, [], false, cabal);
   const lead: CabalRole = { lead: true, name: 'Build 8', overseer: "Build 8's Overseer", ref: '#12', build: 8 };
   const member: CabalRole = { ...lead, lead: false };
@@ -47,7 +48,8 @@ test('an Overseer gets the skill in place of the build steps, a member the board
   assert.ok(owner.includes('https://x.example/p/'), 'the preview link stays');
   assert.ok(!owner.includes('You are the build minion'), 'the old build steps are gone');
   const old = turn({ build: 7, branch: 'build/7', owner: true }, null);
-  assert.ok(old.includes('You own Plot 7: open citadel:cabal for its steps.') && !old.includes('Overseer'), 'an owner with no board is pointed at the skill');
+  assert.match(old, /You own Plot 7, on `build\/7`, from before Plots had boards: ask the Taskmaster/);
+  assert.ok(!/citadel:cabal|Overseer/.test(old), "an owner with no board has no board tools, so it isn't sent to the skill");
   const feeder = turn({ build: 7, branch: 'build/7', owner: false }, null);
   assert.ok(feeder.includes('You are a feeder in Plot 7') && !feeder.includes('cabal_board'), "Build 7's feeders keep today's text");
   const inBuild = turn({ build: 8, branch: 'build/8', owner: false }, member);

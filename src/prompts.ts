@@ -258,8 +258,8 @@ export type BuildRole = { build: number; branch: string | null; owner: boolean; 
 
 /**
  * A build's lines in its minions' prompts. A feeder gets them only once `build/<n>` exists, so a scheme
- * that uses the build label without build branches (Delve) sees nothing new; the build minion gets its
- * line from the start, since making the branch is its first step.
+ * that uses the build label without build branches (Delve) sees nothing new; the build's owner gets its
+ * line from the start, since an Overseer makes the branch first.
  */
 export function buildLines(b: BuildRole | null, cabal: CabalRole | null = null): string[] {
   if (!b || (!b.owner && !b.branch)) return [];
@@ -274,10 +274,11 @@ export function buildLines(b: BuildRole | null, cabal: CabalRole | null = null):
       `${c && !c.lead ? `In ${c.name}` : `You are a feeder in Plot ${n}`}: your base is \`${br}\`, not main, and the build ships to main once, through ${lead}. Wherever the Git, shipping and self-review rules say main, read \`${br}\` (the base check, the diff you review). If your branch isn't based on it yet (you were moved into the build after you started), rebase onto it first. When your work is tested and self-reviewed, merge it in with \`tools/land.sh --into ${br} <the test files you touched>\` (hand_off_land with into and files, which dismisses you once merged): no CI run and no deploy. Never land on main or deploy (no plain \`tools/land.sh\`, no PR to main). The build's \`build-claims.md\` says which files are yours: the merge refuses a file another ${f} claimed. A shared or unclaimed file is anyone's, another ${f}'s lines in it too: a git conflict there still refuses, and the merge names whose lines it changed to the build minion. For a claimed one, ask ${c && !c.lead ? 'it with a cabal_board ask' : 'the build minion (message_minion)'} to move the claim. On a conflict, rebase onto \`${br}\` keeping the other ${f}s' changes, re-test and run it again; when ${f}s disagree on behaviour, not just lines, ask ${c && !c.lead ? 'it on the board' : 'the build minion through the Taskmaster'}. A high risk label doesn't hold your merge: the build's go card covers it, so put the label in your note. Once merged in, set the note "merged into Plot ${n}" and close_self in that turn: for you that counts as landed. Follow-ups go to ${lead}.`,
     ];
   }
+  const preview = b.preview ? ` Its preview, the tip of \`${br}\` on a fresh copy of the live data, is at ${b.preview}` : '';
   // Its steps are the citadel:cabal skill's: the prompt keeps only where the build stands.
-  const where = `\`${br}\`${b.branch ? '' : ", which you make first (the skill's build steps)"}.${b.preview ? ` Its preview, the tip of \`${br}\` on a fresh copy of the live data, is at ${b.preview}: put it on ${c?.lead ? "the board's log and " : ''}the go card.` : ''}`;
-  // An owner with no board (a build begun before cabals) isn't told of the skill by cabalLines.
-  return [c?.lead ? `Your Plot is Plot ${n}, on ${where}` : `You own Plot ${n}: open citadel:cabal for its steps. It is on ${where}`];
+  if (c?.lead) return [`Your Plot is Plot ${n}, on \`${br}\`${b.branch ? '' : ", which you make first (the skill's build steps)"}.${preview && `${preview}: put it on the board's log and the go card.`}`];
+  // With no board it has no board tools either (src/mcp.ts), so the skill's steps can't be followed.
+  return [`You own Plot ${n}, on \`${br}\`, from before Plots had boards: ask the Taskmaster how it should go on before you change or ship anything.${preview && `${preview}.`}`];
 }
 
 /**

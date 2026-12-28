@@ -67,8 +67,8 @@ const REPORT = /^[\s>*-]*risk\**:[ *]*(?:low|medium|high)\b/im;
  */
 export function failed(b: Pick<Block, 'content' | 'is_error'>, kind: string | undefined): boolean {
   const text = words(b);
-  // shortcut: a run agy left going in the background (no exit line) counts as failed; check on a real Gemini review.
   if (kind !== 'grunt' && /^citadel-(?:codex|gemini)-review: failed \(/m.test(text)) return true;
+  // shortcut: a run agy left going in the background (no exit line) counts as failed; check on a real Gemini review.
   return !!b.is_error || /^side-check \S+: exit [1-9]/m.test(text) || (kind === 'gemini' && !/^Command exited with code 0\b/m.test(text));
 }
 

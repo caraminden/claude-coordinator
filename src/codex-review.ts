@@ -508,7 +508,11 @@ export function inContainer(args: string[], cfg: CodexConfig & { container: Revi
 
 const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
 
-/** A review that fails says so on stderr, which a pipe after the command can't hide: the ship gate reads it (src/review-gate.ts). */
+/**
+ * A review that fails says so as its last line on stderr, which `2>&1 | tail` or `| tee` keeps: the ship gate reads it
+ * (src/review-gate.ts).
+ * shortcut: a command that drops the line (`2>/dev/null |`, `| grep`, `| head -1`) still counts; no stored run used 2>/dev/null.
+ */
 export function sayFailure(cli: string): void {
   const say = (how: string | number) => process.stderr.write(`${cli}: failed (${how})\n`);
   process.on('exit', (code) => code && say(`exit ${code}`));

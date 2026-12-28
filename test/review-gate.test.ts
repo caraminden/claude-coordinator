@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -197,18 +198,31 @@ test('an outside review that failed does not count when a pipe hid its exit; a p
     [CODEX_MODELS[0][0], 'codex', ['--image', 'no-such.png']],
     [geminiModelFor('gemini-4-neon', 'high'), 'gemini', []],
   ] as const) {
-    const run = cli(kind, ...args);
-    assert.notEqual(run.status, 0, run.stderr);
+    // Through a real pipe: it exits 0 whatever the review did.
+    const run = spawnSync('sh', ['-c', `"$0" "$@" 2>&1 | tail -30`, process.execPath, join(import.meta.dirname, '..', 'src', `${kind}-review.ts`), ...args], { env, input: '', encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stdout);
     const reviewed = (output: string) => {
       const t = minion();
       turn(t.id, model);
       call(t.id, 'Bash', { command: `citadel-${kind}-review < b.md 2>&1 | tail -30` }, { content: `Command exited with code 0\n${output}` });
       return reviewsSinceShip(store, t.id);
     };
-    assert.deepEqual(reviewed(run.stderr), { read: null, codexFailed: true }, run.stderr);
+    assert.deepEqual(reviewed(run.stdout), { read: null, codexFailed: true }, run.stdout);
     assert.ok(reviewed('No findings.\n\nRisk: low: docs').read);
     assert.equal(cli(kind, '--check').stderr.includes('-review: failed ('), false, 'a --check is no review');
   }
+});
+
+test('an outside review stopped by a signal says it failed, and still dies of that signal', async () => {
+  const lib = join(import.meta.dirname, '..', 'src', 'codex-review.ts');
+  const code = `import { sayFailure } from ${JSON.stringify(lib)}; sayFailure('citadel-codex-review'); setInterval(() => {}, 1000); console.log('up');`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code]);
+  let err = '';
+  child.stderr.on('data', (b) => (err += b));
+  child.stdout.once('data', () => child.kill('SIGTERM'));
+  const [, signal] = await once(child, 'close');
+  assert.equal(signal, 'SIGTERM');
+  assert.match(err, /^citadel-codex-review: failed \(SIGTERM\)$/m);
 });
 
 test("on a Gemini turn, citadel-gemini-review is the review once agy's output says it exited 0; not its --check, a search naming it, a non-zero exit (side-check.sh's too), nor another turn running it", async () => {

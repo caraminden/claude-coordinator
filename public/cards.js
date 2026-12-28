@@ -1094,7 +1094,7 @@ function noticeCard(ticketId, card, opts) {
   const head = whoLine('tells', card, opts);
   const status = h('span', { class: 'muted' });
   const got = h('button', { type: 'button', class: 'small' }, 'Got it');
-  const el = h('div', { class: 'qcard notice' }, head.el, h('div', { class: 'qtitle' }, card.notice), h('div', { class: 'row' }, status, h('span', { class: 'spacer' }), got));
+  const el = h('div', { class: 'qcard notice' }, head.el, h('div', { class: 'qtitle' }, cardText(card.notice ?? '', ticketId)), h('div', { class: 'row' }, status, h('span', { class: 'spacer' }), got));
   let seen = false;
   const handle = {
     el,

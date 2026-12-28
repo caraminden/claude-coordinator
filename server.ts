@@ -82,6 +82,7 @@ import { MinionJobs } from './src/minion-jobs.ts';
 import { CutOffs, jobCutOff } from './src/cut-offs.ts';
 import { CACHE_TTL_MS } from './src/keepalive.ts';
 import { tmpDirFor } from './src/turn-tmp.ts';
+import { LoginNotices } from './src/login-notices.ts';
 import { Pusher, loadVapidKeys, type PushTrigger } from './src/push.ts';
 import { Runner, slimEvent } from './src/runner.ts';
 import { describesIn } from './src/review-describe.ts';
@@ -1145,7 +1146,7 @@ runner.refuseTurn = (ticket, author, from, asker) => turnRefusal(store, ticket, 
 runner.placeFor = (person, warm, taskmaster, only, launch) => turnPlace(store, claudeLink, person, warm, taskmaster, only, launch);
 runner.accountFor = (person, warm) => claudeLink.accountFor(person, warm);
 runner.planUsage.claudeCeiling = (person, warm) => claudeLink.ceilingWait(person, warm);
-runner.onAuthFailure = (person, account) => claudeLink.expire(person, account);
+runner.onAuthFailure = (person, account, met) => claudeLink.expire(person, account, { since: met.since, project: store.getTicket(met.ticket)?.project_id });
 // Several Claude accounts per person (#779): which one turns run on, and moving on from one at its limit.
 runner.claudeAccounts = (person) => claudeLink.accountList(person);
 runner.onLimit = (person, account, until) => claudeLink.limitedView(person, account, until);
@@ -3465,6 +3466,14 @@ const app: App = {
   sharedDir,
   registryChanged,
 };
+// A Claude sign-in that expired or runs out soon (#3020): one card to its person, taken back once they have signed in.
+claudeLink.notices = new LoginNotices({
+  store,
+  post: (chat, to, notice) => postCard(app, chat, { questions: [], to, notice }).id,
+  settle: (chat, card) => (runner.settleCard(chat, card, APP_NAME), runner.broadcastTicket(chat)),
+  push: (name, title, body) => void pusher.tell(name, { title, body, tag: 'claude-sign-in', url: '/c/#/account' }),
+});
+if (!BOOT_CHECK && !PREVIEW) every('claude sign-ins', 60_000, () => claudeLink.watchSignIns(), 30_000);
 folderWatch = () => folderCheck(app);
 // A machine being removed goes once its agent has deleted what it held of each minion (Build 7 T6).
 if (!BOOT_CHECK && !PREVIEW) every('machine removals', 10_000, () => dropRemoved(app));

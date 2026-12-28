@@ -24,7 +24,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ClaudeEvent } from './claude-events.ts';
 import { API_ACCOUNT } from './account-pick.ts';
-import { AUTH_VARS, isAuthFailure, podmanEnv, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
+import { AUTH_VARS, isAuthFailure, podmanEnv, resolveClaudeLater, type SignInLost, type TurnPlace } from './claude-link.ts';
 import { turnClaude } from './claude-bare.ts';
 import type { Contraptions } from './contraptions.ts';
 import type { ContraptionRow, Store } from './db.ts';
@@ -273,6 +273,8 @@ function dayStart(now = Date.now()): number {
 
 interface Live {
   id: number;
+  /** When it started: a sign-in newer than this isn't the one that failed it (#3020). */
+  startedAt: number;
   contraption: number;
   person: number;
   session: string;
@@ -330,7 +332,7 @@ export interface ClaudePlaces {
   ran?(uid: number, key: string, account: number): void;
   /** The server login's Codex-only container (#341), whose place() is the host. */
   codexPlace(uid: number): TurnPlace | null;
-  expire(uid: number, account?: number): void;
+  expire(uid: number, account?: number, met?: { since?: number; project?: number | null }): Pick<SignInLost, 'next'> | void;
   /** Every linked account's config folder: a session left on another account's (after a switch) is carried over before it resumes. */
   configDirs(uid: number): string[];
   /** A turn on `account` hit its limit, which resets at `until` (ClaudeLink.limitedView, the minions' path): the account turns move on to, or null when none is ready, and the first reset. */
@@ -594,6 +596,7 @@ export class ContraptionTurns {
       child: null,
       pidFile: join(dir.onHost, 'pid'),
       stopped: null,
+      startedAt: Date.now(),
       token: `cmt_${randomBytes(32).toString('base64url')}`,
       machines: [],
       replied: false,
@@ -1077,7 +1080,9 @@ export class ContraptionTurns {
     }
     // A Codex or Gemini turn's 401 is OpenAI's or Google's: it says nothing about the Claude sign-in.
     if (!alt && isAuthFailure(why)) {
-      if (!place.host || (place.account ?? 1) > 1) this.claude.expire(req.person, place.account);
+      // On to another of their accounts, as at a limit, while nothing has gone out.
+      const lost = this.claude.expire(req.person, place.account, { since: live.startedAt });
+      if (lost?.next && canRetry() && !live.stopped) return { outcome: 'retry', usage, retry: true };
       return error('no_plan', "This person's Claude sign-in was refused: they need to link it again in Citadel (Settings → Your account → Claude)");
     }
     // SIGTERM from outside the turn (#1382): a Citadel restart (systemd stops every process of the service, claude

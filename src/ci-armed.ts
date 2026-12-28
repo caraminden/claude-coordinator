@@ -105,7 +105,7 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
   runner.broadcastTicket(ticket.id);
   app.notify(ticket.id, {
     kind: 'question',
-    questions: notice ? [{ question: notice }] : doc ? [{ question: `Make your picks on “${doc.title}”` }] : secret ? [{ question: `Save a secret as ${secret.name}` }] : steps ? [{ question: `To try: ${steps.title} (${steps.list.length} ${steps.list.length === 1 ? 'step' : 'steps'})` }] : questions,
+    questions: notice ? [{ question: notice.split('\n```')[0] }] : doc ? [{ question: `Make your picks on “${doc.title}”` }] : secret ? [{ question: `Save a secret as ${secret.name}` }] : steps ? [{ question: `To try: ${steps.title} (${steps.list.length} ${steps.list.length === 1 ? 'step' : 'steps'})` }] : questions,
     eventId: event.id,
     ...(to ? { to } : {}),
   });

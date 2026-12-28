@@ -559,12 +559,12 @@ export class Runner {
   /** Start the server login's Codex container if it isn't running, for its host turns' Codex reviews (#398). */
   wakeCodex?: (person: number) => void;
   /** A turn's Claude sign-in or API key was refused, so that person has to link it again: where the turn moves on to (ClaudeLink.expire). */
-  onAuthFailure?: (person: number, account?: number) => import('./claude-link.ts').SignInLost;
+  onAuthFailure?: (person: number, account: number | undefined, met: { since: number; ticket: number }) => import('./claude-link.ts').SignInLost;
   /**
    * A person's Claude accounts (#779), in order, with the one turns run on now; null when they have none.
    * The ClaudeLink's, set by the server.
    */
-  claudeAccounts?: (person: number) => { inUse: number | null; why?: string; pinned?: number; api?: import('./plan-usage.ts').UsageApi; accounts: { n: number; label: string; same?: string; size?: number | null }[] } | null;
+  claudeAccounts?: (person: number) => { inUse: number | null; why?: string; pinned?: number; api?: import('./plan-usage.ts').UsageApi; accounts: { n: number; label: string; same?: string; size?: number | null; expired?: true }[] } | null;
   /**
    * A turn on `account` hit its limit, which resets at `until` (src/claude-link.ts, limited): the account turns
    * move on to, or null when none is ready, with the earliest reset of the person's accounts.
@@ -2810,7 +2810,8 @@ export class Runner {
   /** A cloud follow-up runs on the account its session was started on (#2153): another can't resume it. */
   private cloudAccount(id: number, person: number | null): number[] | undefined {
     const s = this.turnLine.placeOf(id) === CLOUD_PLACE ? this.cloud.session(id) : null;
-    return s && s.person === person && s.account ? [s.account] : undefined;
+    const out = s?.person && this.claudeAccounts?.(s.person)?.accounts.find((a) => a.n === s.account)?.expired; // it waits for that sign-in
+    return s && s.person === person && s.account ? (out ? [] : [s.account]) : undefined;
   }
 
   /** Whose login a minion's first cloud turn would run on, or why it can't go: only a minion's ordinary turn on Claude. */
@@ -3835,7 +3836,7 @@ export class Runner {
    */
   private endFailed(ticketId: number, live: LiveTurn, turn: TurnState | null, end: TurnEnd, out: Outcome, stderr: string, code: number | null): Outcome {
     // A container's sign-in that stopped working: their turns are refused until they link again.
-    const lost = (out.authFailed && this.onAuthFailure?.(turn!.person!, turn!.account)) || null;
+    const lost = (out.authFailed && this.onAuthFailure?.(turn!.person!, turn!.account, { since: live.startedAt, ticket: ticketId })) || null;
     const payer = this.payerOf(turn?.person);
     const usage = this.store.getSetting<Usage>(accountUsageKey(payer, turn?.account));
     const codexReset = turn?.codex && turn.person ? codexResetAt(this.store.getSetting<CodexUsage>(codexUsageKey(turn.person))) : turn?.gemini ? null : undefined; // Gemini's reset time isn't known (#2583)
@@ -3846,7 +3847,7 @@ export class Runner {
       out = outcome({ ...end, account: pick ? ('resetAt' in pick ? 'all-limited' : 'ready') : null });
     }
     if (out.kind === 'switch-account' && out.retry && pick && !('resetAt' in pick)) {
-      const why = limit ? out.reason! : turn!.account === API_ACCOUNT ? `Your API key stopped working (${out.reason}): it's off until you add it again in Settings → Your account → Claude.` : `This account's Claude sign-in expired: link it again in Settings → Your account → Claude.`;
+      const why = limit ? out.reason! : turn!.account === API_ACCOUNT ? `Your API key stopped working (${out.reason}): it's off until you add it again in Settings → Your account → Claude.` : `This account's Claude sign-in expired: ${lost!.fix}.`;
       this.emit(ticketId, 'note', { text: `${why}\nCarrying on with ${pick.label} (account ${pick.n}): this turn picks up where it stopped.` });
       // Owed until its turn takes it (takeQueue): it waits behind this turn's save, and the turn's own record is gone,
       // so a restart meanwhile would otherwise leave nothing to say it carries on (A1, #1286).
@@ -3859,8 +3860,8 @@ export class Runner {
       const key = turn!.account === API_ACCOUNT;
       const what = `${this.store.getUser(turn!.person!)?.name ?? 'This person'}'s ${key ? 'API key stopped working' : 'Claude sign-in expired'}`;
       const text = lost?.pastCeiling
-        ? `${what}, and their ${key ? '' : 'other '}Claude accounts are past the usage ceiling they set, so this turn stops here. Send a message to carry on: it starts once one has room under the ceiling, or once you ${key ? 'add the key' : 'link the account'} again in Settings → Your account → Claude.`
-        : `${what}. Link Claude again in Settings → Your account → Claude, then send a message to carry on.`;
+        ? `${what}, and their ${key ? '' : 'other '}Claude accounts are past the usage ceiling they set, so this turn stops here. Send a message to carry on: it starts once one has room under the ceiling, or once you ${key ? 'add the key again in Settings → Your account → Claude' : lost.fix}.`
+        : `${what}. To carry on, ${lost?.fix ?? 'link Claude again in Settings → Your account → Claude'}, then send a message.`;
       this.emit(ticketId, 'note', { text });
     }
     // Killed from outside before it finished: the server resumes it once (#1364); a second kill in a row stops.

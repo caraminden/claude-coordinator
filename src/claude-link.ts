@@ -8,8 +8,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { access, copyFile, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { homedir, hostname } from 'node:os';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { execResult } from './exec.ts';
 import { appFolder, slotsOf } from './app-services.ts';
 import { Containers, specHash, type CmdResult, type ContainerSpec, type Mount } from './containers.ts';
@@ -19,6 +19,7 @@ import type { ApiSpendKind } from './db/turns.ts';
 import { accountReady, accountUsageKey, API_ACCOUNT, pickAccount, planSize, PLAN_SIZES, WARM_MS, type Meter, type Pick } from './account-pick.ts';
 import { aiUse, claudeCeiling } from './ai-use.ts';
 import { HttpError } from './http.ts';
+import type { LoginAt, LoginTrouble } from './login-notices.ts';
 import { claudeConfigDir, hostAccountDir, projectSlug, trustHostAccounts } from './sessions.ts';
 import { ensureGradleInit } from './build-cache.ts';
 import { thrown } from './thrown.ts';
@@ -128,7 +129,12 @@ export function isAuthFailure(text: string): boolean {
 export interface SignInLost {
   next: { n: number; label: string } | null;
   pastCeiling: boolean;
+  /** How its person gets it back, as a sentence goes on: "link it again in …", or the command and the computer. */
+  fix: string;
 }
+
+/** How long before a sign-in runs out its person is told. */
+export const SIGN_IN_SOON_MS = 3 * 86_400_000;
 
 /** Most Claude accounts one person may link (#779): each is its own config folder, so its own sign-in. */
 export const MAX_ACCOUNTS = 3;
@@ -139,8 +145,10 @@ export interface ClaudeAccount {
   email?: string;
   plan?: string;
   linkedAt: number;
-  /** Its sign-in failed (a 401 mid-turn): it needs linking again. */
+  /** Its sign-in on this server failed (a 401 mid-turn): it needs linking again. When the turn that met it started, so a sign-in made since is told apart. */
   expired?: number;
+  /** When Claude Code says its sign-in runs out (`claude auth status`, about 30 days after signing in), once read. */
+  endsAt?: number;
   /** It hit a usage limit that resets then; it isn't ready until that passes or a turn on it gets through. */
   limitedUntil?: number;
   /** Its plan size in Pro units as Claude reports it (its .claude.json's rate-limit tier, #2486), once read. */
@@ -309,6 +317,10 @@ export class ClaudeLink {
    */
   onApiMark: (uid: number, projectId: number | null, text: string) => void = () => {};
   private home = homedir();
+  /** Tells a person their sign-in expired or runs out soon, once (src/login-notices.ts); set by server.ts. */
+  notices?: { tell(l: LoginTrouble): void; clear(l: LoginAt): void };
+  /** When each account's end of sign-in was last asked of Claude Code (watchSignIns), by `<uid>:<n>`. */
+  private endsRead = new Map<string, number>();
   /** Whether turns are running in a container right now (it isn't restarted under them). */
   /** How many turns run in a container now. */
   busy: (container: string) => number = () => 0;
@@ -432,7 +444,7 @@ export class ClaudeLink {
     const at = warm ? this.store.getSetting<WarmRecord>(warmKey(uid))?.[warm] : undefined;
     const sized = set.accounts.map((a) => ({ ...a, size: this.sizeNow(uid, a) }));
     return pickAccount({
-      accounts: only ? sized.filter((a) => only.includes(a.n)) : sized,
+      accounts: only ? this.elsewhere(uid, sized).filter((a) => only.includes(a.n)) : sized,
       meter: (n) => this.store.getSetting<Meter>(accountUsageKey(payer, n)) ?? null,
       nextUp: set.inUse,
       pinned: set.pinned,
@@ -561,6 +573,11 @@ export class ClaudeLink {
     return (set && this.pick(uid, set, warm)?.n) ?? (this.serverLogin(uid) ? 1 : null);
   }
 
+  /** `uid`'s accounts as a connected computer has them: it holds its own sign-in, so the server's own login's having expired here says nothing there (#3020). */
+  private elsewhere<A extends { n: number; expired?: number }>(uid: number, accounts: A[]): A[] {
+    return this.serverLogin(uid) ? accounts.map((a) => (a.n === 1 ? { ...a, expired: undefined } : a)) : accounts;
+  }
+
   /**
    * Which of `uid`'s accounts a machine whose worker holds sign-ins `slots` can run turns on (#2061), and whether one of
    * them is ready now: linked here, signed in there in the folder of its number, and not to another Claude organization
@@ -568,7 +585,7 @@ export class ClaudeLink {
    */
   accountsThere(uid: number, slots: { n: number; org: string | null }[]): { linked: number[]; usable: number[]; ready: boolean } {
     const set = this.accounts(uid);
-    const linked: { n: number; expired?: number; limitedUntil?: number }[] = set?.accounts ?? (this.serverLogin(uid) ? [{ n: 1 }] : []);
+    const linked: { n: number; expired?: number; limitedUntil?: number }[] = (set && this.elsewhere(uid, set.accounts)) ?? (this.serverLogin(uid) ? [{ n: 1 }] : []);
     const usable = linked.filter((a) => slots.some((s) => s.n === a.n && !(s.org && this.orgOf(uid, a.n) && s.org !== this.orgOf(uid, a.n))));
     return { linked: linked.map((a) => a.n), usable: usable.map((a) => a.n), ready: usable.some((a) => accountReady(a)) };
   }
@@ -627,7 +644,7 @@ export class ClaudeLink {
   }
 
   /** A person's accounts in order with the one a new or cold turn runs on now, and why (Runner.claudeAccounts); null with none. */
-  accountList(uid: number): { inUse: number | null; why?: Pick['why']; pinned?: number; api?: ApiView; accounts: { n: number; label: string; same?: string; size: number | null }[] } | null {
+  accountList(uid: number): { inUse: number | null; why?: Pick['why']; pinned?: number; api?: ApiView; accounts: { n: number; label: string; same?: string; size: number | null; expired?: true }[] } | null {
     const set = this.accounts(uid);
     if (!set) return null;
     const p = this.pick(uid, set);
@@ -641,7 +658,7 @@ export class ClaudeLink {
       ...(api ? { api } : {}),
       accounts: set.accounts.map((a, i) => {
         const twin = orgs[i] ? set.accounts[orgs.indexOf(orgs[i])] : undefined;
-        return { n: a.n, label: this.label(uid, a), ...(twin && twin.n !== a.n ? { same: this.label(uid, twin) } : {}), size: sizeOf(a) }; // orgOf above read its .claude.json
+        return { n: a.n, label: this.label(uid, a), ...(twin && twin.n !== a.n ? { same: this.label(uid, twin) } : {}), size: sizeOf(a), ...(a.expired ? { expired: true as const } : {}) }; // orgOf above read its .claude.json
       }),
     };
   }
@@ -965,17 +982,72 @@ export class ClaudeLink {
    * Account `n`'s sign-in went bad mid-turn: say so until they link it again, and move turns on to another.
    * The person reads as expired (their messages wait) only once every account has.
    */
-  expire(uid: number, n = 1): SignInLost {
+  expire(uid: number, n = 1, met: { since?: number; project?: number | null } = {}): SignInLost {
     if (n === API_ACCOUNT) this.credentials.fail(uid, 'claude_api');
     else
       this.withAccounts(uid, (set) => {
-        for (const a of set.accounts) if (a.n === n) a.expired = Date.now();
+        for (const a of set.accounts) if (a.n === n) a.expired = met.since ?? Date.now();
       });
     const set = this.accounts(uid);
     const p = set && this.pick(uid, set);
     // Unlike limited(), one still at its limit will do: the turn waits out that limit there, with nothing for the person to do.
     const next = set && this.moveTo(uid, set, p);
-    return { next: next && { n: next.n, label: this.label(uid, next) }, pastCeiling: p?.why === 'ceiling' };
+    const lost = set?.accounts.find((a) => a.n === n);
+    const command = this.signInCommand(uid, n);
+    if (lost) this.notices?.tell({ ...this.trouble(uid, lost), covered: !!next || p?.why === 'ceiling', project: met.project });
+    return { next: next && { n: next.n, label: this.label(uid, next) }, pastCeiling: p?.why === 'ceiling', fix: command ? `sign in again by running \`${command.line}\` in a terminal on ${hostname()}` : 'link it again in Settings → Your account → Claude' };
+  }
+
+  /** An account in trouble, for its person's notice: which it is, where it signs in, and how. */
+  private trouble(uid: number, a: ClaudeAccount): Omit<LoginTrouble, 'covered'> {
+    return { uid, n: a.n, machine: null, label: this.label(uid, a), computer: hostname(), command: this.signInCommand(uid, a.n) };
+  }
+
+  /** What to run on this server to sign account `n` in again; null when its person does it on the Account page. */
+  private signInCommand(uid: number, n: number): { shell: string; line: string } | null {
+    if (!this.serverLogin(uid) || n !== 1) return null;
+    const dir = process.env.CLAUDE_CONFIG_DIR;
+    return { shell: basename(process.env.SHELL ?? '') === 'fish' ? 'fish' : 'bash', line: `${dir ? `CLAUDE_CONFIG_DIR='${dir}' ` : ''}claude auth login` };
+  }
+
+  /**
+   * Once a minute: an account of the server login signed in again outside Citadel (account 1 always is) loses its expired
+   * mark, and anyone's whose sign-in runs out within SIGN_IN_SOON_MS is told ahead.
+   */
+  async watchSignIns(now = Date.now()): Promise<void> {
+    for (const { id } of this.store.listUsers()) for (const a of this.accounts(id)?.accounts ?? []) await this.watchSignIn(id, a, now).catch((err) => console.error(`claude-link: looking at account ${a.n}'s sign-in of user ${id} failed: ${thrown(err).message}`));
+  }
+
+  private async watchSignIn(uid: number, a: ClaudeAccount, now: number): Promise<void> {
+    const host = this.serverLogin(uid);
+    if (a.expired) {
+      if (!host) return; // only a sign-in here (code()) reaches a container
+      // Its file's age only, never what's in it: a sign-in since the turn that failed rewrites it.
+      const file = await stat(join(this.configDir(uid, a.n)!, '.credentials.json')).catch(() => null);
+      if (!file || file.mtimeMs <= a.expired) return;
+      const who = await this.whoami(uid, a.n);
+      if (who.loggedIn && !(who.endsAt && who.endsAt <= now)) this.signedIn(uid, a.n, who.endsAt);
+      return;
+    }
+    const key = `${uid}:${a.n}`;
+    const soon = (t?: number) => !!t && t > now && t - now < SIGN_IN_SOON_MS;
+    if (now - (this.endsRead.get(key) ?? 0) < (soon(a.endsAt) ? 10 * 60_000 : 6 * 3600_000)) return;
+    if (!host && (await this.containers.status(this.name(uid))).state !== 'running') return;
+    this.endsRead.set(key, now);
+    const { endsAt } = await this.whoami(uid, a.n);
+    const cur = this.accounts(uid)?.accounts.find((x) => x.n === a.n);
+    if (!endsAt || !cur || cur.expired) return;
+    if (!soon(endsAt)) return this.signedIn(uid, a.n, endsAt);
+    if (cur.endsAt !== endsAt) this.withAccounts(uid, (s) => void (s.accounts.find((x) => x.n === a.n)!.endsAt = endsAt));
+    this.notices?.tell({ ...this.trouble(uid, cur), endsAt, covered: this.accounts(uid)!.accounts.some((x) => x.n !== a.n && !x.expired) });
+  }
+
+  /** Account `n`'s sign-in works, until `endsAt` when that is known: its mark and its notice go. */
+  private signedIn(uid: number, n: number, endsAt?: number) {
+    this.withAccounts(uid, (set) => {
+      for (const a of set.accounts) if (a.n === n) delete a.expired, (a.endsAt = endsAt);
+    });
+    this.notices?.clear({ uid, n, machine: null });
   }
 
   /** The lowest account number free for a new link, or null at MAX_ACCOUNTS. */
@@ -1007,7 +1079,9 @@ export class ClaudeLink {
   /** Run claude's `args` for account `n`: in the person's container, or on the host for the server login's extras. */
   private async claudeCmd(uid: number, n: number, args: string[]): Promise<CmdResult> {
     if (this.serverLogin(uid)) {
+      // Account 1's folder is claude's own default: naming it would make claude keep a second .claude.json inside it.
       const env = this.hostEnv(this.hostFolder(uid, n));
+      if (n === 1 && !process.env.CLAUDE_CONFIG_DIR) delete env.CLAUDE_CONFIG_DIR;
       return execResult(await resolveClaudeLater(this.claudeBin), args, { env, timeout: 30_000 }).then((r) => ({ code: r.code, stdout: r.out, stderr: r.err || r.fail }));
     }
     return this.containers.exec(this.name(uid), [await resolveClaudeLater(this.claudeBin), ...args], { env: { CLAUDE_CONFIG_DIR: join(this.home, accountDir(n)) }, timeout: 30_000 });
@@ -1102,7 +1176,7 @@ export class ClaudeLink {
       return this.status(uid);
     }
     this.orgs.delete(`${uid}:${login.n}`);
-    const account: ClaudeAccount = { n: login.n, email: who.email, plan: who.plan, linkedAt: Date.now() };
+    const account: ClaudeAccount = { n: login.n, email: who.email, plan: who.plan, linkedAt: Date.now(), ...(who.endsAt ? { endsAt: who.endsAt } : {}) };
     const set = this.accounts(uid);
     if (set) {
       // Another account, or one signing in again: in its place in the order, the rest kept.
@@ -1118,6 +1192,7 @@ export class ClaudeLink {
       this.credentials.put(uid, 'claude_runner', this.name(uid), { container: this.name(uid), home, email: who.email, plan: who.plan, linkedAt: account.linkedAt, accounts: [account], inUse: login.n } satisfies ClaudeMeta);
     }
     this.logins.delete(uid);
+    this.notices?.clear({ uid, n: login.n, machine: null });
     return this.status(uid);
   }
 
@@ -1163,7 +1238,10 @@ export class ClaudeLink {
     await this.containers.removeVolume(name);
     this.credentials.remove(uid, 'claude_runner');
     // Every account's meter goes too, or the next account linked would show the old one's limit (#1270 C4).
-    for (let n = 1; n <= MAX_ACCOUNTS; n++) this.store.deleteSetting(accountUsageKey(uid, n));
+    for (let n = 1; n <= MAX_ACCOUNTS; n++) {
+      this.store.deleteSetting(accountUsageKey(uid, n));
+      this.notices?.clear({ uid, n, machine: null });
+    }
   }
 
   /** Sign out one of several accounts and remove its folder; the others, and the container, stay. */
@@ -1185,6 +1263,7 @@ export class ClaudeLink {
     if (dir) rmSync(n === 1 ? join(dir, '.credentials.json') : dir, { recursive: true, force: true });
     // Its meters would show on the next account linked in its place.
     this.store.deleteSetting(accountUsageKey(this.serverLogin(uid) ? null : uid, n));
+    this.notices?.clear({ uid, n, machine: null });
     this.withAccounts(uid, (s) => {
       s.accounts = s.accounts.filter((a) => a.n !== n);
       if (s.inUse === n) s.inUse = s.accounts[0]?.n ?? 1;
@@ -1193,14 +1272,14 @@ export class ClaudeLink {
   }
 
   /** `claude auth status` in the container: signed in or not, and as whom. */
-  private async whoami(uid: number, n: number): Promise<{ loggedIn: boolean; email?: string; plan?: string; said: string; raw: string }> {
+  private async whoami(uid: number, n: number): Promise<{ loggedIn: boolean; email?: string; plan?: string; endsAt?: number; said: string; raw: string }> {
     const r = await this.claudeCmd(uid, n, ['auth', 'status']);
     const raw = `${r.stdout}\n${r.stderr}`;
     const said = lastLines(raw);
     try {
       // The JSON may follow a warning line.
       const s = JSON.parse(r.stdout.slice(r.stdout.indexOf('{')));
-      return { loggedIn: !!s.loggedIn, email: s.email ?? s.account?.email, plan: s.subscriptionType ?? s.plan, said, raw };
+      return { loggedIn: !!s.loggedIn, email: s.email ?? s.account?.email, plan: s.subscriptionType ?? s.plan, endsAt: Date.parse(s.loginExpiresAt) || undefined, said, raw };
     } catch {
       return { loggedIn: false, said, raw };
     }

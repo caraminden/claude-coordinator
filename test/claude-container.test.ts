@@ -301,7 +301,7 @@ test('a sign-in Anthropic refuses mid-turn marks the link expired and says so', 
   const expired: number[] = [];
   r.onAuthFailure = (p) => {
     expired.push(p);
-    return { next: null, pastCeiling: false };
+    return { next: null, pastCeiling: false, fix: 'link it again' };
   };
   r.send(id, 'Josh', 'expired');
   await until('notes(id).some((n) => /sign-in expired/.test(n))', () => notes(id).some((n) => /sign-in expired/.test(n)));

@@ -118,7 +118,6 @@ export async function patchMachine(app: Ctx['app'], session: Ctx['session'], mac
   if (typeof fields.name === 'string') app.runner.runsOn.renamed(machine.id, machine.name, fields.name);
   if (projects !== undefined) app.store.setMachineProjects(machine.id, projects);
   if (lend || worker !== undefined) app.machines.setLend(machine.id, lend ?? null, worker);
-  if (worker === false) app.machines.workers?.signIns.forget(machine.id); // its worker is told to stop it
   if (worker !== undefined || fields.priority !== undefined) app.runner.turnLine.pump();
   await ownWrites(); // what follows re-reads the grants and the machine (#1244)
   // Switched off or taken from a scheme: minions mid-turn lose the tools now, not at their next turn.

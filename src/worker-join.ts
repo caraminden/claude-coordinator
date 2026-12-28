@@ -405,8 +405,10 @@ export class WorkerJoin {
     this.keep(machine.id, { installs, ...legacy, host: facts.host, wsl: facts.wsl, caps: facts.caps, seen: now - seen > 5 * 60_000 ? now : seen });
     this.heardTest(machine.id, body.test);
     this.signIns.heard(machine.id, body.signin);
+    const on = this.d.lends(machine);
+    if (!on) this.signIns.forget(machine.id); // turned off or paused midway: the page no longer shows it, so it ends there
     const test = this.tests.get(machine.id);
-    return { ...(await this.wanted()), on: this.d.lends(machine), test: test ? test.id : null, signin: this.signIns.ask(machine.id), ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id), builds: Object.values(shippedImages()) };
+    return { ...(await this.wanted()), on, test: test ? test.id : null, signin: this.signIns.ask(machine.id), ships: this.d.ships(machine.id), wait: now - facts.since < this.hereMs, caps: this.pageCaps(machine.id), builds: Object.values(shippedImages()) };
   }
 
   /** The caps its owner set on the Machines page for Minion turns (Build 7 M3); the worker holds these where set, raising that PC's threads and memory to them through its root helper (#2085). */

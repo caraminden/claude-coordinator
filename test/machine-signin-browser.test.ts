@@ -132,6 +132,14 @@ test('a start the server refuses goes back to the button, saying why', { skip },
   await refuseNext(button('Sign in again'));
   await wait('it gone', `!${flow} && /offline or asleep/.test(document.body.textContent)`);
   assert.equal(await page.eval(`${button('Sign in again')}.disabled`), false);
+  // Its Retry, refused too once the row has been drawn afresh, goes back again.
+  await page.eval(`(window.oldRow = ${row}, true)`);
+  ok(await srv.call(`/api/machines/${(await srv.call('/api/machines')).data[0].id}`, { notes: 'moved again' }, 'PATCH'));
+  await wait('the row drawn again', `${row} !== window.oldRow`);
+  await refuseNext(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Retry')`, true);
+  await wait('it starting', `/Starting Claude Code/.test(${flow}.textContent)`);
+  await page.eval('window.release()');
+  await wait('it gone again', `!${flow}`);
 });
 
 test('a code refused because the sign-in had ended leaves no dead link and box up', { skip }, async () => {

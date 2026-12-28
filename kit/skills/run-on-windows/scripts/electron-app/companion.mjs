@@ -161,7 +161,7 @@ async function icon(name) {
   if (name) await input(`shot ${path.join(shots, `${name}.png`)} ${x - 40} ${y - 8} ${w + 80} ${h + 16}`);
   return { x: Math.round(x + w / 2), y: Math.round(y + h / 2) };
 }
-/** Right-click the icon; the menu's items, its shot saved. */
+/** Right-click the icon; the menu's items, its shot saved. PowerShell writes ’ as ', so match it with a dot. */
 async function menu(name) {
   const at = await icon();
   if (!at) return 'no tray icon';
@@ -292,7 +292,7 @@ try {
       }
       return '';
     };
-    items = await lost(/Can’t reach Citadel \| Citadel isn’t answering/);
+    items = await lost(/Can.t reach Citadel \| Citadel isn.t answering/);
     check(!!items && (await c.ev(`window.rigSame === true`)), 'dropped out under an open page: the tray says why, and the page stays');
     await input('menu-close');
     say('NeedsLogin');
@@ -318,7 +318,7 @@ try {
     check(true, 'Citadel not answering: the built-in page says so');
     await c.shot('7-citadel');
     items = await menu('7-menu-citadel');
-    check(/Can’t reach Citadel \| Citadel isn’t answering/.test(items), `the tray says so too (${items.slice(0, 60)})`);
+    check(/Can.t reach Citadel \| Citadel isn.t answering/.test(items), `the tray says so too (${items.slice(0, 60)})`);
     await input('menu-close');
     for (const [state, want] of [
       ['NeedsLogin', 'Tailscale is signed out on this PC'],

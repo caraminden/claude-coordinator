@@ -187,6 +187,12 @@ test('Cancel, then Sign in before the cancel is answered: each answer settles it
   await answer(false);
   await wait('the first one back', `!!${input}`);
 
+  // The cancel lost and the start taken: it joins that one, with no update to say so.
+  await overlap();
+  await answer(false);
+  await answer(true);
+  await wait('the one going on', `!!${input}`);
+
   // The cancel taken, its update in while the start waits, and the start refused: the button is back.
   await overlap();
   await answer(true);

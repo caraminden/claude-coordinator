@@ -156,7 +156,7 @@ The Risk line and `risk_reason` then say `Re-reads: <n>`, beside `Reviews: <n>` 
 When the turn's "Review set:" line names rubrics, run `citadel:critique` for each one whose `when:` matches
 this diff, after the reviewer's fixes. Its blockers are findings like the reviewer's: fixed, or in
 "Not fixed" with a reason; a `gate: blocks-ready` rubric holds the change until it passes or a
-person decides (Citadel holds it too: `hand_off_land` refuses while its last recorded run is a fail, and refuses any matching critic with no run on record).
+person decides (Citadel holds it too: `hand_off_land` refuses while its last recorded run is a fail, and refuses any matching critic not on trial with no run on record).
 Record each round with `review_set` (slug, `run: {round, verdict}`), and the reviewer's and the
 finding checker's too, as slugs `pre-ship-review` and `finding-checker`. The critic doesn't set the label: you do, in 4.
 

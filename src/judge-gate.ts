@@ -12,7 +12,7 @@ import { HttpError, type App } from './http.ts';
 import { failed, words } from './review-gate.ts';
 import { offSkills } from './skills.ts';
 
-type Row = { type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
+type Row = { type?: string; model?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
 /** One judge a minion ran: what it was, its brief, and whether it reported, is still going, or couldn't run (`why`). */
 export type JudgeRun = { agent: string; brief: string; end: 'back' | 'running' | 'failed'; why?: string /** The event that started it. */; at: number };
 
@@ -34,14 +34,17 @@ const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 160);
 /** The judges this minion ran, oldest first, from its stored chat. A Codex or Gemini turn has no Grunts: its outside review command is its judge. */
 export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'last_model'>): JudgeRun[] {
   const outside = outsider(ticket);
-  const kind = outside === 'citadel-gemini-review' ? 'gemini' : undefined;
   const runs = new Map<string, JudgeRun>();
   const background = new Set<string>();
   const first = store.db.prepare(`SELECT id FROM events WHERE ticket_id = ? AND kind = 'claude' AND (data LIKE '%"subagent_type"%'${outside ? " OR data LIKE '%-review%'" : ''}) ORDER BY id LIMIT 1`).get(ticket.id) as { id: number } | undefined;
   if (!first) return [];
+  // How a review's exit reads goes by the model of the turn that ran it, named on that turn's init row alone.
+  const init = store.db.prepare(`SELECT data FROM events WHERE ticket_id = ? AND id < ? AND kind = 'claude' AND data LIKE '%"subtype":"init"%' ORDER BY id DESC LIMIT 1`).get(ticket.id, first.id) as { data: string } | undefined;
+  let model = (init && (JSON.parse(init.data) as Row).model) || (ticket.last_model ?? ticket.model);
   const rows = store.db.prepare("SELECT id, data FROM events WHERE ticket_id = ? AND id >= ? AND kind = 'claude' ORDER BY id").iterate(ticket.id, first.id) as Iterable<{ id: number; data: string }>;
   for (const { id, data } of rows) {
     const e = JSON.parse(data) as Row;
+    if (e.type === 'system' && e.model) model = e.model;
     const own = e.parent_tool_use_id ? runs.get(e.parent_tool_use_id) : undefined;
     // A background judge has reported when its latest message is words with no call beside them.
     if (own && background.has(e.parent_tool_use_id!)) {
@@ -67,7 +70,7 @@ export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'l
         const text = words(b);
         if (text.startsWith('Async agent launched')) background.add(b.tool_use_id);
         // An outside review says it couldn't run by how it exits; its words are its report.
-        else if (run.agent === 'outside' ? failed(b, kind) : b.is_error || stopped(text)) Object.assign(run, { end: 'failed', why: firstLine(text) });
+        else if (run.agent === 'outside' ? failed(b, isGemini(model) ? 'gemini' : undefined) : b.is_error || stopped(text)) Object.assign(run, { end: 'failed', why: firstLine(text) });
         else run.end = 'back';
       }
     }
@@ -98,10 +101,12 @@ function wordsJudge(store: Store, ticket: Minion): string {
   return eyes && !eyes.enabled ? 'citadel:critic' : 'citadel:fresh-eyes';
 }
 
+const isGemini = (model: string | null | undefined) => GEMINI_MODELS.some(([id]) => model?.startsWith(id));
+
 /** A Codex or Gemini turn has no Grunts: its outside review is its judge. */
 const outsider = (ticket: Pick<Minion, 'model' | 'last_model'>): string | null => {
   const model = ticket.last_model ?? ticket.model;
-  return isCodexModel(model) ? 'citadel-codex-review' : GEMINI_MODELS.some(([id]) => model?.startsWith(id)) ? 'citadel-gemini-review' : null;
+  return isCodexModel(model) ? 'citadel-codex-review' : isGemini(model) ? 'citadel-gemini-review' : null;
 };
 
 /** What to run, with `gives` for the work the brief names. */

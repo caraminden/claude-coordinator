@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { Store, type Ticket } from '../src/db.ts';
 import { judgeRuns, pageCheck, picturesCheck, planCheck, replyCheck } from '../src/judge-gate.ts';
 import { check } from '../src/link-check.ts';
+import { slimEvent } from '../src/stream-events.ts';
 import { addJudge, addReview } from './helpers.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'judge-gate-'));
@@ -160,6 +161,18 @@ test("an outside review's own words never make it a failure: only its error, sid
   assert.equal(read('gpt-6-astra', { content: 'side-check codex: exit 1; output in /tmp/x' }), 'failed');
   assert.equal(read('gemini-4-neon-high', agy(4, 'skipped to save your quota')), 'failed');
   assert.equal(read('gemini-4-neon-high', { content: 'Command is running in the background.' }), 'failed');
+});
+
+test('each outside review is read by the model of the turn that ran it, whatever the minion switched to since', () => {
+  const ran = (now: string, then: string, content: string) => {
+    const t = minion(now);
+    store.addEvent(t.id, 'claude', slimEvent({ type: 'system', subtype: 'init', session_id: 's', model: then, cwd, tools: [] })!);
+    store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r', name: 'Bash', input: { command: 'citadel-codex-review < b.md' } }] } });
+    store.addEvent(t.id, 'claude', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r', content }] } });
+    return judgeRuns(store, t)[0].end;
+  };
+  assert.equal(ran('gpt-6-astra', 'gemini-4-neon-high', 'Command exited with code 4.'), 'failed');
+  assert.equal(ran('gemini-4-neon-high', 'gpt-6-astra', 'No findings.'), 'back');
 });
 
 test("a long report naming a limit is a report; a Taskmaster's chat, a scheme with critique off and the code reviewer's read of a plan or pictures are their own cases", () => {

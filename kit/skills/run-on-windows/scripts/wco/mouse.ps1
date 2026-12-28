@@ -7,6 +7,7 @@
 #   uia-list <name regex>   names of the buttons and checkboxes in Edge's windows matching it
 #   tray <name regex>       "X Y W H" of the first tray icon whose name matches (the hidden icons are opened first when it
 #                           isn't on the taskbar); "none" if there is none
+#   tray-list               every tray button in sight, "class:name" each (to see why tray says none)
 #   uia-click <name regex>  real click on the first visible one whose name matches; "none" if there is none
 # The UI Automation and Forms types come from the Add-Type below, which the lint can't follow.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleTypes', '')]
@@ -50,7 +51,8 @@ function TrayIcon($re) {
   foreach ($w in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
     if ($w.Current.ClassName -notmatch '^(Shell_TrayWnd|NotifyIconOverflowWindow|TopLevelWindowForOverflowXamlIsland)$') { continue }
     foreach ($c in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))) {
-      if ($c.Current.Name -match $re -and -not $c.Current.IsOffscreen -and $c.Current.BoundingRectangle.Width -gt 0) { $c }
+      # A running app's own taskbar button has its name too (Windows 11: Taskbar.TaskListButtonAutomationPeer).
+      if ($c.Current.ClassName -notlike 'Taskbar.*' -and $c.Current.Name -match $re -and -not $c.Current.IsOffscreen -and $c.Current.BoundingRectangle.Width -gt 0) { $c }
     }
   }
 }
@@ -121,6 +123,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         }
         if (-not $c) { 'none' } else { $r = $c.Current.BoundingRectangle; "$([int]$r.X) $([int]$r.Y) $([int]$r.Width) $([int]$r.Height)" }
       }
+      'tray-list' { ((TrayIcon '.' | ForEach-Object { $_.Current.ClassName + ':' + $_.Current.Name }) -join ' | ') -replace '\s+', ' ' }
       default { 'unknown ' + $a[0] }
     }
   } catch { 'ERR ' + ($_.Exception.Message -replace '\s+', ' ') }

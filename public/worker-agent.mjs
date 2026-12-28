@@ -36,6 +36,7 @@ const CONTAINERS = join(homedir(), '.local/share/containers');
 const SIGN_IN_MS = 10_000;
 /** While its owner signs it in to Claude from the page (#3025), it reports this often. */
 const SIGNING_MS = 500;
+const SIGN_IN_AWAY_MS = 30_000;
 /** The container a sign-in runs in, and the most it says of what one printed. */
 const SIGN_IN_BOX = 'citadel-worker-signin';
 const SIGN_IN_OUT = 8_000;
@@ -244,6 +245,8 @@ export class WorkerAgent {
     this.test = null;
     /** The sign-in to Claude its owner started on the page (signIn). @type {{ id: string, n: number, out: string, code: string | null, exit: number | null, there: boolean | null, child: import('node:child_process').ChildProcess | null, stopped: boolean, stopping: boolean } | null} */
     this.signin = null;
+    /** When a report last got an answer. */
+    this.heardAt = Date.now();
     /** One an earlier run of this program left behind, being stopped: minions' containers outlive a restart, and so does its. @type {Promise<unknown>} */
     this.left = Promise.resolve();
   }
@@ -266,10 +269,16 @@ export class WorkerAgent {
     this.fit();
     this.log(`Minion turns: up to ${this.cfg.caps.workers} at once, in ${this.cfg.root}`);
     for (;;) {
-      await this.report().catch((err) => this.quiet(`Could not reach the app (${err.message})`));
+      await this.report().catch((err) => this.unheard(err));
       if (this.stopped) return;
       await sleep(this.signin ? SIGNING_MS : REPORT_MS);
     }
+  }
+
+  /** A report that failed. Citadel gives a sign-in up once this is away 30 s, and a removed computer is never told so: it ends here. @param {Error} err */
+  unheard(err) {
+    this.quiet(`Could not reach the app (${err.message})`);
+    if (Date.now() - this.heardAt > SIGN_IN_AWAY_MS) this.keepSignIn(null);
   }
 
   stop() {
@@ -378,6 +387,7 @@ export class WorkerAgent {
     };
     const reply = await this.json('/api/machines/worker', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     this.said = null;
+    this.heardAt = Date.now();
     if (!this.code && !reply.replaced) this.log(`Connected to ${this.appUrl} as ${hostname()}`);
     if (reply.replaced) {
       this.log('Another worker has this machine: this one stops, and its turns with it. (Run the install command here again to move it back.)');

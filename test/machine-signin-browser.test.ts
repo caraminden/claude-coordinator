@@ -62,6 +62,11 @@ async function wait(what: string, expression: string) {
     () => seen,
   );
 }
+/** Click `it`, whose request is refused once window.release is called (or at once). */
+const refuseNext = (it: string, held = false) =>
+  page.eval(
+    `(() => { const real = window.fetch; const held = ${held ? 'new Promise((r) => (window.release = r))' : 'null'}; window.fetch = async (u, o) => { if (!String(u).includes('claude-signin')) return real(u, o); window.fetch = real; await held; return new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }); }; ${it}.click(); })()`,
+  );
 const paste = (code: string) => page.eval(`(() => { const i = ${input}; i.focus(); i.value = ${JSON.stringify(code)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 
 test('from the closed row: progress in the click itself, the link, a half-typed code kept through redraws, then signed in', { skip }, async () => {
@@ -124,11 +129,23 @@ test('it shows in one place: where it was started in the open row, under the clo
 
 test('a start the server refuses goes back to the button, saying why', { skip }, async () => {
   await wait('its button', `!${button('Sign in again')}.disabled`);
-  await page.eval(
-    `(() => { const real = window.fetch; window.fetch = (u, o) => String(u).includes('claude-signin') ? (window.fetch = real, Promise.resolve(new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }))) : real(u, o); ${button('Sign in again')}.click(); })()`,
-  );
+  await refuseNext(button('Sign in again'));
   await wait('it gone', `!${flow} && /offline or asleep/.test(document.body.textContent)`);
   assert.equal(await page.eval(`${button('Sign in again')}.disabled`), false);
+});
+
+test('a code refused because the sign-in had ended leaves no dead link and box up', { skip }, async () => {
+  await page.eval(`${button('Sign in again')}.click()`);
+  await wait('the box', `!!${input}`);
+  await paste('late-code');
+  await refuseNext(button('Finish signing in'), true);
+  await wait('it checking', `/Checking the code/.test(${flow}.textContent)`);
+  const m = (await srv.call('/api/machines')).data[0];
+  ok(await srv.call(`/api/machines/${m.id}/claude-signin?id=${m.worker.signin.id}`, undefined, 'DELETE'));
+  await wait('it gone', `!${flow}`);
+  await page.eval('window.release()');
+  await wait('why', `/send the code/.test(document.body.textContent)`);
+  assert.equal(await page.eval(`!!${flow}`), false);
 });
 
 test('the pasted command stays, folded', { skip }, async () => {

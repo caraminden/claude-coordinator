@@ -62,11 +62,16 @@ async function wait(what: string, expression: string) {
     () => seen,
   );
 }
-/** Click `it`, whose request is refused once window.release is called (or at once). */
-const refuseNext = (it: string, held = false) =>
+/** Do `clicks`, whose next `n` sign-in requests each wait for answer(). */
+const held = (n: number, clicks: string) =>
   page.eval(
-    `(() => { const real = window.fetch; const held = ${held ? 'new Promise((r) => (window.release = r))' : 'null'}; window.fetch = async (u, o) => { if (!String(u).includes('claude-signin')) return real(u, o); window.fetch = real; await held; return new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }); }; ${it}.click(); })()`,
+    `(() => { const real = window.fetch; let left = ${n}; window.fetch = async (u, o) => { if (!String(u).includes('claude-signin') || (o?.method ?? 'GET') === 'GET') return real(u, o); if (!--left) window.fetch = real; const yes = await new Promise((r) => (window.answer = r)); window.answer = null; return yes ? real(u, o) : new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }); }; ${clicks}; })()`,
   );
+/** Let the waiting request through, or refuse it. */
+async function answer(yes: boolean) {
+  await wait('the request', 'window.answer');
+  await page.eval(`window.answer(${yes})`);
+}
 /** An update of the machines, on the page: its new note is there. */
 async function redrawn(notes: string) {
   ok(await srv.call(`/api/machines/${(await srv.call('/api/machines')).data[0].id}`, { notes }, 'PATCH'));
@@ -133,17 +138,18 @@ test('it shows in one place: where it was started in the open row, under the clo
 
 test('a start the server refuses goes back to the button, saying why', { skip }, async () => {
   await wait('its button', `!${button('Sign in again')}.disabled`);
-  await refuseNext(button('Sign in again'));
+  await held(1, `${button('Sign in again')}.click()`);
+  await answer(false);
   await wait('it gone', `!${flow} && /offline or asleep/.test(document.body.textContent)`);
   assert.equal(await page.eval(`${button('Sign in again')}.disabled`), false);
   // Its Retry, refused too once the row has been drawn afresh, goes back again.
   await redrawn('moved again');
-  await refuseNext(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Retry')`, true);
+  await held(1, `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Retry').click()`);
   await wait('it starting', `/Starting Claude Code/.test(${flow}.textContent)`);
   // An update from before the server took it leaves it on show until the answer is in.
   await redrawn('moved while it starts');
   assert.match(await page.eval<string>(`${flow}?.textContent ?? 'gone'`), /Starting Claude Code/);
-  await page.eval('window.release()');
+  await answer(false);
   await wait('it gone again', `!${flow}`);
 });
 
@@ -151,31 +157,21 @@ test('a code refused because the sign-in had ended leaves no dead link and box u
   await page.eval(`${button('Sign in again')}.click()`);
   await wait('the box', `!!${input}`);
   await paste('late-code');
-  await refuseNext(button('Finish signing in'), true);
+  await held(1, `${button('Finish signing in')}.click()`);
   await wait('it checking', `/Checking the code/.test(${flow}.textContent)`);
   const m = (await srv.call('/api/machines')).data[0];
   ok(await srv.call(`/api/machines/${m.id}/claude-signin?id=${m.worker.signin.id}`, undefined, 'DELETE'));
   await redrawn('moved while it checks');
-  await page.eval('window.release()');
+  await answer(false);
   await wait('why', `/send the code/.test(document.body.textContent)`);
   await wait('it gone', `!${flow}`);
 });
 
 test('Cancel, then Sign in before the cancel is answered: each answer settles its own click', { skip }, async () => {
-  // Each request waits for its turn: window.answer(true) lets it through, (false) refuses it.
-  const hold = () =>
-    page.eval(
-      `(() => { const real = (window.realFetch ??= window.fetch); window.fetch = async (u, o) => { if (!String(u).includes('claude-signin') || !o?.method || o.method === 'GET') return real(u, o); const yes = await new Promise((r) => (window.answer = r)); window.answer = null; return yes ? real(u, o) : new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }); }; })()`,
-    );
-  const answer = async (yes: boolean) => {
-    await wait('the request', 'window.answer');
-    await page.eval(`window.answer(${yes})`);
-  };
   const shown = () => page.eval<string>(`${flow}?.textContent ?? 'gone'`);
   const overlap = async () => {
     await wait('the box', `!!${input}`);
-    await hold();
-    await page.eval(`(() => { ${button('Cancel')}.click(); ${button('Sign in again')}.click(); })()`);
+    await held(2, `${button('Cancel')}.click(); ${button('Sign in again')}.click()`);
     assert.match(await shown(), /Starting Claude Code/);
   };
   await wait('its button', `!${button('Sign in again')}.disabled`);
@@ -202,7 +198,6 @@ test('Cancel, then Sign in before the cancel is answered: each answer settles it
   await answer(false);
   await wait('it gone', `!${flow}`);
   await until('claude to end', () => !pod.alive());
-  await page.eval('window.fetch = window.realFetch');
 });
 
 test('the pasted command stays, folded', { skip }, async () => {

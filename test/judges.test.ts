@@ -62,6 +62,7 @@ const NOT_JUDGES: Record<string, { why: string; calls: number }> = {
   'src/exec.ts': { why: 'stops its own child on its own timeout', calls: 2 },
   'src/contraption-turns.ts': { why: "stops its own turn's process", calls: 1 },
   'src/codex-lock.ts': { why: 'signal 0: is a pid alive', calls: 1 },
+  'src/codex-review.ts': { why: 'sends itself the signal that stopped it, after printing that the review failed; judges nothing (#3009)', calls: 1 },
   'src/tmp-sweep.ts': { why: 'signal 0: is a pid alive', calls: 1 },
   'src/turn-launch.ts': { why: 'signal 0: is a pid alive', calls: 1 },
   'src/fault-points.ts': { why: 'test-only fault injection kills its own process', calls: 1 },

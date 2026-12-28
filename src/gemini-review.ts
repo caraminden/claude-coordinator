@@ -21,7 +21,7 @@ import { homedir, tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
-import { images, inContainer, outPath, runnerConfig, turnConfig, type CodexConfig, type ReviewContainer } from './codex-review.ts';
+import { images, inContainer, outPath, runnerConfig, sayFailure, turnConfig, type CodexConfig, type ReviewContainer } from './codex-review.ts';
 import { geminiModelFor, parseUsage, usageText, type GeminiUsage } from './gemini.ts';
 import { HOOK, isLimit, turnHome } from './gemini-turn.ts';
 import { jsonLines } from './json-lines.ts';
@@ -297,6 +297,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url))
     const bin = process.env.CITADEL_GEMINI_BIN || 'agy';
     // The person's review box (#2597), before the hop to a container: a review only, never an image run.
     const gen = args.includes('--image-gen');
+    if (!gen && !args.includes('--check')) sayFailure('citadel-gemini-review');
     const off = gen ? null : reviewOff(turnConfig()?.use, 'gemini');
     if (off) {
       process.stdout.write(args.includes('--check') ? `${off}\n` : '');

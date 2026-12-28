@@ -508,6 +508,17 @@ export function inContainer(args: string[], cfg: CodexConfig & { container: Revi
 
 const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
 
+/** A review that fails says so on stderr, which a pipe after the command can't hide: the ship gate reads it (src/review-gate.ts). */
+export function sayFailure(cli: string): void {
+  const say = (how: string | number) => process.stderr.write(`${cli}: failed (${how})\n`);
+  process.on('exit', (code) => code && say(`exit ${code}`));
+  for (const s of SIGNALS)
+    process.once(s, () => {
+      say(s);
+      process.kill(process.pid, s);
+    });
+}
+
 /** Exit 3 with why: on stdout for --check, as the plain run prints it, else on stderr. */
 function fail(check: boolean, why: string): number {
   (check ? process.stdout : process.stderr).write(`${check ? '' : 'citadel-codex-review: '}${why}\n`);
@@ -523,6 +534,7 @@ function tail(s: string): string {
 if (process.argv[1] === fileURLToPath(import.meta.url))
   void (async () => {
     const args = process.argv.slice(2);
+    if (!args.includes('--check') && !args.includes('--image-gen')) sayFailure('citadel-codex-review');
     const imgs = args.includes('--check') ? { paths: [] } : images(args, process.cwd());
     if ('error' in imgs) {
       process.stderr.write(`citadel-codex-review: ${imgs.error}\n`);

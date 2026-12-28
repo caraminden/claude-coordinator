@@ -62,11 +62,13 @@ const REPORT = /^[\s>*-]*risk\**:[ *]*(?:low|medium|high)\b/im;
 
 /**
  * A result that failed: an error, or self-review's side-check.sh saying the command it ran exited non-zero (it exits 0
- * itself). On Gemini, agy's run_command is no error whatever the exit, which its output names: only `code 0` passed.
+ * itself), or an outside review's own failure line (sayFailure, src/codex-review.ts), since a pipe hides its exit. On Gemini,
+ * agy's run_command is no error whatever the exit, which its output names: only `code 0` passed.
  */
 export function failed(b: Pick<Block, 'content' | 'is_error'>, kind: string | undefined): boolean {
   const text = words(b);
   // shortcut: a run agy left going in the background (no exit line) counts as failed; check on a real Gemini review.
+  if (kind !== 'grunt' && /^citadel-(?:codex|gemini)-review: failed \(/m.test(text)) return true;
   return !!b.is_error || /^side-check \S+: exit [1-9]/m.test(text) || (kind === 'gemini' && !/^Command exited with code 0\b/m.test(text));
 }
 

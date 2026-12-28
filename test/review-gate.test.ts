@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -185,6 +186,28 @@ test('an outside review counts however its turn stored the command, inside its s
       assert.ok(!reviewed(model, search), search);
       assert.ok(!reviewed(model, sh(search)), sh(search));
     }
+  }
+});
+
+test('an outside review that failed does not count when a pipe hid its exit; a piped one that reported does', async () => {
+  // Each CLI's own last words on a failed run, then what a piped command's result holds: exit 0 either way.
+  const env = { ...process.env, CITADEL_GEMINI_BIN: join(root, 'no-agy'), CITADEL_CODEX_TRIPWIRE: '' };
+  const cli = (kind: string, ...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, '..', 'src', `${kind}-review.ts`), ...args], { env, input: '', encoding: 'utf8' });
+  for (const [model, kind, args] of [
+    [CODEX_MODELS[0][0], 'codex', ['--image', 'no-such.png']],
+    [geminiModelFor('gemini-4-neon', 'high'), 'gemini', []],
+  ] as const) {
+    const run = cli(kind, ...args);
+    assert.notEqual(run.status, 0, run.stderr);
+    const reviewed = (output: string) => {
+      const t = minion();
+      turn(t.id, model);
+      call(t.id, 'Bash', { command: `citadel-${kind}-review < b.md 2>&1 | tail -30` }, { content: `Command exited with code 0\n${output}` });
+      return reviewsSinceShip(store, t.id);
+    };
+    assert.deepEqual(reviewed(run.stderr), { read: null, codexFailed: true }, run.stderr);
+    assert.ok(reviewed('No findings.\n\nRisk: low: docs').read);
+    assert.equal(cli(kind, '--check').stderr.includes('-review: failed ('), false, 'a --check is no review');
   }
 });
 

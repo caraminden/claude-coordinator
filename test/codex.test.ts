@@ -252,12 +252,14 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     send({ id: m.id, result: { thread: { id: 'th1' } } });
   }
   // A free plan's list, as Codex 0.179.0 cached it for one.
-  if (m.method === 'model/list') send({ id: m.id, result: { data: [{ model: 'gpt-6-luna' }, { model: 'gpt-5.6-luna' }] } });
+  if (m.method === 'model/list') send({ id: m.id, result: { data: mode === 'image-only-sol' ? [{ model: 'gpt-6.1-sol' }] : [{ model: 'gpt-6-luna' }, { model: 'gpt-5.6-luna' }] } });
   if (m.method === 'turn/start') {
     send({ id: m.id, result: { turn: { id: 'tu1' } } });
     if (mode === 'hang') return;
     // The plan lacks the model: thread/start takes it, the turn fails in these words (Peek Auras, 2026-12-25).
-    if (mode === 'refuses-all' || (mode === 'refuses-astra' && model === 'gpt-6.3-astra')) {
+    const noSol = ['image-refuses-sol', 'image-only-sol', 'image-made-then-refused'].includes(mode) && model === 'gpt-6.1-sol';
+    if (mode === 'refuses-all' || noSol || (mode === 'refuses-astra' && model === 'gpt-6.3-astra')) {
+      if (mode === 'image-made-then-refused') send({ method: 'item/completed', params: { threadId: 'th1', turnId: 'tu1', item: { type: 'imageGeneration', id: 'ig_1', status: 'completed' } } });
       const message = "The '" + model + "' model is not supported when using Codex with a ChatGPT account.";
       return send({ method: 'turn/completed', params: { threadId: 'th1', turn: { id: 'tu1', status: 'failed', error: { message } } } });
     }
@@ -331,6 +333,38 @@ test("a review whose model the account can't use runs once more on the best one 
   rmSync(fakeLog, { force: true });
   assert.equal((await review('Review.', { cwd: root, timeoutMs: 10_000, bin: fakeCodex, env: { ...process.env, FAKE_CODEX: 'fail' } })).code, 1);
   assert.deepEqual(starts(), ['gpt-6.3-astra'], 'any other failure is final');
+});
+
+test("an image run whose model the account can't use makes the picture on another it offers, once (#3012)", async () => {
+  const out = join(root, 'gen-retried.png');
+  const run = (mode: string) => {
+    rmSync(fakeLog, { force: true });
+    return review('a red dot', { cwd: root, timeoutMs: 10_000, imageGen: { out, transparent: false }, bin: fakeCodex, env: { ...process.env, FAKE_CODEX: mode } });
+  };
+  const starts = () =>
+    logged()
+      .filter((m) => m.method === 'thread/start')
+      .map((m) => m.params.model);
+
+  const none = await run('image-only-sol');
+  assert.equal(none.code, 1);
+  assert.match(none.text, /^This account can't use GPT-6\.1 Sol, and offers no other model Citadel can use\. Codex made no image: .*'gpt-6\.1-sol' model is not supported/);
+  assert.deepEqual(starts(), ['gpt-6.1-sol'], 'the refused model is never asked again');
+
+  const both = await run('refuses-all');
+  assert.equal(both.code, 1);
+  assert.match(both.text, /^Retried on GPT-6 Luna, since this account can't use GPT-6\.1 Sol\. Codex made no image: .*'gpt-6-luna' model is not supported/);
+  assert.deepEqual(starts(), ['gpt-6.1-sol', 'gpt-6-luna'], 'one retry, no more');
+
+  assert.equal((await run('image-made-then-refused')).code, 1);
+  assert.deepEqual(starts(), ['gpt-6.1-sol'], 'a picture was made, though not saved: no second one');
+  assert.equal(existsSync(out), false);
+
+  const made = await run('image-refuses-sol');
+  assert.equal(made.code, 0);
+  assert.equal(made.text, `Wrote ${out} (on GPT-6 Luna: this account can't use GPT-6.1 Sol)`);
+  assert.equal(readFileSync(out, 'utf8'), 'inline png');
+  assert.deepEqual(starts(), ['gpt-6.1-sol', 'gpt-6-luna']);
 });
 
 test("a review waits behind the person's Codex turn that holds their lock, but not behind the turn it runs inside (#468 S04-6)", async () => {

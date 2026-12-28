@@ -15,8 +15,8 @@
 // usage check (only the 80% ceiling, no pace line: #736) and container hop, for the generate_image_codex MCP tool: --image is then a reference or the
 // image to edit, and --out a .png inside the worktree or the shared folders (outPath()).
 //
-// A plan without the review model (#2982) gets one retry on another the account offers, and the review says which;
-// so --check's "ready" holds for it too.
+// A plan without the run's model gets one retry on another the account offers, and the output says which (reviews
+// #2982, pictures #3012); so --check's "ready" holds for it too.
 //
 // Exits 0 with the review on stdout, 3 when it can't run here, 4 when it's skipped to save the
 // person's Codex usage (overPace), 1 when the turn fails, 124 on timeout.
@@ -279,8 +279,11 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
     let limits: RateLimits | null = null;
     const errors: string[] = [];
     let done = false;
-    let retried = ''; // the fallback's name, once the review moved to it
-    const cant = () => `this account can't use ${CODEX_MODELS.find(([id]) => id === CODEX_REVIEW)![1]}`;
+    let drew = false; // image_gen answered, saved or not: a retry could make a second picture
+    let retried = ''; // the fallback's name, once the run moved to it
+    // Named, so a Codex update can't switch the model by changing its own default (#2764).
+    const first = gen ? CODEX_DEFAULT : CODEX_REVIEW;
+    const cant = `this account can't use ${CODEX_MODELS.find(([id]) => id === first)![1]}`;
     const finish = (code: number, text: string) => {
       if (done) return;
       done = true;
@@ -308,6 +311,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
       } else if (msg.method === 'item/completed' && msg.params?.item?.type === 'agentMessage') {
         last = String(msg.params.item.text ?? '');
       } else if (gen && msg.method === 'item/completed' && msg.params?.item?.type === 'imageGeneration') {
+        drew = true;
         try {
           saveGenerated(msg.params.item, gen.out, gen.overwrite === true);
           saved = gen.out;
@@ -321,18 +325,16 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
         errors.push(String(msg.params?.error?.message ?? 'unknown error'));
       } else if (msg.method === 'turn/completed') {
         const turn = msg.params?.turn ?? {};
-        if (gen) {
-          if (saved) finish(0, `Wrote ${saved}`);
-          // The hook's deny reason and errors first, then Codex's own words (a refusal), then the status as a last resort (#738).
-          else finish(1, `Codex made no image: ${[...new Set([...errors, turn.error?.message, last].filter(Boolean))].join('\n') || `the turn ended ${turn.status ?? 'without a status'}`}`);
-        } else if (turn.status === 'completed' && last) finish(0, retried ? `(${retried} reviewed this: ${cant()}.)\n\n${last}` : last);
-        else {
-          const error = turn.error?.message ?? errors.join('; ');
-          const why = `The Codex turn ended ${turn.status ?? 'without a status'}: ${error}${last ? `\nIts last message:\n${last}` : ''}`.trim();
-          if (retried) finish(1, `Retried on ${retried}, since ${cant()}. ${why}`);
-          else if (!MODEL_REFUSED.test(error)) finish(1, why);
-          else fallback(why).catch((err) => finish(1, `${why}\n${err.message}`));
-        }
+        if (gen && saved) return finish(0, `Wrote ${saved}${retried && ` (on ${retried}: ${cant})`}`);
+        if (!gen && turn.status === 'completed' && last) return finish(0, retried ? `(${retried} reviewed this: ${cant}.)\n\n${last}` : last);
+        const error = turn.error?.message ?? errors.join('; ');
+        const why = gen
+          ? // The hook's deny reason and errors first, then Codex's own words (a refusal), then the status as a last resort (#738).
+            `Codex made no image: ${[...new Set([...errors, turn.error?.message, last].filter(Boolean))].join('\n') || `the turn ended ${turn.status ?? 'without a status'}`}`
+          : `The Codex turn ended ${turn.status ?? 'without a status'}: ${error}${last ? `\nIts last message:\n${last}` : ''}`.trim();
+        if (retried) finish(1, `Retried on ${retried}, since ${cant}. ${why}`);
+        else if (drew || !MODEL_REFUSED.test(error)) finish(1, why);
+        else fallback(why).catch((err) => finish(1, `${why}\n${err.message}`));
       }
     });
     const ask = async (model: string) => {
@@ -344,8 +346,8 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
     // Once, on the best model the account's own list offers: a free plan has neither Astra nor GPT-6.1 Sol (#2982).
     const fallback = async (why: string) => {
       const offered = (await call('model/list', {}))?.data?.map((m) => m.model) ?? [];
-      const next = CODEX_MODELS.find(([id]) => id !== CODEX_REVIEW && offered.includes(id));
-      if (!next) return finish(1, why);
+      const next = CODEX_MODELS.find(([id]) => id !== first && offered.includes(id));
+      if (!next) return finish(1, gen ? `T${cant.slice(1)}, and offers no other model Citadel can use. ${why}` : why);
       retried = next[1];
       last = '';
       errors.length = 0;
@@ -365,8 +367,7 @@ function reviewNow(brief: string, opts: ReviewOptions): Promise<{ code: number; 
         : [];
       const why = [limits, ...imageLimits].map((l) => overPace(l, opts.now?.(), !gen, opts.use)).find(Boolean);
       if (why) return finish(4, `Skipped to save your Codex plan: ${why}.`);
-      // Named, so a Codex update can't switch the model by changing its own default (#2764).
-      await ask(gen ? CODEX_DEFAULT : CODEX_REVIEW);
+      await ask(first);
     })().catch((err) => finish(1, `${err.message}${tail(stderr)}`));
   });
 }

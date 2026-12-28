@@ -5,7 +5,8 @@ body.typing-on-card .chat > .composer { display: none; }
 /* And scrolling to the field keeps the buttons under it in view. */
 body.typing-on-card #log :is(input, textarea) { scroll-margin-bottom: 5rem; }
 /* The card's Send row rides on the keyboard, as the chat's does. */
-body.typing-on-card #log .qcard:focus-within > .row { position: sticky; bottom: 0; z-index: 2; background: var(--panel); padding-block: 0.5rem; margin-block: -0.5rem; }
+body.typing-on-card #log .qcard:not(.secret):focus-within > .row:last-child { position: sticky; bottom: 0; z-index: 2; background: var(--panel); padding-block: 0.5rem; margin-block: -0.5rem; border-top: 1px solid var(--line); }
+body.typing-on-card #log .qcard:focus-within > .row:last-child > .progress { display: none; }
 /* It grows with its text (composer.js fitHeight), up to a cap that leaves the chat in view. */
 .composer textarea { min-height: 4.5rem; max-height: 40vh; resize: none; overflow-y: auto; }
 /* 16px on phones, so iOS Safari doesn't zoom in on focus (as ui/composer.js does for apps; Citadel's textarea font rule outweighs its :where()). */

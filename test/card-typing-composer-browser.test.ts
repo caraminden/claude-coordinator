@@ -141,4 +141,5 @@ test("the card's Send row stays on the keyboard when the card runs on below it",
   await keyboard(page, true);
   const bottom = `document.querySelector('#log .qcard textarea.other').closest('.qcard').querySelector(':scope > .row').getBoundingClientRect().bottom`;
   await waitFor(page, 'the row on the keyboard', `Math.abs(${bottom} - innerHeight) < 12`);
+  assert.ok(await page.eval(`${bottom.replace('bottom', 'height')} < 70`), 'one line of buttons, not two');
 });

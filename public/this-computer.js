@@ -115,7 +115,7 @@ function numbers() {
   const el = h('div', { id: 'this-pc-numbers', class: 'this-pc-numbers' });
   if (!pc) return el;
   const { used, total } = pc.memory;
-  el.append(h('div', { 'data-hue': 'running' }, h('span', { class: 'muted small' }, 'CPU'), meter((pc.cpu ?? 0) / 100, pc.cpu === null ? '…' : `${Math.round(pc.cpu)}%`)), h('div', { 'data-hue': 'accent' }, h('span', { class: 'muted small' }, 'Memory'), meter(used / total, `${gb(used)} of ${gb(total)} GB`)));
+  el.append(h('div', { 'data-hue': 'running' }, h('span', { class: 'muted small' }, 'CPU'), meter((pc.cpu ?? 0) / 100, pc.cpu === null ? '…' : `${Math.round(pc.cpu)}%`)), h('div', { 'data-hue': 'running' }, h('span', { class: 'muted small' }, 'Memory'), meter(used / total, `${gb(used)} of ${gb(total)} GB`)));
   return el;
 }
 

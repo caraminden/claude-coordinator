@@ -1,4 +1,4 @@
-// What the desktop app says of the PC it runs on (#3035), kept apart from Electron so test/desktop-this-pc.test.ts can run it.
+// What the desktop app says of the PC it runs on (#3035), kept apart from Electron so test/desktop-companion.test.ts can run it.
 // The connection's scheduled tasks are read by name only: their actions hold its token, so those are never asked for, and
 // nothing read here is logged.
 const { execFile } = require('node:child_process');

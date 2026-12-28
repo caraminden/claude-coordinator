@@ -1,4 +1,4 @@
-// Why Citadel can't load (#3035), kept apart from Electron so test/desktop-reach.test.ts can run it: no internet, Tailscale
+// Why Citadel can't load (#3035), kept apart from Electron so test/desktop-companion.test.ts can run it: no internet, Tailscale
 // not up on this PC, or Citadel not answering. The app's built-in page (offline.html) shows it.
 const { execFile } = require('node:child_process');
 const { existsSync } = require('node:fs');

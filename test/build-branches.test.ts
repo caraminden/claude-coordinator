@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { Project, Ticket, TicketKind } from '../src/db.ts';
-import { BUILDS_LINE, buildLines, CABALS_LINE, cabalLines, systemPrompt, type BuildRole, type CabalRole, turnContext } from '../src/prompts.ts';
+import { buildLines, CABALS_LINE, cabalLines, PLOTS_LINE, systemPrompt, type BuildRole, type CabalRole, turnContext } from '../src/prompts.ts';
 import { landsBuilds } from '../src/workspace.ts';
 import { fake } from './typed.ts';
 
@@ -18,18 +18,22 @@ test('build lines are given only to a minion in a build with its branch made, an
   assert.deepEqual(buildLines({ build: 7, branch: null, owner: false }), [], 'no branch yet (or Delve): nothing');
   assert.ok(buildLines({ build: 7, branch: 'build/7', owner: false }).length > 0);
   const owner = (branch: string | null, preview?: string) => buildLines({ build: 7, branch, owner: true, preview }).join('\n');
-  assert.ok(owner(null).includes('git branch build/7 main'), 'the build minion makes the branch first');
-  assert.ok(!owner('build/7').includes('git branch build/7 main'), 'made already');
+  assert.ok(owner(null).includes('which you make first'), 'the build minion makes the branch first');
+  assert.ok(!owner('build/7').includes('which you make first'), 'made already');
   assert.ok(owner('build/7', 'https://x.example/p/').includes('https://x.example/p/'));
   assert.ok(!buildLines({ build: 7, branch: 'build/7', owner: false, preview: 'https://x.example/p/' }).join('\n').includes('https://x.example/p/'), 'feeders get no preview link');
   assert.ok(!prompt(null).includes('Plot 7'), 'no role, no lines');
-  assert.ok(prompt(null, true, 'coordinator').includes(BUILDS_LINE));
-  assert.ok(!prompt(null, false, 'coordinator').includes(BUILDS_LINE));
+  const plots = (builds: boolean) =>
+    prompt(null, builds, 'coordinator')
+      .split('\n')
+      .filter((l) => l.startsWith('Plots:'));
+  assert.deepEqual(plots(true), [PLOTS_LINE], 'one Plots paragraph, not two');
+  assert.deepEqual(plots(false), [CABALS_LINE], 'a land.sh with no --into: goal cabals only');
 });
 
-// Cabals (#2095): an Overseer's steps are the citadel:cabal skill, a member works from the board, and a build begun
-// before cabals (its build minion leads no board, like Build 7) keeps today's text.
-test("an Overseer gets the skill in place of the build steps, a member the board, and a build with no board today's text", () => {
+// Cabals (#2095): an Overseer's steps are the citadel:cabal skill, a member works from the board. A build begun before
+// cabals (its build minion leads no board, like Build 7) keeps its feeders' text; its owner gets a line naming the skill.
+test('an Overseer gets the skill in place of the build steps, a member the board, and an owner with no board a pointer to the skill', () => {
   const turn = (build: BuildRole | null, cabal: CabalRole | null) => turnContext(project, minion, null, null, '/tickets', null, [], true, '', null, [], build, true, null, null, false, null, [], false, cabal);
   const lead: CabalRole = { lead: true, name: 'Build 8', overseer: "Build 8's Overseer", ref: '#12', build: 8 };
   const member: CabalRole = { ...lead, lead: false };
@@ -43,7 +47,7 @@ test("an Overseer gets the skill in place of the build steps, a member the board
   assert.ok(owner.includes('https://x.example/p/'), 'the preview link stays');
   assert.ok(!owner.includes('You are the build minion'), 'the old build steps are gone');
   const old = turn({ build: 7, branch: 'build/7', owner: true }, null);
-  assert.ok(old.includes('You are the build minion of Plot 7') && !old.includes('Overseer'), "Build 7's minion keeps today's steps");
+  assert.ok(old.includes('You own Plot 7: open citadel:cabal for its steps.') && !old.includes('Overseer'), 'an owner with no board is pointed at the skill');
   const feeder = turn({ build: 7, branch: 'build/7', owner: false }, null);
   assert.ok(feeder.includes('You are a feeder in Plot 7') && !feeder.includes('cabal_board'), "Build 7's feeders keep today's text");
   const inBuild = turn({ build: 8, branch: 'build/8', owner: false }, member);
@@ -68,7 +72,6 @@ test("an Overseer gets the skill in place of the build steps, a member the board
   const labelled = turn({ build: 7, branch: 'build/7', owner: false }, goalRole);
   assert.match(labelled, /ship to live yourself/);
   assert.ok(labelled.includes('You are a feeder in Plot 7') && !labelled.includes("through Worker machines' Overseer"), labelled);
-  assert.ok(prompt(null, false, 'coordinator').includes(CABALS_LINE), 'goal cabals whatever the Builds setting');
 });
 
 const root = mkdtempSync(join(tmpdir(), 'builds-'));

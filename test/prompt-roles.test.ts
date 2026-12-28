@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Project, Ticket } from '../src/db.ts';
-import { systemPrompt, turnContext } from '../src/prompts.ts';
+import { CABALS_LINE, PLOTS_LINE, systemPrompt, turnContext } from '../src/prompts.ts';
 import { fake } from './typed.ts';
 
 const project = fake<Project>({ id: 2, name: 'Citadel', instructions: '', approval_rules: '', onboarding: 'done', repo_dir: '/repo' });
@@ -11,21 +11,21 @@ const prompt = (role: 'person' | 'overlord' | null, builds = true) => systemProm
 test('a scheme with one Taskmaster gets no role line', () => {
   const p = prompt(null);
   assert.ok(!p.includes('own Taskmaster') && !p.includes('Overlord'));
-  assert.ok(p.includes('Plots: a big feature'));
+  assert.ok(p.includes(PLOTS_LINE) && !p.includes(CABALS_LINE));
 });
 
 test("a person's Taskmaster is told whose minions it owns, to use for_everyone, and leaves builds to the Overlord", () => {
   const p = prompt('person');
   assert.match(p, /one member's own Taskmaster/);
   assert.match(p, /for_everyone: true/);
-  assert.ok(!p.includes('Plots: a big feature'));
+  assert.ok(!p.includes(PLOTS_LINE) && p.includes(CABALS_LINE));
 });
 
 test("the Overlord's job is the narrow list and it is not a relay hub", () => {
   const p = prompt('overlord');
   assert.match(p, /pipeline-lane/);
   assert.match(p, /not a relay hub/);
-  assert.ok(p.includes('Plots: a big feature'));
+  assert.ok(p.includes(PLOTS_LINE) && !p.includes(CABALS_LINE));
 });
 
 test("a minion names its owner's Taskmaster", () => {

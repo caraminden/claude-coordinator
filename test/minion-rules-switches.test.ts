@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { Project, Ticket } from '../src/db.ts';
 import { tableText } from '../public/model-table.js';
 import { fake } from './typed.ts';
-import { BUILDS_LINE, CABALS_LINE, minionRulesLines, onboardingPrompt, shotLine, systemPrompt } from '../src/prompts.ts';
+import { CABALS_LINE, minionRulesLines, onboardingPrompt, PLOTS_LINE, shotLine, systemPrompt } from '../src/prompts.ts';
 import { shotTool } from '../src/workspace.ts';
 
 // Minion rules switches (#1045): each value of a per-scheme setting changes one prompt line.
@@ -26,9 +26,9 @@ test('Fable off bans Fable outright, for the Taskmaster and every minion', () =>
   assert.doesNotMatch(prompt(base, minion), /No Fable in this scheme/);
 });
 
-test('Major builds off leaves the builds line out of the Taskmaster prompt', () => {
-  assert.ok(prompt(base, taskmaster, true).includes(BUILDS_LINE));
-  assert.ok(!prompt({ ...base, builds: 'off' }, taskmaster, true).includes(BUILDS_LINE));
+test('Major builds off gives the Taskmaster the Plots line without build branches', () => {
+  assert.ok(prompt(base, taskmaster, true).includes(PLOTS_LINE));
+  assert.ok(!prompt({ ...base, builds: 'off' }, taskmaster, true).includes(PLOTS_LINE));
   assert.ok(prompt({ ...base, builds: 'off' }, taskmaster, true).includes(CABALS_LINE), 'goal cabals run with builds off (#2095)');
 });
 

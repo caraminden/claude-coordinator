@@ -85,7 +85,7 @@ test("only Citadel's own top page, or the app's built-in one, gets an answer fro
 });
 
 test('the page finds this PC by its connection, then by its own name, and its state puts trouble before the rest', async () => {
-  const { pcRow, standing } = await import('../public/this-computer.js');
+  const { onlyCounts, pcRow, standing } = await import('../public/this-computer.js');
   const row = (name: string, owner_id: number, more = {}) => ({ name, owner_id, host: null, vms: [], ...more });
   const pc = { names: ['box'], host: 'BOX-PC' };
   assert.equal(pcRow([row('other', 1), row('box', 1)], pc, 1)?.name, 'box');
@@ -97,6 +97,7 @@ test('the page finds this PC by its connection, then by its own name, and its st
   const m = (more: Partial<Row>) => ({ id: 1, name: 'box', owner_id: 1, online: true, roles: [], paused: null, ...more }) as Row;
   assert.deepEqual([standing(m({ online: false, last_seen_at: Date.now() }), null, pc).tone, standing(m({ paused: ['ci'], paused_until: { until: 1, words: 'until 8:00 AM PST' } }), null, pc).word], ['trouble', 'Paused until 8:00 AM PST']);
   assert.equal(standing(m({ paused: ['ci'], roles: [{ role: 'gpu', on: true }] as Row['roles'] }), null, pc).word, 'Partly paused until resumed');
+  assert.deepEqual(['Running 2 minions and 1 CI job', 'Running 1 CI job, not lending: on battery', 'No new minion starts here'].map(onlyCounts), [true, false, false]);
   // One not heard from does nothing, so there is nothing to pause.
   assert.equal(standing(m({ online: false, roles: [{ role: 'turns', on: true }] as Row['roles'] }), null, pc).pause, null);
 });

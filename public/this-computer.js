@@ -54,6 +54,9 @@ export function standing(m, live, pc) {
   return { tone: 'ok', word: 'Connected', line: x.say, pause };
 }
 
+/** Whether a line only counts what runs, which the card's list says itself; one with a reason ("…, not lending: on battery") stays. @param {string} line */
+export const onlyCounts = (line) => /^Running [^,]+$/.test(line);
+
 const mine = () => pcRow(now.machines, now.pc, account?.id);
 
 /** Only what the tray shows crosses. @param {TrayState} s */
@@ -203,12 +206,15 @@ export function thisComputerCard(machines, live, on) {
   const s = standing(m, now.live, now.pc);
   if (!document.getElementById('this-pc') || shown !== (m?.id ?? 0)) tick((shown = m?.id ?? 0));
   const work = m && !away(m) ? doing(m) : null;
-  // The list says what runs, so the line over it doesn't count it again.
-  const line = work && s.tone === 'ok' ? null : s.line;
   const card = h(
     'section',
     { id: 'this-pc', class: 'this-pc', 'data-hue': HUES[s.tone], 'aria-label': 'This computer' },
-    h('div', { class: 'this-pc-head' }, h('span', { class: 'this-pc-tile', 'aria-hidden': 'true' }, icon(s.tone === 'paused' ? 'pause' : 'monitor')), h('div', {}, h('strong', { role: 'status' }, s.word), h('div', { class: 'muted small' }, [m?.name, line].filter(Boolean).join(' · ')))),
+    h(
+      'div',
+      { class: 'this-pc-head' },
+      h('span', { class: 'this-pc-tile', 'aria-hidden': 'true' }, icon(s.tone === 'paused' ? 'pause' : 'monitor')),
+      h('div', {}, h('strong', { role: 'status' }, s.word), h('div', { class: 'muted small' }, [m?.name, work && onlyCounts(s.line) ? null : s.line].filter(Boolean).join(' · '))),
+    ),
     s.why ? h('p', { class: 'small' }, s.why) : null,
     work,
     m && !away(m) ? numbers() : null,

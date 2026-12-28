@@ -67,6 +67,11 @@ const refuseNext = (it: string, held = false) =>
   page.eval(
     `(() => { const real = window.fetch; const held = ${held ? 'new Promise((r) => (window.release = r))' : 'null'}; window.fetch = async (u, o) => { if (!String(u).includes('claude-signin')) return real(u, o); window.fetch = real; await held; return new Response('{"error":"pc is offline or asleep"}', { status: 409, headers: { 'Content-Type': 'application/json' } }); }; ${it}.click(); })()`,
   );
+/** An update of the machines, on the page: its new note is there. */
+async function redrawn(notes: string) {
+  ok(await srv.call(`/api/machines/${(await srv.call('/api/machines')).data[0].id}`, { notes }, 'PATCH'));
+  await wait(`the row with "${notes}"`, `[...${row}.querySelectorAll('input, textarea')].some((i) => i.value === ${JSON.stringify(notes)}) || ${row}.textContent.includes(${JSON.stringify(notes)})`);
+}
 const paste = (code: string) => page.eval(`(() => { const i = ${input}; i.focus(); i.value = ${JSON.stringify(code)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 
 test('from the closed row: progress in the click itself, the link, a half-typed code kept through redraws, then signed in', { skip }, async () => {
@@ -132,11 +137,12 @@ test('a start the server refuses goes back to the button, saying why', { skip },
   await wait('it gone', `!${flow} && /offline or asleep/.test(document.body.textContent)`);
   assert.equal(await page.eval(`${button('Sign in again')}.disabled`), false);
   // Its Retry, refused too once the row has been drawn afresh, goes back again.
-  await page.eval(`(window.oldRow = ${row}, true)`);
-  ok(await srv.call(`/api/machines/${(await srv.call('/api/machines')).data[0].id}`, { notes: 'moved again' }, 'PATCH'));
-  await wait('the row drawn again', `${row} !== window.oldRow`);
+  await redrawn('moved again');
   await refuseNext(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Retry')`, true);
   await wait('it starting', `/Starting Claude Code/.test(${flow}.textContent)`);
+  // An update from before the server took it leaves it on show until the answer is in.
+  await redrawn('moved while it starts');
+  assert.match(await page.eval<string>(`${flow}?.textContent ?? 'gone'`), /Starting Claude Code/);
   await page.eval('window.release()');
   await wait('it gone again', `!${flow}`);
 });
@@ -149,10 +155,10 @@ test('a code refused because the sign-in had ended leaves no dead link and box u
   await wait('it checking', `/Checking the code/.test(${flow}.textContent)`);
   const m = (await srv.call('/api/machines')).data[0];
   ok(await srv.call(`/api/machines/${m.id}/claude-signin?id=${m.worker.signin.id}`, undefined, 'DELETE'));
-  await wait('it gone', `!${flow}`);
+  await redrawn('moved while it checks');
   await page.eval('window.release()');
   await wait('why', `/send the code/.test(document.body.textContent)`);
-  assert.equal(await page.eval(`!!${flow}`), false);
+  await wait('it gone', `!${flow}`);
 });
 
 test('the pasted command stays, folded', { skip }, async () => {

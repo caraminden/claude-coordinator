@@ -12,6 +12,7 @@ import { health } from './machine-health.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { orderLine, pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, hostPrograms, workerSetup } from './machine-worker-row.js';
+import { keepSignIns } from './machine-signin.js';
 import { forgetRunnerInstall } from './role-setup-card.js';
 import { isMember } from './releases.js';
 import { attentionStrip, emptyCard, moreHelp, toneChip } from './look.js';
@@ -25,6 +26,7 @@ import { toast } from './ui/status.js';
 
 export function onMachinesUpdate(machines) {
   if (view?.kind !== 'project') return;
+  keepSignIns(machines);
   view.machines = machines;
   renderMachineList();
 }

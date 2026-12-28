@@ -29,7 +29,7 @@ comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
   Ask its final report for what failed, what it assumed and what it didn't test. [Sonnet 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-6) · undated, read 2026-12-28
 - **Drop "verify twice" and "be maximally thorough":** they add cost (measured on an earlier
   Opus). On Anthropic's small support-desk test, a "look it up again" rule cost 23% more and "be
-  extra careful" 11% more. Check finished work once, against clear criteria. [Cost guide](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) · undated, read 2026-12-21; [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) · 2026-12-08
+  extra careful" 11% more. Check finished work against clear criteria. [Cost guide](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) · undated, read 2026-12-21; [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) · 2026-12-08
 
 ## Wording a rule
 
@@ -73,8 +73,8 @@ comment, an ADR or a dated decision); a recorded difference isn't a mismatch.
 - **Area rules are path-scoped** (`.claude/rules/` with `paths:`) so they load only where they
   apply. [Claude Code best practices](https://code.claude.com/docs/en/best-practices) · undated, read 2026-11-18
 - **Run `/doctor prompt-audit`** as a cheap first pass over a big instruction set, and again after
-  each new model. It reads `CLAUDE.md`, rules, skills and agents; for prompts and tool descriptions
-  kept in code, use `/claude-api prompt-audit`. [Memory](https://code.claude.com/docs/en/memory) · undated, read 2026-12-28; [Rethinking Claude Code best practices](https://claude.dev/blog/rethinking-claude-code-best-practices/) · 2026-12-16; [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) · 2026-12-08
+  each new model. It reads `CLAUDE.md` and what is under `.claude/` and `~/.claude/`; pass a
+  path for skills kept elsewhere. For prompts and tool descriptions kept in code, use `/claude-api prompt-audit`. [Memory](https://code.claude.com/docs/en/memory) · undated, read 2026-12-28; [Rethinking Claude Code best practices](https://claude.dev/blog/rethinking-claude-code-best-practices/) · 2026-12-16; [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) · 2026-12-08
 
 ## Skills and tool descriptions
 

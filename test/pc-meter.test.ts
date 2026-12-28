@@ -166,14 +166,14 @@ test("a day's replay takes the CI in a PC's test VM, and what Windows misses of 
   const day = '2026-12-05';
   const [start, end] = dayBounds(day);
   const t0 = start + 600 * MIN;
-  const waited = (name: string, o: { cpu: number; slot: number; vmCpu: number; jobs: { on: 'pc' | 'vm'; threads: number; after?: number }[] }) => {
+  const waited = (name: string, o: { cpu: number; slot: number; vmCpu: number; forMs?: number; jobs: { on: 'pc' | 'vm'; threads: number; after?: number }[] }) => {
     const store = new Store(join(root, `${name}.db`));
     const cara = store.createUser({ name: 'Cara', login: 'cara' });
     const peek = store.createProject('Peek', 'https://github.com/o/r', cara.id);
     const [pc, vm] = ['desk', 'desk-vm'].map((n) => store.createMachine(n, `h-${n}`, 'cara', cara.id));
     const GB = 1024 ** 3;
     for (let t = start; t < end; t += 30_000) {
-      const on = t >= t0 && t < t0 + 30 * MIN;
+      const on = t >= t0 && t < t0 + (o.forMs ?? 30 * MIN);
       const sample = (cpu: number, slot: number) => JSON.stringify({ os: 'windows', cores: 10, cpu: on ? cpu : 0, hv: null, mem_total: 64 * GB, mem_free: 60 * GB, runners: on && slot ? [{ name: 'r', repo: 'o/r', dir: 'd', cpu: slot, mem: GB }] : [] });
       store.addRunnerLoad(pc.id, t, sample(o.cpu, o.slot));
       store.addRunnerLoad(vm.id, t, sample(o.vmCpu, o.vmCpu));
@@ -203,18 +203,17 @@ test("a day's replay takes the CI in a PC's test VM, and what Windows misses of 
     return totalOf(r.all.wait);
   };
   // The PC's 5 busy threads are all the VM's job: 5 there and 3 beside it fill CI's 8.
-  assert.equal(
-    waited('guest', {
-      cpu: 50,
-      slot: 0,
-      vmCpu: 50,
-      jobs: [
-        { on: 'vm', threads: 5 },
-        { on: 'pc', threads: 3, after: MIN },
-      ],
-    }),
-    0,
-  );
+  const guest = {
+    cpu: 50,
+    slot: 0,
+    vmCpu: 50,
+    jobs: [
+      { on: 'vm' as const, threads: 5 },
+      { on: 'pc' as const, threads: 3, after: MIN },
+    ],
+  };
+  assert.equal(waited('guest', guest), 0);
+  assert.equal(waited('lull', { ...guest, forMs: MIN }), 0, "the VM's use is its most of the last minute, as the PC's own is");
   // Windows reads 2 of a job's 4 threads: at 4 each two fit in CI's 8, and a third waits.
   assert.ok(waited('slots', { cpu: 40, slot: 20, vmCpu: 0, jobs: Array.from({ length: 3 }, () => ({ on: 'pc' as const, threads: 2 })) }) > 0);
 });

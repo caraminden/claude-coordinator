@@ -145,6 +145,17 @@ function newestAt(samples: readonly Sample[], t: number): Sample | null {
   return s && t - s.at <= STALE_MS ? s : null;
 }
 
+const cpuThreads = (s: Sample) => (trueCpu(s) / 100) * s.cores;
+
+/** The most a machine read over the POOL.pcWindowMs up to its newest sample at `t`, as the pool's pcThreads; null with no fresh one. */
+function mostAt(samples: readonly Sample[], t: number): number | null {
+  const newest = newestAt(samples, t);
+  if (!newest) return null;
+  let most = 0;
+  for (let s: Sample | null = newest; s && newest.at - s.at <= POOL.pcWindowMs; s = newestAt(samples, s.at - 1)) most = Math.max(most, cpuThreads(s));
+  return most;
+}
+
 const GB = 1024 ** 3;
 
 /**
@@ -156,7 +167,7 @@ export function pcLoad(seen: ReadonlyMap<Os, readonly Sample[]>, k: number, gues
   let from = 0;
   return own.map((s, i): Load => {
     while (s.at - own[from].at > POOL.pcWindowMs) from++;
-    const used = Math.max(...own.slice(from, i + 1).map((x) => (trueCpu(x) / 100) * x.cores));
+    const used = Math.max(...own.slice(from, i + 1).map(cpuThreads));
     const wsl = s.os === 'windows' ? newestAt(seen.get('linux') ?? [], s.at) : null;
     const slots = [...runnerCpus(s), ...(wsl ? runnerCpus(wsl) : [])];
     const ci = slots.reduce((n, r) => n + r.threads * (r.os === 'windows' ? k : 1), guests(s.at));
@@ -386,11 +397,11 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
       if (v.host !== host) return n;
       const on = rows.filter((r) => r.ran_on === v.id && r.started_at! <= t && t < r.ended_at!);
       const seen = per.get(v.id)?.seen;
-      const s = on.length ? newestAt(seen?.get('windows') ?? seen?.get('linux') ?? [], t) : null;
-      return s
+      const used = on.length ? mostAt(seen?.get('windows') ?? seen?.get('linux') ?? [], t) : null;
+      return used !== null
         ? n +
             Math.min(
-              (trueCpu(s) / 100) * s.cores,
+              used,
               on.reduce((a, r) => a + steadyOf(jobByKey.get(`${r.repo.toLowerCase()}#${r.job_id}`)?.fit ?? { profile: null, spec: r.size }), 0),
             )
         : n;

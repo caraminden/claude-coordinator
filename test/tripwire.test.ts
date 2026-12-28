@@ -2242,6 +2242,8 @@ test('reading another repo with git symbolic-ref, diff-tree, diff-index or diff-
     `${other} symbolic-ref -qd HEAD`,
     `${other} symbolic-ref --delete HEAD`,
     `${other} symbolic-ref`,
+    `${other} symbolic-ref {HEAD,refs/heads/x}`,
+    `${other} diff-tree -p {HEAD,--output=out.patch}`,
     `${other} diff-tree -p HEAD --output=out.patch`,
     `git diff-tree -p HEAD --output=${elsewhere}`,
     `git diff-tree -p HEAD --output ${elsewhere}`,
@@ -2264,6 +2266,10 @@ test('a kill may take the children of a process the command shows is its own, an
     'kill $(ps -o pid= --ppid "$(cat "$TMPDIR/dev.pid")")',
     'kill $(ps -o pid= --ppid $(cat dev.pid))',
     'node x.ts & P=$!; kill $(ps -o pid= --ppid $P) $P',
+    'pid=$!; kill $(ps -o pid= --ppid ${pid}); sleep 1; kill -9 $(ps -o pid= --ppid "$pid")',
+    'P=$!; echo "P=$P"; kill $(ps -o pid= --ppid $P)',
+    'if [ -f $TMPDIR/dev.pid ]; then P=$(cat $TMPDIR/dev.pid); kill $(ps -o pid= --ppid $P) $P; fi',
+    'F=$TMPDIR/dev.pid; kill $(ps -o pid= --ppid $(cat $F 2>/dev/null))',
     // as minions wrote it
     'P=$(cat $TMPDIR/B.pid); K=$(ps -o pid= --ppid $P); echo "run $P child $K"; kill $P $K',
     'P=$(cat $TMPDIR/dev.pid); for c in $(ps -o pid= --ppid $P); do kill $c; done; kill $P 2>/dev/null',
@@ -2276,6 +2282,8 @@ test('a kill may take the children of a process the command shows is its own, an
     'kill $(ps -o pid= --ppid $PPID)',
     'kill $(ps -o pid= --ppid $P)',
     'kill $(ps -o pid= --ppid)',
+    'kill $(ps -o pid= --ppid$X $!)',
+    'kill $(ps -o pid= --no-headers$X --ppid $!)',
     // another process as well as your own
     'kill $(ps -o pid= --ppid $! --ppid 1)',
     'kill $(ps -o pid= --ppid $!,1)',
@@ -2285,7 +2293,13 @@ test('a kill may take the children of a process the command shows is its own, an
     'kill $(ps -o pid= $MORE --ppid $!)',
     'kill $(ps -o $MORE --ppid $!)',
     'kill $(ps -o pid= --ppid $!; pgrep node)',
+    // a number that isn't a child's pid
+    'kill $(ps -o sid= --ppid $$)',
+    'kill $(ps -o pid=,ppid= --ppid $$)',
+    'kill $(ps --ppid $$)',
     // a pid from somewhere else
+    'F="$TMPDIR/a.pid /tmp/b.pid"; kill $(ps -o pid= --ppid $(cat $F))',
+    'F=$TMPDIR/ports.txt; kill $(ps -o pid= --ppid $(cat $F))',
     'kill $(ps -o pid= --ppid $(cat /tmp/dev.pid))',
     'kill $(ps -o pid= --ppid $(cat ../10/dev.pid))',
     'cd /tmp && kill $(ps -o pid= --ppid $(cat dev.pid))',
@@ -2301,6 +2315,8 @@ test('a kill may take the children of a process the command shows is its own, an
     'P=$!; read P < f; kill $(ps -o pid= --ppid $P)',
     'P=$!; for P in 1 2; do kill $(ps -o pid= --ppid $P); done',
     'P=$!$X; kill $(ps -o pid= --ppid $P)',
+    'P=$!; kill $(ps -o pid= --ppid ${P:-1})',
+    'P=$!; if x; then P=1; fi; kill $(ps -o pid= --ppid $P)',
   ])
     assert.match(bash(no) ?? 'passes', /process listing/, no);
 });

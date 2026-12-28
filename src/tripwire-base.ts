@@ -77,11 +77,14 @@ export function ownPids(cfg: TripwireConfig, paths: (path: string) => string[]) 
     // Not `${P:-1}`: its default is somebody else's.
     if (name) return tied.has(name) && !other.has(name) && src.replace(/^\$\{(.*)\}$/, '$$$1') === `$${name}`;
     if (src === '$!' || src === '$$') return true;
-    const file = /^\s*cat\s+("?)([^\s"'`;|&<>()*?[\]\\,]+)\1\s*$/.exec(src)?.[2];
-    const at = file && /pid[^/]*$/i.test(file) ? paths(file) : [];
-    return at.length > 0 && at.every((p) => mine.some((d) => under(p, d)));
+    const file = /^\s*cat\s+("?)([^\s"'`;|&<>()*?[\]\\,]+)\1(\s+2>\s*\/dev\/null)?\s*$/.exec(src)?.[2];
+    const at = file ? paths(file) : [];
+    // A variable that holds two paths is two files to cat.
+    return at.length > 0 && at.every((p) => /pid[^/]*$/i.test(p) && !/\s/.test(p) && mine.some((d) => under(p, d)));
   };
-  const note = (words: Word[]) => {
+  /** Takes in a command, its leading keywords dropped: `ps -o pid=` and `echo P=` set nothing. */
+  const note = (name: string, words: Word[]) => {
+    if (/^(ps|echo|kill)$/.test(name)) return;
     const alone = words.every((w) => /^[A-Za-z_]\w*=/.test(w.text));
     for (const w of words) {
       const m = /^([A-Za-z_]\w*)(\+?=|$)/.exec(w.text);
@@ -91,18 +94,23 @@ export function ownPids(cfg: TripwireConfig, paths: (path: string) => string[]) 
   return { has, note };
 }
 
-/** Whether a ps lists the children of your own processes and nothing else: ps adds up what its options pick, so any option but a format refuses. */
+/** Whether a ps prints the pids of your own processes' children and nothing else: ps adds up what its options pick, so any other option refuses. */
 export function ownChildren(args: Word[], own: (w: Word | undefined) => boolean): boolean {
   let parent = false;
+  let pid = false;
   for (let k = 0; k < args.length; k++) {
-    const t = args[k].text;
-    if (t === '--ppid' || t.startsWith('--ppid=')) {
-      if (!own(t === '--ppid' ? args[++k] : args[k])) return false;
+    const opt = args[k];
+    const value = !opt.unknown && /^(-o|--format|--ppid)$/.test(opt.text) ? args[++k] : opt;
+    if (opt.text.startsWith('--ppid')) {
+      if (!own(value)) return false;
       parent = true;
-    } else if (args[k].unknown || !/^(-o.*|--format(=.*)?|--no-headers?|--noheaders?)$/.test(t)) return false;
-    else if ((t === '-o' || t === '--format') && args[++k]?.unknown !== false) return false;
+    } else if (value?.unknown !== false) return false;
+    else if (/^(-o|--format)/.test(opt.text)) {
+      if (!/^(-o|--format=)?pid=?$/.test(value.text)) return false;
+      pid = true;
+    } else if (!/^--no-?headers?$/.test(opt.text)) return false;
   }
-  return parent;
+  return parent && pid;
 }
 
 /** The commands that may save a memory note, with the options each may carry; `''` is a redirect or a file tool. Any other option can link, move a folder out or name a second target. */

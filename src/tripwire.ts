@@ -1310,9 +1310,9 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<s
   const plain = rest.filter((t) => !t.startsWith('-'));
   const listing =
     GIT_READ.has(sub) ||
-    (/^diff-(tree|index|files)$/.test(sub) && !args.slice(j + 1).some((w) => expand(w, st, cfg).some((x) => /(^|\s)--o/.test(x.text)))) ||
+    (/^diff-(tree|index|files)$/.test(sub) && !args.slice(j + 1).some((w) => expand(w, st, cfg).some((x) => x.text.includes('--o')))) ||
     // One name reads it; a second one, or -d, writes.
-    (sub === 'symbolic-ref' && plain.length === 1 && !args.slice(j + 1).some((w) => w.unknown) && opts.every((t) => /^(-q|--quiet|--short|--(no-)?recurse)$/.test(t))) ||
+    (sub === 'symbolic-ref' && plain.length === 1 && /^[\w./@-]+$/.test(plain[0]) && !args.slice(j + 1).some((w) => w.unknown) && opts.every((t) => /^(-q|--quiet|--short|--(no-)?recurse)$/.test(t))) ||
     (sub === 'branch' && !opts.some((t) => /^-[a-zA-Z]*[dDmMcCf]|^--(delete|move|copy|force|set-upstream|unset-upstream|edit)/.test(t)) && (plain.length === 0 || opts.some((t) => ['-a', '-r', '-l', '--list', '--contains', '--merged', '--no-merged', '--points-at'].includes(t)))) ||
     (sub === 'tag' && (plain.length === 0 || opts.some((t) => t === '-l' || t === '--list' || t === '--contains'))) ||
     (sub === 'remote' && (plain.length === 0 || ['show', 'get-url'].includes(plain[0]))) ||
@@ -1791,7 +1791,7 @@ export function commandReason(command: string, st: State, cfg: TripwireConfig): 
       const names = !c.name ? s.words.map((w) => w.text.split('=')[0]) : c.name === 'for' ? c.args.slice(0, 1).map((w) => w.text) : c.name === 'read' ? c.args.filter((w) => !w.text.startsWith('-')).map((w) => w.text) : [];
       for (const n of names) tainted.set(n, (tainted.get(n) ?? 0) | from), checked.delete(n);
     } else if (!c.name) for (const w of s.words) tainted.delete(w.text.split('=')[0]);
-    pids.note(s.words);
+    pids.note(c.name, s.words.slice(s.words.findIndex((w) => !KEYWORDS.has(w.text))));
     const kind = wholeListing(c, pids.has) | (fed.get(s) ?? 0);
     listed |= kind;
     anyListed |= kind;

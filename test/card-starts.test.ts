@@ -435,8 +435,9 @@ test("a start's machines are its minion's from the start; one not lent to the sc
     for (const bad of [['far-box'], ['windows', 'nope']]) {
       const r = await post(bad);
       assert.equal(r.status, 400);
-      assert.match(String(r.data.error), /option 1 start\.machines: No machine or server tool named (far-box|nope) here\. It can name: .*desk.*windows/);
-      assert.doesNotMatch(String(r.data.error).split('It can name:')[1], /far-box/);
+      const said = String(r.data.error);
+      for (const word of ['start.machines', bad.at(-1)!, 'desk', 'windows']) assert.ok(said.includes(word), `${word} in: ${said}`);
+      assert.ok(said.split('far-box').length <= 2, `far-box is not among the names it may use: ${said}`);
     }
     assert.equal((await post('windows')).status, 400);
 

@@ -874,7 +874,7 @@ export function questionCard(ticketId, card, opts = {}) {
   const drawQ = (q, i) => {
     // Sent along with the pick, or alone (Cara, 2026-11-14: "Cards should always pass along the text in addition to the selection").
     // A textarea, as Chrome on Android puts its password/card/address bar over any one-line field (#3029).
-    const other = h('textarea', { class: 'other', rows: 1, enterkeyhint: 'send', placeholder: 'Type your own answer or expand on the selection', maxlength: 2000 }, picks[i].other);
+    const other = h('textarea', { class: 'other', rows: 1, enterkeyhint: 'send', placeholder: 'Your own answer, or add to a pick', maxlength: 2000 }, picks[i].other);
     other.addEventListener('input', () => {
       picks[i].other = other.value;
       refresh();

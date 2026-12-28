@@ -12,7 +12,7 @@ export const meta = {
 // Models and efforts are pinned here, not inherited from the session (citadel:subagents).
 const READER = { model: 'sonnet', effort: 'medium' }
 const COLLATOR = { model: 'sonnet', effort: 'medium' }
-const ROLE = 'Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Work as a careful, senior engineer: think things through, check your work, and push back when something looks wrong.'
+const ROLE = 'Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Think things through, check your work, and push back when something looks wrong.'
 // A workflow agent that backgrounds a command ends before it finishes, and its job is killed (#358).
 const FOREGROUND = 'Run every command in the foreground: no run_in_background, no Monitor, no sleep loops.'
 

@@ -5,7 +5,7 @@ any Grunt starts. Grunts read the copy, never this file. From Citadel #346's bri
 
 ---
 
-Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Work as a careful, senior engineer: think things through, check your work, and push back when something looks wrong.
+Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Think things through, check your work, and push back when something looks wrong.
 
 ## The job
 

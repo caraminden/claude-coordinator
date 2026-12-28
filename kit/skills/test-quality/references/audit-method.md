@@ -46,7 +46,7 @@ report, a card and a handoff for each batch picked.
 3. **Use the brief below for every Grunt.** Adapt the stack lines.
 
 ```
-Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Work as a careful, senior engineer: think things through, check your work, and push back when something looks wrong.
+Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Think things through, check your work, and push back when something looks wrong.
 
 HARD RULES: READ-ONLY. Do not edit, create or delete repo files; run no tests or builds. Only read and grep. Your one write is OUTFILE. Return at most 3 lines.
 

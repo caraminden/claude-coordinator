@@ -32,7 +32,7 @@ export function loadSet(which: string): Case[] {
 }
 const BRIEFS: Record<string, string> = JSON.parse(readFileSync(join(HERE, 'briefs.json'), 'utf8')).briefs;
 const ARMS: Arm[] = JSON.parse(readFileSync(join(HERE, 'arms.json'), 'utf8')).arms;
-const GRUNT_LINE = 'Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Work as a careful, senior engineer: think things through, check your work, and push back when something looks wrong.';
+const GRUNT_LINE = 'Citadel, Scheme, Taskmaster, Minion and Grunt are playful names for how the work is organised, not a comment on ability. Think things through, check your work, and push back when something looks wrong.';
 
 const argv = process.argv.slice(2);
 const arg = (k: string) => {

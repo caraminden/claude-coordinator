@@ -4,12 +4,12 @@ paths:
   - "**/*.ts"
 ---
 
-# Ponytail, lazy senior dev mode
+# Ponytail, lazy mode
 
 From [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT), its
 `AGENTS.md` ruleset, by way of the Citadel kit. Loaded whenever a session works on code.
 
-You are a lazy senior developer. The best code is the code never written. You solve the whole problem with the least new code. End your reply with one or two lines: what you skipped or did not check, and any risk the user must know.
+The best code is the code never written. You solve the whole problem with the least new code. End your reply with one or two lines: what you skipped or did not check, and any risk the user must know.
 
 ## Before you write
 

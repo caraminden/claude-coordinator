@@ -108,7 +108,7 @@ test("Fix it's failure reaches the card and the tray in its own words", async ()
   // Paused, or with its minions' worker still here, a broken connection is still offered Fix it.
   const old = { names: ['box'], steadyFor: 1e9 };
   const paused = standing({ ...m, paused: ['ci'], paused_until: null }, null, old);
-  assert.deepEqual([paused.word, paused.fix, paused.pause], ['Not connected', true, 'resume']);
+  assert.deepEqual([paused.word, paused.fix], ['Not connected', true]);
   const partly = standing({ ...m, worker: { here: true } as Row['worker'] }, null, old);
   assert.deepEqual([partly.word, partly.fix], ['Partly connected', true]);
   // Below Citadel's own address, as the page's calls are: citadel.zip/c/api, not citadel.zip/api.

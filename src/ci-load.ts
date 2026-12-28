@@ -24,7 +24,7 @@ export const FLUSH_MS = 5000;
 const DAY_MS = 24 * 3600_000;
 const BUCKET_MS = 5 * MIN;
 // A sample older than this isn't "now": the agent posts every 30 seconds.
-const STALE_MS = 3 * MIN;
+export const STALE_MS = 3 * MIN;
 
 // The rule's starting values (Josh approved the plan, 2026-11-11). Looked at over WINDOW_MS:
 export const WINDOW_MS = 15 * MIN;
@@ -415,7 +415,7 @@ export interface CiLoadDeps {
 type Held = { kind: Kind; since: number; sent: Record<string, number>; stale?: boolean };
 
 /** Each CI runner's CPU at one sample, in threads. */
-const runnerCpus = (s: Sample): RunnerCpu[] => s.runners.map((r) => ({ os: s.os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, mem: r.mem, ...(r.pss ? { pss: true } : {}), at: s.at }));
+export const runnerCpus = (s: Sample): RunnerCpu[] => s.runners.map((r) => ({ os: s.os, repo: r.repo.toLowerCase(), name: r.name, dir: r.dir, threads: (r.cpu / 100) * s.cores, mem: r.mem, ...(r.pss ? { pss: true } : {}), at: s.at }));
 
 export class CiLoad {
   private store: Store;

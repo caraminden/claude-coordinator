@@ -126,7 +126,7 @@ test("the nightly replay places a scheme's Windows jobs by the tools each machin
   const [start, end] = dayBounds('2026-11-20');
   const t0 = pacificDayStart('2026-11-20')! + 10 * 3_600_000;
   const vm = (tools: Partial<PoolMachine>['tools']) => ({ id: 12, name: 'citadel-test-vm', priority: null, os: ['windows' as const], session: true, vm: true, schemes: [DELVE], msvc: null, tools, cap: 8, spells: [[start, end] as [number, number]], load: [] });
-  const desk = { key: 'r#1', repo: 'o/delve', id: 1, run: 1, scheme: DELVE, name: 'desktop', ship: false, first: false, since: t0, needs: { ...needsOf(['self-hosted', 'delve-desktop'], 'Delve', false, DELVE_TOOLS), size: 4 }, pub: true, runMs: 1_800_000, started: t0 };
+  const desk = { key: 'r#1', repo: 'o/delve', id: 1, run: 1, scheme: DELVE, name: 'desktop', ship: false, first: false, since: t0, needs: { ...needsOf(['self-hosted', 'delve-desktop'], 'Delve', false, DELVE_TOOLS), size: 4 }, fit: { profile: null, spec: 4 }, pub: true, runMs: 1_800_000, started: t0 };
   assert.equal(replay({ start, end, jobs: [desk], machines: [vm({ 'dotnet-8': true, 'godot-4.7.2-mono': true })] }, null).wait[1], undefined, 'it starts at once on the VM that has them');
   assert.ok((replay({ start, end, jobs: [desk], machines: [vm(null)] }, null).wait[1] ?? 0) > 0, 'a VM that said nothing is bare');
 });

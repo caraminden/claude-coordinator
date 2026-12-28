@@ -1,6 +1,6 @@
 // The runner pool's books (Build 11 P1, src/runner-pool.ts): every CI job it has seen, where it ran and when it ended.
 import type { Store } from '../db.ts';
-import { bookRows, poolBooks } from '../books.ts';
+import { bookRows, endedRows, poolBooks, RUNNER_OS, traceRows } from '../books.ts';
 import type { PoolWould, ShortRow, TraceRow } from '../pool-watch.ts';
 
 /** A job kind as poolKinds reads it back (#2554). */
@@ -48,9 +48,6 @@ export type PoolLook = {
   waits?: { repo: string; job_id: number; why: string }[];
   at: number;
 };
-
-/** A pool runner's OS from its name (pool-m<machine>-<w|l><slot>-…), as src/pool-watch.ts reads it; NULL for another runner. */
-const RUNNER_OS = "CASE WHEN lower(runner) GLOB 'pool-m[0-9]*-w[0-9]*' THEN 'windows' WHEN lower(runner) GLOB 'pool-m[0-9]*-l[0-9]*' THEN 'linux' END";
 
 /** The flake proofs in the books from before a proof's name carried its test file (#2961), by GitHub run, from each run's title; the last 4 were still queued. */
 const PROOFS: Record<string, number[]> = {
@@ -124,25 +121,11 @@ export const poolQueries = {
    * pool-wide one and each PC's own (#2542, #2671, src/pool-watch.ts profilesOf).
    */
   poolTraces(this: Store, runs: number): TraceRow[] {
-    return this.db
-      .prepare(
-        `SELECT repo, name, runner, ran_on, trace, ended_at FROM (
-           SELECT repo, job_id, name, runner, ran_on, trace, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS}, ran_on ORDER BY ended_at DESC, job_id DESC) AS n
-           FROM pool_jobs WHERE trace IS NOT NULL AND cores IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
-         WHERE n <= ? ORDER BY repo, name, ended_at DESC, job_id DESC`,
-      )
-      .all(runs) as TraceRow[];
+    return traceRows(this.db, runs);
   },
   /** Each job kind's (as poolTraces) last `runs` finished runs, traced or not, newest first: whether it is a short one (#2819, shortProfile). */
   poolEnded(this: Store, runs: number): ShortRow[] {
-    return this.db
-      .prepare(
-        `SELECT repo, name, runner, ran_on, trace, started_at, ended_at, cores, mem_gb FROM (
-           SELECT repo, job_id, name, runner, ran_on, trace, started_at, ended_at, cores, mem_gb, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS} ORDER BY ended_at DESC, job_id DESC) AS n
-           FROM pool_jobs WHERE started_at IS NOT NULL AND ended_at IS NOT NULL AND ${RUNNER_OS} IS NOT NULL)
-         WHERE n <= ? ORDER BY repo, name, ended_at DESC, job_id DESC`,
-      )
-      .all(runs) as ShortRow[];
+    return endedRows(this.db, runs);
   },
   /** The profile model's answers beside the pool's (#2542), on the writer. */
   poolWouldSave(this: Store, rows: PoolWould[]) {

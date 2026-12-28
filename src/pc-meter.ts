@@ -10,11 +10,15 @@
 // Turns on machines are left out (a turn's machine is only in a file, src/machine-turn.ts).
 import { type ToolId, type ToolsFound, toolsOf } from './ci-tools.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { trueCpu, type Sample } from './ci-load.ts';
+import { runnerCpus, STALE_MS, trueCpu, type Sample } from './ci-load.ts';
 import type { Store } from './db.ts';
 import type { DayReplay } from './db/pc-meter.ts';
+import { endedRows, traceRows } from './books.ts';
 import type { PoolRow } from './db/runner-pool.ts';
+import { type FitJob, type FitPlace, PROFILE, runningAs, SHORT, steadyOf, windowsFactor } from './job-profile.ts';
 import { pacificDay, pacificDayStart } from './pacific.ts';
+import { profileFor } from './pool-fit.ts';
+import { kindOf, kwinReadings, profilesOf } from './pool-watch.ts';
 import { FALLBACK, noMachine, routeOf, type Minutes } from './runner-fallback.ts';
 import { needsOf, place, POOL, slackOf, type Needs, type Os, type PoolJob, type PoolMachine } from './runner-pool.ts';
 
@@ -46,14 +50,22 @@ export const METER = {
 // (a private repo's Windows fallback always spends minutes); keep the month's reading in machine_days when it matters.
 const UNDER_GUARD: Minutes = { used: 0, included: 1 };
 
+type Load = [at: number, threads: number, own: number, mem?: { total: number; used: number }];
+
 /** A machine as the replay sees it: its lending, and its spells and the owner's own use from its load samples. */
 export interface ReplayMachine extends Pick<PoolMachine, 'id' | 'name' | 'priority' | 'os' | 'session' | 'vm' | 'schemes' | 'msvc' | 'tools'> {
   /** The owner's CI limit in threads (PoolMachine.cap). */
   cap: number;
   /** [from, to) ms when its agents were sending samples. */
   spells: [number, number][];
-  /** Its samples, oldest first: [at, the PC's threads, threads its own use took (everything but CI)]. */
-  load: [number, number, number][];
+  /** Its samples, oldest first: [at, the PC's threads, threads its own use took (everything but CI), its memory in GB: all of it and its own use]. */
+  load: Load[];
+  /** A test VM's PC: the VM's jobs count on it (guestsOf). */
+  host?: number;
+  /** Threads its owner keeps ("Keep for me"). */
+  keep?: number;
+  /** The share of draws the model allows over its burst line there now; left out: PROFILE.risk. */
+  risk?: number;
 }
 
 /** A job of the day, as it really went. */
@@ -68,6 +80,8 @@ export interface ReplayJob {
   first: boolean;
   since: number;
   needs: Needs;
+  /** Its kind as the pool's model counts it: its measured profile, else its labels' size. */
+  fit: FitJob;
   /** The repo is public; null: unknown (routeOf makes it wait). */
   pub: boolean | null;
   /** How long it really ran. */
@@ -116,6 +130,39 @@ export function ownUse(s: Pick<Sample, 'cores' | 'cpu' | 'hv' | 'runners'>): [nu
   return [s.cores, Math.max(0, ((trueCpu(s as Sample) - ci) / 100) * s.cores)];
 }
 
+/** The newest of `samples` (oldest first) at or before `t` and fresh then; null: none. */
+function newestAt(samples: readonly Sample[], t: number): Sample | null {
+  let lo = 0;
+  let hi = samples.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].at <= t) lo = mid + 1;
+    else hi = mid;
+  }
+  const s = samples[lo - 1];
+  return s && t - s.at <= STALE_MS ? s : null;
+}
+
+const GB = 1024 ** 3;
+
+/**
+ * A PC's own use at each of its samples as the pool's model reads it (fitPlaceOf): the most the whole PC read over the last
+ * POOL.pcWindowMs, less what its real CI took then: its Windows slots times their correction `k`, WSL's, and its test VMs' (`guests`).
+ */
+export function pcLoad(seen: ReadonlyMap<Os, readonly Sample[]>, k: number, guests: (t: number) => number): Load[] {
+  const own = seen.get('windows') ?? seen.get('linux') ?? [];
+  let from = 0;
+  return own.map((s, i): Load => {
+    while (s.at - own[from].at > POOL.pcWindowMs) from++;
+    const used = Math.max(...own.slice(from, i + 1).map((x) => (trueCpu(x) / 100) * x.cores));
+    const wsl = s.os === 'windows' ? newestAt(seen.get('linux') ?? [], s.at) : null;
+    const slots = [...runnerCpus(s), ...(wsl ? runnerCpus(wsl) : [])];
+    const ci = slots.reduce((n, r) => n + r.threads * (r.os === 'windows' ? k : 1), guests(s.at));
+    const mem = s.mem_total > 0 ? { total: s.mem_total / GB, used: Math.max(0, s.mem_total - s.mem_free - slots.reduce((n, r) => n + (r.mem ?? 0), 0)) / GB } : undefined;
+    return [s.at, s.cores, Math.max(0, used - ci), mem];
+  });
+}
+
 /** The newest sample at or before `t` no older than three of its periods (the pool's STALE_MS reads a PC as unmeasured past it). */
 function sampleAt(load: ReplayMachine['load'], t: number): ReplayMachine['load'][number] | null {
   let lo = 0;
@@ -129,19 +176,22 @@ function sampleAt(load: ReplayMachine['load'], t: number): ReplayMachine['load']
   return found >= 0 && t - load[found][0] <= 3 * 60_000 ? load[found] : null;
 }
 
-type Running = { machine: number; need: number; end: number };
+type Running = { machine: number; host?: number; need: number; start: number; end: number; fit: FitJob };
 
-/** The machine at `t`, as place() would have seen it: on in a spell, its room its cap and its PC share less its own use and the replay's jobs. */
+/** The machine at `t`, as place() would have seen it: on in a spell, its room its cap and its PC share less its own use and the replay's jobs; a PC (never a test VM) by the measured profiles of the replay's own jobs there, its VMs' too. */
 function machineAt(m: ReplayMachine, t: number, running: readonly Running[]): PoolMachine {
   const on = m.spells.some(([a, b]) => a <= t && t < b);
   const booked = running.reduce((n, r) => (r.machine === m.id ? n + r.need : n), 0);
   const s = sampleAt(m.load, t);
-  const most = s ? POOL.pcShare * s[1] : undefined;
+  const most = s ? Math.max(0, POOL.pcShare * s[1] - (m.keep ?? 0)) : undefined;
   const left = s && most !== undefined ? Math.max(0, most - s[2]) : undefined;
   const free = Math.max(0, Math.min(m.cap - booked, left === undefined ? Infinity : left - booked));
   // As the live pool: a job that has waited POOL.ownSlack.afterMs counts a little of the PC's own use as free (#2484).
   const aged = most === undefined || left === undefined ? undefined : Math.max(0, Math.min(m.cap - booked, left - booked + (left < booked ? 0 : Math.min(slackOf(Math.floor(most)), most - left))));
-  return { id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, tools: m.tools, limit: m.cap, cap: m.cap, free, most, left, aged, off: on ? null : 'is offline' };
+  // shortcut: a PC's share while its owner is busy (src/owner-busy.ts) isn't kept, so every PC has the whole one; keep it in runner_load when it matters.
+  const place: FitPlace | null = s && !m.vm ? { id: m.id, threads: s[1], share: POOL.pcShare, used: s[2], ci: 0, limit: m.cap, now: t, ...(m.keep ? { keep: m.keep } : {}), ...(s[3] ? { mem: { ...s[3], ci: 0 } } : {}) } : null;
+  const fit = place ? { fit: { place, running: running.filter((r) => r.machine === m.id || r.host === m.id).map((r) => runningAs(r.fit, r.start, t)), risk: m.risk ?? PROFILE.risk } } : {};
+  return { ...fit, id: m.id, name: m.name, priority: m.priority, os: m.os, session: m.session, vm: m.vm, schemes: m.schemes, msvc: m.msvc, tools: m.tools, limit: m.cap, cap: m.cap, free, most, left, aged, off: on ? null : 'is offline' };
 }
 
 const poolJob = (j: ReplayJob): PoolJob => ({ repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: j.scheme, ship: j.ship, first: j.first, since: j.since, needs: j.needs });
@@ -162,6 +212,7 @@ export function replay(i: ReplayIn, without: number | null): Totals {
   const none = new Map<string, number>();
   const lastStart = new Map<number, number>();
   const warm = new Map<number, number>();
+  const hosts = new Map(machines.map((m) => [m.id, m.host]));
   const start = (j: ReplayJob, t: number) => {
     add(out.wait, j.scheme, t - j.since);
     lastStart.set(j.scheme, t);
@@ -199,14 +250,14 @@ export function replay(i: ReplayIn, without: number | null): Totals {
     }
     if (!waiting.length) continue;
     const byKey = new Map(waiting.map((j) => [`${j.repo}#${j.id}`, j]));
-    for (const p of place({ jobs: waiting.map(poolJob), machines: now, now: t, lastStart, warm })) {
+    for (const p of place({ jobs: waiting.map(poolJob), machines: now, now: t, lastStart, warm, fitJob: (p) => byKey.get(`${p.repo}#${p.id}`)!.fit })) {
       if (p.machine === null) continue;
       const j = byKey.get(`${p.job.repo}#${p.job.id}`)!;
       const m = now.find((x) => x.id === p.machine)!;
       waiting.splice(waiting.indexOf(j), 1);
       start(j, t);
       warm.set(j.scheme, m.id);
-      running.push({ machine: m.id, need: Math.min(j.needs.size, m.most ?? Infinity), end: t + j.runMs });
+      running.push({ machine: m.id, host: hosts.get(m.id), need: Math.min(j.needs.size, m.most ?? Infinity), start: t, end: t + j.runMs, fit: j.fit });
     }
   }
   for (const j of [...waiting, ...perigee, ...jobs.slice(next)]) add(out.wait, j.scheme, stop - j.since);
@@ -261,7 +312,7 @@ export interface ReplayAsk {
   db: string;
   day: string;
   /** Machines lending CI now: shortcut: a machine's lending isn't kept per day, so a past day is replayed with tonight's; a machine whose CI is off tonight is left out of that day. */
-  machines: { id: number; name: string; priority: number | null; vm: boolean; schemes: number[]; cap: number; msvc: boolean | null; tools?: ToolsFound | null }[];
+  machines: { id: number; name: string; priority: number | null; vm: boolean; schemes: number[]; cap: number; msvc: boolean | null; tools?: ToolsFound | null; host?: number; keep?: number; risk?: number }[];
   schemes: (MeterScheme & { repo: string | null; pub: boolean | null })[];
   /** owner/name of the repo whose ships go first (Citadel's own), lowercase. */
   first: string | null;
@@ -283,10 +334,15 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
   const rows = db.prepare('SELECT * FROM pool_jobs WHERE first_seen >= ? AND first_seen < ? AND started_at IS NOT NULL AND ended_at IS NOT NULL').all(start, end) as PoolRow[];
   const samples = db.prepare('SELECT machine_id, at, data FROM runner_load WHERE at >= ? AND at < ? ORDER BY at').all(start, end + METER.spillMs) as { machine_id: number; at: number; data: string }[];
   const byScheme = new Map(ask.schemes.map((s) => [s.id, s]));
+  const kwin = new Map([...kwinReadings(samples)].map(([m, rs]) => [m, windowsFactor(rs)]));
+  // shortcut: every look of the day is asked with the profiles as they stood at its end, not as they grew through it; ask per hour if a day of new kinds reads far off.
+  const profiles = profilesOf(traceRows(db, PROFILE.runs, end), kwin, endedRows(db, SHORT.runs, end));
+  const fitOf = (r: PoolRow, needs: Needs): FitJob => ({ profile: needs.os && profileFor(profiles.get(kindOf(r.repo, r.name, needs.os)), r.name), spec: needs.size, name: r.name, booked: r.size });
   const jobs: ReplayJob[] = rows.flatMap((r) => {
     const s = r.project_id === null ? undefined : byScheme.get(r.project_id);
     if (!s) return [];
     const repo = r.repo.toLowerCase();
+    const needs = needsOf(JSON.parse(r.labels) as string[], s.name, s.rust, s.tools);
     return [
       {
         key: `${repo}#${r.job_id}`,
@@ -298,31 +354,65 @@ export function replayDay(db: DatabaseSync, ask: ReplayAsk): ReplayResult {
         ship: !!r.ship,
         first: repo === ask.first,
         since: r.first_seen,
-        needs: { ...needsOf(JSON.parse(r.labels) as string[], s.name, s.rust, s.tools), size: r.size },
+        needs: { ...needs, size: r.size },
+        fit: fitOf(r, needs),
         pub: s.pub,
         runMs: r.ended_at! - r.started_at!,
         started: r.started_at!,
       },
     ];
   });
-  const per = new Map<number, { ats: number[]; os: Set<Os>; load: Map<Os, [number, number, number][]>; msvc: boolean | null; tools?: ToolsFound }>();
+  const jobByKey = new Map(jobs.map((j) => [j.key, j]));
+  const per = new Map<number, { ats: number[]; os: Set<Os>; load: Map<Os, Load[]>; seen: Map<Os, Sample[]>; msvc: boolean | null; tools?: ToolsFound }>();
   for (const x of samples) {
     const s = JSON.parse(x.data) as Sample;
-    const p = per.get(x.machine_id) ?? per.set(x.machine_id, { ats: [], os: new Set(), load: new Map(), msvc: null }).get(x.machine_id)!;
+    const p = per.get(x.machine_id) ?? per.set(x.machine_id, { ats: [], os: new Set(), load: new Map(), seen: new Map(), msvc: null }).get(x.machine_id)!;
     p.ats.push(x.at);
     p.os.add(s.os);
     (p.load.get(s.os) ?? p.load.set(s.os, []).get(s.os)!).push([x.at, ...ownUse(s)]);
+    (p.seen.get(s.os) ?? p.seen.set(s.os, []).get(s.os)!).push({ ...s, at: x.at });
     if (typeof s.msvc === 'boolean') p.msvc = s.msvc;
     if (s.tools) p.tools = { ...p.tools, ...s.tools };
   }
   const spells: Record<number, [number, number][]> = {};
   for (const [id, p] of per) spells[id] = spellsOf(p.ats);
+  // The threads the CI in a PC's test VMs really took at `t`: as guestsOf, at most those jobs' steady levels.
+  const guestCi = (host: number, t: number) =>
+    ask.machines.reduce((n, v) => {
+      if (v.host !== host) return n;
+      const on = rows.filter((r) => r.ran_on === v.id && r.started_at! <= t && t < r.ended_at!);
+      const seen = per.get(v.id)?.seen;
+      const s = on.length ? newestAt(seen?.get('windows') ?? seen?.get('linux') ?? [], t) : null;
+      return s
+        ? n +
+            Math.min(
+              (trueCpu(s) / 100) * s.cores,
+              on.reduce((a, r) => a + steadyOf(jobByKey.get(`${r.repo.toLowerCase()}#${r.job_id}`)?.fit ?? { profile: null, spec: r.size }), 0),
+            )
+        : n;
+    }, 0);
   const machines: ReplayMachine[] = ask.machines.map((m) => {
     const p = per.get(m.id);
     const os: Os[] = p ? [...p.os] : ['windows', 'linux'];
     // Windows's host counters take in WSL and the VMs (src/ci-load.ts pcThreads), so its samples are the PC's load when it has them.
-    const load = p ? (p.load.get('windows') ?? p.load.get('linux') ?? []) : [];
-    return { id: m.id, name: m.name, priority: m.priority, os, session: m.vm && os.includes('windows'), vm: m.vm, schemes: m.schemes, msvc: p?.msvc ?? m.msvc, tools: toolsOf(p?.tools, p?.msvc ?? undefined) ?? m.tools ?? null, cap: m.cap, spells: spells[m.id] ?? [], load };
+    const load = !p ? [] : m.vm ? (p.load.get('windows') ?? p.load.get('linux') ?? []) : pcLoad(p.seen, kwin.get(m.id) ?? 1, (t) => guestCi(m.id, t));
+    return {
+      id: m.id,
+      name: m.name,
+      priority: m.priority,
+      os,
+      session: m.vm && os.includes('windows'),
+      vm: m.vm,
+      schemes: m.schemes,
+      msvc: p?.msvc ?? m.msvc,
+      tools: toolsOf(p?.tools, p?.msvc ?? undefined) ?? m.tools ?? null,
+      cap: m.cap,
+      spells: spells[m.id] ?? [],
+      load,
+      ...(m.host === undefined ? {} : { host: m.host }),
+      ...(m.keep ? { keep: m.keep } : {}),
+      ...(m.risk === undefined ? {} : { risk: m.risk }),
+    };
   });
   const input: ReplayIn = { start, end, jobs, machines };
   const without: Record<number, Totals> = {};

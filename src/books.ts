@@ -6,6 +6,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { MachineJob } from './db-rows.ts';
 import type { PoolLook } from './db/runner-pool.ts';
+import type { ShortRow, TraceRow } from './pool-watch.ts';
 
 export const SCHED_KINDS = ['turn', 'ci', 'build', 'gpu', 'screen', 'cloud-step'] as const;
 export type SchedKind = (typeof SCHED_KINDS)[number];
@@ -143,3 +144,28 @@ export function poolBooks(look: PoolLook): BookRow[] {
     ...look.ended.map((r): BookRow => ({ kind: 'ci', key: key(r), ended_at: look.at, cores: r.cores ?? null })),
   ];
 }
+
+/** A pool runner's OS from its name (pool-m<machine>-<w|l><slot>-…), as src/pool-watch.ts reads it; NULL for another runner. */
+export const RUNNER_OS = "CASE WHEN lower(runner) GLOB 'pool-m[0-9]*-w[0-9]*' THEN 'windows' WHEN lower(runner) GLOB 'pool-m[0-9]*-l[0-9]*' THEN 'linux' END";
+
+/** poolTraces, of the runs that ended before `before`: the meter's replay asks as of its day (src/pc-meter.ts), on its own connection. */
+export const traceRows = (db: DatabaseSync, runs: number, before = Number.MAX_SAFE_INTEGER): TraceRow[] =>
+  db
+    .prepare(
+      `SELECT repo, name, runner, ran_on, trace, ended_at FROM (
+         SELECT repo, job_id, name, runner, ran_on, trace, ended_at, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS}, ran_on ORDER BY ended_at DESC, job_id DESC) AS n
+         FROM pool_jobs WHERE trace IS NOT NULL AND cores IS NOT NULL AND ended_at < ? AND ${RUNNER_OS} IS NOT NULL)
+       WHERE n <= ? ORDER BY repo, name, ended_at DESC, job_id DESC`,
+    )
+    .all(before, runs) as TraceRow[];
+
+/** poolEnded, of the runs that ended before `before`. */
+export const endedRows = (db: DatabaseSync, runs: number, before = Number.MAX_SAFE_INTEGER): ShortRow[] =>
+  db
+    .prepare(
+      `SELECT repo, name, runner, ran_on, trace, started_at, ended_at, cores, mem_gb FROM (
+         SELECT repo, job_id, name, runner, ran_on, trace, started_at, ended_at, cores, mem_gb, ROW_NUMBER() OVER (PARTITION BY repo, name, ${RUNNER_OS} ORDER BY ended_at DESC, job_id DESC) AS n
+         FROM pool_jobs WHERE started_at IS NOT NULL AND ended_at < ? AND ${RUNNER_OS} IS NOT NULL)
+       WHERE n <= ? ORDER BY repo, name, ended_at DESC, job_id DESC`,
+    )
+    .all(before, runs) as ShortRow[];

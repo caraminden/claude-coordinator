@@ -14,7 +14,7 @@ const T0 = pacificDayStart('2026-11-20')! + 10 * 60 * MIN;
 const [START, END] = dayBounds('2026-11-20');
 
 const machine = (id: number, o: Partial<ReplayMachine> = {}): ReplayMachine => ({ id, name: `pc${id}`, priority: null, os: ['windows', 'linux'], session: false, vm: false, schemes: [1], msvc: null, cap: 8, spells: [[START, END + 12 * 60 * MIN]], load: [], ...o });
-const job = (id: number, o: Partial<ReplayJob> = {}): ReplayJob => ({ key: `r#${id}`, repo: 'o/r', id, run: id, scheme: 1, name: `job ${id}`, ship: false, first: false, since: T0, needs: { os: 'windows', session: false, size: 4 }, pub: true, runMs: 30 * MIN, started: T0, ...o });
+const job = (id: number, o: Partial<ReplayJob> = {}): ReplayJob => ({ key: `r#${id}`, repo: 'o/r', id, run: id, scheme: 1, name: `job ${id}`, ship: false, first: false, since: T0, needs: { os: 'windows', session: false, size: 4 }, fit: { profile: null, spec: 4 }, pub: true, runMs: 30 * MIN, started: T0, ...o });
 const run = (jobs: ReplayJob[], machines: ReplayMachine[], without: number | null) => replay({ start: START, end: END, jobs, machines }, without);
 
 test('a PC that took load saves the waits of the jobs that would have queued behind the others', () => {

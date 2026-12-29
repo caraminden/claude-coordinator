@@ -155,6 +155,9 @@ export function nearDuplicate(a: string, b: string): boolean {
 const aliasesOf = (v: ValueRow): string[] => JSON.parse(v.aliases);
 const code = (s: string) => `\`${s}\``;
 
+/** What a set writes: each key, checked, with its values. */
+type Plan = { k: KeyRow; values: string[] }[];
+
 export class Registry {
   db: DatabaseSync;
 
@@ -364,9 +367,9 @@ export class Registry {
     throw new PropertyError(`${code(raw.trim())} isn't one of the ${code(k.key)} values${near.length ? `; did you mean ${near.join(' or ')}?` : '.'} Values: ${active.map((v) => code(v.value)).join(', ')}.` + ' If none fits, ask the Taskmaster to add a value instead of picking a near-duplicate.');
   }
 
-  private plan(projectId: number, input: unknown): { k: KeyRow; values: string[] }[] {
+  private plan(projectId: number, input: unknown): Plan {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new PropertyError('properties must be an object of key: value');
-    const plan: { k: KeyRow; values: string[] }[] = [];
+    const plan: Plan = [];
     for (const [name, raw] of Object.entries(input)) {
       const k = this.findKey(projectId, name, { activeOnly: true });
       if (plan.some((p) => p.k.id === k.id)) throw new PropertyError(`${code(k.key)} is given twice`);
@@ -405,8 +408,16 @@ export class Registry {
    * Set properties on a minion or artifact: `{ key: value | [values] | null }`. Everything is
    * checked before anything is written. Returns what was stored, plus notes for the caller.
    */
-  set(type: TargetType, id: number, projectId: number, input: unknown, by: string): { properties: Record<string, unknown>; notes: string[] } {
-    const plan = this.plan(projectId, input);
+  async set(type: TargetType, id: number, projectId: number, input: unknown, by: string): Promise<{ properties: Record<string, unknown>; notes: string[] }> {
+    return this.write(type, id, this.plan(projectId, input), by); // checked here: a refusal from the write worker comes back without its PropertyError
+  }
+
+  /** set's rows, on the write worker (ASYNC_WRITES). */
+  async write(type: TargetType, id: number, plan: Plan, by: string) {
+    return this.put(type, id, plan, by);
+  }
+
+  private put(type: TargetType, id: number, plan: Plan, by: string): { properties: Record<string, unknown>; notes: string[] } {
     const notes: string[] = [];
     const now = Date.now();
     this.db.exec('BEGIN');
@@ -447,7 +458,7 @@ export class Registry {
   joinEffort(from: number, into: number) {
     const name = this.effortToJoin(from, into);
     const row = this.db.prepare('SELECT project_id FROM tickets WHERE id = ?').get(into) as { project_id: number } | undefined;
-    if (name && row) this.set('minion', into, row.project_id, { effortName: name }, 'Citadel');
+    if (name && row) this.put('minion', into, this.plan(row.project_id, { effortName: name }), 'Citadel');
   }
 
   /** A new minion's starting stage, unless one was given: idea for ideation, otherwise in-progress. */

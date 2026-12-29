@@ -877,32 +877,43 @@ export class ReviewSet {
   }
 
   /** Record one run of an entry (Q4): which minion, which round, and its verdict. */
-  recordRun(projectId: number, slug: string, r: { ticketId: number | null; minion: string; round: unknown; verdict: unknown }, at = Date.now()): Run {
+  async recordRun(projectId: number, slug: string, r: { ticketId: number | null; minion: string; round: unknown; verdict: unknown }, at = Date.now()): Promise<Run> {
     const e = this.get(projectId, slug);
     if (!e) throw new ReviewError(`No entry named ${slug} in this scheme's review set`);
     if (typeof r.verdict !== 'string' || !(VERDICTS as readonly string[]).includes(r.verdict)) throw new ReviewError(`verdict is ${VERDICTS.join(', ')}`);
     if (typeof r.round !== 'number' || !Number.isInteger(r.round) || r.round < 1 || r.round > 50) throw new ReviewError('round is a whole number from 1');
-    const { lastInsertRowid } = this.db.prepare('INSERT INTO review_runs (entry_id, ticket_id, minion, round, verdict, at) VALUES (?, ?, ?, ?, ?, ?)').run(e.id, r.ticketId, r.minion, r.round, r.verdict, at);
-    return { id: Number(lastInsertRowid), minion: r.minion, round: r.round, verdict: r.verdict, disagreed: false, at };
+    const id = await this.putRun(e.id, r.ticketId, r.minion, r.round, r.verdict, at);
+    return { id, minion: r.minion, round: r.round, verdict: r.verdict, disagreed: false, at };
+  }
+
+  /** recordRun's row, on the write worker (ASYNC_WRITES): checked before, as a refusal from there comes back without its ReviewError. */
+  async putRun(entryId: number, ticketId: number | null, minion: string, round: number, verdict: string, at: number): Promise<number> {
+    return Number(this.db.prepare('INSERT INTO review_runs (entry_id, ticket_id, minion, round, verdict, at) VALUES (?, ?, ?, ?, ?, ?)').run(entryId, ticketId, minion, round, verdict, at).lastInsertRowid);
   }
 
   /**
    * Record a person's disagreement with an entry's verdict (Q13: only the minion records it): their words quoted, who and
    * when. That minion's latest run of the entry turns amber on the page.
    */
-  recordVerdict(projectId: number, slug: string, v: { person: unknown; words: unknown; ticketId: number | null; minion: string }, at = Date.now()): Verdict {
+  async recordVerdict(projectId: number, slug: string, v: { person: unknown; words: unknown; ticketId: number | null; minion: string }, at = Date.now()): Promise<Verdict> {
     const e = this.get(projectId, slug);
     if (!e) throw new ReviewError(`No entry named ${slug} in this scheme's review set`);
     if (typeof v.person !== 'string' || !v.person.trim() || v.person.length > 80) throw new ReviewError('person is who disagreed, 1 to 80 characters');
     if (typeof v.words !== 'string' || !v.words.trim() || v.words.length > 4000) throw new ReviewError("words are the person's own words, quoted, 1 to 4,000 characters");
+    const [person, words] = [v.person.trim(), v.words.trim()];
+    return { id: await this.putVerdict(e.id, person, words, v.ticketId, v.minion, at), person, words, minion: v.minion, at };
+  }
+
+  /** recordVerdict's rows, on the write worker as putRun's. */
+  async putVerdict(entryId: number, person: string, words: string, ticketId: number | null, minion: string, at: number): Promise<number> {
     beginWrite(this.db);
     try {
-      const { lastInsertRowid } = this.db.prepare('INSERT INTO review_verdicts (entry_id, person, words, ticket_id, minion, at) VALUES (?, ?, ?, ?, ?, ?)').run(e.id, v.person.trim(), v.words.trim(), v.ticketId, v.minion, at);
-      if (v.ticketId != null) {
-        this.db.prepare('UPDATE review_runs SET disagreed = 1 WHERE id = (SELECT max(id) FROM review_runs WHERE entry_id = ? AND ticket_id = ? AND source IS NULL)').run(e.id, v.ticketId);
+      const { lastInsertRowid } = this.db.prepare('INSERT INTO review_verdicts (entry_id, person, words, ticket_id, minion, at) VALUES (?, ?, ?, ?, ?, ?)').run(entryId, person, words, ticketId, minion, at);
+      if (ticketId != null) {
+        this.db.prepare('UPDATE review_runs SET disagreed = 1 WHERE id = (SELECT max(id) FROM review_runs WHERE entry_id = ? AND ticket_id = ? AND source IS NULL)').run(entryId, ticketId);
       }
       this.db.exec('COMMIT');
-      return { id: Number(lastInsertRowid), person: v.person.trim(), words: v.words.trim(), minion: v.minion, at };
+      return Number(lastInsertRowid);
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;

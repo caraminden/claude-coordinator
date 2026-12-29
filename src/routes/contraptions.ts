@@ -293,7 +293,7 @@ function memberHome(app: App, c: ContraptionRow, url: URL) {
 }
 
 /** A bug or feature ask's row (#2604), and its id for the answer and the Taskmaster's message. */
-function fileAsk(app: App, c: ContraptionRow, scheme: Project, person: User, kind: 'bug' | 'feature') {
+async function fileAsk(app: App, c: ContraptionRow, scheme: Project, person: User, kind: 'bug' | 'feature') {
   return app.store.addContraptionAsk({ id: newAskId(), contraption_id: c.id, project_id: scheme.id, person_id: person.id, kind });
 }
 
@@ -368,7 +368,7 @@ export const contraptionRoutes: Route[] = [
       const t = app.store.getTicketByNumber(project.id, body.minion);
       if (!t || t.kind === 'coordinator') throw new HttpError(404, `No minion #${body.minion} in ${project.name}`);
       const remove = body.remove === true;
-      const changed = app.store.linkContraptionAsk(ask, t.id, remove);
+      const changed = await app.store.linkContraptionAsk(ask, t.id, remove);
       const minions = app.store.contraptionAskMinions(app.store.contraptionAsk(ask)!.contraption_id, [ask])[0].minions;
       return json(res, 200, { ask, minion: t.number, linked: !remove, changed, minions });
     },
@@ -561,7 +561,7 @@ export const contraptionRoutes: Route[] = [
   fromContraption('POST', '/api/contraptions/spend', async ({ req, res, app }, c) => {
     const body = parseSpend(await readJson(req));
     if (c.home_scheme === null) throw new HttpError(409, `${c.title} has no home scheme: an admin sets one in Settings → Contraptions`);
-    return json(res, 200, app.outsideSpend.record(c.home_scheme, body, `contraption:${c.name}`));
+    return json(res, 200, await app.outsideSpend.record(c.home_scheme, body, `contraption:${c.name}`));
   }),
   fromContraption('GET', '/api/contraptions/openrouter', ({ res, app, url }, c) => {
     const person = enabledPerson(app, c, url);
@@ -934,8 +934,8 @@ export const contraptionRoutes: Route[] = [
         count();
         const paths = await saveAskFiles(shared, c.name, person.login, files);
         if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
-        const id = fileAsk(app, c, scheme, person, kind);
-        app.store.linkContraptionAsk(id, t.id);
+        const id = await fileAsk(app, c, scheme, person, kind);
+        await app.store.linkContraptionAsk(id, t.id);
         const ask = askMessage(c, scheme, person, member, kind, text!, paths, item);
         // Under the person's own name, so the turn runs as them (runner.turnPerson goes by author); never typed, so never a go to merge.
         app.runner.send(t.id, person.name, ask.text, [], { asker: person.id, hold: true, ask: { kind, contraption: c.title, person: person.name, member, summary, ...(item ? { item } : {}) } });
@@ -946,7 +946,7 @@ export const contraptionRoutes: Route[] = [
       count();
       const paths = await saveAskFiles(shared, c.name, person.login, files);
       if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
-      const id = fileAsk(app, c, scheme, person, kind);
+      const id = await fileAsk(app, c, scheme, person, kind);
       const ask = askMessage(c, scheme, person, member, kind, text!, paths, item, id);
       // The chat shows the ask collapsed to a header and its summary (public/askcard.js); the turn reads the whole text.
       const shown = { kind, contraption: c.title, person: person.name, member, summary, ...(item ? { item } : {}) };

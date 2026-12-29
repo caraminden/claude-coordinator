@@ -20,6 +20,7 @@ import { thrown } from './thrown.ts';
 /** The Store's writes the worker runs: none returns a value its callers use, and every argument survives postMessage. */
 export const WRITES = [
   'addAppRequest',
+  'putContraptionTurn',
   'setAppRequestFiles',
   'setCabalName',
   'setCabalRed',
@@ -115,6 +116,8 @@ export const WRITES = [
   'memory.putChunks',
   'props.backfillOther',
   'props.setBuild',
+  'props.startStage',
+  'props.joinEffort',
   'schedules.ran',
   'schedules.heldNote',
   'schedules.runSoon',
@@ -139,16 +142,27 @@ export const WRITES = [
  * resolving with what the worker's run returned (#1877). They held the server's thread longest waiting for the queue
  * (Nov 24: 15.4 s in recordTurn). Their arguments and values survive postMessage.
  */
-export const ASYNC_WRITES = ['recordTurn', 'markSeen', 'syncArtifacts'];
-
-/** Writes that return a value: they run on the server's thread after the queue, and a write they make inside runs with them. */
-export const VALUE_WRITES = [
-  'addContraptionAsk',
-  'linkContraptionAsk',
+export const ASYNC_WRITES = [
+  'recordTurn',
+  'markSeen',
+  'syncArtifacts',
+  // App turns and tool calls (#3080).
   'setAppRequestWaiting',
   'setAppRequestProgress',
   'claimAppRequest',
   'endAppRequest',
+  'addContraptionAsk',
+  'linkContraptionAsk',
+  'deleteContraptionSession',
+  'bookOpenrouterCall',
+  'addOutsideSpend',
+  'props.write',
+  'reviews.putRun',
+  'reviews.putVerdict',
+];
+
+/** Writes that return a value: they run on the server's thread after the queue, and a write they make inside runs with them. */
+export const VALUE_WRITES = [
   'takeUnfixed',
   'linkMachineVm',
   'ensureCabal',
@@ -159,10 +173,7 @@ export const VALUE_WRITES = [
   'createProject',
   'renameProject',
   'createUser',
-  'addOpenrouterCall',
   'createContraption',
-  'deleteContraptionSession',
-  'startContraptionTurn',
   'createTicket',
   'putCiFile',
   'setPersonNote',
@@ -194,7 +205,6 @@ export const VALUE_WRITES = [
   'allowJobKind',
   'savePushSubscription',
   'pruneArtifacts',
-  'props.set',
   'props.registerKey',
   'props.registerValues',
   'props.review',

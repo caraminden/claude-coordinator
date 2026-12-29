@@ -58,13 +58,24 @@ export const credentialQueries = {
     return row.spent;
   },
 
-  addOpenrouterCall(this: Store, c: { user_id: number; ticket_id: number | null; project_id: number | null; model: string; kind: OpenrouterCallKind; estimate_usd: number }): number {
-    return Number(
-      this.db
-        .prepare(`INSERT INTO openrouter_calls (user_id, ticket_id, project_id, model, kind, estimate_usd, status, created_at)
+  /**
+   * Book a call at its worst-case price, unless it goes over `cap` with what was spent since `since`: its id, or null, with
+   * the spend it was judged on. The sum and the insert are one write, in line on the write worker, so two calls at once
+   * can't both fit under the cap.
+   */
+  async bookOpenrouterCall(this: Store, c: { user_id: number; ticket_id: number | null; project_id: number | null; model: string; kind: OpenrouterCallKind; estimate_usd: number }, cap: number, since: number): Promise<{ id: number | null; spent: number }> {
+    const spent = this.openrouterSpent(c.user_id, since);
+    if (spent + c.estimate_usd > cap) return { id: null, spent };
+    const { lastInsertRowid } = this.db
+      .prepare(`INSERT INTO openrouter_calls (user_id, ticket_id, project_id, model, kind, estimate_usd, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`)
-        .run(c.user_id, c.ticket_id, c.project_id, c.model, c.kind, c.estimate_usd, Date.now()).lastInsertRowid,
-    );
+      .run(c.user_id, c.ticket_id, c.project_id, c.model, c.kind, c.estimate_usd, Date.now());
+    return { id: Number(lastInsertRowid), spent };
+  },
+
+  /** A row of what an outside API call cost (src/outside-spend.ts). */
+  async addOutsideSpend(this: Store, projectId: number, s: { service: string; usd: number; units: number | null; note: string | null }, source: string, at: number) {
+    this.db.prepare('INSERT INTO outside_spend (project_id, service, usd, units, note, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(projectId, s.service, s.usd, s.units, s.note, source, at);
   },
 
   finishOpenrouterCall(this: Store, id: number, status: 'ok' | 'failed' | 'unknown', cost: number | null) {

@@ -76,8 +76,8 @@ export class OutsideSpend {
   }
 
   /** Book it. `over` is whether the month is at or past the cap; the warning goes out only the first time that month. */
-  record(projectId: number, s: SpendInput, source: string, now = Date.now()) {
-    this.store.db.prepare('INSERT INTO outside_spend (project_id, service, usd, units, note, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(projectId, s.service, s.usd, s.units, s.note, source, now);
+  async record(projectId: number, s: SpendInput, source: string, now = Date.now()) {
+    await this.store.addOutsideSpend(projectId, s, source, now);
     const m = this.month(projectId, now);
     const over = m.cap_usd !== null && m.month_usd >= m.cap_usd;
     if (over && this.store.getSetting<number>(warnedKey(projectId)) !== monthStart(now)) {
@@ -89,8 +89,8 @@ export class OutsideSpend {
 }
 
 /** Book a minion's tool run to its scheme's month, then check its budget marks, as it counts in its own cost (#2977). */
-export function bookSpend(app: { outsideSpend: OutsideSpend; runner: Pick<Runner, 'spendBooked' | 'broadcastTicket'> }, ticket: Pick<Ticket, 'id' | 'number' | 'project_id'>, s: SpendInput) {
-  const booked = app.outsideSpend.record(ticket.project_id, s, `minion:#${ticket.number}`);
+export async function bookSpend(app: { outsideSpend: OutsideSpend; runner: Pick<Runner, 'spendBooked' | 'broadcastTicket'> }, ticket: Pick<Ticket, 'id' | 'number' | 'project_id'>, s: SpendInput) {
+  const booked = await app.outsideSpend.record(ticket.project_id, s, `minion:#${ticket.number}`);
   app.runner.spendBooked(ticket.id, s.usd);
   app.runner.broadcastTicket(ticket.id); // the list's and page's cost
   return booked;

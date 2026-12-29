@@ -1218,11 +1218,11 @@ export const ticketRoutes: Route[] = [
         const file = str(body.file, 'file', 4096);
         const a = store.findArtifact(id, [isAbsolute(file) ? file : join(ticket.cwd, file), join(app.sharedDir(ticket), file)]);
         if (!a) throw new HttpError(404, `#${ticket.number} has shown no file ${file}; link it in a reply first`);
-        return json(res, 200, store.props.set('artifact', a.id, a.project_id, body.properties, session.name));
+        return json(res, 200, await store.props.set('artifact', a.id, a.project_id, body.properties, session.name));
       }
       const owner = () => String(store.props.forTarget('minion', id).assigned ?? '');
       const before = owner();
-      const r = store.props.set('minion', id, ticket.project_id, body.properties, session.name);
+      const r = await store.props.set('minion', id, ticket.project_id, body.properties, session.name);
       // A handover (#690) is said in the minion's chat and the Taskmaster's: "Josh took over #612".
       const after = owner();
       if (after !== before && ticket.kind === 'ticket') {
@@ -1373,11 +1373,14 @@ export const ticketRoutes: Route[] = [
       const into = movedInto(app, ticket, body);
       // Already as asked: a second dismissal, or a reopen of a minion that isn't dismissed, changes nothing.
       if ((body.status === 'closed') === (ticket.status === 'closed')) {
-        if (as) store.props.set('minion', id, ticket.project_id, as, session.name);
+        if (as) await store.props.set('minion', id, ticket.project_id, as, session.name);
         // A word said again about a closed minion replaces where its ask went.
         const joined = as && ticket.status === 'closed' ? moveEffort(store, ticket, into) : null;
         if (as) runner.broadcastTicket(id);
-        if (joined) runner.broadcastTicket(into!.id);
+        if (joined) {
+          await ownWrites();
+          runner.broadcastTicket(into!.id);
+        }
         return json(res, 200, { ...ticketView(app, id), ...(joined ? { joined } : {}) });
       }
       let joined: string | null = null;
@@ -1385,9 +1388,8 @@ export const ticketRoutes: Route[] = [
         // Before the close, which hands the effort over.
         joined = moveEffort(store, ticket, into);
         const closed = runner.close(id, `${session.name} dismissed this minion.`);
-        if (as) store.props.set('minion', id, ticket.project_id, as, session.name);
-        if (as) runner.broadcastTicket(id);
-        await closed;
+        const word = as && store.props.set('minion', id, ticket.project_id, as, session.name).then(() => runner.broadcastTicket(id));
+        await Promise.all([closed, word]);
         if (joined) runner.broadcastTicket(into!.id);
       } else {
         store.updateTicket(id, { status: body.status });
@@ -1603,7 +1605,7 @@ export const ticketRoutes: Route[] = [
     who: ['minion'],
     refuse: 'Only the minion itself can report its spend',
     async handler({ req, res, app, ticket }) {
-      return json(res, 200, bookSpend(app, ticket, parseSpend(await readJson(req))));
+      return json(res, 200, await bookSpend(app, ticket, parseSpend(await readJson(req))));
     },
   },
   {
@@ -1845,8 +1847,9 @@ export const ticketRoutes: Route[] = [
       if (body.as != null) app.store.props.check(ticket.project_id, { closedAs: body.as });
       const into = movedInto(app, ticket, body);
       if (!runner.closeAfterTurn(id, reason)) throw new HttpError(409, 'The minion is not mid-turn');
-      if (body.as != null) app.store.props.set('minion', id, ticket.project_id, { closedAs: body.as }, session.name);
-      const joined = moveEffort(app.store, ticket, into);
+      const word = body.as != null ? app.store.props.set('minion', id, ticket.project_id, { closedAs: body.as }, session.name) : null;
+      const joined = moveEffort(app.store, ticket, into); // before any wait: the turn may end, and close it, meanwhile
+      await word;
       return json(res, 202, { ...ticketView(app, id), cleared, ...(joined ? { joined } : {}) });
     },
   },

@@ -268,10 +268,10 @@ export async function tellCancel(app: App, r: AppRequest, why: string) {
 }
 
 /** A dismissed minion's open requests end as cancelled, each app told; nobody is woken (no expiry, Cara's F3). */
-export function cancelRequestsOf(app: App, ticketId: number) {
+export async function cancelRequestsOf(app: App, ticketId: number) {
   for (const r of app.store.ticketAppRequests(ticketId, true)) {
     lastProgress.delete(r.id);
-    if (!app.store.endAppRequest(r.id, 'cancelled', 'dismissed', null, Date.now())) continue;
+    if (!(await app.store.endAppRequest(r.id, 'cancelled', 'dismissed', null, Date.now()))) continue;
     syncCard(app, r.id);
     void tellCancel(app, r, 'cancelled');
   }
@@ -292,7 +292,7 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
   if (body.cancel !== undefined) {
     const r = typeof body.cancel === 'string' ? store.appRequest(body.cancel) : undefined;
     if (!r || r.ticket_id !== ticket.id || r.contraption !== c.name) throw new HttpError(404, `No request ${String(body.cancel)} of yours in ${c.title}`);
-    if (!store.endAppRequest(r.id, 'cancelled', 'minion', null, Date.now())) throw ended(store.appRequest(r.id)!);
+    if (!(await store.endAppRequest(r.id, 'cancelled', 'minion', null, Date.now()))) throw ended(store.appRequest(r.id)!);
     lastProgress.delete(r.id);
     syncCard(app, r.id);
     void tellCancel(app, r, 'cancelled');
@@ -345,9 +345,9 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
     ended_by: null,
   };
   store.addAppRequest(r);
-  const fail = (why: string, status = 502): never => {
+  const fail = async (why: string, status = 502): Promise<never> => {
     lastProgress.delete(r.id);
-    store.endAppRequest(r.id, 'failed', 'app', why, Date.now());
+    await store.endAppRequest(r.id, 'failed', 'app', why, Date.now());
     throw new HttpError(status, why);
   };
   const sent = { id: r.id, args: body.args ?? {}, why, from: shown(app, r).from, ...(asked ? {} : { anyone: true }) };
@@ -368,7 +368,7 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
     } catch (err) {
       return fail(`${c.title}'s answer had bad files: ${thrown(err).message}`);
     }
-    if (!store.endAppRequest(r.id, 'answered', 'app', note, Date.now())) throw ended(store.appRequest(r.id)!);
+    if (!(await store.endAppRequest(r.id, 'answered', 'app', note, Date.now()))) throw ended(store.appRequest(r.id)!);
     const paths = await fileAnswer(app, r, signer, files, note).catch((err) => {
       postCard(app, r.id, true);
       throw new HttpError(500, `${c.title} answered, but Citadel couldn't file its answer: ${thrown(err).message}`);
@@ -390,7 +390,7 @@ export async function contraptionRequest({ req, res, app, params, caller }: Ctx)
           .map((s) => s.trim().slice(0, STEP_MAX))
       : [];
     // An answer that raced the 202 already ended it: say how.
-    if (!store.setAppRequestWaiting(r.id, a.open as string, says, steps.length ? JSON.stringify(steps) : null)) return json(res, 200, shown(app, store.appRequest(r.id)!));
+    if (!(await store.setAppRequestWaiting(r.id, a.open as string, says, steps.length ? JSON.stringify(steps) : null))) return json(res, 200, shown(app, store.appRequest(r.id)!));
     postCard(app, r.id);
     return json(res, 202, { waiting: true, id: r.id, says, steps, open: a.open, link: pageLink(c.name, a.open as string), asked: asked?.login ?? 'anyone' });
   }
@@ -409,7 +409,7 @@ function callbackPerson(app: App, c: ContraptionRow, url: URL): User | null {
 }
 
 /** Who acts on request `r` in this callback: its asked person, or for "anyone" the one claiming it (claimed here). */
-function actorOf(app: App, c: ContraptionRow, r: AppRequest, person: User | null, need: boolean): User | null {
+async function actorOf(app: App, c: ContraptionRow, r: AppRequest, person: User | null, need: boolean): Promise<User | null> {
   const { store } = app;
   if (r.asked !== null) {
     if (person && person.id !== r.asked) throw new HttpError(403, `This request asks ${store.getUser(r.asked)?.login ?? 'someone else'}, not ${person.login}`);
@@ -418,7 +418,7 @@ function actorOf(app: App, c: ContraptionRow, r: AppRequest, person: User | null
   if (person) {
     const why = refusal(app, person, r.project_id, c);
     if (why) throw new HttpError(403, why);
-    if (!store.claimAppRequest(r.id, person.id)) {
+    if (!(await store.claimAppRequest(r.id, person.id))) {
       const now = store.appRequest(r.id)!;
       if (now.status !== 'open') throw ended(now);
       throw new HttpError(409, `${store.getUser(now.claimed_by!)?.name ?? 'Someone'} is on it`);
@@ -452,7 +452,7 @@ export async function requestCallback({ req, res, app, url, params, contraption 
   if (!r || r.contraption !== c.name) throw new HttpError(404, `No request ${params.id} of ${c.title}'s`);
   const body = action === 'claim' ? {} : ((await readJson(req, action === 'answer' ? ANSWER_BYTES : 64 * 1024)) ?? {});
   if (r.status !== 'open') throw ended(r);
-  const actor = actorOf(app, c, r, callbackPerson(app, c, url), action !== 'progress');
+  const actor = await actorOf(app, c, r, callbackPerson(app, c, url), action !== 'progress');
   if (action === 'claim') {
     syncCard(app, r.id);
     return json(res, 200, { id: r.id, claimed_by: actor!.login });
@@ -462,8 +462,8 @@ export async function requestCallback({ req, res, app, url, params, contraption 
     for (const k of ['done', 'of'] as const) if (body[k] !== undefined && (!isInt(body[k]) || (body[k] as number) < 0)) throw new HttpError(400, `${k} must be a whole number`);
     const now = Date.now();
     if (now - (lastProgress.get(r.id) ?? 0) < 1000) return json(res, 200, { kept: false });
-    if (!store.setAppRequestProgress(r.id, JSON.stringify({ line, done: body.done ?? null, of: body.of ?? null, at: new Date(now).toISOString() }))) throw ended(store.appRequest(r.id)!);
-    lastProgress.set(r.id, now);
+    lastProgress.set(r.id, now); // before the wait, so a second one meanwhile isn't kept too
+    if (!(await store.setAppRequestProgress(r.id, JSON.stringify({ line, done: body.done ?? null, of: body.of ?? null, at: new Date(now).toISOString() })))) throw ended(store.appRequest(r.id)!);
     syncCard(app, r.id);
     return json(res, 200, { kept: true });
   }
@@ -471,7 +471,7 @@ export async function requestCallback({ req, res, app, url, params, contraption 
   if (action === 'decline') {
     const reason = askLine(body.reason, 'reason', WHY_MAX);
     if (!reason) throw new HttpError(400, `reason is required: one line, at most ${WHY_MAX} characters`);
-    if (!store.endAppRequest(r.id, 'declined', `app:${actor!.login}`, reason, Date.now())) throw ended(store.appRequest(r.id)!);
+    if (!(await store.endAppRequest(r.id, 'declined', `app:${actor!.login}`, reason, Date.now()))) throw ended(store.appRequest(r.id)!);
     lastProgress.delete(r.id);
     syncCard(app, r.id);
     wake(app, r, `[${c.title}: ${actor!.name} declined your request "${r.title}" (${r.id}) at ${at}: ${JSON.stringify(reason)}]`);
@@ -483,7 +483,7 @@ export async function requestCallback({ req, res, app, url, params, contraption 
   await sweepAskUploads(uploads);
   const files = await askFiles(body.files, (id) => findAskUpload(uploads, c.name, actor!.id, id));
   if (!files.length && !note) throw new HttpError(400, 'An answer needs files or a note');
-  if (!store.endAppRequest(r.id, 'answered', `app:${actor!.login}`, note, Date.now())) throw ended(store.appRequest(r.id)!);
+  if (!(await store.endAppRequest(r.id, 'answered', `app:${actor!.login}`, note, Date.now()))) throw ended(store.appRequest(r.id)!);
   lastProgress.delete(r.id);
   let paths: string[];
   try {
@@ -519,24 +519,24 @@ export async function personRequest({ req, res, app, params, session, ticket }: 
   const title = store.getContraption(r.contraption)?.title ?? r.contraption;
   const by = `person:${person.login}`;
   const at = pacificStamp(Date.now());
-  const end = (status: 'answered' | 'declined' | 'cancelled', note: string | null) => {
-    if (!store.endAppRequest(r.id, status, by, note, Date.now())) throw ended(store.appRequest(r.id)!);
+  const end = async (status: 'answered' | 'declined' | 'cancelled', note: string | null) => {
+    if (!(await store.endAppRequest(r.id, status, by, note, Date.now()))) throw ended(store.appRequest(r.id)!);
     lastProgress.delete(r.id);
   };
   if (action === 'cancel') {
-    end('cancelled', null);
+    await end('cancelled', null);
     wake(app, r, `[${person.name} cancelled your request "${r.title}" (${r.id}) to ${title} from its card at ${at}.]`);
   } else if (action === 'decline') {
     const reason = askLine(body.reason, 'reason', WHY_MAX);
     if (!reason) throw new HttpError(400, `reason is required: one line, at most ${WHY_MAX} characters`);
-    end('declined', reason);
+    await end('declined', reason);
     wake(app, r, `[${person.name} declined your request "${r.title}" (${r.id}) to ${title} in Citadel at ${at}: ${JSON.stringify(reason)}]`);
   } else {
     if (body.note !== undefined && body.note !== null && (typeof body.note !== 'string' || body.note.length > NOTE_MAX)) throw new HttpError(400, `note is text of at most ${NOTE_MAX} characters`);
     const note = typeof body.note === 'string' ? body.note.trim() || null : null;
     const files = await askFiles(body.files);
     if (!files.length) throw new HttpError(400, 'Upload instead needs at least one file');
-    end('answered', note);
+    await end('answered', note);
     let paths: string[];
     try {
       paths = await fileAnswer(app, r, person, files, note);

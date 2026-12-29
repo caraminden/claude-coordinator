@@ -1196,8 +1196,14 @@ export class ContraptionTurns {
     const s = this.store.contraptionSession(c.id, person, name);
     if (!s) return 'missing';
     const place = this.claude.place(person, appWarmKey(c.id, name));
-    // The rows go before anything waits, so a turn sent in the name meanwhile starts a fresh session, not this one.
-    this.store.deleteContraptionSession(c.id, person, name);
+    // Busy until the row is gone, so a turn sent in the name meanwhile can't start on this session.
+    const key = this.key(c.id, person, name);
+    this.names.add(key);
+    try {
+      await this.store.deleteContraptionSession(c.id, person, name);
+    } finally {
+      this.names.delete(key);
+    }
     this.store.deleteSetting(cutKey(c.id, person, name));
     dropKeptSession(keptDir(this.dataDir, c), person, name);
     const dropping = this.dropAlt(altKeys(c.id, person, name), place ? codexLogFile(this.scratch(c, person, place).onHost, name) : null);

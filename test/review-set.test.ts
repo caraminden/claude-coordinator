@@ -408,23 +408,23 @@ test('run order, panels and hand-offs: saved, checked, rendered, and told to the
   assert.equal(set.save(3, 'taste-b', { panel: '  ' }, 'Josh', 'x').panel, null, 'an empty panel is none');
 });
 
-test('the run record: dots, first-round pass rate, a stuck entry, and the ship hold', () => {
+test('the run record: dots, first-round pass rate, a stuck entry, and the ship hold', async () => {
   const { set } = fresh();
   set.create(3, { slug: 'ui', name: 'UI', gate: 'block' }, 'Josh');
   set.create(3, { slug: 'copy', name: 'Copy', gate: 'advise' }, 'Josh');
-  set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
-  set.recordRun(3, 'copy', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
+  await set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
+  await set.recordRun(3, 'copy', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
   assert.deepEqual(set.holds(3, 40), [{ slug: 'ui', name: 'UI', verdict: 'fail' }], 'an advisory fail holds nothing');
   assert.deepEqual(set.holds(3, 41), [], "another minion's ship isn't held");
-  set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 2, verdict: 'pass' });
+  await set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 2, verdict: 'pass' });
   assert.deepEqual(set.holds(3, 40), [], 'a pass in a later round lifts it');
-  set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 3, verdict: 'ask' });
+  await set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 3, verdict: 'ask' });
   assert.equal(set.holds(3, 40).length, 1, 'gone to a person still holds');
   set.save(3, 'ui', { trial: true }, 'Josh', 'x');
   assert.deepEqual(set.holds(3, 40), [], 'on trial it only advises');
-  assert.throws(() => set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'maybe' }), /verdict is pass, fail, ask/);
-  assert.throws(() => set.recordRun(3, 'nope', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' }), /No entry named nope/);
-  for (let i = 0; i < 12; i++) set.recordRun(3, 'copy', { ticketId: 50 + i, minion: `#${50 + i}`, round: 1, verdict: 'pass' });
+  await assert.rejects(() => set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'maybe' }), /verdict is pass, fail, ask/);
+  await assert.rejects(() => set.recordRun(3, 'nope', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' }), /No entry named nope/);
+  for (let i = 0; i < 12; i++) await set.recordRun(3, 'copy', { ticketId: 50 + i, minion: `#${50 + i}`, round: 1, verdict: 'pass' });
   const rec = set.record(3);
   const copy = rec.get(set.get(3, 'copy')!.id)!;
   assert.equal(copy.runs.length, 10, 'the last 10 runs');
@@ -432,17 +432,17 @@ test('the run record: dots, first-round pass rate, a stuck entry, and the ship h
   assert.deepEqual([copy.firsts, copy.rate, copy.stuck], [13, 92, null], '12 of 13 first rounds passed');
   const ui = rec.get(set.get(3, 'ui')!.id)!;
   assert.deepEqual([ui.firsts, ui.rate, ui.stuck], [1, 0, null], 'one first round is too few to call it stuck');
-  for (let i = 0; i < 4; i++) set.recordRun(3, 'ui', { ticketId: 70 + i, minion: `#${70 + i}`, round: 1, verdict: 'fail' });
+  for (let i = 0; i < 4; i++) await set.recordRun(3, 'ui', { ticketId: 70 + i, minion: `#${70 + i}`, round: 1, verdict: 'fail' });
   assert.equal(set.record(3).get(set.get(3, 'ui')!.id)!.stuck, 'fail', 'five first rounds, all failed');
 });
 
-test('the run backfill (#1095): history from critic logs sorts before live runs, never holds a ship, runs once and reports what it skipped', () => {
+test('the run backfill (#1095): history from critic logs sorts before live runs, never holds a ship, runs once and reports what it skipped', async () => {
   const { db, set } = fresh();
   set.create(3, { slug: 'ui', name: 'UI', gate: 'block' }, 'Josh');
   const t0 = Date.UTC(2026, 10, 1);
   // A live run recorded today, before the backfill inserts older history with higher ids.
-  set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' }, t0 + 30 * 86_400_000);
-  set.recordVerdict(3, 'ui', { person: 'Josh', words: 'Too loose', ticketId: 40, minion: '#40' }, t0 + 31 * 86_400_000);
+  await set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' }, t0 + 30 * 86_400_000);
+  await set.recordVerdict(3, 'ui', { person: 'Josh', words: 'Too loose', ticketId: 40, minion: '#40' }, t0 + 31 * 86_400_000);
   const logs = [
     {
       project: 3,
@@ -537,7 +537,7 @@ test('src/review-backfill.json: every run is well formed and in date order per l
   }
 });
 
-test("a teacher's record counts every round after its fix, not just first rounds, and is never stuck (#1089)", () => {
+test("a teacher's record counts every round after its fix, not just first rounds, and is never stuck (#1089)", async () => {
   const { set } = fresh();
   set.create(3, { slug: 'prof', name: 'Prof', kind: 'teacher' }, 'Josh');
   const verdicts = ['fail', 'fail', 'fail', 'fail', 'pass', 'fail'];
@@ -545,45 +545,45 @@ test("a teacher's record counts every round after its fix, not just first rounds
   const rec = set.record(3).get(set.get(3, 'prof')!.id)!;
   assert.deepEqual([rec.firsts, rec.passes, rec.rate, rec.stuck], [6, 1, 17, null], 'one of six fixes held, all after round 1, and five fails call no teacher stuck');
   set.create(3, { slug: 'critic', name: 'Critic' }, 'Josh');
-  set.recordRun(3, 'critic', { ticketId: 90, minion: '#90', round: 3, verdict: 'pass' });
+  await set.recordRun(3, 'critic', { ticketId: 90, minion: '#90', round: 3, verdict: 'pass' });
   assert.equal(set.record(3).get(set.get(3, 'critic')!.id)!.firsts, 0, "a critic's later rounds still don't count");
   // A teacher's pass is one fixed item's next round, not a verdict on the work: it doesn't lift its critic's ship hold.
   set.save(3, 'critic', { gate: 'block', on_fail: [{ after: 2, to: 'prof' }] }, 'Josh', 'x');
-  set.recordRun(3, 'critic', { ticketId: 91, minion: '#91', round: 3, verdict: 'fail' });
-  set.recordRun(3, 'prof', { ticketId: 91, minion: '#91', round: 3, verdict: 'pass' });
+  await set.recordRun(3, 'critic', { ticketId: 91, minion: '#91', round: 3, verdict: 'fail' });
+  await set.recordRun(3, 'prof', { ticketId: 91, minion: '#91', round: 3, verdict: 'pass' });
   assert.deepEqual(
     set.holds(3, 91).map((x) => x.slug),
     ['critic'],
   );
 });
 
-test("a blocking entry's fail is lifted by a later pass from what judges in its place: its panel's referee or its hand-off", () => {
+test("a blocking entry's fail is lifted by a later pass from what judges in its place: its panel's referee or its hand-off", async () => {
   const { set } = fresh();
   set.create(3, { slug: 'layout', name: 'Layout', gate: 'block', panel: 'Taste' }, 'Josh');
   set.create(3, { slug: 'taste-ref', name: 'Taste referee', kind: 'referee', panel: 'Taste' }, 'Josh');
   set.create(3, { slug: 'copy', name: 'Copy', gate: 'block' }, 'Josh');
   set.create(3, { slug: 'tone', name: 'Tone' }, 'Josh');
   set.save(3, 'copy', { on_fail: [{ after: 1, to: 'tone' }] }, 'Josh', 'x');
-  set.recordRun(3, 'taste-ref', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' });
-  set.recordRun(3, 'layout', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
-  set.recordRun(3, 'copy', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
+  await set.recordRun(3, 'taste-ref', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' });
+  await set.recordRun(3, 'layout', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
+  await set.recordRun(3, 'copy', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
   assert.deepEqual(
     set.holds(3, 40).map((h) => h.slug),
     ['layout', 'copy'],
     'a pass from before the fail lifts nothing',
   );
-  set.recordRun(3, 'taste-ref', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' });
-  set.recordRun(3, 'tone', { ticketId: 41, minion: '#41', round: 2, verdict: 'pass' });
+  await set.recordRun(3, 'taste-ref', { ticketId: 40, minion: '#40', round: 1, verdict: 'pass' });
+  await set.recordRun(3, 'tone', { ticketId: 41, minion: '#41', round: 2, verdict: 'pass' });
   assert.deepEqual(
     set.holds(3, 40).map((h) => h.slug),
     ['copy'],
     "the referee's merged pass governs the panel; another minion's hand-off pass doesn't count",
   );
-  set.recordRun(3, 'tone', { ticketId: 40, minion: '#40', round: 2, verdict: 'pass' });
+  await set.recordRun(3, 'tone', { ticketId: 40, minion: '#40', round: 2, verdict: 'pass' });
   assert.deepEqual(set.holds(3, 40), [], 'the hand-off passed it');
 });
 
-test("hand-offs to an entry switched off drop out of the rubric, and a kit reviewer's file carries people's verdicts", () => {
+test("hand-offs to an entry switched off drop out of the rubric, and a kit reviewer's file carries people's verdicts", async () => {
   const { set } = fresh();
   set.ensureBuiltIns(3);
   set.create(3, { slug: 'copy', name: 'Copy' }, 'Josh');
@@ -604,18 +604,18 @@ test("hand-offs to an entry switched off drop out of the rubric, and a kit revie
   const dir = join(root, 'dangling');
   renderSet(set.list(3), dir, new Map());
   assert.match(readFileSync(join(dir, 'copy.md'), 'utf8'), /^on_fail: person after 3 fails$/m);
-  set.recordVerdict(3, 'pre-ship-review', { person: 'Josh', words: 'Style nits are not blockers here.', ticketId: 40, minion: '#40' }, Date.UTC(2026, 10, 19));
+  await set.recordVerdict(3, 'pre-ship-review', { person: 'Josh', words: 'Style nits are not blockers here.', ticketId: 40, minion: '#40' }, Date.UTC(2026, 10, 19));
   const kdir = join(root, 'kit-verdicts');
   kitLine(set.list(3), kdir, set.verdicts(3));
   assert.match(readFileSync(join(kdir, 'pre-ship-review.md'), 'utf8'), /## Verdicts[\s\S]*Style nits are not blockers here/);
 });
 
-test("people's verdicts: recorded by a minion, an amber dot, read by the next run unless switched off, and removable", () => {
+test("people's verdicts: recorded by a minion, an amber dot, read by the next run unless switched off, and removable", async () => {
   const { set } = fresh();
   const e = set.create(3, { slug: 'ui', name: 'UI' }, 'Josh');
-  set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
-  set.recordRun(3, 'ui', { ticketId: 41, minion: '#41', round: 1, verdict: 'fail' });
-  const v = set.recordVerdict(3, 'ui', { person: 'Josh', words: 'The tight spacing there is on purpose.', ticketId: 40, minion: '#40' }, Date.UTC(2026, 10, 19));
+  await set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
+  await set.recordRun(3, 'ui', { ticketId: 41, minion: '#41', round: 1, verdict: 'fail' });
+  const v = await set.recordVerdict(3, 'ui', { person: 'Josh', words: 'The tight spacing there is on purpose.', ticketId: 40, minion: '#40' }, Date.UTC(2026, 10, 19));
   const runs = set.record(3).get(e.id)!.runs;
   assert.deepEqual(
     runs.map((r) => r.disagreed),
@@ -632,7 +632,7 @@ test("people's verdicts: recorded by a minion, an amber dot, read by the next ru
   set.save(3, 'ui', { context: {} }, 'Josh', 'x');
   renderSet(set.list(3), dir, set.verdicts(3));
   assert.match(readFileSync(join(dir, 'ui.md'), 'utf8'), /on purpose/, "the turn's rubric file carries them");
-  assert.throws(() => set.recordVerdict(3, 'ui', { person: 'Josh', words: ' ', ticketId: 40, minion: '#40' }), /own words/);
+  await assert.rejects(() => set.recordVerdict(3, 'ui', { person: 'Josh', words: ' ', ticketId: 40, minion: '#40' }), /own words/);
   set.removeVerdict(3, 'ui', v.id);
   assert.equal(set.verdicts(3).get(e.id), undefined);
   assert.throws(() => set.removeVerdict(3, 'ui', v.id), /No verdict/);
@@ -881,12 +881,12 @@ test('RV4: an agent file that is gone, or set to kind: none, is left out of what
   assert.match(line, /judge/);
 });
 
-test('RV8: removing a person\'s verdict clears "a person disagreed" on its run, unless another verdict on that minion stands', () => {
+test('RV8: removing a person\'s verdict clears "a person disagreed" on its run, unless another verdict on that minion stands', async () => {
   const { set } = fresh();
   set.create(3, { slug: 'ui', name: 'UI' }, 'Josh');
-  set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
-  const a = set.recordVerdict(3, 'ui', { person: 'Josh', words: 'Too loose', ticketId: 40, minion: '#40' });
-  const b = set.recordVerdict(3, 'ui', { person: 'Cara', words: 'Too tight', ticketId: 40, minion: '#40' });
+  await set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 1, verdict: 'fail' });
+  const a = await set.recordVerdict(3, 'ui', { person: 'Josh', words: 'Too loose', ticketId: 40, minion: '#40' });
+  const b = await set.recordVerdict(3, 'ui', { person: 'Cara', words: 'Too tight', ticketId: 40, minion: '#40' });
   const amber = () =>
     set
       .record(3)
@@ -898,8 +898,8 @@ test('RV8: removing a person\'s verdict clears "a person disagreed" on its run, 
   set.removeVerdict(3, 'ui', b.id);
   assert.deepEqual(amber(), [false]);
   // A later run of the same minion doesn't hide which run the verdict marked.
-  const c = set.recordVerdict(3, 'ui', { person: 'Josh', words: 'Still loose', ticketId: 40, minion: '#40' });
-  set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 2, verdict: 'pass' });
+  const c = await set.recordVerdict(3, 'ui', { person: 'Josh', words: 'Still loose', ticketId: 40, minion: '#40' });
+  await set.recordRun(3, 'ui', { ticketId: 40, minion: '#40', round: 2, verdict: 'pass' });
   set.removeVerdict(3, 'ui', c.id);
   assert.deepEqual(amber(), [false, false]);
 });

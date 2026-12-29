@@ -16,7 +16,7 @@ function setup(status = 200) {
   const booked: SpendInput[] = [];
   const deps: AzureDeps = {
     secret: (n) => ({ AZURE_SPEECH_KEY: KEY, AZURE_SPEECH_REGION: 'westus2' })[n] ?? null,
-    book: (s) => {
+    book: async (s) => {
       booked.push(s);
       return { month_usd: 1, cap_usd: null, over_cap: false };
     },

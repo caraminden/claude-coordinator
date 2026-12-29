@@ -75,7 +75,7 @@ export const contraptionQueries = {
       .run(contraptionId, userId, name, claudeSession, now, now);
   },
 
-  deleteContraptionSession(this: Store, contraptionId: number, userId: number, name: string): boolean {
+  async deleteContraptionSession(this: Store, contraptionId: number, userId: number, name: string): Promise<boolean> {
     return this.db.prepare('DELETE FROM contraption_sessions WHERE contraption_id = ? AND user_id = ? AND name = ?').run(contraptionId, userId, name).changes > 0;
   },
 
@@ -138,9 +138,20 @@ export const contraptionQueries = {
       .all(day) as unknown as ContraptionErrorRow[];
   },
 
-  /** A contraption turn's meter row, at its start (so it counts towards the day's cap at once). */
+  /**
+   * A contraption turn's meter row, at its start (so it counts towards the day's cap). Its id is handed out here and the
+   * row saved on the write worker, so a turn never starts by waiting for the disk (#3080).
+   * shortcut: on a stalled disk the cap's count misses the rows still queued; count them here if that ever costs anything.
+   */
   startContraptionTurn(this: Store, contraptionId: number, userId: number, session: string): number {
-    return Number(this.db.prepare('INSERT INTO contraption_turns (contraption_id, user_id, session, started_at) VALUES (?, ?, ?, ?)').run(contraptionId, userId, session, Date.now()).lastInsertRowid);
+    const last = this.fresh(() => this.db.prepare('SELECT max(id) AS id FROM contraption_turns').get() as { id: number | null });
+    this.lastAppTurn = Math.max(this.lastAppTurn, last.id ?? 0) + 1;
+    this.putContraptionTurn(this.lastAppTurn, contraptionId, userId, session, Date.now());
+    return this.lastAppTurn;
+  },
+
+  putContraptionTurn(this: Store, id: number, contraptionId: number, userId: number, session: string, at: number) {
+    this.db.prepare('INSERT INTO contraption_turns (id, contraption_id, user_id, session, started_at) VALUES (?, ?, ?, ?, ?)').run(id, contraptionId, userId, session, at);
   },
 
   endContraptionTurn(this: Store, id: number, outcome: string, usage: { input: number; output: number; cacheRead: number; cacheWrite: number } | null) {
@@ -170,9 +181,9 @@ export const contraptionQueries = {
   },
 
   /** A bug or feature ask a contraption sent (#2604): its id, for the minions a Taskmaster starts or links for it. */
-  addContraptionAsk(this: Store, a: Omit<ContraptionAsk, 'created_at'>): string {
+  async addContraptionAsk(this: Store, a: Omit<ContraptionAsk, 'created_at'>): Promise<string> {
     this.db.prepare('INSERT INTO contraption_asks (id, contraption_id, project_id, person_id, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(a.id, a.contraption_id, a.project_id, a.person_id, a.kind, Date.now());
-    return a.id; // on the server's thread (VALUE_WRITES), so the link and the asks read right after see it
+    return a.id; // awaited (ASYNC_WRITES), so the link and the asks read right after see it
   },
 
   contraptionAsk(this: Store, id: string): ContraptionAsk | undefined {
@@ -180,7 +191,7 @@ export const contraptionQueries = {
   },
 
   /** Link an ask to a minion, or with `remove` unlink it; false when nothing changed. */
-  linkContraptionAsk(this: Store, ask: string, ticketId: number, remove = false): boolean {
+  async linkContraptionAsk(this: Store, ask: string, ticketId: number, remove = false): Promise<boolean> {
     const sql = remove ? 'DELETE FROM contraption_ask_minions WHERE ask_id = ? AND ticket_id = ?' : 'INSERT OR IGNORE INTO contraption_ask_minions (ask_id, ticket_id, linked_at) VALUES (?, ?, ?)';
     return (remove ? this.db.prepare(sql).run(ask, ticketId) : this.db.prepare(sql).run(ask, ticketId, Date.now())).changes === 1;
   },

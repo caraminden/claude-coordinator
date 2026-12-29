@@ -91,12 +91,16 @@ async function audits(app: App, project: Project) {
 }
 
 /** A ReviewError is the request's fault: 409 for a stale save or a taken slug, 404 for a missing entry, 400 for the rest. */
+function refused(err: unknown): unknown {
+  if (!(err instanceof ReviewError)) return err;
+  return new HttpError(/^stale:|already has/.test(err.message) ? 409 : /^No (entry|verdict)|has no version/.test(err.message) ? 404 : 400, err.message.replace(/^stale: /, ''));
+}
+
 function run<T>(f: () => T): T {
   try {
     return f();
   } catch (err) {
-    if (err instanceof ReviewError) throw new HttpError(/^stale:|already has/.test(err.message) ? 409 : /^No (entry|verdict)|has no version/.test(err.message) ? 404 : 400, err.message.replace(/^stale: /, ''));
-    throw err;
+    throw refused(err);
   }
 }
 
@@ -338,7 +342,9 @@ export const reviewRoutes: Route[] = [
     async handler({ req, res, app, caller, project, params }) {
       const { round, verdict } = (await readJson(req)) ?? {};
       await ensure(app, project);
-      const r = run(() => app.store.reviews.recordRun(project.id, decodeURIComponent(params.slug), { ticketId: caller!.kind === 'coordinator' ? null : caller!.id, minion: minionName(caller!), round, verdict }));
+      const r = await app.store.reviews.recordRun(project.id, decodeURIComponent(params.slug), { ticketId: caller!.kind === 'coordinator' ? null : caller!.id, minion: minionName(caller!), round, verdict }).catch((err) => {
+        throw refused(err);
+      });
       broadcast(app, project);
       return json(res, 201, r);
     },
@@ -352,7 +358,9 @@ export const reviewRoutes: Route[] = [
     async handler({ req, res, app, caller, project, params }) {
       const { person, words } = (await readJson(req)) ?? {};
       await ensure(app, project);
-      const v = run(() => app.store.reviews.recordVerdict(project.id, decodeURIComponent(params.slug), { person, words, ticketId: caller!.kind === 'coordinator' ? null : caller!.id, minion: minionName(caller!) }));
+      const v = await app.store.reviews.recordVerdict(project.id, decodeURIComponent(params.slug), { person, words, ticketId: caller!.kind === 'coordinator' ? null : caller!.id, minion: minionName(caller!) }).catch((err) => {
+        throw refused(err);
+      });
       broadcast(app, project);
       return json(res, 201, v);
     },

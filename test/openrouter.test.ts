@@ -220,7 +220,7 @@ test('OpenRouter refusing the key marks it failed; its own limit reads as the ca
 });
 
 test('calls still pending when the server stopped count at their estimate', async () => {
-  const id = store.addOpenrouterCall({ user_id: josh.id, ticket_id: 1, project_id: 2, model: 'm/x', kind: 'image', estimate_usd: 0.2 });
+  const { id } = await store.bookOpenrouterCall({ user_id: josh.id, ticket_id: 1, project_id: 2, model: 'm/x', kind: 'image', estimate_usd: 0.2 }, 5, monthStart());
   new OpenRouter(store, creds, fakeOpenRouter().fetch, 'https://or.test/api/v1');
   assert.equal(rows(josh.id).find((r) => r.id === id)!.status, 'unknown');
   assert.equal(store.openrouterSpent(josh.id, monthStart()), 0.2);

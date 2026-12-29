@@ -43,18 +43,18 @@ export const appRequestQueries = {
     return this.db.prepare("SELECT * FROM app_requests WHERE contraption = ? AND status = 'open' ORDER BY created_at").all(contraption) as AppRequest[];
   },
   /** A waiting request's page and words, only while it is still open: false when it ended meanwhile. */
-  setAppRequestWaiting(this: Store, id: string, open: string, says: string | null, steps: string | null): boolean {
+  async setAppRequestWaiting(this: Store, id: string, open: string, says: string | null, steps: string | null): Promise<boolean> {
     return this.db.prepare("UPDATE app_requests SET open_path = ?, says = ?, steps = ? WHERE id = ? AND status = 'open'").run(open, says, steps, id).changes === 1;
   },
-  setAppRequestProgress(this: Store, id: string, progress: string): boolean {
+  async setAppRequestProgress(this: Store, id: string, progress: string): Promise<boolean> {
     return this.db.prepare("UPDATE app_requests SET progress = ? WHERE id = ? AND status = 'open'").run(progress, id).changes === 1;
   },
   /** The first to claim an "anyone" request has it: false when someone else claimed it first. */
-  claimAppRequest(this: Store, id: string, person: number): boolean {
+  async claimAppRequest(this: Store, id: string, person: number): Promise<boolean> {
     return this.db.prepare("UPDATE app_requests SET claimed_by = ? WHERE id = ? AND status = 'open' AND asked IS NULL AND (claimed_by IS NULL OR claimed_by = ?)").run(person, id, person).changes === 1;
   },
   /** The one move out of 'open': true for the call that made it, so only that one wakes the minion. */
-  endAppRequest(this: Store, id: string, status: Exclude<RequestStatus, 'open'>, by: string, note: string | null, at: number): boolean {
+  async endAppRequest(this: Store, id: string, status: Exclude<RequestStatus, 'open'>, by: string, note: string | null, at: number): Promise<boolean> {
     return this.db.prepare("UPDATE app_requests SET status = ?, ended_by = ?, note = ?, ended_at = ? WHERE id = ? AND status = 'open'").run(status, by, note, at, id).changes === 1;
   },
   /**

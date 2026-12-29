@@ -657,3 +657,54 @@ test("a transaction of queued messages and settings goes to the worker whole; on
   await until('and forgotten', () => store.getSetting('told') === 'after');
   assert.equal(store.listDeliveries().length, 1);
 });
+
+test('app turns, app requests, tool spend, properties and review records on a stalled disk never hold the event loop; each answers with its value (#3080)', async () => {
+  const { store, w } = open(120);
+  const t = ticket(store);
+  const user = store.createUser({ login: 'mia', name: 'Mia' });
+  const app = store.createContraption({ name: 'peek', title: 'Peek', key_hash: 'k', port: 8123, identity_public: '', identity_private: '', keys_at: 1 });
+  const key = store.reviews.create(t.project_id, { slug: 'look', name: 'Look', kind: 'critic', body: 'x' } as Parameters<Store['reviews']['create']>[1], 'Mia');
+  store.putContraptionSession(app.id, user.id, 's1', 'claude-1');
+  for (const id of ['rq_1', 'rq_2']) store.addAppRequest({ id, project_id: t.project_id, ticket_id: t.id, contraption: 'peek', request: 'r', title: 'R', args: '{}', why: 'w', asked: null, created_at: 1 });
+  await until('the setup is written', () => !w.queued());
+  const waited = w.waited();
+  let ticks = 0;
+  const beat = setInterval(() => ticks++, 10);
+  try {
+    const turn = store.startContraptionTurn(app.id, user.id, 's1');
+    assert.equal(store.startContraptionTurn(app.id, user.id, 's2'), turn + 1, 'two turns at once have their own ids');
+    store.endContraptionTurn(turn, 'done', null);
+    const [open, mine, theirs, ended, again, ask, link, relink, first, second, props, run, verdict, gone] = await Promise.all([
+      store.setAppRequestWaiting('rq_1', '/x', null, null),
+      store.claimAppRequest('rq_1', user.id),
+      store.claimAppRequest('rq_1', user.id + 1),
+      store.endAppRequest('rq_1', 'answered', 'app', null, 5),
+      store.endAppRequest('rq_1', 'declined', 'app', null, 6),
+      store.addContraptionAsk({ id: 'ask_1', contraption_id: app.id, project_id: t.project_id, person_id: user.id, kind: 'bug' }),
+      store.linkContraptionAsk('ask_1', t.id),
+      store.linkContraptionAsk('ask_1', t.id),
+      store.bookOpenrouterCall({ user_id: user.id, ticket_id: t.id, project_id: t.project_id, model: 'm', kind: 'image', estimate_usd: 3 }, 5, 0),
+      store.bookOpenrouterCall({ user_id: user.id, ticket_id: t.id, project_id: t.project_id, model: 'm', kind: 'image', estimate_usd: 3 }, 5, 0),
+      store.props.set('minion', t.id, t.project_id, { type: 'other' }, 'Mia'),
+      store.reviews.recordRun(t.project_id, 'look', { ticketId: t.id, minion: '#1', round: 1, verdict: 'fail' }),
+      store.reviews.recordVerdict(t.project_id, 'look', { person: 'Mia', words: 'too loose', ticketId: t.id, minion: '#1' }),
+      store.deleteContraptionSession(app.id, user.id, 's1'),
+      store.addOutsideSpend(t.project_id, { service: 's', usd: 2, units: null, note: null }, 'x', 7),
+    ]);
+    assert.deepEqual({ open, mine, theirs, ended, again }, { open: true, mine: true, theirs: false, ended: true, again: false }, 'one claim, one end');
+    assert.deepEqual({ ask, link, relink }, { ask: 'ask_1', link: true, relink: false });
+    assert.ok(first.id !== null && second.id === null && second.spent === 3, 'two calls at once never both fit under the cap');
+    assert.equal(props.properties.type, 'other');
+    assert.equal(props.notes.length, 1);
+    assert.ok(run.id > 0 && verdict.id > 0 && gone);
+    assert.ok(w.waited() - waited < 2 * READ_WAIT_MS, `at most one read's short wait (the checks read the scheme's keys), never a wait for the queue: ${w.waited() - waited} ms`);
+    assert.ok(ticks > 50, `the event loop turned throughout (${ticks})`);
+    assert.equal(store.getContraptionTurn(turn)?.outcome, 'done');
+    assert.equal(store.getContraptionTurn(turn + 1)?.session, 's2');
+    assert.equal(store.reviews.get(t.project_id, 'look')?.id, key.id);
+    await assert.rejects(store.props.set('minion', t.id, t.project_id, { type: 'nope' }, 'Mia'), (e: { status?: number }) => e.status === 400);
+    assert.equal(store.healthCount('db-write-error', 0, Date.now() + 1000).count, 0);
+  } finally {
+    clearInterval(beat);
+  }
+});

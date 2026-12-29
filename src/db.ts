@@ -802,6 +802,8 @@ export class Store {
   stateDrops = new Map<string, number>();
   /** The newest delivery id handed out here, maybe still queued (src/db/deliveries.ts). */
   lastDelivery = 0;
+  /** The newest app turn id handed out here, maybe still queued (src/db/contraptions.ts). */
+  lastAppTurn = 0;
   /** Deliveries whose write is still queued, as they will be; and a read without its wait for the queue. Both set by src/db-writer.ts. */
   queuedDeliveries: () => ReadonlyMap<number, DeliveryRow> = () => NONE_QUEUED;
   fresh: <T>(read: () => T) => T = (read) => read();

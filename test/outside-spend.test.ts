@@ -39,17 +39,17 @@ test('parseSpend: a service and a positive amount; units and note optional', () 
   }
 });
 
-test('the monthly bill sums per scheme and service, with OpenRouter beside it, and leaves last month out', () => {
+test('the monthly bill sums per scheme and service, with OpenRouter beside it, and leaves last month out', async () => {
   const spend = new OutsideSpend(store);
   const now = Date.UTC(2026, 10, 16, 12);
   const thisMonth = monthStart(now);
   store.db.prepare('INSERT INTO outside_spend (project_id, service, usd, units, note, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(twi.id, 'azure-speech', 40, null, null, 'contraption:twireader', thisMonth - 1000);
-  spend.record(twi.id, { service: 'azure-speech', usd: 30, units: 100, note: null }, 'contraption:twireader', now);
-  spend.record(twi.id, { service: 'azure-speech', usd: 7.25, units: null, note: null }, 'minion:#12', now);
-  spend.record(twi.id, { service: 'elevenlabs', usd: 2, units: null, note: null }, 'minion:#12', now);
-  spend.record(other.id, { service: 'azure-speech', usd: 1, units: null, note: null }, 'minion:#3', now);
-  const id = store.addOpenrouterCall({ user_id: cara.id, ticket_id: null, project_id: twi.id, model: 'x/y', kind: 'image', estimate_usd: 0.5 });
-  store.finishOpenrouterCall(id, 'ok', 0.25);
+  await spend.record(twi.id, { service: 'azure-speech', usd: 30, units: 100, note: null }, 'contraption:twireader', now);
+  await spend.record(twi.id, { service: 'azure-speech', usd: 7.25, units: null, note: null }, 'minion:#12', now);
+  await spend.record(twi.id, { service: 'elevenlabs', usd: 2, units: null, note: null }, 'minion:#12', now);
+  await spend.record(other.id, { service: 'azure-speech', usd: 1, units: null, note: null }, 'minion:#3', now);
+  const { id } = await store.bookOpenrouterCall({ user_id: cara.id, ticket_id: null, project_id: twi.id, model: 'x/y', kind: 'image', estimate_usd: 0.5 }, 5, 0);
+  store.finishOpenrouterCall(id!, 'ok', 0.25);
   store.db.prepare('UPDATE openrouter_calls SET created_at = ? WHERE id = ?').run(now, id);
   const bill = spend.bill(now);
   const mine = bill.find((b) => b.project_id === twi.id)!;
@@ -64,21 +64,21 @@ test('the monthly bill sums per scheme and service, with OpenRouter beside it, a
   assert.equal(mine.cap_usd, null);
 });
 
-test('a cap warns once a month when crossed, and refuses nothing', () => {
+test('a cap warns once a month when crossed, and refuses nothing', async () => {
   const spend = new OutsideSpend(store);
   const warned: number[] = [];
   spend.onCap = (projectId, total, cap) => warned.push(projectId, total, cap);
   const now = Date.UTC(2027, 0, 10);
   spend.setCap(other.id, 10);
-  assert.equal(spend.record(other.id, { service: 's', usd: 9, units: null, note: null }, 'x', now).over, false);
+  assert.equal((await spend.record(other.id, { service: 's', usd: 9, units: null, note: null }, 'x', now)).over, false);
   assert.deepEqual(warned, []);
-  assert.equal(spend.record(other.id, { service: 's', usd: 2, units: null, note: null }, 'x', now).over, true);
+  assert.equal((await spend.record(other.id, { service: 's', usd: 2, units: null, note: null }, 'x', now)).over, true);
   assert.deepEqual(warned, [other.id, 11, 10]);
-  spend.record(other.id, { service: 's', usd: 5, units: null, note: null }, 'x', now); // still booked, no second warning
+  await spend.record(other.id, { service: 's', usd: 5, units: null, note: null }, 'x', now); // still booked, no second warning
   assert.equal(warned.length, 3);
   assert.equal(spend.bill(now).find((b) => b.project_id === other.id)!.month_usd, 16);
   // The next month warns again.
-  spend.record(other.id, { service: 's', usd: 11, units: null, note: null }, 'x', Date.UTC(2027, 1, 2));
+  await spend.record(other.id, { service: 's', usd: 11, units: null, note: null }, 'x', Date.UTC(2027, 1, 2));
   assert.equal(warned.length, 6);
   // A cap with no spend yet that month still shows, so the field can display it.
   assert.deepEqual(

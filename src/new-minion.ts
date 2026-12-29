@@ -15,7 +15,7 @@ export async function makeMinion(store: Store, project: Project, m: NewMinionSpe
   // A value write: the queue empties off the event loop first, so creating it never waits there (#1877).
   const { id, number } = await afterAllWrites(() => store.createTicket({ project_id: project.id, title: m.title, permission_mode: 'bypassPermissions', created_by: by }));
   try {
-    const { notes } = store.props.set('minion', id, project.id, m.props, by);
+    const { notes } = await store.props.set('minion', id, project.id, m.props, by);
     store.props.startStage(id);
     if (m.model || m.effort) {
       store.updateTicket(id, { model: m.model ?? null, effort: m.effort ?? null });

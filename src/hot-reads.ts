@@ -16,7 +16,7 @@ import { inScope } from './read-scope.ts';
  * to READ_WAIT_MS for the queue (src/db-writer.ts). Every other read keeps that wait (no general guarantee).
  */
 export const HOT_WRITES = {
-  tickets: ['setTicketDir', 'deleteTicket', 'updateTicketQuietly', 'updateTicket', 'setLastActivity', 'deleteUser'],
+  tickets: ['setTicketDir', 'deleteTicket', 'updateTicketQuietly', 'updateTicket', 'setLastActivity', 'deleteUser', 'props.write', 'props.joinEffort'],
   settings: ['setSetting', 'deleteSetting', 'setSettings', 'deleteTicket', 'updateTicket', 'deleteUser', 'setAppInstructions', 'setProjectSettings'],
   cards: ['insertEvent', 'setEventData', 'updateTicket', 'deleteTicket'],
   deliveries: ['putDeliveries', 'pruneDeliveries'],
@@ -114,6 +114,13 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
       }
       case 'updateTicketQuietly':
         return patch(args[0] as number, seq, columns(args[1] as Record<string, unknown>));
+      case 'props.joinEffort':
+        return; // the property alone: no column of the minion's row
+      case 'props.write': {
+        const [type, id, plan] = args as Parameters<Store['props']['write']>;
+        const build = type === 'minion' && plan.find((p) => p.k.key === 'build');
+        return build ? patch(id, seq, (t) => t && { ...t, build: Number(build.values[0]) || null }) : undefined;
+      }
       case 'updateTicket': {
         const [id, fields] = args as [number, Partial<Ticket>];
         if (!Object.keys(fields).length) return;

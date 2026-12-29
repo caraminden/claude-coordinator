@@ -301,19 +301,19 @@ export class OpenRouter {
   }
 
   /**
-   * Book a call at its worst-case price, or refuse it. Synchronous from the spend sum to the insert, so
+   * Book a call at its worst-case price, or refuse it. The spend sum and the insert are one write (bookOpenrouterCall), so
    * two calls at once can't both fit under the cap.
    */
-  private reserve(userId: number, cap: number, ctx: ToolContext, kind: OpenrouterCallKind, model: string, estimate: number | null): number {
+  private async reserve(userId: number, cap: number, ctx: ToolContext, kind: OpenrouterCallKind, model: string, estimate: number | null): Promise<number> {
     if (estimate === null || (estimate <= 0 && !model.endsWith(':free'))) {
       throw new HttpError(400, `OpenRouter shows no price for ${model} that Citadel can read, so it can't be checked against the cap: pick another model.`);
     }
     if (estimate > PER_CALL_LIMIT_USD) throw refusal(400, 'over_call_limit', `This call could cost up to ${money(estimate)}, over the ${money(PER_CALL_LIMIT_USD)} limit per call: ask for fewer or smaller outputs, or a cheaper model.`);
-    const spent = this.store.openrouterSpent(userId, monthStart());
-    if (spent + estimate > cap) {
+    const { id, spent } = await this.store.bookOpenrouterCall({ user_id: userId, ticket_id: ctx.ticketId, project_id: ctx.projectId, model, kind, estimate_usd: estimate }, cap, monthStart());
+    if (id === null) {
       throw refusal(402, 'over_cap', `This call could cost up to ${money(estimate)}, and ${money(spent)} of this month's ${money(cap)} OpenRouter cap is spent: it's refused. The cap resets ${resetsAt()}, or its owner can raise it on the account page.`);
     }
-    return this.store.addOpenrouterCall({ user_id: userId, ticket_id: ctx.ticketId, project_id: ctx.projectId, model, kind, estimate_usd: estimate });
+    return id;
   }
 
   /** A request to OpenRouter; any refusal becomes an HttpError that names the cause, never the key. */
@@ -458,7 +458,7 @@ export class OpenRouter {
     for (let i = 0; i < n; i++) files.push(await target(out, n, i, args.overwrite === true));
     const sent = clear === 'matte' ? `${prompt}\n\n${BLACK_BACKGROUND}` : prompt;
     const estimate = imageEstimate(endpoints, { resolution: args.resolution as string | undefined, n, refs: refs.length, promptChars: sent.length });
-    const id = this.reserve(userId, cap, ctx, 'image', model, estimate);
+    const id = await this.reserve(userId, cap, ctx, 'image', model, estimate);
     const { value: images, cost } = await this.settled(userId, id, estimate!, async () => {
       const res = await this.request(key, 'POST', '/images', {
         model,
@@ -528,7 +528,7 @@ export class OpenRouter {
     if (chars > limit) throw new HttpError(400, `input is ${chars.toLocaleString('en-US')} characters, over the ${limit.toLocaleString('en-US')} ${model} takes: split it and make one clip per part.`);
     const file = await target(out, 1, 0, args.overwrite === true);
     const estimate = speechEstimate(m, Buffer.byteLength(input) + Buffer.byteLength(instructions ?? ''));
-    const id = this.reserve(userId, cap, ctx, 'speech', model, estimate);
+    const id = await this.reserve(userId, cap, ctx, 'speech', model, estimate);
     const { value: bytes, cost } = await this.settled(userId, id, estimate!, async () => {
       const res = await this.request(key, 'POST', '/audio/speech', {
         model,
@@ -563,7 +563,7 @@ export class OpenRouter {
     const m = await this.model(model);
     const perSecond = PER_SECOND_AUDIO.has(model) ? Number(m.pricing?.completion) : 0;
     const estimate = model.endsWith(':free') ? 0 : perSecond > 0 ? perSecond * EFFECT_SECONDS : perRequestPrice(m);
-    const id = this.reserve(userId, cap, ctx, 'effect', model, estimate);
+    const id = await this.reserve(userId, cap, ctx, 'effect', model, estimate);
     return this.settled(userId, id, estimate!, async () => {
       const res = await this.request(key, 'POST', '/audio/speech', { model, input, response_format: 'mp3' });
       const bytes = Buffer.from(await res.arrayBuffer());
@@ -577,7 +577,7 @@ export class OpenRouter {
   /** Music through chat completions with audio out, which OpenRouter only streams. */
   private async music(userId: number, key: string, cap: number, ctx: ToolContext, model: string, prompt: string, format: 'mp3' | 'wav', seed?: number) {
     const estimate = model.endsWith(':free') ? 0 : perRequestPrice(await this.model(model));
-    const id = this.reserve(userId, cap, ctx, 'music', model, estimate);
+    const id = await this.reserve(userId, cap, ctx, 'music', model, estimate);
     return this.settled(userId, id, estimate!, async () => {
       const res = await this.request(key, 'POST', '/chat/completions', {
         model,
@@ -611,7 +611,7 @@ export class OpenRouter {
     const m = await this.model(model);
     const chars = messages.reduce((n, msg) => n + msg.content.length, 0);
     const estimate = model.endsWith(':free') ? 0 : Number(m.pricing?.prompt) * chars + Number(m.pricing?.completion) * maxTokens;
-    const id = this.reserve(ctx.userId!, cap, ctx, 'text', model, Number.isFinite(estimate) ? estimate : null);
+    const id = await this.reserve(ctx.userId!, cap, ctx, 'text', model, Number.isFinite(estimate) ? estimate : null);
     const { value, cost } = await this.settled(ctx.userId!, id, estimate, async () => {
       const res = await this.request(key, 'POST', '/chat/completions', { model, messages, max_tokens: maxTokens });
       const body = (await res.json()) as { id?: string; choices?: { message?: { content?: string } }[]; usage?: { cost?: number } };

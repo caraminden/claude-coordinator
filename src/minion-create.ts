@@ -223,7 +223,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   const effortOf = (t: Ticket | null | undefined) => (t ? ((store.props.forTarget('minion', t.id)[EFFORT_KEY] as string | undefined) ?? null) : null);
   const joins = given(EFFORT_KEY) ? null : effortFor(null, leader ? { number: leader.number!, effort: effortOf(leader) } : null, effortOf(parent));
   if (joins?.name) props[EFFORT_KEY] = joins.name;
-  if (joins?.stampLeader && leader) store.props.set('minion', leader.id, project.id, { [EFFORT_KEY]: joins.name }, session.name);
+  if (joins?.stampLeader && leader) await store.props.set('minion', leader.id, project.id, { [EFFORT_KEY]: joins.name }, session.name);
   const owner = body.build_owner === true; // the build's own minion (specs/build-branches.md): it keeps the list and ships the build
   if (owner && !build && !given('build')) throw new HttpError(400, "build_owner needs a build: pass build (the scheme's highest build number plus one for a new one)");
   const leads = owner || body.lead === true; // a Plot's Overseer (#2095): its board exists from its first turn, so it gets the Plot tools
@@ -246,7 +246,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   // The contraption asks it is for (#2604): checked before it is made, linked once it is.
   const asks = schemeAsks(body.asks, project.id, (a) => store.contraptionAsk(a));
   const { id, notes } = await app.newMinion(project, { title, props, model, effort, build, picked: true }, session.name);
-  for (const a of asks) store.linkContraptionAsk(a, id);
+  for (const a of asks) await store.linkContraptionAsk(a, id);
   if (runsOn) app.runner.runsOn.set(id, runsOn, session.name);
   if (cloud) app.runner.cloud.made(id, cloud, session.name);
   if (cloudOff && asked) notes.push(`Cloud sessions are off for every scheme right now (an admin switch), so it runs at perigee${typeof asked === 'string' ? `; its cloud mark wasn't kept (${asked})` : ''}.`);

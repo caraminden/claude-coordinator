@@ -58,29 +58,29 @@ test('a global key added to the seed later joins an existing registry once, and 
   assert.equal(third.props.list(2).find((k) => k.key === 'assigned')!.status, 'archived');
 });
 
-test("a person's name matches the spelling already in use, whatever its case", () => {
+test("a person's name matches the spelling already in use, whatever its case", async () => {
   const s = freshStore();
   const a = ticket(s, 2);
   const b = ticket(s, 2);
-  s.props.set('minion', a, 2, { assigned: 'Josh' }, 'Cara');
-  s.props.set('minion', b, 2, { assigned: 'josh ', requestedBy: 'CARA' }, 'Cara');
+  await s.props.set('minion', a, 2, { assigned: 'Josh' }, 'Cara');
+  await s.props.set('minion', b, 2, { assigned: 'josh ', requestedBy: 'CARA' }, 'Cara');
   assert.deepEqual(s.props.forTarget('minion', b), { requestedBy: 'CARA', assigned: 'Josh' });
   // Across person keys too: Cara asked for b as CARA, so assigning "cara" uses that spelling.
-  s.props.set('minion', a, 2, { assigned: 'cara' }, 'Cara');
+  await s.props.set('minion', a, 2, { assigned: 'cara' }, 'Cara');
   assert.equal(s.props.forTarget('minion', a).assigned, 'CARA');
-  s.props.set('minion', b, 2, { assigned: null }, 'Cara');
+  await s.props.set('minion', b, 2, { assigned: null }, 'Cara');
   assert.equal(s.props.forTarget('minion', b).assigned, undefined);
 });
 
-test('a person named by their sign-in login or their linked GitHub login is stored under their Citadel name (#582)', () => {
+test('a person named by their sign-in login or their linked GitHub login is stored under their Citadel name (#582)', async () => {
   const s = freshStore();
   const josh = s.createUser({ name: 'Josh', login: 'jkatz' });
   s.putCredential(josh.id, 'github', 'sealed', { login: 'KatzMeIfYouCan', id: 1, name: null });
   const a = ticket(s, 2);
-  s.props.set('minion', a, 2, { assigned: 'KatzMeIfYouCan', requestedBy: 'JKATZ' }, 'Taskmaster');
+  await s.props.set('minion', a, 2, { assigned: 'KatzMeIfYouCan', requestedBy: 'JKATZ' }, 'Taskmaster');
   assert.deepEqual(s.props.forTarget('minion', a), { requestedBy: 'Josh', assigned: 'Josh' });
   // Nobody's name or login: kept as written.
-  s.props.set('minion', a, 2, { assigned: 'Olive' }, 'Cara');
+  await s.props.set('minion', a, 2, { assigned: 'Olive' }, 'Cara');
   assert.equal(s.props.forTarget('minion', a).assigned, 'Olive');
 });
 
@@ -93,45 +93,45 @@ test('backfills stage from status, once', () => {
   assert.deepEqual(s.props.forTarget('minion', ids[1]), { stage: 'done' });
 });
 
-test('aliases, case and spacing resolve to the canonical value; unknowns get a hint', () => {
+test('aliases, case and spacing resolve to the canonical value; unknowns get a hint', async () => {
   const s = freshStore();
   const id = ticket(s, 1);
-  s.props.set('minion', id, 1, { Type: 'Artwork', stage: 'In Progress', area: ['Combat', 'ui', 'combat'], playerClass: 'sapper', build: '8' }, 'Cara');
+  await s.props.set('minion', id, 1, { Type: 'Artwork', stage: 'In Progress', area: ['Combat', 'ui', 'combat'], playerClass: 'sapper', build: '8' }, 'Cara');
   assert.deepEqual(s.props.forTarget('minion', id), { type: 'art', stage: 'in-progress', playerClass: ['Warrior'], area: ['dungeons', 'ui'], build: 8 });
-  assert.throws(() => s.props.set('minion', id, 1, { type: 'featur' }, 'Cara'), err(400, /did you mean `feature`/));
-  assert.throws(() => s.props.set('minion', id, 1, { areas: 'town' }, 'Cara'), err(400, /did you mean `area`/));
-  assert.throws(() => s.props.set('minion', id, 1, { type: ['bug', 'feature'] }, 'Cara'), err(400, /takes one value/));
+  await assert.rejects(() => s.props.set('minion', id, 1, { type: 'featur' }, 'Cara'), err(400, /did you mean `feature`/));
+  await assert.rejects(() => s.props.set('minion', id, 1, { areas: 'town' }, 'Cara'), err(400, /did you mean `area`/));
+  await assert.rejects(() => s.props.set('minion', id, 1, { type: ['bug', 'feature'] }, 'Cara'), err(400, /takes one value/));
   // Nothing from a refused call is written.
-  assert.throws(() => s.props.set('minion', id, 1, { stage: 'done', type: 'nope' }, 'Cara'));
+  await assert.rejects(() => s.props.set('minion', id, 1, { stage: 'done', type: 'nope' }, 'Cara'));
   assert.equal(s.props.forTarget('minion', id).stage, 'in-progress');
   // null clears.
-  s.props.set('minion', id, 1, { area: null }, 'Cara');
+  await s.props.set('minion', id, 1, { area: null }, 'Cara');
   assert.equal(s.props.forTarget('minion', id).area, undefined);
 });
 
-test("a scheme can't see or set another scheme's keys", () => {
+test("a scheme can't see or set another scheme's keys", async () => {
   const s = freshStore();
   const id = ticket(s, 2);
-  assert.throws(() => s.props.set('minion', id, 2, { area: 'town' }, 'Cara'), err(400, /no property `area`/));
+  await assert.rejects(() => s.props.set('minion', id, 2, { area: 'town' }, 'Cara'), err(400, /no property `area`/));
 });
 
-test('the old tag names are type aliases, and other asks people', () => {
+test('the old tag names are type aliases, and other asks people', async () => {
   const s = freshStore();
   const id = ticket(s, 2);
-  s.props.set('minion', id, 2, { type: 'process' }, 'x');
+  await s.props.set('minion', id, 2, { type: 'process' }, 'x');
   assert.equal(s.props.forTarget('minion', id).type, 'chore');
-  s.props.set('minion', id, 2, { type: 'idea' }, 'x');
+  await s.props.set('minion', id, 2, { type: 'idea' }, 'x');
   assert.equal(s.props.forTarget('minion', id).type, 'ideation');
-  const r = s.props.set('minion', id, 2, { type: 'other' }, 'x');
+  const r = await s.props.set('minion', id, 2, { type: 'other' }, 'x');
   assert.match(r.notes.join(), /ask people/);
 });
 
-test('build: the property and the column stay in step, in schemes that have the key', () => {
+test('build: the property and the column stay in step, in schemes that have the key', async () => {
   const s = freshStore();
   const id = ticket(s, 1);
-  s.props.set('minion', id, 1, { build: 8 }, 'x');
+  await s.props.set('minion', id, 1, { build: 8 }, 'x');
   assert.equal(s.getTicket(id)!.build, 8);
-  s.props.set('minion', id, 1, { build: null }, 'x');
+  await s.props.set('minion', id, 1, { build: null }, 'x');
   assert.equal(s.getTicket(id)!.build, null);
   s.props.setBuild(id, 9, 'x');
   assert.equal(s.props.forTarget('minion', id).build, 9);
@@ -182,10 +182,10 @@ test('titleWithoutBuild', () => {
   for (const t of ['Major Build #7', 'Build 7 Features', 'Move Build 7 Along', 'Rebuild 7']) assert.equal(titleWithoutBuild(t, 7), t);
 });
 
-test('stage starts, finishes on dismissal and comes back on reopening', () => {
+test('stage starts, finishes on dismissal and comes back on reopening', async () => {
   const s = freshStore();
   const a = ticket(s, 2);
-  s.props.set('minion', a, 2, { type: 'ideation' }, 'x');
+  await s.props.set('minion', a, 2, { type: 'ideation' }, 'x');
   s.props.startStage(a);
   assert.equal(s.props.forTarget('minion', a).stage, 'idea');
   s.updateTicket(a, { status: 'closed' });
@@ -194,7 +194,7 @@ test('stage starts, finishes on dismissal and comes back on reopening', () => {
   assert.equal(s.props.forTarget('minion', a).stage, 'in-progress');
 });
 
-test('who may register what', () => {
+test('who may register what', async () => {
   const s = freshStore();
   // Delve's Taskmaster adds a Delve value at once, unreviewed.
   const r = s.props.registerValues(1, 'area', [{ value: 'weather' }], tm(1));
@@ -215,7 +215,7 @@ test('who may register what', () => {
   assert.throws(() => s.props.registerValues(1, 'area', [{ value: 'sky' }], minion(1)), err(403, /ask the Taskmaster/));
   // A Taskmaster's new key waits for a person; a person's is live.
   assert.equal(s.props.registerKey(1, { key: 'enemy', description: 'x' }, tm(1)).status, 'proposed');
-  assert.throws(() => s.props.set('minion', ticket(s, 1), 1, { enemy: 'x' }, 'x'), err(400, /proposed/));
+  await assert.rejects(() => s.props.set('minion', ticket(s, 1), 1, { enemy: 'x' }, 'x'), err(400, /proposed/));
   assert.throws(() => s.props.review(1, { key: 'enemy', action: 'approve' }, tm(1)), err(403, /person/));
   s.props.review(1, { key: 'enemy', action: 'approve' }, cara);
   assert.equal(s.props.list(1).find((k) => k.key === 'enemy')!.status, 'active');
@@ -235,7 +235,7 @@ test('key names are unique across global and a scheme, and near-duplicates warn'
   assert.equal(s.props.registerKey(1, { key: 'areas', force: true }, cara).registered, true);
 });
 
-test('new values: near-duplicates warn, aliases may not collide, existing values gain aliases', () => {
+test('new values: near-duplicates warn, aliases may not collide, existing values gain aliases', async () => {
   const s = freshStore();
   const w = s.props.registerValues(2, 'type', [{ value: 'artistry' }], cara);
   assert.deepEqual(w.added, []);
@@ -246,48 +246,48 @@ test('new values: near-duplicates warn, aliases may not collide, existing values
   assert.deepEqual(s.props.registerValues(2, 'type', [{ value: 'music', aliases: ['audio'] }], cara).added, ['music']);
   assert.deepEqual(s.props.registerValues(2, 'type', [{ value: 'bug', aliases: ['crash'] }], cara).updated, ['bug']);
   const id = ticket(s, 2);
-  s.props.set('minion', id, 2, { type: 'crash' }, 'x');
+  await s.props.set('minion', id, 2, { type: 'crash' }, 'x');
   assert.equal(s.props.forTarget('minion', id).type, 'bug');
 });
 
-test('proposals, review, archive and merge', () => {
+test('proposals, review, archive and merge', async () => {
   const s = freshStore();
   s.db.prepare("INSERT INTO property_values (key_id, value, status, reviewed, created_by, created_at) SELECT id, 'weather', 'proposed', 0, 'x', 0 FROM property_keys WHERE key = 'area'").run();
   const id = ticket(s, 1);
-  assert.throws(() => s.props.set('minion', id, 1, { area: 'weather' }, 'x'), err(400, /proposed/));
+  await assert.rejects(() => s.props.set('minion', id, 1, { area: 'weather' }, 'x'), err(400, /proposed/));
   s.props.review(1, { key: 'area', value: 'weather', action: 'approve' }, tm(1));
-  s.props.set('minion', id, 1, { area: ['weather', 'town'] }, 'x');
+  await s.props.set('minion', id, 1, { area: ['weather', 'town'] }, 'x');
   // Merging moves what carried it over and keeps the old word as an alias.
   s.props.review(1, { key: 'area', value: 'weather', action: 'merge', into: 'dungeons' }, cara);
   assert.deepEqual(s.props.forTarget('minion', id).area, ['town', 'dungeons']);
-  s.props.set('minion', id, 1, { area: 'weather' }, 'x');
+  await s.props.set('minion', id, 1, { area: 'weather' }, 'x');
   assert.deepEqual(s.props.forTarget('minion', id).area, ['dungeons']);
   // Archived values stay where they are but can't be set again.
   s.props.review(1, { key: 'area', value: 'dungeons', action: 'archive' }, cara);
   assert.deepEqual(s.props.forTarget('minion', id).area, ['dungeons']);
-  assert.throws(() => s.props.set('minion', ticket(s, 1), 1, { area: 'dungeons' }, 'x'), err(400, /archived/));
+  await assert.rejects(() => s.props.set('minion', ticket(s, 1), 1, { area: 'dungeons' }, 'x'), err(400, /archived/));
   // A Taskmaster's new key waits too.
   assert.equal(s.props.registerKey(1, { key: 'foe', description: 'x' }, tm(1)).status, 'proposed');
 });
 
-test("an archived key can be restored, and an archived value under it too; it still can't be set while archived (#468 S05-5)", () => {
+test("an archived key can be restored, and an archived value under it too; it still can't be set while archived (#468 S05-5)", async () => {
   const s = freshStore();
   s.props.review(1, { key: 'area', value: 'town', action: 'archive' }, cara);
   s.props.review(1, { key: 'area', action: 'archive' }, cara);
   assert.equal(s.props.list(1).find((k) => k.key === 'area')!.status, 'archived');
-  assert.throws(() => s.props.set('minion', ticket(s, 1), 1, { area: 'dungeons' }, 'x'), err(400, /There is no property/));
+  await assert.rejects(() => s.props.set('minion', ticket(s, 1), 1, { area: 'dungeons' }, 'x'), err(400, /There is no property/));
   s.props.review(1, { key: 'area', value: 'town', action: 'restore' }, cara);
   s.props.review(1, { key: 'area', action: 'restore' }, cara);
   assert.equal(s.props.list(1).find((k) => k.key === 'area')!.status, 'active');
   const id = ticket(s, 1);
-  s.props.set('minion', id, 1, { area: 'town' }, 'x');
+  await s.props.set('minion', id, 1, { area: 'town' }, 'x');
   assert.deepEqual(s.props.forTarget('minion', id).area, ['town']);
 });
 
-test('properties go when what carries them goes', () => {
+test('properties go when what carries them goes', async () => {
   const s = freshStore();
   const id = ticket(s, 1);
-  s.props.set('minion', id, 1, { type: 'bug' }, 'x');
+  await s.props.set('minion', id, 1, { type: 'bug' }, 'x');
   s.deleteTicket(id);
   assert.equal(s.db.prepare("SELECT count(*) AS n FROM properties WHERE target_type = 'minion' AND target_id = ?").get(id)!.n, 0);
 });
@@ -358,13 +358,13 @@ test('approving a proposed key approves every value under it, and a setup plan c
   assert.equal(s.props.registerKey(1, { key: 'region', description: 'x' }, planned).status, 'proposed');
 });
 
-test("list groups (#253): moving to schema 21 types every minion and promotes Delve's balance work, once", () => {
+test("list groups (#253): moving to schema 21 types every minion and promotes Delve's balance work, once", async () => {
   const path = join(root, `${Math.random()}.db`);
   let s = new Store(path);
   const delve = s.createProject('Delve', null).id;
   const citadel = s.createProject('Citadel', null).id;
   const [untyped, typed] = [ticket(s, citadel, 'closed'), ticket(s, citadel)];
-  s.props.set('minion', typed, citadel, { type: 'bug' }, 'Cara');
+  await s.props.set('minion', typed, citadel, { type: 'bug' }, 'Cara');
   s.setSetting('schema_version', 20);
   s.db.close();
   s = new Store(path);

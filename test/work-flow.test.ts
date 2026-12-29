@@ -224,7 +224,7 @@ test('a minion closed with its word reads as that, not as a loss; one closed wit
   const flow = new WorkFlow(store, { dir: join(root, 'k3'), read: readApart, db, waitMs: 60_000 });
   const ends = async () => Object.fromEntries((await flow.view(p.id, FROM, TO)).minions.map((m) => [m.id, [m.end, m.why]]));
   assert.deepEqual(await ends(), { [a.id]: ['why', 'done'], [b.id]: ['why', 'replaced'], [c.id]: ['why', 'dropped'], [d.id]: ['nothing', null] });
-  assert.throws(() => store.props.set('minion', d.id, p.id, { closedAs: 'lost' }, 'Cara'), /lost/);
+  await assert.rejects(() => store.props.set('minion', d.id, p.id, { closedAs: 'lost' }, 'Cara'), /lost/);
   // Set by a person afterwards, and taken back.
   store.props.set('minion', d.id, p.id, { closedAs: 'dropped' }, 'Cara');
   store.props.set('minion', a.id, p.id, { closedAs: null }, 'Cara');

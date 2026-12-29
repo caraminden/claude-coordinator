@@ -1487,7 +1487,7 @@ if (!BOOT_CHECK) {
   runner.onClose = (ticketId) => {
     const stopped = stopPreview(ticketId);
     minionJobs.stop(ticketId);
-    cancelRequestsOf(app, ticketId); // no expiry: a dismissed minion's open requests end, each app told (#2459)
+    void cancelRequestsOf(app, ticketId).catch((err) => console.error("Ending a dismissed minion's app requests failed:", err)); // no expiry: a dismissed minion's open requests end, each app told (#2459)
     void outbox.poke({ type: 'closed', ticket: ticketId });
     // Asked afresh (#321): a minion that merged its PR and dismissed itself may have read "not merged" a moment ago.
     waiters.prs.forget?.();

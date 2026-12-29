@@ -46,10 +46,10 @@ const STAYS_ON_THREAD: Record<string, string> = {
   // The usage ledger batches counts in memory and sends them as usage.addCounts on a timer (#1306, #1877).
   'usage.prune': "the ledger's own timer",
   dropAudit: 'inside sweepTurnAudit and deleteTurnAudit',
+  'props.put': 'inside props.write and props.joinEffort',
   'props.insertValue': 'inside props.registerValues and props.review',
   'props.putStage': 'inside props.statusChanged',
   'props.statusChanged': 'inside updateTicket',
-  'props.startStage': "called by newMinion (src/new-minion.ts), which runs it with the ticket's other writes",
   // Not moved yet: rare, or they write only now and then and would wait for the queue on every call as a VALUE_WRITE.
   ...Object.fromEntries(
     [
@@ -64,8 +64,6 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'schedules.followTemplates',
       'schedules.unpinRuns',
       'reviews.ensureAgents',
-      'reviews.recordRun',
-      'reviews.recordVerdict',
       'reviews.removeVerdict',
       'reviews.recordRefutes',
       'reviews.removeLesson',
@@ -147,7 +145,7 @@ test("every Store method that writes is sent to the worker or listed as staying 
   for (const [k, v] of Object.entries(store)) {
     if (v && typeof v === 'object' && v !== store.db && !(v instanceof Map) && !(v instanceof Set) && Object.getPrototypeOf(v) !== Object.prototype) scan(v, `${k}.`);
   }
-  assert.ok(writers.includes('touch') && writers.includes('props.set'), "the scan finds writes, its own and its parts'");
+  assert.ok(writers.includes('touch') && writers.includes('props.write'), "the scan finds writes, its own and its parts'");
   const missed = writers.filter((m) => !listed.has(m) && !(m in STAYS_ON_THREAD));
   assert.deepEqual(missed, [], `these write but are in neither WRITES nor VALUE_WRITES (src/db-writer.ts): ${missed.join(', ')}. A void write goes in WRITES, one whose result its callers use in VALUE_WRITES.`);
   const stale = Object.keys(STAYS_ON_THREAD).filter((m) => !writers.includes(m) || listed.has(m));

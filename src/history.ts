@@ -166,8 +166,11 @@ export function mergedPage(store: Store, parts: Part[], opts: { before?: number;
   });
   const behind = pages.filter((p) => p.more).map((p) => p.from);
   let start = behind.length ? Math.max(...behind) : 0;
-  // The newest page reaches back to a card still waiting in any session, as historyPage does.
-  const open = opts.before == null ? parts.map((p) => store.openCardEventId(p.id, MAX_PAGE_EVENTS)).filter((id) => id != null) : [];
+  // Mine's newest page reaches back to a waiting card, as historyPage does. Everyone's is only its recent part (Cara,
+  // 2026-12-29: "we should only load the relevant part of the chat"): a card's link loads back to it.
+  const everyone = parts.length > 1 && !parts.some((p) => p.mine);
+  const whole = parts.filter((p) => !p.mine).map((p) => p.id);
+  const open = opts.before == null && !everyone ? parts.map((p) => store.openCardEventId(p.id, MAX_PAGE_EVENTS, whole)).filter((id) => id != null) : [];
   start = Math.min(start, ...open, opts.from ?? start);
   const events = parts
     .flatMap((p, i) => {

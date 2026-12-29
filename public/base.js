@@ -345,7 +345,8 @@ export function keptChat(hash) {
   try {
     const kept = JSON.parse(/** @type {string} */ (localStorage.getItem(KEPT))); // JSON.parse(null) is null, as before
     // The app's start opens Home for someone in two or more schemes (#1140), so a kept chat only reopens at its own address then.
-    if (kept?.me && kept.answers && (hash === kept.hash || ((hash === '' || hash === '#/') && !homeFirst()))) return kept;
+    // One kept on Everyone, before #3108, has no Mine to open on.
+    if (kept?.me && kept.answers && !Object.keys(kept.answers).some((path) => path.includes('view=everyone')) && (hash === kept.hash || ((hash === '' || hash === '#/') && !homeFirst()))) return kept;
   } catch {}
   return null;
 }

@@ -391,7 +391,7 @@ function keepOpenChatSoon() {
 /** Keep the open chat on the device for the next launch (base.js keepChat): the newest of its history and what opening it asked for. */
 function keepOpenChat() {
   const v = view;
-  if (v?.kind !== 'project' || !v.id || keptOpen || chatHoled() || !/^#\/p\/\d+(\/t\/\d+)?$/.test(location.hash)) return;
+  if (v?.kind !== 'project' || !v.id || v.merged?.mode === 'everyone' || keptOpen || chatHoled() || !/^#\/p\/\d+(\/t\/\d+)?$/.test(location.hash)) return;
   const src = v.merged?.src ?? v.id;
   const page = eventCache.get(src);
   if (!page) return;
@@ -1499,6 +1499,7 @@ export async function logout() {
 
 /** @type {ReturnType<typeof jumpParts>} */ let pendingJump = null; // { hash, target }: a jump for the chat route() is opening
 
+export const jumpWaits = () => !!pendingJump;
 /** The jump waiting for the chat now open at its address, once (mountChat). */
 export function takeJump() {
   const jump = pendingJump;

@@ -40,11 +40,14 @@ export const cardQueries = {
     return this.openCardsOf(ticketId)[0]?.created_at ?? null;
   },
 
-  /** The event id of the oldest of a minion's open cards (openCards) with at most `within` events after it, or null. */
-  openCardEventId(this: Store, ticketId: number, within: number): number | null {
+  /**
+   * The event id of the oldest of a minion's open cards (openCards) with at most `within` events after it, or null. A merged
+   * chat also counts its other `whole` sessions': a card in a quiet one had 11,000 of theirs after it (#3108).
+   */
+  openCardEventId(this: Store, ticketId: number, within: number, whole: number[] = []): number | null {
     const id = this.openCardsWhere('e.ticket_id = ?', ticketId)[0]?.id;
     if (id == null) return null;
-    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM events WHERE ticket_id = ? AND id > ?').get(ticketId, id) as { n: number };
+    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM events WHERE ticket_id IN (SELECT value FROM json_each(?)) AND id > ?').get(JSON.stringify([...new Set([ticketId, ...whole])]), id) as { n: number };
     return n <= within ? id : null;
   },
 

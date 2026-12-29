@@ -304,7 +304,7 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
   // The minion came with the scheme's list; its history is drawn from the cache when it's there (#527).
   const ticket = !chatId ? null : chatId === coordinator.id ? coordinator : (tickets.find((/** @type {Ticket} */ t) => t.id === chatId) ?? (await api(`api/tickets/${chatId}`)).ticket);
   // Your Taskmaster in a scheme with several (#919) opens as Mine or Everyone, merged across them (#920).
-  const merged = chatId === coordinator.id ? mergedView(projectId, chatId, taskmasters, tmViewMode()) : null;
+  const merged = chatId === coordinator.id ? mergedView(projectId, chatId, taskmasters, tmViewMode(chatId)) : null;
   const src = merged?.src ?? chatId;
   const head = await early;
   const guessed = chatId && chatId === head?.id && !merged;
@@ -601,7 +601,7 @@ async function switchChat(main, seq) {
   // cached history when there is one, and fetch behind it (#527). Only a history not yet downloaded waits.
   const ticket = chatId === openView().coordinator.id ? openView().coordinator : openView().tickets.get(chatId);
   if (!ticket) return false; // a dismissed one the page hasn't read: the full load fetches it
-  const merged = chatId === openView().coordinator.id ? mergedView(openView().projectId, chatId, openView().taskmasters, tmViewMode()) : null;
+  const merged = chatId === openView().coordinator.id ? mergedView(openView().projectId, chatId, openView().taskmasters, tmViewMode(chatId)) : null;
   const cached = cachedEvents(merged?.src ?? chatId);
   const page = cached ?? (await loadEvents(merged?.src ?? chatId));
   if (seq !== routeSeq) return true; // overtaken by another click while loading

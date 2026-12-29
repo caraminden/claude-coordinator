@@ -4,10 +4,10 @@
 /** @typedef {NonNullable<View['merged']>} Merged */
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
 import { account, api, baseName, fileHref, sharedHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
-import { mergedView, TM_VIEW } from './mine.js';
+import { inMerged, mergedView } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { toast } from './ui/status.js';
-import { cachedEvents, catchUpEvents, chatScroller, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, takeJump, threadRefs, usage } from './core.js';
+import { cachedEvents, catchUpEvents, chatScroller, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
 import { TRACKING } from './heldmsg.js';
@@ -35,13 +35,28 @@ import { requestCard } from './requestcard.js';
 import { markHeld, refreshBranch, renderTicketHead, unpark } from './thread-head.js';
 import { openLine, startNowLine } from './worker-line.js';
 
-// Mine or Everyone (#920): how this device opens your Taskmaster in a scheme with several.
-export function tmViewMode() {
-  try {
-    return localStorage.getItem(TM_VIEW) === 'everyone' ? 'everyone' : 'mine';
-  } catch {
-    return 'mine';
-  }
+// A Needs-you row for another person's Taskmaster opens yours on Everyone, once.
+let everyoneNext = false;
+
+/**
+ * Mine or Everyone (#920) for the Taskmaster's chat being opened: Mine, and Everyone only once someone clicks it (Cara,
+ * 2026-12-29: "We probably dont even need to load "Everyone" until you click on it"). A link followed inside the chat
+ * keeps the one you're on.
+ * @param {number} chatId
+ */
+export function tmViewMode(chatId) {
+  const asked = everyoneNext;
+  everyoneNext = false;
+  if (asked) return 'everyone';
+  return (jumpWaits() && view?.id === chatId && view.merged?.mode) || 'mine';
+}
+
+/** The click on a Needs-you row whose card only Everyone shows (#1400). @param {MouseEvent} e */
+export function openOnEveryone(e) {
+  if (e.button || e.ctrlKey || e.metaKey || e.shiftKey) return; // another tab's
+  // The chat you're in, at the same address: no page opens, so it switches here.
+  if (/** @type {HTMLAnchorElement} */ (e.currentTarget).hash === location.hash && view?.merged) return void (view.merged.mode !== 'everyone' && setTmView('everyone'));
+  everyoneNext = true;
 }
 
 /** Mine and Everyone, in your Taskmaster's title row: the pick shows at once and the history follows. */
@@ -65,14 +80,18 @@ export function tmBanner() {
 async function setTmView(mode) {
   const v = openView();
   const before = /** @type {Merged} */ (v.merged).mode;
-  try {
-    localStorage.setItem(TM_VIEW, mode);
-  } catch {}
   v.merged = mergedView(v.projectId, v.id, v.taskmasters, mode);
   renderTicketHead();
   const { src } = /** @type {Merged} */ (v.merged);
   try {
-    const page = cachedEvents(src) ?? (await loadEvents(src));
+    const cached = cachedEvents(src);
+    // The chat dims under route()'s spinner until its history is in.
+    if (!cached) document.getElementById('app')?.classList.add('nav-dim');
+    const page =
+      cached ??
+      (await loadEvents(src).finally(() => {
+        if (!document.body.classList.contains('navigating')) document.getElementById('app')?.classList.remove('nav-dim');
+      }));
     if (view !== v || /** @type {Merged} */ (v.merged).src !== src) return; // another view, or another flip, overtook this one
     v.page = page;
     renderHistory();
@@ -80,9 +99,6 @@ async function setTmView(mode) {
     await catchUpEvents().catch(() => {}); // tried again by itself (resync.js)
   } catch {
     if (view !== v || /** @type {Merged} */ (v.merged).src !== src) return;
-    try {
-      localStorage.setItem(TM_VIEW, before);
-    } catch {}
     v.merged = mergedView(v.projectId, v.id, v.taskmasters, before);
     renderTicketHead();
     toast(`Couldn't load ${mode === 'everyone' ? 'Everyone' : 'Mine'}. Try again in a moment.`, { tone: 'warn' });
@@ -288,6 +304,7 @@ export async function jumpToEvent(target) {
   const id = target === 'latest' ? openView().latestReply : Number(target);
   if (!id) return false;
   const find = () => /** @type {HTMLElement | null} */ (document.querySelector(`#log [data-eid="${id}"]`));
+  if (!find() && openView().merged?.mode === 'mine' && (await onlyInEveryone(id))) await setTmView('everyone');
   if (!find() && openView().page?.more && id < openView().page.events[0].id) await showEarlier(null, id);
   const found = find();
   if (!found) return false;
@@ -300,6 +317,13 @@ export async function jumpToEvent(target) {
   void el.offsetWidth; // restart the flash on a second jump to the same thing
   el.classList.add('jumped');
   return true;
+}
+
+/** Whether event `id` is one of another Taskmaster's that Mine leaves out: a link to it opens Everyone. @param {number} id */
+async function onlyInEveryone(id) {
+  const { merged, taskmasters } = openView();
+  const event = await Promise.any((taskmasters ?? []).map((t) => api(`api/tickets/${t.id}/events/${id}`))).catch(() => null); // each chat answers only for its own
+  return !!event && !inMerged(merged, event);
 }
 
 /** Load the page before what's shown (or back to event `from`) and redraw, keeping your place. */

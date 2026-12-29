@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Auth } from '../src/auth.ts';
 import { Store } from '../src/db.ts';
-import { mergedPage, mergedAfter } from '../src/history.ts';
+import { mergedPage, mergedAfter, PAGE_EVENTS } from '../src/history.ts';
 import { inMerged, inMine, mergedView } from '../public/mine.js';
 import { bootServer, PASSWORD, SECRET } from './helpers.ts';
 import { json } from './typed.ts';
@@ -103,6 +103,27 @@ test('the newest page reaches back to a card still waiting in any session', () =
   const parts = [{ id: cara.id }, { id: ovl.id, mine: true }];
   assert.ok(ids(mergedPage(store, parts, { limit: 20 })).includes(card));
   assert.ok(!ids(mergedPage(store, parts, { limit: 20, before: card + 40 })).includes(card), 'only the newest page reaches back');
+});
+
+test("Everyone opens on its recent part, however old a waiting card is, and the card's link still loads back to it (#3108)", () => {
+  const { store, cara, alex, ovl } = setup('old-card');
+  const card = store.addEvent(alex.id, 'question', { id: 'q1', questions: [{ question: 'x?', options: [] }] }).id;
+  for (let i = 0; i < 30; i++) turn(store, cara.id, 50);
+  const parts = [{ id: cara.id }, { id: alex.id }, { id: ovl.id }];
+  const page = mergedPage(store, parts, {});
+  assert.ok(page.events.length <= PAGE_EVENTS, `${page.events.length} events loaded`);
+  assert.ok(page.more, 'the rest is behind Load earlier');
+  assert.equal(ids(mergedPage(store, parts, { before: page.events[0].id, from: card }))[0], card);
+});
+
+test("Mine reaches back to a card only while the whole page stays short, the other session's events counted", () => {
+  const { store, cara, ovl } = setup('far-card');
+  const card = store.addEvent(ovl.id, 'question', { id: 'q1', everyone: true, questions: [{ question: 'x?', options: [] }] }).id;
+  const parts = [{ id: cara.id }, { id: ovl.id, mine: true }];
+  for (let i = 0; i < 15; i++) turn(store, cara.id, 50);
+  assert.equal(ids(mergedPage(store, parts, {}))[0], card, '795 events after it');
+  for (let i = 0; i < 5; i++) turn(store, cara.id, 50);
+  assert.ok(mergedPage(store, parts, {}).events.length <= PAGE_EVENTS + 1, '1,060 after it');
 });
 
 test('the front end merges only when the scheme has split: Mine takes your chat and the Overlord, Everyone takes all, each named', () => {

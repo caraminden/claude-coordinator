@@ -5,8 +5,10 @@
 /** One session in a merged chat: yours, or another's (with its label, and whether it is the Overlord's). @typedef {{ id: number, mine: boolean, overlord?: boolean, label?: string }} MergedPart */
 /** A merged Taskmaster chat's description. @typedef {{ mode: 'mine' | 'everyone', src: string, parts: MergedPart[], states: Map<number, Partial<import('./types.js').View>>, last: number }} Merged */
 
-/** Where this device keeps Mine or Everyone (#920): thread.js's switch, and a Needs-you row whose card only Everyone shows (#1400). */
-export const TM_VIEW = 'cc-tm-view';
+// Mine or Everyone was kept on the device until #3108; a Taskmaster's chat opens on Mine now (thread.js tmViewMode).
+try {
+  globalThis.localStorage?.removeItem('cc-tm-view');
+} catch {}
 
 /**
  * Whether an Overlord event (a row with its JSON `data`) shows in Mine.

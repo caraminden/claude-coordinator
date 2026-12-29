@@ -291,13 +291,13 @@ const shipTarget = async (cwd: string, args: string[]) => (args[0] === '--into' 
  * How a killed ship went, when the branch it ships to has its work all the same (#3096), else null. By the branch's own ref,
  * never HEAD: a rebase cut off part way leaves HEAD on main itself. A branch that went on since is asked by the commit handed off.
  */
-export async function shippedAnyway(app: App, ticketId: number, h: Handoff & { args: string[] }, how: (commit: string) => Promise<LandResult['kind']>): Promise<LandResult | null> {
+export async function shippedAnyway(app: App, ticketId: number, h: Handoff & { args: string[] }, how: (commit: string) => Promise<Pick<LandResult, 'kind' | 'running'>>): Promise<LandResult | null> {
   const t = app.store.getTicket(ticketId);
   if (!t?.cwd || !t.branch) return null;
   const target = await shipTarget(t.cwd, h.args);
   const at = (await within(t.cwd, target, `refs/heads/${t.branch}`)) ?? (h.head ? await within(t.cwd, target, h.head) : null);
   const [commit, short, subject] = (at && (await gitOut(['log', '-1', '--format=%H%n%h%n%s', at], t.cwd)))?.split('\n') ?? [];
-  return commit ? { kind: h.args[0] === '--into' ? 'landed' : await how(commit), commit: short, subject } : null;
+  return commit ? { ...(h.args[0] === '--into' ? { kind: 'landed' as const } : await how(commit)), commit: short, subject } : null;
 }
 
 /** A ship card's prepared hand-off: hand_off_land's arguments but the go, and the commit they were tested and reviewed at. */

@@ -962,6 +962,16 @@ export class LiveWaiters {
   }
 
   /**
+   * Where a commit already on main stands (#3096). Another scheme's goes live by its own deploy, which this server doesn't see.
+   * A server just restarted onto it runs it before its restart is confirmed (`proven`), up to 15 min.
+   */
+  async shipState(ticket: number, commit: string): Promise<{ kind: 'live' | 'restart' | 'landed'; running?: true }> {
+    if (await this.elsewhere(ticket)) return { kind: 'landed' };
+    if (await this.isLive(ticket, commit)) return { kind: 'live' };
+    return { kind: 'restart', ...(this.head && (await within(this.repo, this.head, commit)) ? { running: true as const } : {}) };
+  }
+
+  /**
    * Is this waiter's deploy live (in a scheme this server doesn't run: its commit merged)? A commit
    * in a merged PR counts by the PR's merge commit, which a squash or rebase merge needs.
    */

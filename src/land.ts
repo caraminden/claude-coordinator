@@ -465,6 +465,8 @@ export interface LandResult {
   error?: string;
   /** With failed: the smoke check refused it before it got in line (#1012), so it never held the line or waited on CI. */
   smoke?: boolean;
+  /** With restart, of a killed ship: the server runs the commit already, its restart not yet confirmed (LiveWaiters.proven). */
+  running?: true;
   /** With no-ci: its runners took the jobs but ran no step (the kit's "runners starved", #2350), so the wait is for a job to finish there. */
   starved?: boolean;
 }
@@ -1011,7 +1013,9 @@ export class LandHandoffs {
       r.kind === 'live'
         ? 'Live now.'
         : cut && r.kind === 'restart'
-          ? 'Not live until a deploy takes it: its ship script was cut off.'
+          ? r.running
+            ? "Waiting for the restart's own check: the server runs it already."
+            : 'Not live until a deploy takes it: its ship script was cut off.'
           : held
             ? `Waiting for the restart, held while the box is starved (${held[1]}): ${held[2]} at the latest.`
             : r.kind === 'restart'
@@ -1075,21 +1079,27 @@ export class LandHandoffs {
         store.updateTicket(id, { state: null, note: null });
         runner.broadcastTicket(id);
       }
-      const now = r.kind === 'live' ? 'live now' : r.kind === 'restart' ? 'not live yet' : into ? `merged into ${into}, not live until the build ships` : 'on main';
+      const now = r.kind === 'live' ? 'live now' : r.kind === 'restart' ? (r.running ? "running now, its restart's own check still to pass" : 'not live yet') : into ? `merged into ${into}, not live until the build ships` : 'on main';
       const left =
-        r.kind === 'restart'
-          ? 'that a deploy of it is queued or running. If none is, the next ship either deploys it or takes it back off main, so look at `git log main` after that one: only if it is gone does it need shipping again'
-          : into
-            ? `that ${into} holds what you expect`
-            : 'what comes after main moves: the push to GitHub, and a deploy if the scheme has one';
+        r.running || r.kind === 'live'
+          ? 'that it works where it runs, and that main reached GitHub (the next deploy pushes it if not)'
+          : r.kind === 'restart'
+            ? 'that a deploy of it is queued or running. If none is, the next ship either deploys it or takes it back off main, so look at `git log main` after that one: only if it is gone does it need shipping again'
+            : into
+              ? `that ${into} holds what you expect`
+              : "that main reached GitHub and any deploy of it went out. If GitHub lacks it, don't push main yourself: hand_off_land once more merges nothing new and only pushes";
+      // Owed its wake at live like any other (#942); false when it went live meanwhile.
+      const queued = r.kind === 'restart' && h.stayOpen && h.waitingOn ? await once('waiter', () => this.d.wakeWhenLive?.(id, r.commit ?? null, `Your handed-off land is live now (${what}). You handed it off waiting on: ${h.waitingOn}. Run your after-land steps now.`)) : false;
       const then = h.stayOpen
         ? h.waitingOn
-          ? `You handed it off waiting on: ${h.waitingOn}. Those after-ship steps are still owed, once it is live.`
+          ? `You handed it off waiting on: ${h.waitingOn}. ${queued ? 'You are woken for those after-ship steps once it is live.' : 'Those after-ship steps are still owed.'}`
           : 'Then carry on with your next piece.'
         : r.kind === 'restart'
           ? 'You stay in pending-deploy unless you set another state, and are dismissed once it is live.'
           : 'close_self once nothing is left.';
-      await once('told-cut', () => runner.send(id, from, `Your handed-off land went through (${what}, ${now}), but its script was cut off before it could say so. The commits are there, so there is nothing to ship again. Left to check: ${left}. ${then}\n\n${tail()}`));
+      await once('told-cut', () => runner.send(id, from, `Your handed-off land went through (${what}, ${now}), but its script was cut off before it could say so. The commits are there, so nothing needs building or fixing for it. Left to check: ${left}. ${then}\n\n${tail()}`));
+      // Confirmed live before the state above was set: no live report will come for it.
+      if (r.kind === 'restart' && !h.stayOpen && (await this.d.liveAlready(id))) runner.deployLive(id);
       return;
     }
     // Someone wrote while it was in line (a person, a relay): the minion answers them before it goes. One with waiting_on

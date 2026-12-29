@@ -491,7 +491,7 @@ test('a ship cut off after main moved is told it is on main, never that it did n
   const g = rebasedShip('cut-on-main');
   git(g.cwd, 'branch', '-f', 'main', 'ticket/1-x'); // main moved; the cut came before land.sh's "main is now at" line
   const s = setup('cut-on-main', { requeue: (id, h, out) => requeueShip(g.app, id, h, out) });
-  s.deps.shippedAnyway = (id, h) => shippedAnyway(g.app, id, h, async () => 'live');
+  s.deps.shippedAnyway = (id, h) => shippedAnyway(g.app, id, h, async () => ({ kind: 'live' }));
   await ended(s, BOX['cut off by a restart'], { head: g.head });
   assert.equal(s.sent.length, 1);
   assert.match(s.sent[0], new RegExp(`^Your handed-off land went through \\(${g.tip} "#7: mine", live now\\)`));
@@ -510,7 +510,7 @@ test('a ship cut off before main moved is put back in line, or told it did not g
       return null;
     },
   });
-  s.deps.shippedAnyway = (id, h) => shippedAnyway(g.app, id, h, async () => 'live');
+  s.deps.shippedAnyway = (id, h) => shippedAnyway(g.app, id, h, async () => ({ kind: 'live' }));
   await ended(s, BOX['cut off by a restart'], { head: g.head });
   assert.equal(asked, 1);
   assert.deepEqual(s.sent, []);
@@ -537,13 +537,30 @@ test('a cut-off ship on main but not live waits in pending-deploy and hears what
   const stay = setup('cut-stay');
   stay.deps.shippedAnyway = async () => ({ kind: 'restart', ...at });
   await ended(stay, BOX['cut off by a restart'], { stayOpen: true, waitingOn: 'Cara testing' });
-  assert.match(stay.sent[0], /waiting on: Cara testing/);
+  assert.match(stay.sent[0], /waiting on: Cara testing\. You are woken for those/);
   assert.equal(stay.ticket.state, null);
+  assert.equal(stay.waits.length, 1, 'woken again at live for its after-ship steps (#942)');
+  assert.match(stay.waits[0].text, /live now \(abc1234 .*waiting on: Cara testing/);
+
+  // The first report after a boot: the server runs it, the restart not yet confirmed.
+  const boot = setup('cut-boot', { liveAlready: true });
+  boot.deps.shippedAnyway = async () => ({ kind: 'restart', running: true, ...at });
+  await ended(boot, BOX['cut off by a restart']);
+  assert.match(boot.sent[0], /running now/);
+  assert.doesNotMatch(boot.sent[0], /not live yet|takes it back off main/);
+  assert.match(boot.notes[0], / Waiting for the restart's own check/);
+  assert.equal(boot.did.at(-1), 'deployLive', 'confirmed while it was reported: no live report comes');
+
+  // Another scheme's land.sh, cut before its push: handing it off again is what pushes main.
+  const other = setup('cut-other');
+  other.deps.shippedAnyway = async () => ({ kind: 'landed', ...at });
+  await ended(other, BOX['cut off by a restart']);
+  assert.match(other.sent[0], /on main\).*If GitHub lacks it.*only pushes/s);
 });
 
 test('shippedAnyway asks git about the branch, not a half-done rebase, and about the commit handed off when the branch went on (#3096)', async () => {
   const g = rebasedShip('cut-git');
-  const ask = (args: string[] = []) => shippedAnyway(g.app, 1, { ...H, args, head: g.head }, async () => 'restart');
+  const ask = (args: string[] = []) => shippedAnyway(g.app, 1, { ...H, args, head: g.head }, async () => ({ kind: 'restart' }));
   assert.equal(await ask(), null, 'rebased, main not moved');
   git(g.cwd, 'checkout', '-q', '--detach', 'main');
   assert.equal(await ask(), null, 'a rebase cut off with the worktree on main itself');

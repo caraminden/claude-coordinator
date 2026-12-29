@@ -70,6 +70,16 @@ test('a commit that is already live is not stored', async () => {
   assert.equal(w.list().length, 0);
 });
 
+test('shipState: live once confirmed, running until then, waiting when no server runs it (#3096)', async () => {
+  const before = commit();
+  const w = waiters(commit());
+  const id = minion();
+  assert.deepEqual(await w.shipState(id, w.head!), { kind: 'live' });
+  w.proven = null; // just restarted: deploy.sh has not tagged it yet
+  assert.deepEqual(await w.shipState(id, before), { kind: 'restart', running: true });
+  assert.deepEqual(await w.shipState(id, commit()), { kind: 'restart' });
+});
+
 test('a commit the live checkout has not fetched yet keeps waiting', async () => {
   const w = waiters(commit());
   sent.length = 0;
@@ -161,6 +171,7 @@ test('in a scheme whose code this server does not run, a commit waiter wakes onc
   store.updateTicket(t.id, { status: 'idle' });
   const w = waiters(commit());
   assert.equal(await w.elsewhere(t.id), other, 'so the route refuses a wait with no commit');
+  assert.equal((await w.shipState(t.id, 'HEAD')).kind, 'landed', 'on its main is all this server can say (#3096)');
   sent.length = 0;
   assert.equal(await w.add(t.id, work, 'play the new level'), true);
   assert.equal(await w.check(), 0, 'not merged yet');

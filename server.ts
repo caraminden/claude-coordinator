@@ -2441,8 +2441,7 @@ const landHandoffs = new LandHandoffs({
   runner,
   from: APP_NAME,
   requeue: (id, h, output) => requeueShip(app, id, h, output), // app is set by the time a land ends
-  // Another scheme's is live by its own deploy, which this server doesn't see: on its main is all it can say.
-  shippedAnyway: (id, h) => shippedAnyway(app, id, h, async (commit) => ((await waiters.elsewhere(id)) ? 'landed' : (await waiters.isLive(id, commit)) ? 'live' : 'restart')),
+  shippedAnyway: (id, h) => shippedAnyway(app, id, h, (commit) => waiters.shipState(id, commit)),
   flakes: (id, output) => {
     const t = store.getTicket(id);
     if (t) recordFlakes(t.project_id, id, /main is now at ([0-9a-f]{7,40})/.exec(unquoted(output))?.[1] ?? null, output);

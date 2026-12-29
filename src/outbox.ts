@@ -161,7 +161,10 @@ export class Outbox {
 
   /** Drop a waiting or held row; false if it was already sending, sent or gone. */
   cancel(id: number, reason = 'cancelled'): boolean {
+    const r = this.store.getDelivery(id);
     const ok = this.store.updateDelivery(id, { state: 'dropped', reason }, ['waiting', 'held'], this.now());
+    // Refused at its turn's start and waiting to be sent again, its first copy waits in the runner for the next turn (#3092).
+    if (ok && r!.event_id != null && r!.to_kind === 'minion') this.runner.unqueue(r!.to_id, r!.event_id, this.opts.author);
     if (ok) void this.poke({ type: 'cancelled' });
     return ok;
   }

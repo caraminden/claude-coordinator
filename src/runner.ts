@@ -2137,7 +2137,6 @@ export class Runner {
     if (replied) this.queue.put(ticketId, { author: 'System', text: repliedPrompt(replied, author), images: [], go: true });
     // The message goes into the queue (or steer file) first, then its chat line (#1378): a crash between the two leaves a
     // message the next turn reads, never a line in the chat that no turn gets. Its id is the line's, handed out now.
-    // The chat shows it masked; the turn still gets it as typed, for a key someone hands over on purpose.
     const id = this.store.reserveEventId();
     const line = (more: object = {}) =>
       this.emit(
@@ -2145,7 +2144,7 @@ export class Runner {
         'user_message',
         {
           author,
-          text: hideTokens(text),
+          text: hideTokens(text), // the turn still gets it as typed, for a key someone hands over on purpose
           ...(images.length ? { images: images.map((i) => i.name) } : {}),
           ...(files.length ? { files: files.map(({ name, size, type }) => ({ name, size, type })) } : {}),
           ...extra,
@@ -2172,6 +2171,7 @@ export class Runner {
     if (refused) {
       this.queue.keepRefused(ticketId, msg);
       const event = line();
+      this.heard(ticketId, ticket, msg);
       this.emit(ticketId, 'note', { text: refused });
       this.broadcastTicket(ticketId);
       return { event };
@@ -2824,7 +2824,7 @@ export class Runner {
     const waiting = this.waiting(id);
     const person = this.turnPerson(ticket, project, waiting, !!via);
     if (person === null) return 'no one to run it for';
-    if (waiting.msgs.some((m) => m.images?.length || m.files?.length)) return "its message carries pictures or files, which a cloud session can't see";
+    if ([...waiting.msgs, ...this.queue.refused(id)].some((m) => m.images?.length || m.files?.length)) return "its message carries pictures or files, which a cloud session can't see";
     return (this.turnAtHome(ticket, project, person) ?? this.pools?.notHere(id, person))?.why ?? { ticket, project, person, type: typeof type === 'string' ? type : null };
   }
 

@@ -297,6 +297,23 @@ test('a handed wake the runner still holds (a usage-limit wait) is never sent tw
   assert.match(last.sent[1].text, new RegExp(`\\(delivery #${row.id}\\)$`));
 });
 
+test('a wake its runner refused and that is then cancelled is taken back there too, so no later turn reads it (#3092)', async () => {
+  const id = minion();
+  const now = { t: T0 };
+  const r = fakeRunner();
+  const a = server(r, now);
+  await a.outbox.boot();
+  a.wakes.add(id, T0 + HOUR, 'check the deploy', `minion:${id}`);
+  now.t += HOUR;
+  await a.outbox.poke({ type: 'tick' });
+  now.t += HOUR;
+  await a.outbox.poke({ type: 'tick' }); // the runner no longer holds it: refused at its turn's start
+  assert.equal(rows(id)[0].state, 'waiting');
+  r.holding.add(r.sent[0].event);
+  assert.equal(a.outbox.cancel(rows(id)[0].id), true);
+  assert.equal(r.holding.size, 0);
+});
+
 test('a send that throws retries only its own row; the others in the batch stay handed', async () => {
   const id = minion();
   const now = { t: T0 };

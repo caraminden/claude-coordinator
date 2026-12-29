@@ -175,6 +175,8 @@ export async function writeTurnFolder(d: TurnFolderDeps, i: TurnFolderInput) {
     d.promptHolds().save(ticket.id, step ? { ...h, record: { ...h.record, pending: undefined } } : h);
     if (h.reload) console.log(`[prompt-hold] minion ${ticket.id}: takes the current prompt (${h.reload})`);
   }
+  // Refused messages were written before what started this turn (#3092); they come behind it in the batch, so it decides the turn.
+  const asked = [...batch.filter((m) => m.refused), ...batch.filter((m) => !m.refused)];
   const prompt =
     step === 'compact'
       ? JSON.stringify({ type: 'user', message: { role: 'user', content: COMPACT_COMMAND } }) + '\n'
@@ -187,9 +189,7 @@ export async function writeTurnFolder(d: TurnFolderDeps, i: TurnFolderInput) {
               ...(handoff ? [{ author: 'System', text: freshStartText(await d.fresh().opening(ticket, handoff)), images: [] }] : []),
               ...(lost ? [{ author: 'System', text: lost.text, images: [] }] : []),
               ...i.lines,
-              // Refused ones were written before what started this turn (#3092); behind it in the batch, so it decides the turn.
-              ...batch.filter((m) => m.refused),
-              ...batch.filter((m) => !m.refused),
+              ...asked,
             ],
             await loadImages(batch),
           );
@@ -199,7 +199,7 @@ export async function writeTurnFolder(d: TurnFolderDeps, i: TurnFolderInput) {
   // Holds the turn's token: private, and the wrapper deletes it once read.
   // A cloud turn (#2153): the turn's wrapper runs the cloud driver in claude's place, on the same login and with the same env.
   const flag = (f: string) => (plan.args.includes(f) ? (plan.args[plan.args.indexOf(f) + 1] ?? null) : null); // the minion's model and effort, as its claude would get them
-  const cloudJob = at === CLOUD_PLACE && ticket.cwd ? d.cloud().job({ ...ticket, cwd: ticket.cwd }, batch, plan.command, filesDir, d.now(), { model: flag('--model'), effort: flag('--effort') }) : null;
+  const cloudJob = at === CLOUD_PLACE && ticket.cwd ? d.cloud().job({ ...ticket, cwd: ticket.cwd }, asked, plan.command, filesDir, d.now(), { model: flag('--model'), effort: flag('--effort') }) : null;
   if (cloudJob) await writeFile(join(dir, 'cloud.json'), JSON.stringify(cloudJob));
   const spec = cloudJob ? { ...plan, command: join(dir, 'pin', 'bin', TURN_NODE), args: [join(dir, 'pin', 'cloud-turn.mjs'), join(dir, 'cloud.json')] } : plan;
   // Its needs go with it, for the start check in its box; not a cloud job's: the cloud takes no minion with needs of its own.

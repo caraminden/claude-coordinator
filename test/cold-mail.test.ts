@@ -288,6 +288,21 @@ for (const [what, idleMs] of [
     assert.deepEqual(await promptAfter(t.id, 'next'), ['[Cara]: next'], 'given once');
   });
 
+test("a refused message's words count as said, and its one-tap replies go, as for any other message", () => {
+  const t = ticket('ticket', 60_000);
+  store.updateTicket(t.id, { replies: JSON.stringify(['Ship it']) });
+  const said: unknown[] = [];
+  const real = runner.approvals.said;
+  runner.approvals.said = (_scheme, _where, m) => void said.push([m.author, m.text, m.typed]);
+  try {
+    refuseWhile(() => runner.send(t.id, 'Cara', "don't merge it", [], { typed: true }));
+  } finally {
+    runner.approvals.said = real;
+  }
+  assert.deepEqual(said, [['Cara', "don't merge it", true]]);
+  assert.equal(store.getTicket(t.id)!.replies, null);
+});
+
 test('a refused message sent again by hand, or taken back, is not given twice or at all', async () => {
   const t = ticket('ticket', 60_000);
   let taken = 0;

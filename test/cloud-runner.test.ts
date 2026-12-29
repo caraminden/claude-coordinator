@@ -195,6 +195,25 @@ test("a first turn with a picture stays home: a cloud session can't see it", asy
   await idle(pic);
 });
 
+test('a refused message goes to the cloud ahead of what started the turn, and one with a picture keeps it home (#3092)', async () => {
+  const [words, pic] = [minion('research'), minion('research')];
+  const image = { name: 'a.png', path: join(root, 'a.png'), mediaType: 'image/png' };
+  runner.refuseTurn = () => 'this message waits here';
+  say(words, 'the brief');
+  runner.send(pic, 'Cara', 'compare these', [image], { typed: true });
+  runner.refuseTurn = undefined;
+  for (const id of [words, pic]) {
+    runner.cloud.made(id, { go: true }, 'Cara');
+    say(id, 'linked again');
+  }
+  await until('both turns', () => [words, pic].every((id) => ofMinion(id).length > 0));
+  assert.match(ofMinion(words)[0][2], /\[Cara\]: the brief[^]*\[Cara\]: linked again/);
+  assert.equal(ofMinion(words)[0][1], '--cloud');
+  assert.equal(ofMinion(pic)[0].includes('--cloud'), false);
+  writeFileSync(join(root, `end-${pic}`), '');
+  await Promise.all([idle(words), idle(pic)]);
+});
+
 test('with the admin switch off, a research minion runs at perigee; a session already running keeps its follow-ups', async (t) => {
   store.setSetting(CLOUD_SWITCH, false);
   t.after(() => store.setSetting(CLOUD_SWITCH, true));

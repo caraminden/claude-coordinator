@@ -7,6 +7,7 @@ import { account, api, baseName, fileHref, sharedHref, noAutofill, clearHighligh
 import { hitOnTheWay, inLine, leftOut, withNewer } from './history-gap.js';
 import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
+import { drawLive, liveSlot } from './live-card.js';
 import { toast } from './ui/status.js';
 import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
@@ -202,7 +203,7 @@ export async function mountChat(chatId, ticket, page, fromCache) {
   try {
     if (sessionStorage.getItem('cc-refocus')) {
       sessionStorage.removeItem('cc-refocus');
-      /** @type {HTMLElement | null} */ (document.querySelector('.composer textarea'))?.focus();
+      /** @type {HTMLElement | null} */ (document.querySelector('.cui-composer-input'))?.focus();
     }
   } catch {}
   // What came since the cached copy, or was broadcast while the snapshot was loading (before `view` existed): one
@@ -259,6 +260,7 @@ function renderHistory() {
   /** @type {HTMLElement} */ (log).append(...openView().pendingMessages.map((m) => m.el), ...(recap ? [recap] : []));
   renderProgress();
   syncHeldBrief();
+  drawLive();
 }
 
 /** The row where messages are left out (history-gap.js). What's under it starts afresh: a turn above doesn't run on across it. */
@@ -434,6 +436,8 @@ export function chatSection(chatId, ticket) {
   form.prepend(h('div', { class: 'replies-bar', id: 'chat-replies', hidden: true }));
   // The Taskmaster's cards still waiting on people, as links, on top (public/waiting.js).
   form.prepend(h('div', { id: 'chat-waiting', hidden: true }));
+  // What went live from your minions, above it: a question stays closest to the box (public/live-card.js, #3104).
+  if (isCoordinator(ticket)) form.prepend(liveSlot(ticket));
   // The board this minion leads, as Overseer of a cabal (public/cabal.js, #2090).
   form.prepend(h('div', { id: 'chat-cabal', hidden: true }));
   // What this member still needs before working in the scheme (#2802), by the box so a long chat can't hide it.

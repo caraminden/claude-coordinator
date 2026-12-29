@@ -8,6 +8,7 @@ import { PLAN_NAMES } from './claudeusage.js';
 import { settingsHelp, settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { ceilingFields, reviewBox } from './ai-use.js';
 import { hideButton } from './hidden.js';
+import { liveCardRow } from './live-card.js';
 import { openJoin } from './join-check.js';
 import { meter, toneChip } from './look.js';
 import { copyText, markdownElement } from './ui/markdown.js';
@@ -188,6 +189,7 @@ export function membersPage() {
         settingsHelp('Hiding takes the scheme out of your scheme lists, Needs-you badges and notifications.', 'You stay in it, and its link still opens it.'),
         hideButton(p),
       )[0],
+      liveCardRow(p),
       settingsRow(
         { part: 'join-check', icon: 'check', hue: 'done', title: 'What you need here', summary: 'The join checklist for this scheme' },
         settingsHelp('Shows what you still need before you can work in this scheme, over your Taskmaster chat.'),

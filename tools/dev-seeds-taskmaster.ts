@@ -1,5 +1,6 @@
 // Approval cards in a Taskmaster's chat (#2762), apart from tools/dev-seeds.ts, which lists them.
 import { chat, hex, minion, route, taskmaster, type SeedCtx } from './dev-seeds.ts';
+import { liveSeed } from './dev-seeds-live.ts';
 
 const taskmasterCardSeed: { about: string; seed: (c: SeedCtx) => string } = {
   about: "approval cards in Seeded's Taskmaster chat (#2762): one with Allow always, one without, one too long to run later, one allowed for good; and two kinds always allowed, for the Settings page's row",
@@ -57,4 +58,4 @@ const approvalCardSeed: { about: string; seed: (c: SeedCtx) => string } = {
   },
 };
 
-export const approvalSeeds = { 'taskmaster-card': taskmasterCardSeed, 'approval-card': approvalCardSeed };
+export const approvalSeeds = { 'went-live': liveSeed, 'taskmaster-card': taskmasterCardSeed, 'approval-card': approvalCardSeed };

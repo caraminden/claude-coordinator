@@ -279,7 +279,7 @@ function drawPanel(slot, p) {
   const redraw = () => drawPanel(slot, p);
   // Reply puts "About ask N" in the composer: people answer the Overseer in its own chat.
   const reply = (/** @type {BoardAsk} */ a) => {
-    const box = slot.closest('form')?.querySelector('textarea');
+    const box = /** @type {HTMLTextAreaElement | null | undefined} */ (slot.closest('form')?.querySelector('.cui-composer-input'));
     if (!box) return;
     box.value = `About ask ${a.id} (${a.from}): ${box.value}`;
     box.focus();

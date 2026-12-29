@@ -23,6 +23,8 @@ export class GoneLiveWatch {
   /** Deployments known to be saved, so a poll every 2 s asks the database only about new ones. */
   private saved = new Set<string>();
   private told = new Map<number, string>();
+  /** Schemes with a row since the last look: told even on a new server's first read, which is what follows Citadel's own deployment. */
+  private fresh = new Set<number>();
   private chain: Promise<void> = Promise.resolve();
   private busy = false;
   private since: number;
@@ -86,7 +88,7 @@ export class GoneLiveWatch {
     const id = this.add(target, r.version, 'live', r.live!, tickets, { commit: r.commit, link: target.link });
     if (id === null) return;
     // Whatever failed on this target before is fixed: the new version runs.
-    for (const f of this.db.prepare("SELECT * FROM went_live f WHERE target = ? AND project_id = ? AND outcome = 'failed' AND at < ? AND NOT EXISTS (SELECT 1 FROM went_live x WHERE x.fixes = f.id)").all(target.id, target.projectId, r.live!) as unknown as Row[]) {
+    for (const f of this.db.prepare("SELECT * FROM went_live f WHERE target = ? AND project_id = ? AND outcome = 'failed' AND at < ? AND NOT EXISTS (SELECT 1 FROM went_live x WHERE x.fixes = f.id)").all(target.id, target.projectId, r.live!) as Row[]) {
       this.add(target, f.version, 'fixed', r.live!, this.ticketsOf(f.id), { fixes: f.id });
     }
   }
@@ -145,6 +147,7 @@ export class GoneLiveWatch {
       for (const x of new Set(tickets)) put.run(id, x);
       this.db.exec('COMMIT');
       this.saved.add(key);
+      this.fresh.add(t.projectId);
       return known === null ? id : null;
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -162,8 +165,9 @@ export class GoneLiveWatch {
     const now = new Map<number, string>();
     for (const r of rows) now.set(r.id, `${now.get(r.id) ?? ''} ${r.v}`);
     for (const [id, v] of now) {
-      if (this.told.has(id) && this.told.get(id) !== v) this.d.broadcast({ type: 'gone-live', projectId: id });
+      if (this.fresh.has(id) || (this.told.has(id) && this.told.get(id) !== v)) this.d.broadcast({ type: 'gone-live', projectId: id });
       this.told.set(id, v);
     }
+    this.fresh.clear();
   }
 }

@@ -904,7 +904,7 @@ function pointTip() {
 export async function pointAt(chatId, crop, note, { draw = false } = {}) {
   const attachments = chatAttachments(chatId);
   if (note) attachments.addNote(note);
-  if (chatOpen(chatId)) /** @type {HTMLElement | null} */ (document.querySelector('.composer textarea'))?.focus();
+  if (chatOpen(chatId)) /** @type {HTMLElement | null} */ (document.querySelector('.cui-composer-input'))?.focus();
   if (!crop) return;
   const before = new Set(attachments.items);
   await attachments.add([new File([crop], 'pointed.png', { type: crop.type })], true);

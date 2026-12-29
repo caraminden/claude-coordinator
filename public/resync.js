@@ -9,6 +9,7 @@ import { framed } from './frames.js';
 import { setArtifacts } from './artifacts.js';
 import { onMachinesUpdate } from './settings-machines.js';
 import { refreshFrames } from './bridge-host.js';
+import { onGoneLive } from './live-card.js';
 import { appendEvent } from './thread.js';
 import { refreshBranch, renderTicketHead } from './thread-head.js';
 import { schedulePaintRefs } from './refstate.js';
@@ -93,6 +94,7 @@ async function landed() {
 
 /** Refresh the open scheme and chat in place, so a half-typed message in the composer survives. Never rejects. `listsOnly`: the chat's messages are all here. */
 export async function resync(listsOnly = false) {
+  onGoneLive();
   refreshFrames(); // the pages open in the viewer and in Open tabs, whatever is on screen (#1862)
   if (view?.kind !== 'project') {
     stopCatchingUp(); // route() loads the page afresh

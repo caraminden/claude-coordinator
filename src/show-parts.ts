@@ -85,6 +85,7 @@ export const PARTS: Part[] = [
   { name: 'github-owner', label: 'GitHub owner for new schemes', page: '/app-instructions', where: 'Settings → Citadel-wide (admins)', words: 'github owner repo new schemes' },
   { name: 'avatars', label: 'Speaker avatars in chat', page: '/account', where: 'Settings → Your account', words: 'avatars pictures speakers' },
   { name: 'hide-scheme', label: 'Hide this scheme', page: '/members', where: 'Settings → Members', words: 'hide scheme mute' },
+  { name: 'live-card', label: 'What went live', page: '/members', where: 'Settings → Members → Just for you', words: 'what went live card deployments got it switch off on' },
   { name: 'codex-login', label: 'Codex', page: '/account', where: 'Settings → Your account', words: 'codex login openai chatgpt ceiling' },
   { name: 'gemini-login', label: 'Gemini', page: '/account', where: 'Settings → Your account', words: 'gemini login google ceiling' },
   { name: 'openrouter-login', label: 'OpenRouter', page: '/account', where: 'Settings → Your account', words: 'openrouter key apps' },

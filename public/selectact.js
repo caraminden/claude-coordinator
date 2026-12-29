@@ -61,7 +61,7 @@ export function readSelection(log) {
  * @returns {SelectionAction[]}
  */
 export function selectionActions(s, form) {
-  const textarea = /** @type {HTMLTextAreaElement & { _asideDraft?: { draft: string, aside: string } }} */ (form.querySelector('textarea'));
+  const textarea = /** @type {HTMLTextAreaElement & { _asideDraft?: { draft: string, aside: string } }} */ (form.querySelector('.cui-composer-input'));
   const done = () => getSelection()?.removeAllRanges();
   /** @param {string} value */
   const put = (value) => {

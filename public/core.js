@@ -29,6 +29,7 @@ import { countsIfOwed, holdAnswered, inboxEvent, inboxOtherTicket, inboxTicket, 
 import { onSchedulesChanged, onScheduleTicket } from './schedules.js';
 import { onReviewsChanged } from './reviews.js';
 import { onHiddenChanged } from './hidden.js';
+import { onGoneLive } from './live-card.js';
 import { schedulePaintRefs, watchRefs } from './refstate.js';
 import { loadReleases, onClaimHolder, onClaims, onReleases } from './releases.js';
 import { ciChip, releasesChip, statusChip, tabOf } from './ci.js';
@@ -225,9 +226,8 @@ export function markdownDoc(src, opts = {}) {
   return div;
 }
 
-// The chat follows new output only while you are at the bottom. Tracked on scroll rather than
-// measured when output arrives, so a burst of events can't misjudge it, and kept tight so that
-// scrolling up even a little leaves you where you are.
+// The chat follows new output only while you are at the bottom. Tracked on scroll, not measured when output arrives, so a
+// burst of events can't misjudge it, and kept tight so that scrolling up even a little leaves you where you are.
 const BOTTOM_SLACK = 24;
 // In the full-screen file viewer the chat scrolls in its own column instead of the page.
 export const chatScroller = () => document.querySelector('dialog.viewer[open] > .chat');
@@ -495,6 +495,7 @@ function connectStream(catchUp = false) {
     if (msg.type === 'reviews') onReviewsChanged(msg.projectId);
     if (msg.type === 'views') onViewsChanged(msg.projectId, msg.name);
     if (msg.type === 'hidden' || msg.type === 'scheme_pause') onHiddenChanged(msg);
+    if (msg.type === 'gone-live') onGoneLive(msg);
     if (msg.type === 'claims') onClaims(msg);
     if (msg.type === 'cabal') onCabalNews(msg);
     if (msg.type === 'releases')

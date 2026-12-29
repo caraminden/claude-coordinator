@@ -68,6 +68,24 @@ test('a deployment counts once for each person with a minion in it, and not for 
   assert.deepEqual(words(w.card(w.josh)), [[]], 'no words: behind the scenes');
 });
 
+test("a new server's first read tells pages what it found: it is what follows Citadel's own deployment", async () => {
+  using w = world();
+  await w.deploy(2, [w.minion('a')]);
+  assert.deepEqual(w.sent, [{ type: 'gone-live', projectId: w.p.id }]);
+});
+
+test("the card sits in each person's own Taskmaster's chat, or the shared one; never the Overlord's", () => {
+  using w = world();
+  assert.equal(w.card().chat, null);
+  const shared = w.store.createTicket({ project_id: w.p.id, kind: 'coordinator', title: 'Taskmaster', permission_mode: 'default', created_by: 'x' }).id;
+  assert.deepEqual([w.card().chat, w.card(w.josh).chat], [shared, shared]);
+  w.store.db.prepare('UPDATE projects SET owner_id = ? WHERE id = ?').run(w.cara, w.p.id);
+  const joshs = w.store.splitScheme(w.p.id, w.josh).id;
+  assert.deepEqual([w.card().chat, w.card(w.josh).chat], [shared, joshs]);
+  const newcomer = w.store.createUser({ name: 'Robin', login: 'robin' }).id;
+  assert.equal(w.card(newcomer).chat, null, 'only the Overlord');
+});
+
 test('nothing from before the first read is counted', async () => {
   using w = world();
   await w.deploy(-5, [w.minion('a')]);
@@ -142,7 +160,7 @@ test('a failed deployment turns fixed with the next that works, and is news agai
   );
   await w.deploy(6, [a], { outcome: 'failed', stages: { build: 3, restart: 2 } });
   assert.equal(w.card().failures[0].back, false, 'failed after its restart and not rolled back: the app may be down');
-  await w.deploy(7, [a], { outcome: 'failed', failure: 'a ship try' as unknown as Release['failure'] });
+  await w.deploy(7, [a], { outcome: 'failed', failure: { kind: 'tests failed', names: [], more: 0, ci: null, next: { kind: 'shipped', release: null } } });
   assert.equal(w.card().failures.length, 2, 'a ship that failed before it deployed is no deployment');
 });
 

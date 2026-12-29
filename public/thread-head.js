@@ -130,7 +130,7 @@ export function renderTicketHead() {
     markQueued(bubble, owner);
     if (bubble.heldData) markHeld(bubble, owner, bubble === lastHeldOf.get(owner.id));
   }
-  const box = /** @type {HTMLTextAreaElement | null | undefined} */ (chat?.querySelector('.composer textarea'));
+  const box = /** @type {HTMLTextAreaElement | null | undefined} */ (chat?.querySelector('.cui-composer-input'));
   if (box) box.placeholder = composerPlaceholder(t);
   const form = /** @type {Bubble | null | undefined} */ (chat?.querySelector('.composer'));
   const bar = /** @type {HTMLElement | null | undefined} */ (chat?.querySelector('#chat-replies'));

@@ -3,6 +3,7 @@
 // every kind of target in every scheme counts the same way (src/gone-live-watch.ts); the words come from src/ship-words.ts when the card is read.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './db.ts';
+import type { LiveCard, LiveFailure, LiveItem, LiveWords } from './live-card-types.ts';
 import type { ShipWordsRow } from './ship-words.ts';
 import { findParts } from './show-parts.ts';
 
@@ -19,7 +20,7 @@ const CLEARS = 50;
 
 export type Outcome = 'live' | 'failed' | 'fixed';
 
-export interface Row {
+export type Row = {
   id: number;
   project_id: number;
   target: string;
@@ -32,50 +33,9 @@ export interface Row {
   at: number;
   seen: number;
   fixes: number | null;
-}
+};
 /** A row with the minions in it. */
 type Live = Row & { tickets: number[] };
-
-export interface LiveWords {
-  words: string;
-  steps: string[];
-  page: { label: string; href: string | null } | null;
-}
-export interface LiveItem {
-  ticket: number;
-  number: number | null;
-  title: string;
-  open: boolean;
-  /** When its newest deployment here went live. */
-  at: number;
-  /** Where, when it isn't the scheme's only or own server: "Android app". */
-  on: string[];
-  /** Its ships' words, oldest first; none: behind the scenes. */
-  said: LiveWords[];
-  /** The newest ship's words row, which a press is kept with. */
-  words: number | null;
-  mark: { is: 'works' | 'off'; text: string; to: { ticket: number; number: number | null; fresh: boolean } | null } | null;
-}
-export interface LiveFailure {
-  id: number;
-  at: number;
-  name: string | null;
-  numbers: { ticket: number; number: number | null }[];
-  back: boolean;
-  fixed: number | null;
-}
-export interface LiveCard {
-  on: boolean;
-  /** The newest row this answer counts: what Got it clears up to. */
-  top: number;
-  n: number;
-  /** Deployments after `top`, for an open card. */
-  more: number;
-  since: number | null;
-  items: LiveItem[];
-  failures: LiveFailure[];
-  clears: { id: number; n: number; failed: number; at: number }[];
-}
 
 const offKey = (user: number) => `gone-live-off:${user}`;
 const toldKey = (coordinator: number) => `gone-live-told:${coordinator}`;
@@ -128,9 +88,7 @@ export class GoneLive {
   // ---------- a person's card ----------
 
   private rows(project: number, from: number, to = Number.MAX_SAFE_INTEGER): Live[] {
-    const rows = this.db.prepare('SELECT w.*, (SELECT json_group_array(ticket_id) FROM went_live_changes WHERE live_id = w.id) AS tickets FROM went_live w WHERE project_id = ? AND id > ? AND id <= ? AND at >= ? ORDER BY id DESC LIMIT ?').all(project, from, to, this.since, MOST) as unknown as (Row & {
-      tickets: string;
-    })[];
+    const rows = this.db.prepare('SELECT w.*, (SELECT json_group_array(ticket_id) FROM went_live_changes WHERE live_id = w.id) AS tickets FROM went_live w WHERE project_id = ? AND id > ? AND id <= ? AND at >= ? ORDER BY id DESC LIMIT ?').all(project, from, to, this.since, MOST) as (Row & { tickets: string })[];
     return rows.reverse().map((r) => ({ ...r, tickets: JSON.parse(r.tickets) as number[] }));
   }
 
@@ -165,8 +123,10 @@ export class GoneLive {
     const rows = upto === undefined ? all : all.filter((r) => r.id <= upto);
     const live = rows.filter((r) => r.outcome === 'live');
     const clears = this.db.prepare('SELECT id, n, failed, at FROM live_clears WHERE user_id = ? AND project_id = ? AND n + failed > 0 ORDER BY id DESC LIMIT ?').all(user, project, CLEARS) as LiveCard['clears'];
+    const chat = this.store.coordinatorFor(project, user);
     return {
       on,
+      chat: chat && (chat.coordinator_of !== null || !this.store.isSplit(project)) ? chat.id : null,
       top: rows.at(-1)?.id ?? mark,
       n: live.length,
       more: all.filter((r) => r.outcome === 'live').length - live.length,

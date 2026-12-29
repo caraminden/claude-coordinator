@@ -612,7 +612,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       settle(a, () => pass(a.req, a.res));
     }
   };
-  const asked = (r: Reader) => [...r.open.values()].filter((o) => !/\/memory(\?|$)/.test(o.a.req.url ?? '')).length;
+  const pagesOpen = (r: Reader) => [...r.open.values()].filter((o) => !/\/memory(\?|$)/.test(o.a.req.url ?? '')).length;
   const main = (a: Ask, why: string) => {
     if (a.deaths) return settle(a, () => busy(a.res)); // it may be what killed the reader, and would take the server down
     if (stopping || released) return settle(a, () => pass(a.req, a.res));
@@ -630,7 +630,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     // One a reader has died on waits for the next reader, and has it to itself: another that dies then was killed by this read.
     if (stopping || released || (!heardFrom() && !a.deaths)) return main(a, 'no reader is up');
     if (applied[0] < a.want && Atomics.load(opts.posted, 0) !== applied[0]) return; // fromMain gives it once they are here
-    const room = (r: Reader) => (a.deaths ? !r.open.size : asked(r) < READER_ASKS && ![...r.open.values()].some((o) => o.a.deaths));
+    const room = (r: Reader) => (a.deaths ? !r.open.size : pagesOpen(r) < READER_ASKS && ![...r.open.values()].some((o) => o.a.deaths));
     let best: Reader | null = null;
     for (const r of readers) if (r.ready && !r.late && !r.ended && room(r) && !a.asked.has(r) && (!best || r.open.size < best.open.size)) best = r;
     if (!best) return;

@@ -78,7 +78,7 @@ export interface ViewRun {
   conclusion: string | null;
   at: string;
   url: string;
-  /** Its jobs lost with their machine, and what became of them (#2909, src/ci-lost.ts). */
+  /** Its jobs lost with their machine or to a failed address lookup, and what became of them (#2909, src/ci-lost.ts). */
   lost?: string;
   /** The minion whose change it tests (#1019, runMinion), when one is. */
   minion?: number | null;

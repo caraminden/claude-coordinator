@@ -27,10 +27,12 @@ export const LOST_SAID = /self-hosted runner lost communication/i;
 const STOPPED_SAID = /run was cancell?ed by|higher priority waiting request/i;
 /** Times one job of a run is moved; lost once more, it stays failed, so a job that takes its machine down can't go round them all. */
 export const MOST = 2;
-/** A failed name lookup, as curl and git, .NET and PowerShell, Node, glibc and Rust say it. */
-const NO_LOOKUP = /could not resolve host|no such host is known|remote name could not be resolved|getaddrinfo (?:ENOTFOUND|EAI_AGAIN)|temporary failure in name resolution|failed to lookup address information/i;
+/** A failed name lookup, as curl and git, Go, .NET and PowerShell, Node, Python, glibc and Rust say it. */
+const NO_LOOKUP = /could not resolve host|no such host|remote name could not be resolved|getaddrinfo (?:ENOTFOUND|EAI_AGAIN|failed)|name or service not known|temporary failure in name resolution|failed to lookup address information/i;
 /** The failed lookup is within this many lines of the error that ended the step (2 at most in the 4 seen); further up, the step got past it. */
 const LAST_LINES = 5;
+/** What Node prints under a failed lookup that ended it (its stack, the error's fields, its version) and npm's advice: part of the same message. */
+const SAME_MESSAGE = /^\s*(?:at |(?:errno|code|syscall|hostname): |[{}\]]*,?$|Node\.js v\d|Emitted 'error' event|npm (?:error|ERR!))/;
 /** How long GitHub may go on not taking the ask, or not listing the job, before the job is left failed. */
 export const WAIT_MS = 2 * 3600_000;
 /** How long a lost job waits for its run's concurrency group to free: the run ahead may itself wait for room, as long as GitHub keeps a job queued. */
@@ -90,8 +92,8 @@ const ranIn = (r: Run, j: Job) => attemptOf(r) === 1 || at(j.started_at) >= at(r
 const TESTED_NOTHING = new Set(['skipped', 'cancelled', 'startup_failure']);
 const failed = (j: Job) => j.conclusion === 'failure' || j.conclusion === 'timed_out';
 const names = (xs: { name: string }[]) => xs.map((x) => x.name).join(', ');
-/** A PC lent to the pool ran it, and no session waits on its output (a citadel-cloud run's caller reads the failure itself). */
-const looksUp = (r: Run, j: Job) => j.conclusion === 'failure' && !!j.labels?.includes('self-hosted') && fileOf(r) !== HEAVY_WORKFLOW;
+/** A PC lent to the pool ran it, and nobody waits on its output: a citadel-cloud run's caller reads the failure itself, and so does a ship's own check (tools/own-check.sh, check/<branch>). */
+const looksUp = (r: Run, j: Job) => j.conclusion === 'failure' && !!j.labels?.includes('self-hosted') && fileOf(r) !== HEAVY_WORKFLOW && !/^check\//.test(r.head_branch ?? '');
 
 /** Whether a failed step ended on a failed address lookup: one just above the error that ended it, not one it got past or another step's. */
 export function lookupFailed(log: string, step: NonNullable<Job['steps']>[number]): boolean {
@@ -103,7 +105,12 @@ export function lookupFailed(log: string, step: NonNullable<Job['steps']>[number
   });
   let end = lines.findIndex((l) => /^##\[error\].*\bexit code \d+/.test(l));
   if (end < 0) end = lines.findLastIndex((l) => l.startsWith('##[error]'));
-  return end >= 0 && lines.slice(Math.max(0, end - LAST_LINES), end + 1).some((l) => NO_LOOKUP.test(l));
+  return lines.slice(0, end + 1).some((l, i) => {
+    if (!NO_LOOKUP.test(l)) return false;
+    let last = i;
+    while (last < end && SAME_MESSAGE.test(lines[last + 1])) last++;
+    return end - last <= LAST_LINES;
+  });
 }
 
 export class LostJobs {
@@ -152,9 +159,13 @@ export class LostJobs {
       unread = log === null && age <= LOG_MS;
       if (log && lookupFailed(log, step)) why = 'lookup';
     }
-    if (why || (age > NOTE_MS && !unread)) this.known.set(j.id, why);
-    if (this.known.size > 2000) this.known.delete(this.known.keys().next().value!);
+    if (why || (age > NOTE_MS && !unread)) this.know(j.id, why);
     return why;
+  }
+
+  private know(job: number, why: Why | null) {
+    this.known.set(job, why);
+    if (this.known.size > 2000) this.known.delete(this.known.keys().next().value!);
   }
 
   /** A run's jobs to run again that weren't since: this attempt's, and an earlier one's still left on its record. */
@@ -176,7 +187,11 @@ export class LostJobs {
     const had = () => this.records(p.id).find((x) => x.run === r.id);
     if (!mine(r) || (had()?.attempt ?? 0) >= attemptOf(r)) return null;
     if (r.status === 'completed' && r.conclusion !== 'failure') return null;
-    if (r.status === 'completed' && now - at(r.updated_at ?? r.created_at) > FRESH_MS) return null; // history, or one given up on whose record is gone
+    if (r.status === 'completed' && now - at(r.updated_at ?? r.created_at) > FRESH_MS) {
+      // History, or one given up on whose record is gone. Remembered, so a pull request left red isn't read again every poll.
+      for (const j of jobs) if (failed(j)) this.know(j.id, null);
+      return null;
+    }
     const lost = await this.lostIn(p, slug, r, jobs, had(), now);
     const was = had(); // the other caller (moving, pass) may have kept it meanwhile
     if (!lost.length || (was?.attempt ?? 0) >= attemptOf(r)) return null;

@@ -5,7 +5,6 @@ import { promisify } from 'node:util';
 import type { Store, Ticket } from './db.ts';
 import { asData } from './quote.ts';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
-import { LOST_SAID } from './ci-lost.ts';
 import { ciState, ciVerdict } from './ci-verdict.ts';
 import { every, type Job } from './every.ts';
 import { thrown } from './thrown.ts';
@@ -42,8 +41,8 @@ export interface Check {
   url: string | null;
   /** An Actions job that failed without starting (no steps ran: a billing block, no runner): GitHub's reason, '' when it gave none. */
   notStarted?: string;
-  /** lost: its machine dropped off the network (GitHub's words, #2909); cancelled: stopped, by a person or because a job beside it failed. */
-  ended?: 'lost' | 'cancelled';
+  /** Stopped, by a person or because a job beside it failed. */
+  ended?: 'cancelled';
   /** A check run not yet started: waiting for a runner. */
   queued?: true;
 }
@@ -339,8 +338,7 @@ export function check(node: CheckNode): Check {
   }
   const status = ({ running: 'pending', pass: 'passed', skip: 'skipped', cancelled: 'failed', fail: 'failed' } as const)[ciState(node.status, node.conclusion)];
   const out: Check = { name: node.name, url: node.detailsUrl ?? null, status };
-  if (status === 'failed' && node.annotations?.nodes?.some((n) => LOST_SAID.test(n.message ?? ''))) out.ended = 'lost';
-  else if (node.conclusion === 'CANCELLED') out.ended = 'cancelled';
+  if (node.conclusion === 'CANCELLED') out.ended = 'cancelled';
   if (node.status === 'QUEUED') out.queued = true;
   // Only Actions jobs list steps; another app's check run has none even when it ran.
   if (node.conclusion === 'FAILURE' && node.steps?.totalCount === 0 && /\/actions\/runs\//.test(node.detailsUrl ?? '')) {

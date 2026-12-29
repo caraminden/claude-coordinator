@@ -385,10 +385,53 @@ const NO_LOOKUP = {
   'curl alone': logOf([12, CURL], [20, '##[error]Process completed with exit code 6.']),
   'the checkout': logOf([19, "##[error]fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com"], [20, '##[error]fatal: could not fetch 05d0678b from promisor remote'], [20, "##[error]The process 'C:\\Program Files\\Git\\bin\\git.exe' failed with exit code 128"]),
   'an action of Node': logOf([20, '##[error]getaddrinfo ENOTFOUND api.example.com']),
+  // What Node 26 and npm print under it, whole.
+  "a Node script's crash": logOf(
+    ...[
+      '[TypeError: fetch failed] {',
+      '  [cause]: Error: getaddrinfo ENOTFOUND api.example.com',
+      '      at GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:dns:122:26) {',
+      '    errno: -3008,',
+      "    code: 'ENOTFOUND',",
+      "    syscall: 'getaddrinfo',",
+      "    hostname: 'api.example.com'",
+      '  }',
+      '}',
+      '',
+      'Node.js v26.13.1',
+      EXIT,
+    ].map((l): [number, string] => [20, l]),
+  ),
+  "a Node request's crash": logOf(
+    ...[
+      'Error: getaddrinfo ENOTFOUND api.example.com',
+      '    at GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:dns:122:26)',
+      "Emitted 'error' event on ClientRequest instance at:",
+      ...Array(6).fill('    at TLSSocket.emit (node:events:514:20)'),
+      '  errno: -3008,',
+      "  hostname: 'api.example.com'",
+      '}',
+      '',
+      'Node.js v26.13.1',
+      EXIT,
+    ].map((l): [number, string] => [20, l]),
+  ),
+  npm: logOf(
+    ...[
+      'npm error network request to https://registry.example.com/left-pad failed, reason: getaddrinfo ENOTFOUND registry.example.com',
+      'npm error network This is a problem related to network connectivity.',
+      'npm error network In most cases you are behind a proxy or have bad network settings.',
+      'npm error network',
+      "npm error network If you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'",
+      'npm error A complete log of this run can be found in: /tmp/debug-0.log',
+      EXIT,
+    ].map((l): [number, string] => [20, l]),
+  ),
   '.NET': logOf([20, "The remote name could not be resolved: 'api.example.com'"], [20, EXIT]),
 };
 const OTHER_RED = {
   'a lookup that worked on the next try, then its own red': logOf([11, "##[error]fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com"], [12, 'Waiting 11 seconds before trying again'], [15, 'a'], [16, 'b'], [17, 'c'], [18, 'd'], [19, 'e'], [20, EXIT]),
+  "a lookup it got past, then a test's own stack": logOf([12, 'Error: getaddrinfo ENOTFOUND api.example.com'], ...['trying again', 'not ok 1', 'a', 'b', 'c', '    at x (y.ts:1:1)'].map((l): [number, string] => [19, l]), [20, EXIT]),
   'a lookup in an earlier step': logOf([5, CURL], [20, 'assertion failed'], [20, EXIT]),
   'a lookup in a step after the red one': logOf([20, 'assertion failed'], [20, EXIT], [25, CURL], [25, EXIT]),
   "the words in the step's own script": logOf([20, '\u001b[36;1mgrep "Could not resolve host" log\u001b[0m'], [20, EXIT]),
@@ -429,6 +472,7 @@ test("a red of its own, GitHub's own runners, a ship and a cloud run a session w
     [{}, {}, OTHER_RED['its own red']],
     [{}, { runner_name: 'GitHub Actions 12', labels: ['ubuntu-latest'] }, NO_LOOKUP['curl alone']],
     [{ head_branch: 'land/ticket/5-x' }, {}, NO_LOOKUP['curl alone']],
+    [{ head_branch: 'check/ticket/5-x' }, {}, NO_LOOKUP['curl alone']],
     [{ path: '.github/workflows/citadel-heavy.yml' }, {}, NO_LOOKUP['curl alone']],
   ] as const) {
     const w = world();
@@ -461,6 +505,20 @@ test('beside a job red on its own tests only the one with the failed lookup runs
   await w.pass(5 * MIN);
   assert.equal(w.posts.length, 2, 'its machine dropped off this time');
   assert.deepEqual([w.rec().looked, w.rec().moves], [['build'], { build: 1 }]);
+});
+
+test('an old red a pull request still shows is read once, not every poll', async () => {
+  const w = world();
+  const r = w.add({ updated_at: iso(NOW - 2 * FRESH_MS) }, [{ note: RED, steps: [STEP] }]);
+  let gets = 0;
+  const get = w.deps.get;
+  w.deps.get = (path) => (gets++, get(path));
+  const job = w.jobs.get(r.id)![0].id;
+  assert.equal(await w.moving(r, job), false);
+  const once = gets;
+  assert.equal(await w.moving(r, job), false);
+  assert.ok(once > 0);
+  assert.equal(gets, once);
 });
 
 test('a log GitHub would not show yet is read again', async () => {

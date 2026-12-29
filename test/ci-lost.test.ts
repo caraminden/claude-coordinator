@@ -427,6 +427,22 @@ const NO_LOOKUP = {
       EXIT,
     ].map((l): [number, string] => [20, l]),
   ),
+  // Captured on a Windows PC, Dec 29, 2026.
+  "Windows PowerShell's error block": logOf(
+    ...[
+      "Invoke-WebRequest : The remote name could not be resolved: 'nope.invalid'",
+      'At C:\\a\\_temp\\1.ps1:2 char:1',
+      '+ Invoke-WebRequest https://nope.invalid -UseBasicParsing',
+      '+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+      '    + CategoryInfo          : InvalidOperation: (System.Net.HttpWebRequest:HttpWebRequest) [Invoke-WebRequest], WebExc ',
+      '   eption',
+      '    + FullyQualifiedErrorId : WebCmdletWebResponseException,Microsoft.PowerShell.Commands.InvokeWebRequestCommand',
+      ' ',
+      EXIT,
+    ].map((l): [number, string] => [20, l]),
+  ),
+  apt: logOf([20, "E: Failed to fetch http://archive.invalid/InRelease  Could not resolve 'archive.invalid'"], [20, 'E: Some index files failed to download.'], [20, '##[error]Process completed with exit code 100.']),
+  'apt, a passing failure': logOf([20, "  Temporary failure resolving 'archive.invalid'"], [20, '##[error]Process completed with exit code 100.']),
   '.NET': logOf([20, "The remote name could not be resolved: 'api.example.com'"], [20, EXIT]),
 };
 const OTHER_RED = {

@@ -27,12 +27,15 @@ export const LOST_SAID = /self-hosted runner lost communication/i;
 const STOPPED_SAID = /run was cancell?ed by|higher priority waiting request/i;
 /** Times one job of a run is moved; lost once more, it stays failed, so a job that takes its machine down can't go round them all. */
 export const MOST = 2;
-/** A failed name lookup, as curl and git, Go, .NET and PowerShell, Node, Python, glibc and Rust say it. */
-const NO_LOOKUP = /could not resolve host|no such host|remote name could not be resolved|getaddrinfo (?:ENOTFOUND|EAI_AGAIN|failed)|name or service not known|temporary failure in name resolution|failed to lookup address information/i;
+/** A failed name lookup, as curl and git, apt, Go, .NET and PowerShell, Node, Python, glibc and Rust say it. */
+const NO_LOOKUP = /could not resolve (?:host|')|no such host|remote name could not be resolved|getaddrinfo (?:ENOTFOUND|EAI_AGAIN|failed)|name or service not known|temporary failure (?:in name resolution|resolving)|failed to lookup address information/i;
 /** The failed lookup is within this many lines of the error that ended the step (2 at most in the 4 seen); further up, the step got past it. */
 const LAST_LINES = 5;
-/** What Node prints under a failed lookup that ended it (its stack, the error's fields, its version) and npm's advice: part of the same message. */
-const SAME_MESSAGE = /^\s*(?:at |(?:errno|code|syscall|hostname): |[{}\]]*,?$|Node\.js v\d|Emitted 'error' event|npm (?:error|ERR!))/;
+/**
+ * What is printed under a failed lookup as part of the same message: Node's stack, the error's fields and its version, npm's
+ * advice, Windows PowerShell's error block (its long lines wrap to three spaces, .NET's stack has the same indent).
+ */
+const SAME_MESSAGE = /^\s*(?:at |(?:errno|code|syscall|hostname): |[{}\]]*,?$|Node\.js v\d|Emitted 'error' event|npm (?:error|ERR!)|At .+ char:\d+$|\+ )|^ {3}\S/;
 /** How long GitHub may go on not taking the ask, or not listing the job, before the job is left failed. */
 export const WAIT_MS = 2 * 3600_000;
 /** How long a lost job waits for its run's concurrency group to free: the run ahead may itself wait for room, as long as GitHub keeps a job queued. */

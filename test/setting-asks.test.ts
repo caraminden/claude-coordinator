@@ -14,6 +14,7 @@ test('the card that started it is caught, and passes with the link', () => {
   assert.notEqual(settingAsk([TWI, '[Machines](#/p/10/machines)']), null, 'the page alone leaves the computer and the chip to find');
   assert.notEqual(settingAsk([TWI, '[cara-desktop](#/p/10/machines/cara-desktop)']), null, 'the computer alone leaves the chip to find');
   assert.notEqual(settingAsk([TWI, '[CI](#/p/10/machines/cara-desktop?show=ci-cara-desktop)']), null, "another job's row is not the spot");
+  assert.equal(settingAsk(['Builds are queueing, so please open the Machines page and turn on GPU jobs for desk.', '[GPU jobs](#/p/10/machines/desk?show=gpu-desk)']), null, 'any job it names');
   assert.notEqual(settingAsk([TWI, '[the card](#/p/10/t/122?e=5)']), null, 'a link to a chat is not the spot');
 });
 

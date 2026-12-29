@@ -25,8 +25,8 @@ const OURS = new RegExp(String.raw`\bCitadel\b|\bMachines\b|\b${JOB}\b|\bMinion 
 /** A markdown link that lands on the spot `sentence` names: a job's marked row, one computer, a settings page, else any page of Citadel's or a marked part of a chat. */
 const spotFor = (sentence: string): RegExp => {
   const link = (rest: string) => new RegExp(String.raw`\]\([^)\s]*#/p/\d+/${rest}\)`);
-  const job = new RegExp(String.raw`\b${JOB}\b`).exec(sentence)?.[0];
-  if (job) return link(String.raw`machines/([a-z0-9-]+)\?show=${JOBS[job]}-\1`);
+  const jobs = Object.keys(JOBS).filter((j) => new RegExp(String.raw`\b${j}\b`).test(sentence));
+  if (jobs.length) return link(String.raw`machines/([a-z0-9-]+)\?show=(?:${jobs.map((j) => JOBS[j]).join('|')})-\1`);
   // A computer that isn't there yet has no page of its own.
   if (/\bMachines\b/.test(sentence)) return link(/\bconnect\b|\b(?:new|add (?:a|an|another|your)) (?:computer|machine|token)\b/i.test(sentence) ? String.raw`machines\b[^)\s]*` : String.raw`machines/[a-z0-9-]+[^)\s]*`);
   const page = new RegExp(String.raw`\bSettings${TO}(${Object.keys(PAGES).join('|')})\b`).exec(sentence)?.[1];

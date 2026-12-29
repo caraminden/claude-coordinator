@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -531,7 +531,11 @@ test('through the server: a minion in pending-deploy stays open on a restart tha
   seed.setTicketDir(t.id, root, 'ticket/ships');
   seed.updateTicket(t.id, { status: 'idle', state: 'pending-deploy' });
   const waits = seed.createTicket({ project_id: p.id, title: 'W', permission_mode: 'default', created_by: 'Cara' });
-  const { call, stop } = await bootServer({ root: boot, script: join(live, 'server.ts') });
+  // The server asks gh for the branch's PR; the real one, slow, outlived the stopped server and failed the leak guard (#3069).
+  const bin = join(boot, 'bin');
+  mkdirSync(bin);
+  symlinkSync('/bin/false', join(bin, 'gh')); // read as no PR
+  const { call, stop } = await bootServer({ root: boot, script: join(live, 'server.ts'), env: { PATH: `${bin}:${process.env.PATH}` } });
   try {
     const asked = await call(`/api/tickets/${waits.id}/wake`, { commit: lg('rev-parse', 'HEAD'), reason: 'try it' });
     assert.deepEqual([asked.status, asked.data.waiting], [201, true], 'the running commit is not live while it can be rolled back');

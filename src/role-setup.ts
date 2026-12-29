@@ -61,6 +61,8 @@ export type Run = {
   images?: Record<string, string>;
   /** A restart cut it short: red on the card, but not a failed Set up, so the role still gets work (setupFailed). */
   interrupted?: true;
+  /** What a boot's refusals() read it from, so that can be put back; the next run drops it. */
+  before?: Pick<Run, 'ok' | 'why' | 'steps'>;
 };
 
 type Phase = 'server' | 'agent' | 'worker' | 'test' | 'runner';
@@ -201,7 +203,7 @@ export class RoleSetups {
     const of = (s: Step) => (s.state === 'fail' && schemeRefused(s.text) ? projects.find((p) => (s.scheme === undefined ? s.text.startsWith(`${p.name}: `) : p.id === s.scheme)) : undefined);
     const fails = (run.steps ?? []).filter((s) => s.state === 'fail');
     if (!fails.length || run.interrupted || !fails.every(of)) return;
-    const passed: Run = { ...run, ok: true, why: null, steps: run.steps.map((s) => ({ ...s, ...(of(s) && { scheme: of(s)!.id }) })) };
+    const passed: Run = { ...run, before: run.before ?? { ok: run.ok, why: run.why, steps: run.steps }, ok: true, why: null, steps: run.steps.map((s) => ({ ...s, ...(of(s) && { scheme: of(s)!.id }) })) };
     if (!run.ok) this.save(machineId, passed);
     void Promise.all(
       passed.steps.map(async (s) => {

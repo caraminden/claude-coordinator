@@ -134,6 +134,3 @@ export function schemeTroubles(r) {
       return `CI for ${text.slice(0, at)} can’t run here: ${why.replace(/\.$/, '')}.${who ? ` ${who} needs to own that repo, or be an admin of it in a GitHub organization.` : ''}`;
     });
 }
-
-/** "1 scheme needs access". @param {number} n */
-export const needAccess = (n) => `${n} scheme${n === 1 ? ' needs' : 's need'} access`;

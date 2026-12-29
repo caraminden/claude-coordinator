@@ -100,7 +100,7 @@ test('a scheme GitHub refuses shows on a working computer’s row by name, with 
   const run = (more: object) => ({ run: { role: 'ci', kind: 'setup', done: 5, ok: true, why: null, steps: [step(8, 'Spam')], ...more } });
   const ci = (setup: object, projects = [1, 8]) => pc({ worker: null, roles: [role('ci', { projects, setup })] });
   const h = health(ci(run({})));
-  assert.deepEqual([h.word, h.tone, h.say, h.need, h.up, h.act?.role], ['1 scheme needs access', 'warn', "Waiting for your schemes' work", undefined, true, 'ci']);
+  assert.deepEqual([h.word, h.tone, h.say, h.need, h.up, h.act?.role], ['Needs access', 'warn', "Waiting for your schemes' work", undefined, true, 'ci']);
   assert.equal(h.why, "CI for Spam can’t run here: Josh's GitHub login isn't an admin of caraminden/spam (or the repo is gone or renamed). Josh needs to own that repo, or be an admin of it in a GitHub organization.");
   assert.match(health(ci(run({ steps: [step(8, 'Spam'), step(1, 'Delve')] }))).why ?? '', /organization\. 1 more scheme like it: see CI runners\.$/);
   assert.equal(word(ci(run({}), [1])), 'Ready', 'no longer lent to it');

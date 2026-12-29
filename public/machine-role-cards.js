@@ -9,7 +9,7 @@ import { removing } from './machine-remove.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
 import { schemeHue, toneChip } from './look.js';
 import { rowNow } from './machine-rows.js';
-import { lastRun, needAccess, schemeTroubles } from './role-setup.js';
+import { lastRun, schemeTroubles } from './role-setup.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
@@ -208,7 +208,7 @@ export function standing(m, r) {
     // Only a connected runner agent says it (#2390).
     if (noMsvc(m)) return installing(m) ? { text: 'installing C++ Build Tools', tone: 'info' } : { text: 'connected · no MSVC', tone: 'warn' };
     const refused = schemeTroubles(r).length;
-    if (refused) return { text: needAccess(refused), tone: 'warn' };
+    if (refused) return { text: `${refused} scheme${refused === 1 ? ' needs' : 's need'} access`, tone: 'warn' };
     if (m.runners) return m.online ? { text: '✓ runner host connected', tone: 'ok' } : { text: 'offline', tone: 'neutral' };
     // One PC's row (Build 7 M2b): its runner agent joins it, so CI stands by that agent, whatever the PC's own agent does.
     const n = m.runner_agents?.length ?? 0;

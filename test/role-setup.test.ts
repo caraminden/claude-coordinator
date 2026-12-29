@@ -406,6 +406,7 @@ test('a CI set-up saved as failed only because GitHub refused a scheme reads as 
   };
   const kept = await after([answers, refusal]); // a line from before lines carried their scheme's id
   assert.deepEqual([kept.ok, kept.why, kept.done, kept.steps], [true, null, 5, [answers, { ...refusal, scheme: spam.id }]]);
+  assert.deepEqual(kept.before, { ok: false, why: 'A check failed: its line says why.', steps: [answers, refusal] });
   assert.deepEqual(t.store.machineRoles(id).find((r) => r.role === 'ci')!.setup!.runner_agent, { at: 1 });
   assert.equal((await after([answers, { ...refusal, scheme: spam.id }], true)).steps[1].state, 'ok', 'it has no CI workflows');
   for (const other of [

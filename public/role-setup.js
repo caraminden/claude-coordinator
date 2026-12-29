@@ -4,7 +4,7 @@
 // command of its own in front of its owner. No DOM: src/role-setup.ts imports it too.
 
 /** @import { SetupAdmin, SetupRun } from './types.js' */
-/** @typedef {{ why: string, fix: string | null }} Trouble a scheme GitHub refused, and who can fix it when GitHub's line doesn't say */
+/** @typedef {{ lead: string, why: string, fix: string | null }} Trouble a scheme GitHub refused, and who can fix it when GitHub's line doesn't say */
 
 /** The roles whose Set up and Test this release runs. */
 export const SETUP_ROLES = ['tools', 'screen', 'turns', 'gpu', 'ci', 'builds'];
@@ -132,6 +132,6 @@ export function schemeTroubles(r) {
         .replace(/, and registering a runner needs admin on the repo|: registering one needs admin on the repo/, '');
       // A limited link's own fix is in GitHub's line. A repo in a personal account has no admins but its owner: only an organization's repo can name more.
       const who = /^(.+?)'s GitHub login isn't/.exec(why)?.[1];
-      return { why: `CI for ${text.slice(0, at)} can’t run here: ${why.replace(/\.$/, '')}.`, fix: who ? `${who} needs to own that repo, or be an admin of it in a GitHub organization.` : null };
+      return { lead: `CI for ${text.slice(0, at)} can’t run here:`, why: `${why.replace(/\.$/, '')}.`, fix: who ? `${who} needs to own that repo, or be an admin of it in a GitHub organization.` : null };
     });
 }

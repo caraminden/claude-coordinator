@@ -303,7 +303,7 @@ function fixButton(st, m, p) {
   const { act, on } = st;
   const { redraw, live } = p;
   if (!act) return null;
-  const btn = (/** @type {() => void} */ onclick) => h('button', { type: 'button', class: 'mrow-act', onclick }, act.label);
+  const btn = (/** @type {() => void} */ onclick) => h('button', { type: 'button', class: st.refused ? 'mrow-act secondary' : 'mrow-act', onclick }, act.label);
   switch (act.kind) {
     case 'fix':
       return p.fix(on);

@@ -199,7 +199,7 @@ export const refusedNotice = (troubles) =>
   h(
     'div',
     { class: 'cui-notice refused', 'data-tone': 'warn' },
-    troubles.map((t) => [h('p', {}, linked(t.why)), t.fix ? h('p', {}, h('b', {}, 'Fix: '), t.fix) : null]),
+    troubles.map((t) => [h('p', {}, `${t.lead} `, linked(t.why)), t.fix ? h('p', {}, h('b', {}, 'Fix: '), t.fix) : null]),
   );
 
 /** The refused schemes in the opened CI part. @param {MachineRow} m @param {MachineRole} r */

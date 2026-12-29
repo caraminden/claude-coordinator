@@ -209,7 +209,6 @@ export class EffortRetros {
       return r.at ?? Number.POSITIVE_INFINITY;
     };
     for (const project of store.listProjects()) {
-      await new Promise((r) => setImmediate(r)); // every minion of a scheme is a lot in one go (#3082)
       if (schemePause(store, project.id)) continue; // looked at again once it is resumed (#2803)
       const rows = store.props.minionsWith(project.id, EFFORT_KEY);
       if (!rows.length) continue;
@@ -355,7 +354,6 @@ export class TroubleRetros {
       mode,
     );
     for (const project of store.listProjects()) {
-      await new Promise((r) => setImmediate(r)); // every minion of a scheme is a lot in one go (#3082)
       if (schemePause(store, project.id)) continue; // looked at again once it is resumed (#2803)
       for (const t of store.listTickets(project.id)) {
         // Trouble comes before closing, so a minion closed before the trigger began has none to chase (and the scan stays small).

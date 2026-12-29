@@ -502,6 +502,9 @@ test("a Taskmaster's note in its scheme's minions' memory saves with no card, in
       await srv.call(`/api/projects/${id}`, { approval_rules: rule }, 'PATCH');
       assert.ok((await ask('Write', join(memory, `ruled-${rule.length}.md`))).id, `a card with the rule ${rule}`);
     }
+    // A rule in the login's own settings holds in a scheme with none.
+    writeFileSync(join(config, 'settings.json'), JSON.stringify({ permissions: { ask: ['Edit'] } }));
+    assert.ok((await schemes[1].ask('Write', join(schemes[1].memory, 'ruled.md'))).id, "a card with the login's own rule");
   } finally {
     await srv.stop();
   }

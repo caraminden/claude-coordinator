@@ -1,0 +1,56 @@
+✔ a placed turn is offered to its own machine until the agent holds it, and to no other (17.299757ms)
+✔ the server keeps whether a worker's turns have mise, and only a yes or a no (#2456) (0.666719ms)
+✔ the worker asks the needs it is sent where its turns run, mise always, and says each with its time (machine needs N1) (2.05505ms)
+✔ the server stamps a worker's answers by its own clock, anew only when the agent asked again, and sends its asked list (0.441769ms)
+✔ the stream is appended only at the size the server holds, so a resend or a gap changes nothing (10.53822ms)
+✔ steers and signals go down past what the agent has, and a turn ended here keeps its end (13.539266ms)
+✔ alive by its syncs while the agent is connected; away is not gone, and a stop while away ends it here at once (34.936812ms)
+✔ the worker container holds only the turn's folders, and the home volume (0.94803ms)
+✔ a checkpoint asked for here waits for the agent to finish it, and says why when it cannot (13.001744ms)
+✔ an ask ends once nothing syncs there or the machine is gone, and says which and whether to try again (#2822) (145.580497ms)
+✔ a hand-off waits out two slow syncs in a row, another turn's and its own, past a minute, and runs once (#2822) (277.122556ms)
+✔ a turn's end is told only once its last checkpoint is home; out of reach it waits, and broken it gives up and says so (205.211407ms)
+✔ a checkpoint is made on a commit, when the server asks, and every couple of minutes, and not otherwise (83.651511ms)
+✔ a turn's report says a sync runs while its own does, or another turn's that it waits behind (#2822) (61.573254ms)
+✔ a steer reaches the turn after the pictures it may name (21.43148ms)
+✔ a machine turn's environment carries no Claude or GitHub sign-in (1.429349ms)
+container limits: could not read them, so none was raised: Failed to connect to bus: No medium found
+✖ a turn placed on a machine starts, streams, steers, survives a server restart and ends there (32721.104863ms)
+✖ a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side (30509.088408ms)
+✖ a minion's need call moves its next turn to the machine that has it, on its own session (30422.914468ms)
+✔ the worker starts nothing past its owner's cap and refuses a start it cannot read (1.71388ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 17
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 95803.1191
+
+✖ failing tests:
+
+test at test/machine-turn.test.ts:590:1
+✖ a turn placed on a machine starts, streams, steers, survives a server restart and ends there (32721.104863ms)
+  Error: Timed out waiting for the machine turn to say what it heard
+      at until (file:///home/user/claude-coordinator/test/wait.ts:13:33)
+      at async TestContext.<anonymous> (file:///home/user/claude-coordinator/test/machine-turn.test.ts:626:29)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/machine-turn.test.ts:704:1
+✖ a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side (30509.088408ms)
+  Error: Timed out waiting for the turn to say what it heard
+      at until (file:///home/user/claude-coordinator/test/wait.ts:13:33)
+      at async turn (file:///home/user/claude-coordinator/test/machine-turn.test.ts:719:35)
+      at async TestContext.<anonymous> (file:///home/user/claude-coordinator/test/machine-turn.test.ts:733:13)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/machine-turn.test.ts:819:1
+✖ a minion's need call moves its next turn to the machine that has it, on its own session (30422.914468ms)
+  Error: Timed out waiting for the carry-on turn to say what it heard
+      at until (file:///home/user/claude-coordinator/test/wait.ts:13:33)
+      at async TestContext.<anonymous> (file:///home/user/claude-coordinator/test/machine-turn.test.ts:843:19)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)

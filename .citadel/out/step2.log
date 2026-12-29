@@ -1,0 +1,67 @@
+=== base /tmp
+dir /tmp/tmp.ozt5vmG4Su
+tar: some links in this archive could lead outside the folder it is unpacked into. Each is saved as a plain file that holds its target, and the rest is unpacked as usual. Leave them as files if the archive came from someone else: a later write to such a link can overwrite files anywhere. If you made this archive yourself and need the links, ask the person you are working for.
+tar: saved as a file: "up"
+tar: saved as a file: "abs"
+exit 0
+total 20
+drwxr-xr-x 2 root root 4096 Dec 29 19:02 .
+drwx------ 5 root root 4096 Dec 29 19:02 ..
+-rw-r--r-- 1 root root   12 Dec 29 19:02 abs
+-rw-r--r-- 1 root root    3 Dec 29 19:02 file
+lrwxrwxrwx 1 root root    1 Dec 29 19:02 near -> y
+-rw-r--r-- 1 root root    4 Dec 29 19:02 up
+b/abs regular file 644 12 ino=640369 born=1798570975
+b/file regular file 644 3 ino=640366 born=1798570975
+b/near symbolic link 777 1 ino=640367 born=1798570975
+b/up regular file 644 4 ino=640368 born=1798570975
+exit 0
+total 12
+drwxr-xr-x 2 root root 4096 Dec 29 19:02 .
+drwx------ 5 root root 4096 Dec 29 19:02 ..
+lrwxrwxrwx 1 root root   12 Dec 29 19:02 abs -> /usr/bin/env
+-rw-r--r-- 1 root root    3 Dec 29 19:02 file
+lrwxrwxrwx 1 root root    1 Dec 29 19:02 near -> y
+lrwxrwxrwx 1 root root    4 Dec 29 19:02 up -> ../x
+--- identity
+ino=640374 dev=65024 born=2026-12-29 19:02:55.150020772 +0000 ctime=2026-12-29 19:02:55.150020772 +0000
+ino=640374 dev=65024 born=2026-12-29 19:02:55.150020772 +0000 ctime=2026-12-29 19:02:55.150020772 +0000
+ino=640374 dev=65024 born=2026-12-29 19:02:55.150020772 +0000 ctime=2026-12-29 19:02:55.150020772 +0000
+ino=640374 dev=65024 born=2026-12-29 19:02:55.150020772 +0000 ctime=2026-12-29 19:02:55.150020772 +0000
+=== base /root
+dir /root/tmp.sRFaY4JVRi
+tar: some links in this archive could lead outside the folder it is unpacked into. Each is saved as a plain file that holds its target, and the rest is unpacked as usual. Leave them as files if the archive came from someone else: a later write to such a link can overwrite files anywhere. If you made this archive yourself and need the links, ask the person you are working for.
+tar: saved as a file: "up"
+tar: saved as a file: "abs"
+exit 0
+total 20
+drwxr-xr-x 2 root root 4096 Dec 29 19:02 .
+drwx------ 5 root root 4096 Dec 29 19:02 ..
+-rw-r--r-- 1 root root   12 Dec 29 19:02 abs
+-rw-r--r-- 1 root root    3 Dec 29 19:02 file
+lrwxrwxrwx 1 root root    1 Dec 29 19:02 near -> y
+-rw-r--r-- 1 root root    4 Dec 29 19:02 up
+b/abs regular file 644 12 ino=737303 born=1798570977
+b/file regular file 644 3 ino=737300 born=1798570977
+b/near symbolic link 777 1 ino=737301 born=1798570977
+b/up regular file 644 4 ino=737302 born=1798570977
+exit 0
+total 12
+drwxr-xr-x 2 root root 4096 Dec 29 19:02 .
+drwx------ 5 root root 4096 Dec 29 19:02 ..
+lrwxrwxrwx 1 root root   12 Dec 29 19:02 abs -> /usr/bin/env
+-rw-r--r-- 1 root root    3 Dec 29 19:02 file
+lrwxrwxrwx 1 root root    1 Dec 29 19:02 near -> y
+lrwxrwxrwx 1 root root    4 Dec 29 19:02 up -> ../x
+--- identity
+ino=737308 dev=65024 born=2026-12-29 19:02:57.182020893 +0000 ctime=2026-12-29 19:02:57.182020893 +0000
+ino=737308 dev=65024 born=2026-12-29 19:02:57.182020893 +0000 ctime=2026-12-29 19:02:57.182020893 +0000
+ino=737308 dev=65024 born=2026-12-29 19:02:57.182020893 +0000 ctime=2026-12-29 19:02:57.182020893 +0000
+ino=737308 dev=65024 born=2026-12-29 19:02:57.182020893 +0000 ctime=2026-12-29 19:02:57.182020893 +0000
+=== env
+tar (GNU tar) 1.35
+Linux vm 6.18.44-fc-v5796 #1 SMP PREEMPT_DYNAMIC @0 x86_64 x86_64 x86_64 GNU/Linux
+Filesystem     Type 1K-blocks     Used Available Use% Mounted on
+/dev/vda       ext4 264212084 10281784  62118404  15% /
+/dev/vda       ext4 264212084 10281784  62118404  15% /
+0

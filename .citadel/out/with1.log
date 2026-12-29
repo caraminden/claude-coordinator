@@ -1,0 +1,31 @@
+✔ a placed turn is offered to its own machine until the agent holds it, and to no other (18.467513ms)
+✔ the server keeps whether a worker's turns have mise, and only a yes or a no (#2456) (0.544262ms)
+✔ the worker asks the needs it is sent where its turns run, mise always, and says each with its time (machine needs N1) (2.256601ms)
+✔ the server stamps a worker's answers by its own clock, anew only when the agent asked again, and sends its asked list (0.452314ms)
+✔ the stream is appended only at the size the server holds, so a resend or a gap changes nothing (12.218497ms)
+✔ steers and signals go down past what the agent has, and a turn ended here keeps its end (7.157843ms)
+✔ alive by its syncs while the agent is connected; away is not gone, and a stop while away ends it here at once (29.753136ms)
+✔ the worker container holds only the turn's folders, and the home volume (1.000146ms)
+✔ a checkpoint asked for here waits for the agent to finish it, and says why when it cannot (13.72263ms)
+✔ an ask ends once nothing syncs there or the machine is gone, and says which and whether to try again (#2822) (141.181621ms)
+✔ a hand-off waits out two slow syncs in a row, another turn's and its own, past a minute, and runs once (#2822) (274.582412ms)
+✔ a turn's end is told only once its last checkpoint is home; out of reach it waits, and broken it gives up and says so (189.468653ms)
+✔ a checkpoint is made on a commit, when the server asks, and every couple of minutes, and not otherwise (83.172438ms)
+✔ a turn's report says a sync runs while its own does, or another turn's that it waits behind (#2822) (63.109687ms)
+✔ a steer reaches the turn after the pictures it may name (21.877098ms)
+✔ a machine turn's environment carries no Claude or GitHub sign-in (0.642295ms)
+The event loop was held for 0.7 s (12:03:10 to 12:03:10 GMT-7): the server answered nobody meanwhile. Cause: own work (1.1 s on CPU of 0.8 s; waited 0.0 s for CPU, 0.0 s for disk, 0.0 s for memory; 0 major faults, 8539 voluntary and 6041 involuntary switches; 0 writes queued on the write worker). Main thread waited on: S __futex_wait ×3, R ×2. In: 89% (anonymous) (server.ts:0); 3% linkTree (src/pin-spares.ts:121); 2% (anonymous) (src/releases.ts:333). Running: 49% writeOffThread (src/db-writer.ts:278) < (anonymous) (server.ts:0); 11% exec < Store (src/db.ts:444) < (anonymous) (server.ts:0); 7% spawn < (anonymous) (src/exec.ts:64) < execResult (src/exec.ts:63) < run (src/app-services.ts:428) Disk: the box was fully stalled on I/O for 0.0 s of it.
+container limits: could not read them, so none was raised: Failed to connect to bus: No medium found
+container limits: could not read them, so none was raised: Failed to connect to bus: No medium found
+✔ a turn placed on a machine starts, streams, steers, survives a server restart and ends there (12290.608674ms)
+✔ a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side (19594.154341ms)
+✔ a minion's need call moves its next turn to the machine that has it, on its own session (5205.007951ms)
+✔ the worker starts nothing past its owner's cap and refuses a start it cannot read (1.290813ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 39397.867031

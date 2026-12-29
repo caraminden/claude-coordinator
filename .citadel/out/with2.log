@@ -1,0 +1,30 @@
+✔ a placed turn is offered to its own machine until the agent holds it, and to no other (14.4951ms)
+✔ the server keeps whether a worker's turns have mise, and only a yes or a no (#2456) (0.605362ms)
+✔ the worker asks the needs it is sent where its turns run, mise always, and says each with its time (machine needs N1) (1.869791ms)
+✔ the server stamps a worker's answers by its own clock, anew only when the agent asked again, and sends its asked list (0.419973ms)
+✔ the stream is appended only at the size the server holds, so a resend or a gap changes nothing (10.930545ms)
+✔ steers and signals go down past what the agent has, and a turn ended here keeps its end (10.498024ms)
+✔ alive by its syncs while the agent is connected; away is not gone, and a stop while away ends it here at once (28.361527ms)
+✔ the worker container holds only the turn's folders, and the home volume (0.985124ms)
+✔ a checkpoint asked for here waits for the agent to finish it, and says why when it cannot (13.479126ms)
+✔ an ask ends once nothing syncs there or the machine is gone, and says which and whether to try again (#2822) (147.009139ms)
+✔ a hand-off waits out two slow syncs in a row, another turn's and its own, past a minute, and runs once (#2822) (274.965674ms)
+✔ a turn's end is told only once its last checkpoint is home; out of reach it waits, and broken it gives up and says so (210.980326ms)
+✔ a checkpoint is made on a commit, when the server asks, and every couple of minutes, and not otherwise (82.761069ms)
+✔ a turn's report says a sync runs while its own does, or another turn's that it waits behind (#2822) (62.431774ms)
+✔ a steer reaches the turn after the pictures it may name (22.099286ms)
+✔ a machine turn's environment carries no Claude or GitHub sign-in (1.639423ms)
+container limits: could not read them, so none was raised: Failed to connect to bus: No medium found
+container limits: could not read them, so none was raised: Failed to connect to bus: No medium found
+✔ a turn placed on a machine starts, streams, steers, survives a server restart and ends there (10434.664923ms)
+✔ a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side (19845.562967ms)
+✔ a minion's need call moves its next turn to the machine that has it, on its own session (5042.780768ms)
+✔ the worker starts nothing past its owner's cap and refuses a start it cannot read (0.966302ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 37502.434679

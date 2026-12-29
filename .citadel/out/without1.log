@@ -1,0 +1,57 @@
+✔ a placed turn is offered to its own machine until the agent holds it, and to no other (18.723753ms)
+✔ the server keeps whether a worker's turns have mise, and only a yes or a no (#2456) (0.575538ms)
+✔ the worker asks the needs it is sent where its turns run, mise always, and says each with its time (machine needs N1) (2.472324ms)
+✔ the server stamps a worker's answers by its own clock, anew only when the agent asked again, and sends its asked list (0.387994ms)
+✔ the stream is appended only at the size the server holds, so a resend or a gap changes nothing (15.378451ms)
+✔ steers and signals go down past what the agent has, and a turn ended here keeps its end (17.545227ms)
+✔ alive by its syncs while the agent is connected; away is not gone, and a stop while away ends it here at once (26.900301ms)
+✔ the worker container holds only the turn's folders, and the home volume (1.048843ms)
+✔ a checkpoint asked for here waits for the agent to finish it, and says why when it cannot (19.152283ms)
+✔ an ask ends once nothing syncs there or the machine is gone, and says which and whether to try again (#2822) (179.743511ms)
+✔ a hand-off waits out two slow syncs in a row, another turn's and its own, past a minute, and runs once (#2822) (278.102866ms)
+✔ a turn's end is told only once its last checkpoint is home; out of reach it waits, and broken it gives up and says so (188.71017ms)
+✔ a checkpoint is made on a commit, when the server asks, and every couple of minutes, and not otherwise (84.341102ms)
+✔ a turn's report says a sync runs while its own does, or another turn's that it waits behind (#2822) (62.655685ms)
+✔ a steer reaches the turn after the pictures it may name (22.269532ms)
+✔ a machine turn's environment carries no Claude or GitHub sign-in (1.733991ms)
+The event loop was held for 0.6 s (12:03:10 to 12:03:10 GMT-7): the server answered nobody meanwhile. Cause: own work (0.9 s on CPU of 0.7 s; waited 0.0 s for CPU, 0.0 s for disk, 0.0 s for memory; 0 major faults, 3148 voluntary and 1859 involuntary switches; 0 writes queued on the write worker). Main thread waited on: R ×3, S ×1. In: 94% (anonymous) (server.ts:0); 3% linkTree (src/pin-spares.ts:121); 2% (anonymous) (src/releases.ts:333). Running: 48% writeOffThread (src/db-writer.ts:278) < (anonymous) (server.ts:0); 14% exec < Store (src/db.ts:444) < (anonymous) (server.ts:0); 7% spawn < (anonymous) (src/exec.ts:64) < execResult (src/exec.ts:63) < run (src/app-services.ts:428) Disk: the box was fully stalled on I/O for 0.0 s of it.
+container limits: could not read them, so none was raised: Failed to connect to bus: No medium found
+✖ a turn placed on a machine starts, streams, steers, survives a server restart and ends there (34589.054432ms)
+✖ a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side (30527.510774ms)
+✖ a minion's need call moves its next turn to the machine that has it, on its own session (30385.65423ms)
+✔ the worker starts nothing past its owner's cap and refuses a start it cannot read (1.699917ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 17
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 98267.70164
+
+✖ failing tests:
+
+test at test/machine-turn.test.ts:590:1
+✖ a turn placed on a machine starts, streams, steers, survives a server restart and ends there (34589.054432ms)
+  Error: Timed out waiting for the machine turn to say what it heard
+      at until (file:///home/user/claude-coordinator/test/wait.ts:13:33)
+      at async TestContext.<anonymous> (file:///home/user/claude-coordinator/test/machine-turn.test.ts:626:29)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/machine-turn.test.ts:704:1
+✖ a minion's worktree, session and files go to the machine before its turn, come home at checkpoints, and go on from either side (30527.510774ms)
+  Error: Timed out waiting for the turn to say what it heard
+      at until (file:///home/user/claude-coordinator/test/wait.ts:13:33)
+      at async turn (file:///home/user/claude-coordinator/test/machine-turn.test.ts:719:35)
+      at async TestContext.<anonymous> (file:///home/user/claude-coordinator/test/machine-turn.test.ts:733:13)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)
+
+test at test/machine-turn.test.ts:819:1
+✖ a minion's need call moves its next turn to the machine that has it, on its own session (30385.65423ms)
+  Error: Timed out waiting for the carry-on turn to say what it heard
+      at until (file:///home/user/claude-coordinator/test/wait.ts:13:33)
+      at async TestContext.<anonymous> (file:///home/user/claude-coordinator/test/machine-turn.test.ts:843:19)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)

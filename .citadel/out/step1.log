@@ -1,0 +1,8 @@
+
+added 8 packages in 2s
+npm notice
+npm notice New major version of npm available! 11.21.3 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+cloud-flake-vm: set up in 21 s: node v24.24.0, 4 CPUs, Google Chrome for Testing 156.0.8078.4, at c124a9fd79316abbc7b46aafc26857b06ba59822

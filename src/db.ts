@@ -438,7 +438,7 @@ export class Store {
   claims: Claims;
   /** Three lines after every ship, per scheme (src/ship-lessons.ts, #1119). */
   lessons: ShipLessons;
-  /** What each ship changed for people, and Citadel's failed deployments (src/ship-words.ts, ADR 0073). */
+  /** What each ship changed for people, and Citadel's failed deployments (src/ship-words.ts, ADR 0074). */
   shipWords: ShipWords;
   /** The ideas ledger, per scheme (src/ideas.ts, #1150). */
   ideas: Ideas;

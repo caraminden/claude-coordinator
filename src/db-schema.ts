@@ -845,7 +845,7 @@ CREATE TABLE IF NOT EXISTS ship_lessons (
   taken_note TEXT
 );
 CREATE INDEX IF NOT EXISTS ship_lessons_scheme ON ship_lessons(project_id, at);
--- What each ship changed for people, in its minion's words (src/ship-words.ts, ADR 0073); words '' is behind the scenes, finished_at
+-- What each ship changed for people, in its minion's words (src/ship-words.ts, ADR 0074); words '' is behind the scenes, finished_at
 -- null one on its way. No foreign keys: the words outlive the minion.
 CREATE TABLE IF NOT EXISTS ship_words (
   id INTEGER PRIMARY KEY,

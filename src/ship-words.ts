@@ -1,4 +1,4 @@
-// What each ship changed for people, in its minion's own words, and Citadel's own failed deployments (ADR 0073). The words come
+// What each ship changed for people, in its minion's own words, and Citadel's own failed deployments (ADR 0074). The words come
 // with the hand-off (hand_off_land) or just before the pull request (log_learned), wait as an unfinished row, and are finished
 // once the ship landed or the pull request merged. A ship that gave none counts as behind the scenes; words never refuse one.
 import type { DatabaseSync } from 'node:sqlite';

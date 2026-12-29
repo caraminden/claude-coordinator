@@ -1,4 +1,4 @@
-# 0073: Every ship says in plain words what changed for people
+# 0074: Every ship says in plain words what changed for people
 
 Status: accepted, 2026-12-29. Minion #3103, the first of two pieces; the card that shows the words is the second.
 

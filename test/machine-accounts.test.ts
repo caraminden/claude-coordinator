@@ -95,7 +95,7 @@ test('a turn the line put on a machine picks its account only among those signed
   const picked: (number[] | undefined)[] = [];
   // The line has it on machine 7, where only Cara's account 2 is signed in; the pick refuses, so the turn goes no further.
   (r.turnLine as { placeOf: (id: number) => number }).placeOf = () => 7;
-  r.pools = { launch: (at: number) => ({ id: at, name: 'w1' }), accountsAt: (machine: number, person: number | null) => (asked.push([machine, person]), [2]), nameOf: () => 'w1' } as unknown as MachinePools;
+  r.pools = { launch: (at: number) => ({ id: at, name: 'w1' }), accountsAt: (machine: number, person: number | null) => (asked.push([machine, person]), [2]), nameOf: () => 'w1', notHere: () => null } as unknown as MachinePools;
   // The early "can their Claude run at all" check (Runner.refused) asks with no machine; the turn's own pick names one.
   r.placeFor = (...a) => {
     if (a.length < 4) return { host: true };

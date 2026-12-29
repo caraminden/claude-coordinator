@@ -307,7 +307,7 @@ export class MachinePools {
     const there = this.accountsOn(m.id, person);
     if (there && !there.usable.length && there.expired) return { why: `${owner}'s Claude sign-in there expired: it needs signing in again` };
     if (there && !there.usable.length) return never(`none of ${owner}'s linked Claude accounts is signed in there`);
-    return there && !there.ready ? { why: `${owner}'s Claude accounts signed in there are at their usage limit or need linking again` } : null;
+    return there && !there.ready ? { why: `${owner}'s Claude accounts signed in there are at their usage limit`, soon: true } : null;
   }
 
   /** The accounts a turn of `person`'s on that machine may run on, for the account pick; undefined when it can't say (no worker facts yet). */
@@ -327,12 +327,17 @@ export class MachinePools {
    */
   notHere(ticketId: number, person: number | null, moving = false): Block | null {
     if (person === null || !(this.d.barred?.(person) || (moving && this.d.worksHere?.(person) === false))) return null;
-    return this.up(person).some((m) => !this.d.takes?.(m.id, ticketId, person)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
+    // One only at its usage limit is worth the wait: the limit lifts by itself, and linking again wouldn't help.
+    const willTake = (m: MachinePlace) => {
+      const no = this.d.takes?.(m.id, ticketId, person);
+      return !no || !!no.soon;
+    };
+    return this.up(person).some(willTake) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
   }
 
   /** Whether someone barred here has a computer signed in to Claude that takes their turns, whichever minion's. */
   carries(person: number): boolean {
-    return !!this.d.barred?.(person) && this.up(person).some((m) => this.accountsOn(m.id, person)?.ready);
+    return !!this.d.barred?.(person) && this.up(person).some((m) => !!this.accountsOn(m.id, person)?.usable.length);
   }
 
   nameOf(machineId: number): string {

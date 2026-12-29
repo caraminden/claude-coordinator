@@ -21,5 +21,6 @@ person's other accounts worked (#3010). Cara picked "Fix it" and added: "And we 
 - Amended 2026-12-29 (#3073): that holds for every account and everyone, not only the server login's account 1. Someone
   whose sign-ins in their container all expired has their messages taken, and their turns run, on a computer of theirs that
   is signed in, and never on the dead sign-in here; with no such computer the message is refused with the words to link
-  again, as before. A turn that loses its last sign-in here moves to such a computer. Unlinking an account also takes down
+  again, as before. One only at its usage limit counts as able: the message waits in the line until the limit lifts. A
+  Taskmaster's turns run only here, so its messages are refused as before. A turn that loses its last sign-in here moves to such a computer. Unlinking an account also takes down
   its expiry card and mark for each of the person's computers.

@@ -134,7 +134,7 @@ test("a turn there runs only on its owner's account signed in there: none never,
   assert.deepEqual(pools.accountsAt(t.m.id, t.josh.id), [2], 'the pick there is among what it holds and he has linked');
   assert.deepEqual(asked[0], [t.josh.id, [{ n: 2, org: 'org-two' }]]);
   there.ready = false;
-  assert.deepEqual(pools.refuses(t.m.id, turn, t.josh.id), { why: "Josh's Claude accounts signed in there are at their usage limit or need linking again" }, 'a limit passes: it waits, never a never');
+  assert.deepEqual(pools.refuses(t.m.id, turn, t.josh.id), { why: "Josh's Claude accounts signed in there are at their usage limit", soon: true }, 'a limit passes: it waits, never a never');
   there.usable = [];
   assert.deepEqual(pools.refuses(t.m.id, turn, t.josh.id), { why: "none of Josh's linked Claude accounts is signed in there", never: true });
   // An agent from before says only whether it holds a sign-in: account 1's.

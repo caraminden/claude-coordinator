@@ -2853,9 +2853,9 @@ export class Runner {
     },
   };
 
-  /** Only an ordinary minion's turn on Claude is ever placed on a machine (spec section 2): why this one, a fresh start's step or one that Codex runs, isn't. */
+  /** Only an ordinary minion's turn on Claude is ever placed on a machine (spec section 2): why this one, a Taskmaster's (it never joins the line), a fresh start's step or one that Codex runs, isn't. */
   private turnAtHome(ticket: Ticket, project: Project, person: number | null): Block | null {
-    if (this.fresh.freshStep(ticket.id)) return { why: 'this turn runs at perigee', never: true };
+    if (ticket.kind === 'coordinator' || this.fresh.freshStep(ticket.id)) return { why: 'this turn runs at perigee', never: true };
     const model = turnSettings(ticket, project).model;
     const on = isCodexModel(model) ? 'codex' : isGeminiModel(model) ? 'gemini' : this.altThreads.switched(person);
     return on && !this.planUsage.altStartWhy(on, person) ? { why: `its next turn is on ${on === 'codex' ? 'Codex' : 'Gemini'}, which runs at perigee only`, never: true } : null;

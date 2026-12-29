@@ -51,6 +51,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     () => ({}),
     '/bin/false',
   );
+  const starting: ((err: Error) => void)[] = [];
   const link = here && new ClaudeLink(store, new Credentials(store, 'x'.repeat(40)), join(tmp.dir, `data${n}`), '/bin/false', new Containers(async () => ({ code: 0, stdout: '', stderr: '' })), `citadel-claude-me${n}-`);
   if (here?.host) store.setSetting(`claude_accounts:${cara.id}`, { accounts: here.accounts, inUse: here.accounts[0].n });
   else if (here) {
@@ -89,7 +90,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     return { next, pastCeiling: false, elsewhere: !!pools.notHere(ticket, person, true), fix: 'sign in again there' };
   };
   if (link) {
-    link.ensure = () => new Promise(() => {}); // no podman: a container turn here stays starting until the test ends it
+    link.ensure = () => new Promise((_ok, no) => starting.push(no)); // no podman: a container turn here stays starting until the test ends
     r.refuseTurn = (ticket, author, from, asker) => turnRefusal(store, ticket, author, (uid) => (pools.notHere(ticket.id, uid) ? 'linked' : link.linked(uid)), from, asker);
     r.placeFor = (person, warm, taskmaster, only, launch) => turnPlace(store, link, person, warm, taskmaster, only, launch);
     r.onAuthFailure = (person, account, { machine, since, ticket }) => {
@@ -104,8 +105,8 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
   machineLink.online = () => true;
   machineLink.poke = () => {};
   await until('its claude', () => pools.machines()[0].block === null);
-  const minion = () => {
-    const x = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  const minion = (kind: 'ticket' | 'coordinator' = 'ticket') => {
+    const x = store.createTicket({ project_id: project.id, kind, title: 'T', permission_mode: 'default', created_by: 'Cara' });
     const cwd = join(tmp.dir, `cwd-${n}-${x.id}`);
     mkdirSync(cwd, { recursive: true });
     store.setTicketDir(x.id, cwd, null);
@@ -114,6 +115,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
   t.after(async () => {
     Object.assign(machineLink, was);
     r.detachAll();
+    for (const end of starting) end(new Error('the test is over'));
     await stopTurns(tmp.dir);
   });
   const texts = (id: number) => store.eventsOfKinds(id, ['note', 'error']).map((e) => JSON.parse(e.data).text as string);
@@ -438,6 +440,27 @@ test('a computer that cannot read its sign-ins now may hold one that works, so i
   const id = s.minion();
   s.r.send(id, 'Cara', 'go');
   await until('it to start on the laptop', () => s.r.turnLine.placeOf(id) === s.m.id && s.r.isRunning(id));
+});
+
+test('while that computer is only at its usage limit the message waits for it, and starts once the limit lifts', async (t) => {
+  const s = await setup(t, null, [], { host: false, accounts: [{ n: 1, ...GONE, limitedUntil: Date.now() + 60_000 }] });
+  const id = s.minion();
+  assert.equal(s.pools.carries(s.cara.id), true, 'her page does not ask her to link again');
+  s.r.send(id, 'Cara', 'go');
+  await until('it to wait in the line', () => s.r.turnLine.has(id));
+  await holds('it to stay in the line', () => s.r.turnLine.has(id) && !s.r.isRunning(id), { ms: 150 });
+  assert.deepEqual(s.texts(id), []);
+  s.link!.cleared(s.cara.id, 1);
+  s.r.turnLine.pump();
+  await until('it to start on the laptop', () => s.r.turnLine.placeOf(id) === s.m.id && s.r.isRunning(id));
+});
+
+test('a Taskmaster runs only on this server, so its message waits with the words to link again', async (t) => {
+  const s = await setup(t, null, [], { host: false, accounts: [{ n: 1, ...GONE }] });
+  const id = s.minion('coordinator');
+  s.r.send(id, 'Cara', 'go');
+  assert.match(s.texts(id).join('\n'), /^Cara's Claude sign-in expired, so this message waits here .*Link Claude again/);
+  assert.deepEqual([s.r.isRunning(id), !!s.pools.notHere(id, s.cara.id, true)], [false, false]);
 });
 
 for (const host of [false, true])

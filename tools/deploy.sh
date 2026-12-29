@@ -402,12 +402,12 @@ look_cores() {
   for v in "${f[@]:1:8}"; do all=$((all + v)); done
   idle=$((f[4] + f[5])) was=$cores_at
   read -r was_all was_idle <<<"$was" || true
-  ticks=$(((all - ${was_all:-0}) / n))
-  [ -z "$was" ] || [ "$ticks" -lt 0 ] || [ "$ticks" -ge 500 ] || return 0
+  ticks=$((all - ${was_all:-0}))
+  [ -z "$was" ] || [ "$ticks" -le $((-500 * n)) ] || [ "$ticks" -ge $((500 * n)) ] || return 0
   cores_at="$all $idle"
-  if [ -z "$was" ] || [ "$ticks" -lt 0 ] || [ "$ticks" -gt 6000 ]; then cores=; return 0; fi
-  used=$(((all - was_all - idle + was_idle) * 100 / (all - was_all)))
-  if [ $(((all - was_all - idle + was_idle) * 4)) -lt $(((all - was_all) * 3)) ]; then cores=idle; else cores=busy; fi
+  if [ -z "$was" ] || [ "$ticks" -lt 0 ] || [ "$ticks" -gt $((6000 * n)) ]; then cores=; return 0; fi
+  used=$(((ticks - idle + was_idle) * 100 / ticks))
+  if [ $(((ticks - idle + was_idle) * 4)) -lt $((ticks * 3)) ]; then cores=idle; else cores=busy; fi
 }
 
 # "CPU pressure 63%" while the box is starved by src/pressure.ts's line, else nothing. No pressure file: not starved.

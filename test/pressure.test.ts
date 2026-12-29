@@ -113,7 +113,7 @@ test("deploy.sh's starved-box hold and pressure.ts agree on the line (#1417)", (
 
 // "some" CPU pressure also counts tasks held back by their own cgroup's cap, so one container capped at 1 CPU read 97 % with 13 of
 // 16 cores idle (#2988); and the load counts every queued task, so one burst of 200 kept it over the cores for minutes (#3093).
-// A box in use at `share` of its cores for `s` seconds, after `from`'s counters: /proc/stat's text, plus what the old rule read.
+// /proc/stat's text: `stat` from the counters, `later` after `s` seconds with `busyCores` in use since `from`.
 const stat = (used: number, idle: number, cores: number) => `cpu  ${used} 0 0 ${idle} 0 0 0 0 0 0\n${Array.from({ length: cores }, (_, i) => `cpu${i} 0 0 0 0 0 0 0 0 0 0\n`).join('')}intr 5 1\nprocesses 9\n`;
 const later = (busyCores: number, s: number, cores: number, from = 1000) => stat(from + Math.round(busyCores * s * 100), from + Math.round((cores - busyCores) * s * 100), cores);
 
@@ -158,7 +158,7 @@ test('the cores in use are measured from each look to the next, so a box that fi
     p.useEase(() => ({ level: 'ok', why: '' }));
     return (await p.read()).starved;
   };
-  assert.deepEqual([await after(0, 0), await after(4, 10), await after(16, 2), await after(16, 10), await after(4, 10)], [true, false, false, true, false], 'a 2 s look keeps the last answer');
+  assert.deepEqual([await after(0, 0), await after(4, 10), await after(16, 2), await after(16, 10), await after(4, 10), await after(4, -1)], [true, false, false, true, false, false], 'a 2 s look, or one that lands late, keeps the last answer');
 });
 
 test("citadel-heavy's, deploy.sh's and test-gate's look at the cores is pressure.ts's rule (#2988, #3093)", async () => {
@@ -180,7 +180,9 @@ test("citadel-heavy's, deploy.sh's and test-gate's look at the cores is pressure
     ['5 s', start, later(2, 5, 16)],
     ['too short', start, later(2, 4.9, 16)],
     ['60 s', start, later(2, 60, 16)],
+    ['just too old', start, later(2, 60.01, 16)],
     ['too old', start, later(2, 61, 16)],
+    ['a little back', later(2, 11, 16), later(2, 10, 16)],
     ['went back (a reboot)', later(2, 30, 16), start],
     ['junk', 'junk\n', 'junk\n'],
     ['junk after a look', start, 'junk\n'],

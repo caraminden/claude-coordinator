@@ -472,6 +472,28 @@ test('CI with one failed run in twenty leaves the verdict green; six in twenty i
   assert.deepEqual(c.verdict.reasons, ['6 of the last 20 CI runs failed']);
 });
 
+test('the Starved tile wants the cores busy too, from the last two samples; memory pressure alone still counts (#3093)', async () => {
+  const { store, josh, citadel } = setup('starved');
+  const now = sameDayNow();
+  const page = new StatusPage({ store, dataDir: root, bootAt: now - DAY, commit: 'c', ownScheme: () => citadel.id, now: () => now, cores: 16 });
+  const s = { mem_total: 100, mem_avail: 50, disk_total: 100, disk_free: 50, rss: 1, load1: 62, cpu_psi: 96 };
+  let at = now - 60 * 60_000,
+    ms = 0;
+  const starved = async (busyCores: number | null, mem_psi = 0) => {
+    at += 5 * 60_000;
+    ms = busyCores === null ? 1000 : ms + busyCores * 5 * 60_000;
+    store.addHostSample({ at, ...s, mem_psi, cpu_ledger: JSON.stringify({ v: 1, s: {}, h: [ms, 0, 0, 0] }) });
+    return (await page.build(viewer(store, josh.id, true))).citadel.host.starved;
+  };
+  assert.equal(await starved(6.5), true, 'one sample: not measured, so pressure alone decides');
+  assert.equal(await starved(6.5), false);
+  assert.equal(await starved(11.9), false);
+  assert.equal(await starved(12), true);
+  assert.equal(await starved(15), true);
+  assert.equal(await starved(2, 20), true, 'memory');
+  assert.equal(await starved(null), true, 'the counter started again (a reboot): not measured');
+});
+
 test('the CPU tile (#1273) reads load1 from host_samples against the cores, and warns only when it stays high', async () => {
   const { store, josh, citadel } = setup('cpu');
   const now = sameDayNow();

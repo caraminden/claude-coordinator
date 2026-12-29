@@ -53,8 +53,8 @@ export function lookCores(text: string, was: string): string {
   const idle = f[3] + f[4];
   const [wasAll, wasIdle] = was.split(' ').map(Number);
   const secs = was ? (all - wasAll) / cores / 100 : Infinity;
-  if (!(secs >= 0 && secs <= 60)) return `${all} ${idle}`;
-  return secs < 5 ? was : `${all} ${idle} ${1 - (idle - wasIdle) / (all - wasAll) < 0.75 ? 'idle' : 'busy'}`;
+  if (Math.abs(secs) < 5) return was;
+  return !(secs >= 0 && secs <= 60) ? `${all} ${idle}` : `${all} ${idle} ${1 - (idle - wasIdle) / (all - wasAll) < 0.75 ? 'idle' : 'busy'}`;
 }
 
 /** Whether cores are free. Each file is a process of its own, so they share the last look in a file. A made-up pressure never meets the real cores. */

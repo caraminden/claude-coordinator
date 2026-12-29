@@ -15,7 +15,7 @@ import { pacificDay, pacificStamp } from './pacific.ts';
 import { join } from 'node:path';
 import { cpuStarved, MAX_MEM_PRESSURE, pressure } from './pressure.ts';
 import { AnswerProbe, parseWindow, alertStep, describe, INTERIM, TARGET, SETTING_P95, SETTING_P99, type AnswerWindow } from './answer-time.ts';
-import { readLedger, ledgerSteps, cpuTable, cpuHours, CPU_GROUPS, type CpuWindow, type CpuHour } from './cpu-ledger.ts';
+import { readLedger, ledgerSteps, parseLedger, cpuTable, cpuHours, CPU_GROUPS, type CpuWindow, type CpuHour } from './cpu-ledger.ts';
 import { stopEvent, type StopMark } from './sd-watchdog.ts';
 import { readBackups, backupProblems, type BackupInfo } from './backup-freshness.ts';
 import { SLOW_P90_S, shipTargets, type ShipTarget } from './ship-time.ts';
@@ -577,9 +577,9 @@ export class StatusPage {
     const cpuWindows = { hour: cpuTable(cpuSteps, now, 3_600_000), day: cpuTable(cpuSteps, now, 86_400_000), week: cpuTable(cpuSteps, now, 7 * 86_400_000) };
     // CPU (#1273): load against the cores, today's peak, and whether it has sat high for CPU_WARN_MS.
     const cores = this.deps.cores ?? hostCores();
-    const lastStep = cpuSteps.at(-1);
-    // The share of the cores in use since the sample before the latest (src/pressure.ts).
-    const latestBusy = lastStep?.h && lastStep.at === latest?.at ? lastStep.h[0] / 1000 / lastStep.sec / cores : null;
+    // The share of the cores in use since the sample before the latest (src/pressure.ts); none over a reboot, when the counter starts again.
+    const [was, is] = samples.slice(-2).map((s) => ({ at: s.at, ms: parseLedger(s.cpu_ledger)?.h?.[0] }));
+    const latestBusy = was?.ms != null && is?.ms != null && is.ms >= was.ms ? (is.ms - was.ms) / (is.at - was.at) / cores : null;
     const today = samples.filter((s) => dayOf(s.at) === days.at(-1));
     const peak = today.reduce<HostSample | null>((p, s) => (!p || s.load1 > p.load1 ? s : p), null);
     // Readings must cover the window (the first within one sample of its start), so two high readings 5 min apart aren't 15 min.

@@ -1,6 +1,6 @@
 # 0065: CPU pressure counts as starved only while the cores are busy
 
-Status: accepted, 2026-12-26. Minion #2988. 0072 replaces the load with the cores in use; the rest stands.
+Status: accepted, 2026-12-26. Minion #2988. docs/adr/0072-cores-busy-is-measured.md replaces the load with the cores in use; the rest stands.
 
 Asked "Start a fix for Citadel thinking the computer is overloaded when it mostly isn't?", Cara picked, 2026-12-26: "Start
 the fix". The number and the reading below are the minion's pick, which that card left open.

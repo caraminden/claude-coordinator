@@ -17,7 +17,7 @@ import { hostText, PROC_STAT, PSI_FILES } from './host-signals.ts';
 
 /** CPU pressure at or above this percent is starved: tools/citadel-heavy's CITADEL_HEAVY_MAX_PRESSURE default. */
 export const MAX_CPU_PRESSURE = 50;
-/** Less than this share of the cores in use: cores are free, whatever the CPU pressure says (docs/adr/0065-*, 0072-*). */
+/** Less than this share of the cores in use: cores are free, whatever the CPU pressure says (docs/adr/0065-*, docs/adr/0072-*). */
 export const BUSY_SHARE = 0.75;
 /** Two looks at /proc/stat measure the cores when they are this far apart, in seconds: closer says little, further says nothing of now. */
 const LOOK_MIN_S = 5;
@@ -88,8 +88,8 @@ export function coresLook(text: string, was: CoresLook | null): CoresLook | null
   const all = f.reduce((a, b) => a + b, 0);
   const idle = f[3] + f[4];
   const secs = was ? (all - was.all) / cores / 100 : Infinity;
-  if (!was || secs < 0 || secs > LOOK_MAX_S) return { all, idle, busy: null };
-  return secs < LOOK_MIN_S ? was : { all, idle, busy: 1 - (idle - was.idle) / (all - was.all) };
+  if (was && Math.abs(secs) < LOOK_MIN_S) return was; // a little back too: two reads can land out of order
+  return !was || secs < 0 || secs > LOOK_MAX_S ? { all, idle, busy: null } : { all, idle, busy: 1 - (idle - was.idle) / (all - was.all) };
 }
 
 export function createPressure(opts: PressureOptions = {}) {

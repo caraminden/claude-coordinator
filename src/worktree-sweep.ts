@@ -144,8 +144,9 @@ export function restoreSaved(cwd: string, repoDir: string, ref: string, branch: 
     return null;
   }
   if (parent !== g(['rev-parse', `refs/heads/${branch}`])) return `its uncommitted work was saved in ${ref}, but the branch has moved since: \`git checkout ${ref} -- .\` brings it back`;
-  g(['restore', `--source=${ref}^2`, '--staged', '--', ':/'], cwd);
+  // The files first: `--worktree` removes only what the index still lists, so a staged deletion must not be in it yet.
   g(['restore', `--source=${ref}`, '--worktree', '--', ':/'], cwd);
+  g(['restore', `--source=${ref}^2`, '--staged', '--', ':/'], cwd);
   g(['update-ref', '-d', ref]);
   return 'its uncommitted work is back as uncommitted changes';
 }

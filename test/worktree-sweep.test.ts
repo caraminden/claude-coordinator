@@ -361,3 +361,27 @@ test("the edit of the day's cleanup note carries everyone: true, as the note did
   assert.equal(edits.length, 1);
   assert.equal(JSON.parse(edits[0].data).everyone, true, 'the edit keeps the flag');
 });
+
+test('a reopen puts back staged deletions and renames as they were, not as untracked files (#3101)', async () => {
+  const s = scheme('Deletions');
+  writeFileSync(join(s.repo, 'kept.txt'), 'kept\n');
+  git(s.repo, 'add', '.');
+  git(s.repo, 'commit', '-qm', 'more');
+  const m = minion(s, 4);
+  git(m.dir, 'mv', 'a.txt', 'moved.txt');
+  git(m.dir, 'rm', '-q', 'gone.txt');
+  git(m.dir, 'rm', '-q', '--cached', 'kept.txt'); // out of the index, still on disk
+  writeFileSync(join(m.dir, 'added.txt'), 'staged, then deleted\n');
+  git(m.dir, 'add', 'added.txt');
+  rmSync(join(m.dir, 'added.txt'));
+  const status = () => git(m.dir, 'status', '--porcelain', '--untracked-files=all');
+  const before = status();
+
+  await runner.sweepWorktrees();
+  assert.ok(!existsSync(m.dir));
+  store.updateTicket(m.id, { status: 'idle' });
+  await runner.reopened(m.id);
+  assert.equal(status(), before);
+  assert.ok(!existsSync(join(m.dir, 'a.txt')) && !existsSync(join(m.dir, 'gone.txt')));
+  assert.equal(readFileSync(join(m.dir, 'kept.txt'), 'utf8'), 'kept\n');
+});

@@ -265,7 +265,7 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     writeFileSync(join(cwd, 'tools', 'land.sh'), landSh('land: main is now at abc1235 "#4: fx"\ndeploy: live now: the server reloaded the front end (v2); open tabs reload when idle. No restart.\n', 0));
     git(cwd, 'commit', '-qam', 'push ok');
     addReview(store, push.id);
-    const again = await json<{ words: string }>(await call(push.id, `/api/tickets/${push.id}/land/handoff`, plain));
+    const again = await json<{ words: string }>(await call(push.id, `/api/tickets/${push.id}/land/handoff`, { ...plain, words: 'nothing' }));
     assert.match(again.words, /you gave before.*Maps load faster/);
     await until('the second push is reported', () => store.getTicket(push.id)!.status === 'closed');
     assert.deepEqual(words(push.id), [['Maps load faster.', '', 'ship', true]]);
@@ -274,7 +274,7 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     const tool = mk('Land tool');
     store.setTicketDir(tool.id, cwd, null);
     addReview(store, tool.id);
-    assert.equal((await call(tool.id, `/api/tickets/${tool.id}/land`, { words: 'Tabs keep their place.' })).status, 202);
+    assert.match((await json<{ words: string }>(await call(tool.id, `/api/tickets/${tool.id}/land`, { words: 'Tabs keep their place.' }))).words, /Tabs keep/);
     await until('the land tool ends', async () => (await json<{ code: number | null }>(await call(tool.id, `/api/tickets/${tool.id}/land`))).code === 0);
     assert.deepEqual(words(tool.id), [['Tabs keep their place.', '', 'ship', true]]);
 

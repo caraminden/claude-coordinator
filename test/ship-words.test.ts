@@ -28,7 +28,7 @@ test('words are tidied and never refused; missing and "nothing" are behind the s
   assert.match(wordsReply({ words: 'nothing' }), /^It counts as behind the scenes/);
   assert.match(wordsReply({ words: W.words }), /Stop works/);
   assert.match(wordsReply({}, W), /you gave before.*Stop works/);
-  assert.match(wordsReply({ words: 'nothing' }, W), /^It counts as behind the scenes/);
+  assert.match(wordsReply({ words: 'nothing' }, W), /you gave before.*Stop works/, 'a retry of work already on main keeps its words');
 });
 
 test('a handed-off ship leaves one row once it lands: its last words, or none', () => {

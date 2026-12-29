@@ -12,7 +12,7 @@ import type { Ticket } from './db.ts';
 import { fixLine, fixProofProblem, parseFixProof } from './fix-proof.ts';
 import { gitOut } from './git.ts';
 import { HANDOFF_FIX, HttpError, oneOf, str, type App } from './http.ts';
-import { landArgs, landConflict, landPhase, type Handoff, type LandResult } from './land.ts';
+import { landArgs, landConflict, landPhase, landResult, type Handoff, type Landing, type LandResult } from './land.ts';
 import { pacificStamp } from './pacific.ts';
 import { reviewRefusal } from './review-gate.ts';
 import type { ChangeBy } from './db/wait-records.ts';
@@ -20,7 +20,7 @@ import { asksAnyway, AUTO_LINE, shipHold, shipsByItself, type Hold } from './shi
 import { holdsLane, pipelineChanges, sharedPipelineFiles, SHIP_LANE } from './ship-lane.ts';
 import { defaultBranch } from './release-targets.ts';
 import { parseLearned, touchedFiles } from './ship-lessons.ts';
-import { givenWords, type Words } from './ship-words.ts';
+import { givenWords, type Words, wordsReply } from './ship-words.ts';
 import { offSkills } from './skills.ts';
 import { thrown } from './thrown.ts';
 import { within } from './wake.ts';
@@ -195,9 +195,23 @@ function landEnv(app: App, ticket: Ticket, h: Handoff, token?: string): Record<s
 }
 
 /** Start it: land.sh runs and the minion shows as landing. False when a landing already runs for it. `again`: a re-queue (#2030), in its ended hand-off's place. */
+const buildOf = (args: string[]) => (args[0] === '--into' ? args[1] : null);
+
+/** The land tool's ship: tools/land.sh started for a turn that waits for its output, and its words saved. A call while one runs changes nothing. */
+export async function startLand(app: App, ticket: Ticket, cwd: string, env: Record<string, string>, args: string[], body: Record<string, unknown>): Promise<Landing & { words?: string }> {
+  const running = (await app.landings.look(ticket.id))?.code === null;
+  const run = await app.landings.start(ticket.id, cwd, env, args);
+  if (running || run.code !== null) return run;
+  app.store.shipWords.say(ticket, givenWords(body), 'ship', buildOf(args));
+  return { ...run, words: wordsReply(body, app.store.shipWords.waiting(ticket.id, 'ship')) };
+}
+
 export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h, words }: Ready, by?: ChangeBy, again = false): Promise<boolean> {
   if (!(await app.landings.handOff(ticket.id, cwd, env, args, h, again))) return false;
-  if (words !== undefined) app.store.shipWords.say(ticket, words, 'ship', args[0] === '--into' ? args[1] : null);
+  // The run before this one, until the next poll reads this one's. When it moved main already, this one brings nothing new: its "nothing" isn't about the work.
+  const before = app.landings.lastLook(ticket.id);
+  const moved = before?.code != null && (landResult(before.output, before.code).kind === 'unpushed' || /^land: .*after main moved; main keeps /m.test(before.output));
+  if (words !== undefined) app.store.shipWords.say(ticket, moved && !words?.words ? null : words, 'ship', buildOf(args));
   app.store.claims.handedOff(ticket.id);
   app.store.deleteSetting(armedKey(ticket.id)); // a ship that started outdates one armed before it (#2046)
   app.store.deleteSetting(shipPrepKey(ticket.id)); // the go's "preparing the ship" ends with its hand-off (#2339)

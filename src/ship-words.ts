@@ -60,11 +60,11 @@ export function parseWords(body: Record<string, unknown>): Words {
 /** The words of a call, or null when it came with none: "nothing" is an answer, leaving them out is not. */
 export const givenWords = (body: Record<string, unknown>): Words | null => (line(body.words, MAX_WORDS) ? parseWords(body) : null);
 
-/** What the tool's reply says of the words it was given; `kept`: those a ship on its way has already (ShipWords.waiting). */
+/** What the tool's reply says of a ship's words; `kept`: those saved for the ship on its way (ShipWords.waiting), which outrank the call's. */
 export function wordsReply(body: Record<string, unknown>, kept: Words | null = null): string {
   const given = givenWords(body);
-  const w = given ?? kept;
-  if (w?.words) return `People read, once it's live${given ? '' : ' (the words you gave before)'}: "${w.words}"`;
+  const w = kept ?? given;
+  if (w?.words) return `People read, once it's live${given?.words === w.words ? '' : ' (the words you gave before)'}: "${w.words}"`;
   if (given) return 'It counts as behind the scenes: nothing for people to see.';
   return 'It came with no words, so it counts as behind the scenes: people are told nothing of it.';
 }

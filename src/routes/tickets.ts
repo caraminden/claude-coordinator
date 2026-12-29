@@ -31,7 +31,7 @@ import { shipRisk, shipRiskText } from '../ship-risk.ts';
 import { readOff } from '../off-thread-reads.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
-import { checkHandoff, isShipOption, prepareHandoff, shipOnClick, startHandoff } from '../ship-handoff.ts';
+import { checkHandoff, isShipOption, prepareHandoff, shipOnClick, startHandoff, startLand } from '../ship-handoff.ts';
 import { shipPrepKey, type ShipPrep } from '../waits-on.ts';
 import { holdHandoff, laneHandoff, triggerHandoff } from '../armed-handoff.ts';
 import { leftForPeople, startPicked } from '../card-starts.ts';
@@ -1567,9 +1567,7 @@ export const ticketRoutes: Route[] = [
       if (unjudged) throw new HttpError(400, unjudged);
       const unread = await reviewRefusal(app.store, ticket, args);
       if (unread) throw new HttpError(400, unread);
-      const started = await app.landings.start(ticket.id, ticket.cwd, env, args);
-      app.store.shipWords.say(ticket, givenWords(body ?? {}), 'ship', args[0] === '--into' ? args[1] : null);
-      return json(res, 202, started);
+      return json(res, 202, await startLand(app, ticket, ticket.cwd, env, args, body ?? {}));
     },
   },
   {
@@ -1644,6 +1642,7 @@ export const ticketRoutes: Route[] = [
       // `when` arms it on its flake proof or on something going live (#2089); a pipeline change waits for the pipeline lane,
       // armed (#2046): the server ships it when the lane is its own, or it may ship beside the holder.
       const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body)) ?? holdHandoff(app, mine, body, ready.h);
+      if (armed) app.store.shipWords.say(mine, ready.words ?? null, 'ship'); // kept if it is ruled out and handed off again
       if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) }));
       if (!(await startHandoff(app, mine, ready, { kind: 'minion' }))) throw new HttpError(409, 'A landing already runs for this minion: wait for its report');
       return json(res, 202, { ok: true, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) });

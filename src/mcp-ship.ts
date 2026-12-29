@@ -475,7 +475,8 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       for (const k of ['words', 'words_page', 'words_try', 'into', 'files', 'full', 'build'] as const) if (args[k] !== undefined) body[k] = args[k];
       if (args.fix === true) body.fix = true;
       if (args.outage === true) body.outage = true;
-      let r = await call<{ code: number | null; output?: unknown }>('POST', `/api/tickets/${C().TICKET}/land`, body);
+      let r = await call<{ code: number | null; output?: unknown; words?: string }>('POST', `/api/tickets/${C().TICKET}/land`, body);
+      const said = r.words ? `\n\n${r.words}` : '';
       while (r.code === null) {
         await sleep(5000);
         try {
@@ -486,7 +487,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
           return 'tools/land.sh ended, then Citadel restarted (most likely the deploy it ran) before its result was read, so its exit code and output are lost. Check `git log main` for your commits.';
         }
       }
-      return `tools/land.sh exited ${r.code}${r.code === 0 ? '' : ' (read its output: main only moved if it says so)'}.\n\n${String(r.output).slice(-12_000)}`;
+      return `tools/land.sh exited ${r.code}${r.code === 0 ? '' : ' (read its output: main only moved if it says so)'}.\n\n${String(r.output).slice(-12_000)}${said}`;
     }
     case 'wake_when_live': {
       const target = C().ROLE === 'thread' ? C().TICKET : await id(args);

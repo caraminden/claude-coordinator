@@ -148,7 +148,11 @@ export const landedWithin = async (ms: number): Promise<boolean> => {
  * both read before either has written. Still queued after 30 s: a 503 rather than `f` on stale data.
  */
 export const afterAllWrites = async <T>(f: () => T): Promise<T> => {
-  if (!(await landedWithin(30_000))) throw new HttpError(503, 'The database is still writing: try again in a moment');
+  const until = Date.now() + 30_000;
+  for (let p; (p = writes.landed?.(true)); ) {
+    if (Date.now() >= until) throw new HttpError(503, 'The database is still writing: try again in a moment');
+    await p;
+  }
   return f();
 };
 // Responses held back for their request's writes: a second send (the error handler's, after a throw) is dropped.

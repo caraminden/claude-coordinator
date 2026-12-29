@@ -11,6 +11,7 @@ import { buildOwnerKey, Store } from '../src/db.ts';
 import { GLOBAL_OWNER } from '../src/properties.ts';
 import { tempRoot, testPins } from './helpers.ts';
 import { until } from './wait.ts';
+import { goLive } from '../tools/dev-seeds-live.ts';
 
 // The server pins its MCP servers under its data dir when it starts (pinTurnFiles), sweeping copies of dead servers.
 const tmp = tempRoot('turn-setup-');
@@ -266,6 +267,16 @@ test('a minion opted in to Workflow (#359) gets the tool; the rest stay out, and
   // The route refuses it for a Taskmaster; the runner holds even if the column says otherwise.
   const tm = await turn('coordinator', 'connected', { workflow: 1 });
   assert.ok(denied(tm).includes('Workflow'));
+});
+
+test("a Taskmaster's next turn is told once what went live since its last; nobody else's is (#3104)", async () => {
+  const project = store.createProject('Mandate', null);
+  const t = store.createTicket({ project_id: project.id, title: 'Editing', permission_mode: 'default', created_by: 'Cara' });
+  await goLive({ store, project, dataDir: root, who: 'Cara' }, [{ ago: 1, ships: [{ t, words: 'A finished workout can be edited.' }] }]);
+  const note = async (kind: 'ticket' | 'coordinator') => (await turn(kind, 'connected', {}, undefined, project.id)).message;
+  assert.doesNotMatch(await note('ticket'), /Went live since/);
+  assert.match(await note('coordinator'), new RegExp(`Went live since your last turn: #${t.number} \\("A finished workout can be edited\\."\\)\\.`));
+  assert.doesNotMatch(await note('coordinator'), /Went live since/);
 });
 
 test("a Taskmaster may search and fetch the web without a prompt nobody can answer; a minion's rules are unchanged (#210)", async () => {

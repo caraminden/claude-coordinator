@@ -872,7 +872,7 @@ CREATE TABLE IF NOT EXISTS deploy_failures (
   at INTEGER NOT NULL,
   fixed_at INTEGER
 );
--- What went live, one row per deployment of any target (src/gone-live.ts, ADR 0075): outcome live, failed, or fixed (fixes: the failed
+-- What went live, one row per deployment of any target (src/gone-live.ts, ADR 0076): outcome live, failed, or fixed (fixes: the failed
 -- row). at: when; seen: when this server saw it. The minions in it are went_live_changes.
 CREATE TABLE IF NOT EXISTS went_live (
   id INTEGER PRIMARY KEY,

@@ -237,12 +237,12 @@ button.live-line { flex: 1; min-width: 0; display: flex; align-items: center; ga
 button:is(.live-line, .live-item-head):hover { background: var(--code-bg); }
 :is(.live-pin, .live-cleared) button:focus-visible { outline-offset: -2px; }
 .live-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--done); }
-.live-dot.bad { border-radius: 2px; background: var(--danger); }
+.live-dot.bad { border-radius: 2px; background: var(--error); }
 .live-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .live-since, .live-caret { color: var(--muted); }
 .live-caret { margin-left: auto; padding: 0 0.25rem; }
 .live-chip { flex: none; padding: 1px 8px; border-radius: 99px; font-size: 0.8rem; font-weight: 650; color: var(--done); background: color-mix(in srgb, var(--done) 12%, var(--panel)); }
-.live-chip.bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--panel)); }
+.live-chip.bad { color: var(--error); background: color-mix(in srgb, var(--error) 12%, var(--panel)); }
 .live-chip.done { color: var(--muted); background: var(--code-bg); }
 button.live-got { flex: none; padding: 0 0.85rem; border-left: 1px solid var(--line); font-size: 0.87rem; font-weight: 650; color: var(--accent); }
 button.live-got:hover { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
@@ -250,10 +250,10 @@ button.live-got:hover { background: color-mix(in srgb, var(--accent) 9%, var(--p
 .live-item { border-radius: 7px; }
 .live-item.open { background: var(--code-bg); }
 button.live-item-head { display: grid; grid-template-columns: 14px 1fr auto; gap: 0.45rem; width: 100%; padding: 0.45rem 0.4rem; border-radius: 7px; font-size: 0.93rem; line-height: 1.35; }
-.live-mark { color: var(--accent); font-weight: 700; text-align: center; transition: transform 0.15s; }
+.live-mark { align-self: start; color: var(--accent); font-weight: 700; text-align: center; transition: transform 0.15s; }
 .live-item.open .live-mark { transform: rotate(90deg); }
 .live-item.works .live-mark { color: var(--done); transform: none; }
-.live-item.off .live-mark { color: var(--danger); transform: none; }
+.live-item.off .live-mark { color: var(--error); transform: none; }
 .live-item.works .live-words { color: var(--muted); }
 .live-words { min-width: 0; overflow-wrap: anywhere; }
 .live-later { display: block; color: var(--muted); font-size: 0.83rem; }
@@ -275,7 +275,7 @@ button.live-more.quiet { color: var(--muted); }
 .live-quiet li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 2px 0; }
 .live-day { display: flex; justify-content: space-between; padding: 0.6rem 0.4rem 0.2rem; font-size: 0.8rem; font-weight: 700; }
 .live-day span { font-weight: 400; color: var(--muted); }
-.live-fail { margin: 0.3rem 0.1rem; padding: 0.5rem 0.65rem; border-left: 3px solid var(--danger); border-radius: 4px 7px 7px 4px; background: color-mix(in srgb, var(--danger) 8%, var(--panel)); font-size: 0.9rem; line-height: 1.4; }
+.live-fail { margin: 0.3rem 0.1rem; padding: 0.5rem 0.65rem; border-left: 3px solid var(--error); border-radius: 4px 7px 7px 4px; background: color-mix(in srgb, var(--error) 8%, var(--panel)); font-size: 0.9rem; line-height: 1.4; }
 .live-fail.fixed { border-color: var(--done); background: color-mix(in srgb, var(--done) 8%, var(--panel)); }
 button.live-new { display: block; width: 100%; margin: 3px 0; padding: 0.4rem 0.65rem; border: 1px dashed color-mix(in srgb, var(--done) 60%, var(--line)); border-radius: 7px; color: var(--done); font-size: 0.87rem; font-weight: 600; }
 button.live-new:hover { background: color-mix(in srgb, var(--done) 8%, var(--panel)); }
@@ -283,7 +283,7 @@ button.live-new:hover { background: color-mix(in srgb, var(--done) 8%, var(--pan
 @container (max-width: 480px) { .live-since, .live-chip.bad + .live-chip { display: none; } }
 @media (max-width: 800px) {
   .live-body { max-height: min(330px, 45dvh); }
-  .live-num { display: inline-flex; align-items: center; min-height: var(--control-h); min-width: 24px; }
+  :is(.live-acts, .live-quiet) .live-num { display: inline-flex; align-items: center; min-height: var(--control-h); min-width: 24px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .live-pin.rise .live-body { animation: live-rise 0.2s ease-out; }

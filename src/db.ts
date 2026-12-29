@@ -442,7 +442,7 @@ export class Store {
   lessons: ShipLessons;
   /** What each ship changed for people, and Citadel's failed deployments (src/ship-words.ts, ADR 0074). */
   shipWords: ShipWords;
-  /** What went live for each person until their Got it (src/gone-live.ts, ADR 0075). */
+  /** What went live for each person until their Got it (src/gone-live.ts, ADR 0076). */
   goneLive: GoneLive;
   /** The ideas ledger, per scheme (src/ideas.ts, #1150). */
   ideas: Ideas;

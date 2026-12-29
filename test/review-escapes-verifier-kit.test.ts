@@ -161,3 +161,23 @@ test('a scratch folder set up before for another checkout boots this one, a dang
     rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
   }
 });
+
+test("a verifier's server hands out its own address, never the live Citadel's (#3061)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'verifier-copy-'));
+  const run = (...args: string[]) => spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 60_000 });
+  try {
+    run(join(HERE, 'verifier-copy.ts'), dir);
+    const up = run(join(dir, 'boot.mjs'), 'start', '--turns');
+    assert.equal(up.status, 0, up.stdout + up.stderr);
+    const env = Object.fromEntries([...readFileSync(join(dir, 'dev.env'), 'utf8').matchAll(/^(\w+)='(.*)'$/gm)].map((m) => [m[1], m[2]]));
+    assert.equal(`${env.COORDINATOR_API}/`, env.DEV_URL, 'a tool started by hand calls this server');
+    const made = await fetch(`${env.DEV_URL}api/machines/joins`, { method: 'POST', headers: { cookie: env.DEV_COOKIE, 'content-type': 'application/json' }, body: '{}' });
+    const text = await made.text();
+    assert.equal(made.status, 201, text);
+    assert.ok(text.includes(env.COORDINATOR_API), text);
+    assert.doesNotMatch(text, /citadel\.zip/);
+  } finally {
+    run(join(dir, 'boot.mjs'), 'stop');
+    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});

@@ -35,6 +35,7 @@ if (import.meta.main) {
   symlinkSync(repo, join(dir, 'repo'));
   console.log(`Ready: ${dir} boots ${repo}.
 - node ${dir}/boot.mjs start [--fresh] --turns [--clock <iso>]: a real server on empty data (${dir}/data), signed in as the admin. Then: set -a; . ${dir}/dev.env; set +a; curl -s -H "Cookie: \$DEV_COOKIE" "\${DEV_URL}api/..."
+- Load dev.env in every shell that starts a tool by hand (src/machine-mcp.ts, a setup script): without it they call the live Citadel.
 - Turns run a stand-in claude, scripted one line a turn in ${dir}/fake/turns.jsonl, all keys optional: {"ticket": 2, "outcome": "success|usage_limit|not_logged_in|error|crash", "text": "...", "delayMs": 15000, "tools": [{"name": "ask_question", "arguments": {}}]}. fake/calls.jsonl shows what each turn was sent.
 - Make minions: POST api/projects {"name":"A","source":"none"}, POST api/projects/<id>/tickets {"title":"t","message":"hi"}, POST api/tickets/<id>/messages {"text":"..."}.
 - node ${dir}/boot.mjs restart (turns keep running), person <login> (DEV_COOKIE_<LOGIN>), stop. Only Date moves with --clock: not SQL's datetime('now').

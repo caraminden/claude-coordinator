@@ -9,7 +9,7 @@
 //   node boot.mjs person <login>    add a person and sign them in: DEV_COOKIE_<LOGIN> in dev.env
 //   node boot.mjs stop              stop it (by its process group, never by name)
 //   node boot.mjs status
-// It writes dev.env (DEV_URL, DEV_COOKIE, DEV_LOGIN, DEV_PASSWORD, DEV_DATA, DEV_PID) for `set -a; . ./dev.env`.
+// It writes dev.env (COORDINATOR_API, DEV_URL, DEV_COOKIE, DEV_LOGIN, DEV_PASSWORD, DEV_DATA, DEV_PID) for `set -a; . ./dev.env`.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -118,6 +118,8 @@ async function start(mode = { turns: rest.includes('--turns'), clock: opt('--clo
       CITADEL_HOST_SIGNALS: 'fixed',
       GH_HELPER: '0',
       CITADEL_ZONE: 'America/Los_Angeles',
+      // Without PREVIEW, setup scripts and links would carry https://citadel.zip: #3038's verifier sent a join to the live server.
+      CITADEL_PUBLIC_URL: `http://127.0.0.1:${port}`,
     });
     mkdirSync(env.FAKE_CLAUDE_DIR, { recursive: true });
     // Turns don't inherit NODE_OPTIONS, so the fake reads the clock's offset from here.
@@ -152,7 +154,8 @@ async function start(mode = { turns: rest.includes('--turns'), clock: opt('--clo
         .split('\n')
         .filter((l) => l.startsWith('DEV_COOKIE_'))
     : [];
-  const vars = { DEV_URL: url, DEV_PORT: port, DEV_COOKIE: cookie, DEV_LOGIN: login, DEV_PASSWORD: password, DEV_DATA: data, DEV_PID: holder.pid };
+  // COORDINATOR_API: a tool started by hand (src/machine-mcp.ts) calls this server; its default is the live one (#3049's verifier).
+  const vars = { COORDINATOR_API: url.slice(0, -1), DEV_URL: url, DEV_PORT: port, DEV_COOKIE: cookie, DEV_LOGIN: login, DEV_PASSWORD: password, DEV_DATA: data, DEV_PID: holder.pid };
   writeFileSync(envFile, [...Object.entries(vars).map(([k, v]) => `${k}='${v}'`), ...kept].join('\n') + '\n');
   console.log(
     `Citadel as shipped, running on ${url} (${mode.turns ? `real turns on the fake claude: script them in ${join(ROOT, 'fake/turns.jsonl')}, see what they got in fake/calls.jsonl` : 'preview mode: no turns'}${mode.clock ? `, clock starting at ${mode.clock}` : ''}), data in ${data}, log in ${join(ROOT, 'server.log')}`,

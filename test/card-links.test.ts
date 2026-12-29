@@ -28,7 +28,7 @@ test("cardHref opens a minion's or the Taskmaster's chat at the card (base.js ju
   assert.equal(cardHref({ project_id: 2, kind: 'coordinator', number: null, id: 1 }, 33), '#/p/2?e=33');
   assert.equal(cardLabel('plan', { summary: 'Build it this way' }), 'Build it this way');
   assert.equal(cardLabel('question', { questions: [{ header: 'Layout' }, { question: 'Which?' }] }), 'Layout, Which?');
-  assert.equal(cardLabel('approval', { tool: 'Bash', input: { description: 'Restart' } }), 'Bash: Restart');
+  assert.equal(cardLabel('approval', { tool: 'Bash', input: { description: 'Restart' } }), 'Restart');
   assert.equal(cardLabel('question', { questions: [], doc: { path: '/w/takes.html', title: 'Header takes' } }), 'picks on “Header takes”');
 });
 
@@ -104,7 +104,7 @@ test("a minion's view lists its waiting cards with links, and a card posted mid-
     view.open_cards.map((c) => [c.kind, c.label, c.href]),
     [
       ['question', 'Layout', `${at}?e=${q.id}`],
-      ['approval', 'Bash: List', `${at}?e=${approval.id}`],
+      ['approval', 'List', `${at}?e=${approval.id}`],
     ],
   );
 
@@ -363,7 +363,7 @@ test("a turn's snapshot lists the scheme's recently settled cards with who settl
       [at(a, plan), 'plan', 'Build it', `approved by Josh at ${clockTime(1_000)}`],
       [at(b, typed), 'question', 'Name', `answered by Josh at ${clockTime(reply.created_at)}: Call it Keep`],
       [at(b, dropped), 'question', 'Colour', `#${b.number} was dismissed`],
-      [at(a, approval), 'approval', 'Bash: List', `allowed by Cara at ${clockTime(allowed.created_at)}`],
+      [at(a, approval), 'approval', 'List', `allowed by Cara at ${clockTime(allowed.created_at)}`],
     ],
   );
 });
@@ -404,7 +404,7 @@ test('a later snapshot sees replies and results that came after the last one, an
   assert.deepEqual(settled(), {
     One: `answered by Josh at ${clockTime(typed.created_at)}: Go with one`,
     Two: `answered by Cara at ${clockTime(click.created_at)}: B`,
-    'Bash: List': `allowed by Cara at ${clockTime(allowed.created_at)}`,
+    List: `allowed by Cara at ${clockTime(allowed.created_at)}`,
   });
   // A second reply doesn't replace the first.
   runner.emit(a.id, 'user_message', { author: 'Cara', text: 'Actually two' });

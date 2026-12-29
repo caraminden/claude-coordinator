@@ -43,7 +43,7 @@ export class TurnRefs {
       minion,
       kind,
       what: cardWhat(kind, data),
-      label: cardLabel(kind, data),
+      label: cardLabel(kind, data, ticket.project_id),
       href: cardHref(ticket, eventId),
       ...((data as { to?: string })?.to ? { to: (data as { to: string }).to } : {}),
       ...((data as { doc?: { path: string } })?.doc ? { doc: (data as { doc: { path: string } }).doc.path } : {}),
@@ -74,7 +74,7 @@ export class TurnRefs {
       const data = JSON.parse(r.data);
       const minion = r.tkind === 'coordinator' ? null : r.number;
       const how = settledHow(kind, data, r.reply && JSON.parse(r.reply), r.result && JSON.parse(r.result), r.tstatus === 'closed' ? minion : null, (ms) => clockTime(ms));
-      return [{ minion, kind, what: cardWhat(kind, data), label: cardLabel(kind, data), href, how, ...(data?.doc ? { doc: data.doc.path } : {}) }];
+      return [{ minion, kind, what: cardWhat(kind, data), label: cardLabel(kind, data, projectId), href, how, ...(data?.doc ? { doc: data.doc.path } : {}) }];
     });
   }
 

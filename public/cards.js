@@ -5,7 +5,7 @@
  * @import { QuestionCard, Ticket } from './types.js'
  * @import { CardAttachments } from './composer.js'
  * @typedef {{ pr?: { number: number, title: string, url?: string, head?: string, oid?: string, base?: string, additions: number, deletions: number, files: number, commits: number, checks?: string, state?: string, draft?: boolean }, target?: string | null, repo?: string, method?: string, auto?: boolean, admin?: boolean, moved?: boolean }} MergeInfo
- * @typedef {{ id: string, tool: string, input?: Record<string, unknown>, merge?: MergeInfo, tripwire?: { reason: string }, to?: string, always?: string | null }} ApprovalCard
+ * @typedef {{ id: string, tool: string, input?: Record<string, unknown>, merge?: MergeInfo, tripwire?: { reason: string }, to?: string, always?: string | null, why?: string | null }} ApprovalCard
  * @typedef {{ state: string, by?: string, reason?: string, always?: string, via?: { scheme: number, message?: number, ticket?: number | null, to?: number | null, text?: string } }} ApprovalResult
  * @typedef {{ id: string, kind?: string, job?: number, kitSync?: string, notice?: string, memory?: unknown }} DismissCard
  * @typedef {{ name: string, owner?: string | null }} Owned
@@ -18,6 +18,8 @@
  * @typedef {Omit<QuestionCard, 'questions' | 'recipe'> & { questions: Q[], recipe?: { kind: { name: string }, machine: string }, settled?: Settled }} QCard
  * @typedef {{ selected: string[], other?: string }} Answer
  */
+import { approvalCall, approvalWhy } from './approval-body.js';
+import { approvalSays } from './approval-words.js';
 import { asSpeaker } from './avatars.js';
 import { account, ago, api, fileHref, fileKind, fileUrl, h, noAutofill, isCoordinator, me, openView, taskmasterLabel, taskmasterName, view } from './base.js';
 import { catchUpEvents, chatScroller, followChat, markdown, scrollToBottom, threadRefs } from './core.js';
@@ -75,13 +77,6 @@ export function whoLine(doing, card, opts = {}) {
 
 // ---------- approval cards ----------
 
-/** "merge_pull_request (github)" for an MCP tool, else the tool's own name. */
-/** @param {string} name */
-function toolTitle(name) {
-  const m = name.match(/^mcp__(.+?)__(.+)$/);
-  return m ? `${m[2]} (${m[1]})` : name;
-}
-
 /** "✓ Approved by Cara", "✓ Approved on Cara's go in #42" (linked to her message), "✗ Denied by Cara", "⌛ Expired, not run: …". */
 /** @param {ApprovalResult} r */
 function approvalOutcome(r) {
@@ -106,9 +101,6 @@ function approvalOutcome(r) {
 /** @param {number} ticketId @param {ApprovalCard} card */
 export function approvalCard(ticketId, card) {
   const input = card.input ?? {};
-  // Show what will actually run: the command for Bash, the path for file tools, else the whole input.
-  const lead = typeof input.command === 'string' ? 'command' : typeof input.file_path === 'string' ? 'file_path' : null;
-  const rest = lead ? Object.fromEntries(Object.entries(input).filter(([k]) => k !== lead && k !== 'description')) : {};
   const status = h('span', { class: 'muted', role: 'status' });
   const m = card.merge;
   const approve = h('button', { type: 'button', class: m ? 'go' : 'small' }, m ? (intoBuild(m) ? 'Merge into the build' : 'Ship It') : card.always === undefined ? 'Approve' : 'Allow once');
@@ -116,12 +108,17 @@ export function approvalCard(ticketId, card) {
   const runsLater = !('truncated' in input) && (!m || !!m.pr?.oid);
   const always = h('button', { type: 'button', class: 'small secondary', hidden: !card.always }, 'Allow always');
   const deny = h('button', { type: 'button', class: 'small secondary' }, 'Deny');
-  const desc = typeof input.description === 'string' ? h('div', { class: 'desc' }, card.tripwire ? `Why: ${input.description}` : input.description) : '';
-  const call = [h('pre', { class: 'acmd' }, lead ? /** @type {string} */ (input[lead]) : typeof input.truncated === 'string' ? `${input.truncated}\n… (cut off here)` : JSON.stringify(input, null, 2)), Object.keys(rest).length ? h('pre', { class: 'acmd extra' }, JSON.stringify(rest, null, 2)) : ''];
   const el = h(
     'div',
     { class: `qcard acard${m ? ' mcard' : ''}${card.always === undefined ? '' : ' tmcard'}` },
-    ...(m ? mergeHead(m, desc, call) : [asSpeaker(h('div', { class: 'who' }, speaker('asks to run')), speakerKind()), h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, card.tripwire ? 'Tripwire' : 'Needs approval'), toolTitle(card.tool)), desc, ...call]),
+    ...(m
+      ? [...mergeHead(m, typeof input.description === 'string' ? h('div', { class: 'desc' }, input.description) : '', approvalCall(card)), approvalWhy(card, ticketId)]
+      : [
+          asSpeaker(h('div', { class: 'who' }, speaker('wants to')), speakerKind()),
+          h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, card.tripwire ? 'Tripwire' : 'Needs approval'), h('span', { class: 'asays' }, card.tripwire ? 'Run a command the tripwire stopped' : approvalSays(card, openView().ticket?.project_id))),
+          approvalWhy(card, ticketId),
+          ...approvalCall(card),
+        ]),
     card.tripwire ? h('div', { class: 'anote' }, `Blocked because: ${card.tripwire.reason}`) : '',
     h(
       'div',
@@ -669,7 +666,7 @@ export function settleSpend(log, data) {
 
 /** A card's question or option text: plain, unless it holds a fenced block or a link to a Citadel page (a bare app path too), which draw as in a reply (header, Copy, #898). */
 /** @param {string} text @param {number} ticketId */
-const cardText = (text, ticketId) => {
+export const cardText = (text, ticketId) => {
   const linked = appPathLinks(text); // a bare app path ("/c/#/apps/…") is a link too (#2488)
   return /^ {0,3}(```|~~~)/m.test(linked) || /\]\(#\//.test(linked) ? markdown(linked, ticketId) : text;
 };

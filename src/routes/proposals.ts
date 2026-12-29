@@ -14,7 +14,7 @@ import { parseMerge, prInfo } from '../merge-card.ts';
 import { judge } from '../tripwire-judge.ts';
 import { tripwireConfig, turnPins } from '../turn-launch.ts';
 import { tmpDirFor } from '../turn-tmp.ts';
-import { callOf } from '../card-wait.ts';
+import { callOf, saidBefore } from '../card-wait.ts';
 import { kindOf } from '../taskmaster-cards.ts';
 import { boxSettles } from '../command-box.ts';
 import { askRules, misread } from '../scratch.ts';
@@ -432,6 +432,9 @@ export const proposalRoutes: Route[] = [
         if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
         if (asks && ![...lines(project.approval_rules), ...asks].some((r) => /^(Edit|Write|\*)/.test(r))) return json(res, 200, { allowed: true });
       }
+      // What it wrote ahead of this call, for the card's why (#3058): before `settled`, so nothing waits between that and the card.
+      const said = judged.verdict || !use ? undefined : await saidBefore(() => runner.turns.get(id)?.calls, use);
+      if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
       const always = taskmaster && tool === 'Bash' && !merge ? kindOf(input.command, project.approval_rules, project.repo_dir) : taskmaster ? null : undefined;
       const shown = merge ? { ...merge, pr } : undefined;
       if (taskmaster && !judged.verdict) {
@@ -439,7 +442,7 @@ export const proposalRoutes: Route[] = [
         const now = runner.taskmasterCards.settled(ticket, callOf({ id: '', tool, input, merge: shown }, ticket.cwd), always ?? null);
         if (now) return json(res, 200, now);
       }
-      const r = runner.approvals.ask(id, tool, input, ticket.cwd, cfg, rules, shown, target, retry, use, judged, always);
+      const r = runner.approvals.ask(id, tool, input, ticket.cwd, cfg, rules, shown, target, retry, use, judged, always, said);
       return json(res, 'id' in r ? 201 : 200, r);
     },
   },

@@ -3,9 +3,11 @@
 import { randomBytes } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { callOf, type CardCall, type ShownCard } from './card-wait.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { callOf, type CardCall, type Said, type ShownCard } from './card-wait.ts';
+import { hideTokens } from './hide-tokens.ts';
 import type { MergeCall, PrInfo } from './merge-card.ts';
-import { explanation, tripwire, type TripwireConfig, type Verdict } from './tripwire.ts';
+import { explanation, MIN_EXPLANATION, tripwire, type TripwireConfig, type Verdict } from './tripwire.ts';
 
 /** The MCP tool that Claude Code calls instead of showing a permission prompt, for a minion's turn and a Taskmaster's. */
 export const APPROVAL_TOOL = 'mcp__thread__approve';
@@ -17,6 +19,22 @@ const MAX_RULES = 50;
 const MAX_RULE = 500;
 const MAX_PLUGIN_DIRS = 20;
 const MAX_INPUT = 20_000;
+/** Calls of one turn that may owe a reason at once. */
+const MAX_ASKED = 5;
+const MAX_WHY = 600;
+const ASK_WHY = 'Not run, and nobody was asked yet: a person decides this call from a card, and nothing says why you want it. In your next message, write one plain sentence saying what it is for, then make exactly this call again right after it, in that same message. The sentence goes on the card.';
+
+/** An agent's words before a call as its card's reason: whole, or their last paragraph when long; null when too short to say anything ("Trying again."). */
+function reasonIn(said: string): string | null {
+  let text = hideTokens(said).trim();
+  if (text.length > MAX_WHY)
+    text = text
+      .split(/\n\s*\n/)
+      .at(-1)!
+      .trim();
+  if (text.length > MAX_WHY) text = `${text.slice(0, MAX_WHY - 1)}…`;
+  return text.length >= MIN_EXPLANATION ? text : null;
+}
 // A Claude Code permission rule: a tool name (MCP names may use * wildcards) and an optional (specifier).
 const RULE = /^[A-Za-z_][\w*.-]*(\(.+\))?$/s;
 
@@ -316,6 +334,8 @@ export class Approvals {
   usePass: (ticketId: number, call: CardCall) => { id: string; by: string } | null = () => null;
   /** A kept card was answered. */
   keptAnswered: (ticketId: number, id: string, allow: boolean, by: string) => void = () => {};
+  /** The calls each running turn was sent back to give a reason for, and hasn't made again. */
+  private askedWhy = new Map<number, { tool: string; input: object }[]>();
   /** Each scheme's standing gos to merge, from messages people typed into its chats (#201, #260). */
   private goes: GoStore;
 
@@ -326,11 +346,11 @@ export class Approvals {
   }
 
   /** Post a card in the thread's chat for one tool call; returns its id. `merge` is the PR a `gh pr merge` names (src/merge-card.ts). */
-  request(ticketId: number, tool: string, input: unknown, tripwire?: { reason: string; explanation: string }, merge?: object, use?: string, always?: string | null): string {
+  request(ticketId: number, tool: string, input: unknown, tripwire?: { reason: string; explanation: string }, merge?: object, use?: string, always?: string | null, why?: string | null): string {
     const id = randomBytes(8).toString('hex');
     let shown = JSON.stringify(input ?? {});
     if (shown.length > MAX_INPUT) shown = JSON.stringify({ truncated: shown.slice(0, MAX_INPUT) });
-    const card = { id, tool, input: JSON.parse(shown), ...(tripwire ? { tripwire } : {}), ...(merge ? { merge } : {}), ...(use ? { use } : {}), ...(always !== undefined ? { always } : {}) };
+    const card = { id, tool, input: JSON.parse(shown), ...(tripwire ? { tripwire } : {}), ...(merge ? { merge } : {}), ...(use ? { use } : {}), ...(always !== undefined ? { always } : {}), ...(why !== undefined ? { why } : {}) };
     this.requests.set(id, { ticketId, tripwire: !!tripwire, decision: { state: 'pending' }, wake: new Set(), card, at: Date.now() });
     this.emit(ticketId, 'approval', card);
     return id;
@@ -344,8 +364,23 @@ export class Approvals {
    * turn gets no more. Anything else gets a card only in a project with approval rules, as before.
    * The server passes `judged`, the verdict worked out in a worker (src/tripwire-judge.ts, #2151); left out, it's
    * worked out here, on the caller's thread. `always` is the kind of command an "Allow always" on the card would cover.
+   * `said` is what the agent wrote ahead of the call, null for nothing, left out when its stream didn't show the call.
    */
-  ask(ticketId: number, tool: string, input: object, cwd: string, cfg: TripwireConfig, rules: boolean, merge?: object, target?: MergeTarget | null, retry?: { target: MergeTarget; command: string } | null, use?: string, judged?: { verdict: Verdict | null }, always?: string | null): { id: string } | { refused: string } {
+  ask(
+    ticketId: number,
+    tool: string,
+    input: object,
+    cwd: string,
+    cfg: TripwireConfig,
+    rules: boolean,
+    merge?: object,
+    target?: MergeTarget | null,
+    retry?: { target: MergeTarget; command: string } | null,
+    use?: string,
+    judged?: { verdict: Verdict | null },
+    always?: string | null,
+    said?: Said | null,
+  ): { id: string } | { refused: string } {
     // A throwaway saves list: the hook already saved what a file checkout throws away (#1716), so it passes here too.
     const verdict = judged ? judged.verdict : tripwire({ tool_name: tool, tool_input: input, cwd }, { ...cfg, ask: true }, []);
     if (verdict && !verdict.ask) return { refused: `The tripwire blocks this. ${verdict.reason}` };
@@ -370,9 +405,11 @@ export class Approvals {
           refused: `${near.go.by}'s go to merge covers PR #${retry.target.number}, but only as a lone plain merge, so this was not run. Run exactly \`${retry.command}\` as its own Bash call, with nothing before or after it (no cd, 2>&1, pipe, $( ) or chained check); --match-head-commit with the full SHA written out, and --delete-branch, may go on it. Check the result in a separate call. If you need what this call added, run it again unchanged and it gets the approval card.`,
         };
       }
-      const id = this.request(ticketId, tool, input, undefined, merge, use, always);
       // A person's go typed in any of the scheme's chats covers its PR until that merges or closes (#260).
       const found = target && this.goFor(scheme, target);
+      const why = this.whyOf(ticketId, tool, input, said, !!found);
+      if (why === 'ask') return { refused: ASK_WHY };
+      const id = this.request(ticketId, tool, input, undefined, merge, use, always, why);
       const go = found?.go;
       if (found && go!.pr === null) {
         // "land it" means the PR its branch had then: a later PR from the same branch needs a new go.
@@ -389,6 +426,27 @@ export class Approvals {
     if (mine.some((r) => r.decision.state === 'pending')) return { refused: 'An approval card for a tripwire block is already waiting in this chat; only one at a time. This was not run.' };
     if (mine.some((r) => r.decision.state === 'denied')) return { refused: 'A person denied a tripwire card earlier this turn, so no more are shown. This was not run: stop, and hand the commands to a person in your reply.' };
     return { id: this.request(ticketId, tool, input, { reason: verdict.reason, explanation: why }, undefined, use) };
+  }
+
+  /**
+   * The card's why (#3058): the agent's own words, never the server's guess. Words from earlier in the turn are about some
+   * other call (Cara's card would have read "The redirect failed. Trying again."), so only those right before this one count.
+   * With none, 'ask' sends the call back once for a reason; made again, it gets its card whatever it says, and
+   * MAX_ASKED calls still owing one send nothing more back. A Bash call's description already says what it is for.
+   */
+  private whyOf(ticketId: number, tool: string, input: object, said: Said | null | undefined, covered: boolean): string | null | undefined | 'ask' {
+    if (said === undefined) return undefined;
+    const text = said ? reasonIn(said.text) : null;
+    const asked = this.askedWhy.get(ticketId) ?? [];
+    const again = asked.findIndex((c) => isDeepStrictEqual(c, { tool, input }));
+    if (again >= 0) asked.splice(again, 1);
+    // Words ahead of several calls may be about the first alone, unless this one was sent back for them.
+    if (text && (said!.direct || again >= 0)) return text;
+    const { description } = input as { description?: unknown };
+    if (covered || (tool === 'Bash' && typeof description === 'string' && description.trim())) return undefined;
+    if (again >= 0 || asked.length >= MAX_ASKED) return null;
+    this.askedWhy.set(ticketId, [...asked, { tool, input }]);
+    return 'ask';
   }
 
   /**
@@ -562,6 +620,7 @@ export class Approvals {
 
   /** The thread's turn ended: expire its undecided cards and forget them all, but for a kept one. */
   endTurn(ticketId: number, reason: string) {
+    this.askedWhy.delete(ticketId);
     for (const [id, r] of this.requests) {
       if (r.ticketId !== ticketId || r.kept) continue;
       if (r.decision.state === 'pending') this.settle(id, r, { state: 'expired', reason });

@@ -220,7 +220,7 @@ test('a pending approval card refuses close_self, even in state ready, with its 
   await started(id);
   store.updateTicket(id, { state: 'ready' });
   runner.approvals.request(id, 'Bash', { command: 'ls', description: 'List' });
-  assert.match(runner.keptOpen(id, true)!, /^an approval card "Bash: List": \[open it\]\(#\/p\/\d+\/t\/\d+\?e=\d+\) is still waiting/);
+  assert.match(runner.keptOpen(id, true)!, /^an approval card "List": \[open it\]\(#\/p\/\d+\/t\/\d+\?e=\d+\) is still waiting/);
   assert.equal(runner.closeAfterTurn(id, null), false);
   assert.equal(store.getTicket(id)!.state, 'ready');
   await endTurn(id, 'ok');

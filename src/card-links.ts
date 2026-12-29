@@ -3,6 +3,7 @@
 // tools hand the link out (ask_question, propose_plan, read_ticket), and the link check (link-check.ts)
 // sends back once a reply that mentions a card still waiting on people without linking it, or that links
 // one already answered, settled or dismissed as if it still waited (#531).
+import { approvalSays } from '../public/approval-words.js';
 import { type Steps, stepsProgress } from './step-card.ts';
 import { CODE } from './wording.ts';
 
@@ -66,7 +67,7 @@ export interface CardData {
   steps?: Steps | null;
   questions?: ({ header?: string; question?: string } | null)[];
   tool?: unknown;
-  input?: { description?: unknown } | null;
+  input?: Record<string, unknown> | null;
   status?: string;
   by?: string;
   at?: number;
@@ -87,8 +88,8 @@ export function cardWhat(kind: CardLink['kind'], stored: unknown): CardWhat {
   return kind;
 }
 
-/** A card's short label from its chat event's data. */
-export function cardLabel(kind: string, stored: unknown): string {
+/** A card's short label from its chat event's data; `project` is the scheme it is in. */
+export function cardLabel(kind: string, stored: unknown, project?: number): string {
   const data = stored as CardData | null | undefined;
   if (kind === 'plan') return clip(data?.summary);
   if (kind === 'question' && data?.notice) return clip(data.notice);
@@ -102,7 +103,7 @@ export function cardLabel(kind: string, stored: unknown): string {
         .filter(Boolean)
         .join(', '),
     );
-  return clip(typeof data?.input?.description === 'string' ? `${data.tool}: ${data.input.description}` : data?.tool);
+  return clip(approvalSays(data ?? {}, project));
 }
 
 /** The first answer to a card, or the message typed for one. */

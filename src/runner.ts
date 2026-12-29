@@ -360,7 +360,7 @@ function owedRetries(o: OwedResume): Retries {
 export type CoordinatorEnv = (ticket: TicketFields, token?: string, side?: boolean) => Record<string, string>;
 
 export class Runner {
-  private turns = new Map<number, LiveTurn>();
+  readonly turns = new Map<number, LiveTurn>();
   /** Each minion's lifecycle steps, one at a time (src/lanes.ts): a turn and its session save, a resume, a dismissal's cleanup. */
   private lanes = new Lanes();
   /** Every message for a minion, from its send until its turn is durably done (src/minion-queue.ts, #1378). */

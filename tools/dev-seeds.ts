@@ -34,7 +34,7 @@ import { scheduleSeeds } from './dev-seeds-schedules.ts';
 import { loginSeed } from './dev-seeds-login.ts';
 import { shipHoldSeed } from './dev-seeds-hold.ts';
 import { requestCardsSeed } from './dev-seeds-requests.ts';
-import { taskmasterCardSeed } from './dev-seeds-taskmaster.ts';
+import { approvalSeeds } from './dev-seeds-taskmaster.ts';
 import { stepsCardSeed } from './dev-seeds-steps.ts';
 
 export interface SeedCtx {
@@ -375,7 +375,7 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
       return route(c, t, e);
     },
   },
-  'taskmaster-card': taskmasterCardSeed,
+  ...approvalSeeds,
   'feeder-card': {
     about: "a Build 5 feeder's go card (kind merge, stamped into: 5): its chip and option read Merge, not Ship It",
     seed(c) {

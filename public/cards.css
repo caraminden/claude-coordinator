@@ -142,7 +142,17 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .acard { border-color: color-mix(in srgb, var(--waiting) 50%, var(--line)); }
 .acard > .who, .acard .chip { color: var(--waiting); }
 .acard .chip { border-color: color-mix(in srgb, var(--waiting) 45%, var(--line)); padding: 0.1rem 0.45rem; }
-.acard .desc { font-size: 0.88em; color: var(--muted); margin-top: -0.45rem; }
+.acard .desc { font-size: 0.88em; color: var(--muted); }
+.acard .aset { font-size: 0.85em; overflow-wrap: anywhere; }
+.acard .awhy { font-size: 0.95em; overflow-wrap: anywhere; }
+.acard .awhy.none { color: var(--muted); }
+.acard .asays { overflow-wrap: anywhere; }
+.acard .apath { font-family: var(--mono, monospace); font-size: 0.78em; color: var(--muted); overflow-wrap: anywhere; }
+.acard .alabel { font-size: 0.78em; font-weight: 600; color: var(--muted); margin-bottom: 0.2rem; }
+.acard .aexact > summary { width: fit-content; min-height: 1.7rem; display: flex; align-items: center; cursor: pointer; font-size: 0.85em; color: var(--muted); }
+.acard .aexact > summary::before { content: '▸'; margin-right: 0.35rem; }
+.acard .aexact[open] > summary::before { content: '▾'; }
+@media (max-width: 700px) { .acard .aexact > summary { min-height: var(--citadel-control-h); } }
 .acard .acmd { margin: 0; padding: 0.45rem 0.6rem; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
 .acard .acmd.extra { font-size: 0.78em; color: var(--muted); }
 .acard .anote { font-size: 0.85em; color: var(--muted); }

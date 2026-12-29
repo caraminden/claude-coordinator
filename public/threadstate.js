@@ -5,6 +5,7 @@
 /** @import { PlanUsage as Usage } from './types/usage.js' */
 /** @typedef {NonNullable<Row['activity']>} Activity */
 /** @import { UsageWindow } from './types/usage.js' */
+import { approvalSays } from './approval-words.js';
 import { isCoordinator, me, STATES, view, pacificClock, pacificWeekdayClock } from './base.js';
 import { waitFam, waitShows, waitWords } from './wait.js';
 
@@ -318,7 +319,7 @@ export function rowWhy(t, st, now = Date.now()) {
 /**
  * Why an item is in your Needs you (#906), for its inbox chip's popover: what it is, since when (Pacific) and when it
  * leaves. `item` is src/inbox.ts's; `t` its minion, when this page has it. Every kind the server sends has one (the test).
- * @param {{ at: number, kind: string, card?: { notice?: unknown, doc?: unknown, secret?: unknown, steps?: unknown, stage?: number, n?: number, text?: string, by?: string, taken?: boolean, claimed?: { name: string } | null, appTitle?: string, title?: string, why?: string } }} item @param {Row | undefined} t @param {number} [now]
+ * @param {{ at: number, kind: string, card?: { notice?: unknown, doc?: unknown, secret?: unknown, steps?: unknown, stage?: number, n?: number, text?: string, by?: string, taken?: boolean, claimed?: { name: string } | null, appTitle?: string, title?: string, why?: string | null, tool?: string, input?: Record<string, unknown> } }} item @param {Row | undefined} t @param {number} [now]
  */
 export function askWhy(item, t, now = Date.now()) {
   const since = pacific(item.at, now);
@@ -326,7 +327,7 @@ export function askWhy(item, t, now = Date.now()) {
   const what = card.notice ? 'notice' : card.doc ? 'choices page' : card.secret ? 'secret' : card.steps ? 'steps' : item.kind;
   switch (item.kind) {
     case 'approval':
-      return `An approval card since ${since}: its turn waits on it. Approvals count even while the minion is sealed.`;
+      return `${card.tool ? `It wants to: ${approvalSays(card, t?.project_id)}. ` : ''}An approval card since ${since}: its turn waits on it. Approvals count even while the minion is sealed.`;
     case 'question':
     case 'plan':
       return `A ${what} card for you since ${since}. It leaves once someone answers it.`;

@@ -1,16 +1,25 @@
 // What a turn held open on approval cards is doing besides (#1916): whether it still needs its worker, and whether its process could end.
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { blocks, type ClaudeEvent } from './claude-events.ts';
 import { WaitList, type WaitStore } from './resumes.ts';
 
 /** One turn's calls and background work, from its stream. */
 export interface TurnCalls {
-  /** Calls with no result yet, by id; `parent` is the Agent call of the Grunt that made it. */
-  open: Map<string, { name: string; parent: string | null }>;
+  /** Calls with no result yet, by id; `parent` is the Agent call of the Grunt that made it, `said` what the agent wrote before it. */
+  open: Map<string, { name: string; parent: string | null; said?: Said }>;
+  /** What each agent (the turn's own by '', a Grunt by its Agent call) has written in the message it is on, and that message's id. */
+  words?: Map<string, Said & { msg?: string }>;
   /** The kinds of its background tasks that run now (`local_bash`, `local_agent`), as Claude Code last listed them. */
   background: string[];
   /** A command of its may have left a job that Claude Code doesn't list. */
   detached: boolean;
+}
+
+/** The agent's own words in the same message ahead of a call; `direct` when no other call stands between them. */
+export interface Said {
+  text: string;
+  direct: boolean;
 }
 
 /** `working`: it keeps its worker. `lend`: only the worker goes back, as ending its process would kill something. `end`: the process may end too. */
@@ -31,12 +40,37 @@ export function noteCalls(turn: TurnCalls, ev: ClaudeEvent) {
     turn.background = ev.tasks.map((t) => String(t?.task_type));
     return;
   }
+  const words = (turn.words ??= new Map());
+  const from = ev.parent_tool_use_id ?? '';
+  const msg = ev.message?.id;
+  const was = words.get(from);
+  // Stored events carry no message id: there a tool's result starts the next message.
+  if (ev.type === 'assistant' ? msg && was?.msg !== msg : ev.type === 'user' && !was?.msg) words.delete(from);
   for (const b of blocks(ev.message?.content)) {
+    if (ev.type === 'assistant' && b?.type === 'text' && b.text?.trim()) {
+      const before = words.get(from)?.text;
+      words.set(from, { text: before ? `${before}\n\n${b.text}` : b.text, direct: true, msg });
+    }
     if (b?.type === 'tool_use' && typeof b.id === 'string') {
-      turn.open.set(b.id, { name: String(b.name), parent: ev.parent_tool_use_id ?? null });
+      const said = words.get(from);
+      turn.open.set(b.id, { name: String(b.name), parent: ev.parent_tool_use_id ?? null, ...(said ? { said: { text: said.text, direct: said.direct } } : {}) });
+      if (said) said.direct = false;
       const command = b.input?.command;
       if (typeof command === 'string' && detaches(command)) turn.detached = true;
     } else if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string') turn.open.delete(b.tool_use_id);
+  }
+}
+
+/**
+ * What the agent wrote ahead of call `use` (#3058): null for nothing, undefined when its stream doesn't show the call.
+ * The prompt beats the call's own line here (27-150 ms on 5 cards of Dec 2026; a turn elsewhere, more), so it waits a little.
+ */
+export async function saidBefore(calls: () => TurnCalls | undefined, use: string, ms = 3000): Promise<Said | null | undefined> {
+  for (const until = Date.now() + ms; ; await sleep(25)) {
+    const turn = calls();
+    const call = turn?.open.get(use);
+    if (call) return call.said ?? null;
+    if (!turn || Date.now() >= until) return undefined;
   }
 }
 
@@ -80,6 +114,8 @@ export interface ShownCard {
   input?: unknown;
   tripwire?: { reason: string };
   merge?: object;
+  /** Why the agent wants it, in its own words (#3058); null when it was asked and gave none, left out when nobody could tell (older cards too). */
+  why?: string | null;
   /** On a Taskmaster's card (#2762): the kind of command its Allow always covers, or null for none. */
   always?: string | null;
 }

@@ -224,7 +224,7 @@ try {
   const left = await Promise.race([new Promise((r) => again.on('close', r)), sleep(120_000).then(() => 'still running')]);
   check(progress.resume && progress.done && progress.steps.at(-1).key === 'done', `the run at sign-in finished (${left}; ${progress.steps.map((s) => `${s.key} ${s.state}`).join(', ')})`);
   if (left) console.log(out.replaceAll(secret, '...'));
-  const end = await says('the end', /^Connected/, 60_000);
+  const end = await says('the end', /^New\n.*Connected/, 60_000); // the dev copy's row has no roles on; the live one's set themselves up here
   check(!/Set up this PC|Restart now/.test(end), `the card is an ordinary connected PC's: ${js(end.slice(0, 120))}`);
   await c.shot('setup-6-connected');
 } catch (e) {

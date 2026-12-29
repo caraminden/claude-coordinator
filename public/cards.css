@@ -144,7 +144,7 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .acard .chip { border-color: color-mix(in srgb, var(--waiting) 45%, var(--line)); padding: 0.1rem 0.45rem; }
 .acard .desc { font-size: 0.88em; color: var(--muted); }
 .acard .aset { font-size: 0.85em; overflow-wrap: anywhere; }
-.acard .awhy { font-size: 0.95em; overflow-wrap: anywhere; }
+.acard .awhy { margin-top: -0.45rem; font-size: 0.95em; overflow-wrap: anywhere; }
 .acard .awhy.none { color: var(--muted); }
 .acard .asays { overflow-wrap: anywhere; }
 .acard .apath { font-family: var(--mono, monospace); font-size: 0.78em; color: var(--muted); overflow-wrap: anywhere; }

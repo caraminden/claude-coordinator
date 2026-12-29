@@ -77,6 +77,6 @@ export function approvalSays(call, project) {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
   const about = ['title', 'name', 'subject', 'query', 'summary', 'url'].map(text).find(Boolean);
   // Citadel's own tools reach a minion as `thread` and a Taskmaster as `coordinator`.
-  const does = !mcp ? `Use the tool ${tool || '(unnamed)'}` : `Use ${/^(thread|coordinator)$/.test(mcp[1]) ? 'Citadel' : mcp[1]}: ${spaced(mcp[2])}`;
+  const does = !mcp ? `Use the tool ${tool || '(unnamed)'}` : `Use ${/^(thread|coordinator)$/.test(mcp[1]) ? 'Citadel' : mcp[1] === 'github' ? 'GitHub' : mcp[1]}: ${spaced(mcp[2])}`;
   return about ? `${does}, “${short(about)}”` : does;
 }

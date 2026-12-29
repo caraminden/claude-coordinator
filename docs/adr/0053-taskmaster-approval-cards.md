@@ -34,3 +34,17 @@ Date: 2026-12-21. Minion #2762. A Taskmaster's shell commands now run in a box a
   an allowed one could change the repo.
 - The programs with no kind are a list of known ones, not a sandbox: it guards against a careless click, not a hostile one.
 - An Approve lasts for the turn it wakes; one cut off before the call asks again.
+
+## Added 2026-12-28 (#3058): a card says what the call does and why
+
+Cara, 2026-12-28, over a card that read "Write", a path and escaped JSON: "This should describe what the agent is wanting to
+do", then "I mean I guess it is writing a file, but why?" For minions' cards as well as Taskmasters'.
+
+- What: one plain sentence made from the call's input (`public/approval-words.js`), on the card, in Needs you and in card
+  links. A Bash call's own description is its sentence.
+- Why: only the agent's words, never the server's guess. They count when they stand right before the call in the same
+  message. Anything earlier is about another call: on Cara's card it would have read "The redirect failed. Trying again."
+- A call with no such words is sent back once, with no card, asking for a sentence and then the same call. Made again, it gets its card
+  whatever it says, and the card says so if there is still no reason. A Bash call with a description is not sent back.
+- Sending back changes nothing about what an Approve covers: that is still exactly the call on the card.
+- Cards from before this show their sentence and no why.

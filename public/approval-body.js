@@ -30,8 +30,11 @@ export function approvalWhy(card, ticketId) {
 /** @param {string} label @param {string} text @param {boolean} [cut] */
 const block = (label, text, cut = false) => h('div', {}, label ? h('div', { class: 'alabel' }, label) : '', h('pre', { class: 'acmd' }, cut ? `${text}\n… (cut off here)` : text || '(nothing)'));
 
-/** @param {string} name @param {unknown} v */
-const setting = (name, v) => (v !== null && typeof v !== 'object' && !/\n/.test(String(v)) && String(v).length < 80 ? h('div', { class: 'aset' }, h('b', {}, `${name}: `), String(v)) : block(name, typeof v === 'string' ? v : JSON.stringify(v, null, 2)));
+/** A setting short enough for one line, else null. @param {unknown} v */
+const oneLine = (v) => {
+  const t = Array.isArray(v) && v.length && v.every((x) => typeof x === 'string') ? v.join(', ') : v !== null && typeof v === 'object' ? null : String(v);
+  return t !== null && t.length < 80 && !/[\r\n]/.test(t) ? t : null;
+};
 
 /** @param {ApprovalCard} card @returns {Node[]} */
 export function approvalCall(card) {
@@ -47,7 +50,12 @@ export function approvalCall(card) {
   const cut = typeof input.truncated === 'string';
   // Whatever else the call sets still shows, as it can change what runs (a sandbox turned off, every match replaced).
   const shown = [...texts.map(([k]) => k), ...PATHS, 'truncated', ...(card.tool === 'Bash' ? ['description'] : [])];
-  for (const [k, v] of Object.entries(input)) if (!shown.includes(k)) out.push(setting(k.replace(/_/g, ' '), v));
+  const more = Object.entries(input).filter(([k, v]) => !shown.includes(k) && !(k === 'replace_all' && v === false));
+  /** @param {string} k */
+  const name = (k) => k.replace(/_/g, ' ');
+  const lines = more.flatMap(([k, v]) => (oneLine(v) === null ? [] : [h('div', {}, h('b', {}, `${name(k)}: `), oneLine(v))]));
+  if (lines.length) out.push(h('div', { class: 'aset' }, ...lines));
+  for (const [k, v] of more) if (oneLine(v) === null) out.push(block(name(k), typeof v === 'string' ? v : JSON.stringify(v, null, 2)));
   if (cut) out.push(h('div', { class: 'anote' }, 'This call is too long for the card, so it shows only the start.'));
   out.push(h('details', { class: 'aexact' }, h('summary', {}, 'Exact input'), h('pre', { class: 'acmd extra' }, cut ? `${input.truncated}\n… (cut off here)` : JSON.stringify(input, null, 2))));
   return out;

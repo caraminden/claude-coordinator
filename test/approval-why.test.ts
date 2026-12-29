@@ -24,7 +24,7 @@ test("a card's sentence says what the call does, not its tool's name", () => {
   assert.equal(says('Edit', { file_path: '/srv/app/notes.md' }), 'Change part of the file notes.md');
   assert.equal(says('Bash', { command: 'ls', description: 'List the files.' }), 'List the files');
   assert.equal(says('Bash', { command: 'ls' }), 'Run a command');
-  assert.equal(says('mcp__github__create_issue', { title: 'Login fails' }), 'Use github: create issue, “Login fails”');
+  assert.equal(says('mcp__github__create_issue', { title: 'Login fails' }), 'Use GitHub: create issue, “Login fails”');
   assert.equal(says('mcp__thread__create_ticket', {}), 'Use Citadel: create ticket');
 });
 

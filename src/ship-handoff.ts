@@ -12,7 +12,7 @@ import type { Ticket } from './db.ts';
 import { fixLine, fixProofProblem, parseFixProof } from './fix-proof.ts';
 import { gitOut } from './git.ts';
 import { HANDOFF_FIX, HttpError, oneOf, str, type App } from './http.ts';
-import { landArgs, landConflict, landPhase, type Handoff } from './land.ts';
+import { landArgs, landConflict, landPhase, type Handoff, type LandResult } from './land.ts';
 import { pacificStamp } from './pacific.ts';
 import { reviewRefusal } from './review-gate.ts';
 import type { ChangeBy } from './db/wait-records.ts';
@@ -22,6 +22,7 @@ import { defaultBranch } from './release-targets.ts';
 import { parseLearned, touchedFiles } from './ship-lessons.ts';
 import { offSkills } from './skills.ts';
 import { thrown } from './thrown.ts';
+import { within } from './wake.ts';
 import { inBuild } from './workspace.ts';
 import { armForLane, takeFreeLane } from './armed-handoff.ts';
 import { shipPrepKey } from './waits-on.ts';
@@ -253,15 +254,16 @@ export async function requeueShip(app: App, ticketId: number, h: Handoff & { arg
   const early = await why();
   if (early) return early;
   if (!h.head) return "its hand-off didn't record the commit it was at";
-  if (!(await sameChange(t.cwd, h.head))) return 'your branch moved since the hand-off';
-  const dirty = await gitOut(['status', '--porcelain', '--untracked-files=no'], t.cwd);
-  if (dirty !== '') return 'your worktree has uncommitted changes or a rebase in progress';
-  // A land.sh cut off mid-way (#2051) can leave a rebase stopped with a clean tree, or main already moved.
+  // A land.sh cut off mid-way (#2051) can leave a rebase stopped with a clean tree, or main already moved. Before sameChange
+  // (#3096): once main has the rebased branch, the branch has no diff of its own left to compare.
   if (!(await gitOut(['symbolic-ref', '-q', 'HEAD'], t.cwd))) return 'your worktree is not on its branch (a rebase may be in progress)';
-  const target = h.args[0] === '--into' ? h.args[1] : ((await defaultBranch(t.cwd)) ?? 'main');
+  const target = await shipTarget(t.cwd, h.args);
   const left = await gitOut(['cherry', target, 'HEAD'], t.cwd); // '+' a commit not there; a ship train's copy of one is '-'
   if (left === null) return `it couldn't tell whether your commits are already on ${target}`;
   if (!/^\+/m.test(left)) return `your commits are already on ${target}, so check what is left to do`;
+  if (!(await sameChange(t.cwd, h.head))) return 'your branch moved since the hand-off';
+  const dirty = await gitOut(['status', '--porcelain', '--untracked-files=no'], t.cwd);
+  if (dirty !== '') return 'your worktree has uncommitted changes or a rebase in progress';
   const lane = (await laneRefusal(app, t)) ?? (h.args.length ? null : await besideRefusal(app, t));
   if (lane) return lane;
   const hold = shipHold(app, t, h);
@@ -280,6 +282,22 @@ export async function requeueShip(app: App, ticketId: number, h: Handoff & { arg
     return `starting it again failed (${thrown(err).message})`;
   }
   return null;
+}
+
+/** The branch a hand-off ships to: its build, or the repo's default branch. */
+const shipTarget = async (cwd: string, args: string[]) => (args[0] === '--into' ? args[1] : ((await defaultBranch(cwd)) ?? 'main'));
+
+/**
+ * How a killed ship went, when the branch it ships to has its work all the same (#3096), else null. By the branch's own ref,
+ * never HEAD: a rebase cut off part way leaves HEAD on main itself. A branch that went on since is asked by the commit handed off.
+ */
+export async function shippedAnyway(app: App, ticketId: number, h: Handoff & { args: string[] }, how: (commit: string) => Promise<LandResult['kind']>): Promise<LandResult | null> {
+  const t = app.store.getTicket(ticketId);
+  if (!t?.cwd || !t.branch) return null;
+  const target = await shipTarget(t.cwd, h.args);
+  const at = (await within(t.cwd, target, `refs/heads/${t.branch}`)) ?? (h.head ? await within(t.cwd, target, h.head) : null);
+  const [commit, short, subject] = (at && (await gitOut(['log', '-1', '--format=%H%n%h%n%s', at], t.cwd)))?.split('\n') ?? [];
+  return commit ? { kind: h.args[0] === '--into' ? 'landed' : await how(commit), commit: short, subject } : null;
 }
 
 /** A ship card's prepared hand-off: hand_off_land's arguments but the go, and the commit they were tested and reviewed at. */

@@ -9,7 +9,7 @@ import { addReview, agentToken, bootServer, until } from './helpers.ts';
 import { signalTree } from '../src/ship-stop.ts';
 import { quickMessage } from '../src/line-place.ts';
 import type { App } from '../src/http.ts';
-import { brokenTest, requeueShip, sameChange, shipInLine } from '../src/ship-handoff.ts';
+import { brokenTest, requeueShip, sameChange, shipInLine, shippedAnyway } from '../src/ship-handoff.ts';
 import { git } from './git.ts';
 import { spawnSync } from 'node:child_process';
 import { tripwire, type TripwireConfig } from '../src/tripwire.ts';
@@ -459,6 +459,100 @@ test('a cut-off run the server cannot put back says why, though it has no Kind l
   const s = setup('box-why', { requeue: async () => 'your commits are already on main, so check what is left to do' });
   await ended(s, BOX['cut off by a restart']);
   assert.match(s.sent[0], /^It wasn't put back in line by itself: your commits are already on main/);
+});
+
+/** The app as requeueShip and shippedAnyway read it, with the one minion. */
+const appOf = (ticket: object) => ({ store: { getTicket: () => ticket }, runner: { parked: () => false, busy: () => false }, landings: { wasTalked: () => false } }) as unknown as App;
+
+/** A minion's branch handed off at `head`, then rebased by land.sh onto a main that moved on (#3096). */
+function rebasedShip(name: string) {
+  const cwd = join(root, name, 'repo');
+  mkdirSync(cwd, { recursive: true });
+  const commit = (file: string, text: string, subject: string) => {
+    writeFileSync(join(cwd, file), text);
+    git(cwd, 'add', '.');
+    git(cwd, 'commit', '-qm', subject);
+  };
+  git(cwd, 'init', '-q', '-b', 'main');
+  commit('a.txt', '1\n', 'base');
+  git(cwd, 'checkout', '-qb', 'ticket/1-x');
+  commit('b.txt', 'mine\n', '#7: mine');
+  const head = git(cwd, 'rev-parse', 'HEAD').trim();
+  git(cwd, 'checkout', '-q', 'main');
+  commit('c.txt', 'theirs\n', 'theirs');
+  git(cwd, 'checkout', '-q', 'ticket/1-x');
+  git(cwd, 'rebase', '-q', 'main');
+  const ticket = { id: 1, kind: 'ticket', cwd, branch: 'ticket/1-x', status: 'idle' };
+  const app = appOf(ticket);
+  return { cwd, head, app, tip: git(cwd, 'log', '-1', '--format=%h').trim(), commit };
+}
+
+test('a ship cut off after main moved is told it is on main, never that it did not go through (#3096)', async () => {
+  const g = rebasedShip('cut-on-main');
+  git(g.cwd, 'branch', '-f', 'main', 'ticket/1-x'); // main moved; the cut came before land.sh's "main is now at" line
+  const s = setup('cut-on-main', { requeue: (id, h, out) => requeueShip(g.app, id, h, out) });
+  s.deps.shippedAnyway = (id, h) => shippedAnyway(g.app, id, h, async () => 'live');
+  await ended(s, BOX['cut off by a restart'], { head: g.head });
+  assert.equal(s.sent.length, 1);
+  assert.match(s.sent[0], new RegExp(`^Your handed-off land went through \\(${g.tip} "#7: mine", live now\\)`));
+  assert.doesNotMatch(s.sent[0], /didn't go through|hand it off again/);
+  assert.match(s.notes[0], new RegExp(`^Shipped ${g.tip} "#7: mine": `), 'the shipped line Releases and Roll back read');
+  assert.notEqual(s.ticket.status, 'closed', 'it checks what the cut skipped first');
+});
+
+test('a ship cut off before main moved is put back in line, or told it did not go through (#3096)', async () => {
+  const g = rebasedShip('cut-off-main');
+  let asked = 0;
+  const s = setup('cut-off-main', {
+    requeue: async () => {
+      asked++;
+      await new Landings(s.data).settled(1);
+      return null;
+    },
+  });
+  s.deps.shippedAnyway = (id, h) => shippedAnyway(g.app, id, h, async () => 'live');
+  await ended(s, BOX['cut off by a restart'], { head: g.head });
+  assert.equal(asked, 1);
+  assert.deepEqual(s.sent, []);
+  await ended(s, BOX['cut off by a restart'], { head: g.head, requeued: true });
+  assert.match(s.sent[0], /didn't go through: .*hand it off again/s);
+});
+
+test('a cut-off ship on main but not live waits in pending-deploy and hears what to check; one in a build wakes its owner (#3096)', async () => {
+  const at = { commit: 'abc1234', subject: '#7: mine' };
+  const wait = setup('cut-not-live');
+  wait.deps.shippedAnyway = async () => ({ kind: 'restart', ...at });
+  await ended(wait, BOX['cut off by a restart']);
+  assert.match(wait.sent[0], /went through \(abc1234 "#7: mine", not live yet\).*a deploy of it is queued or running/s);
+  assert.doesNotMatch(wait.sent[0], /didn't go through|hand it off again/);
+  assert.match(wait.notes[0], / Not live until a deploy takes it/, 'words src/ship-unfixed.ts knows as the end of the reason');
+  assert.equal(wait.ticket.state, 'pending-deploy');
+
+  const build = setup('cut-build');
+  build.deps.shippedAnyway = async () => ({ kind: 'landed', ...at });
+  await ended(build, BOX['cut off by a restart'], { args: ['--into', 'build/3'] });
+  assert.match(build.sent[0], /went through \(abc1234 "#7: mine", merged into build\/3/);
+  assert.equal(build.owned.length, 1);
+
+  const stay = setup('cut-stay');
+  stay.deps.shippedAnyway = async () => ({ kind: 'restart', ...at });
+  await ended(stay, BOX['cut off by a restart'], { stayOpen: true, waitingOn: 'Cara testing' });
+  assert.match(stay.sent[0], /waiting on: Cara testing/);
+  assert.equal(stay.ticket.state, null);
+});
+
+test('shippedAnyway asks git about the branch, not a half-done rebase, and about the commit handed off when the branch went on (#3096)', async () => {
+  const g = rebasedShip('cut-git');
+  const ask = (args: string[] = []) => shippedAnyway(g.app, 1, { ...H, args, head: g.head }, async () => 'restart');
+  assert.equal(await ask(), null, 'rebased, main not moved');
+  git(g.cwd, 'checkout', '-q', '--detach', 'main');
+  assert.equal(await ask(), null, 'a rebase cut off with the worktree on main itself');
+  git(g.cwd, 'checkout', '-q', 'ticket/1-x');
+  git(g.cwd, 'branch', 'build/3', 'ticket/1-x');
+  assert.deepEqual(await ask(['--into', 'build/3']), { kind: 'landed', commit: g.tip, subject: '#7: mine' });
+  git(g.cwd, 'branch', '-f', 'main', 'ticket/1-x');
+  g.commit('d.txt', 'more\n', 'more');
+  assert.deepEqual(await ask(), { kind: 'restart', commit: g.tip, subject: '#7: mine' }, 'a commit made since is not the ship');
 });
 
 test("a box refusal that deploy's refusing note, a skipped test or the ship's own cause is part of wakes the minion (#2051)", async () => {
@@ -1089,7 +1183,7 @@ test('a re-queue never ships commits already on main, nor from a worktree off it
   git(cwd, 'commit', '-qm', 'base');
   git(cwd, 'checkout', '-qb', 'ticket/1-x');
   const ticket = { id: 1, kind: 'ticket', cwd, status: 'idle' };
-  const app = { store: { getTicket: () => ticket }, runner: { parked: () => false, busy: () => false }, landings: { wasTalked: () => false } } as unknown as App;
+  const app = appOf(ticket);
   const again = () => requeueShip(app, 1, { summary: 's', risk: 'low', reason: 'r', args: [], head: git(cwd, 'rev-parse', 'HEAD').trim() }, '');
   assert.equal(await again(), 'your commits are already on main, so check what is left to do');
   git(cwd, 'checkout', '-q', '--detach');
@@ -1110,6 +1204,10 @@ test('a re-queue never ships commits already on main, nor from a worktree off it
   git(cwd, 'checkout', '-q', 'ticket/1-x');
   git(cwd, 'branch', '-m', 'main', 'master');
   assert.equal(await again(), 'your commits are already on master, so check what is left to do');
+  // land.sh rebased it since the hand-off (#3096): once main has the rebase, the branch has no diff of its own to compare.
+  const g = rebasedShip('requeue-on-main');
+  git(g.cwd, 'branch', '-f', 'main', 'ticket/1-x');
+  assert.equal(await requeueShip(g.app, 1, { summary: 's', risk: 'low', reason: 'r', args: [], head: g.head }, ''), 'your commits are already on main, so check what is left to do');
 });
 
 test("brokenTest asks known-flakes.ts about every passed-alone file, the fresh run's too (#2030, #1487)", async () => {
@@ -1538,6 +1636,14 @@ test('a stop marked on a land that went red by itself, or past main moving, is t
   s.landings.markStopped(1, 'Cara', Date.now(), 'by stopping its minion');
   await s.handoffs.poll();
   assert.match(s.sent[0], /stopped by Cara by stopping its minion.*main had already moved/s);
+  // Stopped between main moving and land.sh saying so (#3096).
+  const quiet = setup('stopped-quiet');
+  quiet.deps.shippedAnyway = async () => ({ kind: 'restart', commit: 'abc1234', subject: '#9' });
+  await quiet.land('land: rebasing onto main\n', 143);
+  quiet.landings.markStopped(1, 'Cara', Date.now(), 'by stopping its minion');
+  await quiet.handoffs.poll();
+  assert.match(quiet.sent[0], /stopped by Cara.*already moved to abc1234/s);
+  assert.doesNotMatch(quiet.sent[0], /Nothing landed/);
 });
 
 test('a ship that kept its place after reds of flakes only says how many in its shipped line (#1419 part 2)', async () => {

@@ -665,7 +665,10 @@ restart is still to come. In a scheme that owns contraptions, a clean land on `m
 first deploys them (#712, through auto-deploy's start, `deployApps` in `src/land.ts`) and
 waits: the shipped line says whether each went live, a failed one wakes the minion with
 its log, and `deploy: false` on the hand-off skips it. Exit 75 seals it until the scheme's runners are back. Any
-other exit, a cut-off run included, wakes the minion with the end of the output. A
+other exit wakes the minion with the end of the output. A run killed before it could say
+how it ended (a restart, a signal) is looked up on `main` first (#3096, `shippedAnyway` in
+`src/ship-handoff.ts`): its work there gets the shipped line and a wake naming what the cut
+may have skipped, and is never called failed. A
 message for the minion while its land waits (a person's or a relay, not a GitHub
 notice) keeps it open: it is told the result instead of dismissed. A build minion's
 `--into build/<n> --full` isn't handed off, since it isn't the end of its work.

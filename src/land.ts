@@ -815,6 +815,11 @@ export interface HandoffDeps {
   learned?(id: number, h: Handoff): void;
   /** Put a refused hand-off back in line with no turn (#2030): null once it is, else why not, said in the wake. */
   requeue?(id: number, h: Handoff & { args: string[] }, output: string): Promise<string | null>;
+  /**
+   * A ship killed before it could say how it ended (#3096): how it went, when the branch it ships to has its work all the
+   * same, else null. Asked of git: land.sh's own "is now at" line comes after main moves, so a kill can fall between.
+   */
+  shippedAnyway?(id: number, h: Handoff & { args: string[] }): Promise<LandResult | null>;
 }
 
 /**
@@ -903,7 +908,7 @@ export class LandHandoffs {
   /** True when the hand-off was put back in line (#2030), so it is the new one's and not to be settled. */
   private async settle(id: number, run: Landing, h: Handoff & { args: string[] }): Promise<boolean | void> {
     const { store, runner, from } = this.d;
-    const r = landResult(run.output, run.code!);
+    let r = landResult(run.output, run.code!);
     // Each step that says, counts or deploys something runs once per hand-off, even when a throw or a kill cuts the
     // report off and the next poll or server runs it again (C2, #1406). Setting the ticket's state is safe to repeat.
     const done = await this.d.landings.reported(id);
@@ -920,6 +925,9 @@ export class LandHandoffs {
       console.error(`Recording minion ${id}'s flakes failed: ${thrown(err).message ?? err}`);
     }
     const tail = () => `The end of its output (all of it: ${this.d.landings.log(id)}):\n\`\`\`\n${outputTail(run.output)}\n\`\`\``;
+    // Killed (no exit code, or a signal's) before it could say how it ended: git knows whether it shipped (#3096).
+    const killed = r.kind === 'failed' && (run.output.endsWith(NO_CODE) || run.code! > 128);
+    const cut = killed ? await once('cut', async () => (await this.d.shippedAnyway?.(id, h)) ?? null) : null;
     const stop = r.kind === 'failed' ? await this.d.landings.stopped?.(id) : null;
     if (stop) {
       // A person stopped it, from the Status page or by stopping the minion (#1168): not the minion's red, so no failure count and no "fix the cause".
@@ -931,11 +939,12 @@ export class LandHandoffs {
         runner.send(
           id,
           from,
-          `Your handed-off land was stopped by ${stop.by} ${stop.via ?? 'from the Status page'} at ${at}. ${moved ? 'Its output says main had already moved, so check `git log main` before handing it off again.' : 'Nothing landed and main is untouched.'} It left the line and let go of the lock. Check your worktree with \`git status\` (a rebase it was in may need \`git rebase --abort\`), ask why if the reason isn't in your chat, and hand it off again when it should go.\n\n${tail()}`,
+          `Your handed-off land was stopped by ${stop.by} ${stop.via ?? 'from the Status page'} at ${at}. ${cut ? `${h.args[0] === '--into' ? h.args[1] : 'Main'} had already moved to ${cut.commit} with it, so check whether it is live before you do anything else.` : moved ? 'Its output says main had already moved, so check `git log main` before handing it off again.' : 'Nothing landed and main is untouched.'} It left the line and let go of the lock. Check your worktree with \`git status\` (a rebase it was in may need \`git rebase --abort\`), ask why if the reason isn't in your chat, and ${cut ? "don't ship it again unless main has lost it" : 'hand it off again when it should go'}.\n\n${tail()}`,
         ),
       );
       return;
     }
+    if (cut) r = cut;
     const sealed = r.starved ? 'its CI runners took the jobs but ran no step (runners starved, land.sh exit 75)' : 'CI gave no verdict (land.sh exit 75)';
     if (r.kind === 'failed' || (r.kind === 'no-ci' && !(await once('runners', () => this.d.runnersBack(id, `Your handed-off land sealed because ${sealed}. Hand it off again with hand_off_land.`, r.starved))))) {
       const cls = classifyLandFailure(run.output);
@@ -998,7 +1007,18 @@ export class LandHandoffs {
     const what = r.commit ? `${r.commit}${r.subject === undefined ? '' : ` "${r.subject}"`}` : into ? `into ${into}` : 'the branch';
     // #1417: a restart held for a starved box says when it expects to go: "the box is starved (CPU pressure 63%), … live by about 14:05 PST".
     const held = r.kind === 'restart' ? /^deploy: not live yet: .*the box is starved \(([^)]*)\).*?(live by about \d\d?:\d\d [A-Z]{3,4})/m.exec(run.output) : null;
-    const where = r.kind === 'live' ? 'Live now.' : held ? `Waiting for the restart, held while the box is starved (${held[1]}): ${held[2]} at the latest.` : r.kind === 'restart' ? 'Waiting for the restart.' : into ? `Merged into ${into}, not live until the build ships.` : 'Shipped.';
+    const where =
+      r.kind === 'live'
+        ? 'Live now.'
+        : cut && r.kind === 'restart'
+          ? 'Not live until a deploy takes it: its ship script was cut off.'
+          : held
+            ? `Waiting for the restart, held while the box is starved (${held[1]}): ${held[2]} at the latest.`
+            : r.kind === 'restart'
+              ? 'Waiting for the restart.'
+              : into
+                ? `Merged into ${into}, not live until the build ships.`
+                : 'Shipped.';
     const strip = (s: string) => s.trim().replace(/[.\s]+$/, '');
     // On main, the scheme's apps go out now rather than at auto-deploy's next tick (#712), and the line says how.
     const apps = !into && h.deploy !== false && this.d.deployOps ? ((await this.d.apps?.(id)) ?? []) : [];
@@ -1047,6 +1067,29 @@ export class LandHandoffs {
           `Your handed-off land went through (${what}, ${(where[0].toLowerCase() + where.slice(1)).replace(/\.$/, '')}), but the deploy after it didn't go live:\n\n${failed.map((f) => (f.detail ? `${f.line}\n${f.detail}` : f.line)).join('\n\n')}\n\nFix the cause and hand the fix off with hand_off_land, which deploys again (deploy_contraption redeploys main as it is).${h.stayOpen && h.waitingOn ? ` You handed it off waiting on: ${h.waitingOn}. Those after-land steps are still owed: hand the fix off with stay_open and waiting_on again to be woken for them, or run them once a redeploy is live.` : ''} close_self once nothing is left.`,
         ),
       );
+      return;
+    }
+    if (cut) {
+      // It shipped, but whatever the script still had to do may not have happened, so the minion looks before it goes (#3096).
+      if (r.kind !== 'restart' || h.stayOpen) {
+        store.updateTicket(id, { state: null, note: null });
+        runner.broadcastTicket(id);
+      }
+      const now = r.kind === 'live' ? 'live now' : r.kind === 'restart' ? 'not live yet' : into ? `merged into ${into}, not live until the build ships` : 'on main';
+      const left =
+        r.kind === 'restart'
+          ? 'that a deploy of it is queued or running. If none is, the next ship either deploys it or takes it back off main, so look at `git log main` after that one: only if it is gone does it need shipping again'
+          : into
+            ? `that ${into} holds what you expect`
+            : 'what comes after main moves: the push to GitHub, and a deploy if the scheme has one';
+      const then = h.stayOpen
+        ? h.waitingOn
+          ? `You handed it off waiting on: ${h.waitingOn}. Those after-ship steps are still owed, once it is live.`
+          : 'Then carry on with your next piece.'
+        : r.kind === 'restart'
+          ? 'You stay in pending-deploy unless you set another state, and are dismissed once it is live.'
+          : 'close_self once nothing is left.';
+      await once('told-cut', () => runner.send(id, from, `Your handed-off land went through (${what}, ${now}), but its script was cut off before it could say so. The commits are there, so there is nothing to ship again. Left to check: ${left}. ${then}\n\n${tail()}`));
       return;
     }
     // Someone wrote while it was in line (a person, a relay): the minion answers them before it goes. One with waiting_on

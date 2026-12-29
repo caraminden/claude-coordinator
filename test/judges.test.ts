@@ -43,7 +43,7 @@ const NOT_JUDGES: Record<string, { why: string; calls: number }> = {
   'src/minion-create.ts': { why: 'tells the Taskmaster a person started a minion, and mails the Overlord of a split scheme (moved from src/routes/projects.ts, #2677)', calls: 2 },
   'src/routes/projects.ts': { why: "a new scheme's kickoff, a tune-up and a brief a person sent", calls: 2 },
   'src/outbox.ts': { why: "the delivery queue's own interface, and a dropped-delivery note", calls: 4 },
-  'src/land.ts': { why: "tells a minion how its hand_off_land went; land.sh's own verdicts are the land-verdicts judge", calls: 7 },
+  'src/land.ts': { why: "tells a minion how its hand_off_land went; land.sh's own verdicts are the land-verdicts judge", calls: 8 },
   'src/backup.ts': { why: "a person's typed message from the backup chat", calls: 1 },
   'src/held-starts.ts': { why: 'delivers a brief held for the box', calls: 1 },
   'src/wake.ts': { why: 'delivers a chained start once its leader is done, and the held brief of a minion taken off its chain (#1823)', calls: 3 },

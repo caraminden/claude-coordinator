@@ -86,6 +86,7 @@
   "historyPage": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "planBefore": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "mergedPage": ["boot",5,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
+  "eventsAfter": ["boot",2,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "mergedAfter": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"]
  },
  "src/ideas.ts": {
@@ -138,7 +139,7 @@
   "stepRoutes": ["few",3,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
  "src/routes/tickets.ts": {
-  "ticketRoutes": ["few",4,"one kind of row of one minion by the kind index (its cards: tens at most); listEvents only for what a page missed since its last event (the whole chat goes through readOff)"]
+  "ticketRoutes": ["few",3,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
  "src/routes/time-log.ts": {
   "eventsFrom": ["few",1,"one page (at most 500 rows) at a time, yielding between"]

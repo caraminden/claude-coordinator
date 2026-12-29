@@ -62,7 +62,8 @@ const STUB = `<script>
     close() { this.readyState = 2; }
   };
   window.tell = (msg) => streams.at(-1).onmessage({ data: JSON.stringify(msg) });
-  window.reconnect = () => { const es = streams.at(-1); es.readyState = 0; es.onerror(); es.readyState = 1; es.onopen(); };
+  // A tab waits up to a minute for its turn to catch up (#3084): here it comes at once.
+  window.reconnect = () => { Math.random = () => 0; const es = streams.at(-1); es.readyState = 0; es.onerror(); es.readyState = 1; es.onopen(); };
   /** Minion 101 finishes: on the server, and (unless the stream is down) told to the page. */
   window.finish = (told = true) => {
     now = Date.now();

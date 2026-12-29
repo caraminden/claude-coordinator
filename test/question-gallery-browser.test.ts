@@ -118,6 +118,9 @@ async function closeViewer(page: Page) {
   await waitFor(page, 'the viewer to close', `!document.querySelector('dialog.viewer')`);
 }
 
+/** The answers posted. Each carries an id, so one sent again after no answer isn't taken twice (#3084). */
+const sent = `sent.map(({ sendId, ...rest }) => (sendId ? rest : 'no sendId'))`;
+
 test('a click anywhere on a picture tile selects it, opens it in the viewer and sends nothing', { skip }, async () => {
   for (const part of ['.tile .thumb', '.tile .opt .label', '.tile .opt .desc', '.tile .opt']) {
     const page = await chat(7); // a fresh card each: a second click on the picked button unpicks it
@@ -168,7 +171,7 @@ test("the viewer steps between the card's pictures, and Pick this picks without 
   await closeViewer(page);
   // Only Send sends, once.
   await page.eval(`${sendBtn}.click(); ${sendBtn}.click()`);
-  assert.deepEqual(await page.eval('sent'), [{ questionId: 'q7', answers: [{ selected: ['Forest'], other: '' }] }]);
+  assert.deepEqual(await page.eval(sent), [{ questionId: 'q7', answers: [{ selected: ['Forest'], other: '' }] }]);
 });
 
 test('an answered picture card still opens its pictures, read-only', { skip }, async () => {
@@ -201,7 +204,7 @@ test('a text-only one-pick card waits for Send, and sends the pick with the text
   await page.eval(`(() => { const o = document.querySelector('.qcard .other'); o.value = 'but smaller'; o.dispatchEvent(new Event('input')); })()`);
   assert.deepEqual(await page.eval(picked), ['Tabs'], 'typing keeps the pick');
   await page.eval(`${sendBtn}.click()`);
-  assert.deepEqual(await page.eval('sent'), [{ questionId: 'q9', answers: [{ selected: ['Tabs'], other: 'but smaller' }] }]);
+  assert.deepEqual(await page.eval(sent), [{ questionId: 'q9', answers: [{ selected: ['Tabs'], other: 'but smaller' }] }]);
 });
 
 // Cara, 2026-11-16: "click a selection again to unselect it", so a person can send just their text.
@@ -213,7 +216,7 @@ test('clicking a picked one-pick option again unpicks it, and the text alone sen
   assert.deepEqual(await page.eval(picked), [], 'a second click unpicks');
   await page.eval(`(() => { const o = document.querySelector('.qcard .other'); o.value = 'neither'; o.dispatchEvent(new Event('input')); })()`);
   await page.eval(`${sendBtn}.click()`);
-  assert.deepEqual(await page.eval('sent'), [{ questionId: 'q9', answers: [{ selected: [], other: 'neither' }] }]);
+  assert.deepEqual(await page.eval(sent), [{ questionId: 'q9', answers: [{ selected: [], other: 'neither' }] }]);
 });
 
 test('a picture card with a second question waits for Send with both answers', { skip }, async () => {

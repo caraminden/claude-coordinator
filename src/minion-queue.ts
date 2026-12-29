@@ -32,6 +32,8 @@ export interface QueueRecord {
   msgs?: QueuedMessage[];
   /** Held mail (#405, #413, #718): waits for the next turn something else starts, or a release (unseal, cold cap). */
   held?: QueuedMessage[];
+  /** Refused for its payer's Claude sign-in (#3092): rides with the next turn, but wakes none and never picks who pays (Runner.waiting). */
+  refused?: QueuedMessage[];
   /** Held by the scheme's pause (#2803): in no turn until its Resume, which puts them back in msgs. */
   paused?: QueuedMessage[];
   /** An automatic resume (a limit reset, the network, a retry) came due while the scheme was paused (#2803): it goes after Resume. */
@@ -71,6 +73,7 @@ export class MinionQueue {
     const r: QueueRecord = {};
     if (next.msgs?.length) r.msgs = next.msgs;
     if (next.held?.length) r.held = next.held;
+    if (next.refused?.length) r.refused = next.refused;
     if (next.paused?.length) r.paused = next.paused;
     if (next.resumeHeld) r.resumeHeld = true;
     if (next.held?.length && next.coldAt) r.coldAt = next.coldAt;
@@ -100,7 +103,11 @@ export class MinionQueue {
     return [...(this.get(id).held ?? [])];
   }
 
-  /** What take would take, left where it is. */
+  refused(id: number): QueuedMessage[] {
+    return [...(this.get(id).refused ?? [])];
+  }
+
+  /** What waits to be read, left where it is. Not the refused ones: the outbox sends its own again (Runner.holds). */
   peek(id: number): QueuedMessage[] {
     const r = this.get(id);
     return [...(r.msgs ?? []), ...(r.held ?? [])];
@@ -119,18 +126,19 @@ export class MinionQueue {
   }
 
   /**
-   * A turn takes everything waiting (queued, then held mail): it moves into `taken`, beside any batch a cut-off turn
+   * A turn takes everything waiting (queued, then held mail, then refused messages, which its prompt puts first): it moves into `taken`, beside any batch a cut-off turn
    * still holds (its resume carries on with it), and the cold hold ends with it. An owed resume ends once its turn is
    * saved (Runner.launchTurn), so a crash before that still owes it.
    */
   take(id: number): QueuedMessage[] {
     const r = this.get(id);
-    const batch = [...(r.msgs ?? []), ...(r.held ?? [])];
+    const batch = [...(r.msgs ?? []), ...(r.held ?? []), ...(r.refused ?? [])];
     if (!batch.length && !r.owed && !r.coldAt) return [];
     this.edit(id, (r) => {
       r.taken = [...(r.taken ?? []), ...batch];
       delete r.msgs;
       delete r.held;
+      delete r.refused;
       delete r.coldAt;
     });
     return batch;
@@ -143,14 +151,16 @@ export class MinionQueue {
 
   /**
    * A turn that never started gives its batch back, ahead of whatever came since; `held` makes it held mail, which starts
-   * no turn, and `rerun` marks a batch whose turn did start, but was cut off before claude had it.
+   * no turn (a refused message is refused again), and `rerun` marks a batch whose turn did start, but was cut off before claude had it.
    */
   giveBack(id: number, held = false, rerun = false): QueuedMessage[] {
     const taken = this.get(id).taken ?? [];
     if (!taken.length) return [];
     this.edit(id, (r) => {
-      if (held) r.held = [...taken, ...(r.held ?? [])];
-      else r.msgs = [...(rerun ? taken.map((m) => ({ ...m, rerun: true as const })) : taken), ...(r.msgs ?? [])];
+      if (held) {
+        r.held = [...taken.filter((m) => !m.refused), ...(r.held ?? [])];
+        r.refused = [...taken.filter((m) => m.refused), ...(r.refused ?? [])];
+      } else r.msgs = [...(rerun ? taken.map((m) => ({ ...m, rerun: true as const })) : taken), ...(r.msgs ?? [])];
       delete r.taken;
     });
     return taken;
@@ -287,22 +297,42 @@ export class MinionQueue {
     return gone;
   }
 
-  /** A refused start drops what waits for the next turn, as send() refuses a message; held mail stays (#468 S03-6). */
+  /** A refused start sets aside what waits for the next turn, as send() refuses a message; held mail stays (#468 S03-6). */
   refuse(id: number) {
     if (this.get(id).msgs)
       this.edit(id, (r) => {
+        // A card's answer goes: its pass is for the turn it would have started, no later one.
+        r.refused = [...(r.refused ?? []), ...r.msgs!.filter((m) => !m.card).map((m) => ({ ...m, refused: true as const }))];
         delete r.msgs;
       });
   }
 
-  /** Take the queued and held messages `gone` picks out of the queue (a disabled person's, #1509): what went. */
+  /** send() refused this message: it waits for the next turn, which something else starts. */
+  keepRefused(id: number, msg: QueuedMessage) {
+    this.sentAgain(id, msg);
+    this.edit(id, (r) => {
+      r.refused = [...(r.refused ?? []), { ...msg, refused: true }];
+    });
+  }
+
+  /** `msg` is being sent: a refused one its author had sent with the same words goes, or Claude would get it twice. One with attachments stays. */
+  sentAgain(id: number, msg: QueuedMessage) {
+    const same = (m: QueuedMessage) => m.author === msg.author && m.text === msg.text && m.about === msg.about && !m.images.length && !m.files?.length;
+    if (this.get(id).refused?.some(same))
+      this.edit(id, (r) => {
+        r.refused = r.refused!.filter((m) => !same(m));
+      });
+  }
+
+  /** Take the queued, held and refused messages `gone` picks out of the queue (a disabled person's, #1509): what went. */
   dropWhere(id: number, gone: (m: QueuedMessage) => boolean): QueuedMessage[] {
     const r = this.get(id);
-    const out = [...(r.msgs ?? []), ...(r.held ?? []), ...(r.paused ?? [])].filter(gone);
+    const out = [...(r.msgs ?? []), ...(r.held ?? []), ...(r.refused ?? []), ...(r.paused ?? [])].filter(gone);
     if (out.length)
       this.edit(id, (r) => {
         r.msgs = r.msgs?.filter((m) => !gone(m));
         r.held = r.held?.filter((m) => !gone(m));
+        r.refused = r.refused?.filter((m) => !gone(m));
         r.paused = r.paused?.filter((m) => !gone(m));
       });
     return out;
@@ -321,20 +351,22 @@ export class MinionQueue {
       });
   }
 
-  /** Take back one queued message (its user_message event id): whether it was waiting. */
+  /** Take back one queued or refused message (its user_message event id): whether it was waiting. */
   remove(id: number, eventId: number): boolean {
-    if (!this.get(id).msgs?.some((m) => m.id === eventId)) return false;
+    const r = this.get(id);
+    if (![...(r.msgs ?? []), ...(r.refused ?? [])].some((m) => m.id === eventId)) return false;
     this.edit(id, (r) => {
-      r.msgs = r.msgs!.filter((m) => m.id !== eventId);
+      r.msgs = r.msgs?.filter((m) => m.id !== eventId);
+      r.refused = r.refused?.filter((m) => m.id !== eventId);
     });
     return true;
   }
 
-  /** A closed minion's queue goes: what was still waiting in it (queued, and held unless `keepHeld`), for the chat line that says so. */
+  /** A closed minion's queue goes: what was still waiting in it (queued, and held and refused unless `keepHeld`), for the chat line that says so. */
   clear(id: number, keepHeld = false): QueuedMessage[] {
     const r = this.get(id);
-    const left = [...(r.paused ?? []), ...(r.msgs ?? []), ...(keepHeld ? [] : (r.held ?? []))];
-    if (Object.keys(r).length) this.save(id, keepHeld && r.held?.length ? { held: r.held } : {});
+    const left = [...(r.paused ?? []), ...(r.msgs ?? []), ...(keepHeld ? [] : [...(r.held ?? []), ...(r.refused ?? [])])];
+    if (Object.keys(r).length) this.save(id, keepHeld ? { held: r.held, refused: r.refused } : {});
     return left;
   }
 }

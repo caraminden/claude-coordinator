@@ -245,9 +245,80 @@ test("held mail outlives a turn whose Claude can't start, and rides along with t
   }
   runner.send(tm.id, 'Cara', 'second try');
   await until('the turn', async () => promptCount() > before);
-  // The refused message itself is dropped, as the refusal note says; kept, it would make every later batch hers (#1378 review).
-  assert.deepEqual(lastPrompt(), ['[Cara]: second try', `[Held mail from #${minion.number} M, sent Nov 8, 06:05 PST]: please start #9`]);
+  // The refused message waited too, as its note says (#3092), first in the prompt: it was written first.
+  assert.deepEqual(lastPrompt(), ['[Cara]: first try', '[Cara]: second try', `[Held mail from #${minion.number} M, sent Nov 8, 06:05 PST]: please start #9`]);
   await idle(tm.id);
+});
+
+// A message refused for its sender's Claude sign-in says it "waits here" (#3092): the next turn is given it.
+const EXPIRED = "Cara's Claude sign-in expired, so this message waits here and Claude hasn't seen it.";
+function refuseWhile(run: () => void) {
+  runner.refuseTurn = () => EXPIRED;
+  try {
+    run();
+  } finally {
+    runner.refuseTurn = undefined;
+  }
+}
+/** Send as Cara once the sign-in works, and the prompt that turn got. */
+async function promptAfter(id: number, text: string, author = 'Cara') {
+  const before = promptCount();
+  runner.send(id, author, text, [], { typed: true });
+  await until('the turn', () => promptCount() > before);
+  const prompt = lastPrompt();
+  await idle(id);
+  assert.equal(promptCount(), before + 1, 'one turn');
+  return prompt;
+}
+
+for (const [what, idleMs] of [
+  ["a new minion's brief", null],
+  ['a message to a minion that already ran turns', 60_000],
+] as const)
+  test(`${what} refused for a sign-in starts nothing by itself, and the next turn gets it once, first`, async () => {
+    const t = ticket('ticket', idleMs);
+    const before = promptCount();
+    refuseWhile(() => {
+      runner.send(t.id, 'Cara', 'the brief', [], { typed: true });
+      runner.send(t.id, 'Cara', 'and one more thing', [], { typed: true });
+    });
+    runner.coldSweep(NOW + COLD_HOLD_MAX_MS);
+    await holds('nothing to start', () => !runner.isRunning(t.id) && promptCount() === before, { ms: 150 });
+    assert.deepEqual(await promptAfter(t.id, 'linked again, go'), ['[Cara]: the brief', '[Cara]: and one more thing', '[Cara]: linked again, go']);
+    assert.deepEqual(await promptAfter(t.id, 'next'), ['[Cara]: next'], 'given once');
+  });
+
+test('a refused message sent again by hand, or taken back, is not given twice or at all', async () => {
+  const t = ticket('ticket', 60_000);
+  let taken = 0;
+  refuseWhile(() => {
+    runner.send(t.id, 'Cara', 'do it', [], { typed: true });
+    runner.send(t.id, 'Cara', 'do it', [], { typed: true });
+    taken = runner.send(t.id, 'Cara', 'never mind this', [], { typed: true }).event.id;
+  });
+  assert.ok(runner.view(store.getTicket(t.id)!).queued_ids.includes(taken), 'its bubble offers to take it back');
+  assert.equal(runner.unqueue(t.id, taken, 'Cara'), true);
+  assert.deepEqual(await promptAfter(t.id, 'do it'), ['[Cara]: do it']);
+});
+
+test("a refused message rides on the next sender's turn and never picks whose login it runs on", async () => {
+  const t = ticket('ticket', 60_000);
+  const ids: Record<string, number> = { Cara: store.createUser({ name: 'Cara', login: 'cara', admin: true }).id, Josh: store.createUser({ name: 'Josh', login: 'josh', admin: true }).id };
+  const asked: (number | null)[] = [];
+  runner.personOf = (author) => ids[author] ?? null;
+  runner.placeFor = (person) => (asked.push(person), person === ids.Cara ? { refused: EXPIRED } : { host: true });
+  try {
+    // Refused at its start, and refused at once: both ways in.
+    runner.send(t.id, 'Cara', 'refused at its start', [], { typed: true });
+    await until('the refusal', () => asked.length > 0 && !runner.isRunning(t.id));
+    refuseWhile(() => runner.send(t.id, 'Cara', 'refused at once', [], { typed: true }));
+    asked.length = 0;
+    assert.deepEqual(await promptAfter(t.id, 'mine', 'Josh'), ['[Cara]: refused at its start', '[Cara]: refused at once', '[Josh]: mine']);
+    assert.deepEqual([...new Set(asked)], [ids.Josh]);
+  } finally {
+    runner.personOf = undefined;
+    runner.placeFor = undefined;
+  }
 });
 
 // Minions message each other directly (#783): an idle one wakes like any other (#1603); wake: false stays held mail.

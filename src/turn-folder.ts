@@ -187,7 +187,9 @@ export async function writeTurnFolder(d: TurnFolderDeps, i: TurnFolderInput) {
               ...(handoff ? [{ author: 'System', text: freshStartText(await d.fresh().opening(ticket, handoff)), images: [] }] : []),
               ...(lost ? [{ author: 'System', text: lost.text, images: [] }] : []),
               ...i.lines,
-              ...batch,
+              // Refused ones were written before what started this turn (#3092); behind it in the batch, so it decides the turn.
+              ...batch.filter((m) => m.refused),
+              ...batch.filter((m) => !m.refused),
             ],
             await loadImages(batch),
           );

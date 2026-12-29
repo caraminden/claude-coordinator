@@ -85,7 +85,7 @@ test('steers: the unsent ones join the queue at the turn end; a stop drops queue
   assert.deepEqual(q.get(1), { held: [msg('parked')] });
 });
 
-test('remove takes back one queued message; refuse drops the queue but keeps held mail; clear empties all and says what was left', () => {
+test('remove takes back one queued message; refuse empties the queue but keeps held mail; clear empties all and says what was left', () => {
   const s = mapStore();
   const q = new MinionQueue(s);
   q.put(1, msg('a', 11));
@@ -99,8 +99,50 @@ test('remove takes back one queued message; refuse drops the queue but keeps hel
   q.put(1, msg('d'));
   q.refuse(1);
   assert.deepEqual([texts(q.msgs(1)), texts(q.heldMail(1))], [[], ['old mail']]);
-  assert.deepEqual(texts(q.clear(1)), ['old mail']);
+  assert.deepEqual(texts(q.clear(1)), ['old mail', 'd']);
   assert.equal(s.m.size, 0);
+});
+
+test('a refused message wakes nothing, goes with the next take behind what woke it, and survives a start that bails, a stop and a boot', () => {
+  const s = mapStore();
+  const q = new MinionQueue(s);
+  q.put(1, msg('late', 11));
+  q.put(1, { ...msg('the answer', 12), card: 'c1' });
+  q.refuse(1);
+  q.keepRefused(1, msg('at once', 13));
+  assert.deepEqual([q.size(1), q.wakes(1), texts(q.peek(1)), q.release(1)], [0, false, [], 0]);
+  assert.deepEqual(texts(q.refused(1)), ['late', 'at once'], "a card's answer goes: a later turn must not get its pass");
+  q.drop(1);
+  q.put(1, msg('go'));
+  assert.deepEqual(texts(q.take(1)), ['go', 'late', 'at once']);
+  q.giveBack(1, true);
+  assert.deepEqual([texts(q.heldMail(1)), texts(q.refused(1))], [['go'], ['late', 'at once']]);
+  q.clear(1, true);
+  assert.deepEqual(texts(q.refused(1)), ['late', 'at once'], "a boot keeps a closed minion's");
+  assert.equal(q.remove(1, 13), true);
+  assert.deepEqual(texts(q.dropWhere(1, (m) => m.text === 'late')), ['late']);
+  assert.deepEqual(texts(q.clear(1)), ['go']);
+  assert.equal(s.m.size, 0);
+});
+
+test('a refused message sent again goes, unless it carried something the new one may lack', () => {
+  const q = new MinionQueue(mapStore());
+  const image = { name: 'image.png', path: '/tmp/a.png', mediaType: 'image/png' };
+  q.keepRefused(1, msg('do it', 1));
+  q.keepRefused(1, { ...msg('do it', 2), author: 'Josh' });
+  q.keepRefused(1, { ...msg('look', 3), images: [image] });
+  q.keepRefused(1, msg('do it', 4));
+  assert.deepEqual(
+    q.refused(1).map((m) => m.id),
+    [2, 3, 4],
+    'refused again: the newer one stays',
+  );
+  q.sentAgain(1, msg('do it', 5));
+  q.sentAgain(1, msg('look', 6));
+  assert.deepEqual(
+    q.refused(1).map((m) => m.id),
+    [2, 3],
+  );
 });
 
 test("held mail: the cold clock runs from the first one, a release puts it behind what is queued, a disabled person's goes with its clock", () => {

@@ -91,7 +91,7 @@ export function minionView(d: TurnViewDeps, ticket: Ticket, list?: ListRead) {
     replies: ticket.replies ? (JSON.parse(ticket.replies) as string[]) : [],
     queued: d.queued(ticket.id),
     held_ids: [...(d.queue.get(ticket.id).paused ?? []), ...d.queue.heldMail(ticket.id)].flatMap((m) => m.id ?? []),
-    queued_ids: d.queue.msgs(ticket.id).flatMap((m) => m.id ?? []),
+    queued_ids: [...d.queue.refused(ticket.id), ...d.queue.msgs(ticket.id)].flatMap((m) => m.id ?? []),
     ...shown,
     // The status from the live turn and the row together, never the row alone: the row's write waits in the queue
     // (src/db-writer.ts), so under load this called a minion idle whose turn had already started -- and a turn's

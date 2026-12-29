@@ -1517,7 +1517,7 @@ export class Runner {
       for (const t of this.store.listTickets(p.id)) {
         // A minion dismissed with messages still in its queue: its chat says so. Its held mail stays: mail sent after a dismissal
         // waits for a reopen (#783). Read one by one: a key listing doesn't see the boot migration's rows still queued on the write worker.
-        if (t.status === 'closed' && Object.keys(this.queue.get(t.id)).some((k) => k !== 'held')) this.closedCleanup(t.id, true);
+        if (t.status === 'closed' && Object.keys(this.queue.get(t.id)).some((k) => k !== 'held' && k !== 'refused')) this.closedCleanup(t.id, true);
         // A keepalive cut off by a restart (#862) is dropped, not resumed: the next sweep sends another if it is still due.
         // What waited behind it waits for the save below, or starts a turn.
         const kept = t.status !== 'running' ? this.store.getSetting<TurnState>(turnKey(t.id)) : null;
@@ -2129,34 +2129,17 @@ export class Runner {
     const go = !!(sent || extra.comment); // a person's click: a paused scheme lets it through (#2803)
     if (!fyi) this.onMessage?.(ticketId);
     const ticket = this.store.getTicket(ticketId);
-    const refused = ticket && this.refuseTurn?.(ticket, author, extra.from, askedBy);
-    if (refused) {
-      const event = this.emit(ticketId, 'user_message', { author, text: hideTokens(text), ...(images.length ? { images: images.map((i) => i.name) } : {}), ...extra });
-      this.emit(ticketId, 'note', { text: refused });
-      return { event };
-    }
-    const live = this.turns.get(ticketId);
-    const turn = live && this.store.getSetting<TurnState>(turnKey(ticketId));
-    // A turn from before steering (no steer.jsonl) can't take one; nor can one whose reply is already out,
-    // nor one run for someone else: that message waits for a turn of its own, as its sender.
     const person = this.personOf?.(author, extra.from) ?? null;
     const asker = askedBy !== undefined ? askedBy : person;
-    // Nor one someone else asked for (#255): a non-member's relay runs as the owner, whose message waits.
-    // Nor one typed for by someone else (#295): its process carries their CITADEL_PERSON_ID, which can't change mid-turn.
-    const otherPerson = !!(person && turn && ((turn.person !== undefined && turn.person !== person) || (turn.asker !== undefined && turn.asker !== asker) || (extra.typed && turn.typedBy && turn.typedBy !== person)));
-    // Nor a Taskmaster's fresh-start step: what's said now goes to the fresh session. Nor a stopped turn, still dying: it would drop it.
-    // Nor a low-effort turn (#951) something other than a success notice: it waits for a turn at the minion's own effort.
-    const steers = !!(steer && live && turn && !turn.result && !turn.fresh && !turn.keepalive && !turn.stopped && !turn.card && !otherPerson && !(turn.light && !light) && !turn.cloud && !live.ending && (extra.typed || 'answer' in extra || go || !schemePause(this.store, ticket!.project_id)));
-    // A minion waiting on its start card (#1674) holds everything, wakes and its chained brief too, until a person answers it.
-    const parked = !!(!live && ticket && ((hold && this.parked(ticket)) || (!('answer' in extra) && this.store.getSetting(startHoldKey(ticketId)))));
+    const refused = ticket && this.refuseTurn?.(ticket, author, extra.from, askedBy);
     // A person's words to a minion waiting on a kept card stand in for its answer (#1916). A question card's answer isn't about it.
-    const replied = person && !extra.from && !('answer' in extra) && cardHeld(this.store, ticketId) ? this.dropCard(ticketId, `${author} replied instead, so this was not run.`) : null;
+    const replied = !refused && person && !extra.from && !('answer' in extra) && cardHeld(this.store, ticketId) ? this.dropCard(ticketId, `${author} replied instead, so this was not run.`) : null;
     if (replied) this.queue.put(ticketId, { author: 'System', text: repliedPrompt(replied, author), images: [], go: true });
     // The message goes into the queue (or steer file) first, then its chat line (#1378): a crash between the two leaves a
     // message the next turn reads, never a line in the chat that no turn gets. Its id is the line's, handed out now.
     // The chat shows it masked; the turn still gets it as typed, for a key someone hands over on purpose.
     const id = this.store.reserveEventId();
-    const line = () =>
+    const line = (more: object = {}) =>
       this.emit(
         ticketId,
         'user_message',
@@ -2166,8 +2149,7 @@ export class Runner {
           ...(images.length ? { images: images.map((i) => i.name) } : {}),
           ...(files.length ? { files: files.map(({ name, size, type }) => ({ name, size, type })) } : {}),
           ...extra,
-          ...(steers ? { steered: true } : {}),
-          ...(parked ? { mail: true, parked: true, ...(this.store.getSetting(startHoldKey(ticketId)) ? { startHold: true } : {}) } : {}),
+          ...more,
         },
         id,
       );
@@ -2187,10 +2169,29 @@ export class Runner {
       ...(quick === undefined ? {} : { quick }),
       asker,
     };
+    if (refused) {
+      this.queue.keepRefused(ticketId, msg);
+      const event = line();
+      this.emit(ticketId, 'note', { text: refused });
+      this.broadcastTicket(ticketId);
+      return { event };
+    }
+    this.queue.sentAgain(ticketId, msg);
+    const live = this.turns.get(ticketId);
+    const turn = live && this.store.getSetting<TurnState>(turnKey(ticketId));
+    // A turn from before steering (no steer.jsonl) can't take one; nor can one whose reply is already out,
+    // nor one run for someone else: that message waits for a turn of its own, as its sender. Nor one someone else asked for (#255): a non-member's relay runs as the owner, whose message waits.
+    // Nor one typed for by someone else (#295): its process carries their CITADEL_PERSON_ID, which can't change mid-turn.
+    const otherPerson = !!(person && turn && ((turn.person !== undefined && turn.person !== person) || (turn.asker !== undefined && turn.asker !== asker) || (extra.typed && turn.typedBy && turn.typedBy !== person)));
+    // Nor a Taskmaster's fresh-start step: what's said now goes to the fresh session. Nor a stopped turn, still dying: it would drop it.
+    // Nor a low-effort turn (#951) something other than a success notice: it waits for a turn at the minion's own effort.
+    const steers = !!(steer && live && turn && !turn.result && !turn.fresh && !turn.keepalive && !turn.stopped && !turn.card && !otherPerson && !(turn.light && !light) && !turn.cloud && !live.ending && (extra.typed || 'answer' in extra || go || !schemePause(this.store, ticket!.project_id)));
+    // A minion waiting on its start card (#1674) holds everything, wakes and its chained brief too, until a person answers it.
+    const parked = !!(!live && ticket && ((hold && this.parked(ticket)) || (!('answer' in extra) && this.store.getSetting(startHoldKey(ticketId)))));
     if (parked) {
       // With the held mail, in order: whatever next wakes it (Unseal, a wake, its chained start) reads it after its own message.
       this.queue.hold(ticketId, { ...msg, parked: new Date(this.now()).toISOString().slice(0, 16).replace('T', ' ') });
-      const row = line();
+      const row = line({ mail: true, parked: true, ...(this.store.getSetting(startHoldKey(ticketId)) ? { startHold: true } : {}) });
       this.heard(ticketId, ticket, msg);
       this.broadcastTicket(ticketId);
       return { event: row, parked: true };
@@ -2205,7 +2206,7 @@ export class Runner {
       );
       // A typed steer is a message the turn now answers too; a second person's leaves it no one's (#268).
       const typedBy = msg.typed && person && !extra.from ? (turn!.typedBy == null || turn!.typedBy === person ? person : 0) : turn!.typedBy;
-      const row = line();
+      const row = line({ steered: true });
       this.heard(ticketId, ticket, msg);
       live!.unread = this.now();
       this.saveTurn(ticketId, { typedBy, unread: live!.unread });
@@ -2255,9 +2256,9 @@ export class Runner {
 
   /** Take back a message still queued for the next turn; false once it has gone to Claude. */
   unqueue(ticketId: number, eventId: number, by: string): boolean {
-    // A wait's held messages are in the queue too (#468 S03-9).
+    const queued = this.queue.size(ticketId); // a wait's held messages too (#468 S03-9)
     if (!this.queue.remove(ticketId, eventId)) return false;
-    if (!this.queue.size(ticketId) && !this.fresh.freshStep(ticketId)) {
+    if (queued && !this.queue.size(ticketId) && !this.fresh.freshStep(ticketId)) {
       this.turnLine.leave(ticketId, true);
       this.runsOn.over(ticketId);
     }
@@ -2675,8 +2676,7 @@ export class Runner {
               if (!this.queue.size(ticketId)) return;
               const person = this.turnPerson(ticket, project, this.waiting(ticketId));
               if (this.refused(ticketId, person)) {
-                // What woke it is refused, as in send(); held mail stays for the next turn (#468 S03-6). Not kept as held mail:
-                // a refused person's message would pick them to pay for every later batch, and refuse it too (#1378 review).
+                // What woke it waits for the next turn, as in send() (#3092): not as held mail, whose sender may be picked to pay for it (#1378 review).
                 this.queue.refuse(ticketId);
                 this.queue.owe(ticketId, null);
                 this.wakeNow.delete(ticketId);

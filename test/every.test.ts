@@ -79,7 +79,12 @@ test('first: 0 runs now, a later first runs once before the period', async (t) =
   assert.equal(a, 1);
   t.mock.timers.tick(20);
   assert.equal(b, 1);
-  t.mock.timers.tick(60_000 - 20);
+  // The second job of a period ticks a step (500 ms) behind the first (#3085). Stop at its start: the mocked clock
+  // times a timer made during a tick from that tick's end.
+  t.mock.timers.tick(500 - 20);
+  t.mock.timers.tick(60_000 - 500);
+  assert.deepEqual([a, b], [2, 1]);
+  t.mock.timers.tick(500);
   assert.deepEqual([a, b], [2, 2]);
   now.stop();
   soon.stop();
@@ -128,7 +133,7 @@ test('jobs with one period start apart', async (t) => {
   const jobs = ['a', 'b', 'c'].map((n) => every(`spread ${n}`, 60_000, () => void (at[n] ??= Date.now())));
   const start = Date.now();
   for (let i = 0; i < 70_000; i += 250) t.mock.timers.tick(250);
-  assert.deepEqual([at.a - start, at.b - start, at.c - start], [60_000, 56_250, 52_500]);
+  assert.deepEqual([at.a - start, at.b - start, at.c - start], [60_000, 60_500, 61_000]);
   for (const j of jobs) j.stop();
 });
 

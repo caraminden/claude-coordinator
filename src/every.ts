@@ -33,8 +33,9 @@ export function stopAll() {
 
 /** The least a run may take before it counts as stuck (ten periods, when that is longer). */
 export const STUCK_MS = 30 * 60_000;
-/** Jobs of one period tick this far apart (a 16th of it, at most of a minute), so they don't all fire in one instant. */
+/** Jobs of one period tick this far apart (a 16th of it for a short one), so they don't all fire in one instant. */
 const SPREAD = 16;
+const APART_MS = 500;
 
 /**
  * Run `fn` every `ms` ms under `name`: a throw or rejection is logged and recorded and the next tick runs again, the
@@ -45,9 +46,9 @@ const SPREAD = 16;
  */
 export function every(name: string, ms: number, fn: () => unknown, first?: number, { overlap = false } = {}): Job {
   const now = Date.now();
-  // The nth job of this period ticks n steps off the first one's beat.
-  const offset = ([...jobs.values()].filter((j) => j.ms === ms && j.name !== name).length % SPREAD) * Math.floor(Math.min(ms, 60_000) / SPREAD);
-  const row: JobRow = { name, ms, since: now, firstAt: now + (first ?? ms - offset), runs: 0, fails: 0, running: 0, last: null, took: null, error: null, errorAt: null };
+  // The nth job of this period ticks n steps behind the first one, never sooner than its period.
+  const offset = ([...jobs.values()].filter((j) => j.ms === ms && j.name !== name).length % SPREAD) * Math.min(Math.floor(ms / SPREAD), APART_MS);
+  const row: JobRow = { name, ms, since: now, firstAt: now + (first ?? ms + offset), runs: 0, fails: 0, running: 0, last: null, took: null, error: null, errorAt: null };
   jobs.set(name, row);
   // The start of the run `took` describes: a slow run finishing after a newer fast one doesn't overwrite it.
   let tookFrom = 0;
@@ -73,11 +74,10 @@ export function every(name: string, ms: number, fn: () => unknown, first?: numbe
   const tick = () => void ((row.running && !overlap) || run());
   let timer: NodeJS.Timeout | undefined;
   const repeat = () => (timer = setInterval(tick, ms).unref());
-  // A later job of this period ticks `offset` sooner than the first, and every period after that.
-  const early = offset ? setTimeout(() => (tick(), repeat()), ms - offset).unref() : void repeat();
+  const late = offset ? setTimeout(repeat, offset).unref() : void repeat();
   const once = first === undefined ? null : first === 0 ? (tick(), null) : setTimeout(tick, first).unref();
   const stop = () => {
-    clearTimeout(early ?? undefined);
+    clearTimeout(late ?? undefined);
     clearInterval(timer);
     if (once) clearTimeout(once);
     if (jobs.get(name) === row) jobs.delete(name);

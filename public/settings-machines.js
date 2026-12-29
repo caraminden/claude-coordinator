@@ -13,6 +13,7 @@ import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { orderLine, pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, hostPrograms, workerSetup } from './machine-worker-row.js';
 import { keepSignIns } from './machine-signin.js';
+import { rowNow } from './machine-rows.js';
 import { forgetRunnerInstall } from './role-setup-card.js';
 import { isMember } from './releases.js';
 import { attentionStrip, emptyCard, moreHelp, toneChip } from './look.js';
@@ -809,7 +810,7 @@ function machineNotes(m) {
  * puts the old values back, unless a later change replaced them; the server's broadcast then has the last word.
  */
 function patchMachine(m, fields, label, shown) {
-  const now = () => view.machines?.find((x) => x.id === m.id) ?? m;
+  const now = () => rowNow(m);
   const was = Object.fromEntries(Object.keys(fields).map((k) => [k, now()[k]]));
   const set = (vals, ok) => shown(ok, Object.assign(now(), vals));
   optimistic({

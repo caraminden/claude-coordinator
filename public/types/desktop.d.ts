@@ -50,6 +50,8 @@ export interface FixRun {
   why: string;
   /** When it ended; 0 while it runs. */
   at: number;
+  /** On a run the page shows before the app has one: the `at` of the app's older run, which it stands over. */
+  over?: number;
 }
 
 export interface ThisPc {

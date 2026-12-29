@@ -2,8 +2,9 @@
 // one administrator command a step needs, and the green tick with its report. The run comes back in the role's
 // setup.run on the machines broadcast; a press shows at once, with its request behind (ui/optimistic.js).
 /** @import { MachineRole, MachineRow, SetupRun } from './types.js' */
-import { account, ago, api, h, openView, pacificStamp } from './base.js';
+import { account, ago, api, h, pacificStamp } from './base.js';
 import { toneChip } from './look.js';
+import { rowNow } from './machine-rows.js';
 import { machineSetupRunnerAgent, machineSetupRunnerAgentLinux } from './machine-setup.js';
 import { adminCommand, lastRun, SETUP_ROLES } from './role-setup.js';
 import { markdownElement } from './ui/markdown.js';
@@ -74,18 +75,16 @@ export function runnerInstall(m, redraw) {
 
 /** Who presses it: its owner alone (the server's rule; every machine has one, #2184). @param {MachineRow} m */
 const presses = (m) => m.owner_id === account?.id;
-/** @param {MachineRow} m @returns {MachineRow} */
-const current = (m) => /** @type {MachineRow[] | undefined} */ (openView().machines)?.find((x) => x.id === m.id) ?? m;
 /** @param {MachineRow} m @param {string} role */
-const runOf = (m, role) => lastRun(current(m).roles?.find((r) => r.role === role));
+const runOf = (m, role) => lastRun(rowNow(m).roles?.find((r) => r.role === role));
 
 /** The run shows at once; the promise settles once Citadel has the request (or a Retry of it). @param {MachineRow} m @param {MachineRole} r @param {'setup' | 'test'} kind @param {() => void} redraw @returns {Promise<unknown>} */
 export function press(m, r, kind, redraw) {
-  const role = current(m).roles?.find((x) => x.role === r.role);
+  const role = rowNow(m).roles?.find((x) => x.role === r.role);
   const was = role?.setup ?? null;
   /** @param {MachineRole['setup']} setup */
   const set = (setup) => {
-    const now = current(m).roles?.find((x) => x.role === r.role);
+    const now = rowNow(m).roles?.find((x) => x.role === r.role);
     if (now) now.setup = setup;
     redraw();
   };

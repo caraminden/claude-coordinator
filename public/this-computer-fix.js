@@ -64,13 +64,18 @@ export const closeLog = () => {
   log = null;
 };
 
+/** A run shown at the click; the app's own word replaces it. @param {ThisPc} pc @param {Pick<FixRun, 'name' | 'setup'>} what @returns {FixRun} */
+export const askedRun = (pc, what) => (pc.fix = { ...what, state: 'running', steps: [], why: '', at: 0, over: pc.fix?.over ?? pc.fix?.at });
+
+/** Until the app has a new run of its own, the one just asked for here stands (started, or refused). @param {FixRun | null | undefined} shown @param {FixRun | null | undefined} apps */
+export const newerRun = (shown, apps) => (!apps || (shown?.over !== undefined && shown.over === apps.at) ? shown : apps);
+
 /** Start it, from the card or the tray. @param {{ name: string }} m @param {ThisPc} pc */
 export function fixPc(m, pc) {
   const name = connectionOf(m, pc);
   if (!name || pc.fix?.state === 'running') return;
   log = null;
-  // Shown at once; the app's own word replaces it.
-  const run = (pc.fix = /** @type {FixRun} */ ({ name, state: 'running', steps: [], why: '', at: 0 }));
+  const run = askedRun(pc, { name });
   const failed = () => Object.assign(run, { state: 'failed', why: 'The app didn’t start it. Try again.', at: Date.now() });
   return bridge?.fixPc?.(name).then((ok) => void (ok || failed()), failed);
 }

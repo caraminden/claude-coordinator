@@ -115,7 +115,7 @@ export function approvalCard(ticketId, card) {
       ? [...mergeHead(m, typeof input.description === 'string' ? h('div', { class: 'desc' }, input.description) : '', approvalCall(card)), approvalWhy(card, ticketId)]
       : [
           asSpeaker(h('div', { class: 'who' }, speaker('wants to')), speakerKind()),
-          h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, card.tripwire ? 'Tripwire' : 'Needs approval'), h('span', { class: 'asays' }, card.tripwire ? 'Run a command the tripwire stopped' : approvalSays(card, openView().ticket?.project_id))),
+          h('div', { class: 'qtitle' }, h('span', { class: 'chip' }, card.tripwire ? 'Tripwire' : 'Needs approval'), h('span', { class: 'asays' }, approvalSays(card, openView().ticket?.project_id))),
           approvalWhy(card, ticketId),
           ...approvalCall(card),
         ]),

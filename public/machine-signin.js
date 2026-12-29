@@ -1,6 +1,7 @@
 // Sign in to Claude on a connected computer from this page (#3025): the button starts Claude Code's own sign-in there, its
 // link shows here, and the code goes back (src/worker-signin.ts). The login itself never leaves that computer.
-import { api, h, view } from './base.js';
+import { api, h } from './base.js';
+import { allRows, rowNow } from './machine-rows.js';
 import { optimistic } from './ui/optimistic.js';
 
 /** @import { MachineRow, MachineWorker } from './types.js' */
@@ -12,10 +13,7 @@ import { optimistic } from './ui/optimistic.js';
 const held = new Map();
 
 /** The row's worker as the page holds it now. @param {MachineRow} m @returns {MachineWorker} */
-function worker(m) {
-  const rows = /** @type {MachineRow[] | undefined} */ (view?.machines);
-  return /** @type {MachineWorker} */ ((rows?.find((x) => x.id === m.id) ?? m).worker);
-}
+const worker = (m) => /** @type {MachineWorker} */ (rowNow(m).worker);
 /** Whether one is under way, so no other can start. @param {SignIn | null | undefined} s */
 export const signingIn = (s) => !!s && s.step !== 'done' && s.step !== 'failed';
 
@@ -26,7 +24,7 @@ const sending = new Map();
 
 /** A machines update came before the answer: what was clicked stays on show over it. @param {MachineRow[]} machines */
 export function keepSignIns(machines) {
-  for (const m of machines) {
+  for (const m of allRows(machines)) {
     const it = sending.get(m.id);
     if (!it || !m.worker || m.worker === it.at) continue;
     const now = m.worker.signin ?? null;

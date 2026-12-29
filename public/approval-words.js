@@ -2,7 +2,7 @@
 // should describe what the agent is wanting to do"). Read from the call's own input, so cards from before it have one too.
 // The chat's card, Needs you and the server's card links (src/card-label.ts) all say it. No page code in here: the server loads it.
 
-/** @typedef {{ tool?: unknown, input?: Record<string, unknown> | null }} Call */
+/** @typedef {{ tool?: unknown, input?: Record<string, unknown> | null, tripwire?: unknown }} Call `tripwire`: it stopped this call */
 
 /**
  * One text field of a call's input. A call too long for its card keeps only the start of its JSON (`truncated`, src/approvals.ts):
@@ -45,6 +45,7 @@ const spaced = (name) => name.replace(/[_-]+/g, ' ').trim();
 
 /** `project` is the scheme the card is in, to say whose notes a memory file is. @param {Call} call @param {number | null} [project] @returns {string} */
 export function approvalSays(call, project) {
+  if (call.tripwire) return 'Run a command the tripwire stopped';
   const tool = String(call.tool ?? '');
   /** @param {string} name */
   const text = (name) => field(call.input, name)?.text.trim() ?? '';

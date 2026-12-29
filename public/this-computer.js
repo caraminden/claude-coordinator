@@ -7,7 +7,7 @@ import { away, health } from './machine-health.js';
 import { meter } from './look.js';
 import { openSignIn } from './machine-card.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
-import { closeLog, connectionOf, fixActs, fixLine, fixPc, fixState, fixSteps } from './this-computer-fix.js';
+import { closeLog, connectionOf, fixActs, fixLine, fixPc, fixState, fixSteps, newerRun } from './this-computer-fix.js';
 import { setUpPc, setupActs, setupBody, setupState, setupWords } from './this-computer-setup.js';
 import { toast } from './ui/status.js';
 
@@ -133,8 +133,7 @@ export function thisComputerRows(machines, live) {
 
 async function readPc() {
   const pc = await bridge?.thisPc?.().catch(() => null);
-  // Until the app has a run of its own, the one just asked for here stands (started, or refused).
-  if (pc) now.pc = { ...pc, fix: pc.fix ?? now.pc?.fix };
+  if (pc) now.pc = { ...pc, fix: newerRun(now.pc?.fix, pc.fix) };
 }
 
 /** What its last setup told Citadel, which outlives the app and the restart it can wait for. */

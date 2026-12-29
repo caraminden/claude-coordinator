@@ -2,14 +2,12 @@
 // boot holds it, and two copies on one token side by side, each with its PC and install and Keep this one. Citadel keeps
 // the second copy off until its owner keeps one (src/machines.ts connectAgent); the other stays off until picked.
 
-import { ago, api, h, view } from './base.js';
+import { ago, api, h } from './base.js';
 import { toneChip } from './look.js';
+import { rowNow } from './machine-rows.js';
 import { optimistic } from './ui/optimistic.js';
 
 /** @import { MachineAgentCopy, MachineCopies, MachineRow } from './types.js' */
-
-/** The row as the page last heard it, so an undo lands on the copy a broadcast put there meanwhile. @param {MachineRow} m */
-const current = (m) => /** @type {MachineRow[] | undefined} */ (view?.machines)?.find((x) => x.id === m.id) ?? m;
 
 /** The sign-in line, while nobody is signed in: its agent is the boot copy, or its desktop CI starts are refused for it (#2594). @param {MachineRow} m */
 export function signInLine(m) {
@@ -29,12 +27,12 @@ export function copiesPart(m, redraw, canPick) {
   if (!c) return null;
   /** @param {MachineCopies} to */
   const set = (to) => {
-    current(m).copies = to;
+    rowNow(m).copies = to;
     redraw();
   };
   /** @param {MachineAgentCopy} keep */
   const pick = (keep) => {
-    const was = current(m).copies ?? c;
+    const was = rowNow(m).copies ?? c;
     // The one kept is connected (or takes the row within a minute); the other is the one kept off.
     const other = [c.here, c.other].find((x) => x && !same(x, keep)) ?? c.other;
     optimistic({

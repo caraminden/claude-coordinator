@@ -200,6 +200,34 @@ test('Cancel, then Sign in before the cancel is answered: each answer settles it
   await until('claude to end', () => !pod.alive());
 });
 
+test("on a VM's row, inside its host: the click shows over an update, and a refusal after it goes back", { skip }, async () => {
+  await held(1, '0');
+  const got = await page.eval<unknown[]>(`(async () => {
+    const mod = (name) => import(performance.getEntriesByType('resource').find((r) => r.name.includes('/' + name)).name);
+    const [{ onMachinesUpdate }, { startSignIn }, { rowNow }] = [await mod('settings-machines.js'), await mod('machine-signin.js'), await import('/machine-rows.js')];
+    const [m] = await (await fetch('/api/machines')).json();
+    const update = () => {
+      const vm = { ...structuredClone(m), id: 901, name: 'pc-vm', vm_of: 900 };
+      vm.worker.signin = null;
+      onMachinesUpdate([{ ...structuredClone(m), id: 900, name: 'desk', worker: null, vms: [vm] }]);
+      return vm;
+    };
+    try {
+      const first = update();
+      const going = startSignIn(first, 1, () => {}).catch(() => {});
+      const second = update();
+      const seen = [first.worker.signin?.step, second.worker.signin?.step, rowNow(first) === second];
+      while (!window.answer) await new Promise(requestAnimationFrame);
+      window.answer(false);
+      await going;
+      return [...seen, second.worker.signin];
+    } finally {
+      onMachinesUpdate([m]);
+    }
+  })()`);
+  assert.deepEqual(got, ['starting', 'starting', true, null]);
+});
+
 test('the pasted command stays, folded', { skip }, async () => {
   const fold = `[...${row}.querySelectorAll('details')].find((d) => /Or sign in from/.test(d.querySelector('summary').textContent))`;
   assert.equal(await page.eval(`${fold}.open`), false);

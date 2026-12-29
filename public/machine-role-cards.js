@@ -8,6 +8,7 @@ import { WORKER_CAPS, WORKER_LIMITS, workerSize } from './machine-setup.js';
 import { removing } from './machine-remove.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
 import { schemeHue, toneChip } from './look.js';
+import { rowNow } from './machine-rows.js';
 import { lastRun } from './role-setup.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -43,10 +44,8 @@ const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]], keep_
 export const managesRoles = (m) => !!account?.admin || (m.owner_id !== null && m.owner_id === account?.id);
 /** Caps are its owner's alone (spec section 7; every machine has one, #2184). @param {MachineRow} m */
 const setsCaps = (m) => m.owner_id === account?.id;
-/** The page's newest view of the machine. @param {MachineRow} m */
-const current = (m) => /** @type {MachineRow[] | undefined} */ (view?.machines)?.find((x) => x.id === m.id) ?? m;
 /** @param {MachineRow} m @param {MachineRoleKey} role */
-export const roleOf = (m, role) => current(m).roles?.find((r) => r.role === role);
+export const roleOf = (m, role) => rowNow(m).roles?.find((r) => r.role === role);
 /** @param {number} id */
 const schemeName = (id) => (view?.projects ?? []).find((p) => p.id === id)?.name ?? `scheme ${id}`;
 // A run-gpu task (a test box's), or GPU jobs on in its agent's jobs block (what Set up turns on, Build 7 M4).
@@ -114,7 +113,7 @@ export function cannot(m, r) {
 }
 
 /** Whether this role's state is stopping queued work (the server's `blocks`): only then does a failure read red. @param {MachineRow} m @param {MachineRole} r */
-export const blocking = (m, r) => !!current(m).blocks?.includes(/** @type {MachineRoleKey} */ (r.role));
+export const blocking = (m, r) => !!rowNow(m).blocks?.includes(/** @type {MachineRoleKey} */ (r.role));
 /** A role switched on that nothing has asked for, or whose setup failed with nothing queued: grey, or amber saying it blocks nothing. @param {MachineRow} m @param {MachineRole} r */
 const unset = (m, r) => {
   const run = lastRun(r);
@@ -126,7 +125,7 @@ const unset = (m, r) => {
 export const noMsvc = (m) => !!m.runner_agents?.some((a) => a.os === 'windows' && a.msvc === false);
 /** Its Windows runner agent's CI tools install (#2529, #2576) when it has the C++ Build Tools in it, or null. @param {MachineRow} m */
 const msvcInstall = (m) => {
-  const i = current(m).runner_agents?.find((a) => a.os === 'windows')?.tools_install;
+  const i = rowNow(m).runner_agents?.find((a) => a.os === 'windows')?.tools_install;
   return i?.tools.includes('msvc') ? i : null;
 };
 /** @param {MachineRow} m */
@@ -154,7 +153,7 @@ function msvcNote(m) {
  */
 export function msvcButton(m, redraw) {
   if (!managesRoles(m) || !noMsvc(m) || installing(m)) return null;
-  const agent = () => current(m).runner_agents?.find((a) => a.os === 'windows');
+  const agent = () => rowNow(m).runner_agents?.find((a) => a.os === 'windows');
   const failed = msvcInstall(m)?.state === 'failed';
   return [
     ' ',
@@ -433,7 +432,7 @@ function limitLine(m, r, [key, , unit, blank], redraw, disk) {
  * @param {Redraw} redraw
  */
 export function orderLine(m, redraw) {
-  const c = current(m);
+  const c = rowNow(m);
   const theirs = /** @type {MachineRow[]} */ (view?.machines ?? []).filter((x) => x.owner_id === m.owner_id && !x.runners).length;
   if (c.priority == null && theirs < 2) return null;
   const words = c.priority === 1 ? "First among its owner's computers" : `Order ${c.priority} among its owner's computers`;
@@ -446,9 +445,9 @@ export function orderLine(m, redraw) {
         'aria-label': `Order of ${m.name} among your computers`,
         id: `machine-order-${m.id}`,
         onchange: () => {
-          const was = current(m).priority ?? null;
+          const was = rowNow(m).priority ?? null;
           const to = pick.value === '' ? null : Number(pick.value);
-          const set = (/** @type {number | null} */ v) => ((current(m).priority = v), redraw());
+          const set = (/** @type {number | null} */ v) => ((rowNow(m).priority = v), redraw());
           optimistic({
             key: `machine-order:${m.id}`,
             sets: `machine-order:${m.id}`,
@@ -529,11 +528,11 @@ const pauseGuess = (kind) => ({ until: null, words: kind === 'hour' ? 'for an ho
  * once; a refusal puts it back with a toast and a retry. @param {MachineRow} m @param {PauseFor | null} kind @param {Redraw} redraw
  */
 export function pausePc(m, kind, redraw) {
-  const c = current(m);
+  const c = rowNow(m);
   const was = { paused: c.paused ?? null, until: c.paused_until ?? null, on: Object.fromEntries((c.roles ?? []).map((r) => [r.role, r.on])) };
   /** @param {MachineRoleKey[] | null} pausedTo @param {MachineRow['paused_until']} until @param {(r: MachineRole) => boolean} onOf */
   const set = (pausedTo, until, onOf) => {
-    const now = current(m);
+    const now = rowNow(m);
     now.paused = pausedTo;
     now.paused_until = until;
     for (const r of now.roles ?? []) r.on = onOf(r);

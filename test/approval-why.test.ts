@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { approvalSays, field } from '../public/approval-words.js';
+import { askWhy } from '../public/threadstate.js';
 import { Approvals } from '../src/approvals.ts';
+import { cardLabel } from '../src/card-label.ts';
 import { newCalls, noteCalls, type Said, saidBefore } from '../src/card-wait.ts';
 import type { ClaudeEvent } from '../src/claude-events.ts';
 import type { TripwireConfig } from '../src/tripwire-base.ts';
@@ -27,6 +29,12 @@ test("a card's sentence says what the call does, not its tool's name", () => {
   assert.equal(says('Bash', { command: 'ls' }), 'Run a command');
   assert.equal(says('mcp__github__create_issue', { title: 'Login fails' }), 'Use GitHub: create issue, “Login fails”');
   assert.equal(says('mcp__thread__create_ticket', {}), 'Use Citadel: create ticket');
+});
+
+test("a tripwire card says so in Needs you and in card links too, not the agent's reason as the action", () => {
+  const card = { tool: 'Bash', input: { command: 'rm -rf x', description: "Delete the DB copies Cara OK'd in #54" }, tripwire: { reason: 'It deletes files.' } };
+  assert.equal(cardLabel('approval', card), 'Run a command the tripwire stopped');
+  assert.match(askWhy({ at: 0, kind: 'approval', card }, undefined), /^It wants to: Run a command the tripwire stopped\. /);
 });
 
 test('a call too long for its card still reads as text, up to where it was cut', () => {

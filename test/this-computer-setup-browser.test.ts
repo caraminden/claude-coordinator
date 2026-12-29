@@ -19,6 +19,7 @@ const agent = new AbortController();
 const BRIDGE = `
   window.pc = { names: JSON.parse(sessionStorage.names ?? '[]'), host: 'CARAS-LAPTOP', cpu: 4, memory: { used: 8e9, total: 32e9 }, startWithWindows: true, steadyFor: 36e5, upFor: 36e5, fix: null };
   window.asked = [];
+  { const every = window.setInterval; window.setInterval = (f, ms, ...a) => every(f, ms === 5000 ? 500 : ms, ...a); } // the card's tick
   window.citadelDesktop = {
     app: 'electron', show() {}, savedLogin: async () => null, onTrayPause() {}, onTrayFix() {},
     thisPc: async () => ({ ...window.pc }),
@@ -144,4 +145,37 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
   await post('/api/machines/lend', { steps: [...joined, step('done')], done: true, resume: true }, auth);
   await shows(/^Connected\n[^\n]*Setting up/); // its roles, one at a time, as after a paste: an ordinary card again
   await shot('5-done');
+});
+
+/** Press the card's button for a run while the app still holds its older failed one, let a tick read it, then have the app refuse. */
+async function pressedAgain(older: object, running: RegExp) {
+  await page.eval(`(() => {
+    const run = { steps: [], why: 'The older reason.', state: 'failed', at: Date.now(), ...${JSON.stringify(older)} };
+    window.pc.fix = run;
+    const wait = () => new Promise((r) => (window.refuse = () => r(false)));
+    window.citadelDesktop.setupPc = window.citadelDesktop.fixPc = wait;
+    window.refuse = null;
+    window.reads = 0;
+    window.citadelDesktop.thisPc = async () => (window.reads++, { ...window.pc });
+    window.fixed(run);
+  })()`);
+  await shows(/The older reason[\s\S]*Try again/);
+  await page.eval(`(() => { [...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === 'Try again').click(); window.reads = 0; })()`);
+  await until('the app was asked', () => page.eval<boolean>('!!window.refuse'));
+  await until('two ticks', () => page.eval<boolean>('window.reads >= 2')); // the first one's redraw is over by the second
+  assert.match(await text(), running);
+  await page.eval('window.refuse(), (window.reads = 0)');
+  await until('two more', () => page.eval<boolean>('window.reads >= 2'));
+  assert.match(await shows(/The app didn’t start it/), /Try again/);
+  assert.doesNotMatch(await text(), /The older reason/);
+}
+
+test('Try again after a failed setup shows the new try, then its own reason, not the older one the app still has', { skip }, async () => {
+  await pressedAgain({ name: '', setup: true }, /Setting up/);
+});
+
+test('Try again after a failed Fix it does the same', { skip }, async () => {
+  agent.abort();
+  await until('it offline', async () => !ok(await srv.call('/api/machines'))[0].online);
+  await pressedAgain({ name: 'caras-laptop' }, /Fixing it/);
 });

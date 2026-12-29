@@ -5,7 +5,7 @@
 import { api, h } from './base.js';
 import { away } from './machine-health.js';
 import { managesRoles } from './machine-role-cards.js';
-import { connectionOf, stepList } from './this-computer-fix.js';
+import { askedRun, connectionOf, stepList } from './this-computer-fix.js';
 import { toast } from './ui/status.js';
 
 /** @import { MachineRow } from './types.js' */
@@ -99,8 +99,7 @@ export function setupBody(s) {
 export async function setUpPc(m, pc) {
   if (pc.fix?.state === 'running') return;
   later = false;
-  // Shown at once; the app's own word replaces it.
-  const run = (pc.fix = /** @type {FixRun} */ ({ name: '', setup: true, state: 'running', steps: [], why: '', at: 0 }));
+  const run = askedRun(pc, { name: '', setup: true });
   const failed = (/** @type {string} */ why) => Object.assign(run, { state: 'failed', why, at: Date.now() });
   try {
     // A setup that stopped part way left a connection, which the script carries on with; a code would make the PC a second time.

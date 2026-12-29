@@ -1,8 +1,9 @@
 // A machine's Minion turns on the Machines page (Build 7 T5): the one command that makes that PC a worker, the owner's
 // sign-ins there, the self-test, what fills its disk, and what marked minions reach. Citadel changes nothing on that PC:
 // each of these is a command its owner runs. Its limits save from the page (machine-role-cards.js limitLines).
-import { account, ago, api, h, pacificStamp, view } from './base.js';
+import { account, ago, api, h, pacificStamp } from './base.js';
 import { toneChip } from './look.js';
+import { rowNow } from './machine-rows.js';
 import { signInFlow, signingIn, startSignIn } from './machine-signin.js';
 import { machineSetupWorkerLinux, machineSetupWorkerWindows, WORKER_CHECKS, workerCommand } from './machine-setup.js';
 import { markdownElement } from './ui/markdown.js';
@@ -66,8 +67,7 @@ export function workerState(m) {
 /** A change to the row's worker, shown at once, with its request behind. @param {MachineRow} m @param {Partial<MachineWorker>} fields @param {() => Promise<unknown>} send @param {string} label @param {Redraw} redraw */
 function change(m, fields, send, label, redraw) {
   const now = () => {
-    const row = /** @type {MachineRow[] | undefined} */ (view?.machines)?.find((x) => x.id === m.id) ?? m;
-    return /** @type {MachineWorker} */ (row.worker);
+    return /** @type {MachineWorker} */ (rowNow(m).worker);
   };
   const was = Object.fromEntries(Object.keys(fields).map((k) => [k, /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (now()))[k]]));
   /** @param {Partial<MachineWorker>} vals */

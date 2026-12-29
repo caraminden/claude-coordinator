@@ -259,7 +259,9 @@ export function changedCases(base: string | null, head: string, lang: Lang): str
   return [...casesOf(head, lang)].filter(([n, body]) => before.get(n) !== body).map(([n]) => n);
 }
 
-const SETUP_ERROR = /^(?:Caused by: )?(?:java\.lang\.(?:NoClassDefFoundError|ClassNotFoundException|UnsatisfiedLinkError|OutOfMemoryError)|java\.io\.FileNotFoundException|java\.nio\.file\.NoSuchFileException|java\.net\.(?:UnknownHost|Connect|SocketTimeout)Exception)\b/;
+// One line of a case's exception or its causes. "Not mocked" and "Stub!" are android.jar's: the real class is a dependency the base lacks.
+const SETUP_ERROR =
+  /^(?:java\.lang\.(?:NoClassDefFoundError|ClassNotFoundException|ExceptionInInitializerError|UnsatisfiedLinkError|OutOfMemoryError)\b|java\.io\.FileNotFoundException\b|java\.nio\.file\.NoSuchFileException\b|java\.net\.(?:UnknownHost|Connect|SocketTimeout)Exception\b|java\.lang\.RuntimeException: (?:Method .* not mocked|Stub!)|java\.lang\.AssertionError: Failed to fetch maven)/;
 
 /** Per-case results from node --test's TAP, vitest's tap-flat, cargo test's and pytest -rA's output. */
 export function parseResults(out: string, path?: string): Result[] {
@@ -280,13 +282,14 @@ export function parseResults(out: string, path?: string): Result[] {
       res.push({ name: m[2], ok: m[1] === 'XFAIL' ? 'skip' : m[1] === 'PASSED' || m[1] === 'XPASS' });
       continue;
     }
-    // Our own line from GRADLE_INIT: [class, method, result, exception].
+    // Our own line from GRADLE_INIT: [class, method, result, the exception and its causes, one to a line].
     m = /^base-check-case\t(\[.*\])$/.exec(line);
     if (m) {
       const [cls, method, result, error] = JSON.parse(m[1]) as [string, string, string, string | null];
       // A class, file or host the run lacks says nothing about the code under test: not judged, never red.
-      const setup = result === 'FAILURE' && SETUP_ERROR.test(error ?? '');
-      const why = error ? error.split('\n')[0].slice(0, 200) : undefined;
+      const lines = (error ?? '').split('\n');
+      const setup = result === 'FAILURE' && lines.find((l) => SETUP_ERROR.test(l));
+      const why = (setup || lines[0]).slice(0, 200);
       // Kotlin's internal fun gets "$module" on its name; JUnit 5 adds the parameters' types and the row's number.
       res.push({ name: `${cls}.${method.replace(/(?<=\S)(?:\([^()]*\))?(?:\[[^\]]*\])?$/, '').replace(/\$\w+$/, '')}`, ok: setup || result === 'SKIPPED' ? 'skip' : result === 'SUCCESS', ...(setup ? { why: `it failed on the base before it could judge the code (${why})` } : why ? { why } : {}) });
       continue;
@@ -365,6 +368,13 @@ export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own' | 'builtOwner'
   if (cases?.length === 0) return [{ kind: 'skipped', label: path, detail: "no new or changed case found, so this file's cases were not checked (they may come from a data file, or only shared setup or helpers changed): judge it by hand" }];
   if (cases === null) {
     if (run.status === 0 && run.parsed && results.length === 0) return [{ kind: 'skipped', label: path, detail: 'ran no tests on the base' }];
+    if (run.status !== 0 && langOf(path) === 'jvm') {
+      const errors = [...compileErrors(run.out)];
+      const own = errors.find(([f]) => f.endsWith(`/${path}`));
+      if (own) return [{ kind: 'uncompiled', label: path, detail: `it uses something the base lacks: ${own[1]}` }];
+      if (errors.length) return [{ kind: 'skipped', label: path, detail: `something else doesn't compile on the base, so nothing was checked: ${basename(errors[0][0])}: ${errors[0][1]}` }];
+      if (/\* What went wrong:/.test(run.out) && !/There were failing tests/.test(run.out)) return [{ kind: 'skipped', label: path, detail: `Gradle stopped before a test failed, so nothing was checked: ${gradleError(run.out)}` }];
+    }
     return [run.status === 0 ? { kind: 'flag', label: path, detail: 'the whole file passed on the base' } : { kind: 'red', label: path, detail: firstError(run.out) }];
   }
   if (run.status === 0 && run.parsed && results.length === 0) return [{ kind: 'skipped', label: path, detail: 'ran no tests on the base' }];
@@ -393,7 +403,7 @@ export function judge(entry: Pick<Entry, 'path' | 'cases' | 'own' | 'builtOwner'
     if (failed) return { kind: 'red', label, detail: [failed.why, data && `it stops at its first failing row of ${data.rows}`].filter(Boolean).join('; ') };
     const setup = mine.find((r) => r.ok === 'skip' && r.why)?.why;
     if (setup || mine.every((r) => r.ok === 'skip')) return { kind: 'skipped', label, detail: setup ?? 'skipped or todo on the base' };
-    if (data) return { kind: 'flag', label, detail: `every row of ${data.rows} passes there, the new and changed ones too` };
+    if (data) return { kind: 'flag', label, detail: `it names ${data.rows}, and every row passes there, the new and changed ones too` };
     const detail = entry.own?.includes(name) ? "it calls code in this test file, which the base run gets too: if that code is what changed, break it by hand and see the case go red; if the case checks the repo's files, it missed what the branch fixes" : '';
     return { kind: 'flag', label, detail };
   });
@@ -415,6 +425,12 @@ export function changedKeys(before: unknown, head: unknown): string[] {
   return Object.entries(head)
     .filter(([k, v]) => v && typeof v === 'object' && (Array.isArray(v) ? newRows(at(before, [k]), v).length : JSON.stringify(v) !== JSON.stringify(at(before, [k]))))
     .map(([k]) => k);
+}
+
+/** The names used inside a data file's lists and objects, below its top level. */
+function innerKeys(head: unknown): string[] {
+  const walk = (v: unknown): string[] => (v && typeof v === 'object' ? [...(Array.isArray(v) ? [] : Object.keys(v)), ...Object.values(v).flatMap(walk)] : []);
+  return head && typeof head === 'object' ? Object.values(head).flatMap(walk) : [];
 }
 
 /** The JSON files a JS test reads into a name, by import or JSON.parse(…'x.json'…): the name and the path as written. */
@@ -680,13 +696,17 @@ function planData(root: string, base: string, changes: Change[], cmd: string | n
       // A classpath resource, named from its resources folder.
       return p ?? (jvm ? [...changed].find((q) => q.startsWith(`${dirs[1] === '.' ? '' : `${dirs[1]}/`}src/`) && q.endsWith(`/${written.replace(/^\//, '')}`)) : undefined);
     };
+    // Every changed data file the test names, each once, or one of that name when the path leads nowhere here.
+    const written = [...new Set([...text.matchAll(/(['"`])([^'"`\n]+\.json)\1/g)].map((m) => m[2]))];
+    const named = new Set(written.map((w) => find(w) ?? [...changed].find((q) => basename(q) === basename(w))).filter((f) => f !== undefined));
     if (jvm) {
-      for (const m of text.matchAll(/"([^"\n]+\.json)"/g)) {
-        const file = find(m[1]);
-        if (!file || !changed.has(file)) continue;
+      for (const file of named) {
+        if (!changed.has(file)) continue;
         const { head, before } = json(file);
-        const keys = changedKeys(before, head).filter((k) => !k || text.includes(`"${k}"`));
+        const keys = changedKeys(before, head);
         if (!keys.length) continue;
+        // A name another of its data files has too, or a row's field: a method that says it may mean that one.
+        const shared = new Set([...named].flatMap((f) => (f === file ? innerKeys(head) : [...Object.keys(Object(json(f).head)), ...innerKeys(json(f).head)])));
         if (cmd) note(file, keys, '--cmd runs only changed test files');
         else if (typeof task === 'string') note(file, keys, task);
         else if (!writes.has(file)) note(file, keys, 'the file sits outside a test folder, so the base would read its own copy');
@@ -694,11 +714,11 @@ function planData(root: string, base: string, changes: Change[], cmd: string | n
           const all = casesOf(text, 'jvm');
           const own = new Set(entry?.edited ? changedCases(show(root, base, oldPath.get(path) ?? path), text, 'jvm') : []);
           const loose = keys.filter((k) => {
-            const mine = [...all].filter(([, body]) => (k ? body.includes(`"${k}"`) : all.size === 1)).map(([n]) => n);
+            const mine = [...all].filter(([, body]) => !shared.has(k) && (k ? body.includes(`"${k}"`) : all.size === 1 && named.size === 1)).map(([n]) => n);
             if (mine.length) add({ cases: [...new Set([...(entry?.cases ?? []), ...mine])], data: new Map([...(entry?.data ?? []), ...mine.map((n) => [n, { rows: basename(file) + (k && ` ${k}`), file, same: !own.has(n) }] as const)]) });
             return !mine.length;
           });
-          if (loose.length) note(file, loose, "no @Test method names them, so it can't tell which case reads them");
+          if (loose.length) note(file, loose, "no @Test method names them, or the name stands for something else in its data too, so it can't tell which case reads them");
         }
       }
       continue;
@@ -707,8 +727,12 @@ function planData(root: string, base: string, changes: Change[], cmd: string | n
     const baseText = entry?.edited && !changes.some((c) => c.path === path && c.status === 'A') ? show(root, base, oldPath.get(path) ?? path) : entry?.edited ? null : text;
     const had = new Set(eachCalls(baseText ?? '').map((c) => `${c.name} ${c.keys} ${c.body}`));
     const calls = eachCalls(text);
-    for (const [name, written] of names) {
-      const file = find(written);
+    const files = new Map([...names].map(([name, w]) => [name, find(w)]));
+    for (const file of named) {
+      const keys = changed.has(file) && ![...files.values()].includes(file) ? changedKeys(json(file).before, json(file).head) : [];
+      if (keys.length) note(file, keys, "it isn't read into a name of its own, so it can't tell which case reads them");
+    }
+    for (const [name, file] of files) {
       if (!file) continue;
       const { head, before } = json(file);
       const blocks = calls.flatMap((c): RowBlock[] => {
@@ -724,7 +748,7 @@ function planData(root: string, base: string, changes: Change[], cmd: string | n
         continue;
       }
       if (blocks.length) add({ rows: [...(entry?.rows ?? []), ...blocks] });
-      const loose = keys.filter((k) => !calls.some((c) => c.name === name && (c.keys[0] ?? '') === k) && (!k || new RegExp(`[.'"]${k.replace(/\W/g, '\\$&')}\\b`).test(text)));
+      const loose = keys.filter((k) => !calls.some((c) => c.name === name && (c.keys[0] ?? '') === k));
       if (loose.length) note(file, loose, "no test.each takes them as they are, so it can't tell which case reads them");
     }
   }
@@ -1059,17 +1083,26 @@ function linkPackages(root: string, tree: string, dir: string, links: string[]):
 }
 
 // One line per case on stdout, whatever the project logs. A project that sits outside the base's tree (a Capacitor plugin in the
-// borrowed node_modules) builds in the scratch folder, so nothing of the base's lands in the branch's checkout.
+// borrowed node_modules) builds in the scratch folder, so nothing of the base's lands in the branch's checkout. One that a link in
+// node_modules leads back to the branch's own source would be the branch's code under test: refused.
 const GRADLE_INIT = `allprojects { p ->
-  if (!p.projectDir.canonicalPath.startsWith(System.getenv('BASE_CHECK_TREE') + '/')) p.layout.buildDirectory.set(new File(System.getenv('BASE_CHECK_OUT') + p.path.replace(':', '/')))
+  def at = p.projectDir.canonicalPath
+  def own = System.getenv('BASE_CHECK_ROOT') + '/'
+  if (at.startsWith(System.getenv('BASE_CHECK_TREE') + '/')) {}
+  else if (p.projectDir.path.contains('/node_modules/') && at.startsWith(own) && !at.substring(own.length() - 1).contains('/node_modules/')) throw new GradleException('the build uses the branch\\'s own copy of ' + at.substring(own.length()) + ' (a link in node_modules), not the base\\'s')
+  else p.layout.buildDirectory.set(new File(System.getenv('BASE_CHECK_OUT') + p.path.replace(':', '/')))
   p.tasks.withType(Test).configureEach { t ->
     t.outputs.upToDateWhen { false }
     t.outputs.cacheIf { false }
-    t.afterTest { d, r -> println('\\nbase-check-case\\t' + groovy.json.JsonOutput.toJson([d.className, d.name, r.resultType.toString(), r.exception?.toString()])) }
+    t.afterTest { d, r ->
+      def why = []
+      for (def e = r.exception; e != null && why.size() < 10; e = e.cause) why << e.toString()
+      println('\\nbase-check-case\\t' + groovy.json.JsonOutput.toJson([d.className, d.name, r.resultType.toString(), why ? why.join('\\n') : null]))
+    }
   }
 }
 `;
-type Gradle = { shown: string; why: string | null; run: Run | null; uncompiled: Map<string, string>; unproven: Set<string> };
+type Gradle = { shown: string; why: string | null; run: Run | null; uncompiled: Map<string, string>; unproven: Map<string, string> };
 
 const gradleSame = (root: string, path: string, g: { dir: string; task: string }) => {
   const o = gradleTask(root, path);
@@ -1096,13 +1129,13 @@ export function gradleError(out: string): string {
 
 /**
  * One module's tests on the base, all its files in one run. A test file that doesn't compile there would stop every other one,
- * so it goes back to the base's version (or away) and the rest run again.
+ * so it is taken away and the rest run again. Never the base's version in its place: a helper's old values would judge the new tests.
  */
 async function runGradle(root: string, tree: string, g: { dir: string; task: string }, files: Entry[], limit: number, links: string[]): Promise<Gradle> {
   const until = Date.now() + limit * 1000;
   const uncompiled = new Map<string, string>();
   const done = (why: string | null, run: Run | null = null, shown = ''): Gradle => ({ shown, why, run, uncompiled, unproven });
-  const unproven = new Set<string>();
+  const unproven = new Map<string, string>();
   const cwd = join(tree, g.dir);
   if (!existsSync(join(cwd, 'gradlew'))) return done('the base has no gradlew here: nothing to run it with');
   linkPackages(root, tree, g.dir, links);
@@ -1118,9 +1151,9 @@ async function runGradle(root: string, tree: string, g: { dir: string; task: str
   const real = realpathSync(tree);
   const heavy = onPath('citadel-heavy');
   // The scratch tree is here, not on the scheme's CI.
-  const env: NodeJS.ProcessEnv = { ...process.env, CITADEL_HEAVY_HERE: '1', BASE_CHECK_TREE: real, BASE_CHECK_OUT: join(dirname(tree), 'gradle-build') };
+  const env: NodeJS.ProcessEnv = { ...process.env, CITADEL_HEAVY_HERE: '1', BASE_CHECK_TREE: real, BASE_CHECK_ROOT: realpathSync(root), BASE_CHECK_OUT: join(dirname(tree), 'gradle-build') };
   for (;;) {
-    const left = files.filter((e) => !uncompiled.has(e.path));
+    const left = files.filter((e) => !uncompiled.has(e.path)); // each round takes at least one file away, so it ends
     if (!left.length) return done(null);
     const filters = left.flatMap((e) => {
       const text = readFileSync(join(tree, e.path), 'utf8');
@@ -1147,7 +1180,7 @@ async function runGradle(root: string, tree: string, g: { dir: string; task: str
         const c = await go();
         for (const k of kept) writeFileSync(join(tree, k.f), k.head);
         const old = c.timedOut ? [] : parseResults(c.stdout);
-        for (const d of doubt) if (!old.some((x) => x.name === d.name && x.ok === true) || old.some((x) => x.name === d.name && x.ok !== true)) unproven.add(d.name);
+        for (const d of doubt) if (!old.some((x) => x.name === d.name && x.ok === true) || old.some((x) => x.name === d.name && x.ok !== true)) unproven.set(d.name, c.timedOut ? 'the time ran out before it could run there with' : "didn't pass there with");
       }
       return done(null, run, shown);
     }
@@ -1155,16 +1188,11 @@ async function runGradle(root: string, tree: string, g: { dir: string; task: str
     const ours = errors.filter(([f]) => isTestPath(f) && !f.startsWith('..'));
     if (!errors.length) return done(r.status === 0 ? 'ran no tests on the base' : `Gradle ran no tests on the base, so nothing was checked: ${gradleError(out)}`, null, shown);
     if (ours.length < errors.length) return done(`the base's own code doesn't compile here, so nothing was checked: ${errors.find((e) => !ours.includes(e))!.join(': ')}`, null, shown);
-    let moved = false;
+    const away = [...uncompiled.keys()].map((f) => basename(f)).join(', ');
     for (const [f, why] of ours) {
-      const was = show(tree, 'HEAD', f);
-      const now = readFileSync(join(tree, f), 'utf8');
-      if (!uncompiled.has(f)) uncompiled.set(f, why.replace(/\.$/, ''));
-      if (was !== null && was !== now) writeFileSync(join(tree, f), was);
-      else rmSync(join(tree, f));
-      moved = true;
+      uncompiled.set(f, why.replace(/\.$/, '') + (away && ` (without ${away}, which doesn't compile there either)`));
+      rmSync(join(tree, f));
     }
-    if (!moved) return done(`Gradle ran no tests on the base, so nothing was checked: ${gradleError(out)}`, null, shown);
   }
 }
 
@@ -1185,7 +1213,8 @@ export function judgeGradle(e: Pick<Entry, 'path' | 'cases' | 'data'>, g: Gradle
   const data = new Map([...(e.data ?? [])].map(([k, v]) => [pkg + k, v]));
   return names.flatMap((name) => {
     const label = `${e.path} › ${name.slice(pkg.length)}`;
-    if (g.unproven.has(name)) return [{ kind: 'skipped', label, detail: `it fails on the base, but didn't pass there with the old rows of ${data.get(name)?.rows} either, so the new ones aren't what fails: run it on the base by hand` }];
+    const doubt = g.unproven.get(name);
+    if (doubt) return [{ kind: 'skipped', label, detail: `it fails on the base, but ${doubt} the old rows of ${data.get(name)?.rows}, so nothing shows the new ones are what fails: run it on the base by hand` }];
     return judge({ path: e.path, cases: [name], data, runner: 'gradle' }, g.run!).map((v): Verdict => ({ ...v, label }));
   });
 }

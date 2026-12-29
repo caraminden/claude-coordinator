@@ -22,6 +22,7 @@ import {
   isTestPath,
   jsonNames,
   judge,
+  judgeGradle,
   judgeRows,
   matches,
   nodeCommand,
@@ -612,6 +613,11 @@ test("reads Gradle's cases and compile errors; a missing class or file is no red
   const gone = judge({ path: 'ATest.kt', cases: ['ATest.x'], runner: 'gradle' }, { status: 1, out: line('ATest', 'x', 'FAILURE', 'java.io.FileNotFoundException: /nope'), timedOut: false, parsed: true });
   assert.equal(gone[0].kind, 'skipped');
   assert.match(gone[0].detail, /before it could judge the code \(java\.io\.FileNotFoundException: \/nope\)/);
+  // The same through a wrapper, a static initialiser, or android.jar's stubs (a test dependency the base lacks).
+  const kind = (error: string) => judge({ path: 'ATest.kt', cases: ['ATest.x'], runner: 'gradle' }, { status: 1, out: line('ATest', 'x', 'FAILURE', error), timedOut: false, parsed: true })[0].kind;
+  for (const e of ['java.io.UncheckedIOException: x\njava.nio.file.NoSuchFileException: /x', 'java.lang.ExceptionInInitializerError\njava.lang.IllegalStateException: y', 'java.lang.RuntimeException: Method getString in org.json.JSONObject not mocked. See https://x', 'java.lang.RuntimeException: Stub!'])
+    assert.equal(kind(e), 'skipped', e);
+  assert.equal(kind('java.lang.RuntimeException: boom\njava.lang.IllegalStateException: y'), 'red');
   const out = "e: file:///t%20r/app/src/test/java/Y.kt:1:37 Unresolved reference 'Nope'.\ne: /t/Old.kt: (3, 4): Unresolved reference: X\n/t/Z.java:12: error: cannot find symbol\nw: file:///t/W.kt:1:1 unused\n";
   assert.deepEqual(
     [...compileErrors(out)],
@@ -644,8 +650,9 @@ if (main.includes('no sdk')) { console.error('* What went wrong:\\nSDK location 
 if (main.includes('hang')) setTimeout(() => {}, 60000);
 else {
   const files = readdirSync('app/src/test/java/a').map((f) => [process.cwd() + '/app/src/test/java/a/' + f, readFileSync('app/src/test/java/a/' + f, 'utf8')]);
-  const bad = files.filter(([, t]) => t.includes('Fresh.') && !main.includes('object Fresh'));
-  for (const [f] of bad) console.log('e: file://' + f + ":5:9 Unresolved reference 'Fresh'.");
+  const helped = files.some(([, t]) => t.includes('fun helped'));
+  const bad = files.filter(([, t]) => (t.includes('Fresh.') && !main.includes('object Fresh')) || (t.includes(' helped()') && !t.includes('fun helped') && !helped));
+  for (const [f, t] of bad) console.log('e: file://' + f + ":5:9 Unresolved reference '" + (t.includes('Fresh.') ? 'Fresh' : 'helped') + "'.");
   if (bad.length) process.exit(1);
   let failed = 0;
   for (const [, t] of files) {
@@ -693,6 +700,27 @@ test('Gradle tests are judged per case on the base; one that needs the new code 
   assert.match(r.stdout, /^Result: 1 pass on the base .*, 1 red, 0 skipped, 1 can't compile on the base/m);
   assert.equal(git(dir, 'worktree', 'list').trim().split('\n').length, 1);
 
+  // A changed helper that can't compile there takes its users with it: the base's older one would judge them by old values.
+  const helper = gradleRepo('gradle-helper');
+  git(helper, 'switch', '-q', 'main');
+  writeFileSync(join(helper, src, 'Helper.kt'), 'package a\nfun helped() = 2\n');
+  git(helper, 'add', '-A');
+  commit(helper);
+  git(helper, 'switch', '-q', '-C', 'feature');
+  writeFileSync(join(helper, 'android/app/src/main/java/a/Main.kt'), 'package a\nval has = "old new"\nobject Fresh\n');
+  writeFileSync(join(helper, src, 'Helper.kt'), 'package a\nfun helped() = Fresh.three()\n');
+  writeFileSync(join(helper, src, 'UserTest.kt'), kt('UserTest', '    @Test\n    fun user() = expect("old") + helped()'));
+  writeFileSync(join(helper, src, 'OldTest.kt'), kt('OldTest', '    @Test\n    fun fixed() = expect("new")'));
+  git(helper, 'add', '-A');
+  commit(helper);
+  r = checkGradle(helper);
+  assert.match(r.stdout, /^can't compile +\S+UserTest\.kt: .*Unresolved reference 'helped' \(without Helper\.kt, which doesn't compile there either\)/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^Result: 0 pass on the base, 1 red, 0 skipped, 1 can't compile/m);
+  // Through --cmd too: no assertion ran, so it isn't red.
+  r = checkGradle(helper, '--cmd', 'cd android && ./gradlew test # {file}');
+  assert.match(r.stdout, /^can't compile +\S+UserTest\.kt|^skipped +\S+UserTest\.kt: something else doesn't compile/m, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /^red +/m);
+
   // A changed data file, its test untouched: the method that names the key is judged, no other.
   const rows = gradleRepo('gradle-rows');
   writeFileSync(join(rows, 'test', 'rows.json'), JSON.stringify({ _note: 'y', words: ['old', 'new'] }));
@@ -702,6 +730,18 @@ test('Gradle tests are judged per case on the base; one that needs the new code 
   assert.match(r.stdout, /^red +\S+RowsTest\.kt › RowsTest\.words: java\.lang\.AssertionError: no new; it stops at its first failing row of rows\.json words$/m);
   assert.match(r.stdout, /^Result: 0 pass on the base, 1 red, 0 skipped$/m);
 
+  // The key is a row's field too, or no method names it: which case reads it is a guess, so it is said, not judged.
+  for (const data of [
+    { words: ['old', 'new'], other: [{ words: 1 }] },
+    { words: ['old'], more: ['new'] },
+  ]) {
+    writeFileSync(join(rows, 'test', 'rows.json'), JSON.stringify(data));
+    commit(rows);
+    r = checkGradle(rows);
+    assert.match(r.stdout, /^skipped +\S+RowsTest\.kt with test\/rows\.json: new or changed rows in .*it can't tell which case reads them/m, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 1 skipped$/m);
+  }
+
   // The base fails an old row too: the new ones prove nothing, so it is not called red.
   git(rows, 'switch', '-q', 'main');
   writeFileSync(join(rows, 'android/app/src/main/java/a/Main.kt'), 'package a\nval has = "none"\n');
@@ -710,7 +750,7 @@ test('Gradle tests are judged per case on the base; one that needs the new code 
   writeFileSync(join(rows, 'test', 'rows.json'), JSON.stringify({ words: ['old', 'new'] }));
   commit(rows);
   r = checkGradle(rows);
-  assert.match(r.stdout, /^skipped +\S+RowsTest\.kt › RowsTest\.words: it fails on the base, but didn't pass there with the old rows of rows\.json words either/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^skipped +\S+RowsTest\.kt › RowsTest\.words: it fails on the base, but didn't pass there with the old rows of rows\.json words, so nothing shows/m, r.stdout + r.stderr);
   assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 1 skipped$/m);
 });
 
@@ -729,10 +769,16 @@ test('when Gradle, the SDK or the time runs out it says it did not check, and wh
   let r = checkGradle(dir);
   assert.match(r.stdout, /^skipped +\S+OldTest\.kt: Gradle ran no tests on the base, so nothing was checked: SDK location not found\.$/m, r.stdout + r.stderr);
   assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 1 skipped$/m);
+  r = checkGradle(dir, '--cmd', 'cd android && ./gradlew test # {file}');
+  assert.match(r.stdout, /^skipped +\S+OldTest\.kt: Gradle stopped before a test failed, so nothing was checked: SDK location not found\.$/m, r.stdout + r.stderr);
   base('package a // hang\n');
   r = checkGradle(dir, '--timeout', '1');
   assert.match(r.stdout, /^skipped +\S+OldTest\.kt: timed out on the base after 1 s.*: not checked$/m, r.stdout + r.stderr);
   assert.match(r.stdout, /, 0 red, 1 skipped$/m);
+
+  // The second run, with the old rows, ran out of time: said as that, not as a failure it never saw.
+  const late = { shown: '', why: null, run: { status: 1, out: '', timedOut: false, parsed: true, shown: '' }, uncompiled: new Map<string, string>(), unproven: new Map([['a.B.x', 'the time ran out before it could run there with']]) };
+  assert.match(judgeGradle({ path: 'B.kt', cases: ['B.x'], data: new Map([['B.x', { rows: 'r.json x', file: 'r.json', same: true }]]) }, late, 'package a\n')[0].detail, /but the time ran out before it could run there with the old rows of r\.json x/);
 
   assert.deepEqual(gradleTask(dir, `${src}/OldTest.kt`), { dir: 'android', module: 'android/app', task: ':app:testDebugUnitTest' });
   assert.match(gradleTask(dir, 'android/app/src/androidTest/java/a/B.kt') as string, /needs a device/);

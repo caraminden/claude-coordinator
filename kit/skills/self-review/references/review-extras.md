@@ -68,7 +68,8 @@ It covers node, vitest, cargo, pytest, `*-test.sh`, and JUnit tests under a Grad
 (through its own `gradlew`; run `npx cap sync android` in the worktree first for a Capacitor app; an
 `androidTest` needs a device, so it's skipped). A row added or changed in a JSON file in a test folder is
 judged too, its test file unchanged or not: row by row in a vitest `test.each(cases.key)`, and for JUnit
-by the `@Test` method that names the key, which stops at its first failing row. Other readers of the rows are `skipped`.
+by the `@Test` method that names the key, which stops at its first failing row. Other readers of the rows, and a
+key its data uses for something else too, are `skipped`.
 
 Leave it out for docs-only changes, UI changes the scheme proves by screenshot, and diffs that
 touch no test. When the check command in Project facts runs one file in a way the helper can't

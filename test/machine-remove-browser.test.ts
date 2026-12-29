@@ -176,6 +176,8 @@ test('a removed PC’s test box leftovers command survives a reload, until Done'
 
 test('a hidden tab stops reading the live numbers, and reads them once shown again (#3084)', { skip }, async () => {
   const own = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 1200, height: 900 });
+  const [name, value] = srv.cookie.split('=');
+  await own.send('Network.setCookie', { name, value, url: srv.base });
   await own.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `(() => {
       const wait = window.setTimeout;

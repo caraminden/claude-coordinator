@@ -134,6 +134,7 @@ test('a failed Tools set-up counts only while Tools lends something; a real fail
   assert.equal(word(tools([], { server: null, workspaces: [] })), 'Ready');
   assert.equal(word(tools([1], { server: null, workspaces: [] })), 'Ready');
   assert.equal(word(tools([1], { server: 'godot', workspaces: [] })), 'Set-up failed');
+  assert.equal(word(tools([], { server: 'godot', workspaces: [] })), 'Set-up failed', 'its test runs the ticked server, lent to a scheme or not');
 });
 
 test('CI whose runner agent is gone while the computer is there says so, not Ready', () => {
@@ -142,6 +143,9 @@ test('CI whose runner agent is gone while the computer is there says so, not Rea
   assert.equal(health(ci({ owner_id: 1 }), null).tone, 'warn');
   assert.equal(word(ci({ runner_agents: [{ os: 'windows' }] })), 'Ready');
   assert.equal(word(ci({ runners: true })), 'Ready');
+  const turns = role('turns', { setup: { run: { role: 'turns', kind: 'setup', done: 5, ok: false, why: 'Access is denied.', steps: [] } } });
+  const both = pc({ worker: worker({ passed: 9, image: { state: 'ready', text: '' } }), roles: [role('ci', { setup: { runner_agent: true } }), turns] });
+  assert.equal(health(both, null).act?.kind, 'test', 'its owner’s minions not starting comes first');
 });
 
 test('Builds waiting for new build images say so, not that their set-up failed', () => {

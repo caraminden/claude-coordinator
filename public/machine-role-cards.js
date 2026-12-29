@@ -60,8 +60,8 @@ export const failedRun = (r) => {
   const run = lastRun(r);
   return !!run?.done && !run.ok && (!run.interrupted || !!run.failed_before);
 };
-/** Tools that lend nothing, for want of a tick or a scheme: a test of them can only fail, so a failed one says nothing. An agent from before ticks (no `lend`) picks its own. @param {MachineRow} m @param {MachineRole} r */
-export const lendsNothing = (m, r) => r.role === 'tools' && (!r.projects.length || (!!m.lend && !m.lend.server && !m.lend.workspaces?.length));
+/** Tools that lend nothing, for want of a tick: a test of them can only fail, so a failed one says nothing. An agent from before ticks (no `lend`) picks its own. @param {MachineRow} m @param {MachineRole} r */
+export const lendsNothing = (m, r) => r.role === 'tools' && !!m.lend && !m.lend.server && !m.lend.workspaces?.length;
 /** CI is on and was set up, and its runner agent, a program of its own, isn't connected while the PC is (machines.ts ciDown). @param {MachineRow} m @param {MachineRole} r */
 export const ciGone = (m, r) => r.role === 'ci' && r.on && m.online && !m.runners && !m.runner_agents?.length && !!(/** @type {{ runner_agent?: boolean } | null | undefined} */ (r.setup)?.runner_agent);
 

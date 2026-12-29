@@ -161,7 +161,6 @@ function ofRest(m, live, setups, c) {
     return { tone: 'warn', word: 'Disk full', say: 'Build caches are being cleared', why: `Citadel keeps ${Math.round(disk.used_gb)} GB here, over its ${disk.cap_gb}. The oldest build caches go, and those builds start cold.`, act: to ? { kind: 'raise', label: `Raise to ${to} GB`, role: 'ci', to } : null, need: true };
   }
   if (has('ci') && c?.off?.startsWith('has only ')) return { tone: 'warn', word: 'Low on disk', say: 'No new CI job starts here', why: `It ${c.off}. Free some space on that computer.`, need: true };
-  if (on.some((r) => ciGone(m, r))) return { tone: 'warn', word: 'CI offline', say: 'No CI job starts here', why: 'Its CI runner agent isn’t connected, though the computer is.', act: { kind: 'role', label: 'See CI runners', role: 'ci' }, need: true };
   const broke = setups.filter((x) => failedRun(x.r) && !lendsNothing(m, x.r));
   // Minion turns' first: its owner's minions wait on it, and its worker being there makes the self-test its fix.
   const failed = broke.find((x) => x.r.role === 'turns' && m.worker?.here) ?? broke[0];
@@ -175,6 +174,7 @@ function ofRest(m, live, setups, c) {
       act: { kind: 'test', label: 'Run the self-test' },
       need: true,
     };
+  if (on.some((r) => ciGone(m, r))) return { tone: 'warn', word: 'CI offline', say: 'No CI job starts here', why: 'Its CI runner agent isn’t connected, though the computer is.', act: { kind: 'role', label: 'See CI runners', role: 'ci' }, need: true };
   // Its Builds worked until Citadel's build images changed (src/role-setup.ts imagesChanged, imagesMissing).
   if (failed?.r.role === 'builds' && /build images changed since|isn't pulled on this PC/.test(failed.run?.why ?? ''))
     return { tone: 'warn', word: 'Needs set-up', say: 'Builds need new build images', why: 'This computer lacks Citadel’s newest build images. No build starts here until you press Set up under Builds.', act: { kind: 'role', label: 'See Builds', role: 'builds' }, need: true };

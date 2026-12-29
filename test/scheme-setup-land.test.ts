@@ -335,6 +335,22 @@ test('numbered things: a red check after the renumbering keeps it on the branch,
   assert.equal(shipped(r).at(-1), 'db/migrations/0003-mine.sql');
 });
 
+test('numbered things: a Stop as the renumbering commits leaves nothing half renamed, and the next ship lands', () => {
+  const r = numbered();
+  r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  const mine = git(r.wt, 'rev-parse', 'HEAD');
+  // git's own hook, run as the commit starts: it stops the ship once.
+  const hook = join(r.main, '.githooks', 'pre-commit');
+  writeFileSync(hook, `#!/bin/sh\n[ -e ../stopped ] || { : >../stopped; kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d ' ')"; exit 1; }\n`, { mode: 0o755 });
+  git(r.wt, 'config', 'core.hooksPath', join(r.main, '.githooks'));
+  assert.equal(r.run().status, 143);
+  assert.equal(git(r.wt, 'status', '--porcelain'), '');
+  assert.equal(git(r.wt, 'rev-parse', 'HEAD'), mine);
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+});
+
 test("numbered things: the renumbering's title starts with #N when the branch's commits do, so the title check passes it", () => {
   const r = numbered();
   r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
@@ -348,6 +364,8 @@ test("numbered things: the renumbering's title starts with #N when the branch's 
 test('numbered things: a clash it cannot rewrite safely is refused, naming the number to take, and nothing is renamed', () => {
   for (const [files, why] of [
     [{ 'db/migrations/0002-mine.sql': "INSERT INTO source VALUES ('migration:0002');\n" }, /0002-mine\.sql writes out a number that would move \(line 1\)/],
+    [{ 'db/migrations/0002-mine.sql': "INSERT INTO done VALUES ('migration_0002');\n" }, /0002-mine\.sql writes out a number that would move \(line 1\)/],
+    [{ 'db/migrations/0002-mine.sql': "INSERT INTO meta VALUES ('version', 'v2');\n" }, /0002-mine\.sql writes out a number that would move \(line 1\)/],
     [{ 'db/migrations/0002-mine.sql': 'mine;\nPRAGMA user_version = 2;\n' }, /0002-mine\.sql writes out a number that would move \(line 2\)/],
     [{ 'db/migrations/0002-mine.sql': 'mine;\nINSERT INTO schema_version (version, name)\nVALUES (2);\n' }, /0002-mine\.sql writes out a number that would move \(line 3\)/],
     [{ 'db/migrations/0002-mine.sql': "INSERT INTO migrations (id, name, applied_by) VALUES (2, 'mine');\n" }, /0002-mine\.sql writes out a number that would move \(line 1\)/],
@@ -390,6 +408,20 @@ test('numbered things: added lines that say the old number on its own are left a
   assert.equal(res.status, 0, res.stderr);
   assert.equal(show(r, 'notes.md'), 'Migration 0002 is next.\n0003-mine.sql and 2 rows\nsee migration 2\nand 0002');
   assert.match(res.stderr, /^land: left as written, so check them: notes\.md:3, notes\.md:4 still say the old number$/m);
+});
+
+test('numbered things: a file named only by its number, or with an untracked file at its new name, is refused saying so', () => {
+  const r = numbered();
+  r.commit(r.wt, 'db/migrations/0002-.sql', 'mine\n');
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  assert.match(r.run().stderr, /not renumbered: db\/migrations\/0002-\.sql has no name besides its number\. Take 0003/);
+  git(r.wt, 'mv', 'db/migrations/0002-.sql', 'db/migrations/0002-mine.sql');
+  git(r.wt, 'commit', '-qm', 'a name');
+  const mine = git(r.wt, 'rev-parse', 'HEAD');
+  writeFileSync(join(r.wt, 'db/migrations/0003-mine.sql'), 'kept\n');
+  assert.match(r.run().stderr, /not renumbered: db\/migrations\/0003-mine\.sql is in the way/);
+  assert.equal(git(r.wt, 'rev-parse', 'HEAD'), mine);
+  assert.equal(readFileSync(join(r.wt, 'db/migrations/0003-mine.sql'), 'utf8'), 'kept\n');
 });
 
 test('numbered things: a number in a folder name is refused, not half renamed', () => {

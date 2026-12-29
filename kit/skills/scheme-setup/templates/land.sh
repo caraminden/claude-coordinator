@@ -1099,17 +1099,20 @@ numbered_clashes() {
         my $num = sprintf "%0*d", length $old, $next + @todo;
         my ($head, $rest) = (substr($f, $base, $at - $base), substr($f, $end) =~ /^([^.]*)/);
         my $stem = "$head$old$rest";
-        return $no->("$f has no name besides its number") if $stem =~ /^\d+$/;
+        # "v2" alone would match a "v2" that is something else.
+        return $no->("$f has no name besides its number") unless $rest =~ /[a-z\x80-\xff]/i || $head =~ /[a-z\x80-\xff]{3}/i;
         my ($twin) = grep { !$mine{$_} && m{(?:^|/)\Q$stem\E(?:[./]|$)} } sort keys %head;
         return $no->("$twin goes by the same name as $f") if defined $twin;
-        push @todo, [$f, substr($f, 0, $at) . $num . substr($f, $end), $stem, "$head$num$rest", defined $kept{$old + 0} ? "$called took $kept{$old + 0}" : "kept in order"];
+        my $to = substr($f, 0, $at) . $num . substr($f, $end);
+        return $no->("$to is in the way in this worktree, and git does not track it: move it") if !$head{$to} && (-e $to || -l $to);
+        push @todo, [$f, $to, $stem, "$head$num$rest", defined $kept{$old + 0} ? "$called took $kept{$old + 0}" : "kept in order"];
       }
       # A file whose own text says one of the numbers (a row or a version it writes) would go out wrong with every check
       # green: as its name writes it, unless it ends a date, or any way after "version" or "migration" in one statement.
       my ($names, $nums, $padded) = (join("|", map quotemeta $_->[2], @todo), join("|", keys %count), join("|", "0{9}", grep /^0/, map $n->($_), @mine));
       for my $f (@mine) {
         my $text = git_or_die("show", "HEAD:$f") =~ s/(?<![\w-])(?:$names)(?![\w-])//gr;
-        $text =~ /(?<![\w.])(?<!\d-)(?:$padded)(?!\w)|(?:version|migration)[^\d;]{0,200}?(?<![\w.])0*(?:$nums)(?!\.?\d|\w)/i or next;
+        $text =~ /(?<![a-z\d.])(?<!\d-)(?:$padded)(?![a-z\d])|(?:version|migration)(?:[\W_]{0,5}|[^\d;]{0,200}?(?<![\w.]))v?0*(?:$nums)(?!\.?\d|[a-z])/i or next;
         return $no->("$f writes out a number that would move (line " . (1 + (substr($text, 0, $+[0]) =~ tr/\n//)) . ")");
       }
       push @moves, grep { $_->[0] ne $_->[1] } @todo;
@@ -1175,7 +1178,7 @@ numbered_clashes() {
         elsif (/^@@ \S+ \+(\d+)/) { $at = $1 }
         elsif (s/^\+//) {
           s/(?<![\w-])(?:$names)(?![\w-])//g;
-          push @says, "$in:$at" if /(?<![\w.])(?<!\d-)(?:$old)(?!\w)|migration\W{0,3}0*(?:@{[$old =~ s{(^|\|)0+(?=\d)}{$1}gr]})(?!\.?\d|\w)/i;
+          push @says, "$in:$at" if /(?<![a-z\d.])(?<!\d-)(?:$old)(?![a-z\d])|migration[\W_]{0,3}v?0*(?:@{[$old =~ s{(^|\|)0+(?=\d)}{$1}gr]})(?!\.?\d|[a-z])/i;
           $at++;
         }
       }
@@ -1196,8 +1199,9 @@ numbered_clashes() {
 renumber() {
   local out rc=0 n name=$BRANCH
   [ "$mode" != into ] || name=$build
+  trap 'git reset -q --hard HEAD 9>&- 6>&-; exit 143' TERM INT HUP # a Stop here leaves nothing half renamed
   out=$(numbered_clashes "$1" '' '' "refs/heads/$BRANCH" "$name") || rc=$?
-  [ "$rc" != 2 ] || return 0 # the line doesn't parse: numbered_clashes says so
+  [ "$rc" != 2 ] || { trap - TERM INT HUP; return 0; } # the line doesn't parse: numbered_clashes says so
   [ -z "$out" ] || sed 's/^/land: /' <<<"$out" >&2
   if [ "$rc" = 0 ] && [ -n "$out" ]; then
     # titles wants "#N:" on all of a branch's commits or none, so as its last one that is no merge does.
@@ -1206,6 +1210,7 @@ renumber() {
     git commit -q -m "${n:+#$n: }$(head -n 1 <<<"$out")" -m "Numbered at ship time by tools/land.sh (#3079):" -m "$out" 9>&- 6>&- || rc=$?
     [ ! -e "$gitdir/land-branch" ] || note_branch "$(git rev-parse HEAD)"
   fi
+  trap - TERM INT HUP
   case $rc in 0 | 3) return 0 ;; esac
   git reset -q --hard HEAD 9>&- 6>&-
   say "renumbering this branch's files failed (above), and what it changed was put back"

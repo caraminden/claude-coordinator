@@ -696,7 +696,7 @@ test("numbered things: after a hand merge of the build, the renumbering's title 
   for (const wt of b.wts.slice(0, 2)) {
     git(wt, 'reset', '-q', '--hard', 'main');
     b.commit(wt, `f${b.wts.indexOf(wt) + 1}.txt`, 'x\n');
-    b.commit(wt, `db/0001-${b.wts.indexOf(wt) + 1}.sql`, 'x\n');
+    b.commit(wt, `db/0001-f${b.wts.indexOf(wt) + 1}.sql`, 'x\n');
     git(wt, 'reset', '-q', '--soft', 'main');
     git(wt, 'commit', '-qm', `#${b.wts.indexOf(wt) + 1}: a table`);
   }
@@ -704,7 +704,7 @@ test("numbered things: after a hand merge of the build, the renumbering's title 
   git(b.wts[1], 'merge', '-q', '--no-edit', 'build/1');
   const res = b.run(2, '--into', 'build/1', 'f2.txt');
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(git(b.main, 'log', '-1', '--format=%s', 'build/1'), '#2: db/0001-2.sql → 0002-2.sql: build/1 took 0001');
+  assert.equal(git(b.main, 'log', '-1', '--format=%s', 'build/1'), '#2: db/0001-f2.sql → 0002-f2.sql: build/1 took 0001');
 });
 
 test("numbered things: a feeder's file that is already on main is never renamed: its clash with the build is refused", () => {

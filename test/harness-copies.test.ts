@@ -167,7 +167,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/scheme-setup-land-ci.test.ts': 5,
     'test/scheme-setup-land-fast.test.ts': 2,
     'test/scheme-setup-land-lanes.test.ts': 3,
-    'test/scheme-setup-land.test.ts': 1,
+    'test/scheme-setup-land.test.ts': 2, // and a git pre-commit hook that stops the ship as it commits (#3079): no shared helper plays a hook
     'test/scheme-sources.test.ts': 2,
     'test/sd-watchdog.test.ts': 1,
     'test/seal-restart.test.ts': 1,

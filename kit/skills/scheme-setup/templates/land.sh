@@ -1105,14 +1105,15 @@ numbered_clashes() {
         return $no->("$twin goes by the same name as $f") if defined $twin;
         my $to = substr($f, 0, $at) . $num . substr($f, $end);
         return $no->("$to is in the way in this worktree, and git does not track it: move it") if !$head{$to} && (-e $to || -l $to);
-        push @todo, [$f, $to, $stem, "$head$num$rest", defined $kept{$old + 0} ? "$called took $kept{$old + 0}" : "kept in order"];
+        push @todo, [$f, $to, $stem, "$head$num$rest", defined $kept{$old + 0} ? "$called took $kept{$old + 0}" : "kept in order", $head =~ /[a-z]/i ? "$head$old" : ()];
       }
       # A file whose own text says one of the numbers (a row or a version it writes) would go out wrong with every check
       # green: as its name writes it, unless it ends a date, or any way after "version" or "migration" in one statement.
       my ($names, $nums, $padded) = (join("|", map quotemeta $_->[2], @todo), join("|", keys %count), join("|", "0{9}", grep /^0/, map $n->($_), @mine));
+      my $own = join "|", "0{9}", map { quotemeta($_->[5] // "0" x 9) } @todo; # V0002, with the letters before the number
       for my $f (@mine) {
         my $text = git_or_die("show", "HEAD:$f") =~ s/(?<![\w-])(?:$names)(?![\w-])//gr;
-        $text =~ /(?<![a-z\d.])(?<!\d-)(?:$padded)(?![a-z\d])|(?:version|migration)(?:[\W_]{0,5}|[^\d;]{0,200}?(?<![\w.]))v?0*(?:$nums)(?!\.?\d|[a-z])/i or next;
+        $text =~ /(?<![a-z\d.])(?<!\d-)(?:$padded)(?![a-z\d])|(?<![a-z\d])(?:$own)(?![a-z\d])|(?:version|migration)(?:[\W_]{0,5}|[^\d;]{0,200}?(?<![\w.]))v?0*(?:$nums)(?!\.?\d|[a-z])/i or next;
         return $no->("$f writes out a number that would move (line " . (1 + (substr($text, 0, $+[0]) =~ tr/\n//)) . ")");
       }
       push @moves, grep { $_->[0] ne $_->[1] } @todo;
@@ -1172,13 +1173,14 @@ numbered_clashes() {
       print "$_->[0] → ", $_->[1] =~ s{.*/}{}r, ": $_->[4]\n" for @moves;
       # A bare number is never rewritten: the lines this branch adds that still say an old one are named instead.
       my $old = join "|", map { $_->[2] =~ /(\d+)/ ? $1 : () } @moves;
+      my $own = join "|", map { quotemeta($_->[5] // "0" x 9) } @moves;
       my ($in, $at, @says) = ("", 0);
       for (split /\n/, git_or_die("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", $main, "HEAD")) {
         if (/^\+\+\+ (?:b\/)?(.*?)\t?$/) { $in = $1 }
         elsif (/^@@ \S+ \+(\d+)/) { $at = $1 }
         elsif (s/^\+//) {
           s/(?<![\w-])(?:$names)(?![\w-])//g;
-          push @says, "$in:$at" if /(?<![a-z\d.])(?<!\d-)(?:$old)(?![a-z\d])|migration[\W_]{0,3}v?0*(?:@{[$old =~ s{(^|\|)0+(?=\d)}{$1}gr]})(?!\.?\d|[a-z])/i;
+          push @says, "$in:$at" if /(?<![a-z\d.])(?<!\d-)(?:$old)(?![a-z\d])|(?<![a-z\d])(?:$own)(?![a-z\d])|migration[\W_]{0,3}v?0*(?:@{[$old =~ s{(^|\|)0+(?=\d)}{$1}gr]})(?!\.?\d|[a-z])/i;
           $at++;
         }
       }

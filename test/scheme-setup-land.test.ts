@@ -410,6 +410,21 @@ test('numbered things: added lines that say the old number on its own are left a
   assert.match(res.stderr, /^land: left as written, so check them: notes\.md:3, notes\.md:4 still say the old number$/m);
 });
 
+test("numbered things: a number written with its name's letters (V0002) is seen: refused in the file itself, named elsewhere", () => {
+  const r = numbered();
+  r.commit(r.main, 'CLAUDE.md', facts.replace('db/migrations/NNNN-*.sql', 'db/migrations/VNNNN__*.sql'));
+  git(r.wt, 'rebase', '-q', 'main');
+  r.commit(r.wt, 'db/migrations/V0002__mine.sql', "INSERT INTO done VALUES ('V0002');\n");
+  r.commit(r.main, 'db/migrations/V0002__theirs.sql', 'theirs\n');
+  assert.match(r.run().stderr, /V0002__mine\.sql writes out a number that would move \(line 1\).*Take 0003/);
+  r.commit(r.wt, 'db/migrations/V0002__mine.sql', 'mine\n');
+  r.commit(r.wt, 'notes.md', 'V0002__mine.sql\nafter V0002\n');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(show(r, 'notes.md'), 'V0003__mine.sql\nafter V0002');
+  assert.match(res.stderr, /^land: left as written, so check them: notes\.md:2 still say the old number$/m);
+});
+
 test('numbered things: a file named only by its number, or with an untracked file at its new name, is refused saying so', () => {
   const r = numbered();
   r.commit(r.wt, 'db/migrations/0002-.sql', 'mine\n');

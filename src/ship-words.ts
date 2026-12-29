@@ -64,7 +64,7 @@ export const givenWords = (body: Record<string, unknown>): Words | null => (line
 export function wordsReply(body: Record<string, unknown>, kept: Words | null = null): string {
   const given = givenWords(body);
   const w = kept ?? given;
-  if (w?.words) return `People read, once it's live${given?.words === w.words ? '' : ' (the words you gave before)'}: "${w.words}"`;
+  if (w?.words) return `People read, once it's live${given?.words === w.words ? '' : ' (the words you gave before; only another sentence replaces them)'}: "${w.words}"`;
   if (given) return 'It counts as behind the scenes: nothing for people to see.';
   return 'It came with no words, so it counts as behind the scenes: people are told nothing of it.';
 }
@@ -78,9 +78,10 @@ export class ShipWords {
     this.db = db;
   }
 
-  /** The words of a ship on its way, in place of its minion's last unfinished ones. Null, a call that gave none, keeps those. */
+  /** The words of a ship on its way, in place of its minion's last unfinished ones. Only another sentence replaces a
+   * sentence: a retry with none, or "nothing", may bring only a fix to work that reached main before (a push or a deploy failed after). */
   say(t: Pick<Ticket, 'id' | 'project_id'>, given: Words | null, source: 'ship' | 'pr', into: string | null = null, now = Date.now()) {
-    const w = given ?? this.waiting(t.id, source) ?? NONE;
+    const w = given?.words ? given : (this.waiting(t.id, source) ?? NONE);
     this.db.prepare('DELETE FROM ship_words WHERE ticket_id = ? AND source = ? AND finished_at IS NULL').run(t.id, source);
     this.insert(t, w, source, into, null, now, null);
   }

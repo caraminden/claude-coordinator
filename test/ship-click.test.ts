@@ -319,7 +319,9 @@ test('a pipeline change ships from the click only for the lane holder; anyone el
     assert.match(q.held.at(-1)!.text, file);
     assert.ok(!q.msgs?.length, 'no turn to hand off again');
   };
-  await armedBy(await minion({ file: 'src/pipe/deep/x.ts' }), /src\/pipe\/deep\/x\.ts is a pipeline file and you don't hold the pipeline lane, so Citadel armed your hand-off/);
+  const deep = await minion({ file: 'src/pipe/deep/x.ts', handOff: { ...HAND_OFF, words: 'Maps load faster.' } });
+  await armedBy(deep, /src\/pipe\/deep\/x\.ts is a pipeline file and you don't hold the pipeline lane, so Citadel armed your hand-off/);
+  assert.equal(store.shipWords.waiting(deep.id, 'ship')?.words, 'Maps load faster.', 'its words too');
   await armedBy(await minion({ file: 'tools/pipeline-files.txt' }), /tools\/pipeline-files\.txt is a pipeline file/);
   const dropped = await minion({ file: 'src/pipe/deep/x.ts' });
   git(dropped.cwd, 'rm', '-q', 'tools/pipeline-files.txt');

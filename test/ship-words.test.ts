@@ -41,6 +41,7 @@ test('a handed-off ship leaves one row once it lands: its last words, or none', 
     'a refused ship handed off again replaces its words',
   );
   w.store.shipWords.say(w.t, null, 'ship', 'build/4');
+  w.store.shipWords.say(w.t, parseWords({ words: 'nothing' }), 'ship', 'build/4');
   assert.deepEqual([w.rows().length, w.rows()[0].words], [1, W.words], 'a hand-off that leaves them out keeps the ones before');
   w.store.shipWords.landed(w.t, 50);
   assert.deepEqual(

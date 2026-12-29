@@ -12,7 +12,7 @@ import type { Ticket } from './db.ts';
 import { fixLine, fixProofProblem, parseFixProof } from './fix-proof.ts';
 import { gitOut } from './git.ts';
 import { HANDOFF_FIX, HttpError, oneOf, str, type App } from './http.ts';
-import { landArgs, landConflict, landPhase, landResult, type Handoff, type Landing, type LandResult } from './land.ts';
+import { landArgs, landConflict, landPhase, type Handoff, type Landing, type LandResult } from './land.ts';
 import { pacificStamp } from './pacific.ts';
 import { reviewRefusal } from './review-gate.ts';
 import type { ChangeBy } from './db/wait-records.ts';
@@ -213,8 +213,8 @@ export async function lookLand(app: App, ticketId: number): Promise<Landing | nu
 }
 
 /** An armed hand-off's words, kept if it is ruled out and handed off again; not over those of a ship still running. */
-export async function keepWords(app: App, ticket: Ticket, { words }: Ready) {
-  if (!(await shipInLine(app.landings, ticket.id))) app.store.shipWords.say(ticket, words ?? null, 'ship');
+export async function keepWords(app: App, ticket: Ticket, words: Words | null) {
+  if ((await app.landings.look(ticket.id))?.code !== null) app.store.shipWords.say(ticket, words, 'ship');
 }
 
 /** What a posted ship card's reply says when its hand-off came with no words. */
@@ -225,10 +225,7 @@ export function wordlessCard(app: App, ticketId: number, { args }: Prepared): st
 /** Start it: land.sh runs and the minion shows as landing. False when a landing already runs for it. `again`: a re-queue (#2030), in its ended hand-off's place. */
 export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h, words }: Ready, by?: ChangeBy, again = false): Promise<boolean> {
   if (!(await app.landings.handOff(ticket.id, cwd, env, args, h, again))) return false;
-  // The run before this one, until the next poll reads this one's. When it moved main already, this one brings nothing new: its "nothing" isn't about the work.
-  const before = app.landings.lastLook(ticket.id);
-  const moved = before?.code != null && (landResult(before.output, before.code).kind === 'unpushed' || /^land: .*after main moved; main keeps /m.test(before.output));
-  if (words !== undefined) app.store.shipWords.say(ticket, moved && !words?.words ? null : words, 'ship', buildOf(args));
+  if (words !== undefined) app.store.shipWords.say(ticket, words, 'ship', buildOf(args));
   app.store.claims.handedOff(ticket.id);
   app.store.deleteSetting(armedKey(ticket.id)); // a ship that started outdates one armed before it (#2046)
   app.store.deleteSetting(shipPrepKey(ticket.id)); // the go's "preparing the ship" ends with its hand-off (#2339)
@@ -510,6 +507,7 @@ export async function shipOnClick(app: App, ticket: Ticket, card: { event: numbe
     answer.record(
       `${answer.by} answered your ship card: Ship It. ${why.lane}, so ${APP_NAME} armed your hand-off as you prepared it, with their go: it waits in the lane's queue and ships when the lane passes to you, with no turn of yours. End your turn and don't hand off again; if something rules the ship out then, you are woken with why. If it has to go again and what they approved is unchanged, hand it off with go "${go}".`,
     );
+    await keepWords(app, ticket, givenWords(prepared.args));
     armForLane(app, ticket, { ...prepared.args, go }, prepared.head, answer.uid, `${answer.by}'s Ship It`, by);
     return null;
   }

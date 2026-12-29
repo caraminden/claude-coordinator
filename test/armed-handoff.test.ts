@@ -630,3 +630,18 @@ test("work that goes live with nothing to say so is found by the slow check, and
     await own.teardown();
   }
 });
+
+test("a second call while a ship runs leaves the running ship's words alone, by the land tool or armed", async () => {
+  const m = await minion();
+  const kept = () => store.shipWords.of(m.id).map((r) => r.words);
+  const land = (words: string) => m.asMinion(`/api/tickets/${m.id}/land`, { words });
+  writeFileSync(holdShip(m.id), '');
+  assert.match(String((await land('Maps load faster.')).data.words), /Maps load faster/);
+  await land('Second call.');
+  laneHeld();
+  await armed(m, { words: 'Third call.' });
+  assert.deepEqual(kept(), ['Maps load faster.']);
+  rmSync(holdShip(m.id));
+  await until('the ship ends', async () => (await m.asMinion(`/api/tickets/${m.id}/land`)).data.code === 0);
+  assert.ok(store.shipWords.of(m.id)[0].finished_at);
+});

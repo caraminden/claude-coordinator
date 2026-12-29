@@ -21,7 +21,7 @@ Cara's picks, 2026-12-29, on the choices page:
   read as notes to reviewers.
 - `hand_off_land`, `log_learned` and the `land` tool take them: a sentence, the page to open, up to two steps. Missing words
   never refuse a ship. It counts as behind the scenes, like "nothing", and the reply says so, a ship card's too. A second call
-  without words keeps the ones given before.
+  without words, or with "nothing", keeps the sentence given before: it may only fix work that reached main already.
 - Every finished ship leaves one row in `ship_words`, "nothing" included. The row is written at hand-off and finished when
   tools/land.sh's ship lands or GitHub says the pull request merged. A minion that only moved its branch has none. Nor has a
   tools/land.sh a turn runs by hand: the server never hears its end, and the last week's 485 ships had none.

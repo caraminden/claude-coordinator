@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { boxResult, commandBox, goesOut, listSecrets } from '../src/command-box.ts';
+import { HOOK_SLOW, hookRunHooks } from '../src/turn-launch.ts';
 import { fakeSystemd } from './helpers.ts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'command-box-')));
@@ -89,7 +90,7 @@ writeFileSync(join(turn('main'), 'mcp.json'), JSON.stringify({ mcpServers: { thr
 const launcher = (dir: string) => join(dir, 'pin/bin/command-box');
 const main = join(data, 'run/turns/main');
 // Not the PATH and NODE_OPTIONS of whoever runs this: their shims and hooks lie outside the box, so a route would fail for the wrong reason.
-const { NODE_OPTIONS: _, ...inherited } = process.env;
+const { NODE_OPTIONS: _, LD_PRELOAD: __, ...inherited } = process.env;
 const env = { ...inherited, PATH: `${join(main, 'pin/bin/box')}:/usr/local/bin:/usr/bin:/bin`, TMPDIR: tmp };
 function run(command: string, dir = main) {
   const r = spawnSync(launcher(dir), [command], { cwd: own, encoding: 'utf8', env: { ...env, CLAUDE_CODE_SESSION_ID: 's1' } });
@@ -236,6 +237,49 @@ test("the turn's own hook commands write its notes, word for word, and no hook w
   // Links to code are the only thing they lose.
   assert.ok(run(`rm ${shared}/retro-log/${today}/s1.md ${tmp}/citadel-kit`).ok);
   for (const write of retroWrites(today).slice(0, 1)) assert.ok(run(write).ok, write);
+});
+
+test("a hook's box closes leftover folders with a secret in them whole, and opens no path for each thing beside it (#3109)", () => {
+  const dir = turn('leftovers');
+  const left = [join(data, 'run/landings'), at('14/tmp')];
+  for (const [i, d] of left.entries()) {
+    for (let n = 0; n < 300; n++) put(join(d, String(n), 'log.txt'), 'x');
+    put(join(d, '7/app/.env'), SECRET);
+    put(join(d, `../kept-${i}/lib.txt`), 'kept');
+  }
+  put(join(at('14/repo'), 'package.json'), 'the app');
+  writeFileSync(join(dir, 'box-secrets.json'), JSON.stringify([...left.map((d) => join(d, '7/app/.env')), join(repo, '.env')]));
+  // Python's own record of what the launcher opens, up to where it starts the hook.
+  const count = 'import runpy, sys\nn = 0\ndef seen(event, args):\n    global n\n    n += event == "open"\n    if event == "os.exec": print(n, flush=True)\nsys.addaudithook(seen)\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0])';
+  const plain = 'true';
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: plain }] }] } }));
+  assert.ok(run(plain, dir).ok, 'whether boxes work is settled');
+  const r = spawnSync('/usr/bin/python3', ['-c', count, launcher(dir), plain], { cwd: own, encoding: 'utf8', env });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Number(r.stdout) < 300, `opened ${r.stdout.trim()} paths for one hook`);
+  const files = [join(at('14/repo'), 'package.json'), join(data, 'run/kept-0/lib.txt'), join(at('14'), 'kept-1/lib.txt'), join(repo, 'code.txt'), join(repo, '.env'), join(left[1], '7/app/.env'), join(left[0], '8/log.txt')];
+  const reads = (as: 'hook' | 'command') => {
+    const command = files.map((f) => `cat '${f}' >/dev/null 2>&1 && printf y || printf n`).join('; ') + (as === 'hook' ? '; :' : '');
+    if (as === 'hook') writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command }] }] } }));
+    return run(command, dir).out;
+  };
+  assert.equal(reads('hook'), 'yyyynnn');
+  assert.equal(reads('command'), 'yyyynny', "a command still reads what is beside a leftover folder's secret");
+  for (const d of [...left, at('14')]) rmSync(d, { recursive: true });
+});
+
+test('a safety check whose box is slow to make blocks the call and says it was slow, not refused (#3109)', () => {
+  const dir = turn('slow');
+  const [hard] = hookRunHooks({ tripwire: { home: root, data, checkout: live, project: 2, claudeConfig: configDir }, wording: {}, schemeRefs: {} }, join(root, 'never-run.ts'));
+  const { command } = hard.hooks[0];
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [hard], Stop: [{ hooks: [{ command: hook }] }] } }));
+  // A list that never finishes reading.
+  execFileSync('mkfifo', [join(dir, 'box-secrets.json')]);
+  const go = (c: string) => spawnSync(launcher(dir), [c], { cwd: own, encoding: 'utf8', timeout: 4000, env: { ...env, CITADEL_HOOK_LEFT: '1' } });
+  const r = go(command);
+  assert.equal(r.status, 2, r.stderr);
+  assert.equal(r.stderr, `${HOOK_SLOW}\n`);
+  assert.equal(go(hook).status, null, 'a hook that is no safety check has no such limit of its own');
 });
 
 test("a folder a script prepared gets nothing run or written outside the box by the turn's hooks", () => {

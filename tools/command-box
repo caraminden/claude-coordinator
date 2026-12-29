@@ -27,6 +27,7 @@ import os
 import re
 import select
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -36,6 +37,10 @@ STATE = os.path.join(TURN, "box-state")
 SECRETS = os.path.join(TURN, "box-secrets.json")
 # What the turn's hooks write in its folder: which nudges they gave, and Node's compile cache (COMPILE_CACHE, src/turn-launch.ts).
 NOTES = [os.path.join(TURN, "notes"), os.path.join(TURN, "pin", ".compile-cache")]
+
+# The seconds a safety check has left, and what it says when they run out: HOOK_LEFT and HOOK_SLOW in src/turn-launch.ts.
+LEFT = "CITADEL_HOOK_LEFT"
+SLOW = b"[safety check] It was too slow to answer on a busy machine, so this call did not run. Nothing was refused: make the same call again.\n"
 
 # linux/landlock.h
 READ_FILE, READ_DIR, WRITE_FILE, TRUNCATE, EXECUTE = 1 << 2, 1 << 3, 1 << 1, 1 << 14, 1
@@ -84,6 +89,14 @@ def secret_files(search):
     with open(SECRETS) as f:
         # Real files: a link would hide the one it leads to.
         return [os.path.realpath(p) for p in json.load(f)]
+
+
+def leftovers(box, secrets):
+    """The folders of leftovers with a secret in them: every ship's kept copy, every minion's temp folder in a scheme. No hook reads
+    another turn's, and opening each of the hundreds of things beside the secret one by one, each a wait for the disk and then
+    for a core, took a busy box past a hook's time (#3109)."""
+    place = re.compile(re.escape(os.path.realpath(box["data"])) + r"/(run/landings|projects/[^/]+/tmp)(?=/)")
+    return {m[0] for m in map(place.match, secrets) if m}
 
 
 def around(root, closed):
@@ -331,7 +344,8 @@ def opened():
 def outside(box, more=()):
     """The box for what Claude Code starts beside the commands: the turn's hooks, and git."""
     if os.path.exists(SECRETS):
-        apply(box, [*box["closed"], *secret_files(box["search"])], more)
+        secrets = secret_files(box["search"])
+        apply(box, [*box["closed"], *secrets, *leftovers(box, secrets)], more)
     else:
         # The first list isn't in yet, and a hook can't wait for it: its own folders only.
         apply({**box, "read": []}, box["closed"], more)
@@ -353,6 +367,11 @@ def boxed_git(args):
 def run_hook(command):
     """One of the turn's hook commands, in the same box plus the turn's folder and this session's transcript to read and NOTES to
     write: it keeps files under the temp and shared folders, where a script can leave a link to code."""
+    # A safety check says when it ran out of time (hardHookCommand, src/turn-launch.ts); this is its part of that time.
+    hard = LEFT in command
+    if hard:
+        signal.signal(signal.SIGALRM, lambda *_: (os.write(2, SLOW), os._exit(2)))
+        signal.alarm(int(os.environ.get(LEFT, 10)))
     box, on = opened()
     for d in NOTES:
         os.makedirs(d, exist_ok=True)
@@ -361,6 +380,9 @@ def run_hook(command):
         outside(box, [("/", READ_DIR), (TURN, READ), *((p, READ) for tail in ("", ".jsonl") for p in session_files(box, tail)), *((d, READ | WRITE) for d in NOTES)])
     # Unset, so that its own git takes boxed_git's box.
     del os.environ["BOX"]
+    if hard:
+        # alarm(0) stops it, and says the seconds left.
+        os.environ[LEFT] = str(max(1, signal.alarm(0)))
     os.execv("/bin/sh", ["sh", "-c", command])
 
 

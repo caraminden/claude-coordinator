@@ -325,6 +325,22 @@ export function hookCommand(script: string, ...args: string[]): string {
   return [`NODE_COMPILE_CACHE='${join(dirname(script), COMPILE_CACHE)}'`, ...[process.execPath, script, ...args].map((s) => `'${s}'`)].join(' ');
 }
 
+/** The seconds the safety checks get. Claude Code's own limit is later, so a slow one ends here, in words of ours. */
+export const HOOK_SECONDS = 10;
+/** The seconds of those left, when a box was made first: tools/command-box sets it, and has both of these as LEFT and SLOW. */
+export const HOOK_LEFT = 'CITADEL_HOOK_LEFT';
+export const HOOK_SLOW = '[safety check] It was too slow to answer on a busy machine, so this call did not run. Nothing was refused: make the same call again.';
+
+/**
+ * hookCommand for a check that blocks when it fails (#3109). Claude Code words its own timeout "timed out; blocking because
+ * onFailure is block", which turns read as a refusal and gave up on: this one still blocks, and says to try again.
+ */
+function hardHookCommand(script: string, ...args: string[]): string {
+  const node = `'${process.execPath}'`;
+  const run = hookCommand(script, ...args).replace(node, () => `timeout "\${${HOOK_LEFT}:-${HOOK_SECONDS}}" ${node}`);
+  return `${run} || { c=$?; [ $c = 124 ] || exit $c; echo '${HOOK_SLOW}' >&2; exit 2; }`;
+}
+
 /** The tripwire's view of this server, for a turn in this project; `ask` when the turn can show approval cards. */
 export function tripwireConfig(projectId: number, claudeConfig: string, ask: boolean, readOnly: string[] = [], envFiles: string[] = []): TripwireConfig {
   return { home: homedir(), data: turnPins().dataDir, checkout: CHECKOUT, project: projectId, claudeConfig, ask, ...(readOnly.length ? { readOnly } : {}), ...(envFiles.length ? { envFiles } : {}) };
@@ -385,14 +401,14 @@ export function schemeRefsHooks(refs: string, sent: string, script = turnPins().
  * The PreToolUse hooks a turn gets (#1296, src/hook-run.ts): the side question's guard, the tripwire, the wording
  * and scheme-refs checks and, when the turn loads the kit, its big-read guard, in one node process instead of one each.
  * Each check runs only on its own matcher (hook-matchers.ts). The runner is registered on two matchers that never
- * overlap, so a call still starts one process: the tools a hard check reads keep the tripwire's 10 s and
+ * overlap, so a call still starts one process: the tools a hard check reads keep the tripwire's 10 s (hardHookCommand) and
  * `onFailure: 'block'` (#817), and the message and card tools only the soft checks read go through when it fails, as
  * before. `cfg` is each check's own config, as its old hook took it.
  */
 export function hookRunHooks(cfg: HookRunConfig, script = turnPins().HOOK_RUN) {
   const { hard, soft } = hookRunMatchers(!!cfg.side);
-  const command = hookCommand(script, JSON.stringify(cfg));
-  return [{ matcher: hard, hooks: [{ type: 'command', command, timeout: 10, onFailure: 'block' }] }, ...(soft ? [{ matcher: soft, hooks: [{ type: 'command', command, timeout: 10 }] }] : [])];
+  const config = JSON.stringify(cfg);
+  return [{ matcher: hard, hooks: [{ type: 'command', command: hardHookCommand(script, config), timeout: HOOK_SECONDS + 5, onFailure: 'block' }] }, ...(soft ? [{ matcher: soft, hooks: [{ type: 'command', command: hookCommand(script, config), timeout: HOOK_SECONDS }] }] : [])];
 }
 
 /**

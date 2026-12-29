@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hookCommand, hookRunHooks, schemeRefsHooks, sideGuardHook, wordingHooks } from '../src/turn-launch.ts';
+import { HOOK_SECONDS, hookCommand, hookRunHooks, schemeRefsHooks, sideGuardHook, wordingHooks } from '../src/turn-launch.ts';
 import { BIG_READ_MATCHER, TRIPWIRE_MATCHER } from '../src/hook-matchers.ts';
 import { type HookRunConfig, hookRun, hookRunMatcher, mergeResults } from '../src/hook-run.ts';
 import type { TripwireConfig } from '../src/tripwire-base.ts';
@@ -143,7 +143,8 @@ test("the runner keeps the tripwire's block on failure (#817), and pins every fi
   assert.equal(runner.length, 2);
   assert.equal(hard.hooks[0].onFailure, 'block');
   // The message and card tools only the soft checks read: same process, but a timeout or crash lets them through.
-  assert.equal(soft.hooks[0].command, hard.hooks[0].command);
+  // One runner and one config; the hard one also has a time limit in it (hardHookCommand).
+  assert.equal(hard.hooks[0].command.replace(/timeout "[^"]*" /, '').replace(/ \|\| \{.*$/, ''), soft.hooks[0].command);
   assert.equal(soft.hooks[0].onFailure, undefined);
   for (const t of ['mcp__thread__message_coordinator', 'mcp__coordinator__message_ticket', 'mcp__thread__ask_question', 'mcp__thread__propose_plan']) assert.ok(new RegExp(soft.matcher).test(t) && !new RegExp(hard.matcher).test(t), t);
   for (const t of ['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'Skill']) assert.ok(new RegExp(hard.matcher).test(t) && !new RegExp(soft.matcher).test(t), t);
@@ -186,6 +187,23 @@ test("a check that can't load blocks or passes as its own hook did: the tripwire
   // An unreadable call: the side guard still refuses it; otherwise nothing reads it.
   assert.equal(go(join(pins.MCP_DIR, 'hook-run.ts'), 'not json', true).status, 2);
   assert.equal(go(join(pins.MCP_DIR, 'hook-run.ts'), 'not json').status, 0);
+});
+
+test('a safety check that runs out of time blocks the call and says it was slow, not refused; a message still goes through (#3109)', () => {
+  const slow = join(root, 'slow.ts');
+  writeFileSync(slow, 'for (;;);');
+  const [hard, soft] = hookRunHooks({ tripwire: tripwireCfg, wording: {}, schemeRefs: {} }, slow);
+  const go = (command: string) => spawnSync('sh', ['-c', command], { input: '{}', encoding: 'utf8', timeout: 5000, env: { ...process.env, CITADEL_HOOK_LEFT: '1' } });
+  const r = go(hard.hooks[0].command);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /too slow.*Nothing was refused.*same call again/);
+  // Claude Code's own limit comes later, or its wording ("timed out; blocking") would be the one the turn reads.
+  assert.ok(hard.hooks[0].timeout > HOOK_SECONDS + 3);
+  assert.doesNotMatch(soft.hooks[0].command, /exit 2/, 'the soft hook has nothing to block with');
+  // Any other way to die keeps its own code and words.
+  writeFileSync(slow, "console.error('broken'); process.exit(3);");
+  const died = go(hard.hooks[0].command);
+  assert.deepEqual([died.status, died.stderr], [3, 'broken\n']);
 });
 
 test('a runner already past its soft deadline lets the soft checks pass unrun, as their own timed-out hooks did; the tripwire still runs', async () => {

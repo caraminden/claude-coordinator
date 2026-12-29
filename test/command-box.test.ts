@@ -78,7 +78,7 @@ const today = new Date().toISOString().slice(0, 10);
 function turn(name: string, over: object = {}): string {
   const dir = join(data, 'run/turns', name);
   for (const tool of ['command-box', 'box/git', 'box/systemctl']) cpSync(join(import.meta.dirname, '../tools', tool), join(dir, 'pin/bin', tool));
-  const box = commandBox({ reads, data, repo, own: [own, null, shared, memory], tmp, configDir, pin: join(dir, 'pin') });
+  const box = commandBox({ reads, data, repo, own: [own, null, shared, memory], tmp, configDir, sessions: join(configDir, 'projects/p'), pin: join(dir, 'pin') });
   // A CI machine's temp folder can lie in one of the system's (/opt), which would open all of this test's files.
   const system = box.system.filter((d) => !root.startsWith(`${d}/`));
   writeFileSync(join(dir, 'box.json'), JSON.stringify({ ...box, system: [...system, process.execPath, origin], landlock: 3, ...over }));
@@ -202,7 +202,7 @@ test("another process's environment is out of reach", () => {
 });
 
 test('as shipped, a script reaches no process or socket outside the box, or boxes are off', async () => {
-  const dir = turn('shipped', { landlock: commandBox({ reads, data, repo, own: [], tmp, configDir, pin: main }).landlock });
+  const dir = turn('shipped', { landlock: commandBox({ reads, data, repo, own: [], tmp, configDir, sessions: join(configDir, 'projects/p'), pin: main }).landlock });
   const works = spawnSync(launcher(dir), ['--probe']).status === 0;
   assert.equal(readFileSync(join(dir, 'box-state'), 'utf8'), works ? 'on' : 'off');
   if (!works) return;
@@ -239,7 +239,7 @@ test("the turn's own hook commands write its notes, word for word, and no hook w
   for (const write of retroWrites(today).slice(0, 1)) assert.ok(run(write).ok, write);
 });
 
-test("a hook's box closes leftover folders with a secret in them whole, and opens no path for each thing beside it (#3109)", () => {
+test("a hook's box closes leftover folders with a secret in them whole, and opens no path for each thing beside it or for each chat (#3109)", () => {
   const dir = turn('leftovers');
   const left = [join(data, 'run/landings'), at('14/tmp')];
   for (const [i, d] of left.entries()) {
@@ -254,9 +254,16 @@ test("a hook's box closes leftover folders with a secret in them whole, and open
   const plain = 'true';
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: plain }] }] } }));
   assert.ok(run(plain, dir).ok, 'whether boxes work is settled');
-  const r = spawnSync('/usr/bin/python3', ['-c', count, launcher(dir), plain], { cwd: own, encoding: 'utf8', env });
-  assert.equal(r.status, 0, r.stderr);
-  assert.ok(Number(r.stdout) < 300, `opened ${r.stdout.trim()} paths for one hook`);
+  const opened = (session: string) => {
+    const r = spawnSync('/usr/bin/python3', ['-c', count, launcher(dir), plain], { cwd: own, encoding: 'utf8', env: { ...env, CLAUDE_CODE_SESSION_ID: session } });
+    assert.equal(r.status, 0, r.stderr);
+    return Number(r.stdout);
+  };
+  assert.ok(opened('') < 300, `opened ${opened('')} paths for one hook`);
+  // Every other chat's session folder, 2,376 of them on perigee: none is looked in for this session's files.
+  const before = opened('s1');
+  for (let n = 0; n < 300; n++) mkdirSync(join(configDir, 'projects', `other-${n}`), { recursive: true });
+  assert.equal(opened('s1'), before, 'more chats, no more to open');
   const files = [join(at('14/repo'), 'package.json'), join(data, 'run/kept-0/lib.txt'), join(at('14'), 'kept-1/lib.txt'), join(repo, 'code.txt'), join(repo, '.env'), join(left[1], '7/app/.env'), join(left[0], '8/log.txt')];
   const reads = (as: 'hook' | 'command') => {
     const command = files.map((f) => `cat '${f}' >/dev/null 2>&1 && printf y || printf n`).join('; ') + (as === 'hook' ? '; :' : '');

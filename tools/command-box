@@ -115,11 +115,9 @@ def around(root, closed):
 
 
 def session_files(box, tail=""):
-    """This session's folder (or, with a tail, its transcript) wherever Claude Code keeps it: one place per working folder."""
+    """This session's folder, or with a tail its transcript: none when the turn has no session yet."""
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    if re.fullmatch(r"[\w-]+", session) and os.path.isdir(box["sessions"]):
-        return [os.path.join(box["sessions"], name, session + tail) for name in os.listdir(box["sessions"])]
-    return []
+    return [os.path.join(box["sessions"], session + tail)] if re.fullmatch(r"[\w-]+", session) else []
 
 
 def apply(box, closed, more=()):

@@ -19,7 +19,7 @@ import { GEMINI_MODELS, isGeminiModel } from './gemini.ts';
 import { androidEnvLater, AUTH_VARS, resolveClaudeLater, type TurnPlace } from './claude-link.ts';
 import type { Project, Ticket } from './db.ts';
 import { GLOBAL_OWNER } from './properties.ts';
-import { claudeConfigDir } from './sessions.ts';
+import { claudeConfigDir, projectSlug } from './sessions.ts';
 import { isTaskmasterOwn } from './memory-files.ts';
 import type { TripwireConfig } from './tripwire.ts';
 import { COPIES } from './tripwire-base.ts';
@@ -1251,7 +1251,7 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // A side question only looks: its long waits never hand over to a server job that would wake the minion (#2813).
   if (facts.side) env.CITADEL_WAIT_HANDOVER = '0';
   const configDir = place.host ? claudeConfigDir(env) : place.configDir;
-  const box = boxed && access && tmp ? commandBox({ reads: access.reads, data: facts.folders.data, repo: project.repo_dir, own: [ticket.cwd, filesDir, ...access.writable], tmp, configDir, pin }) : undefined;
+  const box = boxed && access && tmp ? commandBox({ reads: access.reads, data: facts.folders.data, repo: project.repo_dir, own: [ticket.cwd, filesDir, ...access.writable], tmp, configDir, sessions: join(configDir, 'projects', projectSlug(ticket.cwd)), pin }) : undefined;
   if (box) files.push({ name: 'box.json', text: JSON.stringify(box) });
   if (facts.machine) env = { ...machineEnv(env), COORDINATOR_MACHINE_TURN: '1' };
   let command = place.host ? facts.claudeBin : await resolveClaudeLater(facts.claudeBin);

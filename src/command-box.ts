@@ -29,7 +29,7 @@ export interface CommandBox {
   write: string[];
   /** Its scheme's repo, where a helper outside the box runs its plain `git fetch`es. */
   repo: string | null;
-  /** Where Claude Code keeps sessions: this one's own kept output is readable. */
+  /** Where Claude Code keeps the sessions of the turn's working folder: this one's own kept output is readable. Never the folder of all of those: a look in each took a busy box past a hook's time (#3109). */
   sessions: string;
   /** Tools' caches go in its temp folder: ~/.cache is closed. */
   cache: string;
@@ -45,6 +45,8 @@ export interface BoxFolders {
   own: (string | null)[];
   tmp: string;
   configDir: string;
+  /** The folder with this turn's session in it (transcriptPath). */
+  sessions: string;
   pin: string;
 }
 
@@ -69,7 +71,7 @@ export function commandBox(f: BoxFolders): CommandBox {
     data: f.data,
     write: [...new Set([...f.own, f.tmp].filter((d): d is string => !!d))],
     repo: f.repo,
-    sessions: join(f.configDir, 'projects'),
+    sessions: f.sessions,
     cache: join(f.tmp, '.cache'),
   };
 }

@@ -16,6 +16,7 @@ import type { Frozen } from './frozen-ships.ts';
 import { fixLineIn } from './fix-proof.ts';
 import { gitOut } from './git.ts';
 import { buildPreviewPath, previewKey, previewPath } from './previews.ts';
+import { subjectTicket } from './deploy-watch.ts';
 import { behindOld, landPhase, ordinal, ridingOf, TRACK, type EarlyTest, type LandTicket, type Wait } from './waits.ts';
 import type { QuickInfo } from './quick-view.ts';
 import { blocked, ciHold, itself, shipPrepRow, waiting, type WaitsOn } from './waits-on.ts';
@@ -672,8 +673,8 @@ export class CitadelServer implements Reader {
  * The commits in prev..head (sha → commit time, ms), and the scheme's minions whose branch tip is one of them: land.sh
  * rebases a branch and fast-forwards main to it, so a landed branch's tip is on main. A batch member under the kit's
  * core land.sh moves its branch only once the head's deploy ends, so until then refs/shipping/<branch> names it
- * (#1323). A tip committed before its minion started is where a new branch began, not its work; nor is a tip titled
- * with another minion's #N, unless a commit in the range has this one's: the branch was only moved onto it (#3097).
+ * (#1323). A tip committed before its minion started is where a new branch began, not its work; nor is a tip whose title
+ * names another minion (subjectTicket), unless a commit in the range has this one's: the branch was only moved onto it (#3097).
  * Null when git failed.
  */
 export async function landedIn(store: Store, p: Project, prev: string, head: string) {
@@ -687,7 +688,7 @@ export async function landedIn(store: Store, p: Project, prev: string, head: str
   for (const chunk of log.split('\x01').slice(1)) {
     const [line, ...names] = chunk.split('\n');
     const [sha, ct] = line.split(' ');
-    const by = /^\S+ \S+ (?:WIP )?#(\d+)\b/.exec(line)?.[1];
+    const by = subjectTicket(line.split(' ').slice(2).join(' '));
     if (by) titled.set(sha, Number(by));
     commits.set(sha, Number(ct) * 1000);
     files.set(sha, names.filter(Boolean));

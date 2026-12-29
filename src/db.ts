@@ -411,6 +411,7 @@ export const SCHEMA_HISTORY = [
   [151, 'machine_joins.refused: why a used join code joined nothing, for the panel that showed it (#2943)'],
   [152, "pool_jobs.name of the flake proofs before #2961: each one's test file added, once"],
   [153, "host_samples.server_mem: what the server's memory is, JS heap or buffers or neither (#2983)"],
+  [154, 'FuckSpamTexts (scheme 8) goes from Josh to Cara, with Josh a member, once (#3078)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -517,6 +518,7 @@ export class Store {
     if ((this.getSetting<number>('schema_version') ?? 0) < 146) this.schedules.followTemplates();
     if ((this.getSetting<number>('schema_version') ?? 0) < 148) this.schedules.unpinRuns();
     if ((this.getSetting<number>('schema_version') ?? 0) < 152) this.poolNameProofs();
+    if ((this.getSetting<number>('schema_version') ?? 0) < 154) this.fuckSpamTextsToCara();
     this.noteSchemaVersion();
   }
 

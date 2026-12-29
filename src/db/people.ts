@@ -67,6 +67,27 @@ export const peopleQueries = {
     this.db.prepare('UPDATE projects SET owner_id = ? WHERE owner_id IS NULL OR owner_id NOT IN (SELECT id FROM users)').run(adminId);
   },
 
+  /**
+   * FuckSpamTexts' owner becomes Cara, with Josh kept as a member (#3078; Cara, 2026-12-29: "Can I just change ownership to me
+   * for that one?", then "Change just this one"). Once (schema 154), and only while Josh owns it, so a later owner stays.
+   */
+  fuckSpamTextsToCara(this: Store) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const swapped = this.db
+        .prepare(`UPDATE projects SET owner_id = (SELECT id FROM users WHERE login = 'cara')
+        WHERE id = 8 AND name = 'FuckSpamTexts' AND owner_id = (SELECT id FROM users WHERE login = 'josh') AND EXISTS (SELECT 1 FROM users WHERE login = 'cara')`)
+        .run().changes;
+      // Josh was in the scheme only as its owner, so without a row of their own they would drop out of it.
+      if (swapped) this.db.prepare("INSERT OR IGNORE INTO project_members (project_id, user_id, added_at) SELECT 8, id, ? FROM users WHERE login = 'josh'").run(Date.now());
+      this.db.exec('COMMIT');
+      if (swapped) console.log('FuckSpamTexts: Cara owns it now, and Josh is a member (#3078)');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  },
+
   /** A scheme's people: the owner first, then members in the order they were added. */
   listMembers(this: Store, projectId: number): (Pick<User, 'id' | 'name' | 'login'> & { owner: boolean })[] {
     return (

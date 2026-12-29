@@ -102,7 +102,7 @@ test('each job a computer does has a link that opens it there', () => {
   );
   assert.equal(jobLink(10, 'cara-desktop', 'gpu'), '#/p/10/machines/cara-desktop?show=gpu-cara-desktop');
   const card = readFileSync(join(PUBLIC, 'machine-card.js'), 'utf8');
-  assert.match(card, /class: 'mrole', 'data-part': `\$\{r\.role\}-\$\{m\.name\}`/);
+  assert.match(card, /class: 'mrole-line', 'data-part': `\$\{r\.role\}-\$\{m\.name\}`/);
   assert.match(card, /dataset\.part = `turns-\$\{m\.name\}`/);
 });
 

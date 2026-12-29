@@ -858,8 +858,7 @@ export const ticketRoutes: Route[] = [
       const mergeable = questions.length > 0 && !kind && body.when_ci_passes !== true;
       const card: Card = { questions, ...(mergeable ? { mergeable: true as const } : {}), ...(kind ? { kind } : {}), ...(into ? { into } : {}), ...(to ? { to } : {}), ...(notice ? { notice } : {}), ...(doc ? { doc } : {}), ...(secret ? { secret } : {}) };
       if (!kind) checkSettingAsk(app.store, ticket, questionTexts(questions));
-      // A card that repeats one open or just answered is refused once; not_duplicate posts it. Both are counted (settings
-      // card_twin:refused and card_twin:override) so the false-alarm rate can be read.
+      // A repeat of a card open or just answered is refused once; not_duplicate posts it. Both are counted (settings card_twin:refused, :override).
       const checkTwin = () => {
         if (questions.length && !kind) {
           const bump = (k: string) => app.store.setSetting(`card_twin:${k}`, (app.store.getSetting<number>(`card_twin:${k}`) ?? 0) + 1);

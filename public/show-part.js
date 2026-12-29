@@ -45,7 +45,10 @@ export function showPart(name, ready) {
       const target = !btn && onScreen(el);
       if (target) {
         pending = null;
-        return outline(target);
+        return outline(target, () => {
+          const now = /** @type {HTMLElement | null} */ (document.querySelector(`[data-part="${name}"]`));
+          return now && onScreen(now);
+        });
       }
     }
     if (Date.now() < until) return void setTimeout(tick, 100);
@@ -80,15 +83,30 @@ function onScreen(el) {
   return r && r.width * r.height < (innerWidth * innerHeight) / 4 ? target : null;
 }
 
-/** @param {HTMLElement} target */
-function outline(target) {
+/**
+ * Scroll `target` into view and outline it; `again` finds it anew when the page redraws it meanwhile (live numbers do, #3107).
+ * @param {HTMLElement} target @param {() => HTMLElement | null} again
+ */
+function outline(target, again) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   target.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
   target.classList.remove('part-show', 'part-show-in');
   void target.offsetWidth; // restart the pulse on a second click
-  target.classList.add('part-show');
-  target.classList.toggle('part-show-in', clipped(target));
-  setTimeout(() => target.classList.remove('part-show', 'part-show-in'), OUTLINE_MS);
+  const mark = () => {
+    target.classList.add('part-show');
+    target.classList.toggle('part-show-in', clipped(target));
+  };
+  mark();
+  const redrawn = setInterval(() => {
+    const next = target.isConnected ? null : again();
+    if (!next) return;
+    target = next;
+    mark();
+  }, 100);
+  setTimeout(() => {
+    clearInterval(redrawn);
+    target.classList.remove('part-show', 'part-show-in');
+  }, OUTLINE_MS);
 }
 
 /** Whether a box around `el` that hides its overflow would cut off an outline drawn outside it (10 px: offset and pulse).

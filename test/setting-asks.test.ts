@@ -50,7 +50,7 @@ test('ask_question and ask_steps refuse it once, with the tool and the link to u
   procs.push(srv.proc);
   const person = async (path: string, body?: unknown) => ok(await srv.call(path, body));
   const project = await person('/api/projects', { name: 'Cantrips' });
-  const minion = await person(`/api/projects/${project.id}/tickets`, { text: 'Try the voice' });
+  const minion = await person(`/api/projects/${project.id}/tickets`, { message: 'Try the voice' });
   const post = async (path: string, body: unknown) => ok(await srv.as({ token: agentToken(srv.data, minion.id) })(`/api/tickets/${minion.id}/${path}`, body));
   const cards = async () => (await person(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'question').length;
   const options = [

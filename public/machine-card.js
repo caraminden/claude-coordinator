@@ -223,10 +223,10 @@ function roleLine(m, r, { live, redraw, extras }) {
   const schemes = !r.on ? 'Off' : n ? `${n} scheme${n === 1 ? '' : 's'}` : 'No schemes';
   return h(
     'div',
-    { class: 'mrole', 'data-part': `${r.role}-${m.name}`, 'data-role': r.role, 'data-on': String(on) },
+    { class: 'mrole', 'data-role': r.role, 'data-on': String(on) },
     h(
       'div',
-      { class: 'mrole-line' },
+      { class: 'mrole-line', 'data-part': `${r.role}-${m.name}` },
       h('span', { class: 'mrole-name' }, h('b', {}, r.name), on && ['warn', 'danger', 'info'].includes(st.tone) ? [' ', toneChip(st.tone, st.text)] : null),
       opens
         ? h(

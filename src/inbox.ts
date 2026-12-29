@@ -5,6 +5,7 @@ import type { Approvals } from './approvals.ts';
 import type { Project, Store, Ticket } from './db.ts';
 import { inOrder } from '../public/reorder.js';
 import { minionCount as sharedMinionCount } from '../public/schemecounts.js';
+import { toldAsProblem } from './login-notices.ts';
 import { openMentions } from './mentions.ts';
 import { loopHolds } from './minion-relay.ts';
 import { openSpend, type SpendState } from './spend-alert.ts';
@@ -61,6 +62,8 @@ export function inboxItems(store: Store, approvals: Approvals, projectId: number
   const ids = new Set(tickets.map((t) => t.id));
   const asleep = new Set(store.settingsWithPrefix(SLEEP_PREFIX).map((r) => Number(r.key.slice(SLEEP_PREFIX.length))));
   const awake = new Set(tickets.filter((t) => t.state !== 'parked' && !asleep.has(t.id)).map((t) => t.id));
+  const uid = store.findUser('name', person)?.id;
+  const told = uid === undefined ? null : toldAsProblem(store, uid);
   const items: InboxItem[] = [
     ...approvals
       .pending()
@@ -71,6 +74,7 @@ export function inboxItems(store: Store, approvals: Approvals, projectId: number
     ...store
       .openCards(projectId)
       .map((e) => ({ e, card: JSON.parse(e.data) }))
+      .filter(({ card }) => !told?.has(card.id))
       .filter(({ e, card }) => (card.to ? forPerson(card, person) && !asleep.has(e.ticket_id) : awake.has(e.ticket_id)))
       .map(({ e, card }) => ({ kind: e.kind, ticketId: e.ticket_id, at: e.created_at, card, eventId: e.id, key: `${e.kind}:${e.id}` })),
     // A running turn past a spend stage (#723), until Keep going or the turn's end; the runner keeps a turn's spend in its saved turn.

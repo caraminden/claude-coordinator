@@ -50,6 +50,22 @@ interface Deps {
   push: (name: string, title: string, body: string, url?: string) => void;
 }
 
+/** Where a person's computers' problems are kept (src/machine-problems.ts). */
+export const problemsKey = (uid: number) => `machine-problems:${uid}`;
+/** The notice cards for a sign-in that a computer's own entry in Needs you already asks for, by id: one problem shows once (#3106). */
+export function toldAsProblem(store: Pick<Store, 'getSetting' | 'settingsWithPrefix'>, uid: number): Set<string> {
+  const open = store.getSetting<Record<string, { shown: boolean; gone?: number }>>(problemsKey(uid)) ?? {};
+  const cards = new Set<string>();
+  for (const [id, k] of Object.entries(open)) {
+    const machine = k.shown && k.gone === undefined ? /^m:(\d+):signin$/.exec(id)?.[1] : undefined;
+    if (!machine) continue;
+    for (const r of store.settingsWithPrefix<Told>(`login_notice:${uid}:`)) {
+      if (r.key.endsWith(`:${machine}`) && r.value.state === 'expired' && r.value.card) cards.add(r.value.card);
+    }
+  }
+  return cards;
+}
+
 export const loginNoticeKey = (l: LoginAt) => `login_notice:${l.uid}:${l.n}:${l.machine?.id ?? 0}`;
 
 /** A notice as a ping's plain text: a command block becomes its bare line. */

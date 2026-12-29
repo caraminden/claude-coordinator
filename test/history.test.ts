@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { historyPage } from '../src/history.ts';
+import { historyPage, mergedPage } from '../src/history.ts';
 import { applyEvent, createProgress, progressLine } from '../public/progress.js';
 import { bootServer, stopTurns } from './helpers.ts';
 
@@ -440,4 +440,104 @@ test('what a chat last ran with is found from its newest start of a session (#30
   for (const model of ['old', 'new']) store.addEvent(t.id, 'claude', { type: 'system', subtype: 'init', model });
   store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [] } });
   assert.equal(JSON.parse(store.lastInit(t.id)!).model, 'new');
+});
+
+/** Where each of the store's task-list reads starts from: the event after which it reads. */
+function planReads(store: Store) {
+  const reads: number[] = [];
+  const planEvents = store.planEvents.bind(store);
+  store.planEvents = (id, before, after) => (reads.push(after ?? 0), planEvents(id, before, after));
+  return reads;
+}
+const makes = (n: number) => [
+  { type: 'assistant', message: { content: [{ type: 'tool_use', id: `m${n}`, name: 'TaskCreate', input: { subject: `Step ${n}`, description: 'x' } }] } },
+  { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `m${n}`, content: `Task #${n} created successfully: x` }] } },
+];
+/** The task list a full replay gives, as a client gets it (JSON drops keys left undefined). */
+const replayed = (store: Store, id: number, before: number) => {
+  const p = createProgress();
+  for (const row of store.planEvents(id, before)) applyEvent(p, row.kind, JSON.parse(row.data), row.created_at);
+  return JSON.parse(JSON.stringify(p.tasks));
+};
+
+test('a page that starts before the newest saved replay carries on from an earlier one, not from the start (#3081)', () => {
+  const { store, t } = setup('back');
+  for (let n = 1; n <= 3; n++) turn(store, t.id, 3, makes(n));
+  const early = historyPage(store, t.id, { limit: 12 }).events[0].id;
+  for (let n = 4; n <= 6; n++) turn(store, t.id, 3, makes(n));
+  const mid = store.addEvent(t.id, 'user_message', { author: 'Cara', text: 'a card pulls the page back to here' }).id;
+  turn(store, t.id, 3, makes(7));
+  turn(store, t.id, 3);
+  turn(store, t.id, 3);
+  const late = historyPage(store, t.id, { limit: 12 }).events[0].id;
+  assert.ok(early < mid && mid < late);
+  // Both this process and the next one start from the earlier point.
+  for (const s of [store, new Store(join(root, 'back.db'))]) {
+    const reads = planReads(s);
+    const back = historyPage(s, t.id, { limit: 12, from: mid });
+    assert.ok(back.events[0].id <= mid);
+    assert.deepEqual(reads, [early - 1]);
+    assert.deepEqual(JSON.parse(JSON.stringify(back.tasks)), replayed(s, t.id, back.events[0].id));
+  }
+});
+
+test('one replay of a long chat leaves points to carry on from along the way, and few of them (#3081)', () => {
+  const { store, t } = setup('rungs');
+  store.db.exec('BEGIN');
+  for (let n = 1; n <= 1500; n++) turn(store, t.id, 3, n % 100 ? [] : makes(n / 100));
+  store.db.exec('COMMIT');
+  const last = historyPage(store, t.id, { limit: 12 }).events[0].id;
+  const again = new Store(join(root, 'rungs.db'));
+  const reads = planReads(again);
+  // shortcut: the points thin out with distance, so a page far back costs more than one near the end.
+  for (const [at, most] of [
+    [0.95, 0.1],
+    [0.75, 0.25],
+    [0.4, 0.4],
+  ]) {
+    reads.length = 0;
+    const back = historyPage(again, t.id, { limit: 12, before: Math.round(last * at) });
+    assert.equal(reads.length, 1);
+    assert.ok(back.events[0].id - reads[0] <= last * most, `a page at ${at} of ${last} read from ${reads[0]}`);
+    assert.deepEqual(JSON.parse(JSON.stringify(back.tasks)), replayed(again, t.id, back.events[0].id));
+  }
+  const saved = again.getSetting<{ older: unknown[] }>(`plan:${t.id}:page`)!;
+  assert.ok(saved.older.length > 3 && saved.older.length < 16, `${saved.older.length} kept`);
+});
+
+test("Mine reads the Overlord's chat only as far back as the page starts, and shows what it did (#3081)", () => {
+  const { store, t: own } = setup('mine');
+  const lord = store.createTicket({ project_id: own.project_id, title: 'lord', permission_mode: 'default', created_by: 'Cara' });
+  const said = (n: number) => store.addEvent(lord.id, 'note', { everyone: true, text: `n${n}` }).id;
+  const old = said(1);
+  for (let n = 0; n < 5; n++) turn(store, lord.id, 3);
+  for (let n = 0; n < 4; n++) turn(store, own.id, 3);
+  const seen = said(2);
+  turn(store, own.id, 3);
+  const parts = [{ id: own.id }, { id: lord.id, mine: true }];
+  const read: number[] = [];
+  const eventsBefore = store.eventsBefore.bind(store);
+  store.eventsBefore = (id, before, limit, mine, from) => {
+    const rows = eventsBefore(id, before, limit, mine, from);
+    if (mine) read.push(...rows.map((r) => r.id));
+    return rows;
+  };
+  const page = mergedPage(store, parts, { limit: 25 });
+  assert.ok(page.more);
+  assert.ok(page.events.some((e) => e.id === seen));
+  assert.deepEqual(read, [seen], 'the old one is before the page: not read');
+  // Paging back comes to it, once.
+  const back = mergedPage(store, parts, { limit: 25, before: page.events[0].id });
+  const rest = mergedPage(store, parts, { limit: 1000, before: back.events[0].id });
+  assert.deepEqual(
+    [...rest.events, ...back.events, ...page.events].filter((e) => e.kind === 'note').map((e) => e.id),
+    [old, seen],
+  );
+  // A page pulled back past its start brings the Overlord's items from there too.
+  assert.deepEqual(
+    mergedPage(store, parts, { limit: 25, from: 1 })
+      .events.filter((e) => e.kind === 'note')
+      .map((e) => e.id),
+    [old, seen],
+  );
 });

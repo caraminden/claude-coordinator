@@ -4,8 +4,8 @@ import type { EventRow } from '../db-rows.ts';
 import { copyRow, scoped } from '../read-scope.ts';
 import type { Store } from '../db.ts';
 
-/** The Overlord's events every person's Mine shows (#920; public/mine.js inMine says the same): items marked for everyone, and its cards' answers and results so they settle there. */
-const MINE_EVENTS = `(json_extract(data, '$.everyone') = 1 OR kind IN ('question_result', 'question_more', 'question_step', 'card_reply', 'plan_result', 'approval_result')
+/** The Overlord's events every person's Mine shows (#920; public/mine.js inMine says the same): items marked for everyone, and its cards' answers and results so they settle there. A 'claude' row is never one, and asking that first leaves its data, most of the chat, unread. */
+const MINE_EVENTS = `kind <> 'claude' AND (json_extract(data, '$.everyone') = 1 OR kind IN ('question_result', 'question_more', 'question_step', 'card_reply', 'plan_result', 'approval_result')
   OR (kind = 'user_message' AND (json_extract(data, '$.answer') IS NOT NULL OR json_extract(data, '$.plan') IS NOT NULL)))`;
 
 export const eventQueries = {
@@ -103,9 +103,9 @@ export const eventQueries = {
     return this.db.prepare(`SELECT * FROM events WHERE ticket_id = ? AND id >= ? AND id < ? ${mine ? `AND ${MINE_EVENTS}` : ''} ORDER BY id`).all(ticketId, from, before) as unknown as EventRow[];
   },
 
-  /** A chat's newest `limit` events before `before`, newest first; `mine` as in eventsBetween. */
-  eventsBefore(this: Store, ticketId: number, before: number, limit: number, mine = false): EventRow[] {
-    return this.db.prepare(`SELECT * FROM events WHERE ticket_id = ? AND id < ? ${mine ? `AND ${MINE_EVENTS}` : ''} ORDER BY id DESC LIMIT ?`).all(ticketId, before, limit) as unknown as EventRow[];
+  /** A chat's newest `limit` events from `from` on and before `before`, newest first; `mine` as in eventsBetween. */
+  eventsBefore(this: Store, ticketId: number, before: number, limit: number, mine = false, from = 0): EventRow[] {
+    return this.db.prepare(`SELECT * FROM events WHERE ticket_id = ? AND id < ? AND id >= ? ${mine ? `AND ${MINE_EVENTS}` : ''} ORDER BY id DESC LIMIT ?`).all(ticketId, before, from, limit) as unknown as EventRow[];
   },
 
   /** What a chat's newest Claude session said as it started, or undefined: newest first and stopped there, never the whole chat. */

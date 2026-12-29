@@ -16,12 +16,16 @@ const PLAN_RULES = createHash('sha256')
 /** A task-list state as saved in settings (planKey, pagePlanKey): it holds every event up to `upTo`. */
 export const packPlan = (p: Progress, upTo: number) => ({ rules: PLAN_RULES, upTo, p: { ...p, pendingCreates: [...p.pendingCreates], finished: undefined } });
 
-export type SavedPlan = { rules?: unknown; upTo: number; p: Omit<Progress, 'pendingCreates' | 'finished'> & { pendingCreates: [unknown, unknown][] } };
+type Packed = Omit<Progress, 'pendingCreates' | 'finished'> & { pendingCreates: [unknown, unknown][] };
+/** `older`: a chat page's earlier points (pagePlanKey), oldest first. */
+export type SavedPlan = { rules?: unknown; upTo: number; p: Packed; older?: { upTo: number; p: Packed }[] };
+
+const unpack = (p: Packed): Progress => ({ ...p, pendingCreates: new Map(p.pendingCreates), finished: null });
 
 /** A saved state back (packPlan), or null when it's missing, malformed or from other task-list rules. */
 export function unpackPlan(saved: SavedPlan | null): { upTo: number; p: Progress } | null {
   const usable = saved?.rules === PLAN_RULES && Number.isInteger(saved.upTo) && Array.isArray(saved.p?.tasks) && Array.isArray(saved.p.pendingCreates);
-  return usable ? { upTo: saved.upTo, p: { ...saved.p, pendingCreates: new Map(saved.p.pendingCreates), finished: null } } : null;
+  return usable ? { upTo: saved.upTo, p: unpack(saved.p) } : null;
 }
 
 /** Event ids per read of replayPlan: a Taskmaster's 50,000 events are never all in memory at once. */
@@ -43,10 +47,41 @@ const MAX_PAGE_EVENTS = 1000;
 // so an entry never goes stale; replaying a long minion's earlier events costs ~10 ms, and opens repeat.
 const plansByStore = new WeakMap<Store, Map<string, PagePlan>>();
 const PLANS_KEPT = 200;
-// Each chat's replay state at the furthest page start read, so a newer page (a growing chat's newest page starts
-// later each open) replays only the events since, not the whole history: 1.3 s for a Taskmaster on live (#609).
-// It's saved too (pagePlanKey), so the first open after a restart resumes as well: 590 ms cold for a Taskmaster (#613).
-const replaysByStore = new WeakMap<Store, Map<number, { before: number; p: Progress }>>();
+// Each chat's replay state at some of the page starts read and along any long replay, oldest first, so a page replays
+// only the events since the point before it, not the whole history: 1.3 s for a Taskmaster on live (#609). One point, the
+// furthest, wasn't enough: a page that started before it (a waiting card, another view) replayed 30,000 events from a
+// cold disk, 8 s and more, at every open (#3081). They're saved too (pagePlanKey), so the first open after a restart
+// resumes as well (#613).
+type Point = { before: number; p: Progress };
+const pointsByStore = new WeakMap<Store, Map<number, Point[]>>();
+/** Events a replay reads between two points it leaves. */
+const POINT_EVENTS = 1000;
+const POINTS_KEPT = 12;
+
+/** Add a point. Past POINTS_KEPT the one that leaves the smallest gap for its age goes, so they thin out with distance. */
+function addPoint(points: Point[], before: number, p: Progress) {
+  const i = points.findLastIndex((x) => x.before <= before);
+  if (points[i]?.before === before) return;
+  points.splice(i + 1, 0, { before, p: structuredClone(p) });
+  if (points.length <= POINTS_KEPT) return;
+  const newest = points.at(-1)!.before;
+  const gap = points.slice(0, -1).map((_, n) => {
+    const under = points[n - 1]?.before ?? 0;
+    return (points[n + 1].before - under) / (newest - under);
+  });
+  points.splice(gap.indexOf(Math.min(...gap)), 1);
+}
+
+function savedPoints(store: Store, ticketId: number): Point[] {
+  const saved = store.getSetting<SavedPlan>(pagePlanKey(ticketId));
+  const newest = unpackPlan(saved);
+  return newest ? [...(saved!.older ?? []).map((o) => ({ before: o.upTo + 1, p: unpack(o.p) })), { before: newest.upTo + 1, p: newest.p }] : [];
+}
+
+function savePoints(store: Store, ticketId: number, points: Point[]) {
+  const [newest, ...older] = points.map((x) => packPlan(x.p, x.before - 1)).reverse();
+  store.setSetting(pagePlanKey(ticketId), { ...newest, older: older.reverse().map(({ upTo, p }) => ({ upTo, p })) });
+}
 
 /**
  * The newest page before `before` (see Store.eventsPage), with the task list as it stood just before
@@ -74,22 +109,22 @@ function planBefore(store: Store, ticketId: number, eventId: number): PagePlan {
   const key = `${ticketId}:${eventId}`;
   let plan = plans.get(key);
   if (!plan) {
-    const replays = replaysByStore.get(store) ?? new Map();
-    replaysByStore.set(store, replays);
-    let at = replays.get(ticketId);
-    if (!at) {
-      const saved = unpackPlan(store.getSetting(pagePlanKey(ticketId)));
-      if (saved) at = { before: saved.upTo + 1, p: saved.p };
-    }
-    const resume = at && at.before <= eventId;
-    const p = resume ? structuredClone(at!.p) : createProgress();
-    for (const row of store.planEvents(ticketId, eventId, resume ? at!.before - 1 : 0)) applyEvent(p, row.kind, JSON.parse(row.data), row.created_at);
-    if (!at || resume) {
-      replays.delete(ticketId); // re-added last, so the oldest-used chat goes first
-      replays.set(ticketId, { before: eventId, p: structuredClone(p) });
-      if (replays.size > PLANS_KEPT) replays.delete(replays.keys().next().value!);
-      if (at?.before !== eventId) store.setSetting(pagePlanKey(ticketId), packPlan(p, eventId - 1));
-    }
+    const chats = pointsByStore.get(store) ?? new Map<number, Point[]>();
+    pointsByStore.set(store, chats);
+    const points = chats.get(ticketId) ?? savedPoints(store, ticketId);
+    chats.delete(ticketId); // re-added last, so the oldest-used chat goes first
+    chats.set(ticketId, points);
+    if (chats.size > PLANS_KEPT) chats.delete(chats.keys().next().value!);
+    const at = points.findLast((x) => x.before <= eventId);
+    const newest = points.at(-1)?.before ?? 0;
+    const p = at ? structuredClone(at.p) : createProgress();
+    const rows = store.planEvents(ticketId, eventId, at ? at.before - 1 : 0);
+    rows.forEach((row, n) => {
+      if (n && n % POINT_EVENTS === 0) addPoint(points, row.id, p);
+      applyEvent(p, row.kind, JSON.parse(row.data), row.created_at);
+    });
+    addPoint(points, eventId, p);
+    if (eventId > newest || rows.length > POINT_EVENTS) savePoints(store, ticketId, points);
     plan = { tasks: p.tasks, plan: planPlace(p) };
     plans.set(key, plan);
     if (plans.size > PLANS_KEPT) plans.delete(plans.keys().next().value!);
@@ -109,13 +144,23 @@ export type Part = { id: number; mine?: boolean };
 export function mergedPage(store: Store, parts: Part[], opts: { before?: number; limit?: number; from?: number } = {}) {
   const before = opts.before ?? Number.MAX_SAFE_INTEGER;
   const limit = Math.min(Math.max(1, opts.limit ?? PAGE_EVENTS), MAX_PAGE_EVENTS);
+  // The viewer's own page starts no later than the merged one, so a filtered session is read only that far back: a run of
+  // hidden work before it, thousands of events off a cold disk (#3081), can't show. `from`: where a part is whole from.
+  let floor = 0;
   const pages = parts.map((p) => {
-    if (!p.mine) return store.eventsPage(p.id, before, limit);
+    if (!p.mine) {
+      const page = store.eventsPage(p.id, before, limit);
+      const from = page.events[0]?.id ?? before;
+      if (page.more) floor = Math.max(floor, from);
+      return { ...page, from };
+    }
     // A filtered session pages by what shows, so a run of hidden work costs no page.
-    const rows = store.eventsBefore(p.id, before, limit + 1, true);
-    return { events: rows.slice(0, limit).reverse(), more: rows.length > limit };
+    const rows = store.eventsBefore(p.id, before, limit + 1, true, floor);
+    const events = rows.slice(0, limit).reverse();
+    const full = rows.length > limit;
+    return { events, more: full || floor > 0, from: full ? events[0].id : floor };
   });
-  const behind = pages.filter((p) => p.more).map((p) => p.events[0].id);
+  const behind = pages.filter((p) => p.more).map((p) => p.from);
   let start = behind.length ? Math.max(...behind) : 0;
   // The newest page reaches back to a card still waiting in any session, as historyPage does.
   const open = opts.before == null ? parts.map((p) => store.openCardEventId(p.id, MAX_PAGE_EVENTS)).filter((id) => id != null) : [];
@@ -123,8 +168,7 @@ export function mergedPage(store: Store, parts: Part[], opts: { before?: number;
   const events = parts
     .flatMap((p, i) => {
       const page = pages[i];
-      const first = page.events[0]?.id ?? before;
-      const reach = page.more && start < first ? store.eventsBetween(p.id, start, first, p.mine) : [];
+      const reach = page.more && start < page.from ? store.eventsBetween(p.id, start, page.from, p.mine) : [];
       return reach.concat(page.events.filter((e) => e.id >= start));
     })
     .sort((a, b) => a.id - b.id);

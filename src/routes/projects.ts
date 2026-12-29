@@ -1036,7 +1036,9 @@ export const projectRoutes: Route[] = [
       const by = `#${ticket.number ?? ticket.id} for ${asker?.name ?? 'nobody'}`;
       const scope = citadel ? 'citadel' : 'scheme';
       const held = { scope, project: project.id, old: original, text, edits: edits as FindReplace[], by } as const;
-      const found = settingsOverlaps(app, project, scope, original, text);
+      const found = await settingsOverlaps(app, project, scope, original, text);
+      // The matcher takes a moment off this thread: an edit saved meanwhile must not be undone by this one.
+      refuseStale(original, citadel ? store.appInstructions().text : store.getProject(project.id)!.instructions, text);
       if (found.length || fromGrunt.length) {
         // Held on a card for the person the turn runs for (Josh, 2026-11-20, "Hold it on a card"): Save anyway, Work it in or Cancel edit.
         const count = found.length + fromGrunt.length;
@@ -1065,7 +1067,7 @@ export const projectRoutes: Route[] = [
       if (caller && body.scope === 'citadel' && caller.project_id !== GLOBAL_OWNER) throw new HttpError(403, `Only people and the ${APP_NAME} scheme's ${AGENT_NAME} edit the ${APP_NAME}-wide instructions`);
       if (typeof body.text !== 'string' || body.text.length > MAX_INSTRUCTIONS * 2) throw new HttpError(400, 'text must be text');
       const before = body.scope === 'citadel' ? app.store.appInstructions().text : project.instructions;
-      const found = settingsOverlaps(app, project, body.scope, before, body.text.replace(/\r\n/g, '\n').trim());
+      const found = await settingsOverlaps(app, project, body.scope, before, body.text.replace(/\r\n/g, '\n').trim());
       return json(res, 200, { found });
     },
   },
@@ -1083,7 +1085,7 @@ export const projectRoutes: Route[] = [
       if (typeof body.text !== 'string' || body.text.length > MAX_INSTRUCTIONS * 2) throw new HttpError(400, 'text must be text');
       const before = body.scope === 'citadel' ? app.store.appInstructions().text : project.instructions;
       const text = body.text.replace(/\r\n/g, '\n').trim();
-      const found = settingsOverlaps(app, project, body.scope, before, text);
+      const found = await settingsOverlaps(app, project, body.scope, before, text);
       // What the verdicts are for, in order, so the page can drop them if its list was different (a save in between).
       const places = found.map((o) => `${o.label}|${o.line}`);
       if (!found.length) return json(res, 200, { verdicts: [], places });

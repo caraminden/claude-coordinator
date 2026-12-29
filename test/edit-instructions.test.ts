@@ -208,3 +208,11 @@ test("a person's own Settings save is checked by the same matcher", async () => 
   assert.match(r.found[0].why, /one home is the Citadel-wide card rule/);
   assert.deepEqual((await api(`/api/projects/${project.id}/instructions/overlaps`, 'POST', { scope: 'scheme', text: 'Hello there, a brand new line about lunch plans.' })).found, []);
 });
+
+test('two edits at once: the second is refused rather than undoing the first', async () => {
+  await api(`/api/projects/${project.id}`, 'PATCH', { instructions: 'Alpha line.\n\nBeta line.' });
+  const done = await Promise.allSettled([edit('scheme', [{ find: 'Alpha line.', replace: 'Zebras juggle seventeen marmalade lanterns beside quiet harbours.' }]), edit('scheme', [{ find: 'Beta line.', replace: 'Walruses embroider crooked thimbles whenever velvet bicycles yawn.' }])]);
+  const saved = store.getProject(project.id)!.instructions;
+  assert.equal(done.filter((d) => d.status === 'fulfilled').length, 1, saved);
+  assert.match(String(done.find((d) => d.status === 'rejected')?.reason), /409/);
+});

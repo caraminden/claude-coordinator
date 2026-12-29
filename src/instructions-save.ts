@@ -7,7 +7,7 @@ import { recheckDecisions } from './decisions-load.ts';
 import { GLOBAL_OWNER } from './properties.ts';
 import { RULE_HOMES } from './rule-homes.ts';
 import { mailParksUnderOldRule } from './rule-parks.ts';
-import { added, homeText, inSettingsHome, overlapsFor, readIn, schemeRules, section, settingsSources, type Overlap } from './rule-overlap.ts';
+import { added, homeText, matchSettingsOff, readIn, schemeRules, section, type Overlap } from './rule-overlap.ts';
 import { HttpError, ownWrites, type App } from './http.ts';
 import type { Project } from './db.ts';
 
@@ -87,7 +87,7 @@ export async function saveInstructions(app: App, ticketId: number, held: Omit<He
  * run of words. The sections of the edited text that the edit touches are left out, so a new
  * bullet isn't flagged against its own neighbours.
  */
-export function settingsOverlaps(app: Pick<App, 'store'>, project: Project, scope: Scope, before: string, text: string): Overlap[] {
+export async function settingsOverlaps(app: Pick<App, 'store'>, project: Project, scope: Scope, before: string, text: string): Promise<Overlap[]> {
   const { store } = app;
   const news = added(before, text);
   if (!news.length) return [];
@@ -95,9 +95,8 @@ export function settingsOverlaps(app: Pick<App, 'store'>, project: Project, scop
   const touched = new Set(news.map((p) => sectionStart(lines, p.line)));
   const rest = lines.map((l, i) => (touched.has(sectionStart(lines, i + 1)) ? '' : l)).join('\n');
   const other = scope === 'citadel' ? (project.instructions ?? '') : store.appInstructions().text;
-  const sources = settingsSources({ root: ROOT, citadelUrl: store.getProject(GLOBAL_OWNER)?.repo_url ?? null, pid: project.id, repo: project.repo_dir, repoUrl: project.repo_url, scope, text: rest, other });
-  // The shared rules, and on a save of a scheme's own text its own (#1211), read fresh each time.
-  return overlapsFor(news, sources, inSettingsHome(scope, text), scope === 'scheme' ? [...RULE_HOMES, ...schemeRules(project.repo_dir)] : RULE_HOMES);
+  const sources = { root: ROOT, citadelUrl: store.getProject(GLOBAL_OWNER)?.repo_url ?? null, pid: project.id, repo: project.repo_dir, repoUrl: project.repo_url, scope, text: rest, other };
+  return matchSettingsOff({ news, sources, text });
 }
 
 /** Sonnet's word on one matcher hit (#1211): whether the new words really repeat it, contradict it, or only share wording. */

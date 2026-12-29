@@ -82,7 +82,7 @@ test('sharing most words without a run of them is not a repeat', () => {
 
 // #1211: another scheme registers its own rules in its repo's .claude/rule-homes.json; every save of its text (Settings,
 // edit_instructions, its Taskmaster's set_project_instructions) runs them through settingsOverlaps.
-test("a scheme's own registered rule is checked on its saves, outside its home section", () => {
+test("a scheme's own registered rule is checked on its saves, outside its home section", async () => {
   const repo = mkdtempSync(join(tmpdir(), 'scheme-rules-'));
   try {
     mkdirSync(join(repo, '.claude'));
@@ -102,19 +102,19 @@ test("a scheme's own registered rule is checked on its saves, outside its home s
     const store = fake<Store>({ appInstructions: () => fake<AppInstructions>({ text: '' }), getProject: () => undefined });
     const check = (text: string, scope: 'scheme' | 'citadel' = 'scheme') => settingsOverlaps({ store }, project, scope, '', text);
 
-    const lunch = check('## Food\n\nOn Fridays we order pizza from Marios and eat at noon sharp in the big room.');
+    const lunch = await check('## Food\n\nOn Fridays we order pizza from Marios and eat at noon sharp in the big room.');
     assert.deepEqual(
       lunch.map((o) => o.label),
       ['Registered rule: Lunch on Fridays'],
     );
     assert.match(lunch[0].why, /one home is the Lunch section/);
     // In its own home section, the same words are the rule itself.
-    assert.deepEqual(check('## Lunch\n\nOn Fridays we order pizza from Marios and eat at noon sharp in the big room.'), []);
+    assert.deepEqual(await check('## Lunch\n\nOn Fridays we order pizza from Marios and eat at noon sharp in the big room.'), []);
     // A scheme's list is read on saves of that scheme's own text only, not of the Citadel-wide text.
-    assert.deepEqual(check('## Food\n\nOn Fridays we order pizza from Marios and eat at noon sharp in the big room.', 'citadel'), []);
+    assert.deepEqual(await check('## Food\n\nOn Fridays we order pizza from Marios and eat at noon sharp in the big room.', 'citadel'), []);
 
     // A repo home: its phrases, and a run of words from the home file itself; the bad entries are skipped, not thrown.
-    const art = check('## Art\n\nDraw it in the dusk palette with a deep plum outline.\n\nRemember every sprite uses the sixteen colour dusk palette, outlined in deep plum, with no pure black.');
+    const art = await check('## Art\n\nDraw it in the dusk palette with a deep plum outline.\n\nRemember every sprite uses the sixteen colour dusk palette, outlined in deep plum, with no pure black.');
     assert.deepEqual(art.map((o) => o.label).sort(), ['Registered rule: The sprite palette', 'Registered rule: The sprite palette', 'Scheme repo: docs/art.md']);
   } finally {
     rmSync(repo, { recursive: true, force: true });

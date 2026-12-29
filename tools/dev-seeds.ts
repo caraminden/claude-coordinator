@@ -443,14 +443,14 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
   },
   'held-instructions': {
     about: "a minion's edit_instructions held on a card (#1162): its new bullet repeats the card rule, so Save anyway, Work it in or Cancel edit; the scheme's Settings page shows the same list before a person's own save",
-    seed(c) {
+    async seed(c) {
       const old = '## Shipping\nShip once the tests you touched are green.';
       c.store.setProjectInstructions(c.project.id, old, c.who);
       const project = c.store.getProject(c.project.id)!;
       const add = 'Ask with a card for a go, A or B, or an offer of work; tuning details are yours to pick.';
       const edits = [{ find: 'are green.', replace: `are green.\n\n## Cards\n${add}` }];
       const text = old.replace(edits[0].find, edits[0].replace);
-      const found = settingsOverlaps({ store: c.store } as never, project, 'scheme', old, text);
+      const found = await settingsOverlaps({ store: c.store } as never, project, 'scheme', old, text);
       const fromGrunt = ['CLAUDE.md, Working rules: already says to ask with a card before a choice'];
       const t = minion(c, 'Card rule in the scheme text', { note: 'edit held on a card' }, 'chore');
       const w = chat(c, t, 10);

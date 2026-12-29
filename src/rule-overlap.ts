@@ -4,6 +4,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { githubHref, norm } from './decisions.ts';
 import { PHRASE_HITS, RULE_HOMES, RUN_WORDS, type RuleHome } from './rule-homes.ts';
 
@@ -168,7 +169,8 @@ export function overlapsFor(news: Para[], sources: Source[], inHome: (rule: Rule
     const pn = norm(p.text);
     for (const { s, q, qn, qr } of others) {
       if (!qn || qn === pn) continue;
-      const run = sharedRun(q.text, pr);
+      // q's runs are made once, above: making them again for every new paragraph held the server 2.7 s (#3082).
+      const run = [...qr].find((r) => pr.has(r));
       if (run) push({ label: s.label, href: s.href && /^https:/.test(s.href) ? `${s.href}?plain=1#L${q.line}` : (s.href ?? null), line: q.line, excerpt: excerpt(q.text), why: `shares "${run}"` });
     }
   }
@@ -298,3 +300,27 @@ export function schemeRules(repo: string | null): RuleHome[] {
 export function repoHomes(root: string, citadel: string | null = null): Map<string, string | null> {
   return new Map(RULE_HOMES.map((r) => [r.id, homeText(r, (f) => readIn(root, f), citadel)]));
 }
+
+export interface OverlapJob {
+  news: Para[];
+  sources: Parameters<typeof settingsSources>[0];
+  /** The whole edited text, to tell which heading a new paragraph sits under. */
+  text: string;
+}
+
+function matchSettings({ news, sources: o, text }: OverlapJob): Overlap[] {
+  // The shared rules, and on a save of a scheme's own text its own (#1211), read fresh each time.
+  return overlapsFor(news, settingsSources(o), inSettingsHome(o.scope, text), o.scope === 'scheme' ? [...RULE_HOMES, ...schemeRules(o.repo)] : RULE_HOMES);
+}
+
+/** matchSettings on a worker thread: it reads the kit and the repo's rule files and compares every paragraph (#3082). */
+export function matchSettingsOff(job: OverlapJob): Promise<Overlap[]> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { settingsOverlaps: job } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`the overlap worker stopped (exit code ${code}) before it finished`)));
+  });
+}
+
+if (!isMainThread && workerData?.settingsOverlaps) parentPort!.postMessage(matchSettings(workerData.settingsOverlaps as OverlapJob));

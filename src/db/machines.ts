@@ -1,4 +1,5 @@
 // Machines (the CI runners and computers people lend to schemes), their load samples and their jobs (#1313: src/db.ts by area).
+import { beginWrite } from '../db-begin.ts';
 import type { Machine, MachineJob, Store } from '../db.ts';
 import { bookRows, machineJobBook } from '../books.ts';
 import { scoped } from '../read-scope.ts';
@@ -90,7 +91,7 @@ export const machineQueries = {
   /** Many samples in one commit (CiLoad's buffer, #791); one whose machine has since been deleted is dropped. */
   addRunnerLoads(this: Store, rows: { machine: number; at: number; data: string }[]) {
     const ins = this.db.prepare('INSERT INTO runner_load (machine_id, at, data) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?)');
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       for (const r of rows) ins.run(r.machine, r.at, r.data, r.machine);
       this.db.exec('COMMIT');
@@ -123,7 +124,7 @@ export const machineQueries = {
   runnerHostRows(this: Store) {
     const rows = (this.db.prepare('SELECT id, name, last_check FROM machines ORDER BY id').all() as { id: number; name: string; last_check: string | null }[]).filter((m) => runnerHost(m.last_check) || this.machineRoles(m.id).some((r) => r.role === 'ci' && r.setup?.runner_host !== undefined));
     if (!rows.length) return;
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       for (const m of rows) {
         if (runnerHost(m.last_check)) this.db.prepare('UPDATE machines SET last_check = NULL WHERE id = ?').run(m.id);
@@ -156,7 +157,7 @@ export const machineQueries = {
     const rows = this.db.prepare('SELECT id, name, created_by, scoped, last_check FROM machines WHERE owner_id IS NULL ORDER BY id').all() as { id: number; name: string; created_by: string; scoped: number; last_check: string | null }[];
     if (!rows.length) return;
     const users = this.listUsers();
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       for (const m of rows) {
         const by = m.created_by.trim().toLowerCase();
@@ -483,7 +484,7 @@ export const machineQueries = {
   writeMachineRoles(this: Store, machineId: number, change: (roles: RoleRow[]) => RoleRow[], listed = false): RoleRow[] {
     // Inside the boot migration's own transaction it joins that one.
     const own = !this.db.isTransaction;
-    if (own) this.db.exec('BEGIN IMMEDIATE');
+    if (own) beginWrite(this.db);
     try {
       const roles = change(this.machineRoles(machineId));
       this.db.prepare('DELETE FROM machine_roles WHERE machine_id = ?').run(machineId);

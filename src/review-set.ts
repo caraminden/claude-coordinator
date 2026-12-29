@@ -3,6 +3,7 @@
 // (kit/skills/critique/references/rubric-format.md): the keys the page switches on are columns, the rest of the
 // rubric (its other frontmatter keys and its sections) is the body. Every save is a version; History restores one.
 // Turns read the enabled entries as rendered rubric files (renderSet), so critics read them the way they read repo files.
+import { beginWrite } from './db-begin.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
@@ -650,7 +651,7 @@ export class ReviewSet {
     };
     onlyCalibratedJudge(row);
     this.handOffsExist(projectId, row);
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       const { lastInsertRowid } = this.db
         .prepare(`INSERT INTO review_entries (project_id, slug, name, kind, extends, body, triggers, context, enabled, trial, model, effort, stage, position, gate, source, gives_label, calibration, panel, on_fail, version, updated_by, updated_at)
@@ -718,7 +719,7 @@ export class ReviewSet {
     onlyCalibratedJudge(next);
     this.handOffsExist(projectId, next);
     const version = was.version + 1;
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       this.db
         .prepare(`UPDATE review_entries SET slug = ?, name = ?, kind = ?, extends = ?, body = ?, triggers = ?, context = ?, enabled = ?, trial = ?, model = ?, effort = ?,
@@ -889,7 +890,7 @@ export class ReviewSet {
     if (!e) throw new ReviewError(`No entry named ${slug} in this scheme's review set`);
     if (typeof v.person !== 'string' || !v.person.trim() || v.person.length > 80) throw new ReviewError('person is who disagreed, 1 to 80 characters');
     if (typeof v.words !== 'string' || !v.words.trim() || v.words.length > 4000) throw new ReviewError("words are the person's own words, quoted, 1 to 4,000 characters");
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       const { lastInsertRowid } = this.db.prepare('INSERT INTO review_verdicts (entry_id, person, words, ticket_id, minion, at) VALUES (?, ?, ?, ?, ?, ?)').run(e.id, v.person.trim(), v.words.trim(), v.ticketId, v.minion, at);
       if (v.ticketId != null) {
@@ -936,7 +937,7 @@ export class ReviewSet {
     const e = this.kit(projectId, 'pre-ship-review');
     if (!e) throw new ReviewError("This scheme's own entry took the slug pre-ship-review, so the kit's reviewer has no lessons here");
     const ins = this.db.prepare('INSERT INTO review_refutes (entry_id, kind, why, ticket_id, minion, at) VALUES (?, ?, ?, ?, ?, ?)');
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       for (const x of rows) ins.run(e.id, x.kind, x.why, r.ticketId, r.minion, at);
       this.db.exec('COMMIT');
@@ -1078,7 +1079,7 @@ export class ReviewSet {
     for (const id of new Set(logs.filter((l) => l.runs.some((r) => r.slug === 'professor')).map((l) => l.project))) {
       if (!this.get(id, 'professor')) this.ensureBuiltIns(id, now);
     }
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       for (const l of logs) {
         const n = per.get(l.project) ?? { logs: 0, runs: 0, verdicts: 0, already: 0, missing: [] };

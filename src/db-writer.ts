@@ -6,10 +6,12 @@
 // them; a stalled disk only makes reads stale for as long as it lasts, never stops them.
 // Most writes that return something stay on the server's thread, after the queue; the ones the server waited on most
 // (ASYNC_WRITES) run on the worker too and resolve with their value (#1877, step 2 of #795).
+// A worker that dies is started again with its queue (#3080): `pending` keeps each write until the worker says it ran.
 import { existsSync, readlinkSync } from 'node:fs';
 import type { StatementSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { Store, WRITER_BUSY_MS } from './db.ts';
+import { eventsHome } from './events-db.ts';
 import { hotReads } from './hot-reads.ts';
 import { writes } from './http.ts';
 import { busySource } from './settled.ts';
@@ -72,7 +74,6 @@ export const WRITES = [
   'recordApkPublish',
   'setSharedPin',
   'writeArtifactData',
-  'deleteClaudeState',
   'setTicketPinned',
   'addGithubSeen',
   'addStepTimes',
@@ -207,6 +208,9 @@ export const VALUE_WRITES = [
   'deliveryTransaction',
 ];
 
+/** The writes whose first statement writes the chat file, not the main one. */
+const CHAT_WRITES = ['insertEvent', 'setEventData'];
+
 /** The longest slice of a wait on the worker: after one that times out, it looks whether the thread is still there. */
 const GONE_CHECK_MS = 100;
 
@@ -239,6 +243,8 @@ const WRITE_SQL = /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|AT
 export const READ_WAIT_MS = 50;
 /** How long a write on the server's thread waits for the queue (it must come after it) before it is refused. */
 const DRAIN_MS = 30_000;
+/** This many deaths in a row with no write done between them, and the worker is given up: writes run on the server's thread. */
+const GIVE_UP_DEATHS = 4;
 /** A write here that waits this long for the queue goes in the health log, named (#1495): the stall stacks stop short of it. */
 export const SLOW_DRAIN_MS = 500;
 /** At most one stale-read row in the health log per this long: a day-long stall stays far under the log's row cap. */
@@ -260,8 +266,10 @@ export type Writer = {
   queued(): number;
   /** Ms the server's thread has spent blocked waiting for the worker, all told: the one way a stalled write holds it. */
   waited(): number;
-  /** Stop the worker: writes run on the store's connection again. */
+  /** Stop the worker for good: writes run on the store's connection again, and those still queued are lost. */
   stop(): Promise<number>;
+  /** The worker as it is now, for tests that kill it: a death is followed by a new one, with the queue. */
+  thread(): Worker;
   /** [0]: the last write run, [1]: the worker's state, [2]: the last write sent, [3]: steps closed, [4]: steps opened,
    * [5]: the worker's thread id. Reader threads wait on it (src/reader.ts). */
   shared: BigInt64Array;
@@ -270,39 +278,54 @@ export type Writer = {
 /**
  * From now on the store's void writes (WRITES) run on a worker with its own connection, in the order they were called,
  * and return a promise of the write instead of nothing. Reads on the store's connection first wait up to READ_WAIT_MS
- * for writes still queued; writes there (VALUE_WRITES, and SQL run directly) wait for all of them. If the worker can't
- * start or stops, writes run on the store's connection again. Null for an in-memory store. `delayMs` holds every
+ * for writes still queued; writes there (VALUE_WRITES, and SQL run directly) wait for all of them. If the worker dies,
+ * another takes its queue; if it can't start, or keeps dying, writes run on the store's connection again. Null for an in-memory store. `delayMs` holds every
  * write that long on the worker, for tests of a stalled disk; `drainMs` is how long a write here waits for the queue,
  * `readWaitMs` how long a read does, `staleNoteMs` how often a stale read is recorded (a test of what a read sees when the disk isn't stalled sets its "it hung" deadline: a loaded box takes over 50 ms now and then, #1656).
  */
 export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, drainMs = DRAIN_MS, readWaitMs = READ_WAIT_MS, staleNoteMs = STALE_NOTE_MS } = {}): Writer | null {
   if (!store.statePath) return null;
   const db = store.db;
-  // [0]: the last write run, [1]: 1 once the worker is ready, -1 once it is gone, [2]: the last write sent,
+  let alive = true; // false once writes run on this thread for good
+  let stopping = false; // stop() was called, or it never started: no other worker takes over
+  let exiting = false;
+  // [0]: the last write run, [1]: 1 once the worker is ready, 0 while one starts, -1 once it is gone, [2]: the last write sent,
   // [3]: the steps whose every write has run (the worker's), [4]: the steps this thread has opened, [5]: the worker's
   // thread id.
   const shared = new BigInt64Array(new SharedArrayBuffer(48));
-  const worker = new Worker(new URL(import.meta.url), { workerData: { writer: { path: store.path, shared, delayMs } } });
-  worker.on('error', (err) => console.error(`DB write worker failed: ${thrown(err).stack ?? err}`));
+  /** One worker thread. `end`: the last write it had run when another took over from it. */
+  type Thread = { worker: Worker; end: number };
+  const start = (): Thread => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { writer: { path: store.path, shared, delayMs } } });
+    const t = { worker, end: 0 };
+    worker.on('error', (err) => console.error(`DB write worker failed: ${thrown(err).stack ?? err}`));
+    worker.on('message', answered);
+    worker.once('exit', (code) => exited(t, code));
+    worker.unref(); // after the listeners: adding one refs the worker again
+    return t;
+  };
   // Its start is a few ms of opening the file; waiting here keeps the boot's own writes in order.
   const until = Date.now() + readyMs;
+  let thread = start();
   while (Atomics.load(shared, 1) === 0n && Date.now() < until) Atomics.wait(shared, 1, 0n, until - Date.now());
   if (Atomics.load(shared, 1) !== 1n) {
     console.error(`DB write worker didn't start within ${readyMs} ms: writes stay on the server's thread.`);
-    void worker.terminate();
+    alive = false;
+    stopping = true;
+    void thread.worker.terminate();
     return null;
   }
 
-  let alive = true;
   let seq = 0;
   let stalled = 0; // a read gave up waiting for this write: later reads don't wait until it has run
   let inline = 0; // inside a write on this thread: writes it makes run with it
+  // Every write sent and not yet answered: what a new worker gets when one dies.
   const pending = new Map<number, { name: string; args: unknown[]; resolve: (value?: unknown) => void; reject: (e: Error) => void }>();
   // Responses waiting for their request's writes (#1244): each until the write numbered `seq` has run.
   const waiters = new Set<{ seq: number; done: () => void }>();
   const applied = () => Number(Atomics.load(shared, 0));
-  // Marked gone before its 'exit' reaches this thread: a write sent to it now would be lost.
-  const gone = () => !alive || Atomics.load(shared, 1) !== 1n;
+  // Stopped for good, before its 'exit' reaches this thread: a write sent to it now would be lost.
+  const gone = () => !alive || (stopping && Atomics.load(shared, 1) === -1n);
   // A step is one run of this thread's code (#1628): each write commits alone, so a reader thread reads only where no
   // step is half written, between one step's last write and the next one's first (src/reader.ts, atWholeStep). Its
   // first write of any kind opens it, before anything commits; the worker closes it after the step's last write.
@@ -314,13 +337,110 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     queueMicrotask(() => {
       stepOpen = false;
       try {
-        worker.postMessage({ step: n });
+        thread.worker.postMessage({ step: n });
       } catch {
         /* gone: readers stop waiting on steps once it is */
       }
     });
   };
   const unlist = busySource(() => (alive && seq > applied() ? [`${seq - applied()} queued DB writes`] : []));
+
+  /** The writes' own functions, for a queue run on this thread. */
+  const here = new Map<string, (args: unknown[]) => unknown>();
+  let replaying = false; // running the queue here: what it runs waits for nothing
+  const landed = () => {
+    for (const w of waiters) if (!alive || applied() >= w.seq) w.done();
+    hot.landed();
+  };
+  function answered({ seq: n, error, value }: { seq: number; error?: string; value?: unknown }) {
+    const p = pending.get(n);
+    pending.delete(n);
+    if (p) FORGETS[p.name]?.(store, p.args as number[]);
+    if (error) p?.reject(new Error(error));
+    else p?.resolve(value);
+    landed();
+  }
+  const runHere = (n: number) => {
+    const p = pending.get(n)!;
+    replaying = true;
+    inline++;
+    try {
+      p.resolve(here.get(p.name)!(p.args));
+    } catch (e) {
+      console.error(`DB write ${p.name} failed: ${thrown(e).stack ?? e}`);
+      p.reject(e as Error);
+    } finally {
+      inline--;
+      replaying = false;
+      pending.delete(n);
+      Atomics.store(shared, 0, BigInt(n));
+    }
+  };
+  let deaths = 0, // in a row, with no write run between them
+    diedAt = -1;
+  /**
+   * The worker died (out of memory, a crash): another takes its queue, in order. The write it died on goes again, and if
+   * that kills the next one too, it runs here. After GIVE_UP_DEATHS, or while the process exits, the whole queue runs here.
+   * shortcut: a worker killed between a write's commit and saying so has it run twice (an insert with an id fails the
+   * second time, a counter counts twice), and one whose arguments were changed since runs as they are now; upgrade when
+   * db-writer-restarted rows show it dying at all often.
+   */
+  const revive = () => {
+    const done = applied();
+    thread.end = done;
+    deaths = done > diedAt ? 1 : deaths + 1;
+    const left = [...pending.keys()].filter((n) => n > done);
+    const giveUp = exiting || deaths >= GIVE_UP_DEATHS;
+    for (const n of giveUp ? left : deaths > 1 ? left.slice(0, 1) : []) runHere(n);
+    diedAt = applied();
+    if (giveUp) return ended(`${left.length} queued writes run on the server's thread`);
+    Atomics.store(shared, 5, 0n);
+    Atomics.store(shared, 1, 0n);
+    thread = start();
+    for (const [n, { name, args }] of pending) if (n > diedAt) thread.worker.postMessage({ seq: n, name, args });
+    // The steps those writes closed; one open now is closed by its own microtask.
+    if (!stepOpen) thread.worker.postMessage({ step: Atomics.load(shared, 4) });
+    const text = `the DB write worker died and was started again with its ${left.length} queued writes`;
+    console.error(`${text}.`);
+    try {
+      void store.addHealthEvent('db-writer-restarted', Date.now(), null, text);
+    } catch {
+      /* the health log is best effort */
+    }
+    queueMicrotask(landed);
+  };
+  /** No worker any more: every write runs on this thread. */
+  const ended = (why: string) => {
+    markGone(shared);
+    alive = false;
+    unlist();
+    hot.clear();
+    landed();
+    console.error(`DB write worker stopped (${why}): writes run on the server's thread again.`);
+    try {
+      store.addHealthEvent('db-writer-stopped', Date.now(), null, why);
+    } catch {
+      /* the health log is best effort */
+    }
+  };
+  function exited(t: Thread, code: number) {
+    if (alive && !stopping && t === thread) revive();
+    // What it ran but never got to answer: terminate() and running out of memory drop its last messages.
+    if (!stopping)
+      for (const [n, p] of pending)
+        if (n <= t.end) {
+          pending.delete(n);
+          if (ASYNC_WRITES.includes(p.name)) p.reject(new Error('saved, but the DB write worker died before it could answer'));
+          else p.resolve();
+        }
+    if (!alive || !stopping) return;
+    const lost = seq - applied();
+    seq = applied();
+    Atomics.store(shared, 2, BigInt(seq));
+    for (const p of pending.values()) p.reject(new Error('the DB write worker stopped'));
+    pending.clear();
+    ended(`exit code ${code}, ${lost} queued writes lost`);
+  }
 
   let waitedMs = 0;
   const waitFor = (target: number, ms: number) => {
@@ -335,7 +455,12 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     const until = Date.now() + ms;
     for (let done = applied(); done < target; done = applied()) {
       const left = until - Date.now();
-      if (left <= 0 || Atomics.load(shared, 1) !== 1n) return false;
+      if (left <= 0) return false;
+      if (Atomics.load(shared, 1) === -1n) {
+        if (stopping) return false;
+        revive(); // here: its 'exit' can't reach this thread while it waits
+        continue;
+      }
       if (Atomics.wait(shared, 0, BigInt(done), Math.min(left, GONE_CHECK_MS)) !== 'timed-out') continue;
       // A worker that ran out of memory wakes nobody, and its 'exit' can't reach this thread while it waits (#2130).
       const tid = Number(Atomics.load(shared, 5));
@@ -350,7 +475,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     staleMore = 0;
   let freshReads = 0; // inside one of src/hot-reads.ts's reads, which lay the queued writes over the file themselves
   const beforeRead = (sql?: string) => {
-    if (freshReads) return;
+    if (freshReads || replaying) return;
     const target = seq,
       behind = target - applied();
     if (!alive || behind <= 0) return;
@@ -403,9 +528,9 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     });
   };
   // A write here after a queue it can't wait out would land before writes made earlier: refuse it instead. If the
-  // worker is gone, the queue is lost anyway and its 'exit' puts writes back on this thread.
+  // worker was stopped, the queue is lost anyway and its 'exit' puts writes back on this thread.
   const beforeWrite = (what: string) => {
-    if (alive && applied() < seq && !drain(drainMs, what) && Atomics.load(shared, 1) === 1n) {
+    if (!replaying && alive && applied() < seq && !drain(drainMs, what) && !gone()) {
       throw new Error(`DB write refused: the write worker is still ${seq - applied()} writes behind after ${drainMs} ms`);
     }
   };
@@ -415,7 +540,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     const at = new Error().stack
       ?.split('\n')
       .slice(3)
-      .find((l) => !l.includes('db-writer.ts'));
+      .find((l) => !l.includes('db-writer.ts') && !l.includes('db-begin.ts'));
     const fn = at && /at (?:async )?([\w$.<>]+) \(/.exec(at)?.[1];
     return `SQL ${sql.trim().replace(/\s+/g, ' ').slice(0, 60)}${fn ? ` (in ${fn})` : ''}`;
   };
@@ -480,6 +605,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     const { obj, method } = owner(store, name);
     const f = obj[method];
     if (typeof f !== 'function') throw new Error(`db-writer: no ${name} to send to the write worker`);
+    here.set(name, (args) => f.apply(obj, args));
     obj[method] = function (this: unknown, ...args: unknown[]) {
       openStep();
       if (gone() || inline || db.isTransaction) return f.apply(this, args);
@@ -496,7 +622,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   const send = (name: string, args: unknown[]) => {
     const n = seq + 1;
     try {
-      worker.postMessage({ seq: n, name, args });
+      thread.worker.postMessage({ seq: n, name, args });
     } catch (e) {
       console.error(`DB write ${name} can't go to the write worker (${thrown(e).message ?? e}): run on the server's thread.`);
       return null;
@@ -511,6 +637,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     const { obj, method } = owner(store, name);
     const f = obj[method];
     if (typeof f !== 'function') throw new Error(`db-writer: no ${name} to send to the write worker`);
+    here.set(name, (args) => f.apply(obj, args));
     obj[method] = function (this: unknown, ...args: unknown[]) {
       openStep();
       // Inside a transaction or another write on this thread it runs with that, or the worker would wait on our lock.
@@ -533,46 +660,18 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     };
   }
 
-  worker.on('message', ({ seq: n, error, value }: { seq: number; error?: string; value?: unknown }) => {
-    const p = pending.get(n);
-    pending.delete(n);
-    if (p) FORGETS[p.name]?.(store, p.args as number[]);
-    if (error) p?.reject(new Error(error));
-    else p?.resolve(value);
-    for (const w of waiters) if (applied() >= w.seq) w.done();
-    hot.landed();
-  });
-  worker.once('exit', (code) => {
-    // Here too: terminate() and running out of memory kill the worker without running its own 'exit' handler (#2130).
-    markGone(shared);
-    alive = false;
-    unlist();
-    hot.clear();
-    const lost = seq - applied();
-    seq = applied();
-    Atomics.store(shared, 2, BigInt(seq));
-    for (const p of pending.values()) p.reject(new Error('the DB write worker stopped'));
-    pending.clear();
-    for (const w of waiters) w.done();
-    console.error(`DB write worker stopped (exit code ${code})${lost ? `, ${lost} queued writes lost` : ''}: writes run on the server's thread again.`);
-    try {
-      store.addHealthEvent('db-writer-stopped', Date.now(), null, `exit code ${code}, ${lost} queued writes lost`);
-    } catch {
-      /* the health log is best effort */
-    }
-  });
-
   // However the server stops, what it queued is written first (the worker runs until the process is gone), and
   // writes made later at exit (the runner-load samples, #791) run here.
   process.on('exit', () => {
+    exiting = true;
     if (alive && !drain(10_000, 'the exit')) console.error(`DB write worker: ${seq - applied()} queued writes not written by exit.`);
     alive = false;
   });
   // Code that is already async waits for the queue here, off the event loop, before a write on this thread (#1877).
   store.allWritten = () => writes.landed?.(true) ?? null;
-  worker.unref(); // after the listeners: adding one refs the worker again
   console.log(`DB writes run on a worker thread (started in ${readyMs - (until - Date.now())} ms).`);
-  return { drain, queued: () => seq - applied(), waited: () => waitedMs, stop: () => worker.terminate(), shared };
+  const stop = () => ((stopping = true), thread.worker.terminate());
+  return { drain, queued: () => seq - applied(), waited: () => waitedMs, stop, thread: () => thread.worker, shared };
 }
 
 if (!isMainThread && workerData?.writer) {
@@ -587,9 +686,13 @@ if (!isMainThread && workerData?.writer) {
   // How long the write waited for another connection's write lock: a try with no busy wait first, so a free lock costs
   // two statements, and only a held one (SQLITE_BUSY) is waited out and timed. Lock first, then the write: what is left of a
   // slow write is time inside it, the disk. shortcut: a connection that takes the lock between the two is counted as writing.
-  const lockWait = () => {
+  // Only the lock of the file it writes first: BEGIN IMMEDIATE took all three, so a blob being saved to state.db held every
+  // write (#3080). A delete that matches nothing takes the lock.
+  const chatFile = eventsHome(store.db) ?? 'main';
+  const lockWait = (name: string) => {
+    const take = `BEGIN; DELETE FROM ${CHAT_WRITES.includes(name) ? `${chatFile}.events` : 'main.settings'} WHERE 0; ROLLBACK;`;
     try {
-      store.db.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE; ROLLBACK;');
+      store.db.exec(`PRAGMA busy_timeout = 0; ${take}`);
       return 0;
     } catch {
       if (store.db.isTransaction) store.db.exec('ROLLBACK');
@@ -598,7 +701,7 @@ if (!isMainThread && workerData?.writer) {
     }
     const t0 = performance.now();
     try {
-      store.db.exec('BEGIN IMMEDIATE; ROLLBACK;');
+      store.db.exec(take);
     } catch {
       if (store.db.isTransaction) store.db.exec('ROLLBACK');
     }
@@ -608,7 +711,7 @@ if (!isMainThread && workerData?.writer) {
     // Every write of the step was sent before this, so all of them have run.
     if (step) return (Atomics.store(shared, 3, step), Atomics.notify(shared, 3));
     const t0 = performance.now();
-    const locked = lockWait();
+    const locked = lockWait(name);
     if (pause) Atomics.wait(pause, 0, 0, delayMs);
     let error: string | undefined;
     let value: unknown;
@@ -626,21 +729,24 @@ if (!isMainThread && workerData?.writer) {
       }
     }
     const took = Math.round(performance.now() - t0);
-    Atomics.store(shared, 0, BigInt(seq));
-    Atomics.notify(shared, 0);
-    try {
-      parentPort!.postMessage({ seq, error, value });
-    } catch (e) {
-      parentPort!.postMessage({ seq, error: `its value can't go back to the server's thread: ${thrown(e).message ?? e}` });
-    }
+    // Before it says the write ran: the server's thread, done waiting, would run into this one's lock.
     if (took >= SLOW_DRAIN_MS) {
-      const text = `${name} took ${took} ms on the write worker: ${locked ? `${locked} ms waiting for another connection's write lock (SQLITE_BUSY)` : 'the write lock was free'}; ${took - locked} ms writing`;
+      // Which setting, and how big: most slow rows were setSetting, and none said of what (#3080).
+      const what = name === 'setSetting' ? `${name} ${args[0]} (${JSON.stringify(args[1])?.length ?? 0} characters)` : name;
+      const text = `${what} took ${took} ms on the write worker: ${locked ? `${locked} ms waiting for another connection's write lock (SQLITE_BUSY)` : 'the write lock was free'}; ${took - locked} ms writing`;
       console.error(`DB write: ${text}.`);
       try {
         store.addHealthEvent('db-write-slow', Date.now(), null, text);
       } catch {
         /* the health log is best effort */
       }
+    }
+    Atomics.store(shared, 0, BigInt(seq));
+    Atomics.notify(shared, 0);
+    try {
+      parentPort!.postMessage({ seq, error, value });
+    } catch (e) {
+      parentPort!.postMessage({ seq, error: `its value can't go back to the server's thread: ${thrown(e).message ?? e}` });
     }
   };
   // One at a time, in the order sent: the chain keeps an awaited value write's successor from starting before it ends.

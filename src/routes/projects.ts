@@ -39,7 +39,7 @@ import { tellWaiting } from '../schedule-cards.ts';
 import { askerName, scheduleFields, scheduleTemplate, scheduleView } from './schedule-api.ts';
 import { turnEnv, turnPins } from '../turn-launch.ts';
 import { byteSize } from '../prompts.ts';
-import { claudeConfigDir } from '../sessions.ts';
+import { claudeConfigDir, dropStored } from '../sessions.ts';
 import { deleteNote, indexNote, inFolder, memoryFolders, noteFile, readFolder, saveNote } from '../memory-files.ts';
 import { thrown } from '../thrown.ts';
 import { loadDecisions, memoryLogins, recheckDecisions } from '../decisions-load.ts';
@@ -1141,7 +1141,7 @@ export const projectRoutes: Route[] = [
         try {
           if (req.method === 'DELETE') {
             // The saved copy goes too, or the next turn's restore puts the note back (sessions.ts writeBack).
-            await inFolder(folder.dir, () => (deleteNote(folder.dir, file), app.store.deleteClaudeState(join(folder.rel, file))));
+            await inFolder(folder.dir, () => (deleteNote(folder.dir, file), dropStored(app.store, join(folder.rel, file))));
           } else if (body.index === true) await indexNote(folder.dir, file);
           else {
             if (typeof body.text !== 'string' || body.text.length > 200_000) throw new HttpError(400, 'text must be text under 200 KB');

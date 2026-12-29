@@ -154,8 +154,8 @@ test("a scheme's first open answers with its Taskmaster's folder, though the wri
   assert.equal(made.cwd, join(dataDir, 'projects', String(p.id), 'coordinator'));
 });
 
-// A worker can die with no 'exit' code of its own run (out of memory ends it as terminate() does).
-test('a worker that dies with a queue: every queued write is told, and the server reads and writes the file as it is', async (t) => {
+// stop() is for good. It ends the worker with no 'exit' code of its own run, as running out of memory does.
+test('a worker stopped for good with a queue: every queued write is told, and the server reads and writes the file as it is', async (t) => {
   const logged = t.mock.method(console, 'error', () => {});
   const { store, w } = open({ delayMs: HELD }, (s) => s.setSetting('race-k', 'before'));
   const queued = ['a', 'b', 'c'].map((v) => outcome(store.setSetting('race-k', v)));
@@ -181,7 +181,52 @@ test('a worker that dies with a queue: every queued write is told, and the serve
   assert.deepEqual(top, [{ detail: 'exit code 1, 4 queued writes lost', n: 1 }], 'and the health page says how many');
 });
 
-test('chat lines queued when the worker dies are lost whole, and the next line takes an id nobody has', async () => {
+// #3080: a dead worker's queue was lost, and every write ran on the server's thread until the next restart.
+test('a worker that dies is started again with its queue: every write lands, in order, and its value comes back', async () => {
+  const { store, w } = open({ delayMs: 100 });
+  const t = minion(store);
+  const e = store.addEvent(t.id, 'note', { text: 'a line' });
+  const queued = [1, 2, 3].map((v) => outcome(store.setSetting('race-k', v)));
+  const turn = store.recordTurn(t.id, { session_id: 's', ended_at: Date.now(), session_cost_usd: 2 });
+  const died = w.thread();
+  const dead = died.terminate();
+  const late = outcome(store.setSetting('race-late', 'after the death'));
+  await dead;
+  assert.deepEqual(await Promise.all([...queued, late]), Array(4).fill('written'));
+  assert.equal((await turn).cost_usd, 2);
+  assert.deepEqual(onDisk(store.path), { 'race-k': 3, 'race-late': 'after the death' });
+  assert.equal(store.getEvent(e.id)?.id, e.id);
+  assert.notEqual(w.thread(), died);
+  assert.ok(store.setSetting('race-k', 4) instanceof Promise, 'sent to the new worker, not run here');
+  await until('the steps close, so reader threads answer again', () => !w.queued() && w.shared[1] === 1n && w.shared[3] >= w.shared[4]);
+  assert.equal(store.healthEventsSince(['db-writer-restarted'], 0).length, 1);
+  assert.equal(store.healthEventsSince(['db-writer-stopped'], 0).length, 0);
+});
+
+test("a write on the server's thread waiting on a worker that dies goes on once the new one has run the queue", () => {
+  const { store, w } = open({ delayMs: 50 });
+  store.setSetting('race-k', 'queued');
+  void w.thread().terminate();
+  // This thread hears no 'exit' while it waits: the new worker is started from inside the wait.
+  assert.equal(store.createProject('after the death', null).name, 'after the death');
+  assert.deepEqual(onDisk(store.path), { 'race-k': 'queued' });
+});
+
+test("a worker that keeps dying on the same queue: the queue runs on the server's thread, in order, and nothing is lost", async () => {
+  const { store, w } = open({ delayMs: HELD });
+  const queued = ['a', 'b', 'c', 'd', 'e'].map((v) => outcome(store.setSetting('race-k', v)));
+  for (let deaths = 0; deaths < 4; deaths++) {
+    const died = w.thread();
+    await died.terminate();
+    if (deaths < 3) await until('another worker', () => w.thread() !== died);
+  }
+  assert.deepEqual(await Promise.all(queued), Array(5).fill('written'));
+  assert.deepEqual(onDisk(store.path), { 'race-k': 'e' });
+  assert.equal(store.setSetting('race-k', 'here'), undefined, 'given up: writes run here');
+  assert.equal(store.healthEventsSince(['db-writer-stopped'], 0).length, 1);
+});
+
+test('chat lines queued when the worker is stopped for good are lost whole, and the next line takes an id nobody has', async () => {
   const { store, w } = open({ delayMs: HELD });
   const t = minion(store);
   const a = store.addEvent(t.id, 'note', { text: 'a' });
@@ -240,7 +285,7 @@ test('once the worker is gone no new request joins a snapshot a read from before
 });
 
 // #2130: terminate() and running out of memory wake nobody, and the server's 'exit' handler can't run while it waits.
-test('a write waiting on a worker that dies stops waiting and writes in place', () => {
+test('a write waiting on a worker stopped for good stops waiting and writes in place', () => {
   const { store, w } = open({ delayMs: HELD });
   const m = minion(store); // its writes are held on the worker
   store.addHealthEvent('db-write-slow', Date.now(), null, 'queued');

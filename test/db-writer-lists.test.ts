@@ -39,6 +39,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'schedules.fillTriggers',
     ].map((m) => [m, 'boot']),
   ),
+  deleteClaudeState: "an in-memory store's: the server's go through dropStored (src/sessions.ts), on a thread of their own (#3080)",
   shipByItself: "once in a database's life, ten minutes after the boot that brings it (ShipHolds.switchOver)",
   // Helpers that run inside a listed write, with it.
   // The usage ledger batches counts in memory and sends them as usage.addCounts on a timer (#1306, #1877).

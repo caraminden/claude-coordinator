@@ -1104,7 +1104,7 @@ export class MachineRelay {
     // Its owner's jobs block (#857), or none, and the jobs it holds, which the queue reconciles. An agent lists them even
     // with no block (a typo in its config still leaves them running there); with no list at all nothing is taken as lost (MA1).
     const offer = cleanOffer(body.jobs);
-    this.store.updateMachine(machine.id, { jobs: offer ? JSON.stringify(offer) : null });
+    if ((offer ? JSON.stringify(offer) : null) !== machine.jobs) this.store.updateMachine(machine.id, { jobs: offer ? JSON.stringify(offer) : null });
     const known = cleanKnown(body.known_jobs);
     // Only the builds it holds (H2), when its GPU jobs folder can't be read yet: only build jobs are reconciled.
     const builds = known ? null : cleanKnown(body.known_builds);

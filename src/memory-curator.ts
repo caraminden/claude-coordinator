@@ -461,6 +461,8 @@ export class MemoryProposals {
 
   /** Drop old notes kept past KEEP_MS. Returns how many proposals lost theirs. */
   prune(now = Date.now()): number {
+    // The curator's page asks on every view: a write that changes nothing would still wait for the write queue (#3080).
+    if (!this.db.prepare('SELECT 1 FROM memory_proposals WHERE backup IS NOT NULL AND decided_at < ? LIMIT 1').get(now - KEEP_MS)) return 0;
     return Number(this.db.prepare('UPDATE memory_proposals SET backup = NULL WHERE backup IS NOT NULL AND decided_at < ?').run(now - KEEP_MS).changes);
   }
 }

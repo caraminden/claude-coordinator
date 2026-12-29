@@ -1,4 +1,5 @@
 // People: users, scheme members, repo collaborators, and which schemes a person can see (#1313: src/db.ts by area).
+import { beginWrite } from '../db-begin.ts';
 import type { PersonNote, RepoCollaborator, User } from '../db-rows.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { copyRow, scoped } from '../read-scope.ts';
@@ -72,7 +73,7 @@ export const peopleQueries = {
    * for that one?", then "Change just this one"). Once (schema 154), and only while Josh owns it, so a later owner stays.
    */
   fuckSpamTextsToCara(this: Store) {
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       const swapped = this.db
         .prepare(`UPDATE projects SET owner_id = (SELECT id FROM users WHERE login = 'cara')

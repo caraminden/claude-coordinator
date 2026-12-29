@@ -12,6 +12,7 @@ import { applyChanges, BY_ITSELF, checkChanges, curatorTarget, countLine, INDEX_
 import { HttpError, json, readJson, type App, type Route } from '../http.ts';
 import type { Project } from '../db.ts';
 import { deliverAnswer, postPlan } from './tickets.ts';
+import { dropStored } from '../sessions.ts';
 
 const folderOf = (app: App, project: Project, id: string) => memoryFolders(project.repo_dir, memoryLogins(app)).find((f) => f.id === id) ?? null;
 
@@ -57,7 +58,7 @@ export function decideTidy(app: App, project: Project, p: Proposal, apply: numbe
   if (folder && apply.length && saving(folder.dir)) throw new HttpError(409, NOTE_SAVING);
   // The old notes are stored before the first write: a kill between the writes and decide() still leaves Put back its copy (2ME7).
   if (folder && apply.length) app.store.memoryProposals.keepFirst(p.id, mergeBackup(folder.dir, p.changes, saveFirst(folder.dir, p.changes, new Set(apply)), p.backup));
-  const done = folder ? applyChanges(folder.dir, p.changes, new Set(apply), (file) => app.store.deleteClaudeState(join(folder.rel, file))) : { changes: p.changes.map((c) => ({ ...c, outcome: c.action === 'flag' ? 'noted' : 'turned down' })), backup: [] };
+  const done = folder ? applyChanges(folder.dir, p.changes, new Set(apply), (file) => dropStored(app.store, join(folder.rel, file))) : { changes: p.changes.map((c) => ({ ...c, outcome: c.action === 'flag' ? 'noted' : 'turned down' })), backup: [] };
   const { changes } = done;
   const backup = folder ? mergeBackup(folder.dir, changes, done.backup, p.backup) : done.backup;
   const status = apply.length ? ('applied' as const) : ('dismissed' as const);
@@ -79,7 +80,7 @@ function applyByItself(app: App, p: Pick<Proposal, 'project_id' | 'ticket_id' | 
   const apply = new Set(p.changes.filter((c) => !edited.has(c.file)).map((c) => c.id));
   const id = memoryProposals.begin(p, saveFirst(folder.dir, p.changes, apply));
   const run = (cs: Change[]) => {
-    const r = applyChanges(folder.dir, cs, apply, (file) => app.store.deleteClaudeState(join(folder.rel, file)));
+    const r = applyChanges(folder.dir, cs, apply, (file) => dropStored(app.store, join(folder.rel, file)));
     return { backup: r.backup, changes: r.changes.map((c) => (c.outcome === 'turned down' ? { ...c, outcome: 'changed since' } : c)) };
   };
   const isText = (c: Change) => c.action === 'edit' || c.action === 'add';
@@ -251,7 +252,7 @@ export const memoryCuratorRoutes: Route[] = [
       if (!folder) throw new HttpError(409, 'The memory folder this tidy was for is gone');
       if (saving(folder.dir)) throw new HttpError(409, NOTE_SAVING);
       const lineOnly = new Set(p.changes.filter((c) => c.action === 'index').map((c) => c.file));
-      const { restored, failed } = restoreSaved(folder.dir, p.backup, (file) => app.store.deleteClaudeState(join(folder.rel, file)), lineOnly);
+      const { restored, failed } = restoreSaved(folder.dir, p.backup, (file) => dropStored(app.store, join(folder.rel, file)), lineOnly);
       // Its copy stays until every note is back: putting one back twice writes the same text, so a retry is safe.
       if (failed.length) throw new HttpError(409, `Put back ${restored} of ${p.backup.length}; not ${failed.join(', ')}. Fix that and press Put back again.`);
       app.store.memoryProposals.restored(p.id, session.name);

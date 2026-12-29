@@ -79,7 +79,7 @@ export function mergeMemory(oldDir: string, memoryDir: string): number {
 export function mergeTaskmasterMemory(store: Store, ticket: Ticket, oldDir: string, memoryDir: string) {
   mergeMemory(oldDir, memoryDir);
   const old = join('projects', projectSlug(ticket.cwd), 'memory');
-  for (const row of store.listClaudeState(ticket.project_id, ticket.id)) if (under(old, row.path)) store.deleteClaudeState(row.path);
+  for (const row of store.listClaudeState(ticket.project_id, ticket.id)) if (under(old, row.path)) dropStored(store, row.path);
 }
 
 interface Scope {
@@ -294,8 +294,9 @@ export async function saveSession(store: Store, ticket: Ticket, project: Project
       const inRoots = roots.some((r) => under(r, row.path));
       // A row this turn's config dir held at its start that is outside the current roots (an earlier session id) or whose file was deleted since: drop it.
       if (unread.some((r) => under(r, row.path))) continue;
-      if (prunable.has(row.path) && (!inRoots || !seen.has(row.path))) store.deleteClaudeState(row.path);
+      if (prunable.has(row.path) && (!inRoots || !seen.has(row.path))) dropStored(store, row.path);
     }
+    await dropJobs.get(store);
   }
 }
 
@@ -308,9 +309,37 @@ interface Put {
 /** Store each file, on a worker thread (sessionWorker): writing a 60 MB row held the event loop for seconds (#612). */
 async function putFiles(store: Store, puts: Put[]) {
   if (!puts.length) return;
+  await dropJobs.get(store); // a delete sent earlier lands first, or it would take the same file saved again
   if (store.statePath) return void (await sessionWorker(store.statePath, { kind: 'put', puts }));
   // An in-memory store (tests) has no file a second connection could open.
   for (const { row, file } of puts) store.putClaudeState({ ...row, data: await gz(await readFile(file)) });
+}
+
+const dropJobs = new WeakMap<Store, Promise<void>>();
+/**
+ * Delete a stored file, on a worker thread: state.db is locked for as long as another session's blob takes to save, and on
+ * the write worker the delete held up every write behind it (#3080). Reads leave the row out at once.
+ */
+export function dropStored(store: Store, path: string) {
+  if (!store.statePath) return store.deleteClaudeState(path);
+  const row = store.getClaudeState(path);
+  if (!row) return;
+  store.stateDrops.set(path, row.mtime);
+  if (!dropJobs.has(store)) dropJobs.set(store, runDrops(store, store.statePath));
+}
+
+async function runDrops(store: Store, statePath: string) {
+  await null; // a loop that deletes many sends them as one job
+  while (store.stateDrops.size) {
+    const rows = [...store.stateDrops].map(([path, mtime]) => ({ path, mtime }));
+    try {
+      await sessionWorker(statePath, { kind: 'drop', rows });
+    } catch (err) {
+      console.error(`Could not delete ${rows.length} stored session files, left for the next save to delete: ${(err as Error).message}`);
+    }
+    for (const r of rows) if (store.stateDrops.get(r.path) === r.mtime) store.stateDrops.delete(r.path);
+  }
+  dropJobs.delete(store);
 }
 
 /** A stored file to write back, and the config dir it goes in. */
@@ -437,12 +466,12 @@ export async function restoreAhead(store: Store, ticket: Ticket, project: Projec
   return sessionWorker(store.statePath, { kind: 'restore', files }) as Promise<number>;
 }
 
-type Job = { kind: 'restore'; files: Stale[] } | { kind: 'put'; puts: Put[] };
+type Job = { kind: 'restore'; files: Stale[] } | { kind: 'put'; puts: Put[] } | { kind: 'drop'; rows: { path: string; mtime: number }[] };
 
 /** Run a job on a worker thread of its own, with its own connection to state.db. */
 function sessionWorker(statePath: string, job: Job): Promise<unknown> {
   return track(
-    job.kind === 'put' ? 'session save threads' : 'session restore threads',
+    job.kind === 'restore' ? 'session restore threads' : 'session save threads',
     new Promise((resolve, reject) => {
       const worker = new Worker(new URL(import.meta.url), { workerData: { sessionJob: { statePath, job } } });
       worker.once('message', resolve);
@@ -458,7 +487,10 @@ if (!isMainThread && workerData?.sessionJob) {
   const state = new StateDb(statePath);
   try {
     if (job.kind === 'restore') parentPort!.postMessage(writeBack((path) => state.getData(path), job.files));
-    else {
+    else if (job.kind === 'drop') {
+      state.drop(job.rows);
+      parentPort!.postMessage(job.rows.length);
+    } else {
       for (const { row, file } of job.puts) state.put({ ...row, data: gzipSync(readFileSync(file)) });
       parentPort!.postMessage(job.puts.length);
     }

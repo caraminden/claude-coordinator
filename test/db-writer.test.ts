@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { ASYNC_WRITES, READ_WAIT_MS, SLOW_DRAIN_MS, VALUE_WRITES, WRITES, writeOffThread, type Writer } from '../src/db-writer.ts';
 import { Store } from '../src/db.ts';
 import { json, ownWrites, writes } from '../src/http.ts';
+import { dropStored } from '../src/sessions.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
 import { atWholeStep, wholeSteps } from '../src/reader.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -253,7 +254,7 @@ test('the write worker names each slow write: its method, the wait for the write
   assert.ok(w.drain(5000));
   await until('the slow-write row lands', () => store.healthEventsSince(['db-write-slow'], 0).length > 0);
   const [row] = store.healthEventsSince(['db-write-slow'], 0);
-  assert.match(row.detail, /^setSetting took (\d+) ms on the write worker: the write lock was free; (\d+) ms writing$/);
+  assert.match(row.detail, /^setSetting k \(\d+ characters\) took (\d+) ms on the write worker: the write lock was free; (\d+) ms writing$/);
   assert.ok(Number(/(\d+) ms writing/.exec(row.detail)![1]) >= SLOW_DRAIN_MS, 'the stalled "disk" counts as time writing');
 });
 
@@ -268,10 +269,63 @@ test("a slow write that waited for another connection's write lock says so (SQLI
   other.close();
   await until('the slow-write row lands', () => store.healthEventsSince(['db-write-slow'], 0).length > 0);
   const [row] = store.healthEventsSince(['db-write-slow'], 0);
-  const m = /^setSetting took \d+ ms on the write worker: (\d+) ms waiting for another connection's write lock \(SQLITE_BUSY\); (\d+) ms writing$/.exec(row.detail);
+  const m = /^setSetting k \(\d+ characters\) took \d+ ms on the write worker: (\d+) ms waiting for another connection's write lock \(SQLITE_BUSY\); (\d+) ms writing$/.exec(row.detail);
   assert.ok(m, row.detail);
   assert.ok(Number(m[1]) >= SLOW_DRAIN_MS, `the lock wait is named: ${row.detail}`);
   assert.ok(Number(m[2]) < SLOW_DRAIN_MS, `and kept apart from the time writing: ${row.detail}`);
+});
+
+// #3080: BEGIN IMMEDIATE takes the write lock of every attached file, so a session blob being saved to state.db held
+// every write to the other two, on the worker and on the server's thread.
+test("a connection holding state.db's write lock holds up no write to the other two files, nor the server's thread (#3080)", async () => {
+  const { store, w } = open();
+  const t = ticket(store);
+  const gone = store.createTicket({ project_id: t.project_id, title: 'half made', permission_mode: 'default', created_by: 'cara' });
+  assert.ok(w.drain());
+  const other = new DatabaseSync(store.statePath!);
+  other.exec('BEGIN IMMEDIATE');
+  try {
+    store.setSetting('k', 'main file');
+    const e = store.addEvent(t.id, 'note', { text: 'chat file' });
+    store.deleteTicket(gone.id); // no session rows: nothing of state.db to delete
+    await until('the worker writes to the main and chat files while state.db is held', () => !w.queued());
+    assert.equal(store.getEvent(e.id)?.id, e.id);
+    assert.equal(store.getTicket(gone.id), undefined);
+    // On the server's thread: a transaction of the main file.
+    assert.equal(
+      store.deliveryTransaction(() => store.getSetting('k')),
+      'main file',
+    );
+    assert.ok(other.isTransaction, 'all while the lock was held');
+  } finally {
+    other.close();
+  }
+});
+
+test("deleting stored session files waits for state.db off every other write's way; reads leave them out at once (#3080)", async () => {
+  const { store, w } = open();
+  const t = ticket(store);
+  const other = new DatabaseSync(store.statePath!);
+  const put = other.prepare('INSERT INTO claude_state (path, project_id, ticket_id, size, mtime, data) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime');
+  for (const p of ['a', 'b', 'kept']) put.run(p, t.project_id, t.id, 1, new Uint8Array(1));
+  const left = () => (other.prepare('SELECT path FROM claude_state ORDER BY path').all() as { path: string }[]).map((r) => r.path);
+  other.exec('BEGIN IMMEDIATE');
+  dropStored(store, 'a');
+  dropStored(store, 'b');
+  assert.deepEqual(
+    store.listClaudeState(t.project_id, t.id).map((r) => r.path),
+    ['kept'],
+  );
+  assert.equal(store.getClaudeState('a'), undefined);
+  store.setSetting('k', 'after the deletes');
+  await until('a write sent after them lands', () => !w.queued());
+  put.run('b', t.project_id, t.id, 2, new Uint8Array(1)); // saved again before its delete ran: the new copy stays
+  assert.deepEqual(left(), ['a', 'b', 'kept'], 'the deletes still wait for the lock');
+  other.exec('COMMIT');
+  await until('the deletes land', () => !store.stateDrops.size);
+  assert.deepEqual(left(), ['b', 'kept']);
+  assert.equal(store.getClaudeState('b')?.mtime, 2);
+  other.close();
 });
 
 // #1877, #795's step 2: recordTurn, markSeen and syncArtifacts waited on the server's thread for the whole queue (15.4 s

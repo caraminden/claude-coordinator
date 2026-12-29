@@ -1,5 +1,6 @@
 // Scheduled minions: a saved brief that starts on a cron schedule. The schedule lives in the app
 // (this table plus a timer in the server), since minions can't install systemd timers.
+import { beginWrite } from './db-begin.ts';
 import type { HeldStarts } from './held-starts.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -651,7 +652,7 @@ export class Schedules {
     const rows = this.db.prepare('SELECT id, template, model, effort FROM schedules WHERE template IS NOT NULL ORDER BY id').all() as { id: number; template: string; model: string | null; effort: string | null }[];
     const was = rows.filter((s) => COPIED_PAIRS[s.template]?.includes(`${s.model}/${s.effort}`)).map(({ id, model, effort }) => ({ id, model, effort }));
     if (!was.length) return;
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       this.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schedule_models_before_2821', ?)").run(JSON.stringify(was));
       const clear = this.db.prepare('UPDATE schedules SET model = NULL, effort = NULL WHERE id = ?');
@@ -682,7 +683,7 @@ export class Schedules {
     const where = `FROM ticket_pins WHERE EXISTS (SELECT 1 FROM tickets t JOIN projects pr ON pr.id = t.project_id JOIN users u ON u.id = pr.owner_id
       WHERE t.id = ticket_pins.ticket_id AND u.name = ticket_pins.name AND t.created_by = 'Citadel' AND ticket_pins.pinned_at BETWEEN t.created_at AND t.created_at + 60000
       AND ${madeByRun('t.id')})`;
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       const was = this.db.prepare(`SELECT * ${where}`).all();
       if (was.length) {
@@ -727,7 +728,7 @@ export class Schedules {
       if ('ticketId' in outcome && outcome.triggered) next = nextRun(s.cron, next!);
     } catch {}
     // One commit: a crash between the history row and the schedule would leave the slot owed, and a second row for it.
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       if ('ticketId' in outcome || 'skip' in outcome) {
         this.db.prepare('INSERT INTO schedule_runs (schedule_id, at, ticket_id, skip, takes) VALUES (?, ?, ?, ?, ?)').run(id, now, 'ticketId' in outcome ? outcome.ticketId : null, 'skip' in outcome ? outcome.skip : null, 'ticketId' in outcome && outcome.takes?.length ? JSON.stringify(outcome.takes) : null);

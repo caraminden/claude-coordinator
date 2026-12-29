@@ -1,4 +1,5 @@
 // The one outbox's table (ADR 0021, #1385): every saved "send this later" row. src/outbox.ts is the only writer.
+import { beginWrite } from '../db-begin.ts';
 import type { Store } from '../db.ts';
 import type { AlertBatch } from '../alert-wakes.ts';
 import type { Armed } from '../ci-armed.ts';
@@ -138,7 +139,7 @@ export const deliveryQueries = {
 
   /** Run `fn` in one transaction on this connection, so the settings it writes commit with its rows or not at all (alert wakes' `told`, #1392). */
   deliveryTransaction<T>(this: Store, fn: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       const out = fn();
       this.db.exec('COMMIT');
@@ -156,7 +157,7 @@ export const deliveryQueries = {
    */
   importDeliveries(this: Store, key: string, rows: NewDelivery[], now = Date.now()): Delivery[] {
     const ids: number[] = [];
-    this.db.exec('BEGIN IMMEDIATE');
+    beginWrite(this.db);
     try {
       for (const d of [...rows].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) {
         const seq = (this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'deliveries'").get() as { seq: number } | undefined)?.seq ?? 0;

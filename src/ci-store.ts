@@ -20,6 +20,7 @@ import { HttpError } from './http.ts';
 import { repoSlug } from './prlinks.ts';
 import { projectDir } from './workspace.ts';
 import { thrown } from './thrown.ts';
+import { within } from './within.ts';
 
 export const KINDS = ['build', 'report', 'release'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -243,6 +244,8 @@ export class CiStore {
   private incoming = 0;
   /** One change to the store at a time (an upload's commit, a sweep): each plans from rows the other may change. */
   private lock: Promise<unknown> = Promise.resolve();
+  /** How long one holder of the lock may keep the others waiting (#3085). */
+  lockMs = 10 * 60_000;
 
   constructor(store: Store, dataDir: string, tokens = new RunTokens(), rules: Rules = RULES) {
     this.store = store;
@@ -252,7 +255,7 @@ export class CiStore {
   }
 
   private locked<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.lock.then(fn);
+    const run = this.lock.then(() => within(this.lockMs, 'CI store step', fn()));
     this.lock = run.catch(() => {});
     return run;
   }
@@ -439,31 +442,45 @@ export class CiStore {
    * Delete what the rules say (sweepPlan), files first and then their rows. With `strays`, also what a restart
    * mid-upload left behind: part files and files with no row, once they are an hour old.
    */
-  sweep(strays = false): Promise<number> {
-    return this.locked(async () => {
+  async sweep(strays = false): Promise<number> {
+    const n = await this.locked(async () => {
       const rows = this.store.ciFiles();
       const byId = new Map(rows.map((r) => [r.id, r]));
       const ids = sweepPlan(rows, Date.now(), this.rules, this.keep());
       for (const id of ids) await this.remove(byId.get(id)!);
-      if (strays) {
-        const known = new Set(this.store.ciFiles().map((r) => this.path(r)));
-        for (const p of this.store.listProjects()) await this.clearStrays(this.dir(p.id), known);
-      }
       return ids.length;
     });
+    if (strays) await this.sweepStrays();
+    return n;
   }
 
-  /** Under one scheme's store: delete plain files no row names that are over an hour old, and folders left empty. Follows no symlink. */
-  private async clearStrays(dir: string, known: Set<string>) {
-    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-      const at = join(dir, e.name);
-      if (e.isDirectory()) {
-        await this.clearStrays(at, known);
-        await rmdir(at).catch(() => {});
-      } else if (e.isFile() && !known.has(at) && Date.now() - (await lstat(at)).mtimeMs > STRAY_MS) {
+  /** The folder walk runs outside the lock, so uploads don't wait on a cold disk; what it found is checked again and deleted under it. */
+  private async sweepStrays() {
+    const known = new Set(this.store.ciFiles().map((r) => this.path(r)));
+    const found: string[] = [];
+    for (const p of this.store.listProjects()) await within(this.lockMs, 'CI store stray walk', this.findStrays(this.dir(p.id), known, found));
+    if (!found.length) return;
+    await this.locked(async () => {
+      const now = new Set(this.store.ciFiles().map((r) => this.path(r)));
+      for (const at of found) {
+        if (now.has(at)) continue;
         console.warn(`CI store: deleting ${at}, which no upload finished`);
         await rm(at, { force: true });
       }
+    });
+  }
+
+  /** Under one scheme's store: list plain files no row names that are over an hour old, and remove folders left empty. Follows no symlink. */
+  private async findStrays(dir: string, known: Set<string>, found: string[]) {
+    // An upload's fresh folder is empty for a moment, and the walk holds no lock: only what has stood an hour goes.
+    const old = async (at: string) => Date.now() - ((await lstat(at).catch(() => null))?.mtimeMs ?? Infinity) > STRAY_MS;
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const at = join(dir, e.name);
+      if (e.isDirectory()) {
+        const stood = await old(at);
+        await this.findStrays(at, known, found);
+        if (stood) await rmdir(at).catch(() => {});
+      } else if (e.isFile() && !known.has(at) && (await old(at))) found.push(at);
     }
   }
 

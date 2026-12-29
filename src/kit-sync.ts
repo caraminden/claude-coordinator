@@ -25,6 +25,7 @@ import { outputTail } from './land.ts';
 import { repoSlug } from './repo-slug.ts';
 import type { CardQuestion } from './ci-armed.ts';
 import { type CiLog, type CiRed, excerpt, failures, type KitCi, plain, RED, sameRed } from './kit-sync-ci.ts';
+import { within } from './within.ts';
 
 /** The templates schemes copy, and where a scheme keeps its copy. */
 export const KIT_FILES: readonly { template: string; path: string }[] = [
@@ -465,6 +466,8 @@ export class KitSync {
   private d: KitSyncDeps;
   /** One step at a time: the timer and a card's answer never run a round's steps over each other. */
   private busy: Promise<unknown> = Promise.resolve();
+  /** How long a step may hold the others up (#3085): each of its git calls has its own limit. */
+  stepMs = 30 * 60_000;
 
   constructor(deps: KitSyncDeps) {
     this.d = deps;
@@ -472,7 +475,8 @@ export class KitSync {
 
   /** Run `fn` after whatever step is in flight. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.busy.then(fn, fn);
+    const step = () => within(this.stepMs, 'Kit sync step', fn());
+    const next = this.busy.then(step, step);
     this.busy = next.catch((err) => console.error('Kit sync:', err));
     return next;
   }

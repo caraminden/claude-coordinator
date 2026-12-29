@@ -17,6 +17,8 @@ export interface ForwardOptions {
   failed?: (status: number, note?: string) => void;
   /** How long a GET or HEAD is asked again (RETRY_MS); tests shorten it. */
   retryMs?: number;
+  /** ANSWER_MS, for a test. */
+  answerMs?: number;
   /** How long an event stream is asked again (STREAM_HOLD_MS); tests shorten it. */
   streamHoldMs?: number;
   /** Answered (503) when the service doesn't answer, in place of a bare 502: set only for a browser's page load (#1376). */
@@ -127,6 +129,10 @@ export function forward(req: IncomingMessage, res: ServerResponse, port: number,
     upstream.on('error', (err: NodeJS.ErrnoException) => {
       // An asker who left (a reload, a closed tab) saw no 502: ending its request is what errored here.
       if (ended || gone) return;
+      if (err.code === 'NO_ANSWER' && !res.headersSent) {
+        opts.failed?.(504, 'no answer');
+        return void res.writeHead(504, { 'Content-Type': 'text/plain' }).end(`${opts.what} is not answering`);
+      }
       if (res.headersSent) return void res.destroy();
       // Refused (not listening yet) or dropped (stopping, or a kept-alive socket it closed): a restart, so ask again.
       if (again && Date.now() < until && (err.code === 'ECONNREFUSED' || err.code === 'ECONNRESET')) return void setTimeout(() => gone || send(), Date.now() - start < RETRY_MS ? 200 : 1000);
@@ -136,6 +142,7 @@ export function forward(req: IncomingMessage, res: ServerResponse, port: number,
       if (opts.downPage) return void res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '5', 'X-Content-Type-Options': 'nosniff' }).end(opts.downPage);
       res.writeHead(502, { 'Content-Type': 'text/plain' }).end(`${opts.what} is not answering`);
     });
+    limitAnswer(upstream, opts);
     if (again) upstream.end();
     else req.pipe(upstream);
   };
@@ -156,6 +163,18 @@ export function forward(req: IncomingMessage, res: ServerResponse, port: number,
   }
   if (again) req.resume();
   send();
+}
+
+/** How long a service has to start its answer once it has the whole request (#3085). The answer itself takes as long as it takes. */
+const ANSWER_MS = 10 * 60_000;
+
+function limitAnswer(upstream: ClientRequest, opts: ForwardOptions) {
+  let timer: NodeJS.Timeout | undefined;
+  const stop = () => clearTimeout(timer);
+  upstream.once('finish', () => {
+    timer = setTimeout(() => upstream.destroy(Object.assign(new Error(`${opts.what} did not answer`), { code: 'NO_ANSWER' })), opts.answerMs ?? ANSWER_MS).unref();
+  });
+  for (const event of ['response', 'upgrade', 'close'] as const) upstream.once(event, stop);
 }
 
 /** An empty event stream that tells the EventSource to ask again in STREAM_RETRY_MS: nobody sees it (#1376). */
@@ -208,6 +227,7 @@ export function forwardUpgrade(req: IncomingMessage, socket: Duplex, head: Buffe
     socket.write(status(up, true));
     up.pipe(socket);
   });
+  limitAnswer(upstream, opts);
   upstream.on('error', () => answerRaw(socket, 502, 'Bad Gateway', { 'Content-Type': 'text/plain' }, `${opts.what} is not answering`));
   socket.on('error', () => upstream.destroy());
   socket.on('close', () => upstream.destroy());

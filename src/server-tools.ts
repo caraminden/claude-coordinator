@@ -64,6 +64,7 @@ export function serverToolsFor(projectId: number, kind: string, tools: readonly 
 export const serverToolKey = (name: string) => `tool-${name}`;
 
 const SSE_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' };
+const MAX_UNSENT = 4 << 20;
 const PING_MS = 25_000;
 
 interface Session {
@@ -120,7 +121,10 @@ export class ServerToolSessions {
     const child = this.run(s.tool.command(this.home), env);
     child.stdin?.on('error', () => {});
     jsonLines(child.stdout!, (message: unknown) => {
-      if (this.sessions.get(id) === s) s.res.write(`data: ${JSON.stringify({ message })}\n\n`);
+      if (this.sessions.get(id) !== s) return;
+      // A proxy that stopped reading is cut, as a browser is (server.ts, broadcast), not buffered for without end.
+      if (s.res.writableLength > MAX_UNSENT) return void s.res.destroy();
+      s.res.write(`data: ${JSON.stringify({ message })}\n\n`);
     });
     child.stderr?.setEncoding('utf8');
     child.stderr?.on('data', (text: string) => {

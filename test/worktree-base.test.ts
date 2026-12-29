@@ -234,3 +234,18 @@ test('a fetch from a remote that stalls gives up after its own limit, and main i
       } catch {}
   }
 });
+
+test('a catch-up past its limit is reported, and lets the next one run', async (t) => {
+  const was = { ...mainSync };
+  t.after(() => Object.assign(mainSync, was));
+  const why: (string | null)[] = [];
+  mainSync.stuck = (_dir, w) => void why.push(w);
+  mainSync.catchUpMs = 0;
+  const r = join(root, 'slow');
+  git(['clone', '--quiet', remote, r], root);
+  await syncMain(r);
+  assert.match(String(why.at(-1)), /catching main up ran past/);
+  mainSync.catchUpMs = was.catchUpMs;
+  await syncMain(r);
+  assert.equal(why.at(-1), null);
+});

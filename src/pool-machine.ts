@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { callEnv } from './pool-context.ts';
 import { POOLED_WINDOWS } from './machine-pick.ts';
 import { thrown } from './thrown.ts';
+import { within } from './within.ts';
 
 /** A JSON-RPC message, as far as this file reads it. */
 interface Rpc {
@@ -72,6 +73,10 @@ function writeCache(dir: string, machine: MachineKey, server: string, patch: { i
   } catch {}
 }
 
+/** A post or an opening stream's headers, and a tool's answer: a machine that sleeps mid-call ends the call, not never (#3085). */
+const POST_MS = 30_000;
+const ANSWER_MS = 60 * 60_000;
+
 const error = (id: unknown, message: string) => ({ jsonrpc: '2.0', id, error: { code: -32000, message } });
 
 /** One MCP message from a turn to a machine: its answer, or null for a notification. `lent` is the MCP server that was ticked when the turn started. */
@@ -89,7 +94,7 @@ export async function machineRequest(token: string, machine: MachineKey, server:
   }
   const headers = { Authorization: `Bearer ${token}` };
   async function post(l: Link, m: Rpc) {
-    const r = await fetch(`${api}/api/machines/${machine}/${route}/${l.session}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: m }) });
+    const r = await fetch(`${api}/api/machines/${machine}/${route}/${l.session}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: m }), signal: AbortSignal.timeout(POST_MS) });
     if (!r.ok) throw new Error(r.status === 503 || r.status === 404 ? 'the machine went offline' : `the app answered ${r.status}`);
   }
   const cache = readCache(cacheDir, machine, cacheKey(server, lent));
@@ -119,7 +124,7 @@ export async function machineRequest(token: string, machine: MachineKey, server:
   const answer = new Promise<Rpc>((done) => link.pending.set(msg.id, done));
   // The machine sees a turn's messages in order.
   link.queue = link.queue.then(() => post(link, msg)).catch((err: unknown) => link.pending.get(msg.id)?.(error(msg.id, `${name}: ${thrown(err).message}`)));
-  const reply = await answer;
+  const reply = await within(ANSWER_MS, `${name}'s answer`, answer).catch((err: unknown) => error(msg.id, `${name}: ${thrown(err).message}`) as Rpc);
   link.pending.delete(msg.id);
   const content = reply.result?.content;
   if (link.note && msg.method === 'tools/call' && Array.isArray(content)) {
@@ -140,6 +145,8 @@ async function open(api: string, route: string, machine: MachineKey, server: 'mc
   let res: Response;
   for (;;) {
     let why: string;
+    // A limit on the headers only: the same signal ends the whole stream, so it is cleared once they are in.
+    const late = setTimeout(() => stream.abort(new Error(`${name} did not answer in ${POST_MS / 1000} s`)), POST_MS).unref();
     try {
       res = await fetch(`${api}/api/machines/${machine}/${route}?server=${server}`, { headers: { ...headers, Accept: 'text/event-stream' }, signal: stream.signal });
       if (res.ok && res.body) break;
@@ -149,6 +156,8 @@ async function open(api: string, route: string, machine: MachineKey, server: 'mc
       const e = thrown(err);
       if (e.name === 'AbortError' || /not available/.test(e.message!)) throw err;
       why = `could not reach the app: ${e.message}`;
+    } finally {
+      clearTimeout(late);
     }
     if (Date.now() - started > 20_000) throw new Error(why);
     await sleep(1000);
@@ -207,7 +216,7 @@ async function open(api: string, route: string, machine: MachineKey, server: 'mc
     }
   })();
   async function post(m: Rpc) {
-    const r = await fetch(`${api}/api/machines/${machine}/${route}/${link.session}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: m }) });
+    const r = await fetch(`${api}/api/machines/${machine}/${route}/${link.session}`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: m }), signal: AbortSignal.timeout(POST_MS) });
     if (!r.ok) throw new Error(`the app answered ${r.status}`);
   }
   return ready;

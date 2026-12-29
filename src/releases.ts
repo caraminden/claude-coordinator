@@ -21,6 +21,7 @@ import type { QuickInfo } from './quick-view.ts';
 import { blocked, ciHold, itself, shipPrepRow, waiting, type WaitsOn } from './waits-on.ts';
 import { chatHref } from './card-links.ts';
 import type { ShipCi } from './ship-jobs.ts';
+import { within } from './within.ts';
 
 export interface Target {
   /** Unique within its scheme: "citadel-server". */
@@ -358,14 +359,17 @@ export class Releases {
   }
 
   private refreshing: Promise<void> | null = null;
+  /** How long one step of a refresh may take before the refresh goes on without it (#3085). */
+  stepMs = 5 * 60_000;
   /** Each reader's slow part read again (one at a time), with every scheme's targets found again first when `scan`, then poll. */
   refresh(scan = false): Promise<void> {
     // A scan asked for while a refresh without one runs waits for it, then runs its own.
     if (this.refreshing && scan) return this.refreshing.then(() => this.refresh(true));
     this.refreshing ??= (async () => {
-      if (scan) await this.d.scan?.().catch((err) => console.error('Finding release targets failed:', err));
-      for (const r of this.d.readers) await r.refresh?.().catch((err) => console.error('Reading release targets failed:', err));
-      await this.pollA();
+      const step = (what: string, work: Promise<unknown> | undefined) => within(this.stepMs, what, work ?? Promise.resolve()).catch((err) => console.error(`${what} failed:`, err));
+      if (scan) await step('Finding release targets', this.d.scan?.());
+      for (const r of this.d.readers) await step('Reading release targets', r.refresh?.());
+      await within(this.stepMs, 'Reading the ship line', this.pollA());
     })().finally(() => (this.refreshing = null));
     return this.refreshing;
   }

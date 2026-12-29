@@ -34,7 +34,6 @@ const FAMILIES: Record<string, Family> = {
     copy: /while \(\((\w+) = \w+\.indexOf\('\\n'\)\) (?:>= 0|> -1|!== -1)\)|\bcreateInterface\(\s*\{\s*input\b/g,
     planted: ["while ((nl = buf.indexOf('\\n')) >= 0) {", "createInterface({ input: child.stdout }).on('line', (line) => JSON.parse(line));"],
     kept: {
-      'src/json-lines.ts': { copies: 1, why: 'the home' },
       'src/openrouter.ts': { copies: 1, why: 'server-sent events, not a JSON value a line' },
       // readline also hands over a last line with no newline, and splits at U+2028: moving one is a behaviour change.
       'src/replay.ts': { copies: 2, why: "its own stdin, and a stand-in turn's output, on readline" },

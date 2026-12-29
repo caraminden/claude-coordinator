@@ -1,0 +1,136 @@
+// Set up this PC on the Machines page (#3038) in a real browser: the real server and page, with the desktop app's bridge stood
+// in for and this test in the script's place. The script itself: test/machine-lend.test.ts.
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { JOIN_CODE } from '../src/machine-join.ts';
+import { chromium, launch, skipMessage, type Browser, type Page } from './browser.ts';
+import { bootServer, ok, tempRoot, until, type Booted } from './helpers.ts';
+
+const bin = chromium();
+const skip = !bin && skipMessage;
+const tmp = tempRoot('this-computer-setup-');
+let srv: Booted;
+let browser: Browser;
+let page: Page;
+const agent = new AbortController();
+
+const BRIDGE = `
+  window.pc = { names: [], host: 'CARAS-LAPTOP', cpu: 4, memory: { used: 8e9, total: 32e9 }, startWithWindows: true, steadyFor: 36e5, upFor: 36e5, fix: null };
+  window.asked = [];
+  window.citadelDesktop = {
+    app: 'electron', show() {}, savedLogin: async () => null, onTrayPause() {}, onTrayFix() {},
+    thisPc: async () => ({ ...window.pc }),
+    trayState: (s) => (window.tray = s),
+    onFix: (cb) => (window.fixed = cb),
+    setupPc: (who) => (window.asked.push(who), window.say('running', []), new Promise((r) => (window.ended = r))),
+    restartPc: async () => (window.asked.push('restart'), false),
+  };
+  window.say = (state, steps, why = '') => (window.pc.fix = { name: '', setup: true, state, steps, why, at: Date.now() }, window.fixed?.(window.pc.fix), state === 'running' || window.ended?.(true), 1);
+`;
+
+before(async () => {
+  if (skip) return;
+  srv = await bootServer({ root: tmp.path('srv') });
+  const project = ok(await srv.call('/api/projects', { name: 'Delve' })).id;
+  browser = await launch(bin!);
+  page = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 390, height: 844 });
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: BRIDGE });
+  const [name, value] = srv.cookie.split('=');
+  await page.send('Network.setCookie', { name, value, url: srv.base });
+  await page.send('Page.navigate', { url: `${srv.base}/#/p/${project}/machines` });
+});
+after(async () => {
+  agent.abort();
+  await browser?.close();
+  await srv?.stop();
+  await tmp.teardown();
+});
+
+const text = () => page.eval<string>(`document.getElementById('this-pc')?.innerText ?? ''`).catch(() => '');
+const press = (label: string) => page.eval(`[...document.querySelectorAll('#this-pc button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+async function shows(re: RegExp) {
+  let seen = '';
+  await until(
+    String(re),
+    async () => re.test((seen = await text())),
+    undefined,
+    () => seen,
+  );
+  return seen;
+}
+/** For a person to look at: SHOTS=<folder>. */
+async function shot(name: string) {
+  if (!process.env.SHOTS) return;
+  await page.eval(`document.getElementById('splash')?.remove()`);
+  for (const [w, h] of [
+    [1440, 700],
+    [390, 844],
+  ]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    await page.eval(`document.getElementById('this-pc')?.scrollIntoView({ block: 'center' }), new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    const { data } = (await page.send('Page.captureScreenshot', { format: 'png' })) as { data: string };
+    writeFileSync(join(process.env.SHOTS, `${name}-${w}.png`), Buffer.from(data, 'base64'));
+  }
+}
+const step = (key: string, state = 'ok', words = key) => ({ key, state, text: words });
+const say = (state: string, steps: object[], why = '') => page.eval(`window.say(${JSON.stringify(state)}, ${JSON.stringify(steps)}, ${JSON.stringify(why)})`);
+
+test('a PC with no connection is set up from its card: a No, Try again, and the restart WSL needs', { skip }, async () => {
+  await shows(/Not connected yet[\s\S]*Set up this PC/);
+  await shot('1-offer');
+  await press('Set up this PC');
+  await until('the app was asked', () => page.eval<boolean>('window.asked.length === 1'));
+  const code = await page.eval<string>('window.asked[0]');
+  assert.match(code, JOIN_CODE);
+  assert.match(await shows(/Setting up/), /0 of 7 done[\s\S]*Ask Windows for permission/);
+
+  // The script's part: it joins with the code, and its agent connects.
+  const post = (path: string, body: object, headers = {}) => fetch(`${srv.base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const report = { host: 'CARAS-LAPTOP', os: 'windows', os_name: 'Windows 11', threads: 16, memory_gb: 32, agent: 11 };
+  const { name, token } = (await (await post('/api/machines/join', { code, report })).json()) as { name: string; token: string };
+  assert.equal(name, 'caras-laptop');
+  const auth = { authorization: `Bearer ${token}` };
+  const up = await fetch(`${srv.base}/api/machines/connect`, { method: 'GET', headers: auth, signal: agent.signal });
+  assert.equal(up.status, 200);
+  up.body!.pipeTo(new WritableStream()).catch(() => {});
+  const mine = ok(await srv.call('/api/machines')).find((m: { name: string }) => m.name === name);
+  assert.equal(mine.owner_id, ok(await srv.call('/api/me')).id, 'it belongs to whoever is signed in to the app');
+
+  const joined = [step('reach'), step('node'), step('join'), step('agent')];
+  await say('running', [...joined, step('ask', 'running', 'Windows is asking for a Yes, once.')]);
+  await shows(/4 of 7 done[\s\S]*Windows is asking for a Yes/);
+  await shot('2-running');
+
+  // No: it is connected, and Try again carries on with that connection, with no second code.
+  await page.eval(`window.pc.names = ['${name}']`);
+  await say('failed', [...joined, step('stopped', 'fail', 'Windows didn’t get a Yes.')], 'Windows didn’t get a Yes.');
+  await shows(/Setup didn’t finish[\s\S]*Windows didn’t get a Yes\.[\s\S]*Try again/);
+  await shot('3-no');
+  await press('Try again');
+  await until('asked again', () => page.eval<boolean>('window.asked.length === 2'));
+  assert.equal(await page.eval('window.asked[1]'), name);
+
+  // WSL wants a restart, which Citadel remembers when the app doesn't.
+  const waits = [...joined, step('admin'), step('wsl', 'warn'), step('restart', 'warn')];
+  await post('/api/machines/lend', { steps: waits, done: true }, auth);
+  await say('done', waits);
+  await shows(/Almost there[\s\S]*Restart now[\s\S]*Later/);
+  await shot('4-restart');
+  await press('Restart now');
+  await until('the restart', () => page.eval<boolean>(`window.asked.at(-1) === 'restart'`));
+  await shows(/Restart now/); // Windows wouldn't: it can be pressed again
+  await press('Later');
+  await shows(/tray icon keeps a note/);
+  await until('the tray', () => page.eval<boolean>(`window.tray?.word === 'Almost there'`));
+
+  // Signed in again: the script runs by itself, outside the app.
+  await page.eval(`Object.assign(window.pc, { fix: null, upFor: 0 })`);
+  await shows(/Carrying on after the restart/);
+  await post('/api/machines/lend', { steps: joined, done: false, resume: true }, auth);
+  await shows(/4 of 7 done/);
+  await post('/api/machines/lend', { steps: [...joined, step('done')], done: true, resume: true }, auth);
+  await shows(/^Connected\n/);
+  await shot('5-done');
+});

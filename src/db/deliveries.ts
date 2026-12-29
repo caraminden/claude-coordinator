@@ -28,7 +28,7 @@ type Shapes = {
   /** src/app-requests.ts: how a minion's request to a contraption ended (#2459), keyed on the request id. */
   app_request: { when_arg: number; payload: { text: string } };
   /** server.ts: news from a test box job. */
-  box_job: { when_arg: number; payload: { text: string } };
+  box_job: { when_arg: number; payload: { text: string; job?: string; start?: boolean; fyi?: true } };
   /** src/kit-ui-check.ts: a scheme's tests broke on a kit change (#2830), for its Taskmaster and the minions that shipped it. */
   kit_ui: { when_arg: null; payload: { text: string } };
 };

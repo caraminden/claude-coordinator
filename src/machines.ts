@@ -32,7 +32,7 @@ import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, pausedUntil, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
-import { BoxJobs, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall, unendedJob, waitingJob } from './box-jobs.ts';
+import { BoxJobs, type BoxNews, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall, unendedJob, waitingJob } from './box-jobs.ts';
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import { noFolder } from './folder-asks.ts';
 import type { RunnerManifest, RunnerUpdate } from './ci-runner.ts';
@@ -483,7 +483,7 @@ export class MachineRelay {
   /** The jobs minions started, so reading one's result books no screen (#2856). */
   private boxJobs: BoxJobs;
   /** How a box watch reaches its minion's chat; null (a preview, a test that doesn't ask) follows no jobs. */
-  private wake: ((ticketId: number, text: string) => void) | null = null;
+  private news: BoxNews | null = null;
   /** Checks running now, by machine: one at a time each (#437). */
   private checks = new Map<number, Promise<CheckResult[]>>();
   /** Machines asked about by checkIfDue while a check ran (a folder ticked, a report): looked at again when it ends. */
@@ -1346,12 +1346,12 @@ export class MachineRelay {
 
   /** A message to a minion's chat that wakes it, as a test-box job's news does (#2599's folder asks use it too). */
   tellMinion(ticketId: number, text: string) {
-    this.wake?.(ticketId, text);
+    this.news?.tell(ticketId, text);
   }
 
   /** Start following test-box jobs for minions (#1425), with how a message reaches a minion's chat; carries on with the ones a restart left. */
-  watchBoxes(wake: (ticketId: number, text: string) => void) {
-    this.wake = wake;
+  watchBoxes(news: BoxNews) {
+    this.news = news;
     for (const w of cleanWatches(this.store.getSetting(BOX_WATCHES))) this.watch(w);
   }
 
@@ -1441,9 +1441,9 @@ export class MachineRelay {
     return false;
   }
 
-  private tell(w: BoxWatch, text: string) {
+  private tell(w: BoxWatch, text: string, start = false) {
     try {
-      this.wake?.(w.ticket, text);
+      this.news?.tell(w.ticket, text, watchKey(w), start);
     } catch (err) {
       console.error(`[machines] couldn't tell ${this.minionName(w.ticket)} about job ${w.job}: ${thrown(err).message}`);
     }
@@ -1467,7 +1467,7 @@ export class MachineRelay {
         if (!w.started) {
           w.started = true;
           this.saveWatches();
-          this.tell(w, `Your job ${w.job} on ${box} (${w.what}) has started and is running. Citadel messages you again when it ends, with its exit code and last lines. While it runs you can take a screenshot, or stop it with stop_job (id "${w.job}"); if you're only waiting for its result, end your turn.`);
+          this.tell(w, `Your job ${w.job} on ${box} (${w.what}) has started and is running. Citadel messages you again when it ends, with its exit code and last lines. While it runs you can take a screenshot, or stop it with stop_job (id "${w.job}"); if you're only waiting for its result, end your turn.`, true);
         }
         continue;
       }
@@ -1482,13 +1482,12 @@ export class MachineRelay {
 
   /** A minion heard of a job (#1425): one waiting for room or the screen gets a watch, and the reply says so; one it saw start or end needs no message for that. */
   private heardJob(s: Session, reply: RpcReply): RpcReply {
-    if (s.ticketId === null || !this.wake || reply?.error) return reply;
+    if (s.ticketId === null || !this.news || reply?.error) return reply;
     const text = replyHead(replyText(reply));
     const waiting = waitingJob(text);
     if (waiting) {
-      const had = this.watches.get(watchKey({ machine: s.machineId, job: waiting.job }));
-      if (had) return reply; // already followed: said once, in the reply that queued it
-      if (!this.watch({ machine: s.machineId, ...waiting, ticket: s.ticketId, since: Date.now() })) return reply;
+      const w = { machine: s.machineId, ...waiting, ticket: s.ticketId, since: Date.now() };
+      if (this.watches.has(watchKey(w)) || !this.watch(w)) return reply; // already followed: said once, in the reply that queued it
       const note = `\n\nCitadel is following job ${waiting.job} for you, which keeps its place: you can end your turn now. A message comes to this chat when it starts and again when it ends, with its exit code and last lines. Calling job yourself still works too.`;
       const content = [...reply!.result!.content!];
       content[0] = { ...content[0], text: `${content[0].text}${note}` };
@@ -1496,6 +1495,7 @@ export class MachineRelay {
     }
     const job = RUNNING_JOB.exec(text)?.[1] ?? ENDED_JOB.exec(text)?.[1];
     const w = job && this.watches.get(watchKey({ machine: s.machineId, job }));
+    if (job) this.news.drop(s.ticketId, watchKey({ machine: s.machineId, job }), !ENDED_JOB.test(text)); // it has read that itself (#3063)
     if (w && w.ticket === s.ticketId) {
       if (ENDED_JOB.test(text)) this.unwatch(w, 'seen');
       else if (!w.started) {

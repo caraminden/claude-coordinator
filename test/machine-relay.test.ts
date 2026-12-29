@@ -586,7 +586,7 @@ function followed() {
   relay.setInfo(box, { v: 2, workspaces: [{ name: 'w', tasks: [{ name: 'run', run: ['run.ps1'] }] }] });
   relay.setLend(box.id, { server: null, workspaces: ['w'] });
   const wakes: { id: number; text: string }[] = [];
-  relay.watchBoxes((id, text) => wakes.push({ id, text }));
+  relay.watchBoxes({ tell: (id, text) => wakes.push({ id, text }), drop: () => {} });
   const holder = { ticketId: minion.id, projectId: owner.id };
   const proxy = stream();
   relay.openSession(box.id, holder, 'ws', '#1', proxy);
@@ -733,7 +733,7 @@ test('a restart carries on following the jobs it was following (#1425)', async (
   next.connectAgent(box, agent, { host: 'h', command: '', managed: true });
   next.setInfo(box, { v: 2, workspaces: [{ name: 'w', tasks: [{ name: 'run', run: ['run.ps1'] }] }] });
   next.setLend(box.id, { server: null, workspaces: ['w'] });
-  next.watchBoxes(() => {});
+  next.watchBoxes({ tell: () => {}, drop: () => {} });
   assert.deepEqual(
     next.boxWatches().map((w) => [w.job, w.ticket]),
     [['ab12cd34', minion.id]],
@@ -757,7 +757,7 @@ test("a job still in line when Citadel's 12 hours of following run out leaves th
     next.setInfo(box, { v: 2, workspaces: [{ name: 'w', tasks: [{ name: 'run', run: ['run.ps1'] }] }] });
     next.setLend(box.id, { server: null, workspaces: ['w'] });
     const wakes: { id: number; text: string }[] = [];
-    next.watchBoxes((id, text) => wakes.push({ id, text }));
+    next.watchBoxes({ tell: (id, text) => wakes.push({ id, text }), drop: () => {} });
     const init = agent.sent.find((m) => m.message?.method === 'initialize' && /^Citadel, following job ab12cd34/.test(m.who));
     next.fromAgent(box, init.session, { message: { jsonrpc: '2.0', id: init.message.id, result: {} } });
     for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));

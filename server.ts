@@ -96,6 +96,7 @@ import { ChunkedUploads, DISK_FLOOR } from './src/chunked-uploads.ts';
 import { Fcm, fcmKeyPath } from './src/fcm.ts';
 import { isBackupPath, serveBackup } from './src/backup.ts';
 import { type Chain, chainedStep, fixShipped, githubPrs, touchedSince, LiveWaiters, missingCommits, pacificTime, relayDests, runsRepo, startChained, TimedWakes } from './src/wake.ts';
+import { boxNews } from './src/box-jobs.ts';
 import { deliveriesOf, Outbox } from './src/outbox.ts';
 import { waitsFor } from './src/waits-readout.ts';
 import { followOrigins } from './src/scheme-repo.ts';
@@ -641,8 +642,7 @@ registerKitUi(outbox, (project, text) => {
 }); // a scheme's tests broke on a change to the live UI kit
 registerFileWake(store, outbox, DATA_DIR); // wake_when_file: a file lands in the scheme's shared folder
 registerCiArmed(() => app, store, outbox); // armed for CI (#715, ADR 0021 step 5)
-// News of a minion's test-box job (#1425, machines.watchBoxes below): its start, its end with the exit code and last lines.
-outbox.register({ kind: 'box_job', describe: (r) => `test box news: ${String(r.payload.text).slice(0, 120)}`, deliver: (rows, ctx) => rows.map((r) => ctx.send(r, String(r.payload.text))) });
+const jobNews = boxNews(store, outbox); // news of a minion's test-box job (#1425, machines.watchBoxes below): its start, its end with the exit code and last lines
 // How a minion's request to a contraption ended (#2459, src/app-requests.ts): one wake per request.
 outbox.register({ kind: 'app_request', describe: (r) => `request news: ${String(r.payload.text).slice(0, 120)}`, deliver: (rows, ctx) => rows.map((r) => ctx.send(r, String(r.payload.text))) });
 // Jobs that outlive a minion's turn (#1890): citadel-job starts them here, and their end wakes the minion.
@@ -1001,11 +1001,7 @@ function jobResultsDir(job: MachineJob): string | null {
 }
 machines.jobHooks = { info: (m, known, since, builds) => jobs.reconcile(m, known, since, builds), offline: (id) => jobs.offline(id) };
 // A minion whose test-box job waits for the screen can end its turn: Citadel follows the job and messages its chat through the outbox (#1425).
-if (!BOOT_CHECK)
-  machines.watchBoxes((id, text) => {
-    const now = outbox.clock();
-    outbox.add({ project_id: store.getTicket(id)?.project_id ?? 0, kind: 'box_job', to_kind: 'minion', to_id: id, when_kind: 'at', when_arg: now, due: now, payload: { text }, set_by: 'server' });
-  });
+if (!BOOT_CHECK) machines.watchBoxes(jobNews);
 if (!BOOT_CHECK && !PREVIEW) jobs.start();
 const ciStore = new CiStore(store, DATA_DIR);
 const ciNumbers = new CiNumbers(store);

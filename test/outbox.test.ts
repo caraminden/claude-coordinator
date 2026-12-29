@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
+import { boxNews } from '../src/box-jobs.ts';
 import { Store } from '../src/db.ts';
 import { Outbox, type OutboxRunner, RETRY_MINUTES } from '../src/outbox.ts';
 import { pacificTime, TimedWakes } from '../src/wake.ts';
@@ -56,6 +57,7 @@ function fakeRunner(firstEvent = 0) {
       return { event };
     },
     holds: (_ticketId: number, eventId: number) => r.holding.has(eventId),
+    unqueue: (_ticketId: number, eventId: number) => r.holding.delete(eventId),
     onLane(_id: number, _what: string, step: () => unknown) {
       return r.stall ? new Promise(() => {}) : Promise.resolve().then(step);
     },
@@ -469,4 +471,31 @@ test('a retried wake sent after a restart does not claim the server was down whe
   await b.outbox.boot();
   assert.equal(second.sent.length, 1);
   assert.doesNotMatch(second.sent[0].text, /server was down/);
+});
+
+test("a row handed to an idle minion waiting for room or a usage limit is withdrawn from the runner's queue, and not sent again; one a turn has is left (#3063)", async () => {
+  const r = fakeRunner();
+  const { outbox } = server(r, { t: T0 });
+  const news = boxNews(store, outbox);
+  await outbox.boot();
+  const id = minion();
+  r.holding.add(1);
+  news.tell(id, 'started', '1:ab', true);
+  await outbox.poke({ type: 'tick' });
+  news.tell(id, 'other started', '1:cd', true);
+  await outbox.poke({ type: 'tick' });
+  assert.deepEqual(
+    r.sent.map((s) => s.event),
+    [1, 2],
+  );
+  news.tell(id, 'ended', '1:ab');
+  await outbox.poke({ type: 'tick' });
+  assert.equal(r.holding.size, 0, 'the start left the queue');
+  news.drop(id, '1:cd', false);
+  const rows = store.listDeliveries({ kind: 'box_job' });
+  assert.deepEqual(
+    rows.map((d) => d.state),
+    ['dropped', 'sending', 'sending'],
+  );
+  assert.equal(r.sent.length, 3);
 });

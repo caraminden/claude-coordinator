@@ -73,7 +73,9 @@ export type Kind<K extends DeliveryKind = DeliveryKind> = {
 type AnyKind = { [P in keyof Kind]: Kind[P] };
 
 export type OutboxRunner = {
-  send(ticketId: number, author: string, text: string, images?: never[], extra?: { light?: boolean }): { event: { id: number } };
+  send(ticketId: number, author: string, text: string, images?: never[], extra?: { light?: boolean; fyi?: boolean }): { event: { id: number } };
+  /** Take back a message still queued for the minion's next turn; false once a turn has it. */
+  unqueue(ticketId: number, eventId: number, by: string): boolean;
   /** Whether the minion's next turn still carries this event (Runner.holds). */
   holds(ticketId: number, eventId: number): boolean;
   onLane(ticketId: number, what: string, step: () => unknown): Promise<unknown>;
@@ -162,6 +164,14 @@ export class Outbox {
     const ok = this.store.updateDelivery(id, { state: 'dropped', reason }, ['waiting', 'held'], this.now());
     if (ok) void this.poke({ type: 'cancelled' });
     return ok;
+  }
+
+  /** Drop a minion's row wherever it waits: here, or handed over and still in the runner's queue behind a turn. False once a turn has it. */
+  withdraw(id: number, reason: string): boolean {
+    if (this.cancel(id, reason)) return true;
+    const r = this.store.getDelivery(id);
+    if (r?.state !== 'sending' || r.to_kind !== 'minion' || r.event_id == null || !this.runner.unqueue(r.to_id, r.event_id, this.opts.author)) return false;
+    return this.store.updateDelivery(id, { state: 'dropped', reason }, ['sending'], this.now());
   }
 
   /** Run a pass for this event. Passes run one at a time; the promise ends once the deliveries started so far have run
@@ -387,7 +397,7 @@ export class Outbox {
   private sendTo(row: Delivery, text: string, repeat: boolean): Outcome {
     const tail = repeat ? `(The server restarted while sending this, so it may repeat delivery #${row.id}.)` : `(delivery #${row.id})`;
     try {
-      return { state: 'handed', event: this.runner.send(row.to_id, this.opts.author, `${text}\n\n${tail}`, [], 'light' in row.payload && row.payload.light ? { light: true } : {}).event.id };
+      return { state: 'handed', event: this.runner.send(row.to_id, this.opts.author, `${text}\n\n${tail}`, [], { ...('light' in row.payload && row.payload.light ? { light: true } : {}), ...('fyi' in row.payload && row.payload.fyi ? { fyi: true } : {}) }).event.id };
     } catch (err) {
       return { state: 'retry', reason: String((err as Error)?.message ?? err) }; // this row only: the others in its batch were sent
     }

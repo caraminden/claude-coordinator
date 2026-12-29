@@ -392,3 +392,27 @@ test("an owner's turn holds CI off only for room CI's ending would free: not its
   assert.match(game.gate.ask([ownTurn('4681:1', { since: NOW - 30 * MIN })]).get('4681:1')!, /^room on cara-desktop/);
   assert.match(game.gate.ask([ci('peek#5', { size: 1 })]).get('peek#5') ?? '', /^(?!held)/, 'a CI job is never held for a turn that can never fit');
 });
+
+test("a Windows run and its minion's own screen are one use of the PC: neither waits for the other, and everyone else's jobs still count (#3062)", () => {
+  // citadel-test-vm: 6 threads, 4 to lend. Its samples show the run's own 4 once it goes.
+  const six = (measured: number): WatchPlace => ({ ...vm, threads: 6, measured });
+  const mine = row({ kind: 'screen', key: 's1', machine_id: 3, ticket_id: 7, size: 1 });
+  const idle = world([mine], { places: [six(0)] });
+  assert.equal(idle.gate.free(3, 'gpu', 7)!.free, 4, "its minion's run has the whole share");
+  assert.equal(idle.gate.free(3, 'gpu', 8)!.free, 3, "another minion's run counts that screen");
+  assert.equal(idle.gate.free(3, 'gpu')!.free, 3, 'so does a run of no known minion');
+  const busy = world([mine, row({ kind: 'ci', key: 'peek#1', machine_id: 3, size: 2 })], { places: [six(0)] });
+  assert.equal(busy.gate.free(3, 'gpu', 7)!.free, 2, 'CI there still fills it');
+
+  const screen = (size: number): GateAsk => ({ kind: 'screen', key: 's2', machine: 3, scheme: PEEK, size, since: NOW });
+  const full = world([], { places: [six(4)] });
+  assert.match(full.gate.ask([screen(1)]).get('s2')!, /needs 1 thread, 0 free/, "another minion's screen waits for the run");
+  assert.equal(full.gate.ask([screen(0)]).get('s2'), null, "the run's own minion's takes no more room");
+  assert.match(
+    world([mine], { places: [six(4)] })
+      .gate.ask([screen(0)])
+      .get('s2')!,
+    /the screen on citadel-test-vm is in use/,
+    'one session holds a screen, whatever its size',
+  );
+});

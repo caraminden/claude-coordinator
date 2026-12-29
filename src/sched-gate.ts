@@ -220,12 +220,17 @@ export class SchedGate {
     return place({ asks: [ask], places: this.board(now, rows, new Set([id(ask.kind, ask.key)])), now })[0]!;
   }
 
-  /** A machine's room for one more job of a kind now, every job booked there counted; null: no such place, or it hasn't said its threads. Books nothing. */
-  free(machine: number, kind: SchedKind): FreeOn | null {
+  /**
+   * A machine's room for one more job of a kind now, every job booked there counted; null: no such place, or it hasn't said
+   * its threads. Books nothing. `ticket`: the minion whose Windows run asks. The run and the screen it holds there to ask
+   * are one use of the PC, so that screen isn't counted against it (#3062).
+   */
+  free(machine: number, kind: SchedKind, ticket: number | null = null): FreeOn | null {
     const now = this.d.now();
     const rows = this.d.open();
     this.sweepLeases(now, new Map(rows.map((r) => [id(r.kind, r.key), r])));
-    return freeOn(this.board(now, rows, new Set()), `m${machine}`, kind);
+    const others = ticket === null ? rows : rows.filter((r) => !(r.kind === 'screen' && r.machine_id === machine && r.ticket_id === ticket));
+    return freeOn(this.board(now, others, new Set()), `m${machine}`, kind);
   }
 
   /**

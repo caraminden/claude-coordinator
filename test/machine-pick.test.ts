@@ -381,3 +381,71 @@ test('a PC connected for days still reads as just seen, so a server crash, which
   const seen = (await call('/api/machines')).find((m: { id: number }) => m.id === pc.id).last_seen_at;
   assert.ok(seen > Date.now() - 3_600_000, `last seen ${seen}`);
 });
+
+/** Events off a stream, one at a time, as parsed JSON. */
+async function events(path: string, token: string) {
+  const stop = new AbortController();
+  const r = await fetch(`${srv.base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: stop.signal });
+  assert.ok(r.ok, `${path}: ${r.status}`);
+  const got: { session?: string; server?: string; message?: { id?: number; method?: string; result?: { content: { text: string }[] } } }[] = [];
+  void (async () => {
+    let text = '';
+    for await (const chunk of r.body!.pipeThrough(new TextDecoderStream())) {
+      const parts = (text + chunk).split('\n\n');
+      text = parts.pop()!;
+      for (const p of parts) if (p.startsWith('data: ')) got.push(JSON.parse(p.slice(6)));
+    }
+  })().catch(() => {});
+  return { got, stop: () => stop.abort() };
+}
+
+test("a minion's Windows run starts at its first ask on an idle 6-thread PC whose screen its own tools hold, and its next session still gets a screenshot; a second run waits (#3062)", async () => {
+  const p = await call('/api/projects', { name: 'Roomy' }, 'POST');
+  // A scripted agent, not the real one: 6 threads (4 to lend, a Windows run's size), and no load samples of the box the tests run on.
+  const { machine, token: pc } = await call('/api/machines', { name: 'win-six' }, 'POST');
+  const tell = async (path: string, body: object) => {
+    const r = await fetch(`${srv.base}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${pc}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.ok(r.ok, `${path}: ${r.status}`);
+    return r.json();
+  };
+  const agent = await events('/api/machines/connect?v=2&host=win-six', pc);
+  await tell('/api/machines/info', { v: 2, workspaces: [{ name: 'roomy', tasks: [{ name: 'hi', run: ['hi'] }] }], report: { host: 'win-six', os: 'windows', os_name: 'Windows 11', threads: 6, memory_gb: 16 } });
+  await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: ['roomy'] } }, 'PATCH');
+  for (const role of ['screen', 'tools']) await call(`/api/machines/${machine.id}/roles`, { role, on: true, projects: [p.id], everyone: true }, 'PATCH');
+  const before = turns().length;
+  await call(`/api/projects/${p.id}/tickets`, { message: 'hello' }, 'POST');
+  const { token } = (await until('a turn', () => turns().length > before && turns())).at(-1);
+
+  let id = 0;
+  const open = async () => {
+    const s = await events('/api/machines/windows/session?server=ws', token);
+    const { session } = await until('the session', () => s.got[0]);
+    /** Sends a tool call; `reached` once the PC has it, `heard` what the minion was told. */
+    const use = async (name: string, args: object = {}) => {
+      const n = ++id;
+      const r = await fetch(`${srv.base}/api/machines/windows/session/${session}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { jsonrpc: '2.0', id: n, method: 'tools/call', params: { name, arguments: args } } }) });
+      assert.ok(r.ok, String(r.status));
+      const heard = () => s.got.find((e) => e.message?.id === n)?.message?.result?.content[0].text;
+      await until(`${name} to reach the PC or be refused`, () => agent.got.some((e) => e.message?.id === n) || heard());
+      return { refused: heard(), reply: (text: string) => tell('/api/machines/send', { session, message: { jsonrpc: '2.0', id: n, result: { content: [{ type: 'text', text }] } } }) };
+    };
+    return { use, stop: s.stop };
+  };
+  const ask = (key: string, more = {}) => tell('/api/machines/heavy', { op: 'ask', key, label: 'hi in roomy', ...more });
+
+  const first = await open();
+  const run = await first.use('run_task', { workspace: 'roomy', task: 'hi' });
+  assert.equal(run.refused, undefined);
+  assert.deepEqual(await ask('aaaa1111'), { go: 'start' }, 'only its own screen is booked there');
+  await run.reply('hi in roomy is still running after 50 s (job aaaa1111)');
+  await first.use('run_task', { workspace: 'roomy', task: 'hi' });
+  assert.deepEqual(await ask('bbbb2222'), { go: 'wait' }, "a second run waits for the first one's threads");
+  await tell('/api/machines/heavy', { op: 'done', key: 'bbbb2222' });
+  first.stop();
+  await until('the first session to close', () => agent.got.some((e) => 'close' in e));
+
+  const next = await open();
+  assert.equal((await next.use('screenshot')).refused, undefined, 'its run is going there: a look at it takes no more room');
+  next.stop();
+  agent.stop();
+});

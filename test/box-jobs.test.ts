@@ -165,3 +165,15 @@ test("a busy PC's jobs never push out a quiet PC's", () => {
   const reads = (machine: number, id: string) => jobs.needsNoRoom(machine, 1, { name: 'job', arguments: { id } });
   assert.deepEqual([reads(1, 'aa'), reads(2, 'b63'), reads(2, 'b0')], [true, true, false]);
 });
+
+test("a run's minion is known before the PC answers its run_task, and after its turn ended; two asking at once name neither (#3062)", (t) => {
+  const w = world(t);
+  const asking = (ticketId: number) => ({ machineId: w.box.id, ticketId, jobAsks: new Map<unknown, string | null>([[1, 'citadel']]) });
+  const reading = { machineId: w.box.id, ticketId: 9, jobAsks: new Map<unknown, string | null>([[1, null]]) };
+  const jobs = new BoxJobs(w.store);
+  assert.equal(jobs.ticketOf(w.box.id, JOB, [asking(1), reading]), 1, 'a job or stop_job call starts no run');
+  assert.equal(jobs.ticketOf(w.box.id + 1, JOB, [asking(1)]), null, 'on another PC');
+  assert.equal(jobs.ticketOf(w.box.id, JOB, [asking(1), asking(2)]), null);
+  w.ran();
+  assert.equal(jobs.ticketOf(w.box.id, JOB, [asking(2)]), 1, 'recorded: whoever asks now');
+});

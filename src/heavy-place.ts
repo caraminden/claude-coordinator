@@ -23,8 +23,8 @@ export function heavyKind(labels: readonly string[]): { label: string; kind: str
 }
 
 export interface HeavyDeps {
-  /** Whether a job of `size` threads fits on the PC now, as the scheduler counts its room (src/sched-gate.ts); null: no such place, or it hasn't said its threads. */
-  fits(machineId: number, size: number): boolean | null;
+  /** Whether a job of `size` threads fits on the PC now, as the scheduler counts its room (src/sched-gate.ts); null: no such place, or it hasn't said its threads. `run`: the Windows test run asking, whose minion's own screen there takes none of it (#3062). */
+  fits(machineId: number, size: number, run?: string): boolean | null;
   /** The PCs lending the repo's scheme CI now with no ship's tests on them and no CI job waiting for them. */
   quiet(repo: string): number[];
   now(): number;
@@ -34,6 +34,8 @@ export interface HeavyDeps {
 /** A Windows test run on a PC, waiting or running. */
 export interface AgentJob {
   machine: number;
+  /** Its job's id on the PC. */
+  key: string;
   /** What its owner reads: the command's own words, from the agent. */
   label: string;
   since: number;
@@ -69,14 +71,14 @@ export class HeavyPlacer {
   agentAsk(machineId: number, key: string, label: string, running = false): 'start' | 'late' | 'wait' {
     const k = agentKey(machineId, key);
     const now = this.d.now();
-    const run = this.runs.get(k) ?? { machine: machineId, label, since: now, startedAt: null, until: 0 };
+    const run = this.runs.get(k) ?? { machine: machineId, key, label, since: now, startedAt: null, until: 0 };
     run.until = now + AGENT_LEASE_MS;
     this.runs.set(k, run);
     if (running) run.startedAt ??= now;
     if (run.startedAt !== null) return 'start';
     // One that asked before it and still waits there goes first, however much is free: it starts on its own next ask.
     const behind = this.on(machineId).some((r) => r !== run && r.startedAt === null && r.since < run.since);
-    const fits = !behind && (this.d.fits(machineId, HEAVY.windows) ?? true);
+    const fits = !behind && (this.d.fits(machineId, HEAVY.windows, key) ?? true);
     const late = now - run.since >= HEAVY_WAIT_MS;
     if (!fits && !late) return 'wait';
     run.startedAt = now;

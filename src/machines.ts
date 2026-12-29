@@ -740,11 +740,12 @@ export class MachineRelay {
   /** The profile model's self-check of a PC (#2543, src/pool-watch.ts PoolWatch.check): CI's minutes there in the last day and those it put the PC over 90%; absent in a test that builds none. */
   selfCheck: ((machineId: number) => { ran: number; over: number; step: number; risk: number } | null) | null = null;
   /** Through the scheduler (Plot 13 S3): a minion's tools hold its screen from their first call (take: null) or are told why not; absent in a test, booked as it opens. */
-  screens: { take(s: { machineId: number; key: string; projectId: number | null }): string | null } | null = null;
+  screens: { take(s: { machineId: number; key: string; projectId: number | null; ticketId: number | null }): string | null } | null = null;
   /** Roles' Set up and self-tests (Build 7 M4, src/role-setup.ts); absent in a test that builds none. */
   roleSetups: RoleSetups | null = null;
   /** What tells each machine's owner it needs them (friends' PCs F2, src/machine-notices.ts); absent in a test that builds none. */
   notices: MachineNotices | null = null;
+  readonly runTicket = (machineId: number, job: string) => this.boxJobs.ticketOf(machineId, job, this.sessions.values()); // the minion whose Windows run a PC's agent asks room for (#3062)
   desktopOut: (machineId: number) => boolean = () => false; // its desktop CI starts refused for no console session (runner-pool.ts signedOut, #2594)
   /** When each machine's agent connected again since this server started (F2's restarts case): its first connect isn't one. */
   private redials = new Map<number, number[]>();
@@ -1604,7 +1605,7 @@ export class MachineRelay {
     const ran = s.jobAsks?.get(reply?.id);
     if (ran && s.ticketId !== null && s.projectId !== null) this.boxJobs.started({ machine: s.machineId, ticket: s.ticketId, project: s.projectId, workspace: ran }, reply);
     // A job still running keeps its minion's hold on the screen, when nobody else has it: a screenshot comes next.
-    if (s.screen && !s.booked && s.jobAsks?.has(reply?.id) && RUNNING_JOB.test(replyHead(replyText(reply))) && !this.screens?.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId })) this.bookScreen(s, sessionId);
+    if (s.screen && !s.booked && s.jobAsks?.has(reply?.id) && RUNNING_JOB.test(replyHead(replyText(reply))) && !this.screens?.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId, ticketId: s.ticketId })) this.bookScreen(s, sessionId);
     const message = s.jobAsks?.delete(reply?.id) ? this.heardJob(s, reply) : body.message;
     s.res.write(`data: ${JSON.stringify({ message })}\n\n`);
     return true;
@@ -1655,7 +1656,7 @@ export class MachineRelay {
     }
     // Reading a job's result (#2856) or stopping it (#3049) books nothing: it never waits for the screen or takes it from its holder.
     if (s.screen && !s.booked && call?.method === 'tools/call' && !this.boxJobs.needsNoRoom(s.machineId, s.projectId, call.params)) {
-      const text = this.screens ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId }) : null;
+      const text = this.screens ? this.screens.take({ machineId: s.machineId, key: sessionId, projectId: s.projectId, ticketId: s.ticketId }) : null;
       if (text) {
         s.res.write(`data: ${JSON.stringify({ message: { jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text }], isError: true } } })}\n\n`);
         return true;

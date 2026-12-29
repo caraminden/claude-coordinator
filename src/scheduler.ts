@@ -97,7 +97,7 @@ export interface Ask {
     /** It needs Windows tools: true, a Windows machine lent to its scheme serves them now; null, none does. Never moves the job. */
     windowsTools?: boolean | null;
   };
-  /** Threads; left out, the caller's learned size for its kind key, else SCHED.sizes. */
+  /** Threads; left out, the caller's learned size for its kind key, else SCHED.sizes. 0: it takes none, so a full place takes it too (a screen beside its own minion's run, #3062). */
   size?: number;
   /** Memory in GB, checked only where the place's free memory is known. */
   mem?: number;
@@ -514,7 +514,7 @@ export function place(i: PlaceIn): Answer[] {
     const counted = (r: Room) => a.kind === 'turn' && r.p.type === 'perigee';
     const ranked = (rs: readonly Room[], more: number) => {
       const [best] = rank(
-        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: Math.max(counted(r) ? 1 : 0, (fitOn(r) ? roomOn(r, fitOn(r)!) : freeOf(r, a.kind, more ? 0 : forgiven(r))) + more) })),
+        rs.map((r) => ({ id: r.n, priority: r.p.priority ?? null, free: Math.max(counted(r) || size === 0 ? 1 : 0, (fitOn(r) ? roomOn(r, fitOn(r)!) : freeOf(r, a.kind, more ? 0 : forgiven(r))) + more) })),
         { warm: rs.find((r) => r.p.id === warm)?.n ?? null },
       );
       return best ? rs.find((r) => r.n === best.id)! : null;

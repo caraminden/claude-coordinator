@@ -69,6 +69,14 @@ export class BoxJobs {
     return this.all().some((j) => j.machine === machine && j.project === project && j.workspace === workspace);
   }
 
+  /** Whose job it is: the minion it was recorded for, else, for one that asks for room before the PC answers its run_task, the one minion with a run_task unanswered there (#3062). */
+  ticketOf(machine: number, job: string, sessions: Iterable<{ machineId: number; ticketId: number | null; jobAsks?: ReadonlyMap<unknown, string | null> }>): number | null {
+    const known = this.all().findLast((j) => j.machine === machine && j.job === job);
+    if (known) return known.ticket;
+    const asking = new Set([...sessions].filter((s) => s.machineId === machine && [...(s.jobAsks?.values() ?? [])].some((w) => w !== null)).map((s) => s.ticketId));
+    return asking.size === 1 ? [...asking][0] : null;
+  }
+
   /** The PC a minion last started a job on. */
   lastMachine(ticket: number): number | null {
     return this.all().findLast((j) => j.ticket === ticket)?.machine ?? null;

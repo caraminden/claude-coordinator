@@ -198,7 +198,7 @@ function landEnv(app: App, ticket: Ticket, h: Handoff, token?: string): Record<s
 const buildOf = (args: string[]) => (args[0] === '--into' ? args[1] : null);
 
 /** The land tool's ship: tools/land.sh started for a turn that waits for its output, and its words saved. A call while one runs changes nothing. */
-export async function startLand(app: App, ticket: Ticket, cwd: string, env: Record<string, string>, args: string[], body: Record<string, unknown>): Promise<Landing & { words?: string }> {
+export async function startLand(app: App, ticket: Pick<Ticket, 'id' | 'project_id'>, cwd: string, env: Record<string, string>, args: string[], body: Record<string, unknown>): Promise<Landing & { words?: string }> {
   const running = (await app.landings.look(ticket.id))?.code === null;
   const run = await app.landings.start(ticket.id, cwd, env, args);
   if (running || run.code !== null) return run;

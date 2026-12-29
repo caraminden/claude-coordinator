@@ -116,13 +116,18 @@ test('a pipeline hand-off without the lane joins the end of its queue, and ships
   store.claims.setQueue(projectId, LANE, [ahead.id], 'Cara');
   const m = await minion();
   const turns = fake.turnsRun();
-  await armed(m);
+  await armed(m, { words: 'Maps load faster.' });
+  assert.equal(store.shipWords.waiting(m.id, 'ship')?.words, 'Maps load faster.', 'kept while it waits, for a hand-off after this one is ruled out');
   assert.deepEqual(store.claims.waiting(projectId, LANE), [ahead.id, m.id], 'at the end, behind who was there');
   assert.ok(!m.texts().some((x) => x.startsWith('Shipped')), 'nothing shipped yet');
   // The Taskmaster still orders the lane.
   assert.equal((await srv.call(`/api/projects/${projectId}/claims/${LANE}/queue`, { queue: [m.id, ahead.id] }, 'PUT')).status, 200);
   await lane.passOn();
   await until('it ships and closes', () => m.state().status === 'closed');
+  assert.deepEqual(
+    store.shipWords.of(m.id).map((r) => [r.words, r.finished_at !== null]),
+    [['Maps load faster.', true]],
+  );
   assert.ok(m.texts().includes('The pipeline lane is yours, so Citadel started your armed hand-off with no turn.'));
   assert.ok(!m.texts().some((x) => x.startsWith('You hold the pipeline-lane claim now')), 'no wake to hand off again');
   assert.match(m.texts().find((x) => x.startsWith('Shipped abc1234'))!, /Risk medium: ship path\./);

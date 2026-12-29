@@ -411,6 +411,11 @@ export class TurnLine {
     return !!this.need(ticketId) && this.has(ticketId);
   }
 
+  /** Whether its turn waits for a worker, and not for its own computer. */
+  inLine(ticketId: number): boolean {
+    return this.has(ticketId) && !this.waitsForMachine(ticketId);
+  }
+
   /** The machine a minion is marked for, or null. */
   private need(ticketId: number): number | null {
     return this.host.pools?.mark(ticketId) || null;

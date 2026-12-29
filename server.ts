@@ -198,6 +198,7 @@ import { AppShots, killRun, runAlive, startRun } from './src/app-shots.ts';
 import { ErrorDigest, RESTART_WINDOW_MS } from './src/contraption-errors.ts';
 import { ensureCoordinatorFor } from './src/routes/projects.ts';
 import { homeBuckets, warmHome } from './src/inbox.ts';
+import { PAGE_READ_SETTING } from './src/db-keys.ts';
 import { warmUp } from './src/warm-up.ts';
 import { rebuildPlans } from './src/turn-progress.ts';
 import { KitSync, type KitSyncState, standingGo } from './src/kit-sync.ts';
@@ -3840,8 +3841,9 @@ if (config.front) {
       listening: listened,
       usage: (args) => (store.usage.used as (...a: unknown[]) => void)(...args),
       setting: (key, value) => {
-        if (/^plan:\d+:page$/.test(key)) store.setSetting(key, value);
+        if (PAGE_READ_SETTING.test(key)) store.setSetting(key, value);
       },
+      seen: (name, projectId, keys) => store.setSeenItems(name, projectId, keys, true),
       health: (kind, text) => {
         try {
           void store.addHealthEvent(kind, Date.now(), null, text);

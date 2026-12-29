@@ -45,7 +45,7 @@
   "src/only-reads.ts": [0, 1],
   "src/openrouter.ts": [0, 1],
   "src/properties.ts": [0, 3],
-  "src/reader.ts": [0, 6],
+  "src/reader.ts": [0, 5],
   "src/schedules.ts": [0, 7],
   "src/ship-lessons.ts": [0, 1],
   "src/skills.ts": [0, 2],

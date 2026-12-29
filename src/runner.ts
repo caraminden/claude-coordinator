@@ -1272,13 +1272,13 @@ export class Runner {
     // The running step's start and guessed seconds, so the list row's bar fills as the chat head's does (#573).
     const est = p && ticket.status === 'running' ? planEstimate(p, true, Date.now(), ratio) : null;
     return {
-      // Whether a turn of its own is running, which view() reports as its status (#1618): a hidden keepalive is not
-      // one of those (it never shows as running, above), and a dismissed minion has nothing live.
-      // A launching turn's token is minted already (#1808): it counts, unless it's a keepalive's.
+      // Whether a turn of its own is running, which view() reports as its status (#1618): not a hidden keepalive, and a
+      // dismissed minion has nothing live. A launching turn's token is minted already (#1808): it counts, unless it's a keepalive's.
       turn_live: !closed && (this.turns.has(ticket.id) ? !this.keepalives.has(ticket.id) : this.launching.shows(ticket.id)),
       starting: !closed && !this.turns.has(ticket.id) && this.launching.shows(ticket.id),
       // Its turn waits for a worker (#1868): it shows as working, and its activity line says where it stands.
       worker_wait: closed ? null : this.turnLine.wait(ticket.id),
+      in_line: this.turnLine.inLine(ticket.id), // for shownStatus on a reader; not in the view
       runs_on: closed ? null : this.runsOn.view(ticket.id),
       // Its waiting turn's needs no place has (machine needs N3): "waits: no machine has cargo". Here, so readers see it too.
       needs_blocked: closed || !this.turnLine.has(ticket.id) ? null : this.needsWait.note(ticket.id),
@@ -2749,7 +2749,7 @@ export class Runner {
 
   /** A minion's status as people read it: one waiting for a worker is working, unless it waits for its own computer. */
   shownStatus(ticket: Ticket): Ticket['status'] {
-    return this.turnLine.has(ticket.id) && !this.turnLine.waitsForMachine(ticket.id) ? 'running' : ticket.status;
+    return this.turnLine.inLine(ticket.id) ? 'running' : ticket.status;
   }
 
   /** Take back a card that no longer asks anything. */

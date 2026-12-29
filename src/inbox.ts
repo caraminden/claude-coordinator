@@ -1,5 +1,6 @@
 // The Needs-you inbox: everything in a scheme that waits on a person, as one list of items.
 import { requestCard } from './app-requests.ts';
+import { homeVisitKey } from './db-keys.ts';
 import type { Approvals } from './approvals.ts';
 import type { Project, Store, Ticket } from './db.ts';
 import { inOrder } from '../public/reorder.js';
@@ -156,7 +157,7 @@ export const HOME_FIRST_LOOK = 24 * 3_600_000;
  * end of their last visit, kept for the whole of this one, so a live refresh doesn't empty the list. Stored per person.
  */
 export function homeSince(store: Store, person: string, now: number): number {
-  const key = `home-visit:${person.toLowerCase()}`;
+  const key = homeVisitKey(person);
   const was = store.getSetting<{ since: number; last: number }>(key);
   const since = !was ? now - HOME_FIRST_LOOK : now - was.last > HOME_VISIT_GAP ? was.last : was.since;
   store.setSetting(key, { since, last: now });

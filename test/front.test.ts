@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { homeVisitKey } from '../src/db-keys.ts';
 import { READER_PATHS, READER_ROUTES } from '../src/front.ts';
+import { personTz } from '../src/machine-notices.ts';
 import { SHELL_OFF_FILE } from '../src/shell.ts';
 import { mainOnly, readerRoutes } from '../src/reader.ts';
 import { bootServer, mintedAgentToken, PASSWORD, tempRoot, type Booted } from './helpers.ts';
@@ -81,6 +83,12 @@ const PATHS = [
   '/api/ci',
   '/api/ci-desktop',
   '/api/units',
+  // The scheme list, Home and Needs you (#3081).
+  '/api/projects',
+  '/c/api/projects',
+  '/api/home',
+  '/c/api/home?tz=Europe%2FParis',
+  ...[A.id, B.id, 999].map((id) => `/api/projects/${id}/inbox`),
 ];
 // What differs between two servers' boots (its start time, the answer probe, the machine's load), or ends now (a time log), is compared on one server instead.
 const BOOT_BOUND = new Set(['/api/status', '/api/status/verdicts', '/api/box-capacity', ...[M1.id, MB.id].map((id) => `/api/tickets/${id}/time-log`)]);
@@ -110,9 +118,7 @@ test("the readers' routes are GETs of the main thread's table, each asked for by
     '/api/tickets/1/events/1/x',
     '/api/projects/1/tickets',
     '/api/tickets/1/stream',
-    '/api/projects',
     '/api/me',
-    '/api/home',
     '/api/projects/1/ci-files',
     '/api/projects/1/shared',
     '/api/tickets/1/facts',
@@ -295,10 +301,10 @@ async function withinWhileBusy(ms: number, asks: Record<string, (busy: boolean) 
   }
 }
 
-test('while the main thread is busy for 2 s, the slice still answers within 100 ms', { timeout: 60_000 }, async () => {
+test('while the main thread is busy for 5 s, the slice still answers within 100 ms', { timeout: 60_000 }, async () => {
   await readerAnswers(srv);
   const asks: Record<string, (busy: boolean) => Promise<unknown>> = {};
-  for (const p of [PATHS[0], PATHS[6], PATHS[9], `/api/projects/${A.id}`, `/api/tickets/${M1.id}`, '/api/status'])
+  for (const p of [PATHS[0], PATHS[6], PATHS[9], `/api/projects/${A.id}`, `/api/tickets/${M1.id}`, '/api/status', '/api/projects', '/api/home', `/api/projects/${A.id}/inbox`])
     asks[p] = async (busy) => {
       const got = await get(srv, p, srv.cookie);
       assert.equal(got.status, viaMain[`cara ${p}`].status, p);
@@ -306,7 +312,30 @@ test('while the main thread is busy for 2 s, the slice still answers within 100 
       // while it is busy, a hand-back is the wait this test is here to catch.
       if (busy) assert.ok(got.reader, p);
     };
-  await withinWhileBusy(2000, asks);
+  await withinWhileBusy(5000, asks);
+});
+
+test('what the scheme list and Home save for a person is saved when a reader answers them (#3081)', { timeout: 60_000 }, async () => {
+  const saved = new Store(join(data, 'coordinator.db'), { reader: true });
+  try {
+    // A try the main thread answered saves by itself, so each try is about a scheme and a time zone of its own.
+    let scheme = 0;
+    await until('a reader lists a scheme never opened', async () => {
+      scheme = (await srv.call('/api/projects', { name: `Unseen ${scheme}` })).data.id;
+      return (await get(srv, '/api/projects', srv.cookie)).reader;
+    });
+    await until('its first items are taken as seen', () => saved.seenItems('Cara').has(scheme));
+    const zones = Intl.supportedValuesOf('timeZone');
+    let tz = '',
+      asked = 0;
+    await until('a reader answers Home', async () => {
+      [tz, asked] = [zones.pop()!, Date.now()];
+      return (await get(srv, `/api/home?tz=${encodeURIComponent(tz)}`, srv.cookie)).reader;
+    });
+    await until('the time zone and the visit are kept', () => personTz(saved, 'Cara') === tz && saved.getSetting<{ last: number }>(homeVisitKey('Cara'))!.last >= asked);
+  } finally {
+    saved.db.close();
+  }
 });
 
 test('a reader never sees half of one main step: two writes in one run of the main thread, a pause between them', { timeout: 60_000 }, async () => {
@@ -676,7 +705,7 @@ test("a running turn, a queued message and an approval card: the readers' list, 
     // The scheme's first open makes its Taskmaster, a write: the main thread's (a reader hands it over).
     assert.equal((await page(`/api/projects/${project.id}`, true)).status, 200);
     for (const [who, cookie] of Object.entries(callers))
-      for (const p of [`/api/tickets/${t.id}`, `/api/projects/${project.id}`, `/api/projects/${project.id}?tickets=open`, '/api/status']) {
+      for (const p of [`/api/tickets/${t.id}`, `/api/projects/${project.id}`, `/api/projects/${project.id}?tickets=open`, '/api/status', '/api/projects', '/api/home', `/api/projects/${project.id}/inbox`]) {
         // The reader first, so its copy can't have been refreshed by main's answer to the same page.
         const reader = await fromReader(live, p, cookie);
         const main = await page(p, true, cookie);

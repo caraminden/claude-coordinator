@@ -9,6 +9,12 @@ export const ownMemoryKey = (ticketId: number) => `memory-own:${ticketId}`;
 export const planKey = (ticketId: number) => `plan:${ticketId}`;
 /** A minion's task-list state just before the furthest chat page start read, so a restart's first open replays only what came since (#613; src/history.ts planBefore). */
 export const pagePlanKey = (ticketId: number) => `plan:${ticketId}:page`;
+/** When a person last looked at Home (homeSince, src/inbox.ts). */
+export const homeVisitKey = (person: string) => `home-visit:${person.toLowerCase()}`;
+/** The time zone a person's browser last said (src/machine-notices.ts). */
+export const personTzKey = (person: string) => `person-tz:${person.toLowerCase()}`;
+/** The settings a page read saves, the only ones a reader thread may send the main thread to write (src/reader.ts). */
+export const PAGE_READ_SETTING = /^(?:plan:\d+:page|home-visit:.+|person-tz:.+)$/;
 /** The settings a minion's delete takes with it (Store.deleteTicket; src/hot-reads.ts reads them as gone while it is queued). */
 export const ticketSettingKeys = (ticketId: number) => [askerKey(ticketId), planKey(ticketId), pagePlanKey(ticketId), ownMemoryKey(ticketId), `runs-on:${ticketId}`];
 

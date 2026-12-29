@@ -77,7 +77,7 @@ export function minionView(d: TurnViewDeps, ticket: Ticket, list?: ListRead) {
   const ratio = closed ? 1 : once(`ratio:${ticket.project_id}`, () => d.turnProgress.stepRatio(ticket.project_id));
   const live = d.live(ticket, ratio);
   d.onLive(ticket.id, live);
-  const { asks, ...shown } = live;
+  const { asks, in_line: _inLine, ...shown } = live;
   const away = shown.worker_wait?.machine;
   const cards = closed ? [] : d.store.openCardsOf(ticket.id);
   // Who is still in the scheme and their names, read once per list (#1449).

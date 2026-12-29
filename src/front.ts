@@ -37,8 +37,8 @@ export const READER_ROUTES: readonly string[] = [
   '/api/status/verdicts',
   '/api/box-capacity',
   // #1628: the rest that answer from the database and the snapshot. The main thread keeps the GETs that read its
-  // memory or the disk, start a process (git), write, or reach a part a reader lacks once there are rows: /api/projects,
-  // /api/me, /api/home, costs, releases, people, the me/* logins, machines, catalogue, ideas, recap, shared, spend,
+  // memory or the disk, start a process (git), write, or reach a part a reader lacks once there are rows:
+  // /api/me, costs, releases, people, the me/* logins, machines, catalogue, ideas, recap, shared, spend,
   // memory-files, instructions/sources, schedules, app/settings, facts, push/key, secrets, welcome, a minion's jobs,
   // artifacts, the ci-files, ci-numbers and ci-runners, contraptions, reviews/schemes, and the Taskmaster-only GETs.
   '/api/tickets/:ticket/commands',
@@ -66,6 +66,10 @@ export const READER_ROUTES: readonly string[] = [
   '/api/ci',
   '/api/ci-desktop',
   '/api/units',
+  // #3081: the scheme list, Home and Needs you.
+  '/api/projects',
+  '/api/home',
+  '/api/projects/:project/inbox',
 ];
 /**
  * Their paths, with or without the front end's /c prefix. A parameter matches any segment: a reader matches the main
@@ -266,7 +270,7 @@ export function socketBase(env = process.env, tmp = tmpdir()) {
  * once its reader threads have gone, which the exit waits for (#1625).
  * `publish()` posts a change to the readers' snapshot (Snapshot); `statics()` the front end's files, which it serves (Statics).
  */
-export function listenThroughFront(server: Server, opts: FrontOptions, on: { listening: (port: number) => void; usage: (args: unknown[]) => void; setting: (key: string, value: unknown) => void; health: (kind: string, text: string) => void }) {
+export function listenThroughFront(server: Server, opts: FrontOptions, on: { listening: (port: number) => void; usage: (args: unknown[]) => void; setting: (key: string, value: unknown) => void; seen: (name: string, projectId: number, keys: string[]) => void; health: (kind: string, text: string) => void }) {
   // A private folder (0700) for the socket: only this account can reach it, so only the front thread sets the peer header.
   const dir = mkdtempSync(join(socketBase(), 'citadel-'));
   const sock = join(dir, 'main.sock');
@@ -305,12 +309,13 @@ export function listenThroughFront(server: Server, opts: FrontOptions, on: { lis
     const held = early!;
     early = null;
     for (const m of held) post(m);
-    front.on('message', (m: { listening?: number; usage?: unknown[][]; setting?: [string, unknown]; health?: [string, string]; stopped?: true; quiet?: true }) => {
+    front.on('message', (m: { listening?: number; usage?: unknown[][]; setting?: [string, unknown]; seen?: [string, number, string[]]; health?: [string, string]; stopped?: true; quiet?: true }) => {
       if (m.stopped) stopped();
       if (m.quiet) quieted();
       if (m.listening !== undefined) on.listening(m.listening);
       for (const args of m.usage ?? []) on.usage(args);
       if (m.setting) on.setting(m.setting[0], m.setting[1]);
+      if (m.seen) on.seen(...m.seen);
       if (m.health) on.health(m.health[0], m.health[1]);
     });
     front.on('error', (err) => console.error(`Front thread failed: ${thrown(err).stack ?? err}`));
@@ -500,7 +505,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     };
     readers.add(r);
     const started = Date.now();
-    r.worker.on('message', (m: { ready?: true; alive?: true; id?: number; answer?: Answer | null; usage?: unknown[][]; setting?: [string, unknown] }) => {
+    r.worker.on('message', (m: { ready?: true; alive?: true; id?: number; answer?: Answer | null; usage?: unknown[][]; setting?: [string, unknown]; seen?: [string, number, string[]] }) => {
       const back = !r.stuck && (r.late || r.silent || m.ready);
       r.heard = Date.now();
       if (!r.stuck) r.late = r.silent = false;
@@ -519,7 +524,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
         const next = r.open.values().next().value;
         if (first === m.id && next) next.at = Date.now();
       }
-      if (m.usage || m.setting) parentPort!.postMessage({ usage: m.usage, setting: m.setting });
+      if (m.usage || m.setting || m.seen) parentPort!.postMessage({ usage: m.usage, setting: m.setting, seen: m.seen });
       if (back) trim();
       if (back || m.id !== undefined) for (const a of asks) give(a);
     });

@@ -28,6 +28,9 @@ import { LIMIT_RESUMES, WaitList } from './resumes.ts';
 import { ShipHolds } from './ship-hold.ts';
 import { StatusPage } from './status-page.ts';
 import { CiHealth } from './ci-health.ts';
+import { MachineNotices } from './machine-notices.ts';
+import { homeBuckets } from './inbox.ts';
+import { PAGE_READ_SETTING } from './db-keys.ts';
 import { RepoAccess } from './repo-access.ts';
 import { labelTicket } from './waits.ts';
 import type { Ticket } from './db.ts';
@@ -74,6 +77,12 @@ const readerTable = () =>
  * (a field added outside Runner.live), which sends the request to the main thread.
  */
 export function readerRunner(store: Store, snap: Snapshot): Runner {
+  type Live = ReturnType<Runner['live']>;
+  const live = (id: number) => {
+    const l = snap.ready ? (snap.live[id] as Live | undefined) : undefined;
+    if (!l) throw new Error(`No live state for minion ${id} yet`);
+    return l;
+  };
   return Object.assign(Object.create(Runner.prototype), {
     store,
     queue: new MinionQueue(store),
@@ -85,10 +94,17 @@ export function readerRunner(store: Store, snap: Snapshot): Runner {
     refs: Object.assign(Object.create(TurnRefs.prototype), { d: { store } }),
     turnSpend: Object.assign(Object.create(TurnSpend.prototype), { d: { store } }),
     planUsage: Object.assign(Object.create(PlanUsage.prototype), { d: { store } }),
-    live: (t: Ticket) => {
-      const live = snap.ready ? snap.live[t.id] : undefined;
-      if (!live) throw new Error(`No live state for minion ${t.id} yet`);
-      return live;
+    live: (t: Ticket) => live(t.id),
+    // What the scheme list, Home and Needs you ask beside a view (#3081), from the same copy.
+    shownStatus: (t: Ticket) => (live(t.id).in_line ? 'running' : t.status),
+    cardsHolding: (id: number) => live(id).approvals,
+    serverWork: (id: number) => live(id).server_work,
+    ship: (id: number) => live(id).ship,
+    approvals: {
+      pending: () => {
+        if (!snap.ready) throw new Error('No live state yet');
+        return Object.entries(snap.live).flatMap(([id, l]) => (l as Live).asks.map((a) => ({ ticketId: Number(id), ...a })));
+      },
     },
   });
 }
@@ -343,9 +359,14 @@ if (workerData?.reader) {
   let usage: unknown[][] = [];
   store.usage.used = (...args: unknown[]) => void usage.push(args);
   store.setSetting = (key: string, value: unknown) => {
-    // Only history's page-plan cache (pagePlanKey, src/db-keys.ts); any other write is the main thread's.
-    if (!/^plan:\d+:page$/.test(key)) throw refusal(`write setting ${key}`);
+    // Only what a page read saves (src/db-keys.ts); any other write is the main thread's.
+    if (!PAGE_READ_SETTING.test(key)) throw refusal(`write setting ${key}`);
     parentPort!.postMessage({ setting: [key, value] });
+  };
+  store.setSeenItems = (name: string, projectId: number, keys: string[], keep = false) => {
+    // The scheme list's first look at a scheme; it never replaces what the person saw since.
+    if (!keep) throw refusal('replace seen items');
+    parentPort!.postMessage({ seen: [name, projectId, keys] });
   };
   setInterval(() => {
     parentPort!.postMessage(usage.length ? { alive: true, usage } : { alive: true });
@@ -363,6 +384,11 @@ if (workerData?.reader) {
     const q = (at && new URLSearchParams(at[2]).get('q')?.trim().slice(0, 1000)) ?? '';
     const session = at && auth.session({ headers: m.headers } as IncomingMessage);
     if (at && q.length >= 2 && session && indexed(Number(at[1])) && store.canSee(session, Number(at[1]))) await Promise.race([embed([q], true).catch(() => {}), sleep(2 * READER_ANSWER_MS)]);
+  };
+  // Home's ship notes, this thread's own copy: read ahead and waited on outside the read too, as the first one is long.
+  void homeBuckets.ready(store).catch((err) => console.error("Reader: reading Home's ship notes failed:", err));
+  const homeNotes = async (m: { url: string }) => {
+    if (/^(?:\/c)?\/api\/home(?:\?|$)/.test(m.url)) await Promise.race([homeBuckets.ready(store), sleep(2 * READER_ANSWER_MS)]);
   };
   const ships = () => {
     if (!snap.ships) throw new Error('No ship lines snapshot yet');
@@ -397,7 +423,9 @@ if (workerData?.reader) {
       },
     }),
     // The CI page's (/api/ci, /api/ci-desktop): CI health is in the database, the desktops' load in the Status snapshot.
-    ciHealth: { snapshot: (canSee: (id: number) => boolean) => CiHealth.prototype.snapshot.call({ store } as unknown as CiHealth, canSee) },
+    ciHealth: Object.assign(Object.create(CiHealth.prototype), { store }),
+    // Home's lines about a person's own machines, from the database.
+    machines: mainOnly({ notices: Object.assign(Object.create(MachineNotices.prototype), { d: { store, now: Date.now } }) }),
     ciLoad: {
       views: () => {
         if (!snap.status) throw new Error('No Status snapshot yet');
@@ -440,6 +468,7 @@ if (workerData?.reader) {
     }
     try {
       await searchVector(m);
+      await homeNotes(m);
       // Never older than the person's own last write, nor half of one main step: or the main thread answers.
       a = await inWholeStep(() => answer(/\/events(?:\/\d+)?(?:\?|$)/.test(m.url) ? rowOnly : app, auth, routes, m));
     } catch (err) {

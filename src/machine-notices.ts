@@ -15,6 +15,7 @@
 //     daily check" with when and how it went. A failed Minion turns Set up whose worker came up since is tested too: its
 //     pass is what gives the PC turns again (#3087).
 // Every number here is a starting value (the brief's "2 h and 5-in-30-min are starting values in one place"): tune them here.
+import { personTzKey } from './db-keys.ts';
 import type { BrokenRow } from './ci-health.ts';
 import type { Machine, Store } from './db.ts';
 import { ROLE_NAMES, type Role, type RoleRow } from './machine-roles.ts';
@@ -234,13 +235,12 @@ export function quietEnds(tz: string, now: number): number {
   return t;
 }
 
-const tzKey = (name: string) => `person-tz:${name.toLowerCase()}`;
 /** A person's time zone, as their browser last said it; Citadel's before any. */
-export const personTz = (store: Store, name: string): string => store.getSetting<string>(tzKey(name)) ?? NOTICE.defaultTz;
+export const personTz = (store: Store, name: string): string => store.getSetting<string>(personTzKey(name)) ?? NOTICE.defaultTz;
 /** Keep the time zone a person's browser says (an IANA name it knows); false for one it doesn't. */
 export function savePersonTz(store: Store, name: string, tz: unknown): boolean {
   if (typeof tz !== 'string' || !tz || tz.length > 64 || safeTz(tz) !== tz) return false;
-  if (personTz(store, name) !== tz || store.getSetting(tzKey(name)) === null) store.setSetting(tzKey(name), tz);
+  if (personTz(store, name) !== tz || store.getSetting(personTzKey(name)) === null) store.setSetting(personTzKey(name), tz);
   return true;
 }
 

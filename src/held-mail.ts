@@ -142,7 +142,7 @@ export class HeldMail {
   /** A scheme's chats that can hold mail: the open ones, and a dismissed one with a queue row (its mail waits for a reopen). The queue rows are read once, not one per minion ever made (#3086). */
   private mailChats(): (projectId: number) => Ticket[] {
     const queued = this.d.store.settingsWithPrefix(QUEUE_PREFIX).flatMap(({ key }) => this.d.store.getTicket(Number(key.slice(QUEUE_PREFIX.length))) ?? []);
-    return (projectId) => [...new Map([...this.d.store.listTickets(projectId, true), ...queued.filter((t) => t.project_id === projectId)].map((t) => [t.id, t])).values()];
+    return (projectId) => [...new Map([...this.d.store.listTickets(projectId, true), ...queued.filter((t) => t.project_id === projectId)].map((t) => [t.id, t])).values()].sort((a, b) => b.updated_at - a.updated_at);
   }
 
   /** What waits since a scheme's pause at `since` (#2803), by minion: its unread messages, as its chat shows them, and `resumes`, whether its automatic resume does. */

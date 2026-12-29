@@ -38,7 +38,7 @@ import { leftForPeople, startPicked } from '../card-starts.ts';
 import { reviewRefusal } from '../review-gate.ts';
 import { criticRefusal } from '../critic-gate.ts';
 import { parseLearned, queueLesson, touchedFiles } from '../ship-lessons.ts';
-import { parseWords, wordsReply } from '../ship-words.ts';
+import { givenWords, wordsReply } from '../ship-words.ts';
 import { MEDIA_TOOLS, type MediaTool } from '../openrouter.ts';
 import { previewPath } from '../previews.ts';
 import { repoSlug } from '../prlinks.ts';
@@ -895,7 +895,8 @@ export const ticketRoutes: Route[] = [
       // A set of handoffs whose Done when names a thing nothing backs (#2401) warns the poster; the card is still posted.
       // A merged card is checked whole: its earlier call's starts and this one's make the set.
       const whole = 'merged' in posted ? JSON.parse(app.store.eventsOfKinds(ticket.id, ['question']).find((e) => JSON.parse(e.data).id === posted.id)?.data ?? '{}').questions : null;
-      const warning = await setWarning(whole ?? questions);
+      const wordless = card.handoff && !givenWords(card.handoff.args) ? `The ship on this card: ${wordsReply({}, app.store.shipWords.waiting(ticket.id, 'ship'))}` : null;
+      const warning = [await setWarning(whole ?? questions), wordless].filter(Boolean).join('\n');
       return json(res, 201, warning ? { ...posted, warning } : posted);
     },
   },
@@ -1566,7 +1567,9 @@ export const ticketRoutes: Route[] = [
       if (unjudged) throw new HttpError(400, unjudged);
       const unread = await reviewRefusal(app.store, ticket, args);
       if (unread) throw new HttpError(400, unread);
-      return json(res, 202, await app.landings.start(ticket.id, ticket.cwd, env, args));
+      const started = await app.landings.start(ticket.id, ticket.cwd, env, args);
+      app.store.shipWords.say(ticket, givenWords(body ?? {}), 'ship', args[0] === '--into' ? args[1] : null);
+      return json(res, 202, started);
     },
   },
   {
@@ -1623,8 +1626,8 @@ export const ticketRoutes: Route[] = [
       if (lines === null) throw new HttpError(400, 'learned is text: up to three lines, or "nothing"');
       const files = ticket.cwd ? await touchedFiles(ticket.cwd) : [];
       const row = queueLesson(app.store, app.dataDir, ticket, lines, files, 'tool', (text) => void tellTaskmaster(app, ticket, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
-      app.store.shipWords.say(ticket, parseWords(body), 'pr');
-      return json(res, 200, { id: row.id, lines: row.lines, files: row.files.length, words: wordsReply(body) });
+      app.store.shipWords.say(ticket, givenWords(body), 'pr');
+      return json(res, 200, { id: row.id, lines: row.lines, files: row.files.length, words: wordsReply(body, app.store.shipWords.waiting(ticket.id, 'pr')) });
     },
   },
   {
@@ -1641,9 +1644,9 @@ export const ticketRoutes: Route[] = [
       // `when` arms it on its flake proof or on something going live (#2089); a pipeline change waits for the pipeline lane,
       // armed (#2046): the server ships it when the lane is its own, or it may ship beside the holder.
       const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body)) ?? holdHandoff(app, mine, body, ready.h);
-      if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body) }));
+      if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) }));
       if (!(await startHandoff(app, mine, ready, { kind: 'minion' }))) throw new HttpError(409, 'A landing already runs for this minion: wait for its report');
-      return json(res, 202, { ok: true, words: wordsReply(body) });
+      return json(res, 202, { ok: true, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) });
     },
   },
   {
@@ -1654,6 +1657,7 @@ export const ticketRoutes: Route[] = [
     handler: async ({ res, app, ticket }) => {
       const run = await app.landings.look(ticket.id);
       if (!run) throw new HttpError(404, 'Nothing has started shipping for this minion');
+      if (run.code === 0 && !app.landings.hasHandoff(ticket.id)) app.store.shipWords.landedHere(ticket.id);
       return json(res, 200, run);
     },
   },

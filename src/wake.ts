@@ -125,6 +125,8 @@ export interface PrMerge {
   number: number;
   head: string;
   commit: string | null;
+  /** The branch it merged into, when the answer names it. */
+  base?: string;
 }
 
 /** Asks GitHub about merged pull requests in a scheme's repo; tests swap in their own. */
@@ -133,14 +135,16 @@ export interface PrLookup {
   branch(repo: string, branch: string, tip: string): Maybe<PrMerge | null>;
   /** A merged PR that contains `commit`. */
   commit(repo: string, commit: string): Maybe<PrMerge | null>;
+  /** Whether `branch` has a pull request open. */
+  open?(repo: string, branch: string): Maybe<boolean>;
   /** Drop the remembered "not merged" answers: a PR was just seen merged. */
   forget?(): void;
 }
 
-/** The answer of `gh pr list --json number,state,headRefOid,mergeCommit`, newest first: its first PR if merged. */
-export function mergedPr(list: { number: number; state: string; headRefOid: string; mergeCommit?: { oid: string } | null }[]): PrMerge | null {
+/** The answer of `gh pr list --json number,state,headRefOid,mergeCommit,baseRefName`, newest first: its first PR if merged. */
+export function mergedPr(list: { number: number; state: string; headRefOid: string; mergeCommit?: { oid: string } | null; baseRefName?: string }[]): PrMerge | null {
   const pr = list[0];
-  return pr?.state === 'MERGED' ? { number: pr.number, head: pr.headRefOid, commit: pr.mergeCommit?.oid ?? null } : null;
+  return pr?.state === 'MERGED' ? { number: pr.number, head: pr.headRefOid, commit: pr.mergeCommit?.oid ?? null, ...(pr.baseRefName ? { base: pr.baseRefName } : {}) } : null;
 }
 
 /** The answer of GitHub's "pull requests of a commit" API: a merged one, if any. */
@@ -184,8 +188,12 @@ export function githubPrs(as: (repo: string) => GithubEnv = () => undefined, mis
   };
   return {
     // Keyed by the tip too: a new commit on the branch may mean a new PR.
-    branch: (repo, branch, tip) => ask(repo, `${repo}\0${branch}\0${tip}`, ['pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,headRefOid,mergeCommit'], mergedPr),
+    branch: (repo, branch, tip) => ask(repo, `${repo}\0${branch}\0${tip}`, ['pr', 'list', '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,headRefOid,mergeCommit,baseRefName'], mergedPr),
     commit: (repo, commit) => ask(repo, `${repo}\0${commit}`, ['api', `repos/{owner}/{repo}/commits/${commit}/pulls`], mergedPrOf),
+    open: async (repo, branch) => {
+      if (!githubRepo((await git(repo, ['remote', 'get-url', 'origin'])) ?? '')) return false;
+      return JSON.parse((await run('gh', ['pr', 'list', '--head', branch, '--state', 'open', '--limit', '1', '--json', 'number'], { cwd: repo, env: asEnv(as(repo)), encoding: 'utf8', timeout: 8_000 })).stdout).length > 0;
+    },
     forget: () => {
       forgets++;
       unmerged.clear();
@@ -605,11 +613,17 @@ export class LiveWaiters {
     return since === '0' ? pr.commit : null;
   }
 
-  /** The number of the newest pull request from this minion's branch, once it is merged with nothing left on the branch; else null. */
-  async mergedPr(ticketId: number): Promise<number | null> {
+  /** The newest pull request from this minion's branch, once it is merged with nothing left on the branch; else null. */
+  async mergedPr(ticketId: number): Promise<PrMerge | null> {
     const b = await this.tip(ticketId);
     const pr = b && (await this.prs.branch(b.repo, b.branch, b.tip));
-    return pr && (await this.landed(b)) ? pr.number : null;
+    return pr && (await this.landed(b)) ? pr : null;
+  }
+
+  /** Whether this minion's branch has a pull request open. */
+  async openPr(ticketId: number): Promise<boolean> {
+    const b = await this.tip(ticketId);
+    return !!b && ((await this.prs.open?.(b.repo, b.branch)) ?? false);
   }
 
   /** The followed minion's scheme repo, branch and its tip, or null when it has neither. */

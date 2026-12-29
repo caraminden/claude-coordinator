@@ -3,7 +3,7 @@
 // once the ship landed or the pull request merged. A ship that gave none counts as behind the scenes; words never refuse one.
 import type { DatabaseSync } from 'node:sqlite';
 import type { App } from './http.ts';
-import type { Project, Ticket } from './db.ts';
+import type { Project, Store, Ticket } from './db.ts';
 import { restartWorked } from './urgent-fixes.ts';
 
 const MAX_WORDS = 300;
@@ -57,11 +57,15 @@ export function parseWords(body: Record<string, unknown>): Words {
   return { words, page: line(body.words_page, MAX_PAGE), steps: steps.slice(0, MAX_STEPS) };
 }
 
-/** What the tool's reply says of the words it was given. */
-export function wordsReply(body: Record<string, unknown>): string {
-  const w = parseWords(body);
-  if (w.words) return `People read, once it's live: "${w.words}"`;
-  if (line(body.words, MAX_WORDS)) return 'It counts as behind the scenes: nothing for people to see.';
+/** The words of a call, or null when it came with none: "nothing" is an answer, leaving them out is not. */
+export const givenWords = (body: Record<string, unknown>): Words | null => (line(body.words, MAX_WORDS) ? parseWords(body) : null);
+
+/** What the tool's reply says of the words it was given; `kept`: those a ship on its way has already (ShipWords.waiting). */
+export function wordsReply(body: Record<string, unknown>, kept: Words | null = null): string {
+  const given = givenWords(body);
+  const w = given ?? kept;
+  if (w?.words) return `People read, once it's live${given ? '' : ' (the words you gave before)'}: "${w.words}"`;
+  if (given) return 'It counts as behind the scenes: nothing for people to see.';
   return 'It came with no words, so it counts as behind the scenes: people are told nothing of it.';
 }
 
@@ -74,8 +78,9 @@ export class ShipWords {
     this.db = db;
   }
 
-  /** The words of a ship on its way, in place of its minion's last unfinished ones. */
-  say(t: Pick<Ticket, 'id' | 'project_id'>, w: Words, source: 'ship' | 'pr', into: string | null = null, now = Date.now()) {
+  /** The words of a ship on its way, in place of its minion's last unfinished ones. Null, a call that gave none, keeps those. */
+  say(t: Pick<Ticket, 'id' | 'project_id'>, given: Words | null, source: 'ship' | 'pr', into: string | null = null, now = Date.now()) {
+    const w = given ?? this.waiting(t.id, source) ?? NONE;
     this.db.prepare('DELETE FROM ship_words WHERE ticket_id = ? AND source = ? AND finished_at IS NULL').run(t.id, source);
     this.insert(t, w, source, into, null, now, null);
   }
@@ -95,6 +100,16 @@ export class ShipWords {
   /** Minions with words for a pull request not seen merged, since `since`. */
   waitingPrs(since: number): number[] {
     return (this.db.prepare("SELECT ticket_id AS id FROM ship_words WHERE source = 'pr' AND finished_at IS NULL AND said_at >= ?").all(since) as { id: number }[]).map((r) => r.id);
+  }
+
+  /** The words of a minion's ship on its way, if it has one. */
+  waiting(ticketId: number, source: 'ship' | 'pr'): ShipWordsRow | null {
+    return this.of(ticketId).findLast((r) => r.source === source && r.finished_at === null) ?? null;
+  }
+
+  /** The `land` tool's own ship ended well: finishes its row. Asked again, or on a handed-off ship, it does nothing. */
+  landedHere(ticketId: number, now = Date.now()) {
+    this.finish(ticketId, 'ship', null, now);
   }
 
   /** A minion's rows, oldest first, unfinished ones too. */
@@ -132,18 +147,25 @@ export class ShipWords {
 const NONE: Words = { words: '', page: '', steps: [] };
 const DAY = 24 * 3600_000;
 
+/** A pull request of this minion's merged into `base`: its row, by how its scheme ships. */
+export function prMerged(store: Store, t: Pick<Ticket, 'id' | 'project_id'>, base: string | undefined, pr: number) {
+  store.shipWords.merged(t, store.getProject(t.project_id)?.ship_path ?? 'citadel', pr, base?.startsWith('build/') ? base : null);
+}
+
 /**
  * Pull requests the GitHub watcher never sees merge, since it watches open minions only: `closed` just now (one that merged
- * its own and closed in the same turn), and with none, every closed minion whose words still wait after up to 30 days.
+ * its own and closed in the same turn), and with none, every closed minion whose words still wait after up to 30 days. One
+ * that closes with its pull request open and gave no words gets an empty row to wait with.
  */
 export async function settlePrs(app: Pick<App, 'store' | 'waiters'>, closed?: number) {
   const { store, waiters } = app;
   for (const id of closed === undefined ? store.shipWords.waitingPrs(Date.now() - 30 * DAY) : [closed]) {
     const t = store.getTicket(id);
-    const path = t && store.getProject(t.project_id)?.ship_path;
-    if (!t || !path || t.status !== 'closed') continue;
-    if (!path.startsWith('pr-') && !store.shipWords.of(id).some((r) => r.source === 'pr' && !r.finished_at)) continue;
+    if (!t || t.status !== 'closed') continue;
+    const waits = store.shipWords.waiting(id, 'pr') !== null;
+    if (!waits && !store.getProject(t.project_id)?.ship_path.startsWith('pr-')) continue;
     const pr = await waiters.mergedPr(id);
-    if (pr !== null) store.shipWords.merged(t, path, pr);
+    if (pr) prMerged(store, t, pr.base, pr.number);
+    else if (!waits && (await waiters.openPr(id))) store.shipWords.say(t, null, 'pr');
   }
 }

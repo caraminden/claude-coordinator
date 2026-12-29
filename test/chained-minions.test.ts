@@ -284,7 +284,7 @@ test("a closed minion's merged pull request is found for its words; its next, un
   live.work(m.branch);
   assert.equal(await w.mergedPr(m.id), null);
   squash(live, m.branch);
-  assert.equal(await w.mergedPr(m.id), prs.at(-1)!.number);
+  assert.equal((await w.mergedPr(m.id))?.number, prs.at(-1)!.number);
   live.work(m.branch);
   assert.equal(await w.mergedPr(m.id), null);
 });
@@ -378,6 +378,7 @@ test("GitHub's answers read as a merged PR or none", async () => {
   assert.deepEqual(mergedPr([{ number: 204, state: 'MERGED', headRefOid: head, mergeCommit: { oid: merge } }]), { number: 204, head, commit: merge });
   assert.equal(mergedPr([{ number: 205, state: 'OPEN', headRefOid: head, mergeCommit: null }]), null, 'only the newest PR counts');
   assert.equal(mergedPr([]), null);
+  assert.equal(mergedPr([{ number: 206, state: 'MERGED', headRefOid: head, mergeCommit: { oid: merge }, baseRefName: 'build/4' }])?.base, 'build/4');
   const pulls = [
     { number: 3, merged_at: null, head: { sha: head }, merge_commit_sha: 'abc' },
     { number: 204, merged_at: '2026-10-31T21:12:16Z', head: { sha: head }, merge_commit_sha: merge },

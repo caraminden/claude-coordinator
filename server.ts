@@ -26,7 +26,7 @@ import { ensureGradleInit, GRADLE_CACHE_CAP, gradleCacheDir, trimCache } from '.
 import { diskUsage, low, size } from './src/build-output.ts';
 import { CodexLink } from './src/codex-link.ts';
 import { GeminiLink } from './src/gemini-link.ts';
-import { LandHandoffs, Landings, unquoted } from './src/land.ts';
+import { LandHandoffs, Landings, landResult, unquoted } from './src/land.ts';
 import { requeueShip, shipInLine, shippedAnyway } from './src/ship-handoff.ts';
 import { shipPrepKey } from './src/waits-on.ts';
 import { everyLine, ShipTrail } from './src/ship-trail.ts';
@@ -111,7 +111,7 @@ import { HeldStarts } from './src/held-starts.ts';
 import { curatorTarget } from './src/memory-curator.ts';
 import { addAppTurnsChecks, addAreaReviews, addArchitectureChecks, addGlossaryDrifts, addMemoryCurators, addShipLessons, backfillStandardAudits } from './src/standard-audits.ts';
 import { queueLesson } from './src/ship-lessons.ts';
-import { settlePrs } from './src/ship-words.ts';
+import { prMerged, settlePrs } from './src/ship-words.ts';
 import { faultsIn } from './src/ship-unfixed.ts';
 import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
@@ -2471,7 +2471,9 @@ const landHandoffs = new LandHandoffs({
   },
   learned: (id, h) => {
     const t = store.getTicket(id);
-    if (t) store.shipWords.landed(t); // first: nothing below may cost a ship its row
+    const run = landings.lastLook(id);
+    // First: nothing below may cost a ship its row. One whose push to origin failed is handed off again, and finishes then.
+    if (t && !(run?.code != null && landResult(run.output, run.code).kind === 'unpushed')) store.shipWords.landed(t);
     if (t && h.learned !== undefined) queueLesson(store, DATA_DIR, t, h.learned, h.touched ?? [], 'land', (text) => void tellTaskmaster(app, t, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
     if (t && faultsIn(h.reason)) addShipLessons(store, DATA_DIR, t.project_id); // its weekly run reads the faults ships left too (#2926)
   },
@@ -3198,7 +3200,7 @@ runner.onTurnEnd = (ticketId) => {
 };
 // A merged PR catches its scheme's main up, and chains and commit waiters look again.
 github.onMerged = (repoDir, ticket, base, pr) => {
-  store.shipWords.merged(ticket, store.getProject(ticket.project_id)?.ship_path ?? 'citadel', pr, base?.startsWith('build/') ? base : null);
+  prMerged(store, ticket, base, pr);
   store.deleteSetting(shipPrepKey(ticket.id)); // its go's "preparing the ship" is over (#2339)
   // Into a build branch isn't shipped yet.
   if (!base?.startsWith('build/')) {

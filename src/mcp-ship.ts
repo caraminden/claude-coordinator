@@ -352,7 +352,7 @@ export const HAND_OFF_LAND = () => ({
 export const LAND = () => ({
   name: 'land',
   description: `Land this minion's branch: the server runs tools/land.sh in your worktree on the host, since your turn runs in a container where it can't. To land and end your turn, use hand_off_land; this one is for when you need land.sh's output in this turn. Commit everything first. ${C().DEPLOYS ? 'It rebases onto main, runs the tests, fast-forwards main and deploys' : "It lands the branch as the scheme's land.sh does"}, and returns land.sh's output once it ends, which can take several minutes, and longer when other landings are in line ahead of it (its output says the place). With no arguments it is a plain \`tools/land.sh\`. A build's minions pass its forms: \`tools/land.sh --into build/<n> <test files>\` is { into: "build/<n>", files: [...] }, \`tools/land.sh --into build/<n> --full\` is { into: "build/<n>", full: true }, and \`tools/land.sh --build\` is { build: true }. A call made while your last landing still runs waits on that one, whatever its arguments.`,
-  inputSchema: { type: 'object', properties: LAND_PROPS },
+  inputSchema: { type: 'object', properties: { ...WORDS_PROPS, ...LAND_PROPS } },
 });
 
 export const START_PREVIEW = {
@@ -472,7 +472,7 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
     case 'land': {
       // The server checks into, files, full and build against the shapes land.sh accepts (landArgs in src/land.ts).
       const body: Record<string, unknown> = {};
-      for (const k of ['into', 'files', 'full', 'build'] as const) if (args[k] !== undefined) body[k] = args[k];
+      for (const k of ['words', 'words_page', 'words_try', 'into', 'files', 'full', 'build'] as const) if (args[k] !== undefined) body[k] = args[k];
       if (args.fix === true) body.fix = true;
       if (args.outage === true) body.outage = true;
       let r = await call<{ code: number | null; output?: unknown }>('POST', `/api/tickets/${C().TICKET}/land`, body);

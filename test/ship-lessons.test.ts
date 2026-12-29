@@ -252,6 +252,40 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     assert.equal(lessonsCheck(store, quiet.id).length, 1);
     assert.deepEqual(words(q.id), [['', '', 'ship', true]], 'a ship with no words is not refused, and still leaves its row');
 
+    // A ship whose push to origin failed is handed off again: one ship, one row, its first words kept.
+    const plain = { ...body, learned: 'nothing', risk_reason: 'r. Not fixed: nothing' };
+    const push = mk('Push fails once');
+    store.setTicketDir(push.id, cwd, null);
+    addReview(store, push.id);
+    writeFileSync(join(cwd, 'tools', 'land.sh'), landSh('land: main moved, but the push to origin failed: timed out\n', 1));
+    git(cwd, 'commit', '-qam', 'push fails');
+    assert.equal((await call(push.id, `/api/tickets/${push.id}/land/handoff`, { ...plain, words: 'Maps load faster.' })).status, 202);
+    await until('the failed push is reported', () => /push to origin failed/.test(store.getTicket(push.id)!.note ?? ''));
+    assert.deepEqual(words(push.id), [['Maps load faster.', '', 'ship', false]]);
+    writeFileSync(join(cwd, 'tools', 'land.sh'), landSh('land: main is now at abc1235 "#4: fx"\ndeploy: live now: the server reloaded the front end (v2); open tabs reload when idle. No restart.\n', 0));
+    git(cwd, 'commit', '-qam', 'push ok');
+    addReview(store, push.id);
+    const again = await json<{ words: string }>(await call(push.id, `/api/tickets/${push.id}/land/handoff`, plain));
+    assert.match(again.words, /you gave before.*Maps load faster/);
+    await until('the second push is reported', () => store.getTicket(push.id)!.status === 'closed');
+    assert.deepEqual(words(push.id), [['Maps load faster.', '', 'ship', true]]);
+
+    // The land tool's own run: its row finishes once the minion reads that it ended well.
+    const tool = mk('Land tool');
+    store.setTicketDir(tool.id, cwd, null);
+    addReview(store, tool.id);
+    assert.equal((await call(tool.id, `/api/tickets/${tool.id}/land`, { words: 'Tabs keep their place.' })).status, 202);
+    await until('the land tool ends', async () => (await json<{ code: number | null }>(await call(tool.id, `/api/tickets/${tool.id}/land`))).code === 0);
+    assert.deepEqual(words(tool.id), [['Tabs keep their place.', '', 'ship', true]]);
+
+    // tools/deploy.sh's report of a deployment that failed leaves its record.
+    const report = { ok: false, text: 'Deploy of abc1234 failed: no health. Rolled back to last-good 9999999, which is up and healthy.' };
+    assert.equal((await call(tool.id, `/api/tickets/${tool.id}/deploy`, report)).status, 201);
+    assert.deepEqual(
+      store.shipWords.failures(project.id).map((f) => [f.head, f.tickets, f.back]),
+      [['abc1234', [tool.id], true]],
+    );
+
     // A pull-request ship logs its lines with log_learned instead.
     const pr = mk('PR ship');
     store.setTicketDir(pr.id, cwd, null);
@@ -260,10 +294,12 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     assert.match(logged.words, /Search finds old chats/);
     assert.deepEqual(words(pr.id), [['Search finds old chats.', '', 'pr', false]]);
     assert.equal(logged.lines, '');
+    assert.match((await json<{ words: string }>(await call(pr.id, `/api/tickets/${pr.id}/learned`, { learned: 'Nothing' }))).words, /you gave before/, 'logging again without words keeps them');
+    assert.equal(words(pr.id)[0][0], 'Search finds old chats.');
     assert.equal((await call(pr.id, `/api/tickets/${pr.id}/learned`, {})).status, 400);
 
     const read = await json<{ week: object; lessons: { id: number }[] }>(await call(pr.id, `/api/projects/${project.id}/ship-lessons`));
-    assert.deepEqual(read.week, { ships: 2, withLines: 1 });
+    assert.deepEqual(read.week, { ships: 4, withLines: 1 });
     assert.equal(read.lessons.length, 1);
     const took = await json<{ taken: number[] }>(await call(pr.id, `/api/projects/${project.id}/ship-lessons/take`, { ids: [read.lessons[0].id], note: 'proposed: docs/build.md' }));
     assert.deepEqual(took.taken, [read.lessons[0].id]);

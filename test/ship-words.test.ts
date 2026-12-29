@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
 import type { App } from '../src/http.ts';
-import { parseWords, settlePrs, wordsReply } from '../src/ship-words.ts';
+import { parseWords, prMerged, settlePrs, wordsReply } from '../src/ship-words.ts';
 import { fake as stand } from './typed.ts';
 
 function world(path: 'citadel' | 'pr-minion') {
@@ -27,6 +27,8 @@ test('words are tidied and never refused; missing and "nothing" are behind the s
   assert.match(wordsReply({}), /no words.*behind the scenes/);
   assert.match(wordsReply({ words: 'nothing' }), /^It counts as behind the scenes/);
   assert.match(wordsReply({ words: W.words }), /Stop works/);
+  assert.match(wordsReply({}, W), /you gave before.*Stop works/);
+  assert.match(wordsReply({ words: 'nothing' }, W), /^It counts as behind the scenes/);
 });
 
 test('a handed-off ship leaves one row once it lands: its last words, or none', () => {
@@ -38,6 +40,8 @@ test('a handed-off ship leaves one row once it lands: its last words, or none', 
     [[W.words, null]],
     'a refused ship handed off again replaces its words',
   );
+  w.store.shipWords.say(w.t, null, 'ship', 'build/4');
+  assert.deepEqual([w.rows().length, w.rows()[0].words], [1, W.words], 'a hand-off that leaves them out keeps the ones before');
   w.store.shipWords.landed(w.t, 50);
   assert.deepEqual(
     w.rows().map((r) => [r.words, r.page, r.steps, r.into_build, r.finished_at]),
@@ -79,7 +83,7 @@ test('in a pull-request scheme the row is finished by the merge, once, with or w
 test('a minion that merged its own pull request and closed gets its row; one whose branch has none does not', async () => {
   using w = world('pr-minion');
   let pr: number | null = null;
-  const app = stand<App>({ store: w.store, waiters: stand<App['waiters']>({ mergedPr: async () => pr }) });
+  const app = stand<App>({ store: w.store, waiters: stand<App['waiters']>({ mergedPr: async () => (pr === null ? null : { number: pr, head: 'a', commit: 'b' }), openPr: async () => false }) });
   w.store.shipWords.say(w.t, W, 'pr');
   pr = 12;
   await settlePrs(app);
@@ -94,6 +98,44 @@ test('a minion that merged its own pull request and closed gets its row; one who
   assert.deepEqual(
     w.rows().map((r) => [r.words, r.pr, r.finished_at !== null]),
     [[W.words, 12, true]],
+  );
+});
+
+test('a merge the GitHub watcher sees, or settlePrs, says which build it went into', async () => {
+  using w = world('pr-minion');
+  prMerged(w.store, w.t, 'build/4', 5);
+  prMerged(w.store, w.t, 'main', 6);
+  assert.deepEqual(
+    w.rows().map((r) => [r.pr, r.into_build]),
+    [
+      [5, 'build/4'],
+      [6, null],
+    ],
+  );
+  using c = world('citadel');
+  prMerged(c.store, c.t, 'main', 7);
+  assert.deepEqual(c.rows(), [], 'in a tools/land.sh scheme the ship itself has the row');
+});
+
+test('one that closes with its pull request open and gave no words still gets its row once it merges', async () => {
+  using w = world('pr-minion');
+  let pr: Awaited<ReturnType<App['waiters']['mergedPr']>> = null;
+  let open = false;
+  const app = stand<App>({ store: w.store, waiters: stand<App['waiters']>({ mergedPr: async () => pr, openPr: async () => open }) });
+  w.store.updateTicket(w.t.id, { status: 'closed' });
+  await settlePrs(app, w.t.id);
+  assert.deepEqual(w.rows(), [], 'no pull request, no ship');
+  open = true;
+  await settlePrs(app, w.t.id);
+  assert.deepEqual(
+    w.rows().map((r) => r.finished_at),
+    [null],
+  );
+  pr = { number: 12, head: 'a', commit: 'b', base: 'build/4' };
+  await settlePrs(app);
+  assert.deepEqual(
+    w.rows().map((r) => [r.words, r.pr, r.into_build, r.finished_at !== null]),
+    [['', 12, 'build/4', true]],
   );
 });
 

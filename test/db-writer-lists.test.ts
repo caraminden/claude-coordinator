@@ -87,6 +87,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'lessons.take',
       'shipWords.say',
       'shipWords.landed',
+      'shipWords.landedHere',
       'shipWords.merged',
       'shipWords.deployReported',
       'shipWords.finish',

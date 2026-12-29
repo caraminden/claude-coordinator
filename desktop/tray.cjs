@@ -3,11 +3,11 @@
 const DOTS = { ok: [22, 163, 74], paused: [130, 130, 130], needs: [217, 119, 6], trouble: [220, 38, 38] };
 const PAUSES = { hour: 'For 1 hour', morning: 'Until 8 AM', resumed: 'Until I resume' };
 
-/** What a page may ask the tray to show, or null: a known tone, two short lines and which actions to offer. */
+/** What a page may ask the tray to show, or null: a known tone, two short lines and which actions to offer, the Claude sign-in among them. */
 function cleanState(s) {
   if (!s || typeof s !== 'object' || !(Object.hasOwn(DOTS, s.tone) || s.tone === 'none')) return null;
   const text = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 80) : '');
-  return text(s.word) ? { tone: s.tone, word: text(s.word), line: text(s.line), pause: s.pause === 'pause' || s.pause === 'resume' ? s.pause : null, ...(s.fix === true ? { fix: true } : {}) } : null;
+  return text(s.word) ? { tone: s.tone, word: text(s.word), line: text(s.line), pause: s.pause === 'pause' || s.pause === 'resume' ? s.pause : null, ...(s.fix === true && { fix: true }), ...(s.signin === true && { signin: true }) } : null;
 }
 
 /** Draw a dot with a clear ring round it on the lower right of a square bitmap (4 bytes a pixel, BGRA, premultiplied), in place. */
@@ -27,12 +27,13 @@ function drawDot(bitmap, size, tone) {
 }
 
 /**
- * The menu's items. `state`: cleanState's, or null before the page has said; `on`: { pause(kind | null), fix, open, quit, tailscale };
+ * The menu's items. `state`: cleanState's, or null before the page has said; `on`: { pause(kind | null), fix, signin, open, quit, tailscale };
  * `linked`: this PC has a connection, which stays up without the app. The app itself sets state.tailscale, never a page.
  */
 function menuOf(state, on, linked) {
   const items = [];
   if (state) items.push({ label: state.word, enabled: false }, ...(state.line ? [{ label: state.line, enabled: false }] : []));
+  if (state?.signin) items.push({ label: 'Sign in to Claude', click: on.signin });
   if (state?.tailscale) items.push({ label: 'Open Tailscale', click: on.tailscale });
   if (state?.fix) items.push({ label: 'Fix it', click: on.fix });
   if (state?.pause === 'resume') items.push({ label: 'Resume now', click: () => on.pause(null) });

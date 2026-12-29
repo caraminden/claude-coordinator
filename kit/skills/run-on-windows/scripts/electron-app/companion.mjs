@@ -59,12 +59,17 @@ try {
       const mark = (x) => {
         if (x && typeof x === 'object') {
           if (x.name === ${JSON.stringify(name)} && 'online' in x) x.online = true;
+          // Its Claude login ran out (#3037), while the part that shows it asks.
+          if (x.name === ${JSON.stringify(name)} && x.worker && localStorage.rigExpired) Object.assign(x.worker, { on: true, here: true, host: 'RIG-PC', signs: true, signed_in: true, signin: window.rigPosts ? { id: 's1', n: 1, step: 'starting', why: null } : null, image: { state: 'ready', text: '' }, passed: true, accounts: [{ n: 1, there: 'expired' }] });
           Object.values(x).forEach(mark);
         }
         return x;
       };
       const parse = JSON.parse;
       JSON.parse = (...a) => mark(parse(...a));
+      // The sign-in itself is #3025's: its request only has to go out, and is answered here as under way.
+      const send = window.fetch;
+      window.fetch = (u, o) => (o?.method === 'POST' && /claude-signin$/.test(String(u)) ? ((window.rigPosts = 1), Promise.resolve(new Response(JSON.stringify({ machine: { worker: { signin: { id: 's1', n: 1, step: 'starting', why: null } } } }), { headers: { 'content-type': 'application/json' } }))) ) : send(u, o));
       const json = Response.prototype.json;
       Response.prototype.json = async function () { return mark(await json.call(this)); };
     })()`,
@@ -170,6 +175,28 @@ try {
     cut(false);
     await c.until('Citadel again', `location.origin === ${JSON.stringify(origin)} && !!${CARD}`, 40000);
     check(true, 'it comes back by itself, to the page it was on');
+  });
+
+  say('Running');
+  cut(false);
+  await part('login ran out', async () => {
+    await c.until('Citadel again', `!!${CARD}`, 40000);
+    await c.ev(`localStorage.rigExpired = '1'; location.reload()`);
+    await c.until('the card to ask for the sign-in', `${CARD} === 'Needs a Claude sign-in'`, 40000);
+    await c.shot('10-login-card');
+    check(!!(await icon('10-dot-login')), 'the tray icon shows for an expired login');
+    items = await menu('11-menu-login');
+    check(/Needs a Claude sign-in.*Sign in to Claude/.test(items), `the tray menu offers the sign-in (${items.slice(0, 80)})`);
+    await input('menu-close');
+    await c.ev(`location.hash = '#/p/${cfg.route.split('/').pop()}'`);
+    await sleep(1500);
+    await menu();
+    await pick('Sign in to Claude');
+    const BUSY = `/Starting Claude Code/.test(document.querySelector('.worker-login-busy')?.textContent)`;
+    await c.until('the sign-in to start from the menu', `location.hash.includes('/machines/') && ${BUSY}`);
+    check(true, 'the menu item opens this PC’s sign-in and starts it');
+    await c.shot('12-signin');
+    await c.ev(`localStorage.removeItem('rigExpired'); location.hash = '${cfg.route}/machines'; location.reload()`);
   });
 
   say('Running');

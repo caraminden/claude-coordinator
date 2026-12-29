@@ -39,6 +39,8 @@ export interface CardQuestion {
 
 export interface Card {
   questions: CardQuestion[];
+  /** Where its notification opens, when not at the card itself (#3037). */
+  url?: string;
   kind?: 'merge' /** Set on a feeder's go card: the build it merges into (Merge, not Ship It). */;
   into?: number /** A machine job's go card (#857): only its machine's owner or an admin answers it. */;
   job?: number /** A kit sync's ship card (#1100): the kit commit; the server answers it, with no turn. */;
@@ -78,7 +80,7 @@ const short = (sha: string) => sha.slice(0, 7);
 /** Post a question card in a minion's chat, as ask_question does; returns its id and link. */
 export function postCard(app: App, ticket: TicketFields, card: Card): { id: string; href: string } {
   const { runner } = app;
-  const { questions, kind, into, to, notice, doc, secret, steps, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe } = card;
+  const { questions, kind, into, to, notice, doc, secret, steps, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe, url } = card;
   const id = randomBytes(6).toString('hex');
   const data = {
     id,
@@ -109,6 +111,7 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
     questions: notice ? [{ question: plainNotice(notice) }] : doc ? [{ question: `Make your picks on “${doc.title}”` }] : secret ? [{ question: `Save a secret as ${secret.name}` }] : steps ? [{ question: `To try: ${steps.title} (${steps.list.length} ${steps.list.length === 1 ? 'step' : 'steps'})` }] : questions,
     eventId: event.id,
     ...(to ? { to } : {}),
+    ...(url ? { url } : {}),
   });
   return { id, href: cardHref(ticket, event.id) };
 }

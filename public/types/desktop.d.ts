@@ -29,6 +29,8 @@ export interface CitadelDesktop {
   onFix?(cb: (run: FixRun) => void): void;
   /** The tray's Fix it, handed to the page. */
   onTrayFix?(cb: () => void): void;
+  /** The tray's "Sign in to Claude" (#3037). */
+  onTraySignIn?(cb: () => void): void;
 }
 
 /** One run of Fix it (desktop/connect-script.cjs). */
@@ -65,6 +67,8 @@ export interface TrayState {
   /** What its menu offers. */
   pause: 'pause' | 'resume' | null;
   fix?: boolean;
+  /** Its menu offers the Claude sign-in. */
+  signin?: boolean;
 }
 
 declare global {

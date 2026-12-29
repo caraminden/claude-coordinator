@@ -41,11 +41,11 @@ interface Told {
 
 interface Deps {
   store: Store;
-  /** Post a notice card to the person `to`, which pings their devices; returns the card's id. */
-  post: (ticket: Ticket, to: string, notice: string) => string;
+  /** Post a notice card to the person `to`, which pings their devices (a tap opens `url`, else the card); returns the card's id. */
+  post: (ticket: Ticket, to: string, notice: string, url?: string) => string;
   settle: (ticket: number, card: string) => void;
   /** Ping a person who has no Taskmaster chat to put the card in. */
-  push: (name: string, title: string, body: string) => void;
+  push: (name: string, title: string, body: string, url?: string) => void;
 }
 
 export const loginNoticeKey = (l: LoginAt) => `login_notice:${l.uid}:${l.n}:${l.machine?.id ?? 0}`;
@@ -113,8 +113,11 @@ export class LoginNotices {
     this.settle(told);
     const chat = (l.project == null ? undefined : store.coordinatorFor(l.project, l.uid)) ?? store.ownTaskmaster(l.uid) ?? this.soleChat(l.uid);
     const words = loginWords(l);
-    if (!chat) this.d.push(name, state === 'soon' ? 'A Claude sign-in runs out soon' : 'A Claude sign-in expired', plainNotice(words));
-    store.setSetting(key, { state, ...(chat ? { ticket: chat.id, card: this.d.post(chat, name, words) } : {}) } satisfies Told);
+    // A connected computer's notification opens its sign-in (#3037), in the card's scheme or else one of theirs.
+    const scheme = chat?.project_id ?? [...store.memberSchemes(l.uid)][0];
+    const url = l.machine && scheme !== undefined ? `/c/#/p/${scheme}/machines/${l.machine.name}/signin/${l.n}` : undefined;
+    if (!chat) this.d.push(name, state === 'soon' ? 'A Claude sign-in runs out soon' : 'A Claude sign-in expired', plainNotice(words), url);
+    store.setSetting(key, { state, ...(chat ? { ticket: chat.id, card: this.d.post(chat, name, words, url) } : {}) } satisfies Told);
   }
 
   /** It works again (or was unlinked): the card goes, and the next expiry tells them anew. */

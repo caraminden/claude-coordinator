@@ -397,9 +397,9 @@ export function signInCommand(m, verb) {
 /** Its owner's sign-ins there on their own: the steps under a row that needs one. @param {MachineRow} m @param {Redraw} redraw */
 export const signInPart = (m, redraw) => signIns(m, keptFor(m.id), redraw);
 
-/** Start signing in the first Claude account missing there, from here. @param {MachineRow} m @param {Redraw} redraw */
-export function signInHere(m, redraw) {
-  if (!signingIn(m.worker?.signin)) void startSignIn(m, m.worker?.accounts?.find((a) => a.there !== 'in')?.n ?? 1, redraw);
+/** Start signing in the Claude account that expired there, or else the first one missing, from here. @param {MachineRow} m @param {Redraw} redraw @param {number} [n] that account instead */
+export function signInHere(m, redraw, n) {
+  if (!signingIn(m.worker?.signin)) void startSignIn(m, n || ((m.worker?.accounts?.find((a) => a.there === 'expired') ?? m.worker?.accounts?.find((a) => a.there !== 'in'))?.n ?? 1), redraw);
 }
 
 /** The install command again, for an update or a new token, once the block is opened. @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */

@@ -4,7 +4,7 @@ import { account, ago, api, h, icon, view } from './base.js';
 import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunnerAgentLinux, machineSetupWindows } from './machine-setup.js';
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
-import { isMine, lentRows, machineRow, openMachine, otherVms } from './machine-card.js';
+import { isMine, lentRows, machineRow, openMachine, openSignIn, otherVms } from './machine-card.js';
 import { jobsBlockLimits, programsBlock, screenLockEdit, serverActs, serverAdder, showsScreenLock } from './machine-config-edit.js';
 import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
 import { foldersPart } from './machine-folders.js';
@@ -106,10 +106,19 @@ export function machinesPage(main = {}) {
     .catch(() => document.getElementById('emulator-lease')?.remove());
   setTimeout(() => {
     // A link to one machine (#1638) opens its row.
+    const signin = /** @type {{ signin?: number }} */ (main).signin; // the account a notification named, 0 for none
+    const wantsSignIn = signin !== undefined;
     const focus = main.machine && view.machines?.flatMap((m) => [m, ...(m.vms ?? [])]).find((m) => m.name === main.machine);
-    if (focus) openMachine(focus);
+    if (focus && !wantsSignIn) openMachine(focus);
     renderMachineSetup();
     renderMachineList();
+    if (focus && wantsSignIn) {
+      // A link to its sign-in (#3037) acts once: a reload of this page doesn't.
+      history.replaceState(history.state, '', location.hash.replace(/\/signin(\/\d+)?$/, ''));
+      if (isMine(focus)) openSignIn(focus, renderMachineList, signin);
+      else openMachine(focus);
+      renderMachineList();
+    }
     if (focus) document.querySelector(`#machine-list .mrow[data-name="${focus.name}"]`)?.scrollIntoView({ block: 'start' });
   });
   return section;

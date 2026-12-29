@@ -348,6 +348,19 @@ function fixButton(st, m, p) {
 /** Whether a computer's sign-ins show under its row's head: asked for there, or one under way (or just over) while the row is closed. @param {ReturnType<typeof health>} st @param {boolean} opened */
 const signsUp = ({ on, act }, opened) => (steps?.kind === 'signin' && steps.id === on.id && (act?.kind === 'signin' || !!on.worker?.signin)) || (!opened && isMine(on) && !!on.worker?.signin);
 
+/** Its owner's sign-in under the row's head, open or closed, and started where the page can (#3037: the app and its notification link here). @param {MachineRow} m @param {Redraw} redraw @param {number} [n] the account a notification named */
+export function openSignIn(m, redraw, n) {
+  const w = m.worker;
+  // Where the page can't start one, or nothing needs it any more (an old notification clicked late), the row opens.
+  const starts = !!w?.on && !!w.here && !!w.signs && (!!w.accounts?.some((a) => (!n || a.n === n) && a.there !== 'in') || (!n && w.signed_in === false));
+  if (!starts || m.vm_of != null) openMachine(m); // a VM's row is inside its computer's
+  if (starts) {
+    steps = { id: m.id, kind: 'signin' };
+    signInHere(m, redraw, n);
+  }
+  redraw();
+}
+
 /** Under the fix: the sign-in steps, or what a new computer is for: `st.on`, a VM of the row's computer when the fix is the VM's. @param {ReturnType<typeof health>} st @param {boolean} opened @param {Redraw} redraw */
 function stepsPart(st, opened, redraw) {
   const { on } = st;
@@ -381,6 +394,9 @@ export function machineRow(m, p) {
   const opened = (vm ? openVm : openId) === m.id;
   // The sign-in it asks for shows below with its own buttons.
   const signing = st.act?.kind === 'signin' && !!st.on.worker?.signin && signsUp(st, opened);
+  // Its own sign-in, asked for by openSignIn, shows even while the row's fix is a VM's or nothing.
+  const asked = steps?.kind === 'signin' && steps.id === m.id && (!!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
+  const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
   // Its card above says how it is, and has its Resume.
   const fix = st.why && (st.act || st.need) && !(p.carded && st.act?.kind === 'resume') ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
   // A closed row asks for one thing: with a fix there already, an update that is due waits at the top of the opened row.
@@ -403,10 +419,20 @@ export function machineRow(m, p) {
       h('span', { class: 'mrow-chev' }, icon('forward')),
     ),
     fix,
-    stepsPart(st, opened, p.redraw),
+    stepsPart(below, opened, p.redraw),
     update,
     opened
-      ? h('div', { class: 'mrow-body' }, signInLine(m), copiesPart(m, p.redraw, isMine(m) || !!account?.admin), forMe(m, p), forSchemes(m, p), p.folders(m), folds(m, p, st.on.id === m.id && signsUp(st, true)), managesRoles(m) ? null : h('p', { class: 'muted small' }, `Only ${ownerName(m, p.live)} can change it.`))
+      ? h(
+          'div',
+          { class: 'mrow-body' },
+          signInLine(m),
+          copiesPart(m, p.redraw, isMine(m) || !!account?.admin),
+          forMe(m, p),
+          forSchemes(m, p),
+          p.folders(m),
+          folds(m, p, below.on.id === m.id && signsUp(below, true)),
+          managesRoles(m) ? null : h('p', { class: 'muted small' }, `Only ${ownerName(m, p.live)} can change it.`),
+        )
       : null,
   );
 }

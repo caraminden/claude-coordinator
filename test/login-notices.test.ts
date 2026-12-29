@@ -5,10 +5,12 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { ClaudeLink, SIGN_IN_SOON_MS, type ClaudeAccount } from '../src/claude-link.ts';
+import { postCard } from '../src/ci-armed.ts';
 import { Containers } from '../src/containers.ts';
 import { Credentials } from '../src/credentials.ts';
 import { Store } from '../src/db.ts';
 import { loginNoticeKey, LoginNotices, loginWords, type LoginTrouble } from '../src/login-notices.ts';
+import { notificationFor, type PushTrigger } from '../src/push.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'login-notices-'));
 after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
@@ -182,4 +184,28 @@ test('a sign-in about to run out is told ahead once, and signing in early takes 
   await link.watchSignIns(now + 2 * DAY + 11 * 60_000);
   assert.deepEqual(settled, ['card1']);
   assert.equal(at(1).endsAt, Date.parse(new Date(now + 30 * DAY).toISOString()));
+});
+
+test("a computer's notification opens its sign-in there, with a Taskmaster chat or without one (#3037)", () => {
+  const computer = { id: 7, name: 'caras-laptop' };
+  for (const chat of [true, false]) {
+    const { user, project } = person(chat);
+    const urls: (string | undefined)[] = [];
+    const told = new LoginNotices({ store, post: (_c, _to, _n, url) => (urls.push(url), 'card'), settle: () => {}, push: (_n, _t, _b, url) => void urls.push(url) });
+    told.tell(trouble(user.id, { machine: computer, computer: computer.name, command: null }));
+    assert.deepEqual(urls, [`/c/#/p/${project.id}/machines/caras-laptop/signin/1`], chat ? 'card' : 'push');
+    // The server's own sign-in has no row to open.
+    urls.length = 0;
+    told.tell(trouble(user.id, { n: 2 }));
+    assert.deepEqual(urls, [undefined]);
+  }
+});
+
+test("the card's own notification carries the link to the sign-in (#3037)", () => {
+  const { user, project } = person();
+  const chat = store.coordinatorFor(project.id, user.id) ?? store.ownTaskmaster(user.id)!;
+  let trigger: PushTrigger | undefined;
+  const app = { runner: { emit: () => ({ id: 3 }), broadcastTicket: () => {} }, notify: (_id: number, t: PushTrigger) => void (trigger = t) };
+  postCard(app as never, chat, { questions: [], to: user.name, notice: 'Claude sign-in expired', url: '/c/#/p/1/machines/box/signin' });
+  assert.equal(notificationFor(chat, trigger!)?.url, '/c/#/p/1/machines/box/signin');
 });

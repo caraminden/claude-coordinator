@@ -103,3 +103,38 @@ test('the page finds this PC by its connection, then by its own name, and its st
   // One not heard from does nothing, so there is nothing to pause.
   assert.equal(standing(m({ online: false, roles: [{ role: 'turns', on: true }] as Row['roles'] }), null, pc).pause, null);
 });
+
+test('an expired Claude login turns this PC amber and offers the sign-in, in the tray and on its card (#3037)', async () => {
+  const { account } = await import('../public/base.js');
+  const { standing } = await import('../public/this-computer.js');
+  type Row = NonNullable<Parameters<typeof standing>[0]>;
+  const m = (accounts: { n: number; there: string }[], more: Partial<Row> = {}) => ({ id: 1, name: 'box', owner_id: account?.id, online: true, roles: [{ role: 'turns', on: true }], paused: null, worker: { on: true, here: true, signs: true, accounts }, ...more }) as Row;
+  const pc = { names: ['box'] };
+  const one = standing(
+    m([
+      { n: 1, there: 'expired' },
+      { n: 2, there: 'in' },
+    ]),
+    null,
+    pc,
+  );
+  assert.deepEqual([one.tone, one.word, one.signin], ['needs', 'Needs a Claude sign-in', true]);
+  assert.equal(standing(m([{ n: 1, there: 'in' }]), null, pc).signin, undefined);
+  const paused = standing(m([{ n: 1, there: 'expired' }], { paused: ['ci'] }), null, pc);
+  assert.deepEqual([paused.tone, paused.word, paused.signin], ['needs', 'Partly paused until resumed', true]);
+  // A VM on it that needs a sign-in is the VM's row's to say, not this PC's.
+  const vm = m([], { id: 2, name: 'vm', vm_of: 1, worker: { on: true, here: true, signs: true, image: { state: 'ready', text: '' }, accounts: [{ n: 1, there: 'out' }] } as Row['worker'] });
+  assert.equal(standing(m([{ n: 1, there: 'in' }], { vms: [vm] }), null, pc).signin, undefined);
+  // Never "your other login" with only one, and no sign-in offered where the page can't run it.
+  assert.equal(standing(m([{ n: 1, there: 'expired' }]), null, pc).line, 'Your minions can’t start here');
+  const old = standing(m([], { worker: { on: true, here: true, signs: false, accounts: [{ n: 1, there: 'expired' }] } as Row['worker'] }), null, pc);
+  assert.deepEqual([old.tone, old.signin, old.row], ['needs', false, true]);
+  assert.equal(standing(m([{ n: 1, there: 'expired' }], { online: false, last_seen_at: 1, worker: { on: true, here: false, accounts: [{ n: 1, there: 'expired' }] } as Row['worker'] }), null, pc).signin, undefined);
+  assert.equal(standing(m([{ n: 1, there: 'expired' }], { owner_id: -1 }), null, pc).signin, undefined);
+  // The tray keeps the flag, and lists the sign-in first.
+  const asked: string[] = [];
+  const state = cleanState({ ...one, signin: true })!;
+  const items = menuOf(state, { signin: () => asked.push('signin'), pause: () => {}, open: () => {}, quit: () => {}, tailscale: () => {} }, true) as { label?: string; click?: () => void }[];
+  items.find((i) => i.label === 'Sign in to Claude')?.click?.();
+  assert.deepEqual(asked, ['signin']);
+});

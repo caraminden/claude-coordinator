@@ -2,9 +2,10 @@
 // starts with a card for the PC the app runs on, and the app's tray icon shows the same state. Both are worked out here,
 // from machine-health.js, so they can't disagree; the app (desktop/main.cjs) only draws what it is told and passes its
 // tray's clicks back. In a browser, or an app from before this, nothing here shows or asks anything.
-import { account, ago, api, h, icon, me } from './base.js';
+import { account, ago, api, h, icon, me, view } from './base.js';
 import { away, health } from './machine-health.js';
 import { meter } from './look.js';
+import { openSignIn } from './machine-card.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
 import { closeLog, fixActs, fixLine, fixPc, fixState, fixSteps } from './this-computer-fix.js';
 import { toast } from './ui/status.js';
@@ -13,7 +14,7 @@ import { toast } from './ui/status.js';
 /** @import { Live } from './machine-card.js' */
 /** @import { ThisPc, TrayState } from './types/desktop.js' */
 /** @typedef {{ scheme: number, number: number | null, title: string }} Minion */
-/** @typedef {TrayState & { why?: string, row?: boolean, mend?: ReturnType<typeof fixState> }} Standing how this PC stands: `why` a sentence more, `row` its row below has what to do, `mend` where Fix it stands */
+/** @typedef {TrayState & { why?: string, row?: boolean, mend?: ReturnType<typeof fixState> }} Standing how this PC stands: `why` a sentence more, `row` its row below has what to do, `mend` where Fix it stands, `signin` a Claude sign-in to make */
 
 const bridge = globalThis.window?.citadelDesktop;
 /** Whether this window is a desktop app that can speak for its PC. */
@@ -40,6 +41,27 @@ export function standing(m, live, pc) {
     if (!pc.names.length) return { tone: 'none', word: 'Not connected yet', line: 'This PC isn’t part of Citadel', pause: null };
     return { tone: 'none', word: 'Not one of your computers', line: `It’s connected as ${pc.names[0]}, which isn’t on your list`, pause: null };
   }
+  const plain = stands(m, live, pc);
+  // A Claude login that ran out there, or none that works, is its owner's to fix, whatever else it is doing (#3037).
+  const w = m.worker;
+  if (!w?.on || away(m) || m.owner_id !== account?.id) return plain;
+  const expired = !!w.accounts?.some((a) => a.there === 'expired');
+  const x = health(m, live);
+  const none = x.on === m && x.act?.kind === 'signin' && !x.act.verb; // a VM's sign-in isn't this PC's
+  if (!expired && !none) return plain;
+  // Offered only where the page can run it: an older worker's row has the line to paste.
+  const out = { ...plain, signin: !!w.signs };
+  const works = !!w.accounts?.some((a) => a.there === 'in');
+  const line = works ? 'Your other login still works here' : 'Your minions can’t start here';
+  if (plain.tone === 'paused') return { ...out, tone: 'needs', line: expired ? 'A Claude login here ran out' : line };
+  // Something else is wrong too: its words and its button stay (Fix it's always).
+  if (plain.mend || (!none && plain.row)) return out;
+  const why = expired ? (works ? 'A Claude login on this PC ran out. Sign in to use that account here again.' : 'The Claude login on this PC ran out. Sign in to start minions here again.') : x.why;
+  return { ...out, tone: 'needs', word: 'Needs a Claude sign-in', line, why, row: !w.signs };
+}
+
+/** How it stands apart from a Claude sign-in. @param {MachineRow} m @param {Live | null} live @param {Parameters<typeof standing>[2]} pc @returns {Standing} */
+function stands(m, live, pc) {
   const can = managesRoles(m);
   // The agent's own word: a worker (minion turns in WSL) can reach Citadel while the connection is down.
   const mend = fixState(m, pc, { gone: !m.online, seen: m.last_seen_at ?? 0 });
@@ -71,7 +93,7 @@ export const onlyCounts = (line) => /^Running [^,]+$/.test(line);
 const mine = () => pcRow(now.machines, now.pc, account?.id);
 
 /** Only what the tray shows crosses. @param {TrayState} s */
-const tellTray = ({ tone, word, line, pause, fix }) => bridge?.trayState?.({ tone, word, line, pause, fix });
+const tellTray = ({ tone, word, line, pause, fix, signin }) => bridge?.trayState?.({ tone, word, line, pause, fix, signin });
 const report = () => now.pc && tellTray(standing(mine(), now.live, now.pc));
 
 /** Fix this PC's connection, and show how it goes. */
@@ -112,6 +134,13 @@ async function readAll() {
   }
 }
 
+/** The tray's "Sign in to Claude": this PC's row on the Machines page, its sign-in started. */
+async function goSignIn() {
+  const m = mine();
+  const scheme = view?.projectId ?? (await api('api/projects').catch(() => []))[0]?.id;
+  if (m && scheme) location.hash = `#/p/${scheme}/machines/${m.name}/signin`;
+}
+
 // Keep the tray told, whatever page the app is on, and take its Pause and Resume. It starts itself (core.js, which loads
 // this with the Machines page, has no room for a call), reads once someone is signed in and then each minute, and forgets
 // them when they sign out or are signed out (a 401 leaves `account`, so it asks `me`).
@@ -131,6 +160,7 @@ if (speaksForPc) {
     location.hash = `#/p/${/^#(?:\/home)?\/p\/(\d+)/.exec(location.hash)?.[1] ?? localStorage.getItem(LAST_SCHEME) ?? 2}/machines`;
     fix();
   });
+  bridge?.onTraySignIn?.(goSignIn);
   let readAt = 0;
   setInterval(() => {
     if (me) {
@@ -265,6 +295,7 @@ export function thisComputerCard(machines, live, on) {
       { class: 'this-pc-acts' },
       !m ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
       ...(mend?.buttons ?? []),
+      m && s.signin ? h('button', { type: 'button', onclick: () => openSignIn(m, on.redraw) }, 'Sign in to Claude') : null,
       m && s.row ? h('button', { type: 'button', class: away(m) ? 'secondary' : null, onclick: () => on.open(m) }, away(m) ? 'Open its settings' : 'See what it needs') : null,
       m && s.pause === 'resume' ? h('button', { type: 'button', onclick: () => pausePc(m, null, on.redraw) }, 'Resume now') : null,
     ),

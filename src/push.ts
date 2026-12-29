@@ -35,7 +35,7 @@ export interface PushMessage {
 
 /** `eventId`: the chat event the notification is about, which clicking it scrolls to (#236). */
 export type PushTrigger =
-  | { kind: 'question'; questions: { question: string }[]; eventId?: number; to?: string }
+  | { kind: 'question'; questions: { question: string }[]; eventId?: number; to?: string; url?: string }
   | { kind: 'plan'; summary: string; eventId?: number; to?: string }
   /** `refused`: one of Claude's safeguards stopped it, and `text` says so whole. */
   | { kind: 'error'; text: string; eventId?: number; refused?: boolean }
@@ -153,7 +153,7 @@ export function notificationFor(ticket: Ticket, trigger: PushTrigger, projectNam
     title: coordinator ? `${projectName ? `${projectName} ` : ''}Taskmaster` : `#${ticket.number ?? ticket.id} ${ticket.title}`,
     body,
     tag: `thread-${ticket.id}`,
-    url: `${coordinator || ticket.number == null ? `/c/#/p/${ticket.project_id}` : `/c/#/p/${ticket.project_id}/t/${ticket.number}`}${jump ? `?e=${jump}` : ''}`,
+    url: (trigger.kind === 'question' && trigger.url) || `${coordinator || ticket.number == null ? `/c/#/p/${ticket.project_id}` : `/c/#/p/${ticket.project_id}/t/${ticket.number}`}${jump ? `?e=${jump}` : ''}`,
   };
 }
 

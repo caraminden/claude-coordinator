@@ -3484,9 +3484,9 @@ const app: App = {
 // A Claude sign-in that expired or runs out soon (#3020): one card to its person, taken back once they have signed in.
 claudeLink.notices = new LoginNotices({
   store,
-  post: (chat, to, notice) => postCard(app, chat, { questions: [], to, notice }).id,
+  post: (chat, to, notice, url) => postCard(app, chat, { questions: [], to, notice, url }).id,
   settle: (chat, card) => (runner.settleCard(chat, card, APP_NAME), runner.broadcastTicket(chat)),
-  push: (name, title, body) => void pusher.tell(name, { title, body, tag: 'claude-sign-in', url: '/c/' }),
+  push: (name, title, body, url = '/c/') => void pusher.tell(name, { title, body, tag: 'claude-sign-in', url }),
 });
 if (!BOOT_CHECK && !PREVIEW) every('claude sign-ins', 60_000, () => claudeLink.watchSignIns(), 30_000);
 folderWatch = () => folderCheck(app);

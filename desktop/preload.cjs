@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('citadelDesktop', {
   pcLog: (name) => ipcRenderer.invoke('citadel:pc-log', name),
   onFix: (cb) => { ipcRenderer.on('citadel:fix', (_e, run) => cb(run)); },
   onTrayFix: (cb) => { ipcRenderer.on('citadel:tray-fix', () => cb()); },
+  onTraySignIn: (cb) => { ipcRenderer.on('citadel:tray-signin', () => cb()); },
   // The app's own page for when Citadel can't load (offline.html); main.cjs answers no other page.
   whyOffline: () => ipcRenderer.invoke('citadel:why-offline'),
   openTailscale: () => ipcRenderer.send('citadel:open-tailscale'),

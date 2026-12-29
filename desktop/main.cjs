@@ -250,7 +250,7 @@ function drawTray() {
   trayShows = JSON.stringify([state, linked]);
   tray.setImage(dotted(state?.tone ?? 'none'));
   tray.setToolTip(state && state.tone !== 'none' ? `Citadel: ${state.word}` : 'Citadel');
-  tray.setContextMenu(Menu.buildFromTemplate(menuOf(state, { pause: (kind) => win?.webContents.send('citadel:tray-pause', kind), fix: () => { show(); win?.webContents.send('citadel:tray-fix'); }, open: show, quit: () => app.quit(), tailscale: openTailscale }, linked)));
+  tray.setContextMenu(Menu.buildFromTemplate(menuOf(state, { pause: (kind) => win?.webContents.send('citadel:tray-pause', kind), fix: () => { show(); win?.webContents.send('citadel:tray-fix'); }, signin: () => (show(), win?.webContents.send('citadel:tray-signin')), open: show, quit: () => app.quit(), tailscale: openTailscale }, linked)));
 }
 
 // ---------- when Citadel can't load (#3035) ----------

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createECDH, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -313,4 +313,20 @@ test("with the account's service manager gone, tools/watchdog.ts pushes that Cit
   const out = await run(2 * MIN);
   assert.match(out, /Pushing to Cara: Citadel down: Down: Citadel 2 min \(\/api\/health .+, the account's service manager is not answering\)\./, 'the app waits for its 10 minutes');
   assert.equal(pushes, 1);
+});
+
+test("the account's own watchdog steps aside only while the system one's rounds are fresh (#3098)", async () => {
+  const dir = mkdtempSync(join(root, 'aside-'));
+  new Store(join(dir, 'coordinator.db'));
+  const system = join(dir, 'system.json');
+  const own = join(dir, 'state.json');
+  const env = { PATH: process.env.PATH, HOME: dir, DATA_DIR: dir, STATE_DIRECTORY: dir, WATCHDOG_SYSTEM_STATE: system, CITADEL_SYSTEMCTL: join(dir, 'no-systemctl'), WATCHDOG_CITADEL_PORT: '1' };
+  const run = (more: object = {}) => new Promise<string>((ok, fail) => tmp.track(execFile(process.execPath, ['tools/watchdog.ts'], { env: { ...env, ...more } }, (err, out) => (err ? fail(err) : ok(String(out))))));
+  assert.match(await run(), /watched, down: Citadel/, 'no system one: it does the round');
+  writeFileSync(system, '{}');
+  assert.match(await run(), /nothing to do here/);
+  assert.equal(existsSync(own), false, 'its old state goes');
+  assert.match(await run({ WATCHDOG_STATE: system }), /watched, down: Citadel/, 'the system one never steps aside for itself');
+  utimesSync(system, new Date(Date.now() - 6 * MIN), new Date(Date.now() - 6 * MIN));
+  assert.match(await run(), /watched, down: Citadel/, 'the system one stopped: it picks up again');
 });

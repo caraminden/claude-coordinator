@@ -448,7 +448,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now claude-coordinator-backup.timer claude-coordinator-prune.timer
 ```
 
-**Installed or not.** Every unit and drop-in in `deploy/` is checked against `~/.config/systemd/user/` at boot and every 6 hours (read-only, `src/unit-drift.ts`): Settings > Units (admins) lists each as installed, missing or different with its fish install command, and Citadel's members get one push when one newly goes missing or different. A unit kept out on purpose goes in `deploy/not-installed.txt`.
+**Installed or not.** Every unit and drop-in in `deploy/` is checked against `~/.config/systemd/user/` (`deploy/system/` against `/etc/systemd/system/`) at boot and every 6 hours (read-only, `src/unit-drift.ts`): Settings > Units (admins) lists each as installed, missing or different with its fish install command (a root one for `system/`), and Citadel's members get one push when one newly goes missing or different. A unit kept out on purpose goes in `deploy/not-installed.txt`.
 
 **Down alerts.** Every minute `deploy/system/citadel-watchdog.timer` runs
 `tools/watchdog.ts` (`src/watchdog.ts`): it checks `claude-coordinator.service`
@@ -459,8 +459,8 @@ owner's too while they have Mandate on, straight from the script,
 reading the database read-only, and once more when it is back. It never restarts
 anything. It is a system unit that runs as cara, so it still pushes when the account's service manager and
 everything under it is gone (#3098); its state is in `/var/lib/citadel-watchdog/`. The account's own
-`deploy/citadel-watchdog.timer` (state in `~/.local/state/citadel-watchdog/`) does the job until the system one is
-enabled, then skips every round. `node tools/watchdog.ts --dry-run` shows a round without saving or sending.
+`deploy/citadel-watchdog.timer` (state in `~/.local/state/citadel-watchdog/`) skips its rounds while the system one's
+are fresh, and picks up again when they stop for 5 minutes. `node tools/watchdog.ts --dry-run` shows a round without saving or sending.
 
 As root (copies, not links: cara must not be able to edit a system unit):
 

@@ -16,11 +16,12 @@ mkdirSync(groups);
 const source = fileURLToPath(new URL('../src/kill-guard.c', import.meta.url));
 const build = (name: string, ...defs: string[]) => {
   const lib = join(dir, name);
-  execFileSync('cc', ['-O2', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC', `-DCGROUP_OF="${groups}/%d"`, ...defs, '-o', lib, source]);
+  execFileSync('cc', ['-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unused-but-set-variable', '-shared', '-fPIC', `-DCGROUP_OF="${groups}/%d"`, ...defs, '-o', lib, source]);
   return lib;
 };
 const real = build('real.so');
-const dry = build('dry.so', '-DSEND(p,s)=dprintf(1,"sent %d to %d\\n",(s),(int)(p))<0');
+const sent = (pid: string) => `=dprintf(1,"sent %d to %d\\n",(int)(sig),(int)(${pid}))<0`;
+const dry = build('dry.so', `-DSEND(p,sig)${sent('p')}`, `-DSEND_FD(p,sig,i,f)${sent('p')}`, `-DSEND_INFO(p,sig,i)${sent('p')}`);
 
 const MANAGER = '/user.slice/user-1002.slice/user@1002.service';
 const TURNS = `${MANAGER}/citadel.slice/citadel-turns.slice`;
@@ -81,7 +82,10 @@ test('the same line without the guard stops them all, so the test above can fail
   assert.deepEqual(await Promise.all(all.map(ended)), ['SIGTERM', 'SIGTERM']);
 });
 
-const send = (target: number | string, started = since, sig = 'TERM') => spawnSync('bash', ['-c', `kill -${sig} -- ${target}`], { encoding: 'utf8', env: env(dry, started) });
+// What follows is only safe with the stand-in loaded, so each shell first sees it answer for a harmless signal 0.
+const LOADED = '[ "$(kill -0 $$)" = "sent 0 to $$" ] || exit 9; ';
+const dryRun = (cmd: string, started = since) => spawnSync('bash', ['-c', LOADED + cmd], { encoding: 'utf8', env: env(dry, started) });
+const send = (target: number | string, started = since, sig = 'TERM') => dryRun(`kill -${sig} -- ${target}`, started);
 
 test('-1, every process on the account, is always refused', () => {
   const r = send(-1);
@@ -103,6 +107,8 @@ test('which processes a turn may signal, by pid and by group', async () => {
     ['its own heavy command from an earlier turn', await heavyFrom(`${TURNS}/citadel-turn-80e7ef5d-6176-5.scope`), true, Date.now() + 60_000],
     ["another minion's ship, started meanwhile", victim(`${MANAGER}/citadel.slice/citadel-land-ce1e7bde-6167-5.service`), false],
     ['the systemd manager', victim(`${MANAGER}/init.scope`), false],
+    ["this server's Taskmasters, started meanwhile", victim(`${MANAGER}/citadel-taskmasters.slice/citadel-supervisor-80e7ef5d-1.service`), false],
+    ["a test server's Taskmasters", victim(`${MANAGER}/citadel-taskmasters.slice/citadel-supervisor-de53702d-1.service`), true],
     ['an installed service', victim(`${MANAGER}/app.slice/dbus-broker.service`), false],
     ["a container's process, in a folder below its service", victim(`${MANAGER}/citadel.slice/citadel-claude-7.service/libpod-payload-8f/x`), false],
     ["podman's pause process", victim(`${MANAGER}/user.slice/podman-pause-80.scope`), false],
@@ -122,17 +128,25 @@ test('asking whether a process is there (signal 0) is never refused: podman take
   assert.equal(send(manager.pid!, since, '0').stdout, `sent 0 to ${manager.pid}\n`);
 });
 
-test('it holds in node, python and zsh too, and for killpg', () => {
+test('it holds however the signal is sent: node, python, zsh, killpg, sigqueue, and the file descriptor pkill and killall use', () => {
   const pid = victim(`${MANAGER}/init.scope`).pid!;
-  const none = (cmd: string, args: string[]) => {
-    const r = spawnSync(cmd, args, { encoding: 'utf8', env: env(dry) });
-    if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return;
-    assert.doesNotMatch(r.stdout, /sent/, cmd);
-    assert.match(r.stderr, /kill guard/, cmd);
+  const pidfd = 'import os, signal, sys\nsignal.pidfd_send_signal(os.pidfd_open(int(sys.argv[1])), 15)';
+  const ways: Record<string, string> = {
+    node: `'${process.execPath}' -e 'process.kill(-${pid}, "SIGTERM")'`,
+    python3: `python3 -c 'import os; os.killpg(${pid}, 15)'`,
+    'python3 pidfd': `python3 -c '${pidfd}' ${pid}`,
+    zsh: `zsh -fc 'kill -TERM -${pid}'`,
+    pkill: `pkill -g ${pid} sleep`,
+    'pkill -q': `pkill -q 1 -g ${pid} sleep`,
   };
-  none(process.execPath, ['-e', `try { process.kill(-${pid}, 'SIGTERM') } catch (e) { console.error(e.code) }`]);
-  none('python3', ['-c', `import os\nos.killpg(${pid}, 15)`]);
-  none('zsh', ['-fc', `kill -TERM -${pid}`]);
+  for (const [way, cmd] of Object.entries(ways)) {
+    const r = dryRun(cmd);
+    if (r.status === 127 || /invalid option/.test(r.stderr)) continue; // no zsh here, or an older pkill
+    assert.doesNotMatch(r.stdout, /sent/, way);
+    assert.match(r.stderr, /citadel kill guard: not signalled/, way);
+  }
+  const own = victim(`${TURNS}/${unit}.scope`).pid!;
+  assert.match(dryRun(`python3 -c '${pidfd}' ${own}`).stdout, /^sent 15 to \d+$/m, 'its own still goes');
 });
 
 test('the server builds it once; with no compiler turns run without it, and the log says so', async (t) => {
@@ -141,4 +155,5 @@ test('the server builds it once; with no compiler turns run without it, and the 
   const said = t.mock.method(console, 'error', () => {});
   assert.equal(await killGuardLib(join(dir, 'nocc'), join(dir, 'no-such-cc')), null);
   assert.match(String(said.mock.calls[0].arguments[0]), /kill guard could not be built/);
+  assert.ok(await killGuardLib(join(dir, 'nocc')), 'a build that failed once is tried again');
 });

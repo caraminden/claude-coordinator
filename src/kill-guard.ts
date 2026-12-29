@@ -28,16 +28,17 @@ async function build(dir: string, cc: string): Promise<string> {
   await mkdir(dir, { recursive: true });
   // Two servers may build at once (a handover): each its own file, then one rename.
   const part = `${lib}.${process.pid}`;
-  await promisify(execFile)(cc, ['-O2', '-shared', '-fPIC', '-o', part, SOURCE], { timeout: 60_000 });
+  await promisify(execFile)(cc, ['-O2', '-shared', '-fPIC', '-o', part, SOURCE], { timeout: 20_000 });
   await rename(part, lib);
   return lib;
 }
 
-/** The guard's path in `dir`, built when missing; null (said once in the log) where it can't be, and turns run without it. */
+/** The guard's path in `dir`, built when missing; null (said in the log) where it can't be, and turns run without it. */
 export function killGuardLib(dir: string, cc = 'cc'): Promise<string | null> {
   let lib = built.get(dir);
   if (!lib) {
     lib = build(dir, cc).catch((err: Error) => {
+      built.delete(dir); // the next turn tries again: a busy box can run cc out of its time
       console.error(`The kill guard could not be built, so turns run without it: ${err.message.trim().slice(0, 300)}`);
       return null;
     });

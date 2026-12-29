@@ -303,8 +303,10 @@ export async function jumpToEvent(target) {
   const id = target === 'latest' ? openView().latestReply : Number(target);
   if (!id) return false;
   const find = () => /** @type {HTMLElement | null} */ (document.querySelector(`#log [data-eid="${id}"]`));
-  if (!find() && openView().merged?.mode === 'mine' && (await onlyInEveryone(id))) await setTmView('everyone');
-  if (!find() && openView().page?.more && id < openView().page.events[0].id) await showEarlier(null, id);
+  const v = openView();
+  if (!find() && v.merged?.mode === 'mine' && (await onlyInEveryone(id)) && view === v) await setTmView('everyone');
+  if (view !== v) return true; // they went elsewhere meanwhile
+  if (!find() && v.page?.more && id < v.page.events[0].id) await showEarlier(null, id);
   const found = find();
   if (!found) return false;
   // A line collapsed into the turn's updates opens its row (#578); a collapsed Taskmaster message shows as its row.

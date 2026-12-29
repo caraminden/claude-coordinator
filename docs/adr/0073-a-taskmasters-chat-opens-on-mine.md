@@ -14,6 +14,9 @@ from Dec 21 in a quiet one brought 11,170 events (8.6 MB) where a page is about 
 
 The same chat on a copy, processor slowed 4x: 10.6 s of held tab before, no hold over 0.2 s after a click on Everyone.
 
+Not covered yet: a link or a Needs-you row for an old card still loads everything since that card. #3108's next ship loads
+the part around it instead.
+
 ## Reverse it when
 
 People ask for Everyone to stay picked. The page's limit stays either way.

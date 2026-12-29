@@ -28,7 +28,8 @@ const STUB = pageStub(`
     let m;
     if ((m = path.match(/^api\\/tickets\\/(\\d+)\\/events\\/(\\d+)$/))) {
       const e = all.find((x) => x.id === Number(m[2]) && x.ticket_id === Number(m[1]));
-      return e ? reply(200, e) : reply(404, { error: 'Not found' });
+      const answer = () => (e ? reply(200, e) : reply(404, { error: 'Not found' }));
+      return window.holdLookup && e ? new Promise((r) => (window.answerLookup = () => r(answer()))) : answer();
     }
     if (path === 'api/projects/1/taskmaster-events') {
       const view = url.searchParams.get('view');
@@ -88,6 +89,21 @@ test("a link to something in another Taskmaster's chat lands on it in Everyone; 
   await waitFor(own, 'the jump', `document.querySelector('#log [data-eid="20"].jumped')`);
   assert.equal(await own.eval(on), 'Mine');
   assert.ok(!(await own.eval('asked.includes("everyone")')));
+});
+
+test('a link still being looked up when you leave does nothing to the chat you open next', { skip }, async () => {
+  const page = await open('#/p/1');
+  await waitFor(page, 'the chat', shown('mine to see'));
+  await page.eval(`void ((window.holdLookup = true), (location.hash = '#/p/1?e=10'))`);
+  await waitFor(page, 'the lookup', 'window.answerLookup');
+  await page.eval(`void (location.hash = '#/p/1/t/7')`);
+  await waitFor(page, 'the minion', `!document.querySelector('.tm-views')`);
+  await page.eval(`void (location.hash = '#/p/1')`);
+  await waitFor(page, 'the chat again', `${shown('mine to see')} && !document.body.classList.contains('navigating')`);
+  // The same lookup asked again after it: once this one is read, the first has been too.
+  await page.eval(`(async () => { window.holdLookup = false; answerLookup(); await (await fetch('api/tickets/6/events/10')).json(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
+  assert.equal(await page.eval(on), 'Mine');
+  assert.ok(!(await page.eval('asked.includes("everyone")')));
 });
 
 test("a Needs-you row for another person's Taskmaster opens Everyone, that once", { skip }, async () => {

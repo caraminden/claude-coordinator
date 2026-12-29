@@ -683,7 +683,7 @@ export class LiveWaiters {
       return closed ? 'unshipped' : 'wait';
     }
     if (c.when === 'merged') return 'go';
-    return (await this.notOut(c.after, b.repo, await this.pieces(leader, b.repo, landed))) ? 'wait' : 'go';
+    return (await this.notOut(c.after, b.repo, await this.pieces(leader, b, landed))) ? 'wait' : 'go';
   }
 
   /** Whether any of leader `after`'s `commits`, all on main, isn't live yet (in a scheme this server doesn't run: its app's deploy failed). */
@@ -700,16 +700,6 @@ export class LiveWaiters {
   }
 
   /**
-   * The commit by which main has the leader's own last work, or null. Its tip (`landed`) can be someone else's: a branch
-   * caught up to a newer main has that main's tip, which says nothing about the leader's work (#3114).
-   */
-  private async ownWork(b: { repo: string; branch: string; tip: string }, landed: string): Promise<string | null> {
-    if (landed !== b.tip) return landed;
-    const own = await lastMade(b.repo, b.branch, 0);
-    return own ? await this.merged(b.repo, own) : null;
-  }
-
-  /**
    * Where following minion `after` stands right now, checked before a chained minion is created:
    * 'go' (start it at once), 'wait' (hold it, with `base` and `since` for chain), or 'unshipped' (refuse).
    */
@@ -719,10 +709,7 @@ export class LiveWaiters {
     const shipping = this.shipping(after);
     const landed = b && !shipping ? await this.landed(b) : null;
     let base = landed ? b!.tip : null;
-    if (landed && when === 'live') {
-      const commits = [await this.ownWork(b!, landed), (await this.secondPiece(this.store.getTicket(after)!, b!.repo))?.commit].filter((c) => c != null);
-      if (await this.notOut(after, b!.repo, commits)) base = null;
-    }
+    if (landed && when === 'live' && (await this.notOut(after, b!.repo, await this.pieces(this.store.getTicket(after)!, b!, landed, true)))) base = null;
     const since = Math.floor(Date.now() / 1000);
     return { state: await this.chainState({ ticket: 0, after, when, message: '', from: '', base, since }), base, since };
   }
@@ -1195,10 +1182,18 @@ export class LiveWaiters {
     return commit || this.shipping(t.id) ? { ship, commit } : null;
   }
 
-  /** The commits on main a leader's work is live by: its own branch's (`landed`), which can be an older piece, and a second piece's (#3113). */
-  private async pieces(leader: Pick<Ticket, 'id' | 'branch'>, repo: string, landed: string): Promise<string[]> {
-    const second = (await this.secondPiece(leader, repo))?.commit;
-    return second ? [landed, second] : [landed];
+  /**
+   * The commits on main a leader's work is live by: its own branch's, which can be an older piece, and a second piece's (#3113).
+   * The own one is its last own commit where this server runs the code: the tip (`landed`) of a branch caught up to a newer main
+   * is someone else's (#3114). With none of its own on main, that tip is asked about, or with `made` nothing is.
+   */
+  private async pieces(leader: Pick<Ticket, 'id' | 'branch'>, b: { repo: string; branch: string; tip: string }, landed: string, made = false): Promise<string[]> {
+    let own: string | null = landed;
+    if (landed === b.tip && (await runsRepoLater(b.repo, this.head))) {
+      const last = await lastMade(b.repo, b.branch, 0);
+      own = (last && (await this.merged(b.repo, last))) || (made ? null : landed);
+    }
+    return [own, (await this.secondPiece(leader, b.repo))?.commit].filter((c) => c != null);
   }
 
   /**

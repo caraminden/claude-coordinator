@@ -96,6 +96,8 @@ const READER_NOTE_MS = 60_000;
 const READER_ASKS = 4;
 /** Page reads the main thread runs at once: the few no reader can answer (#3081). The rest wait their turn, or get the 503. */
 const MAIN_READS = 2;
+/** A page that killed two readers is refused this long: asked again while they restart, it would be the main thread's. */
+const KILLER_MS = 60_000;
 /** How often the front thread records the page reads the main thread answered (reader-fallback); at a stop too. */
 const FALLBACK_NOTE_MS = 15 * 60_000;
 
@@ -390,8 +392,11 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     return h;
   };
 
-  const pass = (req: IncomingMessage, res: ServerResponse) => {
+  // over: told once main is done with a read of its own. A client that goes doesn't end it: main may be about to run it all the same.
+  const pass = (req: IncomingMessage, res: ServerResponse, over?: () => void) => {
     const up = request({ agent: toMain, socketPath: opts.sock, method: req.method, path: req.url, headers: mainHeaders(req) }, (r) => {
+      if (over && res.destroyed) return void r.resume();
+      if (over) res.once('close', () => r.resume());
       const headers: IncomingHttpHeaders = Object.fromEntries(Object.entries(r.headers).filter(([k]) => !HOP.has(k) && k !== 'server-timing'));
       if (/\bclose\b/i.test(r.headers.connection ?? '')) headers.connection = 'close'; // the main thread ends this connection: so does the front
       res.writeHead(r.statusCode ?? 502, r.statusMessage, headers as Record<string, string | string[]>);
@@ -415,8 +420,9 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     });
     // A client that goes (a closed page's live stream) closes the main thread's side too.
     res.once('close', () => {
-      if (!res.writableFinished) up.destroy();
+      if (!res.writableFinished && !over) up.destroy();
     });
+    if (over) up.once('close', over);
     // A small body goes with its head in one write: main may refuse from the head alone and close, and a body written
     // after that would fail the request here (a 502) before main's answer is read. Anything else streams, its head
     // sent at once, since main may answer from it alone (an upload refused by its size) before any body comes.
@@ -608,8 +614,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
         onMain--;
         pump();
       };
-      a.res.once('close', over);
-      settle(a, () => pass(a.req, a.res));
+      settle(a, () => pass(a.req, a.res, over));
     }
   };
   const pagesOpen = (r: Reader) => [...r.open.values()].filter((o) => !/\/memory(\?|$)/.test(o.a.req.url ?? '')).length;
@@ -663,6 +668,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     give(a);
   };
   const ask = (req: IncomingMessage, res: ServerResponse) => {
+    if (Date.now() - (killers.get(req.url ?? '') ?? 0) < KILLER_MS) return refuse(res);
     // So every change main posted reaches the reader before the request does (give).
     caughtUp(0);
     const a: Ask = { req, res, asked: new Set(), timer: setTimeout(() => tooLong(a), 4 * answerMs), want: Atomics.load(opts.posted, 0), deaths: 0 };
@@ -691,9 +697,14 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     note('reader-busy', what);
     return busyAnswer(res);
   };
+  const killers = new Map<string, number>(); // when each page last killed two readers
   const fatal = (a: Ask) => {
+    killers.set(a.req.url ?? '', Date.now());
     note('reader-died', `two reader threads died on one page read, refused: ${(a.req.url ?? '').split('?')[0]}`);
-    a.res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'This page crashed what was reading it, twice. It is in the health log' }));
+    refuse(a.res);
+  };
+  const refuse = (res: ServerResponse) => {
+    res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'This page crashed what was reading it, twice. It is in the health log' }));
   };
   const busyAnswer = (res: ServerResponse) => res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '1', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'The server is waiting for its disk: try again in a moment', retry: true }));
 

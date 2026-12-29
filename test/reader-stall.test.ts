@@ -230,6 +230,16 @@ test("reads no reader can answer run on the main thread two at a time, the rest 
     for (const g of got) if (g.status !== 200) assert.deepEqual([g.status, g.by, JSON.parse(g.body).retry], [503, 'front', true]);
     assert.equal((await fetch(`${srv.base}/api/health`)).status, 200);
     assert.equal(mainReads('five.log') - before, answered.length, 'a read told to retry ran all the same');
+    // The pages go: the reads they left don't make room for more while the main thread still has them to run.
+    const then = mainReads('five.log');
+    const gone = new AbortController();
+    const left = Array.from({ length: 20 }, (_, n) => get(srv, `/api/tickets/${M.id}/events?citadel-test-reader=main&citadel-test-main-read=500&n=${n}`, gone.signal).catch(() => null));
+    await until('the main thread is at one', () => mainReads('five.log') > then);
+    gone.abort();
+    await Promise.all(left);
+    assert.equal((await fetch(`${srv.base}/api/health`)).status, 200);
+    await until('a read of the main thread is answered', async () => (await get(srv, `/api/tickets/${M.id}/events?citadel-test-reader=main`)).status === 200);
+    assert.ok(mainReads('five.log') - then <= 2, `${mainReads('five.log') - then} ran`);
   } finally {
     await srv.stop();
   }

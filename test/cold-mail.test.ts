@@ -300,6 +300,16 @@ test("a refused message's words count as said, and its one-tap replies go, as fo
     runner.approvals.said = real;
   }
   assert.deepEqual(said, [['Cara', "don't merge it", true]]);
+  // Sent again, the words count once: taking the new one back leaves no go from the first (#3092).
+  const goes = () => runner.approvals['goes'].get(t.project_id).length;
+  let id = 0;
+  refuseWhile(() => {
+    runner.send(t.id, 'Cara', 'merge it', [], { typed: true });
+    id = runner.send(t.id, 'Cara', 'merge it', [], { typed: true }).event.id;
+  });
+  assert.equal(goes(), 1);
+  runner.unqueue(t.id, id, 'Cara');
+  assert.equal(goes(), 0);
   assert.equal(store.getTicket(t.id)!.replies, null);
 });
 

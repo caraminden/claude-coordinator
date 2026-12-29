@@ -110,17 +110,19 @@ test('a refused message wakes nothing, goes with the next take behind what woke 
   q.put(1, { ...msg('the answer', 12), card: 'c1' });
   q.refuse(1);
   q.keepRefused(1, msg('at once', 13));
+  q.put(1, msg('before it', 12));
+  q.refuse(1);
   assert.deepEqual([q.size(1), q.wakes(1), texts(q.peek(1)), q.release(1)], [0, false, [], 0]);
-  assert.deepEqual(texts(q.refused(1)), ['late', 'at once'], "a card's answer goes: a later turn must not get its pass");
+  assert.deepEqual(texts(q.refused(1)), ['late', 'before it', 'at once'], "a card's answer goes: a later turn must not get its pass");
   q.drop(1);
   q.put(1, msg('go'));
-  assert.deepEqual(texts(q.take(1)), ['go', 'late', 'at once']);
+  assert.deepEqual(texts(q.take(1)), ['go', 'late', 'before it', 'at once']);
   q.giveBack(1, true);
-  assert.deepEqual([texts(q.heldMail(1)), texts(q.refused(1))], [['go'], ['late', 'at once']]);
+  assert.deepEqual([texts(q.heldMail(1)), texts(q.refused(1))], [['go'], ['late', 'before it', 'at once']]);
   q.clear(1, true);
-  assert.deepEqual(texts(q.refused(1)), ['late', 'at once'], "a boot keeps a closed minion's");
+  assert.deepEqual(texts(q.refused(1)), ['late', 'before it', 'at once'], "a boot keeps a closed minion's");
   assert.equal(q.remove(1, 13), true);
-  assert.deepEqual(texts(q.dropWhere(1, (m) => m.text === 'late')), ['late']);
+  assert.deepEqual(texts(q.dropWhere(1, (m) => m.text !== 'go')), ['late', 'before it']);
   assert.deepEqual(texts(q.clear(1)), ['go']);
   assert.equal(s.m.size, 0);
 });
@@ -131,14 +133,13 @@ test('a refused message sent again goes, unless it carried something the new one
   q.keepRefused(1, msg('do it', 1));
   q.keepRefused(1, { ...msg('do it', 2), author: 'Josh' });
   q.keepRefused(1, { ...msg('look', 3), images: [image] });
-  q.keepRefused(1, msg('do it', 4));
+  assert.deepEqual(texts(q.sentAgain(1, msg('do it', 4))), ['do it']);
   assert.deepEqual(
     q.refused(1).map((m) => m.id),
-    [2, 3, 4],
-    'refused again: the newer one stays',
+    [2, 3],
+    "only its author's own",
   );
-  q.sentAgain(1, msg('do it', 5));
-  q.sentAgain(1, msg('look', 6));
+  assert.deepEqual(q.sentAgain(1, msg('look', 6)), []);
   assert.deepEqual(
     q.refused(1).map((m) => m.id),
     [2, 3],

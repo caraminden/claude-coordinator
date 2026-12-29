@@ -302,26 +302,28 @@ export class MinionQueue {
     if (this.get(id).msgs)
       this.edit(id, (r) => {
         // A card's answer goes: its pass is for the turn it would have started, no later one.
-        r.refused = [...(r.refused ?? []), ...r.msgs!.filter((m) => !m.card).map((m) => ({ ...m, refused: true as const }))];
+        // In the order they were written: one refused as it was sent may be newer than these.
+        r.refused = [...(r.refused ?? []), ...r.msgs!.filter((m) => !m.card).map((m) => ({ ...m, refused: true as const }))].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
         delete r.msgs;
       });
   }
 
   /** send() refused this message: it waits for the next turn, which something else starts. */
   keepRefused(id: number, msg: QueuedMessage) {
-    this.sentAgain(id, msg);
     this.edit(id, (r) => {
       r.refused = [...(r.refused ?? []), { ...msg, refused: true }];
     });
   }
 
-  /** `msg` is being sent: a refused one its author had sent with the same words goes, or Claude would get it twice. One with attachments stays. */
-  sentAgain(id: number, msg: QueuedMessage) {
+  /** `msg` is being sent: a refused one its author had sent with the same words goes, or Claude would get it twice: what went. One with attachments stays. */
+  sentAgain(id: number, msg: QueuedMessage): QueuedMessage[] {
     const same = (m: QueuedMessage) => m.author === msg.author && m.text === msg.text && m.about === msg.about && !m.images.length && !m.files?.length;
-    if (this.get(id).refused?.some(same))
+    const gone = this.refused(id).filter(same);
+    if (gone.length)
       this.edit(id, (r) => {
         r.refused = r.refused!.filter((m) => !same(m));
       });
+    return gone;
   }
 
   /** Take the queued, held and refused messages `gone` picks out of the queue (a disabled person's, #1509): what went. */

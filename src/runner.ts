@@ -2168,6 +2168,7 @@ export class Runner {
       ...(quick === undefined ? {} : { quick }),
       asker,
     };
+    for (const m of this.queue.sentAgain(ticketId, msg)) if (ticket && m.id != null) this.approvals.unsaid(ticket.project_id, m.id);
     if (refused) {
       this.queue.keepRefused(ticketId, msg);
       const event = line();
@@ -2176,7 +2177,6 @@ export class Runner {
       this.broadcastTicket(ticketId);
       return { event };
     }
-    this.queue.sentAgain(ticketId, msg);
     const live = this.turns.get(ticketId);
     const turn = live && this.store.getSetting<TurnState>(turnKey(ticketId));
     // A turn from before steering (no steer.jsonl) can't take one; nor can one whose reply is already out,

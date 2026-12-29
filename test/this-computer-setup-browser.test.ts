@@ -148,7 +148,7 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
 });
 
 /** Press the card's button for a run while the app still holds its older failed one, let a tick read it, then have the app refuse. */
-async function pressedAgain(older: object, running: RegExp) {
+async function pressedAgain(name: string, older: object, running: RegExp) {
   await page.eval(`(() => {
     const run = { steps: [], why: 'The older reason.', state: 'failed', at: Date.now(), ...${JSON.stringify(older)} };
     window.pc.fix = run;
@@ -164,18 +164,20 @@ async function pressedAgain(older: object, running: RegExp) {
   await until('the app was asked', () => page.eval<boolean>('!!window.refuse'));
   await until('two ticks', () => page.eval<boolean>('window.reads >= 2')); // the first one's redraw is over by the second
   assert.match(await text(), running);
+  await shot(`${name}-again`);
   await page.eval('window.refuse(), (window.reads = 0)');
   await until('two more', () => page.eval<boolean>('window.reads >= 2'));
   assert.match(await shows(/The app didn’t start it/), /Try again/);
   assert.doesNotMatch(await text(), /The older reason/);
+  await shot(`${name}-refused`);
 }
 
 test('Try again after a failed setup shows the new try, then its own reason, not the older one the app still has', { skip }, async () => {
-  await pressedAgain({ name: '', setup: true }, /Setting up/);
+  await pressedAgain('6-setup', { name: '', setup: true }, /Setting up/);
 });
 
 test('Try again after a failed Fix it does the same', { skip }, async () => {
   agent.abort();
   await until('it offline', async () => !ok(await srv.call('/api/machines'))[0].online);
-  await pressedAgain({ name: 'caras-laptop' }, /Fixing it/);
+  await pressedAgain('7-fix', { name: 'caras-laptop' }, /Fixing it/);
 });

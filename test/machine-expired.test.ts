@@ -450,6 +450,7 @@ test('while that computer is only at its usage limit the message waits for it, a
   await until('it to wait in the line', () => s.r.turnLine.has(id));
   await holds('it to stay in the line', () => s.r.turnLine.has(id) && !s.r.isRunning(id), { ms: 150 });
   assert.deepEqual(s.texts(id), []);
+  assert.match(s.r.machineHost.home?.(id)?.why ?? '', /works at perigee, and laptop can't take it yet \(Cara's Claude accounts signed in there are at their usage limit\)$/);
   s.link!.cleared(s.cara.id, 1);
   s.r.turnLine.pump();
   await until('it to start on the laptop', () => s.r.turnLine.placeOf(id) === s.m.id && s.r.isRunning(id));

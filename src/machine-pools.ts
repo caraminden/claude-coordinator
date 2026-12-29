@@ -327,12 +327,15 @@ export class MachinePools {
    */
   notHere(ticketId: number, person: number | null, moving = false): Block | null {
     if (person === null || !(this.d.barred?.(person) || (moving && this.d.worksHere?.(person) === false))) return null;
-    // One only at its usage limit is worth the wait: the limit lifts by itself, and linking again wouldn't help.
-    const willTake = (m: MachinePlace) => {
+    const why = 'no Claude sign-in of its person works at perigee';
+    let later: Block | null = null;
+    for (const m of this.up(person)) {
       const no = this.d.takes?.(m.id, ticketId, person);
-      return !no || !!no.soon;
-    };
-    return this.up(person).some(willTake) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
+      if (!no) return { why };
+      // One only at its usage limit is worth the wait: the limit lifts by itself, and linking again wouldn't help.
+      if (no.soon) later ??= { why: `${why}, and ${m.name} can't take it yet (${no.why})` };
+    }
+    return later;
   }
 
   /** Whether someone barred here has a computer signed in to Claude that takes their turns, whichever minion's. */

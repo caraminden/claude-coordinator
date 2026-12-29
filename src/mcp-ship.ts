@@ -233,12 +233,12 @@ export const MARK_URGENT = {
 
 /** land.sh's forms, for the land and hand_off_land tools (landArgs in src/land.ts checks them). */
 const LAND_PROPS = {
-  into: { type: 'string', pattern: '^build/[1-9][0-9]{0,5}$', description: "A feeder's or the build minion's merge into build/<n>, with files or full" },
+  into: { type: 'string', pattern: '^build/[1-9][0-9]{0,5}$', description: "A feeder's or build minion's merge into build/<n>, with files or full" },
   files: { type: 'array', items: { type: 'string' }, maxItems: 200, description: 'With into: the test files to run (none: docs only)' },
   full: { type: 'boolean', description: 'With into: the build minion takes main in; the whole suite runs' },
   build: { type: 'boolean', description: 'The build minion shipping its build to main, alone' },
-  fix: { type: 'boolean', description: 'Only for the fix or revert of a rolled-back deploy that land.sh refused for' },
-  outage: { type: 'boolean', description: 'A fix for shipping or an outage that is broken right now: its restart skips the wait for a starved box (nothing else)' },
+  fix: { type: 'boolean', description: 'Only to fix or revert a rolled-back deploy land.sh refused for' },
+  outage: { type: 'boolean', description: 'A fix for shipping or an outage broken right now: its restart skips the wait for a starved box (nothing else)' },
 };
 
 /** The scheme's ship lessons queue (#1119): both roles read it, the weekly Ship lessons run and a Taskmaster mark lines taken. */
@@ -320,22 +320,22 @@ export const HAND_OFF_LAND = () => ({
   // Always loaded (ALWAYS_LOAD, #1275), so every word here is in every minion's prompt: the how-to lives in the self-review skill.
   description:
     // Its other rules are in its refusals (uncommitted work, a conflict, a missing go) and its result (#1575).
-    'Ship: the server runs tools/land.sh in your worktree (run each review-set critic whose when: matches first, self-review 3; "Not done:" takes its card\'s link).',
+    'Ship: the server runs tools/land.sh in your worktree; refused if no citadel:reviewer read it since your last ship, any size (run each review-set critic whose when: matches first, self-review 3; "Not done:" takes its card\'s link).',
   inputSchema: {
     type: 'object',
     properties: {
-      summary: { type: 'string', maxLength: 300, description: 'What ships, in one line' },
-      learned: { type: 'string', maxLength: 1000, description: 'Always pass it: up to three lines on what your brief or docs missed or fought you; "nothing" is fine' },
+      summary: { type: 'string', maxLength: 300, description: 'What ships, one line' },
+      learned: { type: 'string', maxLength: 1000, description: 'Always: up to 3 lines on what your brief or docs missed or fought you; "nothing" is fine' },
       risk: { type: 'string', enum: ['low', 'medium', 'high'], description: "The self-review's label; left out: high, needs go" },
       risk_reason: { type: 'string', maxLength: 300, description: 'Why, then "Not fixed: <faults left>"' },
       risk_kind: { type: 'string', enum: Object.keys(RISK_KINDS), description: 'When high' },
-      go: { type: 'string', maxLength: 200, description: 'At or above your go threshold, or with no risk: who gave the go and when, e.g. "Cara, 3:05 PM PST"' },
-      fix_proof: { type: 'object', description: "A proven bug fix's proof, instead of go: {test, red_on, red_output, review} (self-review)" },
-      stay_open: { type: 'boolean', description: 'Only for more pieces of your brief. Not to delete handoffs (they move on close) or tell a minion (relay_when_live, first)' },
+      go: { type: 'string', maxLength: 200, description: 'At/above your go threshold or no risk: who gave the go, when, e.g. "Cara, 3:05 PM PST"' },
+      fix_proof: { type: 'object', description: "A proven bug fix's proof, not go: {test, red_on, red_output, review} (self-review)" },
+      stay_open: { type: 'boolean', description: 'Only for more of your brief. Not to delete handoffs (they move on close) or tell a minion (relay_when_live, first)' },
       waiting_on: { type: 'string', maxLength: 120, description: 'With stay_open: a wait or after-land steps ("Cara testing"); woken once live, do them' },
       when: { description: '"proof" or {"live":"#N"|sha}: ships then' },
       ...LAND_PROPS,
-      ...(C().HOME_CONTRAPTIONS.length ? { deploy: { type: 'boolean', description: 'false: nothing to serve, so no deploy (a PC-only build, say)' } } : {}),
+      ...(C().HOME_CONTRAPTIONS.length ? { deploy: { type: 'boolean', description: 'false: nothing to serve, no deploy (say a PC-only build)' } } : {}),
     },
     required: ['summary'],
   },

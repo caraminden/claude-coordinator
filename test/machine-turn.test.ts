@@ -529,6 +529,8 @@ const sessionFile = join(root, 'session');
 /** The machine's agent in the whole-path tests, and a fresh one in its place. */
 type Agent = ReturnType<ReturnType<typeof machineFakes>['startMachineAgent']>;
 let agentNow: () => Agent;
+/** What the PC's agent last said, for a wait that fails: it says why a turn could not start (#3076). */
+const agentSaid = () => agentNow().output().slice(-1500);
 let restartAgent: () => Agent;
 // podman: `exec [-d] <container> <command…>` runs the command here, the server's turns folder mapped to the worker's
 // copy as the container's mount does; `run` and `inspect` are only recorded (no container runs yet, each time).
@@ -641,7 +643,7 @@ test('a turn placed on a machine starts, streams, steers, survives a server rest
   await call(`/api/machines/${machine.id}`, { lend: { server: null, workspaces: [], worker: true }, projects: [project.id] }, 'PATCH');
   rmSync(release);
   const ticket = await call(`/api/projects/${project.id}/tickets`, { message: 'on the machine', runs_on: 'w1' });
-  const first = JSON.parse((await until('the machine turn to say what it heard', () => lines(heard).length === 1 && lines(heard)))[0]);
+  const first = JSON.parse((await until('the machine turn to say what it heard', () => lines(heard).length === 1 && lines(heard), undefined, agentSaid))[0]);
   const dir = join(turnsDir, (await until('its folder', () => require_dirs(turnsDir).find((d) => existsSync(join(turnsDir, d, 'machine')))))!);
   const local = join(workerRoot, 'fs', dir);
   assert.notEqual(first.api, srv.base.replace('localhost', '127.0.0.1'), "its tools call home through the agent's forwarder");
@@ -734,7 +736,7 @@ test("a minion's worktree, session and files go to the machine before its turn, 
     rmSync(release, { force: true });
     writeFileSync(heard, '');
     const t = id ? (await call(`/api/tickets/${id}/messages`, { text }), { id }) : await call(`/api/projects/${project.id}/tickets`, { message: text, runs_on: 'w1' });
-    return { ...t, ...JSON.parse((await until('the turn to say what it heard', () => lines(heard).length === 1 && lines(heard)))[0]) };
+    return { ...t, ...JSON.parse((await until('the turn to say what it heard', () => lines(heard).length === 1 && lines(heard), undefined, agentSaid))[0]) };
   };
   const end = async (id: number) => {
     writeFileSync(release, '');
@@ -845,7 +847,7 @@ test("a minion's need call moves its next turn to the machine that has it, on it
   rmSync(release, { force: true });
   writeFileSync(heard, '');
   const t = await call(`/api/projects/${project.id}/tickets`, { message: 'at perigee first' });
-  const [first] = (await until('its first turn to say what it heard', () => lines(heard).length === 1 && lines(heard))).map((l) => JSON.parse(l));
+  const [first] = (await until('its first turn to say what it heard', () => lines(heard).length === 1 && lines(heard), undefined, agentSaid)).map((l) => JSON.parse(l));
   assert.equal(first.api, s.base.replace('localhost', '127.0.0.1'), 'perigee, with nothing to say otherwise');
   // Its conversation, as perigee's claude keeps it, for the carry-on turn to resume.
   const { cwd } = (await call(`/api/tickets/${t.id}`)).ticket;
@@ -858,7 +860,7 @@ test("a minion's need call moves its next turn to the machine that has it, on it
   assert.deepEqual([body.needs, body.carry_on], [[need], true]);
   assert.match(body.where, new RegExp(`^Its turns need ${need.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: .*Place by place: perigee: .*w1: `));
   writeFileSync(release, '');
-  const [next] = (await until('the carry-on turn to say what it heard', () => lines(heard).length === 2 && lines(heard).slice(1))).map((l) => JSON.parse(l));
+  const [next] = (await until('the carry-on turn to say what it heard', () => lines(heard).length === 2 && lines(heard).slice(1), undefined, agentSaid)).map((l) => JSON.parse(l));
   assert.notEqual(next.api, first.api, 'on the machine');
   assert.equal(next.resume, readFileSync(sessionFile, 'utf8'), 'its own session');
   const events = await call(`/api/tickets/${t.id}/events?after=0`);

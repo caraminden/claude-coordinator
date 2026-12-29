@@ -1,7 +1,5 @@
 [Unit]
 Description=Citadel down-alert watchdog: web-pushes every admin (and a contraption's owner) when Citadel or a contraption is down (#302)
-# Steps aside while the system one (deploy/system/) is enabled, so only one of them pushes (#3098).
-ConditionPathExists=!/etc/systemd/system/timers.target.wants/citadel-watchdog.timer
 
 [Service]
 Type=oneshot

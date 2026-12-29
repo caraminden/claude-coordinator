@@ -1,8 +1,9 @@
 // One round of the down-alert watchdog (src/watchdog.ts), run every minute by deploy/system/citadel-watchdog.service
 // (or the account's own deploy/citadel-watchdog.service). `--dry-run` prints what it found and would send, and saves and sends nothing.
 // Environment: DATA_DIR (Citadel's, default ~/.local/share/claude-coordinator), WATCHDOG_STATE (its
-// state file, default $STATE_DIRECTORY/state.json), WATCHDOG_MINUTES (default 10; Citadel itself: 2), CITADEL_SYSTEMCTL (a stand-in systemctl, for tests).
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+// state file, default $STATE_DIRECTORY/state.json), WATCHDOG_MINUTES (default 10; Citadel itself: 2), CITADEL_SYSTEMCTL (a stand-in systemctl, for tests),
+// WATCHDOG_SYSTEM_STATE (the system timer's state file, for tests).
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,6 +20,15 @@ const stateFile = env.WATCHDOG_STATE || join(env.STATE_DIRECTORY || join(home, '
 const minutes = Number(env.WATCHDOG_MINUTES) || 10;
 const systemctl = env.CITADEL_SYSTEMCTL || 'systemctl';
 const wants = join(home, '.config/systemd/user/default.target.wants');
+
+// Only one of the two timers pushes (#3098): the account's own steps aside while the system one's rounds are fresh, and
+// picks up again if they stop. The system one's state goes stale only when it isn't running: every round rewrites it.
+const systemState = env.WATCHDOG_SYSTEM_STATE || '/var/lib/citadel-watchdog/state.json';
+if (!dry && env.STATE_DIRECTORY && stateFile !== systemState && Date.now() - (statSync(systemState, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 5 * 60_000) {
+  rmSync(stateFile, { force: true }); // what it saw before is old news by the time it picks up again
+  console.log('The system watchdog is running: nothing to do here.');
+  process.exit(0);
+}
 
 const db = new DatabaseSync(join(dataDir, 'coordinator.db'), { readOnly: true });
 let prev: WatchState = {};

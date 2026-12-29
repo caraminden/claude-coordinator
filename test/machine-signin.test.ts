@@ -288,8 +288,7 @@ test('a self-test has the logins looked at now, not at their next six hours: its
   pod.put('.claude/.credentials.json', '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r"}}');
   agent.at.signIn = agent.at.logins = 0;
   await agent.keepFacts();
-  await new Promise((r) => setTimeout(r, 50));
-  assert.equal(pod.looks.length, 2);
+  await holds('no second look starts', () => pod.looks.length === 2, { ms: 60 });
   end();
   await agent.looking;
   assert.equal(pod.looks.length, 3);

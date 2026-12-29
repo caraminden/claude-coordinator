@@ -55,10 +55,10 @@ const hasGpu = (m) => !!m.jobs?.gpu || (m.workspaces ?? []).some((w) => w.tasks?
 
 /** A run-gpu task (a test box's): its Set up goes through gpu.ps1 (#2580), so pressing Set up again is the fix. @param {MachineRow} m */
 const gpuBox = (m) => (m.workspaces ?? []).some((w) => w.tasks?.some((t) => t.name === 'run-gpu'));
-/** Its last Set up failed, as the server's gate reads it (machine-roles.ts setupFailed): a run a restart cut short doesn't count. @param {MachineRole} r */
+/** Its last Set up failed, as the server's gate reads it (machine-roles.ts setupFailed): a run a restart cut short doesn't count, unless it followed one that failed. @param {MachineRole} r */
 export const failedRun = (r) => {
   const run = lastRun(r);
-  return !!run?.done && !run.ok && !run.interrupted;
+  return !!run?.done && !run.ok && (!run.interrupted || !!run.failed_before);
 };
 /** Tools that lend nothing, for want of a tick or a scheme: a test of them can only fail, so a failed one says nothing. An agent from before ticks (no `lend`) picks its own. @param {MachineRow} m @param {MachineRole} r */
 export const lendsNothing = (m, r) => r.role === 'tools' && (!r.projects.length || (!!m.lend && !m.lend.server && !m.lend.workspaces?.length));

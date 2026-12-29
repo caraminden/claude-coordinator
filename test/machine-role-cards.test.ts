@@ -334,12 +334,14 @@ test("CI's row says plainly when its Windows runner agent found no MSVC, and wha
 });
 
 test("a part's chip and note: a Set up a restart cut short didn't fail, one needing an administrator says so, and a CI agent that is gone is said", async () => {
-  const { roleNote, standing } = await import('../public/machine-role-cards.js');
+  const { failedRun, roleNote, standing } = await import('../public/machine-role-cards.js');
   const m = (more: object = {}) => ({ id: 1, online: true, blocks: [], ...more }) as never;
   const role = (key: string, setup: object, more: object = {}) => ({ role: key, on: true, name: key, caps: {}, projects: [1], setup, ...more }) as never;
   const cut = role('gpu', { run: { done: 1, ok: false, interrupted: true } });
   assert.deepEqual(standing(m(), cut), { text: 'not needed yet', tone: 'neutral' });
   assert.doesNotMatch(roleNote(m(), cut) ?? '', /failed/);
+  // One cut short after a failure leaves that failure standing (#3087).
+  assert.ok(failedRun({ setup: { run: { kind: 'test', done: 1, ok: false, interrupted: true, failed_before: 'Access is denied.' } } } as never));
   const { runWord } = await import('../public/role-setup-card.js');
   assert.deepEqual(runWord({ kind: 'setup', done: 1, ok: false, interrupted: true } as never), ['neutral', 'Set up cut short']);
   assert.deepEqual(runWord({ kind: 'setup', done: 1, ok: false } as never), ['danger', 'Set up failed']);

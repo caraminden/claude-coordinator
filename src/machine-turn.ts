@@ -128,23 +128,19 @@ const exists = (file: string) =>
     () => true,
     () => false,
   );
-/** Turn folders being ended as away, so two at once write one end. */
-const ending = new Set<string>();
+/** Each turn's ends here and what its agent's syncs write, one after another: a sync that had looked before the end landed wrote past it, or over it (#3076). */
+const turnLine = new Map<string, Promise<unknown>>();
 
 /** End the turn in `dir` here because its machine is away, or came back without it (`home` false: it restarted). `since` defaults to when it was last heard from. */
 export async function endAway(dir: string, since: number | null, home: boolean, signal: string | null = null) {
-  const at = await placedNow(dir);
-  if (!at || ending.has(dir)) return;
-  ending.add(dir);
-  try {
-    if (await exists(join(dir, 'exit.json'))) return;
+  await inLine(turnLine, dir, async () => {
+    const at = await placedNow(dir);
+    if (!at || (await exists(join(dir, 'exit.json')))) return;
     const checkpoint = Number(await readFile(join(dir, 'checkpoint'), 'utf8').catch(() => '')) || null;
     const away: AwayEnd = { name: at.name, since: since ?? (await awaySince(at.id, dir)), checkpoint, home };
     await put(dir, 'exit.json', JSON.stringify({ code: null, signal, away }));
     machineAway.left(at.id, dir, away, signal);
-  } finally {
-    ending.delete(dir);
-  }
+  });
 }
 
 /** The away clock, every few seconds: a machine away AWAY_MS since it was last heard from (or since this server could hear it) has its turns ended here. */
@@ -283,22 +279,15 @@ export class MachineTurn implements RunningTurn {
 
   /** Stopped before its claude started, as far as this copy knows: ended here, and the agent drops the start (it has its SIGTERM). */
   async endStart() {
-    // The runner doesn't wait on it (its next poll reads the end); a folder gone meanwhile has nothing left to end. It holds
-    // `ending` while it writes, so the away end its own SIGTERM starts (machine away) finds it ending and writes nothing.
-    if (ending.has(this.dir)) return;
-    ending.add(this.dir);
-    try {
-      if (
-        !(await put(this.dir, 'exit.json', JSON.stringify({ code: null, signal: null, stopped: true })).then(
-          () => true,
-          () => false,
-        ))
-      )
-        return;
-    } finally {
-      ending.delete(this.dir);
-    }
-    if (!machineLink.online(this.machine)) machineAway.left(this.machine, this.dir);
+    // The runner doesn't wait on it (its next poll reads the end); a folder gone meanwhile has nothing left to end. The away
+    // end its own SIGTERM starts (machine away) is in the same line: it finds this end and writes nothing, or this one stands over it.
+    const ended = await inLine(turnLine, this.dir, () =>
+      put(this.dir, 'exit.json', JSON.stringify({ code: null, signal: null, stopped: true })).then(
+        () => true,
+        () => false,
+      ),
+    );
+    if (ended && !machineLink.online(this.machine)) machineAway.left(this.machine, this.dir);
   }
 
   /**
@@ -352,20 +341,29 @@ async function put(dir: string, name: string, data: string) {
 }
 let puts = 0;
 
+/** `work` for the turn in `dir`, once what is already in `line` for it is done. */
+function inLine<T>(line: Map<string, Promise<unknown>>, dir: string, work: () => Promise<T>): Promise<T> {
+  const next = (line.get(dir) ?? Promise.resolve()).then(work);
+  const last = next.then(
+    () => {},
+    () => {},
+  );
+  line.set(dir, last);
+  void last.then(() => line.get(dir) === last && line.delete(dir));
+  return next;
+}
+
 /** Appends still on their way to a turn folder, so a SIGINT, SIGTERM, SIGKILL sent back to back reach the file in that order. */
-const appending = new Map<string, Promise<boolean>>();
+const appending = new Map<string, Promise<unknown>>();
 
 /** Append to a file in a turn folder after any append already on its way there; false once the folder is gone. */
 function appendInOrder(dir: string, name: string, data: string): Promise<boolean> {
-  const next = (appending.get(dir) ?? Promise.resolve(true)).then(() =>
+  return inLine(appending, dir, () =>
     appendFile(join(dir, name), data).then(
       () => true,
       () => false,
     ),
   );
-  appending.set(dir, next);
-  void next.then(() => appending.get(dir) === next && appending.delete(dir));
-  return next;
 }
 
 /** One turn's part of an agent's sync. */
@@ -556,6 +554,12 @@ async function syncTurn(machineId: number, t: SyncTurn): Promise<SyncReply> {
     if (typeof t.home === 'number' && t.home >= w.id) w.done(typeof t.homeFailed === 'string' ? { problem: `the sync there ended with "${t.homeFailed.slice(0, 300)}". Try once more; if it says the same, that has to be fixed first` } : null);
   }
   if (t.lost) await endAway(dir, (await stat(join(dir, 'beat')).catch(() => null))?.mtimeMs ?? Date.now(), false);
+  return inLine(turnLine, dir, () => syncFiles(machineId, t));
+}
+
+/** The files' part of a turn's sync, in its line: its end can't land between the look for it and the writes. */
+async function syncFiles(machineId: number, t: SyncTurn): Promise<SyncReply> {
+  const { dir } = t;
   const over = await there(join(dir, 'exit.json'));
   // Ended here while its machine was away (a stop, the clock, a restart there): the agent stops it, and sends what it did home aside.
   if (over && !t.rescued && machineAway.held(machineId, dir)) return { rescue: true };

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { createServer } from 'node:http';
 import { after, test, type TestContext } from 'node:test';
@@ -165,6 +166,23 @@ test('steers and signals go down past what the agent has, and a turn ended here 
   // Stopped before it started: the end written here stands, whatever the machine sends after.
   await turn.endStart();
   await one(1, { dir, append: { 'stream.jsonl': { at: 0, data: b64('late\n') } }, put: { 'exit.json': '{"code":0,"signal":null}' } });
+  assert.equal(text(dir, 'stream.jsonl'), '');
+  assert.deepEqual(JSON.parse(text(dir, 'exit.json')), { code: null, signal: null, stopped: true });
+});
+
+test('what the machine sends while its turn is being ended here waits for that end, and changes nothing', async () => {
+  const dir = await placed(9);
+  // A stop with the machine away ends the turn here, reading `checkpoint` on the way: a pipe there holds that end half done.
+  execFileSync('mkfifo', [join(dir, 'checkpoint')]);
+  const turn = new MachineTurn(dir, placedAt(dir)!);
+  await turn.signal('SIGTERM');
+  const pipe = await open(join(dir, 'checkpoint'), 'w'); // opens once the end is reading it
+  const stopped = turn.endStart();
+  const late = one(9, { dir, append: { 'stream.jsonl': { at: 0, data: b64('late\n') } }, put: { 'exit.json': '{"code":0,"signal":null}' } });
+  // Another machine's syncs go through meanwhile: time enough for the late one, had it not waited.
+  for (let i = 0; i < 20; i++) await syncTurns(9000 + i, { turns: [{ dir }] });
+  await pipe.close();
+  await Promise.all([stopped, late]);
   assert.equal(text(dir, 'stream.jsonl'), '');
   assert.deepEqual(JSON.parse(text(dir, 'exit.json')), { code: null, signal: null, stopped: true });
 });

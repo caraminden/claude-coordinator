@@ -673,8 +673,9 @@ export class CitadelServer implements Reader {
  * The commits in prev..head (sha → commit time, ms), and the scheme's minions whose branch tip is one of them: land.sh
  * rebases a branch and fast-forwards main to it, so a landed branch's tip is on main. A batch member under the kit's
  * core land.sh moves its branch only once the head's deploy ends, so until then refs/shipping/<branch> names it
- * (#1323). A tip committed before its minion started is where a new branch began, not its work; nor is a tip whose title
- * names another minion (subjectTicket), unless a commit in the range has this one's: the branch was only moved onto it (#3097).
+ * (#1323). A tip committed before its minion started is where a new branch began, not its work. Nor is a tip that is
+ * another minion's (its title, subjectTicket, and its branch holds it) while no commit in the range is titled with this
+ * one's number: the branch was only moved onto it (#3097).
  * Null when git failed.
  */
 export async function landedIn(store: Store, p: Project, prev: string, head: string) {
@@ -700,19 +701,30 @@ export async function landedIn(store: Store, p: Project, prev: string, head: str
   const tips = new Map(lines.filter(([, ref]) => ref.startsWith('refs/heads/')).map(([sha, ref]) => [ref.slice(11), sha]));
   // A batch member's refs/shipping name counts while its branch's tip isn't in the range yet.
   for (const [sha, ref] of lines) if (ref.startsWith('refs/shipping/') && commits.has(sha) && !commits.has(tips.get(ref.slice(14)) ?? '')) tips.set(ref.slice(14), sha);
+  /** Whose each commit is: the number its title has, else that of the nearest titled one under it. */
+  const whose = new Map<string, number>();
+  let last: number | undefined;
+  for (const sha of [...commits.keys()].reverse()) {
+    last = titled.get(sha) ?? last;
+    if (last != null) whose.set(sha, last);
+  }
   const worked = new Set(titled.values());
-  // A title's number that is no minion here says nothing about whose commit it is.
-  const movedOnto = (t: Ticket) => {
-    const by = titled.get(tips.get(t.branch!)!);
-    return by != null && !worked.has(t.number!) && !!store.getTicketByNumber(p.id, by);
+  // Another's commit only when that minion's branch holds it too: a title alone can name a minion it follows up on.
+  const movedOnto = async (t: Ticket) => {
+    const sha = tips.get(t.branch!)!;
+    const by = whose.get(sha);
+    if (by == null || by === t.number || worked.has(t.number!)) return false;
+    const theirs = tips.get(store.getTicketByNumber(p.id, by)?.branch ?? '');
+    return theirs != null && (await git(['merge-base', '--is-ancestor', sha, theirs], p.repo_dir!)) != null;
   };
-  const tickets = store
+  const onBranches = store
     .minionsOnBranches(
       p.id,
       [...tips].filter(([, sha]) => commits.has(sha)).map(([branch]) => branch),
     )
-    .filter((t) => commits.get(tips.get(t.branch!)!)! >= t.created_at - 1000 && !movedOnto(t))
-    .sort((a, b) => (a.number ?? a.id) - (b.number ?? b.id));
+    .filter((t) => commits.get(tips.get(t.branch!)!)! >= t.created_at - 1000);
+  const moved = await Promise.all(onBranches.map((t) => movedOnto(t)));
+  const tickets = onBranches.filter((_, i) => !moved[i]).sort((a, b) => (a.number ?? a.id) - (b.number ?? b.id));
   // A minion's files: its commits, oldest first up to its branch's tip, since the tip before it (history is linear).
   const at = new Map<string, number[]>();
   for (const t of tickets) (at.get(tips.get(t.branch!)!) ?? at.set(tips.get(t.branch!)!, []).get(tips.get(t.branch!)!)!).push(t.id);

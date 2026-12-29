@@ -1608,7 +1608,7 @@ test("a branch only moved onto another minion's commit isn't listed; one with it
     store.setTicketDir(t.id, root, branch);
     return t.id;
   };
-  const [shipper, , earlier, , issue] = ['1-shipper', '2-moved', '3-earlier', '4-moved-too', '5-issue'].map((name) => minion(`ticket/${name}`));
+  const [shipper, , earlier, , issue, followUp] = ['1-shipper', '2-moved', '3-earlier', '4-moved-too', '5-issue', '6-follow-up', '7-moved-later'].map((name) => minion(`ticket/${name}`));
   const commit = (subject: string) => {
     gitAt(at, repo, 'commit', '-q', '--allow-empty', '-m', subject);
     return git(repo, 'rev-parse', 'HEAD');
@@ -1617,15 +1617,20 @@ test("a branch only moved onto another minion's commit isn't listed; one with it
   const trailing = commit('A change titled the other way (#1)');
   // No minion is #99 here, so this title says nothing about whose commit it is.
   const numbered = commit('#99: an issue of the repo');
-  const tip = commit('#1: the change');
+  commit('#1: the change');
+  const tip = commit('Review fixes, with no number');
   // #2 has no commit of its own: its branch was reset onto main. #3 shipped in this range, then did the same.
   for (const branch of ['ticket/1-shipper', 'ticket/2-moved', 'ticket/3-earlier']) git(repo, 'branch', branch, tip);
   git(repo, 'branch', 'ticket/4-moved-too', trailing);
   git(repo, 'branch', 'ticket/5-issue', numbered);
-  const got = await landedIn(store, store.getProject(p.id)!, base, tip);
+  // #6's own commit is titled for the minion it follows up on, whose branch doesn't have it.
+  const head = commit('#1: finish what #1 left');
+  git(repo, 'branch', 'ticket/6-follow-up', head);
+  git(repo, 'branch', 'ticket/7-moved-later', tip);
+  const got = await landedIn(store, store.getProject(p.id)!, base, head);
   assert.deepEqual(
     got!.tickets.map((t) => t.id),
-    [shipper, earlier, issue],
+    [shipper, earlier, issue, followUp],
   );
 });
 

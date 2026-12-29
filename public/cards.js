@@ -448,7 +448,7 @@ export function planCard(ticketId, card, opts = {}) {
           ? 'needs a folder from'
           : st
             ? card.to
-              ? 'asks to change a setting of'
+              ? 'asks for a settings change from'
               : 'asks to change a setting'
             : k
               ? 'asks for a release key'

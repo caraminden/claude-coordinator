@@ -117,7 +117,7 @@ export function settingBody(id, first, onChange) {
     const small = (/** @type {string} */ k, /** @type {string} */ v) => h('div', { class: 'small' }, h('span', { class: 'muted' }, k), v);
     el.replaceChildren(
       ...(st.link
-        ? [h('p', {}, h('a', { class: 'button small', href: st.page }, `Open ${st.label}`)), st.asked ? h('p', { class: 'setting-now' }, 'Asked for: ', h('b', { class: 'asked' }, st.asked)) : '', h('div', { class: 'small muted' }, `No button here: ${st.link}.`)]
+        ? [h('p', {}, h('a', { class: 'cui-btn', href: st.page }, `Open ${st.label}`)), st.asked ? h('p', { class: 'setting-now' }, 'Asked for: ', h('b', { class: 'asked' }, st.asked)) : '', h('div', { class: 'small muted' }, `No button here: ${st.link.charAt(0).toLowerCase()}${st.link.slice(1)}.`)]
         : done && st.kind !== 'list' && st.kind !== 'text'
           ? [said]
           : [control(), said]),

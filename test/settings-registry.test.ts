@@ -46,10 +46,11 @@ const POSTS = new Set(
   tickets/:ticket/unqueue tickets/:ticket/verdict tickets/:ticket/waits/:wait/cancel tickets/:ticket/wake usage/page welcome`.split(/\s+/),
 );
 
+const where: Parameters<ButtonSetting['save']>[1] = JSON.parse('{"project":{"id":7},"target":"t"}');
 /** The route a button saves through, as the table names it. */
 const saves = new Map(
   buttons.map((s) => {
-    const { method, path } = s.save(s.kind === 'list' ? [] : null, { project: { id: 7 }, target: 't' } as unknown as Parameters<ButtonSetting['save']>[1]);
+    const { method, path } = s.save(s.kind === 'list' ? [] : null, where);
     return [s.key, `${method} ${path.replace('/7', '/:project')}`] as const;
   }),
 );

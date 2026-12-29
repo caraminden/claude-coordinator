@@ -134,7 +134,7 @@ test("the end's own message is taken back too when the minion reads the end befo
   await w.ends();
 });
 
-test('a start still waiting when the job ends gives way to the end; one the minion saw for itself is dropped, its end still told', async (t) => {
+test('a start still waiting when the job ends gives way to the end', async (t) => {
   const w = await world(t, true);
   await w.hears(RUNNING);
   await until('the start to wait', () => w.waiting().length === 1);
@@ -143,6 +143,18 @@ test('a start still waiting when the job ends gives way to the end; one the mini
   assert.equal(w.waiting().length, 1, 'only the end');
   w.calls('job', { id: JOB }, RUNNING); // a reading from before the end
   assert.equal(w.waiting().length, 1, 'a running job leaves its end alone');
+  await w.ends();
+  assert.deepEqual(w.states(), ['dropped', 'sent']);
+});
+
+test('a start the minion then sees for itself is taken back, and the end is still told', async (t) => {
+  const w = await world(t, true);
+  await w.hears(RUNNING);
+  await until('the start to wait', () => w.waiting().length === 1);
+  w.calls('job', { id: JOB }, RUNNING);
+  assert.deepEqual(w.waiting(), []);
+  await w.hears(ENDED);
+  await until('the end to wait', () => w.waiting().some((m) => OVER.test(m)));
   await w.ends();
   assert.deepEqual(w.states(), ['dropped', 'sent']);
 });

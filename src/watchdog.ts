@@ -1,11 +1,12 @@
-// The down-alert watchdog (#302): tools/watchdog.ts runs this every 5 minutes from a user timer
-// (deploy/citadel-watchdog.timer). It checks Citadel's unit and /api/health, and each contraption's
+// The down-alert watchdog (#302): tools/watchdog.ts runs this every minute from a system timer
+// (deploy/system/citadel-watchdog.timer, outside the account so it outlives it, #3098), or the account's own
+// (deploy/citadel-watchdog.timer) where that isn't installed. It checks Citadel's unit and /api/health, and each contraption's
 // enabled citadel-app-<name>.service and its health path (or port). Once one has been down for the
 // threshold it web-pushes every admin, and a contraption's home-scheme owner (see recipients), straight from here, since Citadel (and Mandate) may be the thing
 // that's down, and again when it's back. It reads the database read-only and never restarts anything:
 // that's systemd's job (Restart=always).
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -42,8 +43,11 @@ export interface Entry {
 
 export type WatchState = Record<string, Entry>;
 
-// Timers fire a few seconds late or early; without this a 10-minute threshold could slip to the 15-minute check.
-const SLACK_MS = 60_000;
+// Timers fire a few seconds late or early; without this a 2-minute threshold could slip to the 3-minute check.
+const SLACK_MS = 30_000;
+
+/** Citadel's own threshold: the slowest of 287 restarts in December 2026 answered in 25 s (#3098). */
+export const CITADEL_MINUTES = 2;
 
 const mins = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))} min`;
 
@@ -53,7 +57,7 @@ const mins = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))} min`;
  * tries again), and the push for someone who hears about the keys in `only` (everything when null), or
  * null when there's nothing new to tell them.
  */
-export function step(prev: WatchState, found: Map<string, { title: string; finding: Finding }>, now: number, thresholdMs: number): { messageFor: (only: Set<string> | null) => PushMessage | null; sent: WatchState; unsent: WatchState } {
+export function step(prev: WatchState, found: Map<string, { title: string; finding: Finding }>, now: number, thresholdMs: (key: string) => number): { messageFor: (only: Set<string> | null) => PushMessage | null; sent: WatchState; unsent: WatchState } {
   const unsent: WatchState = {};
   for (const [key, { title, finding }] of found) {
     const was = prev[key];
@@ -65,7 +69,7 @@ export function step(prev: WatchState, found: Map<string, { title: string; findi
     if (!found.has(key) && was.alerted) unsent[key] = { ...was, upAt: was.upAt ?? now, upWhy: was.upWhy ?? 'no longer watched' };
   }
   const entries = Object.entries(unsent);
-  const fresh = entries.filter(([, e]) => !e.upAt && !e.alerted && now - e.since >= thresholdMs - SLACK_MS);
+  const fresh = entries.filter(([k, e]) => !e.upAt && !e.alerted && now - e.since >= thresholdMs(k) - SLACK_MS);
   const back = entries.filter(([, e]) => e.upAt);
   const sent: WatchState = Object.fromEntries(entries.filter(([, e]) => !e.upAt).map(([k, e]) => [k, fresh.some(([f]) => f === k) ? { ...e, alerted: true } : e]));
   const messageFor = (only: Set<string> | null): PushMessage | null => {
@@ -142,14 +146,19 @@ export function recipients(db: DatabaseSync): Recipient[] {
 }
 
 export interface UnitState {
-  active: string;
+  /** Null when the account's service manager didn't answer. */
+  active: string | null;
   enabled: string;
 }
 
-export function unitState(unit: string, systemctl = 'systemctl'): Promise<UnitState> {
-  return new Promise((ok, fail) =>
+/** Without the account's service manager (gone with everything it ran, #3098) the link `enable` made in `wants` says whether a unit should be up. */
+export function unitState(unit: string, systemctl: string, wants: string): Promise<UnitState> {
+  return new Promise((ok) =>
     execFile(systemctl, ['--user', 'show', unit, '-p', 'ActiveState', '-p', 'UnitFileState'], { timeout: 15_000 }, (err, out) => {
-      if (err) return fail(new Error(`systemctl show ${unit}: ${err.message}`));
+      if (err) {
+        console.error(`systemctl show ${unit}: ${err.message}`);
+        return ok({ active: null, enabled: existsSync(join(wants, unit)) ? 'enabled' : '' });
+      }
       const v = Object.fromEntries(
         String(out)
           .split('\n')
@@ -183,14 +192,15 @@ export async function answer(probe: Target['probe'], ms = 5000): Promise<Finding
 }
 
 /** Check every target: its unit first (a stopped one isn't worth a probe), then whether it answers. Contraptions whose unit isn't enabled are left out. */
-export async function check(list: Target[], deps = { unitState, answer }): Promise<Map<string, { title: string; finding: Finding }>> {
+export async function check(list: Target[], deps: { unitState: (unit: string) => Promise<UnitState>; answer: (probe: Target['probe']) => Promise<Finding> }): Promise<Map<string, { title: string; finding: Finding }>> {
   const found = new Map<string, { title: string; finding: Finding }>();
   await Promise.all(
     list.map(async (t) => {
-      // A wedged user bus mustn't silence the rest: without a unit state, whether it answers decides.
-      const u = await deps.unitState(t.unit).catch((err: Error) => (console.error(err.message), null));
-      if (u && !t.always && u.enabled !== 'enabled') return;
-      const finding = u && u.active !== 'active' ? u.active : await deps.answer(t.probe);
+      const u = await deps.unitState(t.unit);
+      if (!t.always && u.enabled !== 'enabled') return;
+      // A wedged or missing service manager mustn't silence the rest: without a unit state, whether it answers decides.
+      let finding = u.active && u.active !== 'active' ? u.active : await deps.answer(t.probe);
+      if (finding && !u.active && t.always) finding += ", the account's service manager is not answering";
       found.set(t.key, { title: t.title, finding });
     }),
   );

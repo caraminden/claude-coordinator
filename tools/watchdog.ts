@@ -1,14 +1,14 @@
-// One round of the down-alert watchdog (src/watchdog.ts), run by deploy/citadel-watchdog.service every
-// 5 minutes. `--dry-run` prints what it found and would send, and saves and sends nothing.
+// One round of the down-alert watchdog (src/watchdog.ts), run every minute by deploy/system/citadel-watchdog.service
+// (or the account's own deploy/citadel-watchdog.service). `--dry-run` prints what it found and would send, and saves and sends nothing.
 // Environment: DATA_DIR (Citadel's, default ~/.local/share/claude-coordinator), WATCHDOG_STATE (its
-// state file, default $STATE_DIRECTORY/state.json), WATCHDOG_MINUTES (default 10), CITADEL_SYSTEMCTL (a stand-in systemctl, for tests).
+// state file, default $STATE_DIRECTORY/state.json), WATCHDOG_MINUTES (default 10; Citadel itself: 2), CITADEL_SYSTEMCTL (a stand-in systemctl, for tests).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { loadVapidKeys, postPush } from '../src/push.ts';
 import { readBackups, backupProblems } from '../src/backup-freshness.ts';
-import { answer, check, recipients, step, targets, unitState, type WatchState } from '../src/watchdog.ts';
+import { answer, CITADEL_MINUTES, check, recipients, step, targets, unitState, type WatchState } from '../src/watchdog.ts';
 import { thrown } from '../src/thrown.ts';
 
 const env = process.env;
@@ -18,6 +18,7 @@ const dataDir = env.DATA_DIR || join(home, '.local/share/claude-coordinator');
 const stateFile = env.WATCHDOG_STATE || join(env.STATE_DIRECTORY || join(home, '.local/state/citadel-watchdog'), 'state.json');
 const minutes = Number(env.WATCHDOG_MINUTES) || 10;
 const systemctl = env.CITADEL_SYSTEMCTL || 'systemctl';
+const wants = join(home, '.config/systemd/user/default.target.wants');
 
 const db = new DatabaseSync(join(dataDir, 'coordinator.db'), { readOnly: true });
 let prev: WatchState = {};
@@ -29,12 +30,12 @@ try {
 
 const now = Date.now();
 // WATCHDOG_CITADEL_PORT: tests point it at a stand-in, never the live port.
-const found = await check(targets(db, home, Number(env.WATCHDOG_CITADEL_PORT) || undefined), { unitState: (u) => unitState(u, systemctl), answer });
+const found = await check(targets(db, home, Number(env.WATCHDOG_CITADEL_PORT) || undefined), { unitState: (u) => unitState(u, systemctl, wants), answer });
 // A missed or failed night is one more finding (admins only: its key isn't an app's), pushed like a down alert once it has lasted the threshold, #1142.
 const appRows = db.prepare('SELECT name, title FROM contraptions ORDER BY name').all() as { name: string; title: string }[];
 const missing = backupProblems(await readBackups(dataDir, home, appRows, now), now);
 found.set('backup', { title: 'Nightly backup', finding: missing.length ? missing.join('; ') : null });
-const { messageFor, sent, unsent } = step(prev, found, now, minutes * 60_000);
+const { messageFor, sent, unsent } = step(prev, found, now, (key) => (key === 'citadel' ? CITADEL_MINUTES : minutes) * 60_000);
 const message = messageFor(null);
 const down = [...found].filter(([, f]) => f.finding).map(([, f]) => `${f.title}: ${f.finding}`);
 console.log(`${found.size} watched, ${down.length ? `down: ${down.join('; ')}` : 'all up'}`);

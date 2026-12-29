@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import { Approvals } from '../src/approvals.ts';
 import { Store, TYPED_HANDLES_UP_TO } from '../src/db.ts';
 import { directCards, inboxCount, inboxItems } from '../src/inbox.ts';
+import { loginNoticeKey, problemsKey } from '../src/login-notices.ts';
 import { sleepKey } from '../src/needs.ts';
 import { addMention } from '../src/mentions.ts';
 
@@ -630,4 +631,26 @@ test("a split scheme: each person's own Taskmaster's cards are in their Needs yo
   assert.deepEqual(cards('Cara'), ['q-cara', 'q-josh-to-cara', 'q-ovl']);
   assert.deepEqual(cards('Josh'), ['q-josh', 'q-ovl']);
   assert.ok(!inboxItems(store, approvals, p, 'Cara').some((i) => i.kind === 'approval'), "Josh's Taskmaster's approval holds up his turn, not Cara's");
+});
+
+test("an expired sign-in's card is left out while the computer's own entry asks for it (#3106), for its owner alone", () => {
+  const store = new Store(join(root, 'signin.sqlite'));
+  store.typedHandlesUpTo = 0;
+  const approvals = new Approvals(() => {});
+  const p = store.createProject('One', null).id;
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const t = store.createTicket({ project_id: p, title: 'a', permission_mode: 'bypassPermissions', created_by: 'Cara' }).id;
+  for (const id of ['pc-7', 'server']) store.addEvent(t, 'question', { id, questions: [] });
+  store.setSetting(loginNoticeKey({ uid: cara.id, n: 1, machine: { id: 7, name: 'pc' } }), { state: 'expired', card: 'pc-7' });
+  store.setSetting(loginNoticeKey({ uid: cara.id, n: 1, machine: null }), { state: 'expired', card: 'server' });
+  const cards = (person: string) =>
+    inboxItems(store, approvals, p, person)
+      .map((i) => (i.card as { id: string }).id)
+      .sort();
+  assert.deepEqual(cards('Cara'), ['pc-7', 'server'], 'no entry yet');
+  store.setSetting(problemsKey(cara.id), { 'm:7:signin': { shown: true } });
+  assert.deepEqual(cards('Cara'), ['server']);
+  assert.deepEqual(cards('Josh'), ['pc-7', 'server']);
+  store.setSetting(problemsKey(cara.id), { 'm:7:signin': { shown: true, gone: 1 } });
+  assert.deepEqual(cards('Cara'), ['pc-7', 'server'], 'the entry went');
 });

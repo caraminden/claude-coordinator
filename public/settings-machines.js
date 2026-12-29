@@ -10,6 +10,7 @@ import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
 import { foldersPart } from './machine-folders.js';
 import { health } from './machine-health.js';
 import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
+import { carrySignIn, drawProblems, hasProblems, loadProblems, onProblems, problems, problemsPart, showToFix, takeProblems, toFix } from './machine-problems.js';
 import { orderLine, pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, hostPrograms, workerSetup } from './machine-worker-row.js';
 import { keepSignIns } from './machine-signin.js';
@@ -26,11 +27,14 @@ import { toast } from './ui/status.js';
 
 // ---------- machines ----------
 
-export function onMachinesUpdate(machines) {
+/** @param {import('./types.js').MachineRow[]} machines @param {import('./types/list.js').MachineProblem[]} [problems] what is wrong with your own, sent along with them */
+export function onMachinesUpdate(machines, problems) {
   thisComputerRows(machines);
-  if (view?.kind !== 'project') return;
+  if (view?.kind !== 'project') return takeProblems(problems);
   keepSignIns(machines);
   view.machines = machines;
+  if (problems) takeProblems(problems);
+  else drawProblems();
   renderMachineList();
 }
 
@@ -92,6 +96,7 @@ export function machinesPage(main = {}) {
     h('div', { id: 'machine-connect' }),
     h('div', { id: 'machine-setup' }),
     h('div', { id: 'machine-removals' }),
+    toFixPart(),
     h('div', { id: 'machine-list', class: 'machine-list' }),
   );
   watchLive();
@@ -117,13 +122,39 @@ export function machinesPage(main = {}) {
     if (focus && wantsSignIn) {
       // A link to its sign-in (#3037) acts once: a reload of this page doesn't.
       history.replaceState(history.state, '', location.hash.replace(/\/signin(\/\d+)?$/, ''));
-      if (isMine(focus)) openSignIn(focus, renderMachineList, signin);
-      else openMachine(focus);
+      if (isMine(focus)) {
+        openSignIn(focus, renderMachineList, signin);
+        // Its entry in To fix, once that list is here, shows the sign-in on top.
+        void loadProblems().then(() => carrySignIn(focus) && (showToFix(), renderMachineList()));
+      } else openMachine(focus);
       renderMachineList();
     }
     if (focus) document.querySelector(`#machine-list .mrow[data-name="${focus.name}"]`)?.scrollIntoView({ block: 'start' });
   });
   return section;
+}
+
+/** The page's first part (#3106): what is wrong with your computers, each with its fix; nothing while nothing is. */
+function toFixPart() {
+  const title = h('h4', { class: 'this-pc-label' });
+  const el = h('section', { id: 'machine-to-fix', class: 'machine-to-fix' }, title, problemsPart('page'));
+  const draw = () => {
+    const n = toFix(problems());
+    el.hidden = !hasProblems();
+    el.dataset.hue = n ? 'danger' : 'neutral';
+    title.textContent = n ? `To fix · ${n}` : 'Nothing for you to do';
+  };
+  onProblems('page', () => el.isConnected && (draw(), renderMachineList()));
+  draw();
+  return el;
+}
+
+/** A problem's button that opens its computer's settings: its row here, or the page at that row. @param {import('./types.js').MachineRow} m @param {import('./types.js').MachineRoleKey | null} role */
+export function showRow(m, role) {
+  openMachine(m, role);
+  if (!document.getElementById('machine-list')) return void (location.hash = `#/p/${view?.projectId}/machines/${m.name}`);
+  renderMachineList();
+  document.getElementById(`machine-row-${m.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 
 /** What the cards' live numbers last read: each PC's load and each worker pool. @type {import('./machine-card.js').Live | null} */
@@ -332,7 +363,7 @@ function renderMachineList() {
   const its = mine.filter((m) => m.id === here?.id).map((m) => rowOf(m, null, true, here?.setup));
   const label = (/** @type {string} */ text) => h('h4', { class: 'this-pc-label' }, text);
   const list = mine.length || here ? rows : [emptyMachines()];
-  el.replaceChildren(...(here ? [label('This computer'), here.card, ...its, ...(rows.length ? [label('Your other computers')] : [])] : []), ...list, lentRows(all, live, renderMachineList) ?? '', theirs);
+  el.replaceChildren(...(here ? [label('This computer'), here.card, ...its, ...(rows.length ? [label('Your other computers')] : [])] : rows.length && hasProblems() ? [label('Your computers')] : []), ...list, lentRows(all, live, renderMachineList) ?? '', theirs);
   const connect = document.querySelector('.machines-bar .machine-connect-toggle');
   connect?.classList.toggle('secondary', !!here && here.id == null); // the card's own Connect is the one to press
   connect?.toggleAttribute('hidden', !mine.length && (!here || here.connects)); // the empty list, or the card with no row, has the button

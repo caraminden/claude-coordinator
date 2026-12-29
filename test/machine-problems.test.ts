@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type NoticeFacts, plainWhy } from '../src/machine-notices.ts';
 import type { Role } from '../src/machine-roles.ts';
-import { type Env, GRACE, HOLD_MS, type KeptProblems, type PcFacts, type Problem, settle, stillWaits } from '../src/machine-problems.ts';
+import { type Env, GRACE, HOLD_MS, type KeptProblems, type PcFacts, type Problem, settle } from '../src/machine-problems.ts';
 import { CHECK_BY, type Run } from '../src/role-setup.ts';
 
 const MIN = 60_000;
@@ -67,7 +67,7 @@ function pc({ row = {}, notice = {}, ci = null, expired = {}, id = 1, name = 'ca
     ...row,
   };
   const roles = m.roles.filter((r) => r.on).map((r) => r.role as Role);
-  return { row: m as unknown as PcFacts['row'], spells: {}, ci, expired, notice: { name, here: true, lastSeenAt: NOW, startedAt: 0, rolesOn: roles, held: null, signedOut: false, diskLow: null, failed: [], reconnects: 0, copy: null, now: NOW, ...notice } };
+  return { row: m as object as PcFacts['row'], spells: {}, ci, expired, notice: { name, here: true, lastSeenAt: NOW, startedAt: 0, rolesOn: roles, held: null, signedOut: false, diskLow: null, failed: [], reconnects: 0, copy: null, now: NOW, ...notice } };
 }
 const look = (all: PcFacts[], was: KeptProblems = {}, now = NOW) => settle(was, all, env, now);
 /** What shows once every grace has run out. */
@@ -102,7 +102,7 @@ test('Dec 29: two expired sign-ins, a failed set-up and a refused scheme on five
   assert.equal(setup.details, RAW);
   assert.deepEqual([scheme.exact, scheme.last, scheme.also], [false, NOW - HOUR, ['pc-2', 'pc-3', 'pc-4', 'pc-5']]);
   assert.match(scheme.why, /GitHub refused Josh’s login on its repo\. CI for every other scheme runs as usual\. Josh needs to own/);
-  assert.equal(stillWaits('turns', [setup.clears!]), 'Minions still wait there for the self-test.');
+  assert.deepEqual([setup.still, setup.clears], ['Minions still wait there for', 'the self-test']);
   // Josh's own list has it as theirs to fix.
   assert.deepEqual(
     settle({}, [others[0]!], { ...env, me: 'Josh' }, NOW).list.map((p) => [p.counts, p.waits?.text]),
@@ -227,4 +227,13 @@ test('raw errors go behind Details; the worker installer’s administrator words
   const p = plainWhy("Step 4: The task 'Citadel worker' was made as administrator and isn't set up right. In PowerShell as administrator run:  Unregister-ScheduledTask -TaskName 'Citadel worker' -Confirm:$false  then press Set up again.");
   assert.equal(p.why, "The task 'Citadel worker' was made as administrator and isn't set up right.");
   assert.deepEqual([p.command?.tag, p.command?.text], ['powershell-admin', "Unregister-ScheduledTask -TaskName 'Citadel worker' -Confirm:$false"]);
+});
+
+test('a start time is said as known, as first seen, or as not recorded, never made up', async () => {
+  const { sinceWords } = await import('../public/machine-problems.js');
+  const now = Date.parse('2026-12-29T22:00:00Z');
+  const since = Date.parse('2026-12-29T18:52:00Z');
+  assert.equal(sinceWords({ since, exact: true }, now), 'since 10:52 AM PST today');
+  assert.equal(sinceWords({ since: since - 86_400_000, exact: false }, now), 'seen since 10:52 AM PST yesterday');
+  assert.equal(sinceWords({ since, exact: false, last: since }, now), 'last refused 10:52 AM PST today, start not recorded');
 });

@@ -136,3 +136,38 @@ export interface WaitRow {
   reason: string | null;
   cancellable: boolean;
 }
+
+/** What a problem's button does (src/machine-problems.ts ProblemAct). */
+export interface MachineProblemAct {
+  kind: 'signin' | 'github' | 'test' | 'setup' | 'raise' | 'lend' | 'msvc' | 'copies' | 'picks' | 'connect' | 'details' | 'role' | 'fix';
+  label: string;
+  role?: import('../types.js').MachineRoleKey;
+  to?: number;
+  rounds?: number;
+}
+
+/** One thing wrong with the viewer's own computers, as GET api/machine-problems and the machines message send it (src/machine-problems.ts Problem). */
+export interface MachineProblem {
+  id: string;
+  kind: string;
+  machine: number;
+  name: string;
+  also: string[];
+  work: string;
+  what: string;
+  why: string;
+  since: number;
+  exact: boolean;
+  last?: number;
+  act: MachineProblemAct | null;
+  waits: { who: 'you' | 'self' | 'other'; text: string } | null;
+  counts: boolean;
+  details: string | null;
+  command?: { tag: string; text: string; after: string };
+  short: string;
+  fixed: string;
+  done: string;
+  still: string;
+  clears: string | null;
+  busy: string | null;
+}

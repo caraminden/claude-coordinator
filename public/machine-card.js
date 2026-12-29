@@ -2,6 +2,7 @@
 // how it is in a word (machine-health.js) and carries the fix when something is wrong; opened, "For me" (Minion turns and
 // their limits), "For my schemes" (a switch for each role it shares), the folders minions may use, and three collapsed
 // sections. Every value is the button that changes it, and every change shows at once with its request behind.
+import { problemsAt, showToFix, toFix } from './machine-problems.js';
 import { account, api, h, icon, view } from './base.js';
 import { openSettingsRow, schemeTag, settingsRow, toneChip } from './look.js';
 import { copiesPart, signInLine } from './machine-agent-copies.js';
@@ -372,11 +373,22 @@ function stepsPart(st, opened, redraw) {
   // Over: the next one, started further down in the open row, shows there.
   if (steps?.kind === 'signin' && steps.id === on.id) steps = null;
   if (steps?.kind !== 'setup' || steps.id !== on.id || st.act?.kind !== 'setup') return null;
+  return h(
+    'div',
+    { class: 'mrow-steps' },
+    picksPart(on, () => {
+      steps = null;
+      redraw();
+    }),
+  );
+}
+
+/** What a new computer is for, as three buttons; one press sets it and opens its row. @param {MachineRow} on @param {Redraw} redraw */
+export function picksPart(on, redraw) {
   const pick = (/** @type {string} */ label, /** @type {string} */ sub, /** @type {boolean} */ me, /** @type {boolean} */ us) => {
     const turns = roleOf(on, 'turns');
     const why = me && turns ? cannot(on, turns) : null;
     const go = () => {
-      steps = null;
       openMachine(on);
       if (us && !sharing(on).on.length) flipShared(on, redraw);
       else if (us) for (const r of sharing(on).roles) if (!cannot(on, r)) flipRole(on, r, true, redraw);
@@ -384,7 +396,7 @@ function stepsPart(st, opened, redraw) {
     };
     return h('button', { type: 'button', class: 'secondary mrow-pick', disabled: !!why, title: why ?? undefined, onclick: go }, h('b', {}, label), h('span', { class: 'muted small' }, why ?? sub));
   };
-  return h('div', { class: 'mrow-steps mrow-picks' }, pick('Both', 'My minions, and work for my schemes', true, true), pick('Just me', 'Only my own minions run there', true, false), pick('Just my schemes', 'CI, builds, tests and GPU jobs', false, true));
+  return h('div', { class: 'mrow-picks' }, pick('Both', 'My minions, and work for my schemes', true, true), pick('Just me', 'Only my own minions run there', true, false), pick('Just my schemes', 'CI, builds, tests and GPU jobs', false, true));
 }
 
 /**
@@ -396,14 +408,20 @@ export function machineRow(m, p) {
   const st = health(m, p.live);
   const vm = m.vm_of != null;
   const opened = (vm ? openVm : openId) === m.id;
+  // Your own computer's problems are in To fix on top (#3106): its row counts and names them, and keeps no button but a pause's.
+  const mine = isMine(m);
+  const listed = mine ? problemsAt(m) : [];
+  const fixes = toFix(listed);
   // The sign-in it asks for shows below with its own buttons.
   const signing = st.act?.kind === 'signin' && !!st.on.worker?.signin && signsUp(st, opened);
   // Its own sign-in, asked for by openSignIn, shows even while the row's fix is a VM's or nothing.
-  const asked = steps?.kind === 'signin' && steps.id === m.id && (!!steps.asked || !!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
+  const asked = !(!opened && listed.some((x) => x.act?.kind === 'signin')) && steps?.kind === 'signin' && steps.id === m.id && (!!steps.asked || !!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
   const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
   // Its card above says how it is, and has its Resume, or its setup, which comes before a line to run or picking what it does.
-  const fix =
-    st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup'))))
+  const own = !mine || st.act?.kind === 'resume' || st.act?.kind === 'resume-ci';
+  const fix = !own
+    ? null
+    : st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup'))))
       ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p))
       : st.refused
         ? h('div', { class: 'mrow-fix' }, refusedNotice(st.refused.slice(0, 1)), fixButton(st, m, p))
@@ -417,19 +435,21 @@ export function machineRow(m, p) {
     else openId = opened ? 0 : m.id;
     p.redraw();
   };
+  const chev = h('span', { class: 'mrow-chev', onclick: fixes ? toggle : null }, icon('forward'));
+  const head = h(
+    'button',
+    { type: 'button', class: 'mrow-head', id: `machine-row-${m.id}`, 'aria-expanded': String(opened), onclick: toggle },
+    h('span', { class: 'mrow-icon' }, icon(iconOf(m))),
+    h('span', { class: 'mrow-text' }, h('b', { class: 'mrow-name' }, m.name), h('span', { class: 'muted mrow-say' }, p.carded ? 'What it does, its folders and its limits' : listed.length && !own ? listed.map((x) => x.short).join(' · ') : st.say)),
+    fixes ? null : toneChip(st.tone, st.word),
+    fixes ? null : chev,
+  );
   return h(
     'section',
-    { class: 'mrow', 'data-name': m.name, 'data-id': String(m.id), 'data-tone': st.tone, 'data-need': st.need ? 'true' : null, 'data-open': opened ? 'true' : null },
-    h(
-      'button',
-      { type: 'button', class: 'mrow-head', id: `machine-row-${m.id}`, 'aria-expanded': String(opened), onclick: toggle },
-      h('span', { class: 'mrow-icon' }, icon(iconOf(m))),
-      h('span', { class: 'mrow-text' }, h('b', { class: 'mrow-name' }, m.name), h('span', { class: 'muted mrow-say' }, p.carded ? 'What it does, its folders and its limits' : st.say)),
-      toneChip(st.tone, st.word),
-      h('span', { class: 'mrow-chev' }, icon('forward')),
-    ),
+    { class: 'mrow', 'data-name': m.name, 'data-id': String(m.id), 'data-tone': fixes ? 'danger' : st.tone, 'data-need': fixes || (own && st.need) ? 'true' : null, 'data-open': opened ? 'true' : null },
+    fixes ? h('div', { class: 'mrow-top' }, head, h('button', { type: 'button', class: 'mrow-tofix', title: 'Its fix is at the top of this page', onclick: showToFix }, h('span', { class: 'cui-chip state-chip', 'data-tone': 'danger' }, `${fixes} to fix ↑`)), chev) : head,
     fix,
-    stepsPart(below, opened, p.redraw),
+    mine && !asked ? null : stepsPart(below, opened, p.redraw),
     update,
     opened
       ? h(

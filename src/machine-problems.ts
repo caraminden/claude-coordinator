@@ -58,16 +58,17 @@ export interface Problem {
   command?: { tag: string; text: string; after: string };
   /** Its name on the computer's row. */
   short: string;
-  /** Said once a press worked: "Signed in.", then `done`, or what else still keeps that work off (each other one's `clears`). */
+  /** Said once a press worked: "Signed in.", then `done`, or `still` and what else keeps that work off (each other one's `clears`). */
   fixed: string;
   done: string;
+  still: string;
   clears: string | null;
   /** Its fix is running now. */
   busy: string | null;
 }
 
 /** A problem before its start and its count are settled. */
-type Found = Omit<Problem, 'machine' | 'name' | 'also' | 'since' | 'exact' | 'counts' | 'done' | 'busy' | 'details'> & {
+type Found = Omit<Problem, 'machine' | 'name' | 'also' | 'since' | 'exact' | 'counts' | 'done' | 'still' | 'busy' | 'details'> & {
   since?: number | null;
   exact?: boolean;
   details?: string | null;
@@ -111,8 +112,6 @@ const WORK: Record<Role, { off: (pc: string) => string; again: (pc: string) => s
   gpu: { off: (pc) => `GPU jobs don’t run on ${pc}`, again: (pc) => `GPU jobs run on ${pc} again.`, still: 'GPU jobs still wait there for' },
   tools: { off: (pc) => `Schemes can’t use the tools on ${pc}`, again: (pc) => `Schemes can use the tools on ${pc} again.`, still: 'Its tools still wait for' },
 };
-/** What a press says while something else still keeps that work off: "Minions still wait there for the self-test." */
-export const stillWaits = (work: Role, clears: string[]) => `${WORK[work].still} ${new Intl.ListFormat('en').format(clears)}.`;
 
 /** GB free on its drive: the pool's measure (bytes), else its agent's. */
 const freeGb = (m: AnyRow, ci: PcFacts['ci']) => (ci?.disk?.free != null ? ci.disk.free / 1e9 : (m.report?.disk_free_gb ?? null));
@@ -532,6 +531,7 @@ export function refusals(all: PcFacts[], env: Env): Omit<Problem, 'since' | 'exa
       short: 'GitHub refuses one scheme',
       fixed: 'GitHub takes it now.',
       done: `${own} CI runs again.`,
+      still: WORK.ci.still,
       clears: null,
       busy: null,
     };
@@ -588,7 +588,7 @@ export function settle(was: KeptProblems, all: PcFacts[], env: Env, now: number)
         if (was[id] && was[id]!.gone === undefined) (kept[id] = was[id]!), show(was[id]!, busy);
         continue;
       }
-      open(id, { ...p, id, machine: m.id, name: m.name, also: [], counts: !!p.act || p.waits?.who === 'you', done: p.clears === null ? '' : WORK[p.work].again(m.name), details, busy }, since, exact, grace, via);
+      open(id, { ...p, id, machine: m.id, name: m.name, also: [], counts: !!p.act || p.waits?.who === 'you', done: p.clears === null ? '' : WORK[p.work].again(m.name), still: WORK[p.work].still, details, busy }, since, exact, grace, via);
     }
     for (const [id, k] of Object.entries(was)) {
       if (!id.startsWith(pre) || kept[id] || k.gone !== undefined || !k.via) continue;

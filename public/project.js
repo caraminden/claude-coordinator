@@ -507,7 +507,7 @@ const shelfFiles = (/** @type {number} */ projectId, whole = false) => Promise.a
 async function fillShelf(/** @type {number} */ projectId) {
   const [artifacts, shared, machines] = await shelfFiles(projectId);
   if (view?.kind !== 'project' || view.projectId !== projectId) return;
-  view.machines = machines; // only the Machines page draws them, and it isn't one of these
+  if (machines) settingsMachines.onMachinesUpdate(machines); // your computers' problems, in Needs you and on Home, read them
   setArtifacts(artifacts, shared, false);
 }
 

@@ -471,3 +471,59 @@ a.this-pc-work:hover > span:first-child { text-decoration: underline; }
   .this-pc-pause > div { width: 100%; flex-wrap: nowrap; }
   .this-pc-pause button { flex: 1; padding-inline: 0.4rem; white-space: nowrap; }
 }
+
+/* What is wrong with your computers, one entry per cause with its fix in it (#3106): public/machine-problems.js, in Needs you, on Home and on the Machines page. */
+.mprobs { display: grid; gap: 0.5rem; }
+.mprobs[hidden] { display: none; }
+.mprob { --h: var(--error); position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.15rem 0.75rem; align-items: center; padding: 0.65rem 0.75rem 0.65rem 0.95rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 0.9rem; }
+.mprob[data-waits] { --h: var(--muted); }
+.mprob[data-done] { --h: var(--done); }
+.mprob::before { content: ''; position: absolute; left: 0.3rem; top: 0.65rem; bottom: 0.65rem; width: 3px; border-radius: 3px; background: var(--h); }
+.mprob > * { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
+.mprob-what { font-weight: 650; text-wrap: pretty; }
+.mprob[data-done] .mprob-what, .mprob-ok { color: var(--done); }
+.mprob-why { font-size: 0.93em; text-wrap: pretty; }
+.mprob-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.6rem; font-size: 0.86em; color: var(--muted); }
+.mprob-link { min-height: 1.5rem; margin: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.mprob > .mprob-go { grid-column: 2; grid-row: 1 / span 3; }
+.mprob-act { margin: 0; white-space: nowrap; }
+.mprob-busy { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+.mprob-ok { font-weight: 650; white-space: nowrap; }
+.mprob-waits { display: inline-block; padding: 0.2rem 0.7rem; border-radius: 999px; background: color-mix(in srgb, var(--muted) 14%, var(--panel)); color: var(--muted); font-size: 0.88em; font-weight: 650; }
+.mprob > .mprob-more { grid-column: 1 / -1; margin-top: 0.4rem; }
+.mprob-more > p { margin: 0 0 0.35rem; }
+.mprob-round { font-weight: 650; }
+.mprob-raw { margin: 0; padding: 0.5rem 0.65rem; border-radius: 6px; background: var(--bg); font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* In the narrow strip and over a phone's chat the button sits under its words, and the entries are lines of one box. */
+:is([data-place=strip], [data-place=line]).mprobs { gap: 0; }
+:is([data-place=strip], [data-place=line]) > .mprob { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+:is([data-place=strip], [data-place=line]) > .mprob > :is(.mprob-what, .mprob-why) { grid-column: 1 / -1; }
+:is([data-place=strip], [data-place=line]) > .mprob > .mprob-go { grid-column: 2; grid-row: 3; }
+/* Room for the Taskmaster, the search and the filters under it in the pinned top (project.css, 60dvh). */
+.inbox-rows.has-problems { max-height: max(15rem, calc(60dvh - 12rem)); padding-top: 0; }
+.inbox-rows > .mprobs { margin: 0 -0.25rem; flex: none; }
+.inbox-rows > .mprobs > .mprob:first-child { border-top: 0; }
+.needs-line { display: none; }
+.home-broken-rows > .mprobs { padding: 0.6rem; }
+.home-fix-count { flex: none; min-width: 1.25rem; padding: 0.05rem 0.4rem; border-radius: 999px; background: var(--error); color: var(--on-accent); font-size: 0.75rem; font-weight: 650; text-align: center; }
+.home-fix-count[hidden] { display: none; }
+.machine-to-fix { display: grid; gap: 0.5rem; margin-bottom: 0.9rem; scroll-margin-top: 1rem; }
+.machine-to-fix[hidden] { display: none; }
+.machine-to-fix[data-hue=danger] > h4 { color: var(--error); font-weight: 650; }
+.mrow-top { display: flex; align-items: center; }
+.mrow-top > .mrow-head { flex: 1 1 auto; min-width: 0; }
+.mrow-top > .mrow-chev { flex: none; padding: 0 0.75rem 0 0.15rem; cursor: pointer; }
+.mrow[data-open] > .mrow-top > .mrow-chev svg { transform: rotate(90deg); }
+.mrow-tofix { flex: none; margin: 0 0.75rem 0 0; padding: 0.15rem 0; min-height: 1.6rem; border: 0; background: none; font: inherit; cursor: pointer; }
+.mrow-tofix:hover .cui-chip { text-decoration: underline; }
+@media (max-width: 800px) {
+  .mprob > :is(.mprob-what, .mprob-why) { grid-column: 1 / -1; }
+  .mprob > .mprob-go { grid-column: 2; grid-row: 3; }
+  .mprob-act, .mprob-link, .mrow-tofix { min-height: var(--citadel-control-h); }
+  .mprob-link { margin-block: -0.5rem; }
+  .needs-line:not([hidden]) { display: block; flex: none; margin: 0.5rem 0 1.1rem; border: 1px solid color-mix(in srgb, var(--error) 40%, var(--line)); border-radius: 8px; background: var(--panel); }
+  .needs-line > .inbox-toggle { min-height: 2.75rem; }
+  .needs-line-first { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .needs-line-list { max-height: 62vh; overflow-y: auto; overscroll-behavior: contain; }
+  .needs-line-list > .inbox-rows { max-height: none; }
+}

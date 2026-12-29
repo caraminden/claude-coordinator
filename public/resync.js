@@ -6,6 +6,7 @@ import { freshest, mergeOpen } from './closedlist.js';
 import { eventsUrl, keptOpen, route, stopSeen } from './core.js';
 import { reconnecting } from './connection.js';
 import { setArtifacts } from './artifacts.js';
+import { loadProblems } from './machine-problems.js';
 import { onMachinesUpdate } from './settings-machines.js';
 import { refreshFrames } from './bridge-host.js';
 import { appendEvent } from './thread.js';
@@ -141,6 +142,7 @@ async function refreshLists(v) {
   setArtifacts(artifacts);
   // Its rows change only when one is told (server.ts machinesChanged): what was told meanwhile is asked for.
   const rows = v.machines;
+  void loadProblems();
   if (document.getElementById('machine-list'))
     api('api/machines')
       .then((machines) => view === v && v.machines === rows && onMachinesUpdate(machines))

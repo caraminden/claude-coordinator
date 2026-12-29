@@ -3,6 +3,7 @@
 /** @import { NarrationSorter } from './types/chat.js' */
 /** @typedef {NonNullable<View['merged']>} Merged */
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
+import { needsLine } from './inbox.js';
 import { account, api, baseName, fileHref, sharedHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
 import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
@@ -408,7 +409,7 @@ export function chatSection(chatId, ticket) {
   if (join) form.prepend(join);
   selectActions(log, form);
   // A new person's first-day welcome (#1151), over their Taskmaster's chat only.
-  return h('section', { class: 'chat' }, h('div', { class: 'ticket-head', id: 'ticket-head' }), chatWelcome(ticket), log, h('div', { class: 'typing-row' }, openView().typingEl, openView().startNowEl), form);
+  return h('section', { class: 'chat' }, needsLine(), h('div', { class: 'ticket-head', id: 'ticket-head' }), chatWelcome(ticket), log, h('div', { class: 'typing-row' }, openView().typingEl, openView().startNowEl), form);
 }
 
 /** Find in the open conversation: highlights every match, Enter / ↓ for the next, Shift+Enter / ↑ for the previous. */

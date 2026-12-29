@@ -8,6 +8,8 @@
 // It's drawn at once from the last answer this browser had, then refreshed behind. Rows keep their place for the
 // whole visit: an answered one is gone at once (Josh, 2026-11-20), and one that arrives joins the bottom of its scheme with
 // a "new" tag (no reflow without input).
+import { hasProblems, onProblems, problems, problemsPart, toFix } from './machine-problems.js';
+/** @import { MachineProblem } from './types/list.js' */
 import { HOME_LINE, api, h, heldWhilePressed, isCoordinator, jumpHref, me, threadHref, view, pacificMonthDay, pacificWeekdayClock } from './base.js';
 import { usage } from './core.js';
 import { mentionMap } from './inbox.js';
@@ -19,7 +21,7 @@ import { byUrgency, mentions } from './threadstate.js';
 /** @import { InboxItem } from './types/list.js' */
 /** @import { Ticket, View } from './types.js' */
 /** One scheme's line on Home: its counts and its last days' ships (src/routes/projects.ts /api/home). @typedef {{ id: number, name: string, waiting: number, working: number, shipped: number, daily: number[] }} HomeScheme */
-/** What's broken now (src/ci-health.ts BrokenRow). @typedef {{ scheme: string, schemeId: number, key: string, what: string, next?: string, since: number | null, ringing: boolean, ringsAt?: number, who: { kind: 'minion' | 'taskmaster' | 'person', label: string, href: string }, machine?: string }} BrokenRow */
+/** What's broken now (src/ci-health.ts BrokenRow). @typedef {{ scheme: string, schemeId: number, key: string, what: string, next?: string, since: number | null, ringing: boolean, ringsAt?: number, who: { kind: 'minion' | 'taskmaster' | 'person', label: string, href: string } }} BrokenRow */
 /** The /api/home answer, plus whose it is. @typedef {{ items: InboxItem[], tickets: Ticket[], seen: Record<number, number>, schemes: HomeScheme[], since?: number, days: string[], broken: BrokenRow[], me: string | null }} HomeData */
 
 const CACHE = 'cc-home'; // the last /api/home answer, for the next first paint
@@ -44,7 +46,8 @@ let panel = null;
 let overview = null;
 /** @type {HTMLElement | null} */
 let strip = null; // "Broken now" (#1662), drawn above everything else on the page
-let brokenOpen = false; // its list is open (#/home/broken, the address the alarm on people's phones links to)
+/** Its list is open: as you left it, by #/home/broken (the address the alarm on people's phones links to), or, until you touch it, while one of your computers has a problem (#3106). @type {boolean | null} */
+let brokenOpen = null;
 // Schemes folded shut on Home, by id, kept in this browser (their rows stay in the list; only the drawing folds).
 const FOLDED = 'cc-home-folded';
 const folded = new Set();
@@ -95,6 +98,7 @@ export function homePanel() {
 export function homeOverview(list = null) {
   overview = h('div', { class: 'home-overview-body' });
   strip = h('div', { class: 'home-broken-slot' });
+  onProblems('home', () => overview?.isConnected && drawBroken());
   drawOverview();
   // On a phone the list sits here and the panel's summary (which says "Home" on a desktop) isn't shown, so the page says it.
   return h('section', { class: 'home-overview', 'data-part': 'home-overview' }, list ? h('h2', { class: 'home-title' }, 'Home') : '', strip, list, overview);
@@ -266,10 +270,25 @@ function drawPanel() {
   );
 }
 
+/** "Broken now" again, its computers' part kept in place: a sign-in's code may be half typed in it. */
+function drawBroken() {
+  const rows = data?.broken ?? [];
+  const pcs = problems();
+  const was = strip?.querySelector('.home-broken');
+  const part = problemsPart('home');
+  if (!was || !hasProblems()) return void strip?.replaceChildren(brokenStrip(rows, pcs));
+  const { summary, hue, list } = brokenParts(rows, pcs);
+  /** @type {HTMLElement} */ (was).dataset.hue = hue;
+  was.querySelector('summary')?.replaceWith(summary);
+  for (const el of was.querySelectorAll('.home-broken-row')) el.remove();
+  if (part.parentElement?.parentElement !== was) was.querySelector('.home-broken-rows')?.prepend(part);
+  part.after(...list);
+}
+
 function drawOverview() {
   if (!overview) return;
   own();
-  strip?.replaceChildren(brokenStrip(data?.broken ?? []));
+  drawBroken();
   const schemes = data?.schemes ?? [];
   /** @param {'waiting' | 'working' | 'shipped'} k */
   const sum = (k) => (data ? schemes.reduce((n, s) => n + s[k], 0) : '…'); // no zeros before the first answer
@@ -289,24 +308,26 @@ function drawOverview() {
  * need to be alerted when there is something actually wrong and then I need to be able to see what it is and that it is
  * being fixed"; she picked a strip on the front page that opens the list, red when something needs a person.
  */
-/** @param {BrokenRow[]} rows */
-function brokenStrip(rows) {
-  if (!rows.length) return '';
-  const needs = rows.filter((r) => r.who.kind === 'person').length;
-  const state = needs ? `${needs} need${needs === 1 ? 's' : ''} you` : rows.length === 1 ? 'being fixed' : 'all being fixed';
-  const box = h(
-    'details',
-    {
-      class: 'home-broken',
-      'data-hue': needs ? 'danger' : 'waiting',
-      ontoggle: () => {
-        brokenOpen = box.open;
-      },
-    },
-    h('summary', {}, h('span', { class: 'home-broken-mark', 'aria-hidden': 'true' }, '!'), h('b', {}, `${rows.length} broken`), h('span', {}, ` · ${state}`)),
-    h('div', { class: 'home-broken-rows' }, ...rows.map(brokenRow)),
-  );
-  box.open = brokenOpen;
+/** @param {BrokenRow[]} rows @param {MachineProblem[]} pcs */
+function brokenParts(rows, pcs) {
+  const needs = rows.filter((r) => r.who.kind === 'person').length + toFix(pcs);
+  const all = rows.length + pcs.length;
+  const state = needs ? `${needs} need${needs === 1 ? 's' : ''} you` : pcs.length ? 'waiting on others' : all === 1 ? 'being fixed' : 'all being fixed';
+  return {
+    hue: needs ? 'danger' : 'waiting',
+    summary: h('summary', {}, h('span', { class: 'home-broken-mark', 'aria-hidden': 'true' }, '!'), h('b', {}, all ? `${all} broken` : 'All fixed'), all ? h('span', {}, ` · ${state}`) : ''),
+    list: rows.map(brokenRow),
+  };
+}
+
+/** @param {BrokenRow[]} rows @param {MachineProblem[]} pcs */
+function brokenStrip(rows, pcs) {
+  if (!rows.length && !hasProblems()) return '';
+  const { hue, summary, list } = brokenParts(rows, pcs);
+  const box = h('details', { class: 'home-broken', 'data-hue': hue }, summary, h('div', { class: 'home-broken-rows' }, problemsPart('home'), ...list));
+  box.open = brokenOpen ?? pcs.length > 0;
+  // Only a press is kept: the toggle event also comes for the line above.
+  box.addEventListener('click', (e) => e.target instanceof Element && e.target.closest('summary') && (brokenOpen = !box.open));
   return box;
 }
 
@@ -317,9 +338,8 @@ function brokenRow(r) {
   const tone = { person: 'danger', taskmaster: 'warn', minion: 'info' }[r.who.kind];
   return h(
     'div',
-    { class: 'home-broken-row', 'data-cat': schemeHue(r.machine ?? r.scheme) },
-    // A machine's notice to its owner (friends' PCs F2) names the PC, not a scheme: it's about no scheme.
-    h('div', { class: 'home-broken-what' }, r.machine ? schemeTag(r.machine, 'Your PC') : schemeTag(r.scheme), h('span', {}, r.what)),
+    { class: 'home-broken-row', 'data-cat': schemeHue(r.scheme) },
+    h('div', { class: 'home-broken-what' }, schemeTag(r.scheme), h('span', {}, r.what)),
     r.next ? h('div', { class: 'home-broken-next muted' }, r.next) : '',
     h('div', { class: 'home-broken-meta' }, h('a', { href: homeHash(r.who.href) }, toneChip(tone, r.who.label)), meta ? h('span', { class: 'muted' }, meta) : ''),
   );

@@ -95,6 +95,11 @@ async function fellBack(m: Minion, card: string, why: RegExp | null, answer: obj
   if (waits) assert.ok(store.getSetting<{ msgs?: unknown[] }>(queueKey(m.id))?.msgs?.length, 'it waits for a worker as any answer does');
 }
 
+test('a ship card says when the ship on it came with no words for people', async () => {
+  assert.match(String((await (await minion()).post(HAND_OFF)).data.warning), /^The ship on this card: It came with no words/);
+  assert.equal((await (await minion()).post({ ...HAND_OFF, words: 'Maps load faster.' })).data.warning, undefined);
+});
+
 test('a minion a person wrote to after the card gets the answer, though its turn has ended', async () => {
   const m = await minion();
   const card = await m.card();

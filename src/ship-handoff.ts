@@ -194,7 +194,6 @@ function landEnv(app: App, ticket: Ticket, h: Handoff, token?: string): Record<s
   return env;
 }
 
-/** Start it: land.sh runs and the minion shows as landing. False when a landing already runs for it. `again`: a re-queue (#2030), in its ended hand-off's place. */
 const buildOf = (args: string[]) => (args[0] === '--into' ? args[1] : null);
 
 /** The land tool's ship: tools/land.sh started for a turn that waits for its output, and its words saved. A call while one runs changes nothing. */
@@ -206,6 +205,24 @@ export async function startLand(app: App, ticket: Pick<Ticket, 'id' | 'project_i
   return { ...run, words: wordsReply(body, app.store.shipWords.waiting(ticket.id, 'ship')) };
 }
 
+/** The land tool's look at its ship: one that ended well finishes its words. */
+export async function lookLand(app: App, ticketId: number): Promise<Landing | null> {
+  const run = await app.landings.look(ticketId);
+  if (run?.code === 0 && !app.landings.hasHandoff(ticketId)) app.store.shipWords.landedHere(ticketId);
+  return run;
+}
+
+/** An armed hand-off's words, kept if it is ruled out and handed off again; not over those of a ship still running. */
+export async function keepWords(app: App, ticket: Ticket, { words }: Ready) {
+  if (!(await shipInLine(app.landings, ticket.id))) app.store.shipWords.say(ticket, words ?? null, 'ship');
+}
+
+/** What a posted ship card's reply says when its hand-off came with no words. */
+export function wordlessCard(app: App, ticketId: number, { args }: Prepared): string | null {
+  return givenWords(args) ? null : `The ship on this card: ${wordsReply({}, app.store.shipWords.waiting(ticketId, 'ship'))}`;
+}
+
+/** Start it: land.sh runs and the minion shows as landing. False when a landing already runs for it. `again`: a re-queue (#2030), in its ended hand-off's place. */
 export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h, words }: Ready, by?: ChangeBy, again = false): Promise<boolean> {
   if (!(await app.landings.handOff(ticket.id, cwd, env, args, h, again))) return false;
   // The run before this one, until the next poll reads this one's. When it moved main already, this one brings nothing new: its "nothing" isn't about the work.

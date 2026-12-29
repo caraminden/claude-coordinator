@@ -31,7 +31,7 @@ import { shipRisk, shipRiskText } from '../ship-risk.ts';
 import { readOff } from '../off-thread-reads.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
-import { checkHandoff, isShipOption, prepareHandoff, shipInLine, shipOnClick, startHandoff, startLand } from '../ship-handoff.ts';
+import { checkHandoff, isShipOption, keepWords, lookLand, prepareHandoff, shipOnClick, startHandoff, startLand, wordlessCard } from '../ship-handoff.ts';
 import { shipPrepKey, type ShipPrep } from '../waits-on.ts';
 import { holdHandoff, laneHandoff, triggerHandoff } from '../armed-handoff.ts';
 import { leftForPeople, startPicked } from '../card-starts.ts';
@@ -895,8 +895,7 @@ export const ticketRoutes: Route[] = [
       // A set of handoffs whose Done when names a thing nothing backs (#2401) warns the poster; the card is still posted.
       // A merged card is checked whole: its earlier call's starts and this one's make the set.
       const whole = 'merged' in posted ? JSON.parse(app.store.eventsOfKinds(ticket.id, ['question']).find((e) => JSON.parse(e.data).id === posted.id)?.data ?? '{}').questions : null;
-      const wordless = card.handoff && !givenWords(card.handoff.args) ? `The ship on this card: ${wordsReply({}, app.store.shipWords.waiting(ticket.id, 'ship'))}` : null;
-      const warning = [await setWarning(whole ?? questions), wordless].filter(Boolean).join('\n');
+      const warning = [await setWarning(whole ?? questions), card.handoff && wordlessCard(app, ticket.id, card.handoff)].filter(Boolean).join('\n');
       return json(res, 201, warning ? { ...posted, warning } : posted);
     },
   },
@@ -1642,8 +1641,7 @@ export const ticketRoutes: Route[] = [
       // `when` arms it on its flake proof or on something going live (#2089); a pipeline change waits for the pipeline lane,
       // armed (#2046): the server ships it when the lane is its own, or it may ship beside the holder.
       const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body)) ?? holdHandoff(app, mine, body, ready.h);
-      if (armed && !(await shipInLine(app.landings, mine.id))) app.store.shipWords.say(mine, ready.words ?? null, 'ship'); // kept if it is ruled out and handed off again
-      if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) }));
+      if (armed) return (await keepWords(app, mine, ready), app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) }));
       if (!(await startHandoff(app, mine, ready, { kind: 'minion' }))) throw new HttpError(409, 'A landing already runs for this minion: wait for its report');
       return json(res, 202, { ok: true, words: wordsReply(body, app.store.shipWords.waiting(mine.id, 'ship')) });
     },
@@ -1654,9 +1652,8 @@ export const ticketRoutes: Route[] = [
     who: ['minion'],
     refuse: 'Only the minion itself can ship its branch',
     handler: async ({ res, app, ticket }) => {
-      const run = await app.landings.look(ticket.id);
+      const run = await lookLand(app, ticket.id);
       if (!run) throw new HttpError(404, 'Nothing has started shipping for this minion');
-      if (run.code === 0 && !app.landings.hasHandoff(ticket.id)) app.store.shipWords.landedHere(ticket.id);
       return json(res, 200, run);
     },
   },

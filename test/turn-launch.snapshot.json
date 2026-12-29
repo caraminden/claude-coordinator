@@ -273,6 +273,7 @@
     "CITADEL_MINION_TITLE": "T",
     "CITADEL_SCHEME_REFS": "<ROOT>/run/turns/2-<TIME>/scheme-refs.json",
     "LD_PRELOAD": "<ROOT>/run/kill-guard/<HASH>.so",
+    "ASAN_OPTIONS": "verify_asan_link_order=0",
     "CITADEL_KILL_GUARD": "citadel-turn-<TAG>-2-<TIME>:<ROOT>/projects/2/tmp/2",
     "CARGO_BUILD_JOBS": "4",
     "CITADEL_HEAVY_DIR": "<ROOT>/projects/.heavy",

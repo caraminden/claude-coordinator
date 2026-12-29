@@ -47,5 +47,6 @@ export function killGuardLib(dir: string, cc = 'cc'): Promise<string | null> {
   return lib;
 }
 
-/** What loads it into a turn: its unit, and the folders whose processes are the minion's own. */
-export const killGuardEnv = (lib: string, unit: string, folders: (string | null | undefined)[]): Record<string, string> => ({ LD_PRELOAD: lib, CITADEL_KILL_GUARD: [unit, ...folders.filter(Boolean)].join(':') });
+/** What loads it into a turn: its unit, and the folders whose processes are the minion's own. A program built with gcc's
+ *  address sanitizer won't start behind another library unless told that's fine. */
+export const killGuardEnv = (lib: string, unit: string, folders: (string | null | undefined)[]): Record<string, string> => ({ LD_PRELOAD: lib, ASAN_OPTIONS: 'verify_asan_link_order=0', CITADEL_KILL_GUARD: [unit, ...folders.filter(Boolean)].join(':') });

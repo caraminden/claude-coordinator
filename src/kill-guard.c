@@ -6,9 +6,9 @@
 // kill() may be called from a signal handler or between fork and exec, so nothing here allocates, and its buffers are small.
 //
 // CITADEL_KILL_GUARD=<this turn's unit>[:<folder>...], the unit being citadel-turn-<tag>-<minion>-<started ms>.
-// A process may be signalled when it shares the caller's cgroup, runs in any turn of this minion, or works in one of the
-// folders; else only when it started after the turn did and isn't the manager, another minion's turn or a heavy command it
-// started, a service (Citadel, an app, a ship, a container) or a login session. Anything that can't be read is allowed: the guard must never break an honest kill.
+// A process may be signalled when it shares the caller's cgroup, runs in any turn of this minion or in a command one of them
+// started, works in one of the folders, or belongs to a test's Citadel started after the turn. Not the manager, a service
+// (Citadel, an app, a ship, a container), a login session, or what another minion started. One whose cgroup can't be read is allowed.
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
@@ -152,17 +152,19 @@ static int may(pid_t pid, const char *guard, char *unit, size_t size) {
   if (!starts(server, "citadel-turn-")) return 1;
   snprintf(supervisor, sizeof supervisor, "citadel-supervisor-%.90s", server + strlen("citadel-turn-"));
   if (starts(unit, server) || starts(unit, supervisor)) return 0;
-  // A service is never a turn's own, but for the ones a test's Citadel starts under a tag of its own.
-  if (ends(unit, ".service") && !starts(unit, "citadel-turn-") && !starts(unit, "citadel-supervisor-")) return 0;
-  // A heavy command has a scope of its own: whose it is shows in the turn it was started from, while that still runs.
+  // Another tag's is a test's Citadel; the one this turn started came after it.
+  long long at;
+  if (starts(unit, "citadel-turn-") || starts(unit, "citadel-supervisor-")) return !(at = started_ms(pid)) || at >= since;
+  if (ends(unit, ".service")) return 0;
+  // A heavy command has a scope of its own: whose it is shows in the turn it was started from. One left
+  // behind by a command that ended shows nobody: it's this minion's only by its folder, above.
   for (long long up = stat_field(pid, 4); up > 1; up = stat_field(up, 4)) {
     if (!cgroup_of(up, other, sizeof other)) break;
     unit_of(other, from, sizeof from);
     if (starts(from, minion)) return 1;
     if (starts(from, server)) return 0;
   }
-  long long at = started_ms(pid);
-  return !at || at >= since;
+  return 0;
 }
 
 /** Whether a group holds a process this turn may not signal. */

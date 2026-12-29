@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
+import { DismissedCleanup } from '../src/dismissed-cleanup.ts';
 import { recoverTicketDir, restoreTicketDir } from '../src/workspace.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'restore-dir-'));
@@ -70,4 +71,23 @@ test('making the folder a cut-off minion never had leaves the server answering',
   assert.equal(out.branch, 'ticket/7-some-title');
   assert.ok(existsSync(join(out.cwd, 'a.txt')));
   assert.ok(ticks > 20, `the event loop turned only ${ticks} times`);
+});
+
+test('a second caller waits for the restore under way, which a deploy waits for too', async () => {
+  const cwd = join(root, 'wt2');
+  git(['branch', 'ticket/2-y', 'main']);
+  const ticket = { id: 2, kind: 'ticket', cwd, branch: 'ticket/2-y' };
+  const deps: unknown = { store: { getTicket: () => ticket }, emit: () => {}, dataDir: root };
+  const cleanup = new DismissedCleanup(deps as ConstructorParameters<typeof DismissedCleanup>[0]);
+  const project = { id: 1, repo_dir: repo } as Parameters<DismissedCleanup['restoreDir']>[1];
+  await ticking(async () => {
+    const call = () => cleanup.restoreDir({ ...ticket } as Parameters<DismissedCleanup['restoreDir']>[0], project);
+    const first = call();
+    assert.equal(cleanup.restores(), 1);
+    assert.ok(cleanup.isRestoring(2));
+    await call();
+    assert.ok(existsSync(join(cwd, 'a.txt')), 'the second caller came back before the folder was whole');
+    await first;
+  });
+  assert.equal(cleanup.restores(), 0);
 });

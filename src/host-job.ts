@@ -213,7 +213,7 @@ export class HostJobs {
     const wrapper = ['env', '-i', 'bash', '--noprofile', '--norc', join(dir, 'wrapper.sh'), dir, job.cwd];
     if (!this.units()) return this.child(wrapper, dir, job.onChildEnd);
     this.starting.add(dir);
-    execFile('systemd-run', ['--user', '--collect', '--quiet', `--unit=${job.unit}`, `--slice=${this.slice}`, '-p', 'UMask=0077', ...this.props, ...thpProps(), `--description=${job.description}`, ...wrapper], { timeout: 60_000 }, (err, _out, stderr) => {
+    execFile('systemd-run', ['--user', '--collect', '--quiet', `--unit=${job.unit}`, `--slice=${this.slice}`, '-p', 'UMask=0077', ...this.props, ...thpProps(), `--description=${job.description}`, ...wrapper], (err, _out, stderr) => {
       this.starting.delete(dir);
       if (!err) return fallbacks.started();
       fallbacks.record(job.ticketId, job.description, String(stderr).trim() || err.message);

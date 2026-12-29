@@ -89,6 +89,11 @@ export class DismissedCleanup {
     if (now) Object.assign(ticket, { cwd: now.cwd, branch: now.branch });
   }
 
+  /** Restores under way: a deploy waits for them (runner.interruptible), or one cut short would leave a half-made folder. */
+  restores(): number {
+    return this.restoring.size;
+  }
+
   /** Whether a minion's folder is being brought back: it is there before it is whole. */
   isRestoring(ticketId: number): boolean {
     return this.restoring.has(ticketId);

@@ -1219,7 +1219,7 @@ export class Runner {
 
   /** Running work a restart of this server would kill: turns not in a unit or a container of their own, and other server children (hostJobs). */
   interruptible(): number {
-    return [...this.turns.values()].filter((t) => !runningTurn(t).outlivesServer).length + (this.hostJobs?.() ?? 0);
+    return [...this.turns.values()].filter((t) => !runningTurn(t).outlivesServer).length + (this.hostJobs?.() ?? 0) + this.cleanup.restores();
   }
 
   /** The minions whose turns interruptible() counts (#584), by id: deploy.sh names them from the database, since /api/health answers without a login. */

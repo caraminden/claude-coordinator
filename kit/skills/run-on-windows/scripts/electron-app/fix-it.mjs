@@ -29,6 +29,9 @@ let broken = false;
 const machines = http.createServer((req, res) => {
   const at = new URL(req.url, 'http://x').pathname;
   if (/^\/machine-(agent|boot-task)\.mjs$/.test(at)) return broken ? res.writeHead(503).end() : res.end(readFileSync(path.join(repo, 'public', at)));
+  // The parts it takes at start. The test box one does nothing here: the real one looks after this box's own scripts.
+  if (at === '/machine-testbox-agent.mjs') return res.end('export const watchTestBox = () => {}; export const watchBoxScripts = () => {};');
+  if (/^\/[a-z-]+\.mjs$/.test(at)) return res.end(readFileSync(path.join(repo, 'public', at)));
   if (at !== '/api/machines/connect') return req.resume().on('end', () => res.writeHead(200, { 'content-type': 'application/json' }).end('{}'));
   if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401).end();
   connects++;

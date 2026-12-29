@@ -340,9 +340,10 @@ test('numbered things: a Stop as the renumbering commits leaves nothing half ren
   r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
   r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
   const mine = git(r.wt, 'rev-parse', 'HEAD');
-  // git's own hook, run as the commit starts: it stops the ship once.
+  // git's own hook, run as the commit starts: it stops the ship once. Only a process that is the ship: were it gone, git's
+  // parent would be the account's service manager, and a TERM there stops everything the account runs (#3088).
   const hook = join(r.main, '.githooks', 'pre-commit');
-  writeFileSync(hook, `#!/bin/sh\n[ -e ../stopped ] || { : >../stopped; kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d ' ')"; exit 1; }\n`, { mode: 0o755 });
+  writeFileSync(hook, `#!/bin/sh\n[ -e ../stopped ] || { : >../stopped; p=$(ps -o ppid= -p "$PPID" | tr -d ' '); case "$p $(ps -o args= -p "\${p:-0}")" in [1-9]*land.sh*) kill -TERM "$p" ;; esac; exit 1; }\n`, { mode: 0o755 });
   git(r.wt, 'config', 'core.hooksPath', join(r.main, '.githooks'));
   assert.equal(r.run().status, 143);
   assert.equal(git(r.wt, 'status', '--porcelain'), '');

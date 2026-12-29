@@ -42,7 +42,7 @@
   "Store.shippedSince": ["owed",1,"every scheme's notes since a day ago, on a deploy or CI check"]
  },
  "src/db/cards.ts": {
-  "cardQueries": ["few",11,"open cards by the cards index, and single rows by id"]
+  "cardQueries": ["few",12,"open cards by the cards index, single rows by id, and what settled a page's cards by the kind index (settlingEvents, on a reader thread)"]
  },
  "src/db/deliveries.ts": {
   "deliveryQueries": ["few",1,"stops at the first init row after one event"]
@@ -84,6 +84,7 @@
  "src/history.ts": {
   "replayPlan": ["boot",2,"only on a worker: src/off-thread-reads.ts plans"],
   "historyPage": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
+  "aroundPage": ["boot",3,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "planBefore": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "mergedPage": ["boot",5,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "eventsAfter": ["boot",2,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],

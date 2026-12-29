@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Store } from './db.ts';
+import type { EventRow } from './db-rows.ts';
 import { pagePlanKey } from './db-keys.ts';
 import { applyEvent, createProgress, planPlace } from '../public/progress.js';
 import { cutEvent } from '../public/eventcut.js';
@@ -191,7 +192,8 @@ export function mergedPage(store: Store, parts: Part[], opts: { before?: number;
 /** A page of history; `gapAfter`: the events after that one, up to the `before` asked for, were left out (aroundPage). */
 type HistoryPage = { events: EventRow[]; more: boolean; gapAfter?: number } & PagePlan;
 
-/** Events after the one asked for in a part loaded around it. */
+/** Events before and after the one asked for in a part loaded around it. */
+const AROUND_BEFORE = 50;
 const AROUND_AFTER = 150;
 
 /**
@@ -200,12 +202,23 @@ const AROUND_AFTER = 150;
  * should only load the relevant part of the chat"). What settled its cards or changed its messages since comes along, or
  * a card answered long ago would look open.
  */
-function aroundPage(store: Store, parts: Part[], before = Number.MAX_SAFE_INTEGER, around: number, page: (opts: { before: number; from: number }) => HistoryPage): HistoryPage {
+function aroundPage(store: Store, parts: Part[], before = Number.MAX_SAFE_INTEGER, around: number, page: (opts: { before: number; from: number; limit?: number }) => HistoryPage): HistoryPage {
   const since = parts.flatMap((p) => store.eventsBetween(p.id, around, before, p.mine, PAGE_EVENTS + 1).map((e) => e.id)).sort((a, b) => a - b);
   if (since.length <= PAGE_EVENTS) return page({ before, from: around });
   const cut = since[AROUND_AFTER];
-  const part = page({ before: cut, from: around });
-  const settling = parts.flatMap((p) => store.settlingEvents(p.id, part.events.filter((e) => e.ticket_id === p.id), cut, before)).sort((a, b) => a.id - b.id);
+  const led = parts.flatMap((p) => store.eventsBefore(p.id, around, AROUND_BEFORE, p.mine).map((e) => e.id)).sort((a, b) => b - a);
+  const part = page({ before: cut, from: led[AROUND_BEFORE - 1] ?? led.at(-1) ?? around, limit: 1 });
+  const settling = parts
+    .flatMap((p) =>
+      store.settlingEvents(
+        p.id,
+        part.events.filter((e) => e.ticket_id === p.id),
+        cut,
+        before,
+      ),
+    )
+    .sort((a, b) => a - b)
+    .map((id) => cutEvent(store.getEvent(id)!));
   return { ...part, events: part.events.concat(settling), gapAfter: part.events.at(-1)?.id };
 }
 

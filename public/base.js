@@ -2,6 +2,7 @@
 // file, path and name helpers and the type and state tables. It touches no document at load and
 // imports no view, so node tests can import it; the app shell (router, stream, login) is core.js.
 import { setAvatars } from './avatars.js';
+import { newestPart } from './history-gap.js';
 import { applyEvent, createProgress, planPlace } from './progress.js';
 import { itemTicket } from './schemecounts.js';
 import { iconSrc } from './schemes.js';

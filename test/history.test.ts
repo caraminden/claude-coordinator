@@ -302,13 +302,13 @@ test('the events route pages by default, keeps after= as a plain list, and searc
     (await get(`/api/tickets/${t.id}/events?after=0`)).map((e: { id: number }) => e.id),
     all.map((e) => e.id),
   );
-  // Search narrowed to one minion gives its oldest hit, and from= loads back to it.
+  // Search narrowed to one minion gives every hit, and around= loads back to one.
   const hits = await get(`/api/projects/${p.id}/search?q=pelican&ticket=${t.id}`);
   assert.deepEqual(
-    hits.map((h: { ticketId: number; oldestId: number; matches: number }) => [h.ticketId, h.oldestId, h.matches]),
+    hits.map((h: { ticketId: number; ids: number[]; matches: number }) => [h.ticketId, h.ids.at(-1), h.matches]),
     [[t.id, firstHit, 2]],
   );
-  const back = await get(`/api/tickets/${t.id}/events?before=${page.events[0].id}&from=${firstHit}`);
+  const back = await get(`/api/tickets/${t.id}/events?before=${page.events[0].id}&around=${firstHit}`);
   assert.equal(back.events[0].id, firstHit);
   assert.equal(back.more, false);
   assert.equal((await get(`/api/projects/${p.id}/search?q=pelican`)).length, 2);

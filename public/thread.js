@@ -4,10 +4,11 @@
 /** @typedef {NonNullable<View['merged']>} Merged */
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
 import { account, api, baseName, fileHref, sharedHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
+import { hitOnTheWay, inLine, leftOut, withNewer } from './history-gap.js';
 import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { toast } from './ui/status.js';
-import { cachedEvents, catchUpEvents, chatScroller, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
+import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
 import { TRACKING } from './heldmsg.js';
@@ -235,27 +236,7 @@ function renderHistory() {
   const log = document.getElementById('log');
   const page = openView().page;
   const recap = document.getElementById('recap');
-  Object.assign(openView(), {
-    lastEventId: 0,
-    progress: { ...createProgress(), ...page.plan, tasks: structuredClone(page.tasks) },
-    actions: new Map(),
-    turnActions: [],
-    cards: new Map(),
-    sideThreads: new Map(),
-    lastPlan: null,
-    heldCards: [],
-    gruntStarts: new Map(),
-    // The session started on an earlier page, if there is one.
-    sawInit: page.more,
-    latestReply: null,
-    turnNote: null,
-    turnInitAt: undefined,
-    narration: /** @type {NarrationSorter} */ (narrationSorter()),
-    narrationEl: null,
-    folds: [],
-    pendingRequest: [],
-    turnRequest: undefined,
-  });
+  Object.assign(openView(), { lastEventId: 0, cards: new Map(), sideThreads: new Map(), ...drawingFrom(page, page.more) });
   const merged = openView().merged;
   if (merged) Object.assign(merged, { states: new Map(), last: openView().id });
   const earlier = page.more && h('button', { type: 'button', class: 'small secondary', onclick: (/** @type {MouseEvent} */ e) => showEarlier(/** @type {HTMLButtonElement} */ (e.currentTarget)) }, 'Load earlier');
@@ -264,13 +245,39 @@ function renderHistory() {
   if (isCoordinator(openView().ticket) && !page.events.length) {
     /** @type {HTMLElement} */ (log).append(h('div', { class: 'note' }, 'This is the Taskmaster for this scheme. It keeps track of the minions on the left and can create, message, rename and dismiss them for you.'));
   }
-  for (const ev of page.events) appendEvent(ev, false);
+  let { gap } = page;
+  for (const ev of page.events) {
+    if (gap && ev.id > gap.after) {
+      drawGap(gap);
+      gap = undefined;
+    }
+    appendEvent(ev, false);
+  }
   renderCardJump();
   markUnread();
   // Messages still on their way or not sent; the replay swapped out any that reached the server meanwhile, by sendId.
   /** @type {HTMLElement} */ (log).append(...openView().pendingMessages.map((m) => m.el), ...(recap ? [recap] : []));
   renderProgress();
   syncHeldBrief();
+}
+
+/** The row where messages are left out (history-gap.js). What's under it starts afresh: a turn above doesn't run on across it. */
+/** @param {NonNullable<EventsPage['gap']>} gap */
+function drawGap(gap) {
+  const { merged } = openView();
+  flushFolds();
+  if (merged) {
+    const own = sessionState(openView());
+    for (const state of merged.states.values()) {
+      Object.assign(openView(), state);
+      flushFolds();
+    }
+    Object.assign(openView(), own);
+    Object.assign(merged, { states: new Map(), last: openView().id });
+  }
+  Object.assign(openView(), drawingFrom(gap, true));
+  const newer = h('button', { type: 'button', class: 'small secondary', onclick: (/** @type {MouseEvent} */ e) => showNewer(/** @type {HTMLButtonElement} */ (e.currentTarget)) }, 'Load newer');
+  /** @type {HTMLElement} */ (document.getElementById('log')).append(h('div', { class: 'chat-gap' }, h('span', {}, 'Later messages aren’t loaded here'), newer));
 }
 
 /** Keep `el` at `top` px down the screen as what's above it lays out, until you scroll yourself. */
@@ -293,7 +300,7 @@ function holdInPlace(el, top) {
 
 /**
  * Scroll the open chat to event `target` (an id, or 'latest' for the minion's latest reply) and flash it,
- * loading back to it if it's older than the loaded page (#236). False when it isn't there: gone, or
+ * loading the part around it if it's older than the loaded page (#236, #3108). False when it isn't there: gone, or
  * collapsed away with nothing to show.
  */
 /** @param {string} target */
@@ -305,7 +312,7 @@ export async function jumpToEvent(target) {
   const v = openView();
   if (!find() && v.merged?.mode === 'mine' && (await onlyInEveryone(id)) && view === v) await setTmView('everyone');
   if (view !== v) return true; // they went elsewhere meanwhile
-  if (!find() && v.page?.more && id < v.page.events[0].id) await showEarlier(null, id);
+  if (!find() && v.page && leftOut(v.page, id)) await showEarlier(null, id);
   const found = find();
   if (!found) return false;
   // A line collapsed into the turn's updates opens its row (#578); a collapsed Taskmaster message shows as its row.
@@ -326,47 +333,75 @@ async function onlyInEveryone(id) {
   return !!event && !inMerged(merged, event);
 }
 
-/** Load the page before what's shown (or back to event `from`) and redraw, keeping your place. */
-/** @param {HTMLButtonElement | null} button @param {number} [from] @param {{ reachBack?: boolean }} [opts] */
-export async function showEarlier(button, from, { reachBack = false } = {}) {
+/** Load the page before what's shown, or the part around event `around`, and redraw. */
+/** @param {HTMLButtonElement | null} button @param {number} [around] */
+export function showEarlier(button, around) {
+  return showMore(button, 'earlier', (src, page) => loadEarlier(src, page, around), !around);
+}
+
+const NEWER_EVENTS = 200;
+/** Load what comes after the part an old link or Find loaded, up to the newest messages. @param {HTMLButtonElement} button */
+function showNewer(button) {
+  return showMore(button, 'newer', (src, page) =>
+    inLine(page, async () => {
+      if (!page.gap) return page;
+      const got = await api(eventsUrl(src, `after=${page.gap.after}&limit=${NEWER_EVENTS}`));
+      return Object.assign(page, withNewer(page, got, got.length < NEWER_EVENTS));
+    }),
+  );
+}
+
+/** Load more of the chat and redraw it, keeping your place unless `hold` is off. */
+/** @param {HTMLButtonElement | null} button @param {'earlier' | 'newer'} way @param {(src: string | number, page: EventsPage) => Promise<EventsPage>} load */
+async function showMore(button, way, load, hold = true) {
   const { id, page } = openView();
   const src = /** @type {string | number} */ (openView().merged?.src ?? id);
   const label = button?.textContent;
-  // A spinner in place of the button until the older messages are in (#288); the redraw replaces it.
+  // A spinner in place of the button until the messages are in (#288); the redraw replaces it.
   if (button) {
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
-    button.replaceChildren(h('span', { class: 'cui-spin', 'aria-hidden': 'true' }), 'Loading earlier…');
+    button.replaceChildren(h('span', { class: 'cui-spin', 'aria-hidden': 'true' }), `Loading ${way}…`);
   }
   try {
     // Held a moment, so a quick load shows the spinner rather than a flash.
-    await Promise.all([loadEarlier(src, page, from), button && new Promise((r) => setTimeout(r, 300))]);
+    await Promise.all([load(src, page), button && new Promise((r) => setTimeout(r, 300))]);
   } catch (err) {
     if (button) {
       button.disabled = false;
       button.removeAttribute('aria-busy');
       button.textContent = /** @type {string | null} */ (label);
     }
-    return alertNote(`Couldn't load earlier messages: ${/** @type {Error} */ (err).message}`);
+    return alertNote(`Couldn't load ${way} messages: ${/** @type {Error} */ (err).message}`);
   }
   if (openView().id !== id) return;
-  // Everything below what was added draws the same, so the first item in sight is the same one
-  // counted from the end: keep it where it was while the older part (and its images) lays out.
-  // (Load earlier and the New divider move about, so they don't count.)
-  const items = () => /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#log > :not(.load-earlier, .unread-divider)')]);
+  const anchor = way === 'newer' ? lastBeforeGap() : firstInSight();
+  const top = anchor.el?.getBoundingClientRect().top ?? 0;
+  renderHistory();
+  const el = anchor.el && anchor.again();
+  if (el && hold) holdInPlace(el, top);
+  // The redraw dropped find's highlights; find again over the longer history, on the match you were on.
+  const find = openView().findEl?.querySelector('input');
+  if (find?.value.trim()) find.dispatchEvent(new Event('refind'));
+}
+
+/**
+ * The first item in sight, and how to find it after older ones went on top: everything below them draws the same, so it
+ * is the same one counted from the end. (Load earlier, the gap and the New divider move about, so they don't count.)
+ */
+function firstInSight() {
+  const items = () => /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#log > :not(.load-earlier, .chat-gap, .unread-divider)')]);
   const head = document.getElementById('ticket-head')?.getBoundingClientRect().bottom ?? 0;
   const old = items();
-  const seen = old.find((el) => el.getBoundingClientRect().bottom > head);
-  const fromEnd = old.length - old.indexOf(/** @type {HTMLElement} */ (seen));
-  const top = seen?.getBoundingClientRect().top ?? 0;
-  renderHistory();
-  const anchor = seen && items().at(-fromEnd);
-  // Find (from) goes on to scroll to its match, so it isn't held back here.
-  if (anchor && !from) holdInPlace(anchor, top);
-  // The redraw dropped find's highlights; find again over the longer history.
-  const find = openView().findEl?.querySelector('input');
-  // Only Find's own reach back goes on to the newest match; any other load keeps the one you are on.
-  if (find?.value.trim()) find.dispatchEvent(new Event(reachBack ? 'input' : 'refind'));
+  const el = old.find((o) => o.getBoundingClientRect().bottom > head);
+  const fromEnd = old.length - old.indexOf(/** @type {HTMLElement} */ (el));
+  return { el, again: () => items().at(-fromEnd) };
+}
+
+/** The last message over the gap: what loads next comes in right under it. */
+function lastBeforeGap() {
+  const el = /** @type {HTMLElement | undefined} */ ([...document.querySelectorAll('#log > [data-eid]:has(~ .chat-gap)')].at(-1));
+  return { el, again: () => /** @type {HTMLElement | null} */ (document.querySelector(`#log [data-eid="${el?.dataset.eid}"]`)) };
 }
 
 // Unread chat items (messages, cards, notes) past which a Taskmaster opens at the bottom.
@@ -415,8 +450,16 @@ export function chatSection(chatId, ticket) {
 function chatFindBox() {
   const input = h('input', { type: 'search', class: 'chat-find', placeholder: matchMedia('(max-width: 800px)').matches ? '🔍 Find' : 'Find in chat', 'aria-label': 'Find in chat', ...noAutofill('chat-find') });
   const count = h('span', { class: 'find-count muted' });
-  /** @type {{ marks: HTMLElement[], at: number }} */
-  const state = { marks: [], at: -1 };
+  // `hits`: every event the server found the words in, newest first; `dead`: those with nothing to see once loaded.
+  /** @type {{ marks: HTMLElement[], at: number, hits: number[], dead: Set<number>, goal: number | null }} */
+  const state = { marks: [], at: -1, hits: [], dead: new Set(), goal: null };
+  const unloaded = () => state.hits.filter((id) => !state.dead.has(id) && openView().page && leftOut(openView().page, id));
+  const eidOf = (/** @type {HTMLElement | undefined} */ mark) => Number(/** @type {HTMLElement | null | undefined} */ (mark?.closest('[data-eid]'))?.dataset.eid);
+  const sayCount = () => {
+    const more = unloaded().length > 0;
+    count.textContent = state.marks.length ? `${state.at + 1}/${state.marks.length}${more ? '+' : ''}` : input.value.trim().length < 2 ? '' : more ? '…' : 'none';
+    count.title = more ? 'More matches in messages not loaded yet: ↑ and ↓ load them' : '';
+  };
   /** @param {number} i */
   const show = (i, scroll = true) => {
     if (!state.marks.length) return;
@@ -429,7 +472,7 @@ function chatFindBox() {
     const clamped = mark.closest('.clamped');
     if (clamped) unclamp(/** @type {HTMLElement} */ (clamped));
     if (scroll) mark.scrollIntoView({ block: 'center' });
-    count.textContent = `${state.at + 1}/${state.marks.length}`;
+    sayCount();
   };
   const run = (keep = false) => {
     const log = document.getElementById('log');
@@ -441,21 +484,46 @@ function chatFindBox() {
     const q = input.value.trim();
     state.marks = q.length >= 2 ? [...log.querySelectorAll('.msg, .note')].filter((m) => !m.parentElement?.closest('.note')).flatMap((m) => highlight(m, q)) : [];
     state.at = -1;
-    count.textContent = q.length >= 2 ? (state.marks.length ? `0/${state.marks.length}` : 'none') : '';
+    const landed = state.goal == null ? -1 : state.marks.findLastIndex((m) => eidOf(m) === state.goal);
     // Start from the newest match, nearest where you usually are.
-    if (state.marks.length) {
-      if (fromEnd && fromEnd <= state.marks.length) show(state.marks.length - fromEnd, false);
-      else show(state.marks.length - 1);
+    if (landed >= 0) {
+      show(landed);
+      holdInPlace(state.marks[landed], state.marks[landed].getBoundingClientRect().top);
+    } else if (fromEnd && fromEnd <= state.marks.length) show(state.marks.length - fromEnd, false);
+    else show(state.marks.length - 1);
+    if (!keep) {
+      Object.assign(state, { hits: [], dead: new Set() });
+      if (q.length >= 2 && (openView().page?.more || openView().page?.gap)) findUnloaded(q);
     }
-    if (q.length >= 2 && openView().page?.more) reachBack(q);
+    sayCount();
   };
-  // Matches older than the loaded history: load back to the oldest of them (showEarlier finds again).
+  // Matches in messages that aren't loaded: counted, and loaded one part at a time as you step to them (#3108).
   /** @param {string} q */
-  const reachBack = async (q) => {
-    const { id, projectId, page } = openView();
-    const hits = await api(`api/projects/${projectId}/search?q=${encodeURIComponent(q)}&ticket=${id}`).catch(() => []);
-    const oldest = hits[0]?.oldestId;
-    if (oldest && openView().page === page && input.value.trim() === q && oldest < page.events[0].id) await showEarlier(null, oldest, { reachBack: true });
+  const findUnloaded = async (q) => {
+    const { id, projectId } = openView();
+    const found = await api(`api/projects/${projectId}/search?q=${encodeURIComponent(q)}&ticket=${id}`).catch(() => []);
+    if (!input.isConnected || input.value.trim() !== q) return;
+    state.hits = found[0]?.ids ?? [];
+    sayCount();
+    if (!state.marks.length) await loadHit(unloaded()[0]);
+  };
+  /** Load the part around hit `id` and go to it; one with nothing to see there is passed over. @param {number | undefined} id */
+  const loadHit = async (id) => {
+    if (!id || state.goal != null) return;
+    state.goal = id;
+    count.textContent = '…';
+    await showEarlier(null, id);
+    state.goal = null;
+    if (openView().page && !leftOut(openView().page, id) && !state.marks.some((m) => eidOf(m) === id)) state.dead.add(id);
+    sayCount();
+  };
+  /** @param {number} d */
+  const go = (d) => {
+    const { marks, at } = state;
+    const to = at + d;
+    const next = hitOnTheWay(unloaded(), eidOf(marks[at]), eidOf(marks[(to + marks.length) % marks.length]), d, to < 0 || to >= marks.length);
+    if (next) loadHit(next);
+    else show(to);
   };
   // Highlighting a long chat on every key is wasted work; wait for a pause, and for 2+ characters.
   /** @type {ReturnType<typeof setTimeout> | null} */
@@ -478,17 +546,17 @@ function chatFindBox() {
     }
     if (e.key === 'Enter' || e.key === 'ArrowDown') {
       e.preventDefault();
-      show(state.at + (e.key === 'Enter' && e.shiftKey ? -1 : 1));
+      go(e.key === 'Enter' && e.shiftKey ? -1 : 1);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      show(state.at - 1);
+      go(-1);
     } else if (e.key === 'Escape') {
       input.value = '';
       run();
     }
   });
   /** @param {number} d */
-  const step = (d) => h('button', { type: 'button', class: 'secondary find-step', title: d < 0 ? 'Previous match' : 'Next match', onclick: () => show(state.at + d) }, d < 0 ? '↑' : '↓');
+  const step = (d) => h('button', { type: 'button', class: 'secondary find-step', title: d < 0 ? 'Previous match' : 'Next match', onclick: () => go(d) }, d < 0 ? '↑' : '↓');
   return h('span', { class: 'find-box' }, input, count, step(-1), step(1));
 }
 
@@ -508,20 +576,17 @@ const SESSION_STATE = ['ticket', 'part', 'progress', 'actions', 'turnActions', '
 /** @param {View} o @returns {Partial<View>} */
 const sessionState = (o) => /** @type {Partial<View>} */ (Object.fromEntries(SESSION_STATE.map((k) => [k, o[k]])));
 
-/** @param {Merged['parts'][number]} part */
-function newSessionState(part) {
-  const tm = openView().taskmasters?.find((t) => t.id === part.id);
-  const ticket = tm?.ticket ?? { id: part.id, kind: 'coordinator', project_id: openView().projectId, status: 'idle', queued_ids: tm?.queued_ids, held_ids: tm?.held_ids };
+/** A session's drawing state where a stretch of its history starts: the plan as it stood there; `begun`: it started before. */
+/** @param {Pick<EventsPage, 'tasks' | 'plan'>} at @param {boolean} begun */
+function drawingFrom({ tasks, plan }, begun) {
   return {
-    ticket,
-    part,
-    progress: createProgress(),
+    progress: { ...createProgress(), ...plan, tasks: structuredClone(tasks) },
     actions: new Map(),
     turnActions: [],
     lastPlan: null,
     heldCards: [],
     gruntStarts: new Map(),
-    sawInit: true,
+    sawInit: begun,
     latestReply: null,
     turnNote: null,
     turnInitAt: undefined,
@@ -530,6 +595,17 @@ function newSessionState(part) {
     folds: [],
     pendingRequest: [],
     turnRequest: undefined,
+  };
+}
+
+/** @param {Merged['parts'][number]} part */
+function newSessionState(part) {
+  const tm = openView().taskmasters?.find((t) => t.id === part.id);
+  const ticket = tm?.ticket ?? { id: part.id, kind: 'coordinator', project_id: openView().projectId, status: 'idle', queued_ids: tm?.queued_ids, held_ids: tm?.held_ids };
+  return {
+    ticket,
+    part,
+    ...drawingFrom({ tasks: [] }, true),
   };
 }
 

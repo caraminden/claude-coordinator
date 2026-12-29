@@ -7,7 +7,7 @@ import { endSlowOpen, quietFor, reconnecting, slowOpen } from './connection.js';
 import { inMerged } from './mine.js';
 import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
 import { noteTicketChange } from './closedlist.js';
-import { withOlder } from './history-gap.js';
+import { inLine, withOlder } from './history-gap.js';
 import { chatHoled, eventsSince, holdEvent, inTurn, resync, resyncInTurn, showCatchingUp, stopCatchingUp, takeTurnNow } from './resync.js';
 import { cutEvent } from './eventcut.js';
 import { plainKinds } from './settings-pages.js';
@@ -916,19 +916,13 @@ export const eventsUrl = (/** @type {number | string} */ src, query = '') => (ty
 
 /** Add the page before the oldest loaded event to a thread's history; with `around`, the part around that event. */
 /** @param {number | string} ticketId @param {EventsPage} page @param {number} [around] */ export function loadEarlier(ticketId, page, around) {
-  // One at a time per page (Load earlier and Find can both ask), each going on from where the last got to.
-  const load = (earlierLoads.get(page) ?? Promise.resolve())
-    .catch(() => {})
-    .then(async () => {
-      const first = (around && page.gap?.before) || page.events[0].id;
-      Object.assign(page, withOlder(page, await api(eventsUrl(ticketId, `before=${first}${around ? `&around=${around}` : ''}`)), !!around));
-      remember(ticketId, page);
-      return page;
-    });
-  earlierLoads.set(page, load);
-  return load;
+  return inLine(page, async () => {
+    const first = (around && page.gap?.before) || page.events[0].id;
+    Object.assign(page, withOlder(page, await api(eventsUrl(ticketId, `before=${first}${around ? `&around=${around}` : ''}`)), !!around));
+    remember(ticketId, page);
+    return page;
+  });
 }
-/** @type {WeakMap<EventsPage, Promise<EventsPage>>} */ const earlierLoads = new WeakMap(); // page -> its load of earlier events in flight (or done)
 
 // Prefetching: a thread's newest page starts downloading when you point at (or touch) its row, and
 // the top two rows load quietly once a project page settles, so a first click opens from the cache.

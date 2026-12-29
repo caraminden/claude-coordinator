@@ -29,19 +29,20 @@ export const cardQueries = {
     return [...scoped(this.db, `project-cards:${projectId}`, () => this.openCardsWhere('t.project_id = ?', projectId))];
   },
 
-  /** Events in [from, before) that settle, answer or change `shown`, a chat's earlier events: a card's answer or result, a strike, an edit. */
-  settlingEvents(this: Store, ticketId: number, shown: EventRow[], from: number, before: number): EventRow[] {
+  /** Ids of the events in [from, before) that settle, answer or change `shown`, a chat's earlier events: a card's answer or result, a strike, an edit. */
+  settlingEvents(this: Store, ticketId: number, shown: EventRow[], from: number, before: number): number[] {
     const ids = shown.map((e) => e.id);
     const cards = shown.filter((e) => CARD_KINDS.has(e.kind)).map((e) => (JSON.parse(e.data) as { id?: string }).id ?? '');
     const kinds = [...SETTLES_CARD, ...CHANGES_EVENT, 'user_message'];
-    return this.db
+    const rows = this.db
       .prepare(`
-      SELECT * FROM events WHERE ticket_id = ? AND kind IN (SELECT value FROM json_each(?)) AND id >= ? AND id < ? AND CASE
+      SELECT id FROM events WHERE ticket_id = ? AND kind IN (SELECT value FROM json_each(?)) AND id >= ? AND id < ? AND CASE
         WHEN kind = 'user_message' THEN coalesce(json_extract(data, '$.answer.questionId'), json_extract(data, '$.plan.planId')) IN (SELECT value FROM json_each(?))
         WHEN kind IN (SELECT value FROM json_each(?)) THEN json_extract(data, '$.event') IN (SELECT value FROM json_each(?))
         ELSE json_extract(data, '$.id') IN (SELECT value FROM json_each(?)) END
       ORDER BY id`)
-      .all(ticketId, JSON.stringify(kinds), from, before, JSON.stringify(cards), JSON.stringify(CHANGES_EVENT), JSON.stringify(ids), JSON.stringify(cards)) as unknown as EventRow[];
+      .all(ticketId, JSON.stringify(kinds), from, before, JSON.stringify(cards), JSON.stringify(CHANGES_EVENT), JSON.stringify(ids), JSON.stringify(cards)) as { id: number }[];
+    return rows.map((r) => r.id);
   },
 
   /** One minion's open cards (openCards), oldest first. */

@@ -9,9 +9,14 @@
 //
 // Never twice: a record names the attempt its job was lost in, and a re-run is asked for only while the run still stands at
 // that attempt. A machine that comes back finds its old job ended (GitHub stops it) and its one-job runner gone.
+//
+// #2997: a job that failed because its PC couldn't look up an address runs again too, once (Cara, 2026-12-29, picked "Yes,
+// once per job", until the cause is fixed). Lookups on the lent PCs fail now and then for a few seconds: 4 jobs died of it
+// Dec 22 to 26, 2026. Only the job's log says so (lookupFailed). Each one is a `ci-lost` health event, so they can be counted.
 import { groupBusy, groupOf, groupPerRef, SHIP_RUN, workflowYml } from './ci-unstick.ts';
 import { type GhBody, type GhNote, type Job, poolMachineName, type Run } from './ci-view.ts';
 import type { Project, Store } from './db.ts';
+import { HEAVY_WORKFLOW } from './ci-problems.ts';
 import { type GhGet, GhError, RateLimited, rateLimited } from './gh-api.ts';
 import { PROOF_WORKFLOW } from './machine-proof.ts';
 import type { GithubEnv } from './scheme-repo.ts';
@@ -22,6 +27,10 @@ export const LOST_SAID = /self-hosted runner lost communication/i;
 const STOPPED_SAID = /run was cancell?ed by|higher priority waiting request/i;
 /** Times one job of a run is moved; lost once more, it stays failed, so a job that takes its machine down can't go round them all. */
 export const MOST = 2;
+/** A failed name lookup, as curl and git, .NET and PowerShell, Node, glibc and Rust say it. */
+const NO_LOOKUP = /could not resolve host|no such host is known|remote name could not be resolved|getaddrinfo (?:ENOTFOUND|EAI_AGAIN)|temporary failure in name resolution|failed to lookup address information/i;
+/** The failed lookup is within this many lines of the error that ended the step (2 at most in the 4 seen); further up, the step got past it. */
+const LAST_LINES = 5;
 /** How long GitHub may go on not taking the ask, or not listing the job, before the job is left failed. */
 export const WAIT_MS = 2 * 3600_000;
 /** How long a lost job waits for its run's concurrency group to free: the run ahead may itself wait for room, as long as GitHub keeps a job queued. */
@@ -33,6 +42,11 @@ const COMING = new Set(['waiting', 'asking', 'moved']);
 const KEEP_MS = 2 * 24 * 3600_000;
 /** An annotation may trail its job's end; a job without one is looked at again until this long after. */
 const NOTE_MS = 2 * 60_000;
+/** A log GitHub hasn't shown this long after its job's end isn't asked for again. */
+const LOG_MS = 10 * 60_000;
+
+/** Why a job is run again: its machine dropped off, or an address lookup failed there. */
+type Why = 'machine' | 'lookup';
 
 /** One run with jobs lost with their machines, kept per scheme. */
 export interface Lost {
@@ -41,13 +55,15 @@ export interface Lost {
   branch: string;
   /** The attempt the jobs were lost in. */
   attempt: number;
-  jobs: { id: number; name: string; machine?: string }[];
+  jobs: { id: number; name: string; machine?: string; lookup?: true }[];
   /** Lost jobs still to run again after this one (GitHub re-runs single jobs one at a time). */
   left: string[];
   /** The jobs of the re-run being asked for, or taken. */
   asked?: string[];
   /** Job name → times moved, over the run's whole life. */
   moves: Record<string, number>;
+  /** Jobs run again for a failed lookup, over the run's whole life: once each. */
+  looked?: string[];
   at: number;
   /** waiting: for its run to end or its group to free; asking: the re-run is being asked for; moved: GitHub took it; told: given up, so its red shows; left: not ours to move. */
   step: 'waiting' | 'asking' | 'moved' | 'told' | 'left';
@@ -59,6 +75,8 @@ export interface LostDeps {
   get: GhGet;
   post: (path: string, as: GithubEnv) => Promise<{ status: number }>;
   as: (p: Project) => GithubEnv;
+  /** A job's log; null when GitHub wouldn't show it. */
+  log: (slug: string, job: number, as: GithubEnv) => Promise<string | null>;
 }
 
 const at = (iso: string | null | undefined) => Date.parse(iso ?? '') || 0;
@@ -72,12 +90,27 @@ const ranIn = (r: Run, j: Job) => attemptOf(r) === 1 || at(j.started_at) >= at(r
 const TESTED_NOTHING = new Set(['skipped', 'cancelled', 'startup_failure']);
 const failed = (j: Job) => j.conclusion === 'failure' || j.conclusion === 'timed_out';
 const names = (xs: { name: string }[]) => xs.map((x) => x.name).join(', ');
+/** A PC lent to the pool ran it, and no session waits on its output (a citadel-cloud run's caller reads the failure itself). */
+const looksUp = (r: Run, j: Job) => j.conclusion === 'failure' && !!j.labels?.includes('self-hosted') && fileOf(r) !== HEAVY_WORKFLOW;
+
+/** Whether a failed step ended on a failed address lookup: one just above the error that ended it, not one it got past or another step's. */
+export function lookupFailed(log: string, step: NonNullable<Job['steps']>[number]): boolean {
+  if (!NO_LOOKUP.test(log)) return false;
+  const [from, to] = [at(step.started_at), at(step.completed_at) + 1000]; // GitHub cuts a step's times to the second
+  const lines = log.split('\n').flatMap((l) => {
+    const [, t, said] = /^\uFEFF?(\S+Z) (.*)/.exec(l) ?? [];
+    return t && at(t) >= from && at(t) < to && !said.startsWith('\x1b[36;1m') ? [said] : []; // the cyan lines are the step's own script
+  });
+  let end = lines.findIndex((l) => /^##\[error\].*\bexit code \d+/.test(l));
+  if (end < 0) end = lines.findLastIndex((l) => l.startsWith('##[error]'));
+  return end >= 0 && lines.slice(Math.max(0, end - LAST_LINES), end + 1).some((l) => NO_LOOKUP.test(l));
+}
 
 export class LostJobs {
   private d: LostDeps;
   private kept = new Map<number, Lost[]>();
-  /** Failed job id → whether its machine was lost: an ended job's annotations don't change. */
-  private known = new Map<number, boolean>();
+  /** Failed job id → why it runs again, or null: an ended job's annotations and log don't change. */
+  private known = new Map<number, Why | null>();
 
   constructor(d: LostDeps) {
     this.d = d;
@@ -104,32 +137,47 @@ export class LostJobs {
   /** A job's annotations; null when GitHub wouldn't show them. */
   private notes = async (p: Project, slug: string, id: number) => (await this.read<GhNote[]>(p, `repos/${slug}/check-runs/${id}/annotations`))?.map((n) => String(n?.message ?? '')) ?? null;
 
-  private async wasLost(p: Project, slug: string, j: Job, now: number): Promise<boolean> {
-    if (!failed(j) || !j.runner_name) return false;
+  private async whyOf(p: Project, slug: string, r: Run, j: Job, now: number): Promise<Why | null> {
+    if (!failed(j) || !j.runner_name) return null;
     const had = this.known.get(j.id);
     if (had !== undefined) return had;
     const notes = await this.notes(p, slug, j.id);
-    if (!notes) return false; // unread: asked again next time
-    const lost = notes.some((m) => LOST_SAID.test(m));
-    if (lost || now - at(j.completed_at) > NOTE_MS) this.known.set(j.id, lost);
+    if (!notes) return null; // unread: asked again next time
+    const age = now - at(j.completed_at);
+    let why: Why | null = notes.some((m) => LOST_SAID.test(m)) ? 'machine' : null;
+    let unread = false;
+    const step = j.steps?.find((x) => x.conclusion === 'failure');
+    if (!why && step && looksUp(r, j)) {
+      const log = await this.d.log(slug, j.id, this.d.as(p));
+      unread = log === null && age <= LOG_MS;
+      if (log && lookupFailed(log, step)) why = 'lookup';
+    }
+    if (why || (age > NOTE_MS && !unread)) this.known.set(j.id, why);
     if (this.known.size > 2000) this.known.delete(this.known.keys().next().value!);
-    return lost;
+    return why;
   }
 
-  /** A run's jobs lost with their machines and not run again since: this attempt's, and an earlier one's still left. */
-  private async lostIn(p: Project, slug: string, r: Run, jobs: Job[], left: string[], now: number): Promise<Job[]> {
-    const out: Job[] = [];
-    for (const j of jobs) if (failed(j) && (ranIn(r, j) ? await this.wasLost(p, slug, j, now) : left.includes(j.name))) out.push(j);
+  /** A run's jobs to run again that weren't since: this attempt's, and an earlier one's still left on its record. */
+  private async lostIn(p: Project, slug: string, r: Run, jobs: Job[], rec: Lost | undefined, now: number): Promise<{ job: Job; why: Why }[]> {
+    const out: { job: Job; why: Why }[] = [];
+    for (const job of jobs) {
+      const left = rec?.left.includes(job.name) && (rec.jobs.find((x) => x.name === job.name)?.lookup ? 'lookup' : 'machine');
+      const why = failed(job) && (ranIn(r, job) ? await this.whyOf(p, slug, r, job, now) : left);
+      if (why) out.push({ job, why });
+    }
     return out;
   }
 
-  /** Looks at a run, and keeps a record when a job of it was lost with its machine. */
+  /** Whether a job was run again as often as its cause allows. */
+  private spent = (rec: Lost | undefined, name: string, why: Why) => (why === 'lookup' ? !!rec?.looked?.includes(name) : (rec?.moves[name] ?? 0) >= MOST);
+
+  /** Looks at a run, and keeps a record when a job of it is to run again. */
   private async note(p: Project, slug: string, r: Run, jobs: Job[], now: number): Promise<Lost | null> {
     const had = () => this.records(p.id).find((x) => x.run === r.id);
     if (!mine(r) || (had()?.attempt ?? 0) >= attemptOf(r)) return null;
     if (r.status === 'completed' && r.conclusion !== 'failure') return null;
     if (r.status === 'completed' && now - at(r.updated_at ?? r.created_at) > FRESH_MS) return null; // history, or one given up on whose record is gone
-    const lost = await this.lostIn(p, slug, r, jobs, had()?.left ?? [], now);
+    const lost = await this.lostIn(p, slug, r, jobs, had(), now);
     const was = had(); // the other caller (moving, pass) may have kept it meanwhile
     if (!lost.length || (was?.attempt ?? 0) >= attemptOf(r)) return null;
     if (was?.step === 'asking') this.end(p, was, 'moved'); // a restart cut the ask off, GitHub took it, and it was lost again since
@@ -138,9 +186,15 @@ export class LostJobs {
       name: r.name,
       branch: r.head_branch,
       attempt: attemptOf(r),
-      jobs: lost.map((j) => ({ id: j.id, name: j.name, machine: poolMachineName(j.runner_name ?? '', (m) => this.d.store.getMachine(m)?.name) ?? j.runner_name ?? undefined })),
-      left: lost.map((j) => j.name),
+      jobs: lost.map(({ job: j, why }) => ({
+        id: j.id,
+        name: j.name,
+        machine: poolMachineName(j.runner_name ?? '', (m) => this.d.store.getMachine(m)?.name) ?? j.runner_name ?? undefined,
+        ...(why === 'lookup' && { lookup: true }),
+      })),
+      left: lost.map((x) => x.job.name),
       moves: was?.moves ?? {},
+      ...(was?.looked && { looked: was.looked }),
       at: now,
       step: 'waiting',
     };
@@ -167,11 +221,17 @@ export class LostJobs {
     rec.step = step;
     if (why) rec.why = why;
     if (step === 'moved') {
-      for (const n of rec.asked ?? []) rec.moves[n] = (rec.moves[n] ?? 0) + 1;
+      for (const n of rec.asked ?? [])
+        if (rec.jobs.find((j) => j.name === n)?.lookup) rec.looked = [...(rec.looked ?? []), n];
+        else rec.moves[n] = (rec.moves[n] ?? 0) + 1;
       rec.left = rec.left.filter((n) => !rec.asked?.includes(n));
     }
     this.save(p);
-    const what = `${this.jobsOf(rec)} of run ${rec.run} (${rec.name} on ${rec.branch}), lost with ${this.machines(rec)}`;
+    const what = `${this.jobsOf(rec)} of run ${rec.run} (${rec.name} on ${rec.branch}), ${this.cause(
+      rec,
+      (m) => `lost with ${m}`,
+      (m) => `whose address lookup failed on ${m}`,
+    )}`;
     this.log(p, step === 'moved' ? `${what}: runs again (attempt ${rec.attempt + 1}) on a machine with room` : `${what}: not run again: ${why}`);
   }
 
@@ -182,7 +242,12 @@ export class LostJobs {
 
   /** The jobs a record's line is about: once moved, those the re-run took. */
   private jobsOf = (rec: Lost) => (rec.step === 'moved' && rec.asked?.length ? rec.asked.join(', ') : names(rec.jobs));
-  private machines = (rec: Lost) => [...new Set(rec.jobs.map((j) => j.machine ?? 'its machine'))].join(' and ');
+  /** What became of those jobs, on which machines. */
+  private cause(rec: Lost, lost: (machines: string) => string, lookup: (machines: string) => string): string {
+    const its = rec.step === 'moved' && rec.asked?.length ? rec.jobs.filter((j) => rec.asked!.includes(j.name)) : rec.jobs;
+    const on = (is: boolean) => [...new Set(its.filter((j) => !!j.lookup === is).map((j) => j.machine ?? 'its machine'))].join(' and ');
+    return [on(false) && lost(on(false)), on(true) && lookup(on(true))].filter(Boolean).join(', ');
+  }
 
   private async move(p: Project, slug: string, rec: Lost, now: number): Promise<void> {
     const path = `repos/${slug}/actions/runs/${rec.run}`;
@@ -193,7 +258,7 @@ export class LostJobs {
     if (r.status !== 'completed') return;
     if (r.conclusion === 'cancelled') return this.end(p, rec, 'left', 'the run was cancelled');
     const jobs = (await this.read<GhBody>(p, `${path}/jobs?per_page=100`))?.jobs ?? [];
-    const lost = await this.lostIn(p, slug, r, jobs, rec.left, now);
+    const lost = await this.lostIn(p, slug, r, jobs, rec, now);
     if (!lost.length) {
       // GitHub's jobs trail its run for a moment; past that its red shows.
       if (now - at(r.updated_at) > WAIT_MS) this.end(p, rec, 'told', 'GitHub no longer lists the job');
@@ -205,8 +270,8 @@ export class LostJobs {
       const kin = (await this.read<GhBody>(p, `repos/${slug}/actions/workflows/${r.workflow_id}/runs?branch=${encodeURIComponent(r.head_branch)}&per_page=20`))?.workflow_runs ?? [];
       if (kin.some((x) => x.id > r.id && x.event === r.event && !TESTED_NOTHING.has(x.conclusion ?? ''))) return this.end(p, rec, 'left', `a newer run on ${r.head_branch} took its place`);
     }
-    const can = lost.filter((j) => (rec.moves[j.name] ?? 0) < MOST);
-    if (!can.length) return this.end(p, rec, 'told', `it lost its machine ${MOST + 1} times`);
+    const can = lost.filter((x) => !this.spent(rec, x.job.name, x.why)).map((x) => x.job);
+    if (!can.length) return this.end(p, rec, 'told', lost.some((x) => x.why === 'machine') ? `it lost its machine ${MOST + 1} times` : 'its address lookup failed again');
     // A run started in a busy concurrency group can cancel the run going or waiting there, so this one waits for it to free.
     const yml = await workflowYml(slug, r, (x) => this.read(p, x));
     if ((yml === null || groupOf(yml) !== null) && (await groupBusy(slug, r, groupPerRef(yml), (x) => this.read(p, x)))) {
@@ -216,7 +281,7 @@ export class LostJobs {
     // Every failure lost: all at once. Else one job at a time (what needs it runs too), and the others' own reds stay.
     const all = can.length === jobs.filter(failed).length;
     const now1 = all ? can : can.slice(0, 1);
-    rec.jobs = lost.map((j) => rec.jobs.find((x) => x.name === j.name) ?? { id: j.id, name: j.name });
+    rec.jobs = lost.map(({ job: j, why }) => rec.jobs.find((x) => x.name === j.name) ?? { id: j.id, name: j.name, ...(why === 'lookup' && { lookup: true }) });
     rec.left = can.map((j) => j.name);
     rec.asked = now1.map((j) => j.name);
     rec.step = 'asking';
@@ -249,6 +314,7 @@ export class LostJobs {
     const rec = () => this.records(p.id).find((x) => x.run === run);
     const known = rec();
     try {
+      if (job && this.known.get(job) === null) return false; // read before: red on its own
       if (job && rec()?.step === 'moved' && rec()!.jobs.some((j) => j.id === job)) return true;
       const r = await this.read<Run>(p, `repos/${slug}/actions/runs/${run}`);
       if (!r || !mine(r)) return false;
@@ -257,7 +323,8 @@ export class LostJobs {
       if (!is || attemptOf(r) !== is.attempt || !COMING.has(is.step)) return false;
       if (!job || is.jobs.some((j) => j.id === job)) return true;
       const j = await this.read<Job>(p, `repos/${slug}/actions/jobs/${job}`);
-      return !!j && (await this.wasLost(p, slug, j, now)); // lost after the record was made; one red on its own tests is told
+      const why = j && (await this.whyOf(p, slug, r, j, now)); // lost after the record was made; one red on its own tests is told
+      return !!why && !this.spent(is, j.name, why);
     } catch {
       return !!known && COMING.has(known.step); // GitHub didn't say: what was known before stands
     }
@@ -267,7 +334,11 @@ export class LostJobs {
   said(project: number, r: Run): { lost: string } | undefined {
     const rec = this.records(project).find((x) => x.run === r.id);
     if (!rec || rec.step === 'left') return undefined;
-    const what = `${this.jobsOf(rec)}: ${this.machines(rec)} dropped off the network`;
+    const what = `${this.jobsOf(rec)}: ${this.cause(
+      rec,
+      (m) => `${m} dropped off the network`,
+      (m) => `${m} couldn't look up a network address`,
+    )}`;
     const ended = r.status === 'completed' && attemptOf(r) > rec.attempt;
     const moved = ended ? `${what}, so it was run again` : `${what}; queued again for a machine with room`;
     return { lost: rec.step === 'moved' ? `${moved}${rec.left.length ? `; ${rec.left.join(', ')} after it` : ''}` : rec.step === 'told' ? `${what}. Not run again: ${rec.why}` : `${what}; it runs again once the rest of the run ends` };

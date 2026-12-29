@@ -40,7 +40,7 @@ export interface Job {
   completed_at?: string | null;
   runner_name: string | null;
   labels: string[];
-  steps?: unknown[];
+  steps?: { name?: string; status?: string; number?: number; conclusion?: string | null; started_at?: string | null; completed_at?: string | null }[];
 }
 /** The parts of a GitHub list answer this file reads (the others are left out). */
 export interface GhBody {

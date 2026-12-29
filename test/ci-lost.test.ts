@@ -3,7 +3,7 @@
 // that lists the jobs it leaves alone again under new ids with their old start times.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FRESH_MS, GROUP_MS, type Lost, type LostDeps, LostJobs, MOST } from '../src/ci-lost.ts';
+import { FRESH_MS, GROUP_MS, type Lost, type LostDeps, LostJobs, lookupFailed, MOST } from '../src/ci-lost.ts';
 import type { Job, Run } from '../src/ci-view.ts';
 import type { Project } from '../src/db.ts';
 import { until } from './wait.ts';
@@ -26,6 +26,9 @@ function world(yml = 'on: push\njobs: {}\n') {
   const posts: string[] = [];
   const settings = new Map<string, string>();
   const events: string[] = [];
+  /** Job id → its log, and the ids read. */
+  const logs = new Map<number, string>();
+  const read: number[] = [];
   const g = { refuse: 0, dropAnswer: false, unread: false };
   const add = (run: Partial<Run>, its: Partial<Job & { note: string }>[]): Run => {
     const r: Run = {
@@ -107,9 +110,10 @@ function world(yml = 'on: push\njobs: {}\n') {
       return { status: 201 };
     },
     as: () => undefined,
+    log: async (_slug: string, id: number) => (read.push(id), logs.get(id) ?? null),
   } satisfies LostDeps;
   const w = {
-    ...{ runs, jobs, said, posts, events, g, add, rerun, endAll, deps, settings },
+    ...{ runs, jobs, said, posts, events, logs, read, g, add, rerun, endAll, deps, settings },
     lost: new LostJobs(deps),
     now: () => now,
     pass: async (after = 0) => {
@@ -369,4 +373,102 @@ test('annotations GitHub would not show are read again later, and a restart befo
   w.lost = new LostJobs(w.deps);
   await w.pass(5 * MIN);
   assert.equal(w.posts.length, MOST);
+});
+
+// #2997: the endings of real pool jobs, Dec 22 to 26, 2026 (addresses changed). The step ran 08:00:10 to 08:00:20.
+const STEP = { conclusion: 'failure', started_at: '2026-12-26T08:00:10Z', completed_at: '2026-12-26T08:00:20Z' };
+const logOf = (...lines: [number, string][]) => lines.map(([s, l]) => `2026-12-26T08:00:${String(s).padStart(2, '0')}.1234567Z ${l}`).join('\n');
+const CURL = 'curl: (6) Could not resolve host: api.example.com';
+const EXIT = '##[error]Process completed with exit code 1.';
+const NO_LOOKUP = {
+  'curl, then the script giving up': logOf([12, CURL], [14, CURL], [20, "##[error]ci-download: GitHub didn't hand out a run token"], [20, EXIT], [21, '##[group]Run upload'], [22, 'nothing to upload']),
+  'curl alone': logOf([12, CURL], [20, '##[error]Process completed with exit code 6.']),
+  'the checkout': logOf([19, "##[error]fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com"], [20, '##[error]fatal: could not fetch 05d0678b from promisor remote'], [20, "##[error]The process 'C:\\Program Files\\Git\\bin\\git.exe' failed with exit code 128"]),
+  'an action of Node': logOf([20, '##[error]getaddrinfo ENOTFOUND api.example.com']),
+  '.NET': logOf([20, "The remote name could not be resolved: 'api.example.com'"], [20, EXIT]),
+};
+const OTHER_RED = {
+  'a lookup that worked on the next try, then its own red': logOf([11, "##[error]fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com"], [12, 'Waiting 11 seconds before trying again'], [15, 'a'], [16, 'b'], [17, 'c'], [18, 'd'], [19, 'e'], [20, EXIT]),
+  'a lookup in an earlier step': logOf([5, CURL], [20, 'assertion failed'], [20, EXIT]),
+  'a lookup in a step after the red one': logOf([20, 'assertion failed'], [20, EXIT], [25, CURL], [25, EXIT]),
+  "the words in the step's own script": logOf([20, '\u001b[36;1mgrep "Could not resolve host" log\u001b[0m'], [20, EXIT]),
+  'its own red': logOf([20, 'assertion failed'], [20, EXIT]),
+};
+
+test("a job failed on an address lookup is told by its failing step's last lines", () => {
+  for (const [name, log] of Object.entries(NO_LOOKUP)) assert.equal(lookupFailed(log, STEP), true, name);
+  for (const [name, log] of Object.entries(OTHER_RED)) assert.equal(lookupFailed(log, STEP), false, name);
+});
+
+const lookups = (w: ReturnType<typeof world>, r: Run, log = NO_LOOKUP['curl alone']) => {
+  for (const j of w.jobs.get(r.id)!) if (j.conclusion === 'failure') w.logs.set(j.id, log);
+};
+
+test('a job whose PC could not look up an address runs again once, and the second time its red shows', async () => {
+  const w = world();
+  const r = w.add({}, [{ name: 'release', note: RED, steps: [STEP] }]);
+  lookups(w, r);
+  assert.equal(await w.moving(r, w.jobs.get(r.id)![0].id), true, 'nobody is told it failed');
+  await w.pass();
+  assert.deepEqual(w.posts, [again(r)]);
+  assert.match(w.events[0], /^Peek Auras: release of run \d+ \(desktop on main\), whose address lookup failed on caras-laptop: runs again \(attempt 2\)/);
+  assert.match(w.lost.said(P.id, r)!.lost, /^release: caras-laptop couldn't look up a network address; queued again/);
+  w.endAll(r, 'failure', RED);
+  lookups(w, r);
+  w.lost = new LostJobs(w.deps); // a restart forgets nothing
+  await w.pass(5 * MIN);
+  await w.pass(5 * MIN);
+  assert.equal(w.posts.length, 1);
+  assert.equal(w.shown(r), 'completed');
+  assert.equal(await w.moving(r, w.jobs.get(r.id)![0].id), false);
+  assert.match(w.lost.said(P.id, r)!.lost, /Not run again: its address lookup failed again/);
+});
+
+test("a red of its own, GitHub's own runners, a ship and a cloud run a session waits on aren't run again for a lookup", async () => {
+  for (const [run, job, log] of [
+    [{}, {}, OTHER_RED['its own red']],
+    [{}, { runner_name: 'GitHub Actions 12', labels: ['ubuntu-latest'] }, NO_LOOKUP['curl alone']],
+    [{ head_branch: 'land/ticket/5-x' }, {}, NO_LOOKUP['curl alone']],
+    [{ path: '.github/workflows/citadel-heavy.yml' }, {}, NO_LOOKUP['curl alone']],
+  ] as const) {
+    const w = world();
+    const r = w.add(run, [{ note: RED, steps: [STEP], ...job, labels: [...('labels' in job ? job.labels : ['self-hosted'])] }]);
+    lookups(w, r, log);
+    await w.pass();
+    await w.pass(5 * MIN);
+    assert.equal(await w.moving(r, w.jobs.get(r.id)![0].id), false);
+    assert.deepEqual([w.posts, w.shown(r)], [[], 'completed'], JSON.stringify([run, job]));
+    const reads = w.read.length;
+    await w.pass(5 * MIN);
+    assert.equal(await w.moving(r, w.jobs.get(r.id)![0].id), false);
+    assert.equal(w.read.length, reads, 'an answered log is not read again');
+  }
+});
+
+test('beside a job red on its own tests only the one with the failed lookup runs again, and a lost machine still has its own count', async () => {
+  const w = world();
+  const r = w.add({}, [
+    { name: 'build', note: RED, steps: [STEP] },
+    { name: 'test', note: RED, steps: [STEP] },
+  ]);
+  const [a, red] = w.jobs.get(r.id)!;
+  w.logs.set(a.id, NO_LOOKUP['the checkout']);
+  w.logs.set(red.id, OTHER_RED['its own red']);
+  await w.pass();
+  assert.deepEqual(w.posts, [`jobs/${a.id}/rerun`]);
+  assert.equal(await w.moving(r, red.id), false);
+  w.endAll(r, 'failure', LOST);
+  await w.pass(5 * MIN);
+  assert.equal(w.posts.length, 2, 'its machine dropped off this time');
+  assert.deepEqual([w.rec().looked, w.rec().moves], [['build'], { build: 1 }]);
+});
+
+test('a log GitHub would not show yet is read again', async () => {
+  const w = world();
+  const r = w.add({}, [{ note: RED, steps: [STEP] }]);
+  await w.pass();
+  assert.deepEqual(w.posts, []);
+  lookups(w, r);
+  await w.pass(MIN);
+  assert.deepEqual(w.posts, [again(r)]);
 });

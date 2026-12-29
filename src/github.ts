@@ -535,7 +535,7 @@ export class GithubWatcher {
     }
   }
 
-  /** A check lost with its machine and coming back reads as pending, and so do the jobs GitHub stopped because it failed. */
+  /** A check coming back (its machine was lost, or an address lookup failed there: src/ci-lost.ts) reads as pending, and so do the jobs GitHub stopped because it failed. */
   private async holdLost(ticket: Ticket, pr: PrSnapshot) {
     const runOf = (c: Check) =>
       /\/actions\/runs\/(\d+)\/job\/(\d+)/
@@ -544,7 +544,7 @@ export class GithubWatcher {
         .map(Number);
     const back = new Set<number>();
     for (const c of pr.checks) {
-      const at = c.ended === 'lost' ? runOf(c) : undefined;
+      const at = c.status === 'failed' && c.ended !== 'cancelled' && c.notStarted === undefined ? runOf(c) : undefined;
       if (!at || !(await this.moving(ticket, at[0], at[1]))) continue;
       back.add(at[0]);
       c.status = 'pending';

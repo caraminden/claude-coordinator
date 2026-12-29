@@ -306,7 +306,7 @@ export class CiHealth {
     this.store = store;
     this.deps = deps;
     this.get = deps.get ?? ghGet;
-    this.lost = new LostJobs({ store, get: this.get, post: deps.post ?? ghPost, as: deps.as });
+    this.lost = new LostJobs({ store, get: this.get, post: deps.post ?? ghPost, as: deps.as, log: (slug, job, as) => this.logOf(slug, job, as) });
     // The last read survives a restart: without it the CI desktop's view (#534) knew of no job until the first poll.
     for (const p of store.listProjects()) {
       const kept = store.getSetting<Job[]>(`ci-health:recent:${p.id}`);

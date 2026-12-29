@@ -658,6 +658,10 @@ test('a check lost with its machine and coming back is not told as failed, nor a
   lost();
   await w.poll(tk, root, 'o/r');
   assert.deepEqual([sent, asked], [[], [[5, 1]]]);
+  // #2997: only the job's log says an address lookup failed, so any red is asked about.
+  checks = [node('build', 3, 'FAILURE')];
+  await w.poll(tk, root, 'o/r');
+  assert.deepEqual([sent, asked.at(-1)], [[], [5, 3]]);
   lost();
   back = false;
   await w.poll(tk, root, 'o/r');

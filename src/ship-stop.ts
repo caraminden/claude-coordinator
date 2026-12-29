@@ -5,6 +5,7 @@
 // its EXIT trap leaves the line, lets go of the lock, drops its ship train and cancels its CI run, as for any refusal,
 // and main is untouched until its fast-forward. What it started (a CI poll's sleep, gh, a test run) would outlive it,
 // so those get the signal too. Once main has moved (deploying, or the kit's push) it is refused: it ends by itself.
+import { unquoted } from './land.ts';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -247,7 +248,7 @@ export async function stopMinionShip(app: Pick<App, 'releases' | 'waits' | 'stor
   if (!pid) return null;
   // Out of the line is before it joined, or after main moved: deploy.sh leaves the line to wait for live, and a rider
   // whose train moved waits outside it. Both say so in its output.
-  if (/ is now at [0-9a-f]{7}|waiting outside the line/.test((await app.landings.look(ticketId))?.output ?? '')) return 'Its ship keeps running: main has moved and it is going live, so it ends by itself.';
+  if (/ is now at [0-9a-f]{7}|waiting outside the line/.test(unquoted((await app.landings.look(ticketId))?.output ?? ''))) return 'Its ship keeps running: main has moved and it is going live, so it ends by itself.';
   app.landings.markStopped(ticketId, who, Date.now(), via);
   signal(pid);
   return 'Its ship was stopped too, before it joined the line: nothing landed.';

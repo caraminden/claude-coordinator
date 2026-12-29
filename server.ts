@@ -26,7 +26,7 @@ import { ensureGradleInit, GRADLE_CACHE_CAP, gradleCacheDir, trimCache } from '.
 import { diskUsage, low, size } from './src/build-output.ts';
 import { CodexLink } from './src/codex-link.ts';
 import { GeminiLink } from './src/gemini-link.ts';
-import { LandHandoffs, Landings } from './src/land.ts';
+import { LandHandoffs, Landings, unquoted } from './src/land.ts';
 import { requeueShip, shipInLine } from './src/ship-handoff.ts';
 import { shipPrepKey } from './src/waits-on.ts';
 import { everyLine, ShipTrail } from './src/ship-trail.ts';
@@ -2449,7 +2449,7 @@ const landHandoffs = new LandHandoffs({
   requeue: (id, h, output) => requeueShip(app, id, h, output), // app is set by the time a land ends
   flakes: (id, output) => {
     const t = store.getTicket(id);
-    if (t) recordFlakes(t.project_id, id, /main is now at ([0-9a-f]{7,40})/.exec(output)?.[1] ?? null, output);
+    if (t) recordFlakes(t.project_id, id, /main is now at ([0-9a-f]{7,40})/.exec(unquoted(output))?.[1] ?? null, output);
   },
   redOwner: (id, output) => mainRedOwnedLine(output, redOwners(store, mainRedFixes(), id)),
   failed: (id) => {

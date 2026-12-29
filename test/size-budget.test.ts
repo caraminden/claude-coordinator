@@ -127,7 +127,8 @@ export const SHIP_LIMITS = {
   // +600 for #2796's stops during Regenerate commands and quick trains that start over (Cara, 2026-12-22, on its ship card: "Ship It")
   // +300 for #2816's wait through a Citadel restart, in tools/land/ci.sh (Cara, 2026-12-22, on its ship card: "Ship It")
   // +900 for #2896's refusal of a ship's own flaky test (asked on its ship card, whose "Ship It" is the go)
-  total: 269_500,
+  // +400 for #3055's flake errors kept by the smoke check (asked on its ship card, whose "Ship It" is the go)
+  total: 269_900,
   longLines: 176,
 };
 

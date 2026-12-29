@@ -3,6 +3,7 @@
 // flake_events row, and the CI page's Test health tab counts them and offers a minion to fix one.
 
 import { execFile } from 'node:child_process';
+import { classifyFlake, type FlakeClass, MESSAGE_MAX, scrubSecrets } from './flake-evidence.ts';
 import { gitOut } from './git.ts';
 import { pacificStamp } from './pacific.ts';
 
@@ -138,19 +139,32 @@ export const PROOF_RUNS = 50;
 export const PROOF_BATCH = 10;
 const FILE = /^[\w./-]+\.test\.ts$/;
 
-/** One flake per file in `output`, with where it was seen and the output's other lines naming the file kept as the detail (the first 5, 400 chars: run-tests' "passed alone" line with its load; land.sh's own output has no failing lines). */
-export function parseFlakes(output: string): { file: string; source: string; detail: string }[] {
+/** What the smoke check printed for `file`'s first failing test (tools/land/prepare.sh, #3055): `land: flake: × <file>:<line> › <test>`, then its error's lines, indented. */
+function smokeError(lines: string[], file: string): { testName: string; message: string; cls: FlakeClass } | null {
+  const isHead = (l: string) => l.startsWith(`land: flake: × ${file}:`) || l.startsWith(`land: flake: × ${file} › `);
+  const at = lines.findIndex(isHead);
+  if (at < 0) return null;
+  const testName = scrubSecrets(lines[at].slice(lines[at].indexOf(' › ') + 3));
+  const body: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (!l.startsWith('land: flake:   ') || /^land: flake: {3}at /.test(l)) break; // the next failure, or the stack
+    body.push(l.slice('land: flake:   '.length));
+  }
+  const message = scrubSecrets(body.join('\n').trim()).slice(0, MESSAGE_MAX) || testName;
+  return { testName, message, cls: classifyFlake(message) };
+}
+
+/** One flake per file in `output`, with where it was seen and the output's other lines naming the file kept as the detail (the first 5, 400 chars: run-tests' "passed alone" line with its load; land.sh's own output has no failing lines), and a smoke flake's test and error. */
+export function parseFlakes(output: string): { file: string; source: string; detail: string; testName?: string; message?: string; cls?: FlakeClass }[] {
   const seen = new Map<string, string>();
   for (const m of output.matchAll(/^(?:land: flake: (\S+) · (.+)|run-tests: (\S+): failed in the full run, passed alone.*)$/gm)) {
     const file = m[1] ?? m[3];
     if (FILE.test(file) && !seen.has(file)) seen.set(file, m[2] ?? 'run-tests');
   }
+  const all = output.split('\n');
   return [...seen].map(([file, source]) => {
-    const lines = output
-      .split('\n')
-      .filter((l) => l.includes(file) && !l.startsWith('land: flake:'))
-      .slice(0, 5);
-    return { file, source: source.replace(/\s+/g, ' ').slice(0, 40), detail: lines.join('\n').slice(0, 400) };
+    const lines = all.filter((l) => l.includes(file) && !l.startsWith('land: flake:')).slice(0, 5);
+    return { file, source: source.replace(/\s+/g, ' ').slice(0, 40), detail: lines.join('\n').slice(0, 400), ...smokeError(all, file) };
   });
 }
 
@@ -187,7 +201,7 @@ export function cleanRuns(steps: { name?: string; conclusion?: string | null }[]
  */
 export function flakeBrief(file: string, count: number, details: { at: number; detail: string }[], errors: { message: string; test: string; cls: string; count: number }[] = [], cloud = 0, helpers = false): { title: string; message: string } {
   const when = pacificStamp;
-  const seen = errors.length ? `How it fails (the error CI printed, most common first):\n\n${errors.map((e) => `${e.count}× ${e.cls || 'other'}${e.test ? ` · ${e.test}` : ''}:\n\`\`\`\n${e.message}\n\`\`\``).join('\n\n')}\n\n` : '';
+  const seen = errors.length ? `How it fails (the error the run printed, most common first):\n\n${errors.map((e) => `${e.count}× ${e.cls || 'other'}${e.test ? ` · ${e.test}` : ''}:\n\`\`\`\n${e.message}\n\`\`\``).join('\n\n')}\n\n` : '';
   const outputs = details.length ? details.map((d) => `${when(d.at)}:\n\`\`\`\n${d.detail}\n\`\`\``).join('\n\n') : '(no failing output was kept for it)';
   return {
     title: `Flaky test: ${file}`,

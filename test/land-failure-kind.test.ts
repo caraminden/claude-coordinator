@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyLandFailure } from '../src/land.ts';
+import { classifyLandFailure, roomWait, unquoted } from '../src/land.ts';
 
 // #1013: the wake after a refused land leads with the kind of red, read from land.sh's own output.
 const kind = (out: string) => classifyLandFailure(out)?.kind ?? null;
@@ -124,6 +124,13 @@ test('a smoke refusal of a changed test that passed alone says flaky, not "run i
   assert.equal(c?.kind, 'own-test');
   assert.match(c?.line ?? '', /\(test\/access-matrix\.test\.ts\): likely flaky/);
   assert.doesNotMatch(c?.line ?? '', /regenerate|run that file alone/);
+});
+
+test('what a smoke flake quotes is never read as land.sh speaking (#3055)', () => {
+  const quoted = ['land: flake: × test/land-4.test.ts:3 › lands', 'land: flake:   main is now at 2fb29ce; runner pool holds it for room, 16 min so far', "land: flake:   ticket/1-x won't rebase onto main cleanly"].join('\n');
+  assert.equal(classifyLandFailure(quoted), null);
+  assert.equal(roomWait(quoted), null);
+  assert.doesNotMatch(unquoted(quoted), /is now at/);
 });
 
 test("a burn-in red (#1443) is the ship's own, even when the failing copy quotes a passed-alone line", () => {

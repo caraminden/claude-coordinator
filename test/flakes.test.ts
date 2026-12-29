@@ -31,6 +31,28 @@ test('land output names each flake once, from land.sh lines and run-tests lines,
   assert.equal(found[1].source, 'run-tests');
 });
 
+test("a smoke flake keeps its first failing test's name, error and class, and the brief shows them (#3055)", () => {
+  const smoke = [
+    'land: flake: × test/once.test.ts:3 › saves › a snapshot',
+    'land: flake:   Timed out waiting for the snapshot',
+    'land: flake:   token=abcdef1234567890',
+    'land: flake:   at TestContext.<anonymous> (test/once.test.ts:9:3)',
+    'land: flake: --',
+    'land: flake: × test/once.test.ts:20 › another',
+    'land: flake:   a second error',
+    'land: flake: × test/two.test.ts:5 › no error lines',
+    'land: flake: test/once.test.ts · smoke',
+    'land: flake: test/two.test.ts · smoke',
+  ];
+  const [once, two, ...rest] = parseFlakes(smoke.join('\n'));
+  assert.deepEqual(rest, []);
+  assert.deepEqual([once.file, once.source, once.testName, once.message, once.cls], ['test/once.test.ts', 'smoke', 'saves › a snapshot', 'Timed out waiting for the snapshot\ntoken=[secret]', 'timed out waiting']);
+  assert.deepEqual([two.testName, two.message], ['no error lines', 'no error lines']);
+  store.addFlakeEvents(3, 7, 'abc', Date.now(), [once]);
+  const { messages } = store.flakeMessages(3, 'test/once.test.ts', 0);
+  assert.match(flakeBrief('test/once.test.ts', 1, [], messages).message, /1× timed out waiting · saves › a snapshot:\n```\nTimed out waiting for the snapshot/);
+});
+
 test('counts are per scheme, within the window, flakiest first, with the last land that saw each', () => {
   const now = Date.now();
   store.addFlakeEvents(1, 7, 'abc', now - 20 * DAY, [{ file: 'test/old.test.ts', source: 'smoke', detail: '' }]);

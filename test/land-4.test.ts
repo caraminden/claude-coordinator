@@ -290,6 +290,9 @@ test("a clean smoke check lands as before, its time outside the timing line; tes
   assert.match(flake.stderr, /smoke: test\/always\.test\.ts failed, then passed alone: likely load, not your change/);
   assert.match(landLog(flaky.shared), /· flake · test\/always\.test\.ts · smoke · ticket\/1-x$/m);
   assert.match(flake.stderr, /^land: flake: test\/always\.test\.ts · smoke$/m);
+  // Its failure is kept for the flake record (parseFlakes reads these two lines), not as a ✖ a later refusal would be blamed on (#3055).
+  assert.match(flake.stderr, /^land: flake: × test\/always\.test\.ts:3 › a snapshot\nland: flake: {3}Timed out waiting for the snapshot$/m);
+  assert.doesNotMatch(flake.stderr, /✖/);
   assert.doesNotMatch(landLog(flaky.shared), /^- \S+ · smoke · /m, 'no smoke refusal');
 
   // One the branch itself changed refuses: the next ship would pay for its flake (#2896; #2835's turn-setup went live).

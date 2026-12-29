@@ -528,14 +528,16 @@ function unpushedWake(r: LandResult, what: string, apps: string[], tail: string)
 /** The test files tools/always-tests.txt adds to every run: a red in one is a repo-wide snapshot or budget, not the change's own test. */
 const ALWAYS_TESTS = ['access-matrix', 'prompt-budget', 'schema-compat', 'pipeline-files'];
 
+/** land.sh's output without what it quotes: indented under the smoke, guard or flake prefix is a failing test's own output, which no reader of land.sh's words may take for them (#1961, #3055). */
+export const unquoted = (output: string) => output.replace(/^land: (smoke|guard|flake): {3}.*$/gm, '');
+
 /**
  * The kind of red a refused land is (#1013), from land.sh's own output, so the wake leads with one line saying whose
  * problem it is and what to do (a minion once called a syntax error "infra" three times). Null when nothing matches:
  * the wake then keeps its plain text. The first match wins, most specific first.
  */
 export function classifyLandFailure(output: string): { kind: string; line: string } | null {
-  // Indented under the smoke or guard prefix is a failing test's own output, quoted: nothing below may read it (#1961).
-  output = output.replace(/^land: (smoke|guard): {3}.*$/gm, '');
+  output = unquoted(output);
   // After a retry in place (#1360), only the second attempt counts: the first one's flake labels are no proof now.
   const again = output.lastIndexOf('not your change: keeping its place in line');
   if (again >= 0) output = output.slice(again);
@@ -657,7 +659,7 @@ export function prepConflict(output: string): PrepConflict | null {
 export const ROOM_ASK_MIN = 15;
 /** How long the newest "runner pool holds it for room" line (both ship scripts, #2523) says the ship's CI has waited, in min; null with none. */
 export function roomWait(output: string): number | null {
-  for (const line of output.split('\n').reverse()) {
+  for (const line of unquoted(output).split('\n').reverse()) {
     const m = /runner pool holds (?:its run|it) for room\b.*?\b(\d+) min so far/.exec(line);
     if (m) return Number(m[1]);
   }

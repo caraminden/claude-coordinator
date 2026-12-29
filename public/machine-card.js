@@ -398,8 +398,8 @@ export function machineRow(m, p) {
   // Its own sign-in, asked for by openSignIn, shows even while the row's fix is a VM's or nothing.
   const asked = steps?.kind === 'signin' && steps.id === m.id && (!!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
   const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
-  // Its card above says how it is, and has its Resume, or its setup: no line to run while the app does that.
-  const fix = st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && st.act?.kind === 'connect'))) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
+  // Its card above says how it is, and has its Resume, or its setup, which comes before a line to run or picking what it does.
+  const fix = st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup')))) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
   // A closed row asks for one thing: with a fix there already, an update that is due waits at the top of the opened row.
   const due = !fix || opened ? p.due(m) : null;
   const update = due ? h('div', { class: 'mrow-fix' }, h('p', {}, due.say), due.button, due.more) : null;

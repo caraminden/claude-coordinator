@@ -109,6 +109,7 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
   await page.eval(`window.pc.names = ['${name}']`);
   await say('failed', [...joined, step('stopped', 'fail', 'Windows didn’t get a Yes.')], 'Windows didn’t get a Yes.');
   await shows(/Setup didn’t finish[\s\S]*Windows didn’t get a Yes\.[\s\S]*Try again/);
+  assert.equal(await page.eval(`document.querySelectorAll('.mrow-fix').length`), 0, 'the card has the one thing to do');
   await shot('3-no');
   await press('Try again');
   await until('asked again', () => page.eval<boolean>('window.asked.length === 2'));

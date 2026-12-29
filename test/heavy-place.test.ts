@@ -15,6 +15,7 @@ function world() {
       const f = free.get(id) === undefined ? 8 : free.get(id)!;
       return f === null ? null : f - placer.on(id).filter((r) => r.startedAt !== null).length * HEAVY.windows >= size;
     },
+    owner: () => null,
     quiet: () => quiet,
     now: () => now,
   });
@@ -106,4 +107,19 @@ test('a run the server has as waiting that says it runs counts as running (#2884
   assert.equal(placer.agentAsk(1, 'a', 'Windows test run'), 'wait');
   assert.equal(placer.agentAsk(1, 'a', 'Windows test run', true), 'start');
   assert.notEqual(placer.on(1)[0].startedAt, null);
+});
+
+test('a waiting run keeps its minion from its first ask, though its turn ends before the PC answers and another minion asks next (#3062)', () => {
+  let asking: number | null = 7;
+  let room = false;
+  const asked: (number | null | undefined)[] = [];
+  const placer = new HeavyPlacer({ fits: (_id, _size, ticket) => (asked.push(ticket), room), owner: () => asking, quiet: () => [], now: () => 1 });
+  assert.equal(placer.agentAsk(1, 'a', 'Windows test run'), 'wait');
+  asking = null;
+  placer.agentAsk(1, 'a', 'Windows test run');
+  asking = 8;
+  room = true;
+  assert.equal(placer.agentAsk(1, 'a', 'Windows test run'), 'start');
+  assert.deepEqual(asked, [7, 7, 7]);
+  assert.equal(placer.on(1)[0].ticket, 7);
 });

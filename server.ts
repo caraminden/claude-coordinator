@@ -2628,9 +2628,10 @@ const asScheme = (repo: string) => {
 };
 // Windows test runs' room on a PC, and whether a quiet PC lending a repo CI has a suite's room (src/heavy-place.ts, #2120).
 const heavyPlacer = new HeavyPlacer({
-  fits: (id, size, run) => {
+  owner: (id, job) => machines.runTicket(id, job),
+  fits: (id, size, ticket) => {
     // Its whole count: no limit of a kind's applies to one asked as a GPU job.
-    const room = schedGate.free(id, 'gpu', run === undefined ? null : machines.runTicket(id, run));
+    const room = schedGate.free(id, 'gpu', ticket);
     return room && fitsIn(room, size);
   },
   quiet: (repo) => {
@@ -2711,7 +2712,7 @@ machines.selfCheck = (id) => poolWatch.check(id);
 machines.screens = {
   take: ({ machineId, key, projectId, ticketId }) => {
     // Beside its own Windows run going there it takes no more room: the run's threads hold it (#3062).
-    const ownRun = ticketId !== null && heavyPlacer.on(machineId).some((r) => r.startedAt !== null && machines.runTicket(machineId, r.key) === ticketId);
+    const ownRun = ticketId !== null && heavyPlacer.on(machineId).some((r) => r.startedAt !== null && r.ticket === ticketId);
     const why = schedGate.ask([{ kind: 'screen', key, machine: machineId, scheme: projectId, size: ownRun ? 0 : 1, since: Date.now() }]).get(key) ?? null;
     if (!why) return null;
     // Who holds the screen: a CI desktop job, or another minion's tools (held until its turn ends), with how long so far.

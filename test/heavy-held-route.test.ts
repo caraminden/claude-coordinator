@@ -46,7 +46,7 @@ test("the pool's held check answers on the app's own address even when machines 
 });
 
 test("a PC's agent saying its run is going is counted and shown running, on a full PC after a restart (#2884)", async () => {
-  const heavy = new HeavyPlacer({ fits: () => false, quiet: () => [], now: Date.now });
+  const heavy = new HeavyPlacer({ fits: () => false, owner: () => null, quiet: () => [], now: Date.now });
   const app = fake<Ctx['app']>({ heavy, machines: fake<Ctx['app']['machines']>({ authenticate: () => fake<NonNullable<ReturnType<Ctx['app']['machines']['authenticate']>>>({ id: 3 }) }) });
   const route = heavyRoutes.find((r) => r.path === '/api/machines/heavy')!;
   const post = async (body: object) => {

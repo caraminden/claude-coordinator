@@ -746,7 +746,7 @@ export const fileRoutes: Route[] = [
         // The ideas ledger (#1150): a Later-style pick bar's items become rows now, with the titles the page sent.
         try {
           await app.store.ideas.readPage(project.id, file, to.kind === 'ticket' ? to.number : null, pageItems(body.items), String(body.text ?? ''));
-          app.store.ideas.restatus(project.id);
+          await app.store.ideas.restatus(project.id);
         } catch (e) {
           console.error(`ideas: ${file}: ${(e as Error).message}`);
         }

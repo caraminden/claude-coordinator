@@ -222,6 +222,9 @@ export class Ideas {
   private pages = new Map<string, { mtime: number; colls: string[] }>();
   private timers = new Map<number, ReturnType<typeof setTimeout>>();
   private running = new Map<number, Promise<void>>();
+  /** Each scheme's restatus scans: the end of their chain, and the one still waiting to start, which later callers share. */
+  private restating = new Map<number, Promise<void>>();
+  private waiting = new Map<number, Promise<void>>();
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -259,14 +262,14 @@ export class Ideas {
   }
 
   /** A hand edit: a status (null goes back to automatic) and/or a minion link (null unlinks, 'auto' hands it back to the scan). */
-  edit(id: number, by: string, change: { status?: IdeaStatus | null; ticket?: { id: number; number: number | null } | null | 'auto' }, now = Date.now()): Idea {
+  async edit(id: number, by: string, change: { status?: IdeaStatus | null; ticket?: { id: number; number: number | null } | null | 'auto' }, now = Date.now()): Promise<Idea> {
     const cur = this.get(id)!;
     const p: Patch = {};
     if (change.status !== undefined) Object.assign(p, { status_manual: change.status, manual_by: by, manual_at: now });
     if (change.ticket === 'auto') Object.assign(p, { link_manual: 0 });
     else if (change.ticket !== undefined) Object.assign(p, { ticket_id: change.ticket?.id ?? null, number: change.ticket?.number ?? null, link_manual: 1, manual_by: by, manual_at: now });
     this.upsert(cur.project_id, cur.page, cur.card, p, now);
-    this.restatus(cur.project_id);
+    await this.restatus(cur.project_id);
     return this.get(id)!;
   }
 
@@ -278,7 +281,7 @@ export class Ideas {
     row = this.get(row.id)!; // read again: another link may have written it while the file was read
     if (row.link_manual || row.ticket_id === ticket.id || (row.ticket_id && row.ticket_id > ticket.id) || row.status === 'built') return row;
     row = this.upsert(projectId, row.page, row.card, { ticket_id: ticket.id, number: ticket.number });
-    this.restatus(projectId);
+    await this.restatus(projectId);
     return this.get(row.id)!;
   }
 
@@ -419,11 +422,27 @@ export class Ideas {
    * Every row's derived status, kept in the status column for the page's filters; a hand status wins. Until the scheme's
    * first paced ship scan has run, a ship isn't looked for here: scanning every linked minion's events at once, on a cold
    * cache after a restart, held the loop for seconds (#1414). That scan is queued instead, and sets the statuses after.
+   * After it, the scan here yields between minions too: 1,250 of them in one go froze the server as minions started (#3082).
+   * Its own chain, not queue(): sync() runs inside that and calls this.
    */
-  restatus(projectId: number): void {
-    const warm = this.warm.has(projectId);
-    if (!warm) void this.warmUp(projectId);
-    this.restatusWith(projectId, warm ? this.shippedTickets(projectId) : null);
+  restatus(projectId: number): Promise<void> {
+    if (!this.warm.has(projectId)) {
+      void this.warmUp(projectId);
+      this.restatusWith(projectId, null);
+      return Promise.resolve();
+    }
+    const waiting = this.waiting.get(projectId);
+    if (waiting) return waiting;
+    const run = (this.restating.get(projectId) ?? Promise.resolve()).then(async () => {
+      this.waiting.delete(projectId);
+      this.restatusWith(projectId, await pace(this.shipSteps(projectId)));
+    });
+    this.waiting.set(projectId, run);
+    this.restating.set(
+      projectId,
+      run.catch(() => {}),
+    );
+    return run;
   }
 
   /** With no scan yet (null), only minions already known to have shipped count, and a built row stays built. */

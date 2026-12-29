@@ -118,7 +118,7 @@ test('a page, its handoff, a start and a ship fill one row, in a scheme that is 
   assert.equal(store.ideas.get(g3.id)!.status, 'started');
   assert.equal(store.ideas.get(g3.id)!.ticket_id, t.id);
   store.addEvent(t.id, 'note', { text: 'Shipped abc "x": y. Risk low: z. Live now.' });
-  store.ideas.restatus(p.id);
+  await store.ideas.restatus(p.id);
   assert.equal(store.ideas.get(g3.id)!.status, 'built');
 
   // Hand edits: a status and an unlink stick through later scans.
@@ -130,14 +130,14 @@ test('a page, its handoff, a start and a ship fill one row, in a scheme that is 
   const note = store.ideas.laterNote(p.id)!;
   assert.match(note, /F7 Pick bars \(from #12\): Later since/);
   assert.equal(store.ideas.laterNote(p.id), null, 'once a week');
-  store.ideas.edit(f7.id, 'Josh', { status: 'declined' });
-  store.ideas.edit(g3.id, 'Josh', { ticket: null });
+  await store.ideas.edit(f7.id, 'Josh', { status: 'declined' });
+  await store.ideas.edit(g3.id, 'Josh', { ticket: null });
   await store.ideas.sync(p.id, shared);
   rows = store.ideas.list(p.id);
   assert.equal(rows.find((r) => r.id === f7.id)!.status, 'declined');
   assert.equal(rows.find((r) => r.id === g3.id)!.ticket_id, null);
   assert.equal(rows.find((r) => r.id === g3.id)!.status, 'picked');
-  store.ideas.edit(g3.id, 'Josh', { ticket: 'auto' });
+  await store.ideas.edit(g3.id, 'Josh', { ticket: 'auto' });
   await store.ideas.linkHandoff(p.id, shared, 'handoffs/handoff-ledger.md', t);
   assert.equal(store.ideas.get(g3.id)!.status, 'built');
 });
@@ -154,11 +154,11 @@ test("a minion merged into a build is built once the build's own minion ships", 
   store.setSetting(`build-owner:${p.id}:3`, owner.id);
   await store.ideas.linkHandoff(p.id, shared, 'handoffs/feeder.md', feeder);
   store.addEvent(feeder.id, 'note', { text: 'Merged into build/3 …' });
-  store.ideas.restatus(p.id);
+  await store.ideas.restatus(p.id);
   assert.equal(store.ideas.byHandoff(p.id, 'handoffs/feeder.md')!.status, 'started');
   await store.ideas.now(p.id, shared); // the server's first ship scan, paced (#1414); restatus scans by itself after it
   store.addEvent(owner.id, 'note', { text: 'Shipped def "Build 3": done.' });
-  store.ideas.restatus(p.id);
+  await store.ideas.restatus(p.id);
   assert.equal(store.ideas.byHandoff(p.id, 'handoffs/feeder.md')!.status, 'built');
 });
 
@@ -354,9 +354,48 @@ test('after a restart, restatus leaves the ship scan to a paced pass instead of 
   store.addEvent(t.id, 'note', { text: 'Shipped abc "x": y.' });
   const next = new Store(file);
   const seen = counting(next);
-  next.ideas.restatus(p.id);
+  await next.ideas.restatus(p.id);
   assert.equal(seen.filter((s) => s.includes('Shipped')).length, 0, "no ship scan on the request's own turn");
   assert.notEqual(next.ideas.list(p.id)[0].status, 'built', 'not yet');
   await next.ideas.now(p.id, shared);
   assert.equal(next.ideas.list(p.id)[0].status, 'built', 'the paced pass marks it built');
+});
+
+// #3082: starting minions from handoffs froze the server 0.5-0.9 s each (2026-12-29): linkHandoff's restatus read every
+// linked minion's events in one go.
+test('linking a handoff to a new minion yields between minions while it looks for ships', async (t) => {
+  const store = newStore();
+  const p = store.createProject('Mandate', null);
+  const shared = join(root, 'yield-shared');
+  mkdirSync(join(shared, 'handoffs'), { recursive: true });
+  const start = (i: number) => {
+    writeFileSync(join(shared, 'handoffs', `handoff-${i}.md`), `# Handoff: ${i}\n`);
+    return store.createTicket({ project_id: p.id, title: `${i}`, permission_mode: 'default', created_by: 'Josh' });
+  };
+  for (let i = 0; i < 5; i++) await store.ideas.linkHandoff(p.id, shared, `handoffs/handoff-${i}.md`, start(i));
+  await store.ideas.now(p.id, shared); // warm: the next restatus scans on the spot
+  let clock = 0;
+  t.mock.method(performance, 'now', () => (clock += 30)); // every step looks long, so the scan must yield after each
+  let turns = 0;
+  const tick = () => {
+    turns++;
+    if (turns < 200) setImmediate(tick);
+  };
+  // Which loop turn each linked minion's lookup ran in: the scan asks ship_lessons once a minion.
+  const asked = new Set<number>();
+  const prepare = store.db.prepare.bind(store.db);
+  t.mock.method(store.db, 'prepare', (sql: string) => {
+    const s = prepare(sql);
+    if (!sql.includes('ship_lessons')) return s;
+    const get = s.get.bind(s);
+    t.mock.method(s, 'get', (id: number) => {
+      asked.add(turns);
+      return get(id);
+    });
+    return s;
+  });
+  setImmediate(tick);
+  writeFileSync(join(shared, 'handoffs', 'handoff-new.md'), '# Handoff: new\n');
+  await store.ideas.linkHandoff(p.id, shared, 'handoffs/handoff-new.md', start(9));
+  assert.ok(asked.size >= 5, `the scan's minions ran in ${asked.size} loop turns`);
 });

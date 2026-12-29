@@ -1234,7 +1234,7 @@ export const projectRoutes: Route[] = [
         }
       }
       const by = caller ? (caller.kind === 'coordinator' ? 'Taskmaster' : `#${caller.number}`) : session.name;
-      const updated = app.store.ideas.edit(row.id, by, change);
+      const updated = await app.store.ideas.edit(row.id, by, change);
       json(res, 200, { idea: await ideaRow(app, project, updated) });
     },
   },
@@ -1703,7 +1703,7 @@ export async function ideasView(app: App, project: Project, status: string | nul
     // Paced either way: the read yields to other requests between its steps (#1414).
     if (first) await app.store.ideas.now(project.id, shared);
     else app.store.ideas.soon(project.id, shared, 0);
-  } else app.store.ideas.restatus(project.id);
+  } else await app.store.ideas.restatus(project.id);
   const all = app.store.ideas.list(project.id);
   const counts = Object.fromEntries(IDEA_STATUSES.map((s) => [s, all.filter((r) => r.status === s).length]));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);

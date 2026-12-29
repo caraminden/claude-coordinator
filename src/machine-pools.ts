@@ -97,6 +97,8 @@ export interface MachinePoolsDeps {
   takes?: (machineId: number, ticketId: number) => Block | null;
   /** Account `n`'s mark on that computer went: it was signed in to there again, or the computer was removed. */
   unexpired?: (m: Machine, n: number) => void;
+  /** Account `n`'s sign-in on that computer was found dead (markDead). `works`: a computer of its owner's still takes their turns. */
+  died?: (m: Machine, n: number, works: boolean) => void;
   now: () => number;
 }
 
@@ -146,16 +148,35 @@ export class MachinePools {
 
   /**
    * The accounts whose sign-in on that computer expired and wasn't made again since. A change before the failure is Claude
-   * refreshing it mid-turn, and one right at it is that turn's own.
+   * refreshing it mid-turn, and one right at it is that turn's own; so is one that left it blank (`dead`), whenever.
    */
   expiredAt(machineId: number): number[] {
     return Object.entries(this.expired[machineId] ?? {})
-      .filter(([n, at]) => this.changedAt(machineId, Number(n)) <= at + SAME_FAILURE_MS)
+      .filter(([n, at]) => this.slot(machineId, Number(n))?.dead || this.changedAt(machineId, Number(n)) <= at + SAME_FAILURE_MS)
       .map(([n]) => Number(n));
   }
 
   private changedAt(machineId: number, n: number): number {
-    return this.d.info(machineId)?.accounts?.find((s) => s.n === n)?.changed ?? 0;
+    return this.slot(machineId, n)?.changed ?? 0;
+  }
+
+  private slot(machineId: number, n: number) {
+    return this.d.info(machineId)?.accounts?.find((s) => s.n === n);
+  }
+
+  /** Mark each sign-in a computer found dead with no turn failing on it (#3071), and tell its person: asked every second (server.ts). */
+  markDead() {
+    for (const m of this.d.store.listMachines()) {
+      const dead = this.d.info(m.id)?.accounts?.filter((s) => s.dead && !this.expired[m.id]?.[s.n]) ?? [];
+      if (!dead.length || m.owner_id === null || !this.d.online(m.id) || !this.d.lends(m)) continue;
+      const usable = this.accountsOn(m.id, m.owner_id)?.usable ?? [];
+      const lost = dead.filter((s) => usable.includes(s.n));
+      if (!lost.length) continue;
+      // Dated by the file's own change: a sign-in made right after this look is newer, and ends the mark.
+      this.saveExpired(m.id, { ...this.expired[m.id], ...Object.fromEntries(lost.map((s) => [s.n, s.changed ?? this.d.now()])) });
+      const works = this.machines().some((x) => x.owner === m.owner_id && !x.block && this.accountsOn(x.id, m.owner_id)?.usable.length !== 0);
+      for (const s of lost) this.d.died?.(m, s.n, works);
+    }
   }
 
   /** Drop the marks of sign-ins made again since, and let what waited for them start: asked every second (server.ts). */

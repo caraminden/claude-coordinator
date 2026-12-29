@@ -81,11 +81,24 @@ export function workerConfig(raw) {
 export const ACCOUNTS = 3;
 export const accountDir = (/** @type {number} */ n) => (n === 1 ? '.claude' : `.claude-${n}`);
 
-/** A sign-in held here: `changed` is when its file last changed, by this computer's clock; null when that couldn't be read. @typedef {{ n: number, org: string | null, changed: number | null }} Slot */
+/** A sign-in held here: `changed` is when its file last changed, by this computer's clock; null when that couldn't be read; `dead`: Claude refused to renew it (deadLogin). @typedef {{ n: number, org: string | null, changed: number | null, dead?: true }} Slot */
+
+/**
+ * Whether a sign-in file is one Claude Code emptied: when Anthropic refuses to renew a login, it writes the file back
+ * with both its tokens blank (#3071). Being offline leaves the file as it was. @param {string | null} text
+ */
+function deadLogin(text) {
+  try {
+    const o = JSON.parse(text ?? '').claudeAiOauth;
+    return o.accessToken === '' && o.refreshToken === '';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The accounts signed in to in the home at `home` (the worker's home volume on this computer): each whose folder holds a
- * sign-in, that the file is there and never what is in it, with the Claude organization its .claude.json names (null
+ * sign-in, that the file is there and whether its tokens are blank, never what they are, with the Claude organization its .claude.json names (null
  * when it can't say), so the server can tell an account signed in to another organization than its own of that number, and
  * when the file last changed (#3022): how the server knows a sign-in it saw expire was made again.
  * @param {string} home @returns {Slot[]}
@@ -106,12 +119,12 @@ export function signedSlots(home) {
       const o = JSON.parse(json ?? '')?.oauthAccount?.organizationUuid;
       org = typeof o === 'string' && /^[\w-]{1,80}$/.test(o) ? o : null;
     } catch {}
-    slots.push({ n, org, changed });
+    slots.push({ n, org, changed, ...(deadLogin(read(file)) ? { dead: /** @type {const} */ (true) } : {}) });
   }
   return slots;
 }
 
-/** Run by `podman unshare sh -c … sh <volume folder>`: prints `ok` once the folder is readable, `gh` for a GitHub sign-in, `cred N` per signed-in account, `at N <seconds>` for when its file last changed and `org N <id>`, then `done`. Never a token. */
+/** Run by `podman unshare sh -c … sh <volume folder>`: prints `ok` once the folder is readable, `gh` for a GitHub sign-in, `cred N` per signed-in account, `at N <seconds>` for when its file last changed, `dead N` when its tokens are blank and `org N <id>`, then `done`. Never a token. */
 export const SIGNIN_SH = `[ -d "$1" ] && [ -r "$1" ] || exit 0
 echo ok
 [ -s "$1/.config/gh/hosts.yml" ] && echo gh
@@ -121,6 +134,8 @@ for d in ${Array.from({ length: ACCOUNTS }, (_, i) => accountDir(i + 1)).join(' 
   [ -s "$1/$d/.credentials.json" ] || continue
   echo "cred $n"
   at=$(stat -c %Y "$1/$d/.credentials.json" 2>/dev/null) && echo "at $n $at"
+  o=$(tr -d '\\n' < "$1/$d/.credentials.json" 2>/dev/null | grep -o '"claudeAiOauth"[[:space:]]*:[[:space:]]*{[^}]*}')
+  printf %s "$o" | grep -q '"accessToken"[[:space:]]*:[[:space:]]*""' && printf %s "$o" | grep -q '"refreshToken"[[:space:]]*:[[:space:]]*""' && echo "dead $n"
   f="$1/$d/.claude.json"
   [ -r "$f" ] || { [ $n = 1 ] && f="$1/.claude.json"; }
   [ -r "$f" ] && grep -o '"organizationUuid"[[:space:]]*:[[:space:]]*"[A-Za-z0-9_-]*"' "$f" 2>/dev/null | head -1 | sed -e 's/.*:[[:space:]]*"//' -e 's/"$//' -e "s/^/org $n /"
@@ -138,7 +153,7 @@ export function parseSignIns(out) {
   const said = (key, n, value) => lines.map((l) => l.match(new RegExp(`^${key} ${n} (${value})$`))?.[1]).find(Boolean);
   for (const l of lines) {
     const n = Number(l.match(/^cred (\d+)$/)?.[1]);
-    if (n >= 1 && n <= ACCOUNTS) slots.push({ n, org: said('org', n, '[\\w-]{1,80}') ?? null, changed: Number(said('at', n, '\\d{1,12}') ?? 0) * 1000 || null });
+    if (n >= 1 && n <= ACCOUNTS) slots.push({ n, org: said('org', n, '[\\w-]{1,80}') ?? null, changed: Number(said('at', n, '\\d{1,12}') ?? 0) * 1000 || null, ...(lines.includes(`dead ${n}`) ? { dead: /** @type {const} */ (true) } : {}) });
   }
   return { slots, github: lines.includes('gh') };
 }
@@ -914,7 +929,7 @@ export class Worker {
     }
     if (this.how && now - this.hasAt >= NEEDS_MS) void this.probe();
     // How long ago each sign-in's file changed, not when: the server's clock isn't this one's.
-    const accounts = this.signedIn.slots?.map(({ n, org, changed }) => ({ n, org, ...(changed ? { age: Math.max(0, now - changed) } : {}) })) ?? null;
+    const accounts = this.signedIn.slots?.map(({ n, org, changed, dead }) => ({ n, org, ...(changed ? { age: Math.max(0, now - changed) } : {}), ...(dead ? { dead } : {}) })) ?? null;
     return { load: this.load.now, signedIn: this.signedIn.now, accounts, mise: this.mise, has: this.has };
   }
 

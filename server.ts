@@ -1091,6 +1091,7 @@ machines.workers = workers;
 if (!BOOT_CHECK)
   every('worker rows', 1000, () => {
     runner.pools?.sweepExpired();
+    runner.pools?.markDead();
     workers.tick();
   });
 /** The scheme whose repo and GitHub login the proof job runs with. */
@@ -1146,6 +1147,7 @@ runner.pools = new MachinePools({
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
   worksHere: (person) => claudeLink.worksHere(person),
   takes: (m, id) => (runner.machineHost.mark(id) === 0 ? { why: 'it is set to run at perigee' } : runner.machineHost.takes(m, id, 'switch')),
+  died: (m, n, works) => m.owner_id !== null && void claudeLink.expireOn(m.owner_id, n, m, { elsewhere: works }),
   unexpired: (m, n) => m.owner_id !== null && claudeLink.notices?.clear({ uid: m.owner_id, n, machine: m }),
   claude: serverClaude,
   changed: () => runner.turnLine.pump(),

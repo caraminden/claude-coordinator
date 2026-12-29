@@ -4,6 +4,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** A login file as Claude Code 2.1.358 leaves it once a renewal is refused (tried with invented tokens, 2026-12-29). */
+export const BLANKED = '{"claudeAiOauth":{"accessToken":"","refreshToken":"","scopes":["user:inference"],"subscriptionType":"max","expiresAt":0}}';
+
 export function signInPod(dir: string) {
   const home = join(dir, 'home');
   const bin = join(dir, 'bin');
@@ -16,6 +19,9 @@ export function signInPod(dir: string) {
     /** What podman was asked to run, whole. */
     runs: [] as string[][],
     stops: 0,
+    /** What Anthropic says of a login Claude Code looks at (`claude auth status`): a refusal blanks its file. */
+    refuses: false,
+    looks: [] as string[],
     file: (name: string) => (existsSync(join(home, name)) ? readFileSync(join(home, name), 'utf8') : null),
     put: (name: string, text: string) => {
       mkdirSync(join(home, name, '..'), { recursive: true });
@@ -41,6 +47,11 @@ export function signInPod(dir: string) {
       if (args[0] === 'stop' && args.at(-1) === 'citadel-worker-signin') {
         pod.stops++;
         child?.kill('SIGTERM');
+      }
+      if (args.slice(-3).join(' ') === 'claude auth status') {
+        const dir = args.find((a) => a.startsWith('CLAUDE_CONFIG_DIR='))?.replace('CLAUDE_CONFIG_DIR=/home/worker/', '') ?? '.claude';
+        pod.looks.push(dir);
+        if (pod.refuses) pod.put(`${dir}/.credentials.json`, BLANKED);
       }
       if (args[0] === 'volume') return { code: 0, out: `${home}\n`, err: '' };
       // Nothing maps users here, so the plain read (signedSlots) does the reading.

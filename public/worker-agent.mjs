@@ -34,6 +34,8 @@ const HOME_CACHES = [
 /** Podman's files for this user. */
 const CONTAINERS = join(homedir(), '.local/share/containers');
 const SIGN_IN_MS = 10_000;
+/** How often Claude Code is asked to look at each login here (#3071); a login's own token lasts some eight hours. */
+const LOGIN_MS = 6 * 60 * 60_000;
 /** While its owner signs it in to Claude from the page (#3025), it reports this often. */
 const SIGNING_MS = 500;
 const SIGN_IN_AWAY_MS = 30_000;
@@ -238,7 +240,7 @@ export class WorkerAgent {
     this.clearing = false;
     /** Looks in a row that found it short of space. */
     this.shortFor = 0;
-    this.at = { disk: 0, signIn: 0, worker: 0, prune: 0, caches: 0 };
+    this.at = { disk: 0, signIn: 0, logins: 0, worker: 0, prune: 0, caches: 0 };
     /** The agent code's hash as the app first gave it. @type {string | null} */
     this.code = null;
     /** @type {{ id: string, done: boolean, lines: { key: string, state: string, text: string }[] } | null} */
@@ -249,6 +251,8 @@ export class WorkerAgent {
     this.heardAt = Date.now();
     /** One an earlier run of this program left behind, being stopped: minions' containers outlive a restart, and so does its. @type {Promise<unknown>} */
     this.left = Promise.resolve();
+    /** The look at the logins that runs now: a sign-in waits for it, so a refused old login never blanks the new one. @type {Promise<void>} */
+    this.looking = Promise.resolve();
   }
 
   /** @param {string} container @param {string} root @param {string} image */
@@ -459,6 +463,7 @@ export class WorkerAgent {
       const image = this.worker.cfg.image;
       if (!this.accounts || !(Number.isInteger(n) && n >= 1 && n <= this.accounts.ACCOUNTS) || image === NO_IMAGE) throw new Error('This worker cannot sign that account in.');
       await this.left;
+      await this.looking;
       if (s.stopped) throw new Error('stopped');
       const dir = `/home/worker/${this.accounts.accountDir(n)}`;
       // Account 1 is Claude Code's default folder, as a turn on it has it. podman's :U walks the whole home, and fails on a file
@@ -525,8 +530,26 @@ export class WorkerAgent {
       this.signInWhy = got.why;
       // The worker looks for itself every few minutes; a sign-in just made there shows at once.
       // Each account's folder (machine-worker.mjs accountDir): a sign-in made, made again (#3022) or gone in any of them is read again.
-      const said = (/** @type {typeof got.slots} */ slots) => String(slots?.map((s) => `${s.n}@${s.changed}`) ?? null);
+      const said = (/** @type {typeof got.slots} */ slots) => String(slots?.map((s) => `${s.n}@${s.changed}${s.dead ? ' dead' : ''}`) ?? null);
       if (got.slots && said(got.slots) !== said(this.worker.signedIn.slots)) await this.worker.checkSignIn(got);
+      if (now - this.at.logins >= LOGIN_MS && got.slots && !this.signin && this.image?.state === 'ready') {
+        this.at.logins = now;
+        this.looking = this.lookAtLogins(got.slots);
+      }
+    }
+  }
+
+  /**
+   * Have Claude Code look at each login here, so one that ended is known before a turn fails on it (#3071). `claude auth
+   * status` is no model turn: it renews a login whose token ran out, as any turn does, and blanks one Anthropic refuses to
+   * renew. Its answer is not read, since that same run still says "signed in": the next read of the files finds it dead.
+   * @param {{ n: number, dead?: boolean }[]} slots
+   */
+  async lookAtLogins(slots) {
+    for (const { n, dead } of slots) {
+      if (dead || this.signin || !this.accounts) continue;
+      const dir = n === 1 ? [] : ['-e', `CLAUDE_CONFIG_DIR=/home/worker/${this.accounts.accountDir(n)}`];
+      await this.exec(this.cfg.podman, ['run', '--rm', '--init', '--userns=keep-id', '--network=host', '-e', 'HOME=/home/worker', ...dir, '-w', '/home/worker', '-v', `${HOME_VOLUME}:/home/worker`, this.worker.cfg.image, 'timeout', '-k', '5', '30', 'claude', 'auth', 'status'], 60_000);
     }
   }
 

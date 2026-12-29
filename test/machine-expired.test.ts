@@ -34,7 +34,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     store.setMachineRole(it.id, 'turns', { on: true, projects: [project.id] });
     return it;
   });
-  const slots = [{ n: 1, org: null, age: 3_600_000 }];
+  const slots: { n: number; org: null; age: number; dead?: boolean }[] = [{ n: 1, org: null, age: 3_600_000 }];
   const worker = { claude: '1', max: 2, signedIn: true, load: { cpu: 0, mem: 0, freeGb: 9 } };
   const sync = (turns: unknown[] = []) => syncTurns(m.id, { worker: { ...worker, accounts: slots }, turns });
   await sync();
@@ -48,8 +48,10 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
   const clock = { behind: 0 };
   const shipping = new Set<number>();
   const faults = new Map<number, string>();
+  const died: unknown[] = [];
   const pools = new MachinePools({
     store,
+    died: (it, a, works) => died.push([it.name, a, works]),
     online: () => true,
     lends: () => true,
     info: workerInfo,
@@ -101,7 +103,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     await sync([{ dir, put: { 'exit.json': JSON.stringify({ code: 1, signal: null }) } }]);
     await until('the turn to end', () => live()?.dir !== dir);
   };
-  return { store, r, pools, m, rest, shipping, faults, cara, minion, texts, asked, slots, clock, sync, failThere };
+  return { store, project, r, pools, m, rest, shipping, faults, cara, minion, texts, asked, died, slots, clock, sync, failThere };
 }
 
 test('a turn whose sign-in expired on a computer goes on elsewhere, and no turn goes back there on it', async (t) => {
@@ -281,4 +283,43 @@ test('its person is told once, naming the computer, and the card goes with the m
   assert.equal(posted.length, 2, 'signed in to again while an older turn was still failing: nothing to tell');
   link.expireOn(cara.id, 1, laptop, { project: project.id });
   assert.equal(posted.length, 3, 'expired again after a new sign-in: told again');
+});
+
+test('a sign-in the computer found dead is marked and told once, with no turn failing on it, until it is made again (#3071)', async (t) => {
+  const { pools, m, slots, sync, died, cara, project } = await setup(t, undefined, ['desktop']);
+  pools.markDead();
+  assert.deepEqual([died, pools.expiredAt(m.id)], [[], []]);
+  slots[0] = { n: 1, org: null, age: 0, dead: true };
+  await sync();
+  pools.markDead();
+  pools.markDead();
+  assert.deepEqual(died, [['laptop', 1, true]], 'told once, and the desktop still takes turns');
+  assert.match(pools.refuses(m.id, { project_id: project.id }, cara.id)?.why ?? '', /expired/);
+  // Signed in again.
+  slots[0] = { n: 1, org: null, age: 0 };
+  const later = Date.now() + 20_000;
+  t.mock.method(Date, 'now', () => later);
+  await sync();
+  pools.sweepExpired();
+  pools.markDead();
+  assert.deepEqual([pools.expiredAt(m.id), died.length], [[], 1]);
+});
+
+test('a turn that failed on a sign-in keeps its mark when Claude Code blanks the login later', async (t) => {
+  const { pools, m, slots, sync } = await setup(t);
+  assert.equal(pools.expire(m.id, 1, Date.now()), true);
+  const later = Date.now() + 20_000;
+  t.mock.method(Date, 'now', () => later);
+  slots[0] = { n: 1, org: null, age: 0, dead: true };
+  await sync();
+  pools.sweepExpired();
+  assert.deepEqual(pools.expiredAt(m.id), [1]);
+});
+
+test('told that turns stop when no computer of theirs has a sign-in left', async (t) => {
+  const { pools, slots, sync, died } = await setup(t);
+  slots[0] = { n: 1, org: null, age: 0, dead: true };
+  await sync();
+  pools.markDead();
+  assert.deepEqual(died, [['laptop', 1, false]]);
 });

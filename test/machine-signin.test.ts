@@ -8,8 +8,8 @@ import { after, test } from 'node:test';
 import { accountDir, ACCOUNTS, Worker } from '../public/machine-worker.mjs';
 import { WorkerAgent } from '../public/worker-agent.mjs';
 import { TOO_LONG, WorkerSignIns } from '../src/worker-signin.ts';
-import { bootServer, ok, tempRoot, until } from './helpers.ts';
-import { signInPod } from './worker-signin-pod.ts';
+import { bootServer, holds, ok, tempRoot, until } from './helpers.ts';
+import { BLANKED, signInPod } from './worker-signin-pod.ts';
 
 const tmp = tempRoot('machine-signin-');
 after(() => tmp.teardown());
@@ -227,6 +227,50 @@ test('an expired mark (#3022) goes by when the login changed: a failed sign-in l
     agent.keepSignIn(null);
   }
   await gone(pod);
+});
+
+test('a login Anthropic refuses to renew is found dead with no turn, looked at once in a while, and good again once signed in (#3071)', async () => {
+  const { pod, agent, link } = computer();
+  pod.put('.claude/.credentials.json', '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r"}}');
+  pod.put('.claude-2/.credentials.json', BLANKED);
+  agent.image = { state: 'ready', text: '' };
+  const facts = async () => {
+    agent.at.signIn = 0;
+    await agent.keepFacts();
+    await agent.looking;
+  };
+  const dead = () => agent.worker.facts().accounts?.map((a) => [a.n, a.dead]);
+  await facts();
+  assert.deepEqual(pod.looks, ['.claude'], 'one already dead is left alone');
+  await facts();
+  assert.deepEqual(dead(), [
+    [1, undefined],
+    [2, true],
+  ]);
+  assert.equal(pod.looks.length, 1, 'not asked again so soon');
+  agent.at.logins = 0;
+  pod.refuses = true;
+  await facts();
+  await facts();
+  assert.deepEqual(dead()?.[0], [1, true]);
+  await link('a');
+  agent.keepSignIn({ id: 'a', n: 1, code: 'good-code' });
+  await until('its end', () => agent.signin?.exit === 0);
+  assert.deepEqual(dead()?.[0], [1, undefined]);
+  agent.keepSignIn(null);
+  await gone(pod);
+});
+
+test('a sign-in waits for a look at the old login to end, which could blank the new one', async () => {
+  const { pod, agent } = computer();
+  let done = () => {};
+  agent.looking = new Promise<void>((r) => (done = r));
+  agent.keepSignIn({ id: 'a', n: 1 });
+  await holds('nothing starts yet', () => pod.runs.length === 0, { ms: 60 });
+  done();
+  await until('it to start', () => pod.runs.length === 1);
+  agent.keepSignIn(null);
+  await until('its end', () => agent.signin?.exit != null);
 });
 
 test('one put aside by a cut-off sign-in comes back at the next', async () => {

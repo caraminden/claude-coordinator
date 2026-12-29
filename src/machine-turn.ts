@@ -56,8 +56,8 @@ export interface WorkerInfo {
   load?: { cpu: number | null; mem: number | null; freeGb: number | null } | null;
   /** Its worker has a Claude sign-in; null when it couldn't tell. */
   signedIn?: boolean | null;
-  /** Which of its owner's accounts are signed in there (#2061), each with the Claude organization it names and when its sign-in file last changed, by this server's clock (#3022; none: an agent from before that); null: it couldn't tell, or an agent from before. */
-  accounts?: { n: number; org: string | null; changed?: number }[] | null;
+  /** Which of its owner's accounts are signed in there (#2061), each with the Claude organization it names and when its sign-in file last changed, by this server's clock (#3022; none: an agent from before that); `dead`: Anthropic refused to renew it (#3071); null: it couldn't tell, or an agent from before. */
+  accounts?: { n: number; org: string | null; changed?: number; dead?: true }[] | null;
   /** `mise` is on its turn container's PATH (#2456); null: it couldn't tell, or an agent from before. */
   mise?: boolean | null;
   /** Its answers to the needs it was asked (src/machine-needs.ts), each dated by this server's clock when it changed; null: an agent from before the asked list. */
@@ -483,11 +483,11 @@ const sentAt = new Map<number, Record<string, number>>();
 /** An agent's signed-in accounts, checked: account numbers 1 to 3, once each, with an organization id or null, and when its sign-in changed (the agent says how long ago). */
 function accountsSaid(raw: unknown, now: number): WorkerInfo['accounts'] {
   if (!Array.isArray(raw)) return null;
-  const out = new Map<number, { n: number; org: string | null; changed?: number }>();
-  for (const a of raw as { n?: unknown; org?: unknown; age?: unknown }[]) {
+  const out = new Map<number, { n: number; org: string | null; changed?: number; dead?: true }>();
+  for (const a of raw as { n?: unknown; org?: unknown; age?: unknown; dead?: unknown }[]) {
     if (!Number.isInteger(a?.n) || (a.n as number) < 1 || (a.n as number) > 3) continue;
     const n = a.n as number;
-    out.set(n, { n, org: typeof a.org === 'string' && /^[\w-]{1,80}$/.test(a.org) ? a.org : null, ...(typeof a.age === 'number' && a.age >= 0 && a.age <= now ? { changed: now - a.age } : {}) });
+    out.set(n, { n, org: typeof a.org === 'string' && /^[\w-]{1,80}$/.test(a.org) ? a.org : null, ...(typeof a.age === 'number' && a.age >= 0 && a.age <= now ? { changed: now - a.age } : {}), ...(a.dead === true ? { dead: true } : {}) });
   }
   return [...out.values()];
 }

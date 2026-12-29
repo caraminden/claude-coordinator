@@ -10,6 +10,7 @@ import type { MachinePools } from '../src/machine-pools.ts';
 import { Runner } from '../src/runner.ts';
 import { stopTurns, tempRoot } from './helpers.ts';
 import { until } from './wait.ts';
+import { BLANKED } from './worker-signin-pod.ts';
 
 // Each of a person's linked Claude accounts on their machine (#2061): signed in there in its own folder, said to the
 // server by number and organization, and a turn the server picked for one runs from that one's folder.
@@ -207,4 +208,25 @@ test('the in-namespace script, run for real, reports sign-ins and org ids and ne
   const out = execFileSync('sh', ['-c', SIGNIN_SH, 'sh', home], { encoding: 'utf8' });
   assert.doesNotMatch(out, /SECRET/);
   assert.deepEqual(parseSignIns(out), { slots: [{ n: 2, org: 'org-9', changed: 1_798_000_000_000 }], github: true });
+});
+
+test('a login Claude Code blanked is said to be dead by both reads, and nothing else is', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { SIGNIN_SH } = await import('../public/machine-worker.mjs');
+  const good = '"claudeAiOauth":{"accessToken":"a","refreshToken":"r"}';
+  const cases: [string, boolean][] = [
+    [BLANKED, true],
+    [JSON.stringify(JSON.parse(BLANKED), null, 2), true],
+    [`{${good}}`, false],
+    [`{${good},"mcpOAuth":{"x":{"accessToken":"","refreshToken":""}}}`, false],
+    ['{"claudeAiOauth":{"accessToken":"a","refreshToken":""}}', false],
+    ['not json', false],
+  ];
+  for (const [text, dead] of cases) {
+    const home = join(tmp.dir, `dead-${++n}`);
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', '.credentials.json'), text);
+    const read = parseSignIns(execFileSync('sh', ['-c', SIGNIN_SH, 'sh', home], { encoding: 'utf8' }));
+    for (const slots of [signedSlots(home), read?.slots]) assert.equal(!!slots?.[0].dead, dead, text);
+  }
 });

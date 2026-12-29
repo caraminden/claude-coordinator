@@ -48,8 +48,9 @@ export function noteCalls(turn: TurnCalls, ev: ClaudeEvent) {
   if (ev.type === 'assistant' ? msg && was?.msg !== msg : ev.type === 'user' && !was?.msg) words.delete(from);
   for (const b of blocks(ev.message?.content)) {
     if (ev.type === 'assistant' && b?.type === 'text' && b.text?.trim()) {
-      const before = words.get(from)?.text;
-      words.set(from, { text: before ? `${before}\n\n${b.text}` : b.text, direct: true, msg });
+      const before = words.get(from);
+      // After another call, only the newer words are about the next one.
+      words.set(from, { text: before?.direct ? `${before.text}\n\n${b.text}` : b.text, direct: true, msg });
     }
     if (b?.type === 'tool_use' && typeof b.id === 'string') {
       const said = words.get(from);
@@ -62,14 +63,15 @@ export function noteCalls(turn: TurnCalls, ev: ClaudeEvent) {
 }
 
 /**
- * What the agent wrote ahead of call `use` (#3058): null for nothing, undefined when its stream doesn't show the call.
+ * What the agent wrote ahead of call `use` (#3058): null for nothing, false for a Grunt's
+ * call, as Claude Code leaves a Grunt's words out of the stream, and undefined when the stream doesn't show the call.
  * The prompt beats the call's own line here (27-150 ms on 5 cards of Dec 2026; a turn elsewhere, more), so it waits a little.
  */
-export async function saidBefore(calls: () => TurnCalls | undefined, use: string, ms = 3000): Promise<Said | null | undefined> {
+export async function saidBefore(calls: () => TurnCalls | undefined, use: string, ms = 3000): Promise<Said | null | false | undefined> {
   for (const until = Date.now() + ms; ; await sleep(25)) {
     const turn = calls();
     const call = turn?.open.get(use);
-    if (call) return call.said ?? null;
+    if (call) return call.said ?? (call.parent ? false : null);
     if (!turn || Date.now() >= until) return undefined;
   }
 }
@@ -114,8 +116,8 @@ export interface ShownCard {
   input?: unknown;
   tripwire?: { reason: string };
   merge?: object;
-  /** Why the agent wants it, in its own words (#3058); null when it was asked and gave none, left out when nobody could tell (older cards too). */
-  why?: string | null;
+  /** Why the agent wants it, in its own words (#3058); null when it was asked and gave none, false for a Grunt's call (its words can't be read), left out when nobody could tell (older cards too). */
+  why?: string | null | false;
   /** On a Taskmaster's card (#2762): the kind of command its Allow always covers, or null for none. */
   always?: string | null;
 }

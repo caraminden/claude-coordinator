@@ -145,11 +145,13 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .acard .desc { font-size: 0.88em; color: var(--muted); }
 .acard .aset { font-size: 0.85em; overflow-wrap: anywhere; }
 .acard .awhy { margin-top: -0.45rem; font-size: 0.95em; overflow-wrap: anywhere; }
+.mcard .awhy { margin-top: 0; }
 .acard .awhy.none { color: var(--muted); }
 .acard .asays { overflow-wrap: anywhere; }
 .acard .apath { font-family: var(--mono, monospace); font-size: 0.78em; color: var(--muted); overflow-wrap: anywhere; }
 .acard .alabel { font-size: 0.78em; font-weight: 600; color: var(--muted); margin-bottom: 0.2rem; }
 .acard .aexact > summary { width: fit-content; min-height: 1.7rem; display: flex; align-items: center; cursor: pointer; font-size: 0.85em; color: var(--muted); }
+.acard .aexact > summary::-webkit-details-marker { display: none; }
 .acard .aexact > summary::before { content: '▸'; margin-right: 0.35rem; }
 .acard .aexact[open] > summary::before { content: '▾'; }
 @media (max-width: 700px) { .acard .aexact > summary { min-height: var(--citadel-control-h); } }

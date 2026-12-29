@@ -500,7 +500,7 @@ function approvalNote(project: Project): string[] {
   if (!rules.length) return [tripwire];
   return [
     tripwire,
-    `In this scheme, tool calls matching these rules wait for a person to approve them in the chat before they run: ${rules.join(', ')}. Make such a call when the work is ready for it; the turn pauses until someone clicks Approve or Deny. If it is denied or expires, do not retry it or reach the same result another way; say what you needed it for.`,
+    `In this scheme, tool calls matching these rules wait for a person to approve them in the chat before they run: ${rules.join(', ')}. Make such a call when the work is ready for it; the turn pauses until someone clicks Approve or Deny. Right before it, in the same message, write one plain sentence saying what it is for, not what it does: the card shows it as your reason. If it is denied or expires, do not retry it or reach the same result another way; say what you needed it for.`,
     'When a person\'s own message in this chat says only "ship it" (an old "land it", "merge it" or "fold it" too) or the like, or a go they typed to the Taskmaster names you (#N) or your PR number, or is one the Taskmaster quotes to you word for word, the turn that reads it may ship it once with no card: your own PR, or the PR number they named. Run that merge as its own call, a plain `gh pr merge <number> --repo <owner>/<name> --squash` (or `--merge` for a merge commit; or the MCP merge tool). Anything else is sent back once with the command to run, then shows the card. If GitHub refuses the merge (a short SHA, a check still running), a plain retry of the same PR while it is still open needs no card either.',
   ];
 }

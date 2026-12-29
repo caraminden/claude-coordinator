@@ -6,7 +6,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { cardHref, cardLabel, cardText, cardWhat, misplacedCards, settledHow, staleCards, unlinkedCards, type CardLink, type SettledCard } from '../src/card-links.ts';
+import { cardLabel } from '../src/card-label.ts';
+import { cardHref, cardText, cardWhat, misplacedCards, settledHow, staleCards, unlinkedCards, type CardLink, type SettledCard } from '../src/card-links.ts';
 import { Store } from '../src/db.ts';
 import { check, SENT_BACK } from '../src/link-check.ts';
 import { Runner } from '../src/runner.ts';

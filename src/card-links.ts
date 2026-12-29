@@ -3,8 +3,7 @@
 // tools hand the link out (ask_question, propose_plan, read_ticket), and the link check (link-check.ts)
 // sends back once a reply that mentions a card still waiting on people without linking it, or that links
 // one already answered, settled or dismissed as if it still waited (#531).
-import { approvalSays } from '../public/approval-words.js';
-import { type Steps, stepsProgress } from './step-card.ts';
+import type { Steps } from './step-card.ts';
 import { CODE } from './wording.ts';
 
 /** A card still waiting on people, with the link that opens it. */
@@ -44,7 +43,7 @@ export function chatHref(ticket: { project_id: number; kind: string; number: num
   return ticket.kind === 'coordinator' ? `#/p/${ticket.project_id}` : ticket.number == null ? `#/t/${ticket.id}` : `#/p/${ticket.project_id}/t/${ticket.number}`;
 }
 
-const clip = (s: unknown, n = 80) => {
+export const clip = (s: unknown, n = 80) => {
   const t = String(s ?? '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -86,24 +85,6 @@ export function cardWhat(kind: CardLink['kind'], stored: unknown): CardWhat {
   if (kind === 'question' && data?.secret) return 'secret';
   if (kind === 'question' && data?.steps) return 'steps';
   return kind;
-}
-
-/** A card's short label from its chat event's data; `project` is the scheme it is in. */
-export function cardLabel(kind: string, stored: unknown, project?: number): string {
-  const data = stored as CardData | null | undefined;
-  if (kind === 'plan') return clip(data?.summary);
-  if (kind === 'question' && data?.notice) return clip(data.notice);
-  if (kind === 'question' && data?.doc) return clip(`picks on “${data.doc.title}”`);
-  if (kind === 'question' && data?.secret) return clip(`a secret to save as ${data.secret.name}`);
-  if (kind === 'question' && data?.steps) return `${clip(data.steps.title, 65)} (${stepsProgress(data.steps)})`;
-  if (kind === 'question')
-    return clip(
-      (data?.questions ?? [])
-        .map((q) => q?.header || q?.question)
-        .filter(Boolean)
-        .join(', '),
-    );
-  return clip(approvalSays(data ?? {}, project));
 }
 
 /** The first answer to a card, or the message typed for one. */
@@ -295,10 +276,4 @@ export function explainStale(stale: SettledCard[], self: number | null): string 
   for (const c of stale) lines.push(`- ${c.minion === self ? "This chat's" : c.minion == null ? "The Taskmaster's" : `#${c.minion}'s`} ${c.kind} card${c.label ? ` "${c.label}"` : ''} (${c.href}): ${c.how}`);
   lines.push('Drop it, or say it was answered. If it still needs people for another reason, leave it: the next try goes through.');
   return lines.join('\n');
-}
-
-/** What the minion hears of a dismissed card's answers: none, or on a steps card the steps that worked before it. */
-export function unanswered(steps?: Steps): string {
-  const done = steps?.list.flatMap((x, i) => (x.worked ? [`${i + 1}. ${x.title}: worked`] : [])) ?? [];
-  return done.length ? `Nothing more was answered and this is not a go.\n\nBefore that, these steps worked:\n${done.join('\n')}` : 'Nothing was answered and this is not a go.';
 }

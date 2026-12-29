@@ -2,7 +2,8 @@
 // worried could have conflicting info and needed consolidation"). A schedule's slot waits while an earlier run's card is
 // unanswered; a run that starts over one anyway is told to take it in, and its own card replaces it (docs/adr/0057).
 import { APP_NAME } from './appname.ts';
-import { cardHref, cardLabel } from './card-links.ts';
+import { cardLabel } from './card-label.ts';
+import { cardHref } from './card-links.ts';
 import type { EventRow, Project, Store } from './db.ts';
 import type { App } from './http.ts';
 import { pacific } from './pacific.ts';

@@ -24,7 +24,8 @@ export function approvalWhy(card, ticketId) {
   // A tripwire card's description is its why (src/tripwire.ts asks for one); any other Bash call's is its sentence.
   const why = card.tripwire ? said : card.why;
   if (why) return h('div', { class: 'awhy' }, h('b', {}, 'Why: '), cardText(why, ticketId));
-  return card.why === null ? h('div', { class: 'awhy none' }, h('b', {}, 'Why: '), `the ${openView().ticket?.kind === 'coordinator' ? 'Taskmaster' : 'minion'} was asked and gave no reason.`) : '';
+  const none = card.why === null ? `the ${openView().ticket?.kind === 'coordinator' ? 'Taskmaster' : 'minion'} was asked and gave no reason.` : card.why === false ? "a Grunt is asking, and a Grunt's reasons don't reach this chat." : '';
+  return none && h('div', { class: 'awhy none' }, h('b', {}, 'Why: '), none);
 }
 
 /** @param {string} label @param {string} text @param {boolean} [cut] */
@@ -35,6 +36,9 @@ const oneLine = (v) => {
   const t = Array.isArray(v) && v.length && v.every((x) => typeof x === 'string') ? v.join(', ') : v !== null && typeof v === 'object' ? null : String(v);
   return t !== null && t.length < 80 && !/[\r\n]/.test(t) ? t : null;
 };
+
+/** @param {unknown} v */
+const value = (v) => (typeof v === 'string' && /^https?:\/\/\S+$/.test(v) ? h('a', { href: v, target: '_blank', rel: 'noopener' }, v) : oneLine(v));
 
 /** @param {ApprovalCard} card @returns {Node[]} */
 export function approvalCall(card) {
@@ -53,9 +57,10 @@ export function approvalCall(card) {
   const more = Object.entries(input).filter(([k, v]) => !shown.includes(k) && !(k === 'replace_all' && v === false));
   /** @param {string} k */
   const name = (k) => k.replace(/_/g, ' ');
-  const lines = more.flatMap(([k, v]) => (oneLine(v) === null ? [] : [h('div', {}, h('b', {}, `${name(k)}: `), oneLine(v))]));
+  const lines = more.flatMap(([k, v]) => (oneLine(v) === null ? [] : [h('div', {}, h('b', {}, `${name(k)}: `), value(v))]));
   if (lines.length) out.push(h('div', { class: 'aset' }, ...lines));
   for (const [k, v] of more) if (oneLine(v) === null) out.push(block(name(k), typeof v === 'string' ? v : JSON.stringify(v, null, 2)));
+  if (cut && !texts.length) out.push(block('', String(input.truncated), true));
   if (cut) out.push(h('div', { class: 'anote' }, 'This call is too long for the card, so it shows only the start.'));
   out.push(h('details', { class: 'aexact' }, h('summary', {}, 'Exact input'), h('pre', { class: 'acmd extra' }, cut ? `${input.truncated}\n… (cut off here)` : JSON.stringify(input, null, 2))));
   return out;

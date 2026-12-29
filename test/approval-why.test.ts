@@ -21,6 +21,7 @@ test("a card's sentence says what the call does, not its tool's name", () => {
   assert.equal(says('Write', { file_path: NOTE, content: 'x' }, 3), "Save a note for this scheme's minions: review-kit-paste-text");
   assert.equal(says('Write', { file_path: NOTE, content: 'x' }, 4), "Save a note for another scheme's minions: review-kit-paste-text");
   assert.equal(says('Edit', { file_path: NOTE.replace('-repo/', '-coordinator/').replace('review-kit-paste-text', 'MEMORY') }, 3), "Change the index of the notes for this scheme's Taskmaster");
+  assert.equal(says('Edit', { file_path: NOTE.replace('memory/review-kit-paste-text', 'memory/taskmaster/MEMORY') }, 3), "Change the index of the notes for this scheme's Taskmaster");
   assert.equal(says('Edit', { file_path: '/srv/app/notes.md' }), 'Change part of the file notes.md');
   assert.equal(says('Bash', { command: 'ls', description: 'List the files.' }), 'List the files');
   assert.equal(says('Bash', { command: 'ls' }), 'Run a command');
@@ -54,25 +55,27 @@ test("only words in the call's own message count, never an earlier one's", async
     for (const ev of [result('b'), say(m(3), words('Saving it for later minions.')), say(m(3), use('c')), say(m(3), use('d'))]) noteCalls(calls, ev);
     assert.deepEqual(await saidBefore(() => calls, 'c'), { text: 'Saving it for later minions.', direct: true });
     assert.deepEqual(await saidBefore(() => calls, 'd'), { text: 'Saving it for later minions.', direct: false });
+    for (const ev of [say(m(3), words('And the index with it.')), say(m(3), use('e'))]) noteCalls(calls, ev);
+    assert.deepEqual(await saidBefore(() => calls, 'e'), { text: 'And the index with it.', direct: true });
   }
 });
 
-test("a Grunt's words are its own, and a call its stream shows late is waited for", async () => {
+test("a Grunt's call is known to be one, with no words of the turn's, and a call its stream shows late is waited for", async () => {
   const calls = newCalls();
   noteCalls(calls, say('msg_1', words('Words of the turn itself.')));
   noteCalls(calls, { ...say('msg_2', use('g')), parent_tool_use_id: 'agent' });
-  assert.equal(await saidBefore(() => calls, 'g'), null);
+  assert.equal(await saidBefore(() => calls, 'g'), false);
   const late = saidBefore(() => calls, 'late');
   setTimeout(() => noteCalls(calls, say('msg_1', use('late'))), 60);
-  assert.equal((await late)?.text, 'Words of the turn itself.');
+  assert.deepEqual(await late, { text: 'Words of the turn itself.', direct: true });
   assert.equal(await saidBefore(() => calls, 'never', 50), undefined);
 });
 
 /** Ask for a call in a scheme with approval rules: the card's why, or 'sent back'. */
 function asker() {
-  const posted: { why?: string | null }[] = [];
-  const cards = new Approvals((_t, kind, data) => kind === 'approval' && posted.push(data as { why?: string | null }));
-  const ask = (tool: string, input: object, said?: Said | null) => {
+  const posted: { why?: string | null | false }[] = [];
+  const cards = new Approvals((_t, kind, data) => kind === 'approval' && posted.push(data as { why?: string | null | false }));
+  const ask = (tool: string, input: object, said?: Said | null | false) => {
     const r = cards.ask(7, tool, input, '/w', {} as TripwireConfig, true, undefined, null, null, 'toolu', { verdict: null }, undefined, said);
     if ('id' in r) return posted.at(-1)!.why;
     assert.match(r.refused, /exactly this call again/);
@@ -95,7 +98,8 @@ test('a call with no reason goes back once; made again it gets its card, saying 
   assert.equal(ask('Write', { file_path: 'd' }, { text: WHY, direct: false }), WHY);
   // One that changes its call each time instead of answering gets a card in the end.
   const looped = Array.from({ length: 7 }, (_, i) => ask('Write', { file_path: `e${i}` }, null));
-  assert.deepEqual(looped, [...Array(5).fill('sent back'), null, null]);
+  assert.deepEqual(looped, [...Array(5).fill('sent back'), undefined, undefined], 'never asked, so not said to have given none');
+  assert.equal(ask('Write', { file_path: 'e4' }, direct('Saving it.')), 'Saving it.', 'a short answer is still its answer');
   cards.endTurn(7, 'over');
   assert.equal(ask('Write', { file_path: 'e0' }, null), 'sent back', 'a new turn owes nothing');
 });
@@ -106,6 +110,7 @@ test('Bash keeps its description and is never sent back with one; a call the str
   assert.equal(ask('Bash', { command: 'ls', description: 'List them' }, direct(WHY)), WHY);
   assert.equal(ask('Bash', { command: 'ls' }, null), 'sent back');
   assert.equal(ask('Write', { file_path: 'a' }), undefined);
+  assert.equal(ask('Write', { file_path: 'a' }, false), false, "a Grunt's is not sent back for words nobody can read");
   // Only Bash's description is about the call: another tool's can be its content.
   assert.equal(ask('mcp__github__create_label', { description: 'Things to fix' }, null), 'sent back');
 });

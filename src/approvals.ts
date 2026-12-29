@@ -24,8 +24,8 @@ const MAX_ASKED = 5;
 const MAX_WHY = 600;
 const ASK_WHY = 'Not run, and nobody was asked yet: a person decides this call from a card, and nothing says why you want it. In your next message, write one plain sentence saying what it is for, then make exactly this call again right after it, in that same message. The sentence goes on the card.';
 
-/** An agent's words before a call as its card's reason: whole, or their last paragraph when long; null when too short to say anything ("Trying again."). */
-function reasonIn(said: string): string | null {
+/** An agent's words before a call as its card's reason: whole, or their last paragraph when long; null under `min` characters ("Trying again." says nothing). */
+function reasonIn(said: string, min: number): string | null {
   let text = hideTokens(said).trim();
   if (text.length > MAX_WHY)
     text = text
@@ -33,7 +33,7 @@ function reasonIn(said: string): string | null {
       .at(-1)!
       .trim();
   if (text.length > MAX_WHY) text = `${text.slice(0, MAX_WHY - 1)}…`;
-  return text.length >= MIN_EXPLANATION ? text : null;
+  return text.length >= min ? text : null;
 }
 // A Claude Code permission rule: a tool name (MCP names may use * wildcards) and an optional (specifier).
 const RULE = /^[A-Za-z_][\w*.-]*(\(.+\))?$/s;
@@ -346,7 +346,7 @@ export class Approvals {
   }
 
   /** Post a card in the thread's chat for one tool call; returns its id. `merge` is the PR a `gh pr merge` names (src/merge-card.ts). */
-  request(ticketId: number, tool: string, input: unknown, tripwire?: { reason: string; explanation: string }, merge?: object, use?: string, always?: string | null, why?: string | null): string {
+  request(ticketId: number, tool: string, input: unknown, tripwire?: { reason: string; explanation: string }, merge?: object, use?: string, always?: string | null, why?: string | null | false): string {
     const id = randomBytes(8).toString('hex');
     let shown = JSON.stringify(input ?? {});
     if (shown.length > MAX_INPUT) shown = JSON.stringify({ truncated: shown.slice(0, MAX_INPUT) });
@@ -364,7 +364,7 @@ export class Approvals {
    * turn gets no more. Anything else gets a card only in a project with approval rules, as before.
    * The server passes `judged`, the verdict worked out in a worker (src/tripwire-judge.ts, #2151); left out, it's
    * worked out here, on the caller's thread. `always` is the kind of command an "Allow always" on the card would cover.
-   * `said` is what the agent wrote ahead of the call, null for nothing, left out when its stream didn't show the call.
+   * `said` is what the agent wrote ahead of the call, null for nothing, false for a Grunt's call, left out when its stream didn't show the call.
    */
   ask(
     ticketId: number,
@@ -379,7 +379,7 @@ export class Approvals {
     use?: string,
     judged?: { verdict: Verdict | null },
     always?: string | null,
-    said?: Said | null,
+    said?: Said | null | false,
   ): { id: string } | { refused: string } {
     // A throwaway saves list: the hook already saved what a file checkout throws away (#1716), so it passes here too.
     const verdict = judged ? judged.verdict : tripwire({ tool_name: tool, tool_input: input, cwd }, { ...cfg, ask: true }, []);
@@ -432,19 +432,22 @@ export class Approvals {
    * The card's why (#3058): the agent's own words, never the server's guess. Words from earlier in the turn are about some
    * other call (Cara's card would have read "The redirect failed. Trying again."), so only those right before this one count.
    * With none, 'ask' sends the call back once for a reason; made again, it gets its card whatever it says, and
-   * MAX_ASKED calls still owing one send nothing more back. A Bash call's description already says what it is for.
+   * MAX_ASKED calls still owing one send nothing more back. A Grunt's is never sent back: its answer couldn't be read. A Bash call's description already says what it is for.
    */
-  private whyOf(ticketId: number, tool: string, input: object, said: Said | null | undefined, covered: boolean): string | null | undefined | 'ask' {
+  private whyOf(ticketId: number, tool: string, input: object, said: Said | null | false | undefined, covered: boolean): string | null | false | undefined | 'ask' {
     if (said === undefined) return undefined;
-    const text = said ? reasonIn(said.text) : null;
     const asked = this.askedWhy.get(ticketId) ?? [];
     const again = asked.findIndex((c) => isDeepStrictEqual(c, { tool, input }));
     if (again >= 0) asked.splice(again, 1);
+    // Asked for a reason, whatever it wrote is its answer.
+    const text = said ? reasonIn(said.text, again >= 0 ? 1 : MIN_EXPLANATION) : null;
     // Words ahead of several calls may be about the first alone, unless this one was sent back for them.
-    if (text && (said!.direct || again >= 0)) return text;
+    if (said && text && (said.direct || again >= 0)) return text;
     const { description } = input as { description?: unknown };
     if (covered || (tool === 'Bash' && typeof description === 'string' && description.trim())) return undefined;
-    if (again >= 0 || asked.length >= MAX_ASKED) return null;
+    if (said === false) return false;
+    if (again >= 0) return null;
+    if (asked.length >= MAX_ASKED) return undefined;
     this.askedWhy.set(ticketId, [...asked, { tool, input }]);
     return 'ask';
   }

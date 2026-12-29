@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { cardLabel } from '../src/card-links.ts';
+import { cardLabel } from '../src/card-label.ts';
 import { type Steps, stepsText } from '../src/step-card.ts';
 import { bootServer, fakeClaude, jsonLines, ok, PROMPT_AND_TOKEN, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 

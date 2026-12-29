@@ -361,10 +361,14 @@ test('after a restart, cards left waiting show as expired', () => {
   assert.deepEqual(JSON.parse(result!.data), { id: 'abc', state: 'expired', reason: 'The server restarted while this waited.' });
 });
 
-/** A turn that never ends by itself. */
+/** A turn that never ends by itself. It has said why it makes call toolu_1, so its card needn't wait for the words. */
 function foreverClaude() {
   const file = join(root, 'claude-forever');
-  writeFileSync(file, `#!${process.execPath}\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`);
+  const content = [
+    { type: 'text', text: 'The build needs this run again.' },
+    { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: {} },
+  ];
+  writeFileSync(file, `#!${process.execPath}\nconsole.log(${JSON.stringify(JSON.stringify({ type: 'assistant', message: { content } }))});\nprocess.stdin.resume();\nsetInterval(() => {}, 1000);\n`);
   chmodSync(file, 0o755);
   return file;
 }

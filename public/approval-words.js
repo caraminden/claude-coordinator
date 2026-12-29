@@ -1,6 +1,6 @@
 // What an approval card's call does, in one plain sentence (#3058; Cara, 2026-12-28, over a card that read "Write": "This
 // should describe what the agent is wanting to do"). Read from the call's own input, so cards from before it have one too.
-// The chat's card, Needs you and the server's card links (src/card-links.ts) all say it. No page code in here: the server loads it.
+// The chat's card, Needs you and the server's card links (src/card-label.ts) all say it. No page code in here: the server loads it.
 
 /** @typedef {{ tool?: unknown, input?: Record<string, unknown> | null }} Call */
 
@@ -31,7 +31,10 @@ function memoryNote(path, project) {
   if (!m) return null;
   const owner = /-projects-(\d+)-(repo|coordinator)$/.exec(m[1]);
   const scheme = project == null ? 'a' : Number(owner?.[1]) === project ? 'this' : 'another';
-  return { name: m[2], whose: owner ? `${scheme} scheme's ${owner[2] === 'repo' ? 'minions' : 'Taskmaster'}` : 'Claude' };
+  // A Taskmaster's own notes are in a folder of the minions' (TASKMASTER_SUB, src/memory-files.ts), or, before that, under its own.
+  const name = m[2].replace(/^taskmaster[\\/]/, '');
+  const minions = owner?.[2] === 'repo' && name === m[2];
+  return { name, whose: owner ? `${scheme} scheme's ${minions ? 'minions' : 'Taskmaster'}` : 'Claude' };
 }
 
 /** @param {string} path */

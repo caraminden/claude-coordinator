@@ -1,6 +1,6 @@
 // The Machines settings page (split out of settings.js): one row per computer you own that
 // opens to its settings (machine-card.js, #2939), the Connect a computer wizard, a New token's install lines, and what a row holds of its own.
-import { account, ago, api, h, icon, view } from './base.js';
+import { account, ago, api, h, icon, poller, view } from './base.js';
 import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunnerAgentLinux, machineSetupWindows } from './machine-setup.js';
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
@@ -128,20 +128,25 @@ export function machinesPage(main = {}) {
 
 /** What the cards' live numbers last read: each PC's load and each worker pool. @type {import('./machine-card.js').Live | null} */
 let live = null;
-let liveTimer = 0;
+/** This visit's reads; an older visit's stop at their next turn. @type {ReturnType<typeof poller> | null} */
+let livePoll = null;
 
-/** Read the live numbers now and every 30 s while the page is open: the CI PCs' load (api/ci-desktop), the worker pools (api/workers) and the runner pool's machines (api/ci/pool). */
+/** Read the live numbers now and every 30 s while the page is open and the tab shown: the CI PCs' load (api/ci-desktop), the worker pools (api/workers) and the runner pool's machines (api/ci/pool). */
 function watchLive() {
-  clearInterval(liveTimer);
   const read = () =>
     Promise.all([api('api/ci-desktop').catch(() => null), api('api/workers').catch(() => null), api('api/ci/pool').catch(() => null), api('api/machines/lent').catch(() => null)]).then(([d, w, c, l]) => {
       live = { pcs: d?.pcs ?? [], pool: w?.machines ?? [], ci: c?.machines ?? [], lent: l ?? undefined };
       renderMachineList();
       readStrip();
     });
-  // The page isn't in the document yet on this first read; a later tick finding it gone means it was left.
-  liveTimer = setInterval(() => (document.getElementById('machine-list') ? read() : clearInterval(liveTimer)), 30_000);
-  read();
+  // The page isn't in the document yet on the first read; a later turn finding it gone means it was left.
+  let first = true;
+  const mine = poller(() => {
+    if (livePoll !== mine || (!first && !document.getElementById('machine-list'))) return false;
+    first = false;
+    return read();
+  }, 30_000);
+  (livePoll = mine).now();
 }
 
 /** @type {import('./types/ci.js').AttentionItem[]} */

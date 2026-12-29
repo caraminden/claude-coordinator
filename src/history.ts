@@ -183,7 +183,15 @@ export function mergedPage(store: Store, parts: Part[], opts: { before?: number;
   return { events: events.map(cutEvent), more, ...plan };
 }
 
-/** Every session's events after `after`, as one list in order (the merged chat's catch-up). */
-export function mergedAfter(store: Store, parts: Part[], after: number) {
-  return parts.flatMap((p) => store.eventsBetween(p.id, after + 1, Number.MAX_SAFE_INTEGER, p.mine)).sort((a, b) => a.id - b.id);
+/** What a chat's catch-up asks for (`?after=&limit=`): its events after `after`, a piece at a time and cut as a page is (#3084). No limit: every one, whole. */
+export function eventsAfter(store: Store, ticketId: number, after?: number, limit?: number) {
+  return limit ? store.listEvents(ticketId, after, pieceOf(limit)).map(cutEvent) : store.listEvents(ticketId, after);
+}
+const pieceOf = (limit: number) => Math.min(Math.max(1, Math.trunc(limit)), MAX_PAGE_EVENTS);
+
+/** Every session's events after `after`, as one list in order (the merged chat's catch-up), as eventsAfter. */
+export function mergedAfter(store: Store, parts: Part[], after: number, limit?: number) {
+  const most = limit ? pieceOf(limit) : undefined;
+  const events = parts.flatMap((p) => store.eventsBetween(p.id, after + 1, Number.MAX_SAFE_INTEGER, p.mine, most)).sort((a, b) => a.id - b.id);
+  return most ? events.slice(0, most).map(cutEvent) : events;
 }

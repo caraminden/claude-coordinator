@@ -173,3 +173,24 @@ test('a removed PC’s test box leftovers command survives a reload, until Done'
   await wait('the machines', `document.querySelectorAll('.mrow').length > 0`);
   assert.equal(await page.eval(`!!${panel('gone-pc')}`), false, 'Done is kept too');
 });
+
+test('a hidden tab stops reading the live numbers, and reads them once shown again (#3084)', { skip }, async () => {
+  const own = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 1200, height: 900 });
+  await own.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      const wait = window.setTimeout;
+      window.ticks = 0;
+      Object.defineProperty(window, 'reads', { get: () => performance.getEntriesByType('resource').filter((r) => r.name.includes('api/ci/pool')).length });
+      window.setTimeout = (fn, ms, ...a) => (ms === 30_000 ? wait(() => (window.ticks++, fn()), 50) : wait(fn, ms, ...a));
+      window.hide = (on) => (Object.defineProperty(document, 'hidden', { configurable: true, get: () => on }), document.dispatchEvent(new Event('visibilitychange')));
+    })()`,
+  });
+  await own.send('Page.navigate', { url: `${srv.base}/#/p/${projectId}/machines` });
+  await waitFor(own, 'the numbers to be read on their timer', `document.querySelector('.mrow') && reads > 1`);
+  await own.eval('hide(true), (window.from = ticks)');
+  await waitFor(own, 'the refresh to come round', 'ticks > from');
+  const held = await own.eval<number>('new Promise((r) => setTimeout(() => r(window.held = reads), 200))'); // timing-ok: a read already sent settles
+  assert.equal(await own.eval('new Promise((r) => setTimeout(() => r(reads), 300))'), held); // timing-ok: six turns of the shortened timer
+  await own.eval('hide(false)');
+  await waitFor(own, 'the numbers to be read again', 'reads > held');
+});

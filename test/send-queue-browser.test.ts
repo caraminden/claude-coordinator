@@ -3,7 +3,8 @@
 // The page's fetch holds each POST to /messages until the test lets it go or fails it (window.held), so the
 // order and overlap of sends is seen, not timed.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { sendIdOf, sendOnce } from '../src/send-ids.ts';
@@ -63,7 +64,7 @@ async function minion(title: string) {
   return t;
 }
 
-const texts = async (id: number) => (await srv.call(`/api/tickets/${id}/events?after=0`)).data.filter((e: any) => e.kind === 'user_message').map((e: any) => JSON.parse(e.data).text);
+const texts = async (id: number) => (await srv.call(`/api/tickets/${id}/events?after=0`)).data.filter((e: { kind: string }) => e.kind === 'user_message').map((e: { data: string }) => JSON.parse(e.data).text);
 
 test("a retry of a message the server already took doesn't send it twice", async () => {
   const t = await minion('Dedupe');
@@ -73,17 +74,45 @@ test("a retry of a message the server already took doesn't send it twice", async
   assert.deepEqual(await texts(t.id), ['hi', 'once', 'twice', 'twice'], 'untagged messages are never deduped');
 });
 
+test('a retry after a restart, which forgets the first send, finds it in the chat and does not send it twice (#3084)', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'resend-'));
+  let own = await bootServer({ root });
+  t.after(async () => {
+    await own.stop();
+    rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+  });
+  const p = (await own.call('/api/projects', { name: 'P' })).data.id;
+  const { id } = (await own.call(`/api/projects/${p}/tickets`, { title: 'T', message: 'hi' })).data;
+  const send = (text: string, sendId: string, again?: boolean) => own.call(`/api/tickets/${id}/messages`, { text, sendId, ...(again ? { again } : {}) });
+  assert.equal((await send('kept', 'lost-reply')).status, 202);
+  await own.stop({ keepTurns: true });
+  own = await bootServer({ root });
+  assert.equal((await send('kept', 'lost-reply', true)).status, 202);
+  assert.equal((await send('never came', 'fresh', true)).status, 202);
+  const all = (await own.call(`/api/tickets/${id}/events?after=0`)).data.filter((e: { kind: string }) => e.kind === 'user_message').map((e: { data: string }) => JSON.parse(e.data).text);
+  assert.deepEqual(all, ['hi', 'kept', 'never came']);
+});
+
+test('a catch-up read takes a piece at a time', async () => {
+  const t = await minion('Pieces');
+  for (const text of ['a', 'b', 'c']) await srv.call(`/api/tickets/${t.id}/messages`, { text });
+  const all = (await srv.call(`/api/tickets/${t.id}/events?after=0`)).data.map((e: { id: number }) => e.id);
+  const first = (await srv.call(`/api/tickets/${t.id}/events?after=0&limit=2`)).data.map((e: { id: number }) => e.id);
+  const next = (await srv.call(`/api/tickets/${t.id}/events?after=${first[1]}&limit=2`)).data.map((e: { id: number }) => e.id);
+  assert.deepEqual([...first, ...next], all.slice(0, 4));
+});
+
 const HOLD = `(() => {
   window.held = [];
   const real = window.fetch;
   window.fetch = (url, opts) => {
     if (!(opts?.method === 'POST' && /\\/messages$/.test(String(url)))) return real(url, opts);
-    return new Promise((ok, no) => held.push({ body: JSON.parse(opts.body), go: () => real(url, opts).then(ok, no),
+    return new Promise((ok, no) => (opts.signal?.addEventListener('abort', () => no(opts.signal.reason)), held.push({ body: JSON.parse(opts.body), go: () => real(url, { ...opts, signal: undefined }).then(ok, no),
       // No connection (a send then waits for one, #1144), or the server saying no.
       fail: () => no(new TypeError('Failed to fetch')),
       refuse: () => ok(new Response(JSON.stringify({ error: 'refused' }), { status: 500 })),
       // The server takes it but the reply is lost: the failure lands first, the server's copy after.
-      lose: () => { no(new TypeError('Failed to fetch')); real(url, opts); } }));
+      lose: () => { no(new TypeError('Failed to fetch')); real(url, opts); } })));
   };
 })()`;
 
@@ -245,4 +274,25 @@ test('a message waiting to send can be taken back to the box, and then never goe
   assert.equal(await page.eval(sending), 0);
   assert.equal(await page.eval('!!document.querySelector(".cui-toast")'), false, 'no failure toast');
   assert.deepEqual(await texts(t.id), ['hi']);
+});
+
+test('a send that hangs shows as not sent with a retry, lets the next one go, and the retry posts it once', { skip }, async () => {
+  const t = await minion('Hangs');
+  const page = await open(1280, t);
+  // The page's clock on the first send only, run out by hand.
+  await page.eval(`(() => {
+    const up = new AbortController(), limit = AbortSignal.timeout;
+    window.timeUp = () => { AbortSignal.timeout = limit; up.abort(); };
+    AbortSignal.timeout = (ms) => (ms >= 20_000 && ms < 21_000 ? up.signal : limit.call(AbortSignal, ms));
+  })()`);
+  await type(page, 'stuck');
+  await type(page, 'behind');
+  await waitFor(page, 'the first on its way', 'held.length === 1');
+  await page.eval('timeUp()');
+  await waitFor(page, 'not sent, with its retry, and the next one on its way', `!!${bubble('stuck')} && !!document.querySelector('.msg.not-sent [aria-label="Send it again"]') && held.length === 2`);
+  await page.eval('held[1].go(), held[0].go()'); // the first one did reach the server, late
+  await until('the late one', async () => (await texts(t.id)).includes('stuck'));
+  await page.eval(`document.querySelector('.msg.not-sent [aria-label="Send it again"]')?.click()`);
+  await waitFor(page, 'nothing left unsent', `!document.querySelector('.msg.not-sent, .msg.pending')`);
+  assert.deepEqual((await texts(t.id)).sort(), ['behind', 'hi', 'stuck']);
 });

@@ -183,31 +183,38 @@ export const missedNews = (hiddenAt, heardAt, now, frozen) => frozen || now - hi
 
 /** A read not answered in this long fails, so the page shows its retry instead of loading forever (#2003). */
 const GET_MS = 60_000;
+/** A write's limit (#3084): longer, as it may be doing real work, and it may have been done. `ms` in a call's options sets
+ * another; a big body gets the time a slow phone needs on top (20 KB a second). */
+const WRITE_MS = 120_000;
+/** A wait, from half to one and a half of it, so tabs that failed together don't come back together. @param {number} ms */
+export const jittered = (ms) => ms * (0.5 + Math.random());
 // Each request is timed for the slow-load recorder (public/slow-moments.js, #1752), its answer read whole first.
-/** @typedef {{ method?: string, body?: unknown }} ApiOpts */
+/** @typedef {{ method?: string, body?: unknown, ms?: number }} ApiOpts */
 /** @param {string} path @param {ApiOpts} opts */
-const send = async (path, opts) => {
+const send = async (path, { ms, ...opts }) => {
   const start = performance.now(),
     timed = (/** @type {Response | null} */ res) => /** @type {{ citadelSlow?: { request(method: string | undefined, path: string, start: number, res: Response | null): void } }} */ (globalThis).citadelSlow?.request(opts.method, path, start, res);
-  const signal = opts.method && opts.method !== 'GET' ? undefined : AbortSignal.timeout(GET_MS);
+  const read = !opts.method || opts.method === 'GET';
+  const sending = opts.body ? JSON.stringify(opts.body) : undefined;
+  const signal = AbortSignal.timeout(read ? GET_MS : (ms ?? WRITE_MS) + Math.round((sending?.length ?? 0) / 20));
   try {
     for (;;) {
       const res = await fetch(path, {
         signal,
         ...opts,
         headers: opts.body ? { 'Content-Type': 'application/json' } : {},
-        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        body: sending,
       });
       // A refusal's or a 204's unreadable body reads as {}; a read's must not, or a caller takes {} for its list (#2753).
       // A write's stays {}: it may have been done, and a "try again" could do it twice.
       const body = await res.json().catch(() => {
-        if (signal && res.ok && res.status !== 204) throw new Error("%APP_NAME%'s answer broke off: try again in a moment");
+        if (read && res.ok && res.status !== 204) throw new Error("%APP_NAME%'s answer broke off: try again in a moment");
         return {};
       });
-      signal?.throwIfAborted(); // cut off while its body came
+      signal.throwIfAborted(); // cut off while its body came
       // Every reader thread is waiting for the disk (src/front.ts): ask again until the time is up.
-      if (signal && res.status === 503 && body.retry) {
-        await new Promise((r) => setTimeout(r, 1000));
+      if (read && res.status === 503 && body.retry) {
+        await new Promise((r) => setTimeout(r, jittered(1000)));
         if (!signal.aborted) continue;
       }
       timed(res);
@@ -215,7 +222,9 @@ const send = async (path, opts) => {
     }
   } catch (err) {
     timed(null);
-    throw signal?.aborted ? new Error('%APP_NAME% took too long to answer: try again in a moment') : err;
+    if (!signal.aborted) throw err;
+    if (read) throw new Error('%APP_NAME% took too long to answer: try again in a moment');
+    throw Object.assign(new Error('%APP_NAME% took too long to answer. It may have gone through all the same, so check before you try again'), { timedOut: true });
   }
 };
 

@@ -92,6 +92,9 @@ function approvalOutcome(r) {
   return [`⌛ Expired, not run: ${r.reason}`];
 }
 
+/** How long a card's answer may take before the card opens again to be sent once more: the server settles a card once, and takes words alone once by their sendId. */
+const CARD_MS = 30_000;
+
 /**
  * A tool call that matches one of the project's approval rules, or that the tripwire stopped (then the
  * card also shows its reason), waiting for a person. The turn is paused until someone clicks; a card
@@ -145,7 +148,7 @@ export function approvalCard(ticketId, card) {
         approve.hidden = deny.hidden = always.hidden = true;
         status.textContent = allow ? 'Approved' : 'Denied';
       },
-      send: () => api(`api/tickets/${ticketId}/approve`, { method: 'POST', body: { approvalId: card.id, allow, ...(every ? { always: true } : {}) } }),
+      send: () => api(`api/tickets/${ticketId}/approve`, { method: 'POST', body: { approvalId: card.id, allow, ...(every ? { always: true } : {}) }, ms: CARD_MS }),
       undo: (ex) => {
         if (settled) return;
         // An expired or already-settled card stays shut; anything else can be tried again.
@@ -817,6 +820,7 @@ export function questionCard(ticketId, card, opts = {}) {
     sendBtn.style.scrollMarginBottom = `${(box?.offsetHeight || 0) + 12}px`;
     sendBtn.scrollIntoView({ block: 'nearest' });
   };
+  let words = { said: '', sendId: '' }; // the same words sent again after no answer keep their id (#3084)
   const send = () => {
     if (answered || !ready()) return;
     if (atts.busy || atts.uploading) return void (status.textContent = 'Wait for the attachment to finish');
@@ -827,6 +831,9 @@ export function questionCard(ticketId, card, opts = {}) {
     let unanswer = () => {}; // #1409: the lists drop it at the click
     // A card the server acts on itself, sent words and no pick: the server delivers them as a message and the card stays open.
     const wordsOnly = !!(card.job || card.kitSync || card.startCost) && picks.every((p) => !p.selected.size);
+    const said = JSON.stringify([answers, images.length, files]);
+    if (words.said !== said) words = { said, sendId: crypto.randomUUID() };
+    const { sendId } = words;
     optimistic({
       key: `card:${card.id}`,
       apply: () => {
@@ -836,7 +843,7 @@ export function questionCard(ticketId, card, opts = {}) {
         status.textContent = `Answered by ${me}`;
         toLatestAfter(el);
       },
-      send: () => (confirmed ? Promise.reject(new Error('Someone already answered this card')) : api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) } })),
+      send: () => (confirmed ? Promise.reject(new Error('Someone already answered this card')) : api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id, answers, sendId, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) }, ms: CARD_MS })),
       undo: () => {
         if (confirmed) return;
         unanswer();
@@ -850,6 +857,7 @@ export function questionCard(ticketId, card, opts = {}) {
       (ticket) => {
         adoptTicket(ticketId, ticket);
         if (!wordsOnly || confirmed) return;
+        words = { said: '', sendId: '' };
         unanswer();
         lock(false);
         for (const [i, p] of picks.entries()) {

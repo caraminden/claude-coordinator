@@ -1291,18 +1291,21 @@ function sentLine(text, ticketId) {
 // The closed line keeps whole words only (CSS line-clamp splits one to fit its dots), so the dots are ours, and the
 // line shrinks to its last word so they follow it. The summary is what's watched: the line's width is what changes.
 const cutLines = new ResizeObserver((entries) => {
-  for (const { target } of entries) {
-    const line = /** @type {HTMLElement} */ (target.firstElementChild);
-    line.style.width = '';
-    line.classList.toggle('cut', line.scrollHeight > line.clientHeight + 1);
-    if (!line.classList.contains('cut') || /** @type {HTMLDetailsElement} */ (target.parentElement).open) continue;
-    // The dots take room, so measure with them showing.
+  const lines = entries.map((e) => /** @type {HTMLElement} */ (e.target.firstElementChild));
+  // All the writes, then all the reads: a turn of each per line lays the chat out again for every one (#3084).
+  for (const line of lines) line.style.width = '';
+  const over = lines.map((line) => line.scrollHeight > line.clientHeight + 1);
+  lines.forEach((line, i) => line.classList.toggle('cut', over[i]));
+  // The dots take room, so measure with them showing.
+  const widths = lines.map((line, i) => {
+    if (!over[i] || /** @type {HTMLDetailsElement} */ (line.closest('details')).open) return '';
     const box = line.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(line);
     const ends = [...range.getClientRects()].filter((r) => r.top < box.bottom - 1).map((r) => r.right);
-    line.style.width = `${Math.ceil(Math.max(...ends) - box.left)}px`;
-  }
+    return `${Math.ceil(Math.max(...ends) - box.left)}px`;
+  });
+  lines.forEach((line, i) => (line.style.width = widths[i]));
 });
 
 /** Sent messages in a row go under one line (#2846), by mergePushNotes' idea of a row. */

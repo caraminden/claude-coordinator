@@ -1,6 +1,7 @@
 // Front end: hash-routed views over the JSON API, live via SSE. This entry starts the app;
 // each view lives in its own module (see base.js for what they share, core.js for the shell).
 import { api, forgetKept, reloadQuietly, h, keptChat, view } from './base.js';
+import { slowOpen } from './connection.js';
 import { app, goLive, reloadNow, renderInvite, renderUsage, start, startKept, usage } from './core.js';
 import { renderSidebar } from './sidebar.js';
 import { initDrawers } from './drawers.js';
@@ -46,10 +47,13 @@ new MutationObserver(() => {
   else row.insertBefore(btn, row.querySelector(':scope > h2')?.nextSibling ?? row.firstChild);
 }).observe(/** @type {HTMLElement} */ (app), { childList: true, subtree: true });
 // Keep relative times honest: the usage readout, and the minions list's waits and usage-reset countdowns.
-setInterval(() => {
+const freshTimes = () => {
+  if (document.hidden) return;
   if (usage) renderUsage();
   if (view?.kind === 'project') renderSidebar();
-}, 30_000);
+};
+setInterval(freshTimes, 30_000);
+document.addEventListener('visibilitychange', freshTimes);
 
 const invite = location.hash.match(/^#\/invite\/([\w-]+)$/);
 if (invite) renderInvite(invite[1]);
@@ -63,6 +67,9 @@ function boot() {
   const kept = keptChat(location.hash);
   const live = api('api/me');
   if (!kept) {
+    // Reloads, as the first answer may still come and would start the app twice.
+    const answered = slowOpen(reloadQuietly);
+    live.then(answered, answered);
     return live.then(start).catch((err) => {
       if (err.message === 'Not logged in') return;
       /** @type {HTMLElement} */ (app).replaceChildren(h('p', { class: 'error' }, `Couldn't open Citadel: ${err.message}`), h('button', { type: 'button', onclick: boot }, 'Try again'));

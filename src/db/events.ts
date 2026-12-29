@@ -71,12 +71,12 @@ export const eventQueries = {
     return (this.db.prepare('SELECT event_id FROM turns WHERE ticket_id = ? AND event_id IS NOT NULL AND side IS NULL ORDER BY id DESC LIMIT 1').get(ticketId) as { event_id: number } | undefined)?.event_id ?? 0;
   },
 
-  /** Whether one of a chat's last 50 messages carries `sendId` (send-ids.ts): taken before a restart forgot it (#1862). */
-  tookSend(this: Store, ticketId: number, sendId: string): boolean {
+  /** Whether one of a chat's last `among` messages carries `sendId` (send-ids.ts): taken before a restart forgot it (#1862). */
+  tookSend(this: Store, ticketId: number, sendId: string, among = 50): boolean {
     return !!this.db
-      .prepare(`SELECT 1 FROM (SELECT data FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind = 'user_message' ORDER BY id DESC LIMIT 50)
+      .prepare(`SELECT 1 FROM (SELECT data FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind = 'user_message' ORDER BY id DESC LIMIT ?)
       WHERE json_extract(data, '$.sendId') = ?`)
-      .get(ticketId, sendId);
+      .get(ticketId, among, sendId);
   },
 
   /** A chat's newest plan card, or undefined: a real plan, not a machine's notes (#617), its lending (#1638) or a release key card (#837), which ride the same event kind. */
@@ -99,8 +99,8 @@ export const eventQueries = {
   },
 
   /** A chat's events in [from, before), oldest first; `mine` keeps only what Mine shows from the Overlord (MINE_EVENTS). */
-  eventsBetween(this: Store, ticketId: number, from: number, before: number, mine = false): EventRow[] {
-    return this.db.prepare(`SELECT * FROM events WHERE ticket_id = ? AND id >= ? AND id < ? ${mine ? `AND ${MINE_EVENTS}` : ''} ORDER BY id`).all(ticketId, from, before) as unknown as EventRow[];
+  eventsBetween(this: Store, ticketId: number, from: number, before: number, mine = false, limit = -1): EventRow[] {
+    return this.db.prepare(`SELECT * FROM events WHERE ticket_id = ? AND id >= ? AND id < ? ${mine ? `AND ${MINE_EVENTS}` : ''} ORDER BY id LIMIT ?`).all(ticketId, from, before, limit) as unknown as EventRow[];
   },
 
   /** A chat's newest `limit` events from `from` on and before `before`, newest first; `mine` as in eventsBetween. */
@@ -119,8 +119,9 @@ export const eventQueries = {
     return this.db.prepare('SELECT * FROM events WHERE ticket_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(ticketId, kind) as unknown as EventRow | undefined;
   },
 
-  listEvents(this: Store, ticketId: number, afterId = 0): EventRow[] {
-    return this.db.prepare('SELECT * FROM events WHERE ticket_id = ? AND id > ? ORDER BY id').all(ticketId, afterId) as unknown as EventRow[];
+  /** A chat's events after `afterId`, oldest first: every one, or the first `limit`. */
+  listEvents(this: Store, ticketId: number, afterId = 0, limit = -1): EventRow[] {
+    return this.db.prepare('SELECT * FROM events WHERE ticket_id = ? AND id > ? ORDER BY id LIMIT ?').all(ticketId, afterId, limit) as unknown as EventRow[];
   },
 
   /**

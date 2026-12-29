@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { historyPage, mergedPage } from '../src/history.ts';
+import { eventsAfter, historyPage, mergedAfter, mergedPage } from '../src/history.ts';
 import { applyEvent, createProgress, progressLine } from '../public/progress.js';
 import { bootServer, stopTurns } from './helpers.ts';
 
@@ -559,4 +559,27 @@ test("Mine reads the Overlord's chat only as far back as the page starts, and sh
       .map((e) => e.id),
     [old, seen],
   );
+});
+
+test('a catch-up comes in pieces with long results cut, one chat or several, none missing or twice (#3084)', () => {
+  const { store, t } = setup('pieces');
+  const other = store.createTicket({ project_id: t.project_id, title: 'y', permission_mode: 'default', created_by: 'Cara' });
+  for (let i = 0; i < 3; i++) for (const id of [t.id, other.id]) turn(store, id, 2, [{ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'big', content: 'x'.repeat(50_000) }] } }]);
+  const parts = [{ id: t.id }, { id: other.id }];
+  const all = mergedAfter(store, parts, 0);
+  for (const [read, whole] of [
+    [(after: number) => eventsAfter(store, t.id, after, 7), eventsAfter(store, t.id)],
+    [(after: number) => mergedAfter(store, parts, after, 7), all],
+  ] as const) {
+    const got: typeof all = [];
+    for (let piece = read(0); piece.length; piece = read(piece.at(-1)!.id)) {
+      assert.ok(piece.length <= 7);
+      got.push(...piece);
+    }
+    assert.deepEqual(
+      got.map((e) => e.id),
+      whole.map((e) => e.id),
+    );
+    assert.ok(got.every((e) => e.data.length < 5000) && whole.some((e) => e.data.length > 50_000), 'cut only when asked for in pieces');
+  }
 });

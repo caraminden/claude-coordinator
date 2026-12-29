@@ -109,8 +109,8 @@ const sentTo = (r) => /** @type {{ label: string }} */ (r.to).label;
 /** A failure worth sending again: the network, or Caddy's answer while Citadel restarts. */
 /** @param {unknown} err */
 const transient = (err) => {
-  const e = /** @type {{ retry?: unknown, status?: number } | null | undefined} */ (err); // an Error with the api's extras, or whatever was thrown
-  return e?.retry === true || err instanceof TypeError || [502, 503, 504].includes(/** @type {number} */ (e?.status));
+  const e = /** @type {{ retry?: unknown, timedOut?: boolean, status?: number } | null | undefined} */ (err); // an Error with the api's extras, or whatever was thrown
+  return e?.retry === true || e?.timedOut === true || err instanceof TypeError || [502, 503, 504].includes(/** @type {number} */ (e?.status));
 };
 
 /** @param {BridgeWindowed} f */

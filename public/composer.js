@@ -129,6 +129,9 @@ function arrived(chatId) {
 /** @param {unknown} err */
 const noConnection = (err) => err instanceof TypeError || [502, 503, 504].includes(/** @type {{ status?: number } | null} */ (err)?.status ?? 0);
 
+/** A message with no answer in this long shows as not sent; one stuck holds the chat's later ones too. */
+const SEND_MS = 20_000;
+
 /** Until the device says it's back online, or `ms` pass (it can't always tell). */
 /** @param {number} ms */
 const backOnline = (ms) =>
@@ -554,6 +557,7 @@ export function composer(chatId, ticket) {
     /** @type {PendingMessage} */
     const entry = { el, urls, text, sendId: crypto.randomUUID(), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new' };
     const body = { text, images, ...(files.length ? { files } : {}), ...(queue ? { after: true } : {}), ...(unpark ? { unpark: true } : {}), sendId: entry.sendId };
+    let tries = 0;
     setSending(sending + 1); // until it's in or taken back: a reload now would lose it
     entry.retry = () =>
       optimistic({
@@ -583,7 +587,7 @@ export function composer(chatId, ticket) {
             // With no connection it waits, in its place in the chat's queue, and tries again with the same sendId.
             for (let wait = 2000; ; wait = Math.min(wait * 2, 15_000)) {
               try {
-                const ticket = await api(`api/tickets/${chatId}/messages`, { method: 'POST', body });
+                const ticket = await api(`api/tickets/${chatId}/messages`, { method: 'POST', body: tries++ ? { ...body, again: true } : body, ms: SEND_MS });
                 if (entry.state === 'sending') {
                   entry.state = 'sent';
                   setSending(sending - 1);
@@ -596,6 +600,8 @@ export function composer(chatId, ticket) {
                 }
                 return ticket;
               } catch (err) {
+                // Hung (#3084): not sent, with its Retry. The server takes a sendId once, so sending again is safe even if this one went.
+                if (/** @type {{ timedOut?: boolean }} */ (err)?.timedOut) throw new Error("no answer from %APP_NAME%. Sending it again won't post it twice");
                 if (!noConnection(err) || entry.state !== 'sending') throw err;
               }
               notSent(chatId, entry, true);

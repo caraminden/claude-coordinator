@@ -3,7 +3,7 @@
 import { api, chatInSight, me, openView, view } from './base.js';
 import { showFrame } from './frames.js';
 import { reportPresence } from './presence.js';
-import { renderSidebar, scheduleSidebar } from './sidebar.js';
+import { scheduleSidebar } from './sidebar.js';
 
 /** @param {number | null | undefined} id */
 const listed = (id) => (view?.kind === 'project' ? (view.tickets?.get(/** @type {number} */ (id)) ?? (view.coordinator?.id === id ? view.coordinator : null)) : null);
@@ -43,7 +43,7 @@ export function markSeen(ticketId) {
   const t = listed(ticketId);
   if (t && openView().seen && (openView().seen[ticketId] ?? 0) < t.updated_at) {
     openView().seen[ticketId] = t.updated_at;
-    renderSidebar();
+    scheduleSidebar();
   }
   if (seenTimers.has(ticketId)) return;
   const send = async () => {

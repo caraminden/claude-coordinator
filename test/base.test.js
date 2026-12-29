@@ -412,7 +412,7 @@ test('a page read the server had no reader for is asked again until it answers; 
   const got = api('api/busy');
   for (let i = 0; i < 2; i++) {
     for (let j = 0; j < 10; j++) await null;
-    t.mock.timers.tick(1000);
+    t.mock.timers.tick(1500); // the wait is 1 s, half more at most (jittered)
   }
   assert.deepEqual(await got, { n: 3 });
   asked = 0;
@@ -437,8 +437,19 @@ test('a page read that is never answered fails once its time is up, whether or n
   got = assert.rejects(api('api/busy'), { status: 503, message: 'waiting for its disk' });
   for (let j = 0; j < 10; j++) await null;
   late.abort();
-  t.mock.timers.tick(1000);
+  t.mock.timers.tick(1500);
   await got;
+});
+
+test('a write never answered fails once its time is up, saying it may have gone through, and a page sends its own again (#3084)', async (t) => {
+  /** @type {number[]} */
+  const waits = [];
+  const late = faked(t, (_path, { signal }) => new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))));
+  AbortSignal.timeout = (ms) => (waits.push(ms), late.signal);
+  const hung = [api('api/x', { method: 'POST' }), api('api/x', { method: 'POST', ms: 20_000 }), api('api/x', { method: 'POST', ms: 20_000, body: 'x'.repeat(200_000) })];
+  late.abort();
+  for (const h of hung) await assert.rejects(h, { timedOut: true, message: /may have gone through/ });
+  assert.deepEqual(waits, [120_000, 20_000, 30_000], 'a big body gets longer');
 });
 
 test("a read whose answer can't be read fails, rather than answering {} for a list the page then calls .find on (#2753)", async (t) => {

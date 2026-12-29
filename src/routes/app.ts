@@ -23,6 +23,8 @@ import { handoverState } from '../handover.ts';
 import { thrown } from '../thrown.ts';
 
 const MAX_CLIENTS = 100;
+/** How often an open stream speaks when there is no news. */
+const PING_MS = 15_000;
 
 /** A page's slow-moment report (POST /api/slow-moments, public/slow-moments.js): rows a person's flood can't grow past this many per window. */
 const SLOW_RATE = 60,
@@ -224,11 +226,13 @@ export const appRoutes: Route[] = [
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
       // stream: this tab's id, which its presence heartbeats name (#695).
       const stream = randomUUID();
-      res.write(`data: ${JSON.stringify({ type: 'hello', version: app.assetVersion, usage: app.runner.usageOf(session.uid), codex: app.runner.codexView(session.uid), gemini: app.runner.planUsage.geminiView(session.uid), stream })}\n\n`);
+      // ping: how often it speaks, so a tab can tell a dead stream (public/core.js). retry: how long a tab waits before it asks
+      // again, not the same for each, as a restart drops them all at once (#3084).
+      res.write(`retry: ${1000 + Math.floor(Math.random() * 4000)}\ndata: ${JSON.stringify({ type: 'hello', ping: PING_MS, version: app.assetVersion, usage: app.runner.usageOf(session.uid), codex: app.runner.codexView(session.uid), gemini: app.runner.planUsage.geminiView(session.uid), stream })}\n\n`);
       for (const msg of app.presence.snapshot()) if (mayReceive(app.store, session, msg.projectId)) res.write(`data: ${JSON.stringify(msg)}\n\n`);
       app.clients.set(res, session);
       app.presence.open(stream, session.name);
-      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      const ping = setInterval(() => res.write('data: {"type":"ping"}\n\n'), PING_MS);
       req.on('close', () => {
         clearInterval(ping);
         app.clients.delete(res);

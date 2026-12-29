@@ -1,9 +1,10 @@
 // What a dropped live stream missed (it has no replay): the scheme's lists and the open chat's messages are fetched,
 // live messages wait behind that fetch, and one that fails is tried again until it works (#1854).
-import { api, h, me, view } from './base.js';
+import { api, h, jittered, me, view } from './base.js';
 import { inMerged } from './mine.js';
 import { freshest, mergeOpen } from './closedlist.js';
-import { eventsUrl, keptOpen, reconnecting, route, stopSeen } from './core.js';
+import { eventsUrl, keptOpen, route, stopSeen } from './core.js';
+import { reconnecting } from './connection.js';
 import { setArtifacts } from './artifacts.js';
 import { onMachinesUpdate } from './settings-machines.js';
 import { refreshFrames } from './bridge-host.js';
@@ -59,7 +60,7 @@ function failed(seq) {
       if (view?.kind === 'project') resync();
       else stopCatchingUp(); // another page meanwhile, loaded afresh
     },
-    Math.min(30_000, 1000 * 2 ** tries++),
+    jittered(Math.min(30_000, 1000 * 2 ** tries++)),
   );
 }
 
@@ -82,6 +83,38 @@ export async function resync() {
   if (view === v) good = Math.max(good, seq);
   if (good >= bad) stopCatchingUp();
   else failed(bad);
+}
+
+// A restart brings every tab back at once, so each takes its turn (#3084): a tab you see within a second, a hidden one within
+// a minute, or as soon as you look at it.
+/** @type {Promise<void>} */ let turn = Promise.resolve();
+/** @type {(() => void) | null} */ let goNow = null; // ends the wait for this tab's turn
+/** Run `fn` once this tab's turn has come (at once when it isn't waiting for one). @template T @param {() => T | Promise<T>} fn */
+export const inTurn = (fn) => turn.then(fn);
+/** End the wait, if there is one; whether there was. */
+export function takeTurnNow() {
+  const waited = !!goNow;
+  goNow?.();
+  return waited;
+}
+
+/** Resync in this tab's turn; the open chat's live messages wait behind it, or the first would move the cursor past the gap. */
+export async function resyncInTurn() {
+  const hold = view?.kind === 'project' && view.id ? holdEvents(view) : null;
+  const first = !goNow; // a second drop while waiting shares the one resync, still to come
+  if (first)
+    turn = new Promise((ok) => {
+      const timer = setTimeout(() => goNow?.(), Math.random() * (document.hidden ? 60_000 : 1000));
+      goNow = () => {
+        clearTimeout(timer);
+        goNow = null;
+        ok();
+      };
+    });
+  await turn;
+  const done = first && resync(); // its catch-up holds the live messages itself from here, and lets go before the lists are in
+  if (hold) letGo(hold);
+  await done;
 }
 
 /** @param {View} v */
@@ -151,6 +184,17 @@ export function holdEvent(event) {
 /** The open chat lacks messages a failed catch-up was to bring. */
 export const chatHoled = () => held?.view === view && holed(held);
 
+/** What came after event `after`, in pieces: a tab away for days must not take it all in one lump (#3084). @param {number | string} src @param {number} after @returns {AsyncGenerator<ChatEvent[], void>} */
+export async function* eventsSince(src, after) {
+  for (;;) {
+    /** @type {ChatEvent[]} */ const got = await api(eventsUrl(src, `after=${after}&limit=${CATCH_UP_EVENTS}`));
+    yield got;
+    if (got.length < CATCH_UP_EVENTS) return;
+    after = got[got.length - 1].id;
+  }
+}
+const CATCH_UP_EVENTS = 500;
+
 /** Draw what the open chat's history is missing since its newest event; how many were added. Tried again if it fails. */
 export async function catchUpEvents() {
   const v = view;
@@ -159,15 +203,16 @@ export async function catchUpEvents() {
   // Live events wait until this has what came before them, or the first would move the cursor past the rest (see resync).
   const hold = holdEvents(v);
   try {
-    const events = await api(eventsUrl(/** @type {{ src: string } | null} */ (v.merged)?.src ?? v.id, `after=${v.lastEventId}`));
-    hold.good = Math.max(hold.good, seq);
-    if (view !== v) return 0; // another view (or chat) opened meanwhile: these aren't its events
     let added = 0;
-    for (const ev of events)
-      if (ev.id > view.lastEventId) {
-        appendEvent(ev);
-        added++;
-      }
+    for await (const events of eventsSince(/** @type {{ src: string } | null} */ (v.merged)?.src ?? v.id, v.lastEventId)) {
+      if (view !== v) break; // another view (or chat) opened meanwhile: these aren't its events
+      for (const ev of events)
+        if (ev.id > view.lastEventId) {
+          appendEvent(ev);
+          added++;
+        }
+    }
+    hold.good = Math.max(hold.good, seq);
     return added;
   } catch (err) {
     hold.bad = Math.max(hold.bad, seq);

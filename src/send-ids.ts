@@ -1,7 +1,7 @@
 // A person's message box tags each message with a sendId, the same on every retry of it (#392). A retry of
 // one the server already took (its reply lost on the way back) is answered without sending it twice.
-// shortcut: kept in memory for ten minutes, so a restart between a send and its retry, or a retry more than
-// ten minutes after a lost reply, sends it again; persist it if that bites.
+// Kept in memory for ten minutes; past that, or after a restart, a retry (`again`) looks for it in the chat itself
+// (tookSend, routes/tickets.ts, #3084).
 
 const SEND_ID_MS = 10 * 60_000;
 const seen = new Map<string, { at: number; done: Promise<void> }>(); // `${ticket}:${sendId}`, oldest first

@@ -26,6 +26,8 @@ const STUB = pageStub(`
   window.push = { subscribed: true, muted: [1, 3], everything: [2], onlyPinned: true };
   window.failing = null;
   window.failed = 0;
+  window.asks = []; // each history read's query
+  window.stuck = false; // a history read is never answered
   window.gate = null; // a promise the scheme's answer waits for, once it is made up
   window.live = (msg) => streams.at(-1).onmessage({ data: JSON.stringify(msg) });
   async function route(path, url, init) {
@@ -50,7 +52,9 @@ const STUB = pageStub(`
     if (path === 'api/tickets/100') return reply(200, { ticket: coordinator });
     const one = path.match(/^api\\/tickets\\/(\\d+)(\\/events)?$/);
     if (one?.[2]) {
-      const mine = log.filter((e) => e.ticket_id === Number(one[1]) && e.id > Number(url.searchParams.get('after') ?? 0));
+      asks.push(url.search);
+      const mine = log.filter((e) => e.ticket_id === Number(one[1]) && e.id > Number(url.searchParams.get('after') ?? 0)).slice(0, Number(url.searchParams.get('limit') ?? 1e9));
+      if (stuck) await new Promise(() => {});
       return reply(200, url.search.includes('after=') ? mine : { events: mine, tasks: [], more: false });
     }
     if (one) return reply(200, { ticket: rows.find((t) => t.id === Number(one[1])) });
@@ -234,4 +238,74 @@ test('a sign-out that fails says so and leaves you as you were, notifications on
   await page.eval(`failing = null, document.querySelector('.cui-toast-action').click()`);
   await waitFor(page, 'the login', `!!document.getElementById('login-form')`);
   assert.equal(await page.eval(push), null);
+});
+
+// ---------- a connection that dies without a word (#3084) ----------
+
+/** The page's clock jumps `ms`, as after a sleep: its timers are left alone. */
+const skipTime = (ms: number) => `(() => { const real = Date.now; Date.now = () => real() + ${ms}; })()`;
+const HELLO = `live({ type: 'hello', version: 'v1', ping: 15000 })`;
+const setHidden = (hidden: boolean) => `(() => {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${hidden ? 'hidden' : 'visible'}' });
+  document.dispatchEvent(new Event('visibilitychange'));
+})()`;
+
+test('a stream that goes quiet is dropped and asked again, and what it missed is fetched; one that pings is left alone', { skip }, async () => {
+  const page = await openChat();
+  await page.eval(`${HELLO}, ${skipTime(20_000)}`);
+  await page.eval(`live({ type: 'ping' }), log.push(said(2, 101, 'missed'))`);
+  await page.eval(skipTime(20_000)); // 40 s since the hello, past its limit of 39; 20 since the ping
+  // timing-ok: one tick of the page's 5 s check has to pass
+  assert.equal(await page.eval(`new Promise((r) => setTimeout(() => r(streams.length), 5500))`), 1, 'its pings keep it');
+  await page.eval(skipTime(20_000));
+  await waitFor(page, 'a second stream and the missed message', `streams.length === 2 && streams[0].readyState === 2 && ${texts} === 'first,missed'`);
+});
+
+test('a network that comes back means a new stream', { skip }, async () => {
+  const page = await openChat();
+  await page.eval(`dispatchEvent(new Event('online'))`);
+  await waitFor(page, 'a second stream', `streams.length === 2 && streams[0].readyState === 2 && streams[1].readyState === 1`);
+});
+
+test('a hidden tab waits its turn to catch up, live messages wait with it, and looking at it ends the wait', { skip }, async () => {
+  const page = await openChat();
+  await page.eval(`Math.random = () => 0.5, ${setHidden(true)}, asks.length = 0`);
+  await page.eval(`dropStream(), log.push(said(2, 101, 'missed')), reopenStream(), log.push(said(3, 101, 'live')), live({ type: 'event', event: log.at(-1) })`);
+  // timing-ok: past the second a tab in sight takes
+  assert.deepEqual(await page.eval(`new Promise((r) => setTimeout(() => r([asks.filter((q) => q).length, ${texts}]), 1500))`), [0, 'first'], 'asks for nothing yet');
+  await page.eval(setHidden(false));
+  await waitFor(page, 'the chat whole', `${texts} === 'first,missed,live'`);
+});
+
+test('a hidden tab loads a new front end at its own moment, not at the ship', { skip }, async () => {
+  const page = await openChat();
+  await page.eval(`${HELLO}, window.old = true, Math.random = () => 0.5, ${setHidden(true)}, live({ type: 'hello', version: 'v2' })`);
+  // timing-ok: one tick of the page's 2 s check has to pass
+  assert.equal(await page.eval(`new Promise((r) => setTimeout(() => r(window.old), 2500))`), true, 'not within the first seconds');
+  await page.eval(skipTime(5 * 60_000));
+  await waitFor(page, 'the reload', `!window.old && window.ready`);
+});
+
+test('a day away comes in pieces, none missing', { skip }, async () => {
+  const page = await openChat();
+  await page.eval(`asks.length = 0, log.push(...Array.from({ length: 1100 }, (_, i) => said(i + 2, 101, 'missed'))), dropStream(), reopenStream()`);
+  await waitFor(page, 'every message', `document.querySelectorAll('#log .msg.user').length === 1101`);
+  assert.deepEqual(await page.eval(`asks.filter((q) => q)`), ['?after=1&limit=500', '?after=501&limit=500', '?after=1001&limit=500']);
+});
+
+test('a chat slow to open says so; Try again opens it, and Go back leaves it', { skip }, async () => {
+  const page = await openChat();
+  const note = `document.querySelector('.slow-open')`;
+  const press = (label: string) => page.eval(`[...${note}.querySelectorAll('button')].find((b) => b.textContent === '${label}').click()`);
+  await page.eval(`stuck = true, log.push(said(9, 102, 'other')), location.hash = '#/p/1/t/2'`);
+  await waitFor(page, 'the notice', `${note}?.textContent.includes('slow to answer')`);
+  await page.eval(`stuck = false`);
+  await press('Try again');
+  await waitFor(page, 'the chat, and no notice', `${texts} === 'other' && !${note} && !document.body.classList.contains('navigating')`);
+  await page.eval(`stuck = true, rows.push({ ...rows[0], id: 103, number: 3, title: 'Third' }), live({ type: 'ticket', ticket: rows.at(-1) }), location.hash = '#/p/1/t/3'`);
+  await waitFor(page, 'the notice again', `!!${note}`);
+  await page.eval(`stuck = false`);
+  await press('Go back');
+  await waitFor(page, 'the chat it left', `location.hash === '#/p/1/t/2' && ${texts} === 'other' && !${note}`);
 });

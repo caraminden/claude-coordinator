@@ -7,7 +7,7 @@
 /** @import { TimeExplainLine, TimeKind, TimeLog, TimeRow, TimeSeg } from './types/time-log.js' */
 /** @typedef {{ log: TimeLog | null, at: number, sig: string, busy: boolean, failed: string, explaining: boolean, explainFailed: string }} Entry */
 /** @typedef {{ id: number, ui: ProgressUi, top: HTMLElement, list: HTMLElement, el: HTMLElement, drawn: string }} Panel */
-import { api, h, heldWhilePressed, jumpHref, pacificClock, pacificClockBare, pacificDate, pacificIso, pacificStamp, openView, view } from './base.js';
+import { api, h, heldWhilePressed, jumpHref, pacificClock, pacificClockBare, pacificDate, pacificIso, pacificStamp, openView, view, whenShown } from './base.js';
 import { firstSentence, shortDuration } from './chattext.js';
 import { grow, rowKey, tiles } from './time-log.js';
 import { heldStep } from './progress.js';
@@ -78,12 +78,18 @@ export function timeLogPanel() {
     panel = { id, ui: openView().ui, top, list, el: h('div', { class: 'time-log' }, top, list), drawn: '' };
   }
   tips ??= mountTips(document.body, { selector: '.tl-tile[data-tip], .tl-guess[data-tip], .tl-by[data-tip]' });
-  clearInterval(clock);
-  clock = setInterval(() => {
-    if (!shownPanel().el.isConnected) return clearInterval(clock);
+  clearTimeout(clock);
+  const next = () => {
+    const mine = setTimeout(() => whenShown(() => mine === clock && tick()), FRESH_MS);
+    clock = mine;
+  };
+  const tick = () => {
+    if (!shownPanel().el.isConnected) return;
     readLog();
     draw();
-  }, FRESH_MS);
+    next();
+  };
+  next();
   return shownPanel().el;
 }
 

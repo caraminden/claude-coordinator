@@ -798,7 +798,7 @@ export const projectRoutes: Route[] = [
       // Someone who hasn't written yet has no Taskmaster of their own, so theirs is the Overlord: Mine filters it too.
       const parts = !own ? [] : [{ id: own.id, mine: !everyone && own.coordinator_of == null && list.length > 1 }, ...list.filter((t) => t.id !== own.id && (everyone || t.coordinator_of == null)).map((t) => ({ id: t.id, mine: !everyone }))];
       const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
-      if (url.searchParams.has('after')) return json(res, 200, mergedAfter(store, parts, num('after') ?? 0));
+      if (url.searchParams.has('after')) return json(res, 200, mergedAfter(store, parts, num('after') ?? 0, num('limit')));
       return json(res, 200, mergedPage(store, parts, { before: num('before'), limit: num('limit'), from: num('from') }));
     },
   },

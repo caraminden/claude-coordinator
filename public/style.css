@@ -227,8 +227,11 @@ h2 { font-size: 1.15rem; margin: 0; }
   font-size: 0.9em;
   text-align: center;
 }
-/* core.js's "Reconnecting…" while the live stream is down: floats over the page, so nothing moves. */
+/* connection.js's "Reconnecting…" while the live stream is down: floats over the page, so nothing moves. */
 .reconnecting { position: fixed; top: calc(0.5rem + var(--top-inset)); left: 50%; transform: translateX(-50%); z-index: 50; box-shadow: 0 4px 12px rgb(0 0 0 / 0.12); }
+/* Under the Reconnecting… chip, which can show with it. */
+.slow-open { position: fixed; top: calc(3.5rem + var(--top-inset)); left: 50%; transform: translateX(-50%); z-index: 50; width: max-content; max-width: calc(100vw - 1.5rem); box-shadow: 0 4px 12px rgb(0 0 0 / 0.12); }
+.slow-open > p { margin: 0 0 0.5rem; }
 .reconnecting .cui-spin { border-color: color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; }
 /* wco-hint.js's one-time note under the title bar's ⌃ (#890): floats, so nothing moves. */
 .wco-hint { position: fixed; top: 0.5rem; right: 0.75rem; z-index: 50; display: flex; align-items: center; gap: 0.5rem; max-width: calc(100vw - 1.5rem); box-shadow: 0 4px 12px rgb(0 0 0 / 0.12); }
@@ -345,7 +348,7 @@ h2 { font-size: 1.15rem; margin: 0; }
 /* While another view loads, dim the one on screen (after a beat, so quick switches don't flicker). The dim keys on #app's own
    class, child combinators only: a class on body (cursor, the dim, the spinner) restyled the whole page on each toggle, 19 to 25 ms (#1540). */
 #app.nav-dim { cursor: progress; }
-#app.nav-dim > .split > :last-child, #app.nav-dim > :not(.split) { opacity: 0.55; transition: opacity 0.15s 0.12s; }
+#app.nav-dim > .split > :last-child, #app.nav-dim > :not(.split, .slow-open) { opacity: 0.55; transition: opacity 0.15s 0.12s; }
 /* A load that takes a moment (a scheme switch is about 3 s on a busy box) shows a spinner, not just the dim. */
 #app.nav-dim::after { content: ''; pointer-events: none; position: fixed; z-index: 60; top: calc(40vh - 14px); left: calc(50% - 14px); width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 25%, var(--bg)); border-top-color: var(--accent); background: var(--bg); box-shadow: 0 0 0 4px var(--bg); animation: nav-busy-in 0s 0.3s both, scheme-spin 0.8s linear infinite; }
 @keyframes nav-busy-in { from { visibility: hidden; } }

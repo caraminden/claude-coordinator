@@ -18,7 +18,7 @@ const STUB = pageStub(`
   let reads = 0;
   window.answer = null;
   function route(path) {
-    if (path === 'api/tickets/7/time-log') return reads++ ? new Promise(() => {}) : reply(200, log([]));
+    if (path === 'api/tickets/7/time-log') return (window.reads = ++reads) > 1 ? new Promise(() => {}) : reply(200, log([]));
     if (path === 'api/tickets/7/time-log/explain')
       return new Promise((done) => (window.answer = () => {
         const res = reply(200, log([{ by: 'Josh', at: now, cost: null, parts: 1 }]));
@@ -67,4 +67,25 @@ test('Explain keeps its reply when no view is open by the time it answers', { sk
   const text = await page.eval<string>(`document.querySelector('.time-log').textContent`);
   assert.doesNotMatch(text, /Explain didn't work|no view is open/);
   assert.match(text, /Haiku's reading · Josh/);
+});
+
+test('a hidden tab stops reading the log, and reads it once shown again (#3084)', { skip }, async () => {
+  const page = await browser.page(`${app.base}blank`, { width: 1280, height: 800 });
+  await page.eval(`(async () => {
+    const real = window.setTimeout, now = Date.now;
+    window.ticks = 0;
+    window.setTimeout = (fn, ms, ...a) => (ms === 10_000 ? real(() => (ticks++, fn()), 50) : real(fn, ms, ...a));
+    window.hide = (on) => (Object.defineProperty(document, 'hidden', { configurable: true, get: () => on }), document.dispatchEvent(new Event('visibilitychange')));
+    const { setView } = await import('/base.js');
+    const { timeLogPanel, drawTimeLog } = await import('/time-log-ui.js');
+    setView({ ticket: { id: 7, status: 'running' }, progress: { tasks: [] }, ui: {} });
+    hide(true);
+    document.body.append(timeLogPanel());
+    drawTimeLog();
+    Date.now = () => now() + 60_000; // the log held is old by now
+  })()`);
+  await waitFor(page, 'the refresh to come round', 'ticks === 1 && reads === 1');
+  assert.equal(await page.eval(`new Promise((r) => requestAnimationFrame(() => r(reads)))`), 1);
+  await page.eval('hide(false)');
+  await waitFor(page, 'the log to be read again', 'reads === 2');
 });

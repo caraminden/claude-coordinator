@@ -2,11 +2,12 @@
 // module shares without needing the shell (state, api, h, helpers) is base.js.
 import { accountLine, combineWindows } from './claudeusage.js';
 import { markCeiling } from './ai-use.js';
-import { shouldReload } from './update-when.js';
+import { reloadMoment, shouldReload } from './update-when.js';
+import { endSlowOpen, quietFor, reconnecting, slowOpen } from './connection.js';
 import { inMerged } from './mine.js';
-import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
+import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
 import { noteTicketChange } from './closedlist.js';
-import { catchingUp, chatHoled, holdEvent, resync, showCatchingUp, stopCatchingUp } from './resync.js';
+import { chatHoled, eventsSince, holdEvent, inTurn, resync, resyncInTurn, showCatchingUp, stopCatchingUp, takeTurnNow } from './resync.js';
 import { cutEvent } from './eventcut.js';
 import { plainKinds } from './settings-pages.js';
 import { DESKTOP_PUSH, onAppInstructionsUpdate, onProjectUpdate, pushBackOn, pushOff } from './settings.js';
@@ -331,36 +332,23 @@ const STREAM_OPEN_MS = Number(Reflect.get(globalThis, 'citadelStreamOpenMs')) ||
 /** @param {EventSource} es */ function awaitOpen(es) {
   clearTimeout(openTimer);
   openTimer = setTimeout(() => {
-    if (stream !== es || es.readyState !== EventSource.CONNECTING) return;
-    es.close();
-    stream = null;
-    connectStream(true);
+    if (stream === es && es.readyState === EventSource.CONNECTING) redial();
   }, STREAM_OPEN_MS);
 }
 
-// While the live stream is down (a restart, mostly) the page stays as it is, clicks wait for the next server,
-// and after a moment this chip says why, until the stream is back (#493).
-/** @type {HTMLElement | null} */ let reconnectChip = null;
-/** @type {number | undefined} */ let reconnectTimer;
-// A deploy's warm handover (#1170) says so as it ends the stream: the next server is up, so no chip for a while.
-let quietUntil = 0;
-/** @param {boolean} on */ export function reconnecting(on) {
-  if (on && (reconnectChip || reconnectTimer || catchingUp())) return;
-  clearTimeout(reconnectTimer);
-  reconnectTimer = undefined;
-  if (on) {
-    reconnectTimer = setTimeout(
-      () => {
-        reconnectChip = h('div', { class: 'cui-chip reconnecting', 'data-tone': 'warn', role: 'status' }, h('span', { class: 'cui-spin', 'aria-hidden': 'true' }), 'Reconnecting…');
-        document.body.append(reconnectChip);
-      },
-      Math.max(1500, quietUntil - Date.now()),
-    );
-  } else {
-    reconnectChip?.remove();
-    reconnectChip = null;
-  }
+// A stream can die with no error (sleep, a new network) and read OPEN for good (#3084): one silent for over two of the
+// server's pings is asked again, after 30 to 45 s, not the same for every tab, as a stalled server silences them all.
+let quietMs = 0;
+const gone = () => !!quietMs && stream?.readyState === EventSource.OPEN && Date.now() - heardAt > quietMs;
+function redial() {
+  if (!me || keptOpen) return;
+  stream?.close();
+  stream = null;
+  reconnecting(true);
+  connectStream(true);
 }
+setInterval(() => gone() && redial(), 5000);
+addEventListener('online', redial); // whatever stream there was belongs to the old network
 
 export let keptOpen = false; // the kept chat's answers are on screen: no stream (its events would skip the gap), nothing kept anew
 
@@ -435,22 +423,26 @@ function connectStream(catchUp = false) {
   es.onopen = () => {
     clearTimeout(openTimer);
     streamRetry = 0;
+    heardAt = Date.now();
     reconnecting(false);
     // Anything broadcast while we were disconnected was missed; fetch it.
     if (catchUp) {
-      resync();
-      deploysMissed();
+      resyncInTurn();
+      inTurn(deploysMissed);
     }
     catchUp = true;
   };
   es.onmessage = (e) => {
     heardAt = Date.now();
-    newsArrived();
     const msg = JSON.parse(e.data);
-    if (msg.type === 'handover') quietUntil = Date.now() + 15_000;
+    if (msg.type === 'ping') return;
+    newsArrived();
+    if (msg.type === 'handover') quietFor(15_000);
     if (msg.type === 'hello') {
+      if (msg.ping) quietMs = msg.ping * (2 + Math.random() * 0.6);
       // The server restarted with a different front end; load it instead of running stale code.
       if (assetVersion && msg.version !== assetVersion) {
+        if (!reloadPending) reloadAt = reloadMoment();
         reloadPending = msg.version;
         reloadWhenIdle();
       } else if (msg.version) {
@@ -461,7 +453,7 @@ function connectStream(catchUp = false) {
       assetVersion ??= msg.version;
       // Each connect's own hello (it carries usage; a deploy's broadcast one doesn't), so a reconnect catches up (#626).
       if ('usage' in msg)
-        loadReleases().then((rows) => {
+        inTurn(loadReleases).then((rows) => {
           schedulePaintRefs();
           if (rows && view?.kind === 'project') scheduleSidebar();
         });
@@ -535,7 +527,7 @@ function connectStream(catchUp = false) {
     if (es.readyState !== EventSource.CLOSED) return awaitOpen(es);
     es.close();
     if (stream === es) stream = null;
-    streamTimer = setTimeout(() => connectStream(true), Math.min(30_000, 1000 * 2 ** streamRetry++));
+    streamTimer = setTimeout(() => connectStream(true), jittered(Math.min(30_000, 1000 * 2 ** streamRetry++)));
   };
 }
 
@@ -543,6 +535,7 @@ function connectStream(catchUp = false) {
 
 // A new front end loads out of sight, and never while something is half-written or being typed.
 let reloadPending = false; // or the version the server now runs
+let reloadAt = 0;
 let lastInputAt = 0;
 export let sending = 0;
 /** @param {number} n */ export function setSending(n) {
@@ -626,17 +619,17 @@ async function freshShell(to) {
 }
 
 /**
- * A new front end loads out of sight (Josh, 2026-11-20, "Reload out of sight"): while the tab is hidden, or on the next
+ * A new front end loads out of sight (Josh, 2026-11-20, "Reload out of sight"): while the tab is hidden (reloadMoment), or on the next
  * in-app navigation (route()). A tab you are looking at never refreshes on its own, so a visible one left untouched
  * catches up the next time it is hidden. Unsent work still holds it back. ↻ reloads at once.
  */
 export function reloadWhenIdle() {
-  if (shouldReload({ pending: !!reloadPending, hidden: document.hidden, navigating: false, unsent: !!(reloadPending && unsentWork()) })) reloadNow();
+  if (shouldReload({ pending: !!reloadPending, hidden: document.hidden, due: Date.now() >= reloadAt, navigating: false, unsent: !!(reloadPending && unsentWork()) })) reloadNow();
 }
 
 /** The next navigation opens its target with a full load, so it comes up on the new version. */
 function reloadOnNavigate() {
-  if (!shouldReload({ pending: !!reloadPending, hidden: document.hidden, navigating: true, unsent: !!(reloadPending && unsentWork()) })) return false;
+  if (!shouldReload({ pending: !!reloadPending, hidden: document.hidden, due: true, navigating: true, unsent: !!(reloadPending && unsentWork()) })) return false;
   // The click answers at once: the page dims as it does for any navigation, and the target opens after the reload.
   document.body.classList.add('navigating');
   reloadNow().then(() => {
@@ -861,8 +854,10 @@ document.addEventListener('freeze', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') return void ((hiddenAt = Date.now()), (frozen = false));
   if (!me) return;
+  const waited = takeTurnNow(); // a catch-up waiting its turn goes now
   if (!stream) connectStream(true);
-  else if (missedNews(hiddenAt, heardAt, Date.now(), frozen)) {
+  else if (gone()) redial();
+  else if (!waited && missedNews(hiddenAt, heardAt, Date.now(), frozen)) {
     deploysMissed();
     if (view?.kind === 'project') resync();
     else refreshFrames(), countsIfOwed();
@@ -897,10 +892,11 @@ export const eventsUrl = (/** @type {number | string} */ src, query = '') => (ty
   const cached = eventCache.get(ticketId);
   const page = cached ?? (await api(eventsUrl(ticketId)));
   if (cached) {
-    const fresh = await api(eventsUrl(ticketId, `after=${page.events.at(-1)?.id ?? 0}`));
-    // Another load, or live events, may have added some of these while this one was on its way.
-    const last = page.events.at(-1)?.id ?? 0;
-    page.events = page.events.concat(fresh.filter((/** @type {ChatEvent} */ e) => e.id > last));
+    for await (const fresh of eventsSince(ticketId, page.events.at(-1)?.id ?? 0)) {
+      // Another load, or live events, may have added some of these while this one was on its way.
+      const last = page.events.at(-1)?.id ?? 0;
+      page.events = page.events.concat(fresh.filter((e) => e.id > last));
+    }
   }
   remember(ticketId, page);
   return page;
@@ -1073,6 +1069,7 @@ export async function route() {
   // Under a contraption's frame the page keeps its scroll; it's saved when you left it for the frame.
   if (!framed()) saveScroll();
   const seq = ++routeSeq;
+  endSlowOpen();
   const hash = location.hash || '#/';
   if (view?.kind === 'project' && view.id && !/^#\/(f|apps|share)\b/.test(hash) && !new RegExp(`/t/${view.ticket?.number}(?!\\d)`).test(hash)) leaveSeen(view.id);
   let m;
@@ -1097,6 +1094,7 @@ export async function route() {
   for (const a of document.querySelectorAll('#coordinator-row .thread-row, #threads .thread-row')) a.classList.toggle('active', a.getAttribute('href') === hash);
   document.body.classList.add('navigating');
   document.getElementById('app')?.classList.add('nav-dim');
+  const opened = slowOpen(() => (prefetching.clear(), route())); // a retry waits on nothing that hung
   try {
     // Leaving the file viewer for the chat under it just closes it; anywhere else goes on from there.
     if (!hash.startsWith('#/f/') && closeViewer() === hash) {
@@ -1175,6 +1173,7 @@ export async function route() {
       setView(null);
     }
   } finally {
+    opened();
     if (seq === routeSeq) {
       document.body.classList.remove('navigating');
       document.getElementById('app')?.classList.remove('nav-dim');

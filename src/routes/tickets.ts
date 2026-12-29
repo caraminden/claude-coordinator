@@ -24,7 +24,7 @@ import { buildOwnerKey, EFFORTS, MODELS, PERSON_NOTE_MAX, TICKET_STATES, type Ti
 import { moveEffort } from '../effort-retros.ts';
 import { unsealedBy } from '../held-mail.ts';
 import { buildBranchLater } from '../workspace.ts';
-import { historyPage } from '../history.ts';
+import { eventsAfter, historyPage } from '../history.ts';
 import { factsText, liveFacts } from '../live-facts.ts';
 import { hostCheckAnswer } from '../host-check.ts';
 import { shipRisk, shipRiskText } from '../ship-risk.ts';
@@ -673,11 +673,11 @@ export const ticketRoutes: Route[] = [
       const { res, url, app, ticket } = ctx;
       const { id } = ticket;
       const { store } = app;
-      // ?after=: everything since (catch-up). Else a page of whole turns before ?before= (history.ts).
+      // ?after=: everything since (catch-up), or the first ?limit= of it. Else a page of whole turns before ?before= (history.ts).
       const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
       if (url.searchParams.has('after')) {
         const after = num('after');
-        if (after) return json(res, 200, store.listEvents(id, after));
+        if (after || num('limit')) return json(res, 200, eventsAfter(store, id, after, num('limit')));
         await store.allWritten();
         return jsonText(res, await readOff(store.db, 'allEvents', { id }));
       }
@@ -717,10 +717,11 @@ export const ticketRoutes: Route[] = [
       const body = await readJson(req, 45_000_000);
       const attached = (Array.isArray(body.images) && body.images.length > 0) || (Array.isArray(body.files) && body.files.length > 0);
       const text = attached && (typeof body.text !== 'string' || !body.text.trim()) ? '' : str(body.text, 'Message', 100_000);
-      // A retry of a message already taken (its reply lost on the way) is answered, not sent again (send-ids.ts).
+      // A retry of a message already taken (its reply lost on the way) is answered, not sent again (send-ids.ts); `again` asks the chat itself, for after a restart (#3084).
       const sendId = caller ? undefined : sendIdOf(body.sendId);
       let held: unknown;
       await sendOnce(id, sendId, async () => {
+        if (sendId && body.again === true && app.store.tookSend(id, sendId, 1000)) return;
         const files = await messageFiles(app, ticket, body.files);
         // message_ticket with unseal (#718): the Taskmaster unseals it, and this message is what wakes it.
         // A person's "Send and unseal" does the same: held for nothing, the message is what wakes it.
@@ -759,8 +760,7 @@ export const ticketRoutes: Route[] = [
       });
       if (held !== undefined && held !== 'parked') return json(res, 202, { ...ticketView(app, id), held });
       personWrote(ctx);
-      if (held === 'parked') return json(res, 202, { ...ticketView(app, id), held });
-      return json(res, 202, ticketView(app, id));
+      return json(res, 202, held === 'parked' ? { ...ticketView(app, id), held } : ticketView(app, id));
     },
   },
   {
@@ -1042,7 +1042,7 @@ export const ticketRoutes: Route[] = [
           .split('\n')[0]
           .slice(0, 120);
         const text = `${session.name} wrote about your card "${about}" (it is still open; this is not a pick):${answers[0]?.other ? `\n\n${answers[0].other}` : ''}`;
-        deliverAnswer(app, id, session.name, text, {}, await saveImages(app, ticket, body.images), await messageFiles(app, ticket, body.files));
+        await sendOnce(id, sendIdOf(body.sendId), async () => void deliverAnswer(app, id, session.name, text, {}, await saveImages(app, ticket, body.images), await messageFiles(app, ticket, body.files)));
         return json(res, 202, ticketView(app, id));
       }
       const addedNote = answers[0]?.other ? ` They added: ${answers[0].other}` : '';

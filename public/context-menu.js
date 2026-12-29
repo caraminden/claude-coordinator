@@ -57,7 +57,7 @@ const abs = (href) => new URL(href, location.href).href;
  * @param {string} what
  */
 const copy = (text, what) => copyText(text).then((ok) => toast(ok ? `${what} copied` : `Could not copy the ${what.toLowerCase()}`));
-// While the live stream is down (core.js's Reconnecting… chip), what needs the server is greyed with the reason.
+// While the live stream is down (connection.js's Reconnecting… chip), what needs the server is greyed with the reason.
 const offline = () => !!document.querySelector('body > .cui-chip.reconnecting');
 /** @param {MenuItem} item */
 const needsServer = (item) => (offline() ? { ...item, disabled: true, reason: 'reconnecting…' } : item);

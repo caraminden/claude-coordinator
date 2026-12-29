@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { shouldReload } from '../public/update-when.js';
 
-const base = { pending: true, hidden: false, navigating: false, unsent: false };
+const base = { pending: true, hidden: false, due: true, navigating: false, unsent: false };
 
 test('a restart with an unchanged front end never reloads, hidden or not', () => {
   // The version is a hash of public/'s content, so the same files give the same version and nothing is pending.
@@ -22,6 +22,10 @@ test('a visible tab reloads on the next navigation', () => {
 });
 test('a hidden tab reloads', () => {
   assert.equal(shouldReload({ ...base, hidden: true }), true);
+});
+test('a hidden tab waits for its own moment after a ship; a navigation does not', () => {
+  assert.equal(shouldReload({ ...base, hidden: true, due: false }), false);
+  assert.equal(shouldReload({ ...base, hidden: true, due: false, navigating: true }), true);
 });
 test('unsent work holds a hidden tab and a navigation back', () => {
   assert.equal(shouldReload({ ...base, hidden: true, unsent: true }), false);

@@ -58,16 +58,20 @@ const pointsByStore = new WeakMap<Store, Map<number, Point[]>>();
 const POINT_EVENTS = 1000;
 const POINTS_KEPT = 12;
 
-/** Add a point. Past POINTS_KEPT the one that leaves the smallest gap for its age goes, so they thin out with distance. */
+/**
+ * Add a point. Past POINTS_KEPT the one that leaves the smallest gap for its age goes, so they thin out with distance.
+ * The tenth of the span: without it a chat opened every few events keeps nearly all of them at its newest end.
+ */
 function addPoint(points: Point[], before: number, p: Progress) {
   const i = points.findLastIndex((x) => x.before <= before);
   if (points[i]?.before === before) return;
   points.splice(i + 1, 0, { before, p: structuredClone(p) });
   if (points.length <= POINTS_KEPT) return;
   const newest = points.at(-1)!.before;
+  const tenth = (newest - points[0].before) / 10;
   const gap = points.slice(0, -1).map((_, n) => {
     const under = points[n - 1]?.before ?? 0;
-    return (points[n + 1].before - under) / (newest - under);
+    return (points[n + 1].before - under) / (newest - under + tenth);
   });
   points.splice(gap.indexOf(Math.min(...gap)), 1);
 }

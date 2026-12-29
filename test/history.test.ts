@@ -505,6 +505,23 @@ test('one replay of a long chat leaves points to carry on from along the way, an
   assert.ok(saved.older.length > 3 && saved.older.length < 16, `${saved.older.length} kept`);
 });
 
+test('a chat opened every few events as it grows keeps points far back too, not all at its newest end (#3081)', () => {
+  const { store, t } = setup('grows');
+  store.db.exec('BEGIN');
+  let last = 0;
+  for (let n = 1; n <= 1000; n++) {
+    turn(store, t.id, 3);
+    last = historyPage(store, t.id, { limit: 12 }).events[0].id;
+  }
+  store.db.exec('COMMIT');
+  const reads = planReads(store);
+  for (const at of [0.8, 0.6, 0.4]) {
+    reads.length = 0;
+    const back = historyPage(store, t.id, { limit: 12, before: Math.round(last * at) });
+    assert.ok(back.events[0].id - reads[0] <= last * 0.3, `a page at ${at} of ${last} read from ${reads[0]}`);
+  }
+});
+
 test("Mine reads the Overlord's chat only as far back as the page starts, and shows what it did (#3081)", () => {
   const { store, t: own } = setup('mine');
   const lord = store.createTicket({ project_id: own.project_id, title: 'lord', permission_mode: 'default', created_by: 'Cara' });

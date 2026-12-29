@@ -1608,7 +1608,7 @@ test("a branch only moved onto another minion's commit isn't listed; one with it
     store.setTicketDir(t.id, root, branch);
     return t.id;
   };
-  const [shipper, , earlier, , issue, followUp] = ['1-shipper', '2-moved', '3-earlier', '4-moved-too', '5-issue', '6-follow-up', '7-moved-later'].map((name) => minion(`ticket/${name}`));
+  const [shipper, , earlier, , issue, followUp] = ['1-shipper', '2-moved', '3-earlier', '4-moved-too', '5-issue', '6-follow-up', '7-moved-later', '8-rebased', '9-moved-onto-it'].map((name) => minion(`ticket/${name}`));
   const commit = (subject: string) => {
     gitAt(at, repo, 'commit', '-q', '--allow-empty', '-m', subject);
     return git(repo, 'rev-parse', 'HEAD');
@@ -1623,6 +1623,13 @@ test("a branch only moved onto another minion's commit isn't listed; one with it
   for (const branch of ['ticket/1-shipper', 'ticket/2-moved', 'ticket/3-earlier']) git(repo, 'branch', branch, tip);
   git(repo, 'branch', 'ticket/4-moved-too', trailing);
   git(repo, 'branch', 'ticket/5-issue', numbered);
+  // #8 shipped a rebased copy and its branch still has the one from before; #9 was moved onto what reached main.
+  git(repo, 'checkout', '-q', '-b', 'ticket/8-rebased', base);
+  commit('#8: rebased since');
+  git(repo, 'checkout', '-q', 'main');
+  commit('#8: rebased since');
+  const shipped = commit('#8: added after the copy was taken');
+  git(repo, 'branch', 'ticket/9-moved-onto-it', shipped);
   // #6's own commit is titled for the minion it follows up on, whose branch doesn't have it.
   const head = commit('#1: finish what #1 left');
   git(repo, 'branch', 'ticket/6-follow-up', head);

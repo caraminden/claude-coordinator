@@ -674,7 +674,7 @@ export class CitadelServer implements Reader {
  * rebases a branch and fast-forwards main to it, so a landed branch's tip is on main. A batch member under the kit's
  * core land.sh moves its branch only once the head's deploy ends, so until then refs/shipping/<branch> names it
  * (#1323). A tip committed before its minion started is where a new branch began, not its work. Nor is a tip that is
- * another minion's (its title, subjectTicket, and its branch holds it) while no commit in the range is titled with this
+ * another minion's (its title, subjectTicket, and its branch holds it, or a rebased copy of that work) while no commit in the range is titled with this
  * one's number: the branch was only moved onto it (#3097).
  * Null when git failed.
  */
@@ -684,12 +684,15 @@ export async function landedIn(store: Store, p: Project, prev: string, head: str
   const commits = new Map<string, number>();
   /** The files each commit touched (#764), so a change can be put on the target that ships them. */
   const files = new Map<string, string[]>();
-  /** The minion number each commit's title starts with. */
+  /** Each commit's title, and the minion number it names (subjectTicket). */
+  const subjects = new Map<string, string>();
   const titled = new Map<string, number>();
   for (const chunk of log.split('\x01').slice(1)) {
     const [line, ...names] = chunk.split('\n');
     const [sha, ct] = line.split(' ');
-    const by = subjectTicket(line.split(' ').slice(2).join(' '));
+    const subject = line.split(' ').slice(2).join(' ');
+    subjects.set(sha, subject);
+    const by = subjectTicket(subject);
     if (by) titled.set(sha, Number(by));
     commits.set(sha, Number(ct) * 1000);
     files.set(sha, names.filter(Boolean));
@@ -709,13 +712,17 @@ export async function landedIn(store: Store, p: Project, prev: string, head: str
     if (last != null) whose.set(sha, last);
   }
   const worked = new Set(titled.values());
-  // Another's commit only when that minion's branch holds it too: a title alone can name a minion it follows up on.
+  // Another's commit only when that minion's branch holds it too, or, off `head`, an older rebased copy of some of its
+  // commits here (same title): a title alone can name a minion it follows up on.
   const movedOnto = async (t: Ticket) => {
     const sha = tips.get(t.branch!)!;
     const by = whose.get(sha);
     if (by == null || by === t.number || worked.has(t.number!)) return false;
     const theirs = tips.get(store.getTicketByNumber(p.id, by)?.branch ?? '');
-    return theirs != null && (await git(['merge-base', '--is-ancestor', sha, theirs], p.repo_dir!)) != null;
+    if (theirs == null) return false;
+    if ((await git(['merge-base', '--is-ancestor', sha, theirs], p.repo_dir!)) != null) return true;
+    const off = (await git(['log', '--format=%s', `${head}..${theirs}`], p.repo_dir!))?.split('\n') ?? [];
+    return [...whose].some(([c, n]) => n === by && off.includes(subjects.get(c)!));
   };
   const onBranches = store
     .minionsOnBranches(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { exitWithParent, killNaming } from '../src/exit-with-parent.ts';
@@ -10,9 +10,10 @@ import { bootServer, compileCache, listeningPort, TEST_ZONE, PASSWORD, procsUnde
 const tmp = tempRoot('exit-with-parent-');
 after(() => tmp.teardown());
 
+/** Running: one that has exited and waits for its new parent to reap it (a busy systemd) is gone, as procsUnder has it. */
 const alive = (pid: number) => {
   try {
-    return process.kill(pid, 0);
+    return !/^\d+ \(.*\) [ZX]/s.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
   } catch {
     return false;
   }
@@ -24,9 +25,9 @@ const pidFrom = async (file: string) => {
 const gone = (dir: string, what: string) => until(what, async () => procsUnder([dir]).size === 0);
 
 // A stand-in for a test run: it boots the server (on the same env as bootServer) and a stand-in supervisor, then waits to be killed.
-const standIn = (root: string, data: string, pidFile: string) => `
+const standIn = (root: string, data: string, pidFile: string, more: Record<string, string> = {}) => `
     const { spawn } = require('node:child_process');
-    const env = { PATH: process.env.PATH, HOME: process.env.HOME, CITADEL_EXIT_WITH_PARENT: '1', PORT: '0', DATA_DIR: ${JSON.stringify(data)}, CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(root, 'claude'))}, COORDINATOR_PASSWORD: ${JSON.stringify(PASSWORD)}, SESSION_SECRET: ${JSON.stringify(SECRET)}, ...${JSON.stringify(compileCache())} };
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, CITADEL_EXIT_WITH_PARENT: '1', PORT: '0', DATA_DIR: ${JSON.stringify(data)}, CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(root, 'claude'))}, COORDINATOR_PASSWORD: ${JSON.stringify(PASSWORD)}, SESSION_SECRET: ${JSON.stringify(SECRET)}, ...${JSON.stringify({ ...compileCache(), ...more })} };
     const server = spawn(process.execPath, [${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: ['ignore', 'inherit', 'ignore'], env: { ...env, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
     require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(server.pid));
     // Detached, in a group of its own, as a supervisor in its unit is.
@@ -91,6 +92,37 @@ test('a test process and its server stopped together by one TERM leave no turn s
   }
 });
 
+// Reading a process's command line waits on that process's memory lock, which one stalled on a busy box holds for as long as it is
+// stalled: the look through /proc never ended, nor did the exit, which waits for Node's file threads (#3089). The FIFOs are such processes.
+for (const [id, how] of [
+  ['stalled-kill', 'killed from outside'],
+  ['stalled-term', 'stopped with its server by one TERM'],
+])
+  test(`processes whose command lines can't be read hold up no server whose test was ${how}, nor the look for its supervisor`, async () => {
+    const root = tmp.path(id);
+    const data = join(root, 'data');
+    const proc = tmp.path(`${id}-proc`);
+    mkdirSync(join(data, 'turns/.supervisor/v1'), { recursive: true });
+    // Five: more than Node has file threads.
+    for (const n of ['1', '2', '3', '4', '5']) {
+      mkdirSync(join(proc, n), { recursive: true });
+      assert.equal(spawnSync('mkfifo', [join(proc, n, 'cmdline')]).status, 0);
+    }
+    const parent = tmp.spawn(process.execPath, ['-e', standIn(root, data, tmp.path(`${id}.pid`), { CITADEL_PROC_DIR: proc })], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    await listeningPort(parent);
+    const pid = await pidFrom(tmp.path(`${id}.pid`));
+    await until('the stand-in supervisor to run', async () => procsUnder([root]).size >= 1);
+    for (const p of procsUnder([root]).keys()) symlinkSync(`/proc/${p}`, join(proc, String(p)));
+    try {
+      if (id === 'stalled-kill') parent.kill('SIGKILL');
+      else process.kill(-parent.pid!, 'SIGTERM');
+      await until('the server to go', () => !alive(pid));
+      await gone(root, 'the supervisor to go with it');
+    } finally {
+      if (alive(pid)) process.kill(pid, 'SIGKILL');
+    }
+  });
+
 test('leaving stops what names the data folder when the test is gone, and nothing while it lives (a test restarting its server)', async () => {
   const data = tmp.path('leave');
   mkdirSync(data, { recursive: true });
@@ -122,7 +154,7 @@ test('a supervisor that starts after the first look finds nothing is stopped too
 // never sees change is the shell that waits for its exit code, where #1900's was init: only the test's pid says it is alone.
 test('a server that comes up after its test is dead exits', async () => {
   const root = tmp.path('late');
-  mkdirSync(root, { recursive: true });
+  mkdirSync(join(root, 'proc'), { recursive: true }); // empty, for its look: one of the box's own stalled would make it leave by SIGKILL, not 0 (#3089)
   const file = tmp.path('late.ts');
   writeFileSync(
     file,
@@ -131,7 +163,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 const t = tempRoot('late-inner-');
 rmSync(t.dir, { recursive: true }); // timing-ok: empty, and this process is about to be killed
 const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PORT: '0', DATA_DIR: ${JSON.stringify(join(root, 'data'))}, CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(root, 'claude'))}, COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: SECRET, ...${JSON.stringify(compileCache())} };
-const p = t.spawn('sh', ['-c', 'while kill -0 ' + process.pid + ' 2>/dev/null; do sleep 0.05; done; "$0" "$@" >"$OUT" 2>&1; echo $? >"$OUT.code"', process.execPath, ${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: 'ignore', detached: true, env: { ...env, OUT: ${JSON.stringify(tmp.path('late.out'))}, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
+const p = t.spawn('sh', ['-c', 'while kill -0 ' + process.pid + ' 2>/dev/null; do sleep 0.05; done; "$0" "$@" >"$OUT" 2>&1; echo $? >"$OUT.code"', process.execPath, ${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: 'ignore', detached: true, env: { ...env, OUT: ${JSON.stringify(tmp.path('late.out'))}, CITADEL_PROC_DIR: ${JSON.stringify(join(root, 'proc'))}, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
 writeFileSync(${JSON.stringify(tmp.path('late.pid'))}, String(p.pid));
 process.kill(process.pid, 'SIGKILL');
 `,

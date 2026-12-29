@@ -89,7 +89,7 @@ import { describesIn } from './src/review-describe.ts';
 import { hostTurnEnv, pinTurnFiles, turnEnv } from './src/turn-launch.ts';
 import { probeThp } from './src/unit-thp.ts';
 import { fillPinSpares } from './src/pin-spares.ts';
-import { exitWithParent, killNaming } from './src/exit-with-parent.ts';
+import { exitAfterLook, exitWithParent, killNaming } from './src/exit-with-parent.ts';
 import { buildPreviewPath, Previews, previewPath } from './src/previews.ts';
 import { AppProxy } from './src/apps.ts';
 import { ChunkedUploads, DISK_FLOOR } from './src/chunked-uploads.ts';
@@ -403,7 +403,7 @@ if (PREVIEW) every('preview parent check', 2000, () => process.ppid !== PARENT &
 const leaveWithTest = DATA_DIR !== DEFAULT_DATA_DIR ? exitWithParent(DATA_DIR, every, PARENT) : undefined;
 // A dead stdout/stderr (#1965): a test server goes the same way it goes when its parent does; the live server, dev copies, previews and containers keep serving, silently.
 guardPipes(() => {
-  if (DATA_DIR !== DEFAULT_DATA_DIR && config.exitsWithTest) void killNaming(DATA_DIR).finally(() => process.exit(0));
+  if (DATA_DIR !== DEFAULT_DATA_DIR && config.exitsWithTest) void killNaming(DATA_DIR).finally(exitAfterLook);
 });
 // Stalls of the event loop are named in the journal (#526), the start's own synchronous work included, with the code that ran (#609).
 // A long one names who else has the databases open: a lock they hold, or a copy loading the disk (#622).
@@ -3951,7 +3951,7 @@ function closeDown(why: string) {
   const exit = async () => {
     await Promise.race([Promise.all([throughFront?.quiet, holdsLifted, storedDrops(store)]), sleep(SHUTDOWN_GRACE_MS, undefined, { ref: false })]);
     await leaveWithTest?.();
-    process.exit(0);
+    exitAfterLook();
   };
   // Through the front thread (#1563) this thread keeps listening until the front has let go of the port and answered
   // what it took, readers' answers and requests piped here alike.

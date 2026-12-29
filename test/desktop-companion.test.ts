@@ -86,6 +86,37 @@ test("only Citadel's own top page, or the app's built-in one, gets an answer fro
   for (const [, file] of main.matchAll(/(?:require\('\.\/|__dirname, ')([\w.-]+)'/g)) assert.ok(packed.includes(file), file);
 });
 
+test("Fix it and its log answer only Citadel's own top page, for one of this PC's connections", async () => {
+  const handlers: Record<string, (e: object, name: string) => Promise<unknown>> = {};
+  const nothing = () => {};
+  const fixed: string[] = [];
+  const stubs: Record<string, object> = {
+    electron: {
+      app: { requestSingleInstanceLock: () => false, quit: nothing, setAppUserModelId: nothing, on: nothing },
+      Menu: { setApplicationMenu: nothing },
+      ipcMain: { handle: (channel: string, f: (typeof handlers)[string]) => (handlers[channel] = f), on: nothing },
+    },
+    './this-pc.cjs': { thisPc: () => async () => ({ names: ['box'] }) },
+    './connect-script.cjs': { connectScript: () => ({ run: (name: string) => fixed.push(`run ${name}`), log: (name: string) => fixed.push(`log ${name}`) }) },
+  };
+  const Module = need('node:module');
+  const load = Module._load;
+  Module._load = (request: string, ...rest: unknown[]) => stubs[request] ?? load(request, ...rest);
+  try {
+    need('../desktop/main.cjs');
+  } finally {
+    Module._load = load;
+  }
+  const from = (url: string) => ({ senderFrame: { url, parent: null } });
+  for (const channel of ['citadel:fix-pc', 'citadel:pc-log']) {
+    assert.equal(await handlers[channel](from('https://evil.example/c/'), 'box'), channel === 'citadel:pc-log' ? null : false, channel);
+    assert.equal(await handlers[channel](from('https://citadel.zip/c/'), 'other'), channel === 'citadel:pc-log' ? null : false, channel);
+    assert.deepEqual(fixed, []);
+  }
+  for (const channel of ['citadel:fix-pc', 'citadel:pc-log']) await handlers[channel](from('https://citadel.zip/c/'), 'box');
+  assert.deepEqual(fixed, ['run box', 'log box']);
+});
+
 test('the page finds this PC by its connection, then by its own name, and its state puts trouble before the rest', async () => {
   const { onlyCounts, pcRow, standing } = await import('../public/this-computer.js');
   const row = (name: string, owner_id: number, more = {}) => ({ name, owner_id, host: null, vms: [], ...more });

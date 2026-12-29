@@ -220,6 +220,21 @@ test('each outside review is read by the model of the turn that ran it, whatever
   assert.equal(ran('gemini-4-neon-high', 'gpt-6-astra', 'No findings.'), 'back');
 });
 
+test('after a model switch, a later outside review is read by the new model', () => {
+  const t = minion('gemini-4-neon-high');
+  const turn = (model: string, id: string, content: string) => {
+    store.addEvent(t.id, 'claude', slimEvent({ type: 'system', subtype: 'init', session_id: 's', model, cwd, tools: [] })!);
+    store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'citadel-codex-review < b.md' } }] } });
+    store.addEvent(t.id, 'claude', { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+  };
+  turn('gpt-6-astra', 'a', 'No findings.');
+  turn('gemini-4-neon-high', 'b', 'Command exited with code 4.');
+  assert.deepEqual(
+    judgeRuns(store, t).map((r) => r.end),
+    ['back', 'failed'],
+  );
+});
+
 test("a long report naming a limit is a report; a Taskmaster's chat, a scheme with critique off and the code reviewer's read of a plan or pictures are their own cases", () => {
   const t = minion();
   addJudge(store, t.id, 'the plan', { content: `${'The plan retries too often. '.repeat(30)}It will hit the rate limit.` });

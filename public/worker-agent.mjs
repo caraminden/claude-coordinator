@@ -532,7 +532,7 @@ export class WorkerAgent {
       // Each account's folder (machine-worker.mjs accountDir): a sign-in made, made again (#3022) or gone in any of them is read again.
       const said = (/** @type {typeof got.slots} */ slots) => String(slots?.map((s) => `${s.n}@${s.changed}${s.dead ? ' dead' : ''}`) ?? null);
       if (got.slots && said(got.slots) !== said(this.worker.signedIn.slots)) await this.worker.checkSignIn(got);
-      if (now - this.at.logins >= LOGIN_MS && got.slots && !this.signin && this.image?.state === 'ready') {
+      if (now - this.at.logins >= LOGIN_MS && got.slots && !this.signin && this.worker.cfg.image !== NO_IMAGE && (this.image?.state === 'own' || this.image?.state === 'ready')) {
         this.at.logins = now;
         this.looking = this.lookAtLogins(got.slots);
       }
@@ -540,16 +540,22 @@ export class WorkerAgent {
   }
 
   /**
-   * Have Claude Code look at each login here, so one that ended is known before a turn fails on it (#3071). `claude auth
-   * status` is no model turn: it renews a login whose token ran out, as any turn does, and blanks one Anthropic refuses to
-   * renew. Its answer is not read, since that same run still says "signed in": the next read of the files finds it dead.
+   * Have Claude Code look at each login here, so one that ended is known before a turn fails on it (#3071). `/usage` is
+   * answered by Claude Code itself, with no model turn; starting up, it renews a login whose token ran out, as any turn
+   * does, and blanks one Anthropic refuses to renew. The next read of the files finds that. `claude auth status` won't do:
+   * in a home that was used before it never asks Anthropic (tried on 2.1.358). The limit is long, since a renewal cut off
+   * halfway could lose a good login.
    * @param {{ n: number, dead?: boolean }[]} slots
    */
   async lookAtLogins(slots) {
     for (const { n, dead } of slots) {
       if (dead || this.signin || !this.accounts) continue;
       const dir = n === 1 ? [] : ['-e', `CLAUDE_CONFIG_DIR=/home/worker/${this.accounts.accountDir(n)}`];
-      await this.exec(this.cfg.podman, ['run', '--rm', '--init', '--userns=keep-id', '--network=host', '-e', 'HOME=/home/worker', ...dir, '-w', '/home/worker', '-v', `${HOME_VOLUME}:/home/worker`, this.worker.cfg.image, 'timeout', '-k', '5', '30', 'claude', 'auth', 'status'], 60_000);
+      await this.exec(
+        this.cfg.podman,
+        ['run', '--rm', '--init', '--userns=keep-id', '--network=host', '-e', 'HOME=/home/worker', ...dir, '-w', '/home/worker', '-v', `${HOME_VOLUME}:/home/worker`, this.worker.cfg.image, 'timeout', '-k', '5', '120', 'claude', '-p', '/usage', '--strict-mcp-config', '--no-session-persistence'],
+        150_000,
+      );
     }
   }
 

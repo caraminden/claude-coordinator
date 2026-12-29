@@ -166,17 +166,26 @@ export class MachinePools {
 
   /** Mark each sign-in a computer found dead with no turn failing on it (#3071), and tell its person: asked every second (server.ts). */
   markDead() {
+    const lost: { m: Machine; n: number }[] = [];
     for (const m of this.d.store.listMachines()) {
       const dead = this.d.info(m.id)?.accounts?.filter((s) => s.dead && !this.expired[m.id]?.[s.n]) ?? [];
       if (!dead.length || m.owner_id === null || !this.d.online(m.id) || !this.d.lends(m)) continue;
       const usable = this.accountsOn(m.id, m.owner_id)?.usable ?? [];
-      const lost = dead.filter((s) => usable.includes(s.n));
-      if (!lost.length) continue;
-      // Dated by the file's own change: a sign-in made right after this look is newer, and ends the mark.
-      this.saveExpired(m.id, { ...this.expired[m.id], ...Object.fromEntries(lost.map((s) => [s.n, s.changed ?? this.d.now()])) });
-      const works = this.machines().some((x) => x.owner === m.owner_id && !x.block && this.accountsOn(x.id, m.owner_id)?.usable.length !== 0);
-      for (const s of lost) this.d.died?.(m, s.n, works);
+      const here = dead.filter((s) => usable.includes(s.n));
+      if (!here.length) continue;
+      // Dated so that any later change of the file ends the mark: no failing turn's own change follows this one.
+      this.saveExpired(m.id, { ...this.expired[m.id], ...Object.fromEntries(here.map((s) => [s.n, (s.changed ?? this.d.now()) - SAME_FAILURE_MS])) });
+      lost.push(...here.map((s) => ({ m, n: s.n })));
     }
+    if (!lost.length) return;
+    // Told once all are marked: two computers that lost theirs together don't count each other as working.
+    const works = this.machines().filter((x) => (!x.block || x.block.soon) && this.accountsOn(x.id, x.owner)?.usable.length !== 0);
+    for (const { m, n } of lost)
+      this.d.died?.(
+        m,
+        n,
+        works.some((x) => x.owner === m.owner_id),
+      );
   }
 
   /** Drop the marks of sign-ins made again since, and let what waited for them start: asked every second (server.ts). */

@@ -19,7 +19,7 @@ export function signInPod(dir: string) {
     /** What podman was asked to run, whole. */
     runs: [] as string[][],
     stops: 0,
-    /** What Anthropic says of a login Claude Code looks at (`claude auth status`): a refusal blanks its file. */
+    /** What Anthropic says of a login Claude Code looks at (`claude -p /usage`): a refusal blanks its file. */
     refuses: false,
     looks: [] as string[],
     file: (name: string) => (existsSync(join(home, name)) ? readFileSync(join(home, name), 'utf8') : null),
@@ -48,7 +48,7 @@ export function signInPod(dir: string) {
         pod.stops++;
         child?.kill('SIGTERM');
       }
-      if (args.slice(-3).join(' ') === 'claude auth status') {
+      if (args.join(' ').includes(' claude -p /usage ')) {
         const dir = args.find((a) => a.startsWith('CLAUDE_CONFIG_DIR='))?.replace('CLAUDE_CONFIG_DIR=/home/worker/', '') ?? '.claude';
         pod.looks.push(dir);
         if (pod.refuses) pod.put(`${dir}/.credentials.json`, BLANKED);

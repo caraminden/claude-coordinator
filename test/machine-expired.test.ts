@@ -38,7 +38,10 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
   const worker = { claude: '1', max: 2, signedIn: true, load: { cpu: 0, mem: 0, freeGb: 9 } };
   const sync = (turns: unknown[] = []) => syncTurns(m.id, { worker: { ...worker, accounts: slots }, turns });
   await sync();
-  for (const it of rest) await syncTurns(it.id, { worker: { ...worker, accounts: [{ n: 1, org: null, age: 3_600_000 }] }, turns: [] });
+  const syncRest = async (account: { age: number; dead?: boolean }) => {
+    for (const it of rest) await syncTurns(it.id, { worker: { ...worker, accounts: [{ n: 1, org: null, ...account }] }, turns: [] });
+  };
+  await syncRest({ age: 3_600_000 });
   const r = new Runner(
     store,
     () => {},
@@ -103,7 +106,7 @@ async function setup(t: TestContext, next: { n: number; label: string } | null =
     await sync([{ dir, put: { 'exit.json': JSON.stringify({ code: 1, signal: null }) } }]);
     await until('the turn to end', () => live()?.dir !== dir);
   };
-  return { store, project, r, pools, m, rest, shipping, faults, cara, minion, texts, asked, died, slots, clock, sync, failThere };
+  return { store, project, r, pools, m, rest, syncRest, shipping, faults, cara, minion, texts, asked, died, slots, clock, sync, failThere };
 }
 
 test('a turn whose sign-in expired on a computer goes on elsewhere, and no turn goes back there on it', async (t) => {
@@ -322,4 +325,36 @@ test('told that turns stop when no computer of theirs has a sign-in left', async
   await sync();
   pools.markDead();
   assert.deepEqual(died, [['laptop', 1, false]]);
+});
+
+test('two computers whose sign-ins died together are not each said to be the one that still works', async (t) => {
+  const { pools, slots, sync, syncRest, died } = await setup(t, undefined, ['desktop']);
+  slots[0] = { n: 1, org: null, age: 0, dead: true };
+  await sync();
+  await syncRest({ age: 0, dead: true });
+  pools.markDead();
+  assert.deepEqual(died, [
+    ['desktop', 1, false],
+    ['laptop', 1, false],
+  ]);
+});
+
+test('a computer busy for a moment still counts as one that works', async (t) => {
+  const { pools, slots, sync, died, shipping, rest } = await setup(t, undefined, ['desktop']);
+  shipping.add(rest[0].id);
+  slots[0] = { n: 1, org: null, age: 0, dead: true };
+  await sync();
+  pools.markDead();
+  assert.deepEqual(died, [['laptop', 1, true]]);
+});
+
+test('signing in again seconds after the login was found dead ends the mark', async (t) => {
+  const { pools, m, slots, sync } = await setup(t);
+  slots[0] = { n: 1, org: null, age: 3000, dead: true };
+  await sync();
+  pools.markDead();
+  assert.deepEqual(pools.expiredAt(m.id), [1]);
+  slots[0] = { n: 1, org: null, age: 0 };
+  await sync();
+  assert.deepEqual(pools.expiredAt(m.id), []);
 });

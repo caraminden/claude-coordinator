@@ -250,6 +250,8 @@ test('a login Anthropic refuses to renew is found dead with no turn, looked at o
   assert.equal(pod.looks.length, 1, 'not asked again so soon');
   agent.at.logins = 0;
   pod.refuses = true;
+  // One that runs an image of its owner's is looked at too.
+  agent.image = { state: 'own', text: 'mine' };
   await facts();
   await facts();
   assert.deepEqual(dead()?.[0], [1, true]);

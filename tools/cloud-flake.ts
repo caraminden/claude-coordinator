@@ -135,6 +135,9 @@ export interface Ran {
   sha: string | null;
 }
 
+/** No session: every file runs on GitHub's runners. */
+const NO_SESSION: Ran = { batches: [], started: false, minutes: 0, sha: null, error: null };
+
 /** Run one session to its result through src/cloud-turn.mjs. */
 async function session(p: Plan): Promise<Ran> {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'cloud-flake-'));
@@ -282,7 +285,7 @@ export const io = {
     const back = await teleport(job, id).catch((err: unknown) => console.log(`cloud-flake: the read failed: ${err instanceof Error ? err.message : String(err)}`));
     return back?.result?.reply ?? '';
   },
-  github: (file: string, copies: number, deadline: number) => onGithub(file, copies, deadline),
+  github: (file: string, copies: number, deadline: number, ref: string) => onGithub(file, copies, deadline, ref),
   /** The files to sweep: the scheme's flakiest (or CLOUD_FLAKE_PICKS, comma-separated, for a try), those on the ref's tip. */
   picks: async (n: number, ref: string) => {
     git('fetch', '-q', 'origin', ref);
@@ -294,9 +297,9 @@ export const io = {
   now: () => Date.now(),
 };
 
-/** A file's batch on GitHub's own runners, judged there by the VM's script; none when it didn't come back by the deadline. It never runs on perigee: citadel-heavy falls back to it when no runner takes the job. */
-export async function onGithub(file: string, copies: number, deadline: number, heavy = join(tools, 'citadel-heavy')): Promise<SweepFile[]> {
-  const cmd = `[ -n "\${GITHUB_ACTIONS:-}" ] || { echo "cloud-flake: no GitHub runner took it"; exit 69; }; ${batchStep(file, copies)} '' ${vmUntil(deadline)} && tail -n 1 .citadel/out/flake.jsonl`;
+/** A file's batch on GitHub's own runners, on `ref`'s tip as the session's are, judged there by the VM's script; none when it didn't come back by the deadline. It never runs on perigee: citadel-heavy falls back to it when no runner takes the job. */
+export async function onGithub(file: string, copies: number, deadline: number, ref: string, heavy = join(tools, 'citadel-heavy')): Promise<SweepFile[]> {
+  const cmd = `[ -n "\${GITHUB_ACTIONS:-}" ] || { echo "cloud-flake: no GitHub runner took it"; exit 69; }; git fetch -q --depth=1 origin ${ref} && git checkout -q --detach FETCH_HEAD && ${batchStep(file, copies)} '' ${vmUntil(deadline)} && tail -n 1 .citadel/out/flake.jsonl`;
   const child = spawn(heavy, ['bash', '-c', cmd], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CITADEL_HEAVY_GITHUB: '1', CITADEL_HEAVY_JUDGE: '0' } });
   const late = setTimeout(
     () => {
@@ -358,17 +361,16 @@ export async function proof(files: string[], copies: number, batches: number, se
   const src = `cloud/src-t${id}-${Date.now().toString(36)}`;
   io.push(src);
   try {
-    const ran = await io.start({ repo: io.repo(), ref: src, branch: cloudBranch(id, Date.now()), steps: cloud.flatMap((f) => Array.from({ length: batches }, () => batchStep(f, copies))) });
-    if (!ran.batches) {
-      console.log(`cloud-flake: no results from the cloud: ${ran.error}`);
-      if (ran.started) console.log(costLine(ran.minutes));
-      return io.home(cloud, copies, 'the cloud session gave no results') && ok ? 0 : 1;
-    }
-    for (const b of ran.batches) console.log(line(b));
-    console.log(costLine(ran.minutes));
-    const { again, clean } = judge(cloud, batches, ran.batches);
+    const each = (fs: string[]) => fs.flatMap((f) => Array.from({ length: batches }, () => f));
+    const vm = cloud.filter((f) => !ON_GITHUB.includes(f));
+    const [ran, ...github] = await Promise.all([vm.length ? io.start({ repo: io.repo(), ref: src, branch: cloudBranch(id, Date.now()), steps: each(vm).map((f) => batchStep(f, copies)) }) : NO_SESSION, ...each(cloud.filter((f) => ON_GITHUB.includes(f))).map((f) => io.github(f, copies, io.now() + STEP_S * 1000, src))]);
+    if (!ran.batches) console.log(`cloud-flake: no results from the cloud: ${ran.error}`);
+    const back = [...(ran.batches ?? []), ...github.flat()];
+    for (const b of back) console.log(line(b));
+    if (ran.started) console.log(costLine(ran.minutes));
+    const { again, clean } = judge(cloud, batches, back);
     ok = clean && ok;
-    if (again.length) ok = io.home(again, copies, 'the cloud stopped it, skipped a test or ran fewer batches') && ok;
+    if (again.length) ok = io.home(again, copies, ran.batches ? 'the cloud stopped it, skipped a test or ran fewer batches' : 'the cloud session gave no results') && ok;
     console.log(`cloud-flake: ${ok ? 'every batch clean' : 'not clean'}`);
     return ok ? 0 : 1;
   } finally {
@@ -394,7 +396,7 @@ async function api(path: string, body?: unknown): Promise<unknown> {
 }
 
 /** A night no batch came home from, said so it can't be filed as a quiet one (#2645: Dec 2's was, as "nothing to report"). */
-const failed = (picks: number, why: string | null) => `cloud-flake: SWEEP FAILED: none of the ${picks} files was checked tonight (${why}). That is the sweep failing, not a quiet night: report it as a failure, with this log.`;
+const failed = (files: number, why: string | null) => `cloud-flake: SWEEP FAILED: none of the ${files} files was checked tonight (${why}). That is the sweep failing, not a quiet night: report it as a failure, with this log.`;
 
 /** `post` false: print the night instead of posting it. CLOUD_FLAKE_REF: sweep another branch on origin (a try of a change to the VM script before it reaches main). */
 export async function sweep(n: number, copies: number, post: boolean): Promise<number> {
@@ -419,26 +421,30 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   const beat = { branch: `${branch}-beat`, deadline };
   console.log(`cloud-flake: sweeping ${picks.length} files × ${copies} copies on ${ref}, a line as each batch comes back, until ${new Date(deadline).toISOString()}: ${picks.join(', ')}`);
   const vm = picks.filter((f) => !ON_GITHUB.includes(f));
-  const none: Ran = { batches: [], started: false, minutes: 0, sha: null, error: null };
-  const [ran, ...github] = await Promise.all([vm.length ? io.start({ repo: io.repo(), ref, branch, beat: beat.branch, deadline, steps: vm.map((f) => batchStep(f, copies, beat)) }) : none, ...picks.filter((f) => ON_GITHUB.includes(f)).map((f) => io.github(f, copies, deadline))]);
+  const [ran, ...github] = await Promise.all([vm.length ? io.start({ repo: io.repo(), ref, branch, beat: beat.branch, deadline, steps: vm.map((f) => batchStep(f, copies, beat)) }) : NO_SESSION, ...picks.filter((f) => ON_GITHUB.includes(f)).map((f) => io.github(f, copies, deadline, ref))]);
   const files = [...(ran.batches ?? []), ...github.flat()];
   for (const b of files) console.log(line(b));
   if (ran.readBack) console.log("cloud-flake: read off the session's printed result, with no failure detail: its pushes to GitHub didn't arrive (the VM script's 'push failed' lines say why)");
   if (vm.length) console.log(costLine(ran.minutes));
-  const missing = ran.batches ? picks.filter((f) => !files.some((b) => b.file === f)) : [];
+  // With nothing back at all, the session's own error says it; beside a GitHub result, the files it left unchecked are named too.
+  const missing = files.length || ran.batches ? picks.filter((f) => !files.some((b) => b.file === f)) : [];
   // The VM's own stop counts too: its skipped batches can reach home before the deadline, as a whole result with files missing.
   const short = ran.cut || io.now() >= vmUntil(deadline) * 1000 ? `cut short at the sweep's ${cap}-minute deadline: ` : '';
-  const error = ran.batches ? (missing.length ? `${short}${missing.length} of ${picks.length} files came back with no result: ${missing.join(', ')}` : null) : `${short}${ran.error ?? 'no result'}`;
+  const unchecked = missing.length ? `${missing.length} of ${picks.length} files came back with no result: ${missing.join(', ')}` : null;
+  const why = ran.batches ? unchecked : [ran.error ?? 'no result', unchecked].filter(Boolean).join('; ');
+  const error = why && `${short}${why}`;
+  /** The files no batch came home for, when that is all of them or all of the session's. */
+  const lost = !files.length ? picks.length : vm.length && !ran.batches?.length ? vm.length : 0;
   if (missing.length) console.log(`cloud-flake: ${error}`);
   const night = { sha: ran.sha, sessions: ran.started ? 1 : 0, minutes: ran.started ? ran.minutes : 0, files, error };
   if (!post) {
     console.log(`cloud-flake: not posted (--no-post): ${JSON.stringify(night)}`);
-    if (!files.length) console.log(failed(picks.length, error));
+    if (lost) console.log(failed(lost, error));
     return error ? 1 : 0;
   }
   const saved = await io.post(night);
-  if (files.length) console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
-  else console.log(failed(picks.length, error));
+  if (!lost) console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
+  else console.log(failed(lost, error));
   return error ? 1 : 0;
 }
 

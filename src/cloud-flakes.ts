@@ -37,7 +37,7 @@ export const SWEEP = {
 };
 
 /**
- * Files the nightly sweep runs on GitHub's own runners, not on the cloud VM (#3076; Cara, 2026-12-29, picked "Run it on GitHub's
+ * Files the nightly sweep and a flake proof run on GitHub's own runners, not on the cloud VM (#3076; Cara, 2026-12-29, picked "Run it on GitHub's
  * machines"). The VM's guarded `tar` saves a link that leads outside the folder as a plain file, on purpose, and a turn's folder
  * holds one (to Node), so a turn sent to a PC never starts there.
  */
@@ -105,7 +105,7 @@ export function readNight(body: unknown, minion: number | null, now: number): Sw
 
 /** The sightings a night makes: only its flaky files (a red one failed alone there too, so it's no race). */
 export function nightSightings(n: SweepNight): { file: string; source: string; detail: string }[] {
-  return n.files.filter((f) => f.verdict === 'flaky').map((f) => ({ file: f.file, source: CLOUD_SOURCE, detail: `cloud sweep: failed in ${f.failed} of ${f.copies} copies at once on a 4-vCPU cloud VM${f.detail ? `\n${f.detail}` : ''}` }));
+  return n.files.filter((f) => f.verdict === 'flaky').map((f) => ({ file: f.file, source: CLOUD_SOURCE, detail: `cloud sweep: failed in ${f.failed} of ${f.copies} copies at once on ${ON_GITHUB.includes(f.file) ? "GitHub's runners" : 'a 4-vCPU cloud VM'}${f.detail ? `\n${f.detail}` : ''}` }));
 }
 
 /** Kept nights with the new one first, at most SWEEP.keep. */

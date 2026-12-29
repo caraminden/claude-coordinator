@@ -48,6 +48,7 @@ test('only a flaky file makes a sighting, of source cloud; a red one failed alon
     [['test/a.test.ts', CLOUD_SOURCE]],
   );
   assert.match(s[0].detail, /2 of 10 copies.*cloud VM/);
+  assert.match(nightSightings({ ...n, files: [{ ...n.files[0], file: ON_GITHUB[0] }] })[0].detail, /2 of 10 copies.*GitHub's runners/);
   const kept = Array.from({ length: SWEEP.keep + 3 }).reduce<SweepNight[]>((all, _, i) => keepNights(all, { ...n, at: i }), []);
   assert.deepEqual([kept.length, kept[0].at], [SWEEP.keep, SWEEP.keep + 2]);
 });
@@ -443,7 +444,7 @@ test("a file the cloud VM can't run gets its batch on GitHub's runners, and both
     noCloud: () => null,
     now: () => now,
     picks: async () => ['test/a.test.ts', file],
-    github: async (f: string, copies: number, deadline: number) => (assert.deepEqual([f, copies, deadline], [file, 10, now + 25 * 60_000]), readBatches(github.map((r) => JSON.stringify(r)).join('\n'))),
+    github: async (...a: unknown[]) => (assert.deepEqual(a, [file, 10, now + 25 * 60_000, 'main']), readBatches(github.map((r) => JSON.stringify(r)).join('\n'))),
     start: async (p: Plan): Promise<Ran> => (plans.push(p), { batches: readBatches(JSON.stringify(row('test/a.test.ts', 'clean'))), started: true, minutes: 9, sha: null, error: null }),
     post: async (night: (typeof posted)[0]) => (posted.push(night), { sightings: 0 }),
   });
@@ -462,6 +463,26 @@ test("a file the cloud VM can't run gets its batch on GitHub's runners, and both
     Object.assign(io, { picks: async () => [file] });
     assert.equal(await sweep(10, 10, true), 0);
     assert.deepEqual([plans.length, posted[2].sessions, posted[2].files.length], [2, 0, 1]);
+    // The session failed beside a GitHub result: still a failed sweep, naming what went unchecked.
+    Object.assign(io, { picks: async () => ['test/a.test.ts', file], start: async (): Promise<Ran> => ({ batches: null, started: true, minutes: 1, sha: null, error: 'it would not start' }) });
+    const said = mock.method(console, 'log', () => {});
+    assert.equal(await sweep(10, 10, true), 1);
+    const last = String(said.mock.calls.at(-1)?.arguments[0]);
+    said.mock.restore();
+    assert.equal(posted[3].error, 'it would not start; 1 of 2 files came back with no result: test/a.test.ts');
+    assert.match(last, /^cloud-flake: SWEEP FAILED: none of the 1 files was checked/);
+    // A fix's proof goes the same way, on the branch it pushed.
+    const pushed: string[] = [];
+    const refs: unknown[] = [];
+    Object.assign(io, {
+      push: (src: string) => pushed.push(src),
+      drop: () => {},
+      home: () => assert.fail('it ran at home'),
+      start: async () => assert.fail('it started a session'),
+      github: async (f: string, _copies: number, _deadline: number, ref: string) => (refs.push(ref), readBatches(JSON.stringify(row(f, 'clean')))),
+    });
+    assert.equal(await proof([file], 10, 2, null), 0);
+    assert.deepEqual(refs, [pushed[0], pushed[0]], 'both batches');
   } finally {
     Object.assign(io, saved);
     env === undefined ? delete process.env.COORDINATOR_TOKEN : (process.env.COORDINATOR_TOKEN = env);
@@ -479,14 +500,14 @@ test("a batch on GitHub's runners comes back by its own line, is stopped at the 
   const asked = join(dir, 'asked');
   const ran = heavy('ran', `printf '%s\\n' "$CITADEL_HEAVY_GITHUB" "$3" > '${asked}'\necho '{"other":1}'\necho '${JSON.stringify(row(file, 'flaky', 3))}'`);
   assert.deepEqual(
-    (await onGithub(file, 10, later, ran)).map((b) => [b.file, b.verdict, b.failed]),
+    (await onGithub(file, 10, later, 'main', ran)).map((b) => [b.file, b.verdict, b.failed]),
     [[file, 'flaky', 3]],
   );
-  assert.match(readFileSync(asked, 'utf8'), new RegExp(`^1\\n.*; bash tools/cloud-flake-vm\\.sh run ${file} 10 '' \\d+ && tail -n 1 `));
+  assert.match(readFileSync(asked, 'utf8'), new RegExp(`^1\\n.*; git fetch -q --depth=1 origin main && git checkout -q --detach FETCH_HEAD && bash tools/cloud-flake-vm\\.sh run ${file} 10 '' \\d+ && tail -n 1 `));
   // No runner took it, so citadel-heavy runs the command here: it stops at once.
-  assert.deepEqual(await onGithub(file, 10, later, heavy('here', 'unset GITHUB_ACTIONS; "$@"')), []);
-  assert.deepEqual(await onGithub(file, 10, Date.now(), heavy('stuck', 'sleep 600')), []);
-  assert.deepEqual(await onGithub(file, 10, later, join(dir, 'missing')), []);
+  assert.deepEqual(await onGithub(file, 10, later, 'main', heavy('here', 'unset GITHUB_ACTIONS; "$@"')), []);
+  assert.deepEqual(await onGithub(file, 10, Date.now(), 'main', heavy('stuck', 'sleep 600')), []);
+  assert.deepEqual(await onGithub(file, 10, later, 'main', join(dir, 'missing')), []);
 });
 
 test("citadel-cloud's live line: one note per step, rewritten in place, and only this minion's own", async () => {

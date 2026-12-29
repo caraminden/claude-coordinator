@@ -388,6 +388,7 @@ async function events(path: string, token: string) {
   const r = await fetch(`${srv.base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: stop.signal });
   assert.ok(r.ok, `${path}: ${r.status}`);
   const got: { session?: string; server?: string; message?: { id?: number; method?: string; result?: { content: { text: string }[] } } }[] = [];
+  let failed: unknown;
   void (async () => {
     let text = '';
     for await (const chunk of r.body!.pipeThrough(new TextDecoderStream())) {
@@ -395,8 +396,17 @@ async function events(path: string, token: string) {
       text = parts.pop()!;
       for (const p of parts) if (p.startsWith('data: ')) got.push(JSON.parse(p.slice(6)));
     }
-  })().catch(() => {});
-  return { got, stop: () => stop.abort() };
+  })().catch((err) => {
+    if (!stop.signal.aborted) failed = err;
+  });
+  return {
+    /** What came so far; a broken stream throws its own error here, not a later timeout. */
+    get got() {
+      if (failed) throw failed;
+      return got;
+    },
+    stop: () => stop.abort(),
+  };
 }
 
 test("a minion's Windows run starts at its first ask on an idle 6-thread PC whose screen its own tools hold, and its next session still gets a screenshot; a second run waits (#3062)", async () => {
@@ -412,15 +422,14 @@ test("a minion's Windows run starts at its first ask on an idle 6-thread PC whos
   await tell('/api/machines/info', { v: 2, workspaces: [{ name: 'roomy', tasks: [{ name: 'hi', run: ['hi'] }] }], report: { host: 'win-six', os: 'windows', os_name: 'Windows 11', threads: 6, memory_gb: 16 } });
   await call(`/api/machines/${machine.id}`, { workspace_tools: true, lend: { server: null, workspaces: ['roomy'] } }, 'PATCH');
   for (const role of ['screen', 'tools']) await call(`/api/machines/${machine.id}/roles`, { role, on: true, projects: [p.id], everyone: true }, 'PATCH');
-  const before = turns().length;
-  await call(`/api/projects/${p.id}/tickets`, { message: 'hello' }, 'POST');
-  const { token } = (await until('a turn', () => turns().length > before && turns())).at(-1);
+  await call(`/api/projects/${p.id}/tickets`, { message: 'a run in win-six' }, 'POST');
+  const { token } = await until('its turn', () => turns().find((t: { message: string }) => t.message?.includes('a run in win-six')));
 
   let id = 0;
   const open = async () => {
     const s = await events('/api/machines/windows/session?server=ws', token);
     const { session } = await until('the session', () => s.got[0]);
-    /** Sends a tool call; `reached` once the PC has it, `heard` what the minion was told. */
+    /** Sends a tool call, back once the PC has it or it was refused: `refused` is what the minion was told, `reply` answers as the PC. */
     const use = async (name: string, args: object = {}) => {
       const n = ++id;
       const r = await fetch(`${srv.base}/api/machines/windows/session/${session}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { jsonrpc: '2.0', id: n, method: 'tools/call', params: { name, arguments: args } } }) });

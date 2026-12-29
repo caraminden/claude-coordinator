@@ -379,12 +379,7 @@
  },
  "src/workspace.ts": {
   "surveyReports": ["rare",1,"Taskmaster turn start while onboarding open"],
-  "buildBranch": ["rare",1,"inBuild (a land/ branch's CI numbers upload, a ship card's check) and createTicketDir; a turn start, ticketBase and the card route use buildBranchLater"],
-  "recoverTicketDir": ["rare",8,"only when a minion has no worktree on record"],
-  "restoreTicketDir": ["rare",3,"only when a dismissed minion's worktree was swept and a turn reopens it (dismissed-cleanup restoreDir, after the async look finds the folder gone)"]
- },
- "src/worktree-sweep.ts": {
-  "restoreSaved": ["rare",1,"restoreTicketDir only when worktree folder is gone"]
+  "buildBranch": ["rare",1,"inBuild (a land/ branch's CI numbers upload, a ship card's check) and createTicketDir; a turn start, ticketBase and the card route use buildBranchLater"]
  },
  "src/wrapper-alive.ts": {
   "wrapperAlive": ["boot",3,"Runner.recover's sweep and reattach at startup; the poll and stray wait use wrapperAliveOff (#2134)"],

@@ -28,6 +28,8 @@ const KEPT: Record<string, Record<string, number>> = {
   'fake executable': {
     'test/apk-machine.test.ts': 1,
     'test/apk-release.test.ts': 1,
+    // A slow stand-in git, not a fake claude (#3083).
+    'test/restore-dir-async.test.ts': 1,
     'test/app-copy.test.ts': 1,
     'test/app-services.test.ts': 1,
     'test/approvals.test.ts': 2,

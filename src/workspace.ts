@@ -1,9 +1,10 @@
 // Project checkouts and per-ticket working directories.
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { exists } from './build-output.ts';
 import { buildOwnerKey, type Store, type Ticket } from './db.ts';
 import { asEnv, identity, type GithubEnv } from './scheme-repo.ts';
 import { restoreSaved } from './worktree-sweep.ts';
@@ -330,40 +331,39 @@ export async function keepTitles(repoDir: string): Promise<void> {
  * no folder recorded, though createTicketDir may have made it. Its turns ran in the server's own folder, where Claude
  * filed its session under that folder's name, so no later turn found it (#899). This takes the folder where
  * createTicketDir puts it, on whatever branch it holds, or makes it: on its branch if that exists, else a new one from
- * its build's branch (a feeder's) or the scheme checkout's HEAD. Synchronous: it runs just before a turn starts.
+ * its build's branch (a feeder's) or the scheme checkout's HEAD. Off the server's thread: a whole checkout can take many seconds (#3083).
  */
-export function recoverTicketDir(dataDir: string, projectId: number, repoDir: string | null, ticketId: number, ticketNumber: number | null, title: string, build: number | null = null): { cwd: string; branch: string | null } {
+export async function recoverTicketDir(dataDir: string, projectId: number, repoDir: string | null, ticketId: number, ticketNumber: number | null, title: string, build: number | null = null): Promise<{ cwd: string; branch: string | null }> {
   const cwd = join(projectDir(dataDir, projectId), 'tickets', String(ticketId));
-  const gitSync = (args: string[], dir: string) => execFileSync('git', args, { cwd: dir, timeout: GIT_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   if (!repoDir) {
-    mkdirSync(cwd, { recursive: true });
+    await mkdir(cwd, { recursive: true });
     return { cwd, branch: null };
   }
-  if (!existsSync(cwd)) {
+  if (!(await exists(cwd))) {
     const branch = `ticket/${ticketNumber}-${slugify(title)}`;
     let have = true;
     try {
-      gitSync(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoDir);
+      await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repoDir);
     } catch {
       have = false;
     }
-    gitSync(['worktree', 'prune'], repoDir);
-    gitSync(['worktree', 'add', '--quiet', ...(have ? [cwd, branch] : ['-b', branch, cwd, buildBranch(repoDir, build) ?? 'HEAD'])], repoDir);
+    await git(['worktree', 'prune'], repoDir);
+    await git(['worktree', 'add', '--quiet', ...(have ? [cwd, branch] : ['-b', branch, cwd, (await buildBranchLater(repoDir, build)) ?? 'HEAD'])], repoDir);
   }
   // A folder git never finished making is no worktree: refuse it rather than run the turn somewhere else.
-  if (!existsSync(join(cwd, '.git'))) throw new Error(`${cwd} is not a git worktree`);
-  return { cwd, branch: gitSync(['symbolic-ref', '--short', 'HEAD'], cwd) };
+  if (!(await exists(join(cwd, '.git')))) throw new Error(`${cwd} is not a git worktree`);
+  return { cwd, branch: await git(['symbolic-ref', '--short', 'HEAD'], cwd) };
 }
 
 /**
  * Put back a ticket's worktree from its branch if the folder is gone (the worktree sweep, src/worktree-sweep.ts,
  * removes dismissed minions' worktrees but keeps their branches), with any work it saved in `saved` (a ref).
- * Synchronous: it runs just before a turn starts. Returns the note to show if it recreated the folder, else null.
+ * Off the server's thread (#3083). Returns the note to show if it recreated the folder, else null.
  */
-export function restoreTicketDir(cwd: string, repoDir: string | null, branch: string | null, saved: string | null = null): string | null {
-  if (!cwd || existsSync(cwd) || !repoDir || !branch) return null;
-  execFileSync('git', ['worktree', 'prune'], { cwd: repoDir, timeout: GIT_TIMEOUT_MS });
-  execFileSync('git', ['worktree', 'add', '--quiet', cwd, branch], { cwd: repoDir, timeout: GIT_TIMEOUT_MS });
-  const back = saved ? restoreSaved(cwd, repoDir, saved, branch) : null;
+export async function restoreTicketDir(cwd: string, repoDir: string | null, branch: string | null, saved: string | null = null): Promise<string | null> {
+  if (!cwd || (await exists(cwd)) || !repoDir || !branch) return null;
+  await git(['worktree', 'prune'], repoDir);
+  await git(['worktree', 'add', '--quiet', cwd, branch], repoDir);
+  const back = saved ? await restoreSaved(cwd, repoDir, saved, branch) : null;
   return `Recreated this minion's worktree from its branch ${branch}${back ? `; ${back}` : ''}.`;
 }

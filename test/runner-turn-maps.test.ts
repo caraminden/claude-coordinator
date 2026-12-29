@@ -20,6 +20,7 @@ const SAVED: Record<string, string> = {
 };
 /** Rebuilt from another saved row, or dropped on purpose, and why. */
 const OTHER: Record<string, string> = {
+  restoring: 'folder restores in flight (#3083); after a restart the next turn or reopen looks for the folder again',
   progress: 'a cache, rebuilt from the plan: setting and the events',
   stepRatios: 'a cache by scheme, rebuilt on its next read',
   wakeNow: 'the net or kill wait it hurries is saved; after a restart its message waits for the probe or the kill line',

@@ -1441,7 +1441,7 @@ export class Runner {
   }
 
   private restoreDir(ticket: Ticket, project: Project) {
-    this.cleanup.restoreDir(ticket, project);
+    return this.cleanup.restoreDir(ticket, project);
   }
 
   /** Remove dismissed minions' worktrees and leftover Grunt worktrees (src/dismissed-cleanup.ts): at boot and daily. */
@@ -3127,7 +3127,7 @@ export class Runner {
       return;
     }
     // The worktree sweep removes dismissed minions' worktrees; a reopened one gets its back: looked for off the thread (#2137).
-    if (!ticket.cwd || !(await exists(ticket.cwd))) this.restoreDir(ticket, project);
+    if (!ticket.cwd || this.cleanup.isRestoring(ticket.id) || !(await exists(ticket.cwd))) await this.restoreDir(ticket, project);
     // With no folder it would run in the server's own (#899): the note above says why it can't.
     if (ticket.kind === 'ticket' && !ticket.cwd) {
       this.broadcastTicket(ticket.id);

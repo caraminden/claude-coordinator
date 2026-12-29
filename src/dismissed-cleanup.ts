@@ -71,14 +71,34 @@ export class DismissedCleanup {
     return freed;
   }
 
-  /** Recreate a minion's worktree from its branch if the sweep removed it, with the work it saved (#660). */
-  restoreDir(ticket: Ticket, project: Project) {
+  private restoring = new Map<number, Promise<void>>();
+
+  /**
+   * Recreate a minion's worktree from its branch if the sweep removed it, with the work it saved (#660). One at a time per
+   * minion: git runs off the server's thread (#3083), so a second caller could otherwise find the folder half made.
+   */
+  async restoreDir(ticket: Ticket, project: Project): Promise<void> {
+    let step = this.restoring.get(ticket.id);
+    if (!step) {
+      step = this.putBack(ticket, project).finally(() => this.restoring.delete(ticket.id));
+      this.restoring.set(ticket.id, step);
+    }
+    await step;
+    // The caller's copy too: the turn about to start runs in it.
+    const now = this.d.store.getTicket(ticket.id);
+    if (now) Object.assign(ticket, { cwd: now.cwd, branch: now.branch });
+  }
+
+  /** Whether a minion's folder is being brought back: it is there before it is whole. */
+  isRestoring(ticketId: number): boolean {
+    return this.restoring.has(ticketId);
+  }
+
+  private async putBack(ticket: Ticket, project: Project): Promise<void> {
     if (ticket.kind === 'ticket' && !ticket.cwd) {
       try {
-        const { cwd, branch } = recoverTicketDir(this.d.dataDir, project.id, project.repo_dir, ticket.id, ticket.number, ticket.title, ticket.build);
+        const { cwd, branch } = await recoverTicketDir(this.d.dataDir, project.id, project.repo_dir, ticket.id, ticket.number, ticket.title, ticket.build);
         this.d.store.setTicketDir(ticket.id, cwd, branch);
-        // The caller's copy too: the turn about to start runs in it.
-        Object.assign(ticket, { cwd, branch });
         this.d.emit(ticket.id, 'note', { text: `This minion had no worktree on record (its creation was cut off, #899), so it now uses ${cwd}${branch ? ` on branch ${branch}` : ''}.` });
       } catch (err) {
         this.d.emit(ticket.id, 'note', { text: `This minion has no worktree on record and Citadel could not make one: ${thrown(err).message}` });
@@ -86,7 +106,7 @@ export class DismissedCleanup {
       return;
     }
     try {
-      const note = restoreTicketDir(ticket.cwd, project.repo_dir, ticket.branch, savedRef(String(ticket.id)));
+      const note = await restoreTicketDir(ticket.cwd, project.repo_dir, ticket.branch, savedRef(String(ticket.id)));
       if (note) this.d.emit(ticket.id, 'note', { text: note });
     } catch (err) {
       this.d.emit(ticket.id, 'note', { text: `Could not recreate the worktree: ${thrown(err).message}` });

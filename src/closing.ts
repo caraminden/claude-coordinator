@@ -81,7 +81,7 @@ export interface ClosingDeps {
   onClose: (ticketId: number) => Promise<void> | void;
   endStartNow: (ticketId: number) => void;
   clearBuild: DismissedCleanup['clearBuild'];
-  restoreDir: (ticket: Ticket, project: Project) => void;
+  restoreDir: (ticket: Ticket, project: Project) => Promise<void>;
   cardLinks: (ticket: Ticket) => CardLink[];
   ciHold: (ticketId: number) => string | null | undefined;
   /** A claim passed to `ticketId`: ship its armed hand-off (#2046, fireArmed); true when it had one, and `fallback` wakes it if that is ruled out. */
@@ -266,7 +266,7 @@ export class Closing {
     return this.d.lanes.run(ticketId, 'worktree restore', () => {
       const ticket = this.d.store.getTicket(ticketId);
       const project = ticket && this.d.store.getProject(ticket.project_id);
-      if (ticket && ticket.status !== 'closed' && project) this.d.restoreDir(ticket, project);
+      if (ticket && ticket.status !== 'closed' && project) return this.d.restoreDir(ticket, project);
     });
   }
 

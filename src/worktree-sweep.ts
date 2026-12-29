@@ -5,10 +5,11 @@
  * is first saved as a commit under refs/citadel/saved/, without touching the worktree, its index or the
  * branch; a reopen puts it back. Git-ignored files are not saved: they are build output and caches.
  */
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { copyFile, lstat, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { diskUsage, exists, low } from './build-output.ts';
 import { identity } from './scheme-repo.ts';
 import { thrown } from './thrown.ts';
@@ -23,6 +24,7 @@ export const SAVE_LIMIT = 200 * 2 ** 20;
 
 export const savedRef = (key: string) => `refs/citadel/saved/${key}`;
 
+const run = promisify(execFile);
 const git = async (args: string[], cwd: string, env?: NodeJS.ProcessEnv) => (await low(['git', ...args], { cwd, env: env && { ...process.env, ...env } })).stdout.trim();
 
 /** Whether `dir` is a git checkout of its own (not a folder inside another repo's checkout). */
@@ -133,21 +135,22 @@ export async function clearTrash(parent: string): Promise<{ bytes: number; stuck
 
 /**
  * Put a saved ref's files back into a recreated worktree as they were, staged and unstaged, then drop the ref. Only when its parent is the branch's tip; otherwise the ref stays and the
- * answer says where. Null when there was nothing saved. Synchronous: it runs just before a turn starts.
+ * answer says where. Null when there was nothing saved. Off the server's thread (#3083).
  */
-export function restoreSaved(cwd: string, repoDir: string, ref: string, branch: string): string | null {
-  const g = (args: string[], dir = repoDir) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', timeout: 10 * 60_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+export async function restoreSaved(cwd: string, repoDir: string, ref: string, branch: string): Promise<string | null> {
+  // Not `git` above: a person is waiting on this, so it doesn't run niced.
+  const g = async (args: string[], dir = repoDir) => (await run('git', args, { cwd: dir, timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
   let parent: string;
   try {
-    parent = g(['rev-parse', '--verify', '--quiet', `${ref}^1`]);
+    parent = await g(['rev-parse', '--verify', '--quiet', `${ref}^1`]);
   } catch {
     return null;
   }
-  if (parent !== g(['rev-parse', `refs/heads/${branch}`])) return `its uncommitted work was saved in ${ref}, but the branch has moved since: \`git checkout ${ref} -- .\` brings it back`;
+  if (parent !== (await g(['rev-parse', `refs/heads/${branch}`]))) return `its uncommitted work was saved in ${ref}, but the branch has moved since: \`git checkout ${ref} -- .\` brings it back`;
   // The files first: `--worktree` removes only what the index still lists, so a staged deletion must not be in it yet.
-  g(['restore', `--source=${ref}`, '--worktree', '--', ':/'], cwd);
-  g(['restore', `--source=${ref}^2`, '--staged', '--', ':/'], cwd);
-  g(['update-ref', '-d', ref]);
+  await g(['restore', `--source=${ref}`, '--worktree', '--', ':/'], cwd);
+  await g(['restore', `--source=${ref}^2`, '--staged', '--', ':/'], cwd);
+  await g(['update-ref', '-d', ref]);
   return 'its uncommitted work is back as uncommitted changes';
 }
 

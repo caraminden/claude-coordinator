@@ -175,14 +175,14 @@ test('what the machine sends while its turn is being ended here waits for that e
   // A stop with the machine away ends the turn here, reading `checkpoint` on the way: a pipe there holds that end half done.
   execFileSync('mkfifo', [join(dir, 'checkpoint')]);
   const turn = new MachineTurn(dir, placedAt(dir)!);
-  await turn.signal('SIGTERM');
+  const signalled = turn.signal('SIGTERM');
   const pipe = await open(join(dir, 'checkpoint'), 'w'); // opens once the end is reading it
   const stopped = turn.endStart();
   const late = one(9, { dir, append: { 'stream.jsonl': { at: 0, data: b64('late\n') } }, put: { 'exit.json': '{"code":0,"signal":null}' } });
   // Another machine's syncs go through meanwhile: time enough for the late one, had it not waited.
   for (let i = 0; i < 20; i++) await syncTurns(9000 + i, { turns: [{ dir }] });
   await pipe.close();
-  await Promise.all([stopped, late]);
+  await Promise.all([signalled, stopped, late]);
   assert.equal(text(dir, 'stream.jsonl'), '');
   assert.deepEqual(JSON.parse(text(dir, 'exit.json')), { code: null, signal: null, stopped: true });
 });

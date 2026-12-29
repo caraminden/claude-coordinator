@@ -129,11 +129,11 @@ const exists = (file: string) =>
     () => false,
   );
 /** Each turn's ends here and what its agent's syncs write, one after another: a sync that had looked before the end landed wrote past it, or over it (#3076). */
-const turnLine = new Map<string, Promise<unknown>>();
+const endLine = new Map<string, Promise<unknown>>();
 
 /** End the turn in `dir` here because its machine is away, or came back without it (`home` false: it restarted). `since` defaults to when it was last heard from. */
 export async function endAway(dir: string, since: number | null, home: boolean, signal: string | null = null) {
-  await inLine(turnLine, dir, async () => {
+  await inLine(endLine, dir, async () => {
     const at = await placedNow(dir);
     if (!at || (await exists(join(dir, 'exit.json')))) return;
     const checkpoint = Number(await readFile(join(dir, 'checkpoint'), 'utf8').catch(() => '')) || null;
@@ -281,7 +281,7 @@ export class MachineTurn implements RunningTurn {
   async endStart() {
     // The runner doesn't wait on it (its next poll reads the end); a folder gone meanwhile has nothing left to end. The away
     // end its own SIGTERM starts (machine away) is in the same line: it finds this end and writes nothing, or this one stands over it.
-    const ended = await inLine(turnLine, this.dir, () =>
+    const ended = await inLine(endLine, this.dir, () =>
       put(this.dir, 'exit.json', JSON.stringify({ code: null, signal: null, stopped: true })).then(
         () => true,
         () => false,
@@ -554,7 +554,7 @@ async function syncTurn(machineId: number, t: SyncTurn): Promise<SyncReply> {
     if (typeof t.home === 'number' && t.home >= w.id) w.done(typeof t.homeFailed === 'string' ? { problem: `the sync there ended with "${t.homeFailed.slice(0, 300)}". Try once more; if it says the same, that has to be fixed first` } : null);
   }
   if (t.lost) await endAway(dir, (await stat(join(dir, 'beat')).catch(() => null))?.mtimeMs ?? Date.now(), false);
-  return inLine(turnLine, dir, () => syncFiles(machineId, t));
+  return inLine(endLine, dir, () => syncFiles(machineId, t));
 }
 
 /** The files' part of a turn's sync, in its line: its end can't land between the look for it and the writes. */

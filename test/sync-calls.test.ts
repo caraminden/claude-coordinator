@@ -210,12 +210,13 @@ test("every blocking call the server's thread can reach is classed, and the ones
 // The other blocking call: a query over a minion's stored chat (#3075). SQLite's reads are synchronous, a chat is up to
 // thousands of rows scattered over a 10 GB file, and on a loaded disk one such read held the server 29 s. A read of
 // `events` in SQL, or a call of a Store method that returns many of them, is classed in test/chat-log-reads.json:
+// A line ending in FROM or JOIN counts too: its table is on the next line.
 //
 //   boot   runs before the server listens or once after it starts, or off the server's thread (src/off-thread-reads.ts, a worker).
 //   few    a known small number of rows, found by an index: one by its id, a kind's newest, a page with a limit.
 //   owed   the rest, on the server's thread. What is left to move: its total only goes down.
-const CHAT_READ = /\b(?:FROM|JOIN)\s+events\b|\.(?:listEvents|eventsOfKinds|planEvents|eventsPage|eventsBetween|findEvents|replyTexts|turnMarks|wordsBy|chatTextEvents|eventsBefore|timeLogEvents|explainEvents)\(/g;
-const CHAT_OWED_MOST = 23;
+const CHAT_READ = /\b(?:FROM|JOIN)\s+(?:main\.|state\.)?[\"[`]?events\b|(?<!:)\b(?:FROM|JOIN)$|\.(?:listEvents|eventsOfKinds|planEvents|eventsPage|eventsBetween|findEvents|replyTexts|turnMarks|wordsBy|chatTextEvents|eventsBefore|timeLogEvents|explainEvents)\(/gi;
+const CHAT_OWED_MOST = 25;
 const chatFile = join(import.meta.dirname, 'chat-log-reads.json');
 
 /** What is wrong with the chat reads found, against the allow file. */
@@ -267,6 +268,7 @@ test('a new whole-chat read on the thread is caught, in SQL or through a Store m
     CHAT_READ,
   );
   assert.deepEqual(old, { 'Schedules.madeByRun': 1, readMinion: 1 });
+  assert.deepEqual(callsByFunction("function a() {\n  db.prepare('select * from events');\n}\nfunction b() {\n  db.prepare(`SELECT data FROM\n    events WHERE 1`);\n}", CHAT_READ), { a: 1, b: 1 });
   const calls = { 'src/x.ts': old };
   assert.equal(chatFaults(calls, {}).length, 2);
   assert.deepEqual(chatFaults(calls, { 'src/x.ts': { 'Schedules.madeByRun': ['few', 1, 'why'], readMinion: ['few', 1, 'why'] } }), []);

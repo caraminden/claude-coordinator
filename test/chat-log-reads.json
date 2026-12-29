@@ -13,7 +13,7 @@
   "ArtifactScanner.linkedSoFar": ["few",1,"one page of REPLY_PAGE rows, then it yields"]
  },
  "src/backup.ts": {
-  "serveBackup": ["few",1,"the newest LINES rows of the Taskmaster chat"]
+  "serveBackup": ["owed",1,"the newest LINES rows with text of the Taskmaster chat, but a long run without text is read through to find them"]
  },
  "src/card-answer.ts": {
   "answerableCard": ["few",2,"one kind of row of one minion by the kind index (its cards: tens at most)"]
@@ -65,6 +65,9 @@
  "src/db/turns.ts": {
   "turnQueries": ["boot",1,"backfillTurns: a one-time fill at startup"]
  },
+ "src/events-db.ts": {
+  "moveEvents": ["boot",3,"the one-time move into events.db at startup"]
+ },
  "src/folder-asks.ts": {
   "cardOpen": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"],
   "folderCheck": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
@@ -79,7 +82,7 @@
   "HeldMail.strike": ["few",1,"read lazily, newest first, stopping at the first match (twice a day)"]
  },
  "src/history.ts": {
-  "replayPlan": ["few",2,"a minion new since the last save; the rest are replayed by readOff (rebuildPlans)"],
+  "replayPlan": ["boot",2,"only on a worker: src/off-thread-reads.ts plans"],
   "historyPage": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "planBefore": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "mergedPage": ["boot",5,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
@@ -138,7 +141,7 @@
   "ticketRoutes": ["few",4,"one kind of row of one minion by the kind index (its cards: tens at most); the events page (listEvents) is answered by a reader thread"]
  },
  "src/routes/time-log.ts": {
-  "eventsFrom": ["few",1,"one page (at most 500 rows) at a time, yielding between; mostly on a reader thread"]
+  "eventsFrom": ["few",1,"one page (at most 500 rows) at a time, yielding between"]
  },
  "src/runner.ts": {
   "Runner.recover": ["boot",2,"picks running turns up at startup"],
@@ -168,14 +171,14 @@
   "TaskmasterCards.restore": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
  "src/time-log.ts": {
-  "catchUp": ["few",1,"one page (at most 500 rows) at a time, yielding between; mostly on a reader thread"],
-  "timeLog": ["boot",1,"answered by a reader thread (READER_ROUTES, src/front.ts)"]
+  "catchUp": ["few",1,"one page (at most 500 rows) at a time, yielding between"],
+  "timeLog": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
  "src/turn-events.ts": {
   "TurnEvents.replaceSentBack": ["few",1,"the rows of one turn, once when a sent-back reply is replaced"]
  },
  "src/turn-folder.ts": {
-  "chatDigest": ["few",1,"the newest rows with text, up to its limit"]
+  "chatDigest": ["owed",1,"as serveBackup, once when a lost session is started again"]
  },
  "src/turn-progress.ts": {
   "TurnProgress.progressFor": ["few",1,"what came since its last save"],

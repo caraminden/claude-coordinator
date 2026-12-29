@@ -6,6 +6,7 @@
 # admin once (tools/lend/lend-admin.ps1), and after a WSL install runs again by itself at the next sign-in. Each step
 # goes to Citadel as it happens, so the Connect page in the browser shows it live.
 # $App: Citadel's desktop app runs it (desktop/connect-script.cjs), hidden, and reads each step from a line of its output.
+# With $App a new PC is set up from the app's card (#3038): its own words where the paste says to paste again, and the admin step hidden.
 # $Fix (#3036, the app's Fix it): only the connection, closed and started again on a fresh copy; no WSL, no word to Citadel, and admin only to start a task an administrator made.
 # Plain ASCII only: Windows PowerShell 5.1 reads a downloaded script in the system code page.
 & {
@@ -17,7 +18,7 @@
   $steps = [ordered]@{}
   $token = $null
   $name = $Machine
-  $again = if ($App) { 'try again' } else { 'paste this again' }
+  $again = if ($App) { 'press Try again' } elseif ($Resume) { 'use Update this PC on its card in Citadel' } else { 'paste this again' }
 
   # Every step so far, to Citadel (once there is a token to send them with). Best effort: the window says it all too.
   function Send-Step([bool]$Done) {
@@ -90,6 +91,7 @@
     if ($JoinCode) {
       Write-Step 'join' 'running' 'Joining with the code...'
       $j = & $node (Join-Path $dir 'machine-agent.mjs') $url --join $JoinCode --config (Join-Path $dir 'machine-agent.json') --json
+      if ($LASTEXITCODE -and $App) { throw 'Citadel did not take this PC. Press Try again.' }
       if ($LASTEXITCODE) { throw 'Citadel did not take the join code: the line above says why. A used or old code needs a new one from Connect a computer.' }
       $j = $j | Select-Object -Last 1 | ConvertFrom-Json
       $name = $j.name
@@ -157,6 +159,7 @@
     $said | Where-Object { "$_" -notmatch '^It runs in the background now' } | ForEach-Object { Write-Host "  $_" }
     if ($Fix -and "$said" -match 'rejected this token') { throw "Citadel no longer knows this connection. Connect this computer again on the Machines page." }
     if ($Fix -and -not ("$said" -match 'It runs in the background now')) { throw "The fresh copy started, but it hasn't reached Citadel. The log says why." }
+    if ($App -and -not ("$said" -match 'It runs in the background now')) { throw "The connection started, but it hasn't reached Citadel. The log says why." }
     if (-not ("$said" -match 'It runs in the background now')) { throw 'The agent has not connected: the lines above say why.' }
     Write-Step 'agent' 'ok' "The agent runs as $name, in the background"
     if ($Fix) {
@@ -177,7 +180,7 @@
     $distros = @()
     if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { $distros = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DistributionName -and $_.BasePath }) }
     # The old WSL that came with Windows says no version at all.
-    if ($distros.Count -and (-not $wslVer -or $wslVer -lt [version]'3.0.2')) { Write-Step 'sparse' 'warn' "WSL $(if ($wslVer) { $wslVer } else { 'here' }) is older than 3.0.2, so its disks stay as they are and only grow. Run wsl --update, then paste this again." }
+    if ($distros.Count -and (-not $wslVer -or $wslVer -lt [version]'3.0.2')) { Write-Step 'sparse' 'warn' "WSL $(if ($wslVer) { $wslVer } else { 'here' }) is older than 3.0.2, so its disks stay as they are and only grow. Run wsl --update, then $again." }
     elseif ($distros.Count) {
       $made = @()
       $failed = @()
@@ -222,19 +225,33 @@
     }
     $r = $null
     if ($ask) {
-      Write-Step 'admin' 'running' 'Asking Windows for admin once: press Yes. It installs Git, the CI runner agent and WSL, and starts the agent with the PC.'
+      $asks = 'It installs Git, the CI runner agent and WSL, and starts the agent with the PC.'
+      # Its own step, which the app's card and the Connect page show while Windows waits: a prompt nobody explained gets a No.
+      Write-Step 'ask' 'running' $(if ($App) { "Windows is asking for a Yes, once. $asks If you don't see it, look for a flashing shield on the taskbar." } else { "Asking Windows for admin once: press Yes. $asks" })
       $admin = Join-Path $dir 'lend-admin.ps1'
       Get-File "$url/lend/admin.ps1" $admin
       Remove-Item -Force $result -ErrorAction SilentlyContinue
       # Inside a test box (F10) this runs as administrator already, over PowerShell Direct, where no UAC prompt can show.
-      if ($Box) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $admin -CitadelUrl $url -Node $node -AgentDir $dir -MachineToken $token -Box }
+      if ($Box) {
+        Write-Step 'ask' 'ok' 'It has admin already'
+        Write-Step 'admin' 'running' 'Installing Git and the CI runner agent...'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $admin -CitadelUrl $url -Node $node -AgentDir $dir -MachineToken $token -Box
+      }
       else {
         # Whose task it is to start: this person's, not the admin's if Yes was another account's (the admin step falls back to its own).
         $sid = try { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { '' }
         $adminArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$admin`"", '-CitadelUrl', $url, '-Node', "`"$node`"", '-AgentDir', "`"$dir`"", '-MachineToken', $token)
         if ($sid) { $adminArgs += @('-PersonSid', $sid) }
-        try { Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList $adminArgs }
-        catch { throw 'Windows asked for admin and got No, so nothing that needs it was installed. Paste this again and press Yes.' }
+        $how = @{ FilePath = 'powershell.exe'; Verb = 'RunAs'; PassThru = $true; ArgumentList = $adminArgs }
+        if ($App) { $how.WindowStyle = 'Hidden' }
+        try { $p = Start-Process @how }
+        catch {
+          if ($App) { throw "Windows asked for a Yes and didn't get one, so Git, the CI part and WSL aren't on this PC. The PC is connected: press Try again and answer Yes for the rest." }
+          throw 'Windows asked for admin and got No, so nothing that needs it was installed. Paste this again and press Yes.'
+        }
+        Write-Step 'ask' 'ok' 'Windows got its Yes'
+        Write-Step 'admin' 'running' 'Installing Git, the CI runner agent and WSL, where they are missing. This can take a few minutes...'
+        $p.WaitForExit()
       }
       if (-not (Test-Path $result)) { throw "The admin step ended without saying what it did: its log is $dir\lend-admin.log." }
       $r = Get-Content $result -Raw | ConvertFrom-Json
@@ -257,7 +274,7 @@
     }
 
     $bad = @($steps.Values | Where-Object { $_.state -eq 'fail' })
-    if ($bad.Count) { Write-Step 'done' 'fail' 'Not everything is set up: the red lines say why. Fix them and paste this again.' }
+    if ($bad.Count) { Write-Step 'done' 'fail' $(if ($App) { 'Not everything is set up yet.' } else { "Not everything is set up: the red lines say why. Fix them and $again." }) }
     elseif ($JoinCode) { Write-Step 'done' 'ok' "$name is connected. Finish on the Connect page: pick what it lends." }
     else { Write-Step 'done' 'ok' "$name is up to date." }
     Send-Step $true

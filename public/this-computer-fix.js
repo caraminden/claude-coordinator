@@ -43,13 +43,18 @@ export const fixLine = (run) => {
   return last?.key === 'ask' ? last.text : 'This takes a moment';
 };
 
+/** Steps as a list: those before `at` are done, that one is under way. @param {string[]} labels @param {number} at */
+export const stepList = (labels, at) => h('ol', { class: 'this-pc-steps' }, ...labels.map((label, i) => h('li', { 'data-state': i < at ? 'done' : i === at ? 'now' : 'wait', 'aria-current': i === at ? 'step' : null }, label)));
+
 /** Its steps, the ones to come too. @param {FixRun} run */
 export function fixSteps(run) {
   const done = STEPS.map(([key]) => run.steps.some((s) => s.key === key && s.state === 'ok'));
   // The script's last word comes a moment before Citadel sees the PC: the last step waits for that.
   done[STEPS.length - 1] = false;
-  const at = done.indexOf(false);
-  return h('ol', { class: 'this-pc-steps' }, ...STEPS.map(([, label], i) => h('li', { 'data-state': i < at ? 'done' : i === at ? 'now' : 'wait', 'aria-current': i === at ? 'step' : null }, label)));
+  return stepList(
+    STEPS.map(([, label]) => label),
+    done.indexOf(false),
+  );
 }
 
 /** @type {string | null} */

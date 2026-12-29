@@ -7,21 +7,23 @@ import { away, health } from './machine-health.js';
 import { meter } from './look.js';
 import { openSignIn } from './machine-card.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
-import { closeLog, fixActs, fixLine, fixPc, fixState, fixSteps } from './this-computer-fix.js';
+import { closeLog, connectionOf, fixActs, fixLine, fixPc, fixState, fixSteps } from './this-computer-fix.js';
+import { setUpPc, setupActs, setupBody, setupState, setupWords } from './this-computer-setup.js';
 import { toast } from './ui/status.js';
 
 /** @import { MachineRow } from './types.js' */
 /** @import { Live } from './machine-card.js' */
 /** @import { ThisPc, TrayState } from './types/desktop.js' */
+/** @import { LendProgress, Setup } from './this-computer-setup.js' */
 /** @typedef {{ scheme: number, number: number | null, title: string }} Minion */
-/** @typedef {TrayState & { why?: string, row?: boolean, mend?: ReturnType<typeof fixState> }} Standing how this PC stands: `why` a sentence more, `row` its row below has what to do, `mend` where Fix it stands, `signin` a Claude sign-in to make */
+/** @typedef {TrayState & { why?: string, row?: boolean, mend?: ReturnType<typeof fixState>, setup?: Setup }} Standing how this PC stands: `why` a sentence more, `row` its row below has what to do, `mend` where Fix it stands, `setup` where Set up this PC does, `signin` a Claude sign-in to make */
 
 const bridge = globalThis.window?.citadelDesktop;
 /** Whether this window is a desktop app that can speak for its PC. */
 export const speaksForPc = !!bridge?.thisPc;
 
-/** What was last read: the PC, its row, what the page knows live, and the minions there. @type {{ pc: ThisPc | null, machines: MachineRow[], live: Live | null, minions: Minion[] }} */
-const now = { pc: null, machines: [], live: null, minions: [] };
+/** What was last read: the PC, its row, what the page knows live, the minions there, and what its last setup told Citadel. @type {{ pc: ThisPc | null, machines: MachineRow[], live: Live | null, minions: Minion[], lend: LendProgress | null }} */
+const now = { pc: null, machines: [], live: null, minions: [], lend: null };
 
 /**
  * The row of the PC the app runs on: by its connection's name, or, for one renamed since, by the PC's own name. Someone's
@@ -35,8 +37,14 @@ export function pcRow(machines, pc, me) {
   return all.find((m) => pc.names.includes(m.name)) ?? all.find((m) => host && (m.report?.host ?? m.host ?? '').toLowerCase() === host) ?? null;
 }
 
-/** How this PC stands, for its card and the tray. @param {MachineRow | null} m @param {Live | null} live @param {Pick<ThisPc, 'names' | 'steadyFor' | 'fix'>} pc @returns {Standing} */
-export function standing(m, live, pc) {
+/** How this PC stands, for its card and the tray. @param {MachineRow | null} m @param {Live | null} live @param {Pick<ThisPc, 'names' | 'steadyFor' | 'upFor' | 'fix'>} pc @param {LendProgress | null} [lend] @returns {Standing} */
+export function standing(m, live, pc, lend) {
+  const setup = setupState(m, pc, lend);
+  if (setup) {
+    // One that waits on a restart or didn't finish can be at work already.
+    const pause = !m || !managesRoles(m) || setup.at === 'offer' || setup.at === 'run' ? null : m.paused?.length ? 'resume' : m.roles?.some((r) => r.on) ? 'pause' : null;
+    return { ...setupWords(setup, m), setup, pause };
+  }
   if (!m) {
     if (!pc.names.length) return { tone: 'none', word: 'Not connected yet', line: 'This PC isn’t part of Citadel', pause: null };
     return { tone: 'none', word: 'Not one of your computers', line: `It’s connected as ${pc.names[0]}, which isn’t on your list`, pause: null };
@@ -94,7 +102,7 @@ const mine = () => pcRow(now.machines, now.pc, account?.id);
 
 /** Only what the tray shows crosses. @param {TrayState} s */
 const tellTray = ({ tone, word, line, pause, fix, signin }) => bridge?.trayState?.({ tone, word, line, pause, fix, signin });
-const report = () => now.pc && tellTray(standing(mine(), now.live, now.pc));
+const report = () => now.pc && tellTray(standing(mine(), now.live, now.pc, now.lend));
 
 /** Fix this PC's connection, and show how it goes. */
 function fix() {
@@ -102,6 +110,16 @@ function fix() {
   if (!m || !now.pc) return;
   const show = () => (redrawCard(), report());
   fixPc(m, now.pc)?.then(show);
+  show();
+}
+
+/** Set this PC up, and show how it goes. */
+function setUp() {
+  if (!now.pc) return;
+  const show = () => (redrawCard(), report());
+  setUpPc(mine(), now.pc)
+    .then(() => Promise.all([readPc(), readLend()]))
+    .then(show);
   show();
 }
 
@@ -119,6 +137,19 @@ async function readPc() {
   if (pc) now.pc = { ...pc, fix: pc.fix ?? now.pc?.fix };
 }
 
+/** What its last setup told Citadel, which outlives the app and the restart it can wait for. */
+async function readLend() {
+  const m = mine();
+  const lend =
+    m && now.pc?.upFor !== undefined && managesRoles(m)
+      ? await api(`api/machines/${m.id}/lend`).then(
+          (r) => r.progress,
+          () => now.lend,
+        )
+      : null;
+  if (JSON.stringify(lend) !== JSON.stringify(now.lend)) now.lend = lend;
+}
+
 /** Read everything the tray needs, on whatever page the app is. */
 async function readAll() {
   await readPc();
@@ -128,6 +159,7 @@ async function readAll() {
     if (!me) return; // signed out meanwhile
     now.machines = machines;
     now.live = { ...now.live, pcs: desk?.pcs ?? [], pool: workers?.machines ?? [], ci: ci?.machines ?? [] };
+    await readLend();
     report();
   } catch {
     if (me) tellTray({ tone: 'trouble', word: 'Can’t reach Citadel', line: 'It reconnects by itself', pause: null });
@@ -169,7 +201,7 @@ if (speaksForPc) {
       readAll();
     } else if (readAt) {
       readAt = 0;
-      Object.assign(now, { machines: [], live: null, minions: [] });
+      Object.assign(now, { machines: [], live: null, minions: [], lend: null });
       tellTray({ tone: 'none', word: 'Signed out', line: 'Sign in to see how this PC is doing', pause: null });
     }
   }, 500);
@@ -180,6 +212,8 @@ if (speaksForPc) {
 /** The page's own redraw, while its card shows. */
 let redrawCard = () => {};
 let ticking = 0;
+/** What of `s` a tick watches. @param {Standing} s */
+const said = (s) => s.word + s.why + (s.setup ? s.line : '');
 /** The card's word, so a tick redraws it when time alone changed it (a retry that failed, Connected again). */
 let word = '';
 /** The machine id the card's ticks read for; 0: none. */
@@ -213,9 +247,10 @@ function tick(id) {
   ticking = window.setInterval(async () => {
     if (!document.getElementById('this-pc')) return clearInterval(ticking);
     await readPc();
+    await readLend();
     document.getElementById('this-pc-numbers')?.replaceWith(numbers());
-    const s = now.pc && standing(mine(), now.live, now.pc);
-    if (s && s.word + s.why !== word) {
+    const s = now.pc && standing(mine(), now.live, now.pc, now.lend);
+    if (s && said(s) !== word) {
       redrawCard();
       report();
     }
@@ -262,7 +297,7 @@ const PAUSES = /** @type {const} */ ([
 /**
  * The card, and the row it stands for (null: none on the page's list); null in a browser, or before the app has answered.
  * @param {MachineRow[]} machines @param {Live | null} live @param {{ redraw: () => void, open: (m: MachineRow) => void, connect: () => void }} on
- * @returns {{ card: HTMLElement, id: number | null } | null}
+ * @returns {{ card: HTMLElement, id: number | null, connects: boolean } | null} connects: its button is the one to connect a computer with
  */
 export function thisComputerCard(machines, live, on) {
   if (!speaksForPc) return null;
@@ -273,11 +308,14 @@ export function thisComputerCard(machines, live, on) {
     return null;
   }
   const m = mine();
-  const s = standing(m, now.live, now.pc);
+  const s = standing(m, now.live, now.pc, now.lend);
   if (!document.getElementById('this-pc') || shown !== (m?.id ?? 0)) tick((shown = m?.id ?? 0));
-  word = s.word + s.why;
-  const mend = m && (s.mend === 'offer' || s.mend === 'failed') ? fixActs(m, now.pc, s.mend === 'failed', fix, on.redraw) : closeLog();
+  word = said(s);
+  // A setup that failed once there was a connection has its log to show.
+  const stuck = m && s.setup?.at === 'failed' && connectionOf(m, now.pc);
+  const mend = m && (s.mend === 'offer' || s.mend === 'failed' || stuck) ? fixActs(m, now.pc, !!stuck || s.mend === 'failed', stuck ? setUp : fix, on.redraw) : closeLog();
   const work = m && !away(m) ? doing(m) : null;
+  const connects = !m && !s.setup;
   const card = h(
     'section',
     { id: 'this-pc', class: 'this-pc', 'data-hue': HUES[s.tone], 'aria-label': 'This computer' },
@@ -288,12 +326,14 @@ export function thisComputerCard(machines, live, on) {
       h('div', {}, h('strong', { role: 'status' }, s.word), h('div', { class: 'muted small' }, [m?.name, work && onlyCounts(s.line) ? null : s.line].filter(Boolean).join(' · '))),
     ),
     s.why ? h('p', { class: 'small' }, s.why) : null,
+    s.setup ? setupBody(s.setup) : null,
     s.mend === 'run' && now.pc.fix ? fixSteps(now.pc.fix) : work,
     m && !away(m) ? numbers() : null,
     h(
       'div',
       { class: 'this-pc-acts' },
-      !m ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
+      connects ? h('button', { type: 'button', onclick: on.connect }, 'Connect this computer') : null,
+      ...(s.setup && !stuck ? setupActs(s.setup, setUp, on.redraw) : []),
       ...(mend?.buttons ?? []),
       m && s.signin ? h('button', { type: 'button', onclick: () => openSignIn(m, on.redraw) }, 'Sign in to Claude') : null,
       m && s.row ? h('button', { type: 'button', class: away(m) ? 'secondary' : null, onclick: () => on.open(m) }, away(m) ? 'Open its settings' : 'See what it needs') : null,
@@ -303,5 +343,5 @@ export function thisComputerCard(machines, live, on) {
     m && s.pause === 'pause' ? h('div', { class: 'this-pc-pause' }, h('span', { class: 'muted small' }, 'Pause this PC'), h('div', {}, ...PAUSES.map(([kind, label]) => h('button', { type: 'button', class: 'secondary small', onclick: () => pausePc(m, kind, on.redraw) }, label)))) : null,
     startSwitch(),
   );
-  return { card, id: m?.id ?? null };
+  return { card, id: m?.id ?? null, connects };
 }

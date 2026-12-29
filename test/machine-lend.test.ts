@@ -101,7 +101,7 @@ test('the one line runs what Citadel serves', { skip, timeout: 60_000 }, async (
  * with an agent's task holding TOKEN, Start-Process (the UAC prompt) writes the admin step's result, and
  * Invoke-RestMethod keeps what it would post. Returns each post's body and the admin step's arguments.
  */
-async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean; fix?: 'closes' | 'stuck'; cut?: boolean; denied?: boolean }) {
+async function runPaste(o: { code?: string; machine?: string; machineId?: number; admin?: Record<string, unknown> | 'no'; agentSays?: string; wslMissing?: boolean; fix?: 'closes' | 'stuck'; cut?: boolean; denied?: boolean; app?: boolean }) {
   const home = mkdtempSync(join(dir, 'home-'));
   const node = join(home, 'coordinator-agent', 'node-v24.11.1');
   mkdirSync(node, { recursive: true });
@@ -131,7 +131,7 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
     // RunOnce, for its run at the next sign-in.
     `function Set-ItemProperty { param($Path, $Name, $Value) Set-Content -Path (Join-Path '${home}' 'runonce.txt') -Value "$Path|$Name|$Value" }`,
     admin
-      ? `function Start-Process { param($FilePath, $Verb, [switch]$Wait, $WindowStyle, $ArgumentList) Add-Content -Path (Join-Path '${home}' 'coordinator-agent/machine-agent-sams-pc.log') -Value 'Connected to citadel'; Set-Content -Path (Join-Path '${home}' 'admin-args.txt') -Value "$Verb $ArgumentList"; Set-Content -Path (Join-Path '${home}' 'coordinator-agent/lend-admin.json') -Value '${JSON.stringify(admin)}' }`
+      ? `function Start-Process { param($FilePath, $Verb, [switch]$Wait, [switch]$PassThru, $WindowStyle, $ArgumentList) Add-Content -Path (Join-Path '${home}' 'coordinator-agent/machine-agent-sams-pc.log') -Value 'Connected to citadel'; Set-Content -Path (Join-Path '${home}' 'admin-args.txt') -Value "$Verb $WindowStyle$(if ($WindowStyle) { ' ' })$ArgumentList"; Set-Content -Path (Join-Path '${home}' 'coordinator-agent/lend-admin.json') -Value '${JSON.stringify(admin)}'; if ($PassThru) { [pscustomobject]@{} | Add-Member -PassThru ScriptMethod WaitForExit {} } }`
       : "function Start-Process { throw 'The operation was canceled by the user.' }",
   ];
   const script = await lendScript({
@@ -140,6 +140,7 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
     machine: o.machine ?? null,
     machineId: o.machineId ?? null,
     fix: !!o.fix,
+    app: o.app,
     node: 'v24.11.1',
     task: o.denied ? "Write-Error 'Zugriff verweigert' -ErrorId 'HRESULT 0x80070005,Register-ScheduledTask' -ErrorAction Stop" : `'${o.agentSays ?? 'It runs in the background now, also after you close this window. To have it start with the PC, paste this again in PowerShell run as administrator.'}'`,
   });
@@ -184,7 +185,7 @@ test('a new PC: it joins with the code, starts the agent, asks for admin once an
   assert.equal(last.update, false);
   assert.deepEqual(
     last.steps.map((s) => `${s.key} ${s.state}`),
-    ['reach ok', 'node ok', 'join ok', 'agent ok', 'admin ok', 'git ok', 'runner ok', 'wsl ok', 'boot ok', 'done ok'],
+    ['reach ok', 'node ok', 'join ok', 'agent ok', 'ask ok', 'admin ok', 'git ok', 'runner ok', 'wsl ok', 'boot ok', 'done ok'],
   );
   assert.match(last.steps.find((s) => s.key === 'join')!.text, /Joined as sams-pc/);
   // The admin hint the agent's task lines print is the admin step's now, so the window doesn't show it.
@@ -211,15 +212,46 @@ test('an update finds its token in the task it replaces and registers nothing ne
   assert.equal((await runPaste({ machine: 'sams-laptop', machineId: 8 })).posts.length, 0, "another machine's id finds no task");
 });
 
-test('Fix it stops at the connection: a fresh copy, the old one closed, started again, each step a line for the app, and no admin or word to Citadel', { skip, timeout: 120_000 }, async () => {
-  const steps = (out: string) => {
-    const last = new Map<string, string>();
-    for (const l of out.split('\n')) {
-      const s = stepOf(l.trim());
-      if (s) last.set(s.key, `${s.state} ${s.text}`);
-    }
-    return [...last];
+/** Each step's last word in what the script prints for the app. */
+const appSteps = (out: string) => {
+  const last = new Map<string, string>();
+  for (const l of out.split('\n')) {
+    const s = stepOf(l.trim());
+    if (s) last.delete(s.key), last.set(s.key, `${s.state} ${s.text}`);
+  }
+  return [...last];
+};
+
+test('from the app a new PC gets the same steps, each a line it reads, with an admin step out of sight and words with nothing to paste', { skip, timeout: 120_000 }, async () => {
+  const code = 'cj_ABCDEFGHJKLM';
+  const { r, posts, adminArgs } = await runPaste({ code, app: true });
+  const steps = appSteps(r.stdout);
+  assert.deepEqual(
+    steps.map(([key, s]) => `${key} ${s.split(' ')[0]}`),
+    ['reach ok', 'node ok', 'join ok', 'agent ok', 'ask ok', 'admin ok', 'git ok', 'runner ok', 'wsl ok', 'boot ok', 'done ok'],
+  );
+  assert.equal(posts.at(-1)!.body.done, true, 'Citadel hears it too');
+  assert.match(adminArgs!, /^RunAs Hidden /);
+  assert.doesNotMatch(r.stdout, /ccm_/);
+  const end = async (o: Parameters<typeof runPaste>[0]) => {
+    const got = await runPaste({ app: true, ...o });
+    assert.doesNotMatch(got.r.stdout, /paste/i);
+    return { ...got, last: appSteps(got.r.stdout).at(-1)! };
   };
+  const no = await end({ code, admin: 'no' });
+  assert.match(no.last[1], /^fail Windows asked for a Yes and didn't get one.* press Try again and answer Yes/);
+  // Try again, by the name it joined with: no second join.
+  assert.deepEqual((await end({ machine: 'sams-pc' })).last, ['done', 'ok sams-pc is up to date.']);
+  const failed = await end({ code, admin: { git: 'failed', runner: 'installed', wsl: 'here', boot: 'same', restart: false, why: { git: 'winget ended with 1' } } });
+  assert.deepEqual(failed.last, ['done', 'fail Not everything is set up yet.']);
+  assert.match((await end({ code, agentSays: 'It has not connected yet' })).last[1], /^fail The connection started, but it hasn't reached Citadel/);
+  const restart = await end({ code, admin: { git: 'here', runner: 'installed', wsl: 'installed', boot: 'added', restart: true, why: {} } });
+  assert.match(restart.last.join(' '), /^restart warn /);
+  assert.match(restart.runOnce!, /Citadel lend/);
+});
+
+test('Fix it stops at the connection: a fresh copy, the old one closed, started again, each step a line for the app, and no admin or word to Citadel', { skip, timeout: 120_000 }, async () => {
+  const steps = appSteps;
   const { r, posts, adminArgs, home } = await runPaste({ machine: 'sams-pc', fix: 'closes' });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(join(home, 'coordinator-agent', 'machine-agent.mjs'), 'utf8').trim(), 'stub');
@@ -240,7 +272,7 @@ test('Fix it stops at the connection: a fresh copy, the old one closed, started 
     steps(asked.r.stdout).some(([key]) => key === 'ask'),
     'the card says why Windows asks',
   );
-  assert.match(asked.adminArgs!, /^RunAs -NoProfile -Command "Get-ScheduledTask [^"]* \| Enable-ScheduledTask \| Out-Null; Start-ScheduledTask -TaskName 'Coordinator agent \(sams-pc\)'"/);
+  assert.match(asked.adminArgs!, /^RunAs Hidden -NoProfile -Command "Get-ScheduledTask [^"]* \| Enable-ScheduledTask \| Out-Null; Start-ScheduledTask -TaskName 'Coordinator agent \(sams-pc\)'"/);
   assert.doesNotMatch(asked.adminArgs!, /ccm_/);
   assert.match((await why({ denied: true, admin: 'no' }))[1], /^fail Windows asked for an administrator's Yes and didn't get it\. .* press Try again and answer Yes to start the connection\.$/);
   assert.deepEqual(await why({ fix: 'stuck' }), ['stopped', "fail The old copy won't close (process 42). Restart this PC: it connects again by itself."]);

@@ -21,6 +21,9 @@ contextBridge.exposeInMainWorld('citadelDesktop', {
   fixPc: (name) => ipcRenderer.invoke('citadel:fix-pc', name),
   pcLog: (name) => ipcRenderer.invoke('citadel:pc-log', name),
   onFix: (cb) => { ipcRenderer.on('citadel:fix', (_e, run) => cb(run)); },
+  // Set up this PC (#3038): Citadel's own script, for a join code or the connection this PC has; and the restart WSL needs.
+  setupPc: (who) => ipcRenderer.invoke('citadel:setup-pc', who),
+  restartPc: () => ipcRenderer.invoke('citadel:restart-pc'),
   onTrayFix: (cb) => { ipcRenderer.on('citadel:tray-fix', () => cb()); },
   onTraySignIn: (cb) => { ipcRenderer.on('citadel:tray-signin', () => cb()); },
   // The app's own page for when Citadel can't load (offline.html); main.cjs answers no other page.

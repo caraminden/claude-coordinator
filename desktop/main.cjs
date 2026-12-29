@@ -16,7 +16,7 @@ const { route, launcherOf } = require('./route.cjs');
 const { reloadKey, devtoolsKey } = require('./keys.cjs');
 const { appFrame } = require('./app-frame.cjs');
 const { savedLogin, fromCitadel } = require('./saved-login.cjs');
-const { thisPc } = require('./this-pc.cjs');
+const { restart, thisPc } = require('./this-pc.cjs');
 const { connectScript } = require('./connect-script.cjs');
 const { failed, fromOwnPage, gone, whyNot, tailscaleApp } = require('./reach.cjs');
 const { cleanState, drawDot, menuOf } = require('./tray.cjs');
@@ -359,8 +359,8 @@ ipcMain.handle('citadel:login-forget', (e) => fromCitadel(e.senderFrame, START) 
 const pcReader = thisPc();
 /** Whether this PC has a connection, which stays up when the app quits. */
 let linked = false;
-async function readPc() {
-  const pc = await pcReader();
+async function readPc(fresh) {
+  const pc = await pcReader(fresh);
   linked = pc.names.length > 0;
   drawTray();
   return pc;
@@ -368,7 +368,7 @@ async function readPc() {
 /** Its start with Windows: the launcher, so updates run, told to keep the window in the tray (kit/desktop-launcher's TrayRestart). */
 const startsWith = () => ({ path: launcherOf(process.execPath, existsSync), args: ['--tray-restart'] });
 const startsNow = () => (startsWith().path ? app.getLoginItemSettings(startsWith()).executableWillLaunchAtLogin : null);
-ipcMain.handle('citadel:this-pc', async (e) => (fromCitadel(e.senderFrame, START) ? { ...(await readPc()), startWithWindows: startsNow(), steadyFor: Date.now() - steadyAt, fix: fixer.now() } : null));
+ipcMain.handle('citadel:this-pc', async (e) => (fromCitadel(e.senderFrame, START) ? { ...(await readPc()), startWithWindows: startsNow(), steadyFor: Date.now() - steadyAt, upFor: os.uptime() * 1000, fix: fixer.now() } : null));
 ipcMain.handle('citadel:start-with-windows', (e, on) => {
   if (!fromCitadel(e.senderFrame, START) || typeof on !== 'boolean' || !startsWith().path) return null;
   app.setLoginItemSettings({ ...startsWith(), openAtLogin: on, enabled: on });
@@ -378,6 +378,18 @@ ipcMain.handle('citadel:start-with-windows', (e, on) => {
 const fixer = connectScript({ get: (url) => net.fetch(url, { cache: 'no-store', bypassCustomProtocolHandlers: true, signal: AbortSignal.timeout(30_000) }), changed: (run) => win?.webContents.send('citadel:fix', run) });
 const ofThisPc = async (e, name) => fromCitadel(e.senderFrame, START) && typeof name === 'string' && (await readPc()).names.includes(name);
 ipcMain.handle('citadel:fix-pc', async (e, name) => (await ofThisPc(e, name)) && fixer.run(name, new URL(`api/connection/${name}/fix`, START).href));
+// Set up this PC (#3038): a join code the page just made, taken only while this PC has no connection, or the name of the one it
+// has (a setup that stopped part way). The names are read again each time: the script makes the first one.
+const JOIN_CODE = /^cj_[2-9A-HJ-NP-Z]{12}$/; // src/machine-join.ts's
+ipcMain.handle('citadel:setup-pc', async (e, who) => {
+  if (!fromCitadel(e.senderFrame, START) || typeof who !== 'string') return false;
+  const { names } = await readPc(true);
+  if (!(names.length ? names.includes(who) : JOIN_CODE.test(who))) return false;
+  const ran = await fixer.run('', new URL(`api/connection/${who}/setup`, START).href, true);
+  await readPc(true);
+  return ran;
+});
+ipcMain.handle('citadel:restart-pc', (e) => fromCitadel(e.senderFrame, START) && restart());
 ipcMain.handle('citadel:pc-log', async (e, name) => ((await ofThisPc(e, name)) ? fixer.log(name) : null));
 ipcMain.on('citadel:tray-state', (e, state) => {
   const next = fromCitadel(e.senderFrame, START) && cleanState(state);

@@ -57,10 +57,10 @@ const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 /**
  * The paste for a new PC (`code`) or an update of `machine` (`machineId`: its id, which starts its token, for a PC renamed since it
- * joined), with `resume` for its run at sign-in after a restart, or `fix` for the desktop app's Fix it (#3036: the connection
- * only, each step a line the app reads): the header, then lend.ps1 with the agent's task lines in (`task`: a test's stand-in). Plain ASCII, for Windows PowerShell 5.1.
+ * joined), with `resume` for its run at sign-in after a restart, `app` for the desktop app's Set up this PC (#3038: each step a line it
+ * reads), or `fix` for its Fix it (#3036: that, and the connection only): the header, then lend.ps1 with the agent's task lines in (`task`: a test's stand-in). Plain ASCII, for Windows PowerShell 5.1.
  */
-export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; machineId?: number | null; resume?: boolean; box?: boolean; fix?: boolean; node?: string; task?: string }): Promise<string> {
+export async function lendScript(o: { url: string; code?: string | null; machine?: string | null; machineId?: number | null; resume?: boolean; box?: boolean; app?: boolean; fix?: boolean; node?: string; task?: string }): Promise<string> {
   const node = o.node ?? process.version;
   if (!/^v\d+\.\d+\.\d+$/.test(node)) throw new Error(`no Node version to fetch: ${node}`);
   if (!/^https?:\/\/[A-Za-z0-9.:-]+$/.test(o.url)) throw new Error(`the address ${o.url} isn't one the script can hold`);
@@ -75,7 +75,7 @@ export async function lendScript(o: { url: string; code?: string | null; machine
     `$NodeVersion = ${psq(node)}`,
     `$Resume = $${o.resume ? 'true' : 'false'}`,
     `$Box = $${o.box ? 'true' : 'false'}`,
-    `$App = $${o.fix ? 'true' : 'false'}`,
+    `$App = $${o.app || o.fix ? 'true' : 'false'}`,
     `$Fix = $${o.fix ? 'true' : 'false'}`,
   ];
   // A function replacement, so a `$&` or `$'` in the task lines stays as written.
@@ -95,7 +95,7 @@ const sendScript = (res: Ctx['res'], text: string) => {
 const machinesOrigin = (ctx: Ctx) => ctx.app.machinesUrl?.origin ?? publicOrigin(ctx.req, ctx.app.preview);
 
 /** The update of the PC called `name`. Its id isn't secret (the token's secret part is the rest); a name no machine has gets 0 and finds its task by name only. */
-const updateScript = (ctx: Ctx, name: string, how: { resume?: boolean; fix?: boolean }) => lendScript({ url: machinesOrigin(ctx), machine: name, machineId: ctx.app.store.listMachines().find((m) => m.name === name)?.id ?? null, ...how });
+const updateScript = (ctx: Ctx, name: string, how: { resume?: boolean; app?: boolean; fix?: boolean }) => lendScript({ url: machinesOrigin(ctx), machine: name, machineId: ctx.app.store.listMachines().find((m) => m.name === name)?.id ?? null, ...how });
 
 /** A route a machine's agent (here, its paste) calls with its token, as routes/role-setup.ts's. */
 const agent = (method: string, path: string, handler: (ctx: Ctx, machine: Machine) => unknown): Route => ({
@@ -180,6 +180,20 @@ export const lendRoutes: Route[] = [
       const name = ctx.params.name ?? '';
       if (!NAME.test(name)) throw new HttpError(404, 'No such machine');
       return sendScript(ctx.res, await updateScript(ctx, name, { fix: true }));
+    },
+  },
+  {
+    // The desktop app's Set up this PC (#3038): the paste's script, for a join code the page just made, or for the name of the
+    // connection a setup that stopped part way left on the PC. Where and for whom: as Fix it's above.
+    method: 'GET',
+    path: '/api/connection/:name/setup',
+    ...people,
+    async handler(ctx) {
+      if (ctx.app.preview) throw new HttpError(403, 'Machines connect to the live app, not a preview');
+      const who = ctx.params.name ?? '';
+      if (JOIN_CODE.test(who)) return sendScript(ctx.res, await lendScript({ url: machinesOrigin(ctx), code: who, app: true }));
+      if (!NAME.test(who)) throw new HttpError(404, 'No such machine');
+      return sendScript(ctx.res, await updateScript(ctx, who, { app: true }));
     },
   },
   ...testBoxRoutes,

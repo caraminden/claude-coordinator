@@ -77,7 +77,7 @@ test("only Citadel's own top page, or the app's built-in one, gets an answer fro
   assert.equal(fromOwnPage({ url: 'https://citadel.zip/c/', parent: null }, page), false);
   assert.equal(fromOwnPage(null, page), false);
   const main = readFileSync(new URL('../desktop/main.cjs', import.meta.url), 'utf8');
-  for (const channel of ['this-pc', 'start-with-windows', 'tray-state', 'why-offline', 'open-tailscale', 'fix-pc', 'pc-log']) {
+  for (const channel of ['this-pc', 'start-with-windows', 'tray-state', 'why-offline', 'open-tailscale', 'fix-pc', 'pc-log', 'setup-pc', 'restart-pc']) {
     const body = main.split(new RegExp(`ipcMain\\.(?:on|handle)\\('citadel:${channel}'`))[1]?.split('ipcMain.')[0] ?? '';
     assert.match(body, /fromCitadel\(e\.senderFrame, START\)|fromOffline\(e\)|await ofThisPc\(e, name\)/, channel);
   }

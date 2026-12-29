@@ -27,15 +27,23 @@ export interface CitadelDesktop {
   /** The end of that connection's log and what the last fix said, tokens cut out. */
   pcLog?(name: string): Promise<string | null>;
   onFix?(cb: (run: FixRun) => void): void;
+  // Set up this PC (#3038): an app that has these also gives thisPc's `upFor`.
+  /** Run the setup script: `who` is a join code, or the connection this PC has. Resolves when it ends; false: not started. */
+  setupPc?(who: string): Promise<boolean>;
+  /** Restart the PC, for WSL; false: Windows wouldn't. */
+  restartPc?(): Promise<boolean>;
   /** The tray's Fix it, handed to the page. */
   onTrayFix?(cb: () => void): void;
   /** The tray's "Sign in to Claude" (#3037). */
   onTraySignIn?(cb: () => void): void;
 }
 
-/** One run of Fix it (desktop/connect-script.cjs). */
+/** One run of Fix it or Set up this PC (desktop/connect-script.cjs). */
 export interface FixRun {
+  /** The connection it fixes; '' for a setup. */
   name: string;
+  /** It is Set up this PC. */
+  setup?: boolean;
   state: 'running' | 'done' | 'failed';
   steps: { key: string; state: 'running' | 'ok' | 'warn' | 'fail'; text: string }[];
   /** Why it failed, in plain words. */
@@ -55,7 +63,9 @@ export interface ThisPc {
   startWithWindows: boolean | null;
   /** How long this PC has been awake and reached Citadel, in ms; an app without Fix it leaves it out. */
   steadyFor?: number;
-  /** The last Fix it since the app started. */
+  /** How long ago Windows started, in ms; an app without Set up this PC leaves it out. */
+  upFor?: number;
+  /** The last Fix it or setup since the app started. */
   fix?: FixRun | null;
 }
 

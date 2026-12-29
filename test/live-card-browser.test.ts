@@ -83,6 +83,7 @@ test("Something's off sends your words to an open minion, and starts a bug minio
     await click('.live-acts button', "Something's off");
     await waitFor(page, 'the box to have the caret', `document.activeElement?.matches('.live-off textarea')`);
     await page.eval(`(() => { const b = document.activeElement; b.value = ${JSON.stringify(words)}; b.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert.equal(await page.eval(`document.activeElement.matches('[data-draft]')`), true, 'a reload for a new version waits for the words');
     await another(`while writing ${words}`, 'Something else.'); // a redraw under the person's hands
     await has('.live-new', 'just went live. Show');
     assert.equal(await page.eval(`document.activeElement.value`), words, 'the words and the caret stay');
@@ -134,6 +135,14 @@ test("a press the server can't save is put back, with a Retry", { skip }, async 
   await waitFor(page, 'it saved', `fetch('/api/projects/${c.project.id}/gone-live').then((r) => r.json()).then((d) => d.n === 0 && d.clears.length === 1)`);
   await gone('.live-pin');
   await another('After it', 'A new thing.');
+  await has('.live-title', '1 deployment');
+
+  // Open here, cleared in another tab: what comes next still shows.
+  await click('.live-line');
+  await has('.live-item', 'A new thing');
+  await srv.call(`/api/projects/${c.project.id}/gone-live`, { got: (await card()).top }, 'PUT');
+  await gone('.live-pin');
+  await another('Later still', 'One more thing.');
   await has('.live-title', '1 deployment');
 });
 

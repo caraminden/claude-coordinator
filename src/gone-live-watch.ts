@@ -83,6 +83,8 @@ export class GoneLiveWatch {
     let tickets = r.changes.map((c) => c.ticketId);
     // Main as its own release lists few of a pull-request scheme's minions (a squashed one's branch isn't in it): merged() takes those, and this the ones in a build.
     if (target.kind === 'main') tickets = tickets.filter((id) => this.d.store.shipWords.of(id).some((w) => w.into_build));
+    // A build a minion handed over as a file says no changes at all: that minion, and what shipped since the last file.
+    else if (target.kind === 'file') tickets = this.inFile(target, r);
     // An app store's feed says only its commit: what landed since the last one.
     else if (!tickets.length && r.commit) tickets = await this.landedSince(target, r.commit);
     const id = this.add(target, r.version, 'live', r.live!, tickets, { commit: r.commit, link: target.link });
@@ -102,6 +104,17 @@ export class GoneLiveWatch {
     if (!last || last.sha === commit || !p?.repo_dir || !t) return [];
     const landed = await landedIn(store, p, last.sha, commit);
     return landed ? landedOn(landed, shipsOnTarget(t, all)).tickets.map((x) => x.id) : [];
+  }
+
+  // shortcut: by time, so a ship its build was made without still counts; exact once a file names its commit.
+  private inFile(target: Target, r: Release): number[] {
+    const last = this.db.prepare("SELECT max(at) AS at FROM went_live WHERE project_id = ? AND target = ? AND outcome = 'live'").get(target.projectId, target.id) as { at: number | null };
+    const file = this.d.finder
+      .list()
+      .find((t) => t.id === target.id && t.projectId === target.projectId)
+      ?.files?.find((f) => f.version === r.version);
+    const ships = this.db.prepare('SELECT ticket_id AS id FROM ship_words WHERE project_id = ? AND finished_at > ? AND finished_at <= ? AND into_build IS NULL').all(target.projectId, Math.max(this.since, last.at ?? 0), r.live!) as { id: number }[];
+    return [...(file ? [file.ticketId] : []), ...ships.map((x) => x.id)];
   }
 
   /** A scheme whose release is main itself: each finished ship is a deployment, known by its words. */

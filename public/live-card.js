@@ -45,6 +45,12 @@ export async function refreshLive(/** @type {number} */ project) {
   const upto = s.open && before ? `?upto=${before.top}` : '';
   const [card, ...past] = await Promise.all([api(url(project, upto)), ...[...s.past].map(async ([id]) => /** @type {const} */ ([id, await api(url(project, `?clear=${id}`)).catch(() => null)]))]).catch(() => [null]);
   if (!card || ask !== s.asked || s.busy) return;
+  // Cleared or switched off in another tab: nothing is left of what this one had open, and what came since would wait unseen.
+  if (upto && !(card.n + card.failures.length)) {
+    s.open = false;
+    s.ui = shut();
+    return void refreshLive(project);
+  }
   s.card = card;
   s.bump = !!before && card.n > before.n;
   for (const [id, was] of past) if (was && s.past.has(id)) /** @type {{ card: LiveCard | null }} */ (s.past.get(id)).card = was;
@@ -292,7 +298,8 @@ function offBox(project, i, ui) {
   const box = h('textarea', {
     rows: 2,
     maxlength: 10_000,
-    placeholder: 'What you saw',
+    placeholder: `What you saw. It goes to ${i.open ? `#${i.number}` : 'a new bug minion'}, naming this change.`,
+    'data-draft': true, // a reload for a new version waits for it (unsentWork, core.js)
     'data-k': `${ui.k}say-${i.ticket}`,
     oninput: (/** @type {Event} */ e) => (ui.words = /** @type {HTMLTextAreaElement} */ (e.target).value),
     onkeydown: (/** @type {KeyboardEvent} */ e) => {

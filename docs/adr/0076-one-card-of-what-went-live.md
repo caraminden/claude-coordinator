@@ -24,7 +24,8 @@ One card per deployment; a chip in the waiting row; untried things surviving Got
 
 ## Limits
 
-The card reads a scheme's newest 500 deployments. Nothing from before it first ran is listed: those ships had no words.
+The card reads a scheme's newest 500 deployments. Nothing from before it first ran is listed: those ships had no words. A build
+handed over as a file doesn't say what is in it, so it counts for its minion and for every ship finished since the last file.
 
 ## Reverse it when
 

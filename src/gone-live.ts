@@ -274,6 +274,8 @@ export class GoneLive {
           .slice(0, 6)
           .join(', ')}.`
       : '';
-    return `${list}${bad} People see this on a card of their own, so don't report it.`.trim();
+    // A shared Taskmaster's line can hold minions nobody owns, which are on no one's card.
+    const card = c.coordinator_of !== null && this.isOn(c.coordinator_of, c.project_id) ? " Their owner sees this on a card over your chat, so don't repeat it unasked." : '';
+    return `${list}${bad}${card}`.trim();
   }
 }

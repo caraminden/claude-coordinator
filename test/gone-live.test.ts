@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { Store } from '../src/db.ts';
 import { pageLink } from '../src/gone-live.ts';
 import { GoneLiveWatch } from '../src/gone-live-watch.ts';
+import type { BuildFile, Kind } from '../src/release-targets.ts';
 import type { Release, SchemeReleases } from '../src/releases.ts';
 
 const MIN = 60_000;
@@ -26,7 +27,8 @@ function world(kind = 'contraption') {
   const josh = user('Josh');
   let now = T0;
   const sent: { type: string; projectId: number }[] = [];
-  const watch = new GoneLiveWatch({ store, finder: { list: () => [] }, broadcast: (m) => sent.push(m as (typeof sent)[number]), now: () => now });
+  const files: BuildFile[] = [];
+  const watch = new GoneLiveWatch({ store, finder: { list: () => [{ ...target, files, kind: target.kind as Kind, branch: 'main' }] }, broadcast: (m) => sent.push(m as (typeof sent)[number]), now: () => now });
   const target = { id: kind === 'contraption' ? 'app:mandate' : kind, projectId: p.id, name: 'Mandate', kind, link: kind === 'contraption' ? '/apps/mandate/' : null };
   const releases: Release[] = [];
   const minion = (title: string, owner: 'Cara' | 'Josh' | null = 'Cara') => {
@@ -52,7 +54,7 @@ function world(kind = 'contraption') {
     await watch.read(views);
   };
   const card = (who = cara, o = {}) => store.goneLive.card(who, p.id, o)!;
-  return { store, p, cara, josh, minion, ship, deploy, read, card, sent, live: store.goneLive, [Symbol.dispose]: () => (store.db.close(), rmSync(dir, { recursive: true, force: true })) };
+  return { files, store, p, cara, josh, minion, ship, deploy, read, card, sent, live: store.goneLive, [Symbol.dispose]: () => (store.db.close(), rmSync(dir, { recursive: true, force: true })) };
 }
 const words = (c: ReturnType<ReturnType<typeof world>['card']>) => c.items.map((i) => i.said.map((s) => s.words));
 
@@ -190,6 +192,26 @@ test('a scheme whose release is main itself counts each finished ship', async ()
   assert.deepEqual([w.card().n, words(w.card())], [2, [[], ['One.']]]);
 });
 
+test('a build handed over as a file counts for its minion and for what shipped since the last file', async () => {
+  using w = world('file');
+  const [a, b, late] = [w.minion('a'), w.minion('b'), w.minion('late')];
+  w.ship(a, 1, 'One.');
+  w.files.push({ ticketId: b.id, number: b.number!, path: 'a.apk', abs: '/a.apk', name: 'a.apk', at: T0, platform: 'Android', release: true, version: 'v1' });
+  await w.deploy(2, []);
+  assert.deepEqual(
+    w
+      .card()
+      .items.map((i) => i.title)
+      .sort(),
+    ['a', 'b'],
+  );
+  assert.equal(w.card(w.josh).n, 0);
+  w.live.gotIt(w.cara, w.p.id, w.card().top);
+  w.ship(late, 3, 'Two.');
+  await w.deploy(4, []);
+  assert.deepEqual([w.card().n, w.card().items.map((i) => i.title), words(w.card())], [1, ['late'], [['Two.']]]);
+});
+
 test('Works and Something is off stay with the words until the next ship; only words of the scheme', async () => {
   using w = world();
   const a = w.minion('a');
@@ -225,7 +247,11 @@ test("a Taskmaster's line: once, its person's minions, everyone's for a shared o
   assert.match(mine, new RegExp(`#${a.number} \\("Workouts can be edited\\."\\)\\.`));
   assert.doesNotMatch(mine, new RegExp(`#${b.number}|more`));
   assert.equal(w.live.taskmasterLine(tm(901, w.cara)), null);
-  assert.match(w.live.taskmasterLine(tm(902, null))!, /, 1 more\./);
+  assert.match(w.live.taskmasterLine(tm(902, null))!, /, 1 more\.$/, "some of these may be on no one's card");
+  assert.match(mine, /on a card/);
+  await w.deploy(3, [a]);
+  w.live.turn(w.cara, w.p.id, false);
+  assert.doesNotMatch(w.live.taskmasterLine(tm(901, w.cara))!, /on a card/, 'they switched the card off');
 });
 
 test("a ship's page is a button where it can be, else its name", () => {

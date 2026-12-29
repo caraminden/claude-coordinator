@@ -129,7 +129,13 @@ export function machinesPage(main = {}) {
       } else openMachine(focus);
       renderMachineList();
     }
-    if (focus) document.querySelector(`#machine-list .mrow[data-name="${focus.name}"]`)?.scrollIntoView({ block: 'start' });
+    if (!focus) return;
+    const toRow = () => document.querySelector(`#machine-list .mrow[data-name="${focus.name}"]`)?.scrollIntoView({ block: 'start' });
+    if (wantsSignIn) return void toRow();
+    // Once To fix is in above the row, which would move it; and not when you have moved on yourself.
+    let moved = false;
+    for (const by of ['wheel', 'touchmove', 'keydown']) addEventListener(by, () => (moved = true), { once: true, passive: true });
+    void loadProblems().then(() => moved || toRow());
   });
   return section;
 }

@@ -76,11 +76,16 @@ export const turnsFailure = (run: Run | null): string | null => {
 
 /**
  * What a failed run says of why, in words that stand on their own: "its line says why" points at a step's line, so that line
- * (not a scheme GitHub refuses, whose line fails without failing the run). `step` names the step where the words don't hold it.
+ * (not a scheme GitHub refuses, whose line fails without failing the run). `step` is that step's name, for a reason too raw to show.
  */
 export function reasonOf(run: Pick<Run, 'steps'>, why: string | null): { why: string | null; step: string | null } {
   const line = run.steps?.find((s) => s.state === 'fail' && !schemeRefused(s.text))?.text ?? null;
-  return line && why && /its line says why\.?$/.test(why) ? { why: line, step: null } : { why, step: line?.split('\n')[0]!.slice(0, 80) ?? null };
+  const step =
+    line
+      ?.replace(/^Self-test: /, '')
+      .split(/\n|: /)[0]!
+      .slice(0, 80) ?? null;
+  return { why: line && why && /its line says why\.?$/.test(why) ? line : why, step };
 }
 
 type Phase = 'server' | 'agent' | 'worker' | 'test' | 'runner';

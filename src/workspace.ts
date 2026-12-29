@@ -112,8 +112,8 @@ export const mainSync = {
   as: (_repoDir: string): GithubEnv => undefined,
   /** How long the fetch may take: a remote that stalls would hold up every new minion of the repo behind it. */
   fetchMs: 45_000,
-  /** How long the catch-up after it may hold up the new minions behind it (#3085). */
-  catchUpMs: 60_000,
+  /** How long a new minion waits for the fetch and catch-up before it starts from the main it has (#3085). */
+  waitMs: 105_000,
 };
 
 // One catch-up per repo at a time: two at once would trip over git's index lock.
@@ -131,7 +131,7 @@ export function syncMain(repoDir: string): Promise<void> {
     } catch {
       // Unreachable or stalled remote: work from what we already have.
     }
-    const why = await within(mainSync.catchUpMs, 'catching main up', catchUpMain(repoDir)).catch((err) => `the catch-up failed: ${err.message}`);
+    const why = await catchUpMain(repoDir).catch((err) => `the catch-up failed: ${err.message}`);
     if ((stuckWhy.get(repoDir) ?? null) === why) return;
     stuckWhy.set(repoDir, why);
     try {
@@ -144,7 +144,8 @@ export function syncMain(repoDir: string): Promise<void> {
     repoDir,
     next.catch(() => {}),
   );
-  return next;
+  // Only the wait is limited: the catch-up stays in line, since killing its merge would leave a half-written checkout.
+  return within(mainSync.waitMs, `catching main up in ${repoDir}`, next).catch((err) => console.warn(thrown(err).message));
 }
 
 /**

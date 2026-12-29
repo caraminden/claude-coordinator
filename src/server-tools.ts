@@ -64,7 +64,8 @@ export function serverToolsFor(projectId: number, kind: string, tools: readonly 
 export const serverToolKey = (name: string) => `tool-${name}`;
 
 const SSE_HEADERS = { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' };
-const MAX_UNSENT = 4 << 20;
+/** Room for a few screenshots still draining: more than this unsent is a reader that stopped. */
+const MAX_UNSENT = 32 << 20;
 const PING_MS = 25_000;
 
 interface Session {

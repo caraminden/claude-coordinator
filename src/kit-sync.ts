@@ -466,7 +466,7 @@ export class KitSync {
   private d: KitSyncDeps;
   /** One step at a time: the timer and a card's answer never run a round's steps over each other. */
   private busy: Promise<unknown> = Promise.resolve();
-  /** How long a step may hold the others up (#3085): each of its git calls has its own limit. */
+  /** How long a step may hold the others up (#3085). Past it the next runs beside what is left of it, whose git calls end at their own limit. */
   stepMs = 30 * 60_000;
 
   constructor(deps: KitSyncDeps) {

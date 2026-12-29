@@ -113,6 +113,7 @@ test('a job still running is not started again, and one stuck past its limit is 
   });
   for (let i = 0; i < 5; i++) t.mock.timers.tick(1000);
   assert.equal(calls, 1, 'no run on top of the one under way');
+  assert.equal(row('hangs').overdue, false, 'a run under way is not a missed one');
   t.mock.timers.tick(STUCK_MS);
   await settle();
   assert.match(String(row('hangs').error), /Job "hangs" ran past/);
@@ -129,4 +130,14 @@ test('jobs with one period start apart', async (t) => {
   for (let i = 0; i < 70_000; i += 250) t.mock.timers.tick(250);
   assert.deepEqual([at.a - start, at.b - start, at.c - start], [60_000, 56_250, 52_500]);
   for (const j of jobs) j.stop();
+});
+
+test('a job that guards itself keeps every tick', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'] });
+  let calls = 0;
+  const job = every('beats', 1000, () => (calls++, new Promise(() => {})), undefined, { overlap: true });
+  t.mock.timers.tick(1000);
+  t.mock.timers.tick(1000);
+  assert.equal(calls, 2);
+  job.stop();
 });

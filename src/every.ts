@@ -39,10 +39,11 @@ const SPREAD = 16;
 /**
  * Run `fn` every `ms` ms under `name`: a throw or rejection is logged and recorded and the next tick runs again, the
  * timer is unref'd, and each run's start and wall time are recorded. The timer starts no run while one is under way, unless that
- * one is past STUCK_MS: it is recorded as failed, named in the log and on the Status page. `first` adds one run that many ms after start (0:
+ * one is past STUCK_MS: it is recorded as failed, named in the log and on the Status page. `overlap` is for a job that
+ * guards itself and does something on every tick before that guard. `first` adds one run that many ms after start (0:
  * now). `run` is the same recorded run, for a caller's own extra pass; `stop` clears the timers and drops the row.
  */
-export function every(name: string, ms: number, fn: () => unknown, first?: number): Job {
+export function every(name: string, ms: number, fn: () => unknown, first?: number, { overlap = false } = {}): Job {
   const now = Date.now();
   // The nth job of this period ticks n steps off the first one's beat.
   const offset = ([...jobs.values()].filter((j) => j.ms === ms && j.name !== name).length % SPREAD) * Math.floor(Math.min(ms, 60_000) / SPREAD);
@@ -69,7 +70,7 @@ export function every(name: string, ms: number, fn: () => unknown, first?: numbe
     }
   };
   // The timer's own runs (ticks and `first`) wait out one still under way; a caller's `run` is its own to time.
-  const tick = () => void (row.running || run());
+  const tick = () => void ((row.running && !overlap) || run());
   let timer: NodeJS.Timeout | undefined;
   const repeat = () => (timer = setInterval(tick, ms).unref());
   // A later job of this period ticks `offset` sooner than the first, and every period after that.
@@ -91,5 +92,5 @@ export const SLOW_MS = 1000;
 
 /** Every job, with `overdue` (no run started for 3 periods past when one was due) and `slow` (the last run took over SLOW_MS). */
 export function jobList(now = Date.now(), rows = [...jobs.values()]): (JobRow & { overdue: boolean; slow: boolean })[] {
-  return rows.map((j) => ({ ...j, overdue: now > (j.last === null ? j.firstAt : j.last + j.ms) + 2 * j.ms, slow: (j.took ?? 0) > SLOW_MS })).sort((a, b) => a.name.localeCompare(b.name));
+  return rows.map((j) => ({ ...j, overdue: !j.running && now > (j.last === null ? j.firstAt : j.last + j.ms) + 2 * j.ms, slow: (j.took ?? 0) > SLOW_MS })).sort((a, b) => a.name.localeCompare(b.name));
 }

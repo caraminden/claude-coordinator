@@ -235,17 +235,16 @@ test('a fetch from a remote that stalls gives up after its own limit, and main i
   }
 });
 
-test('a catch-up past its limit is reported, and lets the next one run', async (t) => {
+test('a catch-up past its limit lets its caller go on', async (t) => {
   const was = { ...mainSync };
   t.after(() => Object.assign(mainSync, was));
-  const why: (string | null)[] = [];
-  mainSync.stuck = (_dir, w) => void why.push(w);
-  mainSync.catchUpMs = 0;
+  const warned: unknown[] = [];
+  t.mock.method(console, 'warn', (m: unknown) => void warned.push(m));
   const r = join(root, 'slow');
   git(['clone', '--quiet', remote, r], root);
+  mainSync.waitMs = 0;
   await syncMain(r);
-  assert.match(String(why.at(-1)), /catching main up ran past/);
-  mainSync.catchUpMs = was.catchUpMs;
-  await syncMain(r);
-  assert.equal(why.at(-1), null);
+  assert.match(String(warned[0]), /catching main up in .* ran past/);
+  mainSync.waitMs = was.waitMs;
+  await syncMain(r); // behind the first in line, so it is over too once this returns
 });

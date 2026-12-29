@@ -2528,7 +2528,7 @@ const shipTrail = new ShipTrail({
 });
 // Two seconds at most: a slow disk under one scheme's line must not hold up every scheme's ship reports.
 const trailPoll = () => Promise.race([shipTrail.poll().catch((err) => console.error(`[ship trail] ${thrown(err).message}`)), sleep(2000, undefined, { ref: false })]);
-if (!BOOT_CHECK && !PREVIEW) every('land hand-offs', 5_000, async () => (await landings.pending(), serverWork.sync(), await trailPoll(), serverWork.sync(), await landHandoffs.poll(), serverWork.sync()));
+if (!BOOT_CHECK && !PREVIEW) every('land hand-offs', 5_000, async () => (await landings.pending(), serverWork.sync(), await trailPoll(), serverWork.sync(), await landHandoffs.poll(), serverWork.sync()), undefined, { overlap: true });
 // Was a blocking scan at each start, before the listen (#1463).
 if (!BOOT_CHECK && !PREVIEW) every('pool jobs prune', 24 * 3600_000, () => store.poolPrune(Date.now() - RUNNER_POOL.keepMs, RUNNER_POOL.measure.runs), 15 * 60_000);
 if (!BOOT_CHECK && !PREVIEW) every('landings prune', 24 * 3600_000, () => landings.prune(), 10 * 60_000);
@@ -2571,7 +2571,7 @@ const incidents = new Incidents({
 });
 if (!BOOT_CHECK && !PREVIEW) {
   incidents.boot();
-  every('incidents', 60_000, () => incidents.tick());
+  every('incidents', 60_000, () => incidents.tick(), undefined, { overlap: true });
 }
 // GitHub artifact sweep (#657): weekly, every scheme's repo keeps its newest few artifacts of each kind (src/artifact-sweep.ts).
 const artifactSweep = new ArtifactSweep(store, { as: (p) => (p.repo_dir ? githubOf(p.repo_dir) : undefined), log: (line) => console.log(line) });

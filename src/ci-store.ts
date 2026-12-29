@@ -244,7 +244,7 @@ export class CiStore {
   private incoming = 0;
   /** One change to the store at a time (an upload's commit, a sweep): each plans from rows the other may change. */
   private lock: Promise<unknown> = Promise.resolve();
-  /** How long one holder of the lock may keep the others waiting (#3085). */
+  /** How long one holder of the lock may keep the others waiting (#3085); past it the lock is theirs though the holder hasn't ended. */
   lockMs = 10 * 60_000;
 
   constructor(store: Store, dataDir: string, tokens = new RunTokens(), rules: Rules = RULES) {

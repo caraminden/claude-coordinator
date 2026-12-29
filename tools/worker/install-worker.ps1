@@ -97,6 +97,26 @@ $triggers = (New-ScheduledTaskTrigger -AtLogOn -User $who), (New-ScheduledTaskTr
 $principal = New-ScheduledTaskPrincipal -UserId $who -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
   -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -MultipleInstances IgnoreNew
-Register-ScheduledTask -Force -TaskName $task -Action $action -Trigger $triggers -Principal $principal -Settings $settings | Out-Null
-Start-ScheduledTask -TaskName $task
+$admin = 'In PowerShell as administrator run: '
+try {
+  Register-ScheduledTask -Force -TaskName $task -Action $action -Trigger $triggers -Principal $principal -Settings $settings | Out-Null
+  Start-ScheduledTask -TaskName $task
+} catch {
+  # A task made from an admin PowerShell is only an administrator's to change. By the error's code: its words are in Windows' language.
+  if ("$($_.FullyQualifiedErrorId)" -notmatch '0x80070005') { throw }
+  $have = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $have) { throw }
+  $does = @($have.Actions)
+  if ($does.Count -ne 1 -or $does[0].Execute -ne $action.Execute -or $does[0].Arguments -ne $action.Arguments -or $have.Principal.UserId -notin @($who, $env:USERNAME) -or $have.State -eq 'Disabled') {
+    Stop-With "The task '$task' was made as administrator and isn't set up right. $admin Unregister-ScheduledTask -TaskName '$task' -Confirm:`$false  then press Set up again."
+  }
+  Write-Host "The task '$task', made as administrator, is already right: kept as it is."
+  if ($have.State -ne 'Running') {
+    try { Start-ScheduledTask -TaskName $task }
+    catch {
+      if ("$($_.FullyQualifiedErrorId)" -notmatch '0x80070005') { throw }
+      Stop-With "The task '$task' is right, but only an administrator can start it. $admin Start-ScheduledTask -TaskName '$task'  then press Set up again."
+    }
+  }
+}
 Write-Host "The task '$task' keeps it running while you are signed in to Windows."

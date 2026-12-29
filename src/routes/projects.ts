@@ -172,9 +172,8 @@ export async function ensureCoordinator(app: App, project: Project): Promise<Tic
   const cwd = join(projectDir(app.dataDir, project.id), 'coordinator');
   await mkdir(cwd, { recursive: true });
   try {
-    // A value write: the queue empties off the event loop first, so creating it never waits there (#1877).
     const row = { project_id: project.id, kind: 'coordinator', title: 'Coordinator', permission_mode: COORDINATOR_PERMISSION_MODE, created_by: AGENT_NAME } as const;
-    const t = await afterAllWrites(() => store.createTicket(row));
+    const t = await store.addTicket(row);
     store.setTicketDir(t.id, cwd, null);
     return { ...t, cwd };
   } catch (e) {

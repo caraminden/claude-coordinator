@@ -10,6 +10,8 @@ import { Store } from '../src/db.ts';
 import { json, ownWrites, writes } from '../src/http.ts';
 import { dropStored, storedDrops } from '../src/sessions.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
+import { Closing } from '../src/closing.ts';
+import { makeMinion } from '../src/new-minion.ts';
 import { atWholeStep, wholeSteps } from '../src/reader.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { until } from './wait.ts';
@@ -707,4 +709,112 @@ test('app turns, app requests, tool spend, properties and review records on a st
   } finally {
     clearInterval(beat);
   }
+});
+
+/** Another connection holds the database's write lock while `f` runs; the longest the event loop stood still meanwhile. */
+const whileLocked = async (store: Store, ms: number, f: () => unknown) => {
+  const other = new DatabaseSync(store.path);
+  other.exec('BEGIN IMMEDIATE');
+  let last = performance.now(),
+    held = 0;
+  const beat = setInterval(() => {
+    held = Math.max(held, performance.now() - last);
+    last = performance.now();
+  }, 10);
+  try {
+    void Promise.resolve(f()).catch(() => {}); // its caller awaits it
+    await sleep(ms);
+    held = Math.max(held, performance.now() - last);
+    assert.ok(other.isTransaction);
+  } finally {
+    clearInterval(beat);
+    other.close();
+  }
+  return held;
+};
+/** Far over what a loaded box adds, far under the 5 s the server's own connection waits for a lock. */
+const HELD_MS = 1000;
+
+test('making a minion on a locked database waits off the event loop, and then makes it (#3080)', async () => {
+  const { store, w } = open();
+  const p = store.createProject('One', null);
+  assert.ok(w.drain());
+  let made!: ReturnType<typeof makeMinion>;
+  const held = await whileLocked(store, 1500, () => (made = makeMinion(store, p, { title: 't', props: { type: 'chore' } }, 'x', async () => ({ cwd: '/w', branch: 'b' }))));
+  assert.ok(held < HELD_MS, `the event loop stood still for ${Math.round(held)} ms`);
+  const { id, number } = await made;
+  assert.ok(w.drain());
+  assert.deepEqual([store.getTicket(id)?.title, store.getTicket(id)?.number, store.getTicket(id)?.cwd], ['t', number, '/w']);
+});
+
+test('dismissing a minion on a locked database waits off the event loop; its claims pass on and the next holder is told (#3080)', async () => {
+  const { store, w } = open();
+  const holder = ticket(store);
+  const next = store.createTicket({ project_id: holder.project_id, title: 'next', permission_mode: 'default', created_by: 'cara' });
+  store.claims.take(holder.project_id, 'pipeline', holder.id, 'cara');
+  store.claims.setQueue(holder.project_id, 'pipeline', [next.id], 'cara');
+  assert.ok(w.drain());
+  const told: number[] = [];
+  const noop = () => undefined;
+  const parts: Record<string, unknown> = {
+    store,
+    setStatus: (id: number, status: string) => void store.updateTicket(id, { status } as never),
+    queue: { clear: () => [] },
+    lanes: { run: async () => {} },
+    armed: () => false,
+    send: (id: number) => void told.push(id),
+  };
+  // The runner's other parts do nothing here.
+  const anything = new Proxy(noop, { get: () => noop });
+  const closing = new Closing(new Proxy(parts, { get: (o, k: string) => o[k] ?? anything }) as never);
+  const held = await whileLocked(store, 1500, () => closing.close(holder.id, 'Dismissed.'));
+  assert.ok(held < HELD_MS, `the event loop stood still for ${Math.round(held)} ms`);
+  await until('the next holder is told', () => told.length > 0);
+  assert.deepEqual(told, [next.id]);
+  assert.ok(w.drain());
+  assert.equal((store.db.prepare("SELECT holder FROM claims WHERE name = 'pipeline'").get() as { holder: number }).holder, next.id);
+});
+
+// Every page read waited for the stuck save, 8 s, then got a 503 (#3080).
+test('while a save waits for the disk, a page read takes the last whole step after a second, and says so', async () => {
+  const { store, w } = open();
+  const t = ticket(store);
+  await stepsClosed(w);
+  const reader = new Store(store.path, { reader: true });
+  const inWholeStep = wholeSteps(reader.db, w.shared);
+  const read = async () => (await inWholeStep(async (behind) => ({ title: reader.getTicket(t.id)!.title, behind })))!;
+  const other = new DatabaseSync(store.path);
+  other.exec('BEGIN IMMEDIATE');
+  try {
+    store.updateTicket(t.id, { title: 'later' });
+    const [a, b] = await Promise.all([read(), read()]);
+    assert.deepEqual([a.title, a.behind, b.title, b.behind], ['a minion', true, 'a minion', true]);
+    const c = await read();
+    assert.deepEqual([c.title, c.behind], ['a minion', true]);
+    assert.ok(w.queued(), 'all while the save was stuck');
+  } finally {
+    other.close();
+  }
+  await stepsClosed(w);
+  const d = await read();
+  assert.deepEqual([d.title, d.behind], ['later', false]);
+  reader.db.close();
+});
+
+test('a step stuck half written is read as it stands only after the longer wait', async () => {
+  const { store, w } = open(2000);
+  const t = ticket(store);
+  await stepsClosed(w);
+  const reader = new Store(store.path, { reader: true });
+  const inWholeStep = wholeSteps(reader.db, w.shared, atWholeStep, { behind: 20, half: 400 });
+  store.updateTicket(t.id, { title: 'one' });
+  await until('the write is begun', () => Atomics.load(w.shared, 6) === 1n);
+  const t0 = performance.now();
+  const got = await inWholeStep(async (behind) => ({ title: reader.getTicket(t.id)!.title, behind }));
+  assert.ok(w.queued(), 'the step was still open');
+  assert.deepEqual(got, { title: 'a minion', behind: true });
+  assert.ok(performance.now() - t0 >= 390, 'the shorter wait was enough only for a step with nothing written');
+  await stepsClosed(w);
+  assert.deepEqual(await inWholeStep(async (behind) => ({ title: reader.getTicket(t.id)!.title, behind })), { title: 'one', behind: false });
+  reader.db.close();
 });

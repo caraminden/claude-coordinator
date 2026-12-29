@@ -182,6 +182,9 @@ export function poller(read, every) {
  */
 export const missedNews = (hiddenAt, heardAt, now, frozen) => frozen || now - hiddenAt >= 60_000 || heardAt < hiddenAt;
 
+/** Answers the server gave without saves still waiting for its disk (src/reader.ts, BEHIND_HEADER): resync.js asks again soon. */
+export const behind = { answers: 0, tell: () => {} };
+
 /** A read not answered in this long fails, so the page shows its retry instead of loading forever (#2003). */
 const GET_MS = 60_000;
 /** A write's limit (#3084): longer, as it may be doing real work, and it may have been done. `ms` in a call's options sets
@@ -228,6 +231,7 @@ const send = async (path, { ms, ...opts }) => {
         if (!signal.aborted) continue;
       }
       timed(res);
+      if (read && res.headers.get('x-citadel-behind')) behind.answers++, behind.tell();
       return { res, body };
     }
   } catch (err) {

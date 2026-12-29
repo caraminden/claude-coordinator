@@ -132,10 +132,11 @@ export class Closing {
   }
 
   /** A dismissed minion's claims (#921) pass to the next in each one's queue, or free themselves (#1334: claimPassed). */
-  private freeClaims(ticketId: number) {
+  private async freeClaims(ticketId: number) {
     const minion = this.d.store.getTicket(ticketId);
     const shipped = this.d.store.claims.shippedClaims().some((c) => c.landed && c.holder === ticketId);
-    const passed = this.d.store.claims.releaseHeldBy(ticketId, shipped ? 'live' : 'dismissed');
+    // On the write worker: a locked database held everyone up while one minion was dismissed (#3080).
+    const passed = await this.d.store.claims.releaseHeldBy(ticketId, shipped ? 'live' : 'dismissed');
     if (minion) this.claimPassed(minion.project_id, passed, `#${minion.number}, its holder, ${shipped ? 'shipped and was dismissed' : 'was dismissed'}`, `#${minion.number} ${minion.title}`);
   }
 
@@ -204,7 +205,7 @@ export class Closing {
     this.d.emit(ticketId, 'note', { text });
     // At once, not on the lane: a closed minion holds nothing for a next turn, and next() must find nothing to start.
     this.dropQueue(ticketId);
-    this.freeClaims(ticketId);
+    void this.freeClaims(ticketId).catch((err) => console.error(`Ticket ${ticketId}: could not pass its claims on: ${thrown(err).message}`));
     this.d.forgetMaps(ticketId);
     // A split scheme's Taskmasters read it in their next turn's digest (#919's noteDigest).
     const gone = this.d.store.getTicket(ticketId);

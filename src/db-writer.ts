@@ -159,6 +159,9 @@ export const ASYNC_WRITES = [
   'props.write',
   'reviews.putRun',
   'reviews.putVerdict',
+  // Making a minion, and passing a dismissed one's claims on (#3080).
+  'addTicket',
+  'claims.releaseHeldBy',
 ];
 
 /** Writes that return a value: they run on the server's thread after the queue, and a write they make inside runs with them. */
@@ -301,8 +304,8 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   let exiting = false;
   // [0]: the last write run, [1]: 1 once the worker is ready, 0 while one starts, -1 once it is gone, [2]: the last write sent,
   // [3]: the steps whose every write has run (the worker's), [4]: the steps this thread has opened, [5]: the worker's
-  // thread id.
-  const shared = new BigInt64Array(new SharedArrayBuffer(48));
+  // thread id, [6]: 1 once the worker has begun a write of a step not yet closed, [7]: the last step this thread wrote in place in.
+  const shared = new BigInt64Array(new SharedArrayBuffer(64));
   /** One worker thread. `end`: the last write it had run when another took over from it. */
   type Thread = { worker: Worker; end: number };
   const start = (): Thread => {
@@ -340,8 +343,11 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   // step is half written, between one step's last write and the next one's first (src/reader.ts, atWholeStep). Its
   // first write of any kind opens it, before anything commits; the worker closes it after the step's last write.
   let stepOpen = false;
-  const openStep = () => {
-    if (stepOpen || !alive) return;
+  // `inPlace`: this thread writes it, so readers know the step may be half written (stepClean, src/reader.ts).
+  const openStep = (inPlace = false) => {
+    if (!alive) return;
+    if (inPlace) Atomics.store(shared, 7, Atomics.load(shared, 4) + (stepOpen ? 0n : 1n));
+    if (stepOpen) return;
     stepOpen = true;
     const n = Atomics.add(shared, 4, 1n) + 1n;
     queueMicrotask(() => {
@@ -559,7 +565,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   const prepare = db.prepare.bind(db);
   db.prepare = ((sql: string, ...rest: never[]) => {
     const st = prepare(sql, ...rest) as StatementSync;
-    const before = WRITE_SQL.test(sql) ? () => (notInBatch(sql), openStep(), applied() < seq && beforeWrite(sqlWhat(sql))) : () => beforeRead(sql);
+    const before = WRITE_SQL.test(sql) ? () => (notInBatch(sql), openStep(true), applied() < seq && beforeWrite(sqlWhat(sql))) : () => beforeRead(sql);
     for (const m of ['run', 'get', 'all', 'iterate'] as const) {
       const f = (st as Stmt)[m].bind(st);
       (st as Stmt)[m] = (...a: unknown[]) => {
@@ -572,7 +578,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   const exec = db.exec.bind(db);
   db.exec = ((sql: string) => {
     if (!db.isTransaction && !inline) notInBatch(sql);
-    openStep();
+    openStep(true);
     if (!db.isTransaction && applied() < seq) beforeWrite(sqlWhat(sql));
     return exec(sql);
   }) as typeof db.exec;
@@ -625,7 +631,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     if (typeof f !== 'function') throw new Error(`db-writer: no ${name} to run on the server's thread`);
     obj[method] = function (this: unknown, ...args: unknown[]) {
       notInBatch(name);
-      openStep();
+      openStep(true);
       beforeWrite(name);
       inline++;
       // Only its synchronous part: memory.index awaits embeddings for minutes, and other writes meanwhile go to the worker.
@@ -750,9 +756,11 @@ if (!isMainThread && workerData?.writer) {
   };
   const run = async ({ seq, name, args, step }: { seq: number; name: string; args: unknown[]; step?: bigint }) => {
     // Every write of the step was sent before this, so all of them have run.
-    if (step) return (Atomics.store(shared, 3, step), Atomics.notify(shared, 3));
+    if (step) return (Atomics.store(shared, 6, 0n), Atomics.store(shared, 3, step), Atomics.notify(shared, 3));
     const t0 = performance.now();
     const locked = lockWait(name);
+    // Only now: one still waiting for the lock has written nothing, so readers may read what was there before it.
+    Atomics.store(shared, 6, 1n);
     if (pause) Atomics.wait(pause, 0, 0, delayMs);
     let error: string | undefined;
     let value: unknown;

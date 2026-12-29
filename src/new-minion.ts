@@ -1,5 +1,5 @@
 import type { Store, Project } from './db.ts';
-import { afterAllWrites, HttpError } from './http.ts';
+import { HttpError } from './http.ts';
 import { errorText } from './scheme-repo.ts';
 import { tierLabel } from '../public/model-table.js';
 
@@ -12,8 +12,7 @@ export type NewMinionSpec = { title: string; props: Record<string, unknown>; mod
  */
 export async function makeMinion(store: Store, project: Project, m: NewMinionSpec, by: string, makeDir: (id: number, number: number) => Promise<{ cwd: string; branch: string | null }>, afterWrites: () => Promise<unknown> = async () => {}) {
   store.props.check(project.id, m.props);
-  // A value write: the queue empties off the event loop first, so creating it never waits there (#1877).
-  const { id, number } = await afterAllWrites(() => store.createTicket({ project_id: project.id, title: m.title, permission_mode: 'bypassPermissions', created_by: by }));
+  const { id, number } = await store.addTicket({ project_id: project.id, title: m.title, permission_mode: 'bypassPermissions', created_by: by });
   try {
     const { notes } = await store.props.set('minion', id, project.id, m.props, by);
     store.props.startStage(id);

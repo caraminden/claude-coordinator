@@ -1,6 +1,6 @@
 // What a dropped live stream missed (it has no replay): the scheme's lists and the open chat's messages are fetched,
 // live messages wait behind that fetch, and one that fails is tried again until it works (#1854).
-import { api, h, jittered, me, view } from './base.js';
+import { api, behind, h, jittered, me, view } from './base.js';
 import { inMerged } from './mine.js';
 import { freshest, mergeOpen } from './closedlist.js';
 import { eventsUrl, keptOpen, route, stopSeen } from './core.js';
@@ -38,6 +38,12 @@ let bad = 0; // the newest resync or catch-up that failed
 let tries = 0;
 /** @type {ReturnType<typeof setTimeout> | null} */
 let retry = null;
+let old = false; // something on the page came without the newest saves (behind, base.js)
+const typing = () => !!document.activeElement?.matches('input, textarea, select, [contenteditable]');
+behind.tell = () => {
+  old = true;
+  failed(++asked);
+};
 
 /** Nothing is owed any more: caught up, or signed out. */
 export function stopCatchingUp() {
@@ -45,6 +51,7 @@ export function stopCatchingUp() {
   retry = null;
   tries = 0;
   bad = 0;
+  old = false;
   chip?.remove();
   chip = null;
 }
@@ -57,10 +64,12 @@ function failed(seq) {
   retry ??= setTimeout(
     () => {
       retry = null;
-      if (view?.kind === 'project') resync();
+      if (view?.kind === 'project' || (old && !typing())) resync();
+      else if (old)
+        failed(bad); // a page loaded afresh would lose what you're typing
       else stopCatchingUp(); // another page meanwhile, loaded afresh
     },
-    jittered(Math.min(30_000, 1000 * 2 ** tries++)),
+    jittered(Math.min(30_000, (view?.kind === 'project' ? 1000 : 3000) * 2 ** tries++)),
   );
 }
 
@@ -202,6 +211,7 @@ export async function catchUpEvents() {
   const seq = ++asked;
   // Live events wait until this has what came before them, or the first would move the cursor past the rest (see resync).
   const hold = holdEvents(v);
+  const before = behind.answers;
   try {
     let added = 0;
     for await (const events of eventsSince(/** @type {{ src: string } | null} */ (v.merged)?.src ?? v.id, v.lastEventId)) {
@@ -212,7 +222,9 @@ export async function catchUpEvents() {
           added++;
         }
     }
-    hold.good = Math.max(hold.good, seq);
+    // One read without the newest saves lacks messages already sent live: the retry `behind` set brings them.
+    if (behind.answers === before) hold.good = Math.max(hold.good, seq);
+    else hold.bad = Math.max(hold.bad, seq);
     return added;
   } catch (err) {
     hold.bad = Math.max(hold.bad, seq);

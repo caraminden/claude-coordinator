@@ -13,6 +13,8 @@ const typed = <T>(rows: unknown) => rows as T;
 export type MinionLine = Pick<Ticket, 'id' | 'project_id' | 'kind' | 'number' | 'title' | 'status' | 'branch' | 'cwd' | 'created_at' | 'updated_at'>;
 import { copyRow, inScope, scoped, warm } from '../read-scope.ts';
 
+type NewTicket = Pick<Ticket, 'project_id' | 'title' | 'permission_mode' | 'created_by'> & { kind?: TicketKind };
+
 export const minionQueries = {
   /**
    * The id the next event in a chat gets, handed out before its row is written: a message goes into its minion's queue
@@ -314,7 +316,7 @@ export const minionQueries = {
   },
 
   /** Insert a ticket with no working directory yet; call setTicketDir once it exists. */
-  createTicket(this: Store, t: Pick<Ticket, 'project_id' | 'title' | 'permission_mode' | 'created_by'> & { kind?: TicketKind }): Ticket {
+  createTicket(this: Store, t: NewTicket): Ticket {
     const now = Date.now();
     const kind = t.kind ?? 'ticket';
     const r = this.db
@@ -325,6 +327,11 @@ export const minionQueries = {
       .run(t.project_id, kind, kind === 'coordinator' ? null : this.nextNumber(t.project_id), t.title, t.permission_mode, t.created_by, now, now);
     if (t.title.includes('status:')) this.noteLooks(Number(r.lastInsertRowid), t.title, now);
     return this.getTicket(Number(r.lastInsertRowid))!;
+  },
+
+  /** createTicket on the write worker: a locked or slow database holds up only whoever is making the minion (#3080). */
+  async addTicket(this: Store, t: NewTicket): Promise<Ticket> {
+    return this.createTicket(t);
   },
 
   setTicketDir(this: Store, id: number, cwd: string, branch: string | null) {

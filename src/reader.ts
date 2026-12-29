@@ -159,6 +159,8 @@ export const mainOnly = <T extends object>(o: T): T =>
 export const stepsOpened = (shared: BigInt64Array | null) => (shared && Atomics.load(shared, 1) === 1n ? Atomics.load(shared, 4) : 0n);
 
 const writerUp = (shared: BigInt64Array | null) => !!shared && Atomics.load(shared, 1) === 1n;
+/** One read of each file starts its snapshot: the transaction keeps the three as they were here. */
+const pin = (db: DatabaseSync) => (db.exec('BEGIN'), db.prepare(`SELECT (SELECT count(*) FROM main.sqlite_master), (SELECT count(*) FROM state.sqlite_master), (SELECT count(*) FROM ${CHAT}.sqlite_master)`).get());
 /**
  * Begin a read transaction on `db` at a whole step of the main thread's (#1628): every write of every step it opened
  * so far has run and none of a later one's has, so a read never sees half of one (a turn's queue taken but the next
@@ -166,8 +168,6 @@ const writerUp = (shared: BigInt64Array | null) => !!shared && Atomics.load(shar
  * worker to count them (the main thread answers).
  */
 export function atWholeStep(db: DatabaseSync, shared: BigInt64Array | null, ms = READ_WAIT_MS): bigint | null {
-  // One read of each file starts its snapshot: the transaction keeps the three as they were here.
-  const pin = () => (db.exec('BEGIN'), db.prepare(`SELECT (SELECT count(*) FROM main.sqlite_master), (SELECT count(*) FROM state.sqlite_master), (SELECT count(*) FROM ${CHAT}.sqlite_master)`).get());
   // With no write worker the main thread writes in place, where a step can't be told from the next: it answers.
   if (!shared || !writerUp(shared)) return null;
   const until = Date.now() + ms;
@@ -175,7 +175,7 @@ export function atWholeStep(db: DatabaseSync, shared: BigInt64Array | null, ms =
     const opened = Atomics.load(shared, 4),
       closed = Atomics.load(shared, 3);
     if (closed >= opened) {
-      pin();
+      pin(db);
       // No step opened while it pinned, so nothing committed since the check. The worker still up: once it is gone the
       // server writes in place and opens no steps, and it marks that before its first such write.
       if (Atomics.load(shared, 4) === opened && writerUp(shared)) return opened;
@@ -187,25 +187,67 @@ export function atWholeStep(db: DatabaseSync, shared: BigInt64Array | null, ms =
   }
 }
 
+/** No write of a step still open has begun: the files hold the last closed step, whole. */
+const stepClean = (shared: BigInt64Array) => Atomics.load(shared, 6) === 0n && Atomics.load(shared, 7) <= Atomics.load(shared, 3);
+/** Saves this far behind: a read takes the last whole step instead, if nothing of the next is written yet (#3080). */
+export const BEHIND_MS = 1000;
+/** And this far: it reads what is there, as the main thread's reads do. The page asks again (BEHIND_HEADER). */
+export const HALF_STEP_MS = 3000;
+/** On an answer read without saves still waiting: the page refreshes soon after (public/resync.js). */
+export const BEHIND_HEADER = 'x-citadel-behind';
+/** Begin a read transaction at the last closed step while a later one waits for the disk; null when part of that one is written, unless `half`. */
+function pinBehind(db: DatabaseSync, shared: BigInt64Array, half: boolean): bigint | null {
+  const closed = Atomics.load(shared, 3);
+  if (!half && !stepClean(shared)) return null;
+  pin(db);
+  if (writerUp(shared) && (half || (stepClean(shared) && Atomics.load(shared, 3) === closed))) return closed;
+  db.exec('ROLLBACK');
+  return null;
+}
+
 /**
  * Runs a request's read in a read transaction at a whole step (atWholeStep). The requests running at once share one;
  * one that needs a newer step (main opened one since) waits for them to finish. Null: the main thread answers.
- * `pin` is atWholeStep, a test's own to open a step at a moment it picks.
+ * While a save is stuck no newer step comes, so after BEHIND_MS `run` gets `behind` true and reads without it (#3080).
+ * `pin` is atWholeStep, a test's own to open a step at a moment it picks; `limits` a test's shorter waits.
  */
-export function wholeSteps(db: DatabaseSync, shared: BigInt64Array | null, pin = atWholeStep) {
-  let tx: { at: bigint; refs: number; done: Promise<void>; end: () => void } | null = null;
-  return async <T>(run: () => Promise<T>): Promise<T | null> => {
+export function wholeSteps(db: DatabaseSync, shared: BigInt64Array | null, pin = atWholeStep, limits = { behind: BEHIND_MS, half: HALF_STEP_MS }) {
+  // The step the saves are stuck after, and since when, so only the first request waits BEHIND_MS.
+  let stuck = { after: -1n, since: 0 };
+  const lateBy = (start: number) => {
+    const closed = Atomics.load(shared!, 3);
+    if (closed >= stepsOpened(shared)) return 0;
+    if (stuck.after !== closed) stuck = { after: closed, since: Date.now() };
+    return Date.now() - Math.min(stuck.since, start);
+  };
+  let tx: { at: bigint; half: boolean; refs: number; done: Promise<void>; end: () => void } | null = null;
+  return async <T>(run: (behind: boolean) => Promise<T>): Promise<T | null> => {
     // No write worker: a read from before may still hold its snapshot, older than what main has written in place since.
     if (!writerUp(shared)) return null;
     const start = Date.now();
+    let behind = false;
+    // `behind` is this request's, so it is set only where the loop ends.
     for (let wait = READ_WAIT_MS; !tx || tx.at < stepsOpened(shared); wait = 0) {
       // The front thread answered it long since (four times READER_ANSWER_MS): a writer far behind must not pile these up here.
       if (Date.now() - start > 5 * READER_ANSWER_MS) return null;
+      const late = lateBy(start);
+      const old = late >= limits.behind;
+      // The one open is that same step, and nothing is written since.
+      if (tx && old && !tx.half && tx.at === Atomics.load(shared!, 3) && stepClean(shared!)) {
+        behind = true;
+        break;
+      }
       if (tx) {
         await tx.done;
         continue;
       }
-      const at = pin(db, shared, wait);
+      let at = pin(db, shared, old ? 0 : wait);
+      let half = false;
+      if (at === null && old) {
+        at = pinBehind(db, shared!, false);
+        if (at === null && late >= limits.half) (half = true), (at = pinBehind(db, shared!, true));
+        behind = at !== null;
+      }
       if (at === null) {
         // No write worker: the main thread answers.
         if (!writerUp(shared)) return null;
@@ -213,13 +255,13 @@ export function wholeSteps(db: DatabaseSync, shared: BigInt64Array | null, pin =
         continue;
       }
       let end!: () => void;
-      tx = { at, refs: 0, done: new Promise<void>((r) => (end = r)), end };
+      tx = { at, half, refs: 0, done: new Promise<void>((r) => (end = r)), end };
       // Pinned after this request came, so new enough for it whatever opened since: no second check against the steps
       // opened. With one, a step that opened in this instant sent the request to wait for a transaction nobody holds,
       // which never ends, and every later request on this thread behind it (#2086: every page read a 503 for 30 minutes, Nov 25).
       break;
     }
-    const mine = tx;
+    const mine = tx!;
     mine.refs++;
     let held = true;
     const release = () => {
@@ -239,7 +281,7 @@ export function wholeSteps(db: DatabaseSync, shared: BigInt64Array | null, pin =
     // old step: its answer, null here, goes to the main thread's.
     const free = freeFor(READER_ANSWER_MS);
     try {
-      return await Promise.race([run(), free.done]);
+      return await Promise.race([run(behind), free.done]);
     } finally {
       free.stop();
       release();
@@ -470,7 +512,11 @@ if (workerData?.reader) {
       await searchVector(m);
       await homeNotes(m);
       // Never older than the person's own last write, nor half of one main step: or the main thread answers.
-      a = await inWholeStep(() => answer(/\/events(?:\/\d+)?(?:\?|$)/.test(m.url) ? rowOnly : app, auth, routes, m));
+      a = await inWholeStep(async (behind) => {
+        const got = await answer(/\/events(?:\/\d+)?(?:\?|$)/.test(m.url) ? rowOnly : app, auth, routes, m);
+        if (got && behind) got.headers[BEHIND_HEADER] = '1';
+        return got;
+      });
     } catch (err) {
       console.error(`Reader: ${m.method} ${m.url.split('?')[0]}: ${(err as Error)?.stack ?? err}`);
     }

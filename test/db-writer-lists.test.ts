@@ -70,7 +70,6 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'reviews.backfill',
       'claims.take',
       'claims.release',
-      'claims.releaseHeldBy',
       'claims.setQueue',
       'claims.passOn',
       'claims.shipped',

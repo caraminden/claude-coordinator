@@ -204,7 +204,7 @@ test("on a VM's row, inside its host: the click shows over an update, and a refu
   await held(1, '0');
   const got = await page.eval<unknown[]>(`(async () => {
     const mod = (name) => import(performance.getEntriesByType('resource').find((r) => r.name.includes('/' + name)).name);
-    const [{ onMachinesUpdate }, { startSignIn }, { rowNow }] = [await mod('settings-machines.js'), await mod('machine-signin.js'), await import('/machine-rows.js')];
+    const [{ onMachinesUpdate }, { startSignIn }, { rowNow }] = [await mod('settings-machines.js'), await mod('machine-signin.js'), await mod('machine-rows.js')];
     const [m] = await (await fetch('/api/machines')).json();
     const update = () => {
       const vm = { ...structuredClone(m), id: 901, name: 'pc-vm', vm_of: 900 };

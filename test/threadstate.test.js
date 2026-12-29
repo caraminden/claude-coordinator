@@ -537,6 +537,7 @@ test('askWhy: every kind of Needs-you item says why it is there and since when (
     assert.doesNotMatch(why, /^Waiting on you since/, `${item.kind} has its own words`);
   }
   assert.match(askWhy({ kind: 'question', at, card: { doc: 'x.html' } }, null, NOW), /^A choices page card/);
+  assert.match(askWhy({ kind: 'approval', at, card: { tool: 'Write', input: { file_path: '/srv/notes.md', content: 'x' } } }, null, NOW), /^It wants to: Create or replace the file notes\.md\. An approval card since/);
   assert.equal(askWhy({ kind: 'mention', at, card: { by: 'Cara', text: '@Josh look' } }, null, NOW), 'Cara mentioned you at 3:50 AM PST: "@Josh look". It leaves once you open its chat.');
 });
 

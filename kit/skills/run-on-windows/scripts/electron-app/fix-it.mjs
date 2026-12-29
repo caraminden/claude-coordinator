@@ -130,6 +130,8 @@ try {
   await input('menu-close');
   await c.shot('fix-0-wait');
 
+  // For a minute after a fix the card still shows its steps, waiting for Citadel to see the PC: Fix it comes back after that.
+  const offered = () => c.until('Fix it', `!!document.getElementById('this-pc-fix')`, 150_000);
   let turn = 0;
   for (const [what, make] of Object.entries(breaks)) {
     const tray = turn++ === 1; // the hung one, from the tray
@@ -139,7 +141,7 @@ try {
       const before = connects;
       const old = procs();
       await heard(false, 6 * 60_000);
-      await c.until('Fix it', `!!document.getElementById('this-pc-fix')`);
+      await offered();
       if (turn === 1) await c.shot('fix-1-offer');
       if (tray) {
         const items = await menu('fix-tray');
@@ -177,7 +179,7 @@ try {
   const kept = procs();
   broken = true;
   await heard(false, 6 * 60_000);
-  await c.until('Fix it', `!!document.getElementById('this-pc-fix')`);
+  await offered();
   await c.ev(`document.getElementById('this-pc-fix').click()`);
   await c.until('the failure', `document.getElementById('this-pc-fix')?.textContent === 'Try again'`, 60_000);
   const said = await c.ev(`document.getElementById('this-pc').innerText`);

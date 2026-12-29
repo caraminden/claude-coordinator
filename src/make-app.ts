@@ -18,6 +18,7 @@ import { HttpError, type App } from './http.ts';
 import { SCHEME_CALLER } from './mandate-items.ts';
 import { repoSlug } from './prlinks.ts';
 import { addAppTurnsCheck } from './standard-audits.ts';
+import { COMMAND_MS } from './exec.ts';
 
 const run = promisify(execFile);
 /** Where new apps' ports come from: above the first apps' (7341-7349), below the 8000s that dev copies use. */
@@ -91,7 +92,7 @@ async function make(app: App, project: Project, caller: Ticket, by: string, a: {
   const { store } = app;
   const { name, title, idea, maker, repo, port } = a;
   const { appDir, generateApp } = await import('../kit/skills/contraption-ui/new-app/new-app.ts');
-  const branch = (await run('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: project.repo_dir! }).catch(() => null))?.stdout.trim() || 'main';
+  const branch = (await run('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: project.repo_dir!, timeout: COMMAND_MS }).catch(() => null))?.stdout.trim() || 'main';
 
   // The minion first: its branch gets the app as its first commit, before its brief can start a turn.
   const table = pickFor('feature');
@@ -100,15 +101,15 @@ async function make(app: App, project: Project, caller: Ticket, by: string, a: {
   let files: string[];
   try {
     files = generateApp({ repo: cwd, name, title, idea, runner: schemeRunner(project, cwd) });
-    await run('git', ['add', '--', ...files], { cwd });
+    await run('git', ['add', '--', ...files], { cwd, timeout: COMMAND_MS });
     await run('git', ['commit', '--quiet', '--no-verify', '-m', `New app ${name}: the kit's starter (make_app, #1136)`], {
       cwd,
       env: { ...process.env, GIT_AUTHOR_NAME: APP_NAME, GIT_AUTHOR_EMAIL: 'citadel@localhost', GIT_COMMITTER_NAME: APP_NAME, GIT_COMMITTER_EMAIL: 'citadel@localhost' },
     });
   } catch (err) {
     store.deleteTicket(id);
-    await run('git', ['worktree', 'remove', '--force', cwd], { cwd: project.repo_dir! }).catch(() => {});
-    if (ticket.branch) await run('git', ['branch', '-D', ticket.branch], { cwd: project.repo_dir! }).catch(() => {});
+    await run('git', ['worktree', 'remove', '--force', cwd], { cwd: project.repo_dir!, timeout: COMMAND_MS }).catch(() => {});
+    if (ticket.branch) await run('git', ['branch', '-D', ticket.branch], { cwd: project.repo_dir!, timeout: COMMAND_MS }).catch(() => {});
     throw new HttpError(500, `Could not write the app: ${(err as Error).message}`);
   }
 
@@ -199,13 +200,13 @@ export async function adoptApp(app: App, project: Project, caller: Ticket, body:
   let port = 0;
   try {
     try {
-      parseManifest((await run('git', ['show', `main:${where}`], { cwd: project.repo_dir })).stdout);
+      parseManifest((await run('git', ['show', `main:${where}`], { cwd: project.repo_dir, timeout: COMMAND_MS })).stdout);
     } catch (err) {
       throw new HttpError(400, `${where} on main isn't a usable manifest: ${(err as Error).message}`);
     }
     // /icon.svg only when the folder serves one at its usual places (its top or public/); else empty, and the deploy fills it from the app's web manifest (or says what is missing).
     const at = (f: string) => (subdir ? `${subdir}/${f}` : f);
-    const found = (await run('git', ['ls-tree', '--name-only', 'main', '--', at('icon.svg'), at('public/icon.svg')], { cwd: project.repo_dir })).stdout.trim();
+    const found = (await run('git', ['ls-tree', '--name-only', 'main', '--', at('icon.svg'), at('public/icon.svg')], { cwd: project.repo_dir, timeout: COMMAND_MS })).stdout.trim();
     const icon = found ? '/icon.svg' : '';
     port = await freeAppPort(new Set([...store.listContraptions().map((c) => c.port), ...making.ports]));
     making.ports.add(port);

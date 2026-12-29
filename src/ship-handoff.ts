@@ -25,6 +25,7 @@ import { thrown } from './thrown.ts';
 import { inBuild } from './workspace.ts';
 import { armForLane, takeFreeLane } from './armed-handoff.ts';
 import { shipPrepKey } from './waits-on.ts';
+import { COMMAND_MS } from './exec.ts';
 
 /** A hand-off that passed every check, ready for startHandoff. */
 interface Ready {
@@ -140,7 +141,7 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
   // The build minion's take-in of main isn't the end of its work: a clean one would dismiss it mid-build.
   if (args.includes('--full')) throw new HttpError(400, 'A build minion takes main in within its turn: run tools/land.sh --into build/<n> --full yourself (in a container, the land tool)');
   // As land.sh's own first check, but now, before the minion ends its turn on a land that would refuse at once.
-  const dirty = await new Promise<string>((done) => execFile('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: ticket.cwd! }, (err, out) => done(err ? `git status failed: ${err.message}` : out.trim())));
+  const dirty = await new Promise<string>((done) => execFile('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: ticket.cwd!, timeout: COMMAND_MS }, (err, out) => done(err ? `git status failed: ${err.message}` : out.trim())));
   if (dirty) throw new HttpError(409, `Not handed off: your worktree has uncommitted changes. Commit them first.\n${dirty.slice(0, 2000)}`);
   // The review gate (#1938): a minion's reviewer reads every ship before it goes.
   const unread = await reviewRefusal(app.store, ticket, args, hasGo);

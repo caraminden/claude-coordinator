@@ -31,6 +31,7 @@ import { asEnv, type GithubEnv } from './scheme-repo.ts';
 import { catchUpTicketDir } from './workspace.ts';
 import { ZONE, pacificWeekday } from './pacific.ts';
 import { thrown } from './thrown.ts';
+import { COMMAND_MS } from './exec.ts';
 
 const run = promisify(execFile);
 /** A PR lookup's answer: tests' stand-ins answer at once. */
@@ -215,7 +216,7 @@ const RELAYS = 'relay-when-live';
 async function git(dir: string, args: string[]): Promise<string | null> {
   try {
     // A patch-id log over a long-lived branch's span can pass the 1 MB default.
-    return (await run('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
+    return (await run('git', args, { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: COMMAND_MS })).stdout.trim();
   } catch {
     return null;
   }

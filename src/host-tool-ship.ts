@@ -13,8 +13,9 @@ import { identity } from './scheme-repo.ts';
 import { installCommand, installTool, MANIFEST, manifestText, readManifest, toolLabel, withTool, type HostTool } from './host-tools.ts';
 import type { App } from './http.ts';
 import { thrown } from './thrown.ts';
+import { COMMAND_MS } from './exec.ts';
 
-const git = (args: string[], cwd: string) => new Promise<void>((done, fail) => execFile('git', args, { cwd }, (err, _o, stderr) => (err ? fail(new Error(`git ${args[0]}: ${stderr || err.message}`)) : done())));
+const git = (args: string[], cwd: string) => new Promise<void>((done, fail) => execFile('git', args, { cwd, timeout: COMMAND_MS }, (err, _o, stderr) => (err ? fail(new Error(`git ${args[0]}: ${stderr || err.message}`)) : done())));
 
 /** Runs behind the approve: the asking minion hears how it went, and the chore minion ships the line. Never throws. */
 export async function approveHostTool(app: App, askingId: number, t: HostTool, by: string): Promise<void> {

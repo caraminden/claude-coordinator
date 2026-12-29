@@ -59,8 +59,11 @@ export interface ExecResult {
   fail: string;
 }
 
+/** How long a command gets when its caller gives no limit of its own (#3085): a stuck one ends, and whatever waits on it goes on. */
+export const COMMAND_MS = 2 * 60_000;
+
 /** Runs `bin` and resolves (never rejects) with its exit code (1 when it has none), stdout, stderr and the failure's message. */
 export const execResult = (bin: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number } = {}): Promise<ExecResult> =>
   new Promise((ok) => {
-    execFile(bin, args, opts, (err, out, errText) => ok({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(out), err: String(errText), fail: err ? String(err.message) : '' }));
+    execFile(bin, args, { timeout: COMMAND_MS, ...opts }, (err, out, errText) => ok({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, out: String(out), err: String(errText), fail: err ? String(err.message) : '' }));
   });

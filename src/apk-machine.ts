@@ -13,6 +13,9 @@ import { buildRecipe, type BuildPlacer, KIND_SIZE } from './heavy-builds.ts';
 import { ENDED, jobInputs, type MachineJobs } from './machine-jobs.ts';
 import { thrown } from './thrown.ts';
 
+/** How long packing or unpacking a build may take. */
+const PACK_MS = 30 * 60_000;
+
 const PACK = fileURLToPath(new URL('../tools/heavy-builds.ts', import.meta.url));
 
 export interface ApkMachineDeps {
@@ -91,7 +94,7 @@ export class ApkMachine {
     await rm(a.scratch, { recursive: true, force: true });
     await mkdir(a.scratch, { recursive: true });
     // A child process: packing a checkout takes seconds of git, tar and gzip, which the server's thread can't give.
-    const packed = await execResult(process.execPath, [PACK, '--pack', a.top, a.scratch, a.dir]);
+    const packed = await execResult(process.execPath, [PACK, '--pack', a.top, a.scratch, a.dir], { timeout: PACK_MS });
     if (packed.code !== 0) throw new Error(`the checkout couldn't be packed: ${packed.err.trim().slice(-300)}`);
     const inputs = await jobInputs([join(a.scratch, 'snapshot.tgz')], [a.scratch]);
     const machine = this.d.store.getMachine(spots[0].id);
@@ -144,12 +147,12 @@ export class ApkMachine {
   /** The APK (and its manifest, for the release's warnings) out of what came back: only those paths are taken. */
   private async unpack(a: ApkMachineAsk, results: string): Promise<boolean> {
     // podman cp's tar holds back.tgz, the files relative to the checkout's top.
-    if ((await execResult('tar', ['-xf', join(results, 'back.tar'), '-C', a.scratch, 'back.tgz'])).code !== 0) return false;
+    if ((await execResult('tar', ['-xf', join(results, 'back.tar'), '-C', a.scratch, 'back.tgz'], { timeout: PACK_MS })).code !== 0) return false;
     const back = join(a.scratch, 'back.tgz');
     const out = join(a.scratch, 'out');
     await mkdir(out, { recursive: true });
-    if ((await execResult('tar', ['-xzf', back, '-C', out, a.apk])).code !== 0) return false;
-    await execResult('tar', ['-xzf', back, '-C', a.top, a.manifest]);
+    if ((await execResult('tar', ['-xzf', back, '-C', out, a.apk], { timeout: PACK_MS })).code !== 0) return false;
+    await execResult('tar', ['-xzf', back, '-C', a.top, a.manifest], { timeout: PACK_MS });
     const to = join(a.top, a.apk);
     await mkdir(join(to, '..'), { recursive: true });
     await rename(join(out, a.apk), to);

@@ -1,7 +1,7 @@
 // every(): one helper for periodic jobs, recording each run (#1311). A mocked clock, so no test waits on a busy box.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { every, jobList, SLOW_MS } from '../src/every.ts';
+import { every, jobList, SLOW_MS, STUCK_MS } from '../src/every.ts';
 
 const row = (name: string) => jobList().find((j) => j.name === name)!;
 // Lets a run's awaits and its finally settle after a tick.
@@ -101,4 +101,32 @@ test('overdue after 3 periods without a run, slow over SLOW_MS', async (t) => {
   await slow.run();
   assert.equal(row('slow').slow, true);
   slow.stop();
+});
+
+test('a job still running is not started again, and one stuck past its limit is named and let go', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'] });
+  t.mock.method(console, 'error', () => {});
+  let calls = 0;
+  const job = every('hangs', 1000, () => {
+    calls++;
+    return new Promise(() => {});
+  });
+  for (let i = 0; i < 5; i++) t.mock.timers.tick(1000);
+  assert.equal(calls, 1, 'no run on top of the one under way');
+  t.mock.timers.tick(STUCK_MS);
+  await settle();
+  assert.match(String(row('hangs').error), /Job "hangs" ran past/);
+  t.mock.timers.tick(1000);
+  assert.equal(calls, 2, 'the next one runs');
+  job.stop();
+});
+
+test('jobs with one period start apart', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'] });
+  const at: Record<string, number> = {};
+  const jobs = ['a', 'b', 'c'].map((n) => every(`spread ${n}`, 60_000, () => void (at[n] ??= Date.now())));
+  const start = Date.now();
+  for (let i = 0; i < 70_000; i += 250) t.mock.timers.tick(250);
+  assert.deepEqual([at.a - start, at.b - start, at.c - start], [60_000, 56_250, 52_500]);
+  for (const j of jobs) j.stop();
 });

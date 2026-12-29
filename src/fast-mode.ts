@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { moveAside, type HostJobs } from './host-job.ts';
 import { thrown } from './thrown.ts';
+import { COMMAND_MS } from './exec.ts';
 
 const run = promisify(execFile);
 
@@ -168,7 +169,7 @@ export class FastMode {
   constructor(d: FastModeDeps) {
     this.d = d;
     this.now = d.now ?? Date.now;
-    this.git = d.git ?? (async (cwd, ...args) => (await run('git', args, { cwd, maxBuffer: 4 << 20 })).stdout.trim());
+    this.git = d.git ?? (async (cwd, ...args) => (await run('git', args, { cwd, maxBuffer: 4 << 20, timeout: COMMAND_MS })).stdout.trim());
   }
 
   private state(projectId: number): FastState {

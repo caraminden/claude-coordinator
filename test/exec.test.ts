@@ -1,9 +1,11 @@
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { execResult, runLogged } from '../src/exec.ts';
+import { COMMAND_MS, execResult, runLogged } from '../src/exec.ts';
 
 test('execResult: exit code, output, stderr and the failure message', async () => {
   assert.deepEqual(await execResult('sh', ['-c', 'echo hi']), { code: 0, out: 'hi\n', err: '', fail: '' });
@@ -29,4 +31,14 @@ test('runLogged: a command killed by a signal returns 128 + its number and the l
   assert.match(readFileSync(log, 'utf8'), /== killed by SIGTERM/);
   assert.equal(await runLogged(['sh', '-c', 'kill -KILL $$'], '/', process.env, log, 5000), 137);
   assert.match(readFileSync(log, 'utf8'), /== killed by SIGKILL/);
+});
+
+test('execResult gives a command a time limit when its caller names none', async (t) => {
+  const seen: unknown[] = [];
+  t.mock.method(childProcess, 'execFile', (_b: string, _a: string[], opts: { timeout?: number }, done: (e: null, o: string, s: string) => void) => (seen.push(opts.timeout), done(null, '', '')));
+  syncBuiltinESMExports();
+  t.after(() => (t.mock.restoreAll(), syncBuiltinESMExports()));
+  await execResult('x', []);
+  await execResult('x', [], { timeout: 5 });
+  assert.deepEqual(seen, [COMMAND_MS, 5]);
 });

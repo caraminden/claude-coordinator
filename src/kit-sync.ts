@@ -43,9 +43,11 @@ export const KIT_FILES: readonly { template: string; path: string }[] = [
 export const TRAILER = 'Kit-Sync';
 
 const run = promisify(execFile);
+/** A git call's limit: longer than a plain command's, since a checkout can be 1700 files on a busy disk. */
+const GIT_MS = 5 * 60_000;
 /** git off the server's thread (#2111, #2135): a round runs dozens, and a worktree can be a 1700-file checkout. */
 async function git(cwd: string, args: string[]): Promise<string> {
-  return (await run('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 })).stdout;
+  return (await run('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, timeout: GIT_MS })).stdout;
 }
 
 function tryGit(cwd: string, args: string[]): Promise<string | null> {

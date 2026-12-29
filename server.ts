@@ -250,6 +250,7 @@ import { soon } from './src/soon.ts';
 import { readScope } from './src/read-scope.ts';
 import { moveToNoCow } from './src/db-nocow.ts';
 import { Presence } from './src/presence.ts';
+import { COMMAND_MS } from './src/exec.ts';
 
 const HOST = config.host;
 const PORT = config.port;
@@ -607,7 +608,7 @@ if (!BOOT_CHECK) {
   runner.releasePaused(); // a crash in the middle of a Resume (#2803)
 }
 if (runner.units && !BOOT_CHECK) {
-  execFile('systemctl', ['--user', 'show', '-p', 'MemoryMax', '--value', 'citadel.slice'], (err, out) => {
+  execFile('systemctl', ['--user', 'show', '-p', 'MemoryMax', '--value', 'citadel.slice'], { timeout: COMMAND_MS }, (err, out) => {
     if (err || out.trim() === 'infinity') console.warn('citadel.slice has no MemoryMax, so turns run uncapped: install deploy/citadel.slice (see README).');
   });
 }
@@ -3771,7 +3772,7 @@ function repinIfChanged(head: string | null): Promise<void> {
     .catch(() => {})
     .then(async () => {
       if (!head || head === pinnedAt) return;
-      const changed = await new Promise<boolean>((done) => (!pinnedAt ? done(true) : execFile('git', ['diff', '--name-only', pinnedAt, head, '--', 'kit/', 'tools/'], { cwd: import.meta.dirname }, (err, out) => done(!!err || out.trim() !== ''))));
+      const changed = await new Promise<boolean>((done) => (!pinnedAt ? done(true) : execFile('git', ['diff', '--name-only', pinnedAt, head, '--', 'kit/', 'tools/'], { cwd: import.meta.dirname, timeout: COMMAND_MS }, (err, out) => done(!!err || out.trim() !== ''))));
       if (changed) {
         pinTurnFiles(DATA_DIR); // about 20 ms (measured 2026-11-22): the copies are small, the 7 s stalls were per-turn copies under load
         void fillPinSpares();

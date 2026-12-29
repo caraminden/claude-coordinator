@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { runUrl, servers } from './ci-problems.ts';
 import type { Ticket } from './db.ts';
 import type { WaitsOn } from './waits-on.ts';
+import { COMMAND_MS } from './exec.ts';
 const run = promisify(execFile);
 
 export interface Run {
@@ -343,7 +344,7 @@ export async function branchTips(dir: string | null | undefined): Promise<Map<st
   const tips = new Map<string, string[]>();
   if (!dir) return tips;
   try {
-    const { stdout } = await run('git', ['for-each-ref', '--format=%(objectname) %(refname:short)', 'refs/heads/'], { cwd: dir });
+    const { stdout } = await run('git', ['for-each-ref', '--format=%(objectname) %(refname:short)', 'refs/heads/'], { cwd: dir, timeout: COMMAND_MS });
     for (const [sha, ref] of stdout
       .split('\n')
       .filter(Boolean)

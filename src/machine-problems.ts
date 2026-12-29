@@ -115,11 +115,6 @@ const WORK: Record<Role, { off: (pc: string) => string; again: (pc: string) => s
 
 /** GB free on its drive: the pool's measure (bytes), else its agent's. */
 const freeGb = (m: AnyRow, ci: PcFacts['ci']) => (ci?.disk?.free != null ? ci.disk.free / 1e9 : (m.report?.disk_free_gb ?? null));
-const failedStep = (run: Run | null) =>
-  run?.steps
-    ?.find((s) => s.state === 'fail')
-    ?.text.split('\n')[0]!
-    .slice(0, 80) ?? null;
 const accounts = (ns: number[]) => `account${ns.length === 1 ? '' : 's'} ${new Intl.ListFormat('en').format(ns.map(String))}`;
 
 /** What stops its owner's minions there. */
@@ -251,7 +246,8 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
     out.push({ ...base, id: 'selftest', kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: 'Testing, about a minute' });
   } else if (failure && run) {
     const since = run.failed_before ? spells.turns?.since : run.done;
-    const p = plainWhy(reasonOf(run, failure), failedStep(run));
+    const said = reasonOf(run, failure);
+    const p = plainWhy(said.why, said.step);
     const elsewhere = 'It gets none until a one-minute self-test passes; Citadel retries that each hour while it’s idle.';
     out.push({
       ...base,
@@ -301,7 +297,8 @@ function failedSetup(m: AnyRow, role: Role, run: Run, failure: string | null, no
       short: 'Set-up needs an administrator',
     };
   }
-  const p = plainWhy(reasonOf(run, failure ?? run.why), failedStep(run));
+  const said = reasonOf(run, failure ?? run.why);
+  const p = plainWhy(said.why, said.step);
   const daily = run.by === CHECK_BY;
   const lead = daily ? `Its daily check failed: ${p.why} Citadel retries it hourly.` : run.kind === 'test' ? `Its last test failed: ${p.why}` : `The set-up you pressed failed: ${p.why}`;
   const first = notice.failed.length || !daily ? run.done : null;

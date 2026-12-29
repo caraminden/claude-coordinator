@@ -209,13 +209,15 @@ test('the strip opens by itself; shut, it stays shut over a reload until a new p
   assert.equal(await page.eval(shown), 'false');
   await told(`window.pcs = ${JSON.stringify([signin, selftest])}`);
   await wait('open again', `${shown} === 'true'`);
-  // Shut on both, then one fixed and broken again: that is a new problem.
+  // Shut on both. A computer that slept and woke has its old ones back; the same trouble with a later start is a new problem.
   await page.eval(`document.querySelector('.inbox-toggle').click()`);
   await wait('shut on both', `${shown} === 'false'`);
   await told(`window.pcs = ${JSON.stringify([signin])}`);
   assert.equal(await page.eval(shown), 'false');
   await told(`window.pcs = ${JSON.stringify([signin, selftest])}`);
-  await wait('open for the one that came back', `${shown} === 'true'`);
+  assert.equal(await page.eval(shown), 'false', 'back with its old start');
+  await told(`window.pcs = ${JSON.stringify([signin, { ...selftest, since: since + 60_000 }])}`);
+  await wait('open for the new one', `${shown} === 'true'`);
 });
 
 test('a sign-in that comes or goes has the scheme’s own cards read again, as its card gives way to the entry', { skip }, async () => {

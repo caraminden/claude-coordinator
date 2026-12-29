@@ -183,7 +183,7 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
     out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its row shows each step; press Test there once it's fixed.` });
   }
-  if (f.turnsFailed) out.push({ kind: 'turns', title: `${f.name} gets no minion turns`, body: `Its last ${ROLE_NAMES.turns} Set up or self-test failed: ${f.turnsFailed.replace(/\.$/, '')}. Needs you has the button to try again.` });
+  if (f.turnsFailed) out.push({ kind: 'turns', title: `${f.name} gets no minion turns`, body: `Its last ${ROLE_NAMES.turns} Set up or self-test failed: ${plainWhy(f.turnsFailed).why} Needs you has the button to try again.` });
   for (const r of f.setups ?? []) {
     out.push({ kind: `setup:${r.role}`, title: `${f.name}: ${ROLE_NAMES[r.role]} didn't set up`, body: r.admin ? 'It needs one command run as administrator on that PC. Needs you has it.' : `${plainWhy(r.why).why} Needs you has the button to try again.` });
   }
@@ -369,9 +369,10 @@ export class MachineNotices {
         const run = storedRun(this.d.store, m.id, role);
         return checkFailed(run) ? [{ role, why: run!.why }] : [];
       });
+    const turns = on.includes('turns') ? storedRun(this.d.store, m.id, 'turns') : null;
     const setups = checked.filter(isSetupRole).flatMap((role) => {
       const run = storedRun(this.d.store, m.id, role);
-      return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, why: reasonOf(run, run.why), admin: !!run.admin }] : [];
+      return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, why: reasonOf(run, run.why).why, admin: !!run.admin }] : [];
     });
     const boxHeld = this.boxHold(m, now);
     const heldAt = this.boxHeldAt.get(m.id) ?? null;
@@ -391,7 +392,7 @@ export class MachineNotices {
       workerFull: this.d.workerFull?.(m.id),
       failed,
       setups,
-      turnsFailed: on.includes('turns') ? turnsFailure(storedRun(this.d.store, m.id, 'turns')) : null,
+      turnsFailed: turns ? reasonOf(turns, turnsFailure(turns)).why : null,
       images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
       copy: this.d.copy(m.id),

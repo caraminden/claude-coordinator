@@ -110,7 +110,7 @@ test('signed out, the closed row says so and Sign in copies the line and shows t
         .finally(() => (saying = null))),
     1000,
   );
-  await wait('the word', `/Never signed in to Claude/.test(${headOf()}) && /to fix/.test(${rowTextOf()})`);
+  await wait('the word', `/Never signed in to Claude · Signed out of GitHub/.test(${headOf()}) && /to fix/.test(${rowTextOf()})`);
   assert.equal(await page.eval(`${row('my-pc')}.textContent.includes('ccm_1_') && !${row('my-pc')}.querySelector('.machine-token')`), false, 'the install line and its token are put away once it is set up');
   await page.eval(`(() => { window.copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => void (window.copied = t) } }); ${row('my-pc')}.querySelector('.mrow-head').click(); })()`);
   await wait('the row to close', `!${row('my-pc')}.querySelector('.mrow-body')`);

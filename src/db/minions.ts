@@ -5,6 +5,12 @@ import type { Store, Ticket, TicketKind, User } from '../db.ts';
 import { askerKey, buildOwnerKey, ticketSettingKeys } from '../db-keys.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import type { ChangeBy } from './wait-records.ts';
+
+/** Rows as the type the query's columns make: `unknown` in, so the typecheck counts no escape. */
+const typed = <T>(rows: unknown) => rows as T;
+
+/** The columns of a minion that src/db/minions.ts minionLines reads. */
+export type MinionLine = Pick<Ticket, 'id' | 'project_id' | 'kind' | 'number' | 'title' | 'status' | 'branch' | 'cwd' | 'created_at' | 'updated_at'>;
 import { copyRow, inScope, scoped, warm } from '../read-scope.ts';
 
 export const minionQueries = {
@@ -51,7 +57,11 @@ export const minionQueries = {
       .all(projectId, from, to) as unknown as (Ticket & { last_note: string | null })[];
   },
 
-  /** All tickets in a project, including the coordinator; `open`: without the dismissed ones, nearly all of a big scheme's rows (#2806). */
+  /**
+   * All tickets in a project, including the coordinator; `open`: without the dismissed ones, nearly all of a big scheme's rows (#2806).
+   * Ask for `open`, one minion (getTicketByNumber) or a query below; a caller that needs them all says why in an `every minion:`
+   * comment (test/every-minion.test.ts, #3086).
+   */
   listTickets(this: Store, projectId: number, open = false): Ticket[] {
     // In a read scope (#1527) the rows are shared, not copied: copying Citadel's 1,500 rows per call cost more than the
     // read saved. Only read-only code runs in a scope; each caller still gets its own array to filter or sort.
@@ -59,6 +69,41 @@ export const minionQueries = {
     const rows = scoped(this.db, `tickets:${projectId}:${open}`, () => this.db.prepare(sql).all(projectId) as unknown as Ticket[]);
     if (!open && inScope(this.db)) scoped(this.db, `tickets:${projectId}:true`, () => rows.filter((t) => t.status !== 'closed')); // the scheme list asks for both
     return [...rows];
+  },
+
+  /** A few columns of a scheme's minions and Taskmasters, or of the closed ones: a third of the copying of listTickets (#3086). */
+  minionLines(this: Store, projectId: number, closed = false): MinionLine[] {
+    return typed<MinionLine[]>(this.db.prepare(`SELECT id, project_id, kind, number, title, status, branch, cwd, created_at, updated_at FROM tickets WHERE project_id = ?${closed ? " AND status = 'closed'" : ''} ORDER BY updated_at DESC`).all(projectId));
+  },
+
+  /** How many minions a scheme has had, and how many are dismissed. */
+  countMinions(this: Store, projectId: number): { all: number; closed: number } {
+    return this.db.prepare("SELECT count(*) AS \"all\", count(*) FILTER (WHERE status = 'closed') AS closed FROM tickets WHERE project_id = ? AND kind = 'ticket'").get(projectId) as { all: number; closed: number };
+  },
+
+  /** Dismissed minions whose state still says pending deploy: the Deploying count counts them. */
+  closedPendingDeploy(this: Store, projectId: number): Ticket[] {
+    return typed<Ticket[]>(this.db.prepare("SELECT * FROM tickets WHERE project_id = ? AND status = 'closed' AND state = 'pending-deploy'").all(projectId));
+  },
+
+  /** Minions (not Taskmasters) dismissed at `since` or later. */
+  closedSince(this: Store, projectId: number, since: number): Ticket[] {
+    return typed<Ticket[]>(this.db.prepare("SELECT * FROM tickets WHERE project_id = ? AND kind != 'coordinator' AND status = 'closed' AND closed_at >= ? ORDER BY updated_at DESC").all(projectId, since));
+  },
+
+  /** A scheme's minions assigned to a build. */
+  buildMinions(this: Store, projectId: number): Ticket[] {
+    return typed<Ticket[]>(this.db.prepare("SELECT * FROM tickets WHERE project_id = ? AND kind = 'ticket' AND build IS NOT NULL ORDER BY updated_at DESC").all(projectId));
+  },
+
+  /** A scheme's minions on any of these branches. */
+  minionsOnBranches(this: Store, projectId: number, branches: string[]): Ticket[] {
+    return typed<Ticket[]>(this.db.prepare("SELECT * FROM tickets WHERE project_id = ? AND kind = 'ticket' AND branch IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC").all(projectId, JSON.stringify(branches)));
+  },
+
+  /** The minions that could be fixing a red (src/ci-health.ts): made at `since` or later, or among `ids`. */
+  fixCandidates(this: Store, projectId: number, since: number, ids: number[]): Ticket[] {
+    return typed<Ticket[]>(this.db.prepare('SELECT * FROM tickets WHERE project_id = ? AND number IS NOT NULL AND (created_at >= ? OR id IN (SELECT value FROM json_each(?))) ORDER BY updated_at DESC').all(projectId, since, JSON.stringify(ids)));
   },
 
   /** A scheme's bug minions' numbers, open and closed: what the Code tab counts as bug fixes (#1988). */

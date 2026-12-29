@@ -46,7 +46,7 @@ export async function buildSummaries(store: Store, projectId: number): Promise<B
   if (!refs.size) return [];
   const origin = await git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], repoDir);
   const main = origin?.replace(/^origin\//, '') || 'main';
-  const tickets = store.listTickets(projectId).filter((t) => t.kind === 'ticket' && t.build && refs.has(t.build));
+  const tickets = store.buildMinions(projectId).filter((t) => refs.has(t.build!));
   const out: BuildSummary[] = [];
   for (const [n, ref] of [...refs].sort(([a], [b]) => a - b)) {
     const owner = store.getSetting<number>(buildOwnerKey(projectId, n));

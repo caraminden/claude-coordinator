@@ -79,7 +79,7 @@ export class KeepaliveRun {
     }
     // Runs outside working hours too, only to count the minions the hours turned away (#1274).
     for (const p of this.d.store.listProjects()) {
-      for (const t of this.d.store.listTickets(p.id)) {
+      for (const t of this.d.store.listTickets(p.id, true)) {
         // A busy lane (its last save, say) runs it once free, if it still qualifies then.
         if (t.kind === 'coordinator' || t.status !== 'idle' || this.d.keepalivePending.has(t.id)) continue;
         const gate = this.keepaliveGate(t, p, now);

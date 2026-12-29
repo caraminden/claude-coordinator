@@ -147,7 +147,7 @@ export function publishLive(d: LiveDeps) {
   const seed = async () => {
     const start = performance.now();
     await others();
-    const ids = store.listProjects().flatMap((p) => store.listTickets(p.id).map((t) => t.id));
+    const ids = store.listProjects().flatMap((p) => store.minionLines(p.id).map((t) => t.id));
     const longest = await pass(ids);
     flush();
     d.publish({ ready: true });

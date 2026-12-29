@@ -1105,7 +1105,7 @@ export class LiveWaiters {
     const ids: number[] = [];
     for (const p of this.store.listProjects()) {
       if (!p.repo_dir) continue;
-      for (const t of this.store.listTickets(p.id)) {
+      for (const t of this.store.listTickets(p.id, true)) {
         if (t.state !== 'pending-deploy' || t.status === 'closed' || !t.branch) continue;
         // A scheme whose repo doesn't have the live commit (another app's) fails here, as it should.
         if ((await this.committed(p.repo_dir, t.branch, 0)) && (await within(p.repo_dir, this.proven, `refs/heads/${t.branch}`))) ids.push(t.id);

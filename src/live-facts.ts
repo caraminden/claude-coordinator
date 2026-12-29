@@ -184,7 +184,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
  * messages from people. Same facts as live_facts (storedFacts), no GitHub read: it runs as a turn ends.
  */
 export function handoffSheet(store: Store, runner: Pick<Runner, 'view'>, taskmaster: Ticket): string {
-  const mine = store.listTickets(taskmaster.project_id).filter((t) => t.id !== taskmaster.id && t.kind !== 'coordinator' && t.status !== 'closed');
+  const mine = store.listTickets(taskmaster.project_id, true).filter((t) => t.id !== taskmaster.id && t.kind !== 'coordinator' && t.status !== 'closed');
   const rows = mine.map((t) => ({ t, f: storedFacts(store, runner, t) }));
   const line = ({ f }: { f: ReturnType<typeof storedFacts> }) => `- #${f.number} ${cut(f.title, 80)}: ${f.status}${f.state ? `, ${stateWord(f.state)}` : ''}${f.note ? ` · ${cut(f.note, 100)}` : ''}`;
   const cards = rows.flatMap(({ f }) => f.cards.map((c) => `- #${f.number}: ${cardText(c)}`)).slice(0, SHEET_MINIONS);

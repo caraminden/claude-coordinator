@@ -182,6 +182,7 @@ export class TurnProgress {
   async backfillStepTimes() {
     if (this.d.store.getSetting('step_times_backfilled')) return;
     for (const project of this.d.store.listProjects()) {
+      // every minion: a one-off backfill of closed ones too, once (step_times_backfilled), yielding after each.
       for (const t of this.d.store.listTickets(project.id)) {
         const p = { ...createProgress(), finished: [] as FinishedStep[] };
         // shortcut: effort is the minion's now, not when each step ran; nothing reads it yet, and live rows are right.

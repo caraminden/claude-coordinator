@@ -622,7 +622,7 @@ export class CiHealth {
       onMain.set(w.id, this.lost.hide(p.id, mainRuns));
     }
     out.push(...(await this.outsideRuns(p, slug, branch, onMain, as, now)));
-    const [tickets, tips] = [this.store.listTickets(p.id), await branchTips(p.repo_dir)];
+    const [tickets, tips] = [this.store.minionLines(p.id), await branchTips(p.repo_dir)];
     const minion = (r: Run) => runMinion(r.head_branch, r.head_sha, tickets, tips);
     // #2231: the ship script's fallbacks off GitHub, a streak of them rings; each ship's push-to-verdict goes to the Numbers tab.
     // The retro log comes in whole UTC days: only the window's lines count.
@@ -875,7 +875,7 @@ export class CiHealth {
     // Aged by when it ended, so a run that sat queued for most of a day still counts.
     const ended = (r: Run) => at(r.updated_at ?? r.created_at);
     const done = listed.filter((r) => r.status === 'completed' && r.conclusion && now - ended(r) <= WINDOW_MS).sort((a, b) => at(a.created_at) - at(b.created_at));
-    const open = this.deps.wake ? this.store.listTickets(p.id).filter((t) => t.status !== 'closed') : [];
+    const open = this.deps.wake ? this.store.listTickets(p.id, true) : [];
     const pruned = Array.isArray(dispatched) && told.gone();
     for (const r of done) {
       if (told.has(r) || ended(r) < since || r.head_branch === branch) continue;
@@ -1044,7 +1044,7 @@ export class CiHealth {
 
   /** The minions that could be fixing a red: made since its Taskmaster heard of it, or naming it in their chat. */
   private candidates(p: Project, mark: RedMark): Ticket[] {
-    return this.store.listTickets(p.id).filter((x) => x.number != null && (mark.chat?.ids.includes(x.id) || x.created_at >= (mark.told ?? 0) - 60_000));
+    return this.store.fixCandidates(p.id, (mark.told ?? 0) - 60_000, mark.chat?.ids ?? []);
   }
 
   /** The red's named fix minion: only these are held open and re-run for (#1074); a credited fixer (mark.fixer) only touched the file. */
@@ -1120,11 +1120,10 @@ export class CiHealth {
     if (!files.length) return;
     const commits = await this.deps.touched(p, branch, files, at(mark.at));
     if (!commits.length) return;
-    const mine = this.store.listTickets(p.id).filter((t) => t.number != null);
-    const ships = this.store.shippedSince(at(mark.at)).filter((s) => mine.some((t) => t.id === s.ticket_id));
+    const ships = this.store.shippedSince(at(mark.at)).map((s) => ({ commit: s.commit, t: this.store.getTicket(s.ticket_id) }));
     for (const c of [...commits].reverse()) {
       const n = Number(/^#(\d+)\b/.exec(c.subject)?.[1]);
-      const t = mine.find((x) => x.number === n) ?? mine.find((x) => ships.some((s) => s.ticket_id === x.id && c.sha.startsWith(s.commit)));
+      const t = (n ? this.store.getTicketByNumber(p.id, n) : undefined) ?? ships.find((s) => s.t?.project_id === p.id && s.t.number != null && c.sha.startsWith(s.commit))?.t;
       if (!t) continue;
       mark.fixer = { ticket: t.id, sha: c.sha, file: c.files[0] ?? files[0] };
       save();

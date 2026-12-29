@@ -42,10 +42,16 @@ export function minionsAsOf(store: Store, now: () => number, extra: Ticket[] = [
   const list = store.listTickets.bind(store);
   const get = store.getTicket.bind(store);
   const read = new Map<number, { at: number; rows: Ticket[] }>();
-  store.listTickets = (pid: number) => {
+  const all = (pid: number) => {
     if (read.get(pid)?.at !== now()) read.set(pid, { at: now(), rows: list(pid).flatMap((t) => then(t) ?? []) });
     return [...extra.filter((t) => t.project_id === pid), ...read.get(pid)!.rows];
   };
+  // The narrower queries the judged code asks (src/db/minions.ts) read the same list as of then.
+  store.listTickets = (pid: number, open = false) => all(pid).filter((t) => !open || t.status !== 'closed');
+  store.minionLines = (pid: number, closed = false) => all(pid).filter((t) => !closed || t.status === 'closed');
+  store.closedSince = (pid: number, since: number) => all(pid).filter((t) => t.kind !== 'coordinator' && t.status === 'closed' && (t.closed_at ?? 0) >= since);
+  store.fixCandidates = (pid: number, since: number, ids: number[]) => all(pid).filter((t) => t.number != null && (t.created_at >= since || ids.includes(t.id)));
+  store.getTicketByNumber = (pid: number, n: number) => all(pid).find((t) => t.number === n);
   store.getTicket = (id: number) =>
     extra.find((t) => t.id === id) ??
     (() => {

@@ -203,7 +203,7 @@ export class FlakeFixes {
     const base = file.split('/').pop()!;
     const open = (t: { kind: string; status: string }) => t.kind !== 'coordinator' && t.status !== 'closed';
     const own = fix?.ticket_id == null ? undefined : store.getTicket(fix.ticket_id);
-    return own && open(own) ? own : store.listTickets(project.id).find((t) => open(t) && [' ', '/', ':'].some((c) => t.title.includes(c + base)));
+    return own && open(own) ? own : store.listTickets(project.id, true).find((t) => open(t) && [' ', '/', ':'].some((c) => t.title.includes(c + base)));
   }
 
   /**

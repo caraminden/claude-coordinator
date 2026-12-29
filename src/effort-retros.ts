@@ -355,9 +355,9 @@ export class TroubleRetros {
     );
     for (const project of store.listProjects()) {
       if (schemePause(store, project.id)) continue; // looked at again once it is resumed (#2803)
-      for (const t of store.listTickets(project.id)) {
+      for (const t of store.closedSince(project.id, since)) {
         // Trouble comes before closing, so a minion closed before the trigger began has none to chase (and the scan stays small).
-        if (t.kind === 'coordinator' || t.status !== 'closed' || (t.closed_at ?? 0) < since || family(t.model ?? t.last_model) == null) continue;
+        if (family(t.model ?? t.last_model) == null) continue;
         if (store.getSetting(postMortemOfKey(t.id)) != null) continue;
         const kinds = this.due(t, since, mode);
         if (!kinds.length || said.length >= PER_TICK) continue;

@@ -37,7 +37,7 @@ function proofContext(app: App, projectId: number, id: number, title: string, le
     return m ? [{ name: m.name, notes: m.notes, report: m.report ?? null }] : [];
   });
   const open = store
-    .listTickets(projectId)
+    .listTickets(projectId, true)
     .filter((t) => t.kind !== 'coordinator' && t.status !== 'closed' && t.id !== id && t.number != null)
     .map((t) => ({ number: t.number!, build: t.build, needs: ownNeeds(store, t.id), runsOn: app.runner.runsOn.get(t.id)?.name ?? null }));
   return { title, leader: leader?.number == null ? null : { number: leader.number, build: leader.build }, open, machines, needs };
@@ -86,7 +86,7 @@ async function startChecks(app: App, projectId: number, id: number, startedBy: s
 /** A new minion's `parent` (#N in this scheme), or null for none; a number with no minion here is refused. */
 function parentMinion(store: App['store'], projectId: number, n: unknown): Ticket | null {
   if (n === null) return null;
-  const t = Number.isInteger(n) ? store.listTickets(projectId).find((t) => t.kind === 'ticket' && t.number === n) : undefined;
+  const t = Number.isInteger(n) ? store.getTicketByNumber(projectId, n as number) : undefined;
   if (!t) throw new HttpError(400, `parent must be a minion number in this scheme; there is no #${String(n).slice(0, 20)} here`);
   return t;
 }
@@ -211,7 +211,7 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   let leader: Ticket | undefined;
   if (body.start_after != null) {
     const when = (oneOf(body.start_when ?? null, ['live', 'merged'], 'start_when') ?? 'live') as Chain['when'];
-    leader = store.listTickets(project.id).find((t) => t.kind !== 'coordinator' && t.number === Number(body.start_after));
+    leader = Number.isInteger(Number(body.start_after)) ? store.getTicketByNumber(project.id, Number(body.start_after)) : undefined;
     if (!leader) throw new HttpError(400, `No minion #${String(body.start_after).slice(0, 20)} in this scheme to start after`);
     const f = await waiters.follow(leader.id, when);
     if (f.state === 'unshipped') throw new HttpError(400, `#${leader.number} was dismissed without its work shipping, so nothing can start after it`);

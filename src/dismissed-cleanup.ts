@@ -51,8 +51,8 @@ export class DismissedCleanup {
     this.sweepingBuild = true;
     try {
       for (const p of this.d.store.listProjects()) {
-        for (const t of this.d.store.listTickets(p.id)) {
-          if (t.status !== 'closed' || this.d.turns.has(t.id) || this.d.lanes.busy(t.id)) continue;
+        for (const t of this.d.store.minionLines(p.id, true)) {
+          if (this.d.turns.has(t.id) || this.d.lanes.busy(t.id)) continue;
           await this.d.lanes.run(t.id, 'build output sweep', async () => {
             const now = this.d.store.getTicket(t.id);
             if (now?.status !== 'closed' || this.d.turns.has(t.id)) return;
@@ -129,8 +129,8 @@ export class DismissedCleanup {
         const listed = await worktrees(p.repo_dir).catch(() => null);
         if (!listed) continue;
         await this.sweepGrunts(p, now, listed.filter(isGrunt), keep, removed);
-        for (const t of this.d.store.listTickets(p.id)) {
-          if (t.kind === 'coordinator' || t.status !== 'closed' || !t.branch || t.updated_at > now - GRACE_MS || this.d.turns.has(t.id) || this.d.lanes.busy(t.id)) continue;
+        for (const t of this.d.store.minionLines(p.id, true)) {
+          if (t.kind === 'coordinator' || !t.branch || t.updated_at > now - GRACE_MS || this.d.turns.has(t.id) || this.d.lanes.busy(t.id)) continue;
           const dir = ticketWorktree(this.d.dataDir, p.id, t.id);
           if (resolve(t.cwd) !== dir || !(await exists(dir))) continue;
           await this.d.lanes.run(t.id, 'worktree sweep', async () => {

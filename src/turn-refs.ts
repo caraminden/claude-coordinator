@@ -16,7 +16,7 @@ import type { Approvals } from './approvals.ts';
 import type { LiveTurn } from './runner.ts';
 
 /** The scheme-refs snapshot for a turn of `project`: its name, the other schemes' names and its minions, plus its cards waiting on people (card-links.ts). */
-export function schemeRefs(project: Project, projects: Project[], tickets: Ticket[], cards?: { self: number | null; cards: CardLink[] }): SchemeRefs {
+export function schemeRefs(project: Project, projects: Project[], tickets: Pick<Ticket, 'number' | 'title' | 'status'>[], cards?: { self: number | null; cards: CardLink[] }): SchemeRefs {
   const minions: SchemeRefs['minions'] = {};
   for (const t of tickets) if (t.number != null) minions[t.number] = { title: t.title, closed: t.status === 'closed' };
   return { scheme: project.name, others: projects.filter((p) => p.id !== project.id).map((p) => p.name), minions, ...cards };
@@ -97,12 +97,12 @@ export class TurnRefs {
    * scheme's open cards come in one query, not one per minion (#1562).
    */
   refsShared(projectId: number) {
-    const tickets = this.d.store.listTickets(projectId);
+    const tickets = this.d.store.listTickets(projectId, true); // a closed minion holds no card (cardLinks)
     const openOf = new Map<number, EventRow[]>(tickets.map((t) => [t.id, []]));
     for (const e of this.d.store.openCards(projectId)) openOf.get(e.ticket_id)?.push(e);
     const links = new Map(tickets.map((t) => [t.id, this.cardLinks(t, false, openOf.get(t.id))]));
     const open = new Set([...links.values()].flat().map((c) => c.href));
-    return { project: this.d.store.getProject(projectId)!, projects: this.d.store.listProjects(), tickets, openOf, links, settled: this.settledCards(projectId, open) };
+    return { project: this.d.store.getProject(projectId)!, projects: this.d.store.listProjects(), tickets, openOf, links, lines: this.d.store.minionLines(projectId), settled: this.settledCards(projectId, open) };
   }
 
   /**
@@ -123,10 +123,10 @@ export class TurnRefs {
 
   /** A turn's scheme-refs snapshot (scheme-refs.ts) as text: its scheme's minions and the cards waiting on people. */
   refsText(ticket: Ticket, shared = this.refsShared(ticket.project_id)) {
-    const { project, projects, tickets, openOf, links, settled } = shared;
+    const { project, projects, tickets, openOf, links, lines, settled } = shared;
     // Only the turn's own cards say where each sits (`placed`).
     const cards = { self: ticket.kind === 'coordinator' ? null : ticket.number, cards: tickets.flatMap((t) => (t.id === ticket.id ? this.cardLinks(t, true, openOf.get(t.id)) : links.get(t.id)!)) };
-    return JSON.stringify({ ...schemeRefs(project, projects, tickets, cards), settled });
+    return JSON.stringify({ ...schemeRefs(project, projects, lines, cards), settled });
   }
 
   /** Per scheme: how many refreshes of its turns' snapshots have run, so a launch can tell it missed one (#1808). */

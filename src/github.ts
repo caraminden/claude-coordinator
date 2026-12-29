@@ -489,7 +489,7 @@ export class GithubWatcher {
     const out = [];
     for (const p of this.store.listProjects()) {
       if (!p.repo_dir) continue;
-      for (const t of this.store.listTickets(p.id)) {
+      for (const t of this.store.listTickets(p.id, true)) {
         if (t.kind === 'ticket' && t.status !== 'closed' && t.branch) out.push({ ticket: t, repoDir: p.repo_dir });
       }
     }

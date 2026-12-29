@@ -1448,7 +1448,7 @@ export class TestCopyReader {
     const released = this.d.finder.releaseFiles();
     for (const p of store.listProjects()) {
       const files: TestCopy[] = [];
-      for (const t of store.listTickets(p.id)) {
+      for (const t of store.listTickets(p.id, true)) {
         if (t.kind !== 'ticket' || t.status === 'closed') continue;
         const dir = this.d.sharedDir(t);
         if (!dir) continue;

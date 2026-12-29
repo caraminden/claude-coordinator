@@ -327,7 +327,7 @@ export class TurnLaunches {
           openTickets:
             ticket.kind === 'coordinator'
               ? this.d.store
-                  .listTickets(project.id)
+                  .listTickets(project.id, true)
                   .filter((t) => t.kind !== 'coordinator' && t.status !== 'closed' && t.cwd)
                   .map((t) => t.cwd!)
               : undefined,

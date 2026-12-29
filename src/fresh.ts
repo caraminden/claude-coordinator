@@ -173,7 +173,7 @@ export class Fresh {
   freshSweep(now = Date.now()) {
     if (this.d.noTurns()) return;
     for (const p of this.d.store.listProjects()) {
-      for (const t of this.d.store.listTickets(p.id)) {
+      for (const t of this.d.store.listTickets(p.id, true)) {
         if (!t.session_id || t.status !== 'idle' || this.d.isRunning(t.id) || this.d.queued(t.id) || this.d.lanes.busy(t.id) || this.d.limitWait(t.id) || this.d.netWait(t.id) || this.d.killWait(t.id) || !this.startsItself(t)) continue;
         const size = this.d.store.getSetting<number>(contextKey(t.id));
         const ended = this.d.store.lastTurnEnd(t.id);

@@ -35,7 +35,7 @@ export function rulePhrases(before: string, after: string): Set<string> {
 export function parksUnder(app: Pick<App, 'store' | 'runner' | 'waiters'>, project: Project, phrases: Set<string>): Map<number, string> {
   const parked = new Map(
     app.store
-      .listTickets(project.id)
+      .listTickets(project.id, true)
       .filter((t) => app.runner.parked(t))
       .map((t) => [t.id, t]),
   );

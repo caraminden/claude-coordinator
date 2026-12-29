@@ -141,8 +141,10 @@ export class HeldMail {
 
   /** What waits since a scheme's pause at `since` (#2803), by minion: its unread messages, as its chat shows them, and `resumes`, whether its automatic resume does. */
   pausedMail(projectId: number, since: number): { ticketId: number; resumes: boolean; items: { author: string; text: string; at: number }[] }[] {
-    return this.d.store
-      .listTickets(projectId)
+    // Open minions, and any closed one with a queue row (held mail waits for a reopen).
+    const queued = this.d.store.settingsWithPrefix(QUEUE_PREFIX).map(({ key }) => this.d.store.getTicket(Number(key.slice(QUEUE_PREFIX.length))));
+    const chats = new Map([...this.d.store.listTickets(projectId, true), ...queued.filter((t) => t?.project_id === projectId)].map((t) => [t!.id, t!]));
+    return [...chats.values()]
       .map((t) => ({
         ticketId: t.id,
         resumes: !!this.d.queue.get(t.id).resumeHeld,
@@ -198,7 +200,7 @@ export class HeldMail {
   coldSweep(now = this.d.now()) {
     if (this.d.noTurns()) return;
     for (const p of this.d.store.listProjects()) {
-      for (const t of this.d.store.listTickets(p.id)) {
+      for (const t of this.d.store.listTickets(p.id, true)) {
         const since = this.d.queue.get(t.id).coldAt;
         if (!since || schemePause(this.d.store, p.id) || (t.session_id && now - since < msgSettings(p).holdH * 3_600_000)) continue;
         // A sealed minion's mail waits for its unseal or wake, however long (#718).

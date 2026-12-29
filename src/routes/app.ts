@@ -327,7 +327,7 @@ export const appRoutes: Route[] = [
         200,
         await prOwners(
           store.listProjects().filter((p) => !seen || seen.has(p.id)),
-          (id) => store.listTickets(id),
+          (id) => store.minionLines(id),
         ),
       );
     },

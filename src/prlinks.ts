@@ -22,7 +22,7 @@ export interface Owner {
 }
 
 /** PR number → the minion whose branch it was opened from. */
-export function owners(prs: { number: number; headRefName: string }[], tickets: Ticket[]): Record<number, Owner> {
+export function owners(prs: { number: number; headRefName: string }[], tickets: Pick<Ticket, 'id' | 'kind' | 'number' | 'title' | 'branch'>[]): Record<number, Owner> {
   const minions = tickets.filter((t) => t.kind === 'ticket');
   const byBranch = new Map(minions.filter((t) => t.branch).map((t) => [t.branch!, t]));
   const byNumber = new Map(minions.map((t) => [t.number, t]));
@@ -84,7 +84,7 @@ function lists(repo: string, now: number): Promise<Listed> {
 }
 
 /** Each GitHub-backed scheme's PRs and issues, and which PRs a minion owns. Every repo is asked at once; a stale copy answers while GitHub is re-asked. */
-export async function prOwners(projects: Project[], ticketsOf: (projectId: number) => Ticket[], now: () => number = Date.now): Promise<RepoPrs[]> {
+export async function prOwners(projects: Project[], ticketsOf: (projectId: number) => Parameters<typeof owners>[1], now: () => number = Date.now): Promise<RepoPrs[]> {
   const asked = projects.flatMap((p) => {
     const repo = repoSlug(p.repo_url);
     return repo ? [{ p, repo, got: lists(repo, now()) }] : [];

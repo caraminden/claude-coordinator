@@ -425,7 +425,8 @@ export const projectRoutes: Route[] = [
         await Promise.all(
           readScope(store.db, () =>
             schemes.map(async (p) => {
-              const tickets = store.listTickets(p.id);
+              // Open ones, and any dismissed one still pending deploy: the only ones the counts below can count.
+              const tickets = [...store.listTickets(p.id, true), ...store.closedPendingDeploy(p.id)];
               const waiting = hidden.has(p.id) ? [] : inboxWaiting(store, runner.approvals, p.id, session.name, store.seenTimes(session.name, p.id));
               const seen = seenItems.get(p.id);
               if (!hidden.has(p.id) && !seen)
@@ -439,7 +440,7 @@ export const projectRoutes: Route[] = [
               return {
                 ...p,
                 owner: store.getUser(p.owner_id ?? -1)?.name ?? null,
-                tickets: tickets.filter((t) => t.kind === 'ticket').length,
+                tickets: store.countMinions(p.id).all,
                 hidden: hidden.has(p.id),
                 paused: schemePause(store, p.id), // for everyone (#2803)
                 member: member.has(p.id),
@@ -721,40 +722,49 @@ export const projectRoutes: Route[] = [
       const which = url.searchParams.get('tickets');
       // ?number=N sends only that minion: the Taskmaster's tools turn a number into an id this way, on each call (#609).
       const number = url.searchParams.has('number') ? Number(url.searchParams.get('number')) : null;
-      const all = app.store.listTickets(project.id).filter((t) => t.kind === 'ticket');
-      const dismissed = all.filter((t) => t.status === 'closed').length;
-      let picked = all.filter((t) => (which === 'open' ? t.status !== 'closed' : which === 'closed' ? t.status === 'closed' : which !== 'none')).filter((t) => number === null || t.number === number);
+      const dismissed = app.store.countMinions(project.id).closed;
+      const wanted = (t: { kind: string; status: string }) => t.kind === 'ticket' && (which === 'open' ? t.status !== 'closed' : which === 'closed' ? t.status === 'closed' : which !== 'none');
+      let picked: Ticket[] = [];
+      // A lookup by number reads that one row. The dismissed list filters and pages on a few columns, and reads the whole rows of the page it sends.
+      let lines: ReturnType<typeof app.store.minionLines> | null = null;
+      if (number !== null) picked = [app.store.getTicketByNumber(project.id, number)].flatMap((t) => (t && wanted(t) ? [t] : []));
+      else if (which === 'closed') lines = app.store.minionLines(project.id, true).filter(wanted);
+      else if (which === 'open') picked = app.store.listTickets(project.id, true).filter(wanted);
+      // every minion: only a caller that asks for no ?tickets= gets the dismissed with the open ones.
+      else if (which !== 'none') picked = app.store.listTickets(project.id).filter(wanted);
       // The dismissed list is read a page at a time, newest first (closed-list-on-demand): ?limit= a page, ?before=<updated_at>&before_id=
       // the last row of the page before, ?q= only those whose number, title or properties match (the page's thread search), ?since= only
       // those updated after that time (the recap), ?ids=1,2 only those. `more` says whether another page follows; none of them is sent
       // without ?limit=, so the old whole list still comes to a caller that asks for it.
       let more = false;
       if (which === 'closed') {
+        let rows: { id: number; number: number | null; title: string; updated_at: number }[] = lines ?? picked;
         const num = (k: string) => (url.searchParams.has(k) ? Number(url.searchParams.get(k)) : null);
         const [limit, before, beforeId, since] = [num('limit'), num('before'), num('before_id'), num('since')];
         const ids = url.searchParams.get('ids')?.split(',').map(Number).filter(Number.isFinite);
         const q = url.searchParams.get('q')?.trim().toLowerCase();
-        picked.sort((a, b) => b.updated_at - a.updated_at || b.id - a.id);
-        if (ids) picked = picked.filter((t) => ids.includes(t.id));
-        if (since !== null) picked = picked.filter((t) => t.updated_at > since);
-        if (before !== null) picked = picked.filter((t) => t.updated_at < before || (t.updated_at === before && t.id < (beforeId ?? Infinity)));
+        rows.sort((a, b) => b.updated_at - a.updated_at || b.id - a.id);
+        if (ids) rows = rows.filter((t) => ids.includes(t.id));
+        if (since !== null) rows = rows.filter((t) => t.updated_at > since);
+        if (before !== null) rows = rows.filter((t) => t.updated_at < before || (t.updated_at === before && t.id < (beforeId ?? Infinity)));
         if (q) {
           // The page's own match (threadMatches in public/threadgroups.js): the number, or the title or a property value containing it.
           const props = app.store.props.forTargets(
             'minion',
-            picked.map((t) => t.id),
+            rows.map((t) => t.id),
           );
-          picked = picked.filter((t) => {
+          rows = rows.filter((t) => {
             if (String(t.number) === q.replace(/^#/, '')) return true;
             const p = props.get(t.id) ?? {};
             const fields = [t.title, ...Object.entries(p).flatMap(([k, v]) => [v].flat().map((x) => (q.includes(':') ? `${k}: ${x}` : String(x))))];
             return fields.some((f) => f?.toLowerCase().includes(q));
           });
         }
-        if (limit !== null && picked.length > limit) {
+        if (limit !== null && rows.length > limit) {
           more = true;
-          picked = picked.slice(0, limit);
+          rows = rows.slice(0, limit);
         }
+        picked = rows.map((t) => app.store.getTicket(t.id)!);
       }
       const tickets = app.runner.views(picked);
       // When this person last looked at each thread, so rows they have already seen can be shown quieter.
@@ -805,7 +815,8 @@ export const projectRoutes: Route[] = [
     everyScheme: true,
     handler({ res, url, app, project, caller }) {
       const closed = url.searchParams.get('include_closed') === '1';
-      const listed = app.store.listTickets(project.id).filter((t) => t.kind === 'ticket' && (closed || t.status !== 'closed'));
+      // every minion only with ?include_closed=1, which a person or a turn asks for.
+      const listed = app.store.listTickets(project.id, !closed).filter((t) => t.kind === 'ticket');
       const tickets = app.runner.views(listed).map((v, i) => {
         const t = listed[i];
         // A minion also gets each one's worktree (#783), to find who owns a file; the Taskmaster's read_ticket shows it.
@@ -1165,7 +1176,7 @@ export const projectRoutes: Route[] = [
     who: ['person'],
     async handler({ res, app, project }) {
       const { store } = app;
-      const open = store.listTickets(project.id).filter((t) => t.kind !== 'coordinator' && t.status !== 'closed');
+      const open = store.listTickets(project.id, true).filter((t) => t.kind !== 'coordinator');
       const flakeSince = Date.now() - FLAKE_WINDOW_MS;
       const { counted, beforeFix } = await flakeTable(store, project, flakeSince); // #2640: only sightings after each file's latest fix count
       const flakes = counted.map((f) => {
@@ -1436,7 +1447,7 @@ export const projectRoutes: Route[] = [
       const shown = (t: Ticket) => ({ ...t, status: app.runner.shownStatus(t) });
       const found = (t: Ticket | undefined) => t && shown(t);
       const chains = chainsOf({
-        tickets: store.listTickets(project.id).map(shown),
+        tickets: store.listTickets(project.id, true).map(shown), // chainsOf draws only open ones
         waitsOf: (t) => app.runner.outboxWaits(t) as WaitLink[],
         find: (p, n) => found(store.getTicketByNumber(p, n)),
         get: (id) => found(store.getTicket(id)),

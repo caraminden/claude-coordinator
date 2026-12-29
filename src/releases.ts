@@ -691,8 +691,11 @@ export async function landedIn(store: Store, p: Project, prev: string, head: str
   // A batch member's refs/shipping name counts while its branch's tip isn't in the range yet.
   for (const [sha, ref] of lines) if (ref.startsWith('refs/shipping/') && commits.has(sha) && !commits.has(tips.get(ref.slice(14)) ?? '')) tips.set(ref.slice(14), sha);
   const tickets = store
-    .listTickets(p.id)
-    .filter((t) => t.kind === 'ticket' && t.branch && commits.has(tips.get(t.branch) ?? '') && commits.get(tips.get(t.branch)!)! >= t.created_at - 1000)
+    .minionsOnBranches(
+      p.id,
+      [...tips].filter(([, sha]) => commits.has(sha)).map(([branch]) => branch),
+    )
+    .filter((t) => commits.get(tips.get(t.branch!)!)! >= t.created_at - 1000)
     .sort((a, b) => (a.number ?? a.id) - (b.number ?? b.id));
   // A minion's files: its commits, oldest first up to its branch's tip, since the tip before it (history is linear).
   const at = new Map<string, number[]>();

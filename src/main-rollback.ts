@@ -113,7 +113,7 @@ export class MainRollbacks {
     const mainAt = new Map<string, number>();
     for (const e of log) if (r.dropped.has(e.sha)) mainAt.set(e.sha, e.at); // newest first: the last write is the earliest
     let list: string | null = null;
-    for (const t of this.d.store.listTickets(projectId)) {
+    for (const t of this.d.store.listTickets(projectId, true)) {
       if (t.kind !== 'ticket' || t.status === 'closed' || !t.branch) continue;
       const tip = await (this.d.tipAt ?? ((repo, branch) => git(repo, 'rev-parse', '-q', '--verify', `refs/heads/${branch}^{commit}`)))(repo, t.branch, r);
       if (!tip) continue;

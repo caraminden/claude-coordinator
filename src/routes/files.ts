@@ -329,6 +329,7 @@ async function agentPage(app: App, project: Project, caller: Ticket, body: { art
     if (typeof body.path !== 'string' || !body.path.trim() || body.path.includes('\0')) throw new HttpError(400, "Give the artifact (its id) or the page's path");
     const p = body.path.trim();
     const abs = p.startsWith('scheme shared/') ? join(shared, p.slice('scheme shared/'.length)) : isAbsolute(p) ? normalize(p) : caller.cwd ? join(caller.cwd, p) : '';
+    // every minion: closed ones' pages open too; a turn asking for a page by path, not a timer.
     const roots = [shared, ...app.store.listTickets(project.id).flatMap((t) => (t.cwd ? ticketRoots(app, t) : []))];
     found = abs ? await resolveFile(abs, '/', roots) : null;
   }
@@ -752,7 +753,7 @@ export const fileRoutes: Route[] = [
         }
         // As in the chat: writing to the Taskmaster continues the loop guard for every minion of the scheme.
         app.runner.continueLoops(
-          (to.kind === 'coordinator' ? app.store.listTickets(project.id) : [to]).map((t) => t.id),
+          (to.kind === 'coordinator' ? app.store.listTickets(project.id, true) : [to]).map((t) => t.id),
           session.name,
         );
       });

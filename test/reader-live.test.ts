@@ -15,7 +15,7 @@ const none = () => [];
 const bare = {
   publish: () => {},
   coming: () => {},
-  store: { db, listProjects: none, listContraptions: none, listTickets: none },
+  store: { db, listProjects: none, listContraptions: none, listTickets: none, minionLines: none },
   builds: none,
   cabals: () => [],
   ownScheme: () => null,
@@ -64,7 +64,7 @@ test('a handed-over snapshot is posted whole and ready at once, and the first pa
       handed,
       publish: (d: SnapDelta) => void posts.push(d),
       coming: () => {},
-      store: { db, listProjects: () => [{ id: 1 }], listContraptions: none, listTickets: () => tickets, getTicket: (id: number) => tickets.find((t) => t.id === id) },
+      store: { db, listProjects: () => [{ id: 1 }], listContraptions: none, listTickets: () => tickets, minionLines: () => tickets, getTicket: (id: number) => tickets.find((t) => t.id === id) },
       runner,
       builds: none,
       cabals: () => [],
@@ -112,7 +112,7 @@ test("a handed-over snapshot that doesn't read leaves the server to build its ow
     ...bare,
     handed: '{"live":',
     publish: (d: SnapDelta) => void posts.push(d),
-    store: { ...bare.store, listProjects: () => [{ id: 1 }], listTickets: () => [{ id: 1 }], getTicket: () => ({ id: 1 }) },
+    store: { ...bare.store, listProjects: () => [{ id: 1 }], listTickets: () => [{ id: 1 }], minionLines: () => [{ id: 1 }], getTicket: () => ({ id: 1 }) },
     runner,
     sweepMs: 3_600_000,
   } as unknown as LiveDeps);

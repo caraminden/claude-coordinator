@@ -89,7 +89,7 @@ export class ShipStatus {
   async sweep() {
     const { store } = this.d;
     for (const p of store.listProjects()) {
-      for (const t of store.listTickets(p.id)) {
+      for (const t of store.listTickets(p.id, true)) {
         if (t.kind === 'ticket' && t.branch && t.status !== 'closed') await this.branch(t.id).catch(() => {});
       }
     }

@@ -322,7 +322,7 @@ export function personWrote({ app: { store, runner, presence }, caller, session,
   if (ticket.kind !== 'coordinator' && session.uid != null) store.touch(ticket.id, session.uid);
   // It keeps a worker they gave it (#1957).
   runner.startNow.touch(ticket.id, session.uid);
-  const minions = ticket.kind === 'coordinator' ? store.listTickets(ticket.project_id) : [ticket];
+  const minions = ticket.kind === 'coordinator' ? store.listTickets(ticket.project_id, true) : [ticket]; // a closed one's lifts when written to
   runner.continueLoops(
     minions.map((t) => t.id),
     session.name,

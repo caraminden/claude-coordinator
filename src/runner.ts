@@ -661,7 +661,7 @@ export class Runner {
           others.flatMap((p) => [
             p.repo_dir!,
             ...this.store
-              .listTickets(p.id)
+              .listTickets(p.id, true)
               .filter((t) => t.status !== 'closed' && t.cwd)
               .map((t) => t.cwd!),
           ]),
@@ -1515,6 +1515,7 @@ export class Runner {
     this.restoreCards();
     this.taskmasterCards.restore();
     for (const p of this.store.listProjects()) {
+      // every minion: once at boot, for closed ones' leftover queues
       for (const t of this.store.listTickets(p.id)) {
         // A minion dismissed with messages still in its queue: its chat says so. Its held mail stays: mail sent after a
         // dismissal waits for a reopen (#783). Read one by one: a key listing doesn't see the boot migration's rows

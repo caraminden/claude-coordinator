@@ -47,7 +47,7 @@ export function stuckItems(store: Store, runner: Pick<Runner, 'view'>, taskmaste
     const waited = now - (ownAt.get(c.href) ?? now);
     if (waited > STUCK_CARD_MS) items.push({ key: `card:${c.href}`, rank: 2, waited, line: `Your own card, waited ${ago(waited)} on ${c.to ?? 'anyone in the scheme'}: ${cardText(c)}` });
   }
-  for (const t of store.listTickets(taskmaster.project_id)) {
+  for (const t of store.listTickets(taskmaster.project_id, true)) {
     if (t.kind === 'coordinator' || t.status === 'closed' || store.ownerCoordinator(t)?.id !== taskmaster.id) continue;
     const v = runner.view(t);
     const f = storedFacts(store, { view: () => v }, t);

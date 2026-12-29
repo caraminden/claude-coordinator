@@ -466,7 +466,9 @@ export async function askAgain(ask: () => Promise<Response>): Promise<Response> 
   const until = Date.now() + ASK_AGAIN_MS;
   for (;;) {
     const res = await ask();
-    if (res.status !== 503 || res.headers.get('x-citadel-answered') !== 'front' || Date.now() >= until) return res;
+    if (res.status !== 503 || Date.now() >= until) return res;
+    // Or main's own, for a route only a reader answers that a busy reader handed back (src/routes/attention.ts, #2881).
+    if (res.headers.get('x-citadel-answered') !== 'front' && !/A reader thread answers this one/.test(await res.clone().text())) return res;
     await res.body?.cancel();
     // timing-ok: the page's own pause between asks (public/base.js), not a wait for a state
     await new Promise((r) => setTimeout(r, 1000));

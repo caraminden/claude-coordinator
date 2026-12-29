@@ -9,7 +9,7 @@ import { front, HttpError } from '../src/http.ts';
 import { attentionRoutes } from '../src/routes/attention.ts';
 import { CITADEL_TARGET } from '../src/releases.ts';
 import { StatusPage } from '../src/status-page.ts';
-import { bootServer, ok, tempRoot } from './helpers.ts';
+import { askAgain, bootServer, ok, tempRoot } from './helpers.ts';
 
 const NOW = Date.parse('2026-11-28T20:00:00Z');
 const PEEK = 5,
@@ -407,7 +407,11 @@ test('GET /api/attention behind the front thread never builds the Status page he
     assert.equal((await get('/api/attention', mia.id)).body.items[0].what, 'peek-auras: its disk is full');
     cookies.length = 3;
     // Handed back by a reader, the verdicts' own route refuses here too.
-    await assert.rejects(get('/api/status/verdicts', mia.id), (e) => e instanceof HttpError && e.status === 503);
+    const refused = await get('/api/status/verdicts', mia.id).catch((e) => e);
+    assert.ok(refused instanceof HttpError && refused.status === 503);
+    // That is no answer to who may read it, so the tests' client asks again (#3073: the access matrix took it for one).
+    const answers = [Response.json({ error: refused.message }, { status: 503 }), Response.json({ error: 'no' }, { status: 503 })];
+    assert.equal(await (await askAgain(async () => answers.shift()!)).text(), '{"error":"no"}');
     assert.equal(builds, 0);
     // CITADEL_FRONT=0, the off switch: no readers, so built here as before.
     front.on = false;

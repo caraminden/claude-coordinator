@@ -3,7 +3,7 @@
 import { api, h, openView, pacificClockBare, pacificDate, pacificIso, view } from './base.js';
 import { followChat, scrollToBottom } from './core.js';
 import { settingsHelp } from './settings.js';
-import { settingsRow } from './look.js';
+import { settingsRow, toneChip } from './look.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
@@ -281,7 +281,7 @@ function actions(project, i, ui, tries) {
       },
       ["Something's off"],
     ),
-    minionLink(project, i),
+    h('span', { class: 'live-from' }, 'From ', minionLink(project, i)),
   );
 }
 
@@ -497,8 +497,12 @@ function clearedLine(project, s, c) {
 
 /** Members → Just for you: your own switch for this scheme's card. @param {{ id: number, name: string }} p */
 export function liveCardRow(p) {
-  const flip = h('button', { type: 'button', class: 'rules-switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `What went live, in ${p.name}`, disabled: true });
-  const is = (/** @type {boolean} */ on) => flip.setAttribute('aria-checked', String(on));
+  const flip = h('button', { type: 'button', class: 'rules-switch live-switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `What went live, in ${p.name}`, disabled: true });
+  const chip = h('span', {});
+  const is = (/** @type {boolean} */ on) => {
+    flip.setAttribute('aria-checked', String(on));
+    chip.replaceChildren(toneChip(on ? 'ok' : 'neutral', on ? 'On' : 'Off'));
+  };
   const s = stateOf(p.id);
   const read = () =>
     api(url(p.id)).then(
@@ -515,7 +519,7 @@ export function liveCardRow(p) {
     void act(p.id, { sets: `live-on-${p.id}`, label: `turn the card ${on ? 'on' : 'off'}`, apply: () => is(on), undo: () => is(!on), send: () => put(p.id, { on }) });
   };
   return settingsRow(
-    { part: 'live-card', icon: 'bell', hue: 'done', title: 'What went live', summary: 'One line over your Taskmaster chat' },
+    { part: 'live-card', icon: 'bell', hue: 'done', title: 'What went live', summary: h('span', {}, chip, ' One line over your Taskmaster chat') },
     settingsHelp('Counts the deployments with a change from a minion you own, and lists what you can see and try.', 'Turned off and on again, it starts from that moment.'),
     flip,
   )[0];

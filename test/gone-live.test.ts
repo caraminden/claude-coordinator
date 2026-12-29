@@ -128,6 +128,19 @@ test('words finished just after their deployment was read still count, and pages
   assert.equal(w.sent.length, 1, 'nothing new, nothing said');
 });
 
+test('a second ship finished just after a deployment waits for the one that carries it', async () => {
+  using w = world();
+  const a = w.minion('a');
+  w.ship(a, 1, 'First.');
+  await w.deploy(2, [a]);
+  w.store.shipWords.say(a, { words: 'Second.', page: '', steps: [] }, 'ship', null, T0 + 1.5 * MIN);
+  w.store.shipWords.landed(a, T0 + 4 * MIN);
+  assert.deepEqual(words(w.card()), [['First.']]);
+  w.live.gotIt(w.cara, w.p.id, w.card().top);
+  await w.deploy(6, [a]);
+  assert.deepEqual(words(w.card()), [['Second.']]);
+});
+
 test('Got it clears what they were shown and nothing after; Undo puts it back', async () => {
   using w = world();
   const a = w.minion('a');

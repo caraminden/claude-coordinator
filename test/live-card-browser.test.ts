@@ -69,7 +69,7 @@ test('one line counts the deployments, opens to what you can see first, and Work
   assert.equal(await page.eval(`document.querySelectorAll('.live-item').length`), 6);
 
   await click('.live-item-head', 'A finished workout');
-  assert.match(await text('.live-item-body'), /Open any finished workout Press Edit and change a set .* Works Something's off #\d+/);
+  assert.match(await text('.live-item-body'), /Open any finished workout Press Edit and change a set .* Works Something's off From #\d+/);
   assert.equal(await page.eval(`document.querySelector('.live-acts a.button').getAttribute('href')`), '/apps/seeded/#/tracker');
   await click('.live-acts button', 'Works');
   await has('.live-item.works', 'You said it works');

@@ -246,7 +246,7 @@ button:is(.live-line, .live-item-head):hover { background: var(--code-bg); }
 .live-chip.done { color: var(--muted); background: var(--code-bg); }
 button.live-got { flex: none; padding: 0 0.85rem; border-left: 1px solid var(--line); font-size: 0.87rem; font-weight: 650; color: var(--accent); }
 button.live-got:hover { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
-.live-body { max-height: min(250px, 40dvh); overflow-y: auto; overscroll-behavior: contain; padding: 0.25rem 0.4rem 0.5rem; border-top: 1px solid var(--line); }
+.live-body { max-height: min(400px, 45dvh); overflow-y: auto; overscroll-behavior: contain; padding: 0.25rem 0.4rem 0.5rem; border-top: 1px solid var(--line); }
 .live-item { border-radius: 7px; }
 .live-item.open { background: var(--code-bg); }
 button.live-item-head { display: grid; grid-template-columns: 14px 1fr auto; gap: 0.45rem; width: 100%; padding: 0.45rem 0.4rem; border-radius: 7px; font-size: 0.93rem; line-height: 1.35; }
@@ -266,14 +266,15 @@ button.live-item-head { display: grid; grid-template-columns: 14px 1fr auto; gap
 .live-acts button[aria-pressed=true] { border-color: var(--done); color: var(--done); }
 .live-num { color: var(--muted); font-size: 0.83rem; font-variant-numeric: tabular-nums; }
 :is(.live-acts, .live-quiet) .live-num { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; } /* a link in a sentence stays in its line */
-.live-where { color: var(--muted); }
+.live-where, .live-from { color: var(--muted); }
+.live-from { font-size: 0.83rem; }
 .live-off { display: block; margin-bottom: 0.5rem; font-weight: 600; }
 .live-off textarea { display: block; width: 100%; min-height: 3.4rem; margin-top: 0.2rem; font-weight: 400; }
 button.live-more { display: block; min-height: 24px; padding: 0.4rem; font-size: 0.87rem; color: var(--accent); }
 button.live-more:hover { text-decoration: underline; }
 button.live-more.quiet { color: var(--muted); }
 .live-quiet { margin: 0; padding: 0.1rem 0.5rem 0.25rem 1.75rem; list-style: none; font-size: 0.87rem; color: var(--muted); }
-.live-quiet li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 2px 0; }
+.live-quiet li { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 2px 0; }
 .live-day { display: flex; justify-content: space-between; padding: 0.6rem 0.4rem 0.2rem; font-size: 0.8rem; font-weight: 700; }
 .live-day span { font-weight: 400; color: var(--muted); }
 .live-fail { margin: 0.3rem 0.1rem; padding: 0.5rem 0.65rem; border-left: 3px solid var(--error); border-radius: 4px 7px 7px 4px; background: color-mix(in srgb, var(--error) 8%, var(--panel)); font-size: 0.9rem; line-height: 1.4; }
@@ -283,6 +284,9 @@ button.live-new:hover { background: color-mix(in srgb, var(--done) 8%, var(--pan
 .live-past { margin-left: 0.6rem; padding-left: 0.3rem; border-left: 2px solid var(--line); }
 @container (max-width: 480px) { .live-since, .live-chip.bad + .live-chip { display: none; } }
 @media (max-width: 800px) {
+  .live-from { flex-basis: 100%; } /* a row of its own, not a number left over from theirs */
+  .rules-switch.live-switch { min-height: 1.3rem; } /* the phone's tall-button rule would make it a blob; what a tap hits stays tall */
+  .live-switch::before { content: ''; position: absolute; inset: calc((1.3rem - var(--citadel-control-h)) / 2) -0.3rem; }
   .live-body { max-height: min(330px, 45dvh); }
   :is(.live-acts, .live-quiet) .live-num, button.live-more { min-height: var(--control-h); }
 }

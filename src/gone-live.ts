@@ -164,14 +164,18 @@ export class GoneLive {
   /** The ships of a minion that `rows` took live, oldest first, each with the first of them that did. */
   private wordsIn(ticket: number, rows: Live[]): { w: ShipWordsRow; r: Live }[] {
     const words = this.store.shipWords.of(ticket).filter((w) => w.finished_at !== null);
-    const lives = this.db.prepare("SELECT w.target, w.seen FROM went_live_changes c JOIN went_live w ON w.id = c.live_id WHERE c.ticket_id = ? AND w.outcome = 'live'").all(ticket) as { target: string; seen: number }[];
+    const lives = this.db.prepare("SELECT w.id, w.target, w.version, w.seen FROM went_live_changes c JOIN went_live w ON w.id = c.live_id WHERE c.ticket_id = ? AND w.outcome = 'live' ORDER BY w.seen, w.id").all(ticket) as Pick<Live, 'id' | 'target' | 'version' | 'seen'>[];
+    const taken = new Set<string>();
     const out = new Map<number, { w: ShipWordsRow; r: Live }>();
-    const by = (w: ShipWordsRow, seen: number) => w.said_at <= seen && w.finished_at! <= seen + LATE[w.source];
-    for (const r of rows) {
-      const before = Math.max(0, ...lives.filter((l) => l.target === r.target && l.seen < r.seen).map((l) => l.seen));
-      for (const w of words) {
-        const its = r.version.startsWith('ship ') ? r.version === `ship ${w.id}` : by(w, r.seen) && !(before && by(w, before));
-        if (its && !out.has(w.id)) out.set(w.id, { w, r });
+    for (const l of lives) {
+      const free = words.filter((w) => w.said_at <= l.seen && !taken.has(`${l.target} ${w.id}`));
+      const landed = free.filter((w) => w.finished_at! <= l.seen);
+      // A ship marked finished a little late is this deployment's only when nothing else explains the minion being in it: else it is the next one's.
+      const its = l.version.startsWith('ship ') ? words.filter((w) => l.version === `ship ${w.id}`) : landed.length ? landed : free.filter((w) => w.finished_at! <= l.seen + LATE[w.source]);
+      const r = rows.find((x) => x.id === l.id);
+      for (const w of its) {
+        taken.add(`${l.target} ${w.id}`);
+        if (r && !out.has(w.id)) out.set(w.id, { w, r });
       }
     }
     return [...out.values()].sort((a, b) => a.w.id - b.w.id);

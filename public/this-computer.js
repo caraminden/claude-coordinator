@@ -328,7 +328,7 @@ export function thisComputerCard(machines, live, on) {
     s.why ? h('p', { class: 'small' }, s.why) : null,
     s.setup ? setupBody(s.setup) : null,
     s.mend === 'run' && now.pc.fix ? fixSteps(now.pc.fix) : work,
-    m && !away(m) ? numbers() : null,
+    m && !away(m) && !s.setup ? numbers() : null,
     h(
       'div',
       { class: 'this-pc-acts' },
@@ -340,7 +340,10 @@ export function thisComputerCard(machines, live, on) {
       m && s.pause === 'resume' ? h('button', { type: 'button', onclick: () => pausePc(m, null, on.redraw) }, 'Resume now') : null,
     ),
     mend?.log ?? null,
-    m && s.pause === 'pause' ? h('div', { class: 'this-pc-pause' }, h('span', { class: 'muted small' }, 'Pause this PC'), h('div', {}, ...PAUSES.map(([kind, label]) => h('button', { type: 'button', class: 'secondary small', onclick: () => pausePc(m, kind, on.redraw) }, label)))) : null,
+    // Not beside Restart now and Later: "1 hour" there reads as when to restart.
+    m && s.pause === 'pause' && (!s.setup || s.setup.at === 'failed')
+      ? h('div', { class: 'this-pc-pause' }, h('span', { class: 'muted small' }, 'Pause this PC'), h('div', {}, ...PAUSES.map(([kind, label]) => h('button', { type: 'button', class: 'secondary small', onclick: () => pausePc(m, kind, on.redraw) }, label))))
+      : null,
     startSwitch(),
   );
   return { card, id: m?.id ?? null, connects, setup: !!s.setup };

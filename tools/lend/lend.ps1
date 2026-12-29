@@ -227,7 +227,7 @@
     if ($ask) {
       $asks = 'It installs Git, the CI runner agent and WSL, and starts the agent with the PC.'
       # Its own step, which the app's card and the Connect page show while Windows waits: a prompt nobody explained gets a No.
-      Write-Step 'ask' 'running' $(if ($App) { "Windows is asking for a Yes, once. $asks If you don't see it, look for a flashing shield on the taskbar." } else { "Asking Windows for admin once: press Yes. $asks" })
+      Write-Step 'ask' 'running' $(if ($App) { "Windows is asking for permission, once: choose Yes in its window. $asks If you don't see it, look for a flashing shield on the taskbar." } else { "Asking Windows for admin once: press Yes. $asks" })
       $admin = Join-Path $dir 'lend-admin.ps1'
       Get-File "$url/lend/admin.ps1" $admin
       Remove-Item -Force $result -ErrorAction SilentlyContinue

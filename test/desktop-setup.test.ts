@@ -90,9 +90,9 @@ test('the restart waits until Windows has started again, then the run at sign-in
   const waits = lend([step('restart', 'warn')], { at: Date.now() - 30 * min });
   assert.equal(setupState(row(), box, waits)?.at, 'restart', 'the app itself was started again: Citadel remembers');
   assert.equal(setupState(row(), { ...box, fix: run('done', [step('restart', 'warn')]) })?.at, 'restart', 'Citadel forgot: the app remembers');
-  assert.equal(setupState(row(), { ...box, upFor: min }, waits)?.at, 'carry');
-  assert.equal(setupState(row(), { ...box, upFor: 10 * min, steadyFor: min }, waits)?.at, 'carry', 'signed in only now');
-  assert.match(setupState(row(), { ...box, upFor: 10 * min }, waits)?.why ?? '', /didn’t carry on after the restart/, 'it never spoke');
+  assert.equal(setupState(row(), { ...box, upFor: 8 * min }, waits)?.at, 'carry', 'Tailscale is slow');
+  assert.equal(setupState(row(), { ...box, upFor: 20 * min, steadyFor: min }, waits)?.at, 'carry', 'signed in only now');
+  assert.match(setupState(row(), { ...box, upFor: 20 * min }, waits)?.why ?? '', /didn’t carry on after the restart/, 'it never spoke');
   const going = lend([step('reach'), step('node'), step('join'), step('agent', 'running')], { done: false, resume: true });
   assert.equal(setupWords(setupState(row(), box, going)!, row()).line, '3 of 7 done');
   assert.equal(setupState(row(), box, lend([step('stopped', 'fail', 'No room')], { resume: true }))?.why, 'No room');

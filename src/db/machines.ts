@@ -77,9 +77,9 @@ export const machineQueries = {
     this.db.prepare('UPDATE machine_joins SET refused = ? WHERE id = ?').run(why, id);
   },
 
-  /** Codes a day past their end, used or not: the panel that showed one is long closed. */
+  /** Codes a day past their end, used or not: the panel that showed one is long closed. A machine's last join stays, for `rejoined`: the restart its setup waits for can be days off. */
   pruneMachineJoins(this: Store, before: number) {
-    this.db.prepare('DELETE FROM machine_joins WHERE expires_at < ?').run(before);
+    this.db.prepare('DELETE FROM machine_joins WHERE expires_at < ? AND id NOT IN (SELECT MAX(id) FROM machine_joins WHERE joined_id IS NOT NULL GROUP BY joined_id)').run(before);
   },
 
   /** A CI runner agent's load sample (#534), as JSON. */

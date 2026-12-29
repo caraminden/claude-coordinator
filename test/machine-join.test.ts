@@ -111,6 +111,9 @@ test('a code works once, for 15 minutes, is kept only hashed, and names a new ro
   assert.deepEqual([again.id, again.name, store.getMachine(got.id)!.token_hash], [got.id, 'desktop-josh-2', 'new']);
   assert.notEqual(before, 'new');
   assert.equal(store.listMachines().length, 2);
+  // Days later (the restart its setup waits for put off), its last join is still known; the older ones are gone.
+  makeJoin(store, { uid: josh.id, name: 'Josh' }, josh.id, null, t0 + 72 * 3600_000);
+  assert.deepEqual([store.rejoined(got.id), store.machineJoin(made.id), store.machineJoin(late.id)], [true, undefined, undefined]);
   // A machine being removed gets no new token from an Update, as from its token route: its draining agent keeps the old one.
   const gone = makeJoin(store, { uid: josh.id, name: 'Josh' }, null, store.getMachine(got.id)!, t0);
   assert.throws(

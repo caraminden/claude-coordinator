@@ -14,8 +14,8 @@ import { toast } from './ui/status.js';
 /** @typedef {{ at: 'offer' | 'run' | 'failed' | 'restart' | 'carry', steps: FixRun['steps'], why: string }} Setup 'carry': restarted, and the script hasn't spoken yet */
 
 const bridge = globalThis.window?.citadelDesktop;
-/** How long after a restart the script is given to speak: it waits 3 minutes for Tailscale. */
-const CARRY_MS = 5 * 60_000;
+/** How long after a restart the script is given to speak: it waits up to 6 minutes for Tailscale, then downloads the agent. */
+const CARRY_MS = 10 * 60_000;
 /** A setup not heard from for this long was cut off: an install can be quiet for minutes. */
 const QUIET_MS = 30 * 60_000;
 
@@ -70,7 +70,7 @@ export function setupWords(s, m) {
         tone: /** @type {const} */ ('none'),
         word: 'Not connected yet',
         line: m ? 'This PC has no connection to Citadel any more' : 'This PC isn’t part of Citadel',
-        why: `${m ? 'Set it up again: it keeps its name and what it does here.' : 'Lend this PC to your own minions, your schemes, or both.'} It takes a few minutes, and Windows asks for permission once. If you use Linux (WSL) here, it may stop for a moment.`,
+        why: `${m ? 'Set it up again: it keeps its name and what it does here.' : 'Lend this PC to your own minions, your schemes, or both.'} It takes a few minutes, and Windows asks for permission once. If Linux (WSL) is running here, it may stop for a moment.`,
       };
     case 'run':
       return { tone: /** @type {const} */ ('none'), word: 'Setting up', line: `${past(s.steps)} of ${STEPS.length} done`, why: last?.key === 'ask' && last.state === 'running' ? last.text : undefined };

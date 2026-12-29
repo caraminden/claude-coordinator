@@ -74,6 +74,9 @@ async function shot(name: string) {
     writeFileSync(join(process.env.SHOTS, `${name}-${w}.png`), Buffer.from(data, 'base64'));
   }
 }
+/** The script's own words (tools/lend/lend.ps1). */
+const ASK = "Windows is asking for permission, once: choose Yes in its window. It installs Git, the CI runner agent and WSL, and starts the agent with the PC. If you don't see it, look for a flashing shield on the taskbar.";
+const NO = "Windows asked for a Yes and didn't get one, so Git, the CI part and WSL aren't on this PC. The PC is connected: press Try again and answer Yes for the rest.";
 const step = (key: string, state = 'ok', words = key) => ({ key, state, text: words });
 const say = (state: string, steps: object[], why = '') => page.eval(`window.say(${JSON.stringify(state)}, ${JSON.stringify(steps)}, ${JSON.stringify(why)})`);
 
@@ -101,14 +104,14 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
   assert.equal(mine.owner_id, ok(await srv.call('/api/me')).id, 'it belongs to whoever is signed in to the app');
 
   const joined = [step('reach'), step('node'), step('join'), step('agent')];
-  await say('running', [...joined, step('ask', 'running', 'Windows is asking for a Yes, once.')]);
-  await shows(/4 of 7 done[\s\S]*Windows is asking for a Yes/);
+  await say('running', [...joined, step('ask', 'running', ASK)]);
+  await shows(/4 of 7 done[\s\S]*Windows is asking for permission/);
   await shot('2-running');
 
   // No: it is connected, and Try again carries on with that connection, with no second code.
   await page.eval(`window.pc.names = ['${name}']`);
-  await say('failed', [...joined, step('stopped', 'fail', 'Windows didn’t get a Yes.')], 'Windows didn’t get a Yes.');
-  await shows(/Setup didn’t finish[\s\S]*Windows didn’t get a Yes\.[\s\S]*Try again/);
+  await say('failed', [...joined, step('stopped', 'fail', NO)], NO);
+  await shows(/Setup didn’t finish[\s\S]*didn't get one[\s\S]*Try again/);
   assert.equal(await page.eval(`document.querySelectorAll('.mrow-fix').length`), 0, 'the card has the one thing to do');
   await shot('3-no');
   await press('Try again');
@@ -120,6 +123,7 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
   await post('/api/machines/lend', { steps: waits, done: true }, auth);
   await say('done', waits);
   await shows(/Almost there[\s\S]*Restart now[\s\S]*Later/);
+  assert.doesNotMatch(await text(), /1 hour|Memory/, 'no pause times beside Later, nor meters');
   await shot('4-restart');
   await press('Restart now');
   await until('the restart', () => page.eval<boolean>(`window.asked.at(-1) === 'restart'`));
@@ -134,6 +138,6 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
   await post('/api/machines/lend', { steps: joined, done: false, resume: true }, auth);
   await shows(/4 of 7 done/);
   await post('/api/machines/lend', { steps: [...joined, step('done')], done: true, resume: true }, auth);
-  await shows(/^Connected\n/);
+  await shows(/^Connected\n[^\n]*Setting up/); // its roles, one at a time, as after a paste: an ordinary card again
   await shot('5-done');
 });

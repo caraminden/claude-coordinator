@@ -322,7 +322,7 @@ function renderMachineList() {
   // In the desktop app: the PC it runs on first, its settings row under its card, then the rest (this-computer.js).
   const here = thisComputerCard(all, live, { redraw: renderMachineList, open: (m) => (openMachine(m), renderMachineList()), connect: () => connectComputer() });
   const rows = mine.filter((m) => m.id !== here?.id).map((m) => rowOf(m));
-  const its = mine.filter((m) => m.id === here?.id).map((m) => rowOf(m, null, true));
+  const its = mine.filter((m) => m.id === here?.id).map((m) => rowOf(m, null, true, here?.setup));
   const label = (/** @type {string} */ text) => h('h4', { class: 'this-pc-label' }, text);
   const list = mine.length || here ? rows : [emptyMachines()];
   el.replaceChildren(...(here ? [label('This computer'), here.card, ...its, ...(rows.length ? [label('Your other computers')] : [])] : []), ...list, lentRows(all, live, renderMachineList) ?? '', theirs);
@@ -341,9 +341,10 @@ function renderMachineList() {
 }
 
 /** One computer's row, or a VM's inside its host's. @param {Row} m @param {string | null} [host] @param {boolean} [carded] its card is above it @returns {HTMLElement} */
-const rowOf = (m, host = null, carded = false) =>
+const rowOf = (m, host = null, carded = false, settingUp = false) =>
   machineRow(m, {
     carded,
+    settingUp,
     live,
     redraw: renderMachineList,
     host: host ?? undefined,

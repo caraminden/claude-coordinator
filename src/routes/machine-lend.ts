@@ -148,8 +148,11 @@ export const lendAgentRoutes: Route[] = [
   },
   agent('POST', '/api/machines/lend', async ({ req, res, app }, machine) => {
     const p = cleanLend(await readJson(req, 50_000));
+    // The app's Set up this PC on a row that was here before (Windows put on again): every role that is on is set up again, the restart for WSL between or not.
+    const again = app.store.rejoined(machine.id);
+    if (again) p.update = true;
     progress.set(machine.id, p);
-    const resumed = resumes(p) ? (app.machines.roleSetups?.resume(machine, { all: !p.resume }) ?? []) : [];
+    const resumed = resumes(p) ? (app.machines.roleSetups?.resume(machine, { all: again || !p.resume }) ?? []) : [];
     return json(res, 202, { resumed });
   }),
   ...testBoxAgentRoutes,

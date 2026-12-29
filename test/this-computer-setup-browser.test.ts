@@ -92,6 +92,8 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
   const { name, token } = (await (await post('/api/machines/join', { code, report })).json()) as { name: string; token: string };
   assert.equal(name, 'caras-laptop');
   const auth = { authorization: `Bearer ${token}` };
+  await until('its row', () => page.eval<boolean>(`!!document.querySelector('.mrow[data-name="caras-laptop"]')`));
+  assert.equal(await page.eval(`document.querySelector('.mrow').innerText.includes('Run its line')`), false, 'the app is at it: no line to run');
   const up = await fetch(`${srv.base}/api/machines/connect`, { method: 'GET', headers: auth, signal: agent.signal });
   assert.equal(up.status, 200);
   up.body!.pipeTo(new WritableStream()).catch(() => {});

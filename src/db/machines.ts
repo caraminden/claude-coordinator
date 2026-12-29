@@ -67,6 +67,11 @@ export const machineQueries = {
     this.db.prepare('UPDATE machine_joins SET joined_id = ? WHERE id = ?').run(machineId, id);
   },
 
+  /** Whether its connection came from a code made for a row that was there already: its roles may be on, and nothing of them on the PC. */
+  rejoined(this: Store, machineId: number): boolean {
+    return (this.db.prepare('SELECT machine_id FROM machine_joins WHERE joined_id = ? ORDER BY id DESC LIMIT 1').get(machineId) as { machine_id: number | null } | undefined)?.machine_id != null;
+  },
+
   /** Why a used code joined nothing. */
   setMachineJoinRefused(this: Store, id: number, why: string) {
     this.db.prepare('UPDATE machine_joins SET refused = ? WHERE id = ?').run(why, id);

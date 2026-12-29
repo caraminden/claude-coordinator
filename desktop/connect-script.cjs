@@ -16,6 +16,10 @@ const SETUP_LIMIT_MIN = 45;
 /** The last steps a run ends well on: the second waits for the PC's restart, after which the script runs itself again. */
 const ENDS = new Set(['done ok', 'restart warn']);
 const AGAIN = 'Try again in a minute.';
+const JOIN_CODE = /^cj_[2-9A-HJ-NP-Z]{12}$/; // src/machine-join.ts's
+
+/** Whether Set up this PC may run for `who`: a join code only while this PC has no connection, else only the name of one it has. */
+const setupTakes = (names, who) => (names.length ? names.includes(who) : JOIN_CODE.test(who));
 
 /** A step from one line of the script's output (lend.ps1 Write-Step with $App), or null for any other line. */
 function stepOf(line) {
@@ -109,4 +113,4 @@ function connectScript({ get, changed, start = powershell, home = os.homedir(), 
   };
 }
 
-module.exports = { connectScript, noTokens, stepOf };
+module.exports = { connectScript, noTokens, setupTakes, stepOf };

@@ -21,19 +21,23 @@ const QUIET_MS = 30 * 60_000;
 
 /**
  * Where setting this PC up stands, or null: nothing to say, or an app that can't.
- * @param {MachineRow | null} m its row @param {Pick<ThisPc, 'names' | 'upFor' | 'fix'>} pc @param {LendProgress | null} [lend] what its last setup told Citadel @returns {Setup | null}
+ * @param {MachineRow | null} m its row @param {Pick<ThisPc, 'names' | 'steadyFor' | 'upFor' | 'fix'>} pc @param {LendProgress | null} [lend] what its last setup told Citadel @returns {Setup | null}
  */
 export function setupState(m, pc, lend) {
   if (pc.upFor === undefined) return null;
   const run = pc.fix?.setup ? pc.fix : null;
   if (run?.state === 'running') return { at: 'run', steps: run.steps, why: '' };
+  // One that failed before it had a connection to tell Citadel with: what Citadel last heard is from an older setup.
+  if (run?.state === 'failed' && lend && lend.at < run.at) lend = null;
   if (lend?.resume && !lend.done && Date.now() - lend.at < QUIET_MS) return { at: 'run', steps: lend.steps, why: '' };
   // Just done: until the page has its row, it is still on its last step.
   if (!m && run?.state === 'done' && Date.now() - run.at < 60_000) return { at: 'run', steps: run.steps, why: '' };
   const last = lend?.done ? lend.steps.at(-1) : null;
   if (last?.key === 'restart' || (!last && run?.state === 'done' && run.steps.at(-1)?.key === 'restart')) {
     if (!lend?.done || Date.now() - pc.upFor < lend.at) return { at: 'restart', steps: [], why: '' };
-    return pc.upFor < CARRY_MS ? { at: 'carry', steps: [], why: '' } : null;
+    // From the sign-in, not the PC's start: nobody may have signed in for a while.
+    if (Math.min(pc.upFor, pc.steadyFor ?? pc.upFor) < CARRY_MS) return { at: 'carry', steps: [], why: '' };
+    if (pc.names.length) return { at: 'failed', steps: [], why: 'Setup didn’t carry on after the restart.' };
   }
   // One that ended well since (a paste) has the last word.
   if (run?.state === 'failed' && last?.state !== 'ok') return { at: 'failed', steps: run.steps, why: run.why };

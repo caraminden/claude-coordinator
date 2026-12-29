@@ -189,6 +189,9 @@ try {
   }
   check(/restart/.test(readFileSync(restarts, 'utf8')), 'Restart now asks Windows for the restart');
 
+  const log = await c.ev(`window.citadelDesktop.pcLog(${js(name)})`);
+  check(/Connected to /.test(log) && /Setup:/.test(log) && !log.includes(secret), 'Show the log has the connection’s own log and what the setup did, no token');
+
   // The next sign-in: Windows runs the line the setup left, and the app starts on a PC that is just up.
   const line = runOnce();
   check(line.includes(path.join(files, 'lend.ps1')), 'the line for the next sign-in is in place');
@@ -216,9 +219,6 @@ try {
   const end = await says('the end', /^Connected/, 60_000);
   check(!/Set up this PC|Restart now/.test(end), `the card is an ordinary connected PC's: ${js(end.slice(0, 120))}`);
   await c.shot('setup-6-connected');
-
-  const log = readFileSync(path.join(files, `machine-agent-${name}.log`), 'utf8');
-  check(/Setup:/.test(log) && !log.includes(secret), 'the log has what the setup did, no token');
 } catch (e) {
   check(false, e.message);
   console.log('seen', await c?.ev(`location.href + ' ' + (document.getElementById('this-pc') ?? document.body).innerText.slice(0, 600)`).catch(String));

@@ -17,7 +17,7 @@ const { reloadKey, devtoolsKey } = require('./keys.cjs');
 const { appFrame } = require('./app-frame.cjs');
 const { savedLogin, fromCitadel } = require('./saved-login.cjs');
 const { restart, thisPc } = require('./this-pc.cjs');
-const { connectScript } = require('./connect-script.cjs');
+const { connectScript, setupTakes } = require('./connect-script.cjs');
 const { failed, fromOwnPage, gone, whyNot, tailscaleApp } = require('./reach.cjs');
 const { cleanState, drawDot, menuOf } = require('./tray.cjs');
 
@@ -380,11 +380,10 @@ const ofThisPc = async (e, name) => fromCitadel(e.senderFrame, START) && typeof 
 ipcMain.handle('citadel:fix-pc', async (e, name) => (await ofThisPc(e, name)) && fixer.run(name, new URL(`api/connection/${name}/fix`, START).href));
 // Set up this PC (#3038): a join code the page just made, taken only while this PC has no connection, or the name of the one it
 // has (a setup that stopped part way). The names are read again each time: the script makes the first one.
-const JOIN_CODE = /^cj_[2-9A-HJ-NP-Z]{12}$/; // src/machine-join.ts's
 ipcMain.handle('citadel:setup-pc', async (e, who) => {
   if (!fromCitadel(e.senderFrame, START) || typeof who !== 'string') return false;
   const { names } = await readPc(true);
-  if (!(names.length ? names.includes(who) : JOIN_CODE.test(who))) return false;
+  if (!setupTakes(names, who)) return false;
   const ran = await fixer.run('', new URL(`api/connection/${who}/setup`, START).href, true);
   await readPc(true);
   return ran;

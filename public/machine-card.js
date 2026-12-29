@@ -31,6 +31,7 @@ import { toast } from './ui/status.js';
  *   fix: (m: MachineRow) => Node | null, due: (m: MachineRow) => { say: string, button: Node, more?: Node } | null, connect: (m: MachineRow) => void,
  *   folders: (m: MachineRow) => Node | null, extras: (m: MachineRow, role: MachineRoleKey) => Node | null, computer: (m: MachineRow, signsUp: boolean) => (Node | null)[],
  *   carded?: boolean, // This computer's card is above it (this-computer.js), so the row says less
+ *   settingUp?: boolean, // that card shows Set up this PC
  * }} RowParts
  */
 
@@ -397,8 +398,8 @@ export function machineRow(m, p) {
   // Its own sign-in, asked for by openSignIn, shows even while the row's fix is a VM's or nothing.
   const asked = steps?.kind === 'signin' && steps.id === m.id && (!!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
   const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
-  // Its card above says how it is, and has its Resume.
-  const fix = st.why && (st.act || st.need) && !(p.carded && st.act?.kind === 'resume') ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
+  // Its card above says how it is, and has its Resume, or its setup: no line to run while the app does that.
+  const fix = st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && st.act?.kind === 'connect'))) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
   // A closed row asks for one thing: with a fix there already, an update that is due waits at the top of the opened row.
   const due = !fix || opened ? p.due(m) : null;
   const update = due ? h('div', { class: 'mrow-fix' }, h('p', {}, due.say), due.button, due.more) : null;

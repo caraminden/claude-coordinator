@@ -297,7 +297,7 @@ const PAUSES = /** @type {const} */ ([
 /**
  * The card, and the row it stands for (null: none on the page's list); null in a browser, or before the app has answered.
  * @param {MachineRow[]} machines @param {Live | null} live @param {{ redraw: () => void, open: (m: MachineRow) => void, connect: () => void }} on
- * @returns {{ card: HTMLElement, id: number | null, connects: boolean } | null} connects: its button is the one to connect a computer with
+ * @returns {{ card: HTMLElement, id: number | null, connects: boolean, setup: boolean } | null} connects: its button is the one to connect a computer with; setup: it shows Set up this PC
  */
 export function thisComputerCard(machines, live, on) {
   if (!speaksForPc) return null;
@@ -343,5 +343,5 @@ export function thisComputerCard(machines, live, on) {
     m && s.pause === 'pause' ? h('div', { class: 'this-pc-pause' }, h('span', { class: 'muted small' }, 'Pause this PC'), h('div', {}, ...PAUSES.map(([kind, label]) => h('button', { type: 'button', class: 'secondary small', onclick: () => pausePc(m, kind, on.redraw) }, label)))) : null,
     startSwitch(),
   );
-  return { card, id: m?.id ?? null, connects };
+  return { card, id: m?.id ?? null, connects, setup: !!s.setup };
 }

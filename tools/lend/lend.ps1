@@ -18,7 +18,7 @@
   $steps = [ordered]@{}
   $token = $null
   $name = $Machine
-  $again = if ($App) { 'press Try again' } elseif ($Resume) { 'use Update this PC on its card in Citadel' } else { 'paste this again' }
+  $again = if ($App) { 'press Try again' } elseif ($Resume) { "press Try again in Citadel's desktop app, or use Update this PC on its card" } else { 'paste this again' }
 
   # Every step so far, to Citadel (once there is a token to send them with). Best effort: the window says it all too.
   function Send-Step([bool]$Done) {
@@ -247,6 +247,7 @@
         try { $p = Start-Process @how }
         catch {
           if ($App) { throw "Windows asked for a Yes and didn't get one, so Git, the CI part and WSL aren't on this PC. The PC is connected: press Try again and answer Yes for the rest." }
+          if ($Resume) { throw "Windows asked for admin and got No, so nothing that needs it was installed: $again. Then press Yes." }
           throw 'Windows asked for admin and got No, so nothing that needs it was installed. Paste this again and press Yes.'
         }
         Write-Step 'ask' 'ok' 'Windows got its Yes'

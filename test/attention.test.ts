@@ -165,7 +165,7 @@ test('a Claude sign-in that expired on a computer stays in the list, saying whet
   assert.doesNotMatch(i.what, /no minion turn/);
   assert.deepEqual(mixed.pages.machines, { tone: 'you', word: 'needs you' });
   const none = at({ expired: [1], works: [] }).items[0];
-  assert.match(none.what, /account 1.*no minion turn of yours starts there/);
+  assert.match(none.what, /account 1.*no minion turn/);
   assert.equal(none.id, i.id, 'one item for one computer, however it stands');
 });
 

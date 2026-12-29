@@ -386,11 +386,14 @@ export function workerSetup(m, redraw, signsUp = false) {
   return [mine(m) && !signsUp && (w.here || w.signin) ? signIns(m, keptFor(m.id), redraw) : null, selfTest(m, redraw), mine(m) ? again(m, keptFor(m.id), redraw) : null];
 }
 
-/** The line that signs in the first Claude account missing there, or the one `verb` names (GitHub's). @param {MachineRow} m @param {string} [verb] */
+/** The account to sign in there first: one that expired, else one missing. @param {MachineRow} m */
+const toSignIn = ({ worker }) => worker?.accounts?.find((a) => a.there === 'expired') ?? worker?.accounts?.find((a) => a.there !== 'in');
+
+/** The line that signs in the Claude account that expired there, or else the first one missing, or the one `verb` names (GitHub's). @param {MachineRow} m @param {string} [verb] */
 export function signInCommand(m, verb) {
   if (verb) return workerCommand(!!m.worker?.wsl, verb);
   const list = m.worker?.accounts ?? [];
-  const out = list.find((a) => a.there !== 'in');
+  const out = toSignIn(m);
   return workerCommand(!!m.worker?.wsl, out && (list.length > 1 || out.n > 1 || out.there === 'other') ? `signin ${out.n}` : 'signin');
 }
 
@@ -399,7 +402,7 @@ export const signInPart = (m, redraw) => signIns(m, keptFor(m.id), redraw);
 
 /** Start signing in the Claude account that expired there, or else the first one missing, from here. @param {MachineRow} m @param {Redraw} redraw @param {number} [n] that account instead */
 export function signInHere(m, redraw, n) {
-  if (!signingIn(m.worker?.signin)) void startSignIn(m, n || ((m.worker?.accounts?.find((a) => a.there === 'expired') ?? m.worker?.accounts?.find((a) => a.there !== 'in'))?.n ?? 1), redraw);
+  if (!signingIn(m.worker?.signin)) void startSignIn(m, n || (toSignIn(m)?.n ?? 1), redraw);
 }
 
 /** The install command again, for an update or a new token, once the block is opened. @param {MachineRow} m @param {Kept} k @param {Redraw} redraw */

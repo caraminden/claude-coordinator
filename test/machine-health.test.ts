@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { MachineRow } from '../public/types.d.ts';
 import { health } from '../public/machine-health.js';
 import { capMax, raiseTo } from '../public/machine-role-cards.js';
+import { signInCommand } from '../public/machine-worker-row.js';
 
 // The one word a computer's closed row says, and the fix it carries (#2939).
 const role = (key: string, more: object = {}) => ({ role: key, name: key, on: true, projects: [1], caps: {}, runs: [], ...more });
@@ -81,4 +82,14 @@ test('a mild sign-in warning of its own gives way to a VM that is in real troubl
     assert.equal(health(pc({ worker: worker({ ...ready, ...own }), vms: [vm({ accounts }), failed] })).on, failed);
     assert.equal(health(pc({ worker: worker({ ...ready, ...own }), vms: [vm({ accounts })] })).on.name, 'pc');
   }
+});
+
+test('the line to copy signs in the account that expired, before one never signed in there', () => {
+  const accounts = [
+    { n: 1, there: 'out' },
+    { n: 2, there: 'expired' },
+    { n: 3, there: 'in' },
+  ];
+  assert.match(signInCommand(pc({ worker: worker({ accounts }) })), /signin 2/);
+  assert.match(signInCommand(pc({ worker: worker({ accounts: [accounts[0], accounts[2]] }) })), /signin 1/);
 });

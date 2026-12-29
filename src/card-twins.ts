@@ -2,6 +2,7 @@
 // 2026-11-21: "Catch a card asked twice"). A plain text comparison of the questions and option labels, no memory index.
 import { cardHref } from './card-links.ts';
 import type { Store, TicketFields } from './db.ts';
+import { HttpError } from './http.ts';
 
 const WORDS = (s: string) =>
   new Set(
@@ -42,6 +43,19 @@ export function cardTwin(store: Store, ticket: TicketFields, card: { questions: 
   } catch {
     return null;
   }
+}
+
+/**
+ * Refuse a card that repeats one open or just answered; `notDuplicate` posts it. Both are counted (settings card_twin:refused
+ * and card_twin:override) so the false-alarm rate can be read.
+ */
+export function checkTwin(store: Store, ticket: TicketFields, card: { questions: Q[]; to?: string | null }, notDuplicate: boolean): void {
+  const twin = cardTwin(store, ticket, card);
+  if (!twin) return;
+  const what = notDuplicate ? 'override' : 'refused';
+  store.setSetting(`card_twin:${what}`, (store.getSetting<number>(`card_twin:${what}`) ?? 0) + 1);
+  console.log(`card-twin: ${what} #${ticket.number ?? ticket.id}`);
+  if (!notDuplicate) throw new HttpError(409, twin);
 }
 
 function findTwin(store: Store, ticket: TicketFields, card: { questions: Q[]; to?: string | null }, now = Date.now()): string | null {

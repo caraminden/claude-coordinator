@@ -13,7 +13,7 @@ import { APP_NAME } from '../appname.ts';
 import { AGENT_NAME, type Session } from '../auth.ts';
 import { commentMessage } from '../artifacts.ts';
 import { cardLabel, unanswered } from '../card-label.ts';
-import { cardTwin } from '../card-twins.ts';
+import { checkTwin } from '../card-twins.ts';
 import { checkSettingAsk, questionTexts } from '../setting-asks.ts';
 import { checkNeed } from '../needs.ts';
 import { armForCi, type Card, mergeCard, postCard, replyToKey, tellTaskmaster } from '../ci-armed.ts';
@@ -858,34 +858,19 @@ export const ticketRoutes: Route[] = [
       const mergeable = questions.length > 0 && !kind && body.when_ci_passes !== true;
       const card: Card = { questions, ...(mergeable ? { mergeable: true as const } : {}), ...(kind ? { kind } : {}), ...(into ? { into } : {}), ...(to ? { to } : {}), ...(notice ? { notice } : {}), ...(doc ? { doc } : {}), ...(secret ? { secret } : {}) };
       if (!kind) checkSettingAsk(app.store, ticket, [...questionTexts(questions), notice ?? '']);
-      // A repeat of a card open or just answered is refused once; not_duplicate posts it. Both are counted (settings card_twin:refused, :override).
-      const checkTwin = () => {
-        if (questions.length && !kind) {
-          const bump = (k: string) => app.store.setSetting(`card_twin:${k}`, (app.store.getSetting<number>(`card_twin:${k}`) ?? 0) + 1);
-          const twin = cardTwin(app.store, ticket, card);
-          if (twin && body.not_duplicate !== true) {
-            bump('refused');
-            console.log(`card-twin: refused #${ticket.number ?? ticket.id}`);
-            throw new HttpError(409, twin);
-          }
-          if (twin) {
-            bump('override');
-            console.log(`card-twin: override #${ticket.number ?? ticket.id}`);
-          }
-        }
-      };
+      const twinCheck = () => !kind && checkTwin(app.store, ticket, card, body.not_duplicate === true);
       // For everyone (#921): a person's Taskmaster asks a scheme-wide question in the Overlord's chat, where every member
       // sees it; its answer still comes back to the asker (Cara, 2026-11-17: "Asker acts on it").
       if (body.for_everyone === true) {
         if (ticket.kind !== 'coordinator' || !questions.length || to || body.when_ci_passes === true) throw new HttpError(400, "for_everyone is a Taskmaster's question card, with no to or when_ci_passes");
-        checkTwin();
+        twinCheck();
         const overlord = ticket.coordinator_of != null ? app.store.getOverlord(ticket.project_id) : undefined;
         if (overlord) {
           const forAll = { ...card, asker: ticket.id };
           return json(res, 201, mergeCard(app, overlord, ticket, forAll) ?? postCard(app, overlord, forAll));
         }
       }
-      if (body.for_everyone !== true) checkTwin();
+      if (body.for_everyone !== true) twinCheck();
       // Held until CI passes on the pushed commit (#715): posted then with no turn, or now if it already passed.
       if (body.hand_off !== undefined) {
         if (!kind || !questions.length) throw new HttpError(400, 'hand_off goes with a question card of kind ship');

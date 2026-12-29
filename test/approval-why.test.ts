@@ -98,7 +98,7 @@ test('a call with no reason goes back once; made again it gets its card, saying 
   assert.equal(ask('Write', { file_path: 'd' }, { text: WHY, direct: false }), WHY);
   // One that changes its call each time instead of answering gets a card in the end.
   const looped = Array.from({ length: 7 }, (_, i) => ask('Write', { file_path: `e${i}` }, null));
-  assert.deepEqual(looped, [...Array(5).fill('sent back'), undefined, undefined], 'never asked, so not said to have given none');
+  assert.deepEqual(looped, [...Array(5).fill('sent back'), '', ''], 'never asked, so not said to have given none');
   assert.equal(ask('Write', { file_path: 'e4' }, direct('Saving it.')), 'Saving it.', 'a short answer is still its answer');
   cards.endTurn(7, 'over');
   assert.equal(ask('Write', { file_path: 'e0' }, null), 'sent back', 'a new turn owes nothing');

@@ -116,7 +116,7 @@ export interface ShownCard {
   input?: unknown;
   tripwire?: { reason: string };
   merge?: object;
-  /** Why the agent wants it, in its own words (#3058); null when it was asked and gave none, false for a Grunt's call (its words can't be read), left out when nobody could tell (older cards too). */
+  /** Why the agent wants it, in its own words (#3058); null when it was asked and gave none, '' when it gave none unasked, false for a Grunt's call (its words can't be read), left out when nobody could tell (older cards too). */
   why?: string | null | false;
   /** On a Taskmaster's card (#2762): the kind of command its Allow always covers, or null for none. */
   always?: string | null;

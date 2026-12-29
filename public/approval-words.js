@@ -68,7 +68,8 @@ export function approvalSays(call, project) {
     case 'Glob':
       return text('pattern') ? `Search files for “${short(text('pattern'))}”` : 'Search files';
     case 'WebFetch':
-      return text('url') ? `Read the web page ${short(text('url'))}` : 'Read a web page';
+      // Its host only: the card links the whole address below.
+      return URL.canParse(text('url')) ? `Read a web page on ${new URL(text('url')).host}` : 'Read a web page';
     case 'WebSearch':
       return text('query') ? `Search the web for “${short(text('query'))}”` : 'Search the web';
     case 'Agent':

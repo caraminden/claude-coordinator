@@ -46,5 +46,7 @@ do", then "I mean I guess it is writing a file, but why?" For minions' cards as 
   message. Anything earlier is about another call: on Cara's card it would have read "The redirect failed. Trying again."
 - A call with no such words is sent back once, with no card, asking for a sentence and then the same call. Made again, it gets its card
   whatever it says, and the card says so if there is still no reason. A Bash call with a description is not sent back.
+- Two more get their card at once: a Grunt's call, as Claude Code leaves a Grunt's words out of the stream (the card says so), and any
+  call made while five others still owe a reason. What was sent back is kept in memory, so a restart can send a call back once more.
 - Sending back changes nothing about what an Approve covers: that is still exactly the call on the card.
 - Cards from before this show their sentence and no why.

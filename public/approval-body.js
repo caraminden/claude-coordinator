@@ -24,8 +24,10 @@ export function approvalWhy(card, ticketId) {
   // A tripwire card's description is its why (src/tripwire.ts asks for one); any other Bash call's is its sentence.
   const why = card.tripwire ? said : card.why;
   if (why) return h('div', { class: 'awhy' }, h('b', {}, 'Why: '), cardText(why, ticketId));
-  const none = card.why === null ? `the ${openView().ticket?.kind === 'coordinator' ? 'Taskmaster' : 'minion'} was asked and gave no reason.` : card.why === false ? "a Grunt is asking, and a Grunt's reasons don't reach this chat." : '';
-  return none && h('div', { class: 'awhy none' }, h('b', {}, 'Why: '), none);
+  if (card.tripwire || card.why === undefined) return '';
+  const who = openView().ticket?.kind === 'coordinator' ? 'Taskmaster' : 'minion';
+  const none = card.why === false ? "a Grunt is asking, and a Grunt's reasons don't reach this chat." : `the ${who} ${card.why === null ? 'was asked and ' : ''}gave no reason.`;
+  return h('div', { class: 'awhy none' }, h('b', {}, 'Why: '), none);
 }
 
 /** @param {string} label @param {string} text @param {boolean} [cut] */

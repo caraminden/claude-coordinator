@@ -447,7 +447,7 @@ export class Approvals {
     if (covered || (tool === 'Bash' && typeof description === 'string' && description.trim())) return undefined;
     if (said === false) return false;
     if (again >= 0) return null;
-    if (asked.length >= MAX_ASKED) return undefined;
+    if (asked.length >= MAX_ASKED) return '';
     this.askedWhy.set(ticketId, [...asked, { tool, input }]);
     return 'ask';
   }

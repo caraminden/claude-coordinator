@@ -403,8 +403,8 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
       return `The notes card is in the chat; its link is ${href}. Link every mention of it, e.g. [the notes card below](${href}). Only ${owner ? `${owner} (its owner) or an admin` : 'an admin'} can approve it, and the answer comes as a message. Keep working on what doesn't depend on it.`;
     }
     case 'propose_machine_lend': {
-      const { href, owner, page } = await call('POST', `/api/tickets/${C().TICKET}/machine-lend`, args);
-      return `The lending card is in the chat; its link is ${href}. Link every mention of it, e.g. [the lending card below](${href}), and the machine itself as [${String(args.machine).toLowerCase()} on the Machines page](${page}). Only ${owner ? `${owner} (its owner) or an admin` : 'an admin'} can approve it, and the answer comes as a message. Keep working on what doesn't depend on it.`;
+      const { href, owner, page, needs } = await call('POST', `/api/tickets/${C().TICKET}/machine-lend`, args);
+      return `The lending card is in the chat; its link is ${href}. Link every mention of it, e.g. [the lending card below](${href}), and the machine itself as [${String(args.machine).toLowerCase()} on the Machines page](${page}). Only ${owner ? `${owner} (its owner) or an admin` : 'an admin'} can approve it, and the answer comes as a message. Keep working on what doesn't depend on it.${needs?.length ? ` The card says what Approve alone doesn't settle: ${needs.join(' ')}` : ''}`;
     }
     case 'propose_host_tool': {
       const { href } = await call('POST', `/api/tickets/${C().TICKET}/host-tool`, { source: args.source, package: args.package, version: args.version, why: args.why });

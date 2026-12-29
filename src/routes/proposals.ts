@@ -203,7 +203,7 @@ export const proposalRoutes: Route[] = [
         ].join('\n'),
         machineLend: { id: machine.id, name, owner, scheme, change, lines, ...(needs.length ? { needs } : {}), ...(after ? { after } : {}), why, page },
       });
-      return json(res, 201, { id: JSON.parse(event.data).id, href: cardHref(ticket, event.id), owner, page });
+      return json(res, 201, { id: JSON.parse(event.data).id, href: cardHref(ticket, event.id), owner, page, needs });
     },
   },
   {

@@ -19,6 +19,7 @@
 .instructions-history details { margin: 0.3rem 0; }
 .instructions-history summary { cursor: pointer; padding: max(0.2rem, var(--tap-pad)) 0; }
 .instructions-diff { margin: 0.3rem 0 0.6rem; padding: 0.5rem 0.7rem; background: var(--code-bg); border-radius: 6px; font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.instructions-diff ~ .cui-notice { margin-bottom: 0.6rem; }
 .instructions-diff .add { color: var(--done); }
 .instructions-diff .del { color: var(--error); }
 .instructions-diff .gap { color: var(--muted); }

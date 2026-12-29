@@ -1037,8 +1037,9 @@ export const projectRoutes: Route[] = [
       const scope = citadel ? 'citadel' : 'scheme';
       const held = { scope, project: project.id, old: original, text, edits: edits as FindReplace[], by } as const;
       const found = await settingsOverlaps(app, project, scope, original, text);
-      // The matcher takes a moment off this thread: an edit saved meanwhile must not be undone by this one.
-      refuseStale(original, citadel ? store.appInstructions().text : store.getProject(project.id)!.instructions, text);
+      // The matcher takes a moment off this thread: an edit saved meanwhile (its write may still be queued) must not be undone.
+      while (writes.landed?.(true)) await afterAllWrites(() => {});
+      if ((citadel ? store.appInstructions().text : store.getProject(project.id)!.instructions) !== original) throw new HttpError(409, 'Nothing saved: the text changed while this was checked. Call edit_instructions again');
       if (found.length || fromGrunt.length) {
         // Held on a card for the person the turn runs for (Josh, 2026-11-20, "Hold it on a card"): Save anyway, Work it in or Cancel edit.
         const count = found.length + fromGrunt.length;

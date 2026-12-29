@@ -425,8 +425,7 @@ export const projectRoutes: Route[] = [
         await Promise.all(
           readScope(store.db, () =>
             schemes.map(async (p) => {
-              // Open ones, and any dismissed one still pending deploy: the only ones the counts below can count.
-              const tickets = [...store.listTickets(p.id, true), ...store.closedPendingDeploy(p.id)];
+              const tickets = [...store.listTickets(p.id, true), ...store.closedPendingDeploy(p.id)]; // all the counts below can count
               const waiting = hidden.has(p.id) ? [] : inboxWaiting(store, runner.approvals, p.id, session.name, store.seenTimes(session.name, p.id));
               const seen = seenItems.get(p.id);
               if (!hidden.has(p.id) && !seen)
@@ -729,9 +728,7 @@ export const projectRoutes: Route[] = [
       let lines: ReturnType<typeof app.store.minionLines> | null = null;
       if (number !== null) picked = [app.store.getTicketByNumber(project.id, number)].flatMap((t) => (t && wanted(t) ? [t] : []));
       else if (which === 'closed') lines = app.store.minionLines(project.id, true).filter(wanted);
-      else if (which === 'open') picked = app.store.listTickets(project.id, true).filter(wanted);
-      // every minion: only a caller that asks for no ?tickets= gets the dismissed with the open ones.
-      else if (which !== 'none') picked = app.store.listTickets(project.id).filter(wanted);
+      else if (which !== 'none') picked = app.store.listTickets(project.id, which === 'open').filter(wanted); // no ?tickets= asks for every minion
       // The dismissed list is read a page at a time, newest first (closed-list-on-demand): ?limit= a page, ?before=<updated_at>&before_id=
       // the last row of the page before, ?q= only those whose number, title or properties match (the page's thread search), ?since= only
       // those updated after that time (the recap), ?ids=1,2 only those. `more` says whether another page follows; none of them is sent

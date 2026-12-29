@@ -102,18 +102,25 @@ test("Fix it and its log answer only Citadel's own top page, for one of this PC'
   const Module = need('node:module');
   const load = Module._load;
   Module._load = (request: string, ...rest: unknown[]) => stubs[request] ?? load(request, ...rest);
+  const url = process.env.CITADEL_URL;
+  delete process.env.CITADEL_URL; // main.cjs reads it as it loads
   try {
     need('../desktop/main.cjs');
   } finally {
     Module._load = load;
+    if (url !== undefined) process.env.CITADEL_URL = url;
   }
-  const from = (url: string) => ({ senderFrame: { url, parent: null } });
+  const from = (url: string, parent: object | null = null) => ({ senderFrame: { url, parent } });
+  const own = from('https://citadel.zip/c/');
+  // Another site, an app's page on Citadel's own address, and a frame inside Citadel's page.
+  const strangers = [from('https://evil.example/c/'), from('https://citadel.zip/apps/x/'), from('https://citadel.zip/c/', {})];
   for (const channel of ['citadel:fix-pc', 'citadel:pc-log']) {
-    assert.equal(await handlers[channel](from('https://evil.example/c/'), 'box'), channel === 'citadel:pc-log' ? null : false, channel);
-    assert.equal(await handlers[channel](from('https://citadel.zip/c/'), 'other'), channel === 'citadel:pc-log' ? null : false, channel);
+    const refused = channel === 'citadel:pc-log' ? null : false;
+    for (const e of strangers) assert.equal(await handlers[channel](e, 'box'), refused, `${channel} ${e.senderFrame.url}`);
+    assert.equal(await handlers[channel](own, 'other'), refused, channel);
     assert.deepEqual(fixed, []);
   }
-  for (const channel of ['citadel:fix-pc', 'citadel:pc-log']) await handlers[channel](from('https://citadel.zip/c/'), 'box');
+  for (const channel of ['citadel:fix-pc', 'citadel:pc-log']) await handlers[channel](own, 'box');
   assert.deepEqual(fixed, ['run box', 'log box']);
 });
 

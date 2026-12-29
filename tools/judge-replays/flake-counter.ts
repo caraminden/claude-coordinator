@@ -13,8 +13,8 @@ import { dirname } from 'node:path';
 // The server passes every 5 minutes; 15 keeps a 3-day replay near a minute and is still inside the alarm's 30-minute window.
 const PASS_MS = 15 * 60_000;
 const COLS = 'project_id, file, at, commit_sha, ticket_id, source, detail, test_name, message, class';
-/** Rows land.sh's output made (recordFlakes); the rest came from the retro log, which ingest reads itself. */
-const FROM_LANDS = 'NOT (ticket_id IS NULL AND commit_sha IS NULL)';
+/** Rows land.sh's output made (recordFlakes); the rest came from the retro log, which ingest reads itself, smoke rows with their minion (#3055). */
+const FROM_LANDS = "NOT (commit_sha IS NULL AND (ticket_id IS NULL OR source = 'smoke'))";
 
 /** A flaky test's file or title, as one key: its file's name with no folder and no .test.ts, else the title's first word after "flaky (test)". */
 export function flakeKey(title: string): string {

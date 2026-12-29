@@ -993,3 +993,43 @@ test("fast mode's tick starts a verify run with no blocking call (#2135)", async
   assert.deepEqual(started, [join(root, 'fast-run', '3', 'wt')]);
   assert.equal(g('-C', started[0], 'rev-parse', 'HEAD'), sha, 'its worktree is on the commit it verifies');
 });
+
+test('starting and handing off a landing make no blocking call, and a message during the start is kept (#3102)', async () => {
+  const data = join(root, 'handing-data');
+  const cwd = join(root, 'handing-repo');
+  mkdirSync(join(cwd, 'tools'), { recursive: true });
+  writeFileSync(join(cwd, 'tools', 'land.sh'), 'exit 1\n');
+  const landings = new Landings(data);
+  await landings.scanned;
+  const env = { PATH: process.env.PATH! };
+  let handing: Promise<boolean> | undefined;
+  let started: Promise<unknown> | undefined;
+  assert.deepEqual(
+    await syncCallsUnder(data, async () => {
+      started = landings.start(2, cwd, env);
+      await started;
+    }),
+    [],
+  );
+  handing = landings.handOff(1, cwd, env, [], { summary: 'x', risk: 'low', reason: 'test' });
+  await until('the hand-off is being set up', async () => landings.hasHandoff(1));
+  landings.talked(1);
+  assert.equal(await handing, true);
+  const again = new Landings(data);
+  await again.scanned;
+  assert.equal(await again.wasTalked(1), true, 'the message is on disk, for a server started after it');
+});
+
+test('a daily prune during a start leaves the folder being built (#3102)', async () => {
+  const data = join(root, 'pruned-data');
+  const cwd = join(root, 'pruned-repo');
+  mkdirSync(join(cwd, 'tools'), { recursive: true });
+  writeFileSync(join(cwd, 'tools', 'land.sh'), 'exit 1\n');
+  const landings = new Landings(data);
+  await landings.scanned;
+  const starts = Array.from({ length: 20 }, (_, i) => landings.start(i + 1, cwd, { PATH: process.env.PATH! }));
+  let done = false;
+  const all = Promise.all(starts).finally(() => (done = true));
+  while (!done) await landings.prune();
+  await all;
+});

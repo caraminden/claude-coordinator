@@ -60,7 +60,7 @@ test("a job's TMPDIR is on disk in its folder, not perigee's RAM-backed /tmp; on
   const jobs = new HostJobs(() => false);
   const run = async (name: string, env: Record<string, string>) => {
     const dir = join(root, name);
-    jobs.start({ dir, cwd: root, argv: ['sh', '-c', 'echo "$TMPDIR $TMP $TEMP"'], env: { PATH: process.env.PATH!, ...env }, unit: `t-${name}`, description: name, ticketId: 0 });
+    await jobs.startLater({ dir, cwd: root, argv: ['sh', '-c', 'echo "$TMPDIR $TMP $TEMP"'], env: { PATH: process.env.PATH!, ...env }, unit: `t-${name}`, description: name, ticketId: 0 });
     await until('the job writes its exit code', () => existsSync(join(dir, 'code')));
     return readFileSync(join(dir, 'output.log'), 'utf8').trim();
   };

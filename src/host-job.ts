@@ -5,7 +5,7 @@
 // (tests, a dev copy) or when systemd-run fails, it runs as the server's child, which a restart would cut
 // off: only those count as running(), which feeds the runner's interruptible().
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fallbacks } from './fallbacks.ts';
@@ -73,16 +73,6 @@ function onDisk(tmp: string | undefined): boolean {
  * Rename `dir` away (one metadata op) and delete it off the server's thread, with any earlier one a restart cut off
  * mid-delete. A missing `dir` is fine.
  */
-export function moveAside(dir: string): void {
-  try {
-    renameSync(dir, `${dir}.old-${Date.now()}`);
-  } catch (err) {
-    if (thrown(err).code !== 'ENOENT') throw err;
-  }
-  void dropOld(dir);
-}
-
-/** moveAside() off the server's thread. */
 export async function moveAsideLater(dir: string): Promise<void> {
   try {
     await rename(dir, `${dir}.old-${Date.now()}`);
@@ -164,26 +154,8 @@ export class HostJobs {
    * its unit; `onChildEnd` is called when a job that fell back to the server's child ends. `ticketId` is the
    * minion it runs for. `files` (name to text) are in the folder from its first moment: the folder is built aside and
    * renamed in, so a server killed here leaves all of it or none, never a half-written file or a job nobody noted.
+   * Resolves once the folder is in place and the job is launched.
    */
-  // shortcut: land.ts's hand-offs still start on the server's thread; once Landings.run awaits startLater(), delete this and moveAside().
-  start(job: Job) {
-    const { dir } = job;
-    const next = `${dir}.new`;
-    moveAside(next); // a start a kill cut off
-    // The last run's folder (a land's keeps thousands of test files) is renamed away and deleted off the server's thread:
-    // deleted here, it held the thread 9.9 s under load (#1734).
-    mkdirSync(next, { recursive: true, mode: 0o700 });
-    const { written, ownTmp } = jobFiles(job);
-    if (ownTmp) mkdirSync(join(next, 'tmp'), { mode: 0o700 });
-    // The env is private: it can hold a token.
-    for (const [name, text] of Object.entries(written)) writeFileSync(join(next, name), text, { mode: 0o600 });
-    moveAside(dir);
-    renameSync(next, dir);
-    if (this.units()) writeFileSync(join(dir, 'unit'), job.unit); // for jobLost's journal look (#1325)
-    this.launch(job);
-  }
-
-  /** start() off the server's thread: resolves once the job's folder is in place and it is launched. */
   async startLater(job: Job): Promise<void> {
     const { dir } = job;
     const before = this.preparing.get(dir);
@@ -196,6 +168,7 @@ export class HostJobs {
       if (ownTmp) await mkdir(join(next, 'tmp'), { mode: 0o700 });
       for (const [name, text] of Object.entries(written)) await writeFile(join(next, name), text, { mode: 0o600 });
       if (this.units()) await writeFile(join(next, 'unit'), job.unit);
+      // The last run's folder (a land's keeps thousands of test files) is renamed away, never deleted here (#1734).
       await moveAsideLater(dir);
       await rename(next, dir);
       this.launch(job);

@@ -18,9 +18,7 @@ test("a job's start renames the last run's folder away and deletes it, and any a
   mkdirSync(join(root, '7.old-1'));
   writeFileSync(join(root, '7.old-1', 'left'), 'by a restart mid-delete');
   mkdirSync(join(root, '70'));
-  new HostJobs(() => false).start({ dir, cwd: root, argv: ['true'], env: {}, unit: 'u', description: 'd', ticketId: 7 });
-  const olds = readdirSync(root).filter((n) => n.startsWith('7.old-'));
-  assert.equal(olds.length, 2, 'the last run is renamed away, not deleted, before start returns');
+  await new HostJobs(() => false).startLater({ dir, cwd: root, argv: ['true'], env: {}, unit: 'u', description: 'd', ticketId: 7 });
   assert.ok(!readdirSync(dir).includes('last-run'), "the new folder starts empty of the last run's files");
   await until('the old folders are deleted in the background', () => readdirSync(root).sort().join() === '7,70');
   await until('the job ends', () => readdirSync(dir).includes('code'));

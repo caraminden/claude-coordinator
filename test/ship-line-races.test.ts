@@ -474,10 +474,10 @@ function killedAt(s: ReturnType<typeof handoff>, half: boolean) {
     script,
     `import fs from 'node:fs';
      import { syncBuiltinESMExports } from 'node:module';
-     const real = fs.writeFileSync;
-     fs.writeFileSync = (f, text, ...rest) => {
+     const real = fs.promises.writeFile;
+     fs.promises.writeFile = async (f, text, ...rest) => {
        if (!String(f).includes('handoff.json')) return real(f, text, ...rest);
-       ${half ? 'real(f, String(text).slice(0, 10));' : ''}
+       ${half ? 'await real(f, String(text).slice(0, 10));' : ''}
        process.kill(process.pid, 'SIGKILL');
      };
      syncBuiltinESMExports();
@@ -510,11 +510,11 @@ for (const when of ['before', 'after'])
       script,
       `import fs from 'node:fs';
      import { syncBuiltinESMExports } from 'node:module';
-     const real = fs.renameSync;
-     fs.renameSync = (from, to) => {
+     const real = fs.promises.rename;
+     fs.promises.rename = async (from, to) => {
        const note = String(from).endsWith('.new') && !String(to).includes('.old-');
        if (note && ${when === 'before'}) process.kill(process.pid, 'SIGKILL');
-       real(from, to);
+       await real(from, to);
        if (note) process.kill(process.pid, 'SIGKILL');
      };
      syncBuiltinESMExports();

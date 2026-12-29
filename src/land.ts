@@ -168,7 +168,7 @@ export class Landings {
     try {
       const all = await readdir(this.root);
       const names = all.filter((n) => /^\d+$/.test(n));
-      // Killed between HostJobs.start's two renames, a hand-off (a re-queue above all, which no turn waits on) is only
+      // Killed between startLater()'s two renames, a hand-off (a re-queue above all, which no turn waits on) is only
       // in the folder built aside: with its note whole, take it in, so it is reported as a ship that ended.
       for (const next of all.filter((n) => /^\d+\.new$/.test(n))) {
         const n = next.slice(0, -'.new'.length);
@@ -214,20 +214,31 @@ export class Landings {
     if (this.launching.has(ticketId)) return { output: '', code: null };
     this.launching.add(ticketId);
     try {
+      await this.scanned; // its take-in of a cut-off start must not take the folder being built here
       await this.settling.get(ticketId); // a hand-off settled just now has its file renamed away first, as handOff waits
       const now = await this.look(ticketId);
       // Nor over a hand-off that ended but isn't reported yet: starting afresh would wipe its output (the land tool then reads that one).
       if (now && (now.code === null || existsSync(join(this.dir(ticketId), HANDOFF)))) return now;
-      this.run(ticketId, cwd, env, args);
+      await this.run(ticketId, cwd, env, args);
       return { output: '', code: null };
     } finally {
       this.launching.delete(ticketId);
     }
   }
 
-  private run(ticketId: number, cwd: string, env: Record<string, string>, args: string[], files?: Record<string, string>) {
+  private async run(ticketId: number, cwd: string, env: Record<string, string>, args: string[], files?: Record<string, string>) {
     this.talkedNow.delete(ticketId);
-    this.jobs.start({ dir: this.dir(ticketId), cwd, argv: ['bash', 'tools/land.sh', ...args], env, unit: `citadel-land-${this.unitTag}-${ticketId}-${Date.now()}`, description: `tools/land.sh for minion ${ticketId}`, ticketId, files });
+    const waited = this.waiting.has(ticketId);
+    // A hand-off counts from before the folder is built, so a message meanwhile is kept; look() calls it running.
+    const started = this.jobs.startLater({ dir: this.dir(ticketId), cwd, argv: ['bash', 'tools/land.sh', ...args], env, unit: `citadel-land-${this.unitTag}-${ticketId}-${Date.now()}`, description: `tools/land.sh for minion ${ticketId}`, ticketId, files });
+    if (files) this.waiting.add(ticketId);
+    try {
+      await started;
+    } catch (err) {
+      if (!waited) this.waiting.delete(ticketId);
+      throw err;
+    }
+    if (this.talkedNow.has(ticketId)) this.noteTalked(ticketId);
   }
 
   /**
@@ -239,13 +250,13 @@ export class Landings {
     if (this.launching.has(ticketId)) return false;
     this.launching.add(ticketId);
     try {
+      await this.scanned; // as start() waits
       await this.settling.get(ticketId); // a hand-off settled just now has its file renamed away first
       const now = await this.look(ticketId);
       if (now && now.code === null) return false;
       // A re-queue (#2030) takes the ended, unreported hand-off's place: its folder, and note, replace the old one's.
       if (!again && existsSync(join(this.dir(ticketId), HANDOFF))) return false;
-      this.run(ticketId, cwd, env, args, { [HANDOFF]: JSON.stringify({ ...h, args }) });
-      this.waiting.add(ticketId);
+      await this.run(ticketId, cwd, env, args, { [HANDOFF]: JSON.stringify({ ...h, args }) });
       return true;
     } finally {
       this.launching.delete(ticketId);
@@ -328,6 +339,10 @@ export class Landings {
   talked(ticketId: number) {
     if (!this.hasHandoff(ticketId)) return;
     this.talkedNow.add(ticketId);
+    if (!this.launching.has(ticketId)) this.noteTalked(ticketId); // during a start, run() writes it once the folder is in
+  }
+
+  private noteTalked(ticketId: number) {
     void writeFile(join(this.dir(ticketId), 'talked'), '').catch((err) => console.error(`Noting that minion ${ticketId} was written to failed: ${thrown(err).message}`));
   }
 
@@ -442,9 +457,11 @@ export class Landings {
     for (const name of names) {
       if (this.waiting.has(Number(name))) continue;
       try {
-        // A last run a restart cut off mid-delete (HostJobs.start renames it away, #1734) goes whatever its age, and so
+        // A last run a restart cut off mid-delete (HostJobs renames it away, #1734) goes whatever its age, and so
         // does a folder a killed start never renamed in: its env file can hold a token.
-        if (/\.(old-\d+|new)$/.test(name) || now - (await stat(join(this.root, name, 'code'))).mtimeMs > KEEP_MS) await rm(join(this.root, name), { recursive: true, force: true });
+        const gone = /\.(old-\d+|new)$/.test(name) || now - (await stat(join(this.root, name, 'code'))).mtimeMs > KEEP_MS;
+        // A folder being built, or one about to be replaced, is the start's.
+        if (gone && !this.launching.has(Number(name.replace(/\.new$/, '')))) await rm(join(this.root, name), { recursive: true, force: true });
       } catch {
         // Still running, or never started: left alone.
       }

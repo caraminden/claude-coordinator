@@ -93,8 +93,6 @@
  },
  "src/host-job.ts": {
   "heardLost": ["rare",1,"job that ended with no exit code (once per lost job)"],
-  "moveAside": ["owed",1,"sync-disk-polls-and-timers.md: HostJobs.start on every land/ship start; fast mode worktree reset. Left for after #2133, which rewrites HostJobs.start"],
-  "HostJobs.start": ["owed",5,"sync-disk-polls-and-timers.md: every ship land start; also kit sync, ultra review, fast mode. Left for after #2133, which rewrites HostJobs.start"],
   "HostJobs.child": ["rare",2,"systemd-run failed fallback or spawn error only"],
   "lost": ["rare",1,"job ended with no code, noted once; reached from HostJobs.state/look"]
  },

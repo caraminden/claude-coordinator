@@ -114,3 +114,26 @@ for (const [what, size] of [
     });
   }
 }
+
+// #3060: with a card waiting, a minion's row ran Send off the right edge of a phone. The turn is running here, so
+// Send has its ▾ too: the fullest the row gets. ↓ and Card are shown by hand, as a scrolled chat with a card shows them.
+for (const width of [390, 360]) {
+  test(`at ${width} px, every button under a minion's message box is whole with ↓, Card and Aside showing`, { skip }, async () => {
+    const page = await browser.page(`${base}#/p/1/t/7`, { width, height: 844, touch: true });
+    await waitFor(page, 'the row, mid-turn', `document.querySelector('.chat.turn-running .composer .side-ask')`);
+    const row = await page.eval<{ left: number; right: number; buttons: { name: string; left: number; right: number; height: number }[] }>(`(() => {
+      for (const b of document.querySelectorAll('.composer :is(.to-latest, .to-card)')) b.hidden = false;
+      const row = document.querySelector('.composer .side-ask').parentElement;
+      const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height }; };
+      const buttons = [...row.querySelectorAll('button')].filter((b) => b.offsetWidth).map((b) => ({ name: b.getAttribute('aria-label') || b.textContent, ...box(b) }));
+      return { ...box(row), buttons };
+    })()`);
+    assert.equal(row.buttons.length, 8, row.buttons.map((b) => b.name).join(', '));
+    let edge = row.left - 0.5;
+    for (const b of row.buttons) {
+      assert.ok(b.left >= edge && b.right <= row.right + 0.5, `${b.name} spans ${b.left} to ${b.right}; the row ends at ${row.right}`);
+      assert.ok(b.height >= 40, `${b.name} is ${b.height} px tall`);
+      edge = b.right - 0.5;
+    }
+  });
+}

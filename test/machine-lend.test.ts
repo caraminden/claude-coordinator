@@ -153,7 +153,7 @@ async function runPaste(o: { code?: string; machine?: string; machineId?: number
       return text
         .split('\n')
         .filter(Boolean)
-        .map((l) => JSON.parse(l) as { uri: string; auth: string; body: { steps: { key: string; state: string; text: string }[]; done: boolean; update: boolean } });
+        .map((l) => JSON.parse(l) as { uri: string; auth: string; body: { steps: { key: string; state: string; text: string }[]; done: boolean; update: boolean; app: boolean } });
     } catch {
       return [];
     }

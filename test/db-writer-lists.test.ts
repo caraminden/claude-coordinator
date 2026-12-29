@@ -88,6 +88,7 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'ideas.upsert',
       'ideas.restatus',
       'ideas.restatusWith',
+      'ideas.setStatus',
       'ideas.warmUp',
       'ideas.linkStarts',
       'ideas.sync',

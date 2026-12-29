@@ -276,14 +276,15 @@ test("restatus rescans a minion's events only when it has new ones, and never on
   store.addEvent(t.id, 'user_message', { author: 'Taskmaster', text: `Start from the handoff \`${shared}/handoffs/handoff-x.md\`.` });
   await store.ideas.sync(p.id, shared);
   const seen = counting(store);
-  store.ideas.shippedTickets(p.id);
+  await store.ideas.restatus(p.id);
   const first = seen.filter((s) => s.includes('LIKE')).length;
-  store.ideas.shippedTickets(p.id);
+  await store.ideas.restatus(p.id);
   assert.equal(seen.filter((s) => s.includes('LIKE')).length, first, 'no new events, no new LIKE scan');
   store.addEvent(t.id, 'note', { text: 'Shipped abc "x": y.' });
-  assert.ok(store.ideas.shippedTickets(p.id).has(t.id));
+  await store.ideas.restatus(p.id);
+  assert.equal(store.ideas.list(p.id)[0].status, 'built');
   const after = seen.filter((s) => s.includes('LIKE')).length;
-  store.ideas.shippedTickets(p.id);
+  await store.ideas.restatus(p.id);
   assert.equal(seen.filter((s) => s.includes('LIKE')).length, after, 'a shipped minion is never scanned again');
 });
 
@@ -363,7 +364,7 @@ test('after a restart, restatus leaves the ship scan to a paced pass instead of 
 
 // #3082: starting minions from handoffs froze the server 0.5-0.9 s each (2026-12-29): linkHandoff's restatus read every
 // linked minion's events in one go.
-test('linking a handoff to a new minion yields between minions while it looks for ships', async (t) => {
+test('a ship scan yields between minions, and linking a handoff to a new minion scans none', async (t) => {
   const store = newStore();
   const p = store.createProject('Mandate', null);
   const shared = join(root, 'yield-shared');
@@ -377,9 +378,10 @@ test('linking a handoff to a new minion yields between minions while it looks fo
   let clock = 0;
   t.mock.method(performance, 'now', () => (clock += 30)); // every step looks long, so the scan must yield after each
   let turns = 0;
+  let done = false;
   const tick = () => {
     turns++;
-    if (turns < 200) setImmediate(tick);
+    if (!done) setImmediate(tick);
   };
   // Which loop turn each linked minion's lookup ran in: the scan asks ship_lessons once a minion.
   const asked = new Set<number>();
@@ -396,6 +398,10 @@ test('linking a handoff to a new minion yields between minions while it looks fo
   });
   setImmediate(tick);
   writeFileSync(join(shared, 'handoffs', 'handoff-new.md'), '# Handoff: new\n');
-  await store.ideas.linkHandoff(p.id, shared, 'handoffs/handoff-new.md', start(9));
+  const row = await store.ideas.linkHandoff(p.id, shared, 'handoffs/handoff-new.md', start(9));
+  assert.equal(row!.status, 'started');
+  assert.equal(asked.size, 0, 'linking looks at no other minion');
+  await store.ideas.restatus(p.id);
+  done = true;
   assert.ok(asked.size >= 5, `the scan's minions ran in ${asked.size} loop turns`);
 });

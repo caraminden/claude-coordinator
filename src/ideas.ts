@@ -281,7 +281,9 @@ export class Ideas {
     row = this.get(row.id)!; // read again: another link may have written it while the file was read
     if (row.link_manual || row.ticket_id === ticket.id || (row.ticket_id && row.ticket_id > ticket.id) || row.status === 'built') return row;
     row = this.upsert(projectId, row.page, row.card, { ticket_id: ticket.id, number: ticket.number });
-    await this.restatus(projectId);
+    // Only this row changed, so only its status is set: a scan of every linked minion here froze the server as minions
+    // started (#3082), and yielding for one would leave a new minion without its brief meanwhile. sync() and the page scan.
+    this.setStatus(this.get(row.id)!, this.shipped);
     return this.get(row.id)!;
   }
 
@@ -449,9 +451,13 @@ export class Ideas {
   private restatusWith(projectId: number, shipped: Set<number> | null): void {
     for (const r of this.list(projectId)) {
       if (!shipped && r.status === 'built' && r.status_manual == null) continue;
-      const s = r.status_manual ?? derive(r, !!r.ticket_id && (shipped ?? this.shipped).has(r.ticket_id));
-      if (s !== r.status) this.db.prepare('UPDATE ideas SET status = ?, updated_at = ? WHERE id = ?').run(s, Date.now(), r.id);
+      this.setStatus(r, shipped ?? this.shipped);
     }
+  }
+
+  private setStatus(r: Idea, shipped: Set<number>): void {
+    const s = r.status_manual ?? derive(r, !!r.ticket_id && shipped.has(r.ticket_id));
+    if (s !== r.status) this.db.prepare('UPDATE ideas SET status = ?, updated_at = ? WHERE id = ?').run(s, Date.now(), r.id);
   }
 
   /** The scheme's ship scan, paced, then its statuses: queued behind any sync of the scheme. */
@@ -468,11 +474,6 @@ export class Ideas {
    * The linked minions that shipped: a "Shipped …" line from land, a pull request merged, or three lines after a
    * ship. A minion merged into a build counts once its build's own minion has shipped.
    */
-  shippedTickets(projectId: number): Set<number> {
-    return drain(this.shipSteps(projectId));
-  }
-
-  /** shippedTickets as steps, one linked minion each, so a paced caller yields between them (#1414). */
   private *shipSteps(projectId: number): Generator<void, Set<number>> {
     const linked = (this.db.prepare('SELECT DISTINCT ticket_id FROM ideas WHERE project_id = ? AND ticket_id IS NOT NULL').all(projectId) as { ticket_id: number }[]).map((r) => r.ticket_id);
     const out = new Set<number>();

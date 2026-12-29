@@ -69,13 +69,13 @@ test('a saved Everyone opens on Mine and never asks for Everyone; a click does, 
   await click(page, 'Everyone');
   await waitFor(page, 'the request', 'window.letGo');
   assert.equal(await page.eval(on), 'Everyone', 'the pick shows at once');
-  assert.ok(await page.eval(`document.getElementById('log').classList.contains('loading')`), 'loading');
+  assert.ok(await page.eval(`document.getElementById('log').ariaBusy === 'true'`), 'loading');
   await click(page, 'Mine');
-  await waitFor(page, 'Mine again', `${on} === 'Mine' && !document.querySelector('#log.loading')`); // while Everyone is still held
+  await waitFor(page, 'Mine again', `${on} === 'Mine' && !document.querySelector('#log[aria-busy="true"]')`); // while Everyone is still held
   await click(page, 'Everyone');
   await page.eval('letGo()');
   await waitFor(page, 'every session', shown('only in everyone'));
-  assert.ok(!(await page.eval(`document.getElementById('log').classList.contains('loading')`)));
+  assert.ok(!(await page.eval(`document.getElementById('log').ariaBusy === 'true'`)));
 
   await page.eval(`void (location.hash = '#/p/1/t/7')`);
   await waitFor(page, 'the minion', `!document.querySelector('.tm-views')`);

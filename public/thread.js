@@ -85,17 +85,17 @@ async function setTmView(mode) {
   try {
     const cached = cachedEvents(src);
     // The old history dims under a spinner until the new one is in; a flip back to one already loaded ends that at once.
-    document.getElementById('log')?.classList.toggle('loading', !cached);
+    document.getElementById('log')?.setAttribute('aria-busy', String(!cached));
     const page = cached ?? (await loadEvents(src));
     if (view !== v || /** @type {Merged} */ (v.merged).src !== src) return; // another view, or another flip, overtook this one
     v.page = page;
-    document.getElementById('log')?.classList.remove('loading');
+    document.getElementById('log')?.removeAttribute('aria-busy');
     renderHistory();
     scrollToBottom();
     await catchUpEvents().catch(() => {}); // tried again by itself (resync.js)
   } catch {
     if (view !== v || /** @type {Merged} */ (v.merged).src !== src) return;
-    document.getElementById('log')?.classList.remove('loading');
+    document.getElementById('log')?.removeAttribute('aria-busy');
     v.merged = mergedView(v.projectId, v.id, v.taskmasters, before);
     renderTicketHead();
     toast(`Couldn't load ${mode === 'everyone' ? 'Everyone' : 'Mine'}. Try again in a moment.`, { tone: 'warn' });

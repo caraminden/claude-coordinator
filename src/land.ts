@@ -218,11 +218,11 @@ export class Landings {
       await this.settling.get(ticketId); // a hand-off settled just now has its file renamed away first, as handOff waits
       const now = await this.look(ticketId);
       // Nor over a hand-off that ended but isn't reported yet: starting afresh would wipe its output (the land tool then reads that one).
-      if (now && (now.code === null || existsSync(join(this.dir(ticketId), HANDOFF)))) return now;
+      if (now && (now.code === null || (await this.unreported(ticketId)))) return now;
       await this.run(ticketId, cwd, env, args);
       return { output: '', code: null };
     } finally {
-      this.launching.delete(ticketId);
+      this.launched(ticketId);
     }
   }
 
@@ -238,7 +238,19 @@ export class Landings {
       if (!waited) this.waiting.delete(ticketId);
       throw err;
     }
+  }
+
+  /** The end of a start or hand-off, however it went: a message that came meanwhile is written down now. */
+  private launched(ticketId: number) {
+    this.launching.delete(ticketId);
     if (this.talkedNow.has(ticketId)) this.noteTalked(ticketId);
+  }
+
+  private unreported(ticketId: number): Promise<boolean> {
+    return access(join(this.dir(ticketId), HANDOFF)).then(
+      () => true,
+      () => false,
+    );
   }
 
   /**
@@ -255,11 +267,11 @@ export class Landings {
       const now = await this.look(ticketId);
       if (now && now.code === null) return false;
       // A re-queue (#2030) takes the ended, unreported hand-off's place: its folder, and note, replace the old one's.
-      if (!again && existsSync(join(this.dir(ticketId), HANDOFF))) return false;
+      if (!again && (await this.unreported(ticketId))) return false;
       await this.run(ticketId, cwd, env, args, { [HANDOFF]: JSON.stringify({ ...h, args }) });
       return true;
     } finally {
-      this.launching.delete(ticketId);
+      this.launched(ticketId);
     }
   }
 

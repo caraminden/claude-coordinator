@@ -115,8 +115,6 @@
  },
  "src/land.ts": {
   "landArgs": ["rare",3,"ship hand-off or land route checks test files exist"],
-  "Landings.start": ["rare",1,"POST land route starts land.sh"],
-  "Landings.handOff": ["rare",1,"ship hand-off (hand_off_land tool)"],
   "Landings.unscanned": ["rare",1,"only until the start's scan of the landing folders ends, a few seconds after a restart: one stat on that minion's folder"],
   "Landings.markStopped": ["rare",1,"person or Stop stops a minion's ship"],
   "Landings.landPid": ["rare",2,"stopping a minion's ship (Stop button)"]

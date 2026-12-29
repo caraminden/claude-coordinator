@@ -994,30 +994,48 @@ test("fast mode's tick starts a verify run with no blocking call (#2135)", async
   assert.equal(g('-C', started[0], 'rev-parse', 'HEAD'), sha, 'its worktree is on the commit it verifies');
 });
 
-test('starting and handing off a landing make no blocking call, and a message during the start is kept (#3102)', async () => {
+test('starting and handing off a landing make no blocking call, and a message during either is kept (#3102)', async () => {
   const data = join(root, 'handing-data');
   const cwd = join(root, 'handing-repo');
   mkdirSync(join(cwd, 'tools'), { recursive: true });
-  writeFileSync(join(cwd, 'tools', 'land.sh'), 'exit 1\n');
+  writeFileSync(join(cwd, 'tools', 'land.sh'), `until [ -e ${JSON.stringify(join(cwd, 'gate'))} ]; do sleep 0.05; done\nexit 1\n`);
   const landings = new Landings(data);
   await landings.scanned;
   const env = { PATH: process.env.PATH! };
-  let handing: Promise<boolean> | undefined;
-  let started: Promise<unknown> | undefined;
-  assert.deepEqual(
-    await syncCallsUnder(data, async () => {
-      started = landings.start(2, cwd, env);
-      await started;
-    }),
-    [],
-  );
-  handing = landings.handOff(1, cwd, env, [], { summary: 'x', risk: 'low', reason: 'test' });
-  await until('the hand-off is being set up', async () => landings.hasHandoff(1));
+  const h = { summary: 'x', risk: 'low' as const, reason: 'test' };
+  // The message lands while the folder is being built: as its hand-off note is written.
+  const real = fs.promises.writeFile;
+  fs.promises.writeFile = (async (...args: Parameters<typeof real>) => {
+    if (String(args[0]).endsWith('1.new/handoff.json')) landings.talked(1);
+    return real(...args);
+  }) as typeof real;
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(
+      await syncCallsUnder(data, async () => {
+        assert.equal(await landings.handOff(1, cwd, env, [], h), true);
+        await landings.start(2, cwd, env);
+      }),
+      [],
+    );
+  } finally {
+    fs.promises.writeFile = real;
+    syncBuiltinESMExports();
+  }
+  const kept = async (why: string) => {
+    const next = new Landings(data);
+    await next.scanned;
+    await until(why, () => next.wasTalked(1));
+  };
+  await kept('a message during the hand-off is on disk');
+  rmSync(join(data, 'run', 'landings', '1', 'talked'));
+  // A second start, refused while the first runs: a message meanwhile is written all the same.
+  const refused = landings.start(1, cwd, env);
   landings.talked(1);
-  assert.equal(await handing, true);
-  const again = new Landings(data);
-  await again.scanned;
-  assert.equal(await again.wasTalked(1), true, 'the message is on disk, for a server started after it');
+  await refused;
+  await kept('a message during a refused start is on disk');
+  writeFileSync(join(cwd, 'gate'), '');
+  await until('land.sh ends', async () => (await landings.look(1))?.code === 1 && (await landings.look(2))?.code === 1);
 });
 
 test('a daily prune during a start leaves the folder being built (#3102)', async () => {
@@ -1027,9 +1045,17 @@ test('a daily prune during a start leaves the folder being built (#3102)', async
   writeFileSync(join(cwd, 'tools', 'land.sh'), 'exit 1\n');
   const landings = new Landings(data);
   await landings.scanned;
-  const starts = Array.from({ length: 20 }, (_, i) => landings.start(i + 1, cwd, { PATH: process.env.PATH! }));
-  let done = false;
-  const all = Promise.all(starts).finally(() => (done = true));
-  while (!done) await landings.prune();
-  await all;
+  const real = fs.promises.writeFile;
+  fs.promises.writeFile = (async (...args: Parameters<typeof real>) => {
+    if (String(args[0]).endsWith('1.new/cmd')) await landings.prune();
+    return real(...args);
+  }) as typeof real;
+  syncBuiltinESMExports();
+  try {
+    await landings.start(1, cwd, { PATH: process.env.PATH! });
+  } finally {
+    fs.promises.writeFile = real;
+    syncBuiltinESMExports();
+  }
+  await until('land.sh ends', async () => (await landings.look(1))?.code === 1);
 });

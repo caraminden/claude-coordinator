@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -18,7 +19,19 @@ test("a job's start renames the last run's folder away and deletes it, and any a
   mkdirSync(join(root, '7.old-1'));
   writeFileSync(join(root, '7.old-1', 'left'), 'by a restart mid-delete');
   mkdirSync(join(root, '70'));
-  await new HostJobs(() => false).startLater({ dir, cwd: root, argv: ['true'], env: {}, unit: 'u', description: 'd', ticketId: 7 });
+  // Deleting is held open: the start resolves all the same, with the last run renamed away.
+  const real = fs.promises.rm;
+  const gate = Promise.withResolvers<void>();
+  fs.promises.rm = async (...args) => (await gate.promise, real(...args));
+  syncBuiltinESMExports();
+  try {
+    await new HostJobs(() => false).startLater({ dir, cwd: root, argv: ['true'], env: {}, unit: 'u', description: 'd', ticketId: 7 });
+    assert.equal(readdirSync(root).filter((n) => n.startsWith('7.old-')).length, 2, 'the last run is renamed away, not yet deleted');
+  } finally {
+    gate.resolve();
+    fs.promises.rm = real;
+    syncBuiltinESMExports();
+  }
   assert.ok(!readdirSync(dir).includes('last-run'), "the new folder starts empty of the last run's files");
   await until('the old folders are deleted in the background', () => readdirSync(root).sort().join() === '7,70');
   await until('the job ends', () => readdirSync(dir).includes('code'));

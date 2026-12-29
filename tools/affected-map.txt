@@ -20,6 +20,8 @@
 # test/land-verdicts.test.ts ends with a guard that fails when a new tools/land/ function reads CI's log unbenched; it is pinned so a
 # ship-script change meets it before CI does (effort retro #2294: #2244 was refused at CI on it, a whole queue and CI cycle).
 @pinned test/access-matrix.test.ts test/list-reads.test.ts test/boot-check.test.ts test/exit-with-parent.test.ts test/ci-leftovers.test.ts test/land-verdicts.test.ts test/pinned-mcp.test.ts test/turn-setup.test.ts test/launch-plan.test.ts test/chat-reopen-browser.test.ts
+# Tests that pin text or a route they import none of, missed by the narrow pick and first seen red on CI (#3056, ship lessons #3044).
+@pinned test/show-parts.test.ts test/hand-built-parts.test.ts test/tool-rules-moved.test.ts test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
 
 # The database: its schema, its secrets list, and the first-run commit budget.
 src/db.ts: test/db-setup.test.ts test/host-check.test.ts test/db-areas.test.ts
@@ -299,3 +301,11 @@ src/turn-launch.ts: test/turn-setup.test.ts test/launch-plan.test.ts
 src/approvals.ts: test/turn-setup.test.ts test/launch-plan.test.ts
 public/progress-ui.js: test/chat-reopen-browser.test.ts
 public/thread-head.js: test/chat-reopen-browser.test.ts
+# The tool descriptions and results whose wording tool-rules-moved pins.
+src/mcp*.ts: test/tool-rules-moved.test.ts
+# Posting a plan or question card: a new refusal here fails every test that posts one over HTTP (#3000).
+src/routes/tickets.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
+src/routes/proposals.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
+src/card-questions.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
+src/plan-cards.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts
+src/judge-gate.ts: test/plan-cards.test.ts test/dismiss-card.test.ts test/machine-notes-cards.test.ts test/question-images.test.ts test/release-key-cards.test.ts

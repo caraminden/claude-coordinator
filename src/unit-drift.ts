@@ -64,7 +64,7 @@ export async function checkUnits(deployDir: string, installDir = join(process.en
     if (there?.isFile()) state = (await readFile(target, 'utf8')) === want ? 'installed' : 'different';
     let fix: string | null = null;
     if (state !== 'installed' && system) {
-      fix = [`install -m 644 ${join(deployDir, name)} ${target}`, 'systemctl daemon-reload', ...(name.endsWith('.timer') ? [`systemctl enable --now ${name.slice(SYSTEM.length)}`] : [])].join('; ');
+      fix = [`sudo install -m 644 ${join(deployDir, name)} ${target}`, 'sudo systemctl daemon-reload', ...(name.endsWith('.timer') ? [`sudo systemctl enable --now ${name.slice(SYSTEM.length)}`] : [])].join(' && ');
     } else if (state !== 'installed') {
       const src = tilde(join(deployDir, name), home);
       const dst = tilde(installDir, home);

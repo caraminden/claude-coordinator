@@ -47,6 +47,10 @@ test("read_minion's page is read on a worker: the newest words, with cards, tool
     });
     assert.equal(skipped, 1);
     assert.deepEqual(
+      JSON.parse(await readOff(store.db, 'allEvents', { id })),
+      store.listEvents(id).map((e) => ({ ...e })),
+    );
+    assert.deepEqual(
       events.map((e) => JSON.parse(e.data).message.content[0].text),
       ['first', 'last'],
     );

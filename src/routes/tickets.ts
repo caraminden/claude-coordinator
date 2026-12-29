@@ -48,7 +48,7 @@ import { cleanPaths, defaultBranch, diffSize, LIMITS, overLimit, type BatchRow, 
 import { sendIdOf, sendOnce } from '../send-ids.ts';
 import { SIDE_MAX_CHARS } from '../side-ask.ts';
 import { chatCommands } from '../slash-commands.ts';
-import { afterAllWrites, buildNumber, HttpError, isRecord, json, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView } from '../http.ts';
+import { afterAllWrites, buildNumber, HttpError, isRecord, json, jsonText, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView } from '../http.ts';
 import { SECRET_ENV_PREFIX, secretValue } from '../secrets.ts';
 import { fileUploadsDir, messageFiles, resolveTicketFile, saveImages, ticketRoots } from './files.ts';
 import { deciding, postPlan } from '../plan-cards.ts';
@@ -675,7 +675,12 @@ export const ticketRoutes: Route[] = [
       const { store } = app;
       // ?after=: everything since (catch-up). Else a page of whole turns before ?before= (history.ts).
       const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
-      if (url.searchParams.has('after')) return json(res, 200, store.listEvents(id, num('after')));
+      if (url.searchParams.has('after')) {
+        const after = num('after');
+        if (after) return json(res, 200, store.listEvents(id, after));
+        await store.allWritten();
+        return jsonText(res, await readOff(store.db, 'allEvents', { id }));
+      }
       return json(res, 200, historyPage(store, id, { before: num('before'), limit: num('limit'), from: num('from') }));
     },
   },
@@ -1477,6 +1482,7 @@ export const ticketRoutes: Route[] = [
       const v = runner.view(target);
       // Its spend against its budget too (#1114), which list_tickets' lines leave out.
       const line = { ...Object.fromEntries(LINE_FIELDS.map((k) => [k, v[k]])), cost: v.cost, budget: v.budget, ...(target.cwd ? { worktree: target.cwd } : {}) };
+      await store.allWritten();
       return json(res, 200, { ticket: line, ...(await readOff(store.db, 'readableEvents', { id: target.id, last })) });
     },
   },

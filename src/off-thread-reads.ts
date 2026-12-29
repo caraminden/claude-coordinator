@@ -73,6 +73,11 @@ const reads = {
     }[];
   },
 
+  /** A whole chat as its answer's JSON text, for read_ticket: thousands of rows, so the text is made here too. */
+  allEvents(db: DatabaseSync, { id }: { id: number }): string {
+    return JSON.stringify(eventQueries.listEvents.call({ db } as Store, id));
+  },
+
   /** What a minion said and was told, for read_minion: the newest `last`, and how many came before them. */
   readableEvents(db: DatabaseSync, { id, last }: { id: number; last: number }): { events: { kind: string; data: string }[]; skipped: number } {
     const rows = eventQueries.listEvents.call({ db } as Store, id);

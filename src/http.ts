@@ -197,6 +197,11 @@ export function json(res: ServerResponse, status: number, body: unknown, headers
   send(res, status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }, JSON.stringify(body));
 }
 
+/** An answer whose JSON a worker already wrote (src/off-thread-reads.ts). */
+export function jsonText(res: ServerResponse, text: string) {
+  send(res, 200, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, text);
+}
+
 /**
  * JSON for work that may outlast a fetch's patience (undici: 5 minutes for the headers, and 5 between pieces of the body):
  * once it runs past `beatMs`, a 200 goes out with a space every beat, which JSON.parse skips, and the value follows.

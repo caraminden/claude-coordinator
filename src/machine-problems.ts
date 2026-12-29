@@ -95,8 +95,8 @@ export interface Env {
   rust(id: number): boolean;
 }
 
-/** Starting values; a failed set-up or test shows at once. */
-export const GRACE = { off: 10 * MIN, ci: 10 * MIN, windows: 15 * MIN, disk: 10 * MIN, worker: 30 * MIN, copies: 10 * MIN, msvc: 10 * MIN, image: 5 * MIN } as const;
+/** Starting values, for what often clears by itself (a reconnect, a drive near its line); anything else shows at once. */
+export const GRACE = { off: 10 * MIN, ci: 10 * MIN, windows: 15 * MIN, disk: 10 * MIN, msvc: 10 * MIN, image: 5 * MIN } as const;
 /** How long an open problem still shows while the program that would say is reconnecting, and keeps its start once gone. */
 export const HOLD_MS = 10 * MIN;
 export const REOPEN_MS = 30 * MIN;
@@ -136,8 +136,9 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
   const failure = turnsFailure(run);
   if (!w.here) {
     if (failure && run?.done) out.push(failedSetup(m, 'turns', run, failure, notice));
-    else if (!w.host && !running)
-      out.push({ ...base, via: 'agent', id: 'nosetup', kind: 'nosetup', what: `Your minions can’t run on ${pc} yet`, why: 'One line has to run on that computer first.', act: { kind: 'role', label: 'Show the line', role: 'turns' }, short: 'Needs set-up', fixed: 'It is set up.', clears: 'its set-up' });
+    // Its Set up runs: whichever entry it was pressed on stays, saying so.
+    else if (running) for (const id of ['setup:turns', 'nosetup']) out.push({ ...base, via: 'agent', id, kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: 'Setting up' });
+    else if (!w.host) out.push({ ...base, via: 'agent', id: 'nosetup', kind: 'nosetup', what: `Your minions can’t run on ${pc} yet`, why: 'One line has to run on that computer first.', act: { kind: 'role', label: 'Show the line', role: 'turns' }, short: 'Needs set-up', fixed: 'It is set up.', clears: 'its set-up' });
     else if (w.host && m.online)
       out.push({
         ...base,
@@ -233,7 +234,6 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
         ...base,
         id: 'full',
         kind: 'full',
-        grace: GRACE.worker,
         since: spells.worker?.since,
         exact: false,
         what: `No new minion starts on ${pc}`,
@@ -367,7 +367,8 @@ function sharedProblems({ row: m, notice, ci }: PcFacts, env: Env): Found[] {
       grace: GRACE.disk,
       what: `Some builds on ${pc} run slower`,
       why: `Saved build files take ${Math.round(disk.used_gb)} GB, over their ${disk.cap_gb}. The oldest go to make room, so those builds start from scratch.`,
-      act: to ? { kind: 'raise', label: `Raise to ${to} GB`, role: 'ci', to } : { kind: 'role', label: 'See what fills it', role: 'ci' },
+      act: to ? { kind: 'raise', label: `Raise to ${to} GB`, role: 'ci', to } : { kind: 'details', label: 'See what fills it' },
+      details: to ? null : `${Math.round(disk.used_gb)} GB of saved build files, over a limit of ${disk.cap_gb} GB.${disk.free != null ? ` The drive has ${Math.round(disk.free / 1e9)} GB free` : ' The drive is nearly full'}, so there is no room to raise it. Free some space there and a button to raise it shows here.`,
       short: 'Saved build files over their limit',
       fixed: to ? `Raised to ${to} GB.` : 'It has room.',
       clears: null,
@@ -465,7 +466,6 @@ export function problemsOf(f: PcFacts, env: Env): Found[] {
       via: 'agent',
       id: 'copies',
       kind: 'copies',
-      grace: GRACE.copies,
       what: `One of two copies on ${pc} is kept off`,
       why: 'Both connect as the same computer. Pick the one that stays.',
       act: { kind: 'copies', label: 'Pick one' },
@@ -522,12 +522,12 @@ export function refusals(all: PcFacts[], env: Env): Omit<Problem, 'since' | 'exa
       also: rest.map((x) => x.row.name),
       work: 'ci' as const,
       what: `${own} CI can’t run on ${list.length > 1 ? `your ${list.length} computers` : first!.row.name}`,
-      why: `${who ? `GitHub refused ${mine ? 'your' : `${who}’s`} login on its repo.` : dot(first!.why)} CI for every other scheme runs as usual. ${next}`,
+      why: `${who ? `GitHub refused ${mine ? 'your' : `${who}’s`} login on its repo.` : dot(first!.why)} CI for every other scheme runs as usual.${mine ? ` ${next}` : ''}`,
       last: Math.max(...list.map((x) => x.last)),
       act: null,
       waits: mine ? { who: 'you', text: 'Waits for you, on GitHub' } : who ? { who: 'other', text: `Waits for ${who}` } : { who: 'other', text: 'Waits for that repo’s owner' },
       counts: mine,
-      details: first!.raw,
+      details: mine ? first!.raw : [next, first!.raw].filter(Boolean).join('\n\n'),
       short: 'GitHub refuses one scheme',
       fixed: 'GitHub takes it now.',
       done: `${own} CI runs again.`,
@@ -545,6 +545,8 @@ interface Kept {
   exact: boolean;
   gone?: number;
   unknown?: number;
+  /** Nothing can say, and it left the list: what else tells of it (a sign-in's card) shows again. */
+  quiet?: boolean;
   shown: boolean;
   problem: Omit<Problem, 'since' | 'exact'>;
   via?: 'agent' | 'worker';
@@ -596,8 +598,10 @@ export function settle(was: KeptProblems, all: PcFacts[], env: Env, now: number)
       const mute = k.via === 'worker' ? !!worker?.on && (!worker.here || worker.image === null || worker.signed_in === null) : !m.online;
       if (!mute || m.removing) continue;
       // Nothing can say yet, as after a restart: it shows on for a while, then only its start is kept.
-      kept[id] = { ...k, unknown: k.unknown ?? now };
-      if (!over && now - kept[id]!.unknown! < HOLD_MS) show(k);
+      const unknown = k.unknown ?? now;
+      const quiet = over || now - unknown >= HOLD_MS;
+      kept[id] = { ...k, unknown, quiet };
+      if (!quiet) show(k);
     }
   }
   for (const { ...p } of refusals(all, env)) open(p.id, p, null, false, 0);
@@ -644,11 +648,12 @@ export class MachineProblems {
     return list;
   }
 
-  /** Whether any of these people's lists changed since it was last read. */
-  moved(uids: Iterable<number>): boolean {
+  /** Look at every owner's computers, page open or not, so a start is when it began; whether any list changed since it was last read. */
+  moved(): boolean {
     const views = this.d.views();
+    const owners = new Set(views.flatMap((m): AnyRow[] => [m, ...m.vms]).flatMap((m) => m.owner_id ?? []));
     return (
-      [...uids].filter((uid) => {
+      [...owners].filter((uid) => {
         const was = this.last.get(uid) ?? '[]';
         return JSON.stringify(this.of(uid, views)) !== was;
       }).length > 0

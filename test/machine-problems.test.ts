@@ -101,7 +101,8 @@ test('Dec 29: two expired sign-ins, a failed set-up and a refused scheme on five
   assert.match(setup.why, /^Set-up failed: Windows refused to save the task that keeps minions running there\. It gets none until a one-minute self-test passes/);
   assert.equal(setup.details, RAW);
   assert.deepEqual([scheme.exact, scheme.last, scheme.also], [false, NOW - HOUR, ['pc-2', 'pc-3', 'pc-4', 'pc-5']]);
-  assert.match(scheme.why, /GitHub refused Josh’s login on its repo\. CI for every other scheme runs as usual\. Josh needs to own/);
+  assert.equal(scheme.why, 'GitHub refused Josh’s login on its repo. CI for every other scheme runs as usual.');
+  assert.match(scheme.details!, /^Josh needs to own/, 'what Josh has to do is behind Details');
   assert.deepEqual([setup.still, setup.clears], ['Minions still wait there for', 'the self-test']);
   // Josh's own list has it as theirs to fix.
   assert.deepEqual(
@@ -192,7 +193,10 @@ test('after a restart of the server an entry stays while its computer reconnects
   const gone = pc({ row: { online: false, worker: worker({ here: false, seen: NOW }) }, notice: { here: false } });
   const back = look([gone], was.kept, NOW + MIN);
   assert.equal(back.list.length, 1);
-  assert.deepEqual(look([gone], back.kept, NOW + MIN + HOLD_MS).list, []);
+  const quiet = look([gone], back.kept, NOW + MIN + HOLD_MS);
+  assert.deepEqual(quiet.list, []);
+  assert.deepEqual([back.kept['m:1:signin']?.quiet, quiet.kept['m:1:signin']?.quiet], [false, true], 'its own card may tell of it again');
+  assert.equal(look([bad], quiet.kept, NOW + HOUR).kept['m:1:signin']?.quiet, undefined);
   assert.deepEqual(look([], was.kept).kept, {}, 'a removed computer’s go with it: ids are reused');
 });
 
@@ -202,6 +206,17 @@ test('while its fix runs the entry stays and says so', () => {
   assert.deepEqual(look([going]).list, [], 'a first Set up under way is no problem');
   const [p] = look([going], look([failed]).kept, NOW + MIN).list;
   assert.deepEqual([p?.busy, p?.kind], ['Setting up', 'pressed']);
+  // Minion turns' set-up, pressed again while its worker isn't there.
+  const turns = (o: Partial<Run>, host: string | null) => pc({ row: { roles: [role('turns', { run: run('turns', o) })], worker: worker({ here: false, host }) } });
+  for (const host of [null, 'PC']) {
+    const was = look([turns({}, host)]);
+    const [now, ...rest] = look([turns({ done: null, ok: null, why: null, failed_before: 'It broke' }, host)], was.kept, NOW + MIN).list;
+    assert.deepEqual([now?.id, now?.busy, rest], [was.list[0]?.id, 'Setting up', []]);
+  }
+});
+
+test('a full disk and two copies show at once: nothing runs there meanwhile', () => {
+  for (const row of [{ worker: worker({ full: true, disk_gb: 60 }) }, { copies: { picked: false } }]) assert.equal(look([pc({ row })]).list.length, 1);
 });
 
 test('one expired sign-in beside one that works stops nothing, and says which works', () => {

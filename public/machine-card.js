@@ -410,7 +410,7 @@ export function machineRow(m, p) {
   const st = health(m, p.live);
   const vm = m.vm_of != null;
   const opened = (vm ? openVm : openId) === m.id;
-  // Your own computer's problems are in To fix on top (#3106): its row counts and names them, and keeps no button but a pause's.
+  // Your own computer's problems are in To fix on top (#3106): its row counts and names them.
   const mine = isMine(m);
   const listed = mine ? problemsAt(m) : [];
   const fixes = toFix(listed);
@@ -420,7 +420,8 @@ export function machineRow(m, p) {
   const asked = !(!opened && listed.some((x) => x.act?.kind === 'signin')) && steps?.kind === 'signin' && steps.id === m.id && (!!steps.asked || !!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
   const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
   // Its card above says how it is, and has its Resume, or its setup, which comes before a line to run or picking what it does.
-  const own = !mine || st.act?.kind === 'resume' || st.act?.kind === 'resume-ci';
+  // One To fix doesn't hold (it hasn't lasted long enough, or nothing is lent) keeps its button here.
+  const own = !mine || !listed.length || st.act?.kind === 'resume' || st.act?.kind === 'resume-ci';
   const fix = !own
     ? null
     : st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup'))))
@@ -438,11 +439,13 @@ export function machineRow(m, p) {
     p.redraw();
   };
   const chev = h('span', { class: 'mrow-chev', onclick: fixes ? toggle : null }, icon('forward'));
+  // What it waits out by itself, too new for the list: a sign-in it can't read (#2338).
+  const unlisted = st.need && !st.act && !listed.some((x) => x.short.replace('’', "'").toLowerCase().includes(st.word.toLowerCase())) ? [st.word] : [];
   const head = h(
     'button',
     { type: 'button', class: 'mrow-head', id: `machine-row-${m.id}`, 'aria-expanded': String(opened), onclick: toggle },
     h('span', { class: 'mrow-icon' }, icon(iconOf(m))),
-    h('span', { class: 'mrow-text' }, h('b', { class: 'mrow-name' }, m.name), h('span', { class: 'muted mrow-say' }, p.carded ? 'What it does, its folders and its limits' : listed.length && !own ? listed.map((x) => x.short).join(' · ') : st.say)),
+    h('span', { class: 'mrow-text' }, h('b', { class: 'mrow-name' }, m.name), h('span', { class: 'muted mrow-say' }, p.carded ? 'What it does, its folders and its limits' : listed.length && !own ? [...listed.map((x) => x.short), ...unlisted].join(' · ') : st.say)),
     fixes ? null : toneChip(st.tone, st.word),
     fixes ? null : chev,
   );
@@ -451,7 +454,7 @@ export function machineRow(m, p) {
     { class: 'mrow', 'data-name': m.name, 'data-id': String(m.id), 'data-tone': fixes ? 'danger' : st.tone, 'data-need': fixes || (own && st.need) ? 'true' : null, 'data-open': opened ? 'true' : null },
     fixes ? h('div', { class: 'mrow-top' }, head, h('button', { type: 'button', class: 'mrow-tofix', title: 'Its fix is at the top of this page', onclick: showToFix }, h('span', { class: 'cui-chip state-chip', 'data-tone': 'danger' }, `${fixes} to fix ↑`)), chev) : head,
     fix,
-    mine && !asked ? null : stepsPart(below, opened, p.redraw),
+    !own && !asked ? null : stepsPart(below, opened, p.redraw),
     update,
     opened
       ? h(

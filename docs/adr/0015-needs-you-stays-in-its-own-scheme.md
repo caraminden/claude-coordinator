@@ -27,5 +27,6 @@ Josh's rule above keeps another scheme's items out. A computer belongs to a pers
 
 - `GET /api/machine-problems` returns the asker's own computers' problems alone, and the page draws them above that scheme's
   items in every scheme (`public/machine-problems.js`). Other schemes' cards, and other people's computers, stay out.
-- `/api/projects/:id/inbox` is unchanged in this: a scheme's items and its pill don't count computers. Home's pill does.
+- `/api/projects/:id/inbox` is unchanged in this: a scheme's items and its pill don't count computers. Home's pill does, for
+  computers alone: Josh had taken every count off it (2026-11-20, "and the orange badge, its all duplicate honestly").
 - It is the only exception; the next thing that wants to show in every scheme still waits for the Citadel-wide page.

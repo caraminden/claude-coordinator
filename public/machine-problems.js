@@ -1,14 +1,16 @@
 // What is wrong with your computers, one entry per cause, each with its fix in it (#3106; Cara, 2026-12-29: "B · It comes to
 // Needs you, with the fix in it"). One list from the server (src/machine-problems.ts), drawn by the same part in Needs you,
 // over a phone's chat, on Home and on the Machines page.
-/** @import { MachineRow } from './types.js' */
+/** @import { MachineRole, MachineRow } from './types.js' */
 /** @import { MachineProblem } from './types/list.js' */
 import { api, h, heldWhilePressed, pacificClock, pacificIso, pacificStamp, view } from './base.js';
 import { copiesPart } from './machine-agent-copies.js';
 import { picksPart } from './machine-card.js';
 import { allRows } from './machine-rows.js';
 import { signInFlow, signingIn, startSignIn } from './machine-signin.js';
-import { signInCommand } from './machine-worker-row.js';
+import { roleNote } from './machine-role-cards.js';
+import { diskBar, signInCommand } from './machine-worker-row.js';
+import { setupPart } from './role-setup-card.js';
 import { copyText, markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -55,6 +57,8 @@ export const toFix = (ps) => ps.filter((p) => p.counts).length;
 
 /** What is open now. */
 export const problems = () => list ?? [];
+/** Whether the server's list has come. */
+export const problemsKnown = () => list !== null;
 /** What is wrong with one computer or the VMs on it. @param {MachineRow} m */
 export const problemsAt = (m) => {
   const ids = new Set(allRows([m]).map((x) => x.id));
@@ -162,23 +166,52 @@ async function act(p) {
   const a = /** @type {NonNullable<MachineProblem['act']>} */ (p.act);
   const to = `api/machines/${p.machine}`;
   const post = (/** @type {string} */ path, /** @type {object | undefined} */ body = undefined) => api(`${to}/${path}`, { method: 'POST', body });
-  const roles = (/** @type {object} */ body) => api(`${to}/roles`, { method: 'PATCH', body });
   const name = p.name;
+  /** Change one of its settings, with an Undo to what it was. @param {'caps' | 'projects'} key @param {(r: MachineRole | undefined) => object} was @param {object} next @param {string} said */
+  const change = async (key, was, next, said) => {
+    const role = a.role ?? 'turns';
+    const send = (/** @type {object} */ v) => api(`${to}/roles`, { method: 'PATCH', body: { role, [key]: v } });
+    const before = was((await rowFor(p))?.roles?.find((r) => r.role === role));
+    await send(next);
+    pressed.add(p.id);
+    toast(said, {
+      undo: {
+        run: async () => {
+          await send(before);
+          await loadProblems();
+        },
+      },
+    });
+  };
   switch (a.kind) {
     case 'test':
       return press(p, 'Testing, about a minute', () => post('self-test'), `run ${name}'s self-test`);
     case 'setup':
       return press(p, 'Setting up', () => post(`roles/${a.role}/setup`, { kind: 'setup' }), `set it up on ${name}`);
     case 'raise':
-      return press(p, 'Raising it', () => roles({ role: a.role, caps: { disk_gb: a.to } }), `raise the limit on ${name}`);
+      return press(p, 'Raising it', () => change('caps', (r) => ({ disk_gb: r?.caps?.disk_gb ?? null }), { disk_gb: a.to }, `Its limit on ${name} is ${a.to} GB`), `raise the limit on ${name}`);
     case 'lend':
-      return press(p, 'Allowing them', () => roles({ role: 'turns', projects: (view?.projects ?? []).map((x) => x.id) }), `let your schemes' minions run on ${name}`);
+      return press(
+        p,
+        'Allowing them',
+        () =>
+          change(
+            'projects',
+            (r) => r?.projects ?? [],
+            (view?.projects ?? []).map((x) => x.id),
+            `All your schemes' minions may run on ${name}`,
+          ),
+        `let your schemes' minions run on ${name}`,
+      );
     case 'msvc':
       return press(p, 'Asking it to install them', () => post('msvc-install'), `install the C++ Build Tools on ${name}`);
     case 'details':
       return flip(p.id);
     case 'role':
-      return toRow(p);
+      if (a.role === 'tools') return toRow(p);
+      pressed.add(p.id);
+      if (!rowOf(p)) await rowFor(p).catch(() => undefined);
+      return flip(`${p.id} act`);
     case 'fix': {
       const fix = /** @type {MachineRow & { fix?: string | null } | undefined} */ (await rowFor(p).catch(() => undefined))?.fix;
       if (fix === 'check') return press(p, 'Checking', () => post('check'), `check ${name}`);
@@ -240,6 +273,10 @@ function openedPart(p, place) {
     case 'github':
     case 'signin':
       return h('div', { class: 'mprob-more' }, h('p', {}, `Paste this in ${terminalOf(m)} on ${p.name}. This entry goes once it is signed in.`), block(m.worker?.wsl ? 'powershell' : 'bash', signInCommand(m, p.act.kind === 'github' ? 'signin-github' : undefined)));
+    case 'role': {
+      const r = m.roles?.find((x) => x.role === p.act?.role);
+      return r ? h('div', { class: 'mprob-more' }, p.kind === 'full' ? diskBar(m) : [h('p', {}, roleNote(m, r)), setupPart(m, r, drawProblems)]) : null;
+    }
     case 'copies':
       return h('div', { class: 'mprob-more' }, copiesPart(m, drawProblems, true));
     case 'picks':
@@ -275,7 +312,7 @@ function entry(p, place) {
   const busy = sending.get(p.id) ?? p.busy;
   const more = openedPart(p, place);
   const detail = opened.has(p.id);
-  const opens = p.act && ['details', 'copies', 'picks', 'connect'].includes(p.act.kind);
+  const opens = p.act && ['details', 'copies', 'picks', 'connect', 'role'].includes(p.act.kind);
   const go = busy ? working(`${busy}…`) : signingIn(s) ? null : p.act ? h('button', { type: 'button', class: 'mprob-act', 'aria-expanded': opens ? String(p.act.kind === 'details' ? detail : !!more) : null, onclick: () => void act(p) }, p.act.label) : h('span', { class: 'mprob-waits' }, p.waits?.text ?? '');
   const raw = p.details || p.command;
   return h(

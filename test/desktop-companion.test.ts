@@ -122,6 +122,10 @@ test('an expired Claude login turns this PC amber and offers the sign-in, in the
   assert.equal(standing(m([{ n: 1, there: 'in' }]), null, pc).signin, undefined);
   const paused = standing(m([{ n: 1, there: 'expired' }], { paused: ['ci'] }), null, pc);
   assert.deepEqual([paused.tone, paused.word, paused.signin], ['needs', 'Partly paused until resumed', true]);
+  // Just fixed by Fix it, a login that is still expired is amber at once, not "Connected again".
+  const fixed = { ...pc, steadyFor: 1, fix: { name: 'box', state: 'done', at: Date.now() } } as Parameters<typeof standing>[2];
+  const still = standing(m([{ n: 1, there: 'expired' }]), null, fixed);
+  assert.deepEqual([still.tone, still.signin], ['needs', true]);
   // A VM on it that needs a sign-in is the VM's row's to say, not this PC's.
   const vm = m([], { id: 2, name: 'vm', vm_of: 1, worker: { on: true, here: true, signs: true, image: { state: 'ready', text: '' }, accounts: [{ n: 1, there: 'out' }] } as Row['worker'] });
   assert.equal(standing(m([{ n: 1, there: 'in' }], { vms: [vm] }), null, pc).signin, undefined);

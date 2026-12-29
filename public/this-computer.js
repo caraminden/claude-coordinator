@@ -55,7 +55,7 @@ export function standing(m, live, pc) {
   const line = works ? 'Your other login still works here' : 'Your minions can’t start here';
   if (plain.tone === 'paused') return { ...out, tone: 'needs', line: expired ? 'A Claude login here ran out' : line };
   // Something else is wrong too: its words and its button stay (Fix it's always).
-  if (plain.mend || (!none && plain.row)) return out;
+  if ((plain.mend && plain.mend !== 'again') || (!none && plain.row)) return out;
   const why = expired ? (works ? 'A Claude login on this PC ran out. Sign in to use that account here again.' : 'The Claude login on this PC ran out. Sign in to start minions here again.') : x.why;
   return { ...out, tone: 'needs', word: 'Needs a Claude sign-in', line, why, row: !w.signs };
 }

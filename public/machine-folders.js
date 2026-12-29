@@ -1,10 +1,11 @@
 // "Folders minions may use" on a computer's open row (#2939): one list and one Add for both kinds. A folder for the minions
 // in your schemes is added from here through its agent (#2373); one only your marked minions reach (/host/<name>, Build 7 T8)
 // is listed on that PC itself, so its Add and Remove end in a line to run there.
-import { api, h, view } from './base.js';
+import { api, h } from './base.js';
 import { moreHelp, toneChip } from './look.js';
 import { isMine } from './machine-card.js';
 import { managesRoles } from './machine-role-cards.js';
+import { rowNow } from './machine-rows.js';
 import { folderName, markedFolderCommand, markedFolderRemove } from './machine-worker-row.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -43,12 +44,9 @@ function hintsFor(m, { redraw }) {
   return /** @type {FolderHints} */ (folderHints.get(m.id));
 }
 
-/** The row as the page holds it now: an answer may have replaced `m`. @param {Row} m @returns {Row} */
-const current = (m) => /** @type {Row[]} */ (view?.machines ?? []).find((x) => x.id === m.id) ?? m;
-
 /** Lets the minions in its schemes use a folder, or stops them. @param {Row} m @param {string} name @param {boolean} on @param {Hooks} hooks */
 function lendFolder(m, name, on, { patch }) {
-  const lend = current(m).lend ?? { server: null, workspaces: [] };
+  const lend = rowNow(m).lend ?? { server: null, workspaces: [] };
   const rest = lend.workspaces.filter((n) => n !== name);
   patch(m, { lend: { ...lend, workspaces: on ? [...rest, name] : rest } }, `${on ? 'let minions use' : 'keep minions out of'} ${name} on ${m.name}`);
 }

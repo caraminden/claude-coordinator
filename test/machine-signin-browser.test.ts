@@ -204,7 +204,7 @@ test("on a VM's row, inside its host: the click shows over an update, and a refu
   await held(1, '0');
   const got = await page.eval<unknown[]>(`(async () => {
     const mod = (name) => import(performance.getEntriesByType('resource').find((r) => r.name.includes('/' + name)).name);
-    const [{ onMachinesUpdate }, { startSignIn }, { rowNow }] = [await mod('settings-machines.js'), await mod('machine-signin.js'), await mod('machine-rows.js')];
+    const [{ onMachinesUpdate }, { startSignIn }, { rowNow, withRow }] = [await mod('settings-machines.js'), await mod('machine-signin.js'), await mod('machine-rows.js')];
     const [m] = await (await fetch('/api/machines')).json();
     const update = () => {
       const vm = { ...structuredClone(m), id: 901, name: 'pc-vm', vm_of: 900 };
@@ -216,7 +216,7 @@ test("on a VM's row, inside its host: the click shows over an update, and a refu
       const first = update();
       const going = startSignIn(first, 1, () => {}).catch(() => {});
       const second = update();
-      const seen = [first.worker.signin?.step, second.worker.signin?.step, rowNow(first) === second];
+      const seen = [first.worker.signin?.step, second.worker.signin?.step, rowNow(first) === second, withRow([{ id: 900, vms: [second, { id: 902 }] }], { id: 901, name: 'answered' })[0].vms.map((v) => v.name ?? v.id)];
       while (!window.answer) await new Promise(requestAnimationFrame);
       window.answer(false);
       await going;
@@ -225,7 +225,7 @@ test("on a VM's row, inside its host: the click shows over an update, and a refu
       onMachinesUpdate([m]);
     }
   })()`);
-  assert.deepEqual(got, ['starting', 'starting', true, null]);
+  assert.deepEqual(got, ['starting', 'starting', true, ['answered', 902], null]);
 });
 
 test('the pasted command stays, folded', { skip }, async () => {

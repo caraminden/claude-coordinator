@@ -13,7 +13,7 @@ import { removing, renderRemovals, sendRemoval } from './machine-remove.js';
 import { orderLine, pauseButton } from './machine-role-cards.js';
 import { forgetWorkerLink, hostPrograms, workerSetup } from './machine-worker-row.js';
 import { keepSignIns } from './machine-signin.js';
-import { rowNow } from './machine-rows.js';
+import { allRows, rowNow, withRow } from './machine-rows.js';
 import { forgetRunnerInstall } from './role-setup-card.js';
 import { isMember } from './releases.js';
 import { attentionStrip, emptyCard, moreHelp, toneChip } from './look.js';
@@ -109,7 +109,7 @@ export function machinesPage(main = {}) {
     // A link to one machine (#1638) opens its row.
     const signin = /** @type {{ signin?: number }} */ (main).signin; // the account a notification named, 0 for none
     const wantsSignIn = signin !== undefined;
-    const focus = main.machine && view.machines?.flatMap((m) => [m, ...(m.vms ?? [])]).find((m) => m.name === main.machine);
+    const focus = main.machine && allRows(view.machines ?? []).find((m) => m.name === main.machine);
     if (focus && !wantsSignIn) openMachine(focus);
     renderMachineSetup();
     renderMachineList();
@@ -496,13 +496,11 @@ function machineConfigHelp(open, foldersHere = false, tasksHere = false) {
 /** The row as the list now holds it, with a change made to it there; the list redraws. */
 /** @param {Row} m @param {(row: Row) => void} change */
 function updateRow(m, change) {
-  const rows = /** @type {Row[]} */ (view?.machines ?? []);
-  const now = rows.find((x) => x.id === m.id) ?? m;
-  change(now);
+  change(rowNow(m));
   renderMachineList();
 }
 /** @param {Row | undefined} row */
-const putRow = (row) => row && view?.machines && onMachinesUpdate(/** @type {Row[]} */ (view.machines).map((x) => (x.id === row.id ? { meter: x.meter, ...row } : x)));
+const putRow = (row) => row && view?.machines && onMachinesUpdate(withRow(/** @type {Row[]} */ (view.machines), row));
 
 /** A folder as its agent reports it: its path, what else is readable and its tasks. */
 function workspaceDetail(w) {

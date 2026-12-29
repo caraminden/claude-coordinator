@@ -3,6 +3,7 @@
 // owner also gets the admin PowerShell that takes its test box (its VM, disk, SYSTEM task and kit) off it (Plot 12).
 /** @import { MachineRemoveReply, MachineRow } from './types.js' */
 import { account, api, h, openView } from './base.js';
+import { allRows } from './machine-rows.js';
 import { markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
 
@@ -93,7 +94,7 @@ export function renderRemovals(el, redraw) {
   if (!el) return;
   // One draining that this page never clicked (its owner's reload or other tab): its command is kept from here on too.
   // A VM (Build 10 H4) is inside its computer's row, so it is still there while it is.
-  const machines = /** @type {MachineRow[]} */ (openView().machines).flatMap((m) => [m, ...(m.vms ?? [])]);
+  const machines = allRows(/** @type {MachineRow[]} */ (openView().machines));
   for (const m of machines) if (m.removing && m.owner_id === account?.id) removals.set(key(m), { name: m.name, command: uninstallFor(m, { removing: true, uninstall: /** @type {MachineRemoveReply['uninstall']} */ (m.removing) }), testbox: removals.get(key(m))?.testbox ?? null });
   // A test box's command waits until its PC's row is gone: while it drains, its box may still be running a job.
   const shown = /** @type {[string, Removal, boolean][]} */ ([...removals].map(([id, r]) => [id, r, machines.some((m) => key(m) === id)])).filter(([, r, there]) => r.command || (r.testbox && !there));

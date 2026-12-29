@@ -387,6 +387,14 @@ test('Tools with nothing ticked gets no daily check, and unticking everything cl
     await w.notices.sweep();
     assert.deepEqual(w.tests.splice(0), [{ role: 'tools', by: CHECK_BY }], JSON.stringify(ticks));
   }
+  // A Set up its owner pressed with nothing ticked says nothing of what is ticked since; one that failed for another reason is theirs to press.
+  const pressed = { kind: 'setup' as const, ok: false, why: 'Tick an MCP server or a folder on Tools and folders, then test again.' };
+  tools({ server: 'godot', workspaces: [] }, pressed);
+  await w.notices.sweep();
+  assert.deepEqual(w.tests.splice(0), [{ role: 'tools', by: CHECK_BY }]);
+  tools({ server: 'godot', workspaces: [] }, { ...pressed, why: 'A server failed to list its tools: its line says why.' });
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, []);
   // Its server fails the check for long enough to tell the owner, who then unticks it.
   const failed = { by: CHECK_BY, ok: false, why: 'A server failed to list its tools: its line says why.' };
   tools({ server: 'godot', workspaces: [] }, failed);

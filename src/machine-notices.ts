@@ -20,7 +20,7 @@ import type { Machine, Store } from './db.ts';
 import { ROLE_NAMES, type Role, type RoleRow } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
-import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun, turnsFailure } from './role-setup.ts';
+import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun, turnsFailure, untested } from './role-setup.ts';
 import { boxKey, type BoxSetting, boxStatus } from './test-box.ts';
 import type { WorkerJoin } from './worker-join.ts';
 
@@ -395,9 +395,9 @@ export class MachineNotices {
       if (!r.on || !isSetupRole(r.role) || nothingTicked(r)) continue;
       const run = storedRun(this.d.store, m.id, r.role);
       // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat. Unless
-      // it's Minion turns' and its worker is here: only the self-test is left, which installs nothing.
+      // it's Minion turns' and its worker is here: only the self-test is left, which installs nothing. Or it failed for want of a tick, and has one now.
       // Nor one that lacks its build images: a Test can't pull them.
-      if (!run || run.done === null || needsImages(run) || !(run.ok || run.by === CHECK_BY || run.interrupted || (r.role === 'turns' && this.d.workerHere?.(m.id)))) continue;
+      if (!run || run.done === null || needsImages(run) || !(run.ok || run.by === CHECK_BY || run.interrupted || untested(run) || (r.role === 'turns' && this.d.workerHere?.(m.id)))) continue;
       // A CI check that passed with a scheme refused keeps that scheme's jobs off (setupFailed), so it is asked again as soon.
       const every = run.ok && !run.steps?.some((s) => s.state === 'fail') ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
       if (now - run.done < every || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;

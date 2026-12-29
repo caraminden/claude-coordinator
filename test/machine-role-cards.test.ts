@@ -333,16 +333,36 @@ test("CI's row says plainly when its Windows runner agent found no MSVC, and wha
   }
 });
 
+test("a part's chip and note: a Set up a restart cut short didn't fail, one needing an administrator says so, and a CI agent that is gone is said", async () => {
+  const { roleNote, standing } = await import('../public/machine-role-cards.js');
+  const m = (more: object = {}) => ({ id: 1, online: true, blocks: [], ...more }) as never;
+  const role = (key: string, setup: object, more: object = {}) => ({ role: key, on: true, name: key, caps: {}, projects: [1], setup, ...more }) as never;
+  const cut = role('gpu', { run: { done: 1, ok: false, interrupted: true } });
+  assert.deepEqual(standing(m(), cut), { text: 'not needed yet', tone: 'neutral' });
+  assert.doesNotMatch(roleNote(m(), cut) ?? '', /failed/);
+  assert.match(roleNote(m(), role('gpu', { run: { done: 1, ok: false, admin: { needs: ['wsl'], pm: null, script: true } } })) ?? '', /administrator command/);
+  const ci = role('ci', { runner_agent: true });
+  assert.deepEqual(standing(m(), ci), { text: 'runner agent not connected', tone: 'warn' });
+  assert.match(roleNote(m(), ci) ?? '', /No CI job starts here/);
+  assert.equal(standing(m({ runner_agents: [{ os: 'windows' }] }), ci).tone, 'ok');
+  const bare = role('tools', { run: { done: 1, ok: false } });
+  assert.deepEqual(standing(m({ lend: { server: null, workspaces: [] } }), bare), { text: 'nothing lent yet', tone: 'neutral' });
+  assert.equal(roleNote(m({ lend: { server: null, workspaces: [] } }), bare), 'Tick a server or folder to lend.');
+});
+
 test('demand: a queued GPU job or build asks for its role; it blocks only while that role is on and not ready', async () => {
   const { MachineRelay } = await import('../src/machines.ts');
   const jobs = [{ go: 'now' }, { go: 'builds' }];
   const roles = [
-    { role: 'gpu', on: true, setup: null },
+    { role: 'gpu', on: true, setup: null as { run: { ok: boolean } } | null },
     { role: 'builds', on: true, setup: { run: { ok: true } } },
   ];
   const fake = (gpu: boolean) => ({ store: { machineJobs: () => jobs, machineRoles: () => roles }, gpuFound: () => gpu });
   assert.deepEqual(MachineRelay.prototype.demand.call(fake(false) as never, { id: 1 } as never), { asked: ['gpu', 'builds'], blocks: ['gpu'] });
   assert.deepEqual(MachineRelay.prototype.demand.call(fake(true) as never, { id: 1 } as never), { asked: ['gpu', 'builds'], blocks: [] });
+  // Its job is refused after a failed Set up (machine-jobs.ts waits), so it does block, GPU found or not.
+  roles[0]!.setup = { run: { ok: false } };
+  assert.deepEqual(MachineRelay.prototype.demand.call(fake(true) as never, { id: 1 } as never).blocks, ['gpu']);
 });
 
 test("'Until 8 AM' is the next 8 AM: today's in the small hours, tomorrow's after it", () => {

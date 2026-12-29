@@ -151,7 +151,7 @@ export function setupPart(m, r, redraw, { admin = true } = {}) {
     h(
       'button',
       { type: 'button', class: primary ? 'small' : 'secondary small', disabled: !!why, title: why ?? (kind === 'setup' ? ABOUT[r.role] : 'Runs its self-test again; installs nothing'), onclick: () => press(m, r, kind, redraw) },
-      going && run.kind === kind ? (kind === 'setup' ? 'Setting up…' : 'Testing…') : kind === 'setup' ? (run?.ok ? 'Set up again' : 'Set up') : 'Test',
+      going && run.kind === kind ? (kind === 'setup' ? 'Setting up…' : 'Testing…') : kind === 'setup' ? (run?.done ? 'Set up again' : 'Set up') : 'Test',
     );
   const showSteps = run && (!run.done || !run.ok);
   return h(

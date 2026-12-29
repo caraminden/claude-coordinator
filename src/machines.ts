@@ -31,7 +31,7 @@ import { FolderEdits, foldersHere, stillTicked, tasksHere } from './machine-fold
 import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
 import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, pausedUntil, setPaused } from './machine-pause.ts';
-import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role } from './machine-roles.ts';
+import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role, setupFailed } from './machine-roles.ts';
 import { BoxJobs, type BoxNews, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall, unendedJob, waitingJob } from './box-jobs.ts';
 import { POOLED_WINDOWS, WindowsPool, WS_SUFFIX } from './machine-pick.ts';
 import { noFolder } from './folder-asks.ts';
@@ -685,7 +685,7 @@ export class MachineRelay {
     const blocks = asked.filter((role) => {
       const r = roles.find((x) => x.role === role);
       if (!r?.on) return false;
-      return role === 'gpu' ? !this.gpuFound(machine) : (r.setup?.run as { ok?: boolean } | undefined)?.ok !== true;
+      return role === 'gpu' ? !this.gpuFound(machine) || setupFailed(r, 0, () => new Map()) : (r.setup?.run as { ok?: boolean } | undefined)?.ok !== true;
     });
     return { asked, blocks };
   }

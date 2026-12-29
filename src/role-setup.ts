@@ -156,6 +156,9 @@ export const shippedImages = (text?: string) => {
 export const CHECK_BY = 'the daily check';
 /** Why a ship that changed the build images stopped a PC. Saved runs are known by it (imagesChanged): reworded, keep matching this one too. */
 const IMAGES_CHANGED = "Citadel's build images changed since this Set up: press Set up again to pull the new ones.";
+const NOTHING_TICKED = 'Tick an MCP server or a folder on Tools and folders, then test again.';
+/** Whether Tools' last run failed for want of a tick only: once something is ticked, it says nothing about it. */
+export const untested = (run: Run | null) => run?.role === 'tools' && run.ok === false && run.why === NOTHING_TICKED;
 /** Whether a ship's new build images stopped this Builds run's PC. Only a Set up pulls them, so a Test can't fix it. */
 export const imagesChanged = (run: Run | null) => run?.role === 'builds' && run.ok === false && run.why === IMAGES_CHANGED;
 /** Whether a Builds Test found an image missing (public/role-setup-agent.mjs's words): the same fix, Set up. */
@@ -381,7 +384,7 @@ export class RoleSetups {
     if (this.active.get(a.machineId) !== a) return;
     if (!results.length) {
       this.step(a, at, { text: 'Nothing is ticked to check', state: 'fail' });
-      return this.finish(a, false, 'Tick an MCP server or a folder on Tools and folders, then test again.');
+      return this.finish(a, false, NOTHING_TICKED);
     }
     results.forEach((r, i) => this.step(a, at + i, { text: `${r.server === 'ws' ? 'Workspace tools' : 'MCP server'}: ${r.ok ? `${r.tools.length} tool${r.tools.length === 1 ? '' : 's'}${r.tools.length ? `: ${clean(r.tools.join(', '), 240)}` : ''}` : (r.error ?? 'failed')}`, state: r.ok ? 'ok' : 'fail' }));
     const ok = results.every((r) => r.ok);

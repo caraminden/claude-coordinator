@@ -264,6 +264,26 @@ test('a login Anthropic refuses to renew is found dead with no turn, looked at o
   await gone(pod);
 });
 
+test('a self-test has the logins looked at now, not at their next six hours: its checks pass with every one ended', async () => {
+  const { pod, agent } = computer();
+  pod.put('.claude/.credentials.json', '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r"}}');
+  agent.image = { state: 'ready', text: '' };
+  const facts = async () => {
+    agent.at.signIn = 0;
+    await agent.keepFacts();
+    await agent.looking;
+  };
+  await facts();
+  await facts();
+  assert.equal(pod.looks.length, 1);
+  pod.refuses = true;
+  await agent.selfTest('t');
+  await facts();
+  await facts();
+  assert.equal(pod.looks.length, 2);
+  assert.equal(agent.worker.facts().accounts?.[0]?.dead, true);
+});
+
 test('a sign-in waits for a look at the old login to end, which could blank the new one', async () => {
   const { pod, agent } = computer();
   let done = () => {};

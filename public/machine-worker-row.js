@@ -217,6 +217,15 @@ const blank = Object.entries(WORKER_CHECKS).map(([key, name]) => ({ key, name, s
 /** Start its self-test, shown running at once. @param {MachineRow} m @param {Redraw} redraw */
 export const runSelfTest = (m, redraw) => change(m, { test: { id: '', at: Date.now(), done: null, ok: false, why: null, lines: blank } }, () => api(`api/machines/${m.id}/self-test`, { method: 'POST' }), `run ${m.name}'s self-test`, redraw);
 
+/** The self-test's chip. Its checks pass with nobody signed in, and no turn starts then, so it doesn't read all good. @param {MachineRow} m @param {number} passed @param {number} all @returns {['ok' | 'warn' | 'danger' | 'info' | 'neutral', string]} */
+export function testWord(m, passed, all) {
+  const test = m.worker?.test;
+  if (!test) return ['neutral', 'Not run yet'];
+  if (!test.done) return ['info', `${passed} of ${all}`];
+  if (!test.ok) return ['danger', `${all - passed} of ${all} failed`];
+  return workerState(m).word === 'Needs a Claude sign-in' ? ['warn', 'Passed · needs sign-in'] : ['ok', 'All passed'];
+}
+
 /** @param {MachineRow} m @param {Redraw} redraw */
 function selfTest(m, redraw) {
   const w = /** @type {MachineWorker} */ (m.worker);
@@ -234,7 +243,7 @@ function selfTest(m, redraw) {
       'div',
       { class: 'worker-part-head' },
       h('h4', {}, 'Self-test'),
-      test ? toneChip(running ? 'info' : test.ok ? 'ok' : 'danger', running ? `${passed} of ${lines.length}` : test.ok ? 'All passed' : `${lines.length - passed} of ${lines.length} failed`) : toneChip('neutral', 'Not run yet'),
+      toneChip(...testWord(m, passed, lines.length)),
       mine(m) && h('button', { type: 'button', class: test ? 'secondary small' : 'small', disabled: !!why, title: why ?? 'Takes about a minute; running turns go on', onclick: run }, running ? 'Running…' : test ? 'Test again' : 'Run the self-test'),
     ),
     test?.why ? h('p', { class: 'cui-notice', 'data-tone': 'danger' }, test.why) : null,

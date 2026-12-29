@@ -9,7 +9,7 @@ import { removing } from './machine-remove.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
 import { schemeHue, toneChip } from './look.js';
 import { rowNow } from './machine-rows.js';
-import { lastRun, schemeTroubles } from './role-setup.js';
+import { adminCommand, lastRun, schemeTroubles } from './role-setup.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
@@ -56,10 +56,14 @@ const hasGpu = (m) => !!m.jobs?.gpu || (m.workspaces ?? []).some((w) => w.tasks?
 /** A run-gpu task (a test box's): its Set up goes through gpu.ps1 (#2580), so pressing Set up again is the fix. @param {MachineRow} m */
 const gpuBox = (m) => (m.workspaces ?? []).some((w) => w.tasks?.some((t) => t.name === 'run-gpu'));
 /** Its last Set up failed, as the server's gate reads it (machine-roles.ts setupFailed): a run a restart cut short doesn't count. @param {MachineRole} r */
-const failedRun = (r) => {
+export const failedRun = (r) => {
   const run = lastRun(r);
-  return !!run && run.ok === false && !run.interrupted;
+  return !!run?.done && !run.ok && !run.interrupted;
 };
+/** Tools that lend nothing, for want of a tick or a scheme: a test of them can only fail, so a failed one says nothing. An agent from before ticks (no `lend`) picks its own. @param {MachineRow} m @param {MachineRole} r */
+export const lendsNothing = (m, r) => r.role === 'tools' && (!r.projects.length || (!!m.lend && !m.lend.server && !m.lend.workspaces?.length));
+/** CI is on and was set up, and its runner agent, a program of its own, isn't connected while the PC is (machines.ts ciDown). @param {MachineRow} m @param {MachineRole} r */
+export const ciGone = (m, r) => r.role === 'ci' && r.on && m.online && !m.runners && !m.runner_agents?.length && !!(/** @type {{ runner_agent?: boolean } | null | undefined} */ (r.setup)?.runner_agent);
 
 /** The one limit being changed, and what is typed there, over redraws. @type {{ id: string, typed: string | null } | null} */
 let editing = null;
@@ -117,8 +121,8 @@ export function cannot(m, r) {
 export const blocking = (m, r) => !!rowNow(m).blocks?.includes(/** @type {MachineRoleKey} */ (r.role));
 /** A role switched on that nothing has asked for, or whose setup failed with nothing queued: grey, or amber saying it blocks nothing. @param {MachineRow} m @param {MachineRole} r */
 const unset = (m, r) => {
-  const run = lastRun(r);
-  if (run?.done && !run.ok) return blocking(m, r) ? { text: 'set up failed', tone: 'danger' } : { text: 'set up failed · blocks nothing', tone: 'warn' };
+  if (ciGone(m, r)) return { text: 'runner agent not connected', tone: 'warn' };
+  if (failedRun(r)) return blocking(m, r) ? { text: 'set up failed', tone: 'danger' } : { text: 'set up failed · blocks nothing', tone: 'warn' };
   return blocking(m, r) ? { text: 'not set up yet', tone: 'danger' } : { text: 'not needed yet', tone: 'neutral' };
 };
 
@@ -218,7 +222,7 @@ export function standing(m, r) {
   }
   if (/** @type {MachineRoleKey} */ (r.role) !== 'turns' && !m.online && r.role !== 'ci') return { text: 'offline', tone: 'neutral' };
   // The server's gate refuses a role's work after a failed Set up, whichever role (machine-roles.ts setupFailed), so none reads ready over one (#2596). CI's gate is per scheme: left to its own section.
-  if (['tools', 'screen'].includes(r.role) && failedRun(r)) return unset(m, r);
+  if (['tools', 'screen'].includes(r.role) && failedRun(r) && !lendsNothing(m, r)) return unset(m, r);
   if (r.role === 'tools') {
     const lend = m.lend;
     const parts = [lend?.server, lend?.workspaces?.length ? `${lend.workspaces.length} folder${lend.workspaces.length === 1 ? '' : 's'}` : ''].filter(Boolean);
@@ -249,7 +253,11 @@ export function roleNote(m, r) {
   if (refusedSchemes(m, r).length) return null; // refusedPart says it
   const run = lastRun(r);
   const n = r.projects.length;
-  if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' && !gpuBox(m) ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';
+  if (ciGone(m, r)) return 'No CI job starts here until its runner agent is back. Restart that computer; if it stays away, press Set up again below.';
+  if (failedRun(r) && !blocking(m, r) && !lendsNothing(m, r)) {
+    const fix = adminCommand(run?.admin) ? 'run the administrator command below, then press Set up again' : r.role === 'gpu' && !gpuBox(m) ? 'run the Linux connect command in WSL' : 'press Set up again';
+    return `Setup failed; nothing is waiting for it. Fix: ${fix}.`;
+  }
   if (r.role === 'tools' && !blocking(m, r) && !(m.lend?.server || m.lend?.workspaces?.length)) return 'Tick a server or folder to lend.';
   if (!run?.done && !blocking(m, r) && r.role !== 'tools') return `On for ${n} scheme${n === 1 ? '' : 's'}. Nothing has asked yet; set it up when you want it.`;
   return null;

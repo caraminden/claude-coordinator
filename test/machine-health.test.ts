@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import type { MachineRow } from '../public/types.d.ts';
 import { health } from '../public/machine-health.js';
 import { capMax, raiseTo } from '../public/machine-role-cards.js';
-import { signInCommand } from '../public/machine-worker-row.js';
+import { signInCommand, testWord } from '../public/machine-worker-row.js';
+import { imagesChanged, imagesMissing } from '../src/role-setup.ts';
 
 // The one word a computer's closed row says, and the fix it carries (#2939).
 const role = (key: string, more: object = {}) => ({ role: key, name: key, on: true, projects: [1], caps: {}, runs: [], ...more });
@@ -125,4 +126,38 @@ test('a failed Minion turns Set up on a computer whose worker is there says why 
   assert.equal(health(both, null).act?.kind, 'test', 'before another role that failed too');
   assert.equal(word(at({ kind: 'test', done: null, ok: null })), 'Testing');
   assert.equal(word(at({ kind: 'test', ok: true })), 'Ready');
+});
+
+test('a failed Tools set-up counts only while Tools lends something; a real failure still shows', () => {
+  const run = { id: 'a', kind: 'setup', at: 1, done: 5, ok: false, why: 'x', steps: [] };
+  const tools = (projects: number[], lend: object) => pc({ worker: null, roles: [role('tools', { projects, setup: { run } }), role('screen')], lend });
+  assert.equal(word(tools([], { server: null, workspaces: [] })), 'Ready');
+  assert.equal(word(tools([1], { server: null, workspaces: [] })), 'Ready');
+  assert.equal(word(tools([1], { server: 'godot', workspaces: [] })), 'Set-up failed');
+});
+
+test('CI whose runner agent is gone while the computer is there says so, not Ready', () => {
+  const ci = (more: object = {}) => pc({ worker: null, roles: [role('ci', { setup: { runner_agent: true } })], ...more });
+  assert.equal(word(ci()), 'CI offline');
+  assert.equal(health(ci({ owner_id: 1 }), null).tone, 'warn');
+  assert.equal(word(ci({ runner_agents: [{ os: 'windows' }] })), 'Ready');
+  assert.equal(word(ci({ runners: true })), 'Ready');
+});
+
+test('Builds waiting for new build images say so, not that their set-up failed', () => {
+  const builds = (why: string, kind = 'setup') => pc({ worker: null, roles: [role('builds', { setup: { run: { id: 'a', role: 'builds', kind, at: 1, done: 5, ok: false, why, steps: [] } } })] });
+  // The server's own words for each (src/role-setup.ts), so a rewording there is caught here.
+  const changed = "Citadel's build images changed since this Set up: press Set up again to pull the new ones.";
+  const missing = "citadel-build-node isn't pulled on this PC: press Set up.";
+  const run = (kind: string, why: string) => ({ role: 'builds', kind, ok: false, why }) as Parameters<typeof imagesChanged>[0];
+  assert.ok(imagesChanged(run('setup', changed)) && imagesMissing(run('test', missing)));
+  assert.equal(health(builds(changed), null).say, 'Builds need new build images');
+  assert.equal(health(builds(missing, 'test'), null).say, 'Builds need new build images');
+  assert.equal(word(builds('podman is not there')), 'Set-up failed');
+});
+
+test('a passed self-test does not read all good while no Claude sign-in there works', () => {
+  const chip = (there: string) => testWord(pc({ worker: worker({ passed: 1, image: { state: 'ready', text: '' }, test: { id: 'a', at: 1, done: 2, ok: true, why: null, lines: [] }, accounts: [{ n: 1, there }] }) }), 9, 9);
+  assert.deepEqual(chip('in'), ['ok', 'All passed']);
+  assert.deepEqual(chip('expired'), ['warn', 'Passed · needs sign-in']);
 });

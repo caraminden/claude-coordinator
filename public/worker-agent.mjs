@@ -732,6 +732,8 @@ export class WorkerAgent {
    */
   async selfTest(id) {
     this.testing = true;
+    // Its checks pass with every login ended, so the logins are looked at now too, not at their next six hours.
+    this.at.signIn = this.at.logins = 0;
     /** @type {NonNullable<WorkerAgent['test']>} */
     const test = (this.test = { id, done: false, lines: [] });
     const root = join(this.cfg.root, 'self-test');

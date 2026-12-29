@@ -2,7 +2,7 @@
 // thing that fixes it. It only reads; machine-card.js draws the row and does the fix.
 import { account, ago } from './base.js';
 import { removing } from './machine-remove.js';
-import { blocking, capMax, freeOf, managesRoles, raiseTo, refusedSchemes, roleOf } from './machine-role-cards.js';
+import { blocking, capMax, ciGone, failedRun, freeOf, lendsNothing, managesRoles, raiseTo, refusedSchemes, roleOf } from './machine-role-cards.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
 import { lastRun } from './role-setup.js';
 
@@ -161,7 +161,8 @@ function ofRest(m, live, setups, c) {
     return { tone: 'warn', word: 'Disk full', say: 'Build caches are being cleared', why: `Citadel keeps ${Math.round(disk.used_gb)} GB here, over its ${disk.cap_gb}. The oldest build caches go, and those builds start cold.`, act: to ? { kind: 'raise', label: `Raise to ${to} GB`, role: 'ci', to } : null, need: true };
   }
   if (has('ci') && c?.off?.startsWith('has only ')) return { tone: 'warn', word: 'Low on disk', say: 'No new CI job starts here', why: `It ${c.off}. Free some space on that computer.`, need: true };
-  const broke = setups.filter((x) => x.run?.done && !x.run.ok && (!x.run.interrupted || x.run.failed_before));
+  if (on.some((r) => ciGone(m, r))) return { tone: 'warn', word: 'CI offline', say: 'No CI job starts here', why: 'Its CI runner agent isn’t connected, though the computer is.', act: { kind: 'role', label: 'See CI runners', role: 'ci' }, need: true };
+  const broke = setups.filter((x) => failedRun(x.r) && !lendsNothing(m, x.r));
   // Minion turns' first: its owner's minions wait on it, and its worker being there makes the self-test its fix.
   const failed = broke.find((x) => x.r.role === 'turns' && m.worker?.here) ?? broke[0];
   // Its worker is there, so only the self-test is left, and a pass gives it turns again (#3087).
@@ -174,6 +175,9 @@ function ofRest(m, live, setups, c) {
       act: { kind: 'test', label: 'Run the self-test' },
       need: true,
     };
+  // Its Builds worked until Citadel's build images changed (src/role-setup.ts imagesChanged, imagesMissing).
+  if (failed?.r.role === 'builds' && /build images changed since|isn't pulled on this PC/.test(failed.run?.why ?? ''))
+    return { tone: 'warn', word: 'Needs set-up', say: 'Builds need new build images', why: 'Citadel’s build images are new or missing there: no build starts here until Set up pulls them.', act: { kind: 'role', label: 'See Builds', role: 'builds' }, need: true };
   if (failed) return { tone: 'warn', word: 'Set-up failed', say: `${failed.r.name} isn't set up`, why: `Setting up ${failed.r.name} failed. Nothing is waiting for it.`, act: { kind: 'role', label: 'See why', role: failed.r.role }, need: true };
   if (m.signed_out && on.length) return { tone: 'warn', word: 'Signed out', say: 'Nobody is signed in to Windows there', why: 'Desktop jobs wait until someone signs in to Windows on that computer.', need: true };
   // The server's own findings about tools and folders count only while they are lent to someone.

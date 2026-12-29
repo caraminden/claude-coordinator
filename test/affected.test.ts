@@ -348,15 +348,14 @@ test("Citadel's map: a change to runner.ts or db.ts runs the slow pinning tests 
   assert.ok(narrow('src/http.ts').includes('test/access-matrix.test.ts'));
   for (const f of ['src/mcp-cards.ts', 'src/mcp.ts']) assert.ok(narrow(f).includes('test/pinned-mcp.test.ts'), `${f} picks the test that starts the tools' server from its pins (#2848, #2896)`);
   assert.ok(!narrow('src/wording.ts').some((t) => map.pinned.includes(t)), 'a file no rule ties to them runs none');
-});
-
-// #3056: ship lessons #3044 named tests that read pages, tool wording or card routes and import none of what they pin.
-test("Citadel's map: the narrow pick runs the tests that pin pages, tool wording and card posting (#3056)", () => {
-  const narrow = (p: string) => affected(map, [p], tracked, repo, true).run.map((r) => r.test);
+  // #3056: ship lessons #3044 named tests that read pages, tool wording or card routes and import none of what they pin.
   const cards = ['plan-cards', 'dismiss-card', 'machine-notes-cards', 'question-images', 'release-key-cards'].map((n) => `test/${n}.test.ts`);
   for (const t of ['test/show-parts.test.ts', 'test/hand-built-parts.test.ts']) assert.ok(narrow('public/reviews.js').includes(t), t);
   assert.ok(narrow('src/mcp-cards.ts').includes('test/tool-rules-moved.test.ts'));
   for (const f of ['src/routes/tickets.ts', 'src/routes/proposals.ts', 'src/card-questions.ts', 'src/plan-cards.ts', 'src/judge-gate.ts']) for (const t of cards) assert.ok(narrow(f).includes(t), `${f} picks ${t}`);
+  // A module tickets.ts merely imports takes none of them, and the named files keep what they inherited.
+  assert.ok(!narrow('src/azure-speech.ts').some((t) => cards.includes(t)), 'the card rows are not inherited');
+  assert.ok(narrow('src/plan-cards.ts').includes('test/list-reads.test.ts'));
 });
 
 // #2532: lessons 1988, 1958, 1967, 1798 and 2057 said a new route met test/access-matrix only at smoke or CI. Their runs named

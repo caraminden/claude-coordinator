@@ -265,6 +265,7 @@ button.live-item-head { display: grid; grid-template-columns: 14px 1fr auto; gap
 .live-acts { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .live-acts button[aria-pressed=true] { border-color: var(--done); color: var(--done); }
 .live-num { color: var(--muted); font-size: 0.83rem; font-variant-numeric: tabular-nums; }
+:is(.live-acts, .live-quiet) .live-num { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; } /* a link in a sentence stays in its line */
 .live-where { color: var(--muted); }
 .live-off { display: block; margin-bottom: 0.5rem; font-weight: 600; }
 .live-off textarea { display: block; width: 100%; min-height: 3.4rem; margin-top: 0.2rem; font-weight: 400; }
@@ -283,7 +284,7 @@ button.live-new:hover { background: color-mix(in srgb, var(--done) 8%, var(--pan
 @container (max-width: 480px) { .live-since, .live-chip.bad + .live-chip { display: none; } }
 @media (max-width: 800px) {
   .live-body { max-height: min(330px, 45dvh); }
-  :is(.live-acts, .live-quiet) .live-num { display: inline-flex; align-items: center; min-height: var(--control-h); min-width: 24px; }
+  :is(.live-acts, .live-quiet) .live-num, button.live-more { min-height: var(--control-h); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .live-pin.rise .live-body { animation: live-rise 0.2s ease-out; }

@@ -223,7 +223,7 @@ function item(project, i, ui, names) {
         ui.item = open ? null : i.ticket;
         ui.off = null;
         drawLive();
-        if (!open) document.querySelector(`[data-k="${ui.k}item-${i.ticket}"]`)?.parentElement?.scrollIntoView({ block: 'nearest' }); // its buttons are at its end
+        if (!open) showEnd(ui, i);
       },
       [
         h('span', { class: 'live-mark', 'aria-hidden': 'true' }, is === 'works' ? '✓' : is === 'off' ? '!' : steps.length ? '›' : '·'),
@@ -277,12 +277,16 @@ function actions(project, i, ui, tries) {
         ui.words = '';
         drawLive();
         /** @type {HTMLElement | null} */ (document.querySelector(`[data-k="${ui.k}say-${i.ticket}"]`))?.focus();
+        showEnd(ui, i);
       },
       ["Something's off"],
     ),
     minionLink(project, i),
   );
 }
+
+/** An opened item's buttons are at its end, which a short list would cut off. @param {Open} ui @param {LiveItem} i */
+const showEnd = (ui, i) => document.querySelector(`[data-k="${ui.k}item-${i.ticket}"]`)?.parentElement?.scrollIntoView({ block: 'nearest' });
 
 /** @param {number} project @param {LiveItem} i @param {Open} ui */
 function offBox(project, i, ui) {
@@ -511,7 +515,7 @@ export function liveCardRow(p) {
     void act(p.id, { sets: `live-on-${p.id}`, label: `turn the card ${on ? 'on' : 'off'}`, apply: () => is(on), undo: () => is(!on), send: () => put(p.id, { on }) });
   };
   return settingsRow(
-    { part: 'live-card', icon: 'bell', hue: 'done', title: 'What went live', summary: 'One line over your Taskmaster chat, until you press Got it' },
+    { part: 'live-card', icon: 'bell', hue: 'done', title: 'What went live', summary: 'One line over your Taskmaster chat' },
     settingsHelp('Counts the deployments with a change from a minion you own, and lists what you can see and try.', 'Turned off and on again, it starts from that moment.'),
     flip,
   )[0];

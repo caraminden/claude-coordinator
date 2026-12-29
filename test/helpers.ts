@@ -2,7 +2,7 @@
 import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import type { Server } from 'node:http';
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer } from 'node:net';
-import { chmodSync, closeSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,6 +14,7 @@ import { supervisorHome } from '../src/reaper.ts';
 import { procsUnder } from './leak-file.ts';
 import { pinTurnFiles, type TurnPins } from '../src/turn-launch.ts';
 import { until } from './wait.ts';
+import { freeBytes } from './shm-root.ts';
 import { holds } from './holds.ts';
 import { settled as settledInProcess } from '../src/settled.ts';
 import { isTurnNote } from '../src/codex.ts';
@@ -384,9 +385,27 @@ export type Booted = {
  * caller's to delete) and sign in as `name`. Turns can't run (CLAUDE_BIN is /bin/false) unless `env`
  * says otherwise; `env` entries override the defaults, and an undefined one removes it.
  */
-/** Where `repo`'s compile cache goes (compileCache below), or null outside a git checkout. */
-export function compileCacheFor(repo: string): string | null {
-  if (lstatSync(join(repo, 'node_modules'), { throwIfNoEntry: false })?.isSymbolicLink()) return join(repo, 'node_modules', '.compile-cache');
+/** The compile cache every checkout on this machine shares, in memory, and the room it needs there (11 MB for each Node version). */
+const RAM_CACHE = `/dev/shm/citadel-compile-cache-${process.getuid?.()}`;
+export const CACHE_ROOM = 32 * 1024 * 1024;
+
+/**
+ * Where `repo`'s compile cache goes (compileCache below), or null outside a git checkout: a link in its node_modules to `ram`,
+ * else (no packages, or no `room` in memory) the linked packages or its git dir, on disk.
+ */
+export function compileCacheFor(repo: string, ram = RAM_CACHE, room = CACHE_ROOM): string | null {
+  const packages = join(repo, 'node_modules');
+  if (existsSync(packages) && freeBytes(dirname(ram)) >= room) {
+    const link = join(packages, '.compile-cache-ram');
+    try {
+      mkdirSync(ram, { recursive: true, mode: 0o700 });
+      if (!lstatSync(link, { throwIfNoEntry: false })) symlinkSync(ram, link);
+    } catch {
+      /* another test file made it first, or it can't be written: the check below tells */
+    }
+    if (existsSync(link) && realpathSync(link) === realpathSync(ram)) return link;
+  }
+  if (lstatSync(packages, { throwIfNoEntry: false })?.isSymbolicLink()) return join(packages, '.compile-cache');
   try {
     return resolve(repo, execFileSync('git', ['-C', repo, 'rev-parse', '--git-path', 'compile-cache'], { encoding: 'utf8', timeout: 10_000 }).trim());
   } catch {
@@ -395,10 +414,11 @@ export function compileCacheFor(repo: string): string | null {
 }
 let compileCacheDir: string | null | undefined;
 /**
- * NODE_COMPILE_CACHE for booted servers: `<git dir>/compile-cache`, or nothing outside a git checkout. Portable, so Node keys
- * each entry by the file's path from the cache folder, not its full path: a copy of the checkout laid out the same way from a
- * link to the cache boots warm too (mirroredCopy). A throwaway worktree (a ship's smoke check) goes with its git dir, so its
- * cache is in the packages tools/test-deps.sh links it to: they stay, at the same path from any worktree's files (#2917).
+ * NODE_COMPILE_CACHE for booted servers, or nothing outside a git checkout. In memory, because Node writes it inside
+ * process.exit, about 1,000 files after a cold boot: on a busy disk that held a stopped server past the 60 s a test's after
+ * hook has (#3090). Portable, so Node keys each entry by the file's path from the cache folder, not its full path: the link
+ * sits at the same place in every checkout, so a new worktree boots warm from the others' entries, and so does a copy laid
+ * out the same way (mirroredCopy).
  */
 export function compileCache(): { NODE_COMPILE_CACHE?: string; NODE_COMPILE_CACHE_PORTABLE?: string } {
   if (compileCacheDir === undefined) compileCacheDir = compileCacheFor(REPO);
@@ -489,9 +509,8 @@ export async function bootServer(opts: { env?: NodeJS.ProcessEnv; root?: string;
       // GET /api/test/settled, for settled() and stop() below (#1437).
       CITADEL_TEST_SETTLED: '1',
       // Node's compile cache for the server's modules (#1518): a cold boot type-strips and compiles the whole app, about
-      // 4 s of CPU, which a loaded box stretched past listeningPort's 20 s (access-matrix's smoke flake). In this checkout's
-      // own git dir (a throwaway worktree's: compileCacheFor), so it adds no ignored files to the checkout
-      // (checkoutMountsAsync won't mount one with over 50) and goes when the worktree does; Node rechecks each file's content.
+      // 4 s of CPU, which a loaded box stretched past listeningPort's 20 s (access-matrix's smoke flake). Outside the checkout's own
+      // files (checkoutMountsAsync won't mount one with over 50 ignored); Node rechecks each file's content.
       ...compileCache(),
       // A copy at a path of its own (repoCopy's passes its cache in `env`) never finds an entry there, so its own go with it.
       ...(opts.script && !opts.script.startsWith(`${REPO}/`) ? { NODE_COMPILE_CACHE: join(root, 'compile-cache') } : {}),

@@ -111,15 +111,16 @@ export const turnQueries = {
    * that undershoots whole plans (progress-estimates-2026-11 report).
    */
   stepRatio(this: Store, projectId: number): number {
-    const sum = (where: string, ...args: number[]) =>
+    // Across every scheme, CROSS JOIN reads the newest steps off their index and stops. One scheme's is left to SQLite: a
+    // quiet one's would walk every scheme's steps looking for enough of its own (#3086).
+    const sum = (join: 'JOIN' | 'CROSS JOIN', where: string, ...args: number[]) =>
       this.db
-        // CROSS JOIN: SQLite reads the newest steps first off their index and stops, not every step of the scheme to sort (#3086).
         .prepare(`SELECT COUNT(*) AS n, SUM(work_ms) AS work, SUM(estimate) AS guess FROM (
-      SELECT s.work_ms, s.estimate FROM step_times s CROSS JOIN tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL AND s.work_ms <= ${STEP_RATIO.longestMs} ${where}
+      SELECT s.work_ms, s.estimate FROM step_times s ${join} tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL AND s.work_ms <= ${STEP_RATIO.longestMs} ${where}
       ORDER BY s.finished_at DESC LIMIT ${STEP_RATIO.recent})`)
         .get(...args) as { n: number; work: number | null; guess: number | null };
-    const own = sum('AND t.project_id = ?', projectId);
-    const pick = own.n >= STEP_RATIO.scheme ? own : sum('');
+    const own = sum('JOIN', 'AND t.project_id = ?', projectId);
+    const pick = own.n >= STEP_RATIO.scheme ? own : sum('CROSS JOIN', '');
     const ratio = pick.n >= STEP_RATIO.least && pick.guess ? pick.work! / 60_000 / pick.guess : 1;
     return ratio > 0 ? ratio : 1;
   },

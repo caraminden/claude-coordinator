@@ -753,7 +753,7 @@ export const fileRoutes: Route[] = [
         }
         // As in the chat: writing to the Taskmaster continues the loop guard for every minion of the scheme.
         app.runner.continueLoops(
-          (to.kind === 'coordinator' ? app.store.listTickets(project.id, true) : [to]).map((t) => t.id),
+          (to.kind === 'coordinator' ? app.store.minionLines(project.id) : [to]).map((t) => t.id),
           session.name,
         );
       });

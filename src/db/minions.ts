@@ -67,7 +67,7 @@ export const minionQueries = {
     // read saved. Only read-only code runs in a scope; each caller still gets its own array to filter or sort.
     const sql = `SELECT * FROM tickets WHERE project_id = ?${open ? " AND status != 'closed'" : ''} ORDER BY updated_at DESC`;
     const rows = scoped(this.db, `tickets:${projectId}:${open}`, () => this.db.prepare(sql).all(projectId) as unknown as Ticket[]);
-    if (!open && inScope(this.db)) scoped(this.db, `tickets:${projectId}:true`, () => rows.filter((t) => t.status !== 'closed')); // the scheme list asks for both
+    if (!open && inScope(this.db)) scoped(this.db, `tickets:${projectId}:true`, () => rows.filter((t) => t.status !== 'closed')); // a scope that asks for both filters the rows once
     return [...rows];
   },
 

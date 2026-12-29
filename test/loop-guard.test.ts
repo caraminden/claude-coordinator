@@ -305,6 +305,13 @@ test('the routes: agents are held, people never are, and a person writing contin
     (await events(t.id, 'loop_continued')).map((d: { by: string }) => d.by),
     ['Cara', 'Cara', 'Cara'],
   );
+
+  // A dismissed minion's held report still goes through when a person writes to the Taskmaster (#3086).
+  for (let i = 0; i < 6; i++) await toTaskmaster(`round 4 ${i}`);
+  assert.equal((await toTaskmaster('from the dismissed one')).held, true);
+  await call('Cara', `/api/tickets/${t.id}`, { method: 'PATCH', body: { status: 'closed' } });
+  await call('Cara', `/api/tickets/${coordinator.id}/messages`, { method: 'POST', body: { text: 'and the rest' } });
+  await until('the dismissed minion’s report', async () => (await texts(coordinator.id)).includes('from the dismissed one'));
 });
 
 test("message_taskmaster: a Taskmaster reaches another scheme's Taskmaster, and nothing else across schemes", async () => {

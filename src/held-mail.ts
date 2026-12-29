@@ -6,7 +6,7 @@ import { APP_NAME } from './appname.ts';
 import { AGENT_NAME } from './auth.ts';
 import { msgSettings } from './msg-settings.ts';
 import { type Relay, clip, loopKey, MINION_PAIRS, minionPairKey, pairKey, type LoopState } from './minion-relay.ts';
-import type { EventRow, Project, Store, TicketFields } from './db.ts';
+import type { EventRow, Project, Store, Ticket, TicketFields } from './db.ts';
 import type { ChangeBy } from './db/wait-records.ts';
 import type { Lanes } from './lanes.ts';
 import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
@@ -139,12 +139,15 @@ export class HeldMail {
     return true;
   }
 
+  /** A scheme's chats that can hold mail: the open ones, and a dismissed one with a queue row (its mail waits for a reopen). The queue rows are read once, not one per minion ever made (#3086). */
+  private mailChats(): (projectId: number) => Ticket[] {
+    const queued = this.d.store.settingsWithPrefix(QUEUE_PREFIX).flatMap(({ key }) => this.d.store.getTicket(Number(key.slice(QUEUE_PREFIX.length))) ?? []);
+    return (projectId) => [...new Map([...this.d.store.listTickets(projectId, true), ...queued.filter((t) => t.project_id === projectId)].map((t) => [t.id, t])).values()];
+  }
+
   /** What waits since a scheme's pause at `since` (#2803), by minion: its unread messages, as its chat shows them, and `resumes`, whether its automatic resume does. */
   pausedMail(projectId: number, since: number): { ticketId: number; resumes: boolean; items: { author: string; text: string; at: number }[] }[] {
-    // Open minions, and any closed one with a queue row (held mail waits for a reopen).
-    const queued = this.d.store.settingsWithPrefix(QUEUE_PREFIX).map(({ key }) => this.d.store.getTicket(Number(key.slice(QUEUE_PREFIX.length))));
-    const chats = new Map([...this.d.store.listTickets(projectId, true), ...queued.filter((t) => t?.project_id === projectId)].map((t) => [t!.id, t!]));
-    return [...chats.values()]
+    return this.mailChats()(projectId)
       .map((t) => ({
         ticketId: t.id,
         resumes: !!this.d.queue.get(t.id).resumeHeld,
@@ -199,8 +202,9 @@ export class HeldMail {
    */
   coldSweep(now = this.d.now()) {
     if (this.d.noTurns()) return;
+    const chats = this.mailChats();
     for (const p of this.d.store.listProjects()) {
-      for (const t of this.d.store.listTickets(p.id, true)) {
+      for (const t of chats(p.id)) {
         const since = this.d.queue.get(t.id).coldAt;
         if (!since || schemePause(this.d.store, p.id) || (t.session_id && now - since < msgSettings(p).holdH * 3_600_000)) continue;
         // A sealed minion's mail waits for its unseal or wake, however long (#718).

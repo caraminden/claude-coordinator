@@ -662,7 +662,7 @@ export class Runner {
             p.repo_dir!,
             ...this.store
               .listTickets(p.id, true)
-              .filter((t) => t.status !== 'closed' && t.cwd)
+              .filter((t) => t.cwd)
               .map((t) => t.cwd!),
           ]),
         ),

@@ -1,6 +1,6 @@
 // The Needs-you inbox: everything in the scheme waiting on a person, as a strip at the top of the
 // minions list, minimized to a count until you open it.
-import { hasProblems, onProblems, problems, problemsKnown, problemsPart, toFix } from './machine-problems.js';
+import { hasProblems, onProblems, problems, problemsPart, toFix } from './machine-problems.js';
 import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
 import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deployingCount, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
 import { everyoneRow } from './mine.js';
@@ -448,7 +448,7 @@ export function renderInbox() {
     try {
       localStorage.setItem(OPEN_KEY, open ? '0' : '1');
       // Shut on these: it opens by itself again for one that isn't among them.
-      localStorage.setItem(SHUT_KEY, JSON.stringify(open ? pcs.filter((p) => p.counts).map((p) => p.id) : []));
+      localStorage.setItem(SHUT_KEY, JSON.stringify(open ? { ...shutOn(), ...Object.fromEntries(pcs.map((p) => [p.id, p.since])) } : {}));
     } catch {}
     renderInbox();
   });
@@ -471,16 +471,9 @@ export function renderInbox() {
 
 /** The sign-ins the list last asked for. */
 let signs = '';
-/** The computers' list changed: draw it, forget what it was shut on once fixed (the same trouble next month is a new one), and
- * read the cards again when a sign-in came or went, as its own card gives way to the entry (src/login-notices.ts). */
+/** The computers' list changed: draw it, and read the cards again when a sign-in came or went, as its own card gives way to the
+ * entry (src/login-notices.ts). */
 function onList() {
-  if (problemsKnown()) {
-    const open = new Set(problems().map((p) => p.id));
-    const shut = shutOn();
-    try {
-      if (shut.some((id) => !open.has(id))) localStorage.setItem(SHUT_KEY, JSON.stringify(shut.filter((id) => open.has(id))));
-    } catch {}
-  }
   const now = problems()
     .flatMap((p) => (p.kind === 'signin' ? p.id : []))
     .join();
@@ -492,20 +485,19 @@ function onList() {
 }
 
 const SHUT_KEY = 'cc-inbox-shut-on';
-/** The entries you shut the strip on. @returns {string[]} */
+/** The problems you shut the strip on, each with its start: the same one back after its computer slept keeps its start, the same trouble next month has a later one. @returns {Record<string, number>} */
 function shutOn() {
   try {
-    const ids = JSON.parse(localStorage.getItem(SHUT_KEY) ?? '[]');
-    return Array.isArray(ids) ? ids : [];
+    return Object(JSON.parse(localStorage.getItem(SHUT_KEY) ?? '{}'));
   } catch {
-    return [];
+    return {};
   }
 }
 /** Whether a problem you can fix opens the strip: while there is one you haven't shut it on. The Machines page says them itself. @param {import('./types/list.js').MachineProblem[]} pcs */
 function opensItself(pcs) {
   if (document.getElementById('machine-to-fix')) return false;
   const shut = shutOn();
-  return pcs.some((p) => p.counts && !shut.includes(p.id));
+  return pcs.some((p) => p.counts && !(p.since <= shut[p.id]));
 }
 
 /** The strip as you last left it: opened (its rows showing) or shut. */

@@ -521,6 +521,7 @@ a.this-pc-work:hover > span:first-child { text-decoration: underline; }
   .mprob > :is(.mprob-what, .mprob-why) { grid-column: 1 / -1; }
   .mprob > .mprob-go { grid-column: 2; grid-row: 3; }
   .mprob-act, .mprob-link, .mrow-tofix { min-height: var(--citadel-control-h); }
+  .mprob button { display: inline-flex; align-items: center; justify-content: center; }
   .mprob-link { margin-block: -0.5rem; }
   .needs-line:not([hidden]) { display: block; flex: none; margin: 0.5rem 0 1.1rem; border: 1px solid color-mix(in srgb, var(--error) 40%, var(--line)); border-radius: 8px; background: var(--panel); }
   .needs-line > .inbox-toggle { min-height: 2.75rem; }

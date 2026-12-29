@@ -57,8 +57,6 @@ export const toFix = (ps) => ps.filter((p) => p.counts).length;
 
 /** What is open now. */
 export const problems = () => list ?? [];
-/** Whether the server's list has come. */
-export const problemsKnown = () => list !== null;
 /** What is wrong with one computer or the VMs on it. @param {MachineRow} m */
 export const problemsAt = (m) => {
   const ids = new Set(allRows([m]).map((x) => x.id));
@@ -263,7 +261,7 @@ function openedPart(p, place) {
   if (p.act.kind === 'signin' && s && (signingIn(s) || s.step === 'failed')) {
     const r = rounds.get(p.id);
     const of = r?.of ?? 1;
-    const flow = signInFlow(m, s, [h('b', {}, whoOf(m, s.n))], drawProblems);
+    const flow = signInFlow(m, s, whoOf(m, s.n), drawProblems);
     // Two places can show it at once (a phone's drawer and the line over its chat): each field keeps an id of its own.
     for (const el of flow.querySelectorAll('input, label')) el.setAttribute(el instanceof HTMLLabelElement ? 'for' : 'id', `machine-signin-code-${m.id}-${place}`);
     return h('div', { class: 'mprob-more' }, of > 1 ? h('p', { class: 'mprob-round' }, `Sign-in ${Math.min(of, of - (p.act.rounds ?? 1) + 1)} of ${of}`) : null, flow);
@@ -299,7 +297,11 @@ function openedPart(p, place) {
 }
 
 /** Whose Claude login a sign-in is for. @param {MachineRow} m @param {number} n */
-const whoOf = (m, n) => ((m.worker?.accounts?.length ?? 0) > 1 ? `your Claude account ${n} (Settings → Your account)` : 'your Claude account');
+const whoOf = (m, n) => {
+  if ((m.worker?.accounts?.length ?? 0) < 2) return [h('b', {}, 'your Claude account')];
+  const p = view?.projectId ?? view?.projects?.[0]?.id;
+  return [h('b', {}, `your Claude account ${n}`), ...(p ? [' (', h('a', { href: `#/p/${p}/account` }, 'which is that?'), ')'] : [])];
+};
 
 // ---------- one entry, the same everywhere ----------
 

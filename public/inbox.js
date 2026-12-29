@@ -2,9 +2,9 @@
 // minions list, minimized to a count until you open it.
 import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
 import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deployingCount, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
+import { everyoneRow } from './mine.js';
 import { refreshRail } from './rail.js';
 import { iconSrc } from './schemes.js';
-import { openOnEveryone } from './thread.js';
 import { askWhy, mentions } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
 
@@ -458,7 +458,7 @@ export function inboxRow(items) {
   const everyone = /** @type {View} */ (view).taskmasters?.some((x) => x.id === t.id && x.person_id != null && x.id !== /** @type {View} */ (view).coordinator?.id);
   return h(
     'a',
-    { class: `inbox-row${seen ? ' seen' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && openOnEveryone },
+    { class: `inbox-row${seen ? ' seen' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && everyoneRow.click },
     h('span', { class: 'name' }, from ? `${from.scheme} ` : '', isCoordinator(t) ? (from ? 'Taskmaster' : taskmasterLabel(t.project_id)) : [h('span', { class: 'num' }, t.number ?? t.id), ' ', t.title]),
     h(
       'span',

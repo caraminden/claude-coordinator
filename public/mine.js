@@ -9,6 +9,8 @@
 try {
   globalThis.localStorage?.removeItem('cc-tm-view');
 } catch {}
+/** The click on a Needs-you row whose card only Everyone shows (#1400): thread.js sets it, as inbox.js runs without a page in tests. @type {{ click: ((e: MouseEvent) => void) | null }} */
+export const everyoneRow = { click: null };
 
 /**
  * Whether an Overlord event (a row with its JSON `data`) shows in Mine.

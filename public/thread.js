@@ -4,7 +4,7 @@
 /** @typedef {NonNullable<View['merged']>} Merged */
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
 import { account, api, baseName, fileHref, sharedHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
-import { inMerged, mergedView } from './mine.js';
+import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { toast } from './ui/status.js';
 import { cachedEvents, catchUpEvents, chatScroller, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
@@ -51,13 +51,12 @@ export function tmViewMode(chatId) {
   return (jumpWaits() && view?.id === chatId && view.merged?.mode) || 'mine';
 }
 
-/** The click on a Needs-you row whose card only Everyone shows (#1400). @param {MouseEvent} e */
-export function openOnEveryone(e) {
+everyoneRow.click = (e) => {
   if (e.button || e.ctrlKey || e.metaKey || e.shiftKey) return; // another tab's
   // The chat you're in, at the same address: no page opens, so it switches here.
   if (/** @type {HTMLAnchorElement} */ (e.currentTarget).hash === location.hash && view?.merged) return void (view.merged.mode !== 'everyone' && setTmView('everyone'));
   everyoneNext = true;
-}
+};
 
 /** Mine and Everyone, in your Taskmaster's title row: the pick shows at once and the history follows. */
 export function tmViewSwitch() {

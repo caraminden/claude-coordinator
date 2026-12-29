@@ -91,14 +91,6 @@ def secret_files(search):
         return [os.path.realpath(p) for p in json.load(f)]
 
 
-def leftovers(box, secrets):
-    """The folders of leftovers with a secret in them: every ship's kept copy, every minion's temp folder in a scheme. No hook reads
-    another turn's, and opening each of the hundreds of things beside the secret one by one, each a wait for the disk and then
-    for a core, took a busy box past a hook's time (#3109)."""
-    place = re.compile(re.escape(os.path.realpath(box["data"])) + r"/(run/landings|projects/[^/]+/tmp)(?=/)")
-    return {m[0] for m in map(place.match, secrets) if m}
-
-
 def around(root, closed):
     """`root` without the files in `closed`: itself when it holds none, else its entries, the same way; its folder only to list."""
     inside = [c for c in closed if c.startswith(root + "/")]
@@ -342,8 +334,7 @@ def opened():
 def outside(box, more=()):
     """The box for what Claude Code starts beside the commands: the turn's hooks, and git."""
     if os.path.exists(SECRETS):
-        secrets = secret_files(box["search"])
-        apply(box, [*box["closed"], *secrets, *leftovers(box, secrets)], more)
+        apply(box, [*box["closed"], *secret_files(box["search"])], more)
     else:
         # The first list isn't in yet, and a hook can't wait for it: its own folders only.
         apply({**box, "read": []}, box["closed"], more)

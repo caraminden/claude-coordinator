@@ -239,40 +239,22 @@ test("the turn's own hook commands write its notes, word for word, and no hook w
   for (const write of retroWrites(today).slice(0, 1)) assert.ok(run(write).ok, write);
 });
 
-test("a hook's box closes leftover folders with a secret in them whole, and opens no path for each thing beside it or for each chat (#3109)", () => {
-  const dir = turn('leftovers');
-  const left = [join(data, 'run/landings'), at('14/tmp')];
-  for (const [i, d] of left.entries()) {
-    for (let n = 0; n < 300; n++) put(join(d, String(n), 'log.txt'), 'x');
-    put(join(d, '7/app/.env'), SECRET);
-    put(join(d, `../kept-${i}/lib.txt`), 'kept');
-  }
-  put(join(at('14/repo'), 'package.json'), 'the app');
-  writeFileSync(join(dir, 'box-secrets.json'), JSON.stringify([...left.map((d) => join(d, '7/app/.env')), join(repo, '.env')]));
+test("a hook's box looks for its session in one folder, whatever the number of chats (#3109)", () => {
+  const dir = turn('chats');
+  writeFileSync(join(dir, 'box-secrets.json'), '[]');
   // Python's own record of what the launcher opens, up to where it starts the hook.
   const count = 'import runpy, sys\nn = 0\ndef seen(event, args):\n    global n\n    n += event == "open"\n    if event == "os.exec": print(n, flush=True)\nsys.addaudithook(seen)\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0])';
-  const plain = 'true';
-  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: plain }] }] } }));
-  assert.ok(run(plain, dir).ok, 'whether boxes work is settled');
-  const opened = (session: string) => {
-    const r = spawnSync('/usr/bin/python3', ['-c', count, launcher(dir), plain], { cwd: own, encoding: 'utf8', env: { ...env, CLAUDE_CODE_SESSION_ID: session } });
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'true' }] }] } }));
+  assert.ok(run('true', dir).ok, 'whether boxes work is settled');
+  const opened = () => {
+    const r = spawnSync('/usr/bin/python3', ['-c', count, launcher(dir), 'true'], { cwd: own, encoding: 'utf8', env: { ...env, CLAUDE_CODE_SESSION_ID: 's1' } });
     assert.equal(r.status, 0, r.stderr);
     return Number(r.stdout);
   };
-  assert.ok(opened('') < 300, `opened ${opened('')} paths for one hook`);
-  // Every other chat's session folder, 2,376 of them on perigee: none is looked in for this session's files.
-  const before = opened('s1');
+  const before = opened();
+  assert.ok(before > 10, 'the box was made');
   for (let n = 0; n < 300; n++) mkdirSync(join(configDir, 'projects', `other-${n}`), { recursive: true });
-  assert.equal(opened('s1'), before, 'more chats, no more to open');
-  const files = [join(at('14/repo'), 'package.json'), join(data, 'run/kept-0/lib.txt'), join(at('14'), 'kept-1/lib.txt'), join(repo, 'code.txt'), join(repo, '.env'), join(left[1], '7/app/.env'), join(left[0], '8/log.txt')];
-  const reads = (as: 'hook' | 'command') => {
-    const command = files.map((f) => `cat '${f}' >/dev/null 2>&1 && printf y || printf n`).join('; ') + (as === 'hook' ? '; :' : '');
-    if (as === 'hook') writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command }] }] } }));
-    return run(command, dir).out;
-  };
-  assert.equal(reads('hook'), 'yyyynnn');
-  assert.equal(reads('command'), 'yyyynny', "a command still reads what is beside a leftover folder's secret");
-  for (const d of [...left, at('14')]) rmSync(d, { recursive: true });
+  assert.equal(opened(), before, 'more chats, no more to open');
 });
 
 test('a safety check whose box is slow to make blocks the call and says it was slow, not refused (#3109)', () => {

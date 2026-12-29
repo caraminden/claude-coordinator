@@ -45,10 +45,11 @@ card itself, its 2-minute hold and Allow always stay for what still asks.
   working folder (`--setting-sources user`): a script could write one whose `env` reaches those hooks, or which
   switches them off. And the `git` those hooks and Claude Code itself run goes in a box too: they run it in folders a
   script can write, whose `.git/config` can name a program.
-- The box opens as few paths as it can: each is a look at the disk, which on a busy machine waits behind the file
-  system's own writes, and a hook has 10 seconds. So it looks for its session in the working folder's one session folder,
-  never in every chat's (2,376 on perigee by 2026-12-29, three looks in each), and for hooks a folder of leftovers with
-  a secret in it (`run/landings`, a scheme's `tmp`) is closed whole (#3109).
+- Each path the box opens is a look at the disk, which on a busy machine waits behind the file system's own writes, and
+  a hook has 10 seconds. So it looks for its session in the working folder's one session folder, never in every chat's
+  (2,376 on perigee by 2026-12-29, three looks in each; #3109). What is left, some 1,900, is mostly what lies beside
+  secret files in old ship copies and temp folders. Closing those folders whole for hooks was tried and dropped: the
+  big-file guard and the tripwire read files there.
 - A safety check that runs out of its 10 seconds still blocks the call, and says it was slow and to try again
   (`HOOK_SLOW`, src/turn-launch.ts), box included. Claude Code's own limit, 5 seconds later, is the backstop.
 

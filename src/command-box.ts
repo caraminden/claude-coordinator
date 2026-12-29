@@ -24,8 +24,6 @@ export interface CommandBox {
   roots: string[];
   search: string[];
   closed: string[];
-  /** Citadel's data folder: the launcher knows the leftovers in it (`leftovers` there, #3109). */
-  data: string;
   write: string[];
   /** Its scheme's repo, where a helper outside the box runs its plain `git fetch`es. */
   repo: string | null;
@@ -68,7 +66,6 @@ export function commandBox(f: BoxFolders): CommandBox {
     roots,
     search: search(roots),
     closed: [...f.reads.closed, ...CLOSED.map((n) => join(f.data, n))],
-    data: f.data,
     write: [...new Set([...f.own, f.tmp].filter((d): d is string => !!d))],
     repo: f.repo,
     sessions: f.sessions,

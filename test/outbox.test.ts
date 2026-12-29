@@ -5,12 +5,14 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { boxNews } from '../src/box-jobs.ts';
 import { Store } from '../src/db.ts';
 import { Outbox, type OutboxRunner, RETRY_MINUTES } from '../src/outbox.ts';
 import { pacificTime, TimedWakes } from '../src/wake.ts';
 import { testPins } from './helpers.ts';
+import { writeOffThread } from '../src/db-writer.ts';
 import { until } from './wait.ts';
 testPins();
 
@@ -531,4 +533,38 @@ test('news taken back while an earlier kind in the same pass is still delivering
     r.sent.map((s) => s.text.split('\n')[0]),
     ['ended'],
   );
+});
+
+test("a message goes out only once its claim is on disk, off the server's thread; a claim the disk refuses is not sent (#3080)", async () => {
+  const id = minion();
+  const w = writeOffThread(store, { delayMs: 60 })!;
+  try {
+    const r = fakeRunner();
+    const file = new DatabaseSync(store.db.location()!);
+    const saved = () => (file.prepare('SELECT state FROM deliveries ORDER BY id').all() as { state: string }[]).map((d) => d.state);
+    const atSend: string[][] = [];
+    const send = r.send;
+    r.send = (...a) => (atSend.push(saved()), send(...a));
+    const now = { t: T0 };
+    const { outbox, wakes } = server(r, now);
+    await outbox.boot();
+    const waited = w.waited();
+    wakes.add(id, T0 + HOUR, 'one', 'cara');
+    now.t += HOUR;
+    void outbox.poke({ type: 'tick' });
+    await until('it is sent', () => r.sent.length === 1);
+    assert.deepEqual(atSend, [['sending']]);
+    assert.equal(w.waited(), waited, 'the thread waited for none of it');
+    await until('all of it is written', () => !w.queued());
+    file.exec("CREATE TRIGGER refuse BEFORE UPDATE ON deliveries WHEN NEW.state = 'sending' AND OLD.state = 'waiting' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    wakes.add(id, now.t + HOUR, 'two', 'cara');
+    now.t += HOUR;
+    await outbox.poke({ type: 'tick' });
+    await until('its claim is refused', () => store.healthCount('db-write-error', 0, Date.now() + 1000).count > 0 && !w.queued());
+    assert.equal(r.sent.length, 1, 'not sent');
+    assert.equal(saved().at(-1), 'waiting', 'and still waiting for the next pass');
+    file.close();
+  } finally {
+    await w.stop();
+  }
 });

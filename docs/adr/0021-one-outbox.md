@@ -109,7 +109,8 @@ and words (`wake_when_live`, `wake_at`, `relay_when_live`, `wake_when_runners_ba
 **What survives a restart:** every row in `waiting`, `held` or `sending`. They are in the database, not in memory.
 
 **The send order:** a row goes `waiting → sending` (committed, with `met_at` set), then deliver, then
-`sending → sent` (committed) only on `accepted`. On `boot`, rows still in `sending` are sent again with a line
+`sending → sent` (committed) only on `accepted`. (#3080: with a write worker the claim is
+awaited off the server's thread before the send; `sending → sent` is queued, not awaited.) On `boot`, rows still in `sending` are sent again with a line
 saying the server restarted mid-send, so this may repeat delivery #id (Cara, "Send again"). A due `at` row missed
 while the server was down is sent at boot, saying how late it is. That wording is new: `TimedWakes.fire` today
 prints only the time it was set for.

@@ -367,9 +367,12 @@ export class Outbox {
         settle(outcomes);
       }
     };
+    // The claims reach the disk before anything is sent (ADR 0021), off the server's thread (#3080): a kill in between would
+    // send the message twice, and a claim the disk refused is waiting again when next() rereads it, so it isn't sent.
+    const saved = claimed.length ? this.store.allWritten() : null;
     let out: void | Promise<void>;
     try {
-      out = next(0);
+      out = saved ? saved.then(() => (this.stopped ? undefined : next(0))) : next(0);
     } catch (err) {
       this.started.delete(started);
       throw err;

@@ -13,6 +13,7 @@ test('the card that started it is caught, and passes with the link', () => {
   assert.equal(settingAsk([TWI, '[GPU jobs on cara-desktop](#/p/10/machines/cara-desktop?show=gpu-cara-desktop)']), null);
   assert.notEqual(settingAsk([TWI, '[Machines](#/p/10/machines)']), null, 'the page alone leaves the computer and the chip to find');
   assert.notEqual(settingAsk([TWI, '[cara-desktop](#/p/10/machines/cara-desktop)']), null, 'the computer alone leaves the chip to find');
+  assert.notEqual(settingAsk([TWI, '[CI](#/p/10/machines/cara-desktop?show=ci-cara-desktop)']), null, "another job's row is not the spot");
   assert.notEqual(settingAsk([TWI, '[the card](#/p/10/t/122?e=5)']), null, 'a link to a chat is not the spot');
 });
 
@@ -20,6 +21,13 @@ test('a computer not there yet needs only the page', () => {
   const ask = 'Open the Machines page and press Connect a computer.';
   assert.notEqual(settingAsk([ask]), null);
   assert.equal(settingAsk([ask, '[Machines](#/p/10/machines)']), null);
+  assert.equal(settingAsk(['On the Machines page, add a computer.', '[Machines](#/p/10/machines)']), null);
+});
+
+test("a settings page takes its own link, not another page's", () => {
+  const ask = 'Open Settings → People and invite Josh.';
+  assert.notEqual(settingAsk([ask, '[Notifications](#/p/10/notifications)']), null);
+  assert.equal(settingAsk([ask, '[People](#/p/10/people?show=invite-someone)']), null);
 });
 
 test('real cards that sent someone looking are caught, and the same asks in other words', () => {
@@ -30,6 +38,8 @@ test('real cards that sent someone looking are caught, and the same asks in othe
     'On Citadel, find the "GPU jobs" chip and click TWIReader so it lights up.',
     'In Citadel, open Machines > cara-desktop > GPU jobs and tick TWIReader.',
     'Open Settings → People and invite Josh.',
+    'In the Citadel app, open Settings → Notifications and turn on Needs you.',
+    'On the Machines page, turn on GPU jobs for the app.',
     'You add a folder on cara-desktop on the Machines page (Add folder), then I ask you to tick it for Citadel.',
   ])
     assert.notEqual(settingAsk([t]), null, t);
@@ -46,6 +56,7 @@ test('real cards that only mention a page, or name another app, pass', () => {
     'Open Windows Settings > Notifications and turn on Do not disturb.',
     'In the app, open Settings → Notifications and turn on Spam alerts.',
     'On your phone open Settings > Notifications and turn on Peek Auras.',
+    'Add a Builds row',
     'It opens Settings → Usage when you click the meter.',
   ])
     assert.equal(settingAsk([t]), null, t);
@@ -74,8 +85,10 @@ test('ask_question and ask_steps refuse it once, with the tool and the link to u
   const asked = { questions: [{ header: 'Lend', question: TWI, options }] };
   await assert.rejects(post('questions', asked), /409 Not posted: .*open cara-desktop.*propose_machine_lend.*citadel-where/s);
   assert.equal(await cards(), 0, 'nobody saw it');
+  const other = { questions: [{ header: 'Pause', question: 'Please open the Machines page and pause the box. Done?', options }] };
+  await assert.rejects(post('questions', other), /409 Not posted/);
   await post('questions', asked);
-  assert.equal(await cards(), 1, 'the same card again posts');
+  assert.equal(await cards(), 1, 'the same card again posts, another refused in between');
 
   await post('questions', asked).catch((e) => assert.match(String(e), /not_duplicate/, 'only the twin check stands in a resend now'));
 

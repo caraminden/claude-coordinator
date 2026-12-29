@@ -3,22 +3,34 @@
 // or better yet a button to just do it"). ask_question and ask_steps cards; the by-hand check in kit/hooks/answer-check.ts
 // already turns an ask in a reply into a card. Kept narrow: an instruction and one of Citadel's own places in the same
 // sentence. Over the 944 cards of Dec 1 to 29, 2026 it caught 5, all real asks.
+import { createHash } from 'node:crypto';
 import type { Store, TicketFields } from './db.ts';
 import { HttpError } from './http.ts';
 
 const TO = String.raw`\s*(?:→|->|›|>)\s*`;
-const JOB = String.raw`(?:Tools and folders|Windows screen|CI runners|Minion turns|GPU jobs|Builds)`;
-const PLACE = new RegExp(String.raw`\bMachines (?:page|tab)\b|\bMachines${TO}|\b${JOB}["”']* (?:chip|part|row|switch)\b|\bMinion rules\b|\bCitadel(?:['’]s)? settings\b|\bOrders${TO}|\bSettings${TO}(?:Machines|Your account|Notifications|Usage|Members|People|Citadel-wide|My instructions)\b`);
+/** Each job a computer does, by the words its row carries, and the name its ?show= link starts with. */
+const JOBS: Record<string, string> = { 'Tools and folders': 'tools', 'Windows screen': 'screen', 'CI runners': 'ci', 'Minion turns': 'turns', 'GPU jobs': 'gpu', Builds: 'builds' };
+const JOB = `(?:${Object.keys(JOBS).join('|')})`;
+/** The settings pages a card names as "Settings → <page>", and each one's route. */
+const PAGES: Record<string, string> = { 'Your account': 'account', Notifications: 'notifications', Usage: 'usage', Members: 'members', People: 'people', 'Citadel-wide': 'app-instructions', 'My instructions': 'my-instructions' };
+const PLACE = new RegExp(String.raw`\bMachines (?:page|tab)\b|\bMachines${TO}|(?<!\b(?:a|an|new) )\b${JOB}["”']* (?:chip|part|row|switch)\b|\bMinion rules\b|\bCitadel(?:['’]s)? settings\b|\bOrders${TO}|\bSettings${TO}(?:Machines|${Object.keys(PAGES).join('|')})\b`);
 const DO = String.raw`(?:open|click|press|tick|untick|flip|switch|turn|toggle|set|add|remove|pick|choose|change|sign in|link|go to|resume|pause|lend|enable|disable)`;
 // An order (it opens the sentence, or follows a comma, "then" or "and"), an ask ("can you sign in"), or who does it ("William opens").
 const ORDER = new RegExp(String.raw`(?:^|, |\b[Tt]hen |\band |^[^.:]{0,40}: )(?:please |now |first )?${DO}\b|(?<!\b(?:when|if|once|after|where|so) )\b(?:you|please)(?: to| need to| have to| must)? ${DO}\b`, 'i');
 const THEY_DO = /^(?:[^.:]{0,40}: )?(?!It |This |That )[A-Z]\w+ (?:opens|clicks|presses|ticks|switches|turns|adds|links) /;
-const OTHER_APP = /\b(?:Windows|Android|iPhone|phone's|GitHub|Discord)(?:['’]s)? settings\b|\b(?:the|your|its) (?:[\w-]+ )?(?:app|phone)\b/i;
-/** A markdown link that lands on the spot `sentence` names: a job's marked row, one computer, else a page of Citadel's or a marked part of a chat. */
+const OTHER_SETTINGS = /\b(?:Windows|Android|iPhone|phone's|GitHub|Discord)(?:['’]s)? settings\b/i;
+const SOME_APP = /\b(?:the|your|its) (?:[\w-]+ )?(?:app|phone)\b/i;
+/** Names Citadel, or a place only Citadel has: then "the app" and "your phone" are where it is open, not another app. */
+const OURS = new RegExp(String.raw`\bCitadel\b|\bMachines\b|\b${JOB}\b|\bMinion rules\b`);
+/** A markdown link that lands on the spot `sentence` names: a job's marked row, one computer, a settings page, else any page of Citadel's or a marked part of a chat. */
 const spotFor = (sentence: string): RegExp => {
-  if (new RegExp(`\\b${JOB}\\b`).test(sentence)) return /\]\([^)\s]*#\/p\/\d+\/machines\/[a-z0-9-]+\?show=[^)\s]+\)/;
+  const link = (rest: string) => new RegExp(String.raw`\]\([^)\s]*#/p/\d+/${rest}\)`);
+  const job = new RegExp(String.raw`\b${JOB}\b`).exec(sentence)?.[0];
+  if (job) return link(String.raw`machines/([a-z0-9-]+)\?show=${JOBS[job]}-\1`);
   // A computer that isn't there yet has no page of its own.
-  if (/\bMachines\b/.test(sentence) && !/\bconnect\b|\bnew (?:computer|machine|token)\b/i.test(sentence)) return /\]\([^)\s]*#\/p\/\d+\/machines\/[a-z0-9-]+[^)\s]*\)/;
+  if (/\bMachines\b/.test(sentence)) return link(/\bconnect\b|\b(?:new|add (?:a|an|another|your)) (?:computer|machine|token)\b/i.test(sentence) ? String.raw`machines\b[^)\s]*` : String.raw`machines/[a-z0-9-]+[^)\s]*`);
+  const page = new RegExp(String.raw`\bSettings${TO}(${Object.keys(PAGES).join('|')})\b`).exec(sentence)?.[1];
+  if (page) return link(String.raw`${PAGES[page]}(?:\?[^)\s]*)?`);
   return /\]\([^)\s]*#\/p\/\d+(?:\/(?!t\/)[a-z]|[^)\s]*\?show=)[^)\s]*\)/;
 };
 
@@ -27,7 +39,7 @@ export function settingAsk(texts: string[]): string | null {
   for (const text of texts)
     for (const raw of text.split(/(?<=[.?!])\s+|\n+/)) {
       const s = raw.replace(/^(?:[-*]|\d+\.)\s+/, '').trim();
-      if (PLACE.test(s) && (ORDER.test(s) || THEY_DO.test(s)) && !OTHER_APP.test(s) && !texts.some((t) => spotFor(s).test(t))) return s;
+      if (PLACE.test(s) && (ORDER.test(s) || THEY_DO.test(s)) && !OTHER_SETTINGS.test(s) && (OURS.test(s) || !SOME_APP.test(s)) && !texts.some((t) => spotFor(s).test(t))) return s;
     }
   return null;
 }
@@ -35,8 +47,9 @@ export function settingAsk(texts: string[]): string | null {
 /** What a question card says to do: its questions and its options. */
 export const questionTexts = (questions: { question: string; options: { label: string; description?: string }[] }[]): string[] => questions.flatMap((q) => [q.question, ...q.options.flatMap((o) => [o.label, o.description ?? ''])]);
 
-/** Each asker's last refused card: the same one sent again posts, so a false alarm costs one call (and a twin refusal after it, none more). */
-const refused = new Map<number, { card: string; kept?: true }>();
+/** Refused cards, by asker and a hash of the text, and whether each was sent again: the same one posts then, so a false alarm costs one call (and a twin refusal after it, none more). */
+const refused = new Map<string, boolean>();
+const REMEMBERED = 200;
 
 /** Refuse a card that asks for a setting change with no way to get there, once. Both outcomes are counted (settings setting_ask:refused and :kept). */
 export function checkSettingAsk(store: Store, ticket: TicketFields, texts: string[]): void {
@@ -46,13 +59,15 @@ export function checkSettingAsk(store: Store, ticket: TicketFields, texts: strin
     store.setSetting(`setting_ask:${what}`, (store.getSetting<number>(`setting_ask:${what}`) ?? 0) + 1);
     console.log(`setting-ask: ${what} #${ticket.number ?? ticket.id}`);
   };
-  const last = refused.get(ticket.id);
-  if (last?.card === texts.join('\n')) {
-    if (!last.kept) count('kept');
-    last.kept = true;
+  const card = `${ticket.id}:${createHash('sha256').update(texts.join('\n')).digest('hex')}`;
+  const sentAgain = refused.get(card);
+  if (sentAgain !== undefined) {
+    if (!sentAgain) count('kept');
+    refused.set(card, true);
     return;
   }
-  refused.set(ticket.id, { card: texts.join('\n') });
+  refused.set(card, false);
+  if (refused.size > REMEMBERED) refused.delete(refused.keys().next().value ?? '');
   count('refused');
   throw new HttpError(
     409,

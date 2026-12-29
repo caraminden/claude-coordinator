@@ -166,11 +166,13 @@ export class Outbox {
     return ok;
   }
 
-  /** Drop a minion's row wherever it waits: here, or handed over and still in the runner's queue behind a turn. False once a turn has it. */
+  /** Drop a minion's row wherever it waits: here, claimed by a pass, or handed over and still in the runner's queue behind a turn. False once a turn has it. */
   withdraw(id: number, reason: string): boolean {
     if (this.cancel(id, reason)) return true;
     const r = this.store.getDelivery(id);
-    if (r?.state !== 'sending' || r.to_kind !== 'minion' || r.event_id == null || !this.runner.unqueue(r.to_id, r.event_id, this.opts.author)) return false;
+    if (r?.state !== 'sending' || r.to_kind !== 'minion') return false;
+    // No event yet: claimed, behind a kind whose send awaits. The pass skips it once dropped.
+    if (r.event_id != null && !this.runner.unqueue(r.to_id, r.event_id, this.opts.author)) return false;
     return this.store.updateDelivery(id, { state: 'dropped', reason }, ['sending'], this.now());
   }
 
@@ -349,7 +351,8 @@ export class Outbox {
     // Kind by kind, in order; synchronous unless a kind's deliver returns a promise, so the kinds that send at once still do.
     const next = (i: number): void | Promise<void> => {
       for (; i < batches.length; i++) {
-        const batch = batches[i][1].map((r) => this.store.getDelivery(r.id)!);
+        const batch = batches[i][1].map((r) => this.store.getDelivery(r.id)!).filter((r) => r.state === 'sending'); // but one withdrawn meanwhile
+        if (!batch.length) continue;
         let outcomes: Outcome[] | Promise<Outcome[]>;
         try {
           outcomes = this.kinds.get(batches[i][0])!.deliver(batch, ctx);

@@ -2,7 +2,7 @@
 // A real Runner, outbox and machines relay; the fake claude's turn runs until it is let go.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,7 +106,7 @@ async function world(t: TestContext, busy: boolean) {
   /** The turn ends, and whatever waited runs. */
   const ends = async () => {
     setRelease('ok');
-    await until('its turns to end', () => !runner.isRunning(id) && !runner.queued(id));
+    await until('its turns to end and what waited to go', () => !runner.isRunning(id) && !runner.queued(id) && states().every((x) => x === 'sent' || x === 'dropped'));
   };
   return { id, store, runner, calls, hears, waiting, states, ends, wrote: () => wrote - (busy ? 1 : 0) };
 }
@@ -161,10 +161,12 @@ test('a start the minion then sees for itself is taken back, and the end is stil
 
 test('a minion that ended its turn is woken by the start and by the end, and neither counts as someone writing to it', async (t) => {
   const w = await world(t, false);
-  const heard = () => readFileSync(prompts, 'utf8');
+  const before = existsSync(prompts) ? readFileSync(prompts, 'utf8').length : 0; // earlier tests' turns
+  const heard = () => readFileSync(prompts, 'utf8').slice(before);
   await w.hears(RUNNING);
   await until('the start to wake it', () => w.states()[0] === 'sent' && !w.runner.isRunning(w.id));
   assert.match(heard(), STARTED);
+  assert.doesNotMatch(heard(), OVER);
   await w.hears(ENDED);
   await until('the end to wake it', () => w.states()[1] === 'sent' && !w.runner.isRunning(w.id));
   assert.match(heard(), OVER);

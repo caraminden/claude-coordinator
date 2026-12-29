@@ -11,6 +11,7 @@ import { Store } from '../src/db.ts';
 import { Outbox, type OutboxRunner, RETRY_MINUTES } from '../src/outbox.ts';
 import { pacificTime, TimedWakes } from '../src/wake.ts';
 import { testPins } from './helpers.ts';
+import { until } from './wait.ts';
 testPins();
 
 const root = mkdtempSync(join(tmpdir(), 'outbox-'));
@@ -498,4 +499,36 @@ test("a row handed to an idle minion waiting for room or a usage limit is withdr
     ['dropped', 'sending', 'sending'],
   );
   assert.equal(r.sent.length, 3);
+});
+
+test('news taken back while an earlier kind in the same pass is still delivering is not sent after it (#3063)', async () => {
+  const r = fakeRunner();
+  const { outbox } = server(r, { t: T0 });
+  const slow = Promise.withResolvers<void>();
+  let began = false;
+  outbox.register({
+    kind: 'file_wake',
+    deliver: async (rows) => {
+      began = true;
+      await slow.promise;
+      return rows.map(() => ({ state: 'accepted' }));
+    },
+  });
+  const news = boxNews(store, outbox);
+  await outbox.boot();
+  const id = minion();
+  r.stall = true; // both rows wait for the minion's turn, then go in one pass
+  outbox.add({ project_id: project.id, kind: 'file_wake', to_kind: 'minion', to_id: id, when_kind: 'at', when_arg: '', due: T0, payload: { reason: '' }, set_by: 'server' });
+  news.tell(id, 'started', '1:ab', true);
+  r.stall = false;
+  const pass = outbox.poke({ type: 'tick' });
+  await until('the earlier kind to be delivering', () => began);
+  news.tell(id, 'ended', '1:ab');
+  slow.resolve();
+  await pass;
+  await outbox.poke({ type: 'tick' });
+  assert.deepEqual(
+    r.sent.map((s) => s.text.split('\n')[0]),
+    ['ended'],
+  );
 });

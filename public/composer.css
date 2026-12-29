@@ -161,6 +161,11 @@ button.side-go { background: var(--cat-2); color: var(--panel); border: 1px soli
   .composer .row:has(> .side-ask) > .side-ask, .composer .row:has(> .side-ask) .send-group > button { padding-inline: 0.45rem; }
   .composer .row:has(> .side-ask) .send-group > .more { min-width: 1.5rem; }
 }
+/* 360 px: tighter still, so a wide system font (DejaVu Sans, about 13 px more over the row) fits too. */
+@container (max-width: 22rem) {
+  .composer .row:has(> .side-ask) > .to-latest { min-width: 1.5rem; padding-inline: 0.3rem; }
+  .composer .row:has(> .side-ask) > .side-ask, .composer .row:has(> .side-ask) .send-group > button { padding-inline: 0.25rem; }
+}
 
 /* Send, and while a turn runs a ▾ beside it for "Send after this turn" (Send itself steers the turn). */
 .composer .send-group { position: relative; display: inline-flex; }

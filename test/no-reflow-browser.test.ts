@@ -117,11 +117,13 @@ for (const [what, size] of [
 
 // #3060: with a card waiting, a minion's row ran Send off the right edge of a phone. The turn is running here, so
 // Send has its ▾ too: the fullest the row gets. ↓ and Card are shown by hand, as a scrolled chat with a card shows them.
+// In DejaVu Sans, a wide font CI and perigee both have: the row fitted in perigee's own font and not in CI's.
 for (const width of [390, 360]) {
   test(`at ${width} px, every button under a minion's message box is whole with ↓, Card and Aside showing`, { skip }, async () => {
     const page = await browser.page(`${base}#/p/1/t/7`, { width, height: 844, touch: true });
     await waitFor(page, 'the row, mid-turn', `document.querySelector('.chat.turn-running .composer .side-ask')`);
     const row = await page.eval<{ left: number; right: number; buttons: { name: string; left: number; right: number; height: number }[] }>(`(() => {
+      document.documentElement.style.setProperty('--font', '"DejaVu Sans", sans-serif');
       for (const b of document.querySelectorAll('.composer :is(.to-latest, .to-card)')) b.hidden = false;
       const row = document.querySelector('.composer .side-ask').parentElement;
       const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height }; };

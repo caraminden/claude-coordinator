@@ -2,7 +2,7 @@
 import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import type { Server } from 'node:http';
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer } from 'node:net';
-import { chmodSync, closeSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -388,22 +388,25 @@ export type Booted = {
 /** The compile cache every checkout on this machine shares, in memory, and the room it needs there (11 MB for each Node version). */
 const RAM_CACHE = `/dev/shm/citadel-compile-cache-${process.getuid?.()}`;
 export const CACHE_ROOM = 32 * 1024 * 1024;
+/** Entries it holds before it starts over: about 1,100 is the whole app, and files of other branches and temp folders add up. */
+const CACHE_MAX = 5000;
 
 /**
- * Where `repo`'s compile cache goes (compileCache below), or null outside a git checkout: a link in its node_modules to `ram`,
- * else (no packages, or no `room` in memory) the linked packages or its git dir, on disk.
+ * Where `repo`'s compile cache goes (compileCache below): a link in its node_modules to `ram`, else (no packages, or no
+ * `room` in memory) the linked packages or its git dir, on disk, or null when it has none of these.
  */
-export function compileCacheFor(repo: string, ram = RAM_CACHE, room = CACHE_ROOM): string | null {
+export function compileCacheFor(repo: string, ram = RAM_CACHE, room = CACHE_ROOM, max = CACHE_MAX): string | null {
   const packages = join(repo, 'node_modules');
   if (existsSync(packages) && freeBytes(dirname(ram)) >= room) {
     const link = join(packages, '.compile-cache-ram');
     try {
+      if (existsSync(ram) && readdirSync(ram, { recursive: true }).length > max) rmSync(ram, { recursive: true, force: true }); // timing-ok: a cache, and a server writing there now only loses entries
       mkdirSync(ram, { recursive: true, mode: 0o700 });
       if (!lstatSync(link, { throwIfNoEntry: false })) symlinkSync(ram, link);
     } catch {
       /* another test file made it first, or it can't be written: the check below tells */
     }
-    if (existsSync(link) && realpathSync(link) === realpathSync(ram)) return link;
+    if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(link) === ram) return link;
   }
   if (lstatSync(packages, { throwIfNoEntry: false })?.isSymbolicLink()) return join(packages, '.compile-cache');
   try {
@@ -414,7 +417,7 @@ export function compileCacheFor(repo: string, ram = RAM_CACHE, room = CACHE_ROOM
 }
 let compileCacheDir: string | null | undefined;
 /**
- * NODE_COMPILE_CACHE for booted servers, or nothing outside a git checkout. In memory, because Node writes it inside
+ * NODE_COMPILE_CACHE for booted servers, or nothing when compileCacheFor finds no place. In memory, because Node writes it inside
  * process.exit, about 1,000 files after a cold boot: on a busy disk that held a stopped server past the 60 s a test's after
  * hook has (#3090). Portable, so Node keys each entry by the file's path from the cache folder, not its full path: the link
  * sits at the same place in every checkout, so a new worktree boots warm from the others' entries, and so does a copy laid

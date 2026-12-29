@@ -96,5 +96,21 @@ for (const [name, linked, inMemory] of [
 test("a booted server's compile cache is in memory, so its exit doesn't wait for the disk", { skip: freeBytes('/dev/shm') < CACHE_ROOM && 'no room in /dev/shm' }, () => {
   const { NODE_COMPILE_CACHE: cache } = compileCache();
   assert.ok(cache);
-  assert.match(realpathSync(cache), /^\/dev\/shm\//);
+  assert.match(realpathSync(cache), /^\/dev\/shm\//, 'a checkout without node_modules keeps it on disk: run tools/test-deps.sh . first');
+});
+
+test('the compile cache in memory starts over once it holds too many entries', () => {
+  const root = mkdtempSync(join(resolve(tmpdir()), 'boot-copy-'));
+  try {
+    const ram = join(root, 'cache');
+    mkdirSync(join(root, 'node_modules'));
+    mkdirSync(ram);
+    for (const n of [1, 2, 3]) writeFileSync(join(ram, `${n}.cache`), '');
+    assert.ok(compileCacheFor(root, ram, 0, 3));
+    assert.equal(entries(ram), 3, 'at the limit it stays');
+    assert.ok(compileCacheFor(root, ram, 0, 2));
+    assert.equal(entries(ram), 0, 'over it, it starts over');
+  } finally {
+    rmSync(root, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
 });

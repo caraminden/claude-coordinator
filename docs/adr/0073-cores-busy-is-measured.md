@@ -1,4 +1,4 @@
-# 0072: Whether the cores are busy is measured, not read from the load
+# 0073: Whether the cores are busy is measured, not read from the load
 
 Status: accepted, 2026-12-29. Minion #3093. Changes 0065's second condition.
 

@@ -8,7 +8,7 @@
 // CPU pressure alone isn't starved (#2988): "some" also counts tasks held back by their own cgroup's cpu.max, so one container
 // capped at 1 CPU read 97 % with 13 of 16 cores idle. BUSY_SHARE of the cores must also be in use, measured from /proc/stat between
 // two looks. Not the load average, which counts tasks, not cores: one burst of 200 kept it over 16 for minutes on a half idle box
-// (#3093, docs/adr/0072-*). look_cores in citadel-heavy and deploy.sh and lookCores in tools/test-gate.ts are the same rule
+// (#3093, docs/adr/0073-*). look_cores in citadel-heavy and deploy.sh and lookCores in tools/test-gate.ts are the same rule
 // (test/pressure.test.ts compares them).
 //
 // Small API: `pressure.read()` (the reading), `pressure.gate(name)` (true: run this pass), `pressure.start()` (the server: keeps the
@@ -17,7 +17,7 @@ import { hostText, PROC_STAT, PSI_FILES } from './host-signals.ts';
 
 /** CPU pressure at or above this percent is starved: tools/citadel-heavy's CITADEL_HEAVY_MAX_PRESSURE default. */
 export const MAX_CPU_PRESSURE = 50;
-/** Less than this share of the cores in use: cores are free, whatever the CPU pressure says (docs/adr/0065-*, docs/adr/0072-*). */
+/** Less than this share of the cores in use: cores are free, whatever the CPU pressure says (docs/adr/0065-*, docs/adr/0073-*). */
 export const BUSY_SHARE = 0.75;
 /** Two looks at /proc/stat measure the cores when they are this far apart, in seconds: closer says little, further says nothing of now. */
 const LOOK_MIN_S = 5;

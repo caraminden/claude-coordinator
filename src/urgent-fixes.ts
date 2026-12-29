@@ -22,6 +22,8 @@ export interface RedFix {
 
 /** tools/deploy.sh's report says it restarted and didn't come up, not that it gave up before. */
 export const restartFailed = (text: string) => /^Deploy of \S+ failed/.test(text);
+/** A report of a restart that came up on the new version; a deployment with no restart says nothing of one that failed. */
+export const restartWorked = (text: string) => /^Deployed \S+: the server restarted/.test(text);
 /** And it goes to the minion whose commit is the tip, not one "and the newer commits" passed. */
 export const ownRestartFailed = (text: string) => restartFailed(text) && !/ This restart was for your \S+ and the newer commits/.test(text);
 

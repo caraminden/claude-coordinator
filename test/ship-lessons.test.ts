@@ -232,9 +232,11 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     const minion = mk('Ships');
     store.setTicketDir(minion.id, cwd, null);
     addReview(store, minion.id);
-    assert.equal((await call(minion.id, `/api/tickets/${minion.id}/land/handoff`, body)).status, 202);
+    assert.equal((await call(minion.id, `/api/tickets/${minion.id}/land/handoff`, { ...body, words: 'Shaders no longer flicker.', words_page: 'Home' })).status, 202);
     await until('the clean land is reported', () => store.getTicket(minion.id)!.status === 'closed', 20_000);
     const [row] = store.lessons.list(project.id);
+    const words = (id: number) => store.shipWords.of(id).map((r) => [r.words, r.page, r.source, r.finished_at !== null]);
+    assert.deepEqual(words(minion.id), [['Shaders no longer flicker.', 'Home', 'ship', true]]);
     assert.equal(row.lines, 'fx builds only on Windows\nthe shader cache lives in target/fx');
     assert.equal(row.number, store.getTicket(minion.id)!.number);
     assert.deepEqual(row.files.sort(), ['fx.rs', 'tools/land.sh']);
@@ -248,12 +250,15 @@ test('a handed-off land queues its lines with the files the branch touched; a fa
     assert.equal((await call(q.id, `/api/tickets/${q.id}/land/handoff`, { ...body, learned: 'nothing' })).status, 202);
     await until("the quiet scheme's land is reported", () => store.getTicket(q.id)!.status === 'closed');
     assert.equal(lessonsCheck(store, quiet.id).length, 1);
+    assert.deepEqual(words(q.id), [['', '', 'ship', true]], 'a ship with no words is not refused, and still leaves its row');
 
     // A pull-request ship logs its lines with log_learned instead.
     const pr = mk('PR ship');
     store.setTicketDir(pr.id, cwd, null);
     addReview(store, pr.id);
-    const logged = await json<{ lines: string }>(await call(pr.id, `/api/tickets/${pr.id}/learned`, { learned: 'Nothing' }));
+    const logged = await json<{ lines: string; words: string }>(await call(pr.id, `/api/tickets/${pr.id}/learned`, { learned: 'Nothing', words: 'Search finds old chats.' }));
+    assert.match(logged.words, /Search finds old chats/);
+    assert.deepEqual(words(pr.id), [['Search finds old chats.', '', 'pr', false]]);
     assert.equal(logged.lines, '');
     assert.equal((await call(pr.id, `/api/tickets/${pr.id}/learned`, {})).status, 400);
 

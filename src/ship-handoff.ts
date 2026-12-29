@@ -20,6 +20,7 @@ import { asksAnyway, AUTO_LINE, shipHold, shipsByItself, type Hold } from './shi
 import { holdsLane, pipelineChanges, sharedPipelineFiles, SHIP_LANE } from './ship-lane.ts';
 import { defaultBranch } from './release-targets.ts';
 import { parseLearned, touchedFiles } from './ship-lessons.ts';
+import { parseWords, type Words } from './ship-words.ts';
 import { offSkills } from './skills.ts';
 import { thrown } from './thrown.ts';
 import { within } from './wake.ts';
@@ -34,6 +35,8 @@ interface Ready {
   env: Record<string, string>;
   args: string[];
   h: Handoff;
+  /** What it changes for people; left out on a re-queue, whose words are saved already. */
+  words?: Words;
 }
 
 const hasLand = (cwd: string) =>
@@ -172,7 +175,7 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
     h.learned = learned;
     h.touched = await touchedFiles(ticket.cwd, args[0] === '--into' ? [args[1], `origin/${args[1]}`, 'main'] : undefined);
   }
-  return { cwd: ticket.cwd, env, args, h };
+  return { cwd: ticket.cwd, env, args, h, words: parseWords(body) };
 }
 
 /** land.sh's environment for a hand-off: the turn's (`token` its own, when one calls), and the hand-off's flags. */
@@ -192,8 +195,9 @@ function landEnv(app: App, ticket: Ticket, h: Handoff, token?: string): Record<s
 }
 
 /** Start it: land.sh runs and the minion shows as landing. False when a landing already runs for it. `again`: a re-queue (#2030), in its ended hand-off's place. */
-export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h }: Ready, by?: ChangeBy, again = false): Promise<boolean> {
+export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h, words }: Ready, by?: ChangeBy, again = false): Promise<boolean> {
   if (!(await app.landings.handOff(ticket.id, cwd, env, args, h, again))) return false;
+  if (words) app.store.shipWords.say(ticket, words, 'ship', args[0] === '--into' ? args[1] : null);
   app.store.claims.handedOff(ticket.id);
   app.store.deleteSetting(armedKey(ticket.id)); // a ship that started outdates one armed before it (#2046)
   app.store.deleteSetting(shipPrepKey(ticket.id)); // the go's "preparing the ship" ends with its hand-off (#2339)
@@ -314,7 +318,7 @@ export interface Prepared {
 }
 
 /** What a prepared hand-off takes: hand_off_land's arguments for a plain ship to main, less the go, which is the click. */
-const PREPARED_KEYS = ['summary', 'learned', 'risk', 'risk_reason', 'risk_kind', 'fix', 'deploy', 'stay_open', 'waiting_on'];
+const PREPARED_KEYS = ['summary', 'words', 'words_page', 'words_try', 'learned', 'risk', 'risk_reason', 'risk_kind', 'fix', 'deploy', 'stay_open', 'waiting_on'];
 export const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?? '').trim());
 /** Whether a ship card here is one the server could ship: a minion on a tools/land.sh ship path, outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
 const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !(await inBuild(app.store, ticket));

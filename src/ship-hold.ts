@@ -18,7 +18,7 @@ import { defaultBranch } from './release-targets.ts';
 import { RISK_KINDS } from './risk-kinds.ts';
 import { inPaths, pipelinePaths } from './ship-lane.ts';
 import { offSkills } from './skills.ts';
-import { ownRestartFailed, type RedFix, restartFailed } from './urgent-fixes.ts';
+import { ownRestartFailed, type RedFix, restartFailed, restartWorked } from './urgent-fixes.ts';
 
 const MIN = 60_000;
 /** Main red this long starts a hold. Over Nov 22 to Dec 21 the triggers would have held Citadel's ships 4% of the time. */
@@ -143,7 +143,7 @@ export class ShipHolds {
 
   /** tools/deploy.sh's report on this server, once per minion in the restart: one that came up clears the failure; a report with no restart says nothing of it. */
   deployReported(projectId: number, name: string, ticket: number, ok: boolean, text: string) {
-    if (ok ? /^Deployed \S+: the server restarted/.test(text) : restartFailed(text)) this.deployEnded(projectId, name, ok, ownRestartFailed(text) ? ticket : null);
+    if (ok ? restartWorked(text) : restartFailed(text)) this.deployEnded(projectId, name, ok, ownRestartFailed(text) ? ticket : null);
   }
 
   /** CI health read the scheme's runs, newest first; `tip` is main's newest commit. */

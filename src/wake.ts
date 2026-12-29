@@ -605,6 +605,13 @@ export class LiveWaiters {
     return since === '0' ? pr.commit : null;
   }
 
+  /** The number of the newest pull request from this minion's branch, once it is merged with nothing left on the branch; else null. */
+  async mergedPr(ticketId: number): Promise<number | null> {
+    const b = await this.tip(ticketId);
+    const pr = b && (await this.prs.branch(b.repo, b.branch, b.tip));
+    return pr && (await this.landed(b)) ? pr.number : null;
+  }
+
   /** The followed minion's scheme repo, branch and its tip, or null when it has neither. */
   private async tip(after: number): Promise<{ repo: string; branch: string; tip: string } | null> {
     const t = this.store.getTicket(after);

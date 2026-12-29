@@ -38,6 +38,7 @@ import { leftForPeople, startPicked } from '../card-starts.ts';
 import { reviewRefusal } from '../review-gate.ts';
 import { criticRefusal } from '../critic-gate.ts';
 import { parseLearned, queueLesson, touchedFiles } from '../ship-lessons.ts';
+import { parseWords, wordsReply } from '../ship-words.ts';
 import { MEDIA_TOOLS, type MediaTool } from '../openrouter.ts';
 import { previewPath } from '../previews.ts';
 import { repoSlug } from '../prlinks.ts';
@@ -1509,6 +1510,7 @@ export const ticketRoutes: Route[] = [
       if (loud) app.notify(id, { kind: 'error', text, eventId: event.id });
       app.urgentFixes?.deployReported(APP_NAME, id, !failed, text);
       app.shipHolds?.deployReported(ticket.project_id, APP_NAME, id, !failed, text);
+      store.shipWords.deployReported(ticket, !failed, text);
       if (failed) store.setSetting(DEPLOY_FAILURE, { text, head: waiters.head });
       // A failed deploy leaves the minion in pending-deploy, so the error stays in view.
       const dismissed = !failed && runner.deployLive(id);
@@ -1621,7 +1623,8 @@ export const ticketRoutes: Route[] = [
       if (lines === null) throw new HttpError(400, 'learned is text: up to three lines, or "nothing"');
       const files = ticket.cwd ? await touchedFiles(ticket.cwd) : [];
       const row = queueLesson(app.store, app.dataDir, ticket, lines, files, 'tool', (text) => void tellTaskmaster(app, ticket, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
-      return json(res, 200, { id: row.id, lines: row.lines, files: row.files.length });
+      app.store.shipWords.say(ticket, parseWords(body), 'pr');
+      return json(res, 200, { id: row.id, lines: row.lines, files: row.files.length, words: wordsReply(body) });
     },
   },
   {
@@ -1638,9 +1641,9 @@ export const ticketRoutes: Route[] = [
       // `when` arms it on its flake proof or on something going live (#2089); a pipeline change waits for the pipeline lane,
       // armed (#2046): the server ships it when the lane is its own, or it may ship beside the holder.
       const armed = (await triggerHandoff(app, mine, body)) ?? (await laneHandoff(app, mine, body)) ?? holdHandoff(app, mine, body, ready.h);
-      if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed }));
+      if (armed) return (app.runner.shipHandedOff(mine.id), json(res, 202, { ok: true, armed, words: wordsReply(body) }));
       if (!(await startHandoff(app, mine, ready, { kind: 'minion' }))) throw new HttpError(409, 'A landing already runs for this minion: wait for its report');
-      return json(res, 202, { ok: true });
+      return json(res, 202, { ok: true, words: wordsReply(body) });
     },
   },
   {

@@ -845,6 +845,33 @@ CREATE TABLE IF NOT EXISTS ship_lessons (
   taken_note TEXT
 );
 CREATE INDEX IF NOT EXISTS ship_lessons_scheme ON ship_lessons(project_id, at);
+-- What each ship changed for people, in its minion's words (src/ship-words.ts, ADR 0073); words '' is behind the scenes, finished_at
+-- null one on its way. No foreign keys: the words outlive the minion.
+CREATE TABLE IF NOT EXISTS ship_words (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL,
+  ticket_id INTEGER NOT NULL,
+  words TEXT NOT NULL DEFAULT '',
+  page TEXT NOT NULL DEFAULT '',
+  steps TEXT NOT NULL DEFAULT '[]',
+  source TEXT NOT NULL,
+  into_build TEXT,
+  pr INTEGER,
+  said_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS ship_words_ticket ON ship_words(ticket_id);
+CREATE INDEX IF NOT EXISTS ship_words_scheme ON ship_words(project_id, finished_at);
+-- Deployments of Citadel's own server that failed or were rolled back; an app's are in contraption_deploys. back: the version before it runs.
+CREATE TABLE IF NOT EXISTS deploy_failures (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL,
+  head TEXT NOT NULL,
+  tickets TEXT NOT NULL,
+  back INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  fixed_at INTEGER
+);
 -- The usage ledger (src/usage-ledger.ts, #1306): one row per Pacific day, kind and name; people is how many different people.
 CREATE TABLE IF NOT EXISTS usage_counts (
   day TEXT NOT NULL,

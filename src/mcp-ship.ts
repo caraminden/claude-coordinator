@@ -308,11 +308,18 @@ export const REPORT_SPEND = {
   },
 };
 
+/** What a ship changes for people (src/ship-words.ts), on both tools. Terse: hand_off_land's text is in every minion's prompt. */
+const WORDS_PROPS = {
+  words: { type: 'string', maxLength: 300, description: 'Always: what changed for people, one plain sentence, e.g. "Stop works while a turn is still starting."; "nothing": behind the scenes' },
+  words_page: { type: 'string', maxLength: 120, description: 'The page to open' },
+  words_try: { type: 'array', items: { type: 'string', maxLength: 200 }, maxItems: 2, description: 'Steps to try' },
+};
+
 export const LOG_LEARNED = {
   name: 'log_learned',
   description:
-    'For a ship that does not go through hand_off_land (a pull request): right before you open it, log in at most three lines what you had to find out that your brief or the docs did not tell you, and which tool, rule or skill got in your way (a refusal, a wrong instruction, a slow or broken step), one per line; "nothing" is a fine answer. It goes in the scheme\'s ship lessons queue with your #N and the files your branch touched, for the weekly pass that turns repeats into proposed doc, skill or brief edits. A second call within a few hours replaces the first. hand_off_land takes the same lines as learned, so never call this as well.',
-  inputSchema: { type: 'object', properties: { learned: { type: 'string', maxLength: 1000, description: 'Up to three lines, or "nothing"' } }, required: ['learned'] },
+    'For a ship that does not go through hand_off_land (a pull request): right before you open it, log in at most three lines what you had to find out that your brief or the docs did not tell you, and which tool, rule or skill got in your way (a refusal, a wrong instruction, a slow or broken step), one per line; "nothing" is a fine answer. It goes in the scheme\'s ship lessons queue with your #N and the files your branch touched, for the weekly pass that turns repeats into proposed doc, skill or brief edits. A second call within a few hours replaces the first. It also takes the words people read once the pull request is live (words, words_page, words_try). hand_off_land takes all of these itself, so never call this as well.',
+  inputSchema: { type: 'object', properties: { learned: { type: 'string', maxLength: 1000, description: 'Up to three lines, or "nothing"' }, ...WORDS_PROPS }, required: ['learned'] },
 };
 
 export const HAND_OFF_LAND = () => ({
@@ -325,6 +332,7 @@ export const HAND_OFF_LAND = () => ({
     type: 'object',
     properties: {
       summary: { type: 'string', maxLength: 300, description: 'What ships, one line' },
+      ...WORDS_PROPS,
       learned: { type: 'string', maxLength: 1000, description: 'Always: up to 3 lines on what your brief or docs missed or fought you; "nothing" is fine' },
       risk: { type: 'string', enum: ['low', 'medium', 'high'], description: "The self-review's label; left out: high, needs go" },
       risk_reason: { type: 'string', maxLength: 300, description: 'Why, then "Not fixed: <faults left>"' },
@@ -360,8 +368,9 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
     case 'ship_risk':
       return (await call<{ text: string }>('GET', `/api/tickets/${C().TICKET}/ship-risk?weeks=${Number(args.weeks) || 4}`)).text;
     case 'log_learned': {
-      const r = await call<{ lines?: string; id: number; files: number }>('POST', `/api/tickets/${C().TICKET}/learned`, { learned: args.learned });
-      return r.lines ? `Logged ${r.lines.split('\n').length} line${r.lines.includes('\n') ? 's' : ''} (lesson #${r.id}, ${r.files} file${r.files === 1 ? '' : 's'} touched) in the scheme's ship lessons queue.` : `Logged "nothing" (lesson #${r.id}): it still counts as this ship's answer.`;
+      const r = await call<{ lines?: string; id: number; files: number; words?: string }>('POST', `/api/tickets/${C().TICKET}/learned`, { learned: args.learned, words: args.words, words_page: args.words_page, words_try: args.words_try });
+      const logged = r.lines ? `Logged ${r.lines.split('\n').length} line${r.lines.includes('\n') ? 's' : ''} (lesson #${r.id}, ${r.files} file${r.files === 1 ? '' : 's'} touched) in the scheme's ship lessons queue.` : `Logged "nothing" (lesson #${r.id}): it still counts as this ship's answer.`;
+      return [logged, r.words].filter(Boolean).join('\n');
     }
     case 'ship_lessons': {
       if (args.take !== undefined) {
@@ -454,11 +463,11 @@ export async function runShipTool(name: string, args: Record<string, unknown>): 
       const notDone = notDoneProblem(args);
       if (notDone) throw new Error(notDone);
       const body: Record<string, unknown> = {};
-      for (const k of ['summary', 'learned', 'risk', 'risk_reason', 'risk_kind', 'go', 'fix_proof', 'into', 'files', 'full', 'build', 'deploy', 'stay_open', 'waiting_on', 'when'] as const) if (args[k] !== undefined) body[k] = args[k];
+      for (const k of ['summary', 'words', 'words_page', 'words_try', 'learned', 'risk', 'risk_reason', 'risk_kind', 'go', 'fix_proof', 'into', 'files', 'full', 'build', 'deploy', 'stay_open', 'waiting_on', 'when'] as const) if (args[k] !== undefined) body[k] = args[k];
       if (args.fix === true) body.fix = true;
       if (args.outage === true) body.outage = true;
-      const r = await call<{ armed?: string }>('POST', `/api/tickets/${C().TICKET}/land/handoff`, body);
-      return r?.armed ?? handOffResult(args, C().HOME_CONTRAPTIONS, C().DEPLOYS);
+      const r = await call<{ armed?: string; words?: string }>('POST', `/api/tickets/${C().TICKET}/land/handoff`, body);
+      return [r?.armed ?? handOffResult(args, C().HOME_CONTRAPTIONS, C().DEPLOYS), r?.words].filter(Boolean).join('\n');
     }
     case 'land': {
       // The server checks into, files, full and build against the shapes land.sh accepts (landArgs in src/land.ts).

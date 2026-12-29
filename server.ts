@@ -111,6 +111,7 @@ import { HeldStarts } from './src/held-starts.ts';
 import { curatorTarget } from './src/memory-curator.ts';
 import { addAppTurnsChecks, addAreaReviews, addArchitectureChecks, addGlossaryDrifts, addMemoryCurators, addShipLessons, backfillStandardAudits } from './src/standard-audits.ts';
 import { queueLesson } from './src/ship-lessons.ts';
+import { settlePrs } from './src/ship-words.ts';
 import { faultsIn } from './src/ship-unfixed.ts';
 import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
@@ -1492,6 +1493,7 @@ if (!BOOT_CHECK) {
     // Asked afresh (#321): a minion that merged its PR and dismissed itself may have read "not merged" a moment ago.
     waiters.prs.forget?.();
     void waiters.check().catch((err) => console.error('Checking waiters after a dismissal failed:', err));
+    void settlePrs(app, ticketId).catch((err) => console.error('Finishing the words of a dismissed minion failed:', err));
     // A cabal member's dismissal frees a place in its cabal's width: its next-up rows start (#2091).
     fillFor(app, ticketId);
     retroWake(app, ticketId); // a goal cabal's last member: its lead writes the retro (#2096)
@@ -1509,6 +1511,7 @@ if (!BOOT_CHECK) {
   // Anything a close missed (a restart mid-close, a container turn's job re-parented to the container's init), hourly;
   // and test servers' turn supervisors left in their units once their folder or their ship is gone (#1758).
   every('reap closed minions', 3600_000, () => reaper.reap().finally(() => reaper.reapSupervisors()), 10 * 60_000);
+  every('pull requests merged after their minion closed', 3600_000, () => settlePrs(app));
   liveOn(BOOT_COMMIT, true);
 }
 // Citadel's recovery promises, checked at boot and hourly (#1415, src/standing-checks.ts): reads in a worker; one repair.
@@ -2468,6 +2471,7 @@ const landHandoffs = new LandHandoffs({
   },
   learned: (id, h) => {
     const t = store.getTicket(id);
+    if (t) store.shipWords.landed(t); // first: nothing below may cost a ship its row
     if (t && h.learned !== undefined) queueLesson(store, DATA_DIR, t, h.learned, h.touched ?? [], 'land', (text) => void tellTaskmaster(app, t, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
     if (t && faultsIn(h.reason)) addShipLessons(store, DATA_DIR, t.project_id); // its weekly run reads the faults ships left too (#2926)
   },
@@ -3193,7 +3197,8 @@ runner.onTurnEnd = (ticketId) => {
   fillFor(app, ticketId); // a member's turn may have sealed it or shipped it (#2091)
 };
 // A merged PR catches its scheme's main up, and chains and commit waiters look again.
-github.onMerged = (repoDir, ticket, base) => {
+github.onMerged = (repoDir, ticket, base, pr) => {
+  store.shipWords.merged(ticket, store.getProject(ticket.project_id)?.ship_path ?? 'citadel', pr, base?.startsWith('build/') ? base : null);
   store.deleteSetting(shipPrepKey(ticket.id)); // its go's "preparing the ship" is over (#2339)
   // Into a build branch isn't shipped yet.
   if (!base?.startsWith('build/')) {

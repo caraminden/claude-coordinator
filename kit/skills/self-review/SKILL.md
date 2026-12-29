@@ -64,6 +64,12 @@ review you aren't sending to Opus (a high-risk change, a build's final review), 
 In such a repo the Risk line in 5 and the hand-off's `risk_reason` also say `Reviews: <n>`, the reports that came
 back (1 for an Opus review; a re-read is counted apart, 3), so ships can be counted later.
 
+**The words people read, drafted before the review.** The person who owns this minion reads one sentence once the change
+is live. Write it now, from the diff, into `$TMPDIR/ship-words.md`: what changed for a person, in plain words with the
+names they see on screen, as in "The stray word “null” is gone from the left column."; the page to open; up to two steps
+to try. It is `nothing` only when no person would notice the change. Read it against the diff again after your fixes: each
+part true, no file, function or #N in it, nothing visible left out.
+
 **Critics run before any `hand_off_land`.** Run each critic in your scheme's review set whose `when:` matches the diff; none matches, none is needed. Names and globs are each scheme's own (Citadel's `ui-screenshots` takes any `public/` file, even a timing-only change the shots can't show; another may call its UI critic `ui`, or have none). A diff that matches a critic not on trial is refused until that critic's run is on record: run `citadel:critique` with the rubric from your turn's review-set folder, then `review_set` with `run: {round, verdict}`.
 
 The review always comes before the hand-off; nothing ships first and is reviewed after.
@@ -223,6 +229,8 @@ radius** is a word or two for how far a slip reaches (`page`, `route`, `server`,
 - **The fix route:** at or above the threshold, a bug fix with a recorded red-then-green test, a clean
   deep review, no data or auth change and a plain revert can ship with no go. When your minion's
   `type` is bug, open `references/ship.md`, "The fix route", for the four conditions and `fix_proof`.
+- **The words:** the hand-off carries section 1's sentence as `words`, `words_page` and `words_try`; a pull request's go
+  in with `log_learned`, before you open it. Missing words don't stop a ship, but people are then told nothing of it.
 - **Below the threshold:** carry on with how a change ships, as the Shipping line says (with none,
   the scheme instructions; with neither, open the PR and stop there). The ready note leads
   with the label in a few words, within its 60 characters (`risk medium: runner retries`), and

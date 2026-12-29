@@ -67,3 +67,18 @@ test('one Claude account expired there beside one that works: the closed row nam
   // Two of three: both are named.
   assert.match(health(pc({ worker: worker({ ...ready, accounts: accounts('expired', 'expired', 'in') }) })).why ?? '', /accounts 1 and 2 .*account 3/);
 });
+
+test('a mild sign-in warning of its own gives way to a VM that is in real trouble, and to nothing milder', () => {
+  const ready = { image: { state: 'ready', text: '' }, passed: true, github: true };
+  const accounts = [
+    { n: 1, there: 'expired' },
+    { n: 2, there: 'in' },
+  ];
+  const vm = (more: object) => ({ ...pc({ worker: worker({ ...ready, ...more }) }), id: 2, name: 'vm' });
+  const failed = vm({ passed: false, test: { done: true, ok: false } });
+  assert.equal(health(failed).tone, 'danger', 'the VM really is in trouble');
+  for (const own of [{ accounts }, { github: false }]) {
+    assert.equal(health(pc({ worker: worker({ ...ready, ...own }), vms: [failed] })).on.name, 'vm');
+    assert.equal(health(pc({ worker: worker({ ...ready, ...own }), vms: [vm({ accounts })] })).on.name, 'pc');
+  }
+});

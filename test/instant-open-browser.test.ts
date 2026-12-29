@@ -222,7 +222,7 @@ test("a ship reaches an open app out of sight: a visible page stays, the next na
   // A page you are looking at never refreshes by itself (#1256): give the stream's hello time to land, then check it stayed.
   await new Promise((done) => setTimeout(done, 7000));
   assert.equal(await page.eval('window.beforeTheShip'), true, 'a visible page does not reload on its own');
-  // Held on the old version by unsent words, it says a page only the new one has needs a reload; it used to go Home (#3071).
+  // Held on the old version by unsent words, it says a page only the new one has needs a reload (#3071).
   await page.eval(`(() => { const t = document.createElement('textarea'); t.dataset.draft = ''; t.value = 'unsent'; document.getElementById('app').append(t); location.hash = '#/p/1/only-in-the-new-version'; })()`);
   await waitFor(page, 'it to say so', `/Reload to open it/.test(document.querySelector('.route-error')?.textContent) && location.hash === '#/p/1/only-in-the-new-version'`);
   assert.equal(await page.eval('window.beforeTheShip'), true, 'the reload is a click away, not taken');

@@ -35,7 +35,7 @@ export const LAST_SCHEME = 'cc-scheme'; // the scheme this browser last had open
 /** Your schemes the shelf lists: not hidden, and yours (#674). Home (#1140) shows for two or more. @param {SchemeListed[] | null | undefined} projects */
 export const shelfSchemes = (projects) => (projects ?? []).filter((p) => !p.hidden && p.member !== false);
 
-/** The app's front door: Home when you're in two or more schemes (#1140; Josh, 2026-11-19: "Always opens to Home"), else the last scheme (or Citadel, or the first); with none, offer to make one. @param {boolean} [behind] a newer front end waits (unsent work holds it back), and this one doesn't know the address: it says so, where it used to go Home (#3071) */
+/** The app's front door: Home when you're in two or more schemes (#1140; Josh, 2026-11-19: "Always opens to Home"), else the last scheme (or Citadel, or the first); with none, offer to make one. @param {boolean} [behind] a newer front end waits (unsent work holds it back), and this one doesn't know the address: it says so and offers the reload (#3071) */
 export async function openStartScheme(behind = false) {
   if (behind && location.hash.length > 2) {
     setView(null);

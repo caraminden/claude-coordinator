@@ -45,10 +45,12 @@ const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
  */
 export function health(m, live = null) {
   const own = { ...ofOne(m, live), on: m };
-  if (own.need || away(m)) return own;
+  // Its own warning gives way to a VM in worse trouble; anything stronger of its own speaks first.
+  const mild = own.need && own.tone === 'warn' && own.up;
+  if ((own.need && !mild) || away(m)) return own;
   for (const vm of m.vms ?? []) {
     const v = ofOne(vm, live);
-    if (v.need) return { ...v, say: `${vm.name}, a VM on it`, why: `${vm.name}, a VM on it: ${v.why}`, on: vm };
+    if (v.need && (!mild || v.tone === 'danger')) return { ...v, say: `${vm.name}, a VM on it`, why: `${vm.name}, a VM on it: ${v.why}`, on: vm };
   }
   return own;
 }

@@ -31,6 +31,8 @@ The full suite's home is CI, not perigee: `tools/land.sh` waits for `.github/wor
 ship's run: 19 shards and a burn-in job on GitHub's runners, Cara's desktop when they can't, ADR 0043), and runs the suite
 on perigee only as a loud fallback (`CI FALLBACK`; `LAND_CI=0` forces it when CI itself is broken).
 
+A new `Store` method that writes is also listed in `src/db-writer.ts` (`test/db-writer-lists.test.ts`).
+
 A change that adds a table or column also runs `test/host-check.test.ts` (every hash or secret column is listed in
 `src/db-view.ts`) and `test/db-setup.test.ts` (a new database's setup is at most 15 commits: create new tables in one
 transaction): a feeder's land skips them, and they refuse the build's full land (Build 1 retro). It takes the next free

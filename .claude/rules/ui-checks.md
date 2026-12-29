@@ -8,7 +8,9 @@ paths:
 
 # Checking a UI change
 
-**Tap targets:** the ui-screenshots rubric fails anything you tap under `--citadel-control-h` on phones or 24 px on desktop (a text link in a sentence is exempt). Its `ui-measure` script (`citadel:self-review` section 3) flags each one as a `tap` finding before the critic does: #2460 spent two critic fix commits on it.
+**Tap targets:** the ui-screenshots rubric fails anything you tap under `--citadel-control-h` on phones or 24 px on desktop (a text link in a sentence is exempt). Its `ui-measure` script (`citadel:self-review` section 3) flags each one as a `tap` finding before the critic does: #2460 spent two critic fix commits on it. A "clean" from it covers only what was on screen: pass
+`--wait <selector>` for the part you changed and open its panel in `--before` (`await` anything async there), or it can pass a
+loading screen or a closed panel.
 
 **Critic before the hand-off.** Any diff under `public/**`, however small or non-visual, needs a recorded ui-screenshots critic run; shoot after the page has settled (`citadel:self-review` section 3).
 

@@ -6,6 +6,8 @@ paths:
   - "tools/land-core.sh"
   - "tools/land.local.sh"
   - "tools/ship-format.sh"
+  - "tools/ship-numbers.ts"
+  - "tools/ship-numbers.attributes"
   - "tools/fmt"
   - "tools/deploy.sh"
   - "tools/deploy-queue.sh"

@@ -21,3 +21,7 @@ Two shot traps (ship lessons, Dec 7): `ui-shot` run under `timeout` kills the de
 The screenshot critic judges only what a shot holds (ship lessons, Dec 21: #2650, #2332, #2693): scroll the changed part into view first (`ui-shot --step 'eval document.querySelector("<sel>").scrollIntoView({block:"center"})'`, or a `click`/`hover` on it, which scrolls), and for a status line or a footer `wait` for it first, since a first-screen shot gets a verdict on the wrong view.
 
 A dev copy gets 30 s to re-read `public/` before ui-shot or `ui-measure` gives up; `--reload-timeout <s>` or `UI_RELOAD_MS` waits longer. The error says whether the box is loaded, the reload failed or the server is gone.
+
+A dev copy is a preview: it starts no turns, sends no pushes, makes no new minions, runs few of `server.ts`'s timers (a wait
+on a hold check or a host sample hangs) and takes no machine connection. Test those on a booted server (`bootServer`,
+`test/helpers.ts`). `start` copies the live data unless you pass `--data empty`.

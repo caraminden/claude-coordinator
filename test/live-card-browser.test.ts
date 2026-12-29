@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { minion, seedScheme, type SeedCtx } from '../tools/dev-seeds.ts';
-import { goLive, liveSeed } from '../tools/dev-seeds-live.ts';
+import { liveSeed } from '../tools/dev-seeds-live.ts';
+import { goLive } from '../tools/go-live.ts';
 import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
 import { bootServer, until, type Booted } from './helpers.ts';
 

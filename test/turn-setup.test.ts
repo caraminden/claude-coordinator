@@ -11,7 +11,7 @@ import { buildOwnerKey, Store } from '../src/db.ts';
 import { GLOBAL_OWNER } from '../src/properties.ts';
 import { tempRoot, testPins } from './helpers.ts';
 import { until } from './wait.ts';
-import { goLive } from '../tools/dev-seeds-live.ts';
+import { goLive } from '../tools/go-live.ts';
 
 // The server pins its MCP servers under its data dir when it starts (pinTurnFiles), sweeping copies of dead servers.
 const tmp = tempRoot('turn-setup-');
@@ -128,8 +128,10 @@ async function turn(kind: 'ticket' | 'coordinator', mcpStatus: string, set: { mo
   if (Object.keys(props).length) store.props.set('minion', t.id, project.id, props, 'Cara');
   prep?.(t.id, project.id);
   errors.length = 0;
+  // The last turn's file goes first, so a slow launch can't hand this one its answer.
+  rmSync(join(root, 'turn'), { force: true });
   runner.send(t.id, 'Cara', 'go');
-  while (runner.isRunning(t.id)) await wait(20);
+  while (runner.isRunning(t.id) || !existsSync(join(root, 'turn'))) await wait(20);
   const run = JSON.parse(readFileSync(join(root, 'turn'), 'utf8'));
   const flag = (f: string) => (run.args.includes(f) ? run.args[run.args.indexOf(f) + 1] : null);
   const events = store

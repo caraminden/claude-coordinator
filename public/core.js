@@ -1201,9 +1201,8 @@ export async function route() {
 
 window.addEventListener('hashchange', route);
 
-// A plain click on any link into this app (even a full https://… one, or one marked to open a new
-// tab) switches view through the router instead of opening a tab or reloading the page.
-// Ctrl/Cmd/Shift/middle-click still open it in a new tab or window.
+// A plain click on any link into this app (a full https://… one too, or one marked to open a new tab) switches view through
+// the router, with no new tab or reload. Ctrl/Cmd/Shift/middle-click still open it in a new tab or window.
 document.addEventListener('click', (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const a = /** @type {HTMLAnchorElement | null | undefined} */ (/** @type {Element} */ (e.target).closest?.('a[href]'));

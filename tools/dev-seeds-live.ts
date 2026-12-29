@@ -1,39 +1,7 @@
 // The card of what went live from your minions (#3104), through the real watch over made-up deployments, apart from
 // tools/dev-seeds.ts, which lists it. test/live-card-browser.test.ts drives the same state.
-import type { Ticket } from '../src/db.ts';
-import { SINCE } from '../src/gone-live.ts';
-import { GoneLiveWatch } from '../src/gone-live-watch.ts';
-import type { Release } from '../src/releases.ts';
 import { chat, hex, minion, route, taskmaster, type SeedCtx } from './dev-seeds.ts';
-
-const MIN = 60_000;
-
-export interface Ship {
-  t: Ticket;
-  words?: string;
-  page?: string;
-  steps?: string[];
-}
-/** Deployments of one target, oldest first, `ago` minutes before now: each with the ships in it, or failed. */
-export async function goLive(c: SeedCtx, deployments: { ago: number; ships: Ship[]; failed?: boolean }[], name = 'Seeded', now = Date.now()) {
-  const { store, project } = c;
-  store.setSetting(SINCE, Math.min(store.getSetting<number>(SINCE) ?? now, now - 7 * 86_400_000));
-  const watch = new GoneLiveWatch({ store, finder: { list: () => [] }, broadcast: () => {} });
-  const id = `app:${name.toLowerCase().replaceAll(' ', '-')}`;
-  const target = { id, projectId: project.id, name, kind: 'contraption', link: `/apps/seeded/` };
-  const recent: Release[] = [];
-  for (const { ago, ships, failed } of deployments) {
-    const at = now - ago * MIN;
-    for (const s of ships) {
-      if (failed) continue;
-      store.shipWords.say(s.t, { words: s.words ?? '', page: s.page ?? '', steps: s.steps ?? [] }, 'ship', null, at - MIN);
-      store.shipWords.landed(s.t, at - MIN);
-    }
-    const changes = ships.map(({ t }) => ({ ticketId: t.id, number: t.number, title: t.title }));
-    recent.unshift({ version: hex(), number: null, link: null, changes, started: at - 1000, live: failed ? null : at, outcome: failed ? 'failed' : 'live', stages: {} });
-    await watch.read([{ projectId: project.id, testCopies: [], targets: [{ target, current: null, next: null, line: [], testCopies: [], recent: [...recent] }] }]);
-  }
-}
+import { goLive } from './go-live.ts';
 
 export const liveSeed: { about: string; seed: (c: SeedCtx) => Promise<string> } = {
   about: "what went live from your minions, over Seeded's Taskmaster message box (#3104): two days, a failed deployment, a minion that shipped twice, a closed one, and changes behind the scenes",

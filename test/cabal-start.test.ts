@@ -319,7 +319,9 @@ test('a fixer row starts with no forming card, who started it logged; a feature 
 
 test("a fixer row's cost nobody approved doesn't clear the start card: over the threshold it is held (Cara, 2026-11-27)", async () => {
   const chief = (await s.call(`/api/projects/${p.id}/tickets`, { title: 'Fixer lead', message: 'Go.', model: 'claude-sonnet-5-5', effort: 'medium' })).data as { id: number; number: number };
-  assert.equal((await board(chief.id, { action: 'row', label: 'FY', title: 'Costly fixer', handoff: 'handoffs/a.md', model: 'claude-sonnet-5-5', effort: 'low', role: 'fixer', cost: 80 })).status, 200);
+  // Its own file: past a minute into the file, the minute's job may have filed a.md away as shipped (src/handoff-tidy.ts).
+  writeFileSync(join(handoffs, 'fixer.md'), '# Handoff fixer\n\n## Goal\nFix it.\n');
+  assert.equal((await board(chief.id, { action: 'row', label: 'FY', title: 'Costly fixer', handoff: 'handoffs/fixer.md', model: 'claude-sonnet-5-5', effort: 'low', role: 'fixer', cost: 80 })).status, 200);
   const r = await as(chief.id, `/api/tickets/${chief.id}/cabal/start`, { row: 'FY' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.match(JSON.stringify(r.data), /Held/, 'over the start card threshold, a person says go');

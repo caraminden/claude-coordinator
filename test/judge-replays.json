@@ -18,13 +18,13 @@
     "summary": "0 as before, 0 new, 0 gone"
   },
   "ci-red": {
-    "hash": "ee69eead59b78b19",
-    "at": "2026-12-23",
+    "hash": "c66f6547aedea287",
+    "at": "2026-12-29",
     "days": 3,
     "inputs": "12 schemes' runs on main (gh, read-only) and their minions' chats",
-    "hits": 11,
-    "real": 11,
-    "summary": "11 as before, 0 new, 0 gone"
+    "hits": 1,
+    "real": 1,
+    "summary": "1 as before, 0 new, 0 gone"
   },
   "compactions": {
     "hash": "e28af654e204f3a9",
@@ -72,13 +72,13 @@
     "summary": "0 as before, 0 new, 0 gone"
   },
   "main-rollbacks": {
-    "hash": "9cfa20214aab5bfc",
-    "at": "2026-11-26",
-    "days": 6,
-    "inputs": "6 resets of main that dropped commits in 1 schemes over 6 days",
-    "hits": 13,
+    "hash": "effd49db49475f0c",
+    "at": "2026-12-29",
+    "days": 3,
+    "inputs": "0 resets of main that dropped commits in 15 schemes over 3 days",
+    "hits": 0,
     "real": 0,
-    "summary": "0 as before, 13 new, 0 gone"
+    "summary": "0 as before, 0 new, 0 gone"
   },
   "seen-guard": {
     "hash": "cab90620e70a296f",

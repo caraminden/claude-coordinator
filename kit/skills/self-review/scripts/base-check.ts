@@ -1030,14 +1030,14 @@ function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv },
     };
     // Ctrl-C and a stop reach this process only, now that the test has its own group: pass them on, and let main clean up.
     const onSignal = (signal: NodeJS.Signals) => {
-      // `timeout` signals twice: with nobody listening, the second would end this process halfway through the cleanup.
+      // `timeout` signals twice: with nobody listening, even for a moment, the second would end this process halfway through the cleanup.
       for (const s of signals) process.on(s, () => {});
       stop();
       settle();
       reject(new Error(`stopped by ${signal}`));
     };
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
-    for (const s of signals) process.once(s, onSignal);
+    for (const s of signals) process.on(s, onSignal); // not once(): it stops listening before it calls
     const settle = () => {
       clearTimeout(timer);
       for (const s of signals) process.off(s, onSignal);

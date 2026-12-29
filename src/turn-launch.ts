@@ -659,10 +659,9 @@ const modelTierRules = (kit: string) => ['briefing', 'subagents'].map((skill) =>
  * for approval gets a card in its chat (#2762), unless src/taskmaster-reads.ts knows it for a read (`reads`, #2814; test/coordinator-access.test.ts replays the calls these rules settle).
  * Two more folders are added with no deny rule: the project's shared folder, which acceptEdits then
  * lets the coordinator write, and the repo's Claude Code memory. `memoryDir` is the Taskmaster's auto-memory: its own
- * folder nested in the minions' one once the scheme's notes are split, else the minions' (#2652, memory-files.ts). Claude Code treats files
- * under its config dir as sensitive: the auto-memory folder is writable as it is, and the minions' folder
- * around it only with an Edit allow rule as well as the added dir (Claude Code 2.1.335, tried with real
- * runs, 2026-12-03; the added dir alone asks).
+ * folder nested in the minions' one once the scheme's notes are split, else the minions' (#2652, memory-files.ts). Claude Code asks about
+ * any edit under a `.claude` folder but its auto-memory's, and no allow rule lifts that (real runs, 2.1.335 to 2.1.358), so the
+ * server answers for the minions' folder around it (isMinionsNote, #3059).
  */
 export function coordinatorAccess(
   repoDir: string | null,
@@ -724,7 +723,6 @@ export function coordinatorAccess(
             .concat(HEALTH_FILES)
             .map((p) => `Read(/${p})`),
           ...(boxed ? [] : READ_ONLY_COMMANDS),
-          ...(minionsMemory ? [`Edit(/${minionsMemory}/**)`] : []),
           ...(kit ? modelTierRules(kit) : []),
           ...(boxed ? [] : readGit).flatMap((d) => READ_ONLY_GIT.map((c) => `Bash(git -C ${d} ${c})`)),
           ...(repoDir ? GIT_FETCH.map((c) => `Bash(git -C ${repoDir} ${c})`) : []),

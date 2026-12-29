@@ -862,6 +862,9 @@ in `src/command-box.ts`). It takes `sed -n '/x/,$p' file` for an edit of the fil
 `~/.claude`, where a turn's own saved output is. The box holds the command whatever it does, so Citadel answers yes. A
 push, a merge, a command an approval rule names, and one with a word that removes something still get the card.
 
+Nor does a Taskmaster's note (#3059, `isMinionsNote` in `src/memory-files.ts`): a Write or Edit of one `.md` file right in its own
+scheme's minions' memory folder, which is under `~/.claude` too. An approval rule that names Edit or Write still gets the card.
+
 **Tripwire.** Every turn, Taskmaster or minion in any scheme, gets a `PreToolUse`
 hook (`src/tripwire.ts`) in its `--settings`, alongside the repo's own hooks. It
 blocks known accidents and says why and what to do instead: writes to the live data

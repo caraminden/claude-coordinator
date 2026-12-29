@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
@@ -7,6 +8,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { APPROVAL_TOOL, TASKMASTER_APPROVAL_TOOL, Approvals, cleanPluginDirs, cleanPluginPicks, cleanRules, cleanWorkflows, permissionArgs, pluginDirArgs, turnPluginDirs, unsettledCards } from '../src/approvals.ts';
 import { Store } from '../src/db.ts';
+import { memoryDir } from '../src/memory-files.ts';
 import { Runner } from '../src/runner.ts';
 import { bootServer, mintedAgentToken, tempRoot, testPins, turnSaved, until } from './helpers.ts';
 import { agentEnv, mcpAgent, type McpResult, type McpTool } from './mcp-agent.ts';
@@ -454,6 +456,52 @@ test("a boxed Taskmaster's command Claude Code took for an edit runs with no car
     // Rules that can't be read are not taken for none.
     writeFileSync(join(dir, 'settings.json'), '{');
     assert.ok((await ask(`${reads[1]} # again`)).id, 'a card when the rules are unreadable');
+  } finally {
+    await srv.stop();
+  }
+});
+
+// Claude Code asks about any edit under ~/.claude but its own auto-memory folder's, whatever the rules allow (real runs, 2.1.335 to 2.1.358).
+test("a Taskmaster's note in its scheme's minions' memory saves with no card, in every scheme; any other file, a link, another scheme's folder and an edit the scheme's rules name still ask (#3059)", async () => {
+  const forever = foreverClaude();
+  const home = tmp.path('srv-notes');
+  const config = join(home, '.claude');
+  const srv = await bootServer({ root: home, env: { CLAUDE_BIN: forever, NODE_NO_WARNINGS: '1', HOME: home, CLAUDE_CONFIG_DIR: config } });
+  try {
+    const schemes: { id: number; memory: string; ask: (tool: string, file_path: string) => Promise<{ id?: string; refused?: string; allowed?: true }> }[] = [];
+    for (const name of ['First', 'Peek']) {
+      const repo = join(home, `repo-${name}`);
+      execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+      execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'start']);
+      const { id } = (await srv.call('/api/projects', { name, source: 'folder', folder: repo })).data;
+      const { project, coordinator: tm } = (await srv.call(`/api/projects/${id}`)).data;
+      const memory = memoryDir(config, project.repo_dir);
+      mkdirSync(join(memory, 'taskmaster'), { recursive: true });
+      writeFileSync(join(memory, 'MEMORY.md'), '- [A](a.md)\n');
+      await srv.call(`/api/tickets/${tm.id}/messages`, { text: 'note it' });
+      const headers = { Authorization: `Bearer ${await mintedAgentToken(srv.data, tm.id)}`, 'Content-Type': 'application/json' };
+      await until('the saved turn', () => turnSaved(srv.data, tm.id));
+      schemes.push({ id, memory, ask: async (tool, file_path) => json(await fetch(`${srv.base}/api/tickets/${tm.id}/approvals`, { method: 'POST', headers, body: JSON.stringify({ tool_name: tool, input: { file_path, content: 'x' } }) })) });
+    }
+    // A login's own config dir links its projects folder to the server login's.
+    const login = join(home, 'login');
+    mkdirSync(login);
+    symlinkSync(join(config, 'projects'), join(login, 'projects'));
+    for (const [i, { memory, ask }] of schemes.entries()) {
+      assert.deepEqual(await ask('Write', join(memory, 'new-note.md')), { allowed: true });
+      assert.deepEqual(await ask('Edit', join(memory, 'MEMORY.md')), { allowed: true });
+      assert.deepEqual(await ask('Write', memory.replace(config, login) + '/new-note.md'), { allowed: true });
+      const outside = join(home, 'outside.md');
+      writeFileSync(outside, 'x');
+      symlinkSync(outside, join(memory, 'link.md'));
+      const others = ['link.md', 'run.sh', '.hidden.md', '../notes.md', '../../../settings.json', '../../../CLAUDE.md', 'sub/x.md'].map((p) => join(memory, p));
+      for (const file of [...others, `${memory}/../../x.md`, 'new-note.md', join(schemes[1 - i].memory, 'new-note.md')]) assert.equal((await ask('Write', file)).allowed, undefined, file);
+    }
+    const [{ id, memory, ask }] = schemes;
+    for (const rule of ['Edit', 'Write(//**)']) {
+      await srv.call(`/api/projects/${id}`, { approval_rules: rule }, 'PATCH');
+      assert.ok((await ask('Write', join(memory, `ruled-${rule.length}.md`))).id, `a card with the rule ${rule}`);
+    }
   } finally {
     await srv.stop();
   }

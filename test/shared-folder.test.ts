@@ -38,11 +38,11 @@ test("the coordinator adds the shared and minions' memory folders without denyin
     [`Edit(/${repo}/**)`, `Edit(/${tickets}/**)`],
   );
   assert.ok(!deny.some((r: string) => r.includes(shared) || r.includes(memory)));
-  // Still no writing shell: besides the web tools (#210) and the minions' notes, the only rules are read-only Bash and Read ones (#483).
-  const bash = allow.filter((r: string) => r !== 'WebSearch' && r !== 'WebFetch' && r !== `Edit(/${memory}/**)`);
-  assert.equal(bash.length, allow.length - 3);
+  // Still no writing shell: besides the web tools (#210), the only rules are read-only Bash and Read ones (#483).
+  const bash = allow.filter((r: string) => r !== 'WebSearch' && r !== 'WebFetch');
+  assert.equal(bash.length, allow.length - 2);
   assert.ok(bash.every((r: string) => (r.startsWith('Bash(') || r.startsWith('Read(')) && !/\b(commit|push|checkout)\b/.test(r)));
-  // Under ~/.claude, Claude Code writes its auto-memory folder as it is, and the minions' folder around it only with that Edit rule (#98, #2652).
+  // Under ~/.claude, Claude Code writes its auto-memory folder as it is; the server answers for the minions' folder around it (#98, #3059).
   assert.equal(settings.autoMemoryDirectory, own);
   // Before the scheme's notes are split it is the minions' folder, added once, as before #2652.
   const unsplit = coordinatorAccess(repo, tickets, shared, memory);

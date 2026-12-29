@@ -4,7 +4,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { access, lstat, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { projectSlug } from './sessions.ts';
 import { pacificDay } from './pacific.ts';
 
@@ -131,6 +131,22 @@ export const plain = (path: string): boolean => {
     return false;
   }
 };
+
+/**
+ * Whether a file an edit names is a note, or the index, right in a scheme's minions' folder, there already or not (#3059). By its
+ * real folder: a login's config dir links `projects` to the server login's. Never through a link, as plain().
+ */
+export async function isMinionsNote(file: unknown, configDir: string, repoDir: string): Promise<boolean> {
+  if (typeof file !== 'string' || !isAbsolute(file) || !FILE.test(basename(file))) return false;
+  const path = resolve(file);
+  const real = (dir: string) => realpath(dir).catch(() => null);
+  const [at, notes] = await Promise.all([real(dirname(path)), real(memoryDir(configDir, repoDir))]);
+  if (!at || at !== notes) return false;
+  return lstat(path).then(
+    (st) => st.isFile(),
+    (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+  );
+}
 
 const DAY = 86_400_000;
 /** Minions a note names (#N) and dates that passed or fall in the next 3 days (Pacific), when written after a "recheck/after/until/before/due" word. */

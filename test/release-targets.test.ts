@@ -1594,6 +1594,36 @@ test("a batch member's ship counts by its refs/shipping name until its own branc
   assert.deepEqual(got!.ticketFiles.get(later), ['c.txt']);
 });
 
+test("a branch only moved onto another minion's commit isn't listed; one with its own commit in the range still is (#3097)", async () => {
+  const store = new Store(join(root, `c-${++n}.db`));
+  const repo = join(root, `moved-repo-${n}`);
+  mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+  const at = Date.now() + 1000;
+  const base = landOne(repo, at - 5000, 'README.md');
+  const p = store.createProject('Citadel', null);
+  store.setProjectRepoDir(p.id, repo);
+  const minion = (branch: string) => {
+    const t = store.createTicket({ project_id: p.id, title: branch, permission_mode: 'default', created_by: 'Cara' });
+    store.setTicketDir(t.id, root, branch);
+    return t.id;
+  };
+  const [shipper, , earlier] = [minion('ticket/1-shipper'), minion('ticket/2-moved'), minion('ticket/3-earlier')];
+  const commit = (subject: string) => {
+    gitAt(at, repo, 'commit', '-q', '--allow-empty', '-m', subject);
+    return git(repo, 'rev-parse', 'HEAD');
+  };
+  commit('#3: earlier work');
+  const tip = commit('#1: the change');
+  // #2 has no commit of its own: its branch was reset onto main. #3 shipped in this range, then did the same.
+  for (const branch of ['ticket/1-shipper', 'ticket/2-moved', 'ticket/3-earlier']) git(repo, 'branch', branch, tip);
+  const got = await landedIn(store, store.getProject(p.id)!, base, tip);
+  assert.deepEqual(
+    got!.tickets.map((t) => t.id),
+    [shipper, earlier],
+  );
+});
+
 test("#2600: a ship's CI stage counts from when it reached main, not from its commit's time; main's run is read early by the same", async () => {
   // Cara, 2026-12-01: "that 40m makes it look like its been on that new step for 40m". land.sh writes the commit at its
   // rebase, CI runs on land/<branch> for half an hour, then main moves to it: the stage starts at the move.

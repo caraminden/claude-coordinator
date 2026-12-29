@@ -11,7 +11,7 @@ import type { RollbackInfo } from './rollback.ts';
 import type { Ship } from './branch.ts';
 import type { NewsItem } from './land-news.ts';
 import type { FailureDetail, FailureNext, LastTry } from './ship-failures.ts';
-import type { Project, ReleaseRow, Store } from './db.ts';
+import type { Project, ReleaseRow, Store, Ticket } from './db.ts';
 import type { Frozen } from './frozen-ships.ts';
 import { fixLineIn } from './fix-proof.ts';
 import { gitOut } from './git.ts';
@@ -672,18 +672,23 @@ export class CitadelServer implements Reader {
  * The commits in prev..head (sha → commit time, ms), and the scheme's minions whose branch tip is one of them: land.sh
  * rebases a branch and fast-forwards main to it, so a landed branch's tip is on main. A batch member under the kit's
  * core land.sh moves its branch only once the head's deploy ends, so until then refs/shipping/<branch> names it
- * (#1323). A tip committed before its minion started is where a new branch began,
- * not its work. Null when git failed.
+ * (#1323). A tip committed before its minion started is where a new branch began, not its work; nor is a tip titled
+ * with another minion's #N, unless a commit in the range has this one's: the branch was only moved onto it (#3097).
+ * Null when git failed.
  */
 export async function landedIn(store: Store, p: Project, prev: string, head: string) {
-  const [log, refs] = await Promise.all([git(['log', '--format=%x01%H %ct', '--name-only', `${prev}..${head}`], p.repo_dir!), git(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads/', 'refs/shipping/'], p.repo_dir!)]);
+  const [log, refs] = await Promise.all([git(['log', '--format=%x01%H %ct %s', '--name-only', `${prev}..${head}`], p.repo_dir!), git(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads/', 'refs/shipping/'], p.repo_dir!)]);
   if (log == null || refs == null) return null;
   const commits = new Map<string, number>();
   /** The files each commit touched (#764), so a change can be put on the target that ships them. */
   const files = new Map<string, string[]>();
+  /** The minion number each commit's title starts with. */
+  const titled = new Map<string, number>();
   for (const chunk of log.split('\x01').slice(1)) {
     const [line, ...names] = chunk.split('\n');
     const [sha, ct] = line.split(' ');
+    const by = /^\S+ \S+ (?:WIP )?#(\d+)\b/.exec(line)?.[1];
+    if (by) titled.set(sha, Number(by));
     commits.set(sha, Number(ct) * 1000);
     files.set(sha, names.filter(Boolean));
   }
@@ -694,12 +699,18 @@ export async function landedIn(store: Store, p: Project, prev: string, head: str
   const tips = new Map(lines.filter(([, ref]) => ref.startsWith('refs/heads/')).map(([sha, ref]) => [ref.slice(11), sha]));
   // A batch member's refs/shipping name counts while its branch's tip isn't in the range yet.
   for (const [sha, ref] of lines) if (ref.startsWith('refs/shipping/') && commits.has(sha) && !commits.has(tips.get(ref.slice(14)) ?? '')) tips.set(ref.slice(14), sha);
+  const worked = new Set(titled.values());
+  // A title's number that is no minion here says nothing about whose commit it is.
+  const movedOnto = (t: Ticket) => {
+    const by = titled.get(tips.get(t.branch!)!);
+    return by != null && !worked.has(t.number!) && !!store.getTicketByNumber(p.id, by);
+  };
   const tickets = store
     .minionsOnBranches(
       p.id,
       [...tips].filter(([, sha]) => commits.has(sha)).map(([branch]) => branch),
     )
-    .filter((t) => commits.get(tips.get(t.branch!)!)! >= t.created_at - 1000)
+    .filter((t) => commits.get(tips.get(t.branch!)!)! >= t.created_at - 1000 && !movedOnto(t))
     .sort((a, b) => (a.number ?? a.id) - (b.number ?? b.id));
   // A minion's files: its commits, oldest first up to its branch's tip, since the tip before it (history is linear).
   const at = new Map<string, number[]>();

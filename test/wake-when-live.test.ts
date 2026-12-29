@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { APP_NAME } from '../src/appname.ts';
 import { Store } from '../src/db.ts';
+import { Landings } from '../src/land.ts';
 import { Runner } from '../src/runner.ts';
+import { lastHandoff } from '../src/ship-handoff.ts';
 import { LiveWaiters, type PrMerge } from '../src/wake.ts';
 import { bootServer, fakeClaude, REPO, stopTurns, testPins } from './helpers.ts';
 import { until } from './wait.ts';
@@ -556,4 +558,47 @@ test('through the server: a minion in pending-deploy stays open on a restart tha
   } finally {
     await stop();
   }
+});
+
+test('a second piece shipped from another branch holds pending-deploy until a live commit has it (#3100)', async () => {
+  const branchWithCommit = (name: string, file: string) => {
+    git('checkout', '-q', '-b', name);
+    const tip = commit(file);
+    git('checkout', '-q', 'main');
+    return tip;
+  };
+  branchWithCommit('ticket/first', 'first.txt');
+  git('merge', '-q', '--no-edit', 'ticket/first');
+  const head = branchWithCommit('ticket/first-part2', 'part2.txt');
+  const id = minion();
+  store.setTicketDir(id, root, 'ticket/first');
+  store.updateTicket(id, { state: 'pending-deploy' });
+  let handoff: { branch?: string; head?: string } | null = { branch: 'ticket/first-part2', head };
+  const dismissable = async () => {
+    const w = waiters(git('rev-parse', 'HEAD'));
+    w.lastShip = async (t) => (t === id ? handoff : null);
+    return (await w.pendingLive()).includes(id);
+  };
+  assert.equal(await dismissable(), false, 'the own branch is live, the second piece is not');
+  handoff = { branch: 'ticket/first', head };
+  assert.equal(await dismissable(), true, 'shipped from its own branch');
+  handoff = { head };
+  assert.equal(await dismissable(), true, 'a hand-off from before #3096 records no branch');
+  handoff = { branch: 'ticket/first-part2', head };
+  git('cherry-pick', head);
+  assert.equal(await dismissable(), true, 'the second piece is live');
+  git('branch', '-q', '-D', 'ticket/first-part2');
+  assert.equal(await dismissable(), true, 'its branch deleted since: asked by the commit handed off');
+});
+
+test('the last hand-off is read while it waits and after it is reported (#3100)', async () => {
+  const data = join(root, 'handoffs');
+  const landings = new Landings(data);
+  const dir = join(data, 'run', 'landings', '7');
+  assert.equal(await lastHandoff(landings, data, 7), null, 'never handed off');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'handoff.json'), JSON.stringify({ branch: 'ticket/x-part2', head: 'abc' }));
+  assert.equal((await lastHandoff(landings, data, 7))?.branch, 'ticket/x-part2');
+  await landings.settled(7);
+  assert.equal((await lastHandoff(landings, data, 7))?.branch, 'ticket/x-part2');
 });

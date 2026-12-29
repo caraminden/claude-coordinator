@@ -27,7 +27,7 @@ import { diskUsage, low, size } from './src/build-output.ts';
 import { CodexLink } from './src/codex-link.ts';
 import { GeminiLink } from './src/gemini-link.ts';
 import { LandHandoffs, Landings, landResult, unquoted } from './src/land.ts';
-import { requeueShip, shipInLine, shippedAnyway } from './src/ship-handoff.ts';
+import { lastHandoff, requeueShip, shipInLine, shippedAnyway } from './src/ship-handoff.ts';
 import { shipPrepKey } from './src/waits-on.ts';
 import { everyLine, ShipTrail } from './src/ship-trail.ts';
 import { watchLoopLag } from './src/loop-lag.ts';
@@ -1468,6 +1468,7 @@ runner.outboxWaits = (t) =>
       .map((w) => ({ kind: 'runners_back', chip: '⇢ CI', what: w.reason, set_by: `minion:${id}`, since: null })),
   ]);
 waiters.shipping = (id) => landings.hasHandoff(id);
+waiters.lastShip = (id) => lastHandoff(landings, DATA_DIR, id);
 waiters.undeployed = (id, commit) => shipApps.undeployed(id, commit);
 // Its leader was dismissed without shipping: it stays parked, and people and the Taskmaster hear once.
 waiters.hold = (c, why) => {

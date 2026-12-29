@@ -351,6 +351,8 @@ export class LiveWaiters {
   hold: (c: Chain, why: string) => void = () => {};
   /** Whether a minion's ship is handed off and not reported yet, whatever its scheme (Landings.hasHandoff; set by the server). */
   shipping: (ticketId: number) => boolean = () => false;
+  /** A minion's newest hand-off, reported or not (lastHandoff in src/ship-handoff.ts; set by the server). */
+  lastShip: (ticketId: number) => Promise<{ branch?: string; head?: string } | null> = async () => null;
   /** Whether a minion's `commit`, on main, isn't out because its app's deploy failed (shipDeploys' undeployed; set by the server). */
   undeployed: (ticketId: number, commit: string) => Promise<boolean> = async () => false;
   /** With an outbox: start a chain row's minion, already on its lane (chainedStep, set by the server, which owns the runner). The brief's event, or null when the minion is gone. */
@@ -1152,9 +1154,11 @@ export class LiveWaiters {
   }
 
   /**
-   * Minions in pending-deploy whose branch the live commit contains, by hash or by change. A deploy reports
-   * only to the minions that ran it, so this also catches one whose commit went live in someone else's
-   * restart. A branch the minion never committed on is no evidence: any live commit contains it.
+   * Minions in pending-deploy whose last shipped work the live commit contains, by hash or by change. A deploy
+   * reports only to the minions that ran it, so this also catches one whose commit went live in someone else's
+   * restart. A ship from another branch than the minion's own is asked about by that branch, then by the commit
+   * handed off (#3100): the own branch can be an older piece, live already. A branch the minion never committed
+   * on is no evidence: any live commit contains it.
    */
   async pendingLive(): Promise<number[]> {
     if (!this.proven) return [];
@@ -1164,7 +1168,9 @@ export class LiveWaiters {
       for (const t of this.store.listTickets(p.id, true)) {
         if (t.state !== 'pending-deploy' || t.status === 'closed' || !t.branch) continue;
         // A scheme whose repo doesn't have the live commit (another app's) fails here, as it should.
-        if ((await this.committed(p.repo_dir, t.branch, 0)) && (await within(p.repo_dir, this.proven, `refs/heads/${t.branch}`))) ids.push(t.id);
+        const h = await this.lastShip(t.id);
+        const live = h?.branch && h.branch !== t.branch ? ((await within(p.repo_dir, this.proven, `refs/heads/${h.branch}`)) ?? (h.head ? await within(p.repo_dir, this.proven, h.head) : null)) : (await this.committed(p.repo_dir, t.branch, 0)) && (await within(p.repo_dir, this.proven, `refs/heads/${t.branch}`));
+        if (live) ids.push(t.id);
       }
     }
     return ids;

@@ -319,6 +319,17 @@ export async function requeueShip(app: App, ticketId: number, h: Handoff & { arg
   return null;
 }
 
+/** A minion's newest hand-off: the one not reported yet, else the last one reported (Landings.settled renames it). */
+export async function lastHandoff(landings: Pick<App['landings'], 'readHandoff'>, dataDir: string, ticketId: number): Promise<Handoff | null> {
+  const pending = await landings.readHandoff(ticketId);
+  if (pending) return pending;
+  try {
+    return JSON.parse(await readFile(join(resolve(dataDir), 'run', 'landings', String(ticketId), 'handoff.done.json'), 'utf8'));
+  } catch {
+    return null; // never handed off
+  }
+}
+
 /** The branch a hand-off ships to: its build, or the repo's default branch. */
 const shipTarget = async (cwd: string, args: string[]) => (args[0] === '--into' ? args[1] : ((await defaultBranch(cwd)) ?? 'main'));
 

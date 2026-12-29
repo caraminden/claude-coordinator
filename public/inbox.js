@@ -448,7 +448,7 @@ export function renderInbox() {
     try {
       localStorage.setItem(OPEN_KEY, open ? '0' : '1');
       // Shut on these: it opens by itself again for one that isn't among them.
-      localStorage.setItem(SHUT_KEY, JSON.stringify(open ? { ...shutOn(), ...Object.fromEntries(pcs.map((p) => [p.id, p.since])) } : {}));
+      localStorage.setItem(SHUT_KEY, JSON.stringify(open ? { ...shutOn(), ...Object.fromEntries(pcs.filter((p) => p.counts).map((p) => [p.id, p.since])) } : {}));
     } catch {}
     renderInbox();
   });

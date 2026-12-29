@@ -229,7 +229,7 @@ test('a run that only points at its line says that line, raw errors behind Detai
   // A scheme GitHub refuses fails its own line, not the run; and a raw line is behind Details, not in the words.
   const trace = 'The self-test job failed: Traceback (most recent call last): boom';
   const [ci] = look([pc({ row: { worker: null, roles: [role('ci', { projects: [1, 9], run: run('ci', { why: 'A check failed: its line says why.', steps: [refused, { text: trace, state: 'fail' }] }) })] } })]).list;
-  assert.deepEqual([ci!.why, ci!.details], ['The set-up you pressed failed: It stopped on an error.', trace]);
+  assert.deepEqual([ci!.why, ci!.details], ['The set-up you pressed failed: “The self-test job failed” stopped on an error.', trace]);
 });
 
 test('a worker that died in the middle of a self-test is told of, not hidden behind the test', () => {

@@ -99,9 +99,10 @@ export interface NoticeFacts {
   /** The roles whose last run is a daily check that failed. */
   failed: { role: Role; why: string | null }[];
   /** The parts whose Set up its owner pressed and it failed: not a restart's cut, new build images or a want of ticks. */
-  setups?: { role: Exclude<SetupRole, 'turns'>; why: string | null; admin: boolean }[];
+  setups?: { role: Exclude<SetupRole, 'turns'>; why: string | null; step?: string | null; admin: boolean }[];
   /** Why Minion turns gets none: its last Set up or self-test failed, whoever pressed it (#3087); null when it didn't. */
   turnsFailed?: string | null;
+  turnsStep?: string | null;
   /** Its Builds role lacks a build image, so it gets no build jobs until its owner presses Set up: a ship changed them, or a Test found one missing. */
   images?: 'changed' | 'missing' | null;
   /** Its agent's connects in the last NOTICE.reconnectWindowMs, not counting its first since this server started. */
@@ -183,9 +184,9 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
     out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its row shows each step; press Test there once it's fixed.` });
   }
-  if (f.turnsFailed) out.push({ kind: 'turns', title: `${f.name} gets no minion turns`, body: `Its last ${ROLE_NAMES.turns} Set up or self-test failed: ${plainWhy(f.turnsFailed).why} Needs you has the button to try again.` });
+  if (f.turnsFailed) out.push({ kind: 'turns', title: `${f.name} gets no minion turns`, body: `Its last ${ROLE_NAMES.turns} Set up or self-test failed: ${plainWhy(f.turnsFailed, f.turnsStep).why} Needs you has the button to try again.` });
   for (const r of f.setups ?? []) {
-    out.push({ kind: `setup:${r.role}`, title: `${f.name}: ${ROLE_NAMES[r.role]} didn't set up`, body: r.admin ? 'It needs one command run as administrator on that PC. Needs you has it.' : `${plainWhy(r.why).why} Needs you has the button to try again.` });
+    out.push({ kind: `setup:${r.role}`, title: `${f.name}: ${ROLE_NAMES[r.role]} didn't set up`, body: r.admin ? 'It needs one command run as administrator on that PC. Needs you has it.' : `${plainWhy(r.why, r.step).why} Needs you has the button to try again.` });
   }
   if (f.images) out.push({ kind: 'images', title: `${f.name}: build images ${f.images}, press Set up`, body: `It doesn't have Citadel's ${f.images === 'changed' ? 'new ' : ''}build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} in its row.` });
   if (f.reconnects >= NOTICE.reconnects) {
@@ -370,9 +371,10 @@ export class MachineNotices {
         return checkFailed(run) ? [{ role, why: run!.why }] : [];
       });
     const turns = on.includes('turns') ? storedRun(this.d.store, m.id, 'turns') : null;
+    const turnsSaid = turns && reasonOf(turns, turnsFailure(turns));
     const setups = checked.filter(isSetupRole).flatMap((role) => {
       const run = storedRun(this.d.store, m.id, role);
-      return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, why: reasonOf(run, run.why).why, admin: !!run.admin }] : [];
+      return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, ...reasonOf(run, run.why), admin: !!run.admin }] : [];
     });
     const boxHeld = this.boxHold(m, now);
     const heldAt = this.boxHeldAt.get(m.id) ?? null;
@@ -392,7 +394,8 @@ export class MachineNotices {
       workerFull: this.d.workerFull?.(m.id),
       failed,
       setups,
-      turnsFailed: turns ? reasonOf(turns, turnsFailure(turns)).why : null,
+      turnsFailed: turnsSaid?.why ?? null,
+      turnsStep: turnsSaid?.step ?? null,
       images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
       copy: this.d.copy(m.id),

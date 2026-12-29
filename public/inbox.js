@@ -1,5 +1,6 @@
 // The Needs-you inbox: everything in the scheme waiting on a person, as a strip at the top of the
 // minions list, minimized to a count until you open it.
+import { hasProblems, onProblems, problems, problemsPart, toFix } from './machine-problems.js';
 import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
 import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deployingCount, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
 import { everyoneRow } from './mine.js';
@@ -263,8 +264,50 @@ let list = null;
 /** The strip for the minions panel (showProject puts it above the Taskmaster's row). */
 export function inboxStrip() {
   strip ??= h('div', { class: 'inbox-strip', hidden: true });
+  onProblems('strip', renderInbox);
   return strip;
 }
+
+/** @type {HTMLElement | null} */
+let line = null;
+let lineOpen = false;
+/** On a phone, over the chat while one of your computers has a problem (#3106): the first one named, and the strip's list under a press. Empty otherwise. */
+export function needsLine() {
+  line ??= h('div', { class: 'needs-line', hidden: true });
+  drawLine();
+  return line;
+}
+
+/** @param {number} [waiting] minions waiting on you, counted with what you can fix @param {InboxItem[][]} [rows] */
+function drawLine(waiting = lastLine.waiting, rows = lastLine.rows) {
+  lastLine = { waiting, rows };
+  if (!line) return;
+  line.hidden = !hasProblems();
+  if (line.hidden) return void ((lineOpen = false), line.replaceChildren());
+  const [first] = problems();
+  const n = toFix(problems()) + waiting;
+  const toggle = h(
+    'button',
+    { type: 'button', class: 'inbox-toggle', 'aria-expanded': String(lineOpen) },
+    h('span', { class: 'label' }, 'Needs you'),
+    n ? h('span', { class: 'count' }, n) : null,
+    h('span', { class: 'needs-line-first' }, lineOpen || !first ? '' : `${first.short} on ${first.also.length ? `${first.also.length + 1} computers` : first.name}`),
+    h('span', { class: 'chev', 'aria-hidden': 'true' }, lineOpen ? '▾' : '▸'),
+  );
+  toggle.addEventListener('click', () => {
+    lineOpen = !lineOpen;
+    drawLine();
+  });
+  line.firstChild ? line.firstChild.replaceWith(toggle) : line.append(toggle);
+  const body = line.querySelector('.needs-line-list');
+  if (!lineOpen) return void body?.remove();
+  const others = h('div', { class: 'inbox-rows' }, ...rows.map((r) => inboxRow(r)));
+  // The computers' part stays in place over a redraw: a code may be half typed in it.
+  if (body) body.lastElementChild?.replaceWith(others);
+  else line.append(h('div', { class: 'needs-line-list' }, problemsPart('line'), others));
+}
+/** What the line last drew, for a press between two redraws. @type {{ waiting: number, rows: InboxItem[][] }} */
+let lastLine = { waiting: 0, rows: [] };
 
 /** A scheme's pill for the scheme lists: the spinner while a turn runs, then the Needs-you count (schemePill says what shows); hidden when neither. */
 /** @param {Pick<SchemeListed, 'id' | 'inbox' | 'running' | 'working' | 'shipping'> & { fresh?: boolean }} p */
@@ -372,14 +415,19 @@ export function renderInbox() {
   for (const el of document.querySelectorAll(`[data-scheme-inbox="${view.projectId}"]`)) el.replaceWith(schemeCount({ id: view.projectId, ...pill }));
   updateBadge();
   strip.hidden = false;
-  if (!items.length) {
+  // Your own computers' problems sit on top, in every scheme (#3106), and never in the scheme's own count.
+  const part = problemsPart('strip'); // before the empty strip's way out: the first call is what asks for the list
+  const pcs = problems();
+  const fixes = toFix(pcs);
+  if (!items.length && !hasProblems()) {
+    drawLine(0, []);
     // Stays when empty, same height as the toggle, so the list below never moves; nothing to open (hidden schemes show no count).
     strip.classList.remove('open');
     list?.remove();
     const empty = h('div', { class: 'inbox-toggle inbox-empty' }, `Nothing needs you${working ? ` · ${working} working` : ''}`);
     return strip.replaceChildren(empty);
   }
-  const open = stripOpen();
+  const open = stripOpen() || opensItself(pcs);
   // A minion's items share its row, in the order of its most urgent one. A card addressed to you is a row like the rest,
   // linking to it in its chat (Cara, 2026-11-14: "It should just link to the chat that has the card like it used to").
   /** @type {Map<number, InboxItem[]>} */
@@ -392,13 +440,15 @@ export function renderInbox() {
     'button',
     { type: 'button', class: 'inbox-toggle', 'aria-expanded': String(open), title: open ? 'Minimize' : 'Show what waits on you' },
     h('span', { class: 'label' }, 'Needs you'),
-    shown ? h('span', { class: 'count' }, shown) : h('span', { class: 'muted' }, 'all seen'),
+    shown + fixes ? h('span', { class: 'count' }, shown + fixes) : h('span', { class: 'muted' }, items.length || !pcs.length ? 'all seen' : `${pcs.length} waiting`),
     h('span', { class: 'spacer' }),
     h('span', { class: 'chev', 'aria-hidden': 'true' }, open ? '▾' : '▸'),
   );
   toggle.addEventListener('click', () => {
     try {
       localStorage.setItem(OPEN_KEY, open ? '0' : '1');
+      // Shut on these: it opens by itself again for one that isn't among them.
+      localStorage.setItem(SHUT_KEY, JSON.stringify(open ? pcs.filter((p) => p.counts).map((p) => p.id) : []));
     } catch {}
     renderInbox();
   });
@@ -406,12 +456,29 @@ export function renderInbox() {
   // The list stays in place across redraws (renderSidebar redraws on every minion update), keeping its scroll (#668)
   // only the toggle and the rows are new.
   list ??= h('div', { class: 'inbox-rows' });
-  // Shut, the rows aren't in the page: they're built when it opens (the toggle redraws).
-  list.replaceChildren(...(open ? [...rows.values()].map((r) => inboxRow(r)) : []));
+  // Shut, the rows aren't in the page: they're built when it opens (the toggle redraws). Your computers' part goes first and
+  // is never moved: a sign-in's code may be half typed in it.
+  if (list.firstChild !== part) list.prepend(part);
+  while (part.nextSibling) part.nextSibling.remove();
+  if (open) list.append(...[...rows.values()].map((r) => inboxRow(r)));
+  list.classList.toggle('has-problems', hasProblems());
   if (strip.firstChild) strip.firstChild.replaceWith(toggle);
   else strip.append(toggle);
   if (open && list.parentNode !== strip) strip.append(list);
   else if (!open) list.remove();
+  drawLine(shown, [...rows.values()]);
+}
+
+const SHUT_KEY = 'cc-inbox-shut-on';
+/** Whether a problem you can fix opens the strip: while there is one you haven't shut it on. The Machines page says them itself. @param {import('./types/list.js').MachineProblem[]} pcs */
+function opensItself(pcs) {
+  if (document.getElementById('machine-to-fix')) return false;
+  /** @type {unknown} */
+  let shut = [];
+  try {
+    shut = JSON.parse(localStorage.getItem(SHUT_KEY) ?? '[]');
+  } catch {}
+  return pcs.some((p) => p.counts && !(Array.isArray(shut) && shut.includes(p.id)));
 }
 
 /** The strip as you last left it: opened (its rows showing) or shut. */

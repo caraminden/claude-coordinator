@@ -2,6 +2,7 @@
 // collapsed under "Hidden (N)" with Unhide, and a note inside one opened by its link. Only ever your own. Hiding
 // lives on the scheme's Members tab, not on the list's rows (Cara, 2026-11-12: "Lets move the hide button to just
 // a setting, its not worth the cost of making the scheme button look weird and short").
+import { homeFixCount } from './machine-problems.js';
 import { account, api, h, me, schemeIcon, view } from './base.js';
 import { gloss } from './help-words.js';
 import { schemeSwitchHash } from './scheme-switch.js';
@@ -207,8 +208,11 @@ export function renderSchemesShelf() {
   if (!schemesChip?.isConnected) schemesChip = ciChip();
   if (!statusChipEl?.isConnected) statusChipEl = statusChip();
   if (!releasesChipEl?.isConnected) releasesChipEl = releasesChip();
-  // Home (#1140): everything waiting on you across your schemes, for someone in two or more. No pill (Josh, 2026-11-20: "and the orange badge, its all duplicate honestly"; "you can just go home if you want to only see the actionables").
-  const home = shown.length >= 2 ? h('div', { class: 'home-shelf' }, h('a', { class: `nav-item${/** @type {View} */ (view).home ? ' active' : ''}`, href: '#/home', title: 'What waits on you in every scheme' }, h('span', { class: 'home-mark', 'aria-hidden': 'true' }, '⌂'), h('span', { class: 'name' }, 'Home'))) : null;
+  // Home (#1140): everything waiting on you across your schemes, for someone in two or more. No pill (Josh, 2026-11-20: "and the orange badge, its all duplicate honestly"; "you can just go home if you want to only see the actionables"), but how many of your computers' problems you can fix (Cara, 2026-12-29).
+  const home =
+    shown.length >= 2
+      ? h('div', { class: 'home-shelf' }, h('a', { class: `nav-item${/** @type {View} */ (view).home ? ' active' : ''}`, href: '#/home', title: 'What waits on you in every scheme' }, h('span', { class: 'home-mark', 'aria-hidden': 'true' }, '⌂'), h('span', { class: 'name' }, 'Home'), homeFixCount()))
+      : null;
   rememberHomeLine(!!home);
   el.replaceChildren(
     h('h3', {}, gloss('scheme', 'Schemes'), h('span', { class: 'spacer' }), statusChipEl, schemesChip, releasesChipEl),

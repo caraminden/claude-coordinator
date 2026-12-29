@@ -517,7 +517,7 @@ function connectStream(catchUp = false) {
     }
     if (msg.type === 'seen-items' && msg.name === me) onSeenItems(msg.projectId);
     if (msg.type === 'workers') onWorkers(msg);
-    if (msg.type === 'machines') onMachinesUpdate(msg.machines);
+    if (msg.type === 'machines') onMachinesUpdate(msg.machines, msg.problems);
     if (msg.type === 'machine_job') onJobUpdate(msg.job);
     // Build headers and cabal cards: the message's list is named as its type.
     if ((msg.type === 'builds' || msg.type === 'cabals') && view?.kind === 'project' && view.projectId === msg.projectId) {

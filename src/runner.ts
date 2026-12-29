@@ -1577,8 +1577,7 @@ export class Runner {
             /* no stream: it never began */
           }
           const back = !turn?.stopped && !saving && !wrote;
-          const rerun = back && !!this.queue.get(t.id).taken?.length;
-          if (back) this.queue.giveBack(t.id, false, true);
+          const rerun = back && this.queue.giveBack(t.id, false, true).length > 0;
           // The same rows as a watched turn's end (src/turn-outcome.ts), under the restart's own cap.
           // With no record, it died in its launch: the counts it started with are the owed resume's (R4, #2844).
           const owes = turn ? undefined : this.queue.owed(t.id);
@@ -1845,7 +1844,7 @@ export class Runner {
                     images: [],
                     resumes: true as const,
                   },
-                  ...this.takeQueue(ticketId),
+                  ...this.takeQueue(ticketId, person),
                 ].slice(unstarted ? 1 : 0),
                 person,
                 retries,
@@ -1906,13 +1905,13 @@ export class Runner {
    * until the turn is durably done. A network or kill wait ends with it; held mail rides along after what woke the turn,
    * so the turn is still that message's.
    */
-  private takeQueue(ticketId: number): QueuedMessage[] {
+  private takeQueue(ticketId: number, person: number | null = null): QueuedMessage[] {
     this.wakeNow.delete(ticketId);
     this.resumes.cancelNetWait(ticketId);
     this.resumes.cancelKillWait(ticketId);
     this.resumes.cancelFailWait(ticketId);
     this.carryIn(ticketId, { from: this.cardWaits.get(ticketId)?.from });
-    return this.queue.take(ticketId);
+    return this.queue.take(ticketId, person);
   }
 
   /** The thread's network wait, if it has one. */
@@ -2688,7 +2687,7 @@ export class Runner {
               const carriesOn = !this.queue.wakes(ticketId);
               // Still owed: a resume cut off in its launch with these messages (recover's rerun), whose counts they keep (#2844).
               const owed = this.queue.owed(ticketId);
-              return this.ranTurn(this.startTurn(project, ticket, this.takeQueue(ticketId), person, owed ? owedRetries(owed) : {}, carriesOn));
+              return this.ranTurn(this.startTurn(project, ticket, this.takeQueue(ticketId, person), person, owed ? owedRetries(owed) : {}, carriesOn));
             };
             const fresh = this.fresh.freshStep(ticketId);
             if (!fresh) return rest();

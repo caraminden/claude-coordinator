@@ -326,20 +326,25 @@ test('a refused message sent again by hand, or taken back, is not given twice or
   assert.deepEqual(await promptAfter(t.id, 'do it'), ['[Cara]: do it']);
 });
 
-test("a refused message rides on the next sender's turn and never picks whose login it runs on", async () => {
+test("a refused message waits through someone else's turn, for its sender's own, and never picks whose login a turn runs on", async () => {
   const t = ticket('ticket', 60_000);
   const ids: Record<string, number> = { Cara: store.createUser({ name: 'Cara', login: 'cara', admin: true }).id, Josh: store.createUser({ name: 'Josh', login: 'josh', admin: true }).id };
   const asked: (number | null)[] = [];
   runner.personOf = (author) => ids[author] ?? null;
-  runner.placeFor = (person) => (asked.push(person), person === ids.Cara ? { refused: EXPIRED } : { host: true });
+  let expired = true;
+  runner.placeFor = (person) => (asked.push(person), expired && person === ids.Cara ? { refused: EXPIRED } : { host: true });
   try {
     // Refused at its start, and refused at once: both ways in.
     runner.send(t.id, 'Cara', 'refused at its start', [], { typed: true });
     await until('the refusal', () => asked.length > 0 && !runner.isRunning(t.id));
     refuseWhile(() => runner.send(t.id, 'Cara', 'refused at once', [], { typed: true }));
     asked.length = 0;
-    assert.deepEqual(await promptAfter(t.id, 'mine', 'Josh'), ['[Cara]: refused at its start', '[Cara]: refused at once', '[Josh]: mine']);
+    assert.deepEqual(await promptAfter(t.id, 'mine', 'Josh'), ['[Josh]: mine']);
     assert.deepEqual([...new Set(asked)], [ids.Josh]);
+    assert.equal(store.turnAsker(t.id), ids.Josh, 'nor whose ask it is');
+    assert.equal(runner.view(store.getTicket(t.id)!).queued_ids.length, 2, 'still waiting, as their bubbles say');
+    expired = false;
+    assert.deepEqual(await promptAfter(t.id, 'signed in'), ['[Cara]: refused at its start', '[Cara]: refused at once', '[Cara]: signed in']);
   } finally {
     runner.personOf = undefined;
     runner.placeFor = undefined;

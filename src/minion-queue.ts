@@ -32,7 +32,7 @@ export interface QueueRecord {
   msgs?: QueuedMessage[];
   /** Held mail (#405, #413, #718): waits for the next turn something else starts, or a release (unseal, cold cap). */
   held?: QueuedMessage[];
-  /** Refused for its payer's Claude sign-in (#3092): rides with the next turn, but wakes none and never picks who pays (Runner.waiting). */
+  /** Refused for its payer's Claude sign-in (#3092): goes with its sender's next turn (take), wakes none and never picks who pays (Runner.waiting). */
   refused?: QueuedMessage[];
   /** Held by the scheme's pause (#2803): in no turn until its Resume, which puts them back in msgs. */
   paused?: QueuedMessage[];
@@ -127,18 +127,21 @@ export class MinionQueue {
 
   /**
    * A turn takes everything waiting (queued, then held mail, then refused messages, which its prompt puts first): it moves into `taken`, beside any batch a cut-off turn
-   * still holds (its resume carries on with it), and the cold hold ends with it. An owed resume ends once its turn is
+   * still holds (its resume carries on with it), and the cold hold ends with it. A refused message never adds a person to a
+   * turn, whose follow-on work would then go to their login (turnAsk's asker): it waits until `person` pays for the turn or something else in it is that person's. An owed resume ends once its turn is
    * saved (Runner.launchTurn), so a crash before that still owes it.
    */
-  take(id: number): QueuedMessage[] {
+  take(id: number, person: number | null = null): QueuedMessage[] {
     const r = this.get(id);
-    const batch = [...(r.msgs ?? []), ...(r.held ?? []), ...(r.refused ?? [])];
+    const waiting = [...(r.msgs ?? []), ...(r.held ?? [])];
+    const rides = (m: QueuedMessage) => m.asker == null || m.asker === person || waiting.some((w) => w.asker === m.asker);
+    const batch = [...waiting, ...(r.refused ?? []).filter(rides)];
     if (!batch.length && !r.owed && !r.coldAt) return [];
     this.edit(id, (r) => {
       r.taken = [...(r.taken ?? []), ...batch];
       delete r.msgs;
       delete r.held;
-      delete r.refused;
+      r.refused = r.refused?.filter((m) => !rides(m));
       delete r.coldAt;
     });
     return batch;
@@ -151,19 +154,20 @@ export class MinionQueue {
 
   /**
    * A turn that never started gives its batch back, ahead of whatever came since; `held` makes it held mail, which starts
-   * no turn (a refused message is refused again), and `rerun` marks a batch whose turn did start, but was cut off before claude had it.
+   * no turn, and `rerun` marks a batch whose turn did start, but was cut off before claude had it. A refused message is
+   * refused again either way, or it could pick who pays; only `held` returns them too, so a rerun of nothing else isn't one.
    */
   giveBack(id: number, held = false, rerun = false): QueuedMessage[] {
     const taken = this.get(id).taken ?? [];
     if (!taken.length) return [];
+    const back = taken.filter((m) => !m.refused);
     this.edit(id, (r) => {
-      if (held) {
-        r.held = [...taken.filter((m) => !m.refused), ...(r.held ?? [])];
-        r.refused = [...taken.filter((m) => m.refused), ...(r.refused ?? [])];
-      } else r.msgs = [...(rerun ? taken.map((m) => ({ ...m, rerun: true as const })) : taken), ...(r.msgs ?? [])];
+      if (held) r.held = [...back, ...(r.held ?? [])];
+      else r.msgs = [...(rerun ? back.map((m) => ({ ...m, rerun: true as const })) : back), ...(r.msgs ?? [])];
+      r.refused = [...taken.filter((m) => m.refused), ...(r.refused ?? [])];
       delete r.taken;
     });
-    return taken;
+    return held ? taken : back;
   }
 
   /** The turn is durably done (its session saved): its batch and steers are in its transcript now. */
@@ -308,7 +312,7 @@ export class MinionQueue {
       });
   }
 
-  /** send() refused this message: it waits for the next turn, which something else starts. */
+  /** send() refused this message: it waits for its sender's next turn, which something else starts. */
   keepRefused(id: number, msg: QueuedMessage) {
     this.edit(id, (r) => {
       r.refused = [...(r.refused ?? []), { ...msg, refused: true }];

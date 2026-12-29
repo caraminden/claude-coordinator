@@ -127,6 +127,23 @@ test('a refused message wakes nothing, goes with the next take behind what woke 
   assert.equal(s.m.size, 0);
 });
 
+test('a refused message never adds a person to a turn, and one whose turn never began is refused again (#3092)', () => {
+  const q = new MinionQueue(mapStore());
+  const by = (text: string, asker: number | null) => ({ ...msg(text), asker });
+  q.keepRefused(1, by('of 1', 1));
+  q.keepRefused(1, by('of 2', 2));
+  q.keepRefused(1, by('of nobody', null));
+  q.put(1, by('wake', null));
+  assert.deepEqual(texts(q.take(1, 1)), ['wake', 'of 1', 'of nobody'], "with the payer's own turn");
+  assert.deepEqual(texts(q.refused(1)), ['of 2']);
+  // Back in the queue it could pick who pays for the wake.
+  assert.deepEqual(texts(q.giveBack(1, false, true)), ['wake']);
+  assert.deepEqual([texts(q.msgs(1)), texts(q.refused(1))], [['wake'], ['of 1', 'of nobody', 'of 2']]);
+  q.hold(1, by('mail of 2', 2));
+  assert.deepEqual(texts(q.take(1, 3)), ['wake', 'mail of 2', 'of nobody', 'of 2'], 'one whose person the turn answers already');
+  assert.deepEqual(texts(q.refused(1)), ['of 1']);
+});
+
 test('a refused message sent again goes, unless it carried something the new one may lack', () => {
   const q = new MinionQueue(mapStore());
   const image = { name: 'image.png', path: '/tmp/a.png', mediaType: 'image/png' };

@@ -65,18 +65,23 @@ test('real cards that only mention a page, or name another app, pass', () => {
 
 const tmp = tempRoot('setting-asks-');
 const procs: ChildProcess[] = [];
+let srv: Awaited<ReturnType<typeof bootServer>> | undefined;
 after(async () => {
-  await stopProcs(procs);
-  await tmp.teardown();
+  try {
+    await srv?.settled(); // the minion's first turn may still be starting
+  } finally {
+    await stopProcs(procs);
+    await tmp.teardown();
+  }
 });
 
 test('ask_question and ask_steps refuse it once, with the tool and the link to use; sent again it posts', async () => {
-  const srv = await bootServer({ root: tmp.dir });
-  procs.push(srv.proc);
-  const person = async (path: string, body?: unknown) => ok(await srv.call(path, body));
+  const booted = (srv = await bootServer({ root: tmp.dir }));
+  procs.push(booted.proc);
+  const person = async (path: string, body?: unknown) => ok(await booted.call(path, body));
   const project = await person('/api/projects', { name: 'Cantrips' });
   const minion = await person(`/api/projects/${project.id}/tickets`, { message: 'Try the voice' });
-  const post = async (path: string, body: unknown) => ok(await srv.as({ token: agentToken(srv.data, minion.id) })(`/api/tickets/${minion.id}/${path}`, body));
+  const post = async (path: string, body: unknown) => ok(await booted.as({ token: agentToken(booted.data, minion.id) })(`/api/tickets/${minion.id}/${path}`, body));
   const cards = async () => (await person(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'question').length;
   const options = [
     { label: 'Done', recommended: true },

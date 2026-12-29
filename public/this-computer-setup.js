@@ -70,7 +70,7 @@ export function setupWords(s, m) {
         tone: /** @type {const} */ ('none'),
         word: 'Not connected yet',
         line: m ? 'This PC has no connection to Citadel any more' : 'This PC isn’t part of Citadel',
-        why: `${m ? 'Set it up again: it keeps its name and what it does here.' : 'Lend this PC to your own minions, your schemes, or both.'} It takes a few minutes, and Windows asks for permission once. If Linux (WSL) is running here, it may stop for a moment.`,
+        why: `${m ? 'Set it up again: it keeps its name and what it does here.' : 'Lend this PC to your own minions, your schemes, or both.'} It takes a few minutes, and Windows asks for permission once. Setup may stop Linux (WSL) for a moment if it’s running here.`,
       };
     case 'run':
       return { tone: /** @type {const} */ ('none'), word: 'Setting up', line: `${past(s.steps)} of ${STEPS.length} done`, why: last?.key === 'ask' && last.state === 'running' ? last.text : undefined };

@@ -48,11 +48,13 @@ diff to the person's plan too. That is by design; cost-check before running it o
 **Tests against the base (light and deep):** when the diff adds or changes tests, run
 `node <kit>/skills/self-review/scripts/base-check.ts` in the background before the reviewer (see
 "Side by side" below): a Bash call with `run_in_background: true` running
-`<kit>/skills/self-review/scripts/side-check.sh base-check node <kit>/skills/self-review/scripts/base-check.ts`. It runs each changed test file once, in a scratch worktree holding the base's code
+`<kit>/skills/self-review/scripts/side-check.sh base-check node <kit>/skills/self-review/scripts/base-check.ts`. It runs each changed test file once (a Gradle module's together, up to 900 s), in a scratch worktree holding the base's code
 and the branch's tests, and judges each new or changed case:
 
 - `red`: it fails without the change, so it tests the change. A file that can't load or build on
-  the base (it imports what the change adds) is red too.
+  the base (it imports what the change adds) is red too, except a Gradle one (next line).
+- `can't compile`: a Kotlin or Java test that uses something the base lacks. No assertion ran, so
+  it isn't red: put the old behaviour behind the new code by hand, see it fail, and say so.
 - `PASSES ON BASE`: a finding for 3. A test that passes without the change pins what the code
   already does. Make it go red on the base by asserting what the change should do, or keep it
   and say why in the report: a refactor's safety net, or a regression guard for behaviour that
@@ -61,6 +63,12 @@ and the branch's tests, and judges each new or changed case:
 - `skipped: <why>`: not checked (a stack it can't run, a missing tool, a timeout, a case the
   run's output never names, a new Rust test module). Say so in
   the report; a skip is no pass.
+
+It covers node, vitest, cargo, pytest, `*-test.sh`, and JUnit tests under a Gradle module's `src/test`
+(through its own `gradlew`; run `npx cap sync android` in the worktree first for a Capacitor app; an
+`androidTest` needs a device, so it's skipped). A row added or changed in a JSON file in a test folder is
+judged too, its test file unchanged or not: row by row in a vitest `test.each(cases.key)`, and for JUnit
+by the `@Test` method that names the key, which stops at its first failing row. Other readers of the rows are `skipped`.
 
 Leave it out for docs-only changes, UI changes the scheme proves by screenshot, and diffs that
 touch no test. When the check command in Project facts runs one file in a way the helper can't

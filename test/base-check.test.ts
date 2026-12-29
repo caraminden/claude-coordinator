@@ -2,11 +2,35 @@
 // against the base's code, and the ones that pass there are flagged.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { builtOwner, cargoArgs, cargoNoTarget, cargoTest, casesOf, changedCases, fileLimit, isTestPath, judge, matches, nodeCommand, parseResults, pyLeaks, pyPath, spliceRust } from '../kit/skills/self-review/scripts/base-check.ts';
+import {
+  builtOwner,
+  cargoArgs,
+  cargoNoTarget,
+  cargoTest,
+  casesOf,
+  changedCases,
+  changedKeys,
+  compileErrors,
+  eachCalls,
+  fileLimit,
+  gradleError,
+  gradleTask,
+  isTestPath,
+  jsonNames,
+  judge,
+  judgeRows,
+  matches,
+  nodeCommand,
+  parseResults,
+  pyLeaks,
+  pyPath,
+  spliceRust,
+  titleFits,
+} from '../kit/skills/self-review/scripts/base-check.ts';
 import { git } from './git.ts';
 import { until } from './wait.ts';
 
@@ -529,7 +553,275 @@ test('a Rust test gets the whole check longer, and a cold build more time of its
     for (const file of ['app/tests/sum.rs', 'test/math.test.ts']) assert.ok(r.stdout.includes(`${file}: out of time: base-check stops within 1740 s\n`), r.stdout + r.stderr);
   }
 
-  assert.deepEqual([fileLimit('app/tests/sum.rs'), fileLimit('test/math.test.ts')], [900, 300]);
+  assert.deepEqual([fileLimit('app/tests/sum.rs'), fileLimit('app/src/test/java/ATest.kt'), fileLimit('test/math.test.ts')], [900, 900, 300]);
+});
+
+test('names JUnit cases by class, in Kotlin and Java, and sees which changed', () => {
+  const kt = [
+    'package a.b',
+    '',
+    'class FirstTest {',
+    '    /** Why. */',
+    '    @Test',
+    '    fun `reads "one" (1)`() = check(1)',
+    '',
+    '    @Ignore @Test fun ig() {}',
+    '',
+    '    @Test(expected = IllegalStateException::class)',
+    '    @Config(sdk = [33])',
+    '    internal fun throws() {',
+    '        val s = """',
+    'margin',
+    '"""',
+    '        run(s)',
+    '    }',
+    '',
+    '    // @Test',
+    '    fun helper() {}',
+    '',
+    '    @Nested',
+    '    inner class Deep {',
+    '        @Test',
+    '        fun ig() {}',
+    '    }',
+    '}',
+    '',
+    'class SecondTest {',
+    '    @Test',
+    '    fun ig() = check(2)',
+    '}',
+    '',
+  ].join('\n');
+  assert.deepEqual([...casesOf(kt, 'jvm').keys()], ['FirstTest.reads "one" (1)', 'FirstTest.ig', 'FirstTest.throws', 'FirstTest$Deep.ig', 'SecondTest.ig']);
+  assert.deepEqual(changedCases(kt, kt.replace('run(s)', 'run(t)'), 'jvm'), ['FirstTest.throws'], 'a string at the margin does not end it');
+  assert.deepEqual(changedCases(kt, kt.replace('check(2)', 'check(3)'), 'jvm'), ['SecondTest.ig']);
+  assert.deepEqual(changedCases(kt, kt.replace('[33]', '[34]'), 'jvm'), ['FirstTest.throws']);
+  assert.deepEqual(changedCases(kt, kt.replace('helper() {}', 'helper() { x() }'), 'jvm'), []);
+  const java = 'package a;\n\npublic class ATest {\n    @ParameterizedTest\n    @CsvSource({"1, (2)", "3, 4"})\n    public void adds(int a, int b) {\n        go();\n    }\n\n    @Test public void one() throws Exception { go(); }\n\n    private void go() {}\n}\n';
+  assert.deepEqual([...casesOf(java, 'jvm').keys()], ['ATest.adds', 'ATest.one']);
+  assert.deepEqual(changedCases(java, java.replace('3, 4', '3, 5'), 'jvm'), ['ATest.adds']);
+});
+
+test("reads Gradle's cases and compile errors; a missing class or file is no red", () => {
+  const line = (...c: (string | null)[]) => `base-check-case\t${JSON.stringify(c)}`;
+  assert.deepEqual(parseResults([line('a.ATest', 'adds(int, int)[2]', 'SUCCESS', null), line('a.ATest', 'one$app_debug', 'FAILURE', 'java.lang.AssertionError: a\nb'), line('a.ATest$In', 'reads (1)', 'SKIPPED', null)].join('\n')), [
+    { name: 'a.ATest.adds', ok: true },
+    { name: 'a.ATest.one', ok: false, why: 'java.lang.AssertionError: a' },
+    { name: 'a.ATest$In.reads (1)', ok: 'skip' },
+  ]);
+  const gone = judge({ path: 'ATest.kt', cases: ['ATest.x'], runner: 'gradle' }, { status: 1, out: line('ATest', 'x', 'FAILURE', 'java.io.FileNotFoundException: /nope'), timedOut: false, parsed: true });
+  assert.equal(gone[0].kind, 'skipped');
+  assert.match(gone[0].detail, /before it could judge the code \(java\.io\.FileNotFoundException: \/nope\)/);
+  const out = "e: file:///t%20r/app/src/test/java/Y.kt:1:37 Unresolved reference 'Nope'.\ne: /t/Old.kt: (3, 4): Unresolved reference: X\n/t/Z.java:12: error: cannot find symbol\nw: file:///t/W.kt:1:1 unused\n";
+  assert.deepEqual(
+    [...compileErrors(out)],
+    [
+      ['/t r/app/src/test/java/Y.kt', "Unresolved reference 'Nope'."],
+      ['/t/Old.kt', 'Unresolved reference: X'],
+      ['/t/Z.java', 'cannot find symbol'],
+    ],
+  );
+  assert.equal(gradleError("FAILURE: Build failed with an exception.\n\n* What went wrong:\nCould not determine the dependencies of task ':app:x'.\n> SDK location not found.\n\n* Try:\n> x\n"), "Could not determine the dependencies of task ':app:x'. SDK location not found.");
+});
+
+/** A Gradle app whose gradlew is a stand-in: it fails to compile a test using a name the main code lacks, else runs `expect("x")` as "main has x". */
+function gradleRepo(name: string): string {
+  const dir = repo(name);
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, 'android', path)), { recursive: true });
+    writeFileSync(join(dir, 'android', path), text);
+  };
+  put('app/build.gradle', 'android {\n}\n');
+  put('app/src/main/java/a/Main.kt', 'package a\nval has = "old"\n');
+  put('app/src/test/java/a/OldTest.kt', kt('OldTest', '    @Test\n    fun old() = expect("old")'));
+  put('app/src/test/java/a/RowsTest.kt', kt('RowsTest', '    private val cases = File("../../test/rows.json")\n    @Test\n    fun words() = cases.rows("words").forEach { expect(it) }\n    @Test\n    fun other() = expect("old")'));
+  put(
+    'gradlew',
+    `#!${process.execPath}
+import { readFileSync, readdirSync } from 'node:fs';
+const main = readFileSync('app/src/main/java/a/Main.kt', 'utf8');
+if (main.includes('no sdk')) { console.error('* What went wrong:\\nSDK location not found.\\n\\n'); process.exit(1); }
+if (main.includes('hang')) setTimeout(() => {}, 60000);
+else {
+  const files = readdirSync('app/src/test/java/a').map((f) => [process.cwd() + '/app/src/test/java/a/' + f, readFileSync('app/src/test/java/a/' + f, 'utf8')]);
+  const bad = files.filter(([, t]) => t.includes('Fresh.') && !main.includes('object Fresh'));
+  for (const [f] of bad) console.log('e: file://' + f + ":5:9 Unresolved reference 'Fresh'.");
+  if (bad.length) process.exit(1);
+  let failed = 0;
+  for (const [, t] of files) {
+    const cls = 'a.' + /class (\\w+)/.exec(t)[1];
+    if (!process.argv.includes(cls)) continue;
+    for (const m of t.matchAll(/fun (\\w+)\\(\\) = (?:expect\\("(.*?)"\\)|(cases))/g)) {
+      const want = m[3] ? JSON.parse(readFileSync('../test/rows.json', 'utf8')).words : [m[2]];
+      const miss = want.find((w) => !main.includes(w));
+      if (miss) failed = 1;
+      console.log('base-check-case\\t' + JSON.stringify([cls, m[1], miss ? 'FAILURE' : 'SUCCESS', miss ? 'java.lang.AssertionError: no ' + miss : null]));
+    }
+  }
+  process.exit(failed);
+}
+`,
+  );
+  chmodSync(join(dir, 'android', 'gradlew'), 0o755);
+  writeFileSync(join(dir, 'test', 'rows.json'), JSON.stringify({ _note: 'x', words: ['old'] }));
+  git(dir, 'add', '-A');
+  commit(dir);
+  git(dir, 'branch', '-f', 'main');
+  return dir;
+}
+const kt = (cls: string, body: string) => `package a\nimport org.junit.Test\n\nclass ${cls} {\n${body}\n}\n`;
+// No citadel-heavy on the way: its queue would make this a wait for the box.
+const bare = { ...env, PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter) };
+const checkGradle = (dir: string, ...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: dir, env: bare, encoding: 'utf8' });
+const src = 'android/app/src/test/java/a';
+
+test('Gradle tests are judged per case on the base; one that needs the new code is set apart and stops no other', () => {
+  const dir = gradleRepo('gradle');
+  writeFileSync(join(dir, 'android/app/src/main/java/a/Main.kt'), 'package a\nval has = "old new"\nobject Fresh\n');
+  writeFileSync(join(dir, src, 'OldTest.kt'), kt('OldTest', '    @Test\n    fun old() = expect("old")\n\n    @Test\n    fun fixed() = expect("new")\n\n    @Test\n    fun pinned() = expect("package")'));
+  writeFileSync(join(dir, src, 'FreshTest.kt'), kt('FreshTest', '    @Test\n    fun fresh() = Fresh.go()'));
+  writeFileSync(join(dir, src, 'Helper.kt'), 'package a\nclass Helper\n');
+  mkdirSync(join(dir, 'android/app/src/androidTest/java/a'), { recursive: true });
+  git(dir, 'add', '-A');
+  commit(dir);
+  let r = checkGradle(dir);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^red +\S+OldTest\.kt › OldTest\.fixed: java\.lang\.AssertionError: no new$/m);
+  assert.match(r.stdout, /^PASSES ON BASE +\S+OldTest\.kt › OldTest\.pinned$/m);
+  assert.match(r.stdout, /^can't compile +\S+FreshTest\.kt: it uses something the base lacks \(1 new or changed case not judged\): Unresolved reference 'Fresh'/m);
+  assert.doesNotMatch(r.stdout, /OldTest\.old|Helper/);
+  assert.match(r.stdout, /^Result: 1 pass on the base .*, 1 red, 0 skipped, 1 can't compile on the base/m);
+  assert.equal(git(dir, 'worktree', 'list').trim().split('\n').length, 1);
+
+  // A changed data file, its test untouched: the method that names the key is judged, no other.
+  const rows = gradleRepo('gradle-rows');
+  writeFileSync(join(rows, 'test', 'rows.json'), JSON.stringify({ _note: 'y', words: ['old', 'new'] }));
+  commit(rows);
+  r = checkGradle(rows);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^red +\S+RowsTest\.kt › RowsTest\.words: java\.lang\.AssertionError: no new; it stops at its first failing row of rows\.json words$/m);
+  assert.match(r.stdout, /^Result: 0 pass on the base, 1 red, 0 skipped$/m);
+
+  // The base fails an old row too: the new ones prove nothing, so it is not called red.
+  git(rows, 'switch', '-q', 'main');
+  writeFileSync(join(rows, 'android/app/src/main/java/a/Main.kt'), 'package a\nval has = "none"\n');
+  commit(rows);
+  git(rows, 'switch', '-q', '-C', 'feature');
+  writeFileSync(join(rows, 'test', 'rows.json'), JSON.stringify({ words: ['old', 'new'] }));
+  commit(rows);
+  r = checkGradle(rows);
+  assert.match(r.stdout, /^skipped +\S+RowsTest\.kt › RowsTest\.words: it fails on the base, but didn't pass there with the old rows of rows\.json words either/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 1 skipped$/m);
+});
+
+test('when Gradle, the SDK or the time runs out it says it did not check, and why', () => {
+  const dir = gradleRepo('gradle-fails');
+  const main = join(dir, 'android/app/src/main/java/a/Main.kt');
+  const base = (text: string) => {
+    git(dir, 'switch', '-q', 'main');
+    writeFileSync(main, text);
+    commit(dir);
+    git(dir, 'switch', '-q', '-C', 'feature');
+    writeFileSync(join(dir, src, 'OldTest.kt'), kt('OldTest', '    @Test\n    fun fixed() = expect("new")'));
+    commit(dir);
+  };
+  base('package a // no sdk\n');
+  let r = checkGradle(dir);
+  assert.match(r.stdout, /^skipped +\S+OldTest\.kt: Gradle ran no tests on the base, so nothing was checked: SDK location not found\.$/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 1 skipped$/m);
+  base('package a // hang\n');
+  r = checkGradle(dir, '--timeout', '1');
+  assert.match(r.stdout, /^skipped +\S+OldTest\.kt: timed out on the base after 1 s.*: not checked$/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /, 0 red, 1 skipped$/m);
+
+  assert.deepEqual(gradleTask(dir, `${src}/OldTest.kt`), { dir: 'android', module: 'android/app', task: ':app:testDebugUnitTest' });
+  assert.match(gradleTask(dir, 'android/app/src/androidTest/java/a/B.kt') as string, /needs a device/);
+  assert.match(gradleTask(dir, 'test/A.java') as string, /^no gradlew above it/);
+});
+
+test("finds a test.each call's list in its data file, and matches titles as vitest prints them", () => {
+  const text =
+    "import rows from './a.json' with { type: 'json' };\nconst b: Record<'x' | 'y', T[]> = JSON.parse(readFileSync(new URL('./b.json', import.meta.url), 'utf8'));\nconst z = JSON.parse(x)\nconst w = 1\n\ntest.each(rows.deep['list'])('$why', () => {});\nit.each<Case>(b.x as Case[])(\n  'n $n',\n  () => {},\n);\ntest.each(rows.list.filter(Boolean))('no', () => {});\n";
+  assert.deepEqual(
+    [...jsonNames(text)],
+    [
+      ['rows', './a.json'],
+      ['b', './b.json'],
+    ],
+  );
+  assert.deepEqual(
+    eachCalls(text).map(({ name, keys, title, from, to }) => ({ name, keys, title, from, to })),
+    [
+      { name: 'rows', keys: ['deep', 'list'], title: '$why', from: 6, to: 6 },
+      { name: 'b', keys: ['x'], title: 'n $n', from: 7, to: 8 },
+    ],
+  );
+  const why = 'the speed changed, then the load failed';
+  assert.ok(titleFits('$why', { why }, "'the speed changed, then the load fail…'") && titleFits('$why', { why }, why) && titleFits('n $a.n of %s', { a: { n: 5 } }, 'n 5 of x'));
+  assert.ok(!titleFits('$why', { why: 'paused' }, "'the speed changed'") && !titleFits('n $n', { n: 5 }, 'n 6'));
+  assert.deepEqual(changedKeys({ _n: 'a', x: [{ a: 1 }, { a: 2 }], y: [1] }, { _n: 'b', x: [{ a: 2 }], y: [1, 2], o: { z: 1 } }), ['y', 'o'], 'a note, a removed row and a moved one add no case');
+});
+
+test("a changed row is judged by its own result; rows that can't be told apart are not", () => {
+  const block = { from: 3, to: 3, title: '$why', source: 'a.json x', rows: [{ why: 'one' }, { why: 'two' }], changed: [1], edited: false };
+  const run = (...cases: [string, string, number?][]) => ({ status: 1, out: '', timedOut: false, report: JSON.stringify({ testResults: [{ assertionResults: cases.map(([title, status, line = 3]) => ({ title, status, location: { line } })) }] }) });
+  const kinds = (r: ReturnType<typeof run>, b = block, edited = false) => judgeRows({ path: 'a.test.ts', rows: [b], edited, cases: [] }, r).map((v) => v.kind);
+  assert.deepEqual(judgeRows({ path: 'a.test.ts', rows: [block], cases: [] }, run(['one', 'passed'], ['two', 'failed'], ['two', 'passed', 9])), [{ kind: 'red', label: 'a.test.ts › two (a.json x[1])', detail: '' }]);
+  assert.deepEqual(kinds(run(['one', 'passed'], ['two', 'passed'])), ['flag']);
+  assert.deepEqual(kinds(run(['two', 'failed'])), ['skipped'], 'fewer results than rows');
+  assert.deepEqual(kinds(run(['two', 'passed'], ['one', 'failed'])), ['skipped'], 'another order');
+  assert.deepEqual(kinds(run(['one', 'failed'], ['two', 'failed'])), ['skipped'], 'the old rows fail too: the base is broken here');
+  assert.deepEqual(kinds(run()), ['skipped'], "an unchanged test file that can't load says nothing");
+  assert.deepEqual(kinds(run(), { ...block, edited: true }, true), ['red'], "a changed one that can't load is red, as for any JS test");
+  assert.deepEqual(kinds({ ...run(), report: '' }), ['skipped']);
+});
+
+test('end to end: a row added to a JSON file is judged in the test.each suite that reads it, its test file untouched', () => {
+  const dir = repo('rows');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'vitest run' } }));
+  writeFileSync(join(dir, '.gitignore'), 'node_modules\n');
+  writeFileSync(join(dir, 'test', 'double-cases.json'), JSON.stringify({ doubles: [{ n: 1, want: 2 }], odd: [1] }));
+  writeFileSync(join(dir, 'test', 'rows.test.ts'), "import cases from './double-cases.json' with { type: 'json' };\n\ntest.each(cases.doubles)('double $n', ({ n, want }) => expect(double(n)).toBe(want));\ntest('odd', () => cases.odd.forEach(check));\n");
+  // A stand-in vitest: runs double() over the rows as the real one would, and writes the report it is asked for.
+  mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
+  const bin = join(dir, 'node_modules', '.bin', 'vitest');
+  writeFileSync(
+    bin,
+    `#!${process.execPath}
+const { readFileSync, writeFileSync } = require('node:fs');
+const out = process.argv.find((a) => a.startsWith('--outputFile.json='));
+import(process.cwd() + '/math.ts').then(({ double }) => {
+  const rows = JSON.parse(readFileSync('test/double-cases.json', 'utf8')).doubles;
+  const cases = rows.map((r) => ({ title: 'double ' + r.n, status: double(r.n) === r.want ? 'passed' : 'failed', location: { line: 3 } }));
+  if (out && process.argv.includes('--includeTaskLocation')) writeFileSync(out.split('=')[1], JSON.stringify({ testResults: [{ assertionResults: cases }] }));
+  process.exit(cases.some((c) => c.status === 'failed') ? 1 : 0);
+});
+`,
+  );
+  chmodSync(bin, 0o755);
+  git(dir, 'add', '-A');
+  commit(dir);
+  git(dir, 'branch', '-f', 'main');
+  writeFileSync(join(dir, 'math.ts'), 'export const double = (n: number) => (n < 0 ? 0 : n * 2);\n');
+  writeFileSync(
+    join(dir, 'test', 'double-cases.json'),
+    JSON.stringify({
+      doubles: [
+        { n: -1, want: 0 },
+        { n: 1, want: 2 },
+        { n: 3, want: 6 },
+      ],
+      odd: [1, 3],
+    }),
+  );
+  commit(dir);
+  const r = check(dir);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^red +test\/rows\.test\.ts › double -1 \(double-cases\.json doubles\[0\]\)$/m);
+  assert.match(r.stdout, /^PASSES ON BASE +test\/rows\.test\.ts › double 3 \(double-cases\.json doubles\[2\]\)$/m);
+  assert.doesNotMatch(r.stdout, /double 1 /, 'the untouched row is not judged');
+  assert.match(r.stdout, /^skipped +test\/rows\.test\.ts with test\/double-cases\.json: new or changed rows in odd: no test\.each takes them as they are/m);
+  assert.match(r.stdout, /^Result: 1 pass on the base .*, 1 red, 1 skipped$/m);
 });
 
 const alive = (pid: number) => {

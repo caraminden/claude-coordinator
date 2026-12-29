@@ -34,7 +34,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/app-services.test.ts': 1,
     'test/approvals.test.ts': 2,
     'test/auto-resume.test.ts': 1,
-    'test/base-check.test.ts': 3,
+    'test/base-check.test.ts': 5, // a gradlew and a vitest that judge the scratch tree they run in: no shared helper plays those
     'test/boot-check.test.ts': 1, // a Chromium that stops reading its DevTools pipe, then dies (#2899): no shared helper plays a browser
     'test/branch.test.ts': 2,
     'test/build-branches.test.ts': 2,

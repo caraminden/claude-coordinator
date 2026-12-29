@@ -89,6 +89,10 @@ test('the evidence comes from the newest red run before the flake line, its fail
   assert.equal(await ciEvidence('o/r', undefined, 'b', 'test/x.test.ts', 1, async () => null), null);
 });
 
+test("an assertion's bare message, as citadel-test prints it, is a wrong value like CI's (#3055)", () => {
+  for (const m of ['The input did not match the regular expression /a/. Input:', 'The expression evaluated to a falsy value:', 'The input was expected to not match the regular expression /a/. Input:', 'Missing expected exception.']) assert.equal(classifyFlake(m), 'wrong value', m);
+});
+
 test('ingest stores the message and class of a CI sighting, none for others, and counts and the brief show them', async () => {
   const dir = mkdtempSync(join(root, 'ing-'));
   const st = new Store(join(dir, 'c.db'));

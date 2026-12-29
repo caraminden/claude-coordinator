@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyLandFailure, roomWait, unquoted } from '../src/land.ts';
+import { classifyLandFailure, requeueReason, roomWait, unquoted } from '../src/land.ts';
+import { failureDetail } from '../src/ship-failures.ts';
 
 // #1013: the wake after a refused land leads with the kind of red, read from land.sh's own output.
 const kind = (out: string) => classifyLandFailure(out)?.kind ?? null;
@@ -131,6 +132,12 @@ test('what a smoke flake quotes is never read as land.sh speaking (#3055)', () =
   assert.equal(classifyLandFailure(quoted), null);
   assert.equal(roomWait(quoted), null);
   assert.doesNotMatch(unquoted(quoted), /is now at/);
+  // A later refusal of its own keeps its own cause, whatever the flake's name or error says.
+  const refused = 'land: refused: the boot check failed';
+  const flake = "land: flake: × test/kit-sync.test.ts:7 › CI gave no verdict\nland: flake:   '✖ test/always.test.ts:3 › a snapshot\\n' +\nland: flake:   has kept its place 3 times already";
+  assert.deepEqual(failureDetail(`${flake}\n${refused}`, 1), failureDetail(refused, 1));
+  const handoff = {} as Parameters<typeof requeueReason>[2];
+  assert.equal(requeueReason(`${flake}\n${refused}`, { kind: 'boot-copy' }, handoff), requeueReason(refused, { kind: 'boot-copy' }, handoff));
 });
 
 test("a burn-in red (#1443) is the ship's own, even when the failing copy quotes a passed-alone line", () => {

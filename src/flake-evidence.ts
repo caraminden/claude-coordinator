@@ -18,7 +18,7 @@ export function classifyFlake(message: string): FlakeClass {
   if (/test timed out after|\btestTimeout\b|Promise resolution is still pending|ERR_TEST_FAILURE.*timeout/i.test(message)) return 'test timeout';
   if (/timed out waiting|timeout waiting|waiting for .* (?:timed out|failed)/i.test(message)) return 'timed out waiting';
   if (/exited with|exit code|ECONNREFUSED|ECONNRESET|EPIPE|server (?:exited|died|closed)|child .*(?:exit|died|killed)|SIGKILL|SIGTERM/i.test(message)) return 'child or server exit';
-  if (/ERR_ASSERTION|AssertionError|Expected values|expected .* (?:to|but)|deepStrictEqual|strictEqual/i.test(message)) return 'wrong value';
+  if (/ERR_ASSERTION|AssertionError|Expected values|The input (?:did not|was expected to)|evaluated to a falsy value|Missing expected (?:exception|rejection)|expected .* (?:to|but)|deepStrictEqual|strictEqual/i.test(message)) return 'wrong value';
   return 'other';
 }
 

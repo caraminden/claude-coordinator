@@ -5,7 +5,7 @@
  * scheme that ships with hand_off_land gets it; old rows (no saved detail) are untouched.
  */
 import type { Store } from './db.ts';
-import { classifyLandFailure } from './land.ts';
+import { classifyLandFailure, unquoted } from './land.ts';
 import { CITADEL_TARGET, PREVIOUS, type Release, type TargetView } from './releases.ts';
 
 /** What a failed try's row says about it. */
@@ -49,6 +49,7 @@ const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolea
 
 /** A failed ship's output summed up, with classifyLandFailure's kind (the one the minion's wake leads with). */
 export function failureDetail(output: string, code: number | null): FailureDetail {
+  output = unquoted(output);
   const cls = classifyLandFailure(output)?.kind ?? null;
   const conflicts = uniq([...output.matchAll(/^CONFLICT \([^)]*\): Merge conflict in (.+)$/gm)].map((m) => m[1]));
   // node's reporter: "✖ <name> (12.3ms)", each failure twice (inline and in its summary); citadel-test's "✖ file:1 › name".

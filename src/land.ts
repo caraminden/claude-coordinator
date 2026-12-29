@@ -528,8 +528,8 @@ function unpushedWake(r: LandResult, what: string, apps: string[], tail: string)
 /** The test files tools/always-tests.txt adds to every run: a red in one is a repo-wide snapshot or budget, not the change's own test. */
 const ALWAYS_TESTS = ['access-matrix', 'prompt-budget', 'schema-compat', 'pipeline-files'];
 
-/** land.sh's output without what it quotes: indented under the smoke, guard or flake prefix is a failing test's own output, which no reader of land.sh's words may take for them (#1961, #3055). */
-export const unquoted = (output: string) => output.replace(/^land: (smoke|guard|flake): {3}.*$/gm, '');
+/** land.sh's output without what it quotes: indented under the smoke, guard or flake prefix is a failing test's own output, a smoke flake's × line its name, which no reader of land.sh's words may take for them (#1961, #3055). */
+export const unquoted = (output: string) => output.replace(/^land: (?:(?:smoke|guard|flake): {3}|flake: × ).*$/gm, '');
 
 /**
  * The kind of red a refused land is (#1013), from land.sh's own output, so the wake leads with one line saying whose
@@ -593,6 +593,7 @@ export function classifyLandFailure(output: string): { kind: string; line: strin
  * up (flake_keep), the leak guard's red. requeueShip asks about broken tests too.
  */
 export function requeueReason(output: string, cls: { kind: string } | null, h: Handoff): string | null {
+  output = unquoted(output);
   if (h.requeued || /^land: (broken test, not a flake: |deploy has been refusing since )/m.test(output) || /has kept its place \d+ times already/.test(output) || /The tests left \d+ process\(es\) running/.test(output)) return null;
   if (output.endsWith(NO_CODE)) return 'land.sh was cut off with no exit code';
   if (cls?.kind === 'passed-alone') return 'the failed test files passed when rerun alone';

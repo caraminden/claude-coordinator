@@ -48,7 +48,7 @@ test('the worker reads the database and its WAL, and the setting turns it off an
   }
 });
 
-test("the chat log's pass reads what was said in every open minion's chat and the newest Claude events, not a closed one's (#3075)", async () => {
+test("the chat log's pass reads what was said in every open minion's chat, and nothing of a closed one's (#3075)", async () => {
   const store = new Store(join(dir, 'chat.db'));
   const project = store.createProject('P', null);
   const minion = () => store.createTicket({ project_id: project.id, title: 't', permission_mode: 'default', created_by: 'ada' }).id;
@@ -56,10 +56,10 @@ test("the chat log's pass reads what was said in every open minion's chat and th
   for (const id of [open, closed]) for (const kind of ['user_message', 'note', 'question', 'claude']) store.addEvent(id, kind, { text: 'x'.repeat(9000) });
   store.updateTicket(closed, { status: 'closed' });
   const said = store.listEvents(open).filter((e) => e.kind !== 'claude').length;
-  assert.equal(new ChatWarmer(store.path, store.statePath!).pass(), said + 2, "the open one's three and any note of its own, and both Claude events");
+  assert.equal(new ChatWarmer(store.path, store.statePath!).pass(), said, "the open one's three and any note of its own");
   const w = warmDatabase(store, 30, 30)!;
   try {
-    await until('the worker has read the chat log too', () => w.chat().rows === said + 2);
+    await until('the worker has read the chat log too', () => w.chat().rows === said);
   } finally {
     w.stop();
   }

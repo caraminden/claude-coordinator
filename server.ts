@@ -2174,11 +2174,8 @@ if (!PREVIEW)
       const t = store.getTicket(id);
       // Threads from before the model picker: fill in what they last ran with.
       if (t && (!t.last_effort || !t.last_model)) {
-        const init = store
-          .listEvents(t.id)
-          .reverse()
-          .find((e) => e.kind === 'claude' && e.data.includes('"subtype":"init"'));
-        const model = t.last_model ?? (init ? (JSON.parse(init.data).model ?? null) : null);
+        const init = store.lastInit(t.id);
+        const model = t.last_model ?? (init ? (JSON.parse(init).model ?? null) : null);
         store.updateTicketQuietly(t.id, { last_model: model, last_effort: t.last_effort ?? (await lastEffortLater(t, configDir)) });
       }
     });

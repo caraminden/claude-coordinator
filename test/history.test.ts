@@ -433,3 +433,11 @@ test('a page that starts mid-plan carries where the plan is, so its edits and te
     ['completed', 'in_progress', 'in_progress'],
   );
 });
+
+test('what a chat last ran with is found from its newest start of a session (#3075)', () => {
+  const { store, t } = setup('last-init');
+  assert.equal(store.lastInit(t.id), undefined);
+  for (const model of ['old', 'new']) store.addEvent(t.id, 'claude', { type: 'system', subtype: 'init', model });
+  store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [] } });
+  assert.equal(JSON.parse(store.lastInit(t.id)!).model, 'new');
+});

@@ -108,6 +108,12 @@ export const eventQueries = {
     return this.db.prepare(`SELECT * FROM events WHERE ticket_id = ? AND id < ? ${mine ? `AND ${MINE_EVENTS}` : ''} ORDER BY id DESC LIMIT ?`).all(ticketId, before, limit) as unknown as EventRow[];
   },
 
+  /** What a chat's newest Claude session said as it started, or undefined: newest first and stopped there, never the whole chat. */
+  lastInit(this: Store, ticketId: number): string | undefined {
+    const row = this.db.prepare(`SELECT data FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind = 'claude' AND instr(data, '"subtype":"init"') > 0 ORDER BY id DESC LIMIT 1`).get(ticketId);
+    return row && String(row.data);
+  },
+
   /** A chat's newest event of `kind` (#1149: the message a person just sent). */
   lastEventOf(this: Store, ticketId: number, kind: string): EventRow | undefined {
     return this.db.prepare('SELECT * FROM events WHERE ticket_id = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(ticketId, kind) as unknown as EventRow | undefined;

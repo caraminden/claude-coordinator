@@ -4,7 +4,7 @@
 // So a worker thread reads both files end to end every WARM_MS, never on the event loop.
 //
 // events.db is several GB, too big to keep whole, so after each pass the worker asks SQLite for the part the server's thread
-// reads all day (ChatWarmer, #3075): what people, notes and cards said in every open minion's chat, and the newest events of any.
+// reads all day (ChatWarmer, #3075): what people, notes and cards said in every open minion's chat, and its newest events.
 //
 // It limits itself: a pass that read at under SLOW_MB_S means the pages were coming off disk. After SLOW_PASSES of those in a row
 // it waits BACKOFF_MS before the next pass (and counts that), so it can't become the box's top disk reader. One pass at a time:
@@ -23,8 +23,12 @@ export const BACKOFF_MS = 30_000;
 /** A pass smaller than this says nothing about the disk's speed: it is not counted as slow. */
 export const MIN_MB_FOR_SPEED = 8;
 export const WARMER_SETTING = 'db-warmer';
-/** How many of the newest events ChatWarmer keeps in memory whatever their kind: about a day of them, 41 MB (Dec 29). */
-export const RECENT_EVENTS = 20_000;
+/** The newest events it keeps of an open chat, whatever their kind: opening it reads 200 and back to where that turn began (src/history.ts). */
+export const RECENT_EVENTS = 400;
+/** And of a Taskmaster's: the backup page looks through them for the last 200 things said. */
+export const RECENT_OF_TASKMASTER = 3000;
+/** Each scheme's newest cards, on open minions or closed: Store.recentCards reads them and their answers as a card is posted. */
+const RECENT_CARDS = 200;
 const CHUNK = 1 << 20;
 
 /** The last pass as the Status page's sample stores it; backoffs counts since the server started. */
@@ -62,8 +66,8 @@ export class Pacer {
 
 /**
  * Reads through SQLite the chat log's pages that reads on the server's thread touch, so none of those waits for the disk
- * (#3075: finding the open cards, or one card's answer, held everyone up to 7.7 s). For the 173 open minions it was 27,000
- * rows, 17 MB (Dec 29); a chat's Claude events, nearly all of the file, are left out but for the newest.
+ * (#3075: finding the open cards, or one card's answer, held everyone up to 7.7 s). For the 173 open chats that was 27,000
+ * rows of 17 MB and their newest events, 55 MB (Dec 29); a chat's older Claude events, nearly all of the file, are left out.
  */
 export class ChatWarmer {
   private db: DatabaseSync;
@@ -82,11 +86,16 @@ export class ChatWarmer {
     const count = (sql: string, ...args: number[]) => Number((this.db.prepare(sql).get(...args) as { n: number }).n);
     let rows = 0;
     // length() of a text reads all of it, its overflow pages too.
-    for (const { id } of this.db.prepare("SELECT id FROM tickets WHERE status != 'closed'").all() as { id: number }[]) {
+    for (const { id, kind } of this.db.prepare("SELECT id, kind FROM tickets WHERE status != 'closed'").all() as { id: number; kind: string }[]) {
       rows += count("SELECT COUNT(length(data)) AS n FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind != 'claude'", id);
       count('SELECT COUNT(*) AS n FROM events INDEXED BY events_ticket WHERE ticket_id = ?', id);
+      count('SELECT COUNT(length(data)) AS n FROM (SELECT data FROM events INDEXED BY events_ticket WHERE ticket_id = ? ORDER BY id DESC LIMIT ?)', id, kind === 'coordinator' ? RECENT_OF_TASKMASTER : RECENT_EVENTS);
     }
-    rows += count("SELECT COUNT(length(data)) AS n FROM events WHERE id > (SELECT MAX(id) FROM events) - ? AND kind = 'claude'", RECENT_EVENTS);
+    const asked = this.db
+      .prepare(`SELECT DISTINCT id FROM (SELECT e.ticket_id AS id, ROW_NUMBER() OVER (PARTITION BY t.project_id ORDER BY e.id DESC) AS n
+        FROM events e INDEXED BY events_cards JOIN tickets t ON t.id = e.ticket_id WHERE e.kind IN ('question', 'plan', 'approval')) WHERE n <= ?`)
+      .all(RECENT_CARDS) as { id: number }[];
+    for (const { id } of asked) count("SELECT COUNT(length(data)) AS n FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind IN ('user_message', 'question', 'plan', 'approval', 'approval_result')", id);
     // Which session files are saved, looked up as a turn starts and ends. Never the files themselves, up to 60 MB each.
     if (this.hasState) count("SELECT COUNT(mtime) AS n FROM state.claude_state INDEXED BY claude_state_owner WHERE ticket_id IS NULL OR ticket_id IN (SELECT id FROM tickets WHERE status != 'closed')");
     return rows;

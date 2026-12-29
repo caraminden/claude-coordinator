@@ -295,9 +295,6 @@ test("with the account's service manager gone, tools/watchdog.ts pushes that Cit
   const ua = createECDH('prime256v1');
   ua.generateKeys();
   store.savePushSubscription('Cara', `http://127.0.0.1:${port}/sub`, ua.getPublicKey().toString('base64url'), randomBytes(16).toString('base64url'));
-  const fake = join(dir, 'systemctl');
-  writeFileSync(fake, '#!/bin/sh\necho "Failed to connect to bus: No such file or directory" >&2\nexit 1\n');
-  chmodSync(fake, 0o755);
   mkdirSync(join(dir, '.config/systemd/user/default.target.wants'), { recursive: true });
   writeFileSync(join(dir, '.config/systemd/user/default.target.wants/citadel-app-on.service'), '');
   mkdirSync(join(dir, 'backups'));
@@ -306,8 +303,8 @@ test("with the account's service manager gone, tools/watchdog.ts pushes that Cit
   const run = (downFor: number) => {
     const entry = (title: string) => ({ title, since: Date.now() - downFor, why: 'x', alerted: false });
     writeFileSync(stateFile, JSON.stringify({ citadel: entry('Citadel'), 'app:on': entry('On') }));
-    // Port 1 refuses, as Citadel's does once everything on the account has stopped.
-    const env = { PATH: process.env.PATH, HOME: dir, DATA_DIR: dir, WATCHDOG_STATE: stateFile, CITADEL_SYSTEMCTL: fake, WATCHDOG_CITADEL_PORT: '1' };
+    // A systemctl that isn't there fails as one with no manager to ask does. Port 1 refuses, as Citadel's does once everything on the account has stopped.
+    const env = { PATH: process.env.PATH, HOME: dir, DATA_DIR: dir, WATCHDOG_STATE: stateFile, CITADEL_SYSTEMCTL: join(dir, 'no-systemctl'), WATCHDOG_CITADEL_PORT: '1' };
     return new Promise<string>((ok, fail) => tmp.track(execFile(process.execPath, ['tools/watchdog.ts'], { env }, (err, out) => (err ? fail(err) : ok(String(out))))));
   };
   const early = await run(MIN);

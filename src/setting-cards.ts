@@ -109,7 +109,7 @@ export async function askCard(app: App, session: Session, project: Project, body
     const page = spotHref(s, project.id);
     const scope = s.scope === 'citadel' ? 'Citadel-wide' : s.scope === 'you' ? 'Your own' : project.name;
     return {
-      summary: `Change ${s.label}`,
+      summary: `Change "${s.label}"`,
       plan: `${asked ? `Asked for: ${asked}\n\n` : ''}Why: ${why}\n\n[${s.label}](${page})`,
       setting: { key: s.key, label: s.label, project: { id: project.id, name: project.name }, scope, affects: s.affects, why, page, link: closed!, ...(asked ? { asked } : {}) },
     };
@@ -120,7 +120,7 @@ export async function askCard(app: App, session: Session, project: Project, body
   const card = await describe(app, session, project, s, target, value, why);
   if (same(card.was!, value)) throw new HttpError(400, `${card.label} is already ${valueText(s, value)}: nothing to ask`);
   return {
-    summary: `Change ${card.label} to ${valueText(s, value)}`.slice(0, 200),
+    summary: `Change "${card.label}" to ${valueText(s, value)}`.slice(0, 200),
     plan: `Now: ${valueText(s, card.was!)}\n\nAsked for: ${valueText(s, value)}\n\nWhy: ${why}\n\n[${card.label}](${card.page})`,
     setting: card,
   };
@@ -130,10 +130,10 @@ export type Approved = { said: string; saved?: Value } | { newer: SettingCard; n
 
 /**
  * Approve: save `raw` (the value left on the card's control, else the one asked for) through the setting's own page route
- * as `session`, which refuses anyone who couldn't save it there. Changed since the card showed it: nothing is saved, and
+ * as `session`, which refuses anyone who couldn't save it there. Changed since the card showed it (`seen`, what the presser's screen said it was): nothing is saved, and
  * `newer` is the card to show instead.
  */
-export async function approveSetting(app: App, session: Session, card: SettingCard, raw: unknown): Promise<Approved> {
+export async function approveSetting(app: App, session: Session, card: SettingCard, raw: unknown, seen: unknown = card.was): Promise<Approved> {
   if (card.link) return { said: `${session.name} says ${card.label} is done on its page. Check it if what you do next depends on it.` };
   const s: Setting | undefined = findSetting(card.key);
   if (!s || !hasButton(s)) throw new HttpError(409, `${card.label} can't be changed from a card any more: use its page`);
@@ -147,7 +147,7 @@ export async function approveSetting(app: App, session: Session, card: SettingCa
   const now = s.read(w);
   const asked = same(value, card.value!) ? '' : ` That is not what you asked for (${valueText(s, card.value!)}): ${session.name} picked it on the card.`;
   if (same(now, value)) return { saved: value, said: `Approved: ${card.label} is ${valueText(s, value)}.${same(now, card.was!) ? ` ${session.name} kept it as it was.` : ' It was already saved that way on its page.'}${asked}` };
-  if (!same(now, card.was!)) return { newer: await describe(app, session, project, s, w.target, card.value!, card.why), now: valueText(s, now) };
+  if (!same(now, seen as Value) || !same(now, card.was!)) return { newer: await describe(app, session, project, s, w.target, card.value!, card.why), now: valueText(s, now) };
   const save = s.save(value, w);
   const { status, body } = await app.pageCall(session, save.method, save.path, save.body);
   if (status >= 400) throw new HttpError(status, String((body as { error?: unknown } | null)?.error ?? `Its page refused the change (${status})`));

@@ -324,7 +324,7 @@ export const proposalRoutes: Route[] = [
         if (st) {
           // One person's own setting: theirs alone to answer (#3111).
           if (st.scope === 'Your own' && card.to && card.to !== session.name) throw new HttpError(403, `Only ${card.to} can answer this: it's their own setting`);
-          const done = notes === null ? await approveSetting(app, session, st, body.value) : null;
+          const done = notes === null ? await approveSetting(app, session, st, body.value, body.was) : null;
           if (done && 'newer' in done) {
             // Changed since the card showed it: nothing saved, and the card asks again with what it is now.
             store.setEventData(event.id, { ...card, setting: done.newer });

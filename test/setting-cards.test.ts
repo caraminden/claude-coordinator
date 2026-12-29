@@ -67,7 +67,7 @@ test('a card names the setting, what it is now, what is asked and why; Approve b
   const r = await ask({ setting: 'go_from', value: 'auto', why: 'Fewer waits' });
   assert.equal(r.page, `#/p/${project.id}/approvals?show=persons-go`);
   const c = await card(r.id);
-  assert.equal(c.summary, "Change A person's go to By itself");
+  assert.equal(c.summary, 'Change "A person\'s go" to By itself');
   assert.deepEqual([c.setting.was, c.setting.value, c.setting.why, c.setting.scope], ['high', 'auto', 'Fewer waits', 'Cantrips']);
   assert.ok(c.setting.affects);
   assert.match(c.setting.warn!.auto, /without a person/);
@@ -98,7 +98,8 @@ test('changed while the card waited: Approve saves nothing, the card shows the n
   assert.equal((await scheme()).msg_loop_limit, 9);
   const c = await card(r.id);
   assert.deepEqual([c.status, c.setting.was, c.setting.value], ['pending', 9, 12]);
-  await ok(await answer('Cara', r.id));
+  await refused(answer('Cara', r.id, { was: 6 }), 409, /to 9 messages/); // Retry from a screen that still said 6
+  await ok(await answer('Cara', r.id, { was: 9 }));
   assert.equal((await scheme()).msg_loop_limit, 12);
 });
 
@@ -187,7 +188,7 @@ test('a newer ask for the same setting replaces the open one; another setting ke
 });
 
 test('minions and Taskmasters get both tools; the lookup names each setting, its value and who changes it, and no secret or personal value', async () => {
-  const mcp = (t: { id: number }, role: 'minion' | 'coordinator', method: string, params: object) => mcpOnce(agentEnv(srv.base, agentToken(srv.data, t.id), { id: t.id, project_id: project.id }, role, { COORDINATOR_MACHINES: '' }), method, params, tmp.track);
+  const mcp = (t: { id: number }, role: 'minion' | 'coordinator', method: string, params: object) => mcpOnce(agentEnv(srv.base, agentToken(srv.data, t.id), { id: t.id, project_id: project.id }, role, { COORDINATOR_MACHINES: '', TMPDIR: tmp.dir }), method, params, tmp.track);
   for (const [t, role] of [
     [minion, 'minion'],
     [taskmaster, 'coordinator'],

@@ -9,9 +9,12 @@ export const settingCardsSeed = {
     const base = { project: { id: c.project.id, name: c.project.name }, scope: c.project.name };
     const rules = (part: string) => `#/p/${c.project.id}/approvals?show=${part}`;
     const cards: [string, SettingCard][] = [
-      ['Change your password', { ...base, scope: 'Your own', key: 'password', label: 'Password', affects: 'Only them.', why: 'The one you use here turned up in a leak list, so please change it.', page: `#/p/${c.project.id}/account?show=password`, link: 'It is a login or a key, so only the person enters it' }],
       [
-        'Change Needs approval to Bash(gh pr merge:*), Bash(tools/deploy.sh:*)',
+        'Change "Password"',
+        { ...base, scope: 'Your own', key: 'password', label: 'Password', affects: 'Only the person whose it is.', why: 'The one you use here turned up in a leak list, so please change it.', page: `#/p/${c.project.id}/account?show=password`, link: 'It is a login or a key, so only the person enters it' },
+      ],
+      [
+        'Change "Needs approval" to Bash(gh pr merge:*), Bash(tools/deploy.sh:*)',
         {
           ...base,
           key: 'approval_rules',
@@ -26,7 +29,7 @@ export const settingCardsSeed = {
         },
       ],
       [
-        'Change Loop guard: messages to 12 messages',
+        'Change "Loop guard: messages" to 12 messages',
         {
           ...base,
           key: 'msg_loop_limit',
@@ -44,7 +47,7 @@ export const settingCardsSeed = {
         },
       ],
       [
-        "Change A person's go to High risk",
+        'Change "A person\'s go" to High risk',
         {
           ...base,
           key: 'go_from',

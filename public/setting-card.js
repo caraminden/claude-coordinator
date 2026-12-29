@@ -85,7 +85,7 @@ export function settingBody(id, first, onChange) {
             {
               type: 'button',
               'aria-pressed': String(v === value),
-              disabled: !!done || !!st.off?.[String(v)],
+              disabled: !!st.off?.[String(v)],
               title: st.off?.[String(v)] ?? null,
               onclick: (/** @type {Event} */ e) => {
                 pick(v);
@@ -98,10 +98,10 @@ export function settingBody(id, first, onChange) {
         ),
       );
     if (st.kind === 'number') {
-      const n = h('input', { type: 'number', class: 'rules-number', min: st.min, max: st.max, 'aria-label': st.label, value: value === null ? '' : String(value), disabled: !!done || value === null });
+      const n = h('input', { type: 'number', class: 'rules-number', min: st.min, max: st.max, 'aria-label': st.label, value: value === null ? '' : String(value), disabled: value === null });
       const read = () => pick(Number(n.value), !n.value.trim() || !(Number(n.value) >= Number(st.min) && Number(n.value) <= Number(st.max)));
       n.addEventListener('input', read);
-      const none = st.none ? h('input', { type: 'checkbox', checked: value === null, disabled: !!done }) : null;
+      const none = st.none ? h('input', { type: 'checkbox', checked: value === null }) : null;
       none?.addEventListener('change', () => {
         n.disabled = none.checked;
         if (none.checked) pick(null);
@@ -116,7 +116,11 @@ export function settingBody(id, first, onChange) {
     says();
     const small = (/** @type {string} */ k, /** @type {string} */ v) => h('div', { class: 'small' }, h('span', { class: 'muted' }, k), v);
     el.replaceChildren(
-      ...(st.link ? [h('p', {}, h('a', { class: 'button small', href: st.page }, `Open ${st.label}`)), st.asked ? h('p', { class: 'setting-now' }, 'Asked for: ', h('b', { class: 'asked' }, st.asked)) : '', h('div', { class: 'small muted' }, `No button here: ${st.link}.`)] : [control(), said]),
+      ...(st.link
+        ? [h('p', {}, h('a', { class: 'button small', href: st.page }, `Open ${st.label}`)), st.asked ? h('p', { class: 'setting-now' }, 'Asked for: ', h('b', { class: 'asked' }, st.asked)) : '', h('div', { class: 'small muted' }, `No button here: ${st.link}.`)]
+        : done && st.kind !== 'list' && st.kind !== 'text'
+          ? [said]
+          : [control(), said]),
       h('div', { class: 'setting-why' }, st.why),
       small('Affects: ', st.affects),
       st.link ? '' : h('div', { class: 'small' }, h('a', { href: st.page }, `${st.label} on its page`), h('span', { class: 'muted' }, ` · ${st.scope}`)),
@@ -127,6 +131,8 @@ export function settingBody(id, first, onChange) {
     el,
     /** What Approve sends; undefined for one with no button here. */
     value: () => (st.link ? undefined : value),
+    /** What it was when this was pressed: a Retry after someone changed it is refused, not saved over them. */
+    was: () => st.was,
     ready: () => !bad,
     keeps: () => !st.link && same(value, st.was),
     /** Someone changed it meanwhile: the same ask against what it is now. @param {SettingCard} newer */
@@ -135,7 +141,7 @@ export function settingBody(id, first, onChange) {
       draw();
       onChange();
     },
-    /** Answered: the control is shown as it ended. @param {{ saved?: Value }} r */
+    /** Answered: the line says how it ended. @param {{ saved?: Value }} r */
     end(r) {
       picks.delete(id);
       done = r;

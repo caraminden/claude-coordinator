@@ -371,12 +371,12 @@ const LINKS: LinkSetting[] = [
   link('github_login', 'GitHub', 'you', '/account', 'github-login', LOGIN, 'What their minions can push to.', ['DELETE /api/me/github'], true),
   link('other_logins', 'Your account', 'you', '/account', undefined, LOGIN, 'Their own turns.', ['DELETE /api/me/codex', 'PUT /api/me/codex/switch', 'DELETE /api/me/gemini', 'PUT /api/me/gemini/switch', 'DELETE /api/me/openrouter', 'PATCH /api/me/openrouter'], true),
   link('secrets', 'Secrets', 'you', '/account', 'secrets', LOGIN, 'The minions and apps that use them.', ['PUT /api/secrets', 'DELETE /api/secrets'], true),
-  link('password', 'Password', 'you', '/account', 'password', LOGIN, 'Only them.', ['PUT /api/me/password'], true),
-  link('avatars', 'Speaker avatars in chat', 'you', '/account', 'avatars', OWN, 'Only them.', ['PUT /api/me/avatars', 'PUT /api/me/avatar', 'DELETE /api/me/avatar']),
+  link('password', 'Password', 'you', '/account', 'password', LOGIN, 'Only the person whose it is.', ['PUT /api/me/password'], true),
+  link('avatars', 'Speaker avatars in chat', 'you', '/account', 'avatars', OWN, 'Only the person whose it is.', ['PUT /api/me/avatars', 'PUT /api/me/avatar', 'DELETE /api/me/avatar']),
   link('ai_use', 'Your account', 'you', '/account', undefined, OWN, 'Their own turns.', ['PUT /api/me/ai-use', 'PUT /api/me/replay']),
   link('my_instructions', 'My instructions', 'you', '/my-instructions', 'my-instructions', OWN, 'The minions they own.', ['PUT /api/projects/:project/my-instructions']),
-  link('notifications', 'Notifications', 'you', '/notifications', 'notify-this-device', OWN, 'Only them.', ['PUT /api/push/subscription', 'PATCH /api/push/subscription', 'DELETE /api/push/subscription']),
-  link('hide_scheme', 'Hide this scheme', 'you', '/members', 'hide-scheme', OWN, 'Only them.', ['PUT /api/projects/:project/hidden']),
+  link('notifications', 'Notifications', 'you', '/notifications', 'notify-this-device', OWN, 'Only the person whose it is.', ['PUT /api/push/subscription', 'PATCH /api/push/subscription', 'DELETE /api/push/subscription']),
+  link('hide_scheme', 'Hide this scheme', 'you', '/members', 'hide-scheme', OWN, 'Only the person whose it is.', ['PUT /api/projects/:project/hidden']),
 ];
 
 export const SETTINGS: readonly Setting[] = [...BUTTONS, ...LINKS];

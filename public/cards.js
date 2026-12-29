@@ -516,6 +516,7 @@ export function planCard(ticketId, card, opts = {}) {
   const decide = (verdict) => {
     if (rank || deciding) return;
     const text = notes.value.trim();
+    const seen = setting?.was();
     let unanswer = () => {}; // #1409: the lists drop it at the click
     optimistic({
       key: `card:${card.id}`,
@@ -529,7 +530,7 @@ export function planCard(ticketId, card, opts = {}) {
         toLatestAfter(el);
         status.textContent = verdict === 'approve' ? (k ? 'Making the key…' : t && t.source !== 'pacman' ? 'Installing…' : ins ? 'Saved' : mem ? 'Approved: the curator applies it next' : 'Approved') : verdict === 'reject' ? 'Cancelled' : fixed ? 'Rejected' : 'Revision sent';
       },
-      send: () => api(`api/tickets/${ticketId}/verdict`, { method: 'POST', body: { planId: card.id, verdict, notes: text, ...(setting && verdict === 'approve' && { value: setting.value() }) } }),
+      send: () => api(`api/tickets/${ticketId}/verdict`, { method: 'POST', body: { planId: card.id, verdict, notes: text, ...(setting && verdict === 'approve' && { value: setting.value(), was: seen }) } }),
       undo: () => {
         unanswer();
         deciding = false;

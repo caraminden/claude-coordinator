@@ -25,6 +25,7 @@ import { HttpError } from './http.ts';
 import { scoped } from './read-scope.ts';
 import type { Delivery, DeliveryState, NewDelivery } from './db/deliveries.ts';
 import { githubRepo } from './github.ts';
+import { defaultBranch } from './release-targets.ts';
 import { deliveriesOf, deliveryOf, HELD_CLOSED, type Outbox, type Outcome, span } from './outbox.ts';
 import type { Runner } from './runner.ts';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
@@ -1158,7 +1159,7 @@ export class LiveWaiters {
    * reports only to the minions that ran it, so this also catches one whose commit went live in someone else's
    * restart. A ship from another branch than the minion's own is asked about by that branch, then by the commit
    * handed off (#3100): the own branch can be an older piece, live already. Its commits have to be live too, as
-   * the hand-off kept can be older than what it shipped since. A branch the minion never committed on is no
+   * the hand-off kept can be older than what it shipped since. One that never shipped doesn't count. A branch the minion never committed on is no
    * evidence: any live commit contains it.
    */
   async pendingLive(): Promise<number[]> {
@@ -1169,7 +1170,9 @@ export class LiveWaiters {
       for (const t of this.store.listTickets(p.id, true)) {
         if (t.state !== 'pending-deploy' || t.status === 'closed' || !t.branch) continue;
         const h = await this.lastShip(t.id);
-        const elsewhere = h?.branch && h.branch !== t.branch ? h : null;
+        let elsewhere = h?.branch && h.branch !== t.branch ? h : null;
+        // A hand-off that failed or was stopped never shipped: out of line, and main lacks it.
+        if (elsewhere && !this.shipping(t.id) && !(await shippedAt(p.repo_dir, (await defaultBranch(p.repo_dir)) ?? 'main', elsewhere))) elsewhere = null;
         const own = await this.committed(p.repo_dir, t.branch, 0);
         // A scheme whose repo doesn't have the live commit (another app's) fails here, as it should.
         if (elsewhere ? !(await shippedAt(p.repo_dir, this.proven, elsewhere)) : !own) continue;

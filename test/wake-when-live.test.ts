@@ -570,12 +570,15 @@ test('a second piece shipped from another branch holds pending-deploy until a li
   branchWithCommit('ticket/first', 'first.txt');
   git('merge', '-q', '--no-edit', 'ticket/first');
   const head = branchWithCommit('ticket/first-part2', 'part2.txt');
+  let live = git('rev-parse', 'HEAD');
+  git('merge', '-q', '--no-edit', 'ticket/first-part2'); // shipped: on main, not yet live
   const id = minion();
   store.setTicketDir(id, root, 'ticket/first');
   store.updateTicket(id, { state: 'pending-deploy' });
   let handoff: { branch?: string; head?: string } | null = { branch: 'ticket/first-part2', head };
-  const dismissable = async () => {
-    const w = waiters(git('rev-parse', 'HEAD'));
+  const dismissable = async (inLine = false) => {
+    const w = waiters(live);
+    w.shipping = () => inLine;
     w.lastShip = async (t) => (t === id ? handoff : null);
     return (await w.pendingLive()).includes(id);
   };
@@ -585,7 +588,7 @@ test('a second piece shipped from another branch holds pending-deploy until a li
   handoff = { head };
   assert.equal(await dismissable(), true, 'a hand-off from before #3096 records no branch');
   handoff = { branch: 'ticket/first-part2', head };
-  git('cherry-pick', head);
+  live = git('rev-parse', 'HEAD');
   assert.equal(await dismissable(), true, 'the second piece is live');
   git('branch', '-q', '-D', 'ticket/first-part2');
   assert.equal(await dismissable(), true, 'its branch deleted since: asked by the commit handed off');
@@ -593,6 +596,12 @@ test('a second piece shipped from another branch holds pending-deploy until a li
   commit('later.txt');
   git('checkout', '-q', 'main');
   assert.equal(await dismissable(), false, 'an old hand-off does not answer for newer commits on the own branch');
+  git('merge', '-q', '--no-edit', 'ticket/first');
+  live = git('rev-parse', 'HEAD');
+  const dropped = branchWithCommit('ticket/first-part3', 'part3.txt');
+  handoff = { branch: 'ticket/first-part3', head: dropped };
+  assert.equal(await dismissable(), true, 'a ship that failed and was dropped never shipped');
+  assert.equal(await dismissable(true), false, 'one still in line is waited for');
 });
 
 test('the last hand-off is read while it waits and after it is reported (#3100)', async () => {

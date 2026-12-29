@@ -1,6 +1,7 @@
 // The MCP tools that put a card in front of a person (questions, plans, proposals, approvals, memory): definitions and handlers. mcp.ts keeps the tool lists and their order.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from './appname.ts';
+import { ROLE_NAMES, ROLES } from './machine-roles.ts';
 import { thrown } from './thrown.ts';
 import { C, WHEN_CI_PASSES, call, NOT_HERE } from './mcp-call.ts';
 
@@ -154,12 +155,14 @@ export const PROPOSE_PLAN = {
 export const PROPOSE_MACHINE_LEND = {
   name: 'propose_machine_lend',
   description:
-    "Ask for a connected machine's lending to change, as a card in this chat: put this scheme on its list or take it off (here), tick or untick its workspaces (folders) and its MCP server, and set its switches (workspace tools, always on, GPU jobs). Use it instead of describing the Machines page to a person; when you mention the page, link it with the machine's page link list_machines and this tool's reply give. Only who can save that machine on the page approves (an admin, or its owner for someone's own); approving saves it exactly as the page does (its agent is told, and sessions on what is no longer lent end), rejecting changes nothing, and either comes as a message. A scheme's minions use a workspace only if it is ticked AND the scheme is on the machine's list, so ask for both in one card. Ticks are the machine's, shared by every scheme it is lent to. Names come from list_machines; a newer proposal for the same machine replaces an open one. Minion turns get the change from their next start. Link every mention of the card, as with propose_plan.",
+    "Ask for a connected machine's lending to change, as a card in this chat: put this scheme on its list or take it off (here), tick or untick its workspaces (folders) and its MCP server, lend this scheme one job it does or take it back (lend_jobs, take_jobs), and set its switches (workspace tools, always on, GPU jobs). Use it instead of describing the Machines page to a person; when you mention the page, link it with the machine's page link list_machines and this tool's reply give. Only who can save that machine on the page approves (an admin, or its owner for someone's own); approving saves it exactly as the page does (its agent is told, and sessions on what is no longer lent end), rejecting changes nothing, and either comes as a message. A scheme's minions use a workspace only if it is ticked AND the scheme is on the machine's list, so ask for both in one card. When a job is switched off, not set up or refused there, the card says what else is needed. Ticks are the machine's, shared by every scheme it is lent to. Names come from list_machines; a newer proposal for the same machine replaces an open one. Minion turns get the change from their next start. Link every mention of the card, as with propose_plan.",
   inputSchema: {
     type: 'object',
     properties: {
       machine: { type: 'string', description: 'The machine, as list_machines names it, e.g. citadel-test-vm' },
-      here: { type: 'boolean', description: "true: put this scheme on the machine's list; false: take it off. Leave out to keep it as it is" },
+      here: { type: 'boolean', description: "true: put this scheme on the machine's list, for every job switched on there (for one job, lend_jobs instead); false: take it off. Leave out to keep it as it is" },
+      lend_jobs: { type: 'array', items: { type: 'string', enum: [...ROLES] }, description: `Jobs to lend to this scheme, as the Machines page's scheme chips do: ${ROLES.map((r) => `${r} (${ROLE_NAMES[r]})`).join(', ')}. A CI runner host takes ci only. For GPU jobs switched off, add gpu: true` },
+      take_jobs: { type: 'array', items: { type: 'string', enum: [...ROLES] }, description: 'Jobs to take back from this scheme' },
       tick: { type: 'array', items: { type: 'string' }, maxItems: 50, description: 'Workspaces (folders) to tick, by the names list_machines shows' },
       untick: { type: 'array', items: { type: 'string' }, maxItems: 50, description: 'Workspaces to untick: every scheme it is lent to loses them' },
       server: { type: ['string', 'null'], description: 'The MCP server to lend (it lends one at a time), or null to untick it. Leave out to keep it' },

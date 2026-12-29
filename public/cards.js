@@ -9,7 +9,7 @@
  * @typedef {{ state: string, by?: string, reason?: string, always?: string, via?: { scheme: number, message?: number, ticket?: number | null, to?: number | null, text?: string } }} ApprovalResult
  * @typedef {{ id: string, kind?: string, job?: number, kitSync?: string, notice?: string, memory?: unknown }} DismissCard
  * @typedef {{ name: string, owner?: string | null }} Owned
- * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], why?: string, page: string }, folderAdd?: Owned & { repo: string }, diff?: { op: string, text?: string }[], by?: string, at?: number, into?: number }} PlanCard
+ * @typedef {{ id: string, status: string, to?: string, plan?: string, summary?: string, machine?: Owned, releaseKey?: { title: string }, hostTool?: { source?: string, package?: string }, memory?: { project: number }, instructions?: { scope?: string }, machineLend?: Owned & { after?: { server: string | null, workspaces: string[] }, lines: string[], needs?: string[], why?: string, page: string }, folderAdd?: Owned & { repo: string }, diff?: { op: string, text?: string }[], by?: string, at?: number, into?: number }} PlanCard
  * @typedef {{ by?: string, dismissed?: boolean, saved?: boolean, sent?: boolean, into?: number }} Settled
  * @typedef {{ label: string, description?: string, recommended?: boolean, why_not?: string, image?: string }} Opt
  * @typedef {{ what: string, cost?: string, when: string, tier?: string, scheme?: string }} RosterRow
@@ -317,10 +317,11 @@ const replacedBy = (into) => threadRefs(`Replaced by #${into}`);
 /** @param {PlanCard} card */
 function lendBody(card) {
   const ml = /** @type {NonNullable<PlanCard['machineLend']>} */ (card.machineLend);
-  const after = ml.after ?? { server: null, workspaces: [] };
+  const after = ml.after; // left out on a card for jobs alone (#3107), which changes no folder
   return [
     h('pre', { class: 'instructions-diff' }, ...ml.lines.map((/** @type {string} */ l) => h('div', { class: l.startsWith('+') ? 'add' : 'del' }, l))),
-    h('div', { class: 'small' }, h('span', { class: 'muted' }, 'After this it lends: '), [after.server ? `the ${after.server} MCP server` : '', after.workspaces.length ? `workspaces ${after.workspaces.join(', ')}` : 'no workspaces'].filter(Boolean).join('; ')),
+    ml.needs?.length ? h('div', { class: 'cui-notice', 'data-tone': 'warn' }, ...ml.needs.map((n) => h('p', {}, h('b', {}, 'Still needed: '), n))) : '',
+    after ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'After this it lends: '), [after.server ? `the ${after.server} MCP server` : '', after.workspaces.length ? `workspaces ${after.workspaces.join(', ')}` : 'no workspaces'].filter(Boolean).join('; ')) : '',
     ml.why ? h('div', { class: 'small' }, ml.why) : '',
     h('div', { class: 'small' }, h('a', { href: ml.page }, `${ml.name} on the Machines page`)),
   ];

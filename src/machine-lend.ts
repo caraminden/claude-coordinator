@@ -3,6 +3,9 @@
 // and Approve saves it through the Machines page's own PATCH (patchMachine), so the agent is told and sessions on what is
 // no longer lent end exactly as a page save does. The card keeps the change, not a copy of the old ticks: Approve applies
 // it to the machine as it is then, so a tick made on the page in between isn't undone.
+// A job (a role: GPU jobs, CI runners...) goes to the scheme or comes off it the same way (#3107; Cara, 2026-12-29: "a button
+// to just do it"), through the PATCH its scheme chips use (patchRoles).
+import { isRole, type Role, ROLE_NAMES, ROLES, type RoleRow } from './machine-roles.ts';
 import { SERVER_NAME, WORKSPACE_NAME, type Lend } from './machines.ts';
 
 /** What a proposal changes. Each field left out stays as it is. */
@@ -19,15 +22,23 @@ export type LendChange = {
   always_on?: boolean;
   /** The GPU jobs switch (#1175): false refuses GPU tasks and stops one running. */
   gpu?: boolean;
+  /** Jobs to lend to the proposing scheme, and to take back from it. */
+  lend_jobs?: Role[];
+  take_jobs?: Role[];
 };
 
 /** The machine's state a change applies to: what the Machines page shows. */
-export type MachineNow = { projects: number[]; lend: Lend | null; workspace_tools: boolean; always_on: boolean; managed?: boolean | null };
+export type MachineNow = { projects: number[]; lend: Lend | null; workspace_tools: boolean; always_on: boolean; managed?: boolean | null; roles?: Pick<RoleRow, 'role' | 'projects' | 'caps'>[]; owner?: string | null };
 
 const names = (v: unknown, what: string): string[] | undefined => {
   if (v === undefined) return undefined;
   if (!Array.isArray(v) || v.length > 50 || !v.every((w) => typeof w === 'string' && WORKSPACE_NAME.test(w))) throw new Error(`${what} must be a list of workspace names, as list_machines shows them`);
   return [...new Set(v as string[])];
+};
+const jobs = (v: unknown, what: string): Role[] | undefined => {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.every(isRole)) throw new Error(`${what} must be a list of jobs: ${ROLES.join(', ')}`);
+  return [...new Set(v)];
 };
 const bool = (v: unknown, what: string): boolean | undefined => {
   if (v === undefined) return undefined;
@@ -45,6 +56,12 @@ export function parseLendChange(body: Record<string, unknown>): LendChange {
   if (tick?.length) change.tick = tick;
   if (untick?.length) change.untick = untick;
   if (tick && untick && tick.some((w) => untick.includes(w))) throw new Error('A workspace is in both tick and untick');
+  const lend = jobs(body.lend_jobs, 'lend_jobs');
+  const take = jobs(body.take_jobs, 'take_jobs');
+  if (lend?.length) change.lend_jobs = lend;
+  if (take?.length) change.take_jobs = take;
+  if (lend && take && lend.some((r) => take.includes(r))) throw new Error('A job is in both lend_jobs and take_jobs');
+  if (here !== undefined && (lend?.length || take?.length)) throw new Error('here covers every job switched on there; give either here or the jobs, not both');
   if (body.server !== undefined) {
     if (body.server !== null && !(typeof body.server === 'string' && SERVER_NAME.test(body.server))) throw new Error("server must be an MCP server's name, as list_machines shows it, or null to untick it");
     change.server = body.server;
@@ -80,6 +97,26 @@ export function lendPatch(change: LendChange, now: MachineNow, schemeId: number)
   return patch;
 }
 
+/** The roles PATCHes that lend or take back jobs, on their lists as they are now: only those that would differ. */
+export function jobPatches(change: LendChange, roles: Pick<RoleRow, 'role' | 'projects'>[], schemeId: number): { role: Role; projects: number[] }[] {
+  return roles.flatMap(({ role, projects }) => {
+    const has = projects.includes(schemeId);
+    if (change.lend_jobs?.includes(role) && !has) return [{ role, projects: [...projects, schemeId] }];
+    if (change.take_jobs?.includes(role) && has) return [{ role, projects: projects.filter((id) => id !== schemeId) }];
+    return [];
+  });
+}
+
+/** What lending a job lets a scheme do, in words. */
+const JOB_USE: Record<Role, (scheme: string, machine: string) => string> = {
+  tools: (s, m) => `${s}'s minions can use the folders and tools ${m} lends`,
+  screen: (s, m) => `${s}'s minions can run apps on ${m}'s Windows screen`,
+  ci: (s, m) => `${s}'s CI jobs can run on ${m}`,
+  turns: (s, m) => `minion turns in ${s} can run on ${m}`,
+  gpu: (s, m) => `${s}'s minions can run GPU jobs on ${m}`,
+  builds: (s, m) => `${s}'s builds can run on ${m}`,
+};
+
 /** The change in words, one line each, for the card and its notification: what differs from now, and what it lends after. */
 export function lendLines(change: LendChange, now: MachineNow, scheme: { id: number; name: string }, machine: string): string[] {
   const patch = lendPatch(change, now, scheme.id);
@@ -87,6 +124,11 @@ export function lendLines(change: LendChange, now: MachineNow, scheme: { id: num
   const was = now.lend ?? { server: null, workspaces: [] };
   const lines: string[] = [];
   if (patch.projects) lines.push(change.here ? `+ Lend ${machine} to ${scheme.name}` : `− Take ${machine} from ${scheme.name}: its minions lose it now, mid-turn too`);
+  for (const { role } of jobPatches(change, now.roles ?? [], scheme.id)) {
+    // Not lent to everyone, a job a turn asks for goes only to its owner's turns (access.ts lendsRole).
+    const only = role !== 'ci' && role !== 'builds' && !now.roles?.find((r) => r.role === role)?.caps.everyone && now.owner ? `, in turns ${now.owner} asks for` : '';
+    lines.push(change.lend_jobs?.includes(role) ? `+ Lend ${ROLE_NAMES[role]} on ${machine} to ${scheme.name}: ${JOB_USE[role](scheme.name, machine)}${only}` : `− Take ${ROLE_NAMES[role]} on ${machine} from ${scheme.name}: nothing new of its starts there`);
+  }
   if (patch.lend) {
     for (const w of lend.workspaces.filter((w) => !was.workspaces.includes(w))) lines.push(`+ Tick the ${w} workspace`);
     for (const w of was.workspaces.filter((w) => !lend.workspaces.includes(w))) lines.push(`− Untick the ${w} workspace: every scheme it is lent to loses it`);
@@ -102,4 +144,22 @@ export function lendLines(change: LendChange, now: MachineNow, scheme: { id: num
 export function lendAfter(change: LendChange, now: MachineNow, schemeId: number): Lend {
   const patch = lendPatch(change, now, schemeId);
   return patch.lend ?? now.lend ?? { server: null, workspaces: [] };
+}
+
+/** What Citadel knows of one job on a machine, for jobNeed. */
+export type JobFacts = { role: Role; on: boolean; paused: boolean; ready: boolean; failed: boolean; failure?: string; ownerIn: boolean; owner: string | null; lendsNothing: boolean };
+
+/**
+ * What still keeps a lent job from starting there, and what a person does about it, or null when nothing does: said on the
+ * card, so its Approve is never a yes that changes nothing unseen.
+ */
+export function jobNeed(f: JobFacts, machine: string, scheme: string): string | null {
+  const job = ROLE_NAMES[f.role];
+  const who = f.owner ?? 'its owner';
+  if (!f.ownerIn) return `${who} isn't in ${scheme}, and a computer only works for schemes its owner is in. Add ${who} to ${scheme} first.`;
+  if (!f.on) return `${job} is ${f.paused ? 'paused' : 'switched off'} on ${machine}, so nothing starts there yet. ${f.role === 'turns' ? `Only ${who}` : `${who} or an admin`} also has to ${f.paused ? 'resume it' : 'switch it on'}.`;
+  if (f.failed) return `${job} failed its last set up or test on ${machine}${f.failure ? ` (${f.failure})` : ''}, so nothing starts there yet. It also has to be set up again and pass.`;
+  if (f.lendsNothing) return `${machine} has no folder or server ticked, so there is nothing to use there yet. One also has to be ticked.`;
+  if (!f.ready) return `${job} isn't set up on ${machine}, so nothing starts there yet. It also has to be set up.`;
+  return null;
 }

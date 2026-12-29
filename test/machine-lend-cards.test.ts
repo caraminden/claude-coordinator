@@ -277,8 +277,11 @@ test("Approve lends one job as its scheme chip does, and leaves the machine's ot
 });
 
 test("a job that is off is switched on by the same Approve, on its own list and no other job's; one the computer can't do gets no card", async () => {
-  await setRole({ role: 'gpu', on: false });
-  await assert.rejects(propose({ machine: 'box', lend_jobs: ['gpu'] }), /409 GPU jobs can't go on for box: No GPU found/);
+  // A seeded report: box's is read from the real computer the test runs on, which may have a GPU.
+  const mac = (await call('Cara', '/api/machines', { method: 'POST', body: { name: 'mac-box' } })).machine as { id: number };
+  await call('Cara', `/api/machines/${mac.id}/roles`, { method: 'PATCH', body: { role: 'gpu', on: false } });
+  new Store(join(srv.data, 'coordinator.db')).updateMachine(mac.id, { report: JSON.stringify({ host: 'mac', os: 'macos', os_name: 'macOS 14.5', threads: 8, memory_gb: 16, agent: 5 }) });
+  await assert.rejects(propose({ machine: 'mac-box', lend_jobs: ['gpu'] }), /409 GPU jobs can't go on for mac-box: GPU jobs need Linux/);
   const theirs = async () => (await call('Cara', '/api/machines')).find((m: { name: string }) => m.name === 'josh-box');
   const gpu = async () => (await theirs()).roles.find((r: { role: string }) => r.role === 'gpu') as { on: boolean; projects: number[] };
   const { id } = await theirs();

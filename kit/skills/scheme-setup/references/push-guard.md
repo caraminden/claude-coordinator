@@ -32,7 +32,8 @@ pushes main; read its header. Ships wait for its lock in a line, oldest first, w
 limit while the line moves: a minion runs it in the background with a long timeout, since a run
 that is stopped loses its place. Before the check it deals with a number main already has, as the
 Numbered things line names them. A numbered file the branch adds (a migration) gets the next free
-number, with its name in the files the branch changes. A version or ledger id is refused, and so is
+number, with its name in the files the branch changes; the ship names each added line that still says
+the old number on its own, for you to read. A version or ledger id is refused, and so is
 a file it can't rename safely, such as one whose own text writes its number out: the refusal names
 the number to take. A dev or preview database that already ran the file under its old number has
 main's file missing and runs yours twice: rebuild it from a fresh copy. A live database runs only

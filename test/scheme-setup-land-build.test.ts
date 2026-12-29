@@ -689,6 +689,24 @@ test("numbered things: a feeder's clash with the build is renumbered as it merge
   assert.deepEqual(sql('main'), ['db/0001-base.sql', 'db/0002-main.sql', 'db/0003-main.sql', 'db/0004-one.sql', 'db/0005-two.sql']);
 });
 
+test("numbered things: after a hand merge of the build, the renumbering's title still starts with the branch's #N", () => {
+  const b = buildSetup();
+  b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** files db/NNNN-*.sql\n');
+  git(b.main, 'branch', '-f', 'build/1', 'main');
+  for (const wt of b.wts.slice(0, 2)) {
+    git(wt, 'reset', '-q', '--hard', 'main');
+    b.commit(wt, `f${b.wts.indexOf(wt) + 1}.txt`, 'x\n');
+    b.commit(wt, `db/0001-${b.wts.indexOf(wt) + 1}.sql`, 'x\n');
+    git(wt, 'reset', '-q', '--soft', 'main');
+    git(wt, 'commit', '-qm', `#${b.wts.indexOf(wt) + 1}: a table`);
+  }
+  assert.equal(b.run(1, '--into', 'build/1', 'f1.txt').status, 0);
+  git(b.wts[1], 'merge', '-q', '--no-edit', 'build/1');
+  const res = b.run(2, '--into', 'build/1', 'f2.txt');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(git(b.main, 'log', '-1', '--format=%s', 'build/1'), '#2: db/0001-2.sql → 0002-2.sql: build/1 took 0001');
+});
+
 test("numbered things: a feeder's file that is already on main is never renamed: its clash with the build is refused", () => {
   const b = buildSetup();
   b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** files db/NNNN-*.sql\n');

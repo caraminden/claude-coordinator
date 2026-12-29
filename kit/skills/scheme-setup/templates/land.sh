@@ -1079,7 +1079,9 @@ numbered_clashes() {
     my $plan = sub {
       my $re = shift;
       my $n = sub { ($_[0] =~ $re)[0] };
-      my @mine = sort { $n->($a) <=> $n->($b) || $a cmp $b } grep { $added{$_} && !$shipped{$_} && $_ =~ $re } keys %head;
+      # A file in place of one <main> has under that number (a rename of it) is that one, not a new file.
+      my %gone = map { $n->($_) + 0 => 1 } grep { $_ =~ $re } split /\0/, git_or_die("diff", "-z", "--name-only", "--no-renames", "--diff-filter=D", $main, "HEAD");
+      my @mine = sort { $n->($a) <=> $n->($b) || $a cmp $b } grep { $added{$_} && !$shipped{$_} && $_ =~ $re && !$gone{$n->($_) + 0} } keys %head;
       my (%mine, %count, %kept);
       $mine{$_} = 1, $count{$n->($_) + 0}++ for @mine;
       $kept{$n->($_) + 0} = $n->($_) for grep { !$mine{$_} && $_ =~ $re } keys %head;
@@ -1103,15 +1105,12 @@ numbered_clashes() {
         push @todo, [$f, substr($f, 0, $at) . $num . substr($f, $end), $stem, "$head$num$rest", defined $kept{$old + 0} ? "$called took $kept{$old + 0}" : "kept in order"];
       }
       # A file whose own text says one of the numbers (a row or a version it writes) would go out wrong with every check
-      # green: as its name writes it, unless it ends a date, or any way after "version" or "migration".
+      # green: as its name writes it, unless it ends a date, or any way after "version" or "migration" in one statement.
       my ($names, $nums, $padded) = (join("|", map quotemeta $_->[2], @todo), join("|", keys %count), join("|", "0{9}", grep /^0/, map $n->($_), @mine));
       for my $f (@mine) {
-        my $i = 0;
-        for (split /\n/, git_or_die("show", "HEAD:$f")) {
-          $i++;
-          s/(?<![\w-])(?:$names)(?![\w-])//g;
-          return $no->("$f writes out a number that would move (line $i)") if /(?<![\w.])(?<!\d-)(?:$padded)(?!\w)|(?:version|migration)[^\d\n]{0,20}0*(?:$nums)(?!\.?\d)/i;
-        }
+        my $text = git_or_die("show", "HEAD:$f") =~ s/(?<![\w-])(?:$names)(?![\w-])//gr;
+        $text =~ /(?<![\w.])(?<!\d-)(?:$padded)(?!\w)|(?:version|migration)[^\d;]{0,200}?(?<![\w.])0*(?:$nums)(?!\.?\d|\w)/i or next;
+        return $no->("$f writes out a number that would move (line " . (1 + (substr($text, 0, $+[0]) =~ tr/\n//)) . ")");
       }
       push @moves, grep { $_->[0] ne $_->[1] } @todo;
     };
@@ -1168,6 +1167,19 @@ numbered_clashes() {
       git_or_die("mv", "--", $_->[0], "$_->[0].land-renumber") for @moves;
       git_or_die("mv", "--", "$_->[0].land-renumber", $_->[1]) for @moves;
       print "$_->[0] → ", $_->[1] =~ s{.*/}{}r, ": $_->[4]\n" for @moves;
+      # A bare number is never rewritten: the lines this branch adds that still say an old one are named instead.
+      my $old = join "|", map { $_->[2] =~ /(\d+)/ ? $1 : () } @moves;
+      my ($in, $at, @says) = ("", 0);
+      for (split /\n/, git_or_die("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", $main, "HEAD")) {
+        if (/^\+\+\+ (?:b\/)?(.*?)\t?$/) { $in = $1 }
+        elsif (/^@@ \S+ \+(\d+)/) { $at = $1 }
+        elsif (s/^\+//) {
+          s/(?<![\w-])(?:$names)(?![\w-])//g;
+          push @says, "$in:$at" if /(?<![\w.])(?<!\d-)(?:$old)(?!\w)|migration\W{0,3}0*(?:@{[$old =~ s{(^|\|)0+(?=\d)}{$1}gr]})(?!\.?\d|\w)/i;
+          $at++;
+        }
+      }
+      print "left as written, so check them: ", join(", ", @says[0 .. ($#says < 9 ? $#says : 9)]), (@says > 10 ? " and " . (@says - 10) . " more" : ""), " still say the old number\n" if @says;
     }
     print "$_\n" for @clashes;
     exit(@clashes ? 1 : 0);
@@ -1177,7 +1189,7 @@ numbered_clashes() {
 # renumber <onto>: on the branch just rebased onto <onto> (or with it merged in), before any check: when <onto> has the
 # number of a file this branch adds (a files entry above), every file the branch adds there takes the next free ones, in
 # order, in a commit of its own (#3079; Cara, 2026-12-29: "Have shipping renumber it"). Their names change with them in
-# the files the branch changes; a bare number never does. A file on $BRANCH is never renamed. What it can't do safely it
+# the files the branch changes; a bare number never does (the lines saying one are named). A file on $BRANCH is never renamed. What it can't do safely it
 # says, with the number to take, and leaves to numbered_clashes to refuse. The commit stays on the branch when a check
 # then fails: the new number may be why. A dev or preview database that ran the file under its old number has to be
 # rebuilt; a live one runs only what is on $BRANCH, whose numbers never change.
@@ -1188,7 +1200,9 @@ renumber() {
   [ "$rc" != 2 ] || return 0 # the line doesn't parse: numbered_clashes says so
   [ -z "$out" ] || sed 's/^/land: /' <<<"$out" >&2
   if [ "$rc" = 0 ] && [ -n "$out" ]; then
-    n=$(git log -1 --format=%s | sed -nE 's/^(WIP )?#([0-9]+).*/\2/p') # titles wants "#N:" on all of a branch's commits or none
+    # titles wants "#N:" on all of a branch's commits or none, so as its last one that is no merge does.
+    n=$(git log -1 --first-parent --no-merges --format=%s | sed -nE 's/^(WIP )?#([0-9]+).*/\2/p')
+    [ -z "$n" ] || [[ ! $branch =~ ^ticket/([0-9]+) ]] || n=${BASH_REMATCH[1]}
     git commit -q -m "${n:+#$n: }$(head -n 1 <<<"$out")" -m "Numbered at ship time by tools/land.sh (#3079):" -m "$out" 9>&- 6>&- || rc=$?
     [ ! -e "$gitdir/land-branch" ] || note_branch "$(git rev-parse HEAD)"
   fi

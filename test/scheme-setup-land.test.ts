@@ -349,6 +349,8 @@ test('numbered things: a clash it cannot rewrite safely is refused, naming the n
   for (const [files, why] of [
     [{ 'db/migrations/0002-mine.sql': "INSERT INTO source VALUES ('migration:0002');\n" }, /0002-mine\.sql writes out a number that would move \(line 1\)/],
     [{ 'db/migrations/0002-mine.sql': 'mine;\nPRAGMA user_version = 2;\n' }, /0002-mine\.sql writes out a number that would move \(line 2\)/],
+    [{ 'db/migrations/0002-mine.sql': 'mine;\nINSERT INTO schema_version (version, name)\nVALUES (2);\n' }, /0002-mine\.sql writes out a number that would move \(line 3\)/],
+    [{ 'db/migrations/0002-mine.sql': "INSERT INTO migrations (id, name, applied_by) VALUES (2, 'mine');\n" }, /0002-mine\.sql writes out a number that would move \(line 1\)/],
     [{ 'db/migrations/0002-mine.sql': 'mine\n', 'db/undo/0002-mine.down.sql': 'undo\n' }, /db\/undo\/0002-mine\.down\.sql goes by the same name/],
     [{ 'db/migrations/0002-mine.sql': 'mine\n', 'db/migrations/0002-other.sql': 'other\n' }, /this branch gives number 2 to more than one file/],
   ] as [Record<string, string>, RegExp][]) {
@@ -361,6 +363,33 @@ test('numbered things: a clash it cannot rewrite safely is refused, naming the n
     assert.match(res.stderr, why);
     assert.match(res.stderr, /not renumbered: .*Take 0003/);
   }
+});
+
+test("numbered things: a file of main's that the branch renames keeps its number while the new one beside it moves", () => {
+  const r = numbered();
+  git(r.wt, 'mv', 'db/migrations/0001-base.sql', 'db/migrations/0001-start.sql');
+  git(r.wt, 'commit', '-qm', 'a better name');
+  r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(
+    shipped(r),
+    ['0001-start', '0002-theirs', '0003-mine'].map((f) => `db/migrations/${f}.sql`),
+  );
+});
+
+test('numbered things: added lines that say the old number on its own are left as written and named', () => {
+  const r = numbered();
+  r.commit(r.main, 'notes.md', 'Migration 0002 is next.\n');
+  git(r.wt, 'rebase', '-q', 'main');
+  r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
+  r.commit(r.wt, 'notes.md', 'Migration 0002 is next.\n0002-mine.sql and 2 rows\nsee migration 2\nand 0002\n');
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(show(r, 'notes.md'), 'Migration 0002 is next.\n0003-mine.sql and 2 rows\nsee migration 2\nand 0002');
+  assert.match(res.stderr, /^land: left as written, so check them: notes\.md:3, notes\.md:4 still say the old number$/m);
 });
 
 test('numbered things: a number in a folder name is refused, not half renamed', () => {

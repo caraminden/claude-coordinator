@@ -319,11 +319,11 @@ test("deleting stored session files waits for state.db off every other write's w
   assert.equal(store.getClaudeState('a'), undefined);
   store.setSetting('k', 'after the deletes');
   await until('a write sent after them lands', () => !w.queued());
-  put.run('b', t.project_id, t.id, 2, new Uint8Array(1)); // a save under way when it was asked for
+  put.run('b', t.project_id, t.id, 2, new Uint8Array(1)); // a save lands between the ask and the delete
   assert.deepEqual(left(), ['a', 'b', 'kept'], 'the deletes still wait for the lock');
   other.exec('COMMIT');
   await until('the deletes land', () => !store.stateDrops.size);
-  assert.deepEqual(left(), ['kept'], 'a save under way when a person deletes the file does not bring it back');
+  assert.deepEqual(left(), ['kept'], 'a save that lands between the ask and the delete does not bring it back');
   // A delete that fails stays asked for: reads still leave the file out, and the next one takes both.
   store.db.exec("CREATE TRIGGER state.refuse BEFORE DELETE ON claude_state BEGIN SELECT RAISE(ABORT, 'refused'); END");
   dropStored(store, 'kept');

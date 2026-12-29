@@ -73,8 +73,8 @@ Decision: Cara, 2026-11-20, on #1310's card, picked "One queue per minion; One t
 - A taken batch stays in the record until its turn is saved as done. A start that runs no turn (no folder, a launch
   that can't be built) gives the batch back as held mail, so the freed lane doesn't loop on it. An owed resume is paid
   once its turn is saved as running (`launchTurn`), not when the batch is taken.
-- A message refused to a turn (the person's login can't run it) is dropped, as before; held mail stays. Kept as held
-  mail, a disabled person's message would pick them to pay for every later batch and refuse it too (review finding).
+- A message refused to a turn (the person's login can't run it) waits in `refused` for the next turn, and wakes none (#3092; dropped until then).
+  Not as held mail: a disabled person's message would pick them to pay for every later batch and refuse it too (review finding).
 - A turn's end writes its owed save (`saving:`) before it deletes its record (`turn:`), so a crash between finds one of
   them: recover redoes the save, which takes the answered batch out, and never gives it back to run again. A stopped
   turn's batch is never given back either, even when the stop came before its process ran.

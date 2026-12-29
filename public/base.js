@@ -231,7 +231,7 @@ const send = async (path, { ms, ...opts }) => {
         if (!signal.aborted) continue;
       }
       timed(res);
-      if (read && res.headers.get('x-citadel-behind')) behind.answers++, behind.tell();
+      if (read && res.headers?.get('x-citadel-behind')) behind.answers++, behind.tell();
       return { res, body };
     }
   } catch (err) {

@@ -69,7 +69,7 @@ try {
       JSON.parse = (...a) => mark(parse(...a));
       // The sign-in itself is #3025's: its request only has to go out, and is answered here as under way.
       const send = window.fetch;
-      window.fetch = (u, o) => (o?.method === 'POST' && /claude-signin$/.test(String(u)) ? ((window.rigPosts = 1), Promise.resolve(new Response(JSON.stringify({ machine: { worker: { signin: { id: 's1', n: 1, step: 'starting', why: null } } } }), { headers: { 'content-type': 'application/json' } }))) ) : send(u, o));
+      window.fetch = (u, o) => (o?.method === 'POST' && /claude-signin$/.test(String(u)) ? ((window.rigPosts = 1), Promise.resolve(new Response(JSON.stringify({ machine: { worker: { signin: { id: 's1', n: 1, step: 'starting', why: null } } } }), { headers: { 'content-type': 'application/json' } }))) : send(u, o));
       const json = Response.prototype.json;
       Response.prototype.json = async function () { return mark(await json.call(this)); };
     })()`,

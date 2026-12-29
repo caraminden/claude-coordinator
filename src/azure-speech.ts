@@ -69,7 +69,7 @@ export async function azureSpeech(args: Record<string, unknown>, ctx: AzureConte
   const format = args.output_format ?? DEFAULT_FORMAT;
   if (typeof format !== 'string' || !/^[a-z0-9-]{1,80}$/.test(format)) throw new HttpError(400, `output_format is one of Azure's output format names, like ${DEFAULT_FORMAT}`);
   const ext = formatExt(format);
-  const out = outPath(args.out, ctx.roots, new Set([ext]), ctx.place);
+  const out = await outPath(args.out, ctx.roots, new Set([ext]), ctx.place);
   if (extname(out).toLowerCase() !== ext) throw new HttpError(400, `out must end in ${ext} for ${format}`);
   const key = deps.secret(AZURE_KEY);
   const region = deps.secret(AZURE_REGION);
@@ -78,7 +78,7 @@ export async function azureSpeech(args: Record<string, unknown>, ctx: AzureConte
   const ssml = buildSsml(input, voice, lang);
   const chars = billedChars(ssml);
   if (chars > MAX_SSML_CHARS) throw new HttpError(400, `input is ${chars.toLocaleString('en-US')} characters of text, over the ${MAX_SSML_CHARS.toLocaleString('en-US')} one call takes: split it and make one clip per part.`);
-  const file = target(out, 1, 0, args.overwrite === true);
+  const file = await target(out, 1, 0, args.overwrite === true);
   const r = await (deps.fetch ?? fetch)(`https://${region.trim()}.tts.speech.microsoft.com/cognitiveservices/v1`, {
     method: 'POST',
     headers: { 'Ocp-Apim-Subscription-Key': key.trim(), 'content-type': 'application/ssml+xml', 'X-Microsoft-OutputFormat': format, 'user-agent': 'citadel' },
@@ -94,6 +94,6 @@ export async function azureSpeech(args: Record<string, unknown>, ctx: AzureConte
   // Book first: Azure has billed it now, so a failed write must not leave it off the scheme's month.
   const cost = azureCost(ssml, chars);
   const booked = deps.book({ service: 'azure-speech', usd: cost, units: chars, note: `generate_speech ${file.split('/').pop()}` });
-  writeOutput(file, bytes, { tool: 'generate_speech', provider: 'azure', ssml, output_format: format, chars, cost_usd: cost, date: new Date().toISOString() });
+  await writeOutput(file, bytes, { tool: 'generate_speech', provider: 'azure', ssml, output_format: format, chars, cost_usd: cost, date: new Date().toISOString() });
   return { paths: [file], cost_usd: cost, month_usd: booked.month_usd, cap_usd: booked.cap_usd, over_cap: booked.over_cap, model: 'azure-speech' };
 }

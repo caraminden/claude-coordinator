@@ -442,6 +442,19 @@ test('copyData finishes while another connection keeps writing the source (#1204
   }
 });
 
+test('a copy that cannot be scrubbed fails the preview and is deleted', async () => {
+  const d = join(root, 'data-unscrubbed');
+  mkdirSync(d);
+  const src = join(d, 'coordinator.db');
+  new DatabaseSync(src).exec('CREATE TABLE t (id INTEGER)'); // nothing the scrub names
+  await assert.rejects(copyData(src, join(d, 'copy.db')), /no such table/);
+  const previews = new Previews({ getSetting: () => null } as never, d);
+  const cwd = stubWorktree('wt-unscrubbed');
+  await assert.rejects(previews.start({ id: 9, kind: 'ticket', cwd, branch: 'ticket/9', status: 'open' } as never), /no such table/);
+  assert.ok(!existsSync(join(d, 'previews', '9')), 'no unscrubbed copy is left');
+  assert.ok(!previews.isRunning(9));
+});
+
 test('two boots at once cannot pass the cap (#1345)', async () => {
   const d3 = join(root, 'data-cap');
   mkdirSync(d3);

@@ -5,10 +5,9 @@
 // Restoring never deletes: the data it replaces is kept as a snapshot of its own. Each app keeps its newest KEEP
 // snapshots within MAX_BYTES; the ones a step just took or restored are never pruned by that step. The apps' nightly
 // backups (#828's $DATA_DIR/backups/<day>/ convention) are unchanged: these are for roll backs, and never leave the box.
-import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { removeTree } from './build-output.ts';
+import { exists, removeTree } from './build-output.ts';
 import { execResult } from './exec.ts';
 import { thrown } from './thrown.ts';
 
@@ -65,10 +64,10 @@ export async function listSnapshots(root: string): Promise<Snapshot[]> {
 }
 
 /** A new snapshot's folder name, never one that's there already. */
-function newId(root: string, commit: string, now: number): string {
+async function newId(root: string, commit: string, now: number): Promise<string> {
   const base = `${new Date(now).toISOString().replace(/[:.]/g, '-')}-${commit.slice(0, 9)}`;
   let id = base;
-  for (let i = 2; existsSync(join(root, id)) || existsSync(join(root, `${id}.part`)); i++) id = `${base}-${i}`;
+  for (let i = 2; (await exists(join(root, id))) || (await exists(join(root, `${id}.part`))); i++) id = `${base}-${i}`;
   return id;
 }
 
@@ -83,11 +82,11 @@ async function copy(from: string, to: string) {
  * Null with a line saying why when there's nothing to copy or it's over the cap. Throws when the copy fails.
  */
 export async function takeSnapshot(data: string, root: string, meta: { commit: string; why: string }, cap = { keep: KEEP, maxBytes: MAX_BYTES }, now = Date.now()): Promise<{ snap: Snapshot | null; said: string[] }> {
-  if (!existsSync(data)) return { snap: null, said: [`No snapshot: ${data} isn't there yet, so there is no data to keep.`] };
+  if (!(await exists(data))) return { snap: null, said: [`No snapshot: ${data} isn't there yet, so there is no data to keep.`] };
   const bytes = await sizeOf(data);
   if (bytes > cap.maxBytes) return { snap: null, said: [`No snapshot: its data is ${human(bytes)}, over the ${human(cap.maxBytes)} cap, so a roll back can't bring this data back.`] };
   await mkdir(root, { recursive: true, mode: 0o700 });
-  const id = newId(root, meta.commit, now);
+  const id = await newId(root, meta.commit, now);
   const part = join(root, `${id}.part`);
   await mkdir(part, { mode: 0o700 });
   try {
@@ -120,9 +119,9 @@ export async function restoreSnapshot(data: string, root: string, snap: Snapshot
     await removeTree(incoming).catch(() => {});
     throw err;
   }
-  if (existsSync(data)) {
+  if (await exists(data)) {
     await mkdir(root, { recursive: true, mode: 0o700 });
-    const id = newId(root, current.commit, now);
+    const id = await newId(root, current.commit, now);
     const part = join(root, `${id}.part`);
     await mkdir(part, { mode: 0o700 });
     const bytes = await sizeOf(data).catch(() => 0);

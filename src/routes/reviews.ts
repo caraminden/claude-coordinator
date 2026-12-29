@@ -3,12 +3,12 @@
 // for the critic loop's learning step (citadel:critique step 9): the switches stay a person's call (Q10, Q12).
 import { HttpError, isInt, json, readJson, type App, type Route } from '../http.ts';
 import { BUILT_INS, calibratedText, isAgentFile, isKit, loadStarters, readAgentFilesLater, nameFor, parseWhen, renderEntry, ReviewError, stageFor, whenText, type AgentFile, type EntryFields, type ReviewEntry, type Lesson, type ReviewSet, type Verdict } from '../review-set.ts';
-import { describeCron, loadTemplates, templateFields, templateVars } from '../schedules.ts';
+import { describeCron, loadTemplatesLater, templateFields, templateVars } from '../schedules.ts';
 import { askerName } from './schedule-api.ts';
 import { describePrompt, readProposals, runDescribe } from '../review-describe.ts';
 import { turnEnv } from '../turn-launch.ts';
 import { API_ACCOUNT } from '../account-pick.ts';
-import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Project, Ticket } from '../db.ts';
 import { glance } from '../review-glance.ts';
@@ -19,15 +19,13 @@ import { thrown } from '../thrown.ts';
 const KIT_AGENTS: Record<string, string> = { 'pre-ship-review': 'reviewer', 'finding-checker': 'finding-checker', 'fresh-eyes': 'fresh-eyes', professor: 'professor' };
 const AGENTS_DIR = join(import.meta.dirname, '..', '..', 'kit', 'agents');
 /** The kit agent's text without its frontmatter, and where it lives; null for a built-in with no agent of its own. */
-function kitAgent(slug: string): { path: string; text: string } | null {
+async function kitAgent(slug: string): Promise<{ path: string; text: string } | null> {
   const name = KIT_AGENTS[slug];
   if (!name) return null;
   try {
     return {
       path: `kit/agents/${name}.md`,
-      text: readFileSync(join(AGENTS_DIR, `${name}.md`), 'utf8')
-        .replace(/^---\n[\s\S]*?\n---\n/, '')
-        .trim(),
+      text: (await readFile(join(AGENTS_DIR, `${name}.md`), 'utf8')).replace(/^---\n[\s\S]*?\n---\n/, '').trim(),
     };
   } catch {
     return null;
@@ -45,7 +43,7 @@ async function ensure(app: App, project: Project): Promise<void> {
  * An agent file's entry (`file`, its path) is the same with the file's description and text, read live; `agent` is null
  * when the file is gone. A scheme's own entry with an agent file of the same slug shows that file's text too (Q4 "One").
  */
-const view = (e: ReviewEntry, more: { record?: Record_; verdicts?: Verdict[]; agents?: AgentFile[]; lessons?: Lesson[] } = {}) => {
+const view = async (e: ReviewEntry, more: { record?: Record_; verdicts?: Verdict[]; agents?: AgentFile[]; lessons?: Lesson[] } = {}) => {
   const kit = isKit(e) ? BUILT_INS.find((b) => b.slug === e.slug) : undefined;
   const file = isAgentFile(e) ? e.source!.slice(6) : null;
   const own = kit ? undefined : (more.agents ?? []).find((a) => (file ? a.path === file : !isKit(e) && a.slug === e.slug));
@@ -56,7 +54,7 @@ const view = (e: ReviewEntry, more: { record?: Record_; verdicts?: Verdict[]; ag
     what: kit?.what ?? (file ? own?.description || null : null),
     when: kit?.when ?? (file ? 'When a skill or a minion calls it, as its description says' : whenText(e.triggers) || 'ask'),
     text: kit || file ? e.body : renderEntry(e, { verdicts: more.verdicts }),
-    agent: kit ? kitAgent(e.slug) : own ? { path: own.path, text: own.text } : null,
+    agent: kit ? await kitAgent(e.slug) : own ? { path: own.path, text: own.text } : null,
     calibrated: e.calibration ? calibratedText(e.calibration) : null,
     // The record (Q4) and people's verdicts (Q13), read-only here: only a minion adds to them.
     runs: more.record?.runs ?? [],
@@ -84,9 +82,9 @@ function lessonsView(app: App, project: Project) {
 const minionName = (caller: Ticket) => (caller.kind === 'coordinator' ? 'Taskmaster' : caller.number != null ? `#${caller.number}` : caller.title);
 
 /** The kit's standard audits (kit/schedules/) as the page shows them: switched by the scheme's schedule row, its one source of truth. */
-function audits(app: App, project: Project) {
+async function audits(app: App, project: Project) {
   const rows = app.store.schedules.list(project.id);
-  return [...loadTemplates().values()].map((t) => {
+  return [...(await loadTemplatesLater()).values()].map((t) => {
     const row = rows.find((s) => s.template === t.slug);
     return { slug: t.slug, name: t.name, applies: t.applies, schedule: row?.id ?? null, on: !!row && !row.paused, when: describeCron(row?.cron ?? t.cron) };
   });
@@ -133,10 +131,7 @@ function fieldsFrom(body: Record<string, unknown>): Partial<EntryFields> {
 }
 
 /** The scheme's own review skills (#1094), read-only on the page: a skill in its repo whose name or description is about reviewing. */
-const reviewSkills = (repoDir: string | null) =>
-  listSkills(KIT_DIR, repoDir)
-    .filter((i) => i.source === 'scheme' && i.kind === 'skill' && /review|critic|critique|audit|rubric/i.test(`${i.name} ${i.what}`))
-    .map((i) => ({ name: i.name, what: i.what }));
+const reviewSkills = async (repoDir: string | null) => (await listSkills(KIT_DIR, repoDir)).filter((i) => i.source === 'scheme' && i.kind === 'skill' && /review|critic|critique|audit|rubric/i.test(`${i.name} ${i.what}`)).map((i) => ({ name: i.name, what: i.what }));
 
 /** One scheme's row on the Every scheme tab (#1094), from what it has without opening its page (a never-opened scheme has no rows). */
 async function schemeRow(app: App, p: Project) {
@@ -193,8 +188,8 @@ export const reviewRoutes: Route[] = [
       const lessons = lessonsView(app, project);
       const entries = app.store.reviews.list(project.id);
       // The headline's numbers (#1094): judged this week, the last run, where this month's changes fall unwatched.
-      const summary = { ...(await glance(app.store.db, project.id, project.repo_dir, entries)), skills: reviewSkills(project.repo_dir) };
-      return json(res, 200, { entries: entries.map((e) => view(e, { record: record.get(e.id), verdicts: verdicts.get(e.id), agents, lessons })), starters: loadStarters(), audits: audits(app, project), label: app.store.reviews.labelGiver(project.id), glance: summary });
+      const summary = { ...(await glance(app.store.db, project.id, project.repo_dir, entries)), skills: await reviewSkills(project.repo_dir) };
+      return json(res, 200, { entries: await Promise.all(entries.map((e) => view(e, { record: record.get(e.id), verdicts: verdicts.get(e.id), agents, lessons }))), starters: await loadStarters(), audits: await audits(app, project), label: app.store.reviews.labelGiver(project.id), glance: summary });
     },
   },
   {
@@ -217,7 +212,7 @@ export const reviewRoutes: Route[] = [
     async handler({ req, res, app, session, caller, project, params }) {
       const { enabled } = (await readJson(req)) ?? {};
       if (typeof enabled !== 'boolean') throw new HttpError(400, 'enabled is true or false');
-      const t = loadTemplates().get(params.template);
+      const t = (await loadTemplatesLater()).get(params.template);
       if (!t) throw new HttpError(404, `The kit has no standard audit named ${params.template}`);
       const row = app.store.schedules.list(project.id).find((s) => s.template === t.slug);
       // Switching a paused one on puts its runs on the switcher's login (#2809).
@@ -228,7 +223,7 @@ export const reviewRoutes: Route[] = [
       return json(
         res,
         200,
-        audits(app, project).find((a) => a.slug === t.slug),
+        (await audits(app, project)).find((a) => a.slug === t.slug),
       );
     },
   },
@@ -242,7 +237,7 @@ export const reviewRoutes: Route[] = [
       await ensure(app, project);
       const body = await readJson(req);
       const f = fieldsFrom(body);
-      const starter = f.extends ? loadStarters().find((s) => s.slug === f.extends) : null;
+      const starter = f.extends ? (await loadStarters()).find((s) => s.slug === f.extends) : null;
       if (f.extends && !starter) throw new HttpError(400, `The kit has no starter named ${f.extends}`);
       // A starter that names its kind (the teacher) sets it unless the request does.
       const starterKind = starter?.text.match(/^kind:\s*(\w+)\s*$/m)?.[1];

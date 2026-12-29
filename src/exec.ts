@@ -1,6 +1,6 @@
 // One copy of the two ways Citadel runs a program: into a log with a time limit, and to a result.
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, openSync } from 'node:fs';
+import { appendFile, open } from 'node:fs/promises';
 import { constants } from 'node:os';
 
 /**
@@ -8,11 +8,11 @@ import { constants } from 'node:os';
  * signal's number when a signal killed it (as a shell says it). A timeout stops its process group (SIGTERM, then SIGKILL after 10 s).
  * A timeout or a kill also ends the log with a line saying so: a killed build's own output just stops (#955).
  */
-export const runLogged = (argv: string[], cwd: string, env: NodeJS.ProcessEnv, log: string, ms: number): Promise<number> =>
-  new Promise<number>((ok) => {
-    const fd = openSync(log, 'a');
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ['ignore', fd, fd] });
-    closeSync(fd);
+export async function runLogged(argv: string[], cwd: string, env: NodeJS.ProcessEnv, log: string, ms: number): Promise<number> {
+  const out = await open(log, 'a');
+  return new Promise<number>((ok) => {
+    const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ['ignore', out.fd, out.fd] });
+    void out.close().catch(() => {}); // the child has its own copy
     let late = false;
     const timer = setTimeout(
       () => {
@@ -32,24 +32,19 @@ export const runLogged = (argv: string[], cwd: string, env: NodeJS.ProcessEnv, l
       clearTimeout(timer);
       ok(127);
     });
-    const note = (line: string) => {
-      try {
-        appendFileSync(log, `\n== ${line}\n`);
-      } catch {}
-    };
+    const note = (line: string) => appendFile(log, `\n== ${line}\n`).catch(() => {});
     child.once('close', (code, signal) => {
       clearTimeout(timer);
       if (late) {
-        note(`stopped: it ran past ${ms / 1000} s`);
-        return ok(124);
+        return void note(`stopped: it ran past ${ms / 1000} s`).then(() => ok(124));
       }
       if (signal) {
-        note(`killed by ${signal}`);
-        return ok(128 + (constants.signals[signal] ?? 0));
+        return void note(`killed by ${signal}`).then(() => ok(128 + (constants.signals[signal] ?? 0)));
       }
       ok(code ?? 1);
     });
   });
+}
 
 /** `err` is stderr as it came; `fail` is the spawn or exit error's message (empty when it ran clean). */
 export interface ExecResult {

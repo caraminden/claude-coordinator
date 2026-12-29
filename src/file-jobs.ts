@@ -1,4 +1,4 @@
-// What the file thread runs (src/file-thread.ts, #2892): folder walks and icon lookups, with synchronous calls. A walk
+// What the file thread runs (src/file-thread.ts, #2892): folder walks, icon lookups and /proc scans, with synchronous calls. A walk
 // gives the thread back every SLICE_MS, so a long one (a cold disk, thousands of files) doesn't hold up an icon.
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -29,7 +29,39 @@ function found(cwd: string, path: string): FoundArtifact | null {
   return st?.isFile() ? { path, size: st.size, mtime: Math.round(st.mtimeMs) } : null;
 }
 
+/** One process as its stat file tells it: parent, start (clock ticks since boot) and CPU ticks. */
+export interface ProcStat {
+  pid: number;
+  ppid: number;
+  start: number;
+  cpu: number;
+  comm: string;
+}
+
+const pidsInProc = () => readdirSync('/proc').filter((n) => /^\d+$/.test(n));
+
 const jobs = {
+  /** Every process's cmdline as /proc has it (NUL-separated); null where /proc can't be listed. */
+  cmdlines(): string[] | null {
+    // One gone meanwhile is left out.
+    return attempt(() => pidsInProc().flatMap((pid) => attempt(() => readFileSync(`/proc/${pid}/cmdline`, 'utf8')) ?? []));
+  },
+
+  /** Every process's parent, start and CPU ticks, from /proc. */
+  procStats(): Map<number, ProcStat> {
+    const out = new Map<number, ProcStat>();
+    for (const d of pidsInProc()) {
+      const s = attempt(() => readFileSync(`/proc/${d}/stat`, 'utf8'));
+      if (s === null) continue; // gone meanwhile
+      const close = s.lastIndexOf(')');
+      const comm = s.slice(s.indexOf('(') + 1, close);
+      const f = s.slice(close + 2).split(' ');
+      // After the name: state(0) ppid(1) ... utime(11) stime(12) ... starttime(19).
+      out.set(+d, { pid: +d, ppid: +f[1], cpu: +f[11] + +f[12], start: +f[19], comm });
+    }
+    return out;
+  },
+
   /** The files `keep` takes in a plain folder, minus hidden and dependency directories, up to `max`. */
   async walk(cwd: string, keep: 'listable' | 'sharedListable', max: number): Promise<FoundArtifact[]> {
     const out: FoundArtifact[] = [];

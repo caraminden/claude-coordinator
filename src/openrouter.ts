@@ -2,8 +2,7 @@
 // generate_audio and generate_speech (#808) tools, plus a text client nothing calls yet. Only the server talks to OpenRouter: the key
 // never reaches a turn. Every call is a row in openrouter_calls, reserved at its worst-case price before
 // the request goes out, so a call that could pass the person's cap is refused before any money moves.
-import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { access, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileType, resolveFile } from './artifacts.ts';
 import type { Credentials } from './credentials.ts';
@@ -410,7 +409,7 @@ export class OpenRouter {
     if (!prompt || prompt.length > 8000) throw new HttpError(400, 'prompt is required, at most 8000 characters');
     if (args.model !== undefined && (typeof args.model !== 'string' || !/^[\w.-]+\/[\w.:-]+$/.test(args.model))) throw new HttpError(400, 'model is an OpenRouter model id, like black-forest-labs/flux-3-image-klein');
     const place = ctx.place ?? MINION_PLACE;
-    const out = outPath(args.out, ctx.roots, name === 'generate_audio' ? AUDIO_EXT : IMAGE_EXT, place);
+    const out = await outPath(args.out, ctx.roots, name === 'generate_audio' ? AUDIO_EXT : IMAGE_EXT, place);
     const date = new Date().toISOString();
     if (name === 'generate_audio') {
       const kind = args.kind === 'music' ? 'music' : args.kind === 'effect' ? 'effect' : null;
@@ -420,12 +419,12 @@ export class OpenRouter {
       if (kind === 'effect' && extname(out).toLowerCase() !== '.mp3') throw new HttpError(400, 'Sound effects come as .mp3');
       const seed = args.seed;
       if (seed !== undefined && !(typeof seed === 'number' && Number.isSafeInteger(seed) && seed >= 0)) throw new HttpError(400, 'seed is a whole number from 0');
-      const file = target(out, 1, 0, args.overwrite === true);
+      const file = await target(out, 1, 0, args.overwrite === true);
       const model = args.model ?? MODELS[kind];
       // Only models that list seed take one (Lyria does; no effect model does today): refused before anything is spent.
       if (seed !== undefined && !(await this.model(model)).supported_parameters?.includes('seed')) throw new HttpError(400, `${model} takes no seed`);
       const { value: bytes, cost } = kind === 'effect' ? await this.effect(userId, key, cap, ctx, model, seconds ? `${prompt}\nLength: about ${seconds} seconds.` : prompt) : await this.music(userId, key, cap, ctx, model, prompt, extname(out).toLowerCase() === '.wav' ? 'wav' : 'mp3', seed);
-      writeOutput(file, bytes, { tool: name, kind, prompt, model, cost_usd: cost, date, ...(seconds ? { seconds } : {}), ...(seed !== undefined ? { seed } : {}), licence: licence(model) });
+      await writeOutput(file, bytes, { tool: name, kind, prompt, model, cost_usd: cost, date, ...(seconds ? { seconds } : {}), ...(seed !== undefined ? { seed } : {}), licence: licence(model) });
       return { paths: [file], cost_usd: cost, left_usd: this.left(userId, cap), model };
     }
     const n = args.n === undefined ? 1 : Number(args.n);
@@ -455,7 +454,8 @@ export class OpenRouter {
     const clear = args.background !== 'transparent' ? null : endpoints.length && endpoints.every((ep) => ep.supported_parameters?.background?.values?.includes('transparent')) ? 'native' : 'matte';
     if (clear === 'native' && format !== 'png' && format !== 'webp') throw new HttpError(400, 'A transparent background needs out to end in .png or .webp');
     if (clear === 'matte' && format !== 'png') throw new HttpError(400, `${model} has no transparent background of its own, so Citadel mattes it from black: out must end in .png (or pick a model with one, like bytedance-seed/seedream-5-0-flash)`);
-    const files = Array.from({ length: n }, (_, i) => target(out, n, i, args.overwrite === true));
+    const files: string[] = [];
+    for (let i = 0; i < n; i++) files.push(await target(out, n, i, args.overwrite === true));
     const sent = clear === 'matte' ? `${prompt}\n\n${BLACK_BACKGROUND}` : prompt;
     const estimate = imageEstimate(endpoints, { resolution: args.resolution as string | undefined, n, refs: refs.length, promptChars: sent.length });
     const id = this.reserve(userId, cap, ctx, 'image', model, estimate);
@@ -486,9 +486,9 @@ export class OpenRouter {
       const got = matted ? '.png' : MEDIA_TYPES[img.media_type ?? ''];
       let file = files[i];
       try {
-        if (got && got !== extname(file).toLowerCase()) file = target(file.slice(0, -extname(file).length) + got, 1, 0, args.overwrite === true);
+        if (got && got !== extname(file).toLowerCase()) file = await target(file.slice(0, -extname(file).length) + got, 1, 0, args.overwrite === true);
       } catch {} // that name is taken: keep the paid-for image under the asked name rather than lose it
-      writeOutput(file, matted ?? raw, {
+      await writeOutput(file, matted ?? raw, {
         tool: name,
         prompt,
         model,
@@ -517,7 +517,7 @@ export class OpenRouter {
     if (voice !== undefined && (typeof voice !== 'string' || !voice || voice.length > 200)) throw new HttpError(400, "voice is the model's voice id, a string");
     if (instructions !== undefined && (typeof instructions !== 'string' || instructions.length > 8000)) throw new HttpError(400, 'instructions is a string, at most 8000 characters');
     if (speed !== undefined && !(typeof speed === 'number' && speed >= 0.25 && speed <= 4)) throw new HttpError(400, 'speed is a number from 0.25 to 4 (1 is normal)');
-    const out = outPath(args.out, ctx.roots, new Set(SPEECH_FORMATS.map((f) => `.${f}`)), ctx.place ?? MINION_PLACE);
+    const out = await outPath(args.out, ctx.roots, new Set(SPEECH_FORMATS.map((f) => `.${f}`)), ctx.place ?? MINION_PLACE);
     const format = args.response_format ?? extname(out).slice(1).toLowerCase();
     if (typeof format !== 'string' || !SPEECH_FORMATS.includes(format)) throw new HttpError(400, 'response_format is mp3, wav or pcm');
     if (extname(out).toLowerCase() !== `.${format}`) throw new HttpError(400, `out must end in .${format} for response_format ${format}`);
@@ -526,7 +526,7 @@ export class OpenRouter {
     const chars = [...input].length;
     const limit = speechLimit(m);
     if (chars > limit) throw new HttpError(400, `input is ${chars.toLocaleString('en-US')} characters, over the ${limit.toLocaleString('en-US')} ${model} takes: split it and make one clip per part.`);
-    const file = target(out, 1, 0, args.overwrite === true);
+    const file = await target(out, 1, 0, args.overwrite === true);
     const estimate = speechEstimate(m, Buffer.byteLength(input) + Buffer.byteLength(instructions ?? ''));
     const id = this.reserve(userId, cap, ctx, 'speech', model, estimate);
     const { value: bytes, cost } = await this.settled(userId, id, estimate!, async () => {
@@ -542,7 +542,7 @@ export class OpenRouter {
       if (!bytes.length) throw new Error('the answer had no audio');
       return { value: bytes, cost: await this.generationCost(key, res.headers.get('x-generation-id')) };
     });
-    writeOutput(file, bytes, {
+    await writeOutput(file, bytes, {
       tool: 'generate_speech',
       input,
       model,
@@ -646,47 +646,46 @@ async function* sse(res: Response): AsyncGenerator<StreamChunk> {
 const licence = (model: string) => `Made with ${model} through OpenRouter; check the provider's terms before shipping it.`;
 
 /** Where an output goes: inside one of `roots` (relative to the first), with an extension from `exts`. */
-export function outPath(out: unknown, roots: string[], exts: Set<string>, place = MINION_PLACE): string {
+export async function outPath(out: unknown, roots: string[], exts: Set<string>, place = MINION_PLACE): Promise<string> {
   if (typeof out !== 'string' || !out.trim() || out.includes('\0')) throw new HttpError(400, 'out is the file to write, like art/hero.png');
   const file = resolve(roots[0], out.trim());
   if (!exts.has(extname(file).toLowerCase())) throw new HttpError(400, `out ends in ${[...exts].join(', ')}`);
   const root = roots.find((r) => file.startsWith(resolve(r) + sep));
   if (!root) throw new HttpError(400, `out must be inside ${place}`);
   // Check the real folder (symlinks followed) is still inside, before making the missing part of it and after.
-  const realRoot = realpathSync(root);
-  const inside = (dir: string) => {
-    const real = realpathSync(dir);
+  const realRoot = await realpath(root);
+  const inside = async (dir: string) => {
+    const real = await realpath(dir);
     if (real !== realRoot && !real.startsWith(realRoot + sep)) throw new HttpError(400, `out must be inside ${place}`);
     return real;
   };
   let have = dirname(file);
-  while (!existsSync(have)) have = dirname(have);
-  inside(have);
-  mkdirSync(dirname(file), { recursive: true });
-  return join(inside(dirname(file)), basename(file));
+  const there = (path: string) =>
+    access(path).then(
+      () => true,
+      () => false,
+    );
+  while (!(await there(have))) have = dirname(have);
+  await inside(have);
+  await mkdir(dirname(file), { recursive: true });
+  return join(await inside(dirname(file)), basename(file));
 }
 
 /** The i-th of n files for `out` (name-1.png, name-2.png when n > 1), refused if it or its .json note is there and overwrite isn't set, or is a link. */
-export function target(out: string, n: number, i: number, overwrite: boolean): string {
+export async function target(out: string, n: number, i: number, overwrite: boolean): Promise<string> {
   const ext = extname(out);
   const file = n > 1 ? `${out.slice(0, -ext.length)}-${i + 1}${ext}` : out;
   for (const f of [file, `${file}.json`]) {
-    const st = (() => {
-      try {
-        return lstatSync(f);
-      } catch {
-        return null;
-      }
-    })();
+    const st = await lstat(f).catch(() => null);
     if (st && (st.isSymbolicLink() || !st.isFile())) throw new HttpError(400, `${f} is there and isn't a plain file`);
     if (st && !overwrite) throw new HttpError(409, `${f} is already there: pick another out, or pass overwrite: true`);
   }
   return file;
 }
 
-export function writeOutput(file: string, bytes: Buffer, note: object) {
-  writeFileSync(file, bytes);
-  writeFileSync(`${file}.json`, `${JSON.stringify(note, null, 2)}\n`);
+export async function writeOutput(file: string, bytes: Buffer, note: object): Promise<void> {
+  await writeFile(file, bytes);
+  await writeFile(`${file}.json`, `${JSON.stringify(note, null, 2)}\n`);
 }
 
 /** An input image as a data URL: a png, jpeg or webp inside the roots. */

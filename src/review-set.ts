@@ -525,15 +525,20 @@ export function calibratedText(c: Calibration): string {
 }
 
 /** The kit's starters, for New and for the page's "on top of the kit starter" link: slug, what it judges, and its text. */
-export function loadStarters(dir = STARTER_DIR): { slug: string; judges: string; text: string }[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith('.md') && f !== 'example.md')
-    .sort()
-    .map((f) => {
-      const text = readFileSync(join(dir, f), 'utf8');
-      return { slug: f.slice(0, -3), judges: unquote(text.match(/^judges:\s*(.*)$/m)?.[1] ?? ''), text };
-    });
+export async function loadStarters(dir = STARTER_DIR): Promise<{ slug: string; judges: string; text: string }[]> {
+  const names = await readdir(dir).catch((err) => {
+    if (thrown(err).code === 'ENOENT') return [] as string[];
+    throw err;
+  });
+  return Promise.all(
+    names
+      .filter((f) => f.endsWith('.md') && f !== 'example.md')
+      .sort()
+      .map(async (f) => {
+        const text = await readFile(join(dir, f), 'utf8');
+        return { slug: f.slice(0, -3), judges: unquote(text.match(/^judges:\s*(.*)$/m)?.[1] ?? ''), text };
+      }),
+  );
 }
 
 /** A review_entries row as stored: JSON columns as text, flags as 0 or 1. */

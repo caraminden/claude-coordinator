@@ -25,7 +25,7 @@ export const skillRoutes: Route[] = [
     async handler({ res, url, app, session, project }) {
       const { citadel, all, id } = scope(url, app, session, project);
       return json(res, 200, {
-        items: listSkills(KIT_DIR, project.repo_dir),
+        items: await listSkills(KIT_DIR, project.repo_dir),
         off: offSkills(project),
         warnings: OFF_WARNINGS,
         days: USAGE_DAYS,

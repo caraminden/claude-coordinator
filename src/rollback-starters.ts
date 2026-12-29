@@ -21,7 +21,7 @@ export interface RollbackStarterDeps {
   ciPackages: Pick<CiPackageReader, 'greenBuild'>;
   apk: Pick<ApkReader, 'published' | 'rollingBack' | 'started'>;
   services: { running(name: string): unknown };
-  jobs: Pick<HostJobs, 'look' | 'start'>;
+  jobs: Pick<HostJobs, 'look' | 'startLater'>;
   /** Where Citadel's own roll back keeps its job. */
   dir: string;
   /** Delete that folder, once its job has ended. */
@@ -124,7 +124,10 @@ export function rollbackStarters(d: RollbackStarterDeps): Required<Pick<Rollback
         const p = d.store.getProject(tv.target.projectId);
         if (!p?.repo_dir || p.id !== d.ownScheme()?.id) throw new HttpError(404, 'Only the scheme this server runs can roll it back');
         if (d.copy && !d.deployLive) throw new HttpError(409, "This copy of Citadel doesn't deploy, so it can't roll the server back");
-        d.jobs.start({
+        // Read as running from before the job's folder is in place, so a second roll back meanwhile is refused.
+        gen++;
+        seen = { output: '', code: null };
+        const started = d.jobs.startLater({
           dir: d.dir,
           cwd: p.repo_dir,
           argv: ['bash', 'tools/deploy.sh', '--to', to],
@@ -133,8 +136,11 @@ export function rollbackStarters(d: RollbackStarterDeps): Required<Pick<Rollback
           description: `tools/deploy.sh --to ${to.slice(0, 9)} (Roll back to last green)`,
           ticketId: 0,
         });
-        gen++;
-        seen = { output: '', code: null };
+        return started.catch((err) => {
+          gen++;
+          seen = null;
+          throw err;
+        });
       },
     },
   };

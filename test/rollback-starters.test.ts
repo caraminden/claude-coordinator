@@ -38,7 +38,7 @@ function world(over: Record<string, unknown> = {}) {
     ciPackages: { greenBuild: (id: number, t: string) => (id === 3 && t === 'ci:kit' ? { run: 7, sha: TO, workflow: 'w' } : null) },
     apk: { published: (id: number, t: string) => (id === 3 && t === 'apk:peek' ? 41 : null), rollingBack: (id: number, t: string) => id === 3 && t === 'apk:peek', started: call('started') },
     services: { running: (n: string) => (s.runningApps.includes(n) ? {} : null) },
-    jobs: { look: async (d: string, tail: number) => (calls.push(['look', d, tail]), s.job), start: call('job') },
+    jobs: { look: async (d: string, tail: number) => (calls.push(['look', d, tail]), s.job), startLater: call('job', Promise.resolve()) },
     dir,
     clear: call('clear'),
     copy: false,

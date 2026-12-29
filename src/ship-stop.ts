@@ -6,7 +6,8 @@
 // and main is untouched until its fast-forward. What it started (a CI poll's sleep, gh, a test run) would outlive it,
 // so those get the signal too. Once main has moved (deploying, or the kit's push) it is refused: it ends by itself.
 import { unquoted } from './land.ts';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { frozenWords } from './frozen-ships.ts';
@@ -14,6 +15,8 @@ import type { App } from './http.ts';
 import { landQueue } from './release-readers.ts';
 import { CITADEL_TARGET } from './releases.ts';
 import { landPhase, ordinal, procAlive, readQueue, readQueueA, type LandTicket } from './waits.ts';
+
+const execFileAsync = promisify(execFile);
 
 /** One ship in a line, as the Status page's panel shows it. */
 export interface ShipRow {
@@ -119,10 +122,12 @@ export class StopRefused extends Error {}
  * still in line, still the process the ticket names, and not past moving main. Returns its ticket; throws StopRefused.
  * `before` runs once it is sure to stop, before the signal (the server notes who stopped it there).
  */
-export function stopInLine(q: string, orderAt: number, seq: number, before: (t: LandTicket) => void = () => {}, signal: (pid: number) => void = (pid) => signalTree(pid), alive = procAlive): LandTicket {
+export async function stopInLine(q: string, orderAt: number, seq: number, before: (t: LandTicket) => void = () => {}, signal: (pid: number) => void = (pid) => signalTree(pid), alive = procAlive): Promise<LandTicket> {
+  const name = String(seq).padStart(10, '0');
+  // git is asked first: from the read of the line to the signal nothing is awaited.
+  const moved = orderAt === 7 ? await kitMoved(q, name) : null;
   const t = readQueue(q, orderAt, alive).find((x) => x.seq === seq);
   if (!t) throw new StopRefused('That ship is no longer in line');
-  const name = String(seq).padStart(10, '0');
   const first = (f: string) => {
     try {
       return readFileSync(f, 'utf8').split(/\s/)[0];
@@ -130,7 +135,7 @@ export function stopInLine(q: string, orderAt: number, seq: number, before: (t: 
       return undefined;
     }
   };
-  const why = cantStop(t, first(join(q, '..', 'train', name))) ?? (orderAt === 7 ? kitMoved(q, name) : null);
+  const why = cantStop(t, first(join(q, '..', 'train', name))) ?? moved;
   if (why) throw new StopRefused(why);
   before(t);
   signal(Number(t.proc.split(' ')[0]));
@@ -141,7 +146,7 @@ export function stopInLine(q: string, orderAt: number, seq: number, before: (t: 
  * The kit's land.sh fast-forwards main before it says "pushing": in that gap main already holds the commit its ticket
  * names (its 5th line), so it is refused as for "pushing". Citadel's own needs no such check: its TERM trap puts main back.
  */
-function kitMoved(q: string, name: string): string | null {
+async function kitMoved(q: string, name: string): Promise<string | null> {
   let commit = '';
   try {
     commit = readFileSync(join(q, name), 'utf8').split('\n')[4] ?? '';
@@ -150,7 +155,7 @@ function kitMoved(q: string, name: string): string | null {
   }
   if (!/^[0-9a-f]{40,64}$/.test(commit)) return null;
   try {
-    execFileSync('git', ['--git-dir', dirname(q), 'merge-base', '--is-ancestor', commit, 'HEAD'], { stdio: 'ignore' });
+    await execFileAsync('git', ['--git-dir', dirname(q), 'merge-base', '--is-ancestor', commit, 'HEAD'], { timeout: 10_000 });
     return cantStop({ label: '', phase: 'pushing main' });
   } catch {
     return null; // not on main (exit 1), or git can't say: stoppable as before
@@ -200,11 +205,11 @@ export async function shipLines(app: Pick<App, 'releases' | 'waits' | 'store'>, 
  * minion's handed-off landing is marked stopped first, so its report says who stopped it rather than "fix the cause";
  * its chat gets a note either way.
  */
-export function stopShip(app: Pick<App, 'releases' | 'waits' | 'store' | 'landings' | 'runner'>, projectId: number, seq: number, who: string, signal?: (pid: number) => void, via = 'from the Status page'): { name: string } {
+export async function stopShip(app: Pick<App, 'releases' | 'waits' | 'store' | 'landings' | 'runner'>, projectId: number, seq: number, who: string, signal?: (pid: number) => void, via = 'from the Status page'): Promise<{ name: string }> {
   const at = lineFor(app, projectId);
   if (!at) throw new StopRefused('This scheme has no ship line here');
   let name = '';
-  stopInLine(
+  await stopInLine(
     at.q,
     at.orderAt,
     seq,
@@ -237,7 +242,7 @@ export async function stopMinionShip(app: Pick<App, 'releases' | 'waits' | 'stor
   const mine = at ? readQueue(at.q, at.orderAt).find((x) => minionOf(app, t!.project_id, x.label) === ticketId) : undefined;
   if (mine && at) {
     try {
-      stopShip(app, t!.project_id, mine.seq, who, signal, via);
+      await stopShip(app, t!.project_id, mine.seq, who, signal, via);
       return 'Its ship was stopped too: it left the line and main stays as it was.';
     } catch (err) {
       if (err instanceof StopRefused) return `Its ship keeps running: ${err.message}.`;

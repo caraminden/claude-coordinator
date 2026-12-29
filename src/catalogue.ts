@@ -1,7 +1,7 @@
 // The catalogue a Taskmaster setting up a scheme picks from (#172): every scheme's repo skills, agents
 // and rules, and the kit's, as names and one-line descriptions. Read server-side, so the Taskmaster's
 // own file access stays inside its scheme, and never the files themselves.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Project } from './db.ts';
 
@@ -69,24 +69,15 @@ function describe(text: string, kind: CatalogueItem['kind']): string {
 type Found = Pick<CatalogueItem, 'name' | 'kind' | 'description'> & { path: string };
 
 /** The items under one root (a repo's `.claude/`, or the kit), with paths relative to `prefix`. */
-function itemsIn(root: string, prefix: string): Found[] {
+async function itemsIn(root: string, prefix: string): Promise<Found[]> {
   const out: Found[] = [];
   for (const [kind, folder, file] of KINDS) {
-    let entries;
-    try {
-      entries = readdirSync(join(root, folder), { withFileTypes: true });
-    } catch {
-      continue;
-    }
+    const entries = await readdir(join(root, folder), { withFileTypes: true }).catch(() => []);
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const rel = file ? (e.isDirectory() ? join(folder, e.name, file) : null) : e.isFile() && e.name.endsWith('.md') ? join(folder, e.name) : null;
       if (!rel) continue;
-      let text;
-      try {
-        text = readFileSync(join(root, rel), 'utf8');
-      } catch {
-        continue;
-      }
+      const text = await readFile(join(root, rel), 'utf8').catch(() => null);
+      if (text === null) continue;
       const fm = frontmatter(text);
       const name = typeof fm.name === 'string' && fm.name ? fm.name : file ? e.name : e.name.replace(/\.md$/, '');
       out.push({ name, kind, description: describe(text, kind), path: join(prefix, rel) });
@@ -96,15 +87,13 @@ function itemsIn(root: string, prefix: string): Found[] {
 }
 
 /** The whole catalogue: the kit first, then each scheme with a repo, by name. */
-export function catalogue(projects: Pick<Project, 'name' | 'repo_dir'>[], kitDir: string): CatalogueItem[] {
-  const kit = itemsIn(kitDir, '');
+export async function catalogue(projects: Pick<Project, 'name' | 'repo_dir'>[], kitDir: string): Promise<CatalogueItem[]> {
+  const kit = await itemsIn(kitDir, '');
   const inKit = new Set(kit.map((i) => `${i.kind}:${i.name}`));
   const item = (i: Found, source: string): CatalogueItem => ({ name: i.name, kind: i.kind, source, description: i.description, in_kit: inKit.has(`${i.kind}:${i.name}`) });
-  return [
-    ...kit.map((i) => item(i, 'kit')),
-    ...projects
-      .filter((p) => p.repo_dir)
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .flatMap((p) => itemsIn(join(p.repo_dir!, '.claude'), '.claude').map((i) => item(i, `${p.name}: ${i.path}`))),
-  ];
+  const out = kit.map((i) => item(i, 'kit'));
+  for (const p of projects.filter((p) => p.repo_dir).sort((a, b) => a.name.localeCompare(b.name))) {
+    out.push(...(await itemsIn(join(p.repo_dir!, '.claude'), '.claude')).map((i) => item(i, `${p.name}: ${i.path}`)));
+  }
+  return out;
 }

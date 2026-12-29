@@ -2141,7 +2141,7 @@ test('a deploy build in the heavy queue says what it waits on, not "running long
   assert.equal(buildWait(heavy, 'peek deploy'), null, 'not queued: it is running, so "running long" stays honest');
 });
 
-test("each target's part of a scheme's land line, in the line's order, with why a landing can't move (#1007)", () => {
+test("each target's part of a scheme's land line, in the line's order, with why a landing can't move (#1007)", async () => {
   const store = new Store(join(root, `c-${++n}.db`));
   const repo = join(root, `land-repo-${n}`);
   mkdirSync(repo);
@@ -2209,7 +2209,7 @@ test("each target's part of a scheme's land line, in the line's order, with why 
   ]);
   // The route's write, as the route makes it: Land next on #2 puts it first in the scheme's .order, and the line follows.
   // #5 stays out of it: a land.sh from before #1020 ranks .order's waiters ahead of #4, which waits only for 1 to 3.
-  const order = writeOrder(landQueue(repo), schemeLine(repo), [5, 2, 3], (o) => `Cara moved #2 to ${o.indexOf(2) ? 'later' : 'land next'}`, 2);
+  const order = await writeOrder(landQueue(repo), schemeLine(repo), [5, 2, 3], (o) => `Cara moved #2 to ${o.indexOf(2) ? 'later' : 'land next'}`, 2);
   assert.deepEqual(order, [2, 3]);
   assert.equal(readFileSync(join(q, '.order'), 'utf8'), '# Cara moved #2 to land next\n0000000002\n0000000003\n');
   assert.deepEqual(

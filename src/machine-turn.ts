@@ -150,7 +150,7 @@ export async function awayTick(now = Date.now()) {
   ticked = now;
   for (const machineId of placed.keys()) {
     if (machineLink.online(machineId) || now - heardAt(machineId) < AWAY_MS) continue;
-    for (const dir of await liveOn(machineId)) machineAway.overdue(machineId, dir, await awaySince(machineId, dir));
+    for (const dir of await liveOn(machineId)) await machineAway.overdue(machineId, dir, await awaySince(machineId, dir));
   }
 }
 

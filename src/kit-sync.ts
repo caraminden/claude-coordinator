@@ -353,7 +353,7 @@ export interface KitSyncDeps {
   projectsDir: string;
   /** Where the checks' and ships' host jobs keep their output. */
   runDir: string;
-  jobs: Pick<HostJobs, 'start' | 'look'>;
+  jobs: Pick<HostJobs, 'startLater' | 'look'>;
   load(): KitSyncState | undefined;
   save(state: KitSyncState): void;
   /** `kit_sync_hold` (#2665): 1 while the scheme's members paused kit sync for it. */
@@ -576,7 +576,7 @@ export class KitSync {
       }
       sync.state = 'checking';
       const guard = merged.some((f) => f.path === KIT_FILES[1].path);
-      this.check(
+      await this.check(
         sync,
         'check',
         this.worktree(project),
@@ -592,8 +592,8 @@ export class KitSync {
   }
 
   /** The quick check (CHECK_SCRIPT) in `cwd`: the sync's worktree before the card, or main's after a failed ship (#2476). */
-  private check(x: SchemeSync, what: 'check' | 'main', cwd: string, guard = false, cmd = '', land = false) {
-    this.d.jobs.start({
+  private async check(x: SchemeSync, what: 'check' | 'main', cwd: string, guard = false, cmd = '', land = false) {
+    await this.d.jobs.startLater({
       dir: this.jobDir(x.project, what),
       cwd,
       // In a heavy slot like every other heavy job (#2112): a round with many schemes behind checks a few at a time. CHECK_TIMEOUT
@@ -618,7 +618,7 @@ export class KitSync {
     const modules = join(this.worktree(x.project), 'node_modules');
     if (await exists(modules)) await symlink(modules, join(wt, 'node_modules'));
     x.state = 'rechecking';
-    this.check(x, 'main', wt, false, cmd);
+    await this.check(x, 'main', wt, false, cmd);
   }
 
   private async dropMain(x: { project: number; repo: string }) {
@@ -1173,7 +1173,7 @@ export class KitSync {
     const env = this.d.env(x.by!.id);
     if (!(await this.d.canPush(x.repo, env))) return this.elsewhere(round, x);
     x.state = 'shipping';
-    this.d.jobs.start({
+    await this.d.jobs.startLater({
       dir: this.jobDir(x.project, 'ship'),
       cwd: this.worktree(x.project),
       argv: [join(this.worktree(x.project), 'tools/land.sh')],

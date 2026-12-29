@@ -42,7 +42,7 @@ export const ciNumbersRoute: Route = {
   async handler({ req, res, app }) {
     if (app.preview) throw new HttpError(403, 'CI numbers go to the live app, not a preview');
     const { project, claims } = await app.ciStore.caller(req);
-    const { stored, steps } = app.ciNumbers.take(project, claims, await readJson(req, LIMITS.bodyBytes));
+    const { stored, steps } = await app.ciNumbers.take(project, claims, await readJson(req, LIMITS.bodyBytes));
     return json(res, 201, { stored, steps: steps.map((s) => s.name) });
   },
 };

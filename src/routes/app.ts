@@ -444,7 +444,7 @@ export const appRoutes: Route[] = [
       const movedSeq = Number(body?.moved);
       const who = store.getUser(session.uid as number)?.name ?? 'a member';
       // A person's move wins: it pins the ship until it ships, and no Taskmaster moves it or passes it (#1358).
-      const order = moveShip(app, projectId, movedSeq, seqs, { name: who, taskmaster: false });
+      const order = await moveShip(app, projectId, movedSeq, seqs, { name: who, taskmaster: false });
       return json(res, 200, { order });
     },
   },
@@ -475,7 +475,7 @@ export const appRoutes: Route[] = [
       const ship = find(num(body?.ship, 'ship'));
       const ahead = body?.before == null ? undefined : find(num(body.before, 'before'));
       const seqs = seqsFor(waiting, ship.seq, ahead?.seq);
-      const order = moveShip(app, project.id, ship.seq, seqs, { name: `${project.name} Taskmaster`, taskmaster: true }, reason);
+      const order = await moveShip(app, project.id, ship.seq, seqs, { name: `${project.name} Taskmaster`, taskmaster: true }, reason);
       return json(res, 200, { order, said: `Moved ${ship.name}: ${order.indexOf(ship.seq) === 0 ? 'it ships next' : `now ${order.indexOf(ship.seq) + 1} of ${order.length} waiting`}.` });
     },
   },
@@ -502,7 +502,7 @@ export const appRoutes: Route[] = [
       if (!Number.isInteger(projectId) || !app.store.canSee(session, projectId)) throw new HttpError(404, 'No such scheme');
       if (!Number.isInteger(seq) || seq <= 0) throw new HttpError(400, 'seq must be a line ticket');
       try {
-        const { name } = stopShip(app, projectId, seq, session.name ?? 'a member');
+        const { name } = await stopShip(app, projectId, seq, session.name ?? 'a member');
         app.releases.poll();
         return json(res, 200, { stopped: name });
       } catch (err) {

@@ -143,11 +143,7 @@ export async function planSettings(body: Body, project: Project, store: Store, s
   }
   // Kit skills turned off on the Skills page (#1062): any member, nothing locked (Josh, 2026-11-19); only skills the kit has.
   if (body.skills_off !== undefined) {
-    const kit = new Set(
-      listSkills(KIT_DIR, null)
-        .filter((i) => i.kind === 'skill')
-        .map((i) => i.slug),
-    );
+    const kit = new Set((await listSkills(KIT_DIR, null)).filter((i) => i.kind === 'skill').map((i) => i.slug));
     if (!Array.isArray(body.skills_off) || body.skills_off.some((s: unknown) => typeof s !== 'string' || !kit.has(s))) throw new HttpError(400, "skills_off must be a list of the kit's skill names");
     settings.skills_off = [...new Set(body.skills_off as string[])].sort().join(' ');
   }

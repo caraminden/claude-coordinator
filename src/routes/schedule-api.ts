@@ -3,7 +3,7 @@
 import { APP_NAME } from '../appname.ts';
 import { EFFORTS, MODELS, type Project } from '../db.ts';
 import { HttpError, machinePicks, mediaSwitch, oneOf, str, type App } from '../http.ts';
-import { describeCron, describeTrigger, loadTemplates, overCard, renderTemplate, runsOn, scheduleDefaults, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
+import { describeCron, describeTrigger, loadTemplates, loadTemplatesLater, overCard, renderTemplate, runsOn, scheduleDefaults, templateFields, templateVars, type Schedule, type TriggerKind } from '../schedules.ts';
 import { WAITING, waiting } from '../schedule-cards.ts';
 import { pickFor } from '../../public/model-table.js';
 
@@ -130,7 +130,7 @@ export function scheduleTemplate(app: App, project: Pick<Project, 'id' | 'name'>
 }
 
 /** A schedule for the API: its cron in words and its last run's minion number. */
-export async function scheduleView(app: App, s: Schedule) {
+export async function scheduleView(app: App, s: Schedule, templates?: Awaited<ReturnType<typeof loadTemplatesLater>>) {
   // What each run found and cost is read from the minion and the turns by id, never copied (H1, #1057).
   const run = (id: number | null) => {
     const t = id ? app.store.getTicket(id) : null;
@@ -138,7 +138,7 @@ export async function scheduleView(app: App, s: Schedule) {
   };
   const last = run(s.last_ticket_id);
   // A standard audit's run renders its kit template fresh, so its page shows that text, not the copy from its last run (#1083).
-  const t = s.template ? loadTemplates().get(s.template) : null;
+  const t = s.template ? (templates ?? (await loadTemplatesLater())).get(s.template) : null;
   const brief = t ? renderTemplate(t, s.notes, templateVars(app.store, app.dataDir, s.project_id)) : s.brief;
   const runs = app.store.schedules.runs(s.id).map((r) => ({ at: r.at, skip: r.skip, waited: !!r.skip?.includes(WAITING), ...(run(r.ticket_id) ?? {}) }));
   return {

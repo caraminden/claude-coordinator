@@ -49,29 +49,29 @@ interface Running {
 }
 
 /** `pid` runs a turn supervisor; its pid reused by another process doesn't count. */
-export function supervisorAlive(pid: unknown): boolean {
+export async function supervisorAlive(pid: unknown): Promise<boolean> {
   if (!Number.isInteger(pid)) return false;
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('turn-supervisor');
-  } catch {
-    return false;
-  }
+  return readFile(`/proc/${pid}/cmdline`, 'utf8').then(isSupervisor, () => false);
 }
+
+const isSupervisor = (cmdline: string) => cmdline.includes('turn-supervisor');
 
 /** The supervisor running in `dir`, or null. */
 export function readSupervisor(dir: string): Running | null {
   try {
-    return running(readFileSync(join(dir, 'supervisor.json'), 'utf8'));
+    const s = parsed(readFileSync(join(dir, 'supervisor.json'), 'utf8'));
+    // On the thread: only ensureSupervisor asks, when no supervisor answered (boot, a deploy, a crash).
+    return s && isSupervisor(readFileSync(`/proc/${s.pid}/cmdline`, 'utf8')) ? s : null;
   } catch {
     return null;
   }
 }
 
-/** What a supervisor.json's text says is running, or null: not one, or its process is gone. */
-function running(text: string): Running | null {
+/** What a supervisor.json's text says, or null: not one. Whether its process runs is the caller's to ask. */
+function parsed(text: string): Running | null {
   try {
     const s = JSON.parse(text);
-    return Number.isInteger(s.port) && typeof s.key === 'string' && supervisorAlive(s.pid) ? s : null;
+    return Number.isInteger(s.pid) && Number.isInteger(s.port) && typeof s.key === 'string' ? s : null;
   } catch {
     return null;
   }
@@ -135,9 +135,9 @@ const answerMs = () => Number(process.env.CITADEL_SUPERVISOR_ANSWER_MS) || 500;
  * on loopback as soon as it has renamed spec.json, so a short wait is all a hung one costs a turn.
  */
 export async function handTurn(spec: SupervisorSpec, dir: string, scope: string[], timeoutMs = answerMs()): Promise<boolean> {
-  // Its file is read off the server's thread (#2137); /proc's word on its pid stays on it (#1980).
-  const s = await readFile(join(spec.dir, 'supervisor.json'), 'utf8').then(running, () => null);
-  if (!s || s.version !== spec.version) {
+  // Its file and /proc's word on its pid are read off the server's thread (#2137).
+  const s = await readFile(join(spec.dir, 'supervisor.json'), 'utf8').then(parsed, () => null);
+  if (!s || s.version !== spec.version || !(await supervisorAlive(s.pid))) {
     ensureSupervisor(spec);
     return false;
   }

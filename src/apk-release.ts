@@ -3,11 +3,11 @@
 // android/ folder and point latest.json at it, so installed phones see the update banner. GitHub calls go through the
 // gh CLI as the scheme owner's linked login, as CI health's reads do.
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { exists } from './build-output.ts';
 import { ANDROID_SDK, androidEnvLater } from './claude-link.ts';
 import { HttpError } from './http.ts';
 import { asEnv, type GithubEnv } from './scheme-repo.ts';
@@ -27,9 +27,9 @@ export function certDigests(out: string): string[] {
 }
 
 /** apksigner from the newest build-tools installed (#379), so a toolchain upgrade doesn't break publishing; throws when there is none. */
-export function apksigner(home = homedir(), sdk = join(home, ANDROID_SDK)): string {
+export async function apksigner(home = homedir(), sdk = join(home, ANDROID_SDK)): Promise<string> {
   const tools = join(sdk, 'build-tools');
-  const newest = (existsSync(tools) ? readdirSync(tools) : []).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+  const newest = ((await exists(tools)) ? await readdir(tools) : []).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
   if (!newest) throw new Error(`apksigner isn't installed (no ${tools}): install the Android toolchain (tools/android/install-sdk.sh)`);
   return join(tools, newest, 'apksigner');
 }
@@ -39,7 +39,7 @@ export async function signers(apk: string): Promise<string[]> {
   const env = { ...process.env, ...(await androidEnvLater(homedir(), process.env.PATH)) };
   let tool: string;
   try {
-    tool = apksigner(homedir(), env.ANDROID_HOME);
+    tool = await apksigner(homedir(), env.ANDROID_HOME);
   } catch (err) {
     throw new Error(`${thrown(err).message}, so ${basename(apk)}'s signing key can't be checked`);
   }
@@ -154,7 +154,7 @@ export async function install(o: { apk: string; feedFile: string; current: numbe
   const was = JSON.parse(await readFile(o.feedFile, 'utf8').catch(() => '{}'));
   // Phones update only to an APK signed with the key they installed: check against the published one, when it's there.
   const prev = typeof was?.apk === 'string' && was.apk ? join(dir, basename(was.apk)) : null;
-  if (prev && existsSync(prev)) {
+  if (prev && (await exists(prev))) {
     const certs = o.certs ?? signers;
     const [old, now] = await Promise.all([certs(prev), certs(o.apk)]);
     if (!now.length || old.join() !== now.join()) {

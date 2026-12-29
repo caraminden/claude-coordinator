@@ -89,7 +89,7 @@ export interface FlakeFixDeps {
   /** The commits most likely to have brought the flake (default: git in the scheme's repo). */
   suspect?: (project: Project, file: string, firstAt: number) => Promise<string | null>;
   /** Move minion `ticketId`'s waiting ship to the front of the line (#1487; src/ship-line.ts shipFirst); null when it isn't waiting there. */
-  front?: (project: Project, ticketId: number, reason: string) => 'moved' | 'first' | 'refused' | null;
+  front?: (project: Project, ticketId: number, reason: string) => 'moved' | 'first' | 'refused' | null | Promise<'moved' | 'first' | 'refused' | null>;
   /** The failing test's name and error from the CI run behind a flake line (#1438); null when the log can't say. server.ts reads the scheme's GitHub repo with gh; without it no row keeps one. */
   evidence?: (project: Project, branch: string, file: string, at: number) => Promise<{ name: string; message: string } | null>;
   /** What the newest ship of `branch` has printed so far (its log on this server), for a smoke flake's error while it is still in line (#3055); null with none. */
@@ -245,7 +245,7 @@ export class FlakeFixes {
       const owner = this.owner(project, file, this.d.store.flakeFix(project.id, file));
       const key = `${owner?.id} ${file} ${at}`;
       if (!owner || key in fronted) continue;
-      const did = this.d.front(project, owner.id, `it fixes ${file}, a broken test, not a flake: ${red}`);
+      const did = await this.d.front(project, owner.id, `it fixes ${file}, a broken test, not a flake: ${red}`);
       if (did === 'moved') moved++;
       if (!did) continue; // not in the line yet, so the next pass tries again
       fronted[key] = at;

@@ -130,8 +130,8 @@ test('a turn gets only the enabled entries as rubric files, and an empty set lea
   assert.throws(() => readdirSync(dir), /ENOENT/);
 });
 
-test('the kit starters load, without the format example', () => {
-  const s = loadStarters();
+test('the kit starters load, without the format example', async () => {
+  const s = await loadStarters();
   assert.ok(s.some((x) => x.slug === 'ui-screenshots' && /front-end changes/.test(x.judges)));
   assert.ok(!s.some((x) => x.slug === 'example'));
 });

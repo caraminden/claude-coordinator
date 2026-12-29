@@ -179,8 +179,8 @@ test('freeAppPort skips taken and listening ports; schemeRunner reads the label 
   } finally {
     busy.close();
   }
-  assert.equal(schemeRunner({ name: 'Trips' }, join(root, 'trips')), 'trips-ci');
-  assert.equal(schemeRunner({ name: 'Plain' }, join(root, 'plain')), null);
+  assert.equal(await schemeRunner({ name: 'Trips' }, join(root, 'trips')), 'trips-ci');
+  assert.equal(await schemeRunner({ name: 'Plain' }, join(root, 'plain')), null);
 });
 
 // adopt_app (#1624): an app already on the scheme's main branch, registered and deployed with no minion and no new files.

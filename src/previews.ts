@@ -115,7 +115,7 @@ async function end(proc: ChildProcess, killAfterMs = KILL_AFTER_MS): Promise<voi
  */
 export async function copyData(fromFile: string, to: string): Promise<void> {
   await copyDb(fromFile, to);
-  scrub(to);
+  await scrubLater(to);
 }
 
 /**
@@ -124,8 +124,16 @@ export async function copyData(fromFile: string, to: string): Promise<void> {
  */
 export function scrub(to: string): void {
   const copy = new DatabaseSync(to);
-  copy.exec("DELETE FROM push_subscriptions; DELETE FROM settings WHERE key LIKE 'turn:%' OR key IN ('ultrareview_running', 'ultrareview_batch', 'start-now')");
+  copy.exec(SCRUB_SQL);
   copy.close();
+}
+
+const SCRUB_SQL = "DELETE FROM push_subscriptions; DELETE FROM settings WHERE key LIKE 'turn:%' OR key IN ('ultrareview_running', 'ultrareview_batch', 'start-now')";
+
+/** scrub() in a child: the server's copy is hundreds of MB, and its commit and close wait on the disk. Rejects when it fails. */
+async function scrubLater(to: string): Promise<void> {
+  const code = "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]); db.exec(process.argv[2]); db.close();";
+  await promisify(execFile)(process.execPath, ['-e', code, to, SCRUB_SQL], { timeout: 5 * 60_000 });
 }
 
 /**
@@ -311,9 +319,14 @@ export class Previews {
     }
     this.booting.add(key);
     const dir = join(this.root, key);
-    rmSync(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
-    await copyData(join(this.dataDir, 'coordinator.db'), join(dir, 'coordinator.db'));
+    try {
+      await copyData(join(this.dataDir, 'coordinator.db'), join(dir, 'coordinator.db'));
+    } catch (err) {
+      await rm(dir, { recursive: true, force: true }); // an unscrubbed copy is not left lying
+      throw err;
+    }
 
     const port = await freePort();
     const password = randomBytes(16).toString('hex');
@@ -331,11 +344,15 @@ export class Previews {
     proc.on('exit', () => {
       if (this.running.get(key) !== r) return;
       this.running.delete(key);
-      rmSync(dir, { recursive: true, force: true });
+      // In `stopping`, so a boot right after waits it out and its new copy is not deleted.
+      const job = rm(dir, { recursive: true, force: true })
+        .catch((err) => console.error(`Could not delete the preview folder ${dir}: ${thrown(err).message}`))
+        .finally(() => this.stopping.delete(key));
+      this.stopping.set(key, job);
     });
     const fail = async (why: string) => {
       await end(proc, this.killAfterMs);
-      rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
       return new PreviewError(502, `${why}${log ? `\n--- preview output ---\n${log}` : ''}`);
     };
     for (const deadline = Date.now() + BOOT_TIMEOUT_MS; ; await sleep(100)) {
@@ -391,7 +408,7 @@ export class Previews {
           // Detached, so build/<n> stays free for the feeders' merges to move; nobody edits this worktree, so --force loses nothing.
           if (existsSync(join(cwd, '.git'))) await gitAsync('git', ['checkout', '--quiet', '--force', '--detach', tip], { ...opts, cwd });
           else {
-            rmSync(cwd, { recursive: true, force: true });
+            await rm(cwd, { recursive: true, force: true });
             await gitAsync('git', ['worktree', 'prune'], opts);
             await gitAsync('git', ['worktree', 'add', '--quiet', '--detach', cwd, tip], opts);
           }

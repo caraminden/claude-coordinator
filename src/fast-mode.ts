@@ -17,7 +17,7 @@ import { execFile } from 'node:child_process';
 import { access, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { moveAside, type HostJobs } from './host-job.ts';
+import { moveAsideLater, type HostJobs } from './host-job.ts';
 import { thrown } from './thrown.ts';
 import { COMMAND_MS } from './exec.ts';
 
@@ -81,7 +81,7 @@ export interface FastModeDeps {
   schemes: () => { id: number; repo: string; quick?: string }[];
   get: (key: string) => FastState | undefined;
   set: (key: string, value: FastState) => void;
-  jobs: Pick<HostJobs, 'start' | 'look'>;
+  jobs: Pick<HostJobs, 'startLater' | 'look'>;
   /** A scheme's folder for the run: its worktree and its job. */
   dir: (projectId: number) => string;
   /** The run's environment: as a landing's, for the minion that landed the head (or the Taskmaster). */
@@ -333,7 +333,7 @@ export class FastMode {
         () => false,
       ))
     ) {
-      moveAside(wt); // off the server's thread (a worktree with its installs is big), and never left half deleted by a restart (#1734)
+      await moveAsideLater(wt); // off the server's thread (a worktree with its installs is big), and never left half deleted by a restart (#1734)
       console.log(`Fast mode for scheme ${projectId}: its worktree had lost its git link; rebuilding it.`);
     }
     if (!(await linked())) {
@@ -353,7 +353,7 @@ export class FastMode {
       await this.git(wt, ...plain, 'commit', '-q', '--amend', '--no-edit', '--allow-empty', '--trailer', `Citadel-run-again: ${this.now()}`);
     }
     const env = { ...this.d.env(projectId, recheck ? recheck.ticket : who), LAND_KNOWN_RED: '', LAND_FAST: '', LAND_VERIFY_IDS: ids.join('\n'), ...(q ? { LAND_VERIFY_BASE: q.base } : {}) };
-    this.d.jobs.start({ dir: join(this.d.dir(projectId), 'job'), cwd: wt, argv: ['bash', 'tools/land.sh', '--verify'], env, unit: `citadel-fast-verify-${projectId}-${Date.now()}`, description: `tools/land.sh --verify ${sha.slice(0, 9)} (fast mode)`, ticketId: 0 });
+    await this.d.jobs.startLater({ dir: join(this.d.dir(projectId), 'job'), cwd: wt, argv: ['bash', 'tools/land.sh', '--verify'], env, unit: `citadel-fast-verify-${projectId}-${Date.now()}`, description: `tools/land.sh --verify ${sha.slice(0, 9)} (fast mode)`, ticketId: 0 });
     s.running = { sha, at: this.now(), ...(quick ? { quick } : {}), ...(recheck ? { recheck: recheck.ticket } : {}) };
   }
 

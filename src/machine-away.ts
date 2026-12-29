@@ -11,7 +11,7 @@
 import { dirname } from 'node:path';
 import type { Store } from './db.ts';
 import { syncDir, type TurnState } from './machine-sync.ts';
-import { type AwayEnd, awayAt, endAway, machineAway, type Placed, placedAt } from './machine-turn.ts';
+import { type AwayEnd, awayAt, endAway, machineAway, type Placed, placedAt, placedNow } from './machine-turn.ts';
 import { pacificStamp } from './pacific.ts';
 import type { RunsOn } from './runs-on.ts';
 import { GRACE_MS } from './worktree-sweep.ts';
@@ -242,12 +242,12 @@ export function wireCopies(copies: MachineCopies, runsOn: Pick<RunsOn, 'needs' |
     rescued: (m, dir, failed) => copies.rescued(m, dir, failed),
     clears: (m, held) => copies.clears(m, held),
     cleared: (m, dir, stays) => copies.cleared(m, dir, stays),
-    overdue: (m, dir, since) => {
-      const at = placedAt(dir);
+    overdue: async (m, dir, since) => {
+      const at = await placedNow(dir);
       const ticket = at?.state?.ticket;
       // One marked for that machine waits for it (T4's card after a day): it never comes home by itself.
       if (ticket && runsOn.needs(ticket) === m) runsOn.stuck(ticket, since, { why: `${at.name} is away`, since });
-      else void endAway(dir, since, true);
+      else await endAway(dir, since, true);
     },
   } satisfies typeof machineAway);
 }

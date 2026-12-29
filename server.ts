@@ -95,7 +95,7 @@ import { AppProxy } from './src/apps.ts';
 import { ChunkedUploads, DISK_FLOOR } from './src/chunked-uploads.ts';
 import { Fcm, fcmKeyPath } from './src/fcm.ts';
 import { isBackupPath, serveBackup } from './src/backup.ts';
-import { type Chain, chainedStep, fixShipped, githubPrs, touchedSince, LiveWaiters, missingCommits, pacificTime, relayDests, runsRepo, startChained, TimedWakes } from './src/wake.ts';
+import { type Chain, chainedStep, fixShipped, githubPrs, touchedSince, LiveWaiters, missingCommits, pacificTime, ownSchemeFinder, relayDests, startChained, TimedWakes } from './src/wake.ts';
 import { boxNews } from './src/box-jobs.ts';
 import { deliveriesOf, Outbox } from './src/outbox.ts';
 import { waitsFor } from './src/waits-readout.ts';
@@ -687,25 +687,11 @@ runner.onTurnStart = (ticketId, eventIds) => {
       .catch((err) => console.error('Checking waiters after a reopen failed:', err));
 };
 if (!BOOT_CHECK) void outbox.boot();
-// The scheme whose code this server runs (its repo has the live commit); checked again once a deploy moves the live commit.
-// A repo found without that commit is asked again only after a minute (it may fetch it), and one made or cloned since is
-// asked on the next call. Asking every repo on every call held a loaded server's loop for seconds when no scheme has the
-// commit (a test's or dev copy's server): one scheme-sources run made 1,159 git calls and timed a test out (#1469).
-let own: { head: string | null; id: number | null; lacks: Map<string, number> } | null = null;
+// The scheme whose code this server runs; looked up before anything asks, and again once a deploy moves the live commit.
+const owned = ownSchemeFinder(store, () => waiters.head);
+await owned.find();
 function ownScheme(): Project | null {
-  if (own?.head !== waiters.head) own = { head: waiters.head, id: null, lacks: new Map() };
-  if (own.id === null && own.head) {
-    const now = Date.now();
-    for (const p of store.listProjects()) {
-      if (!p.repo_dir || now - (own.lacks.get(p.repo_dir) ?? -Infinity) < 60_000) continue;
-      if (runsRepo(p.repo_dir, own.head)) {
-        own.id = p.id;
-        break;
-      }
-      own.lacks.set(p.repo_dir, now);
-    }
-  }
-  return own.id === null ? null : (store.getProject(own.id) ?? null);
+  return owned.get();
 }
 // The server reads a scheme's GitHub (PRs, merges, fetches) as its owner (#321): a private repo may let no one else in.
 const githubOf = (repoDir: string) => schemeGithub(store, githubLink, repoDir, DATA_DIR);
@@ -3373,7 +3359,11 @@ if (!BOOT_CHECK && !PREVIEW) {
 }
 /** What the route table (src/routes/) reaches of this server. */
 const app: App = {
-  usageKnown: () => [...routes.groups().map((name) => ({ kind: 'route' as const, name })), ...store.schedules.allNames().map((n) => ({ kind: 'schedule' as const, name: usageName(n) })), ...listSkills(KIT_DIR, null).map((i) => ({ kind: i.kind === 'agent' ? ('grunt' as const) : ('skill' as const), name: i.name }))],
+  usageKnown: async () => [
+    ...routes.groups().map((name) => ({ kind: 'route' as const, name })),
+    ...store.schedules.allNames().map((n) => ({ kind: 'schedule' as const, name: usageName(n) })),
+    ...(await listSkills(KIT_DIR, null)).map((i) => ({ kind: i.kind === 'agent' ? ('grunt' as const) : ('skill' as const), name: i.name })),
+  ],
   store,
   runner,
   auth,

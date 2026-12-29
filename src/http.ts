@@ -194,7 +194,18 @@ function deliver(res: ServerResponse, status: number, headers: Record<string, st
 }
 
 export function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
-  send(res, status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }, JSON.stringify(body));
+  const text = JSON.stringify(body);
+  const answer = () => send(res, status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }, text);
+  const wait = holds.get(res)?.();
+  if (wait) void wait.then(answer);
+  else answer();
+}
+
+const holds = new WeakMap<ServerResponse, () => Promise<unknown> | undefined>();
+
+/** json() answers `res` only once what `pending` then names has settled (it must not reject): a minion's card, written for its link check. */
+export function holdReply(res: ServerResponse, pending: () => Promise<unknown> | undefined) {
+  holds.set(res, pending);
 }
 
 /** An answer whose JSON a worker already wrote (src/off-thread-reads.ts). */
@@ -401,7 +412,7 @@ export interface SharedFile {
 export interface App {
   store: Store;
   /** Items the usage ledger lists though nothing has used them yet (#1306): route groups, schedules, kit skills and Grunt types. */
-  usageKnown?: () => { kind: 'route' | 'schedule' | 'skill' | 'grunt'; name: string }[];
+  usageKnown?: () => Promise<{ kind: 'route' | 'schedule' | 'skill' | 'grunt'; name: string }[]>;
   runner: Runner;
   auth: Auth;
   waiters: LiveWaiters;
@@ -754,6 +765,8 @@ export function router(routes: Route[]) {
     if (session.agent !== undefined) {
       ctx.caller = app.store.getTicket(session.agent) ?? null;
       if (!ctx.caller) throw new HttpError(403, 'No such minion');
+      const caller = ctx.caller.id;
+      holdReply(res, () => app.runner?.cardWritten(caller));
     }
     checkRole(route, ctx.caller, ctx.params);
     // A Taskmaster on an admin route is checked by the route, after its own scheme check (src/access.ts adminAskRefusal).

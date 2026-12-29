@@ -4,6 +4,7 @@ import { beginWrite } from './db-begin.ts';
 import type { HeldStarts } from './held-starts.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Project, Store, Ticket, User } from './db.ts';
@@ -297,12 +298,21 @@ export const TEMPLATE_DIR = join(import.meta.dirname, '..', 'kit', 'schedules');
 
 /** The kit's schedule templates by slug, read fresh (a few small files) so a deploy's kit edit applies at once. */
 export function loadTemplates(dir = TEMPLATE_DIR): Map<string, ScheduleTemplate> {
+  return parseTemplates(templateFiles(readdirSync(dir)).map((f) => [f, readFileSync(join(dir, f), 'utf8')]));
+}
+
+/** loadTemplates() off the server's thread, for pages. */
+export async function loadTemplatesLater(dir = TEMPLATE_DIR): Promise<Map<string, ScheduleTemplate>> {
+  return parseTemplates(await Promise.all(templateFiles(await readdir(dir)).map(async (f): Promise<[string, string]> => [f, await readFile(join(dir, f), 'utf8')])));
+}
+
+const templateFiles = (names: string[]) => names.filter((f) => f.endsWith('.md')).sort();
+
+function parseTemplates(files: string[][]): Map<string, ScheduleTemplate> {
   const out = new Map<string, ScheduleTemplate>();
-  for (const file of readdirSync(dir)
-    .filter((f) => f.endsWith('.md'))
-    .sort()) {
+  for (const [file, text] of files) {
     const slug = file.slice(0, -3);
-    const m = readFileSync(join(dir, file), 'utf8').match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+    const m = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
     if (!m) throw new Error(`kit/schedules/${file} has no frontmatter`);
     const f = Object.fromEntries(
       m[1]

@@ -15,13 +15,13 @@ after(() => scratch.teardown());
 
 const ticket = (o: Partial<LandTicket>): LandTicket => ({ seq: 1, proc: '1 1', got: 0, label: 'ticket/9-x', phase: 'waiting', mtime: 0, ...o });
 
-test('a ship can be stopped until main moves; a lone deploy and a train rider never', () => {
+test('a ship can be stopped until main moves; a lone deploy and a train rider never', async () => {
   for (const phase of ['starting', 'rebasing onto main', 'waiting for CI since 12:01', 'running the tests since 12:03', 'boot check before CI since 12:00', 'waiting for CI on abc123 since 12:00', 'running the check since 12:00']) assert.equal(cantStop({ label: 'ticket/9-x', phase }), null, phase);
   for (const phase of ['deploying', 'deploying: running the tests since 12:05', 'deploying: going live', 'pushing main to origin', "riding in #7's ship train"]) assert.ok(cantStop({ label: 'ticket/9-x', phase }), phase);
   assert.match(cantStop({ label: 'tools/deploy.sh', phase: 'starting' })!, /deploy on its own/);
 });
 
-test('the rows give the holder its time held and its words, and the waiters their places', () => {
+test('the rows give the holder its time held and its words, and the waiters their places', async () => {
   const rows = shipRows([ticket({ seq: 3, got: 1_700_000_000, phase: 'waiting for CI since 12:01', mtime: 5 }), ticket({ seq: 4, label: 'ticket/10-y' }), ticket({ seq: 5, label: 'tools/deploy.sh' })], (label) => (label === 'ticket/9-x' ? { name: '#9', ticketId: 90 } : { name: label, ticketId: null }));
   assert.deepEqual(
     rows.map((r) => [r.name, r.place, r.stage, r.text, r.heldSince]),
@@ -37,7 +37,7 @@ test('the rows give the holder its time held and its words, and the waiters thei
   assert.equal(shipRows([ticket({ seq: 4 })], () => ({ name: 'x', ticketId: null }))[0].place, 'next');
 });
 
-test("descendants walks each process's parent, names with spaces and all", () => {
+test("descendants walks each process's parent, names with spaces and all", async () => {
   const proc = join(root, 'proc');
   const stat = (pid: number, ppid: number, comm = 'bash') => {
     mkdirSync(join(proc, String(pid)), { recursive: true });
@@ -53,7 +53,7 @@ test("descendants walks each process's parent, names with spaces and all", () =>
   assert.deepEqual(descendants(20, proc), []);
 });
 
-test('signalTree sends TERM to the ship first, then to what it started, each woken with CONT', () => {
+test('signalTree sends TERM to the ship first, then to what it started, each woken with CONT', async () => {
   const sent: string[] = [];
   signalTree(
     10,
@@ -66,7 +66,7 @@ test('signalTree sends TERM to the ship first, then to what it started, each wok
   assert.deepEqual(sent, ['10 SIGTERM', '10 SIGCONT', '11 SIGTERM', '11 SIGCONT', '12 SIGTERM', '12 SIGCONT']);
 });
 
-test('stopInLine reads the line afresh: a gone ticket and a deploying one are refused, never signalled', () => {
+test('stopInLine reads the line afresh: a gone ticket and a deploying one are refused, never signalled', async () => {
   const q = join(root, 'q1');
   mkdirSync(q, { recursive: true });
   writeFileSync(join(q, '0000000003'), '111 1\n1700000000\nticket/9-x\nwaiting for CI since 12:01\n');
@@ -74,7 +74,7 @@ test('stopInLine reads the line afresh: a gone ticket and a deploying one are re
   const signalled: number[] = [];
   const noted: number[] = [];
   const alive = () => true;
-  const t = stopInLine(
+  const t = await stopInLine(
     q,
     4,
     3,
@@ -84,12 +84,12 @@ test('stopInLine reads the line afresh: a gone ticket and a deploying one are re
   );
   assert.equal(t.label, 'ticket/9-x');
   assert.deepEqual([noted, signalled], [[3], [111]]);
-  assert.throws(
+  await assert.rejects(
     () => stopInLine(q, 4, 9, undefined, (pid) => signalled.push(pid), alive),
     (e) => e instanceof StopRefused && /no longer in line/.test(e.message),
   );
   writeFileSync(join(q, '0000000003'), '111 1\n1700000000\nticket/9-x\ndeploying: going live\n');
-  assert.throws(
+  await assert.rejects(
     () =>
       stopInLine(
         q,
@@ -128,7 +128,7 @@ test('a ship hung on the real line lets go of the lock and leaves the line when 
   await until('its sleep runs under it', () => (sleeper = descendants(land.pid!)).length > 0 && sleeper.every(isSleep));
   assert.equal(sleeper.length, 1, 'its sleep runs under it');
   const ended = new Promise((r) => land.on('exit', (code, sig) => r(code ?? sig)));
-  stopInLine(q, 4, line[0].seq);
+  await stopInLine(q, 4, line[0].seq);
   assert.equal(await ended, 'SIGTERM', 'it ended on the stop, not on its own');
   assert.deepEqual(
     readdirSync(q).filter((n) => /^\d+$/.test(n)),
@@ -210,14 +210,14 @@ test("shipLines reads each scheme's line, names minions only in their own scheme
   assert.deepEqual(await shipLines(f.app, (id) => id === 2), [], "a scheme you can't see is left out");
   f.landing[11] = { output: '', code: null };
   const sig: number[] = [];
-  assert.equal(stopShip(f.app, 1, 3, 'Josh', (pid) => sig.push(pid)).name, '#7');
+  assert.equal((await stopShip(f.app, 1, 3, 'Josh', (pid) => sig.push(pid))).name, '#7');
   assert.deepEqual(sig, [process.pid]);
   assert.equal(f.stopped.length, 1);
   assert.deepEqual([f.stopped[0][0], f.stopped[0][1], f.stopped[0][3]], [11, 'Josh', 'from the Status page']);
   assert.deepEqual(f.notes, [[11, 'Josh stopped this ship from the Status page: it leaves the line and main stays as it was.']]);
 });
 
-test('a train rider can be stopped while its train is tested, and not once the train has moved main', () => {
+test('a train rider can be stopped while its train is tested, and not once the train has moved main', async () => {
   const f = fakeApp();
   f.put(f.own, 3, ['1700000000', 'ticket/11-own', 'waiting for CI since 12:01', 'order']);
   f.put(f.own, 4, ['0', 'ticket/12-rider', "riding in #7's ship train", 'order']);
@@ -225,22 +225,22 @@ test('a train rider can be stopped while its train is tested, and not once the t
   mkdirSync(train, { recursive: true });
   writeFileSync(join(train, '0000000004'), 'moving abc\n');
   const sig: number[] = [];
-  assert.throws(
+  await assert.rejects(
     () => stopShip(f.app, 1, 4, 'Josh', (pid) => sig.push(pid)),
     (e) => e instanceof StopRefused && /moved main/.test(e.message),
   );
   writeFileSync(join(train, '0000000004'), 'riding\n');
-  stopShip(f.app, 1, 4, 'Josh', (pid) => sig.push(pid));
+  await stopShip(f.app, 1, 4, 'Josh', (pid) => sig.push(pid));
   assert.deepEqual(sig, [process.pid], 'only the riding one was signalled');
 });
 
-test("the kit's line refuses a ship whose commit main already holds (fast-forwarded, not yet pushing)", () => {
+test("the kit's line refuses a ship whose commit main already holds (fast-forwarded, not yet pushing)", async () => {
   const f = fakeApp();
   f.put(f.kit, 5, ['1700000000', 'ticket/21-kit', 'waiting for CI since 12:01', f.head, '', '', 'order']);
   const sig: number[] = [];
-  assert.throws(() => stopShip(f.app, 2, 5, 'Josh', (pid) => sig.push(pid)), StopRefused);
+  await assert.rejects(() => stopShip(f.app, 2, 5, 'Josh', (pid) => sig.push(pid)), StopRefused);
   f.put(f.kit, 5, ['1700000000', 'ticket/21-kit', 'waiting for CI since 12:01', 'a'.repeat(40), '', '', 'order']);
-  assert.equal(stopShip(f.app, 2, 5, 'Josh', (pid) => sig.push(pid)).name, '#3');
+  assert.equal((await stopShip(f.app, 2, 5, 'Josh', (pid) => sig.push(pid))).name, '#3');
   assert.deepEqual(sig, [process.pid]);
 });
 

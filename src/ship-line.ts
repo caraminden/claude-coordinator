@@ -23,7 +23,16 @@ const when = pacificStamp;
  * did it. A person's move pins the ship; a Taskmaster's is refused on a pinned ship, or when it would put the ship past one.
  * Throws an HttpError saying why not. Returns the order written.
  */
-export function moveShip(app: Pick<App, 'store' | 'releases' | 'waits'>, projectId: number, movedSeq: number, seqs: number[], by: Mover, reason?: string): number[] {
+export function moveShip(app: Pick<App, 'store' | 'releases' | 'waits'>, projectId: number, movedSeq: number, seqs: number[], by: Mover, reason?: string): Promise<number[]> {
+  // One move at a time per scheme: each reads who placed what, waits for the write, then records it.
+  const next = (turns.get(projectId) ?? Promise.resolve()).catch(() => {}).then(() => moveNow(app, projectId, movedSeq, seqs, by, reason));
+  turns.set(projectId, next);
+  return next;
+}
+
+const turns = new Map<number, Promise<unknown>>();
+
+async function moveNow(app: Pick<App, 'store' | 'releases' | 'waits'>, projectId: number, movedSeq: number, seqs: number[], by: Mover, reason?: string): Promise<number[]> {
   const { store, releases, waits } = app;
   releases.poll(); // the line as it is now, so a pin placed a second ago counts
   const targets = releases.view((id) => id === projectId)[0]?.targets ?? [];
@@ -63,7 +72,7 @@ export function moveShip(app: Pick<App, 'store' | 'releases' | 'waits'>, project
   try {
     // The ships people placed, for the land scripts: a holding (Regenerate) ship goes behind them (#1827, "Person's drag wins").
     const pins = waiting.filter((e) => (e.seq === movedSeq ? !by.taskmaster : state.placed[placedKey(e)]?.taskmaster === false)).map((e) => e.seq);
-    order = own ? waits!.setOrder(seqs, note, movedSeq, pins) : writeOrder(landQueue(repo!), schemeLine(repo!), seqs, note, movedSeq, pins);
+    order = await (own ? waits!.setOrder(seqs, note, movedSeq, pins) : writeOrder(landQueue(repo!), schemeLine(repo!), seqs, note, movedSeq, pins));
   } catch (err) {
     throw new HttpError(409, (err as Error).message);
   }
@@ -95,7 +104,7 @@ export function seqsFor(line: LineEntry[], ship: number, before?: number): numbe
  * 'moved'; 'first' when it already is; 'refused' when a person's pin is in the way or the write failed (logged); null when it
  * isn't waiting in the line (not handed off yet, shipping now, or a land script too old to move it).
  */
-export function shipFirst(app: Pick<App, 'store' | 'releases' | 'waits'>, projectId: number, ticketId: number, by: Mover, reason: string): 'moved' | 'first' | 'refused' | null {
+export async function shipFirst(app: Pick<App, 'store' | 'releases' | 'waits'>, projectId: number, ticketId: number, by: Mover, reason: string): Promise<'moved' | 'first' | 'refused' | null> {
   app.releases.poll();
   const line = app.releases.view((id) => id === projectId)[0]?.targets.flatMap((t) => t.line) ?? [];
   const waiting = line.filter((e) => !e.holds && e.movable);
@@ -103,7 +112,7 @@ export function shipFirst(app: Pick<App, 'store' | 'releases' | 'waits'>, projec
   if (!e) return null;
   if (waiting[0] === e) return 'first';
   try {
-    moveShip(app, projectId, e.seq, seqsFor(line, e.seq), { ...by, taskmaster: true }, reason);
+    await moveShip(app, projectId, e.seq, seqsFor(line, e.seq), { ...by, taskmaster: true }, reason);
     return 'moved';
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;

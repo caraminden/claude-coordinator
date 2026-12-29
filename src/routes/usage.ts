@@ -30,10 +30,10 @@ export const usageRoutes: Route[] = [
     path: '/api/admin/usage',
     who: ['person'],
     access: 'admin',
-    handler({ res, app }) {
+    async handler({ res, app }) {
       const ledger = app.store.usage;
       const rows = ledger.rows();
-      return json(res, 200, { since: ledger.since(), items: unusedList(rows, app.usageKnown?.() ?? [], ledger.since(), pacificDay(Date.now())) });
+      return json(res, 200, { since: ledger.since(), items: unusedList(rows, (await app.usageKnown?.()) ?? [], ledger.since(), pacificDay(Date.now())) });
     },
   },
 ];

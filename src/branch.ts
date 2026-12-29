@@ -188,7 +188,7 @@ export async function emptyBranch(repoDir: string, branch: string, startedAt: nu
   return !tipTime || tipTime < startedAt;
 }
 
-/** Build <n>'s branch as a ref: local build/<n>, else origin's; null when it has none (src/workspace.ts buildBranch). */
+/** Build <n>'s branch as a ref: local build/<n>, else origin's; null when it has none (src/workspace.ts buildBranchLater). */
 export async function buildRefOf(repoDir: string, build: number): Promise<string | null> {
   for (const ref of [`refs/heads/build/${build}`, `refs/remotes/origin/build/${build}`]) {
     if (await tryGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], repoDir)) return ref;

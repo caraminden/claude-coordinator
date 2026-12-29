@@ -5,9 +5,10 @@
 // The limits come from 10 days of turn events (5,620 turns, to 2026-11-17): the model's gap after a tool result was
 // p50 2 s, p99 52 s, p99.9 118 s. So a turn is quiet 5 min after its last output, or 2 min past an open tool's own
 // timeout when that is later (a test run with a 10 min timeout is not quiet until 12 min).
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ContentBlock } from './claude-events.ts';
+import { onFileThread } from './file-thread.ts';
 
 export const QUIET_MS = 5 * 60_000;
 export const GRACE_MS = 2 * 60_000;
@@ -79,33 +80,6 @@ export interface ProcCheck {
   ranMs?: number;
 }
 
-interface Proc {
-  pid: number;
-  ppid: number;
-  start: number;
-  cpu: number;
-  comm: string;
-}
-
-/** Every process's parent, start (clock ticks since boot) and CPU ticks, from /proc. */
-function procs(root = '/proc'): Map<number, Proc> {
-  const out = new Map<number, Proc>();
-  for (const d of readdirSync(root)) {
-    if (!/^\d+$/.test(d)) continue;
-    try {
-      const s = readFileSync(`${root}/${d}/stat`, 'utf8');
-      const close = s.lastIndexOf(')');
-      const comm = s.slice(s.indexOf('(') + 1, close);
-      const f = s.slice(close + 2).split(' ');
-      // After the name: state(0) ppid(1) ... utime(11) stime(12) ... starttime(19).
-      out.set(+d, { pid: +d, ppid: +f[1], cpu: +f[11] + +f[12], start: +f[19], comm });
-    } catch {
-      /* gone meanwhile */
-    }
-  }
-  return out;
-}
-
 /** `pid` and everything under it. */
 export function descendants(all: Map<number, { pid: number; ppid: number }>, pid: number): number[] {
   const kids = new Map<number, number[]>();
@@ -121,10 +95,10 @@ export function descendants(all: Map<number, { pid: number; ppid: number }>, pid
   return out;
 }
 
-const uptimeTicks = () => parseFloat(readFileSync('/proc/uptime', 'utf8')) * 100;
-const cmdline = (pid: number) => {
+const uptimeTicks = async () => parseFloat(await readFile('/proc/uptime', 'utf8')) * 100;
+const cmdline = async (pid: number) => {
   try {
-    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' ').slice(0, 120);
+    return (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0').filter(Boolean).join(' ').slice(0, 120);
   } catch {
     return '';
   }
@@ -137,10 +111,10 @@ const cmdline = (pid: number) => {
  */
 export async function checkProcess(claudePid: number | null, sampleMs = 1000): Promise<ProcCheck> {
   if (!claudePid) return { verdict: 'unknown', text: "Couldn't find this turn's process: it may run in a container or on another machine." };
-  const a = procs();
+  const a = await onFileThread('procStats');
   if (!a.has(claudePid)) return { verdict: 'gone', text: "The turn's process is gone: it should end by itself in a moment." };
   await sleep(sampleMs);
-  const b = procs();
+  const b = await onFileThread('procStats');
   if (!b.has(claudePid)) return { verdict: 'gone', text: "The turn's process just ended." };
   const tree = descendants(b, claudePid);
   const used = tree.some((p) => b.get(p)!.cpu - (a.get(p)?.cpu ?? b.get(p)!.cpu) > 0);
@@ -148,8 +122,8 @@ export async function checkProcess(claudePid: number | null, sampleMs = 1000): P
   const claudeStart = b.get(claudePid)!.start;
   const cmds = tree.filter((p) => p !== claudePid && b.get(p)!.start > claudeStart + 200 && b.get(b.get(p)!.ppid)?.pid === claudePid).sort((x, y) => b.get(x)!.start - b.get(y)!.start);
   const oldest = cmds[0];
-  const command = oldest ? cmdline(oldest) || b.get(oldest)!.comm : undefined;
-  const ranMs = oldest ? Math.max(0, (uptimeTicks() - b.get(oldest)!.start) * 10) : undefined;
+  const command = oldest ? (await cmdline(oldest)) || b.get(oldest)!.comm : undefined;
+  const ranMs = oldest ? Math.max(0, ((await uptimeTicks()) - b.get(oldest)!.start) * 10) : undefined;
   const mins = ranMs !== undefined ? `${Math.round(ranMs / 60_000)}m` : '';
   const text = used
     ? command

@@ -520,7 +520,7 @@ test("a round is saved as each scheme's check starts, so a restart mid-round fin
     type Saved = { round?: { schemes: { name: string; state: string }[] } };
     let saved: Saved | undefined;
     const seen: string[][] = [];
-    const watching = { start: (o: Parameters<typeof jobs.start>[0]) => (seen.push((saved?.round?.schemes ?? []).map((x) => `${x.name}:${x.state}`)), jobs.start(o)), look: jobs.look.bind(jobs) };
+    const watching = { startLater: (o: Parameters<typeof jobs.startLater>[0]) => (seen.push((saved?.round?.schemes ?? []).map((x) => `${x.name}:${x.state}`)), jobs.startLater(o)), look: jobs.look.bind(jobs) };
     const ks = new KitSync({
       kitDir: kit,
       projectsDir,
@@ -563,7 +563,7 @@ test("a scheme's check runs in a citadel-heavy slot, so a round with several sch
     commit(repo(projectsDir, '3/repo'), { [LAND.path]: land1 }, 'setup');
     commit(kit, { [LAND.template]: land1.replace('# v1', '# v2') }, 'v2');
     const argvs: string[][] = [];
-    const watching = { start: (o: Parameters<typeof jobs.start>[0]) => (argvs.push(o.argv), jobs.start(o)), look: jobs.look.bind(jobs) };
+    const watching = { startLater: (o: Parameters<typeof jobs.startLater>[0]) => (argvs.push(o.argv), jobs.startLater(o)), look: jobs.look.bind(jobs) };
     let saved: unknown;
     const ks = new KitSync({
       kitDir: kit,
@@ -1065,7 +1065,7 @@ function heldSync(root: string, jobs: KitSyncDeps['jobs'], held: { on: boolean }
   // The scheme took v1 by an earlier sync (its trailer) and keeps an edit of its own.
   commit(repo(projectsDir, '3/repo'), { [LAND.path]: edit(land1, 22, "# the scheme's own line") }, `Kit sync\n\n${TRAILER}: ${first}`);
   const box = { saved: undefined as KitSyncState | undefined, started: 0, mails: [] as string[], settled: [] as string[], notes: [] as string[], cards: 0 };
-  const watching = { start: (o: Parameters<typeof jobs.start>[0]) => (box.started++, jobs.start(o)), look: jobs.look.bind(jobs) };
+  const watching = { startLater: (o: Parameters<typeof jobs.startLater>[0]) => (box.started++, jobs.startLater(o)), look: jobs.look.bind(jobs) };
   const mk = async () => {
     const { KitSync } = await import('../src/kit-sync.ts');
     return new KitSync({

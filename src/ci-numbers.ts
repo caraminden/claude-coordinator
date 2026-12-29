@@ -87,22 +87,31 @@ export class CiNumbers {
   }
 
   /** Keep a run's numbers, then flag any series of them whose step up has just held. */
-  take(project: Project, claims: RunClaims, body: unknown): { stored: number; steps: CiNumberStep[] } {
+  async take(project: Project, claims: RunClaims, body: unknown): Promise<{ stored: number; steps: CiNumberStep[] }> {
+    // Before anything is read from the store: nothing may change between the series limit's check and the write.
+    const ref = await this.lineOf(project.id, claims.ref);
     const at = this.now();
     const sent = parseNumbers(body).filter((n) => !(SUITE_TIME.test(n.name) && n.unit === 's' && this.busyPc(claims.repository, at - n.value * 1000, at)));
     const names = new Set(this.store.ciNumberNames(project.id));
     const fresh = sent.filter((n) => !names.has(n.name)).length;
     if (names.size + fresh > LIMITS.series) throw new HttpError(413, `${project.name} has ${names.size} series of CI numbers; a scheme keeps at most ${LIMITS.series}, so a new one is refused`);
-    const ref = this.lineOf(project.id, claims.ref);
     this.store.putCiNumbers(sent.map((n) => ({ project_id: project.id, ...n, workflow: claims.workflow, run_id: claims.runId, run_attempt: claims.runAttempt, sha: claims.sha, ref, created_at: at })));
     const steps = sent.flatMap((n) => this.check(project, n.name, ref) ?? []);
     return { stored: sent.length, steps };
   }
 
   /** #2231: ship runs' push-to-verdict, read from GitHub's run and job times (no upload: GitHub's runners can't reach the store), kept once per run and flagged by the same rule. */
-  own(project: Project, times: ShipTime[]): void {
-    const have = new Set([PUSH_TO_VERDICT, PUSH_TO_VERDICT_PIPELINE].flatMap((n) => this.store.ciNumberRuns(project.id, n, 'refs/heads/main', 500).map((r) => r.run_id)));
-    const fresh = times.filter((t) => !have.has(t.runId)).sort((a, b) => a.at - b.at);
+  async own(project: Project, times: ShipTime[]): Promise<void> {
+    const unkept = () => {
+      const have = new Set([PUSH_TO_VERDICT, PUSH_TO_VERDICT_PIPELINE].flatMap((n) => this.store.ciNumberRuns(project.id, n, 'refs/heads/main', 500).map((r) => r.run_id)));
+      return times.filter((t) => !have.has(t.runId));
+    };
+    const refs = new Map<string, string>();
+    for (const branch of new Set(unkept().map((t) => t.branch))) refs.set(branch, await this.lineOf(project.id, `refs/heads/${branch}`));
+    // Asked again after the await: another poll may have kept some meanwhile.
+    const fresh = unkept()
+      .filter((t) => refs.has(t.branch))
+      .sort((a, b) => a.at - b.at);
     if (!fresh.length) return;
     // #2578: runs on GitHub's runners send no suite-time row (tools/ci-numbers.sh skips there), so the poll reads their tier from the shard log and sets `pipeline`; an own-runner run's suite-time-pipeline row still counts.
     // A run with neither (no suite row at all: its suite overlapped another's, or the PC was busy, #1811/#2082, or the upload failed) is filed plain, as old rows are: a known gap, rare, and filing it nowhere would drop the reading (#2221).
@@ -124,7 +133,7 @@ export class CiNumbers {
         names.push(name);
         return true;
       })
-      .map(({ name, t }) => ({ project_id: project.id, name, value: t.value, unit: 's', workflow: t.workflow, run_id: t.runId, run_attempt: 1, sha: t.sha, ref: this.lineOf(project.id, `refs/heads/${t.branch}`), created_at: t.at }));
+      .map(({ name, t }) => ({ project_id: project.id, name, value: t.value, unit: 's', workflow: t.workflow, run_id: t.runId, run_attempt: 1, sha: t.sha, ref: refs.get(t.branch)!, created_at: t.at }));
     if (!rows.length) return;
     this.store.putCiNumbers(rows);
     for (const key of new Set(rows.map((r) => `${r.name}\t${r.ref}`))) {
@@ -139,13 +148,13 @@ export class CiNumbers {
   }
 
   /** A ship's land/<branch> run is main's next commit (tools/land.sh pushes the commit it is about to land there), so it is main's line; a build's ship run keeps its own ref (#2082). */
-  private lineOf(projectId: number, ref: string): string {
-    return ref.startsWith('refs/heads/land/') && !this.buildShip(projectId, ref.slice('refs/heads/land/'.length)) ? 'refs/heads/main' : ref;
+  private async lineOf(projectId: number, ref: string): Promise<string> {
+    return ref.startsWith('refs/heads/land/') && !(await this.buildShip(projectId, ref.slice('refs/heads/land/'.length))) ? 'refs/heads/main' : ref;
   }
 
-  private buildShip(projectId: number, branch: string): boolean {
+  private async buildShip(projectId: number, branch: string): Promise<boolean> {
     const ticket = this.store.ticketByBranch(branch, projectId);
-    return !!ticket && inBuild(this.store, ticket);
+    return !!ticket && (await inBuild(this.store, ticket));
   }
 
   /** Whether the Windows side of a PC with this repo's runners averaged over BUSY_PC between `from` and `to`; false with no samples. */

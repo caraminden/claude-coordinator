@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { buildBranch, catchUpMain, catchUpTicketDir, createTicketDir, mainSync, syncMain } from '../src/workspace.ts';
+import { buildBranchLater, catchUpMain, catchUpTicketDir, createTicketDir, mainSync, syncMain } from '../src/workspace.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'wtbase-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -72,9 +72,9 @@ test('a minion in a build branches from build/<n> once it exists, and from main 
   assert.equal(head(await inBuild(7)), git(['rev-parse', 'build/7'], repo), 'the build branch, not main');
   assert.equal(head(await inBuild(8)), git(['rev-parse', 'main'], repo), 'another build without a branch: main');
   assert.equal(head(await inBuild(null)), git(['rev-parse', 'main'], repo), 'no build: main');
-  assert.equal(buildBranch(repo, 7), 'build/7');
-  assert.equal(buildBranch(repo, 8), null);
-  assert.equal(buildBranch(null, 7), null);
+  assert.equal(await buildBranchLater(repo, 7), 'build/7');
+  assert.equal(await buildBranchLater(repo, 8), null);
+  assert.equal(await buildBranchLater(null, 7), null);
 });
 
 test('a build branch that only origin has is the base too', async () => {
@@ -82,9 +82,9 @@ test('a build branch that only origin has is the base too', async () => {
   git(['clone', '--quiet', remote, pushed], root);
   commit(pushed, 'on build 9');
   git(['push', '--quiet', 'origin', 'HEAD:refs/heads/build/9'], pushed);
-  assert.equal(buildBranch(repo, 9), null, 'not fetched yet');
+  assert.equal(await buildBranchLater(repo, 9), null, 'not fetched yet');
   const cwd = (await createTicketDir(root, 1, repo, ++n, n, 'x', 9)).cwd;
-  assert.equal(buildBranch(repo, 9), 'origin/build/9');
+  assert.equal(await buildBranchLater(repo, 9), 'origin/build/9');
   assert.equal(head(cwd), head(pushed));
 });
 

@@ -95,9 +95,9 @@ function line(waiting: number, held = false) {
     file: () => (existsSync(join(q, '.order')) ? readFileSync(join(q, '.order'), 'utf8') : null),
   };
 }
-const refusal = (fn: () => unknown) => {
+const refusal = async (fn: () => unknown) => {
   try {
-    fn();
+    await fn();
     return null;
   } catch (e) {
     assert.ok(e instanceof HttpError, String(e));
@@ -105,47 +105,44 @@ const refusal = (fn: () => unknown) => {
   }
 };
 
-test('two people move ships at once, before either move is written down: both hold, and the Taskmaster already sees both pins', () => {
+test('two people move ships at once, before either move is written down: both hold, and the Taskmaster already sees both pins', async () => {
   const s = line(4, true);
-  moveShip(s.app, s.p.id, 5, [5, 2, 3, 4], CARA);
+  await moveShip(s.app, s.p.id, 5, [5, 2, 3, 4], CARA);
   // Josh's page still shows the line from before Cara's move.
-  moveShip(s.app, s.p.id, 4, [4, 2, 3, 5], JOSH);
+  await moveShip(s.app, s.p.id, 4, [4, 2, 3, 5], JOSH);
   assert.deepEqual(s.order(), [4, 5, 2, 3], 'the last mover is in front, and the first keeps its place behind it');
   assert.deepEqual([...s.pins()].sort(), [
     [4, 'Josh'],
     [5, 'Cara'],
   ]);
   assert.equal(s.history().length, 2, 'neither move is lost from the history');
-  assert.match(refusal(() => moveShip(s.app, s.p.id, 5, seqsFor(s.entries(), 5, 2), TM))!, /placed by Cara/);
-  assert.match(refusal(() => moveShip(s.app, s.p.id, 3, seqsFor(s.entries(), 3), TM))!, /past .*which (Cara|Josh) placed/);
-  assert.equal(shipFirst(s.app, s.p.id, s.ids.get(3)!, TM, 'fixes a red test'), 'refused');
+  assert.match((await refusal(() => moveShip(s.app, s.p.id, 5, seqsFor(s.entries(), 5, 2), TM)))!, /placed by Cara/);
+  assert.match((await refusal(() => moveShip(s.app, s.p.id, 3, seqsFor(s.entries(), 3), TM)))!, /past .*which (Cara|Josh) placed/);
+  assert.equal(await shipFirst(s.app, s.p.id, s.ids.get(3)!, TM, 'fixes a red test'), 'refused');
   assert.deepEqual(s.order(), [4, 5, 2, 3]);
 });
 
-test('two moves of one ship at once: the last one places it, and it is pinned once', () => {
+test('two moves of one ship at once: the last one places it, and it is pinned once', async () => {
   const s = line(3, true);
-  moveShip(s.app, s.p.id, 4, [4, 2, 3], CARA);
-  moveShip(s.app, s.p.id, 4, [2, 4, 3], JOSH);
+  await moveShip(s.app, s.p.id, 4, [4, 2, 3], CARA);
+  await moveShip(s.app, s.p.id, 4, [2, 4, 3], JOSH);
   assert.deepEqual(s.order(), [2, 4, 3]);
   assert.deepEqual([...s.pins()], [[4, 'Josh']]);
 });
 
-test('a ship that takes the lock between the page showing it and its move is not moved, and nothing else is', () => {
+test('a ship that takes the lock between the page showing it and its move is not moved, and nothing else is', async () => {
   const s = line(3);
-  moveShip(s.app, s.p.id, 4, [4, 2, 3], CARA);
+  await moveShip(s.app, s.p.id, 4, [4, 2, 3], CARA);
   const was = s.file();
   const f = join(s.q, '0000000004');
   writeFileSync(f, readFileSync(f, 'utf8').replace('\n0\n', '\n1795067421\n'));
-  assert.equal(
-    refusal(() => moveShip(s.app, s.p.id, 4, [2, 4, 3], JOSH)),
-    'That change is no longer waiting in line to ship',
-  );
+  assert.equal(await refusal(() => moveShip(s.app, s.p.id, 4, [2, 4, 3], JOSH)), 'That change is no longer waiting in line to ship');
   assert.equal(s.file(), was);
   assert.equal(s.history().length, 1);
 });
 
 // Any mix of people, the Taskmaster, ships joining and ships leaving: the rules every one of them keeps.
-test('whatever people and the Taskmaster do to a line at once, no ship is lost, and no Taskmaster move takes a ship past one a person placed', () => {
+test('whatever people and the Taskmaster do to a line at once, no ship is lost, and no Taskmaster move takes a ship past one a person placed', async () => {
   for (const seed of [1, 2, 3, 4]) {
     let x = seed * 2654435761;
     const pick = (k: number) => {
@@ -183,7 +180,7 @@ test('whatever people and the Taskmaster do to a line at once, no ship is lost, 
         to = pick(was.length);
       const asked = [...rest.slice(0, to), moved, ...rest.slice(to)];
       const by = what < 5 ? TM : what === 5 ? CARA : JOSH;
-      const no = refusal(() => moveShip(s.app, s.p.id, moved, asked, by));
+      const no = await refusal(() => moveShip(s.app, s.p.id, moved, asked, by));
       const now = s.order();
       assert.deepEqual([...now].sort(), [...was].sort(), `${at}: the same ships`);
       if (by.taskmaster) {
@@ -273,7 +270,7 @@ for (const [what, line, want] of [
     // The drag is the server's own writeOrder, started as the script is about to replace .order; the script goes on once
     // that write is done, or is waiting for the script's lock.
     const waits = resolve(import.meta.dirname, '../src/waits.ts');
-    writeFileSync(join(dir, 'drag.mjs'), `import { readQueue, writeOrder } from '${waits}';\nwriteOrder('${q}', ${line.replace('@Q', `'${q}'`)}, [3, 2], 'Josh moved #3 to ship next', 3);\n`);
+    writeFileSync(join(dir, 'drag.mjs'), `import { readQueue, writeOrder } from '${waits}';\nawait writeOrder('${q}', ${line.replace('@Q', `'${q}'`)}, [3, 2], 'Josh moved #3 to ship next', 3);\n`);
     const bin = command(
       dir,
       'mv',

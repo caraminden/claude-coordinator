@@ -3,8 +3,7 @@
 // just what they do"; "Make it clear that these are default and highly recommended, but schemes should have autonomy";
 // on #1062's grilling: nothing locked on ("a scheme should be able to do whatever it wants"), an off skill left out of
 // the turn's kit copy with a deny rule behind it, Grunt types listed without a switch.
-import { readdirSync, readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
@@ -67,34 +66,22 @@ export function splitDescription(text: string): { what: string; trigger: string 
   return { what: sentences.filter((s) => !trigger.includes(s)).join(' '), trigger: trigger.join(' ') };
 }
 
-function read(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
-}
+const read = (path: string) => readFile(path, 'utf8').catch(() => null);
 
-function itemsIn(root: string, source: SkillItem['source']): SkillItem[] {
+async function itemsIn(root: string, source: SkillItem['source']): Promise<SkillItem[]> {
   const out: SkillItem[] = [];
   const prefix = source === 'kit' ? `${KIT_PLUGIN}:` : '';
-  const list = (dir: string) => {
-    try {
-      return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    } catch {
-      return [];
-    }
-  };
-  for (const e of list(join(root, 'skills'))) {
+  const list = async (dir: string) => (await readdir(dir, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name));
+  for (const e of await list(join(root, 'skills'))) {
     if (!e.isDirectory()) continue;
-    const text = read(join(root, 'skills', e.name, 'SKILL.md'));
+    const text = await read(join(root, 'skills', e.name, 'SKILL.md'));
     if (text === null) continue;
     const fm = frontmatter(text);
     out.push({ name: `${prefix}${e.name}`, kind: 'skill', source, slug: e.name, ...splitDescription(String(fm.description ?? '')) });
   }
-  for (const e of list(join(root, 'agents'))) {
+  for (const e of await list(join(root, 'agents'))) {
     if (!e.isFile() || !e.name.endsWith('.md')) continue;
-    const text = read(join(root, 'agents', e.name));
+    const text = await read(join(root, 'agents', e.name));
     if (text === null) continue;
     const fm = frontmatter(text);
     const slug = typeof fm.name === 'string' && fm.name ? fm.name : e.name.replace(/\.md$/, '');
@@ -104,8 +91,8 @@ function itemsIn(root: string, source: SkillItem['source']): SkillItem[] {
 }
 
 /** The kit's skills and Grunt types, then the scheme repo's own (`.claude/skills`, `.claude/agents`). */
-export function listSkills(kitDir: string, repoDir: string | null): SkillItem[] {
-  return [...itemsIn(kitDir, 'kit'), ...(repoDir ? itemsIn(join(repoDir, '.claude'), 'scheme') : [])];
+export async function listSkills(kitDir: string, repoDir: string | null): Promise<SkillItem[]> {
+  return [...(await itemsIn(kitDir, 'kit')), ...(repoDir ? await itemsIn(join(repoDir, '.claude'), 'scheme') : [])];
 }
 
 /** Where in its turn a skill ran (Josh's "when"). */

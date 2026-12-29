@@ -86,7 +86,7 @@ test('a ticket that holds the line goes first among the waiters in the core, dep
 
 // Person's drag wins (Cara, 2026-11-24): a ship a person placed (.order's "#pin" line, written by the server) stays ahead
 // of one that holds the line; the holder goes right behind the last pinned ship still waiting, ahead of the other ranks.
-test('a holding ticket goes behind the ships a person placed, ahead of the rest, in the core, deploy-queue.sh and the server', () => {
+test('a holding ticket goes behind the ships a person placed, ahead of the rest, in the core, deploy-queue.sh and the server', async () => {
   const q = mkdtempSync(join(root, 'queue-pin-'));
   writeFileSync(join(q, '0000000001'), deployTicket('deploy-a'));
   writeFileSync(join(q, '0000000002'), coreTicket('core-b'));
@@ -103,7 +103,7 @@ test('a holding ticket goes behind the ships a person placed, ahead of the rest,
   assert.deepEqual(core, want, 'the kit core');
   // The server writes the pins it is given, and a reader still finds every rank and who set it.
   const line = readQueue(q, 4, () => true);
-  writeOrder(q, line, [2, 1], 'Cara moved core-b', 2, [2]);
+  await writeOrder(q, line, [2, 1], 'Cara moved core-b', 2, [2]);
   assert.match(readFileSync(join(q, '.order'), 'utf8'), /^# Cara moved core-b\n0000000002\n0000000001\n0000000004\n0000000003\n#pin 2\n$/);
 });
 

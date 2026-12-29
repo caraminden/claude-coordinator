@@ -1,5 +1,5 @@
 // Project checkouts and per-ticket working directories.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -153,25 +153,7 @@ export function syncMain(repoDir: string): Promise<void> {
  * A build's branch (build branches, specs/build-branches.md): `build/<n>` in the scheme repo, or origin's
  * copy when only a push made it. null when the build has none, which is every build until its build
  * minion makes the branch, and every scheme that uses the build label without build branches (Delve).
- * Synchronous: the minion's prompt asks at the start of each turn.
  */
-export function buildBranch(repoDir: string | null, build: number | null | undefined): string | null {
-  if (!repoDir || !build) return null;
-  for (const [ref, name] of [
-    [`refs/heads/build/${build}`, `build/${build}`],
-    [`refs/remotes/origin/build/${build}`, `origin/build/${build}`],
-  ]) {
-    try {
-      execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: repoDir, stdio: 'ignore', timeout: 10_000 });
-      return name;
-    } catch {
-      // Not this one.
-    }
-  }
-  return null;
-}
-
-/** buildBranch off the server's thread, for a turn's start (#2137). */
 export async function buildBranchLater(repoDir: string | null, build: number | null | undefined): Promise<string | null> {
   if (!repoDir || !build) return null;
   for (const [ref, name] of [
@@ -185,9 +167,9 @@ export async function buildBranchLater(repoDir: string | null, build: number | n
 }
 
 /** A minion in a build under way (its branch merges there, not to main), or the build's own minion, which ships the build. */
-export function inBuild(store: Pick<Store, 'getProject' | 'getSetting'>, ticket: Pick<Ticket, 'id' | 'project_id' | 'build'>): boolean {
+export async function inBuild(store: Pick<Store, 'getProject' | 'getSetting'>, ticket: Pick<Ticket, 'id' | 'project_id' | 'build'>): Promise<boolean> {
   if (ticket.build == null) return false;
-  return store.getSetting<number>(buildOwnerKey(ticket.project_id, ticket.build)) === ticket.id || !!buildBranch(store.getProject(ticket.project_id)?.repo_dir ?? null, ticket.build);
+  return store.getSetting<number>(buildOwnerKey(ticket.project_id, ticket.build)) === ticket.id || !!(await buildBranchLater(store.getProject(ticket.project_id)?.repo_dir ?? null, ticket.build));
 }
 
 /**

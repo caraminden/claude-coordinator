@@ -447,7 +447,7 @@ async function askTaskmaster(app: App, lead: Ticket, r: CabalMemberRow, need: 's
   const own = store.getProject(lead.project_id)!;
   const to = await ensureCoordinatorFor(app, project, null);
   // Its handoff goes to that scheme's shared inbox/, where its minion can read it: turns never read across schemes' folders.
-  const file = handoff ? relayFile(projectSharedDir(app.dataDir, own.id), projectSharedDir(app.dataDir, project.id), own.name, handoff) : null;
+  const file = handoff ? await relayFile(projectSharedDir(app.dataDir, own.id), projectSharedDir(app.dataDir, project.id), own.name, handoff) : null;
   const author = `${overseerOf({ name: name(app, lead) })} (#${lead.number} of ${own.name})`;
   const body = text(file?.path ?? null);
   const { held } = runner.relayTaskmaster(lead.id, to.id, author, body, true, '', false, need);

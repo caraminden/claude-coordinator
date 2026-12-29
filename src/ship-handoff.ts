@@ -292,7 +292,7 @@ export interface Prepared {
 const PREPARED_KEYS = ['summary', 'learned', 'risk', 'risk_reason', 'risk_kind', 'fix', 'deploy', 'stay_open', 'waiting_on'];
 export const isShipOption = (label: unknown) => /^ship it$/i.test(String(label ?? '').trim());
 /** Whether a ship card here is one the server could ship: a minion on a tools/land.sh ship path, outside a build (a build's cards go to its minions). A pull-request scheme's card stays the minion's. */
-const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !inBuild(app.store, ticket);
+const serverShips = async (app: App, ticket: Ticket) => ticket.kind === 'ticket' && !!ticket.cwd && (app.store.getProject(ticket.project_id)?.ship_path ?? 'citadel') === 'citadel' && (await hasLand(ticket.cwd)) && !(await inBuild(app.store, ticket));
 
 /** Whether checkHandoff would let this high-risk change ship with nobody asked (#2906): no blocking reviewer holds it, and asksAnyway has no reason. */
 async function needsNoGo(app: App, ticket: Ticket, args: Record<string, unknown>): Promise<boolean> {

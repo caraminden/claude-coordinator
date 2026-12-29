@@ -172,7 +172,7 @@ class UnitTurn extends ChildTurn {
    */
   override async keepUp(ensureSupervisor: () => void) {
     const sup = (await pidsOff(this.dir)).supervisor;
-    if (sup !== undefined && !supervisorAlive(sup)) ensureSupervisor();
+    if (sup !== undefined && !(await supervisorAlive(sup))) ensureSupervisor();
   }
 }
 

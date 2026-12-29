@@ -2,7 +2,7 @@
 // sender's shared folder into the receiver's, under inbox/<sender scheme>/, so a long write-up travels
 // as a path, not as text through two Taskmasters' contexts. The server does the copy: no turn gets
 // write access to another scheme's folder (the tripwire still blocks that).
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, sep } from 'node:path';
 import { HttpError } from './http.ts';
 import { thrown } from './thrown.ts';
@@ -16,38 +16,38 @@ const safe = (s: string) =>
     .slice(0, 80) || 'file';
 
 /** Copy `file` (absolute, or relative to `fromShared`) into `toShared`/inbox/<fromScheme>/; returns where it landed. */
-export function relayFile(fromShared: string, toShared: string, fromScheme: string, file: string): { path: string; size: number } {
+export async function relayFile(fromShared: string, toShared: string, fromScheme: string, file: string): Promise<{ path: string; size: number }> {
   let real: string;
   try {
-    real = realpathSync(isAbsolute(file) ? file : join(fromShared, file));
+    real = await realpath(isAbsolute(file) ? file : join(fromShared, file));
   } catch {
     throw new HttpError(400, `No file at ${file}. Attach a file from your scheme's shared folder (${fromShared})`);
   }
   // Resolved, so a symlink or ../ can't reach past the sender's own shared folder.
   let root: string;
   try {
-    root = realpathSync(fromShared);
+    root = await realpath(fromShared);
   } catch {
     throw new HttpError(400, `Your scheme's shared folder (${fromShared}) doesn't exist yet`);
   }
   if (!real.startsWith(root + sep)) throw new HttpError(400, `Only files in your scheme's shared folder (${fromShared}) can be attached`);
-  const st = statSync(real);
+  const st = await stat(real);
   if (!st.isFile()) throw new HttpError(400, `${file} is not a file`);
   const tooBig = () => new HttpError(413, `${file} is over ${RELAY_FILE_MAX / 1024 / 1024} MB: attach a shorter file, or a summary of it`);
   if (st.size > RELAY_FILE_MAX) throw tooBig(); // before reading: a huge file never comes into memory
-  const data = readFileSync(real);
+  const data = await readFile(real);
   if (data.length > RELAY_FILE_MAX) throw tooBig(); // grew since the stat
   const dir = join(toShared, 'inbox', safe(fromScheme));
-  mkdirSync(dir, { recursive: true });
+  await mkdir(dir, { recursive: true });
   // Its real place, so a symlinked inbox can't send the copy outside the receiver's shared folder.
-  const realDir = realpathSync(dir);
-  if (!realDir.startsWith(realpathSync(toShared) + sep)) throw new HttpError(409, "The receiving scheme's inbox folder points outside its shared folder");
+  const realDir = await realpath(dir);
+  if (!realDir.startsWith((await realpath(toShared)) + sep)) throw new HttpError(409, "The receiving scheme's inbox folder points outside its shared folder");
   const name = safe(basename(real));
   const ext = extname(name);
   for (let n = 1; ; n++) {
     const path = join(realDir, n === 1 ? name : `${name.slice(0, name.length - ext.length)}-${n}${ext}`);
     try {
-      writeFileSync(path, data, { flag: 'wx' }); // never overwrites what the receiver has
+      await writeFile(path, data, { flag: 'wx' }); // never overwrites what the receiver has
       return { path, size: data.length };
     } catch (e) {
       if (thrown(e).code !== 'EEXIST' || n >= 100) throw e;

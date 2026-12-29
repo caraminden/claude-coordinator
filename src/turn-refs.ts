@@ -2,7 +2,6 @@
 // keeps in its folder: its scheme's minions and those cards, which the link check reads (src/scheme-refs.ts). A card
 // posted or settled refreshes the snapshots of its scheme's running turns, at most once per refsGapMs.
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `TurnRefsDeps`.
-import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { access, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -105,20 +104,9 @@ export class TurnRefs {
     return { project: this.d.store.getProject(projectId)!, projects: this.d.store.listProjects(), tickets, openOf, links, lines: this.d.store.minionLines(projectId), settled: this.settledCards(projectId, open) };
   }
 
-  /**
-   * Write a turn's scheme-refs snapshot (scheme-refs.ts) for `ticket`, with its scheme's cards waiting on people. `now`
-   * writes it before returning (a launch: the turn reads it from its first reply); a refresh goes through putRefs.
-   */
-  writeRefs(file: string, ticket: Ticket, shared = this.refsShared(ticket.project_id), now = false) {
-    const text = this.refsText(ticket, shared);
-    if (now) {
-      // Whole or not at all: the link check may read it mid-turn.
-      writeFileSync(`${file}.new`, text);
-      renameSync(`${file}.new`, file);
-      // A refresh still on its way to this file would put older text back: it writes this one last.
-      const held = this.refsWrites.get(file);
-      if (held) held.text = text;
-    } else this.putRefs(file, text);
+  /** Write a turn's scheme-refs snapshot (scheme-refs.ts) for `ticket`, with its scheme's cards waiting on people, off the server's thread (putRefs). */
+  writeRefs(file: string, ticket: Ticket, shared = this.refsShared(ticket.project_id)) {
+    this.putRefs(file, this.refsText(ticket, shared));
   }
 
   /** A turn's scheme-refs snapshot (scheme-refs.ts) as text: its scheme's minions and the cards waiting on people. */
@@ -165,6 +153,15 @@ export class TurnRefs {
     })();
   }
 
+  /**
+   * The write under way to `ticketId`'s running turn's snapshot, if any: a turn's own card must be there before the
+   * call that posted it is answered, so the router holds that reply for it (src/http.ts holdReply).
+   */
+  cardWritten(ticketId: number): Promise<void> | undefined {
+    const turn = this.d.turns.get(ticketId);
+    return turn && this.refsWrites.get(join(turn.dir, 'scheme-refs.json'))?.done;
+  }
+
   /** Resolves once every snapshot write under way has reached its file. */
   async refsWritten(): Promise<void> {
     while (this.refsWrites.size) await Promise.all([...this.refsWrites.values()].map((w) => w.done));
@@ -180,17 +177,14 @@ export class TurnRefs {
    * link check knows it. At most once per refsGapMs per scheme (#1562): the first card refreshes at once, and the cards
    * after it within the gap share one refresh at its end. The card's own minion gets its snapshot at once either way:
    * its link check may read it before the gap ends, and a missing card there bounces its reply (cardlessChoices).
-   * `posted` (the turn posted the card itself) writes that one snapshot before returning, so it is there when the
-   * turn's tool call is answered; every other turn's goes off the server's thread (putRefs).
    */
-  refreshRefs(ticketId: number, posted = false) {
+  refreshRefs(ticketId: number) {
     const projectId = this.d.store.getTicket(ticketId)?.project_id;
     if (projectId === undefined) return;
     const last = this.refsLast.get(projectId);
     const wait = last ? last.at + this.refsGapMs - this.d.clock().now() : 0;
-    const own = posted ? ticketId : undefined;
-    if (!last?.due && wait <= 0) return this.writeSchemeRefs(projectId, undefined, own);
-    this.writeSchemeRefs(projectId, ticketId, own);
+    if (!last?.due && wait <= 0) return this.writeSchemeRefs(projectId);
+    this.writeSchemeRefs(projectId, ticketId);
     if (last?.due) return;
     const due = this.d.clock().setTimeout(() => {
       try {
@@ -203,11 +197,8 @@ export class TurnRefs {
     this.refsLast.set(projectId, { at: last!.at, due });
   }
 
-  /**
-   * Rewrite the snapshot of every turn running in `projectId`, or only `only`'s, outside the gap (refreshRefs). `own`'s
-   * is written before returning, the rest off the server's thread.
-   */
-  private writeSchemeRefs(projectId: number, only?: number, own?: number) {
+  /** Rewrite the snapshot of every turn running in `projectId`, or only `only`'s, outside the gap (refreshRefs). */
+  private writeSchemeRefs(projectId: number, only?: number) {
     // The gap starts only once a refresh read something: a card in a scheme with no turn running costs nothing.
     if (only === undefined) this.refsLast.delete(projectId);
     this.refsSeq.set(projectId, (this.refsSeq.get(projectId) ?? 0) + 1);
@@ -218,10 +209,7 @@ export class TurnRefs {
       if (t?.project_id !== projectId) continue;
       if (!shared && only === undefined) this.refsLast.set(projectId, { at: this.d.clock().now() });
       try {
-        const file = join(turn.dir, 'scheme-refs.json');
-        // A turn that ended took its folder with it (putRefs checks the same, off the thread).
-        if (id === own && !existsSync(file)) continue;
-        this.writeRefs(file, t, (shared ??= this.refsShared(projectId)), id === own);
+        this.writeRefs(join(turn.dir, 'scheme-refs.json'), t, (shared ??= this.refsShared(projectId)));
       } catch {
         // A stale snapshot only means a card goes unchecked.
       }

@@ -5,10 +5,11 @@
 // a test run's file counts (#545, tools/progress-reporter.ts) fill in done and total.
 import { readTail } from './wait-tail.ts';
 import { median as statsMedian } from './stats.ts';
-import { execFile, execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
-import { readdir, readFile, stat as statFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
+import { readdir, readFile, rm, stat as statFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import type { Store } from './db.ts';
 import type { Ship } from './branch.ts';
 import type { CiRuns } from './ci-wait.ts';
@@ -327,23 +328,27 @@ export const behindOld = (line: LandTicket[], t: LandTicket) => line.some((o) =>
  * what, for the waiters' output. Returns the order written. `at` as a function reads the line: it is read again when
  * deploy-queue.sh rewrote .order meanwhile (a ship back in line for its retry), so that ship keeps its place (#2132).
  */
-export function writeOrder(q: string, at: LandTicket[] | (() => LandTicket[]), seqs: number[], note: string | ((order: number[]) => string), moved?: number, pins: number[] = []): number[] {
+let orderWrites = 0;
+export async function writeOrder(q: string, at: LandTicket[] | (() => LandTicket[]), seqs: number[], note: string | ((order: number[]) => string), moved?: number, pins: number[] = []): Promise<number[]> {
   const f = join(q, '.order'),
-    tmp = `${f}.tmp${process.pid}`;
+    // Its own each call: two drags can be under way at once.
+    tmp = `${f}.tmp${process.pid}-${++orderWrites}`;
   for (let tries = 1; ; tries++) {
-    const was = read(f) ?? '',
+    const was = (await readFile(f, 'utf8').catch(() => '')) ?? '',
       line = typeof at === 'function' ? at() : at;
     const waiting = line.filter((t) => t.got === 0 && t.orders && !behindOld(line, t)).map((t) => t.seq);
     const order = moved != null && waiting.includes(moved) ? moveIn(waiting, seqs, moved) : [...new Set([...seqs.filter((n) => waiting.includes(n)), ...waiting])];
     if (!order.length) throw new Error('Nothing is waiting in line to reorder');
     // By a rename, as the queue scripts write their tickets, so a waiter never reads half of it.
-    writeFileSync(tmp, `# ${(typeof note === 'string' ? note : note(order)).replace(/[\x00-\x1f]+/g, ' ')}\n${order.map((n) => String(n).padStart(10, '0')).join('\n')}\n${pins.length ? `#pin ${pins.join(' ')}\n` : ''}`);
+    await writeFile(tmp, `# ${(typeof note === 'string' ? note : note(order)).replace(/[\x00-\x1f]+/g, ' ')}\n${order.map((n) => String(n).padStart(10, '0')).join('\n')}\n${pins.length ? `#pin ${pins.join(' ')}\n` : ''}`);
     // Renamed under the lock deploy-queue.sh's queue_front rewrites .order under, and only over what was read above.
     try {
-      execFileSync('flock', ['-w', '2', join(q, '.order.lock'), 'sh', '-c', '[ "$(cat "$2" 2>/dev/null)" = "$(printf %s "$3")" ] || exit 75; mv -f "$1" "$2"', 'sh', tmp, f, was]);
+      await promisify(execFile)('flock', ['-w', '2', join(q, '.order.lock'), 'sh', '-c', '[ "$(cat "$2" 2>/dev/null)" = "$(printf %s "$3")" ] || exit 75; mv -f "$1" "$2"', 'sh', tmp, f, was], { timeout: 10_000 });
       return order;
     } catch (e) {
-      if ((e as { status?: number }).status !== 75 || tries === 3) throw new Error("Couldn't write the line's order, so nothing moved: try again", { cause: e });
+      if ((e as { code?: number }).code === 75 && tries < 3) continue;
+      await rm(tmp, { force: true });
+      throw new Error("Couldn't write the line's order, so nothing moved: try again", { cause: e });
     }
   }
 }
@@ -904,13 +909,13 @@ export class Waits {
    * the line's order (given `moved`, only it moves: moveIn); a holder, a ticket no longer waiting or one from an older branch
    * is left out. `note` says who moved what, for the waiters' output. Returns the order written.
    */
-  setOrder(seqs: number[], note: string | ((order: number[]) => string), moved?: number, pins: number[] = []): number[] {
+  async setOrder(seqs: number[], note: string | ((order: number[]) => string), moved?: number, pins: number[] = []): Promise<number[]> {
     if (!this.d.deployState) throw new Error('This server has no ship line');
     const line = () => {
       this.pollNow();
       return this.line;
     };
-    const order = writeOrder(join(this.d.deployState, 'queue'), line, seqs, note, moved, pins);
+    const order = await writeOrder(join(this.d.deployState, 'queue'), line, seqs, note, moved, pins);
     this.pollNow();
     return order;
   }

@@ -4,10 +4,11 @@
 // scheme's repo, switches it on for the scheme's members, and sends the minion its brief: ship it, then build
 // the idea. The decision record: docs/adr/ (the new-app one).
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { exists } from './build-output.ts';
 import { manifestOn, parseManifest, MANIFEST } from './app-services.ts';
 import { pickFor, pickReason } from '../public/model-table.js';
 import { APP_NAME } from './appname.ts';
@@ -39,11 +40,12 @@ export async function freeAppPort(taken: Set<number>, [from, to] = PORTS): Promi
 }
 
 /** The label its workflow runs on when the scheme has a CI runner its workflows already use; else null, and no workflow. */
-export function schemeRunner(project: Pick<Project, 'name'>, repo: string): string | null {
+export async function schemeRunner(project: Pick<Project, 'name'>, repo: string): Promise<string | null> {
   const label = runnerLabel(project.name);
   const dir = join(repo, '.github', 'workflows');
-  if (!label || !existsSync(dir)) return null;
-  return readdirSync(dir).some((f) => /\.ya?ml$/.test(f) && readFileSync(join(dir, f), 'utf8').includes(label)) ? label : null;
+  if (!label || !(await exists(dir))) return null;
+  for (const f of await readdir(dir)) if (/\.ya?ml$/.test(f) && (await readFile(join(dir, f), 'utf8')).includes(label)) return label;
+  return null;
 }
 
 /** Names and ports of make_app calls still between their checks and their registration: two at once never share one. */
@@ -75,10 +77,10 @@ export async function makeApp(app: App, project: Project, caller: Ticket, by: st
   if (store.getContraption(name) || making.names.has(name)) throw new HttpError(409, `There is already an app called ${name}`);
   const repo = repoSlug(project.repo_url);
   if (!project.repo_dir || !repo) throw new HttpError(400, `${project.name} has no GitHub repo to keep the app in`);
-  if (existsSync(join(project.repo_dir, appDir(name)))) throw new HttpError(409, `${appDir(name)} already exists in ${project.name}'s repo`);
-  making.names.add(name);
+  making.names.add(name); // taken before the first await, so a second ask for it is refused
   let port = 0;
   try {
+    if (await exists(join(project.repo_dir, appDir(name)))) throw new HttpError(409, `${appDir(name)} already exists in ${project.name}'s repo`);
     port = await freeAppPort(new Set([...store.listContraptions().map((c) => c.port), ...making.ports]));
     making.ports.add(port);
     return await make(app, project, caller, by, { name, title, idea, maker, repo, port });
@@ -100,7 +102,7 @@ async function make(app: App, project: Project, caller: Ticket, by: string, a: {
   const ticket = store.getTicket(id)!;
   let files: string[];
   try {
-    files = generateApp({ repo: cwd, name, title, idea, runner: schemeRunner(project, cwd) });
+    files = generateApp({ repo: cwd, name, title, idea, runner: await schemeRunner(project, cwd) });
     await run('git', ['add', '--', ...files], { cwd, timeout: COMMAND_MS });
     await run('git', ['commit', '--quiet', '--no-verify', '-m', `New app ${name}: the kit's starter (make_app, #1136)`], {
       cwd,

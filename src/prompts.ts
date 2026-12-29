@@ -326,7 +326,7 @@ const UI_SHOT = 'tools/ui-shot.ts';
 /**
  * A turn's prompt in two halves (#878): `system` for system-prompt.md, the same across a scheme's minions and turns,
  * and `turn` for the start of the turn message: who and where the minion is, and what changes between turns.
- * `deploys`: the server runs this scheme's code (runsRepo), so tools/deploy.sh and pending-deploy
+ * `deploys`: the server runs this scheme's code (runsRepoLater), so tools/deploy.sh and pending-deploy
  * mean something here; elsewhere those lines are left out.
  */
 /** The UI-checks line (#1044): this scheme's screenshot widths and themes, whether the ready note carries them, and its own note. `tool` is the repo's own (shotTool), else the kit's ui-measure is named, unless its skill is off. Only tools/ui-shot.ts takes the widths and themes from the turn's env. */

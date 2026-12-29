@@ -12,7 +12,7 @@
 // And a commit counts by its change (#261): one landed from another branch, cherry-picked or rebased
 // with a new hash, the way one minion lands another's work. A branch with no commits of its own never
 // counts as work in: it is on main trivially.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { buildRefOf, madeCommits } from './branch.ts';
 import { CloudPool } from './cloud-pool.ts';
-import { buildOwnerKey, type Store, type Ticket } from './db.ts';
+import { buildOwnerKey, type Project, type Store, type Ticket } from './db.ts';
 import { HttpError } from './http.ts';
 import { scoped } from './read-scope.ts';
 import type { Delivery, DeliveryState, NewDelivery } from './db/deliveries.ts';
@@ -284,22 +284,46 @@ export async function touchedSince(repo: string, branch: string, files: string[]
 }
 
 /** Whether the server running `head` runs this scheme's code: that commit is in the scheme's repo. */
-async function runs(repo: string | null, head: string | null): Promise<boolean> {
+export async function runsRepoLater(repo: string | null, head: string | null): Promise<boolean> {
   return !!repo && !!head && (await git(repo, ['cat-file', '-e', `${head}^{commit}`])) !== null;
 }
 
-/** The same by its exported name: a turn's start asks off the server's thread (#2137). */
-export const runsRepoLater = runs;
-
-/** The same, at once, for callers that can't wait: one git call of a few ms. */
-export function runsRepo(repo: string | null, head: string | null): boolean {
-  if (!repo || !head) return false;
-  try {
-    execFileSync('git', ['cat-file', '-e', `${head}^{commit}`], { cwd: repo, stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
+/**
+ * The scheme whose code this server runs (its repo has the live commit), looked up off the server's thread.
+ * `get` answers at once with what the last look found and starts another when a deploy moved the live commit or a
+ * scheme is still to be asked, so await `find` before the first `get`. A repo found without the commit is asked
+ * again only after a minute (it may fetch it), and one made or cloned since on the next look. Asking every repo on
+ * every call held a loaded server for seconds when no scheme has the commit (#1469).
+ */
+export function ownSchemeFinder(store: Pick<Store, 'listProjects' | 'getProject'>, head: () => string | null) {
+  let at: string | null = null;
+  let id: number | null = null;
+  let found = false;
+  let lacks = new Map<string, number>();
+  let finding: Promise<void> | null = null;
+  async function look(): Promise<void> {
+    const now = head();
+    // The id from the commit before stays until this one is looked up.
+    if (now !== at) [at, found, lacks] = [now, false, new Map()];
+    if (found) return;
+    for (const p of now ? store.listProjects() : []) {
+      if (!p.repo_dir || Date.now() - (lacks.get(p.repo_dir) ?? -Infinity) < 60_000) continue;
+      if (await runsRepoLater(p.repo_dir, now)) {
+        [id, found] = [p.id, true];
+        return;
+      }
+      lacks.set(p.repo_dir, Date.now());
+    }
+    id = null;
   }
+  const find = (): Promise<void> => (finding ??= look().finally(() => (finding = null)));
+  return {
+    find,
+    get(): Project | null {
+      if (!found || head() !== at) void find().catch((err) => console.error('Finding the own scheme failed:', err));
+      return id === null ? null : (store.getProject(id) ?? null);
+    },
+  };
 }
 
 export class LiveWaiters {
@@ -547,7 +571,7 @@ export class LiveWaiters {
   async elsewhere(ticket: number): Promise<string | null> {
     const t = this.store.getTicket(ticket);
     const repo = t && this.store.getProject(t.project_id)?.repo_dir;
-    return repo && this.head && !(await runs(repo, this.head)) ? repo : null;
+    return repo && this.head && !(await runsRepoLater(repo, this.head)) ? repo : null;
   }
 
   /** The commit by which `commit` is on the scheme's main, locally or on origin, or null. */
@@ -630,11 +654,11 @@ export class LiveWaiters {
       // closes then: merged means in the build, and live waits for the build to land (where this server runs the code).
       // A build's own minion is no feeder: its work being on build/<n> says nothing about the build reaching main.
       const ref = leader.build && !this.isBuildOwner(leader) ? await buildRefOf(b.repo, leader.build) : null;
-      if (ref && (await within(b.repo, ref, b.tip))) return c.when === 'merged' || !(await runs(b.repo, this.head)) ? 'go' : 'wait';
+      if (ref && (await within(b.repo, ref, b.tip))) return c.when === 'merged' || !(await runsRepoLater(b.repo, this.head)) ? 'go' : 'wait';
       return closed ? 'unshipped' : 'wait';
     }
     if (c.when === 'merged') return 'go';
-    if (!(await runs(b.repo, this.head))) return (await this.undeployed(c.after, landed)) ? 'wait' : 'go';
+    if (!(await runsRepoLater(b.repo, this.head))) return (await this.undeployed(c.after, landed)) ? 'wait' : 'go';
     return (await this.live({ ticket: c.ticket, commit: landed, reason: '', since: null })) ? 'go' : 'wait';
   }
 
@@ -951,7 +975,7 @@ export class LiveWaiters {
     // scheme's repo, which also has the live commit here (else it would be elsewhere()): look there too.
     const t = this.store.getTicket(w.ticket);
     const scheme = t && this.store.getProject(t.project_id)?.repo_dir;
-    const has = async (c: string) => (await within(this.repo, head, c)) !== null || (!!scheme && scheme !== this.repo && (await runs(scheme, head)) && (await within(scheme, head, c)) !== null);
+    const has = async (c: string) => (await within(this.repo, head, c)) !== null || (!!scheme && scheme !== this.repo && (await runsRepoLater(scheme, head)) && (await within(scheme, head, c)) !== null);
     if (await has(w.commit)) return true;
     const pr = await this.prs.commit(this.repo, w.commit);
     return !!pr?.commit && (await has(pr.commit));

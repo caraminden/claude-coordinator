@@ -359,7 +359,7 @@ test('the land line in the order set on the Releases page (#1002): the holder fi
   ticket(4, d.branch, 0, 'waiting', 40);
   await waits.poll();
   // Land next on d: the order names every waiter, d first; the holder isn't one of them.
-  assert.deepEqual(waits.setOrder([4, 1, 2, 4, 99], 'Cara moved #4 to land next'), [4, 2, 3]);
+  assert.deepEqual(await waits.setOrder([4, 1, 2, 4, 99], 'Cara moved #4 to land next'), [4, 2, 3]);
   assert.equal(readFileSync(join(state, 'queue', '.order'), 'utf8'), '# Cara moved #4 to land next\n0000000004\n0000000002\n0000000003\n');
   ticket(5, e.branch, 0, 'waiting', 1); // joined after: the back
   await waits.poll();
@@ -370,20 +370,20 @@ test('the land line in the order set on the Releases page (#1002): the holder fi
   assert.equal(waits.wait(d.id)!.text, `Releasing next: 2nd in line, behind #${a.number} (waiting for CI)`);
   assert.equal(waits.wait(b.id)!.chip, 'line · next train');
   // Only part of the line named (a stale page): those first, the rest keep their order behind.
-  assert.deepEqual(waits.setOrder([3], 'Josh moved #3 to land next'), [3, 4, 2, 5]);
+  assert.deepEqual(await waits.setOrder([3], 'Josh moved #3 to land next'), [3, 4, 2, 5]);
   // A landing from a branch before #1002 runs the old queue_lock (it waits for every lower ticket): never put in the
   // order, so it can't be ranked ahead of one that waits for it. It lands after the ordered ones.
   const f = minion();
   ticket(6, f.branch, 0, 'waiting', 1, false);
   await waits.poll();
   assert.equal(waits.line.find((t) => t.seq === 6)!.orders, false);
-  assert.deepEqual(waits.setOrder([6, 5], 'Josh moved #6 to land next'), [5, 3, 4, 2]);
+  assert.deepEqual(await waits.setOrder([6, 5], 'Josh moved #6 to land next'), [5, 3, 4, 2]);
   assert.deepEqual(
     waits.line.map((t) => t.seq),
     [1, 5, 3, 4, 2, 6],
   );
   for (const seq of [2, 3, 4, 5]) dead.add(`${seq}00 77`);
-  assert.throws(() => waits.setOrder([3], 'Josh'), /nothing is waiting in line/i, 'all shipped or gone meanwhile');
+  await assert.rejects(waits.setOrder([3], 'Josh'), /nothing is waiting in line/i, 'all shipped or gone meanwhile');
 });
 
 // The Trans Agenda #76: one from before #1002 that arrived first waits only for the lower tickets, so nobody behind it
@@ -402,7 +402,7 @@ test('the land line keeps a landing from before .order ahead of the ones behind 
     [1, 2, 3, 4],
   );
   // A move leaves #4 unranked: a deploy-queue.sh from before #1020 would put a ranked #4 ahead of #3.
-  assert.deepEqual(waits.setOrder([4, 2], 'Cara moved #4 to land next', 4), [2]);
+  assert.deepEqual(await waits.setOrder([4, 2], 'Cara moved #4 to land next', 4), [2]);
   assert.equal(readFileSync(join(state, 'queue', '.order'), 'utf8'), '# Cara moved #4 to land next\n0000000002\n');
 });
 

@@ -82,7 +82,7 @@ export function syncCalls(text: string): string[] {
 }
 
 /** The most `rare` and `owed` calls there may be. Lower them when you move calls off the thread; never raise them. */
-const RARE_MOST = 250;
+const RARE_MOST = 150;
 const OWED_MOST = 6;
 
 type Class = 'boot' | 'proc' | 'rare' | 'few' | 'owed';

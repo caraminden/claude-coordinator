@@ -228,7 +228,7 @@ test('the link check sends back the Transdata #6 reply, saying the card is below
   assert.equal(await check({ last_assistant_message: transdata6.replace('above', 'below'), prompt_id: 'p2' }, cfg), null);
 });
 
-test("a turn's snapshot marks its own cards below until a person writes or the turn ends", () => {
+test("a turn's snapshot marks its own cards below until a person writes or the turn ends", async () => {
   const fake = join(root, 'claude-412');
   writeFileSync(fake, '#!/bin/sh\nexit 0\n');
   chmodSync(fake, 0o755);
@@ -244,26 +244,28 @@ test("a turn's snapshot marks its own cards below until a person writes or the t
   const minion = store.createTicket({ project_id: p.id, title: 'Citations', permission_mode: 'bypassPermissions', created_by: 'Cara' });
   const other = store.createTicket({ project_id: p.id, title: 'Other', permission_mode: 'bypassPermissions', created_by: 'Cara' });
   const file = join(root, 'refs-412.json');
-  const snap = (t = minion) => {
-    (runner as any).writeRefs(file, store.getTicket(t.id)!, undefined, true);
+  writeFileSync(file, '{}');
+  const snap = async (t = minion) => {
+    (runner as any).writeRefs(file, store.getTicket(t.id)!);
+    await runner.refsWritten();
     return (JSON.parse(readFileSync(file, 'utf8')) as SchemeRefs).cards!.map((c) => [c.minion, c.kind, c.below]);
   };
   // Asked mid-turn, then more work: still below the turn's words.
   runner.emit(minion.id, 'question', { id: 'q1', questions: [{ header: 'Crossref mailto', question: 'Whose?' }] });
   runner.emit(minion.id, 'claude', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Testing meanwhile.' }] } });
-  assert.deepEqual(snap(), [[minion.number, 'question', true]]);
+  assert.deepEqual(await snap(), [[minion.number, 'question', true]]);
   // Another minion's snapshot doesn't place it.
-  assert.deepEqual(snap(other), [[minion.number, 'question', undefined]]);
+  assert.deepEqual(await snap(other), [[minion.number, 'question', undefined]]);
   // The turn ended: the next turn's words go under it.
   runner.emit(minion.id, 'claude', { type: 'result', subtype: 'success', is_error: false });
   runner.emit(minion.id, 'plan', { id: 'p1', summary: 'Build it', plan: 'x', status: 'pending' });
-  assert.deepEqual(snap(), [
+  assert.deepEqual(await snap(), [
     [minion.number, 'question', false],
     [minion.number, 'plan', true],
   ]);
   // A message mid-turn lets go of it too (a person's would answer it; the Taskmaster's leaves it waiting).
   runner.emit(minion.id, 'user_message', { author: 'Taskmaster', text: 'Also check PubMed' });
-  assert.deepEqual(snap(), [
+  assert.deepEqual(await snap(), [
     [minion.number, 'question', false],
     [minion.number, 'plan', false],
   ]);
@@ -316,7 +318,7 @@ test('the link check sends back a link to an answered card once, saying what hap
   assert.equal(await check({ last_assistant_message: "Waiting on you: [#394's card](#/p/2/t/394?e=11).", prompt_id: 'p2' }, cfg), null);
 });
 
-test("a turn's snapshot lists the scheme's recently settled cards with who settled them, when and how", () => {
+test("a turn's snapshot lists the scheme's recently settled cards with who settled them, when and how", async () => {
   const fake = join(root, 'claude-531');
   writeFileSync(fake, '#!/bin/sh\nexit 0\n');
   chmodSync(fake, 0o755);
@@ -350,7 +352,9 @@ test("a turn's snapshot lists the scheme's recently settled cards with who settl
   const allowed = store.listEvents(a.id).find((e) => e.kind === 'approval_result')!;
 
   const file = join(root, 'refs-531.json');
-  (runner as any).writeRefs(file, store.getTicket(tm.id)!, undefined, true);
+  writeFileSync(file, '{}');
+  (runner as any).writeRefs(file, store.getTicket(tm.id)!);
+  await runner.refsWritten();
   const snap = JSON.parse(readFileSync(file, 'utf8')) as SchemeRefs;
   const at = (t: typeof a, e: { id: number }) => `#/p/${p.id}/t/${t.number}?e=${e.id}`;
   assert.deepEqual(
@@ -369,7 +373,7 @@ test("a turn's snapshot lists the scheme's recently settled cards with who settl
   );
 });
 
-test('a later snapshot sees replies and results that came after the last one, and still not clicks on other cards (#622)', () => {
+test('a later snapshot sees replies and results that came after the last one, and still not clicks on other cards (#622)', async () => {
   const fake = join(root, 'claude-622');
   writeFileSync(fake, '#!/bin/sh\nexit 0\n');
   chmodSync(fake, 0o755);
@@ -389,27 +393,29 @@ test('a later snapshot sees replies and results that came after the last one, an
   runner.approvals.request(a.id, 'Bash', { command: 'ls', description: 'List' });
   const approval = store.listEvents(a.id).find((e) => e.kind === 'approval')!;
   const file = join(root, 'refs-622.json');
-  const settled = () => {
-    (runner as any).writeRefs(file, store.getTicket(tm.id)!, undefined, true);
+  writeFileSync(file, '{}');
+  const settled = async () => {
+    (runner as any).writeRefs(file, store.getTicket(tm.id)!);
+    await runner.refsWritten();
     return Object.fromEntries((JSON.parse(readFileSync(file, 'utf8')) as SchemeRefs).settled!.map((c) => [c.label, c.how]));
   };
-  assert.deepEqual(settled(), {});
+  assert.deepEqual(await settled(), {});
   // A click on q2 answers q2 only; a relayed message answers nothing.
   const click = runner.emit(a.id, 'user_message', { author: 'Cara', text: 'My answers…', answer: { questionId: 'q2', answers: [{ selected: ['B'] }] } });
   runner.emit(a.id, 'user_message', { author: 'Taskmaster', text: 'relay', from: 1 });
-  assert.deepEqual(settled(), { Two: `answered by Cara at ${clockTime(click.created_at)}: B` });
+  assert.deepEqual(await settled(), { Two: `answered by Cara at ${clockTime(click.created_at)}: B` });
   const typed = runner.emit(a.id, 'user_message', { author: 'Josh', text: 'Go with one', answer: { questionId: 'q1', answers: [{ other: 'Go with one' }] } });
   runner.approvals.decide(a.id, JSON.parse(approval.data).id, true, 'Cara');
   const allowed = store.listEvents(a.id).find((e) => e.kind === 'approval_result')!;
   // Josh's message came after the approval card too, but its result says how it ended.
-  assert.deepEqual(settled(), {
+  assert.deepEqual(await settled(), {
     One: `answered by Josh at ${clockTime(typed.created_at)}: Go with one`,
     Two: `answered by Cara at ${clockTime(click.created_at)}: B`,
     List: `allowed by Cara at ${clockTime(allowed.created_at)}`,
   });
   // A second reply doesn't replace the first.
   runner.emit(a.id, 'user_message', { author: 'Cara', text: 'Actually two' });
-  assert.equal(settled().One, `answered by Josh at ${clockTime(typed.created_at)}: Go with one`);
+  assert.equal((await settled()).One, `answered by Josh at ${clockTime(typed.created_at)}: Go with one`);
   assert.ok(q1.id < q2.id);
 });
 
@@ -432,7 +438,7 @@ test("a choices card settled by its page's Send reads as picks sent (#804)", () 
   );
 });
 
-test('an unrelated message does not settle a card; its own answer does, and is the one reported (#812)', () => {
+test('an unrelated message does not settle a card; its own answer does, and is the one reported (#812)', async () => {
   const fake = join(root, 'claude-812');
   writeFileSync(fake, '#!/bin/sh\nexit 0\n');
   chmodSync(fake, 0o755);
@@ -450,19 +456,21 @@ test('an unrelated message does not settle a card; its own answer does, and is t
   const card = runner.emit(a.id, 'question', { id: 'q1', questions: [{ header: 'Policy', question: '?' }] });
   runner.emit(a.id, 'user_message', { author: 'Cara', text: 'I just heard about code mode…' });
   const file = join(root, 'refs-812.json');
-  const snap = () => {
-    (runner as any).writeRefs(file, store.getTicket(tm.id)!, undefined, true);
+  writeFileSync(file, '{}');
+  const snap = async () => {
+    (runner as any).writeRefs(file, store.getTicket(tm.id)!);
+    await runner.refsWritten();
     return JSON.parse(readFileSync(file, 'utf8')) as SchemeRefs;
   };
-  assert.equal(snap().cards!.length, 1, 'still waiting after an unrelated message');
-  assert.deepEqual(snap().settled, []);
+  assert.equal((await snap()).cards!.length, 1, 'still waiting after an unrelated message');
+  assert.deepEqual((await snap()).settled, []);
   assert.deepEqual(
     store.openCardsOf(a.id).map((e) => e.id),
     [card.id],
   );
   const click = runner.emit(a.id, 'user_message', { author: 'Cara', text: 'My answers…', answer: { questionId: 'q1', answers: [{ selected: ['Yes'] }] } });
-  assert.equal(snap().cards!.length, 0);
-  assert.equal(snap().settled![0].how, `answered by Cara at ${clockTime(click.created_at)}: Yes`);
+  assert.equal((await snap()).cards!.length, 0);
+  assert.equal((await snap()).settled![0].how, `answered by Cara at ${clockTime(click.created_at)}: Yes`);
 });
 
 test("a secret card is a secret card in the minions list and the tools' waiting lines, naming only the secret", () => {

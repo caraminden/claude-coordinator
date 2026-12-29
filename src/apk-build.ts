@@ -7,8 +7,8 @@
 // ~/.config/citadel-android (the citadel:android-app skill), and publishes it and latest.json into the app's DATA_DIR/android/,
 // where its open route serves them to the update banner. An app whose APKs a release workflow signs on CI (Mandate) keeps that
 // path (src/apk-release.ts): this skips it. Nothing here touches the live slot, so a failed build changes nothing that runs.
+import { exists } from './build-output.ts';
 import { execResult, runLogged } from './exec.ts';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { access, copyFile, cp, lstat, mkdir, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { constants } from 'node:os';
@@ -40,9 +40,9 @@ async function capacitorDirs(dir: string): Promise<{ root: string; android: stri
 /** A Capacitor app: its Android project and config at the checkout's root, or where citadel-app.json's `capacitor` puts them. webDir is relative to the root (null when the config doesn't say). */
 export async function capacitorApp(dir: string): Promise<{ webDir: string | null; root: string; android: string } | null> {
   const { root, android } = await capacitorDirs(dir).catch(() => ({ root: '', android: 'android' }));
-  if (!existsSync(join(dir, android, 'app/build.gradle')) && !existsSync(join(dir, android, 'app/build.gradle.kts'))) return null;
+  if (!(await exists(join(dir, android, 'app/build.gradle'))) && !(await exists(join(dir, android, 'app/build.gradle.kts')))) return null;
   const at = (f: string) => join(dir, root, f);
-  if (existsSync(at('capacitor.config.json'))) {
+  if (await exists(at('capacitor.config.json'))) {
     try {
       const c = JSON.parse(await readFile(at('capacitor.config.json'), 'utf8'));
       return { webDir: typeof c?.webDir === 'string' ? c.webDir : null, root, android };
@@ -50,7 +50,7 @@ export async function capacitorApp(dir: string): Promise<{ webDir: string | null
       return { webDir: null, root, android };
     }
   }
-  if (existsSync(at('capacitor.config.ts'))) {
+  if (await exists(at('capacitor.config.ts'))) {
     const m = /webDir\s*:\s*['"]([^'"]+)['"]/.exec(await readFile(at('capacitor.config.ts'), 'utf8'));
     return { webDir: m?.[1] ?? null, root, android };
   }
@@ -233,9 +233,9 @@ export class ApkBuilds {
     if (!cap) {
       // A keyed contraption whose Capacitor project isn't where it's looked for would never get an APK, unheard: told once.
       const told = join(this.d.cacheDir, row.name, 'not-capacitor-told');
-      if ((await hasKey(this.d.keyDir, row.name)) && !existsSync(told)) {
-        mkdirSync(dirname(told), { recursive: true });
-        writeFileSync(told, '');
+      if ((await hasKey(this.d.keyDir, row.name)) && !(await exists(told))) {
+        await mkdir(dirname(told), { recursive: true });
+        await writeFile(told, '');
         this.d.tell(
           row,
           `${row.title} has a release key but no Android build: its Capacitor project isn't at the checkout's root (android/app/build.gradle and capacitor.config.json there). If it sits in a subfolder, name it in citadel-app.json: "capacitor": {"root": "<folder holding capacitor.config.json>", "android": "<folder holding app/build.gradle>"}, e.g. {"root": "android", "android": "android/native"}. Told once; the next deploy builds it.`,
@@ -263,41 +263,33 @@ export class ApkBuilds {
     const dir = join(this.d.cacheDir, row.name);
     // The commit its build last failed or was refused at, kept on disk so a restart doesn't tell it again.
     const failedAt = join(dir, 'failed-at');
-    if (
-      (() => {
-        try {
-          return readFileSync(failedAt, 'utf8').trim();
-        } catch {
-          return '';
-        }
-      })() === commit
-    )
-      return { skipped: 'already failed at this commit' };
-    const fail = (why: string, end?: string): Outcome => {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(failedAt, commit);
+    if ((await readFile(failedAt, 'utf8').catch(() => '')).trim() === commit) return { skipped: 'already failed at this commit' };
+    const fail = async (why: string, end?: string): Promise<Outcome> => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(failedAt, commit);
       this.d.tell(row, `${row.title}'s Android build at ${commit.slice(0, 9)} wasn't published: ${why}${end ? `\n\nThe end of its build log (${join(this.d.cacheDir, row.name, 'build.log')}):\n${end}` : ''}\n\nIt's tried again once a deploy carries a newer commit.`);
       return { failed: why };
     };
     const { jks: key, pass } = keyFiles(this.d.keyDir, row.name);
     // A missing key is told once, not per commit (a night of deploys woke the Taskmaster ten times): the marker stays until a check finds the key.
     const keyTold = join(dir, 'key-missing-told');
-    const there = [key, pass].filter((f) => existsSync(f));
+    const found = await Promise.all([key, pass].map(exists));
+    const there = [key, pass].filter((_, i) => found[i]);
     if (there.length === 2) {
-      rmSync(keyTold, { force: true });
+      await rm(keyTold, { force: true });
       this.knowKeyless(row.name, false);
     } else {
-      if (existsSync(keyTold)) {
+      if (await exists(keyTold)) {
         this.knowKeyless(row.name, !there.length);
         return { skipped: 'no release key yet, already told' };
       }
       // Half a pair is a key that was lost, not one never made: restore it, never make a new one (phones would have to uninstall).
-      const out = fail(
+      const out = await fail(
         there.length
           ? `half of its release key is missing: ${there[0]} is there but ${there[0] === key ? pass : key} isn't. Restore it from the desktop's CitadelBackups\\keys (deploy/desktop/README.md, "Restoring"); a new key is never made over half of one. Until then no APK is built after its deploys.`
           : `it has no release key yet (${key} and its .pass). A member makes it with Make release key on its Releases card, or approves the card make_release_key posts; until then no APK is built after its deploys.`,
       );
-      writeFileSync(keyTold, commit);
+      await writeFile(keyTold, commit);
       this.knowKeyless(row.name, !there.length);
       return out;
     }
@@ -324,7 +316,8 @@ export class ApkBuilds {
     // Its packages are the live slot's, which the deploy's build steps installed (npm ci): Capacitor's Android code is in them,
     // at the checkout's root and, for a project in a subfolder, in that folder's own node_modules (cap sync and the Gradle files look there).
     const folders = cap.root ? ['', cap.root] : [''];
-    const have = folders.filter((f) => existsSync(join(live, f, 'node_modules')));
+    const installed = await Promise.all(folders.map((f) => exists(join(live, f, 'node_modules'))));
+    const have = folders.filter((_, i) => installed[i]);
     if (!have.length) return fail(`${live} has no node_modules${cap.root ? ` (nor ${cap.root}/node_modules)` : ''}: its citadel-app.json build steps must install its packages (npm ci${cap.root ? ` --prefix ${cap.root}` : ''}) for Capacitor's Android project`);
     for (const f of have) {
       const modules = join(live, f, 'node_modules');
@@ -336,7 +329,7 @@ export class ApkBuilds {
     }
     if (built) {
       // Copied, not linked: cap sync copies a link into the APK's assets as a link.
-      if (!existsSync(join(live, built))) return fail(`its Capacitor webDir ${built} isn't in git and ${live} has none: its citadel-app.json build steps must build it`);
+      if (!(await exists(join(live, built)))) return fail(`its Capacitor webDir ${built} isn't in git and ${live} has none: its citadel-app.json build steps must build it`);
       await rm(join(src, built), { recursive: true, force: true });
       await mkdir(dirname(join(src, built)), { recursive: true });
       await cp(join(live, built), join(src, built), { recursive: true });
@@ -379,10 +372,10 @@ export class ApkBuilds {
       // The time a machine took isn't taken from what perigee still does: its own build, or the signing.
       deadline = Date.now() + BUILD_MS;
       if (!built) await step('gradlew assembleRelease', ['nice', '-n', '10', this.d.heavy, ...gradlew(VERSION_INIT)], join(src, cap.android));
-      if (!existsSync(unsigned)) throw new Error(`no ${unsigned.slice(src.length + 1)} after the build: its release build type must leave signing to Citadel`);
+      if (!(await exists(unsigned))) throw new Error(`no ${unsigned.slice(src.length + 1)} after the build: its release build type must leave signing to Citadel`);
       await rm(signed, { force: true });
-      await step('apksigner sign', [apksigner(this.d.home, env.ANDROID_HOME), 'sign', '--ks', key, '--ks-pass', `file:${pass}`, '--out', signed, unsigned], dir);
-      await step('apksigner verify', [apksigner(this.d.home, env.ANDROID_HOME), 'verify', signed], dir);
+      await step('apksigner sign', [await apksigner(this.d.home, env.ANDROID_HOME), 'sign', '--ks', key, '--ks-pass', `file:${pass}`, '--out', signed, unsigned], dir);
+      await step('apksigner verify', [await apksigner(this.d.home, env.ANDROID_HOME), 'verify', signed], dir);
     } catch (err) {
       if (err instanceof Killed) return { failed: err.message };
       return fail(thrown(err).message ?? String(err), await tail());

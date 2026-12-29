@@ -121,8 +121,6 @@ const fstatOff = (fd: number) => new Promise<Stats>((res, rej) => fstat(fd, (err
 const readOff = (fd: number, buf: Buffer, at: number) => new Promise<number>((res, rej) => read(fd, buf, 0, buf.length, at, (err, n) => (err ? rej(err) : res(n))));
 /** The chat event kinds that post or settle a card waiting on people (a person's message answers one). */
 const CARD_KINDS = new Set(['question', 'question_more', 'question_step', 'plan', 'approval', 'question_result', 'plan_result', 'approval_result', 'user_message']);
-/** The card kinds a turn posts itself: its own snapshot has them before its tool call returns (refreshRefs). */
-const POSTED_KINDS = new Set(['question', 'question_more', 'plan', 'approval']);
 const EVERYONES = new Set(['question', 'plan', 'approval']);
 
 export type Broadcast = (msg: object) => void;
@@ -1742,7 +1740,7 @@ export class Runner {
     } else {
       // Nothing still names the folder: a systemd-run the dead supervisor left starting the turn's scope would run it yet.
       const lost = (await readdir(dir)).find((n) => /^spec\.json\.\d+$/.test(n) && !alive(Number(n.slice(10))));
-      if (!lost || argInProc(dir)) return;
+      if (!lost || (await argInProc(dir))) return;
       await rename(join(dir, lost), join(dir, 'spec.json'));
     }
     // The turn may have ended while the disk was asked.
@@ -4142,7 +4140,7 @@ export class Runner {
     const row = this.store.addEvent(ticketId, kind, data, reserved);
     this.broadcast({ type: 'event', event: row });
     this.turnProgress.card(ticketId, row);
-    if (CARD_KINDS.has(kind)) this.refs.refreshRefs(ticketId, POSTED_KINDS.has(kind));
+    if (CARD_KINDS.has(kind)) this.refs.refreshRefs(ticketId);
     return row;
   }
 
@@ -4154,6 +4152,8 @@ export class Runner {
   warmCards(...args: Parameters<TurnRefs['warmCards']>) {
     return this.refs.warmCards(...args);
   }
+
+  cardWritten = (ticketId: number) => this.refs.cardWritten(ticketId);
 
   private writeRefs(...args: Parameters<TurnRefs['writeRefs']>) {
     return this.refs.writeRefs(...args);

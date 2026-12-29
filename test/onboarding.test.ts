@@ -70,7 +70,7 @@ test('schemes from before onboarding read as done', () => {
   assert.equal(store.createProject('Old', null).onboarding, 'done');
 });
 
-test('the catalogue gives names and one-line descriptions, never bodies', () => {
+test('the catalogue gives names and one-line descriptions, never bodies', async () => {
   const kit = join(root, 'kit');
   const repo = join(root, 'repo');
   const write = (path: string, text: string) => {
@@ -82,7 +82,7 @@ test('the catalogue gives names and one-line descriptions, never bodies', () => 
   write(join(repo, '.claude', 'skills', 'game-design', 'SKILL.md'), '---\nname: game-design\ndescription: Turns a design ask into a spec.\n---\n# Game design\nBODY-SECRET\n');
   write(join(repo, '.claude', 'agents', 'art-critic.md'), '---\nname: art-critic\ndescription: Looks at art.\ntools: Read\n---\nBODY-SECRET\n');
   write(join(repo, '.claude', 'rules', 'godot.md'), '---\npaths:\n  - "godot/**"\n---\n\n# Working in godot/\n\nBODY-SECRET\n');
-  const items = catalogue(
+  const items = await catalogue(
     [
       { name: 'Delve', repo_dir: repo },
       { name: 'Docs', repo_dir: null },

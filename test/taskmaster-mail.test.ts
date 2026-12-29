@@ -162,7 +162,7 @@ test("the route: wake: false leaves held mail, and a file goes into the receiver
   assert.equal(turn.filter((x: string) => x.startsWith('[Held mail from Taskmaster of Mine')).length, 2);
 });
 
-test('an attachment over 2 MB is refused from its size alone, even one too big for Node to read (#468 S06-7)', () => {
+test('an attachment over 2 MB is refused from its size alone, even one too big for Node to read (#468 S06-7)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'relay-big-'));
   try {
     const from = join(dir, 'from');
@@ -172,7 +172,7 @@ test('an attachment over 2 MB is refused from its size alone, even one too big f
     // Sparse, so it takes no disk; past 2 GiB readFileSync throws a plain Error, not the 413.
     writeFileSync(join(from, 'huge.bin'), '');
     truncateSync(join(from, 'huge.bin'), 2 ** 31 + 1);
-    assert.throws(
+    await assert.rejects(
       () => relayFile(from, to, 'Mine', 'huge.bin'),
       (e: Error) => e instanceof HttpError && e.status === 413,
     );

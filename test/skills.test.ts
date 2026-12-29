@@ -24,11 +24,11 @@ test('a description splits into what it does and its trigger sentences', () => {
   assert.deepEqual(splitDescription('Before shipping your branch: a Grunt reviews the diff. Also for "how risky".'), { what: 'A Grunt reviews the diff.', trigger: 'Before shipping your branch. Also for "how risky".' });
 });
 
-test("the list has every kit skill and Grunt type, and a scheme repo's own", () => {
+test("the list has every kit skill and Grunt type, and a scheme repo's own", async () => {
   const repo = join(root, 'repo');
   mkdirSync(join(repo, '.claude', 'skills', 'release-notes'), { recursive: true });
   writeFileSync(join(repo, '.claude', 'skills', 'release-notes', 'SKILL.md'), '---\nname: release-notes\ndescription: Writes notes. Use before a release.\n---\nBody');
-  const items = listSkills(KIT_DIR, repo);
+  const items = await listSkills(KIT_DIR, repo);
   const self = items.find((i) => i.name === 'citadel:self-review')!;
   assert.equal(self.source, 'kit');
   assert.ok(self.trigger.startsWith('Before shipping'), self.trigger);

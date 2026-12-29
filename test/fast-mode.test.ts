@@ -39,7 +39,7 @@ function world() {
     get: (k) => kv.get(k),
     set: (k, v) => kv.set(k, structuredClone(v)),
     jobs: {
-      start: (j) => {
+      startLater: async (j) => {
         runs.push({ sha: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: j.cwd, encoding: 'utf8' }).trim(), env: j.env });
         answer = { output: '', code: null };
       },

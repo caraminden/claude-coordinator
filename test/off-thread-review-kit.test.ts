@@ -150,7 +150,7 @@ test("a kit sync round merges, branches and commits a scheme's sync with no sync
   const f = kitFixture('kit-round-');
   const started: string[] = [];
   const box: { saved?: KitSyncState; cards: number } = { cards: 0 };
-  const jobs = fake<KitSyncDeps['jobs']>({ start: (o) => void started.push(o.cwd), look: async () => null });
+  const jobs = fake<KitSyncDeps['jobs']>({ startLater: async (o) => void started.push(o.cwd), look: async () => null });
   const ks = new KitSync(kitDeps(f, jobs, box));
   // Watched: the whole temp folder, so the merge's scratch files count too.
   const calls = await syncCallsUnder(tmpdir(), () => ks.poll());
@@ -169,7 +169,7 @@ test("a kit sync round's check end is read and its card posted with no synchrono
   const box: { saved?: KitSyncState; cards: number } = { cards: 0 };
   const real = new HostJobs(() => false);
   // The check is recorded as started; its end is what the 20 s round step reads.
-  const jobs = fake<KitSyncDeps['jobs']>({ start: () => {}, look: real.look.bind(real) });
+  const jobs = fake<KitSyncDeps['jobs']>({ startLater: async () => {}, look: real.look.bind(real) });
   const ks = new KitSync(kitDeps(f, jobs, box));
   await ks.poll();
   assert.equal(box.saved?.round?.schemes[0].state, 'checking');

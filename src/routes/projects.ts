@@ -36,6 +36,7 @@ import { HELPERS_SWITCH, helpersOn, type SweepNight, sweepsKey } from '../cloud-
 import { OUTSIDE_SWITCH, outsideOn } from '../sched-outside.ts';
 import { LAND_REDS_MS, landReds, readRetro } from '../land-reds.ts';
 import { tellWaiting } from '../schedule-cards.ts';
+import { loadTemplatesLater } from '../schedules.ts';
 import { askerName, scheduleFields, scheduleTemplate, scheduleView } from './schedule-api.ts';
 import { turnEnv, turnPins } from '../turn-launch.ts';
 import { byteSize } from '../prompts.ts';
@@ -570,11 +571,11 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/catalogue',
     who: PEOPLE_AND_TASKMASTER,
-    handler: ({ res, app, session, caller }) => {
+    handler: async ({ res, app, session, caller }) => {
       // A Taskmaster sees what its scheme's owner sees.
       const owner = caller ? app.store.getUser(app.store.getProject(caller.project_id)?.owner_id ?? -1) : null;
       const who = caller ? { uid: owner?.id, admin: !!owner?.admin } : session;
-      return json(res, 200, { items: catalogue(visibleSchemes(app.store, who), turnPins().KIT) });
+      return json(res, 200, { items: await catalogue(visibleSchemes(app.store, who), turnPins().KIT) });
     },
   },
   {
@@ -1429,7 +1430,10 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/projects/:project/schedules',
     who: PEOPLE_AND_TASKMASTER,
-    handler: async ({ res, app, project }) => json(res, 200, { schedules: await Promise.all(app.store.schedules.list(project.id).map((s) => scheduleView(app, s))) }),
+    handler: async ({ res, app, project }) => {
+      const templates = await loadTemplatesLater(); // once for the page, not once a schedule
+      return json(res, 200, { schedules: await Promise.all(app.store.schedules.list(project.id).map((s) => scheduleView(app, s, templates))) });
+    },
   },
   // Who waits on whom (#1679), for the Chains page and the chat head's chain link: waits on another minion, claim queues,
   // build feeders. Read from what the minions list already holds; cached a few seconds, as every chat open asks.
@@ -1667,7 +1671,7 @@ export const projectRoutes: Route[] = [
       const name = (s: string) => (/[,"[\]\n]/.test(s) ? JSON.stringify(s) : s);
       const author = toCitadel ? `${AGENT_NAME} of ${name(own.name)}, for ${person ? name(person.name) : 'no one'}, ${store.canSee(who, project.id) ? 'a' : 'not a'} ${project.name} member` : `${AGENT_NAME} of ${own.name}${senderLabel(app, from)}`;
       // A file (#405) is copied into the receiver's shared inbox/ before anything is sent, so a bad path sends nothing.
-      const file = body.file == null || body.file === '' ? null : relayFile(projectSharedDir(app.dataDir, own.id), projectSharedDir(app.dataDir, project.id), own.name, str(body.file, 'File', 1000));
+      const file = body.file == null || body.file === '' ? null : await relayFile(projectSharedDir(app.dataDir, own.id), projectSharedDir(app.dataDir, project.id), own.name, str(body.file, 'File', 1000));
       const attached = file ? `\n${APP_NAME} copied a file it attached into your scheme's shared folder, where your minions can read it too: ${file.path} (${byteSize(file.size)})` : '';
       const { held, left, woke } = runner.relayTaskmaster(from.id, to.id, author, text, wake, attached, body.urgent === true, need);
       // A reply from that scheme comes back to this Taskmaster, not to whichever of its scheme's is default (#919).

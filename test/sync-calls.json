@@ -5,26 +5,6 @@
   "deployState": ["boot",1,"IIFE at module load, git rev-parse (server.ts:1248)"],
   "rollback": ["rare",1,"Rollback citadelRollingBack d.clear() when roll back job ended; Releases read"]
  },
- "src/apk-build.ts": {
-  "capacitorApp": ["rare",4,"ApkBuilds.check after app deploy, startup 60 s timer, make key"],
-  "ApkBuilds.check": ["rare",13,"after an app deploy goes live or startup 60 s sweep; APK build"]
- },
- "src/apk-release.ts": {
-  "apksigner": ["rare",2,"APK build/publish/verify of signers"],
-  "install": ["rare",1,"APK publish into feed on build or release run"]
- },
- "src/app-services.ts": {
-  "AppServices.installNow": ["rare",1,"POST contraption install or deploy; existsSync data dir"],
-  "AppServices.deployNow": ["rare",8,"contraption deploy (button, ship, auto-deploy tick on new main)"]
- },
- "src/app-snapshots.ts": {
-  "newId": ["rare",2,"deploy data step takeSnapshot/restoreSnapshot"],
-  "takeSnapshot": ["rare",1,"contraption deploy data step before migration"],
-  "restoreSnapshot": ["rare",1,"contraption roll back / failed deploy data restore"]
- },
- "src/catalogue.ts": {
-  "itemsIn": ["rare",2,"GET /api/catalogue (MCP catalogue lookup)"]
- },
  "src/checkpoint.ts": {
   "walFrames": ["boot",2,"WAL checkpoint worker thread only"],
   "(module)": ["boot",3,"WAL checkpoint worker thread only"]
@@ -63,11 +43,6 @@
   "saveAskFiles": ["rare",1,"POST contraption ask with files (routes/contraptions.ts)"],
   "noteInbox": ["rare",5,"first ask file save only (inbox folder just created)"]
  },
- "src/contraption-media.ts": {
-  "readPng": ["rare",4,"contraption generate_image_codex tool call"],
-  "containerImage": ["rare",6,"contraption generate_image_codex or generate_image_gemini tool call (spawnSync)"],
-  "runMediaTool": ["rare",3,"contraption media MCP tool call (image generation)"]
- },
  "src/contraption-turns.ts": {
   "AGENT_CAP": ["boot",1,"module-level constant read at import"],
   "MACHINE_MCP": ["boot",1,"module-level constant read at import"],
@@ -102,12 +77,10 @@
  "src/events-db.ts": {
   "attachEventsIfThere": ["boot",1,"worker threads and db-view child process only"]
  },
- "src/exec.ts": {
-  "runLogged": ["rare",3,"contraption deploy build steps and APK builds"]
- },
  "src/file-jobs.ts": {
   "found": ["boot",1,"file worker thread only (src/file-thread.ts)"],
-  "jobs": ["boot",3,"file worker thread only (src/file-thread.ts)"]
+  "pidsInProc": ["boot",1,"file worker thread only (#3083)"],
+  "jobs": ["boot",5,"file worker thread only (src/file-thread.ts)"]
  },
  "src/front.ts": {
   "listenThroughFront": ["boot",2,"once at startup, before listening (server.ts:2722)"]
@@ -172,25 +145,16 @@
   "placedAt": ["rare",1,"a machine away: a stop or start-end with no copy, and every 5 s per turn marked for a machine away past AWAY_MS (machine-away.ts overdue); plus Runner.recover's sweep and re-attach at startup for a turn saved before Build 7 kept its machine; followed turns carry it, and the poll, stop, stray wait and agent routes read it off the thread (placedNow)"],
   "MachineTurn.alive": ["boot",1,"Runner.recover's sweep and re-attach at startup (wrapperAlive); the poll and stray wait use aliveOff"]
  },
- "src/make-app.ts": {
-  "schemeRunner": ["rare",3,"POST make-app contraption route"],
-  "makeApp": ["rare",1,"POST make-app contraption route (existsSync of target folder)"]
- },
  "src/memory-curator.ts": {
   "writeIndex": ["rare",1,"memory tidy apply or restore routes"],
   "readIndex": ["rare",1,"memory tidy apply, check and restore routes"],
   "readNote": ["rare",1,"memory tidy apply, check and restore routes"],
-  "restoreSaved": ["rare",3,"memory tidy Put back route"]
+  "restoreSaved": ["rare",2,"memory tidy Put back route"]
  },
  "src/memory-files.ts": {
   "plain": ["rare",1,"memory tidy apply, check and Put back, and a DELETE note on the Memory page (readFolder lstats for itself)"],
   "writeAtomic": ["rare",6,"a member approving or putting back a memory tidy, or deleting a note (note saves and upload records use writeAtomicOff)"],
   "deleteNote": ["rare",2,"DELETE memory note, or curator apply"]
- },
- "src/openrouter.ts": {
-  "outPath": ["rare",4,"generate_image, generate_audio, generate_speech MCP tools"],
-  "target": ["rare",1,"generate_image, generate_audio, generate_speech MCP tools"],
-  "writeOutput": ["rare",2,"generate_image, generate_audio, generate_speech MCP tools"]
  },
  "src/pin-spares.ts": {
   "pinSparesAt": ["rare",3,"pin copy at boot and re-pin on kit-only deploy SIGHUP"]
@@ -212,17 +176,11 @@
  "src/previews.ts": {
   "Previews.constructor": ["boot",1,"constructor, once at boot (rmSync of previews root)"],
   "Previews.start": ["rare",1,"POST preview start for a minion"],
-  "Previews.spawnPreview": ["rare",3,"preview boot (person opens a preview)"],
-  "Previews.proxyBuild": ["rare",3,"person opens a build preview page"]
+  "Previews.proxyBuild": ["rare",2,"person opens a build preview page"]
  },
  "src/push.ts": {
   "loadVapidKeys": ["boot",4,"server.ts startup, before listen"],
   "encryptPayload": ["proc",3,"node:crypto hkdfSync for web push"]
- },
- "src/quiet.ts": {
-  "procs": ["proc",2,"reads /proc stat, cmdline; quiet check every 40 polls"],
-  "uptimeTicks": ["proc",1,"reads /proc/uptime only"],
-  "cmdline": ["proc",1,"reads /proc/<pid>/cmdline only"]
  },
  "src/reaper.ts": {
   "Reaper.constructor": ["boot",1,"constructor, once at boot (server.ts:1012)"]
@@ -237,7 +195,6 @@
   "runOneShot": ["rare",1,"time-log, review describe, Settings repeat check routes"]
  },
  "src/review-set.ts": {
-  "loadStarters": ["rare",3,"Reviews page GET"],
   "put": ["boot",1,"never on the server: the runner passes an out map, so no file is written; only a CLI and tests write"],
   "renderSet": ["boot",2,"never on the server: the runner passes an out map, so no file is written; only a CLI and tests write"],
   "repoRubrics": ["boot",5,"importAllRubrics once per database at startup"],
@@ -245,9 +202,6 @@
  },
  "src/role-setup.ts": {
   "SHIPPED_IMAGES": ["boot",1,"tools/build-images/images.json read at module load before listen"]
- },
- "src/routes/reviews.ts": {
-  "kitAgent": ["rare",1,"Reviews page GET"]
  },
  "src/routes/tickets.ts": {
   "ticketRoutes": ["rare",1,"POST land route checks tools/land.sh"]
@@ -288,20 +242,10 @@
  "src/ship-stop.ts": {
   "descendants": ["proc",2,"walks /proc/<pid>/stat for signalling a ship"],
   "stopInLine": ["rare",1,"stop-ship from Status page or stopping a minion with a ship"],
-  "kitMoved": ["rare",2,"stop-ship check on the kit land line (git merge-base)"]
+  "kitMoved": ["rare",1,"stop-ship check on the kit land line (git merge-base)"]
  },
  "src/side-guard.ts": {
   "(module)": ["boot",1,"hook child process (readFileSync stdin)"]
- },
- "src/taskmaster-reads.ts": {
-  "holdsSecret": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
-  "real": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
-  "expand": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
-  "isFolder": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"]
- },
- "src/skills.ts": {
-  "read": ["rare",1,"Skills page, review page, usage list (listSkills)"],
-  "itemsIn": ["rare",1,"Skills page, review page, usage list (listSkills)"]
  },
  "src/standing-checks.ts": {
   "CHECKS": ["boot",1,"runs in the hourly standing-check worker thread"],
@@ -311,31 +255,33 @@
   "readText": ["boot",1,"runs in the hourly standing-check worker thread"]
  },
  "src/supervisor-client.ts": {
-  "supervisorAlive": ["proc",1,"reads /proc/<pid>/cmdline"],
-  "readSupervisor": ["rare",1,"only from ensureSupervisor and its pruneOld, when no turn supervisor answers (boot, deploy, a crash)"],
+  "readSupervisor": ["rare",2,"only from ensureSupervisor and its pruneOld, when no turn supervisor answers (boot, deploy, a crash)"],
   "ensureSupervisor": ["rare",7,"only when no supervisor runs: boot, deploy, crash"],
   "pruneOld": ["rare",3,"called only from ensureSupervisor when starting one"]
  },
- "src/taskmaster-files.ts": {
-  "relayFile": ["rare",8,"POST relay file between schemes (projects route)"]
+ "src/taskmaster-reads.ts": {
+  "holdsSecret": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
+  "real": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
+  "isFolder": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"],
+  "expand": ["boot",1,"a Taskmaster turn's PreToolUse hook child process only (hook-run.ts)"]
+ },
+ "src/tripwire-base.ts": {
+  "plainFile": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
+  "savesNote": ["boot",3,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"]
  },
  "src/tripwire-git.ts": {
   "git": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
-  "midMerge": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "sideTreeReason": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
+  "midMerge": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "gitHabitReason": ["boot",2,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "inTheWay": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "savePaths": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "writeSaves": ["boot",1,"hook child process only; server passes throwaway saves"]
  },
- "src/tripwire-base.ts": {
-  "savesNote": ["boot",3,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
-  "plainFile": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"]
- },
  "src/tripwire.ts": {
   "hasDeployScript": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "envBelow": ["boot",6,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
-  "globRoot": ["boot",5,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
+  "globRoot": ["boot",4,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "matches": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "realPath": ["boot",2,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "segmentReason": ["boot",2,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
@@ -347,10 +293,6 @@
  "src/turn-launch.ts": {
   "pinTurnFiles": ["rare",39,"boot, plus re-pin on SIGHUP after a kit/tools deploy"],
   "coordinatorAccess": ["rare",1,"readdirSync fallback only if openTickets unset; runner always sets it"]
- },
- "src/turn-refs.ts": {
-  "TurnRefs.writeRefs": ["rare",2,"a card a turn posts itself: its own snapshot is written before the tool call is answered (refreshRefs `posted`, pinned by test/off-thread-fs.test.ts); every other turn's goes through putRefs, off the thread"],
-  "TurnRefs.writeSchemeRefs": ["rare",1,"the same posted card: one existsSync of that turn's own snapshot before writeRefs writes it at once; other turns' snapshots are written off the thread"]
  },
  "src/turn-run.mjs": {
   "put": ["boot",2,"wrapper/supervisor child process, not the server"],
@@ -364,28 +306,22 @@
   "sweepTmpDirs": ["boot",1,"Runner.recover once at boot"]
  },
  "src/waits.ts": {
-  "NAMESPACED": ["boot",1,"readlink of /proc/self/ns/pid at module load, once (#2548)"],
   "read": ["rare",1,"a person's action only since #2135 (the 2 s poll, the Releases timer and auto-deploy's check read the line async): moving a ship or setting its order (setOrder's pollNow), stopping one (stopInLine, stopMinionShip), a fresh Releases read on a ship-line action"],
   "stat": ["rare",1,"a person's action only since #2135 (the 2 s poll, the Releases timer and auto-deploy's check read the line async): moving a ship or setting its order (setOrder's pollNow), stopping one (stopInLine, stopMinionShip), a fresh Releases read on a ship-line action"],
   "procStat": ["proc",1,"/proc/<pid>/stat: whether a ship line holder still runs, on each read of the line"],
   "files": ["rare",1,"a person's action only since #2135 (the 2 s poll, the Releases timer and auto-deploy's check read the line async): moving a ship or setting its order (setOrder's pollNow), stopping one (stopInLine, stopMinionShip), a fresh Releases read on a ship-line action"],
-  "writeOrder": ["rare",2,"person reorders the ship line"]
- },
- "src/wake.ts": {
-  "runsRepo": ["rare",1,"server.ts ownScheme: once per deployed head until a scheme's repo has the commit (then cached), and a repo without it at most once a minute"]
+  "NAMESPACED": ["boot",1,"readlink of /proc/self/ns/pid at module load, once (#2548)"]
  },
  "src/warm-up.ts": {
   "warmUp": ["boot",1,"a handover copy before ready (existsSync of the db), before listen"]
  },
  "src/workspace.ts": {
-  "surveyReports": ["rare",1,"Taskmaster turn start while onboarding open"],
-  "buildBranch": ["rare",1,"inBuild (a land/ branch's CI numbers upload, a ship card's check) and createTicketDir; a turn start, ticketBase and the card route use buildBranchLater"]
+  "surveyReports": ["rare",1,"Taskmaster turn start while onboarding open"]
  },
  "src/wrapper-alive.ts": {
   "wrapperAlive": ["boot",3,"Runner.recover's sweep and reattach at startup; the poll and stray wait use wrapperAliveOff (#2134)"],
   "pidIsWrapper": ["proc",2,"reads /proc/<pid>/cmdline and /proc/self only"],
   "claudePidNow": ["rare",1,"a turn killed from outside (waitForKillResume, read before wrapUp drops its folder) and a cut-off keepalive in Runner.recover at boot"],
-  "argInProc": ["proc",2,"reads /proc cmdlines only (rescue)"],
   "wrapperInProc": ["proc",2,"reads /proc cmdlines only (stale heartbeat)"]
  }
 }

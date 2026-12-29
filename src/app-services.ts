@@ -9,8 +9,8 @@
 // reported, and stopped and disabled only when an admin asks with replace: their files stay.
 // A boot check, a preview or a dev copy without a stand-in systemctl gets `off`: it never touches systemd.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { exists } from './build-output.ts';
 import { execResult, runLogged } from './exec.ts';
-import { closeSync, existsSync, openSync, readdirSync } from 'node:fs';
 import { appendFile, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { constants as osConstants, homedir } from 'node:os';
@@ -645,7 +645,7 @@ export class AppServices {
     // deploy's `data` step touches it (#1137: a snapshot before a migration, a restore on roll back), with the app stopped.
     const data = join(this.opts.home, '.local/share', row.name);
     let created = '';
-    if (!existsSync(data)) {
+    if (!(await exists(data))) {
       await mkdir(data, { recursive: true, mode: 0o700 });
       created = `Created ${data}.`;
     }
@@ -946,15 +946,15 @@ export class AppServices {
     let restore: Snapshot | null = null;
     let link = await readlink(folder).catch(() => null);
     /** An empty slots folder is one a deploy stopped right after making. */
-    const inTheWay = () => existsSync(slots) && readdirSync(slots).length > 0;
-    if (link === null && !existsSync(folder) && existsSync(join(a, '.git'))) {
+    const inTheWay = async () => (await exists(slots)) && (await readdir(slots)).length > 0;
+    if (link === null && !(await exists(folder)) && (await exists(join(a, '.git')))) {
       // A deploy stopped before linking the folder (a failed first deploy, or a move into the slot cut short): link it now.
       link = relative(dirname(folder), a);
       await symlink(link, folder);
       await say(`Linked ${folder} to ${a} again: an earlier deploy stopped before linking it.`);
     }
-    if (link === null && !existsSync(folder)) {
-      if (inTheWay()) throw new Error(`${slots} is there but ${folder} isn't: move it away first.`);
+    if (link === null && !(await exists(folder))) {
+      if (await inTheWay()) throw new Error(`${slots} is there but ${folder} isn't: move it away first.`);
       if (hooks.to) throw new Error(`${row.name} has never been deployed, so there is nothing to roll back.`);
       next = a;
       await mkdir(slots, { recursive: true });
@@ -966,7 +966,7 @@ export class AppServices {
         await checkout(folder, 'fetched');
         const branch = await git(folder, 'branch', '--show-current');
         if (branch !== view.branch) throw new Error(`${folder} is on ${branch || 'a detached HEAD'}, not ${view.branch}: switch it back by hand first.`);
-        if (inTheWay()) throw new Error(`${slots} is there already: move it away first.`);
+        if (await inTheWay()) throw new Error(`${slots} is there already: move it away first.`);
         await mkdir(slots, { recursive: true });
         await rename(folder, a);
         link = relative(dirname(folder), a);
@@ -986,7 +986,7 @@ export class AppServices {
       next = old === a ? b : a;
       await checkout(old, 'fetched');
       prev = await git(old, 'rev-parse', 'HEAD');
-      if (!existsSync(next)) {
+      if (!(await exists(next))) {
         await git(old, 'worktree', 'add', '--detach', '--quiet', next, 'HEAD');
         await say(`Made ${next}, a second checkout to build in.`);
       } else {
@@ -1059,13 +1059,13 @@ export class AppServices {
           if (m.build.length) {
             // Citadel's own CITADEL_HEAVY_* settings (a dev copy's lock folder, a test's pressure gate) carry over.
             const heavyEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('CITADEL_HEAVY_') && k !== 'CITADEL_HEAVY_HELD'));
-            const fd = openSync(view.log, 'a');
+            const out = await open(view.log, 'a');
             holder = spawn(this.opts.heavy, ['sh', '-c', 'echo; exec cat >/dev/null'], {
               cwd: appRoot(row, next),
               env: { ...env, ...heavyEnv, CITADEL_HEAVY_WHO: who, CITADEL_HEAVY_PRIORITY: '1', CITADEL_HEAVY_WHAT: `build: ${m.build.join('; ')}` },
-              stdio: ['pipe', 'pipe', fd],
+              stdio: ['pipe', 'pipe', out.fd],
             });
-            closeSync(fd);
+            void out.close().catch(() => {}); // not awaited: the listeners below must be on before the child can fail
             holder.stdin!.on('error', () => {}); // it may be gone already when the build ends
             const asked = Date.now();
             const ended = await new Promise<number | null>((ok) => {

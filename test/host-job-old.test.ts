@@ -25,3 +25,18 @@ test("a job's start renames the last run's folder away and deletes it, and any a
   await until('the old folders are deleted in the background', () => readdirSync(root).sort().join() === '7,70');
   await until('the job ends', () => readdirSync(dir).includes('code'));
 });
+
+test('startLater() builds the folder off the thread: it reads as running meanwhile, and two starts of one job take turns', async () => {
+  const dir = join(root, 'later');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'code'), '1'); // the last run's
+  const jobs = new HostJobs(() => false);
+  const job = (argv: string[]) => ({ dir, cwd: root, argv, env: { PATH: process.env.PATH! }, unit: 'u', description: 'd', ticketId: 7 });
+  const first = jobs.startLater(job(['true']));
+  const second = jobs.startLater(job(['echo', 'second']));
+  assert.deepEqual(await jobs.look(dir, 100), { output: '', code: null });
+  assert.ok(jobs.running() > 0, 'a job being set up would be cut off by a restart');
+  await Promise.all([first, second]);
+  await until('the second job ends', async () => (await jobs.look(dir, 100))?.code === 0 && jobs.running() === 0);
+  assert.equal((await jobs.look(dir, 100))!.output, 'second\n');
+});

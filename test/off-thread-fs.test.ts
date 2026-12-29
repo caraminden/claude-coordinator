@@ -37,6 +37,11 @@ import { tripwire, type TripwireConfig } from '../src/tripwire.ts';
 import { FakeClock } from './fake-clock.ts';
 import { fake } from './typed.ts';
 import type { SchemeRefs } from '../src/scheme-refs.ts';
+import { holdReply, json } from '../src/http.ts';
+import { supervisorAlive } from '../src/supervisor-client.ts';
+import { argInProc, wrapperAliveOff } from '../src/wrapper-alive.ts';
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import { fillPinSpares, readySpares, SPARES } from '../src/pin-spares.ts';
 import { fakeClaude, stopTurns, testPins, until, followed, runnerInsides } from './helpers.ts';
@@ -88,11 +93,22 @@ test("a card reaches a running turn's snapshot with no synchronous file call on 
     await runner.refsWritten();
   });
   assert.deepEqual(calls, []);
-  // A's own card is in its snapshot before emit returns, even with a refresh for the file still on its way: its reply
-  // may be checked against the file as soon as its tool call is answered.
+  // A's own card is in its snapshot once cardWritten settles, which the router waits for before it answers A's call,
+  // even with a refresh for the file still on its way: its reply may be checked against the file from then on.
   runner.emit(c.id, 'question_result', { id: 'q1', answers: {} });
   clock.advance(2_000);
-  runner.emit(a.id, 'question', { id: 'own', questions: [{ header: 'O', question: '?' }] });
+  const held: string[] = [];
+  const own = await syncCallsUnder(turns, async () => {
+    runner.emit(a.id, 'question', { id: 'own', questions: [{ header: 'O', question: '?' }] });
+    const res = new ServerResponse(new IncomingMessage(new Socket()));
+    res.end = ((text: string) => (held.push(text), res)) as typeof res.end;
+    holdReply(res, () => runner.cardWritten(a.id));
+    json(res, 201, {});
+    assert.deepEqual(held, [], 'the reply waits for the write');
+    await runner.cardWritten(a.id);
+  });
+  assert.deepEqual(own, []);
+  assert.equal(held.length, 1);
   assert.equal(
     (JSON.parse(readFileSync(file, 'utf8')) as SchemeRefs).cards!.some((x) => x.minion === a.number),
     true,
@@ -106,6 +122,20 @@ test("a card reaches a running turn's snapshot with no synchronous file call on 
   assert.deepEqual(fs.readdirSync(dir), ['scheme-refs.json']);
   assert.equal(fs.existsSync(join(turns, 'gone')), false);
   runnerInsides(runner).turns.clear();
+});
+
+test("a followed turn's and a rescue's look through /proc make no synchronous call on the server's thread", async () => {
+  const dir = mkdtempSync(join(root, 'proc-'));
+  writeFileSync(join(dir, 'container'), '');
+  writeFileSync(join(dir, 'beat'), '');
+  fs.utimesSync(join(dir, 'beat'), 0, 0); // stale, so /proc is asked
+  const own = readFileSync('/proc/self/cmdline', 'utf8').split('\0')[0];
+  const found: unknown[] = [];
+  const calls = await syncCallsUnder('/proc', async () => {
+    found.push(await wrapperAliveOff(dir), await argInProc(dir), await argInProc(own), await supervisorAlive(process.pid));
+  });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(found, [false, false, true, false]);
 });
 
 test("the flake log is read with no synchronous file call on the server's thread", async () => {
@@ -371,12 +401,12 @@ test('what acts on the ship line reads it fresh, never the snapshot of the last 
   // Since that poll #2 shipped and #4 joined.
   rmSync(join(w.q, '0000000002'));
   w.add(4);
-  assert.throws(() => moveShip(app, w.p.id, 2, [2, 3], by), /no longer waiting in line/);
-  assert.deepEqual(moveShip(app, w.p.id, 4, [4, 3], by), [4, 3]);
+  await assert.rejects(moveShip(app, w.p.id, 2, [2, 3], by), /no longer waiting in line/);
+  assert.deepEqual(await moveShip(app, w.p.id, 4, [4, 3], by), [4, 3]);
   // A stop (src/ship-stop.ts): its ticket left the line since the poll.
   await w.releases.pollA();
   rmSync(join(w.q, '0000000001'));
-  assert.throws(() => stopShip(fake<App>(app), w.p.id, 1, 'Cara'), /not|longer|left|isn't/);
+  await assert.rejects(() => stopShip(fake<App>(app), w.p.id, 1, 'Cara'), /not|longer|left|isn't/);
   // The Status panel's shipLines reads the line fresh too, with readQueueA (off the thread, #2111); the snapshot is what stays out.
   assert.doesNotMatch(readFileSync(join(import.meta.dirname, '..', 'src', 'ship-stop.ts'), 'utf8'), /LandsInFlight/);
 });
@@ -948,7 +978,7 @@ test("fast mode's tick starts a verify run with no blocking call (#2135)", async
     schemes: () => [{ id: 3, repo }],
     get: (k) => kv.get(k) as never,
     set: (k, v) => kv.set(k, v),
-    jobs: { start: (j) => started.push(j.cwd), look: async () => null },
+    jobs: { startLater: async (j) => void started.push(j.cwd), look: async () => null },
     dir: (p) => join(root, 'fast-run', String(p)),
     env: () => ({}),
     ticketOf: () => null,

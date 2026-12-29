@@ -1,9 +1,11 @@
 // Whether a turn's wrapper still runs, from its folder (pid.json, or a container turn's heartbeat) and /proc. The files
-// are read on the server's thread only at boot (wrapperAlive); a followed turn's poll and the stray wait ask them off
-// it (wrapperAliveOff, #2134). The /proc reads stay on the thread: kernel memory, no disk (#1980).
+// and /proc are read on the server's thread only at boot (wrapperAlive, wrapperInProc); a followed turn's poll, the stray
+// wait and a rescue ask off it (wrapperAliveOff, argInProc; #2134). A /proc/<pid>/cmdline read can wait on that
+// process's memory, so a scan of them all runs on the file thread.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { access, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { onFileThread } from './file-thread.ts';
 import { alive } from './turn-launch.ts';
 
 const exists = (path: string) =>
@@ -49,7 +51,7 @@ export async function wrapperAliveOff(dir: string): Promise<boolean | null> {
       (st) => st.mtimeMs,
       () => null,
     );
-    return at === null ? null : beatAlive(dir, at);
+    return at === null ? null : Date.now() - at < BEAT_STALE_MS || wrapperInProcOff(dir);
   }
   let pid: number;
   try {
@@ -57,7 +59,7 @@ export async function wrapperAliveOff(dir: string): Promise<boolean | null> {
   } catch {
     return null;
   }
-  return pidIsWrapper(dir, pid);
+  return pidIsWrapperOff(dir, pid);
 }
 
 // A container at its MemoryHigh stalls every process in it, heartbeats too, for a minute or more: a stale beat
@@ -73,6 +75,15 @@ function pidIsWrapper(dir: string, pid: number): boolean {
   }
 }
 
+/** pidIsWrapper off the server's thread. */
+async function pidIsWrapperOff(dir: string, pid: number): Promise<boolean> {
+  try {
+    return (await readFile(`/proc/${pid}/cmdline`, 'utf8')).includes(dir);
+  } catch {
+    return (await exists('/proc/self')) ? false : alive(pid);
+  }
+}
+
 /** The pid of the claude of the turn in `dir` (0: not started), read on the thread: for boot, and a turn's end, whose folder goes in the same step. */
 export function claudePidNow(dir: string): number {
   try {
@@ -82,26 +93,37 @@ export function claudePidNow(dir: string): number {
   }
 }
 
-/** Whether a process this server can see has `arg` as one of its arguments; reads every process's cmdline. */
-export function argInProc(arg: string): boolean {
-  try {
-    return readdirSync('/proc').some((pid) => {
-      try {
-        return /^\d+$/.test(pid) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').includes(arg);
-      } catch {
-        return false; // ended meanwhile
-      }
-    });
-  } catch {
-    return false;
-  }
+let scan: Promise<string[] | null> | null = null;
+/** Every process's cmdline, read on the file thread; those asking in the same tick share one scan, none gets an older one. */
+const cmdlines = () =>
+  (scan ??= Promise.resolve().then(() => {
+    scan = null;
+    return onFileThread('cmdlines');
+  }));
+
+/** Whether a process this server can see has `arg` as one of its arguments; a scan that fails says yes, so nothing is taken for gone. */
+export async function argInProc(arg: string): Promise<boolean> {
+  return cmdlines().then(
+    (all) => !!all?.some((c) => c.split('\0').includes(arg)),
+    () => true,
+  );
+}
+
+/** Whether `cmdline` is `dir`'s wrapper (see wrapperInProc). */
+function runsWrapper(cmdline: string, dir: string, orStarting: boolean): boolean {
+  const argv = cmdline.split('\0');
+  if (argv.at(-1) === '') argv.pop();
+  // `<node> <pin>/turn-wrapper.mjs <dir>` exactly (`.ts` before #1343, still running across that deploy): a podman exec or
+  // conmon whose argv also ends in dir isn't the wrapper, unless `orStarting` asks for the podman exec too (one in its own
+  // scope outlives the server that ran it).
+  return argv.at(-1) === dir && (/\/turn-wrapper\.(mjs|ts)$/.test(argv.at(-2) ?? '') || (orStarting && argv.includes('exec')));
 }
 
 /**
  * Whether a process this server can see runs `dir`'s wrapper (turn-launch's `<node> <pin>/turn-wrapper.mjs <dir>`). A rootless
  * container's processes are in the host's /proc under host pids, so a container turn's wrapper shows here while it lives,
  * stalled or not; once its container or exec dies it doesn't. Only for a stale heartbeat, or a container turn with no pid.json
- * at a restart (reattach): it reads every process's cmdline.
+ * at a restart (reattach): it reads every process's cmdline, on the server's thread, so for boot.
  */
 export function wrapperInProc(dir: string, orStarting = false): boolean {
   let pids: string[];
@@ -112,18 +134,18 @@ export function wrapperInProc(dir: string, orStarting = false): boolean {
     // (Unknown would be no kinder: running() reads it as gone once the turn is past its start grace.)
     return false;
   }
-  for (const pid of pids) {
-    let argv: string[];
+  return pids.some((pid) => {
     try {
-      argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+      return runsWrapper(readFileSync(`/proc/${pid}/cmdline`, 'utf8'), dir, orStarting);
     } catch {
-      continue; // ended meanwhile
+      return false; // ended meanwhile
     }
-    if (argv.at(-1) === '') argv.pop();
-    // `<node> <pin>/turn-wrapper.mjs <dir>` exactly (`.ts` before #1343, still running across that deploy): a podman exec or
-    // conmon whose argv also ends in dir isn't the wrapper, unless `orStarting` asks for the podman exec too (one in its own
-    // scope outlives the server that ran it).
-    if (argv.at(-1) === dir && (/\/turn-wrapper\.(mjs|ts)$/.test(argv.at(-2) ?? '') || (orStarting && argv.includes('exec')))) return true;
-  }
-  return false;
+  });
 }
+
+/** wrapperInProc off the server's thread; a scan that fails says it runs, so the next look asks again. */
+const wrapperInProcOff = (dir: string) =>
+  cmdlines().then(
+    (all) => !!all?.some((c) => runsWrapper(c, dir, false)),
+    () => true,
+  );

@@ -5,9 +5,9 @@
 // When the person has Codex, it also gets generate_image_codex (#733's tool): a PNG from Codex's image_gen on
 // their own ChatGPT login, run in their container by codexImage() below; signed in to Gemini, generate_image_gemini
 // (#2590), agy's generate_image on their Google AI plan, by geminiImage() the same way.
-import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, constants, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { readdir, rm, stat } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { resolveFile } from './artifacts.ts';
 import { copyPinned } from './codex-review.ts';
@@ -279,27 +279,24 @@ const MAX_CODEX_PNG = 50 * 1024 * 1024;
  * The PNG a run left in its folder. The container can write there, so it's opened without following a link
  * and must be a plain PNG file of a sane size: the server must never copy one of its own files into the folder the app serves.
  */
-function readPng(file: string, label = 'Codex'): Buffer {
-  let fd: number;
-  try {
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
+async function readPng(file: string, label = 'Codex'): Promise<Buffer> {
+  const fh = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
     throw new Error(`${label} said it was done but left no picture`);
-  }
+  });
   try {
-    const st = fstatSync(fd);
+    const st = await fh.stat();
     if (!st.isFile() || st.size > MAX_CODEX_PNG) throw new Error(`${label} left something that isn't a PNG file`);
     const buf = Buffer.alloc(st.size);
     let got = 0;
     while (got < st.size) {
-      const n = readSync(fd, buf, got, st.size - got, got);
-      if (!n) break;
-      got += n;
+      const { bytesRead } = await fh.read(buf, got, st.size - got, got);
+      if (!bytesRead) break;
+      got += bytesRead;
     }
     if (got < 8 || !buf.subarray(0, 8).equals(PNG_MAGIC)) throw new Error(`${label} left something that isn't a PNG file`);
     return buf.subarray(0, got);
   } finally {
-    closeSync(fd);
+    await fh.close();
   }
 }
 /** podman exec's own failures: 125 podman (no such container), 126 and 127 the command. */
@@ -343,7 +340,7 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
   const refs: unknown = args.refs ?? [];
   const place = from.inputRoots ? REF_PLACE : MEDIA_PLACE;
   if (!Array.isArray(refs) || refs.length > 5 || refs.some((r) => typeof r !== 'string' || !r)) throw new HttpError(400, `refs is a list of up to 5 image paths in ${place}`);
-  const file = target(outPath(args.out, [dir], PNG, MEDIA_PLACE), 1, 0, args.overwrite === true);
+  const file = await target(await outPath(args.out, [dir], PNG, MEDIA_PLACE), 1, 0, args.overwrite === true);
   const found = [];
   let bytes = 0;
   for (const r of refs as string[]) {
@@ -356,21 +353,22 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
   // A turn's own images' cap (src/turn-images.ts): these are copied into the person's container.
   if (bytes > MAX_IMAGE_BYTES) throw new HttpError(413, `refs too big: the total size cap is ${MAX_IMAGE_BYTES} bytes, these are ${bytes}`);
   await at.ensure();
-  mkdirSync(at.turnsDir, { recursive: true });
-  const job = mkdtempSync(join(at.turnsDir, `media-${kind}-`));
+  await mkdir(at.turnsDir, { recursive: true });
+  const job = await mkdtemp(join(at.turnsDir, `media-${kind}-`));
   try {
     // The driver and what it imports, and the tripwire the plan's hook loads, as inContainer copies them for a host turn's review.
     const driver = join(job, d.file);
     copyPinned(join(import.meta.dirname, d.file), job);
     copyPinned(join(import.meta.dirname, 'tripwire.ts'), job);
     const cfg = join(job, 'codex-tripwire.json');
-    writeFileSync(cfg, JSON.stringify({ script: join(job, 'tripwire.ts'), config: at.tripwire }), { mode: 0o444 });
-    const images = found.flatMap((f, i) => {
+    await writeFile(cfg, JSON.stringify({ script: join(job, 'tripwire.ts'), config: at.tripwire }), { mode: 0o444 });
+    const images: string[] = [];
+    for (const [i, f] of found.entries()) {
       const name = `ref-${i}${extname(f).toLowerCase()}`;
       // EXCL: never through a link the container put there meanwhile.
-      copyFileSync(f, join(job, name), constants.COPYFILE_EXCL);
-      return ['--image', name];
-    });
+      await copyFile(f, join(job, name), constants.COPYFILE_EXCL);
+      images.push('--image', name);
+    }
     const env = { ...at.env, CITADEL_CODEX_TRIPWIRE: cfg };
     const argv = ['exec', '-i', '-w', job, ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), at.container, process.execPath, driver, '--image-gen', '--timeout', '600', '--out', 'out.png', ...extra, ...images];
     const r = await new Promise<{ code: number | null; err: string }>((done) => {
@@ -379,8 +377,8 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
       // The driver's own limit is 600 s, but Codex's wait for the person's lock isn't: past 15 minutes, stop it in the container too.
       // shortcut: a canceled turn doesn't stop a run already going; pass the turn's end down if runs pile up.
       const timer = setTimeout(() => {
-        spawnSync(at.podman, ['exec', at.container, 'pkill', '-f', '--', driver], { stdio: 'ignore', timeout: 10_000 });
-        child.kill('SIGTERM');
+        // The container's driver first, then the exec.
+        execFile(at.podman, ['exec', at.container, 'pkill', '-f', '--', driver], { timeout: 10_000 }, () => child.kill('SIGTERM'));
       }, 900_000);
       child.stderr!.on('data', (b) => (err = (err + b).slice(-4000)));
       child.on('error', (e) => {
@@ -400,10 +398,10 @@ async function containerImage(kind: keyof typeof DRIVERS, at: CodexAt, dir: stri
     if (r.code === 3) throw refusal(503, `${kind}_not_ready`, why);
     if (r.code === null || PODMAN_FAILED.has(r.code)) throw new Error(`Couldn't run ${d.label} in this person's container (${at.container}): ${why}`);
     if (r.code !== 0) throw new Error(`${d.label} couldn't make the image (exit ${r.code}): ${why}`);
-    writeOutput(file, readPng(join(job, 'out.png'), d.label), { tool: d.tool, prompt, model: d.model, cost_usd: 0, date: new Date().toISOString(), ...(args.background ? { background: args.background } : {}), ...(refs.length ? { refs } : {}) });
+    await writeOutput(file, await readPng(join(job, 'out.png'), d.label), { tool: d.tool, prompt, model: d.model, cost_usd: 0, date: new Date().toISOString(), ...(args.background ? { background: args.background } : {}), ...(refs.length ? { refs } : {}) });
     return { path: file, usage };
   } finally {
-    rmSync(job, { recursive: true, force: true });
+    await rm(job, { recursive: true, force: true });
   }
 }
 
@@ -419,12 +417,12 @@ export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn
   const dir = mediaDir(dataDir, turn.name, turn.person);
   const from: From = { ...(turn.appData ? { inputRoots: [dir, turn.appData] } : {}), ...(turn.allow ? { offered: mediaTools(turn).map((t) => t.name) } : {}) };
   try {
-    mkdirSync(dir, { recursive: true });
+    await mkdir(dir, { recursive: true });
     if (tool === CODEX_TOOL) {
       if (!turn.codex) throw refusal(503, 'codex_not_ready', 'This person has no Codex a turn can reach');
       const r = await codexImage(turn.codex, dir, args, from);
       const path = relative(dir, r.path).split(sep).join('/');
-      turn.emit('media', { tool, ok: true, files: [{ path, bytes: statSync(r.path).size, type: 'image/png' }], model: 'codex image_gen', cost_usd: 0 });
+      turn.emit('media', { tool, ok: true, files: [{ path, bytes: (await stat(r.path)).size, type: 'image/png' }], model: 'codex image_gen', cost_usd: 0 });
       return { text: `Wrote ${path} with Codex on this person's ChatGPT plan, no charge.${r.usage ? ` Codex usage: ${r.usage}.` : ''}`, isError: false };
     }
     if (tool === GEMINI_TOOL) {
@@ -435,7 +433,7 @@ export async function runMediaTool(openrouter: OpenRouter, dataDir: string, turn
       return { text: `Wrote ${path} with Gemini on this person's Google AI plan, no charge.${r.usage ? ` Gemini usage: ${r.usage}.` : ''}`, isError: false };
     }
     const r = await openrouter.tool(tool, args, { userId: turn.person, ticketId: null, projectId: turn.home, roots: [dir], place: MEDIA_PLACE, ...(from.inputRoots ? { inputRoots: from.inputRoots, inputPlace: REF_PLACE } : {}) });
-    const files = r.paths.map((p) => ({ path: relative(dir, p).split(sep).join('/'), bytes: statSync(p).size, type: MEDIA_TYPE[extname(p).toLowerCase()] ?? 'application/octet-stream' }));
+    const files = await Promise.all(r.paths.map(async (p) => ({ path: relative(dir, p).split(sep).join('/'), bytes: (await stat(p)).size, type: MEDIA_TYPE[extname(p).toLowerCase()] ?? 'application/octet-stream' })));
     turn.emit('media', { tool, ok: true, files, model: r.model, cost_usd: r.cost_usd, left_usd: r.left_usd, ...(r.warnings ? { warnings: r.warnings } : {}) });
     const warn = r.warnings ? `\n${r.warnings.join('\n')}` : '';
     return { text: `Wrote ${files.map((f) => f.path).join(', ')} with ${r.model} for $${Number(r.cost_usd).toFixed(4)}; $${Number(r.left_usd).toFixed(2)} left this month.${warn}`, isError: false };

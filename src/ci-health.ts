@@ -266,7 +266,7 @@ export interface CiHealthDeps {
   /** #2231: a scheme's retro-log lines from `since` (its ship script's fallbacks); none, and no fallbacks show or ring. */
   retro?: (project: Project, since: number, now: number) => Promise<RetroLine[]>;
   /** #2231: each poll's ship runs' push-to-verdict, for the Numbers tab (CiNumbers.own); none, and they aren't kept. */
-  shipTimes?: (project: Project, times: ShipTime[]) => void;
+  shipTimes?: (project: Project, times: ShipTime[]) => void | Promise<void>;
   /** Of these ship runs, the ones whose push-to-verdict is kept already (#2578): no log is read for them. */
   shipKept?: (project: Project, runIds: number[]) => number[];
 }
@@ -635,7 +635,7 @@ export class CiHealth {
         p,
         times.map((t) => t.runId),
       ) ?? [];
-    if (times.length) this.deps.shipTimes?.(p, await shipTiers(times, all, kept, (id) => this.logOf(slug, id, as), now));
+    if (times.length) await this.deps.shipTimes?.(p, await shipTiers(times, all, kept, (id) => this.logOf(slug, id, as), now));
     const shown: CiView['workflows'] = [];
     for (const w of workflows) {
       if (String(w.path ?? '').endsWith(`/${HEAVY_WORKFLOW}`)) continue; // minions' own commands: no verdict on main to show

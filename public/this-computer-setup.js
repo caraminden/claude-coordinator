@@ -41,7 +41,8 @@ export function setupState(m, pc, lend) {
   }
   // One that ended well since (a paste) has the last word.
   if (run?.state === 'failed' && last?.state !== 'ok') return { at: 'failed', steps: run.steps, why: run.why };
-  if (lend?.resume && last?.state === 'fail') return { at: 'failed', steps: lend.steps, why: last.text };
+  // Closed and opened since, the app has no run of its own: Citadel's word on it. A paste's own trouble is the page's to show.
+  if (lend && (lend.resume || lend.app) && last?.state === 'fail') return { at: 'failed', steps: lend.steps, why: last.text };
   // Its row is here but this PC has no connection: Windows was put on again, or a setup stopped before it had one.
   const lost = !m || (away(m) && managesRoles(m) && (m.report?.os ?? 'windows') === 'windows');
   return !pc.names.length && lost ? { at: 'offer', steps: [], why: '' } : null;

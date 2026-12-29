@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { managesMachine } from '../access.ts';
-import type { Machine } from '../db.ts';
+import type { Machine, Store } from '../db.ts';
 import { HttpError, json, publicOrigin, readJson, type Ctx, type Route } from '../http.ts';
 import { JOIN_CODE } from '../machine-join.ts';
 import { machineRelinkWindows } from '../../public/machine-setup.js';
@@ -18,13 +18,26 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 export const AGENT_TASK = '# AGENT-TASK';
 
 export type LendStep = { key: string; state: 'running' | 'ok' | 'warn' | 'fail'; text: string };
-export type LendProgress = { steps: LendStep[]; done: boolean; resume: boolean; update: boolean; at: number };
+/** `app`: the desktop app's Set up this PC ran it, not a paste. */
+export type LendProgress = { steps: LendStep[]; done: boolean; resume: boolean; update: boolean; app: boolean; at: number };
 const STATES = ['running', 'ok', 'warn', 'fail'] as const;
 const MAX_STEPS = 30;
 
-/** What each machine's last paste said, in memory: a restart of Citadel loses it, and the next paste says it again. */
+/** What each machine's last paste said, in memory: a restart of Citadel loses it, and the next paste says it again. One that waits on the PC's restart is kept, for the desktop app's note of it (#3038). */
 const progress = new Map<number, LendProgress>();
-export const lendProgress = (machineId: number): LendProgress | null => progress.get(machineId) ?? null;
+const waitKey = (machineId: number) => `lend_restart:${machineId}`;
+const lendProgress = (store: Store, machineId: number): LendProgress | null => progress.get(machineId) ?? store.getSetting<LendProgress>(waitKey(machineId)) ?? null;
+function keepLend(store: Store, machineId: number, p: LendProgress) {
+  progress.set(machineId, p);
+  if (!p.done) return;
+  if (p.steps.at(-1)?.key === 'restart') store.setSetting(waitKey(machineId), p);
+  else store.deleteSetting(waitKey(machineId));
+}
+/** For a machine that goes: ids are reused. */
+export function forgetLend(store: Store, machineId: number) {
+  progress.delete(machineId);
+  store.deleteSetting(waitKey(machineId));
+}
 
 /** A paste's word on its steps, kept only when it is that: known states, short plain text, a few steps. */
 export function cleanLend(body: Record<string, unknown>, now = Date.now()): LendProgress {
@@ -42,7 +55,7 @@ export function cleanLend(body: Record<string, unknown>, now = Date.now()): Lend
         : '';
     return state && key && text ? [{ key, state, text }] : [];
   });
-  return { steps, done: body.done === true, resume: body.resume === true, update: body.update === true, at: now };
+  return { steps, done: body.done === true, resume: body.resume === true, update: body.update === true, app: body.app === true, at: now };
 }
 
 /**
@@ -151,7 +164,7 @@ export const lendAgentRoutes: Route[] = [
     // The app's Set up this PC on a row that was here before (Windows put on again): every role that is on is set up again, the restart for WSL between or not.
     const again = app.store.rejoined(machine.id);
     if (again) p.update = true;
-    progress.set(machine.id, p);
+    keepLend(app.store, machine.id, p);
     const resumed = resumes(p) ? (app.machines.roleSetups?.resume(machine, { all: again || !p.resume }) ?? []) : [];
     return json(res, 202, { resumed });
   }),
@@ -167,9 +180,9 @@ export const lendRoutes: Route[] = [
     path: '/api/machines/:machine/lend',
     ...people,
     handler(ctx) {
-      const { res, machine, session } = ctx;
+      const { res, machine, session, app } = ctx;
       if (!managesMachine(session, machine)) throw new HttpError(404, 'No such machine');
-      return json(res, 200, { agent_url: machinesOrigin(ctx), name: machine.name, progress: lendProgress(machine.id) });
+      return json(res, 200, { agent_url: machinesOrigin(ctx), name: machine.name, progress: lendProgress(app.store, machine.id) });
     },
   },
   {

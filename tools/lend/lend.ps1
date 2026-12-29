@@ -23,7 +23,7 @@
   # Every step so far, to Citadel (once there is a token to send them with). Best effort: the window says it all too.
   function Send-Step([bool]$Done) {
     if (-not $token -or $Fix) { return }
-    $body = @{ steps = @($steps.Values); done = $Done; resume = $Resume; update = (-not $JoinCode -or $Box) } | ConvertTo-Json -Depth 4 -Compress
+    $body = @{ steps = @($steps.Values); done = $Done; resume = $Resume; update = (-not $JoinCode -or $Box); app = $App } | ConvertTo-Json -Depth 4 -Compress
     try { Invoke-RestMethod -Method Post -Uri "$url/api/machines/lend" -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 15 | Out-Null } catch { Write-Verbose "progress not sent: $_" }
   }
   function Write-Step([string]$Key, [string]$State, [string]$Text) {

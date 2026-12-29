@@ -244,19 +244,23 @@ function tick(id) {
         redrawCard();
       })
       .catch(() => {});
+  /** The card said something else before this was read, or before time went by. */
+  const stale = () => {
+    const s = now.pc && standing(mine(), now.live, now.pc, now.lend);
+    if (!s || said(s) === word) return;
+    redrawCard();
+    report();
+  };
   ticking = window.setInterval(async () => {
     if (!document.getElementById('this-pc')) return clearInterval(ticking);
     await readPc();
     await readLend();
     document.getElementById('this-pc-numbers')?.replaceWith(numbers());
-    const s = now.pc && standing(mine(), now.live, now.pc, now.lend);
-    if (s && said(s) !== word) {
-      redrawCard();
-      report();
-    }
+    stale();
     if (id && ++n % 3 === 0) minions();
   }, 5000);
   if (id) minions();
+  readLend().then(stale); // the app was just opened: what its last setup told Citadel shows now, not at the first tick
 }
 
 /** What runs there: its owner's minions, then CI jobs. @param {MachineRow} m */

@@ -15,6 +15,7 @@ import { readLongJobsA } from '../long-jobs.ts';
 import { lendsCi, runnerAsk, runnerUpdate } from '../ci-runner.ts';
 import { readHeavyA, testCounts } from '../waits.ts';
 import { ciJobReadRoutes, ciNumbersRoute, ciUploadRoute } from './ci-store.ts';
+import { forgetLend } from './machine-lend.ts';
 import { MACHINE_NAME, RESERVED_NAMES, WS_SUFFIX, cleanLend, forgetKept, isVm } from '../machines.ts';
 import { forgetNotices } from '../machine-notices.ts';
 import { mannersKey } from '../owner-busy.ts';
@@ -309,6 +310,7 @@ export async function dropMachine(app: App, machine: Machine) {
   app.store.deleteMachine(machine.id);
   setPaused(app.store, machine.id, []); // ids are reused: a new PC must not inherit its Resume
   // Nor its lending hours and other manners, its kept copy, or its owner notices' spells (Plot 12 ship review).
+  forgetLend(app.store, machine.id);
   app.store.deleteSetting(mannersKey(machine.id));
   forgetKept(app.store, machine.id);
   forgetNotices(app.store, machine.id);

@@ -62,7 +62,7 @@ export function reportLine(r) {
 const when = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** @typedef {{ key: string, state: 'running' | 'ok' | 'warn' | 'fail', text: string }} LendStep */
-/** @typedef {{ steps: LendStep[], done: boolean, resume: boolean, update: boolean, at: number }} LendProgress */
+/** @typedef {{ steps: LendStep[], done: boolean, resume: boolean, update: boolean, app?: boolean, at: number }} LendProgress */
 /** The roles that need WSL running on a Windows PC: after a WSL install they wait for the restart, and the paste's run at sign-in sets them up (F8). */
 export const AFTER_RESTART = ['builds', 'gpu', 'turns'];
 /** The paste ended on WSL's restart: what needs WSL sets up after it, by itself. @param {LendProgress | null | undefined} p */

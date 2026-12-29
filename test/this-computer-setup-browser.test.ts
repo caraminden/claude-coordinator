@@ -17,7 +17,7 @@ let page: Page;
 const agent = new AbortController();
 
 const BRIDGE = `
-  window.pc = { names: [], host: 'CARAS-LAPTOP', cpu: 4, memory: { used: 8e9, total: 32e9 }, startWithWindows: true, steadyFor: 36e5, upFor: 36e5, fix: null };
+  window.pc = { names: JSON.parse(sessionStorage.names ?? '[]'), host: 'CARAS-LAPTOP', cpu: 4, memory: { used: 8e9, total: 32e9 }, startWithWindows: true, steadyFor: 36e5, upFor: 36e5, fix: null };
   window.asked = [];
   window.citadelDesktop = {
     app: 'electron', show() {}, savedLogin: async () => null, onTrayPause() {}, onTrayFix() {},
@@ -120,6 +120,10 @@ test('a PC with no connection is set up from its card: a No, Try again, and the 
 
   // WSL wants a restart, which Citadel remembers when the app doesn't.
   const waits = [...joined, step('admin'), step('wsl', 'warn'), step('restart', 'warn')];
+  await post('/api/machines/lend', { steps: [...joined, step('stopped', 'fail', NO)], done: true, app: true }, auth);
+  await page.eval(`window.closed = 1, sessionStorage.names = '["${name}"]', location.reload()`);
+  await until('the page, again', () => page.eval<boolean>(`!window.closed && !!document.getElementById('this-pc')`).catch(() => false));
+  await shows(/didn't get one[\s\S]*Try again/); // the app was closed: Citadel remembers
   await post('/api/machines/lend', { steps: waits, done: true }, auth);
   await say('done', waits);
   await shows(/Almost there[\s\S]*Restart now[\s\S]*Later/);

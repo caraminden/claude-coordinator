@@ -14,7 +14,7 @@ const min = 60_000;
 type Step = FixRun['steps'][number];
 const step = (key: string, state: Step['state'] = 'ok', text = key): Step => ({ key, state, text });
 const run = (state: FixRun['state'], steps: Step[] = [], why = ''): FixRun => ({ name: '', setup: true, state, steps, why, at: Date.now() });
-const lend = (steps: Step[], o = {}) => ({ steps, done: true, resume: false, update: false, at: Date.now(), ...o });
+const lend = (steps: Step[], o = {}) => ({ steps, done: true, resume: false, update: false, app: false, at: Date.now(), ...o });
 const row = (more: Partial<MachineRow> = {}) => ({ id: 1, name: 'box', owner_id: 1, online: true, roles: [], paused: null, ...more }) as MachineRow;
 const none = { names: [], upFor: 60 * min, steadyFor: 60 * min };
 const box = { ...none, names: ['box'] };
@@ -62,6 +62,28 @@ test('a PC set up again on its old row gets every role that is on there set up a
   assert.ok((await setUp(await code(again), 'OLD-PC', [step('done')], { resume: true })).includes('tools'), 'the run at sign-in');
 });
 
+test('a restart still to come is remembered when Citadel itself restarts, until setup ends or the machine goes', async () => {
+  const root = tmp.path('again');
+  let srv = await bootServer({ root });
+  const { machine, token } = ok(await srv.call('/api/machines', { name: 'waits' }));
+  const at = `/api/machines/${machine.id}`;
+  const post = (s: Step) => fetch(`${srv.base}/api/machines/lend`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ steps: [s], done: true, app: true }) });
+  const known = async () => ok(await srv.call(`${at}/lend`)).progress?.steps[0].key ?? null;
+  await post(step('restart', 'warn'));
+  await srv.stop();
+  srv = await bootServer({ root });
+  try {
+    assert.equal(await known(), 'restart');
+    await post(step('restart', 'warn'));
+    ok(await srv.call(at, undefined, 'DELETE'));
+    const next = ok(await srv.call('/api/machines', { name: 'next' }));
+    assert.equal(next.machine.id, machine.id, 'ids are reused');
+    assert.equal(await known(), null);
+  } finally {
+    await srv.stop();
+  }
+});
+
 test('it is offered to a PC with no connection, and not by an app that has none of this', () => {
   assert.equal(setupState(null, none)?.at, 'offer');
   assert.equal(setupState(null, { names: [], steadyFor: min }), null);
@@ -82,6 +104,8 @@ test('a No stays until a later setup ends well', () => {
   const s = setupState(row(), pc, lend([step('stopped', 'fail', 'No Yes')]))!;
   assert.deepEqual([s.at, setupWords(s, row()).why, setupWords(s, row()).line], ['failed', 'No Yes', 'This PC is connected']);
   assert.equal(setupState(row(), pc, lend([step('done')])), null);
+  // The app was closed and opened since: Citadel remembers, a paste's own trouble aside.
+  assert.deepEqual([setupState(row(), box, lend([step('stopped', 'fail', 'No Yes')], { app: true }))?.why, setupState(row(), box, lend([step('stopped', 'fail', 'No Yes')]))], ['No Yes', null]);
   // It failed before it had a connection: what Citadel remembers is an older setup's, and hides nothing.
   for (const old of [step('done'), step('restart', 'warn')]) assert.equal(setupState(row({ online: false }), { ...pc, names: [] }, lend([old], { at: Date.now() - 30 * min }))?.why, 'No Yes', old.key);
 });

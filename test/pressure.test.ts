@@ -170,7 +170,7 @@ test("citadel-heavy's, deploy.sh's and test-gate's look at the cores is pressure
   });
   assert.equal(fns[0], fns[1], 'the two scripts hold the same lines');
   const start = stat(1000, 1000, 16);
-  const cases: [string, string, string][] = [
+  const cases: [string, string, string, string?][] = [
     ['Dec 29', start, later(6.5, 10, 16)],
     ['just under the line', start, later(11.9, 10, 16)],
     ['at the line', start, later(12, 10, 16)],
@@ -180,25 +180,28 @@ test("citadel-heavy's, deploy.sh's and test-gate's look at the cores is pressure
     ['5 s', start, later(2, 5, 16)],
     ['too short', start, later(2, 4.9, 16)],
     ['60 s', start, later(2, 60, 16)],
-    ['just too old', start, later(2, 60.01, 16)],
+    ['just too old', start, stat(13000, 85008, 16)], // 60.005 s
     ['too old', start, later(2, 61, 16)],
-    ['a little back', later(2, 11, 16), later(2, 10, 16)],
+    ['a little back after a look', start, later(2, 10, 16), later(2, 9, 16)],
+    ['far back after a look', start, later(2, 30, 16), later(2, 10, 16)],
     ['went back (a reboot)', later(2, 30, 16), start],
     ['junk', 'junk\n', 'junk\n'],
     ['junk after a look', start, 'junk\n'],
     ['no cores', stat(1000, 1000, 0), later(1, 10, 0)],
   ];
   const { lookCores } = await import('../tools/test-gate.ts');
-  for (const [i, [name, a, b]] of cases.entries()) {
-    const want = coresIdle(coresLook(b, coresLook(a, null))?.busy ?? null);
+  for (const [i, [name, a, b, c = b]] of cases.entries()) {
+    const want = coresIdle(coresLook(c, coresLook(b, coresLook(a, null)))?.busy ?? null);
     const proc = join(root, `look-${i}`);
     mkdirSync(join(proc, 'a'), { recursive: true });
     mkdirSync(join(proc, 'b'));
+    mkdirSync(join(proc, 'c'));
     writeFileSync(join(proc, 'a', 'stat'), a);
     writeFileSync(join(proc, 'b', 'stat'), b);
-    const r = spawnSync('bash', ['-euo', 'pipefail', '-c', `cores='' cores_at=''; ${fns[0]}\nPROC=$1/a; look_cores; PROC=$1/b; look_cores; echo "$cores"`, 'bash', proc], { encoding: 'utf8' });
+    writeFileSync(join(proc, 'c', 'stat'), c);
+    const r = spawnSync('bash', ['-euo', 'pipefail', '-c', `cores='' cores_at=''; ${fns[0]}\nPROC=$1/a; look_cores; PROC=$1/b; look_cores; PROC=$1/c; look_cores; echo "$cores"`, 'bash', proc], { encoding: 'utf8' });
     assert.deepEqual([r.stdout.trim() === 'idle', r.stderr, r.status], [want, '', 0], `the scripts: ${name}`);
-    assert.equal(lookCores(b, lookCores(a, '')).endsWith(' idle'), want, `test-gate: ${name}`);
+    assert.equal(lookCores(c, lookCores(b, lookCores(a, ''))).endsWith(' idle'), want, `test-gate: ${name}`);
     if (name === 'Dec 29' || name === 'at the line') assert.equal(want, name === 'Dec 29');
   }
   assert.deepEqual([cpuStarved(50, 0.75), cpuStarved(50, 0.74), cpuStarved(49, 1), cpuStarved(null, 1), cpuStarved(50, null)], [true, false, false, false, true]);

@@ -245,34 +245,58 @@ test('it goes by slots alone below the limit and without a pressure file, and th
   assert.match(r.stderr, /CPU pressure 49% .*it waits at 40%/);
 });
 
+// A stand-in /proc for 16 cores at a load of 62, its counters running at 10 times the clock: a look half a second long is 5 s of them.
+function fakeProc(proc: string, busyCores: number): { stop: () => void } {
+  mkdirSync(proc);
+  writeFileSync(join(proc, 'cpuinfo'), 'processor\t: 0\n\n'.repeat(16));
+  writeFileSync(join(proc, 'loadavg'), '62.12 28.00 20.00 3/2454 1\n');
+  const from = Date.now();
+  const tick = () => {
+    const t = 1 + (Date.now() - from) / 100;
+    writeFileSync(join(proc, 'stat.new'), `cpu  ${Math.round(busyCores * t * 100)} 0 0 ${Math.round((16 - busyCores) * t * 100)} 0 0 0 0 0 0\n${'cpu0 0 0 0 0 0 0 0 0 0 0\n'.repeat(16)}`);
+    renameSync(join(proc, 'stat.new'), join(proc, 'stat'));
+  };
+  tick();
+  const clock = setInterval(tick, 20);
+  return { stop: () => clearInterval(clock) };
+}
+
 test('CPU pressure and load hold no job while cores are free, and do on a busy box (#2988, #3093)', async () => {
   const run = async (busyCores: number) => {
     const { dir, env } = folder(1, 96);
-    const proc = `${dir}-proc`;
-    mkdirSync(proc);
-    writeFileSync(join(proc, 'cpuinfo'), 'processor\t: 0\n\n'.repeat(16));
-    writeFileSync(join(proc, 'loadavg'), '62.12 28.00 20.00 3/2454 1\n');
-    // The box's counters run at 10 times the clock, so a look half a second long is 5 s of them.
-    const from = Date.now();
-    const tick = () => {
-      const t = 1 + (Date.now() - from) / 100;
-      writeFileSync(join(proc, 'stat.new'), `cpu  ${Math.round(busyCores * t * 100)} 0 0 ${Math.round((16 - busyCores) * t * 100)} 0 0 0 0 0 0\n${'cpu0 0 0 0 0 0 0 0 0 0 0\n'.repeat(16)}`);
-      renameSync(join(proc, 'stat.new'), join(proc, 'stat'));
-    };
-    tick();
-    const clock = setInterval(tick, 20);
+    const box = fakeProc(`${dir}-proc`, busyCores);
     try {
-      const j = job({ ...env, CITADEL_HEAVY_PROC: proc, CITADEL_HEAVY_LOAD_WAIT: '0', CITADEL_HEAVY_CORES_LOOK: '1' }, 'Peek #1', 'true');
+      const j = job({ ...env, CITADEL_HEAVY_PROC: `${dir}-proc`, CITADEL_HEAVY_LOAD_WAIT: '0', CITADEL_HEAVY_CORES_LOOK: '1' }, 'Peek #1', 'true');
       assert.equal(await j.done, 0);
       return j.err();
     } finally {
-      clearInterval(clock);
+      box.stop();
     }
   };
   const [free, busy] = await Promise.all([run(6.5), run(15)]);
   assert.match(free, /placed on perigee, heavy slot 1/);
   assert.doesNotMatch(free, /busy/, '96 %, load 62, 6.5 of 16 cores used');
   assert.match(busy, /the box is still busy \(CPU pressure 96% .*9[34]% of the CPU in use/);
+});
+
+test('a dip in the pressure is no measure of the cores: back over the line, a busy box holds the job again (#3093)', async () => {
+  const { dir, env, pressureFile } = folder(1, 96);
+  const box = fakeProc(`${dir}-proc`, 15);
+  const waits = { CITADEL_HEAVY_LOAD_WAIT: '300', CITADEL_HEAVY_MEM_WAIT: '300', CITADEL_HEAVY_MEM_NEED: '2000', CITADEL_MEM_ROOM_MB: '100' };
+  const j = job({ ...env, ...waits, CITADEL_HEAVY_PROC: `${dir}-proc`, CITADEL_HEAVY_CORES_LOOK: '1' }, 'Peek #1', 'true');
+  const busy = () => j.err().match(/but the box is busy/g)?.length ?? 0;
+  try {
+    await until('the job held by the busy cores', () => busy() === 1);
+    box.stop(); // every later look comes too soon to measure again
+    setPressure(pressureFile, psi(40));
+    await until('the job waiting for memory only', () => /Waiting for room/.test(j.err()));
+    setPressure(pressureFile, psi(96));
+    await until('the job held by the busy cores again', () => busy() === 2);
+  } finally {
+    box.stop();
+    process.kill(-j.child.pid!, 'SIGKILL');
+    await j.done;
+  }
 });
 
 test('the slots file can carry comments, digits and all', async () => {

@@ -519,13 +519,13 @@ admit() {
   if read_pressure && [ "$pressure" -ge "$max_pressure" ]; then
     look_cores
     [ -n "$cores" ] || { sleep "${CITADEL_HEAVY_CORES_LOOK:-5.2}"; look_cores; } # holding the slot it is about to use
-  else cores=idle; fi
-  if [ "$cores" != idle ]; then
-    load_since=${load_since:-$SECONDS}
-    if [ $((SECONDS - load_since)) -ge "$load_wait" ]; then forced=1; return 0; fi
-    exec 8>&-
-    waiting=load
-    return 1
+    if [ "$cores" != idle ]; then
+      load_since=${load_since:-$SECONDS}
+      if [ $((SECONDS - load_since)) -ge "$load_wait" ]; then forced=1; return 0; fi
+      exec 8>&-
+      waiting=load
+      return 1
+    fi
   fi
   mem_short || return 0
   mem_since=${mem_since:-$SECONDS}

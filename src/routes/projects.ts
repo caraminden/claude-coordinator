@@ -60,7 +60,7 @@ import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
 import { spokenText } from '../chat-reads.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
-import { afterAllWrites, HttpError, json, noteAside, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
+import { afterAllWrites, HttpError, json, landedWithin, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
 
 // The coordinator only reads and calls its MCP tools; the work happens in the tickets it creates.
 /** Each scheme's chains, kept 5 s: every chat open asks for them (#1679). */
@@ -427,10 +427,13 @@ export const projectRoutes: Route[] = [
               const tickets = [...store.listTickets(p.id, true), ...store.closedPendingDeploy(p.id)]; // all the counts below can count
               const waiting = hidden.has(p.id) ? [] : inboxWaiting(store, runner.approvals, p.id, session.name, store.seenTimes(session.name, p.id));
               const seen = seenItems.get(p.id);
-              if (!hidden.has(p.id) && !seen) {
-                const keys = waiting.map((i) => i.key);
-                noteAside(() => store.setSeenItems(session.name, p.id, keys, true));
-              }
+              if (!hidden.has(p.id) && !seen)
+                store.setSeenItems(
+                  session.name,
+                  p.id,
+                  waiting.map((i) => i.key),
+                  true,
+                );
               const inbox = minionCount(waiting);
               return {
                 ...p,
@@ -1705,7 +1708,9 @@ const ideasSynced = new Map<number, number>();
 export async function ideasView(app: App, project: Project, status: string | null, q: string) {
   const shared = projectSharedDir(app.dataDir, project.id);
   const first = !ideasSynced.has(project.id);
-  if (first || Date.now() - ideasSynced.get(project.id)! > IDEAS_FRESH_MS) {
+  if (!(await landedWithin(1000))) {
+    // A save is stuck, and the scan saves on the server's thread: the ledger as it was last read (#3080).
+  } else if (first || Date.now() - ideasSynced.get(project.id)! > IDEAS_FRESH_MS) {
     ideasSynced.set(project.id, Date.now());
     // The first look in a server's life reads everything first, so the page opens full; later ones refresh behind it.
     // Paced either way: the read yields to other requests between its steps (#1414).

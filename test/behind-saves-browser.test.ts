@@ -87,12 +87,23 @@ test('a message told live just as the chat is drawn waits for the stuck one befo
 
 test('a page with no chat, read while a save is stuck, is loaded afresh once, when the save is in', { skip }, async () => {
   const page = await browser.page(`${app.base}#/p/1/settings`, { width: 1280, height: 800 });
-  const asked = `asks.filter((p) => p === 'api/tickets/102/events').length`; // the read asked again: the last one that lacked the save
-  await waitFor(page, 'the page, and a few asks after it', `${asked} >= 4`);
+  await waitFor(page, 'the chip', `!!document.querySelector('.reconnecting')`);
   await page.eval(`document.querySelector('main').dataset.drawn = 'before'; document.querySelector('main').append(Object.assign(document.createElement('i'), { id: 'kept' }));`);
-  const before = await page.eval<number>(asked);
-  await waitFor(page, 'more asks', `${asked} > ${before}`);
+  const before = await page.eval<number>(`asks.length`);
+  await waitFor(page, 'a few more asks', `asks.length >= ${before + 3}`);
   assert.ok(await page.eval(`!!document.getElementById('kept')`), 'the page is not redrawn while the save is stuck');
   await page.eval(`behind = false`);
   await waitFor(page, 'the page loaded afresh', `!document.getElementById('kept') && !document.querySelector('.reconnecting')`);
+});
+
+test("text typed on such a page and not saved yet isn't lost to that fresh load", { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/settings`, { width: 1280, height: 800 });
+  await waitFor(page, 'the chip', `!!document.querySelector('.reconnecting')`);
+  // As the Instructions box marks itself while it holds an unsaved edit; the person has clicked elsewhere since.
+  await page.eval(`document.querySelector('main').append(Object.assign(document.createElement('textarea'), { id: 'mine', value: 'half a rule' })); document.getElementById('mine').setAttribute('data-draft', '');`);
+  await page.eval(`behind = false; asks.length = 0;`);
+  await waitFor(page, 'a few asks, all with the saves in', `asks.length >= 3`);
+  assert.equal(await page.eval(`document.getElementById('mine')?.value`), 'half a rule');
+  await page.eval(`document.getElementById('mine').removeAttribute('data-draft')`);
+  await waitFor(page, 'loaded afresh once it is saved', `!document.getElementById('mine') && !document.querySelector('.reconnecting')`);
 });

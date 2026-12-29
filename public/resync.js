@@ -3,8 +3,9 @@
 import { api, behind, h, jittered, me, view } from './base.js';
 import { inMerged } from './mine.js';
 import { freshest, mergeOpen } from './closedlist.js';
-import { eventsUrl, keptOpen, route, stopSeen } from './core.js';
+import { eventsUrl, keptOpen, route, stopSeen, unsentWork } from './core.js';
 import { reconnecting } from './connection.js';
+import { framed } from './frames.js';
 import { setArtifacts } from './artifacts.js';
 import { onMachinesUpdate } from './settings-machines.js';
 import { refreshFrames } from './bridge-host.js';
@@ -84,9 +85,9 @@ async function landed() {
     if (status < 400 || status >= 500) return failed(++asked);
   }
   if (behind.answers !== n) return; // still stuck: behind.tell has set the next try
-  if (typing()) return failed(++asked); // loaded afresh now, it would lose what you're typing
+  if (!framed() && (typing() || unsentWork())) return failed(++asked); // loaded afresh now, it would lose what you're writing
   stopCatchingUp();
-  route();
+  if (!framed()) route(); // an app's own page would start over, and reads its own data
 }
 
 /** Refresh the open scheme and chat in place, so a half-typed message in the composer survives. Never rejects. `listsOnly`: the chat's messages are all here. */

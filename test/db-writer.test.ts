@@ -7,7 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { ASYNC_WRITES, READ_WAIT_MS, SLOW_DRAIN_MS, VALUE_WRITES, WRITES, writeOffThread, type Writer } from '../src/db-writer.ts';
 import { Store } from '../src/db.ts';
-import { json, noteAside, ownWrites, writes } from '../src/http.ts';
+import { json, ownWrites, writes } from '../src/http.ts';
+import { MinionIndexer } from '../src/minion-index.ts';
+import { ideasView } from '../src/routes/projects.ts';
 import { dropStored, storedDrops } from '../src/sessions.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
 import { Closing } from '../src/closing.ts';
@@ -490,8 +492,6 @@ test('a read in a request still waits only READ_WAIT_MS; awaiting its own writes
     assert.ok(w.queued(), 'and never holds the server for the queue: the write is still queued');
     await ownWrites();
     assert.equal(has('mine'), true, 'once it has awaited its own writes, it sees them');
-    noteAside(() => store.setSetting('a visit', 1));
-    assert.equal(writes.landed!(), null, 'nor does it wait for what it only notes (#3080)');
     writes.request.getStore()!.done = true;
     store.setSetting('later', 1);
     assert.equal(writes.landed!(), null, 'once its response is sent, work it started is no longer its own');
@@ -529,6 +529,18 @@ test("a response waits for its own request's writes, however slow, off the event
     assert.equal(writes.landed!(), null, 'once they have landed, nothing to wait for');
   });
   w.drain();
+});
+
+test('a page read that notes something (a visit) is answered while that save is still queued (#3080)', () => {
+  const { store, w } = open(READ_WAIT_MS * 20);
+  let queued: number | null = null;
+  const res = { req: { method: 'GET' }, writeHead() {}, end: () => void (queued = w.queued()) };
+  writes.request.run({ seq: 0 }, () => {
+    store.setSetting('a visit', 1);
+    json(res as never, 200, { ok: true });
+  });
+  assert.ok(queued, 'answered with the save still queued');
+  assert.ok(w.drain(5000), 'the write lands');
 });
 
 test('a response whose own writes outlast the wait goes out once, without them (#1244)', async () => {
@@ -819,4 +831,39 @@ test('a step stuck half written is read as it stands only after the longer wait'
   await stepsClosed(w);
   assert.deepEqual(await inWholeStep(async (behind) => ({ title: reader.getTicket(t.id)!.title, behind })), { title: 'one', behind: false });
   reader.db.close();
+});
+
+test('Ideas opened while a save is stuck shows what it has; the scan, which saves on the thread, is left for the next look (#3080)', async () => {
+  const { store, w } = open();
+  const p = store.createProject('One', null);
+  store.createTicket({ project_id: p.id, title: 't', permission_mode: 'default', created_by: 'cara' });
+  assert.ok(w.drain());
+  const app = { store, dataDir: root } as never;
+  const mark = () => store.db.prepare('SELECT 1 FROM settings WHERE key = ?').get(`ideas_scanned:${p.id}`);
+  let seen: Awaited<ReturnType<typeof ideasView>> | undefined;
+  const held = await whileLocked(store, 2500, async () => {
+    store.setSetting('stuck', 1);
+    seen = await ideasView(app, p, null, '');
+  });
+  assert.ok(held < HELD_MS, `the event loop stood still for ${Math.round(held)} ms`);
+  assert.ok(seen, 'answered during the lock');
+  assert.ok(w.drain());
+  assert.equal(mark(), undefined);
+  await ideasView(app, p, null, '');
+  assert.ok(mark(), 'the next look scans');
+});
+
+test('the closed-minion index waits off the event loop for a stuck save, then goes on (#3080)', async () => {
+  const { store, w } = open();
+  const t = ticket(store);
+  store.updateTicket(t.id, { status: 'closed' });
+  assert.ok(w.drain());
+  let run!: Promise<void>;
+  const held = await whileLocked(store, 1500, () => {
+    store.setSetting('stuck', 1);
+    return (run = new MinionIndexer(store, root).run());
+  });
+  assert.ok(held < HELD_MS, `the event loop stood still for ${Math.round(held)} ms`);
+  await run;
+  assert.ok(store.db.prepare('SELECT 1 FROM minion_index WHERE rowid = ?').get(t.id), 'indexed once the save is in');
 });

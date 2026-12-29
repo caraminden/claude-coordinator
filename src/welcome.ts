@@ -2,7 +2,6 @@
 // what the server already knows. Only people who had never written when they first saw it get it (Josh, 2026-11-19,
 // "Never-wrote people only"); once every step is done or they dismiss it, it is gone for good. Kept in one setting
 // per person, so the database's shape doesn't change.
-import { noteAside } from './http.ts';
 import type { Store } from './db.ts';
 
 /** The steps, in the order the panel shows them. `password` is always done: the invite link is where it is set. */
@@ -26,8 +25,7 @@ export function welcomeView(store: Store, user: { id: number; name: string }, cl
   let saved = store.getSetting<Saved>(key(user.id));
   if (!saved) {
     saved = store.hasActed(user.name) ? { shown: now, end: 'veteran' } : { shown: now };
-    const first = saved;
-    noteAside(() => store.setSetting(key(user.id), first));
+    store.setSetting(key(user.id), saved);
   }
   if (saved.end) return null;
   const steps: Record<Step, boolean> = {
@@ -38,7 +36,7 @@ export function welcomeView(store: Store, user: { id: number; name: string }, cl
     card: !!saved.card,
   };
   const done = STEPS.every((s) => steps[s]);
-  if (done) noteAside(() => store.setSetting(key(user.id), { ...saved, end: 'done' }));
+  if (done) store.setSetting(key(user.id), { ...saved, end: 'done' });
   return { steps, card: saved.card ?? null, done };
 }
 

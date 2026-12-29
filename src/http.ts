@@ -1,4 +1,5 @@
 // HTTP plumbing for the API: one error type, JSON in and out, and the checks on what a request sends.
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { RepoToolsReader } from './ci-tools-repo.ts';
 import type { HeavyPlacer } from './heavy-place.ts';
 import type { RunnerPool } from './runner-pool.ts';
@@ -131,19 +132,22 @@ export const writes = {
 export const ownWrites = async () => {
   await writes.landed?.();
 };
-/** Save what a page read only notes (a visit, a first look): its answer doesn't wait for the disk to take it (#3080). */
-export const noteAside = <T>(f: () => T): T => writes.request.exit(f);
+/** Whether no one's DB writes are queued within `ms`: work that saves on the server's thread is put off while one is stuck (#3080). */
+export const landedWithin = async (ms: number): Promise<boolean> => {
+  const until = Date.now() + ms;
+  for (let p; (p = writes.landed?.(true)); ) {
+    if (Date.now() >= until) return false;
+    await Promise.race([p, sleep(until - Date.now(), undefined, { ref: false })]);
+  }
+  return true;
+};
 /**
  * Run `f` once no one's DB writes are queued: for a read-then-write of a row another request may have just written
  * (two strikes on one message, sent at once). The last check and `f` run with no await between, so two of these never
  * both read before either has written. Still queued after 30 s: a 503 rather than `f` on stale data.
  */
 export const afterAllWrites = async <T>(f: () => T): Promise<T> => {
-  const until = Date.now() + 30_000;
-  for (let p; (p = writes.landed?.(true)); ) {
-    if (Date.now() >= until) throw new HttpError(503, 'The database is still writing: try again in a moment');
-    await p;
-  }
+  if (!(await landedWithin(30_000))) throw new HttpError(503, 'The database is still writing: try again in a moment');
   return f();
 };
 // Responses held back for their request's writes: a second send (the error handler's, after a throw) is dropped.
@@ -152,7 +156,8 @@ const held = new WeakSet<ServerResponse>();
 /** Send a whole body, gzipped when the browser accepts it and it is big enough to be worth it. */
 export function send(res: ServerResponse, status: number, headers: Record<string, string>, body: string | Buffer) {
   if (held.has(res)) return;
-  const own = writes.landed?.();
+  // A read only notes things (a visit, a first look), so its answer never waits for the disk to take them (#3080).
+  const own = res.req?.method === 'GET' ? null : writes.landed?.();
   const req = writes.request.getStore();
   if (req) req.done = true;
   if (own) {

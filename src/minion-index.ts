@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { type ClosedText, cut } from './chat-reads.ts';
 import type { Store } from './db.ts';
 import { reconcileMoved, tidyForClosed } from './handoff-tidy.ts';
+import { landedWithin } from './http.ts';
 import { readOff } from './off-thread-reads.ts';
 import { projectSharedDir } from './workspace.ts';
 
@@ -237,8 +238,11 @@ export class MinionIndexer {
     this.running = true;
     try {
       for (const p of this.store.listProjects()) {
-        await new Promise((r) => setImmediate(r));
-        while ((await this.store.minionIndex.indexClosed(p.id)) > 0) await new Promise((r) => setImmediate(r));
+        // It saves on the server's thread, so not while a save is stuck: the next run goes on from the mark (#3080).
+        do {
+          await new Promise((r) => setImmediate(r));
+          if (!(await landedWithin(30_000))) return;
+        } while ((await this.store.minionIndex.indexClosed(p.id)) > 0);
         for (const [projectId, briefText] of this.closed.splice(0)) {
           try {
             await tidyForClosed(this.store, this.dataDir, projectId, briefText);

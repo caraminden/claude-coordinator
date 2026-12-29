@@ -136,7 +136,7 @@ import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
 import { handOver, standby } from './src/handover.ts';
 import { guardPipes, keepServing, safely } from './src/safely.ts';
-import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, json, ownPath, ownWrites, readJson, requestUrl, router, SECURITY_HEADERS, send, writes, type App } from './src/http.ts';
+import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, json, landedWithin, ownPath, ownWrites, readJson, requestUrl, router, SECURITY_HEADERS, send, writes, type App } from './src/http.ts';
 import { publishLive } from './src/reader-live.ts';
 import { KIT_FILE, listenThroughFront, readyFile, staticAnswer, stampServerTime, upgrades, type Statics } from './src/front.ts';
 import { shellOff } from './src/shell.ts';
@@ -1716,6 +1716,7 @@ if (!BOOT_CHECK && !PREVIEW) {
     async () => {
       if (!(await pressure.gate('ideas pass'))) return;
       for (const p of store.listProjects()) {
+        if (!(await landedWithin(30_000))) return; // it saves on this thread; the next hour's pass reads the rest (#3080)
         await store.ideas.now(p.id, projectSharedDir(DATA_DIR, p.id));
         const tm = store.getOverlord(p.id);
         const note = tm && store.ideas.laterNote(p.id);

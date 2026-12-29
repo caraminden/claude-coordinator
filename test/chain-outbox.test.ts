@@ -564,6 +564,9 @@ test('a second piece the leader shipped from another branch is waited for too (#
   handoff = { branch: part2, head };
   at(git('rev-parse', 'HEAD'));
   assert.equal(await state(), 'go');
+  git('commit', '-q', '--allow-empty', '-m', 'someone else, not live');
+  git('branch', '-q', '-f', part2, 'main');
+  assert.equal(await state(), 'go', 'its branch caught up to a newer main since: that is not what it shipped');
   assert.equal(await s.waiters.check(), 1);
   await s.outbox.poke({ type: 'tick' });
   assert.deepEqual(s.r.sent.map((x) => x.id).sort(), [live.id, merged.id].sort());

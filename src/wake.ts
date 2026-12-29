@@ -1165,7 +1165,9 @@ export class LiveWaiters {
   private async secondPiece(t: Pick<Ticket, 'id' | 'branch'>, repo: string): Promise<{ ship: { branch?: string; head?: string }; commit: string | null } | null> {
     const ship = await this.lastShip(t.id);
     if (!ship?.branch || ship.branch === t.branch) return null;
-    const at = await shippedAt(repo, (await defaultBranch(repo)) ?? 'main', ship);
+    const main = (await defaultBranch(repo)) ?? 'main';
+    // By the commit handed off first: the branch may have been caught up to a newer main since, which nobody shipped here.
+    const at = (await shippedAt(repo, main, { head: ship.head })) ?? (await shippedAt(repo, main, ship));
     const commit = at && (await git(repo, ['rev-parse', '-q', '--verify', `${at}^{commit}`])); // it can answer with the branch's ref
     return commit || this.shipping(t.id) ? { ship, commit } : null;
   }

@@ -425,6 +425,7 @@ if (workerData?.reader) {
     if (data.testHooks && /[?&]citadel-test-reader=main\b/.test(m.url)) return parentPort!.postMessage({ id: m.id, answer: null });
     if (data.testHooks && /[?&]citadel-test-reader=exit\b/.test(m.url)) process.exit(1);
     if (data.testHooks && !m.deaths && /[?&]citadel-test-reader=once-exit\b/.test(m.url)) process.exit(1);
+    if (data.testHooks && /[?&]citadel-test-reader=once-exit-cannot\b/.test(m.url)) return parentPort!.postMessage({ id: m.id, answer: null });
     if (data.testHooks && /[?&]citadel-test-reader=hang\b/.test(m.url)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     // Alive, and this request never answered (#2086).
     if (data.testHooks && /[?&]citadel-test-reader=wedge\b/.test(m.url)) (wedged = true), console.log('Reader test hook: wedged');

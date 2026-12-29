@@ -1900,18 +1900,21 @@ export class Runner {
     return true;
   }
 
-  /**
-   * Everything queued for the minion's next turn, which starts now: it moves into the queue's taken batch (src/minion-queue.ts)
-   * until the turn is durably done. A network or kill wait ends with it; held mail rides along after what woke the turn,
-   * so the turn is still that message's.
-   */
+  /** Everything queued for the minion's next turn, which starts now, moves into the queue's taken batch (MinionQueue.take). A network or kill wait ends with it. */
   private takeQueue(ticketId: number, person: number | null = null): QueuedMessage[] {
     this.wakeNow.delete(ticketId);
     this.resumes.cancelNetWait(ticketId);
     this.resumes.cancelKillWait(ticketId);
     this.resumes.cancelFailWait(ticketId);
     this.carryIn(ticketId, { from: this.cardWaits.get(ticketId)?.from });
-    return this.queue.take(ticketId, person);
+    return this.queue.take(ticketId, this.paidBy(ticketId, person));
+  }
+
+  /** Whether a refused message's own turn would run on `person`'s login: it goes in no other's (#3092). */
+  private paidBy(ticketId: number, person: number | null) {
+    const t = this.store.getTicket(ticketId);
+    const project = t && this.store.getProject(t.project_id);
+    return (m: QueuedMessage) => !!project && this.turnPerson(t, project, [m]) === person;
   }
 
   /** The thread's network wait, if it has one. */
@@ -2107,8 +2110,6 @@ export class Runner {
    * `extra` is stored with the message for the UI (e.g. which question card it answers), not sent
    * to Claude; a comment's file (`extra.comment.about`) is, in its "[Name on file]:" prefix.
    * `extra.from` is the thread that sent a relayed message, so it can strike_text it later.
-   */
-  /**
    * `hold` (#718): a message from a person, the Taskmaster or another minion, which a sealed minion with no turn
    * running keeps for its next turn instead of starting one ('parked'). Wakes (wake_when_live, a chained start,
    * runners back, a card's answer, GitHub) leave it off and start a turn as before.
@@ -2823,7 +2824,7 @@ export class Runner {
     const waiting = this.waiting(id);
     const person = this.turnPerson(ticket, project, waiting, !!via);
     if (person === null) return 'no one to run it for';
-    if ([...waiting.msgs, ...this.queue.refused(id)].some((m) => m.images?.length || m.files?.length)) return "its message carries pictures or files, which a cloud session can't see";
+    if ([...waiting.msgs, ...this.queue.riding(id, this.paidBy(id, person))].some((m) => m.images?.length || m.files?.length)) return "its message carries pictures or files, which a cloud session can't see";
     return (this.turnAtHome(ticket, project, person) ?? this.pools?.notHere(id, person))?.why ?? { ticket, project, person, type: typeof type === 'string' ? type : null };
   }
 

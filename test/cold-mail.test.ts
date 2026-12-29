@@ -345,6 +345,11 @@ test("a refused message waits through someone else's turn, for its sender's own,
     assert.equal(runner.view(store.getTicket(t.id)!).queued_ids.length, 2, 'still waiting, as their bubbles say');
     expired = false;
     assert.deepEqual(await promptAfter(t.id, 'signed in'), ['[Cara]: refused at its start', '[Cara]: refused at once', '[Cara]: signed in']);
+    // A report Josh asked for, to Cara's own Taskmaster, was refused on her sign-in: her next turn there is the one it waits for.
+    const tm = ticket('coordinator', 60_000);
+    store.db.prepare('UPDATE tickets SET coordinator_of = ? WHERE id = ?').run(ids.Cara, tm.id);
+    refuseWhile(() => runner.send(tm.id, 'M (minion #1)', 'done', [], { from: t.id, asker: ids.Josh }));
+    assert.match((await promptAfter(tm.id, 'back')).join(), /: done,\[Cara\]: back$/);
   } finally {
     runner.personOf = undefined;
     runner.placeFor = undefined;

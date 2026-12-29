@@ -54,6 +54,9 @@ type SettingsStore = {
   deleteSetting(key: string): void;
 };
 
+/** Refused messages wait in the order they were written: ids are their chat lines'. */
+const written = (a: QueuedMessage, b: QueuedMessage) => (a.id ?? 0) - (b.id ?? 0);
+
 /**
  * The one queue. Every change is one write of the whole record, so a restart (or a crash) between two changes finds
  * each message in exactly one place. Every read goes to the store (no cache to go stale).
@@ -107,6 +110,12 @@ export class MinionQueue {
     return [...(this.get(id).refused ?? [])];
   }
 
+  /** The refused messages the next turn takes: those naming nobody, `paid` for by its login, or from someone it answers already. */
+  riding(id: number, paid: (m: QueuedMessage) => boolean, r = this.get(id)): QueuedMessage[] {
+    const waiting = [...(r.msgs ?? []), ...(r.held ?? [])];
+    return (r.refused ?? []).filter((m) => m.asker == null || paid(m) || waiting.some((w) => w.asker === m.asker));
+  }
+
   /** What waits to be read, left where it is. Not the refused ones: the outbox sends its own again (Runner.holds). */
   peek(id: number): QueuedMessage[] {
     const r = this.get(id);
@@ -128,20 +137,20 @@ export class MinionQueue {
   /**
    * A turn takes everything waiting (queued, then held mail, then refused messages, which its prompt puts first): it moves into `taken`, beside any batch a cut-off turn
    * still holds (its resume carries on with it), and the cold hold ends with it. A refused message never adds a person to a
-   * turn, whose follow-on work would then go to their login (turnAsk's asker): it waits until `person` pays for the turn or something else in it is that person's. An owed resume ends once its turn is
+   * turn, whose follow-on work would then go to their login (turnAsk's asker): `paid` says whether its own turn would run on this one's login. An owed resume ends once its turn is
    * saved (Runner.launchTurn), so a crash before that still owes it.
    */
-  take(id: number, person: number | null = null): QueuedMessage[] {
+  take(id: number, paid: (m: QueuedMessage) => boolean = () => false): QueuedMessage[] {
     const r = this.get(id);
-    const waiting = [...(r.msgs ?? []), ...(r.held ?? [])];
-    const rides = (m: QueuedMessage) => m.asker == null || m.asker === person || waiting.some((w) => w.asker === m.asker);
-    const batch = [...waiting, ...(r.refused ?? []).filter(rides)];
+    const rides = this.riding(id, paid, r);
+    const stay = r.refused?.filter((m) => !rides.includes(m));
+    const batch = [...(r.msgs ?? []), ...(r.held ?? []), ...rides];
     if (!batch.length && !r.owed && !r.coldAt) return [];
     this.edit(id, (r) => {
       r.taken = [...(r.taken ?? []), ...batch];
       delete r.msgs;
       delete r.held;
-      r.refused = r.refused?.filter((m) => !rides(m));
+      r.refused = stay;
       delete r.coldAt;
     });
     return batch;
@@ -164,7 +173,7 @@ export class MinionQueue {
     this.edit(id, (r) => {
       if (held) r.held = [...back, ...(r.held ?? [])];
       else r.msgs = [...(rerun ? back.map((m) => ({ ...m, rerun: true as const })) : back), ...(r.msgs ?? [])];
-      r.refused = [...taken.filter((m) => m.refused), ...(r.refused ?? [])];
+      r.refused = [...taken.filter((m) => m.refused), ...(r.refused ?? [])].sort(written);
       delete r.taken;
     });
     return held ? taken : back;
@@ -307,7 +316,7 @@ export class MinionQueue {
       this.edit(id, (r) => {
         // A card's answer goes: its pass is for the turn it would have started, no later one.
         // In the order they were written: one refused as it was sent may be newer than these.
-        r.refused = [...(r.refused ?? []), ...r.msgs!.filter((m) => !m.card).map((m) => ({ ...m, refused: true as const }))].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+        r.refused = [...(r.refused ?? []), ...r.msgs!.filter((m) => !m.card).map((m) => ({ ...m, refused: true as const }))].sort(written);
         delete r.msgs;
       });
   }

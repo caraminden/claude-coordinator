@@ -90,9 +90,9 @@ export const READER_ANSWER_MS = 2000;
  * none heard from for six times this, requests go to the main thread.
  */
 export const READER_STUCK_MS = 10_000;
-/** How often, at most, the front thread records page reads going wrong, per kind (reader-stuck, reader-busy). */
+/** How often, at most, the front thread records page reads going wrong, per kind (reader-stuck, reader-busy, reader-died). */
 const READER_NOTE_MS = 60_000;
-/** Reads a reader is asked at once; the rest wait here, so one whose page has gone is never run. */
+/** Reads a reader is asked at once, memory searches aside (they mostly wait on their embedding); the rest wait here, so one whose page has gone is never run. */
 const READER_ASKS = 4;
 /** Page reads the main thread runs at once: the few no reader can answer (#3081). The rest wait their turn, or get the 503. */
 const MAIN_READS = 2;
@@ -523,11 +523,14 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       started_up();
       const left = [...r.open.values()];
       r.open.clear();
-      // One that died: another reader is asked, but a read two have died on may be what kills them, and in the main thread it
-      // would take the server down. One replaced: the read it was stuck on is asked again by the page, the rest of another reader here.
-      if (!r.ended) for (const { a } of left) ++a.deaths > 1 && settle(a, () => busy(a.res));
+      // One that died: another reader is asked, but a read two have died on may be what kills them: refused for good, since
+      // asked again it would kill two more, and in the main thread it would take the server down. One replaced: the read it was stuck on is asked again by the page, the rest of another reader here.
+      if (!r.ended) for (const { a } of left) ++a.deaths > 1 && settle(a, () => fatal(a));
       else if (left.length) settle(left[0].a, () => busy(left[0].a.res));
-      if (stopping) return;
+      if (stopping) {
+        for (const a of asks) give(a);
+        return;
+      }
       if (r.ended) {
         console.log('Reader thread replaced: the old one is gone.');
         for (const a of asks) give(a);
@@ -609,6 +612,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       settle(a, () => pass(a.req, a.res));
     }
   };
+  const asked = (r: Reader) => [...r.open.values()].filter((o) => !/\/memory(\?|$)/.test(o.a.req.url ?? '')).length;
   const main = (a: Ask, why: string) => {
     if (stopping || released) return settle(a, () => pass(a.req, a.res));
     a.why ??= why;
@@ -620,11 +624,13 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
    */
   const give = (a: Ask) => {
     if (!asks.has(a)) return;
+    if (a.why) return main(a, a.why);
     if ([...a.asked].some((r) => !r.ended && readers.has(r) && (!r.late || [...r.open.values()][0]?.a === a))) return;
-    if (stopping || released || a.why || !heardFrom()) return main(a, 'no reader is up');
+    // One a reader has died on waits for the next reader: it never goes to the main thread.
+    if (stopping || released || (!heardFrom() && !a.deaths)) return main(a, 'no reader is up');
     if (applied[0] < a.want && Atomics.load(opts.posted, 0) !== applied[0]) return; // fromMain gives it once they are here
     let best: Reader | null = null;
-    for (const r of readers) if (r.ready && !r.late && !r.ended && r.open.size < READER_ASKS && !a.asked.has(r) && (!best || r.open.size < best.open.size)) best = r;
+    for (const r of readers) if (r.ready && !r.late && !r.ended && asked(r) < READER_ASKS && !a.asked.has(r) && (!best || r.open.size < best.open.size)) best = r;
     if (!best) return;
     const r = best,
       id = nextId++;
@@ -650,7 +656,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
   const tooLong = (a: Ask) => {
     // One that came up meanwhile gets the whole wait to answer, counted from then.
     const left = upAt ? upAt + 4 * answerMs - Date.now() : answerMs;
-    if (left <= 0 || a.why) return settle(a, () => busy(a.res));
+    if (left <= 0 || a.why) return settle(a, () => busy(a.res, a.why && `the main thread had no time for a page read that is its own (${a.why})`));
     a.timer = setTimeout(() => tooLong(a), left);
     give(a);
   };
@@ -678,10 +684,14 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     parentPort!.postMessage({ health: [kind, text] });
   };
   // No reader in time: the page asks again (public/base.js).
-  const busy = (res: ServerResponse) => {
+  const busy = (res: ServerResponse, what = 'no reader answered a page read in time') => {
     busied++;
-    note('reader-busy', 'no reader answered a page read in time');
+    note('reader-busy', what);
     return busyAnswer(res);
+  };
+  const fatal = (a: Ask) => {
+    note('reader-died', `two reader threads died on one page read, refused: ${(a.req.url ?? '').split('?')[0]}`);
+    a.res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'This page crashed what was reading it, twice. It is in the health log' }));
   };
   const busyAnswer = (res: ServerResponse) => res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '1', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'The server is waiting for its disk: try again in a moment', retry: true }));
 

@@ -3630,10 +3630,10 @@ const server = createServer({ shouldUpgradeCallback: (req) => upgrades(req, APPS
       if (SETTLED_ROUTE && req.url?.startsWith('/api/test/block')) {
         const q = requestUrl(req).searchParams;
         const until = Date.now() + Math.min(Number(q.get('ms')) || 0, 5000);
-        // With a change for the readers made but not yet on its way.
+        // `coming`: with a change for the readers made but not yet on its way: this scheme is Citadel's own, with previews.
         if (q.has('coming')) throughFront?.coming();
         while (Date.now() < until);
-        if (q.has('coming')) throughFront?.publish({}, true);
+        if (q.has('coming')) throughFront?.publish({ previews: true, ownScheme: Number(q.get('coming')) }, true);
         return json(res, 200, {});
       }
       // test/reader-stall.test.ts: a page read that holds this thread, as one on a swamped disk does.

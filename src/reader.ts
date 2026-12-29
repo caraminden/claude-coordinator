@@ -358,10 +358,11 @@ if (workerData?.reader) {
   const embed = keepEmbeds(llamaEmbed(data.embedUrl));
   // A memory search's words as a vector first, outside the read: waited on inside it, a slow one outlasted the read's time
   // and the main thread did the whole search (#3081).
-  const searchVector = async (url: string) => {
-    const at = /\/api\/projects\/(\d+)\/memory\?(.*)/.exec(url);
-    const q = at && indexed(Number(at[1])) && (new URLSearchParams(at[2]).get('q') ?? '').trim().slice(0, 1000);
-    if (q && q.length >= 2) await Promise.race([embed([q], true).catch(() => {}), sleep(2 * READER_ANSWER_MS)]);
+  const searchVector = async (m: { url: string; headers: Record<string, string | string[] | undefined> }) => {
+    const at = /\/api\/projects\/(\d+)\/memory\?(.*)/.exec(m.url);
+    const q = (at && new URLSearchParams(at[2]).get('q')?.trim().slice(0, 1000)) ?? '';
+    const session = at && auth.session({ headers: m.headers } as IncomingMessage);
+    if (at && q.length >= 2 && session && indexed(Number(at[1])) && store.canSee(session, Number(at[1]))) await Promise.race([embed([q], true).catch(() => {}), sleep(2 * READER_ANSWER_MS)]);
   };
   const ships = () => {
     if (!snap.ships) throw new Error('No ship lines snapshot yet');
@@ -437,7 +438,7 @@ if (workerData?.reader) {
       await sleep(500);
     }
     try {
-      await searchVector(m.url);
+      await searchVector(m);
       // Never older than the person's own last write, nor half of one main step: or the main thread answers.
       a = await inWholeStep(() => answer(/\/events(?:\/\d+)?(?:\?|$)/.test(m.url) ? rowOnly : app, auth, routes, m));
     } catch (err) {

@@ -275,12 +275,13 @@ test('a search reads the vectors in pages and still finds the best across all of
 
 test('the route: the indexer fills it in the background, and nobody reads a scheme they are not in', async () => {
   // The embedding service, faked over HTTP as llama-server answers.
+  const slowly: string[] = [];
   const fake = createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
     const { input } = JSON.parse(body) as { input: string[] };
     // A query's instruction is the same words every time: left in, they'd swamp the fake model's word counts.
-    if (input[0].endsWith('dentist slowly')) await new Promise((r) => setTimeout(r, 2500)); // timing-ok: longer than a read may take (READER_ANSWER_MS)
+    if (input[0].endsWith('dentist slowly') && slowly.push(input[0])) await new Promise((r) => setTimeout(r, 2500)); // timing-ok: longer than a read may take (READER_ANSWER_MS)
     const embedding = (t: string) => [...fakeVec(t.replace(/^Instruct:[\s\S]*?\nQuery: /, ''))];
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: input.map((t, index) => ({ index, embedding: embedding(t) })) }));
   });
@@ -326,6 +327,17 @@ test('the route: the indexer fills it in the background, and nobody reads a sche
     // Its words take the embedder longer than a read has: worked out before the read, so a reader still answers (#3081).
     const slow = await fetch(`${srv.base}/api/projects/${A.id}/memory?q=dentist%20slowly`, { headers: { Cookie: srv.cookie } });
     assert.deepEqual([slow.status, slow.headers.get('x-citadel-answered')], [200, 'reader']);
+    // Many at once wait on the embedder, not in other pages' way.
+    const many = Array.from({ length: 10 }, (_, n) => fetch(`${srv.base}/api/projects/${A.id}/memory?q=${n}%20dentist%20slowly`, { headers: { Cookie: srv.cookie } }));
+    await until('the embedder has all their words', () => new Set(slowly).size >= 11);
+    let searched = false;
+    void Promise.race(many).then(() => (searched = true));
+    const page = await fetch(`${srv.base}/api/tickets/${a1.id}/events`, { headers: { Cookie: srv.cookie } });
+    assert.deepEqual([page.status, page.headers.get('x-citadel-answered'), searched], [200, 'reader', false]);
+    await Promise.all(many);
+    // Signed out: refused, its words never sent to the embedder.
+    assert.equal((await fetch(`${srv.base}/api/projects/${A.id}/memory?q=stranger%20dentist%20slowly`)).status, 401);
+    assert.ok(!slowly.some((t) => t.includes('stranger')));
 
     // The minion's MCP tool: listed only where memory is on, and answered through the route.
     const mcp = async (memory: boolean, method: string, params: object = {}) => mcpOnce(agentEnv(srv.base, agentToken(data, a1.id), a1, 'thread', { COORDINATOR_MEMORY: memory ? '1' : '' }), method, params, tmp.track);

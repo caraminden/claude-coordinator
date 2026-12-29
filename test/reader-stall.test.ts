@@ -242,20 +242,20 @@ test("reads no reader can answer run on the main thread two at a time, the rest 
   }
 });
 
-test('reads whose pages have gone while the readers were held are not run once they are free (#3081)', { timeout: 90_000 }, async () => {
+test('reads whose pages go while the readers are busy are not run after them (#3081)', { timeout: 90_000 }, async () => {
   const srv = await bootServer({ root, env: KNOBS, log: join(root, 'six.log') });
+  const ran = () => readFileSync(join(root, 'six.log'), 'utf8').split('Reader test hook: slow').length - 1;
+  const ASKED = 60;
   try {
     await readersAnswer(srv, 'six.log');
-    await stall(srv, 'six.log', 2000);
     const gone = new AbortController();
-    const sent = Array.from({ length: 24 }, (_, n) => get(srv, `/api/tickets/${M.id}/events?citadel-test-reader=slow&n=${n}`, gone.signal).catch(() => null));
-    // The front has them all once it has answered one sent after them.
-    assert.equal((await fetch(`${srv.base}/api/health`)).status, 200);
+    const sent = Array.from({ length: ASKED }, (_, n) => get(srv, `/api/tickets/${M.id}/events?citadel-test-reader=slow&n=${n}`, gone.signal).catch(() => null));
+    await until('the readers are busy', () => ran() >= 8);
     gone.abort();
     await Promise.all(sent);
     await until('a reader answers', async () => (await get(srv, PAGE)).by === 'reader');
-    const ran = readFileSync(join(root, 'six.log'), 'utf8').split('Reader test hook: slow').length - 1;
-    assert.ok(ran <= 8, `${ran} of 24 ran`);
+    // Eight at a time, each for half a second: a few more may start before their pages go.
+    assert.ok(ran() < ASKED / 2, `${ran()} of ${ASKED} ran`);
   } finally {
     await srv.stop();
   }

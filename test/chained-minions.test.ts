@@ -277,6 +277,18 @@ test('a merged chain on a build owner waits for the build to ship to main; a fee
 
 // #229: a squash (or rebase) merge on GitHub leaves none of the branch's commits on main, so a leader
 // whose PR was merged that way read as dismissed without its work merged.
+test("a closed minion's merged pull request is found for its words; its next, unmerged work is not that one's (#3103)", async () => {
+  const w = waiters(live.git('rev-parse', 'HEAD'));
+  const m = minion();
+  assert.equal(await w.mergedPr(m.id), null, 'a branch that only sits on main shipped nothing');
+  live.work(m.branch);
+  assert.equal(await w.mergedPr(m.id), null);
+  squash(live, m.branch);
+  assert.equal(await w.mergedPr(m.id), prs.at(-1)!.number);
+  live.work(m.branch);
+  assert.equal(await w.mergedPr(m.id), null);
+});
+
 test('a leader whose PR was squash-merged counts as merged, and a held chain starts once its PR shows merged', async () => {
   reset();
   const w = waiters(live.git('rev-parse', 'HEAD'));

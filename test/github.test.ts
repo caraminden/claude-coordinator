@@ -531,10 +531,10 @@ test("a PR seen merged catches its scheme's main up once, even at the first look
     async () => ({ pr: snapshot, self: 'cara' }),
   );
   const synced: string[] = [];
-  let shipped: [number, string | undefined] | null = null;
-  w.onMerged = (repoDir, minion, base) => {
+  let shipped: [number, string | undefined, number] | null = null;
+  w.onMerged = (repoDir, minion, base, number) => {
     synced.push(repoDir);
-    shipped = [minion.id, base];
+    shipped = [minion.id, base, number];
   };
   await w.poll(t, root, 'o/r');
   snapshot = pr({ state: 'CLOSED', closedAt: T });
@@ -544,7 +544,7 @@ test("a PR seen merged catches its scheme's main up once, even at the first look
   await w.poll(t, root, 'o/r');
   await w.poll(t, root, 'o/r');
   assert.deepEqual(synced, [root]);
-  assert.deepEqual(shipped, [t.id, 'main'], 'whose PR, and into what: its Urgent tag comes off (#1888)');
+  assert.deepEqual(shipped, [t.id, 'main', 13], 'whose PR, and into what: its Urgent tag comes off (#1888)');
 });
 
 test("a scheme's PRs are read as the GitHub login it names (#321: its owner's, for a private repo)", async () => {

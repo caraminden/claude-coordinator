@@ -99,7 +99,7 @@ export class ShipWords {
 
   /** A minion's rows, oldest first, unfinished ones too. */
   of(ticketId: number): ShipWordsRow[] {
-    return (this.db.prepare('SELECT * FROM ship_words WHERE ticket_id = ? ORDER BY id').all(ticketId) as unknown as Row[]).map((r) => ({ ...r, steps: JSON.parse(r.steps) }));
+    return (this.db.prepare('SELECT * FROM ship_words WHERE ticket_id = ? ORDER BY id').all(ticketId) as Row[]).map((r) => ({ ...r, steps: JSON.parse(r.steps) }));
   }
 
   /** tools/deploy.sh's report on this server, once per minion in the restart. One that restarted and came up fixes what failed before. */
@@ -117,7 +117,7 @@ export class ShipWords {
 
   /** Citadel's failed deployments, newest first. */
   failures(projectId: number): DeployFailure[] {
-    return (this.db.prepare('SELECT * FROM deploy_failures WHERE project_id = ? ORDER BY id DESC LIMIT 100').all(projectId) as unknown as FailureRow[]).map((r) => ({ ...r, tickets: JSON.parse(r.tickets), back: !!r.back }));
+    return (this.db.prepare('SELECT * FROM deploy_failures WHERE project_id = ? ORDER BY id DESC LIMIT 100').all(projectId) as FailureRow[]).map((r) => ({ ...r, tickets: JSON.parse(r.tickets), back: !!r.back }));
   }
 
   private finish(ticketId: number, source: 'ship' | 'pr', pr: number | null, now: number, into: string | null = null): boolean {

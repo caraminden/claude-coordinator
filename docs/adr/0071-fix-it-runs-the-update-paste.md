@@ -8,7 +8,7 @@ Set up without pasting; Login ran out".
 ## Decision
 
 - One script: Fix it runs `tools/lend/lend.ps1`, which "Update this PC" pastes, with `$Fix` on. It stops once the connection is
-  up, so it never touches WSL's disks or the CI runner agent, and never asks for admin. It gets the fresh copy before it stops
+  up, so it never touches WSL's disks or the CI runner agent. It gets the fresh copy before it stops
   anything, each file beside the old one and then moved over it, so a download that fails or breaks off leaves the PC as it was.
 - The app fetches it from Citadel's own address (`/api/connection/<name>/fix`, signed in) and runs it hidden
   (`desktop/connect-script.cjs`). A page only names a connection, and the app takes only a name its own scheduled tasks have.
@@ -16,5 +16,6 @@ Set up without pasting; Login ran out".
   or got back to Citadel. Until then the card says the retry is coming.
 - When Citadel is out of reach the app's own page names that, and neither it nor the tray offers Fix it.
 - The log people can open has any token cut out.
-- A connection set up from an admin PowerShell may be an administrator's to change. Then Fix it says so and names Update this PC,
-  pasted as administrator, rather than asking for admin itself: the stuck copy is closed by then, and its task starts the fresh one.
+- A connection set up from an admin PowerShell has a task its own person may only read (seen on the Windows test PC). Only then
+  does Fix it ask for admin: Windows' own prompt, once, for a command that switches the task on and starts it as it stands.
+  A No leaves the stuck copy closed and the fresh one in place, for the task's own retry.

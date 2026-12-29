@@ -6,7 +6,7 @@
 # admin once (tools/lend/lend-admin.ps1), and after a WSL install runs again by itself at the next sign-in. Each step
 # goes to Citadel as it happens, so the Connect page in the browser shows it live.
 # $App: Citadel's desktop app runs it (desktop/connect-script.cjs), hidden, and reads each step from a line of its output.
-# $Fix (#3036, the app's Fix it): only the connection, closed and started again on a fresh copy; no WSL, no admin, no word to Citadel.
+# $Fix (#3036, the app's Fix it): only the connection, closed and started again on a fresh copy; no WSL, no word to Citadel, and admin only to start a task an administrator made.
 # Plain ASCII only: Windows PowerShell 5.1 reads a downloaded script in the system code page.
 & {
   $ErrorActionPreference = 'Stop'
@@ -128,7 +128,28 @@
     # 3. Its task, started now and at every sign-in, and its first connect.
     Write-Step 'agent' 'running' "Starting the agent for $name..."
     $said = @(
-      # AGENT-TASK
+      try {
+        # AGENT-TASK
+      } catch {
+        # A task made from an admin PowerShell is only an administrator's to change: Windows asks once, only to switch it on
+        # and start it as it stands. By the error's code: its words are in Windows' language.
+        if (-not $Fix -or "$($_.FullyQualifiedErrorId)" -notmatch '0x80070005') { throw }
+        Write-Step 'agent' 'running' 'This connection was set up as administrator, so Windows asks before it starts...'
+        $log = Join-Path $dir "machine-agent-$name.log"
+        $skip = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
+        $start = "Get-ScheduledTask -TaskName 'Coordinator agent ($name)', 'Coordinator agent ($name) at boot' -ErrorAction SilentlyContinue | Enable-ScheduledTask | Out-Null; Start-ScheduledTask -TaskName 'Coordinator agent ($name)'"
+        try { Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', "`"$start`"") }
+        catch { throw "Windows asked for an administrator's Yes and didn't get it. The stuck copy is closed, and Windows tries the connection again within 5 minutes. Or press Try again and answer Yes." }
+        foreach ($i in 1..40) {
+          Start-Sleep -Milliseconds 500
+          $all = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
+          if ($all.Count -lt $skip) { $skip = 0 }
+          $new = @($all | Select-Object -Skip $skip)
+          if ($new -match 'Connected to |rejected|refused') { break }
+        }
+        $new
+        if ($new -match 'Connected to ') { 'It runs in the background now' }
+      }
     )
     # Its last lines say how to start it with the PC as administrator: the admin step below does that.
     $said | Where-Object { "$_" -notmatch '^It runs in the background now' } | ForEach-Object { Write-Host "  $_" }
@@ -242,10 +263,7 @@
     # boot task or runner agent that didn't move to this Node still runs the old one.
     if (-not $bad.Count) { Get-ChildItem $dir -Directory -Filter 'node-v*' | Where-Object { $_.FullName -ne $nodeDir } | ForEach-Object { Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue } }
   } catch {
-    $why = "$($_.Exception.Message)"
-    # A task made from an admin PowerShell is only an administrator's to change. By its code: the words are in Windows' language.
-    if ($Fix -and "$($_.FullyQualifiedErrorId)" -match '0x80070005') { $why = "This connection was set up as administrator, so Windows won't let the app change it. The stuck copy is closed, and Windows tries it again within 5 minutes. If it stays away, press Update this PC on the Machines page and paste its line in PowerShell run as administrator." }
-    Write-Step 'stopped' 'fail' $why
+    Write-Step 'stopped' 'fail' "$($_.Exception.Message)"
     Send-Step $true
   } finally {
     if ($Resume) { Start-Sleep -Seconds 30 }

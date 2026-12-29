@@ -9,7 +9,7 @@ import type { DatabaseSync } from 'node:sqlite';
 export function beginWrite(db: DatabaseSync) {
   db.exec('BEGIN');
   try {
-    db.exec('DELETE FROM main.settings WHERE 0');
+    db.exec('DELETE FROM main.projects WHERE 0');
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;

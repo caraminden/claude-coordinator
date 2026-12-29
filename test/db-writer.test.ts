@@ -8,7 +8,7 @@ import { after, test } from 'node:test';
 import { ASYNC_WRITES, READ_WAIT_MS, SLOW_DRAIN_MS, VALUE_WRITES, WRITES, writeOffThread, type Writer } from '../src/db-writer.ts';
 import { Store } from '../src/db.ts';
 import { json, ownWrites, writes } from '../src/http.ts';
-import { dropStored } from '../src/sessions.ts';
+import { dropStored, storedDrops } from '../src/sessions.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
 import { atWholeStep, wholeSteps } from '../src/reader.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -319,12 +319,39 @@ test("deleting stored session files waits for state.db off every other write's w
   assert.equal(store.getClaudeState('a'), undefined);
   store.setSetting('k', 'after the deletes');
   await until('a write sent after them lands', () => !w.queued());
-  put.run('b', t.project_id, t.id, 2, new Uint8Array(1)); // saved again before its delete ran: the new copy stays
+  put.run('b', t.project_id, t.id, 2, new Uint8Array(1)); // a save under way when it was asked for
   assert.deepEqual(left(), ['a', 'b', 'kept'], 'the deletes still wait for the lock');
   other.exec('COMMIT');
   await until('the deletes land', () => !store.stateDrops.size);
-  assert.deepEqual(left(), ['b', 'kept']);
-  assert.equal(store.getClaudeState('b')?.mtime, 2);
+  assert.deepEqual(left(), ['kept'], 'a save under way when a person deletes the file does not bring it back');
+  // A delete that fails stays asked for: reads still leave the file out, and the next one takes both.
+  store.db.exec("CREATE TRIGGER state.refuse BEFORE DELETE ON claude_state BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  dropStored(store, 'kept');
+  await storedDrops(store);
+  assert.equal(store.getClaudeState('kept'), undefined);
+  assert.deepEqual(left(), ['kept']);
+  const row = store.db.prepare("SELECT detail FROM health_events WHERE kind = 'db-write-error'").get() as { detail: string };
+  assert.match(row.detail, /deleting 1 stored session files: .*refused/);
+  store.db.exec('DROP TRIGGER state.refuse');
+  await storedDrops(store);
+  assert.deepEqual(left(), []);
+  assert.equal(store.stateDrops.size, 0);
+  other.close();
+});
+
+test('deleting a minion with stored session files waits for a session being saved, and then goes through (#3080)', async () => {
+  const { store, w } = open();
+  const gone = ticket(store);
+  const other = new DatabaseSync(store.statePath!);
+  other.prepare('INSERT INTO claude_state (path, project_id, ticket_id, size, mtime, data) VALUES (?, ?, ?, 1, 1, ?)').run('a', gone.project_id, gone.id, new Uint8Array(1));
+  other.exec('BEGIN IMMEDIATE');
+  other.prepare('UPDATE claude_state SET mtime = 2').run();
+  store.deleteTicket(gone.id);
+  await sleep(300); // timing-ok: the delete reaches the held lock; passing sooner proves less, never fails
+  other.exec('COMMIT');
+  await until('the delete lands', () => !w.queued());
+  assert.equal(store.getTicket(gone.id), undefined);
+  assert.equal(other.prepare('SELECT count(*) AS n FROM claude_state').get()!.n, 0);
   other.close();
 });
 

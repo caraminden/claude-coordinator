@@ -314,6 +314,9 @@ export const minionQueries = {
    * can still split them.
    */
   deleteTicket(this: Store, id: number) {
+    // state.db is touched only when the minion has rows there: its write lock is held for as long as a session blob takes to
+    // save (#3080). Read before the transaction: a read inside it makes the delete fail at once instead of waiting.
+    const stored = this.db.prepare('SELECT 1 FROM claude_state WHERE ticket_id = ? LIMIT 1').get(id);
     beginWrite(this.db);
     try {
       for (const key of ticketSettingKeys(id)) this.deleteSetting(key);
@@ -323,8 +326,7 @@ export const minionQueries = {
       this.forgetCards(); // events.id has no AUTOINCREMENT: a deleted newest card's id can come back as a new card
       this.db.prepare('DELETE FROM card_fates').run();
       this.db.prepare('DELETE FROM artifacts WHERE ticket_id = ?').run(id);
-      // Only when it has some: the delete waits for state.db's write lock, held for as long as a session blob takes to save (#3080).
-      if (this.db.prepare('SELECT 1 FROM claude_state WHERE ticket_id = ? LIMIT 1').get(id)) this.db.prepare('DELETE FROM claude_state WHERE ticket_id = ?').run(id);
+      if (stored) this.db.prepare('DELETE FROM claude_state WHERE ticket_id = ?').run(id);
       this.db.prepare('DELETE FROM ticket_seen WHERE ticket_id = ?').run(id);
       this.db.prepare('DELETE FROM github_seen WHERE ticket_id = ?').run(id);
       this.db.prepare('DELETE FROM turn_models WHERE turn_id IN (SELECT id FROM turns WHERE ticket_id = ?)').run(id);

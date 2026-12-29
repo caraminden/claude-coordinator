@@ -96,11 +96,10 @@ export class StateDb {
     this.db.prepare(`${PUT_CLAUDE_STATE} WHERE excluded.mtime >= claude_state.mtime`).run(row.path, row.project_id, row.ticket_id, row.size, row.mtime, row.data);
   }
 
-  /** Delete these copies, and none saved over them since. */
-  drop(rows: { path: string; mtime: number }[]) {
-    const del = this.db.prepare('DELETE FROM claude_state WHERE path = ? AND mtime = ?');
+  drop(paths: string[]) {
+    const del = this.db.prepare('DELETE FROM claude_state WHERE path = ?');
     this.db.exec('BEGIN IMMEDIATE');
-    for (const r of rows) del.run(r.path, r.mtime);
+    for (const path of paths) del.run(path);
     this.db.exec('COMMIT');
   }
 
@@ -797,7 +796,7 @@ export class Store {
 
   /** The next events.id to hand out, set by the write worker's start (src/db-writer.ts); null writes inline and lets SQLite pick. */
   eventIds: { next: number; floor: () => number } | null = null;
-  /** Session rows being deleted off this thread (src/sessions.ts dropStored), by path, with the mtime of the copy that goes: reads leave them out. */
+  /** Paths of session rows being deleted off this thread (src/sessions.ts dropStored), each with its ask's number: reads leave them out. */
   stateDrops = new Map<string, number>();
   /** Resolves once every write queued on the write worker has run (null: none queued, or no worker), for async code
    * that writes on this thread next, so it waits off the event loop (src/db-writer.ts). */

@@ -8,7 +8,7 @@ export const claudeStateQueries = {
     const rows = (ticketId === null
       ? this.db.prepare('SELECT path, project_id, ticket_id, size, mtime FROM claude_state WHERE project_id = ? AND ticket_id IS NULL').all(projectId)
       : this.db.prepare('SELECT path, project_id, ticket_id, size, mtime FROM claude_state WHERE project_id = ? AND ticket_id = ?').all(projectId, ticketId)) as unknown as ClaudeStateRow[];
-    return rows.filter((r) => this.stateDrops.get(r.path) !== r.mtime);
+    return rows.filter((r) => !this.stateDrops.has(r.path));
   },
 
   /** Whether a ticket has any session state to restore, its own or its project's shared: from the index alone. */
@@ -20,7 +20,7 @@ export const claudeStateQueries = {
   getClaudeState(this: Store, path: string, withData = false): ClaudeStateRow | undefined {
     const cols = withData ? '*' : 'path, project_id, ticket_id, size, mtime';
     const row = this.db.prepare(`SELECT ${cols} FROM claude_state WHERE path = ?`).get(path) as unknown as ClaudeStateRow | undefined;
-    return row && this.stateDrops.get(path) !== row.mtime ? row : undefined;
+    return this.stateDrops.has(path) ? undefined : row;
   },
 
   putClaudeState(this: Store, row: Required<ClaudeStateRow>) {

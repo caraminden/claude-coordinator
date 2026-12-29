@@ -690,7 +690,7 @@ if (!isMainThread && workerData?.writer) {
   // write (#3080). A delete that matches nothing takes the lock.
   const chatFile = eventsHome(store.db) ?? 'main';
   const lockWait = (name: string) => {
-    const take = `BEGIN; DELETE FROM ${CHAT_WRITES.includes(name) ? `${chatFile}.events` : 'main.settings'} WHERE 0; ROLLBACK;`;
+    const take = `BEGIN; DELETE FROM ${CHAT_WRITES.includes(name) ? `${chatFile}.events` : 'main.projects'} WHERE 0; ROLLBACK;`;
     try {
       store.db.exec(`PRAGMA busy_timeout = 0; ${take}`);
       return 0;

@@ -54,7 +54,7 @@ import { AGENT_NAME, Auth, type Nonces, type Session } from './src/auth.ts';
 import { GITHUB_NAME, GithubWatcher, githubRepo, originRepo } from './src/github.ts';
 import { githubSend } from './src/line-place.ts';
 import { ciFinished, postCard, registerCiArmed, tellTaskmaster } from './src/ci-armed.ts';
-import { claudeConfigDir, lastEffortLater } from './src/sessions.ts';
+import { claudeConfigDir, lastEffortLater, storedDrops } from './src/sessions.ts';
 import { buildOwnerKey, SCHEMA_VERSION, Store, type Artifact, type CiNumberStep, type Project, type User } from './src/db.ts';
 import { moveEventsOffThread } from './src/events-db.ts';
 import { folderCheck } from './src/folder-asks.ts';
@@ -3946,7 +3946,7 @@ function closeDown(why: string) {
   // the grace timer below can add one more grace on top of its own, which is the headroom this fix needs and still
   // well inside systemd's default 90 s stop timeout (deploy/claude-coordinator.service sets none).
   const exit = async () => {
-    await Promise.race([Promise.all([throughFront?.quiet, holdsLifted]), sleep(SHUTDOWN_GRACE_MS, undefined, { ref: false })]);
+    await Promise.race([Promise.all([throughFront?.quiet, holdsLifted, storedDrops(store)]), sleep(SHUTDOWN_GRACE_MS, undefined, { ref: false })]);
     await leaveWithTest?.();
     process.exit(0);
   };

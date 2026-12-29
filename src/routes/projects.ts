@@ -60,7 +60,7 @@ import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
 import { spokenText } from '../chat-reads.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
-import { afterAllWrites, HttpError, json, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
+import { afterAllWrites, HttpError, json, noteAside, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
 
 // The coordinator only reads and calls its MCP tools; the work happens in the tickets it creates.
 /** Each scheme's chains, kept 5 s: every chat open asks for them (#1679). */
@@ -428,11 +428,13 @@ export const projectRoutes: Route[] = [
               const waiting = hidden.has(p.id) ? [] : inboxWaiting(store, runner.approvals, p.id, session.name, store.seenTimes(session.name, p.id));
               const seen = seenItems.get(p.id);
               if (!hidden.has(p.id) && !seen)
-                store.setSeenItems(
-                  session.name,
-                  p.id,
-                  waiting.map((i) => i.key),
-                  true,
+                noteAside(() =>
+                  store.setSeenItems(
+                    session.name,
+                    p.id,
+                    waiting.map((i) => i.key),
+                    true,
+                  ),
                 );
               const inbox = minionCount(waiting);
               return {

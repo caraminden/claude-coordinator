@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { ASYNC_WRITES, READ_WAIT_MS, SLOW_DRAIN_MS, VALUE_WRITES, WRITES, writeOffThread, type Writer } from '../src/db-writer.ts';
 import { Store } from '../src/db.ts';
-import { json, ownWrites, writes } from '../src/http.ts';
+import { json, noteAside, ownWrites, writes } from '../src/http.ts';
 import { dropStored, storedDrops } from '../src/sessions.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
 import { Closing } from '../src/closing.ts';
@@ -490,6 +490,8 @@ test('a read in a request still waits only READ_WAIT_MS; awaiting its own writes
     assert.ok(w.queued(), 'and never holds the server for the queue: the write is still queued');
     await ownWrites();
     assert.equal(has('mine'), true, 'once it has awaited its own writes, it sees them');
+    noteAside(() => store.setSetting('a visit', 1));
+    assert.equal(writes.landed!(), null, 'nor does it wait for what it only notes (#3080)');
     writes.request.getStore()!.done = true;
     store.setSetting('later', 1);
     assert.equal(writes.landed!(), null, 'once its response is sent, work it started is no longer its own');

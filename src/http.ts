@@ -131,6 +131,8 @@ export const writes = {
 export const ownWrites = async () => {
   await writes.landed?.();
 };
+/** Save what a page read only notes (a visit, a first look): its answer doesn't wait for the disk to take it (#3080). */
+export const noteAside = <T>(f: () => T): T => writes.request.exit(f);
 /**
  * Run `f` once no one's DB writes are queued: for a read-then-write of a row another request may have just written
  * (two strikes on one message, sent at once). The last check and `f` run with no await between, so two of these never

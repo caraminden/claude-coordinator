@@ -9,7 +9,7 @@ import { gitOut } from './git.ts';
 import { mdFilesA } from './rule-overlap.ts';
 import { memoryFoldersA, type MemoryLogin } from './memory-files.ts';
 import { GLOBAL_OWNER } from './properties.ts';
-import type { App } from './http.ts';
+import { noteAside, type App } from './http.ts';
 import type { Project } from './db.ts';
 import { pacificDay } from './pacific.ts';
 
@@ -169,10 +169,10 @@ export function tellStale(app: App, project: Project, list: DecisionList, histor
   const now = list.decisions.filter((d) => d.reversed?.stale.length);
   const ids = now.map((d) => d.id);
   // A history that couldn't be read leaves its reversals out of this look: record nothing, or the next load mails them all as new (2ME8).
-  if (!told) return historyFailed ? undefined : void app.store.setSetting(key, ids);
+  if (!told) return historyFailed ? undefined : void noteAside(() => app.store.setSetting(key, ids));
   const fresh = now.filter((d) => !told.includes(d.id));
   if (!fresh.length) return;
-  app.store.setSetting(key, [...new Set([...told, ...ids])].slice(-500));
+  noteAside(() => app.store.setSetting(key, [...new Set([...told, ...ids])].slice(-500)));
   const tm = app.store.getOverlord(project.id);
   if (!tm) return;
   const lines = fresh.map((d) => {

@@ -120,7 +120,7 @@ const PATHS: Record<string, string[]> = {
   'GET /api/projects/:project/tickets': ['/api/projects/:p/tickets', '/api/projects/:p/tickets?include_closed=1'],
   'GET /api/projects/:project/search': ['/api/projects/:p/search', '/api/projects/:p/search?q=one&ticket=:t'],
   'GET /api/projects/:project/memory': ['/api/projects/:p/memory?q=one'],
-  'GET /api/tickets/:ticket/events': ['/api/tickets/:t/events', '/api/tickets/:t/events?after=0', '/api/tickets/:t/events?before=1000&limit=5&from=1'],
+  'GET /api/tickets/:ticket/events': ['/api/tickets/:t/events', '/api/tickets/:t/events?after=0', '/api/tickets/:t/events?before=1000&limit=5&around=1'],
   'GET /api/files/:token/*path': ['/api/files/t1-0.zzzzzz.forged/report.md'],
   'GET /api/contraptions/media/*path': ['/api/contraptions/media/x.png'],
   'DELETE /api/contraptions/media/*path': ['/api/contraptions/media/x.png'],

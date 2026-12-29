@@ -92,7 +92,8 @@ function savePoints(store: Store, ticketId: number, points: Point[]) {
  * the page: a plan can outlive the turn that made it, and the readout replays the page on top of it.
  * The newest page also reaches back to the turn holding the oldest card still waiting on people.
  */
-export function historyPage(store: Store, ticketId: number, opts: { before?: number; limit?: number; from?: number } = {}) {
+export function historyPage(store: Store, ticketId: number, opts: { before?: number; limit?: number; from?: number; around?: number } = {}): HistoryPage {
+  if (opts.around != null) return aroundPage(store, [{ id: ticketId }], opts.before, opts.around, (o) => historyPage(store, ticketId, o));
   const before = opts.before ?? Number.MAX_SAFE_INTEGER;
   const limit = Math.min(Math.max(1, opts.limit ?? PAGE_EVENTS), MAX_PAGE_EVENTS);
   // The newest page reaches back to a card still waiting on people, or later turns push it behind Load earlier.
@@ -145,7 +146,8 @@ export type Part = { id: number; mine?: boolean };
  * starts latest, and everything from there on comes from every session, so paging back never skips or
  * repeats an event. The first part is the viewer's own session: its task list rides along as in historyPage.
  */
-export function mergedPage(store: Store, parts: Part[], opts: { before?: number; limit?: number; from?: number } = {}) {
+export function mergedPage(store: Store, parts: Part[], opts: { before?: number; limit?: number; from?: number; around?: number } = {}): HistoryPage {
+  if (opts.around != null) return aroundPage(store, parts, opts.before, opts.around, (o) => mergedPage(store, parts, o));
   const before = opts.before ?? Number.MAX_SAFE_INTEGER;
   const limit = Math.min(Math.max(1, opts.limit ?? PAGE_EVENTS), MAX_PAGE_EVENTS);
   // The viewer's own page starts no later than the merged one, so a filtered session is read only that far back: a run of
@@ -184,6 +186,27 @@ export function mergedPage(store: Store, parts: Part[], opts: { before?: number;
   const firstOwn = events.find((e) => e.ticket_id === own?.id)?.id;
   const plan: PagePlan = own && !own.mine && firstOwn != null && store.eventsBefore(own.id, firstOwn, 1).length ? planBefore(store, own.id, firstOwn) : { tasks: [] };
   return { events: events.map(cutEvent), more, ...plan };
+}
+
+/** A page of history; `gapAfter`: the events after that one, up to the `before` asked for, were left out (aroundPage). */
+type HistoryPage = { events: EventRow[]; more: boolean; gapAfter?: number } & PagePlan;
+
+/** Events after the one asked for in a part loaded around it. */
+const AROUND_AFTER = 150;
+
+/**
+ * The part of a chat around event `around`, for a link or a Find hit older than what's loaded (from `before` on): all of it
+ * when that is a page or less, else a page's worth, so an old card never loads everything since (Cara, 2026-12-29: "we
+ * should only load the relevant part of the chat"). What settled its cards or changed its messages since comes along, or
+ * a card answered long ago would look open.
+ */
+function aroundPage(store: Store, parts: Part[], before = Number.MAX_SAFE_INTEGER, around: number, page: (opts: { before: number; from: number }) => HistoryPage): HistoryPage {
+  const since = parts.flatMap((p) => store.eventsBetween(p.id, around, before, p.mine, PAGE_EVENTS + 1).map((e) => e.id)).sort((a, b) => a - b);
+  if (since.length <= PAGE_EVENTS) return page({ before, from: around });
+  const cut = since[AROUND_AFTER];
+  const part = page({ before: cut, from: around });
+  const settling = parts.flatMap((p) => store.settlingEvents(p.id, part.events.filter((e) => e.ticket_id === p.id), cut, before)).sort((a, b) => a.id - b.id);
+  return { ...part, events: part.events.concat(settling), gapAfter: part.events.at(-1)?.id };
 }
 
 /** What a chat's catch-up asks for (`?after=&limit=`): its events after `after`, a piece at a time and cut as a page is (#3084). No limit: every one, whole. */

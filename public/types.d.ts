@@ -346,6 +346,8 @@ export interface EventsPage {
   more: boolean;
   plan?: Partial<Progress>;
   tasks: ProgressTask[];
+  /** The part left out after a jump far back (history-gap.js): events after `after` and before `before`; `tasks` and `plan` are where the newest stretch starts. */
+  gap?: { after: number; before: number; tasks: ProgressTask[]; plan?: Partial<Progress> };
 }
 
 /**

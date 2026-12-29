@@ -14,6 +14,10 @@ const PERSON_WROTE = `json_extract(a.data, '$.from') IS NULL AND json_extract(a.
   AND lower(coalesce(json_extract(a.data, '$.author'), '')) NOT IN (${[...NOT_PEOPLE, 'Mandate'].map((n) => `'${n.toLowerCase().replace(/'/g, "''")}'`).join(', ')})
   AND coalesce(json_extract(a.data, '$.author'), '') NOT LIKE '#%'`;
 
+const CARD_KINDS = new Set(['question', 'plan', 'request', 'approval', 'ultrareview']);
+const SETTLES_CARD = ['question_more', 'question_step', 'question_result', 'card_reply', 'plan_result', 'request_result', 'approval_result', 'ultrareview_result'];
+const CHANGES_EVENT = ['strike', 'note_edit', 'replaced'];
+
 export const cardQueries = {
   /**
    * A project's stored cards still waiting on a person, in threads that aren't dismissed: questions
@@ -23,6 +27,21 @@ export const cardQueries = {
    */
   openCards(this: Store, projectId: number): EventRow[] {
     return [...scoped(this.db, `project-cards:${projectId}`, () => this.openCardsWhere('t.project_id = ?', projectId))];
+  },
+
+  /** Events in [from, before) that settle, answer or change `shown`, a chat's earlier events: a card's answer or result, a strike, an edit. */
+  settlingEvents(this: Store, ticketId: number, shown: EventRow[], from: number, before: number): EventRow[] {
+    const ids = shown.map((e) => e.id);
+    const cards = shown.filter((e) => CARD_KINDS.has(e.kind)).map((e) => (JSON.parse(e.data) as { id?: string }).id ?? '');
+    const kinds = [...SETTLES_CARD, ...CHANGES_EVENT, 'user_message'];
+    return this.db
+      .prepare(`
+      SELECT * FROM events WHERE ticket_id = ? AND kind IN (SELECT value FROM json_each(?)) AND id >= ? AND id < ? AND CASE
+        WHEN kind = 'user_message' THEN coalesce(json_extract(data, '$.answer.questionId'), json_extract(data, '$.plan.planId')) IN (SELECT value FROM json_each(?))
+        WHEN kind IN (SELECT value FROM json_each(?)) THEN json_extract(data, '$.event') IN (SELECT value FROM json_each(?))
+        ELSE json_extract(data, '$.id') IN (SELECT value FROM json_each(?)) END
+      ORDER BY id`)
+      .all(ticketId, JSON.stringify(kinds), from, before, JSON.stringify(cards), JSON.stringify(CHANGES_EVENT), JSON.stringify(ids), JSON.stringify(cards)) as unknown as EventRow[];
   },
 
   /** One minion's open cards (openCards), oldest first. */

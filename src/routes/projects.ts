@@ -280,10 +280,10 @@ function approvedSetupPlan(app: App, project: Project, t: Ticket): string | unde
   return plan?.status === 'approved' && plan.at > app.store.onboardingOpenedAt(project.id) ? `${plan.summary}\n${plan.plan}` : undefined;
 }
 
-/** Minions whose chat says `q`: the newest hit per minion with a snippet, and its oldest (oldestId); `ticketId` narrows it to one. */
+/** Minions whose chat says `q`: the newest hit per minion with a snippet; `ticketId` narrows it to one, with every hit's event id (`ids`, newest first). */
 function searchProject(app: App, projectId: number, q: string, ticketId?: number) {
   const needle = q.toLowerCase();
-  const hits = new Map<number, { ticketId: number; eventId: number; oldestId: number; at: number; snippet: string; matches: number }>();
+  const hits = new Map<number, { ticketId: number; eventId: number; ids: number[]; at: number; snippet: string; matches: number }>();
   // SQL narrows by the raw JSON; the check below keeps only real hits in the spoken text.
   for (const ev of app.store.findEvents(projectId, q, 3000, ticketId)) {
     let text: string;
@@ -297,13 +297,13 @@ function searchProject(app: App, projectId: number, q: string, ticketId?: number
     const hit = hits.get(ev.ticket_id);
     if (hit) {
       hit.matches++;
-      hit.oldestId = ev.id;
+      if (ticketId) hit.ids.push(ev.id);
       continue;
     }
     const start = Math.max(0, at - 50);
     const end = Math.min(text.length, at + needle.length + 70);
     const snippet = (start ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ').trim() + (end < text.length ? '…' : '');
-    hits.set(ev.ticket_id, { ticketId: ev.ticket_id, eventId: ev.id, oldestId: ev.id, at: ev.created_at, snippet, matches: 1 });
+    hits.set(ev.ticket_id, { ticketId: ev.ticket_id, eventId: ev.id, ids: ticketId ? [ev.id] : [], at: ev.created_at, snippet, matches: 1 });
   }
   return [...hits.values()].slice(0, 100);
 }
@@ -799,7 +799,7 @@ export const projectRoutes: Route[] = [
       const parts = !own ? [] : [{ id: own.id, mine: !everyone && own.coordinator_of == null && list.length > 1 }, ...list.filter((t) => t.id !== own.id && (everyone || t.coordinator_of == null)).map((t) => ({ id: t.id, mine: !everyone }))];
       const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
       if (url.searchParams.has('after')) return json(res, 200, mergedAfter(store, parts, num('after') ?? 0, num('limit')));
-      return json(res, 200, mergedPage(store, parts, { before: num('before'), limit: num('limit'), from: num('from') }));
+      return json(res, 200, mergedPage(store, parts, { before: num('before'), limit: num('limit'), around: num('around') }));
     },
   },
   {

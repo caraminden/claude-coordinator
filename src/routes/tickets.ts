@@ -682,7 +682,7 @@ export const ticketRoutes: Route[] = [
         await store.allWritten();
         return jsonText(res, await readOff(store.db, 'allEvents', { id }));
       }
-      return json(res, 200, historyPage(store, id, { before: num('before'), limit: num('limit'), from: num('from') }));
+      return json(res, 200, historyPage(store, id, { before: num('before'), limit: num('limit'), around: num('around') }));
     },
   },
   {

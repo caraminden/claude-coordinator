@@ -295,6 +295,7 @@ const KEPT_EVENTS = 80;
  * @param {EventsPage} page @param {Pick<View, 'id' | 'merged' | 'coordinator' | 'tickets' | 'taskmasters'>} v the open chat; a merged one's cards are those of every session whose row this page has, its task list its own @returns {EventsPage}
  */
 export function cutToKeep(page, v) {
+  page = newestPart(page); // a part far back that a link loaded isn't kept
   const cards = (v.merged?.parts ?? [{ id: v.id }]).flatMap((p) => itemTicket(v, /** @type {number} */ (p.id))?.open_cards ?? []);
   const waiting = new Set(cards.map((c) => Number(c.href?.match(/[?&]e=(\d+)/)?.[1])));
   const card = page.events.findIndex((e) => waiting.has(e.id));

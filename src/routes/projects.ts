@@ -36,8 +36,7 @@ import { HELPERS_SWITCH, helpersOn, type SweepNight, sweepsKey } from '../cloud-
 import { OUTSIDE_SWITCH, outsideOn } from '../sched-outside.ts';
 import { LAND_REDS_MS, landReds, readRetro } from '../land-reds.ts';
 import { tellWaiting } from '../schedule-cards.ts';
-import { loadTemplatesLater } from '../schedules.ts';
-import { askerName, scheduleFields, scheduleTemplate, scheduleView } from './schedule-api.ts';
+import { askerName, scheduleFields, scheduleTemplate, scheduleView, scheduleViews } from './schedule-api.ts';
 import { turnEnv, turnPins } from '../turn-launch.ts';
 import { byteSize } from '../prompts.ts';
 import { claudeConfigDir, dropStored } from '../sessions.ts';
@@ -1430,10 +1429,7 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/projects/:project/schedules',
     who: PEOPLE_AND_TASKMASTER,
-    handler: async ({ res, app, project }) => {
-      const templates = await loadTemplatesLater(); // once for the page, not once a schedule
-      return json(res, 200, { schedules: await Promise.all(app.store.schedules.list(project.id).map((s) => scheduleView(app, s, templates))) });
-    },
+    handler: async ({ res, app, project }) => json(res, 200, { schedules: await scheduleViews(app, app.store.schedules.list(project.id)) }),
   },
   // Who waits on whom (#1679), for the Chains page and the chat head's chain link: waits on another minion, claim queues,
   // build feeders. Read from what the minions list already holds; cached a few seconds, as every chat open asks.

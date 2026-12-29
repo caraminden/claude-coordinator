@@ -129,6 +129,12 @@ export function scheduleTemplate(app: App, project: Pick<Project, 'id' | 'name'>
   return { body: { ...fields, brief, ...own, ...Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'template' && k !== 'notes')) }, templated: true, extra: { template, notes: n } };
 }
 
+/** A scheme's schedules as its page shows them; the templates are read once, not once a schedule. */
+export async function scheduleViews(app: App, list: Schedule[]) {
+  const templates = await loadTemplatesLater();
+  return Promise.all(list.map((s) => scheduleView(app, s, templates)));
+}
+
 /** A schedule for the API: its cron in words and its last run's minion number. */
 export async function scheduleView(app: App, s: Schedule, templates?: Awaited<ReturnType<typeof loadTemplatesLater>>) {
   // What each run found and cost is read from the minion and the turns by id, never copied (H1, #1057).

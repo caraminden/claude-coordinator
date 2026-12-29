@@ -244,6 +244,20 @@ test('an old failed Minion turns Set up gives turns again once a self-test there
   assert.deepEqual([gets(), turnsFailure(t.run('turns'))], [true, null]);
 });
 
+test("Minion turns' self-test runs beside another role's run, which may wait 30 minutes; a second self-test doesn't (#3087)", () => {
+  const t = world({ agent: 3 });
+  t.w.here = true;
+  t.setups.start(t.machine(), 'ci', 'setup', t.josh);
+  assert.equal(t.run('ci')!.done, null, 'waiting for its install');
+  t.setups.start(t.machine(), 'turns', 'test', t.josh);
+  assert.throws(() => t.setups.start(t.machine(), 'turns', 'setup', t.josh), /Minion turns test is still running/);
+  t.w.test = { ...t.w.test!, done: 1, ok: true, lines: [] };
+  t.tick(5000);
+  assert.equal(t.run('turns')!.ok, true);
+  assert.equal(t.run('ci')!.done, null, 'its own wait goes on');
+  assert.throws(() => t.setups.start(t.machine(), 'screen', 'setup', t.josh), /CI runners Set up is still running/);
+});
+
 test('Minion turns on Linux with an agent from before Set up: the card shows the install command, then T5 self-test runs once the worker is here', () => {
   const t = world({ os: 'linux', agent: 3 });
   const run = t.setups.start(t.machine(), 'turns', 'setup', t.josh);

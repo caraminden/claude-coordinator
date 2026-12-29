@@ -182,6 +182,8 @@ export class RoleSetups {
   private d: RoleSetupDeps;
   /** The run going on each machine: its agent does one at a time. */
   private active = new Map<number, Active>();
+  /** Minion turns' self-test on each machine: the worker's program runs it, so it goes beside another role's run, whose wait may be 30 minutes. */
+  private selfTests = new Map<number, Active>();
   /** The roles still to set up again on each machine after its restart (F8's paste at sign-in), one at a time. */
   private resumes = new Map<number, SetupRole[]>();
 
@@ -235,9 +237,11 @@ export class RoleSetups {
     // It runs installers and programs on that PC: its owner's press (a shared machine's: an admin's).
     if (machine.owner_id !== person.id) throw new HttpError(403, `Only ${machine.name}'s owner sets up and tests its roles`);
     // Its self-test may have ended since the last tick: "Test again" right after isn't refused.
-    const testing = this.active.get(machine.id);
-    if (testing?.phase === 'test' && testing.run.role === 'turns') this.mirror(testing, machine);
-    const going = this.active.get(machine.id);
+    const turnsRun = () => [this.selfTests.get(machine.id), this.active.get(machine.id)].find((a) => a?.run.role === 'turns');
+    const testing = turnsRun();
+    if (testing?.phase === 'test') this.mirror(testing, machine);
+    const alone = role === 'turns' && !!this.d.workers?.here(machine.id);
+    const going = alone ? turnsRun() : this.active.get(machine.id);
     if (going) throw new HttpError(409, `${ROLE_NAMES[going.run.role]} ${going.run.kind === 'setup' ? 'Set up' : 'test'} is still running on ${machine.name}: one at a time`);
     const report = storedReport(machine);
     const fresh = (report?.agent ?? 0) >= SETUP_AGENT;
@@ -287,7 +291,7 @@ export class RoleSetups {
     const failedBefore = role === 'turns' ? turnsFailure(storedRun(this.d.store, machine.id, role)) : null;
     const run: Run = { id: randomBytes(6).toString('hex'), role, kind, at: now, by: person.name, done: null, ok: null, why: null, admin: null, worker_install: workerInstall, steps: [], report: null, shot: null, ...(images ? { images: images.images } : {}), ...(failedBefore ? { failed_before: failedBefore } : {}) };
     const a: Active = { run, machineId: machine.id, phase, heard: now };
-    this.active.set(machine.id, a);
+    (alone ? this.selfTests : this.active).set(machine.id, a);
     if (workerInstall && role === 'ci') run.steps.push({ text: 'Run the install commands below on that PC', state: 'running' }, { text: "The runner agent connects to Citadel (it's waited for up to 30 minutes)", state: 'waiting' });
     else if (workerInstall) run.steps.push({ text: 'Run the install command below on that PC, as its owner', state: 'running' }, { text: "The worker connects to Citadel (it's waited for up to 30 minutes)", state: 'waiting' });
     this.save(machine.id, run);
@@ -480,10 +484,11 @@ export class RoleSetups {
   /** Each few seconds: a turns run moves on, and a run whose agent went quiet or offline ends. */
   tick() {
     const now = this.d.now();
-    for (const a of [...this.active.values()]) {
+    for (const a of [...this.active.values(), ...this.selfTests.values()]) {
       const machine = this.d.store.getMachine(a.machineId);
       if (!machine) {
         this.active.delete(a.machineId);
+        this.selfTests.delete(a.machineId);
         continue;
       }
       if (a.phase === 'agent' && !this.d.online(a.machineId)) this.finish(a, false, `${machine.name} went offline before its steps ended`);
@@ -578,7 +583,7 @@ export class RoleSetups {
   }
 
   private finish(a: Active, ok: boolean, why: string | null) {
-    if (this.active.get(a.machineId) === a) this.active.delete(a.machineId);
+    for (const runs of [this.active, this.selfTests]) if (runs.get(a.machineId) === a) runs.delete(a.machineId);
     // Steps still going when it ended didn't finish.
     for (const s of a.run.steps) if (s.state === 'running' || s.state === 'waiting') s.state = ok ? 'ok' : 'fail';
     const { failed_before: _, ...run } = a.run;

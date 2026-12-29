@@ -1,4 +1,4 @@
-# 0073: A Taskmaster's chat opens on Mine, and loads only its recent part
+# 0075: A Taskmaster's chat opens on Mine, and loads only its recent part
 
 Status: accepted, 2026-12-29. Minion #3108. Changes #920's remembered pick.
 

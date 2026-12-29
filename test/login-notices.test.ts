@@ -106,6 +106,7 @@ test('one account expired on two computers is two notices, each naming its compu
 
 test('the words say what stops with no other account, and where an account linked in Citadel signs in', () => {
   const w = loginWords(trouble(1, { n: 2, label: 'two@example.com', command: null, covered: false }));
+  assert.match(loginWords(trouble(1, { elsewhere: true })), /Your turns carry on where a sign-in still works\./, 'on a computer of theirs (#3073)');
   assert.equal(w, 'Claude sign-in expired: Account 2 (two@example.com) on perigee. No other account of yours can take over, so your turns stop until you sign in. To sign in again: Settings → Your account → Claude.');
 });
 

@@ -1894,10 +1894,10 @@ export class Runner {
     return !!held;
   }
 
-  /** Whether `person`'s Claude can't run a turn now (Runner.placeFor); the chat says why. Asked before the queue is taken. */
+  /** Whether `person`'s Claude can't run a turn now, here (Runner.placeFor) or on a computer of theirs (notHere, which startPlace holds it to); the chat says why. Asked before the queue is taken. */
   private refused(ticketId: number, person: number | null): boolean {
     const place = this.noTurns ? null : this.placeFor?.(person);
-    if (!place || !('refused' in place)) return false;
+    if (!place || !('refused' in place) || (this.turnLine.placeOf(ticketId) !== CLOUD_PLACE && this.pools?.notHere(ticketId, person))) return false;
     this.emit(ticketId, 'note', { text: place.refused });
     this.broadcastTicket(ticketId);
     return true;
@@ -2768,14 +2768,13 @@ export class Runner {
     machines: () => this.pools?.machines() ?? [],
     mark: (id) => nextMark(this.runsOn.needs(id), this.queue.owed(id)?.away, () => this.fresh.freshStep(id)),
     nameOf: (machineId, id) => (id !== undefined && this.runsOn.get(id)?.machine === machineId ? this.runsOn.get(id)!.name : (this.pools?.nameOf(machineId) ?? `machine ${machineId}`)),
-    takes: (machineId, id, via) => {
+    takes: (machineId, id, via, payer) => {
       const ticket = this.store.getTicket(id);
       const project = ticket && this.store.getProject(ticket.project_id);
       if (!ticket || !project) return { why: 'its minion is gone', never: true };
-      const person = this.turnPerson(ticket, project, this.waiting(id), !!via);
+      const person = payer ?? this.turnPerson(ticket, project, this.waiting(id), !!via);
       const home = this.turnAtHome(ticket, project, person);
-      if (home) return home;
-      if (!this.pools) return { why: 'the server is starting' };
+      if (home || !this.pools) return home ?? { why: 'the server is starting' };
       return this.pools.refuses(machineId, ticket, person, this.runsOn.get(id)?.name);
     },
     stuck: (id, since, block) => this.runsOn.stuck(id, since, block),
@@ -2784,7 +2783,7 @@ export class Runner {
       const project = ticket && this.store.getProject(ticket.project_id);
       if (!ticket || !project) return null;
       const person = () => this.turnPerson(ticket, project, this.waiting(id), !!via);
-      const out = via === 'switch' ? this.pools?.notHere(id, person()) : null;
+      const out = this.pools?.notHere(id, person(), via === 'switch');
       return out || !this.needs || this.needsWait.anyway(id) ? (out ?? null) : perigeeLack(this.needs, ticket, person);
     },
     unmet: (waiting) => this.needsWait.check(waiting.map((w) => ({ ticket: w, met: this.whereMet(w) }))),
@@ -2828,7 +2827,7 @@ export class Runner {
     const person = this.turnPerson(ticket, project, waiting, !!via);
     if (person === null) return 'no one to run it for';
     if (waiting.msgs.some((m) => m.images?.length || m.files?.length)) return "its message carries pictures or files, which a cloud session can't see";
-    return this.turnAtHome(ticket, project, person)?.why ?? { ticket, project, person, type: typeof type === 'string' ? type : null };
+    return (this.turnAtHome(ticket, project, person) ?? this.pools?.notHere(id, person))?.why ?? { ticket, project, person, type: typeof type === 'string' ? type : null };
   }
 
   /** Its cloud session is the one its next turn follows up: on the login of the person that turn is for (sender pays). */
@@ -2878,14 +2877,15 @@ export class Runner {
       if (s && s.person !== person) this.turnLine.comeHome(ticket.id);
       return null;
     }
-    if (!need && !at) return null;
+    const elsewhere = () => !!this.pools?.notHere(ticket.id, person, via === 'switch');
+    if (!need && !at && !elsewhere()) return null;
     const project = this.store.getProject(ticket.project_id);
-    const away = need === 0 || (need && need !== at) || !project;
+    const away = !at || need === 0 || (need && need !== at) || !project;
     const here = away ? null : this.turnAtHome(ticket, project, person);
     const on = away || here ? null : this.pools?.launch(at, ticket, person, this.runsOn.get(ticket.id)?.name);
     if (on && 'id' in on) return on;
-    // So does one whose computer is the scheduler's while perigee is full (Plot 13 S4): no turn starts past perigee's size. And one with no sign-in that works here (#3022).
-    if (need || (via === 'switch' && this.pools?.notHere(ticket.id, person)) || !this.turnLine.comeHome(ticket.id)) {
+    // So does one whose computer is the scheduler's while perigee is full (Plot 13 S4): no turn starts past perigee's size. And one with no sign-in that works here (#3022), given perigee before a computer of theirs could take it too (#3073).
+    if (need || elsewhere() || !this.turnLine.comeHome(ticket.id)) {
       this.turnLine.join(ticket.id, via);
       return 'wait';
     }

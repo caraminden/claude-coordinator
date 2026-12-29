@@ -179,6 +179,25 @@ test('a turn on a machine picks among the accounts signed in there, by the same 
   assert.deepEqual(link.accountsThere(uid, [slot(2)]).usable, [2]);
 });
 
+test("a sign-in that expired here says nothing of a computer's own, whichever account and whoever's it is (#3073)", () => {
+  const expired = { expired: 1000 };
+  const box = linkedPerson([acct(1, expired), acct(2, expired)]);
+  new Credentials(store, 'x'.repeat(40)).fail(box.uid, 'claude_runner');
+  assert.deepEqual([box.link.barred(box.uid), box.link.worksHere(box.uid), box.link.place(box.uid)], [true, false, null], 'none works here');
+  const host = linkedPerson([acct(1)]);
+  store.updateUser(host.uid, { server_login: 1 });
+  store.setSetting(`claude_accounts:${host.uid}`, { accounts: [acct(1, expired), acct(2, expired)], inUse: 1 });
+  assert.equal(host.link.barred(host.uid), false, 'its turns still try account 1 (ADR 0069)');
+  for (const { link, uid } of [box, host])
+    for (const n of [1, 2]) {
+      assert.deepEqual(link.accountsThere(uid, [{ n, org: null }]), { linked: [1, 2], usable: [n], ready: true });
+      assert.equal(link.place(uid, undefined, false, [n])?.account ?? 1, n);
+    }
+  // A limit is the plan's, so it holds there too.
+  box.link.limited(box.uid, 1, Date.now() + 3600_000);
+  assert.equal(box.link.accountsThere(box.uid, [{ n: 1, org: null }]).ready, false);
+});
+
 test('one account: a machine signed in to it runs it as before (#2061)', () => {
   const { link, uid } = linkedPerson([acct(1)]);
   assert.deepEqual(link.accountsThere(uid, [{ n: 1, org: null }]), { linked: [1], usable: [1], ready: true });

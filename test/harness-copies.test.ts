@@ -115,6 +115,7 @@ const KEPT: Record<string, Record<string, number>> = {
     'test/light-check-stop.test.ts': 2,
     'test/light-effort.test.ts': 1,
     'test/login-notices.test.ts': 1, // `claude auth status`, answering by the account folder it is run on (#3020)
+    'test/login-wiring.test.ts': 2, // a claude that says its version and who is signed in, and a podman with no containers
     'test/machine-agent-jobs.test.ts': 1, // a wsl.exe that hands the worker's podman calls on to the file's fake podman: no shared helper plays wsl.exe
     'test/machine-lend.test.ts': 1, // a Windows node.exe that answers the lend paste's join with a name and token: no shared helper plays node.exe for a PowerShell script
     'test/machine-folders.test.ts': 2, // a git that answers `remote get-url` or fails a clone as GitHub does with no login, and one that holds a clone until a file appears: no shared helper plays git

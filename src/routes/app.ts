@@ -91,7 +91,7 @@ export async function newPasswordHash(v: unknown): Promise<string> {
 /** Who you are, as the front end needs it. */
 function meView({ store, claude, runner }: Ctx['app'], session: Ctx['session']) {
   const user = session.uid ? store.getUser(session.uid) : undefined;
-  const turns = !!user?.server_login || (!!user && claude.linked(user.id) === 'linked');
+  const turns = !!user?.server_login || (!!user && (claude.linked(user.id) === 'linked' || !!runner.pools?.carries(user.id)));
   // welcome: the first-day checklist (#1151), null once it's gone; here so the chat draws with it, never under it later.
   return {
     id: user?.id ?? null,

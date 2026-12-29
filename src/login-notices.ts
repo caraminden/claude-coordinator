@@ -29,6 +29,8 @@ export interface LoginTrouble extends LoginAt {
   endsAt?: number;
   /** Turns went on, or can, on another of their accounts. */
   covered: boolean;
+  /** ... no account here among them, only one on a computer of theirs. */
+  elsewhere?: boolean;
   /** The scheme whose turn met it: its card goes in the person's Taskmaster chat there. */
   project?: number | null;
 }
@@ -63,7 +65,7 @@ export function loginWords(l: LoginTrouble): string {
         ? 'After that your turns use your other accounts.'
         : 'After that your turns stop.'
       : l.covered
-        ? l.machine
+        ? l.machine || l.elsewhere
           ? 'Your turns carry on where a sign-in still works.'
           : 'Your turns carry on with another account.'
         : 'No other account of yours can take over, so your turns stop until you sign in.';

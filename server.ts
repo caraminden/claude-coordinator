@@ -1146,24 +1146,28 @@ runner.pools = new MachinePools({
   github: (id) => workers.github(id),
   accountsThere: (person, slots) => claudeLink.accountsThere(person, slots),
   worksHere: (person) => claudeLink.worksHere(person),
-  takes: (m, id) => (runner.machineHost.mark(id) === 0 ? { why: 'it is set to run at perigee' } : runner.machineHost.takes(m, id, 'switch')),
+  barred: (person) => claudeLink.barred(person),
+  takes: (m, id, person) => (runner.machineHost.mark(id) === 0 ? { why: 'it is set to run at perigee' } : runner.machineHost.takes(m, id, 'switch', person)),
   died: (m, n, works) => m.owner_id !== null && void claudeLink.expireOn(m.owner_id, n, m, { elsewhere: works }),
   unexpired: (m, n) => m.owner_id !== null && claudeLink.notices?.clear({ uid: m.owner_id, n, machine: m }),
   claude: serverClaude,
   changed: () => runner.turnLine.pump(),
   now: Date.now,
 });
-runner.refuseTurn = (ticket, author, from, asker) => turnRefusal(store, ticket, author, (uid) => claudeLink.linked(uid), from, asker);
+// An expired sign-in here holds no message that a computer of its person's can take (#3073).
+runner.refuseTurn = (ticket, author, from, asker) => turnRefusal(store, ticket, author, (uid) => (runner.pools?.notHere(ticket.id, uid) ? 'linked' : claudeLink.linked(uid)), from, asker);
 runner.placeFor = (person, warm, taskmaster, only, launch) => turnPlace(store, claudeLink, person, warm, taskmaster, only, launch);
 runner.accountFor = (person, warm) => claudeLink.accountFor(person, warm);
 runner.planUsage.claudeCeiling = (person, warm) => claudeLink.ceilingWait(person, warm);
 runner.onAuthFailure = (person, account = 1, { since, ticket, machine }) => {
   const project = store.getTicket(ticket)?.project_id;
-  if (!machine) return claudeLink.expire(person, account, { since, project });
   const { pools } = runner;
+  const elsewhere = () => !!pools?.notHere(ticket, person, true);
+  if (!machine) return claudeLink.expire(person, account, { since, project, elsewhere });
   const tell = pools?.expire(machine.id, account, since);
-  return claudeLink.expireOn(person, account, machine, { project, tell, elsewhere: !!pools?.notHere(ticket, person) });
+  return claudeLink.expireOn(person, account, machine, { project, tell, elsewhere: elsewhere() });
 };
+claudeLink.onUnlinked = (uid, n) => runner.pools?.unlinked(uid, n);
 // Several Claude accounts per person (#779): which one turns run on, and moving on from one at its limit.
 runner.claudeAccounts = (person) => claudeLink.accountList(person);
 runner.onLimit = (person, account, until) => claudeLink.limitedView(person, account, until);

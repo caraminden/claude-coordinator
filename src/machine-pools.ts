@@ -41,8 +41,8 @@ export interface MachineHost {
   mark(ticketId: number): number | null;
   machines(): MachinePlace[];
   nameOf(machineId: number, ticketId?: number): string;
-  /** Why this waiting turn may not run on that machine, whatever the machine is doing; null: it may. */
-  takes(machineId: number, ticketId: number, via?: RetryKind): Block | null;
+  /** Why this waiting turn may not run on that machine, whatever the machine is doing; null: it may. `payer`: whose turn it is, when that isn't yet what its queue says. */
+  takes(machineId: number, ticketId: number, via?: RetryKind, payer?: number): Block | null;
   /** A turn marked for a machine can't start there now. */
   stuck(ticketId: number, since: number, block: Block): void;
   /** Why perigee can't run this waiting turn for what its minion needs (src/machine-needs.ts), or null: it may. Left out: it may. */
@@ -94,7 +94,9 @@ export interface MachinePoolsDeps {
   /** Whether a turn of that person's has a sign-in to run on on this server (ClaudeLink.worksHere). */
   worksHere?: (person: number) => boolean;
   /** Why a turn moving off a lost sign-in may not go to that computer: its Runs on, a runner that stays here, or the computer's own reasons (Runner.machineHost). */
-  takes?: (machineId: number, ticketId: number) => Block | null;
+  takes?: (machineId: number, ticketId: number, person: number) => Block | null;
+  /** Whether no turn of that person's can start on this server until they link again (ClaudeLink.barred). */
+  barred?: (person: number) => boolean;
   /** Account `n`'s mark on that computer went: it was signed in to there again, or the computer was removed. */
   unexpired?: (m: Machine, n: number) => void;
   /** Account `n`'s sign-in on that computer was found dead (markDead). `works`: a computer of its owner's still takes their turns. */
@@ -209,6 +211,11 @@ export class MachinePools {
     for (const n of back) this.d.unexpired?.(m, n);
   }
 
+  /** Account `n` of `person` was unlinked: its marks on their computers go, and with them its cards. */
+  unlinked(person: number, n: number) {
+    for (const m of this.d.store.listMachines()) if (m.owner_id === person && this.expired[m.id]?.[n]) this.unmark(m, [n]);
+  }
+
   private saveExpired(machineId: number, marks: Record<string, number>) {
     const { [machineId]: _, ...rest } = this.expired;
     this.d.store.setSetting(EXPIRED, (this.expired = Object.keys(marks).length ? { ...rest, [machineId]: marks } : rest));
@@ -219,7 +226,7 @@ export class MachinePools {
     const info = this.d.info(machineId);
     if (!info || person === null || !this.d.accountsThere) return null;
     const dead = this.expiredAt(machineId);
-    if (!known(info) && !dead.length) return null;
+    if (!known(info) && !dead.length && !this.d.barred?.(person)) return null;
     const slots = known(info) ? slotsOf(info) : this.d.accountsThere(person, []).linked.map((n) => ({ n, org: null }));
     const there = this.d.accountsThere(person, dead.length ? slots.filter((s) => !dead.includes(s.n)) : slots);
     return { ...there, expired: dead.length > 0 && this.d.accountsThere(person, slots).usable.some((n) => dead.includes(n)) };
@@ -308,13 +315,24 @@ export class MachinePools {
     return this.accountsOn(machineId, person)?.usable;
   }
 
+  /** The computers of `person`'s that take turns now, or will by themselves soon. */
+  private up(person: number): MachinePlace[] {
+    return this.machines().filter((m) => m.owner === person && (!m.block || m.block.soon));
+  }
+
   /**
-   * Why a turn moving off a sign-in that expired skips this server: none of its person's works here, and one on a computer
-   * of theirs does (#3022). One whose block ends by itself is worth the wait. Else null.
+   * Why a turn skips this server: none of its person's sign-ins works here, and one on a computer of theirs does. Any turn
+   * of someone barred here (#3073), and one moving off a sign-in that expired (`moving`, #3022): the server login's other
+   * turns still try account 1 (ADR 0069). Else null.
    */
-  notHere(ticketId: number, person: number | null): Block | null {
-    if (person === null || this.d.worksHere?.(person) !== false) return null;
-    return this.machines().some((m) => m.owner === person && (!m.block || m.block.soon) && !this.d.takes?.(m.id, ticketId)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
+  notHere(ticketId: number, person: number | null, moving = false): Block | null {
+    if (person === null || !(this.d.barred?.(person) || (moving && this.d.worksHere?.(person) === false))) return null;
+    return this.up(person).some((m) => !this.d.takes?.(m.id, ticketId, person)) ? { why: 'no Claude sign-in of its person works at perigee' } : null;
+  }
+
+  /** Whether someone barred here has a computer signed in to Claude that takes their turns, whichever minion's. */
+  carries(person: number): boolean {
+    return !!this.d.barred?.(person) && this.up(person).some((m) => this.accountsOn(m.id, person)?.ready);
   }
 
   nameOf(machineId: number): string {

@@ -342,6 +342,8 @@ export class ClaudeLink {
   readonly prefix: string;
   /** Whether a turn is running in this config folder now (Runner.turnIn): unlinking its account would end it on a 401. */
   turnOn?: (configDir: string) => boolean;
+  /** Account `n` was unlinked: what is kept of it on the person's computers goes (MachinePools.unlinked). */
+  onUnlinked?: (uid: number, n: number) => void;
 
   constructor(store: Store, credentials: Credentials, dataDir: string, claudeBin: string, containers = new Containers(), prefix = 'citadel-claude-') {
     this.store = store;
@@ -375,6 +377,12 @@ export class ClaudeLink {
   /** A person's container home (its volume) as the host sees it: their Claude link's, or the server login's Codex-only one (#341). */
   volumeHome(uid: number): string | null {
     return this.meta(uid)?.home ?? (this.serverLogin(uid) ? (this.store.getSetting<string>(containerHomeKey(uid)) ?? null) : null);
+  }
+
+  /** No turn of `uid`'s can start on this server until they link again: every sign-in in their container expired (place() gives none). Their own computers may still take one. */
+  barred(uid: number): boolean {
+    const user = this.store.getUser(uid);
+    return !!user && !user.disabled_at && !user.server_login && this.linked(uid) === 'expired';
   }
 
   /** Turns for this person may start: on the host (server login) or in a container that's signed in. */
@@ -449,7 +457,7 @@ export class ClaudeLink {
     const at = warm ? this.store.getSetting<WarmRecord>(warmKey(uid))?.[warm] : undefined;
     const sized = set.accounts.map((a) => ({ ...a, size: this.sizeNow(uid, a) }));
     return pickAccount({
-      accounts: only ? this.elsewhere(uid, sized).filter((a) => only.includes(a.n)) : sized,
+      accounts: only ? this.elsewhere(sized).filter((a) => only.includes(a.n)) : sized,
       meter: (n) => this.store.getSetting<Meter>(accountUsageKey(payer, n)) ?? null,
       nextUp: set.inUse,
       pinned: set.pinned,
@@ -578,9 +586,9 @@ export class ClaudeLink {
     return (set && this.pick(uid, set, warm)?.n) ?? (this.serverLogin(uid) ? 1 : null);
   }
 
-  /** `uid`'s accounts as a connected computer has them: it holds its own sign-in, so the server's own login's having expired here says nothing there (#3020). */
-  private elsewhere<A extends { n: number; expired?: number }>(uid: number, accounts: A[]): A[] {
-    return this.serverLogin(uid) ? accounts.map((a) => (a.n === 1 ? { ...a, expired: undefined } : a)) : accounts;
+  /** `uid`'s accounts as a connected computer has them: it holds its own sign-ins, so one that expired on this server says nothing there (#3020, #3073). */
+  private elsewhere<A extends { expired?: number }>(accounts: A[]): A[] {
+    return accounts.map((a) => ({ ...a, expired: undefined }));
   }
 
   /**
@@ -590,7 +598,7 @@ export class ClaudeLink {
    */
   accountsThere(uid: number, slots: { n: number; org: string | null }[]): { linked: number[]; usable: number[]; ready: boolean } {
     const set = this.accounts(uid);
-    const linked: { n: number; expired?: number; limitedUntil?: number }[] = (set && this.elsewhere(uid, set.accounts)) ?? (this.serverLogin(uid) ? [{ n: 1 }] : []);
+    const linked: { n: number; expired?: number; limitedUntil?: number }[] = (set && this.elsewhere(set.accounts)) ?? (this.serverLogin(uid) ? [{ n: 1 }] : []);
     const usable = linked.filter((a) => slots.some((s) => s.n === a.n && !(s.org && this.orgOf(uid, a.n) && s.org !== this.orgOf(uid, a.n))));
     return { linked: linked.map((a) => a.n), usable: usable.map((a) => a.n), ready: usable.some((a) => accountReady(a)) };
   }
@@ -946,7 +954,8 @@ export class ClaudeLink {
       return { host: true, account: n, configDir, env: { CLAUDE_CONFIG_DIR: configDir } };
     }
     const c = this.credentials.get<ClaudeMeta>(user.id, 'claude_runner');
-    if (!c || c.failed || !n) return null;
+    // Every sign-in here having expired stops no turn on a computer of theirs (`only`), which signs in with its own (#3073).
+    if (!c || (c.failed && !only) || !n) return null;
     return {
       host: false,
       container: taskmaster ? this.taskmasterName(user.id) : c.meta.container,
@@ -985,18 +994,19 @@ export class ClaudeLink {
 
   /**
    * Account `n`'s sign-in went bad mid-turn: say so until they link it again, and move turns on to another.
-   * The person reads as expired (their messages wait) only once every account has.
+   * The person reads as expired (their messages wait) only once every account has. `elsewhere`, asked once it is marked:
+   * whether a computer of theirs can take the turn.
    */
-  expire(uid: number, n = 1, met: { since?: number; project?: number | null } = {}): SignInLost {
+  expire(uid: number, n = 1, met: { since?: number; project?: number | null; elsewhere?: () => boolean } = {}): SignInLost {
     if (n === API_ACCOUNT) this.credentials.fail(uid, 'claude_api');
     else
       this.withAccounts(uid, (set) => {
         for (const a of set.accounts) if (a.n === n) a.expired = met.since ?? Date.now();
       });
-    const on = this.goesOn(uid);
+    const on = { ...this.goesOn(uid), ...(met.elsewhere?.() ? { elsewhere: true } : {}) };
     const lost = this.accounts(uid)?.accounts.find((a) => a.n === n);
     const command = this.signInCommand(uid, n);
-    if (lost) this.notices?.tell({ ...this.trouble(uid, lost), covered: !!on.next || on.pastCeiling, project: met.project });
+    if (lost) this.notices?.tell({ ...this.trouble(uid, lost), covered: !!on.next || on.pastCeiling || !!on.elsewhere, elsewhere: !on.next && on.elsewhere, project: met.project });
     return { ...on, fix: command ? `sign in again by running \`${command.line}\` in a terminal on ${hostname()}` : 'link it again in Settings → Your account → Claude' };
   }
 
@@ -1010,6 +1020,7 @@ export class ClaudeLink {
 
   /** Whether a turn of `uid`'s has an account to run on, or to wait for, on this server. */
   worksHere(uid: number): boolean {
+    if (this.barred(uid)) return false;
     const on = this.goesOn(uid);
     return !!on.next || on.pastCeiling;
   }
@@ -1266,8 +1277,14 @@ export class ClaudeLink {
     // Every account's meter goes too, or the next account linked would show the old one's limit (#1270 C4).
     for (let n = 1; n <= MAX_ACCOUNTS; n++) {
       this.store.deleteSetting(accountUsageKey(uid, n));
-      this.notices?.clear({ uid, n, machine: null });
+      this.forgotten(uid, n);
     }
+  }
+
+  /** Account `n` is unlinked: its expiry cards go, this server's and each connected computer's. */
+  private forgotten(uid: number, n: number) {
+    this.notices?.clear({ uid, n, machine: null });
+    this.onUnlinked?.(uid, n);
   }
 
   /** Sign out one of several accounts and remove its folder; the others, and the container, stay. */
@@ -1289,7 +1306,7 @@ export class ClaudeLink {
     if (dir) rmSync(n === 1 ? join(dir, '.credentials.json') : dir, { recursive: true, force: true });
     // Its meters would show on the next account linked in its place.
     this.store.deleteSetting(accountUsageKey(this.serverLogin(uid) ? null : uid, n));
-    this.notices?.clear({ uid, n, machine: null });
+    this.forgotten(uid, n);
     this.withAccounts(uid, (s) => {
       s.accounts = s.accounts.filter((a) => a.n !== n);
       if (s.inUse === n) s.inUse = s.accounts[0]?.n ?? 1;

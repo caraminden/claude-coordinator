@@ -325,6 +325,8 @@ export interface MachineRemoveReply {
 export interface SetupStep {
   text: string;
   state: 'waiting' | 'running' | 'ok' | 'fail';
+  /** A CI line about this scheme alone. */
+  scheme?: number;
 }
 
 /** What a PC lacks that needs an administrator (src/role-setup.ts Admin). */

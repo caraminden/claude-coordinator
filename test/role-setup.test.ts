@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { adminCommand, cleanAdmin } from '../public/role-setup.js';
 import { Store } from '../src/db.ts';
 import { router } from '../src/http.ts';
-import { ROLES } from '../src/machine-roles.ts';
+import { ROLES, setupFailed } from '../src/machine-roles.ts';
 import type { CheckResult } from '../src/machines.ts';
 import { agentRoutes } from '../src/routes/machines.ts';
 import { BUILD_IMAGES_FILE, buildImages, CHECK_BY, QUIET_MS, RoleSetups, storedRun, WORKER_WAIT_MS, type RoleSetupDeps } from '../src/role-setup.ts';
@@ -351,6 +351,69 @@ test("CI runners' Test fails on a runner GitHub shows offline, a GitHub refusal 
     kept.steps.map((x) => x.scheme),
     [undefined, undefined, a.id, b.id, c.id],
   );
+});
+
+const NOT_ADMIN = 'Josh\'s GitHub login isn\'t an admin of caraminden/spam (or the repo is gone or renamed), and registering a runner needs admin on the repo. (GitHub said "Not Found" (404))';
+
+test("a scheme GitHub refuses is that scheme's problem: the PC's CI set-up still runs its real job and passes, unless its own runner is off", async () => {
+  const t = world();
+  const [delve, spam, bare] = ['Delve', 'Spam', 'Bare'].map((n) => t.store.createProject(n, `https://github.com/caraminden/${n.toLowerCase()}.git`, t.josh.id));
+  t.deps.ci!.noCi = async (p) => p.id === bare.id;
+  t.ci.agents = [{ os: 'windows', host: 'JOSH-PC' }];
+  t.ci.lent = [delve, spam, bare];
+  t.ci.runners.set(spam.id, new Error(NOT_ADMIN));
+  t.ci.runners.set(bare.id, new Error(NOT_ADMIN));
+  const go = async () => {
+    t.setups.start(t.machine(), 'ci', 'setup', t.josh);
+    await settle();
+    await settle();
+    return t.run('ci')!;
+  };
+  const kept = await go();
+  assert.deepEqual([kept.ok, kept.why, kept.report], [true, null, 'First real job ran in 41 s']);
+  assert.deepEqual(t.ci.proofs, ['windows']);
+  assert.deepEqual(
+    kept.steps.filter((x) => x.scheme && x.scheme !== delve.id).map((x) => [x.scheme, x.state, x.text]),
+    [
+      [spam.id, 'fail', `Spam: ${NOT_ADMIN}`],
+      [bare.id, 'ok', 'Bare: no CI workflows, so it needs no runner'],
+    ],
+  );
+  // Its jobs stay off this PC; the others' come.
+  const ci = t.store.machineRoles(t.machine().id).find((r) => r.role === 'ci')!;
+  assert.deepEqual(
+    [delve, spam, bare].map((p) => setupFailed(ci, p.id, () => new Map())),
+    [false, true, false],
+  );
+  t.ci.runners.set(delve.id, [{ id: 1, name: 'JOSH-PC', status: 'offline', busy: false, labels: ['delve-ci'] }]);
+  assert.equal((await go()).ok, false, 'its own runner is off');
+  t.ci.runners.delete(delve.id);
+  t.ci.runners.set(spam.id, new Error("Couldn't reach GitHub (timeout); try again."));
+  assert.equal((await go()).ok, false, 'GitHub out of reach is not a refusal: the check runs again');
+});
+
+test('a CI set-up saved as failed only because GitHub refused a scheme reads as passed after a restart; any other failure stays', async () => {
+  const t = world();
+  const id = t.machine().id;
+  const spam = t.store.createProject('Spam', 'https://github.com/caraminden/spam.git', t.josh.id);
+  const answers = { text: 'The Windows runner agent answers a job', state: 'ok' };
+  const refusal = { text: `Spam: ${NOT_ADMIN}`, state: 'fail' };
+  const after = async (steps: object[], noCi = false) => {
+    t.store.setMachineRole(id, 'ci', { on: true, setup: { runner_agent: { at: 1 }, run: { id: 'x', role: 'ci', kind: 'setup', done: 5, ok: false, why: 'A check failed: its line says why.', steps } } });
+    new RoleSetups({ ...t.deps, ci: { ...t.deps.ci!, noCi: async () => noCi } });
+    await settle();
+    return t.run('ci')!;
+  };
+  const kept = await after([answers, refusal]); // a line from before lines carried their scheme's id
+  assert.deepEqual([kept.ok, kept.why, kept.done, kept.steps], [true, null, 5, [answers, { ...refusal, scheme: spam.id }]]);
+  assert.deepEqual(t.store.machineRoles(id).find((r) => r.role === 'ci')!.setup!.runner_agent, { at: 1 });
+  assert.equal((await after([answers, { ...refusal, scheme: spam.id }], true)).steps[1].state, 'ok', 'it has no CI workflows');
+  for (const other of [
+    { text: 'The Windows runner agent answers a job: it failed', state: 'fail' },
+    { text: 'Spam: JOSH-PC offline', state: 'fail', scheme: spam.id },
+  ])
+    assert.equal((await after([other, refusal])).ok, false, other.text);
+  assert.equal((await after([])).ok, false, 'it failed before any line did');
 });
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;

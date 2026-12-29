@@ -1112,6 +1112,7 @@ machines.roleSetups = new RoleSetups({
     list: (id, os) => machines.runnerJob(id, { op: 'list' }, os),
     lent: (m) => store.listProjects().filter((p) => repoSlug(p.repo_url) && lendsCi(store, m, p)),
     listed: (project) => runnerTokens.listed(project),
+    noCi: async (p) => !!p.repo_dir && (await gitOut(['ls-tree', '--name-only', 'HEAD', '.github/workflows/'], p.repo_dir)) === '',
     // F9: the proof job runs from Citadel's own repo, so the login is that scheme's.
     proof: (id, os) => {
       const own = store.listProjects().find((p) => repoSlug(p.repo_url)?.toLowerCase() === PROOF_REPO && p.repo_dir);

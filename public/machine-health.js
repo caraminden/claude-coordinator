@@ -4,7 +4,7 @@ import { account, ago } from './base.js';
 import { removing } from './machine-remove.js';
 import { blocking, capMax, freeOf, managesRoles, raiseTo, roleOf } from './machine-role-cards.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
-import { lastRun } from './role-setup.js';
+import { lastRun, needAccess, schemeTroubles } from './role-setup.js';
 
 /** @import { MachineRole, MachineRoleKey, MachineRow } from './types.js' */
 /** @import { Live } from './machine-card.js' */
@@ -97,6 +97,12 @@ function found(m, live) {
   // Signed out of GitHub, it still runs minions and jobs: it counts as ready, and a worse trouble speaks first.
   if (mine && w.github === false && !rest.need)
     return { tone: 'warn', word: 'Needs sign-in', say: rest.up ? rest.say : 'Your minions can’t push from here', why: 'Your minions there can’t push or open pull requests until you sign in to GitHub on that computer.', act: { kind: 'signin', label: 'Sign in', verb: 'signin-github' }, need: true, up: rest.up };
+  // GitHub refused a scheme it lends CI to (#3077): shown, but the computer works and its owner may have no say in that repo.
+  const refused = on.flatMap(schemeTroubles);
+  if (refused.length && rest.up) {
+    const more = refused.length - 1;
+    return { ...rest, tone: 'warn', word: needAccess(refused.length), why: `${refused[0]}${more ? ` ${count(more, 'more scheme')} like it: see CI runners.` : ''}`, act: { kind: 'role', label: 'See CI runners', role: 'ci' } };
+  }
   return rest;
 }
 

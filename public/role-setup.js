@@ -111,3 +111,29 @@ export function adminCommand(admin) {
  * @returns {SetupRun | null}
  */
 export const lastRun = (r) => (r?.setup && typeof r.setup.run === 'object' ? /** @type {SetupRun | null} */ (r.setup.run) : null);
+
+/**
+ * The schemes GitHub refused in a CI run that passed (src/role-setup.ts ciTest): their trouble, not the PC's, each in one
+ * sentence with who can fix it. Setting the PC up again changes nothing. A scheme no longer lent to is left out.
+ * @param {{ role: string, projects: number[], setup?: Record<string, unknown> | null }} r
+ * @returns {string[]}
+ */
+export function schemeTroubles(r) {
+  const run = lastRun(r);
+  if (r.role !== 'ci' || !run?.ok) return [];
+  return run.steps
+    .filter((s) => s.state === 'fail' && s.scheme !== undefined && r.projects.includes(s.scheme))
+    .map(({ text }) => {
+      const at = text.indexOf(': ');
+      const why = text
+        .slice(at + 2)
+        .replace(/ \(GitHub [^)]*(\([^)]*\))?\)$/, '')
+        .replace(/, and registering a runner needs admin on the repo|: registering one needs admin on the repo/, '');
+      // A repo in a personal account has no admins but its owner: only an organization's repo can name more.
+      const who = /^(.+?)'s GitHub login (?:isn't|can't)/.exec(why)?.[1];
+      return `CI for ${text.slice(0, at)} can’t run here: ${why.replace(/\.$/, '')}.${who ? ` ${who} needs to own that repo, or be an admin of it in a GitHub organization.` : ''}`;
+    });
+}
+
+/** "1 scheme needs access". @param {number} n */
+export const needAccess = (n) => `${n} scheme${n === 1 ? ' needs' : 's need'} access`;

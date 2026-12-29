@@ -93,3 +93,16 @@ test('the line to copy signs in the account that expired, before one never signe
   assert.match(signInCommand(pc({ worker: worker({ accounts }) })), /signin 2/);
   assert.match(signInCommand(pc({ worker: worker({ accounts: [accounts[0], accounts[2]] }) })), /signin 1/);
 });
+
+test('a scheme GitHub refuses shows on a working computer’s row by name, with who can fix it, and never as a failed set-up (#3077)', () => {
+  const said = 'isn\'t an admin of caraminden/spam (or the repo is gone or renamed), and registering a runner needs admin on the repo. (GitHub said "Not Found" (404))';
+  const step = (scheme: number, name: string) => ({ text: `${name}: Josh's GitHub login ${said}`, state: 'fail', scheme });
+  const run = (more: object) => ({ run: { role: 'ci', kind: 'setup', done: 5, ok: true, why: null, steps: [step(8, 'Spam')], ...more } });
+  const ci = (setup: object, projects = [1, 8]) => pc({ worker: null, roles: [role('ci', { projects, setup })] });
+  const h = health(ci(run({})));
+  assert.deepEqual([h.word, h.tone, h.say, h.need, h.up, h.act?.role], ['1 scheme needs access', 'warn', "Waiting for your schemes' work", undefined, true, 'ci']);
+  assert.equal(h.why, "CI for Spam can’t run here: Josh's GitHub login isn't an admin of caraminden/spam (or the repo is gone or renamed). Josh needs to own that repo, or be an admin of it in a GitHub organization.");
+  assert.match(health(ci(run({ steps: [step(8, 'Spam'), step(1, 'Delve')] }))).why ?? '', /organization\. 1 more scheme like it: see CI runners\.$/);
+  assert.equal(word(ci(run({}), [1])), 'Ready', 'no longer lent to it');
+  assert.equal(word(ci(run({ ok: false }))), 'Set-up failed', 'the computer’s own failure speaks first');
+});

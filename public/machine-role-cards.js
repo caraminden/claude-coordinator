@@ -9,7 +9,7 @@ import { removing } from './machine-remove.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
 import { schemeHue, toneChip } from './look.js';
 import { rowNow } from './machine-rows.js';
-import { lastRun } from './role-setup.js';
+import { lastRun, needAccess, schemeTroubles } from './role-setup.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
@@ -207,6 +207,8 @@ export function standing(m, r) {
   if (r.role === 'ci') {
     // Only a connected runner agent says it (#2390).
     if (noMsvc(m)) return installing(m) ? { text: 'installing C++ Build Tools', tone: 'info' } : { text: 'connected · no MSVC', tone: 'warn' };
+    const refused = schemeTroubles(r).length;
+    if (refused) return { text: needAccess(refused), tone: 'warn' };
     if (m.runners) return m.online ? { text: '✓ runner host connected', tone: 'ok' } : { text: 'offline', tone: 'neutral' };
     // One PC's row (Build 7 M2b): its runner agent joins it, so CI stands by that agent, whatever the PC's own agent does.
     const n = m.runner_agents?.length ?? 0;
@@ -223,6 +225,8 @@ export function standing(m, r) {
 export function roleNote(m, r) {
   if (!r.on || standing(m, r).tone === 'ok') return null;
   if (r.role === 'ci' && noMsvc(m)) return msvcNote(m);
+  const refused = schemeTroubles(r);
+  if (refused.length) return `${refused.join(' ')} Other schemes’ CI runs here as usual. Citadel checks again each day; Test checks now.`;
   const run = lastRun(r);
   const n = r.projects.length;
   if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' && !gpuBox(m) ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { cleanAdmin, SETUP_ROLES } from '../public/role-setup.js';
 import { type Listed, onHost, schemeLabels } from './ci-runner.ts';
 import type { Machine, Project, Store } from './db.ts';
+import { schemeRefused } from './ci-runner.ts';
 import { HttpError } from './http.ts';
 import { IMAGE } from './machine-jobs.ts';
 import { storedReport } from './machine-join.ts';
@@ -80,6 +81,8 @@ export type RoleSetupDeps = {
     list(machineId: number, os: 'windows' | 'linux'): Promise<{ ok: boolean; output: string }>;
     lent(m: Machine): Project[];
     listed(project: Project): Promise<Listed[]>;
+    /** Its repo has no CI workflows, so it needs no runner; false when that can't be told. Left out, nobody knows. */
+    noCi?(project: Project): Promise<boolean>;
     /** F9: a real job on that PC (src/machine-proof.ts); left out, no proof. */
     proof?(machineId: number, os: 'windows' | 'linux'): Promise<{ ok: boolean; seconds: number; why: string | null }>;
   };
@@ -154,6 +157,8 @@ const clean = (v: unknown, n: number) =>
         .slice(0, n)
     : '';
 
+const noCiStep = (p: Project): Step => ({ text: `${p.name}: no CI workflows, so it needs no runner`, state: 'ok', scheme: p.id });
+
 /** A role's last run, as kept. */
 export function storedRun(store: Store, machineId: number, role: Role): Run | null {
   const run = store.machineRoles(machineId).find((r) => r.role === role)?.setup?.run;
@@ -181,9 +186,32 @@ export class RoleSetups {
         // owner's own failed press keeps its reason.
         const repeats = run?.ok || run?.done === null || run?.interrupted || run?.by === CHECK_BY;
         if (run?.role === 'builds' && known && repeats && JSON.stringify(run.images ?? {}) !== JSON.stringify(shipped)) this.save(m.id, { ...run, done: run.done ?? d.now(), ok: false, interrupted: undefined, why: IMAGES_CHANGED });
+        else if (run?.role === 'ci' && run.done !== null) this.refusals(m.id, run);
         else if (run && typeof run === 'object' && run.done === null) this.save(m.id, { ...run, done: d.now(), ok: false, interrupted: true, why: 'Citadel restarted while it ran: press it again.' });
       }
     }
+  }
+
+  /**
+   * At boot: a CI run saved before #3077 as failed only because GitHub refused a scheme passed, as far as this PC goes, and
+   * the line of a scheme with no CI workflows is no trouble at all.
+   */
+  private refusals(machineId: number, run: Run) {
+    const projects = this.d.store.listProjects();
+    const of = (s: Step) => (s.state === 'fail' && schemeRefused(s.text) ? projects.find((p) => (s.scheme === undefined ? s.text.startsWith(`${p.name}: `) : p.id === s.scheme)) : undefined);
+    const fails = (run.steps ?? []).filter((s) => s.state === 'fail');
+    if (!fails.length || run.interrupted || !fails.every(of)) return;
+    const passed: Run = { ...run, ok: true, why: null, steps: run.steps.map((s) => ({ ...s, ...(of(s) && { scheme: of(s)!.id }) })) };
+    if (!run.ok) this.save(machineId, passed);
+    void Promise.all(
+      passed.steps.map(async (s) => {
+        const p = of(s);
+        return p && (await this.d.ci?.noCi?.(p)) ? noCiStep(p) : s;
+      }),
+    ).then((steps) => {
+      // A newer run may have been pressed meanwhile.
+      if (steps.some((s, i) => s !== passed.steps[i]) && storedRun(this.d.store, machineId, 'ci')?.id === run.id) this.save(machineId, { ...passed, steps });
+    });
   }
 
   /** Start a role's Set up or Test on the owner's press. Throws an HttpError when it can't start, before anything runs. */
@@ -373,9 +401,13 @@ export class RoleSetups {
         const ofScheme = (l: string) => [...labels].some((x) => l === x || l.startsWith(`${x}-`));
         mine = (await ci.listed(p)).filter((x) => agents.some((g) => onHost(x.name, g.host)) && x.labels.some(ofScheme));
       } catch (err) {
+        const why = (err as Error).message;
+        const refused = schemeRefused(why);
+        const none = refused && !!(await ci.noCi?.(p));
         if (this.active.get(a.machineId) !== a) return;
-        this.step(a, at, { text: `${p.name}: ${clean((err as Error).message, 240)}`, state: 'fail', scheme: p.id });
-        ok = false;
+        this.step(a, at, none ? noCiStep(p) : { text: `${p.name}: ${clean(why, 240)}`, state: 'fail', scheme: p.id });
+        // A refusal is that scheme's trouble, not this PC's: its line keeps its own jobs off (setupFailed), the rest goes on.
+        ok &&= refused;
         continue;
       }
       if (this.active.get(a.machineId) !== a) return;

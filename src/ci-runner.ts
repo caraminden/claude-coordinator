@@ -234,6 +234,9 @@ export class RunnerTokens {
   }
 }
 
+/** Whether a line says GitHub refused a scheme's login (refused() below, repoOf's unlinked one): that scheme's trouble, no PC's. Saved set-ups are known by it: reworded, keep matching the old words too. */
+export const schemeRefused = (text: string) => /'s GitHub (login (isn't an admin of|can't manage runners on)|link (stopped working|lacks the repo permission))|hasn't linked a working GitHub/.test(text) && !/rate limit/i.test(text);
+
 /** Why GitHub wouldn't mint the token: a dead link, a missing scope, or a login that isn't the repo's admin. */
 async function refused(r: Response, ownerName: string, slug: string, hint = ''): Promise<string> {
   const body = (await r.json().catch(() => null)) as { message?: string } | null;

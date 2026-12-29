@@ -236,7 +236,8 @@ export async function stopShip(app: Pick<App, 'releases' | 'waits' | 'store' | '
  */
 export async function stopMinionShip(app: Pick<App, 'releases' | 'waits' | 'store' | 'landings' | 'runner'>, ticketId: number, who: string, signal: (pid: number) => void = (pid) => signalTree(pid)): Promise<string | null> {
   // A ship still being started (its folder built off the thread) is stopped once land.sh runs, which takes its wrapper a moment.
-  if (await app.landings.whenLaunched(ticketId)) for (let i = 0; i < 100 && !(await app.landings.landPid(ticketId)) && (await app.landings.look(ticketId))?.code === null; i++) await sleep(100);
+  await app.landings.whenLaunched(ticketId);
+  for (let i = 0; i < 100 && !(await app.landings.landPid(ticketId)) && (await app.landings.look(ticketId))?.code === null; i++) await sleep(100);
   const run = await app.landings.look(ticketId);
   if (run?.code !== null) return null;
   const t = app.store.getTicket(ticketId);
@@ -253,7 +254,7 @@ export async function stopMinionShip(app: Pick<App, 'releases' | 'waits' | 'stor
     }
   }
   const pid = await app.landings.landPid(ticketId);
-  if (!pid) return null;
+  if (!pid) return (await app.landings.look(ticketId))?.code === null ? 'Its ship keeps running: land.sh has not started yet, so stop it again in a moment.' : null;
   // Out of the line is before it joined, or after main moved: deploy.sh leaves the line to wait for live, and a rider
   // whose train moved waits outside it. Both say so in its output.
   if (/ is now at [0-9a-f]{7}|waiting outside the line/.test(unquoted((await app.landings.look(ticketId))?.output ?? ''))) return 'Its ship keeps running: main has moved and it is going live, so it ends by itself.';

@@ -1036,6 +1036,11 @@ test('starting and handing off a landing make no blocking call, and a message du
   await kept('a message during a refused start is on disk');
   writeFileSync(join(cwd, 'gate'), '');
   await until('land.sh ends', async () => (await landings.look(1))?.code === 1 && (await landings.look(2))?.code === 1);
+  // A re-queue over the ended, unreported hand-off, written to while it is still looking.
+  const requeued = landings.handOff(1, cwd, env, [], h, true);
+  landings.talked(1);
+  await requeued;
+  await kept('a message during a re-queue is on disk');
 });
 
 test('a daily prune during a start leaves the folder being built (#3102)', async () => {
@@ -1074,8 +1079,11 @@ test('a Stop while a ship is being started stops it once land.sh runs (#3102)', 
   assert.equal(signalled.length, 1);
   assert.equal((await landings.stopped(1))?.by, 'Cara');
   await handing;
+  // Pressed just after the hand-off returned, before land.sh may have started.
+  assert.equal(await landings.handOff(2, cwd, { PATH: process.env.PATH! }, [], { summary: 'x', risk: 'low', reason: 'test' }), true);
+  assert.match((await stopMinionShip(app, 2, 'Cara', (pid) => signalled.push(pid))) ?? '', /stopped too/);
   writeFileSync(join(cwd, 'gate'), '');
-  await until('land.sh ends', async () => (await landings.look(1))?.code === 0);
+  await until('land.sh ends', async () => (await landings.look(1))?.code === 0 && (await landings.look(2))?.code === 0);
 });
 
 test('a start cut off before the last run’s folder was renamed away is taken in at the next start (#3102)', async () => {

@@ -463,7 +463,7 @@ export const projectRoutes: Route[] = [
     method: 'GET',
     path: '/api/home',
     who: ['person'],
-    handler: async ({ res, url, app: { store, runner, ciHealth, machines }, session }) => {
+    handler: async ({ res, url, app: { store, runner, ciHealth }, session }) => {
       await homeBuckets.ready(store);
       // The browser's time zone, for the night hold on their machine notices (friends' PCs F2); one the clock doesn't know is left out.
       savePersonTz(store, session.name, url.searchParams.get('tz'));

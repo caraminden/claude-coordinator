@@ -28,7 +28,6 @@ import { LIMIT_RESUMES, WaitList } from './resumes.ts';
 import { ShipHolds } from './ship-hold.ts';
 import { StatusPage } from './status-page.ts';
 import { CiHealth } from './ci-health.ts';
-import { MachineNotices } from './machine-notices.ts';
 import { homeBuckets } from './inbox.ts';
 import { PAGE_READ_SETTING } from './db-keys.ts';
 import { RepoAccess } from './repo-access.ts';
@@ -424,8 +423,6 @@ if (workerData?.reader) {
     }),
     // The CI page's (/api/ci, /api/ci-desktop): CI health is in the database, the desktops' load in the Status snapshot.
     ciHealth: Object.assign(Object.create(CiHealth.prototype), { store }),
-    // Home's lines about a person's own machines, from the database.
-    machines: mainOnly({ notices: Object.assign(Object.create(MachineNotices.prototype), { d: { store, now: Date.now } }) }),
     ciLoad: {
       views: () => {
         if (!snap.status) throw new Error('No Status snapshot yet');

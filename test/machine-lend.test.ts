@@ -230,7 +230,7 @@ test('from the app a new PC gets the same steps, each a line it reads, with an a
     steps.map(([key, s]) => `${key} ${s.split(' ')[0]}`),
     ['reach ok', 'node ok', 'join ok', 'agent ok', 'ask ok', 'admin ok', 'git ok', 'runner ok', 'wsl ok', 'boot ok', 'done ok'],
   );
-  assert.equal(posts.at(-1)!.body.done, true, 'Citadel hears it too');
+  assert.deepEqual([posts.at(-1)!.body.done, posts.at(-1)!.body.app], [true, true], 'Citadel hears it too, and that the app ran it');
   assert.match(adminArgs!, /^RunAs Hidden /);
   assert.doesNotMatch(r.stdout, /ccm_/);
   const end = async (o: Parameters<typeof runPaste>[0]) => {

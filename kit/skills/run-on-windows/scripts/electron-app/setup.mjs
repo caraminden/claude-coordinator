@@ -8,7 +8,7 @@
 // Prints PASS/FAIL lines (exit 1 on a FAIL); shots land in companion-rig\ in the checkout (fetch_file reads them).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,6 +144,14 @@ async function follow(shot, last) {
   }
   throw new Error('the run never ended');
 }
+
+// What a run that was cut off left: its task, its agent, its line for the next sign-in and its home, by the names only this rig gives.
+const old = ps(`Get-ScheduledTask | Where-Object TaskName -like 'Coordinator agent (setup-rig-*' | ForEach-Object { $_.TaskName; Stop-ScheduledTask $_.TaskName; Unregister-ScheduledTask $_.TaskName -Confirm:$false }
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*machine-agent-setup-rig-*' | ForEach-Object { "process $($_.ProcessId)"; Stop-Process -Force -Id $_.ProcessId -ErrorAction SilentlyContinue }; exit 0`);
+if (runOnce().includes('citadel-setup-home-')) ps(`Remove-ItemProperty '${RUNONCE}' -Name 'Citadel lend'`);
+const homes = readdirSync(os.tmpdir()).filter((d) => d.startsWith('citadel-setup-home-') && path.join(os.tmpdir(), d) !== home);
+for (const d of homes) rmSync(path.join(os.tmpdir(), d), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+if (old || homes.length) console.log('cleared from an earlier run:', old.replaceAll(/\s*\n/g, ', '), homes.join(' '));
 
 try {
   if (runOnce()) throw new Error('this box waits on a setup of its own at its next sign-in: the rig would write over it');

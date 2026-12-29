@@ -11,14 +11,25 @@ const TWI = `Can you let TWIReader use your desktop's graphics card for the narr
 test('the card that started it is caught, and passes with the link', () => {
   assert.match(settingAsk([TWI]) ?? '', /^On Citadel's Machines page, open cara-desktop/);
   assert.equal(settingAsk([TWI, '[GPU jobs on cara-desktop](#/p/10/machines/cara-desktop?show=gpu-cara-desktop)']), null);
+  assert.notEqual(settingAsk([TWI, '[Machines](#/p/10/machines)']), null, 'the page alone leaves the computer and the chip to find');
+  assert.notEqual(settingAsk([TWI, '[cara-desktop](#/p/10/machines/cara-desktop)']), null, 'the computer alone leaves the chip to find');
   assert.notEqual(settingAsk([TWI, '[the card](#/p/10/t/122?e=5)']), null, 'a link to a chat is not the spot');
 });
 
-test('other real cards that sent someone looking are caught', () => {
+test('a computer not there yet needs only the page', () => {
+  const ask = 'Open the Machines page and press Connect a computer.';
+  assert.notEqual(settingAsk([ask]), null);
+  assert.equal(settingAsk([ask, '[Machines](#/p/10/machines)']), null);
+});
+
+test('real cards that sent someone looking are caught, and the same asks in other words', () => {
   for (const t of [
     "Open Settings > Machines, go to the citadel-test-vm card, open its 'Choose what it shares' list and run Set up on GPU jobs.",
     'William opens Settings → Your account in Citadel and links GitHub, then says so here; I hand it off again and it pushes and deploys.',
     'Can you sign in to Claude again under Settings → Your account → Claude?',
+    'On Citadel, find the "GPU jobs" chip and click TWIReader so it lights up.',
+    'In Citadel, open Machines > cara-desktop > GPU jobs and tick TWIReader.',
+    'Open Settings → People and invite Josh.',
     'You add a folder on cara-desktop on the Machines page (Add folder), then I ask you to tick it for Citadel.',
   ])
     assert.notEqual(settingAsk([t]), null, t);
@@ -33,6 +44,8 @@ test('real cards that only mention a page, or name another app, pass', () => {
     "When you press Set up on one of your computers and it fails, Citadel says so only inside that computer's row on the Machines page.",
     'In Windows Settings > System > Display, with the ultrawide picked, is "Use HDR" on?',
     'Open Windows Settings > Notifications and turn on Do not disturb.',
+    'In the app, open Settings → Notifications and turn on Spam alerts.',
+    'On your phone open Settings > Notifications and turn on Peek Auras.',
     'It opens Settings → Usage when you click the meter.',
   ])
     assert.equal(settingAsk([t]), null, t);
@@ -63,6 +76,8 @@ test('ask_question and ask_steps refuse it once, with the tool and the link to u
   assert.equal(await cards(), 0, 'nobody saw it');
   await post('questions', asked);
   assert.equal(await cards(), 1, 'the same card again posts');
+
+  await post('questions', asked).catch((e) => assert.match(String(e), /not_duplicate/, 'only the twin check stands in a resend now'));
 
   const steps = (more: string) => ({ title: 'Pause the box', why: 'To see it stop', steps: [{ title: 'Pause', do: `On the Machines page, press Pause on its card.${more}`, see: 'Paused' }] });
   await assert.rejects(post('steps', steps('')), /409 Not posted/);

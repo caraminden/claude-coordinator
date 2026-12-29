@@ -728,6 +728,7 @@ test("a Taskmaster lists the machines its scheme can see and checks one through 
   assert.match(passed, /^tm-box: PASS\n- MCP server: PASS in \d+ ms, 1 tools: whoami$/);
   await until("the check's session to close", async () => (await call('/api/machines')).find((m: Machine) => m.name === 'tm-box').sessions === 0);
   list = await asJosh.use('list_machines');
+  assert.match(list, /link one job's row there: #\/p\/\d+\/machines\/([a-z0-9-]+)\?show=gpu-\1,/);
   assert.match(list, /tm-box: READY[^]*?last check .*:\n  - MCP server: PASS in \d+ ms, 1 tools: whoami/);
   assert.match(await asJosh.use('check_machine', { name: 'tm-broken' }), /^tm-broken: FAIL\n- MCP server: FAIL after \d+ ms: the session ended/);
   assert.match(await asJosh.use('check_machine', { name: 'sleepy' }), /^sleepy: FAIL, offline/);

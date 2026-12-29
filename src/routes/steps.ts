@@ -81,11 +81,7 @@ export const stepRoutes: Route[] = [
         return card.steps?.title === steps.title && !card.settled;
       });
       if (twin) throw new HttpError(409, `That test is already waiting on people: ${cardHref(ticket, twin.id)}. Withdraw it with settle_question to post a new one`);
-      checkSettingAsk(
-        app.store,
-        ticket,
-        steps.list.map((s) => s.do),
-      );
+      checkSettingAsk(app.store, ticket, [steps.why, ...steps.list.flatMap((s) => [s.title, s.do, s.see])]);
       return json(res, 201, postCard(app, ticket, { questions: [], steps, ...(to ? { to } : {}) }));
     },
   },

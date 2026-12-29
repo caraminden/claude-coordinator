@@ -108,11 +108,14 @@ test('each job a computer does has a link that opens it there', () => {
 
 test('a job is found with its computer in the words, or asks for one', () => {
   const found = (...w: string[]) => {
-    const s = findSpots(w);
+    const s = findSpots(w.join(' '));
     return [s.parts.map((p) => p.label), s.machine];
   };
   assert.deepEqual(found('GPU', 'jobs', 'on', 'cara-desktop'), [['GPU jobs'], 'cara-desktop']);
   assert.deepEqual(found('GPU', 'jobs'), [['GPU jobs'], null]);
+  assert.deepEqual(found('CI runners on ci-desktop'), [['CI runners'], 'ci-desktop'], 'the computer named wins over the CI page');
+  assert.deepEqual(found('pause ci'), [[], null], 'a word no part has is not a computer');
+  assert.deepEqual(found('turn on fast mode'), [['Fast mode'], null]);
   assert.deepEqual(found('flux', 'capacitor'), [[], null]);
   assert.deepEqual(found('fast', 'mode', 'dark-mode'), [[], null], 'a stray word still finds nothing outside a computer');
   const where = (...a: string[]) => execFileSync(join(import.meta.dirname, '..', 'tools', 'citadel-where'), ['--scheme', '10', ...a], { encoding: 'utf8' });

@@ -147,16 +147,11 @@ export function findParts(query: string): Part[] {
 /** The link to one job (src/machine-roles.ts Role) on computer `machine`, open and outlined. */
 export const jobLink = (scheme: number | string, machine: string, role: string): string => partLink(PARTS.find((p) => p.name === `${role}-{machine}`)!, scheme, null, machine)!;
 
-/** `findParts`, and when a word is no part's but the rest name a computer's job, that word as the computer: "GPU jobs on cara-desktop". */
-export function findSpots(words: string[]): { parts: Part[]; machine: string | null } {
-  const parts = findParts(words.join(' '));
-  if (parts.length) return { parts, machine: null };
-  for (const [i, w] of words.entries()) {
-    const rest = words.filter((_, k) => k !== i).join(' ');
-    const jobs = /^[a-z0-9-]{1,30}$/.test(w) && findParts(rest).filter((p) => p.page === MACHINE);
-    if (jobs && jobs.length === 1) return { parts: jobs, machine: w };
-  }
-  return { parts: [], machine: null };
+/** `findParts`, or one computer's job when the words end "on <computer>": "GPU jobs on cara-desktop". */
+export function findSpots(query: string): { parts: Part[]; machine: string | null } {
+  const m = /^(.+) on ([a-z0-9-]{1,30})\??$/i.exec(query.trim());
+  const jobs = m ? findParts(m[1]).filter((p) => p.page === MACHINE) : [];
+  return jobs.length === 1 ? { parts: jobs, machine: m![2].toLowerCase() } : { parts: findParts(query), machine: null };
 }
 
 /** The scheme (and minion, by its own number unknown here: its internal id) a turn runs in, from its working folder. */
@@ -194,7 +189,7 @@ function main(argv: string[]): number {
   if (!all && !words.length) return (void console.error(USAGE), 2);
   const place = turnPlace(process.cwd());
   scheme ??= place.scheme;
-  const spots = findSpots(words.flatMap((w) => w.split(/\s+/)).filter(Boolean));
+  const spots = findSpots(words.join(' '));
   const hits = all ? PARTS : spots.parts;
   machine ??= spots.machine;
   if (!hits.length) {

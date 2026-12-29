@@ -78,7 +78,7 @@ test('a mild sign-in warning of its own gives way to a VM that is in real troubl
   const failed = vm({ passed: false, test: { done: true, ok: false } });
   assert.equal(health(failed).tone, 'danger', 'the VM really is in trouble');
   for (const own of [{ accounts }, { github: false }]) {
-    assert.equal(health(pc({ worker: worker({ ...ready, ...own }), vms: [failed] })).on.name, 'vm');
+    assert.equal(health(pc({ worker: worker({ ...ready, ...own }), vms: [vm({ accounts }), failed] })).on, failed);
     assert.equal(health(pc({ worker: worker({ ...ready, ...own }), vms: [vm({ accounts })] })).on.name, 'pc');
   }
 });

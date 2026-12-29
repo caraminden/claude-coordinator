@@ -45,14 +45,13 @@ const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
  */
 export function health(m, live = null) {
   const own = { ...ofOne(m, live), on: m };
-  // Its own warning gives way to a VM in worse trouble; anything stronger of its own speaks first.
-  const mild = own.need && own.tone === 'warn' && own.up;
-  if ((own.need && !mild) || away(m)) return own;
-  for (const vm of m.vms ?? []) {
-    const v = ofOne(vm, live);
-    if (v.need && (!mild || v.tone === 'danger')) return { ...v, say: `${vm.name}, a VM on it`, why: `${vm.name}, a VM on it: ${v.why}`, on: vm };
-  }
-  return own;
+  if (away(m)) return own;
+  const vms = (m.vms ?? []).map((vm) => ({ vm, v: ofOne(vm, live) })).filter(({ v }) => v.need);
+  const worst = vms.find(({ v }) => v.tone === 'danger');
+  // Its own warning gives way to a VM in worse trouble when it still works itself; anything stronger of its own speaks first.
+  if (own.need && !(worst && own.tone === 'warn' && own.up)) return own;
+  const { vm, v } = worst ?? vms[0] ?? {};
+  return vm && v ? { ...v, say: `${vm.name}, a VM on it`, why: `${vm.name}, a VM on it: ${v.why}`, on: vm } : own;
 }
 
 /** @param {MachineRow} m @param {Live | null} live @returns {Health} */

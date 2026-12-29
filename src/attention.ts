@@ -236,8 +236,8 @@ export function attentionItems(f: Facts): Item[] {
   // one is listed until it is made again, also once its card (src/login-notices.ts) is put away; nothing here pings.
   for (const w of f.signIns) {
     const lost = w.expired.length ? `${w.name}'s sign-in to your Claude ${accounts(w.expired)} expired` : '';
-    const what = !lost ? `${w.name} needs a Claude sign-in: no minion turn of yours starts there` : w.works.length ? `${lost}: your minion turns there use ${accounts(w.works)}` : `${lost}: no minion turn of yours starts there`;
-    const why = !lost ? `${w.name}'s worker is signed out of Claude, so your turns run elsewhere` : `${lost}, so your turns run ${w.works.length ? `on ${accounts(w.works)} there` : 'elsewhere'}`;
+    const what = !lost ? `${w.name} needs a Claude sign-in: no minion turn of yours starts there` : w.works.length ? `${lost}: ${accounts(w.works)} ${w.works.length === 1 ? 'is' : 'are'} still signed in there` : `${lost}: no minion turn of yours starts there`;
+    const why = !lost ? `${w.name}'s worker is signed out of Claude, so your turns run elsewhere` : `${lost}, so your turns ${w.works.length ? 'there no longer use it' : 'run elsewhere'}`;
     for (const s of w.schemes.filter((x) => shown.has(x))) {
       const href = `#/p/${s}/machines/${w.name}${lost ? `/signin/${w.expired[0]}` : ''}`;
       items.push({

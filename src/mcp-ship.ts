@@ -320,7 +320,7 @@ export const HAND_OFF_LAND = () => ({
   // Always loaded (ALWAYS_LOAD, #1275), so every word here is in every minion's prompt: the how-to lives in the self-review skill.
   description:
     // Its other rules are in its refusals (uncommitted work, a conflict, a missing go) and its result (#1575).
-    'Ship: the server runs tools/land.sh in your worktree; refused if no citadel:reviewer read it since your last ship, any size (run each review-set critic whose when: matches first, self-review 3; "Not done:" takes its card\'s link).',
+    'Ship: the server runs tools/land.sh here; with review on, refused if no citadel:reviewer read it since your last ship, any size (run each review-set critic whose when: matches first, self-review 3; "Not done:" takes its card\'s link).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -335,7 +335,7 @@ export const HAND_OFF_LAND = () => ({
       waiting_on: { type: 'string', maxLength: 120, description: 'With stay_open: a wait or after-land steps ("Cara testing"); woken once live, do them' },
       when: { description: '"proof" or {"live":"#N"|sha}: ships then' },
       ...LAND_PROPS,
-      ...(C().HOME_CONTRAPTIONS.length ? { deploy: { type: 'boolean', description: 'false: nothing to serve, no deploy (say a PC-only build)' } } : {}),
+      ...(C().HOME_CONTRAPTIONS.length ? { deploy: { type: 'boolean', description: 'false: nothing to serve, no deploy (e.g. PC-only)' } } : {}),
     },
     required: ['summary'],
   },

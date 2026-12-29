@@ -338,14 +338,16 @@ export const proposalRoutes: Route[] = [
           if (!managesMachine(session, machine)) throw new HttpError(403, `Only ${ml.owner ? `${ml.owner}, who owns ${ml.name},` : 'an admin'}${ml.owner ? ' or an admin' : ''} can change what it lends`);
           const v = app.machines.view(machine);
           const patch = lendPatch(ml.change, { projects: v.projects, lend: v.lend, workspace_tools: v.workspace_tools, always_on: v.always_on, managed: v.managed }, ml.scheme.id);
-          const jobs = jobPatches(ml.change, store.machineRoles(machine.id), ml.scheme.id);
+          // One paused since the card was posted stays paused: its Pause is the newer word.
+          const lent: LendChange = { ...ml.change, switch_on: (ml.change as LendChange).switch_on?.filter((r) => !v.paused?.includes(r)) };
+          const jobs = jobPatches(lent, store.machineRoles(machine.id), ml.scheme.id);
           if ((patch.projects?.includes(ml.scheme.id) || jobs.some((j) => j.projects?.includes(ml.scheme.id))) && !store.canSee(session, ml.scheme.id)) throw new HttpError(403, `You aren't in ${ml.scheme.name}, so you can't lend ${ml.name} to it`);
           // Refused before anything is saved, as the page's switch refuses it.
           if (jobs.some((j) => j.on && j.role === 'turns') && machine.owner_id !== session.uid) throw new HttpError(403, `Only ${ml.owner ?? 'its owner'} can switch Minion turns on: it's their computer and their Claude login`);
           // The same save as the page's: the agent is told the ticks, and sessions on what is no longer lent end.
           if (Object.keys(patch).length) await patchMachine(app, session, machine, patch);
           // As its scheme chips do, one job at a time, each on its list as it is once the save above is in.
-          for (const { role } of jobs) for (const p of jobPatches(ml.change, store.machineRoles(machine.id), ml.scheme.id)) if (p.role === role) await patchRoles(app, session, machine, p);
+          for (const { role } of jobs) for (const p of jobPatches(lent, store.machineRoles(machine.id), ml.scheme.id)) if (p.role === role) await patchRoles(app, session, machine, p);
           lendNeeds = jobNeeds(app, store.getMachine(machine.id)!, ml.change, ml.scheme);
           lendResult = Object.keys(patch).length || jobs.length ? '' : ' (it already had all of that: someone saved it on the Machines page meanwhile)';
         }

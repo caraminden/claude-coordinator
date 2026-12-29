@@ -303,6 +303,17 @@ test("a job that is off is switched on by the same Approve, on its own list and 
   assert.match(await lastMessage(joshs), /josh-box has GPU jobs switched off/);
   await idle(joshs);
 
+  // Asked while off, then switched on and paused on the page: the older card doesn't end the pause.
+  await as({ role: 'gpu', on: false, projects: [kept.id] });
+  const paused = await propose({ machine: 'josh-box', lend_jobs: ['gpu'] }, joshs);
+  await as({ role: 'gpu', on: true });
+  await call('Josh', `/api/machines/${id}/pause`, { method: 'POST', body: { pause: true } });
+  await verdict('Josh', joshs, paused.id, 'approve');
+  assert.equal((await gpu()).on, false);
+  assert.match(await lastMessage(joshs), /josh-box has GPU jobs paused/);
+  await idle(joshs);
+  await call('Josh', `/api/machines/${id}/pause`, { method: 'POST', body: { pause: false } });
+
   // Minion turns run on the owner's own Claude login, so an admin's Approve can't switch them on, and saves nothing.
   const turns = await propose({ machine: 'josh-box', lend_jobs: ['turns'] }, joshs);
   await assert.rejects(verdict('Cara', joshs, turns.id, 'approve'), /403 Only Josh can switch Minion turns on/);

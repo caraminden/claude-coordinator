@@ -3,7 +3,7 @@
 import { api, behind, h, jittered, me, view } from './base.js';
 import { inMerged } from './mine.js';
 import { freshest, mergeOpen } from './closedlist.js';
-import { eventsUrl, keptOpen, route, stopSeen, unsentWork } from './core.js';
+import { eventsUrl, keptOpen, route, stopSeen } from './core.js';
 import { reconnecting } from './connection.js';
 import { framed } from './frames.js';
 import { setArtifacts } from './artifacts.js';
@@ -40,7 +40,8 @@ let tries = 0;
 /** @type {ReturnType<typeof setTimeout> | null} */
 let retry = null;
 let old = false; // something on the page came without the newest saves (behind, base.js)
-const typing = () => !!document.activeElement?.matches('input, textarea, select, [contenteditable]');
+/** A redraw would lose it: a field in use, or text left unsaved. */
+const typing = () => !!document.activeElement?.matches('input, textarea, select, [contenteditable]') || [.../** @type {NodeListOf<HTMLTextAreaElement>} */ (document.querySelectorAll('[data-draft]'))].some((el) => el.value?.trim());
 behind.tell = () => {
   old = true;
   failed(++asked);
@@ -85,7 +86,7 @@ async function landed() {
     if (status < 400 || status >= 500) return failed(++asked);
   }
   if (behind.answers !== n) return; // still stuck: behind.tell has set the next try
-  if (!framed() && (typing() || unsentWork())) return failed(++asked); // loaded afresh now, it would lose what you're writing
+  if (!framed() && typing()) return failed(++asked); // loaded afresh now, it would lose what you're writing
   stopCatchingUp();
   if (!framed()) route(); // an app's own page would start over, and reads its own data
 }

@@ -117,8 +117,9 @@ export const acceptsGzip = new WeakSet<ServerResponse>();
 /**
  * The DB writes each request made, for the write worker (src/db-writer.ts, #795): `request` holds the last one's number
  * until its response is sent (`done`: work it started that outlives it, a turn, no longer counts), and `landed`, set by
- * the worker, is null once they have all landed, else a promise of it. A response waits for them however long they
- * take, off the event loop (#1244), so the client's next request, or a client reading the file, finds them; then a
+ * the worker, is null once they have all landed, else a promise of it. The response to a write waits for them however long they
+ * take, off the event loop (#1244), so the client's next request, or a client reading the file, finds them (a GET's
+ * doesn't, #3080: one whose saves the next request needs awaits `ownWrites()`); then a
  * moment for everyone else's, as a read does. A handler that answers from rows it just wrote awaits `ownWrites()`
  * first: a read on the server's thread waits only READ_WAIT_MS for them, so it never holds every other request.
  */

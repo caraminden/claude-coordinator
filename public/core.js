@@ -560,7 +560,7 @@ document.addEventListener(
 );
 
 /** What holds a new front end back, in the banner's words, or null when it can load now. */
-export function unsentWork() {
+function unsentWork() {
   const writing = 'once you have sent or cleared what you are writing';
   if (sending || Date.now() - Math.max(lastInputAt, bridgeTypedAt()) < QUIET_MS) return writing;
   // A page's picks that couldn't save while Citadel restarted are sent again from the page; a reload would lose them (#821).

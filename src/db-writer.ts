@@ -529,7 +529,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   };
   // After its own request's writes (landed, below), a response waits a moment for everyone else's, as a read does.
   writes.settle = () => beforeRead();
-  // A response waits for its own request's writes, however long they take, but off the event loop: a client's next
+  // A response (but a GET's, http.ts `send`) waits for its own request's writes, however long they take, but off the event loop: a client's next
   // request (an invite link right after making the person) or a client reading the file itself finds them (#1244).
   writes.landed = (everyone = false) => {
     const own = everyone ? seq : (writes.request.getStore()?.seq ?? 0);

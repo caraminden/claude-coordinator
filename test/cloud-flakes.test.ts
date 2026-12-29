@@ -470,7 +470,7 @@ test("a file the cloud VM can't run gets its batch on GitHub's runners, and both
     const last = String(said.mock.calls.at(-1)?.arguments[0]);
     said.mock.restore();
     assert.equal(posted[3].error, 'it would not start; 1 of 2 files came back with no result: test/a.test.ts');
-    assert.match(last, /^cloud-flake: SWEEP FAILED: none of the 1 files was checked/);
+    assert.match(last, /^cloud-flake: SWEEP FAILED: none of the files sent to the cloud session \(1\) was checked/);
     // A fix's proof goes the same way, on the branch it pushed.
     const pushed: string[] = [];
     const refs: unknown[] = [];
@@ -489,24 +489,33 @@ test("a file the cloud VM can't run gets its batch on GitHub's runners, and both
   }
 });
 
+/** A stand-in program at `path`. */
+const script = (path: string, body: string) => {
+  writeFileSync(path, `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  return path;
+};
+
 test("a batch on GitHub's runners comes back by its own line, is stopped at the deadline, and never runs on perigee", async () => {
   const [file] = ON_GITHUB;
   const dir = mkdtempSync(join(root, 'heavy-'));
-  const heavy = (name: string, body: string) => {
-    writeFileSync(join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
-    return join(dir, name);
-  };
+  const heavy = (name: string, body: string) => script(join(dir, name), body);
   const later = Date.now() + 3_600_000;
   const asked = join(dir, 'asked');
-  const ran = heavy('ran', `printf '%s\\n' "$CITADEL_HEAVY_GITHUB" "$3" > '${asked}'\necho '{"other":1}'\necho '${JSON.stringify(row(file, 'flaky', 3))}'`);
+  const ran = heavy('ran', `printf '%s\\n' "$CITADEL_HEAVY_GITHUB$CITADEL_HEAVY_JUDGE" "$3" > '${asked}'\necho '{"other":1}'\necho '${JSON.stringify(row(file, 'flaky', 3))}'`);
   assert.deepEqual(
     (await onGithub(file, 10, later, 'main', ran)).map((b) => [b.file, b.verdict, b.failed]),
     [[file, 'flaky', 3]],
   );
-  assert.match(readFileSync(asked, 'utf8'), new RegExp(`^1\\n.*; git fetch -q --depth=1 origin main && git checkout -q --detach FETCH_HEAD && bash tools/cloud-flake-vm\\.sh run ${file} 10 '' \\d+ && tail -n 1 `));
+  assert.match(readFileSync(asked, 'utf8'), new RegExp(`^10\\n.*; git fetch -q --depth=1 origin main && git checkout -q --detach FETCH_HEAD && bash tools/cloud-flake-vm\\.sh run ${file} 10 '' \\d+ && tail -n 1 `));
   // No runner took it, so citadel-heavy runs the command here: it stops at once.
   assert.deepEqual(await onGithub(file, 10, later, 'main', heavy('here', 'unset GITHUB_ACTIONS; "$@"')), []);
-  assert.deepEqual(await onGithub(file, 10, Date.now(), 'main', heavy('stuck', 'sleep 600')), []);
+  assert.deepEqual(await onGithub(file, 10, Date.now(), 'main', heavy('stuck', 'exec sleep 600')), []);
+  // The sweep itself stopped: so is its GitHub job.
+  const before = process.listenerCount('SIGTERM');
+  const stopped = onGithub(file, 10, later, 'main', heavy('waiting', 'exec sleep 600'));
+  process.emit('SIGTERM');
+  assert.deepEqual(await stopped, []);
+  assert.equal(process.listenerCount('SIGTERM'), before);
   assert.deepEqual(await onGithub(file, 10, later, 'main', join(dir, 'missing')), []);
 });
 
@@ -554,7 +563,7 @@ test("the VM's setup lets its Chromium start as root", () => {
     [join(stubs, 'npm'), ':'],
     [join(stubs, 'sqlite3'), ':'],
   ] as const)
-    writeFileSync(bin, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    script(bin, body);
   const env = { ...process.env, HOME: home, PATH: `${stubs}:${process.env.PATH}`, PLAYWRIGHT_BROWSERS_PATH: cache, CLOUD_FLAKE_NODEDIR: join(home, 'no-node') };
   const setup = () => spawnSync('bash', ['tools/cloud-flake-vm.sh', 'setup', process.versions.node.split('.')[0] as string], { cwd: repo, env, encoding: 'utf8' });
   // Twice: a second setup must not wrap the wrapper.

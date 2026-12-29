@@ -35,6 +35,12 @@ const rows: [string, TurnEnd, Partial<ReturnType<typeof outcome>>][] = [
   ['a person stopped it during the pause', end({ turn: { paused: true, stopped: true }, exit: { code: null, signal: 'SIGINT' } }), { kind: 'stopped', retry: undefined }],
   ['killed by a signal', end({ turn: {}, exit: { code: null, signal: 'SIGKILL' } }), { kind: 'killed', retry: { via: 'kill', retries: { kill: 1 } } }],
   ['killed with no record of how', end({ turn: {}, exit: null }), { kind: 'killed', retry: { via: 'kill', retries: { kill: 1 } } }],
+  ['its computer had no room for it: back in line, counted towards no cap', end({ turn: { retries: { kill: 1 } }, exit: { code: null, signal: null, full: true } }), { kind: 'full', reason: null, killed: null, retry: { via: 'restart', retries: { kill: 1 } } }],
+  [
+    'its computer never took it: says so, not that a container was killed',
+    end({ turn: {}, exit: null, ran: { unit: true, container: true, unheard: 'desk' } }),
+    { kind: 'killed', killed: 'The turn never started on desk.\nThat computer is connected, but never said it had taken the turn, so no Claude ran.', retry: { via: 'kill', retries: { kill: 1 } } },
+  ],
   ['exit 143 is a kill', end({ turn: {}, exit: { code: 143, signal: null } }), { kind: 'killed', retry: { via: 'kill', retries: { kill: 1 } } }],
   ['killed again in a row: stops for good', end({ turn: { retries: { kill: 1, restart: 1 } }, exit: null }), { kind: 'killed', spent: { via: 'kill', tries: 1 } }],
   ['a kill carries the restart count', end({ turn: { retries: { restart: 1, limit: 2 } }, exit: null }), { retry: { via: 'kill', retries: { kill: 1, restart: 1 } } }],

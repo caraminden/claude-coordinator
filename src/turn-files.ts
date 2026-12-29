@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { appendFile, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { neverTaken } from './machine-turn.ts';
 import type { Steer } from './minion-queue.ts';
 import type { QueuedMessage } from './runner.ts';
 import { track } from './settled.ts';
@@ -43,14 +44,16 @@ export interface EndFiles {
   codexLog: string | null;
   /** A Gemini turn's log parts (src/gemini-turn.ts, #2583). */
   geminiLog: string | null;
+  /** The machine it was given to, when that one never said it had taken it (#3112). */
+  neverTaken: string | null;
 }
 
 /** Read them once every steer on its way is in the file. Never rejects. */
 export async function endFiles(live: TurnFiles): Promise<EndFiles> {
   await live.steerTail;
   const text = (name: string) => readFile(join(live.dir, name), 'utf8').catch(() => null);
-  const [sent, stderr, codexLog, geminiLog] = await Promise.all([text('steer.sent'), text('stderr.log'), text('codex-log.jsonl'), text('gemini-log.jsonl')]);
-  return { sent, stderr, codexLog, geminiLog };
+  const [sent, stderr, codexLog, geminiLog, never] = await Promise.all([text('steer.sent'), text('stderr.log'), text('codex-log.jsonl'), text('gemini-log.jsonl'), neverTaken(live.dir)]);
+  return { sent, stderr, codexLog, geminiLog, neverTaken: never };
 }
 
 /** A turn's steers its wrapper never passed to claude (see src/turn-wrapper.mjs), from its steer.sent's text (null: none passed on). */

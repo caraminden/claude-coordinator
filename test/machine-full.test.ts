@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, beforeEach, test } from 'node:test';
+import { stopTurns, tempRoot, testPins, until } from './helpers.ts';
+import { Store } from '../src/db.ts';
+import type { MachinePools } from '../src/machine-pools.ts';
+import { awayTimes, machineFollows, machineLink, type MachineLaunch, placeTurn, syncTurns, workerInfo } from '../src/machine-turn.ts';
+import { Runner } from '../src/runner.ts';
+import { wrapperAlive } from '../src/running-turn.ts';
+testPins();
+
+// A turn sent to a connected computer whose agent is at its cap (#3112): the agent leaves it for a later sync and says
+// nothing, so it was taken for dead after 30 s and shown as killed. And a turn a restart lost: nothing may start it, or
+// keep its slot. The agent's side is played here by its syncs, as an agent from before this fix sends them.
+const tmp = tempRoot('machine-full-');
+process.env.CLAUDE_CONFIG_DIR = tmp.path('claude');
+after(async () => {
+  await stopTurns(tmp.dir);
+  await tmp.teardown();
+});
+const wasFull = awayTimes.full;
+machineLink.online = () => true;
+awayTimes.back = 0; // the grace after a start is the away tests'
+beforeEach(() => {
+  awayTimes.full = wasFull;
+  machineFollows.dir = () => true;
+});
+
+const launch: MachineLaunch = { wrapper: ['node', 'w.mjs', 'dir'], cwd: null, home: '/home/x', roots: ['/data/turns'] };
+let n = 0;
+async function placed(id: number) {
+  const dir = tmp.path(`unit/turn-${++n}`);
+  mkdirSync(dir, { recursive: true });
+  await placeTurn(dir, { id, name: `box-${id}` }, launch);
+  return dir;
+}
+/** A sync of an agent with room for `max` that holds `dirs`. */
+const sync = (id: number, max: number, dirs: string[]) => syncTurns(id, { worker: { claude: '1', max }, turns: dirs.map((dir) => ({ dir, alive: true })) });
+const offered = (r: Awaited<ReturnType<typeof sync>>) => r.start.map((s) => s.dir);
+const age = (dir: string) => utimesSync(join(dir, 'beat'), new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+
+test('a turn waits for a slot on a full computer, alive though silent, and starts once one frees', async () => {
+  const id = 100 + ++n;
+  const [busy, late] = [await placed(id), await placed(id)];
+  await sync(id, 1, [busy]);
+  age(late);
+  assert.equal(wrapperAlive(late), true, 'not taken for dead: its computer is only full');
+  assert.deepEqual(offered(await sync(id, 1, [])).sort(), [busy, late].sort(), 'still offered');
+  assert.equal(wrapperAlive(late), true, 'nor in the moment between the free slot and its first beat');
+  await sync(id, 1, [late]);
+  assert.ok(statSync(join(late, 'beat')).mtimeMs > statSync(join(late, 'machine')).mtimeMs, 'it runs there');
+  assert.equal(existsSync(join(late, 'exit.json')), false);
+});
+
+test('a turn a computer stays full for is taken back, never to start there, and the computer takes no more until it has room', async () => {
+  const id = 100 + ++n;
+  const [busy, late] = [await placed(id), await placed(id)];
+  await sync(id, 1, [busy]);
+  assert.equal(workerInfo(id)?.full, undefined, 'a wait of a moment is no trouble');
+  awayTimes.full = 0;
+  assert.deepEqual(offered(await sync(id, 1, [busy])), [], 'not offered in the answer that takes it back');
+  assert.deepEqual(JSON.parse(readFileSync(join(late, 'exit.json'), 'utf8')), { code: null, signal: null, full: true });
+  assert.equal(workerInfo(id)?.full, true);
+  await sync(id, 1, [busy]);
+  assert.equal(workerInfo(id)?.full, true, 'until it has room');
+  await sync(id, 1, []);
+  assert.equal(workerInfo(id)?.full, undefined);
+});
+
+test('a computer with room that never takes its turn is still found out', async () => {
+  const id = 100 + ++n;
+  const dir = await placed(id);
+  await sync(id, 1, []);
+  age(dir);
+  assert.equal(wrapperAlive(dir), false);
+});
+
+test('a turn nothing here follows is not offered because someone looked at it, and one held is let go', async () => {
+  const id = 100 + ++n;
+  const dir = tmp.path(`unit/turn-${++n}`);
+  mkdirSync(dir, { recursive: true });
+  for (const f of ['signals', 'beat']) writeFileSync(join(dir, f), '');
+  writeFileSync(join(dir, 'machine'), JSON.stringify({ id, name: 'box', ...launch })); // the last server's
+  assert.equal(wrapperAlive(dir), true);
+  assert.deepEqual(offered(await sync(id, 1, [])), []);
+  assert.ok('sizes' in (await sync(id, 1, [dir])).turns[dir], 'before this server has found its turns, it says nothing of any');
+  machineFollows.dir = () => false;
+  assert.deepEqual((await sync(id, 1, [dir])).turns[dir], { gone: true });
+  machineFollows.dir = (d) => d === dir;
+  assert.ok('sizes' in (await sync(id, 1, [dir])).turns[dir], 'a followed one never is');
+});
+
+/** A minion whose turns the line puts on machine `id`, and its runner. */
+function minion(name: string, id: number) {
+  const store = new Store(tmp.path(`${name}.db`));
+  const project = store.createProject('P', null);
+  const cara = store.createUser({ name: 'Cara', login: 'cara' });
+  const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
+  store.setTicketDir(t.id, tmp.dir, null);
+  const runner = () => {
+    const r = new Runner(
+      store,
+      () => {},
+      () => ({}),
+      '/bin/false',
+    );
+    r.turnsDir = tmp.path(`${name}-turns`);
+    r.pollMs = 5;
+    r.personOf = () => cara.id;
+    (r.turnLine as { placeOf: (id: number) => number }).placeOf = () => id;
+    const pools: Partial<MachinePools> = { launch: () => ({ id, name: 'desk' }), accountsAt: () => undefined, nameOf: () => 'desk', notHere: () => null, github: () => null, machines: () => [], refuses: () => null } as never;
+    r.pools = pools as MachinePools;
+    r.placeFor = () => ({ host: true });
+    return r;
+  };
+  const said = () => store.eventsOfKinds(t.id, ['note', 'error']).map((e) => String(JSON.parse(e.data).text));
+  return { store, t, runner, said };
+}
+
+test('taken back, its message runs again as a plain turn: no kill, no resume used up', async () => {
+  const id = 100 + ++n;
+  const { store, t, runner, said } = minion('full', id);
+  const r = runner();
+  try {
+    r.send(t.id, 'Cara', 'the ask');
+    let first: string | undefined;
+    await until('the turn is offered', async () => (first = offered(await sync(id, 1, []))[0]));
+    awayTimes.full = 0;
+    const other = tmp.path('unit/other');
+    await sync(id, 1, [other]);
+    await sync(id, 1, [other]);
+    awayTimes.full = wasFull;
+    let second: string | undefined;
+    await until('it is placed again', async () => (second = offered(await sync(id, 1, [])).find((d) => d !== first)));
+    assert.match(readFileSync(join(second!, 'prompt.jsonl'), 'utf8'), /the ask/);
+    const turn = store.getSetting<{ retries?: unknown }>(`turn:${t.id}`);
+    assert.equal(turn?.retries, undefined);
+    assert.ok(
+      said().some((s) => s.startsWith('desk had no room for this turn after all')),
+      said().join('\n'),
+    );
+    assert.ok(!said().some((s) => /killed/.test(s)), said().join('\n'));
+  } finally {
+    r.detachAll();
+    await stopTurns(tmp.dir);
+    store.db.close();
+  }
+});
+
+test('a turn launching as the server hands over is not placed; the next server runs its message once', async () => {
+  const id = 100 + ++n;
+  const { store, t, runner } = minion('handover', id);
+  const old = runner();
+  const next = runner();
+  next.turnsDir = tmp.path('handover-next'); // a turn's folder is named by the millisecond, and these two start in one
+  try {
+    old.send(t.id, 'Cara', 'the ask');
+    assert.equal(store.getTicket(t.id)?.status, 'running', 'launching');
+    old.detachAll();
+    next.recover();
+    const seen = new Set<string>();
+    await until('the next server places it', async () => {
+      for (const d of offered(await sync(id, 3, []))) seen.add(d);
+      return seen.size;
+    });
+    await until('the old launch is over', () => !(old as unknown as { launching: { get(id: number): unknown } }).launching.get(t.id));
+    for (const d of offered(await sync(id, 3, []))) seen.add(d);
+    assert.equal(seen.size, 1, [...seen].join(' '));
+    assert.equal(store.getTicket(t.id)?.status, 'running', "the old server's launch leaves the minion as the next one has it");
+    assert.equal(store.getSetting<{ dir: string }>(`turn:${t.id}`)?.dir, [...seen][0]);
+  } finally {
+    next.detachAll();
+    await stopTurns(tmp.dir);
+    store.db.close();
+  }
+});
+
+test("a computer's turn the last server lost goes at the next start, and its computer is told to let go", async () => {
+  const id = 100 + ++n;
+  const { store, runner } = minion('leftover', id);
+  const r = runner();
+  const dir = tmp.path('leftover-turns/77-1798583413977');
+  try {
+    mkdirSync(dir, { recursive: true });
+    for (const f of ['signals', 'beat']) writeFileSync(join(dir, f), '');
+    writeFileSync(join(dir, 'exit.json'), '{"code":0,"signal":null}');
+    writeFileSync(join(dir, 'machine'), JSON.stringify({ id, name: 'desk', ...launch }));
+    r.recover();
+    await until('its folder is gone', () => !existsSync(dir));
+    assert.deepEqual((await sync(id, 3, [dir])).turns[dir], { gone: true });
+  } finally {
+    r.detachAll();
+    store.db.close();
+  }
+});

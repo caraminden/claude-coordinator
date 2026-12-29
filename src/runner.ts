@@ -50,7 +50,7 @@ import { type StartMark, StartingTurns } from './starting-turns.ts';
 import { type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
-import { dropTurnDir, sweepDroppedTurnDirs, sweepTmpDirs } from './turn-tmp.ts';
+import { dropTurnDir, sweepTmpDirs, sweepTurnDirs } from './turn-tmp.ts';
 import { endFiles, STEER_PENDING, steerLater, unsentSteers, unsentSteersAtBoot, type EndFiles, type TurnFiles } from './turn-files.ts';
 import { size } from './build-output.ts';
 import { gradleCacheDir } from './build-cache.ts';
@@ -65,7 +65,7 @@ import type { ServerTool } from './server-tools.ts';
 import { fallbacks } from './fallbacks.ts';
 import { ensureSupervisor, handTurn, supervisorSpec, type SupervisorSpec } from './supervisor-client.ts';
 import { awayLine, awayResume, nextMark } from './machine-away.ts';
-import { type AwayEnd, MachineTurn, placedAt } from './machine-turn.ts';
+import { type AwayEnd, machineFollows, MachineTurn, placedAt } from './machine-turn.ts';
 import { lackedNote, type Met, metWhere, ownNeeds, perigeeLack, type RunnerNeeds, setOwnNeeds, setWaivedNeeds, waivedNeeds } from './machine-needs.ts';
 import { hostReach, writesLine } from './host-reach.ts';
 import type { Block, MachineHost, MachinePools } from './machine-pools.ts';
@@ -1032,6 +1032,7 @@ export class Runner {
       cloud: () => this.cloud,
       needs: () => this.needs,
       needsWait: () => this.needsWait,
+      detached: () => this.detached,
     };
     this.launches = new TurnLaunches({
       store,
@@ -1637,25 +1638,9 @@ export class Runner {
     // Failed turns waiting for their one retry get it (#2258).
     this.resumes.armFailTimer();
     // Folders of turns nobody follows any more and whose process is gone.
-    try {
-      const followed = new Set([...this.turns.values()].map((t) => t.dir));
-      // Container turns' folders sit one deeper, in their person's folder (ClaudeLink.turnsDir). Only what startTurn
-      // names (<minion>-<ms>) is this sweep's: ultra reviews' clones (#508) and Codex reviews' folders sit there too,
-      // are their own code's to clear, and may be in use across a restart.
-      const dirs = readdirSync(this.turnsDir).flatMap((name) => {
-        const dir = join(this.turnsDir, name);
-        return (/^person-\d+$/.test(name) ? readdirSync(dir).map((n) => join(dir, n)) : [dir]).filter((d) => /^\d+-\d+$/.test(basename(d)));
-      });
-      // Gone for sure: its wrapper's pid is dead, or it never wrote one in the time a start takes. Not knowing isn't enough (#259).
-      const gone = (dir: string) => {
-        const alive = wrapperAlive(dir); // once: a stale heartbeat reads all of /proc
-        return alive === false || (alive === null && Date.now() - statSync(dir).mtimeMs > START_GRACE_MS);
-      };
-      for (const dir of dirs) if (!followed.has(dir) && gone(dir)) void dropTurnDir(dir);
-      void sweepDroppedTurnDirs(this.turnsDir); // a crash mid-delete (#1459)
-    } catch {
-      // No turns yet.
-    }
+    sweepTurnDirs(this.turnsDir, new Set([...this.turns.values()].map((t) => t.dir)));
+    // The last server's turns are all found: a computer's that isn't among them is let go there (src/machine-turn.ts).
+    machineFollows.dir = (dir) => [...this.turns.values()].some((t) => t.dir === dir);
     // Temp folders of minions dismissed or deleted while no server watched (or whose clearing failed).
     try {
       const gone = readdirSync(join(this.dataDir, 'projects'))
@@ -3050,7 +3035,8 @@ export class Runner {
       return await track('turn launches', this.launchTurn(...args));
     } finally {
       this.launching.end(id, mark);
-      if (!this.turns.has(id)) {
+      // Handed over meanwhile: the minion's row and queue are the next server's now (#3112).
+      if (!this.turns.has(id) && !this.detached) {
         if (shown && this.store.getTicket(id)?.status === 'running') this.setStatus(id, was);
         // A resume that couldn't start pays its debt too, so the freed lane doesn't try it again at once.
         this.queue.owe(id, null);
@@ -3219,8 +3205,9 @@ export class Runner {
     const { fp, fpParts, hashes, restoreFailed, had, cloudJob } = folder;
     // Nothing more to await: a stop or a dismissal meanwhile means no turn, and nothing of the minion's changed. A message
     // to a minion already dismissed does run its turn (it reopens it).
+    // Nor one from a server that handed over meanwhile (#3112): the next one runs its message again, and would not follow this.
     const still = this.store.getTicket(ticket.id);
-    if (this.launching.get(ticket.id)?.stopped || !still || (still.status === 'closed' && ticket.status !== 'closed') || this.noTurns) {
+    if (this.detached || this.launching.get(ticket.id)?.stopped || !still || (still.status === 'closed' && ticket.status !== 'closed') || this.noTurns) {
       this.turnSecrets.delete(ticket.id);
       void rm(dir, { recursive: true, force: true }).catch(() => {});
       return;
@@ -3676,7 +3663,7 @@ export class Runner {
     // A machine's turn ran in its worker's container, out of this server's reach: a kill there is never this server's restart.
     // shortcut: read on the thread, once a turn; moves off with the turn end (#2137).
     const onMachine = runningTurn(live) instanceof MachineTurn;
-    const end: TurnEnd = { turn, exit, stderr, closing, ran: { unit: !!live.unit || onMachine, container: !!live.container || onMachine }, sheeted: turn?.fresh === 'handoff' && this.store.getTicket(ticketId)?.kind === 'coordinator' };
+    const end: TurnEnd = { turn, exit, stderr, closing, ran: { unit: !!live.unit || onMachine, container: !!live.container || onMachine, unheard: files.neverTaken }, sheeted: turn?.fresh === 'handoff' && this.store.getTicket(ticketId)?.kind === 'coordinator' };
     let out = outcome(end);
     // A row that outlives the chat's (#1325): kill waves (systemd-oomd's, most often) are counted from these.
     if (out.killed) {
@@ -3688,10 +3675,11 @@ export class Runner {
     }
     const cleared = out.followUps.includes('cleared');
     const unreached = out.kind === 'no-session' && !turn?.restoreFailed && this.sessionUnreached(ticketId, out.noSession!);
-    const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'card' || out.kind === 'refused' ? 'idle' : 'error';
+    const status: 'idle' | 'error' = cleared || unreached || out.kind === 'stopped' || out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'full' || out.kind === 'card' || out.kind === 'refused' ? 'idle' : 'error';
     if (out.kind === 'refused') this.refusedTurn(ticketId, out.reason!);
     if (out.kind === 'needs') this.lackedAtStart(ticketId, live, missedNeeds(exit));
-    if (out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs') this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, out.kind === 'needs');
+    if (out.kind === 'full') this.emit(ticketId, 'note', { text: `${live.machine?.name ?? 'Its computer'} had no room for this turn after all, so it is back in line. No Claude ran.` });
+    if (out.kind === 'paused' || out.kind === 'away' || out.kind === 'needs' || out.kind === 'full') this.waitOutPause(ticketId, turn!, out.retry!, out.kind === 'away' ? exit!.away : undefined, out.kind === 'needs' || out.kind === 'full');
     if (status === 'error') {
       out = this.endFailed(ticketId, live, turn, end, out, hideSecrets(stderr.slice(-10).join('\n'), secrets), code);
       const said = out.killed && !exit ? this.store.eventsOfKinds(ticketId, ['note', 'error']).findLast((e) => JSON.parse(e.data).text?.startsWith(out.killed)) : undefined;

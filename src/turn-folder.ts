@@ -39,6 +39,8 @@ export interface TurnFolderDeps {
   cloud(): CloudPool;
   needs(): RunnerNeeds | null;
   needsWait(): NeedsWait;
+  /** This server has handed its turns to the next one. */
+  detached(): boolean;
 }
 
 /** What launchTurn decided before the folder, that the folder's files are made from. */
@@ -209,7 +211,8 @@ export async function writeTurnFolder(d: TurnFolderDeps, i: TurnFolderInput) {
   const projects = join(dirname(d.store.path), 'projects');
   const roots = [dirname(dir), projects, ...(project.repo_dir && !project.repo_dir.startsWith(projects + sep) ? [project.repo_dir] : [])];
   const state = { ticket: ticket.id, config: { here: configDir, there: join(env.HOME ?? '', accountDir(place.account ?? 1)) } };
-  if (plan.spawn.how === 'machine') await placeTurn(dir, worker!, { wrapper: plan.spawn.wrapper, cwd: ticket.cwd, home: env.HOME ?? '', roots, state, account: place.account ?? 1, ...(env.COORDINATOR_HOST_REACH ? { host: true as const } : {}) });
+  // Not from a server that has handed over: the next one runs the message again and wouldn't know of this turn (#3112).
+  if (plan.spawn.how === 'machine' && !d.detached()) await placeTurn(dir, worker!, { wrapper: plan.spawn.wrapper, cwd: ticket.cwd, home: env.HOME ?? '', roots, state, account: place.account ?? 1, ...(env.COORDINATOR_HOST_REACH ? { host: true as const } : {}) });
   return { fp, fpParts, hashes, restoreFailed, had, cloudJob };
 }
 

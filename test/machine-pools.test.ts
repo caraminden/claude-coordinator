@@ -56,6 +56,13 @@ test('what the worker itself holds turns for (its disk cap, its self-test) is th
   assert.equal(t.why(), 'its self-test failed');
 });
 
+test('a computer that had no room for a turn takes no more until it has', () => {
+  t.s.info = { ...t.s.info!, full: true };
+  assert.deepEqual(t.pools.machines()[0].block, { why: 'it is full: it still holds 4 turns, its most', soon: true });
+  t.s.info = { ...t.s.info!, full: undefined };
+  assert.equal(t.why(), null);
+});
+
 test('an older Claude there ends by itself only where its agent makes its own image', () => {
   t.s.claude = '2.2.0';
   const soon = (renews: boolean) => t.build({ renews: () => renews });

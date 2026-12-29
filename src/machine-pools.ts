@@ -269,6 +269,7 @@ export class MachinePools {
     if (hold) return { why: hold, ...soon };
     const home = this.homeClaude();
     if (!sameClaude(home, info.claude)) return home ? { why: `its Claude is ${info.claude ?? 'not known'}, and this server's is ${home}`, ...soon } : { why: 'checking its Claude', soon: true };
+    if (info.full) return { why: `it is full: it still holds ${info.max} turns, its most`, soon: true };
     return this.d.ships(m.id) ? { why: "a ship's tests are running there", soon: true } : null;
   }
 

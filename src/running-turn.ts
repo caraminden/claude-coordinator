@@ -65,13 +65,13 @@ function turnOf(at: TurnAt, machine: { id: number; name: string } | null): Runni
 /** alive() for a turn's folder alone, as the sweeps and strays know it: a container turn's has the `container` file, a machine's turn the `machine` file. */
 export function wrapperAlive(dir: string): boolean | null {
   const machine = placedAt(dir);
-  return machine ? new MachineTurn(dir, machine).alive() : hostOrContainerAlive(dir);
+  return machine ? new MachineTurn(dir, machine, false).alive() : hostOrContainerAlive(dir);
 }
 
 /** wrapperAlive off the server's thread, for the stray wait (#2134). */
 export async function wrapperAliveOff(dir: string): Promise<boolean | null> {
   const machine = await placedNow(dir);
-  return machine ? new MachineTurn(dir, machine).aliveOff() : hostOrContainerAliveOff(dir);
+  return machine ? new MachineTurn(dir, machine, false).aliveOff() : hostOrContainerAliveOff(dir);
 }
 
 /** A turn's pids (pid.json), or {} before it has any: read on the thread, for a look a person asked for. */

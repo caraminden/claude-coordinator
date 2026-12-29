@@ -51,6 +51,8 @@ export interface WorkerInfo {
   claude: string | null;
   /** Its owner's cap on turns at once. */
   max: number;
+  /** It was too full for a turn it was given, and still is: no more go there until it has room (#3112). */
+  full?: true;
   at: number;
   /** Its CPU and memory pressure (whole percents over a minute) and free memory; null where it can't say, and from an agent before T4. */
   load?: { cpu: number | null; mem: number | null; freeGb: number | null } | null;
@@ -106,10 +108,13 @@ export const machineAway = {
   cleared: (_machineId: number, _dir: string, _stays: string | null): void => {},
 };
 
+/** Whether the runner follows the turn in `dir`. Yes to any until its boot recovery has found the last server's (Runner.recover sets it). */
+export const machineFollows = { dir: (_dir: string): boolean => true };
+
 /** A machine away this long has its turns carried on at perigee (Josh's pick on #2011's brief). */
 export const AWAY_MS = 10 * 60_000;
-/** A machine back from away counts its turns alive this long, before their first beat since lands. */
-export const awayTimes = { back: 30_000 };
+/** A machine back from away counts its turns alive for `back`, before their first beat since lands; a turn waits for a slot on a full one for `full`, then goes back in line (#3112). */
+export const awayTimes = { back: 30_000, full: 30_000 };
 /** A sync this long after the last one starts a new stretch of contact. */
 const GAP_MS = 10_000;
 /** Each machine's worker's last sync, and when the stretch of syncs it is in began. A sync counts as contact: a restart's syncs come back before its link (T5). */
@@ -164,6 +169,27 @@ export async function liveOn(machineId: number): Promise<string[]> {
   return dirs.filter((_, i) => live[i]);
 }
 
+/** Turns their machine has no slot for yet, by folder: since when, and the last sync that said so. Its agent starts none past its cap and says nothing of it, so this is their beat (#3112). */
+const slotWaits = new Map<string, { since: number; at: number }>();
+
+/**
+ * A turn its agent has no slot for: more run or wait to be tidied there than this server counted. True once it has waited
+ * awayTimes.full: it is ended here for the runner to put back in line. Only from a sync that doesn't name it: its agent
+ * starts a turn only from a sync's answer, so one this answer leaves out never starts there.
+ */
+async function takenBack(machineId: number, dir: string, now: number): Promise<boolean> {
+  const since = slotWaits.get(dir)?.since ?? now;
+  slotWaits.set(dir, { since, at: now });
+  if (now - since < awayTimes.full) return false;
+  await inLine(endLine, dir, async () => {
+    if (!(await exists(join(dir, 'exit.json')))) await put(dir, 'exit.json', JSON.stringify({ code: null, signal: null, full: true }));
+  });
+  slotWaits.delete(dir);
+  const info = workers.get(machineId);
+  if (info) info.full = true;
+  return true;
+}
+
 /** The turns the runner follows on each machine, by folder: filled as the runner asks about them (MachineTurn), so a restart rebuilds it. */
 const placed = new Map<number, Set<string>>();
 /** Each noted turn's machine, by folder: what a running minion's status line asks (Runner.view), with no file read on the server's thread. */
@@ -203,6 +229,13 @@ export const placedNow = (dir: string): Promise<Placed | null> =>
 function asPlaced(text: string): Placed | null {
   const p = JSON.parse(text);
   return Number.isInteger(p?.id) && Array.isArray(p.wrapper) ? p : null;
+}
+
+/** The machine the turn in `dir` was given to, when it never said it had taken it: its beat is still placeTurn's, written before its `machine` file. */
+export async function neverTaken(dir: string): Promise<string | null> {
+  const at = await placedNow(dir);
+  const [beat, given] = await Promise.all(['beat', 'machine'].map((f) => stat(join(dir, f)).catch(() => null)));
+  return at && beat && given && beat.mtimeMs <= given.mtimeMs ? at.name : null;
 }
 
 /** Mark the turn in `dir` as `machine`'s, before it is told: the file is what every later call goes by. Its first beat counts it as running while the agent fetches it. */
@@ -261,11 +294,12 @@ export class MachineTurn implements RunningTurn {
   readonly dir: string;
   readonly machine: number;
 
-  constructor(dir: string, at: { id: number; name: string }) {
+  /** `followed`: false for a look at a folder that may be nobody's: noted, its machine would be told to start it (#3112). */
+  constructor(dir: string, at: { id: number; name: string }, followed = true) {
     this.dir = dir;
     this.machine = at.id;
     this.where = `machine ${at.name}`;
-    note(at.id, dir, at.name);
+    if (followed) note(at.id, dir, at.name);
   }
 
   /** Recorded, then applied by the agent in order; the runner keeps its clock (SIGINT, SIGTERM, SIGKILL), as for every kind. */
@@ -306,7 +340,7 @@ export class MachineTurn implements RunningTurn {
   }
 
   private aliveAt(age: number) {
-    return age < BEAT_STALE_MS || !machineLink.online(this.machine) || Date.now() - (contact.get(this.machine)?.since ?? began) < awayTimes.back;
+    return age < BEAT_STALE_MS || Date.now() - (slotWaits.get(this.dir)?.at ?? 0) < BEAT_STALE_MS || !machineLink.online(this.machine) || Date.now() - (contact.get(this.machine)?.since ?? began) < awayTimes.back;
   }
 
   /** Its machine is away: which, and since when, for the minion's working line. */
@@ -512,10 +546,13 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
   const now = Date.now();
   const c = contact.get(machineId);
   contact.set(machineId, { at: now, since: c && now - c.at < GAP_MS ? c.since : now });
-  if (body.worker)
+  const holds = Array.isArray(body.turns) ? body.turns.length : 0;
+  if (body.worker) {
+    const max = Math.max(0, Math.floor(Number(body.worker.max)) || 0);
     workers.set(machineId, {
       claude: typeof body.worker.claude === 'string' ? body.worker.claude.slice(0, 80) : null,
-      max: Math.max(0, Math.floor(Number(body.worker.max)) || 0),
+      max,
+      ...(workers.get(machineId)?.full && holds >= max ? { full: true as const } : {}),
       at: Date.now(),
       load: loadSaid(body.worker.load),
       signedIn: typeof body.worker.signedIn === 'boolean' ? body.worker.signedIn : null,
@@ -523,26 +560,38 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
       mise: typeof body.worker.mise === 'boolean' ? body.worker.mise : null,
       has: hasSaid(body.worker.has, workers.get(machineId)?.has, sentAt.get(machineId) ?? sentAt.set(machineId, {}).get(machineId)!, now),
     });
+  }
   const turns: Record<string, SyncReply> = {};
   const held = new Set<string>();
   for (const t of (Array.isArray(body.turns) ? body.turns : []) as SyncTurn[]) {
     if (!t || typeof t.dir !== 'string') continue;
     held.add(t.dir);
     if (t.rescued) machineAway.rescued(machineId, t.dir, typeof t.rescueFailed === 'string' ? t.rescueFailed : null);
-    turns[t.dir] = (await owned(machineId, t.dir)) ? await syncTurn(machineId, t) : (!t.rescued && machineAway.held(machineId, t.dir)) || { gone: true };
+    slotWaits.delete(t.dir);
+    // One the last server lost in a restart: its `machine` file is there, but nothing follows it, so it would keep its slot for good.
+    const lost = !placed.get(machineId)?.has(t.dir) && !machineFollows.dir(t.dir);
+    turns[t.dir] = !lost && (await owned(machineId, t.dir)) ? await syncTurn(machineId, t) : (!t.rescued && machineAway.held(machineId, t.dir)) || { gone: true };
   }
   for (const c of (Array.isArray(body.cleared) ? body.cleared : []) as { dir?: unknown; stays?: unknown }[]) if (typeof c?.dir === 'string') machineAway.cleared(machineId, c.dir, typeof c.stays === 'string' ? c.stays : null);
   const clear = machineAway.clears(machineId, held);
   const start: Sync['start'] = [];
+  const full = holds >= (workers.get(machineId)?.max ?? Infinity);
   for (const dir of [...(placed.get(machineId) ?? [])]) {
     const at = await placedNow(dir);
     if (!at || at.id !== machineId) {
       placed.get(machineId)?.delete(dir);
+      slotWaits.delete(dir);
       if (placedOn.get(dir)?.id === machineId) placedOn.delete(dir);
     }
     // Not one that has ended here (a stop before it started): there is nothing to run.
-    else if (!held.has(dir) && !(await there(join(dir, 'exit.json'))))
+    else if (!held.has(dir) && !(await there(join(dir, 'exit.json')))) {
+      if (!full) {
+        // Room now, so this answer starts it: its last wait stands for the moment before its first beat.
+        const wait = slotWaits.get(dir);
+        if (wait) wait.since = now;
+      } else if (await takenBack(machineId, dir, now)) continue;
       start.push({ dir, launch: { wrapper: at.wrapper, cwd: at.cwd, home: at.home, roots: at.roots, ...(at.account ? { account: at.account } : {}), ...(at.host ? { host: true } : {}), ...(at.state ? { sync: { at: syncDir(dir), key: at.cwd ? dirname(at.cwd) : dir } } : {}) } });
+    }
   }
   return { turns, start, ...(clear.length ? { clear } : {}), needs: machineAsks.needs(machineId) };
 }

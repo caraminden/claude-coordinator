@@ -22,7 +22,7 @@ export function isNetworkFailure(text: string): boolean {
   return NETWORK_ERROR.test(text) && !isAuthFailure(text) && !/\b(status|API Error:) [1-5]\d\d\b/i.test(text);
 }
 
-export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'needs' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'refused' | 'failed';
+export type Kind = 'ok' | 'stopped' | 'paused' | 'away' | 'needs' | 'full' | 'card' | 'closing' | 'limit' | 'net' | 'switch-account' | 'account-error' | 'killed' | 'no-session' | 'refused' | 'failed';
 
 /**
  * What an ending sets off besides its kind. A turn that ended well: `cleared` (its failure note, the limits it proved
@@ -109,13 +109,13 @@ export function retriesOf(turn: EndedTurn | null | undefined): Retries {
 export interface TurnEnd {
   turn: EndedTurn | null;
   /** How its process exited; null when it was killed with no record of how. */
-  exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd; needs?: unknown } | null;
+  exit: { code: number | null; signal: string | null; error?: string; away?: AwayEnd; needs?: unknown; full?: true } | null;
   /** Its stderr, line by line. */
   stderr: string[];
   /** It asked to close after this turn (close_self). */
   closing: boolean;
   /** Where it ran, for the kill's words. */
-  ran: { unit: boolean; container: boolean };
+  ran: { unit: boolean; container: boolean; unheard?: string | null };
   /** A restart found its process gone (recover): `rerun` when its batch went back because claude never had it. */
   cut?: { rerun: boolean };
   /** A Taskmaster's handoff turn: however it ends, its session goes (Fresh.endFresh), so no resume may carry it on. */
@@ -177,6 +177,8 @@ export function outcome(end: TurnEnd): Outcome {
   if (exit?.away && !finished) return { kind: 'away', followUps: [], ...base, retry: { via: 'restart', retries: r } };
   // Its box lacked what its minion needs at the start check (machine needs, N1): no Claude ran, so back in line, counted towards no cap.
   if (missedNeeds(exit).length && !turn?.result) return { kind: 'needs', followUps: [], ...base, retry: { via: 'restart', retries: r } };
+  // The machine it was given to had no slot for it after all (#3112): it never began, so back in line too.
+  if (exit?.full && !turn?.result) return { kind: 'full', followUps: [], ...base, retry: { via: 'restart', retries: r } };
   const code = exit?.code ?? null;
   // Citadel never sends SIGABRT: claude raises it on itself when it can't go on (#1848: five turns whose container was refused threads).
   const abort = exit?.signal === 'SIGABRT';
@@ -190,7 +192,9 @@ export function outcome(end: TurnEnd): Outcome {
       ? `Killed by ${exit.signal ?? 'SIGTERM (exit 143)'} from outside Citadel.\nNobody pressed Stop and turns have no time limit, so most likely ${end.ran.unit ? '' : 'the server restarted (this turn ran without a unit of its own) or '}one of the turn's own commands (a kill or pkill) hit claude's process.`
       : // Its wrapper went too, with no record of how: nobody pressed Stop, so it failed (#468 S03-4).
         !exit
-        ? `The turn's process was killed before it finished, with no record of how.\nNobody pressed Stop, so most likely its ${end.ran.container ? 'container' : end.ran.unit ? 'unit' : 'process group'} was killed from outside Citadel (out of memory, or stopped).`
+        ? end.ran.unheard
+          ? `The turn never started on ${end.ran.unheard}.\nThat computer is connected, but never said it had taken the turn, so no Claude ran.`
+          : `The turn's process was killed before it finished, with no record of how.\nNobody pressed Stop, so most likely its ${end.ran.container ? 'container' : end.ran.unit ? 'unit' : 'process group'} was killed from outside Citadel (out of memory, or stopped).`
         : null;
   const sawResult = !!turn?.result;
   const resultError = turn?.result?.error ? turn.result.text : null;

@@ -3,10 +3,12 @@
  * than in perigee's /tmp, a 15 GB tmpfs every session shares, which their leftovers filled on 2026-10-31.
  * A folder is named by its ticket id; nothing but such a folder, directly under the root, is ever removed.
  */
-import { readdirSync, rmSync } from 'node:fs';
+import { readdirSync, rmSync, statSync } from 'node:fs';
 import { chmod, mkdir, readdir, rename } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { removeTree } from './build-output.ts';
+import { placedAt } from './machine-turn.ts';
+import { START_GRACE_MS, wrapperAlive } from './running-turn.ts';
 import { track } from './settled.ts';
 import { thrown } from './thrown.ts';
 
@@ -95,4 +97,28 @@ async function sweepDropped(root: string): Promise<void> {
     for (const m of await readdir(join(root, n)).catch(() => [] as string[])) if (m.endsWith(DROPPED_SUFFIX)) found.push(join(root, n, m));
   }
   for (const d of found) await removeTree(d).catch(() => {});
+}
+
+/** At boot: delete the turn folders in `root` that nobody follows (`followed`: those somebody does) and whose process is gone. */
+export function sweepTurnDirs(root: string, followed: ReadonlySet<string>) {
+  try {
+    // Container turns' folders sit one deeper, in their person's folder (ClaudeLink.turnsDir). Only what startTurn
+    // names (<minion>-<ms>) is this sweep's: ultra reviews' clones (#508) and Codex reviews' folders sit there too,
+    // are their own code's to clear, and may be in use across a restart.
+    const dirs = readdirSync(root).flatMap((name) => {
+      const dir = join(root, name);
+      return (/^person-\d+$/.test(name) ? readdirSync(dir).map((n) => join(dir, n)) : [dir]).filter((d) => /^\d+-\d+$/.test(basename(d)));
+    });
+    // Gone for sure: its wrapper's pid is dead, or it never wrote one in the time a start takes. Not knowing isn't enough (#259).
+    const gone = (dir: string) => {
+      // On a computer it keeps a slot, and one that is away can't say: deleted here, its agent is told to let go of it (#3112).
+      if (placedAt(dir)) return true;
+      const alive = wrapperAlive(dir); // once: a stale heartbeat reads all of /proc
+      return alive === false || (alive === null && Date.now() - statSync(dir).mtimeMs > START_GRACE_MS);
+    };
+    for (const dir of dirs) if (!followed.has(dir) && gone(dir)) void dropTurnDir(dir);
+    void sweepDroppedTurnDirs(root); // a crash mid-delete (#1459)
+  } catch {
+    // No turns yet.
+  }
 }

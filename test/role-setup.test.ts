@@ -385,6 +385,17 @@ test("a scheme GitHub refuses is that scheme's problem: the PC's CI set-up still
     [delve, spam, bare].map((p) => setupFailed(ci, p.id, () => new Map())),
     [false, true, false],
   );
+  // The real job runs from one scheme's repo: that one refused, it could only fail, and every scheme's CI with it.
+  t.deps.ci!.proofScheme = () => spam.id;
+  t.ci.proof = { ok: false, seconds: 0, why: 'GitHub would not start it' };
+  assert.deepEqual([(await go()).ok, t.ci.proofs.length], [true, 1]);
+  t.deps.ci!.proofScheme = undefined;
+  t.ci.proof = { ok: true, seconds: 41, why: null };
+  // The check that repeats each hour while a scheme is refused leaves the job out.
+  t.setups.start(t.machine(), 'ci', 'test', { ...t.josh, name: CHECK_BY });
+  await settle();
+  await settle();
+  assert.deepEqual([t.run('ci')!.ok, t.ci.proofs.length], [true, 1]);
   t.ci.runners.set(delve.id, [{ id: 1, name: 'JOSH-PC', status: 'offline', busy: false, labels: ['delve-ci'] }]);
   assert.equal((await go()).ok, false, 'its own runner is off');
   t.ci.runners.delete(delve.id);

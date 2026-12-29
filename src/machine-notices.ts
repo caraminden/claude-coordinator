@@ -387,7 +387,8 @@ export class MachineNotices {
       // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat.
       // Nor one that lacks its build images: a Test can't pull them.
       if (!run || run.done === null || needsImages(run) || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
-      const every = run.ok ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
+      // A CI check that passed with a scheme refused keeps that scheme's jobs off (setupFailed), so it is asked again as soon.
+      const every = run.ok && !run.steps?.some((s) => s.state === 'fail') ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
       if (now - run.done < every || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;
       try {
         this.d.test(m, r.role, { id: owner.id, name: CHECK_BY, admin: false });

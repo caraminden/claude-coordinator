@@ -187,6 +187,9 @@ export function msvcButton(m, redraw) {
   ];
 }
 
+/** The schemes GitHub refused (schemeTroubles), while CI can run there: with its runner agent off, that is the news. @param {MachineRow} m @param {MachineRole} r */
+export const refusedSchemes = (m, r) => (m.runner_agents?.length || (m.runners && m.online) ? schemeTroubles(r) : []);
+
 /** How a role stands, in a few words, and the tone of its chip. @param {MachineRow} m @param {MachineRole} r */
 export function standing(m, r) {
   if (!r.on) return { text: m.paused?.includes(r.role) ? 'paused' : 'off', tone: 'neutral' };
@@ -207,7 +210,7 @@ export function standing(m, r) {
   if (r.role === 'ci') {
     // Only a connected runner agent says it (#2390).
     if (noMsvc(m)) return installing(m) ? { text: 'installing C++ Build Tools', tone: 'info' } : { text: 'connected · no MSVC', tone: 'warn' };
-    const refused = schemeTroubles(r).length;
+    const refused = refusedSchemes(m, r).length;
     if (refused) return { text: `${refused} scheme${refused === 1 ? ' needs' : 's need'} access`, tone: 'warn' };
     if (m.runners) return m.online ? { text: '✓ runner host connected', tone: 'ok' } : { text: 'offline', tone: 'neutral' };
     // One PC's row (Build 7 M2b): its runner agent joins it, so CI stands by that agent, whatever the PC's own agent does.
@@ -225,8 +228,8 @@ export function standing(m, r) {
 export function roleNote(m, r) {
   if (!r.on || standing(m, r).tone === 'ok') return null;
   if (r.role === 'ci' && noMsvc(m)) return msvcNote(m);
-  const refused = schemeTroubles(r);
-  if (refused.length) return `${refused.join(' ')} Other schemes’ CI runs here as usual. Citadel checks again each day; Test checks now.`;
+  const refused = refusedSchemes(m, r);
+  if (refused.length) return `${refused.join(' ')} Other schemes’ CI runs here as usual. Citadel checks again each hour; Test checks now.`;
   const run = lastRun(r);
   const n = r.projects.length;
   if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' && !gpuBox(m) ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';

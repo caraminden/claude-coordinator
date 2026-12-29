@@ -87,6 +87,8 @@ export type RoleSetupDeps = {
     noCi?(project: Project): Promise<boolean>;
     /** F9: a real job on that PC (src/machine-proof.ts); left out, no proof. */
     proof?(machineId: number, os: 'windows' | 'linux'): Promise<{ ok: boolean; seconds: number; why: string | null }>;
+    /** The scheme whose repo that job runs from: refused, the job could only fail. */
+    proofScheme?(): number | undefined;
   };
   shotDir: string;
   /** The build image list's text a Builds Set up reads (tests give their own); the shipped file's by default. */
@@ -392,6 +394,7 @@ export class RoleSetups {
       ok &&= r.ok;
     }
     let runners = 0;
+    const refusals: number[] = [];
     const schemes = ci.lent(machine);
     for (const p of schemes) {
       const at = a.run.steps.length;
@@ -407,7 +410,8 @@ export class RoleSetups {
         const refused = schemeRefused(why);
         const none = refused && !!(await ci.noCi?.(p));
         if (this.active.get(a.machineId) !== a) return;
-        this.step(a, at, none ? noCiStep(p) : { text: `${p.name}: ${clean(why, 240)}`, state: 'fail', scheme: p.id });
+        this.step(a, at, none ? noCiStep(p) : { text: `${p.name}: ${clean(why, 400)}`, state: 'fail', scheme: p.id });
+        if (refused && !none) refusals.push(p.id);
         // A refusal is that scheme's trouble, not this PC's: its line keeps its own jobs off (setupFailed), the rest goes on.
         ok &&= refused;
         continue;
@@ -420,19 +424,21 @@ export class RoleSetups {
       ok &&= !off.length;
     }
     // F9: the proof. A real job on this PC, so "Lent" means one ran, not that a runner registered.
+    // While a scheme is refused the check comes back each hour (machine-notices.ts checkIfDue): only a person's press runs the job.
+    const proof = ok && !refusals.includes(ci.proofScheme?.() ?? -1) && !(refusals.length && a.run.by === CHECK_BY) ? ci.proof : undefined;
     let seconds = 0;
-    if (ok && ci.proof) {
+    if (proof) {
       for (const g of agents) {
         const at = a.run.steps.length;
         this.step(a, at, { text: `A real job runs on this PC's ${kinds(g.os)} runner (a few seconds)`, state: 'running' });
-        const p = await ci.proof(machine.id, g.os).catch((err: Error) => ({ ok: false, seconds: 0, why: err.message }));
+        const p = await proof(machine.id, g.os).catch((err: Error) => ({ ok: false, seconds: 0, why: err.message }));
         if (this.active.get(a.machineId) !== a) return;
         this.step(a, at, { text: p.ok ? `First real job ran in ${p.seconds} s on the ${kinds(g.os)} runner` : `The ${kinds(g.os)} job failed: ${clean(p.why ?? 'it did not run', 240)}`, state: p.ok ? 'ok' : 'fail' });
         ok &&= p.ok;
         seconds = Math.max(seconds, p.seconds);
       }
     }
-    a.run.report = ok ? (ci.proof && agents.length ? `First real job ran in ${seconds} s` : `${runners} runner${runners === 1 ? '' : 's'} for ${schemes.length} scheme${schemes.length === 1 ? '' : 's'}`) : null;
+    a.run.report = ok ? (proof && agents.length ? `First real job ran in ${seconds} s` : `${runners} runner${runners === 1 ? '' : 's'} for ${schemes.length} scheme${schemes.length === 1 ? '' : 's'}`) : null;
     this.finish(a, ok, ok ? null : 'A check failed: its line says why.');
   }
 

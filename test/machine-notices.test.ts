@@ -371,6 +371,18 @@ test('Tools with nothing ticked gets no daily check, and unticking everything cl
   assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
 });
 
+test('a CI check that passed with a scheme refused is asked again within the hour, since that scheme’s jobs stay off until it is; a clean one waits its day', async () => {
+  const w = world();
+  w.s.here = true;
+  const ci = (state: 'ok' | 'fail') => w.store.setMachineRole(w.m.id, 'ci', { on: true, setup: { run: run({ role: 'ci', done: w.s.now - NOTICE.checkRetryMs, steps: [{ text: 'Spam: refused', state, scheme: 8 }] }) } });
+  ci('ok');
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, []);
+  ci('fail');
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, [{ role: 'ci', by: CHECK_BY }]);
+});
+
 test('no daily check at the sign-in screen: the Windows screen test would only fail there', async () => {
   const w = world();
   w.s.here = true;

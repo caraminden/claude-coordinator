@@ -129,8 +129,8 @@ export function schemeTroubles(r) {
         .slice(at + 2)
         .replace(/ \(GitHub [^)]*(\([^)]*\))?\)$/, '')
         .replace(/, and registering a runner needs admin on the repo|: registering one needs admin on the repo/, '');
-      // A repo in a personal account has no admins but its owner: only an organization's repo can name more.
-      const who = /^(.+?)'s GitHub login (?:isn't|can't)/.exec(why)?.[1];
+      // A limited link's own fix is in GitHub's line. A repo in a personal account has no admins but its owner: only an organization's repo can name more.
+      const who = /^(.+?)'s GitHub login isn't/.exec(why)?.[1];
       return `CI for ${text.slice(0, at)} can’t run here: ${why.replace(/\.$/, '')}.${who ? ` ${who} needs to own that repo, or be an admin of it in a GitHub organization.` : ''}`;
     });
 }

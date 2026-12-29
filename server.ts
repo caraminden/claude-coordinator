@@ -1114,6 +1114,7 @@ machines.roleSetups = new RoleSetups({
     listed: (project) => runnerTokens.listed(project),
     noCi: async (p) => !!p.repo_dir && (await gitOut(['ls-tree', '--name-only', 'HEAD', '.github/workflows/'], p.repo_dir)) === '',
     // F9: the proof job runs from Citadel's own repo, so the login is that scheme's.
+    proofScheme: () => store.listProjects().find((p) => repoSlug(p.repo_url)?.toLowerCase() === PROOF_REPO && p.repo_dir)?.id,
     proof: (id, os) => {
       const own = store.listProjects().find((p) => repoSlug(p.repo_url)?.toLowerCase() === PROOF_REPO && p.repo_dir);
       if (!own) return Promise.resolve({ ok: false, seconds: 0, why: `No scheme has ${PROOF_REPO} as its repo here` });

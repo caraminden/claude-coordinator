@@ -98,11 +98,15 @@ test('a scheme GitHub refuses shows on a working computer’s row by name, with 
   const said = 'isn\'t an admin of caraminden/spam (or the repo is gone or renamed), and registering a runner needs admin on the repo. (GitHub said "Not Found" (404))';
   const step = (scheme: number, name: string) => ({ text: `${name}: Josh's GitHub login ${said}`, state: 'fail', scheme });
   const run = (more: object) => ({ run: { role: 'ci', kind: 'setup', done: 5, ok: true, why: null, steps: [step(8, 'Spam')], ...more } });
-  const ci = (setup: object, projects = [1, 8]) => pc({ worker: null, roles: [role('ci', { projects, setup })] });
+  const ci = (setup: object, projects = [1, 8], more: object = {}) => pc({ worker: null, runner_agents: [{ os: 'windows' }], ...more, roles: [role('ci', { projects, setup })] });
   const h = health(ci(run({})));
   assert.deepEqual([h.word, h.tone, h.say, h.need, h.up, h.act?.role], ['Needs access', 'warn', "Waiting for your schemes' work", undefined, true, 'ci']);
   assert.equal(h.why, "CI for Spam can’t run here: Josh's GitHub login isn't an admin of caraminden/spam (or the repo is gone or renamed). Josh needs to own that repo, or be an admin of it in a GitHub organization.");
   assert.match(health(ci(run({ steps: [step(8, 'Spam'), step(1, 'Delve')] }))).why ?? '', /organization\. 1 more scheme like it: see CI runners\.$/);
   assert.equal(word(ci(run({}), [1])), 'Ready', 'no longer lent to it');
+  assert.equal(word(ci(run({}), [1, 8], { runner_agents: [] })), 'Ready', 'its runner agent is off: no CI runs there at all');
+  // A limited link's fix is the repo owner's install, already in GitHub's line.
+  const limited = "Spam: Josh's GitHub login can't manage runners on caraminden/spam: registering one needs admin on the repo. Their GitHub link is the limited kind, which reaches caraminden/spam only once its owner has installed Citadel's GitHub App on it. (GitHub said \"Not Found\" (404))";
+  assert.equal(health(ci(run({ steps: [{ text: limited, state: 'fail', scheme: 8 }] }))).why, "CI for Spam can’t run here: Josh's GitHub login can't manage runners on caraminden/spam. Their GitHub link is the limited kind, which reaches caraminden/spam only once its owner has installed Citadel's GitHub App on it.");
   assert.equal(word(ci(run({ ok: false }))), 'Set-up failed', 'the computer’s own failure speaks first');
 });

@@ -15,5 +15,5 @@ One thread answers everyone, and on a loaded disk one long read held it 29 s. In
 | `execFileSync`, `spawnSync` | `promisify(execFile)`, with a `timeout` |
 | a loop over every minion, note or vector | batches with a yield (`setImmediate`) between them, or a worker |
 
-`test/sync-calls.test.ts` fails on a new one. `few` in `test/chat-log-reads.json` is for a read of a handful of rows by an
+`test/sync-calls.test.ts` fails on a new one of the first three; no test sees the loops. `few` in `test/chat-log-reads.json` is for a read of a handful of rows by an
 index, saying how many; never for getting the test green.

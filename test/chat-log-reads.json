@@ -12,6 +12,9 @@
  "src/artifact-scan.ts": {
   "ArtifactScanner.linkedSoFar": ["few",1,"one page of REPLY_PAGE rows, then it yields"]
  },
+ "src/backup.ts": {
+  "serveBackup": ["few",1,"the newest LINES rows of the Taskmaster chat"]
+ },
  "src/card-answer.ts": {
   "answerableCard": ["few",2,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
@@ -27,7 +30,7 @@
   "TURN_STOPPED": ["few",3,"a stopped turn: rows near one event, by the kind index; its users are classed themselves"]
  },
  "src/db-warmer.ts": {
-  "ChatWarmer.pass": ["few",5,"keeps the open chats in memory: one chat a step, yielding between"]
+  "ChatWarmer.pass": ["boot",5,"the warmer worker"]
  },
  "src/db-writer.ts": {
   "writeOffThread": ["boot",1,"the write worker"]
@@ -51,7 +54,7 @@
   "healthQueries": ["owed",2,"the deploy watch: the failed turns' errors of a window"]
  },
  "src/db/minions.ts": {
-  "minionQueries": ["few",8,"first or newest row of a kind per minion, by the kind index; the delete is a write"]
+  "minionQueries": ["few",8,"first or newest row of a kind per minion, by the kind index; minionsNaming scans 2,000 ids a step, yielding; the delete is a write"]
  },
  "src/db/read-warm.ts": {
   "readWarmQueries": ["few",1,"rows by id, a few at a time"]
@@ -66,14 +69,20 @@
   "cardOpen": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"],
   "folderCheck": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
+ "src/github.ts": {
+  "GithubWatcher.poll": ["owed",1,"a pull request's minion: its turns since a day before the oldest new remark"]
+ },
  "src/handoff-tidy.ts": {
   "whyKeep": ["few",1,"one minion's first message"]
+ },
+ "src/held-mail.ts": {
+  "HeldMail.strike": ["few",1,"read lazily, newest first, stopping at the first match (twice a day)"]
  },
  "src/history.ts": {
   "replayPlan": ["few",2,"a minion new since the last save; the rest are replayed by readOff (rebuildPlans)"],
   "historyPage": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "planBefore": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
-  "mergedPage": ["boot",2,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
+  "mergedPage": ["boot",5,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "mergedAfter": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"]
  },
  "src/ideas.ts": {
@@ -89,6 +98,9 @@
   "pageCheck": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"],
   "planCheck": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"],
   "sayUnjudged": ["few",1,"one minion's notes by the kind index, kept in memory (src/db-warmer.ts)"]
+ },
+ "src/live-facts.ts": {
+  "handoffSheet": ["few",1,"the newest 80 rows"]
  },
  "src/machine-jobs.ts": {
   "MachineJobs.place": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
@@ -123,18 +135,21 @@
   "stepRoutes": ["few",3,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
  "src/routes/tickets.ts": {
-  "ticketRoutes": ["few",4,"one kind of row of one minion by the kind index (its cards: tens at most); and what an open page missed since its last event"]
+  "ticketRoutes": ["few",4,"one kind of row of one minion by the kind index (its cards: tens at most); the events page (listEvents) is answered by a reader thread"]
+ },
+ "src/routes/time-log.ts": {
+  "eventsFrom": ["few",1,"one page (at most 500 rows) at a time, yielding between; mostly on a reader thread"]
  },
  "src/runner.ts": {
   "Runner.recover": ["boot",2,"picks running turns up at startup"],
   "Runner.reattach": ["boot",1,"picks running turns up at startup"],
   "Runner.restoreCards": ["boot",1,"picks running turns up at startup"],
   "Runner.settleCard": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"],
-  "Runner.carryReply": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"],
+  "Runner.carryReply": ["few",2,"one kind of row of one minion by the kind index (its cards: tens at most)"],
   "Runner.wrapUp": ["few",1,"one minion's notes by the kind index, kept in memory (src/db-warmer.ts)"]
  },
  "src/schedules.ts": {
-  "madeByRun": ["few",1,"one minion's first note, for an inbound minion only"]
+  "madeByRun": ["few",1,"one minion's notes by the kind index, only for a minion Citadel made"]
  },
  "src/ship-handoff.ts": {
   "chatRefusal": ["few",1,"messages to one minion since a given event, by the kind index"],
@@ -153,17 +168,21 @@
   "TaskmasterCards.restore": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },
  "src/time-log.ts": {
+  "catchUp": ["few",1,"one page (at most 500 rows) at a time, yielding between; mostly on a reader thread"],
   "timeLog": ["boot",1,"answered by a reader thread (READER_ROUTES, src/front.ts)"]
  },
  "src/turn-events.ts": {
   "TurnEvents.replaceSentBack": ["few",1,"the rows of one turn, once when a sent-back reply is replaced"]
+ },
+ "src/turn-folder.ts": {
+  "chatDigest": ["few",1,"the newest rows with text, up to its limit"]
  },
  "src/turn-progress.ts": {
   "TurnProgress.progressFor": ["few",1,"what came since its last save"],
   "TurnProgress.backfillStepTimes": ["boot",1,"a one-time fill a minute after startup, yielding between minions"]
  },
  "src/turn-spend.ts": {
-  "TurnSpend.costReason": ["few",2,"one minion's rows since its budget note, once, when a budget card is posted"]
+  "TurnSpend.costReason": ["owed",2,"a costly minion's rows since its budget note, once, as its budget card is posted"]
  },
  "src/work-flow.ts": {
   "chatFacts": ["boot",2,"not called on the server: the work-flow tool"]

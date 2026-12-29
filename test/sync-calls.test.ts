@@ -214,8 +214,8 @@ test("every blocking call the server's thread can reach is classed, and the ones
 //   boot   runs before the server listens or once after it starts, or off the server's thread (src/off-thread-reads.ts, a worker).
 //   few    a known small number of rows, found by an index: one by its id, a kind's newest, a page with a limit.
 //   owed   the rest, on the server's thread. What is left to move: its total only goes down.
-const CHAT_READ = /\b(?:FROM|JOIN)\s+events\b|\.(?:listEvents|eventsOfKinds|planEvents|eventsPage|eventsBetween|findEvents|replyTexts)\(/g;
-const CHAT_OWED_MOST = 20;
+const CHAT_READ = /\b(?:FROM|JOIN)\s+events\b|\.(?:listEvents|eventsOfKinds|planEvents|eventsPage|eventsBetween|findEvents|replyTexts|turnMarks|wordsBy|chatTextEvents|eventsBefore|timeLogEvents|explainEvents)\(/g;
+const CHAT_OWED_MOST = 23;
 const chatFile = join(import.meta.dirname, 'chat-log-reads.json');
 
 /** What is wrong with the chat reads found, against the allow file. */

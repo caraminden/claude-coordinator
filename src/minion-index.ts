@@ -75,6 +75,7 @@ export class MinionIndex {
       // One unreadable transcript is skipped, not retried: the mark must still pass it, or the scheme's index stops there.
       try {
         const text = texts[i];
+        if (!this.store.getTicket(t.id)) continue; // deleted while the worker read it
         if (typeof text === 'string') throw new Error(text);
         const briefText = this.indexTicket(projectId, t, text);
         this.onClosed?.(projectId, briefText);

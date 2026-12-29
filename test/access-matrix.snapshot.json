@@ -4349,7 +4349,7 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
- "GET /api/tickets/:minion1/events?before=1000&limit=5&from=1": {
+ "GET /api/tickets/:minion1/events?before=1000&limit=5&around=1": {
   "anon": "401 Not logged in",
   "person": "200",
   "member": "200",
@@ -5539,7 +5539,7 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
- "GET /api/tickets/:taskmasterA/events?before=1000&limit=5&from=1": {
+ "GET /api/tickets/:taskmasterA/events?before=1000&limit=5&around=1": {
   "anon": "401 Not logged in",
   "person": "200",
   "member": "200",

@@ -14,8 +14,11 @@ from Dec 21 in a quiet one brought 11,170 events (8.6 MB) where a page is about 
 
 The same chat on a copy, processor slowed 4x: 10.6 s of held tab before, no hold over 0.2 s after a click on Everyone.
 
-Not covered yet: a link or a Needs-you row for an old card still loads everything since that card. #3108's next ship loads
-the part around it instead.
+A link, a Needs-you row or a Find hit older than what's loaded brings the part around it, about 200 events, in every
+chat (`around=`, `aroundPage` in `src/history.ts`). The newest messages stay loaded under it, with a "Load newer" row where
+the ones between are left out (`public/history-gap.js`). What settled the part's cards since comes along, so an old card
+that was answered never looks open. Find no longer loads back to its oldest hit: it counts the rest (`3/3+`) and loads a
+part as you step to it.
 
 ## Reverse it when
 

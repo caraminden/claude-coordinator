@@ -656,3 +656,51 @@ test("BUILD_WORKFLOWS: <file>:<paths file> runs the workflow only when the build
   assert.match(res.stderr, /desktop\.yml: ci-win\/run\.ps1 is on tools\/desktop-run\/paths/);
   assert.match(b.ghLog(), /desktop\.yml\/dispatches/);
 });
+
+// #3079: the same renumbering where a build is involved.
+test("numbered things: a feeder's clash with the build is renumbered as it merges in; the build's clash with main in --full and in --build, main's files left alone", () => {
+  const b = buildSetup();
+  const sql = (ref: string) => git(b.main, 'ls-tree', '-r', '--name-only', ref, 'db/').split('\n');
+  b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** files db/NNNN-*.sql\n');
+  b.commit(b.main, 'db/0001-base.sql', 'base\n');
+  git(b.main, 'branch', '-f', 'build/1', 'main');
+  for (const wt of b.wts) git(wt, 'rebase', '-q', 'main');
+  b.commit(b.wts[0], 'db/0002-one.sql', 'one\n');
+  b.commit(b.wts[1], 'db/0002-two.sql', 'two\n');
+  assert.equal(b.run(1, '--into', 'build/1', 'f1.txt').status, 0);
+  const two = b.run(2, '--into', 'build/1', 'f2.txt');
+  assert.equal(two.status, 0, two.stderr);
+  assert.match(two.stderr, /^land: db\/0002-two\.sql → 0003-two\.sql: build\/1 took 0002$/m);
+  assert.deepEqual(sql('build/1'), ['db/0001-base.sql', 'db/0002-one.sql', 'db/0003-two.sql']);
+
+  // Main takes 0002; the build minion merges main in by hand and runs --full.
+  b.commit(b.main, 'db/0002-main.sql', 'main\n');
+  git(b.wts[2], 'merge', '-q', '--no-edit', 'build/1');
+  git(b.wts[2], 'merge', '-q', '--no-edit', 'main');
+  const full = b.run(3, '--into', 'build/1', '--full');
+  assert.equal(full.status, 0, full.stderr);
+  assert.deepEqual(sql('build/1'), ['db/0001-base.sql', 'db/0002-main.sql', 'db/0003-one.sql', 'db/0004-two.sql']);
+
+  // Main takes 0003 before the build ships.
+  b.commit(b.main, 'db/0003-main.sql', 'main again\n');
+  const build = b.run(3, '--build');
+  assert.equal(build.status, 0, build.stderr);
+  assert.match(build.stderr, /^land: db\/0003-one\.sql → 0004-one\.sql: main took 0003$/m);
+  assert.deepEqual(sql('main'), ['db/0001-base.sql', 'db/0002-main.sql', 'db/0003-main.sql', 'db/0004-one.sql', 'db/0005-two.sql']);
+});
+
+test("numbered things: a feeder's file that is already on main is never renamed: its clash with the build is refused", () => {
+  const b = buildSetup();
+  b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** files db/NNNN-*.sql\n');
+  git(b.main, 'branch', '-f', 'build/1', 'main');
+  git(b.wts[0], 'rebase', '-q', 'main');
+  b.commit(b.wts[0], 'db/0001-one.sql', 'one\n');
+  assert.equal(b.run(1, '--into', 'build/1', 'f1.txt').status, 0);
+  const at = b.at('build/1');
+  b.commit(b.main, 'db/0001-main.sql', 'main\n');
+  git(b.wts[1], 'rebase', '-q', 'main');
+  const res = b.run(2, '--into', 'build/1', 'f2.txt');
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /db\/0001-main\.sql takes number 1, which db\/0001-one\.sql already has/);
+  assert.equal(b.at('build/1'), at);
+});

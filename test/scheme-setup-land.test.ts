@@ -259,8 +259,8 @@ test('the pre-push template refuses a push to main from the same clone', () => {
 // The line wraps onto a second line, as Project facts bullets do.
 const facts = ['## Project facts', '', '- **Check commands:** none.', '- **Numbered things:** `files db/migrations/NNNN-*.sql`; `ids docs/ledger.md "^- \\*\\*U(\\d+)\\."`;', '  `version addons/*/*.toc "^## Version: (.+)"`', '- **Glossary:** none.', ''].join('\n');
 const ledger = (open: string, proven: string) => `# Ledger\n\n## Open\n\n${open}\n## Proven\n\n${proven}\n## End\n`;
-function numbered() {
-  const r = setup();
+function numbered(check?: string) {
+  const r = setup(check);
   r.commit(r.main, 'CLAUDE.md', facts);
   r.commit(r.main, 'db/migrations/0001-base.sql', 'create\n');
   r.commit(r.main, 'docs/ledger.md', ledger('- **U1.** one\n', '- **U2.** two\n'));
@@ -277,13 +277,100 @@ function refused(r: ReturnType<typeof setup>, res: ReturnType<typeof r.run>, min
   assert.equal(git(r.wt, 'status', '--porcelain'), '');
 }
 
-test('numbered things: a migration number main already has is refused, naming both files', () => {
+// #3079 (Cara, 2026-12-29: "Have shipping renumber it").
+const shipped = (r: ReturnType<typeof setup>, dir = 'db/migrations') => git(r.main, 'ls-tree', '-r', '--name-only', 'main', `${dir}/`).split('\n');
+const show = (r: ReturnType<typeof setup>, path: string) => git(r.main, 'show', `main:${path}`);
+
+test("numbered things: a migration whose number main took ships as main's highest + 1, in its own commit, renamed before the check, with its mentions", () => {
+  const r = numbered('ls db/migrations >>"$RAN"; test ! -e red');
+  r.commit(r.wt, 'db/migrations/0002-mine.sql', '-- mine (2026-12-02), 2 rows\n');
+  r.commit(r.wt, 'load.ts', "run('0002-mine.sql'); // 0002-mine, not 10002-mine or 0002-mine-too; 0002 stays\n");
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  r.commit(r.main, 'db/migrations/0003-theirs.sql', 'theirs too\n');
+  const ran = join(r.dir, 'ran');
+  const res = r.run({ RAN: ran });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /^land: db\/migrations\/0002-mine\.sql → 0004-mine\.sql: main took 0002$/m);
+  assert.deepEqual(
+    shipped(r),
+    ['0001-base', '0002-theirs', '0003-theirs', '0004-mine'].map((f) => `db/migrations/${f}.sql`),
+  );
+  assert.equal(readFileSync(ran, 'utf8'), '0001-base.sql\n0002-theirs.sql\n0003-theirs.sql\n0004-mine.sql\n', 'the check saw the new name');
+  assert.equal(show(r, 'load.ts'), "run('0004-mine.sql'); // 0004-mine, not 10002-mine or 0002-mine-too; 0002 stays");
+  assert.equal(git(r.main, 'log', '-1', '--format=%s', 'main'), 'db/migrations/0002-mine.sql → 0004-mine.sql: main took 0002');
+  assert.equal(git(r.main, 'log', '-1', '--format=', '--name-status', '-M', 'main'), 'R100\tdb/migrations/0002-mine.sql\tdb/migrations/0004-mine.sql\nM\tload.ts');
+  assert.equal(git(r.wt, 'rev-parse', 'HEAD'), git(r.main, 'rev-parse', 'main'));
+});
+
+test("numbered things: several files one branch adds keep their order past main's highest, with no gap or repeat, even onto each other's old names", () => {
+  const r = numbered();
+  r.commit(r.wt, 'db/migrations/0002-step.sql', 'first\n');
+  r.commit(r.wt, 'db/migrations/0003-step.sql', 'second, after 0002-step.sql\n');
+  r.commit(r.wt, 'db/migrations/0007-step.sql', 'third, after 0003-step\n');
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(
+    shipped(r),
+    ['0001-base', '0002-theirs', '0003-step', '0004-step', '0005-step'].map((f) => `db/migrations/${f}.sql`),
+  );
+  assert.deepEqual(
+    [3, 4, 5].map((i) => show(r, `db/migrations/000${i}-step.sql`)),
+    ['first', 'second, after 0003-step.sql', 'third, after 0004-step'],
+  );
+});
+
+test('numbered things: a red check after the renumbering keeps it on the branch, so a fix for the new number ships', () => {
+  const r = numbered('grep -qx "latest 3" version.txt');
+  r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
+  r.commit(r.wt, 'version.txt', 'latest 2\n');
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  assert.equal(r.run().status, 1);
+  assert.equal(git(r.wt, 'status', '--porcelain'), '');
+  assert.ok(existsSync(join(r.wt, 'db/migrations/0003-mine.sql')));
+  r.commit(r.wt, 'version.txt', 'latest 3\n');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /→/, 'already numbered');
+  assert.equal(shipped(r).at(-1), 'db/migrations/0003-mine.sql');
+});
+
+test("numbered things: the renumbering's title starts with #N when the branch's commits do, so the title check passes it", () => {
   const r = numbered();
   r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
+  git(r.wt, 'commit', '-q', '--amend', '-m', '#1: mine');
   r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
-  const mine = git(r.wt, 'rev-parse', 'HEAD');
-  const main = git(r.main, 'rev-parse', 'main');
-  refused(r, r.run(), mine, main, /db\/migrations\/0002-mine\.sql takes number 2, which db\/migrations\/0002-theirs\.sql already has \(the highest so far is 2\)/);
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(git(r.main, 'log', '-1', '--format=%s', 'main'), /^#1: db/);
+});
+
+test('numbered things: a clash it cannot rewrite safely is refused, naming the number to take, and nothing is renamed', () => {
+  for (const [files, why] of [
+    [{ 'db/migrations/0002-mine.sql': "INSERT INTO source VALUES ('migration:0002');\n" }, /0002-mine\.sql writes out a number that would move \(line 1\)/],
+    [{ 'db/migrations/0002-mine.sql': 'mine;\nPRAGMA user_version = 2;\n' }, /0002-mine\.sql writes out a number that would move \(line 2\)/],
+    [{ 'db/migrations/0002-mine.sql': 'mine\n', 'db/undo/0002-mine.down.sql': 'undo\n' }, /db\/undo\/0002-mine\.down\.sql goes by the same name/],
+    [{ 'db/migrations/0002-mine.sql': 'mine\n', 'db/migrations/0002-other.sql': 'other\n' }, /this branch gives number 2 to more than one file/],
+  ] as [Record<string, string>, RegExp][]) {
+    const r = numbered();
+    for (const [f, text] of Object.entries(files)) r.commit(r.wt, f, text);
+    r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+    const [mine, main] = [git(r.wt, 'rev-parse', 'HEAD'), git(r.main, 'rev-parse', 'main')];
+    const res = r.run();
+    refused(r, res, mine, main, /db\/migrations\/0002-mine\.sql takes number 2, which .*db\/migrations\/0002-theirs\.sql already has \(the highest so far is 2\)/);
+    assert.match(res.stderr, why);
+    assert.match(res.stderr, /not renumbered: .*Take 0003/);
+  }
+});
+
+test('numbered things: a number in a folder name is refused, not half renamed', () => {
+  const r = numbered();
+  r.commit(r.main, 'CLAUDE.md', facts.replace('NNNN-*.sql', 'NNNN-*/up.sql'));
+  git(r.wt, 'rebase', '-q', 'main');
+  r.commit(r.wt, 'db/migrations/0002-mine/up.sql', 'mine\n');
+  r.commit(r.main, 'db/migrations/0002-theirs/up.sql', 'theirs\n');
+  const [mine, main] = [git(r.wt, 'rev-parse', 'HEAD'), git(r.main, 'rev-parse', 'main')];
+  refused(r, r.run(), mine, main, /not renumbered: the number is in a folder name.*Take 0003/);
 });
 
 test('numbered things: two identical version bumps, which git merges silently, are refused and stay refused', () => {

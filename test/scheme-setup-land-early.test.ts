@@ -64,6 +64,19 @@ test('with main unmoved at the front, the commit the early check passed lands as
   assert.equal(git(r.origin, 'rev-parse', 'main'), git(r.main, 'rev-parse', 'main'));
 });
 
+test('a migration the ship renumbers is renumbered for the early check too, and that checked commit lands (#3079)', () => {
+  const check = `${CHECK}; test -e db/0002-mine.sql`;
+  const r = setup(check, on(check));
+  r.commit(r.main, 'CLAUDE.md', '- **Numbered things:** files db/NNNN-*.sql\n');
+  r.commit(r.main, 'db/0001-theirs.sql', 'theirs\n');
+  r.commit(r.wt, 'db/0001-mine.sql', 'mine\n');
+  const res = r.run({ COUNT: join(r.dir, 'count') });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /so it doesn't run again/);
+  assert.equal(count(r.dir), 1);
+  assert.equal(git(r.main, 'log', '-1', '--format=%s', 'main'), 'db/0001-mine.sql → 0002-mine.sql: main took 0001');
+});
+
 test('when main moves after the early check, the check runs again on the new main before it lands', () => {
   // The early run moves main once (an empty commit, as another landing would), so the front sees a new main.
   const check = `${CHECK}; [ -e "$MOVED" ] || { touch "$MOVED"; git -C "$MAIN_DIR" commit -q --allow-empty -m moved; }`;

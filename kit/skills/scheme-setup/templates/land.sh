@@ -55,8 +55,9 @@
 # 1. Rebases the branch onto the local main. A conflict stops here, unless MERGES has a rule for the file (ship-time
 #    merges). Then land.local.sh's land_rebased, if it has one (just before step 3's check): a commit it makes ships
 #    with the branch.
-# 2. Refuses when the branch takes a number main already has (a migration, a version, a ledger id),
-#    as the "Numbered things" line in Project facts names them. No line, or "none": no check.
+# 2. Gives the files the branch adds the next free numbers when main took one of theirs (a migration: renumber below), in
+#    a commit of its own. Refuses when the branch takes a number main already has any other way (a version, a ledger id, a
+#    file it can't rename safely), as the "Numbered things" line in Project facts names them. No line, or "none": no check.
 #    And refuses a branch that removes what a recent landing added without naming it, such as a squash
 #    onto a newer main that keeps the branch's old files (undo_guard below; a message line "Undoes: <sha>"
 #    lets a meant undo through).
@@ -1030,11 +1031,12 @@ check_holder() {
 #   the branch started. In globs, * and ? stop at '/'. Backticks are ignored.
 # Args: the revisions main is, the branch started from and the branch was before the rebase. Prints
 # one line per clash and exits 1; exits 0 when there are none and 2 when the line doesn't parse.
+# With <$BRANCH's ref> <what main is called> after them it renumbers instead (renumber, below): files entries only.
 numbered_clashes() {
   # No single quote anywhere in the Perl, comments included: it would end the bash string.
   perl -e '
     use strict; use warnings;
-    my ($facts, $main, $fork, $pre) = @ARGV;
+    my ($facts, $main, $fork, $pre, $trunk, $called) = @ARGV;
     sub git { # its output, or undef when it fails; its errors are not shown
       my @args = @_;
       my $pid = open(my $fh, "-|") // die "fork: $!\n";
@@ -1071,13 +1073,55 @@ numbered_clashes() {
     $line =~ /\G\s*$/gc or $bad->("an unclosed quote or a stray character");
     my $files = join "", map "$_\n", sort keys %head;
     my %added = map { $_ => 1 } split /\0/, git_or_die("diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", $main, "HEAD");
-    my @clashes;
+    my (@clashes, @moves, @unsafe);
+    my %shipped = map { $_ => 1 } defined $trunk ? split /\0/, git_or_die("ls-tree", "-rz", "--name-only", $trunk) : ();
+    # Every file this branch adds under one files glob, in order, past the highest number there, when one of them clashes.
+    my $plan = sub {
+      my $re = shift;
+      my $n = sub { ($_[0] =~ $re)[0] };
+      my @mine = sort { $n->($a) <=> $n->($b) || $a cmp $b } grep { $added{$_} && !$shipped{$_} && $_ =~ $re } keys %head;
+      my (%mine, %count, %kept);
+      $mine{$_} = 1, $count{$n->($_) + 0}++ for @mine;
+      $kept{$n->($_) + 0} = $n->($_) for grep { !$mine{$_} && $_ =~ $re } keys %head;
+      return unless grep { defined $kept{$_} || $count{$_} > 1 } keys %count;
+      my ($next) = sort { $b <=> $a } keys %kept, map { $n->($_) + 0 } grep { $_ =~ $re } split /\0/, git_or_die("ls-tree", "-rz", "--name-only", $main);
+      $next = ($next // 0) + 1;
+      my $take = sprintf "Take %0*d%s", length $n->($mine[0]), $next, @mine > 1 ? " on" : "";
+      my $no = sub { push @unsafe, "not renumbered: $_[0]. $take" };
+      my @todo;
+      for my $f (@mine) {
+        $f =~ $re;
+        my ($at, $end, $old, $base) = ($-[1], $+[1], $1, rindex($f, "/") + 1);
+        return $no->("the number is in a folder name ($f), or there twice") if $at < $base || defined $+[2];
+        return $no->("this branch gives number " . ($old + 0) . " to more than one file") if $count{$old + 0} > 1;
+        my $num = sprintf "%0*d", length $old, $next + @todo;
+        my ($head, $rest) = (substr($f, $base, $at - $base), substr($f, $end) =~ /^([^.]*)/);
+        my $stem = "$head$old$rest";
+        return $no->("$f has no name besides its number") if $stem =~ /^\d+$/;
+        my ($twin) = grep { !$mine{$_} && m{(?:^|/)\Q$stem\E(?:[./]|$)} } sort keys %head;
+        return $no->("$twin goes by the same name as $f") if defined $twin;
+        push @todo, [$f, substr($f, 0, $at) . $num . substr($f, $end), $stem, "$head$num$rest", defined $kept{$old + 0} ? "$called took $kept{$old + 0}" : "kept in order"];
+      }
+      # A file whose own text says one of the numbers (a row or a version it writes) would go out wrong with every check
+      # green: as its name writes it, unless it ends a date, or any way after "version" or "migration".
+      my ($names, $nums, $padded) = (join("|", map quotemeta $_->[2], @todo), join("|", keys %count), join("|", "0{9}", grep /^0/, map $n->($_), @mine));
+      for my $f (@mine) {
+        my $i = 0;
+        for (split /\n/, git_or_die("show", "HEAD:$f")) {
+          $i++;
+          s/(?<![\w-])(?:$names)(?![\w-])//g;
+          return $no->("$f writes out a number that would move (line $i)") if /(?<![\w.])(?<!\d-)(?:$padded)(?!\w)|(?:version|migration)[^\d\n]{0,20}0*(?:$nums)(?!\.?\d)/i;
+        }
+      }
+      push @moves, grep { $_->[0] ne $_->[1] } @todo;
+    };
     for my $e (grep @$_, @entries) {
       my ($kind, $glob, $rx, @rest) = @$e;
       my $what = join " ", @$e;
       if ($kind eq "files") {
         (defined $glob && !defined $rx && $glob =~ /N{2,}/) or $bad->("\"$what\": files takes one glob with NNNN where the number goes");
         my $re = glob_re($glob, 1); my %by;
+        if (defined $trunk) { $plan->($re); next }
         for (sort keys %head) { push @{$by{$1 + 0}}, $_ if $_ =~ $re }
         for my $f (grep { $added{$_} && $_ =~ $re } sort keys %head) {
           my $n = ($f =~ $re)[0] + 0;
@@ -1087,6 +1131,7 @@ numbered_clashes() {
         next;
       }
       ($kind eq "ids" || $kind eq "version") && defined $rx && !@rest or $bad->("\"$what\": the kinds are files <glob>, ids <glob> \"<regex>\" and version <glob> \"<regex>\"");
+      next if defined $trunk;
       my $re = eval { qr/$rx/m } or $bad->("\"$what\": the regex does not compile: $@");
       my $path_re = glob_re($glob, 0);
       my @matched = grep { $_ =~ $path_re } sort keys %head;
@@ -1107,9 +1152,49 @@ numbered_clashes() {
           if $mine ne $was && $theirs ne $was;
       }
     }
+    if (@unsafe) { print "$_\n" for @unsafe; exit 3 }
+    if (@moves) {
+      # Their names in the files this branch changes, all in one pass (one may take the name another leaves).
+      my %to = map { $_->[2] => $_->[3] } @moves;
+      my $names = join "|", map quotemeta, sort { length $b <=> length $a } keys %to;
+      my %mine = map { $_ => 1 } split /\0/, git_or_die("diff", "-z", "--name-only", "--no-renames", "--diff-filter=AM", $main, "HEAD");
+      for my $f (grep $mine{$_}, split /\0/, git("grep", "-lzIF", map { ("-e", $_) } keys %to) // "") {
+        open my $fh, "+<:raw", $f or die "$f: $!\n";
+        my $text = do { local $/; <$fh> };
+        $text =~ s/(?<![\w-])($names)(?![\w-])/$to{$1}/g or next;
+        seek $fh, 0, 0; truncate $fh, 0; print $fh $text; close $fh or die "$f: $!\n";
+        git_or_die("--literal-pathspecs", "add", "--", $f);
+      }
+      git_or_die("mv", "--", $_->[0], "$_->[0].land-renumber") for @moves;
+      git_or_die("mv", "--", "$_->[0].land-renumber", $_->[1]) for @moves;
+      print "$_->[0] → ", $_->[1] =~ s{.*/}{}r, ": $_->[4]\n" for @moves;
+    }
     print "$_\n" for @clashes;
     exit(@clashes ? 1 : 0);
   ' "$FACTS" "$@"
+}
+
+# renumber <onto>: on the branch just rebased onto <onto> (or with it merged in), before any check: when <onto> has the
+# number of a file this branch adds (a files entry above), every file the branch adds there takes the next free ones, in
+# order, in a commit of its own (#3079; Cara, 2026-12-29: "Have shipping renumber it"). Their names change with them in
+# the files the branch changes; a bare number never does. A file on $BRANCH is never renamed. What it can't do safely it
+# says, with the number to take, and leaves to numbered_clashes to refuse. The commit stays on the branch when a check
+# then fails: the new number may be why. A dev or preview database that ran the file under its old number has to be
+# rebuilt; a live one runs only what is on $BRANCH, whose numbers never change.
+renumber() {
+  local out rc=0 n name=$BRANCH
+  [ "$mode" != into ] || name=$build
+  out=$(numbered_clashes "$1" '' '' "refs/heads/$BRANCH" "$name") || rc=$?
+  [ "$rc" != 2 ] || return 0 # the line doesn't parse: numbered_clashes says so
+  [ -z "$out" ] || sed 's/^/land: /' <<<"$out" >&2
+  if [ "$rc" = 0 ] && [ -n "$out" ]; then
+    n=$(git log -1 --format=%s | sed -nE 's/^(WIP )?#([0-9]+).*/\2/p') # titles wants "#N:" on all of a branch's commits or none
+    git commit -q -m "${n:+#$n: }$(head -n 1 <<<"$out")" -m "Numbered at ship time by tools/land.sh (#3079):" -m "$out" 9>&- 6>&- || rc=$?
+    [ ! -e "$gitdir/land-branch" ] || note_branch "$(git rev-parse HEAD)"
+  fi
+  case $rc in 0 | 3) return 0 ;; esac
+  git reset -q --hard HEAD 9>&- 6>&-
+  say "renumbering this branch's files failed (above), and what it changed was put back"
 }
 
 # The undo guard (#677, after Peek Auras #361's tools/undo-guard.sh): prints, and exits 1 on, the commits among
@@ -2501,6 +2586,7 @@ build() {
 
   at=check
   queue_phase "checking numbered things"
+  renumber "$want"
   fork=$(git merge-base "$want" "$pre")
   clashes=$(numbered_clashes "$want" "$fork" "$pre") || rc=$?
   if [ "$rc" != 0 ]; then
@@ -2988,8 +3074,9 @@ early_check() {
     say "smoke: the rebase onto $BRANCH stopped, so the check doesn't decide here: getting in line, where the rebase says why"
     return 1
   fi
+  note_branch "$(git rev-parse HEAD)"
+  renumber "$want"
   rb=$(git rev-parse HEAD)
-  note_branch "$rb"
   if ! rebased_hook "$want"; then
     early_back
     say "smoke: so the check doesn't decide here: getting in line, where it runs again"
@@ -3242,6 +3329,8 @@ if [ "$mode" = into ] || [ "$mode" = full ]; then
       refuse "the rebase onto $build failed (see git's output above; conflicted files: $clashed), so $build is untouched. On conflicts: run git rebase $build, resolve them keeping the other feeders' changes, re-test, commit, then run this again"
     fi
   fi
+  # A full run is the build with $BRANCH merged in: the build's own files move past $BRANCH's.
+  if [ "$mode" = full ]; then renumber "$LAND_BUILD_BASE"; else renumber "$bbase"; fi
   claims_check "$BRANCH" names # again under the lock (a feeder that merged meanwhile may own a file now), naming others' lines
   rc=0
   clashes=$(numbered_clashes "$bbase" "$(git merge-base "$bbase" "$pre")" "$pre") || rc=$?

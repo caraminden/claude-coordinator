@@ -49,7 +49,7 @@ test("the local file's settings win over the core's defaults", () => {
   assert.equal(git(m.origin, 'rev-parse', 'trunk'), git(m.wt, 'rev-parse', 'HEAD'));
   m.commit(m.main, 'CLAUDE.md', '# R\n\n- **Numbered things:** files db/NNNN-*.sql\n');
   m.commit(m.main, 'db/0001-theirs.sql', 'x\n');
-  m.commit(m.wt, 'db/0001-mine.sql', 'y\n');
+  m.commit(m.wt, 'db/0001-mine.sql', '-- migration 1\n'); // its own number in its text: refused, not renumbered
   const clash = m.run();
   assert.equal(clash.status, 1, clash.stderr);
   assert.match(clash.stderr, /takes a number trunk already has .*Renumber yours past trunk's highest \(bump the version past trunk's\)/);

@@ -501,7 +501,7 @@ a.this-pc-work:hover > span:first-child { text-decoration: underline; }
 :is([data-place=strip], [data-place=line]) > .mprob > .mprob-go { grid-column: 2; grid-row: 3; }
 /* Taller than a plain strip: the minions start below it (Cara picked take B over that cost). */
 .inbox-rows.has-problems { max-height: max(15rem, min(34rem, 62dvh)); padding-top: 0; }
-.panel-pin:has(.has-problems) { max-height: 86dvh; }
+:is(.sidebar[open], .panels > details.citadel-drawer) > .panel-pin:has(.has-problems) { max-height: 86dvh; }
 .inbox-rows > .mprobs { margin: 0 -0.25rem; flex: none; }
 .inbox-rows > .mprobs > .mprob:first-child { border-top: 0; }
 .needs-line { display: none; }

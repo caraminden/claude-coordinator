@@ -21,7 +21,7 @@ import type { MachineProblems } from './machine-problems.ts';
 import { ROLE_NAMES, type Role, type RoleRow } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
-import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun, turnsFailure, untested } from './role-setup.ts';
+import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, reasonOf, type Run, type SetupRole, storedRun, turnsFailure, untested } from './role-setup.ts';
 import { SETUP_ROLES } from '../public/role-setup.js';
 import { boxKey, type BoxSetting, boxStatus } from './test-box.ts';
 import type { WorkerJoin } from './worker-join.ts';
@@ -371,7 +371,7 @@ export class MachineNotices {
       });
     const setups = checked.filter(isSetupRole).flatMap((role) => {
       const run = storedRun(this.d.store, m.id, role);
-      return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, why: run.why, admin: !!run.admin }] : [];
+      return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, why: reasonOf(run, run.why), admin: !!run.admin }] : [];
     });
     const boxHeld = this.boxHold(m, now);
     const heldAt = this.boxHeldAt.get(m.id) ?? null;

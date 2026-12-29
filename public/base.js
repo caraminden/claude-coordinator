@@ -308,9 +308,9 @@ export function cutToKeep(page, v) {
 /** Every GET answer this session, newest per path, as text: what a chat's opening asked for. Histories are kept apart. */
 const answers = new Map();
 const ANSWERS_MAX = 200;
-/** Only these can be part of a chat's opening: a search or a filtered list never is. */
+/** Only these can be part of a chat's opening: a search or a filtered list never is, and your computers' problems reach an open page by its stream, so the answer kept here is an old one (#3106). */
 /** @param {string} path */
-const replayable = (path) => !/\?/.test(path) || /\?tickets=(open|closed)$/.test(path);
+const replayable = (path) => (path !== 'api/machine-problems' && !/\?/.test(path)) || /\?tickets=(open|closed)$/.test(path);
 /** @type {{ answers: Record<string, string> } | null} */
 let replay = null;
 

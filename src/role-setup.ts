@@ -74,6 +74,9 @@ export const turnsFailure = (run: Run | null): string | null => {
   return run.ok ? null : (run.why ?? 'a step failed');
 };
 
+/** What a failed run says of why, in words that stand on their own: "its line says why" points at the step's line, so that line. */
+export const reasonOf = (run: Pick<Run, 'steps'>, why: string | null): string | null => (why && /its line says why\.?$/.test(why) ? (run.steps?.find((s) => s.state === 'fail')?.text ?? why) : why);
+
 type Phase = 'server' | 'agent' | 'worker' | 'test' | 'runner';
 type Active = { run: Run; machineId: number; phase: Phase; heard: number; test?: string };
 

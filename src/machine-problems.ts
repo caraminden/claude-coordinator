@@ -11,7 +11,7 @@ import type { MachineRelay } from './machines.ts';
 import { problemsKey } from './login-notices.ts';
 import { casesOf, dot, type NoticeFacts, plainWhy, signInFix, type Spells, spellsKey } from './machine-notices.ts';
 import { ROLE_NAMES, type Role } from './machine-roles.ts';
-import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, turnsFailure, untested } from './role-setup.ts';
+import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, reasonOf, type Run, turnsFailure, untested } from './role-setup.ts';
 import { adminCommand, capMax, raiseTo, schemeTroubles } from '../public/role-setup.js';
 
 const MIN = 60_000;
@@ -137,7 +137,7 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
   if (!w.here) {
     if (failure && run?.done) out.push(failedSetup(m, 'turns', run, failure, notice));
     // Its Set up runs: whichever entry it was pressed on stays, saying so.
-    else if (running) for (const id of ['setup:turns', 'nosetup']) out.push({ ...base, via: 'agent', id, kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: 'Setting up' });
+    else if (run && run.done === null) for (const id of ['setup:turns', 'nosetup']) out.push({ ...base, via: 'agent', id, kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: 'Setting up' });
     else if (!w.host) out.push({ ...base, via: 'agent', id: 'nosetup', kind: 'nosetup', what: `Your minions can’t run on ${pc} yet`, why: 'One line has to run on that computer first.', act: { kind: 'role', label: 'Show the line', role: 'turns' }, short: 'Needs set-up', fixed: 'It is set up.', clears: 'its set-up' });
     else if (w.host && m.online)
       out.push({
@@ -251,7 +251,7 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
     out.push({ ...base, id: 'selftest', kind: 'running', what: '', why: '', act: null, short: '', fixed: '', clears: null, busy: 'Testing, about a minute' });
   } else if (failure && run) {
     const since = run.failed_before ? spells.turns?.since : run.done;
-    const p = plainWhy(failure, failedStep(run));
+    const p = plainWhy(reasonOf(run, failure), failedStep(run));
     const elsewhere = 'It gets none until a one-minute self-test passes; Citadel retries that each hour while it’s idle.';
     out.push({
       ...base,
@@ -301,7 +301,7 @@ function failedSetup(m: AnyRow, role: Role, run: Run, failure: string | null, no
       short: 'Set-up needs an administrator',
     };
   }
-  const p = plainWhy(failure ?? run.why, failedStep(run));
+  const p = plainWhy(reasonOf(run, failure ?? run.why), failedStep(run));
   const daily = run.by === CHECK_BY;
   const lead = daily ? `Its daily check failed: ${p.why} Citadel retries it hourly.` : run.kind === 'test' ? `Its last test failed: ${p.why}` : `The set-up you pressed failed: ${p.why}`;
   const first = notice.failed.length || !daily ? run.done : null;

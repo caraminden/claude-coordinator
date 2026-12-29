@@ -45,6 +45,7 @@ const machine = {
   status: 'online',
   reason: '',
   roles: [{ ...role, role: 'turns', on: true }],
+  token_showable: true,
   report: { os: 'windows' },
   last_seen_at: Date.now(),
   vms: [],
@@ -88,6 +89,7 @@ const STUB = pageStub(
     if ((m = path.match(/^api\\/tickets\\/(\\d+)$/))) return reply(200, { ticket: taskmaster(Number(m[1]) / 100) });
     if (/^api\\/tickets\\/\\d+\\/events$/.test(path)) return reply(200, url.search.includes('after=') ? [] : { events: [], tasks: [], more: false });
     if (!path.startsWith('api/machines/901/')) return;
+    if (path.endsWith('/token')) return reply(200, { token: 'tok-901', agent_url: 'https://citadel.test/agent' });
     if ((init?.method ?? 'GET') === 'GET') return reply(200, { link: { id: window.rows[0].worker.signin?.id, url: 'https://claude.com/x' } });
     window.posts.push([path.split('/901/')[1], init.body ? JSON.parse(init.body) : null]);
     const yes = await new Promise((r) => (window.answer = r));
@@ -233,7 +235,7 @@ test('what a button needs from its row opens under the entry', { skip }, async (
   await open([line]);
   await wait('the entry', `${at('m:901:nosetup')}`);
   await click('m:901:nosetup');
-  await wait('its part', `${at('m:901:nosetup')}.querySelector('.mprob-more')?.innerText.trim()`);
+  await wait('the line to run there', `/tok-901/.test(${at('m:901:nosetup')}.querySelector('.mprob-more pre')?.innerText)`);
   assert.equal(await page.eval('location.hash'), '#/p/1');
 });
 

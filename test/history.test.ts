@@ -520,6 +520,8 @@ test('a chat opened every few events as it grows keeps points far back too, not 
     const back = historyPage(store, t.id, { limit: 12, before: Math.round(last * at) });
     assert.ok(back.events[0].id - reads[0] <= last * 0.3, `a page at ${at} of ${last} read from ${reads[0]}`);
   }
+  const kept = store.getSetting<{ older: unknown[] }>(`plan:${t.id}:page`)!.older.length;
+  assert.ok(kept < 16, `${kept} kept`);
 });
 
 test("Mine reads the Overlord's chat only as far back as the page starts, and shows what it did (#3081)", () => {

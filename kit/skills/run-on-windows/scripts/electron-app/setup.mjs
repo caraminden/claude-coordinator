@@ -1,8 +1,8 @@
 // The desktop app's Set up this PC (#3038), end to end on real Windows: the packed app's button runs the real setup script, which
 // gets Node, joins, and starts the real agent as its own scheduled task, from a home folder of the rig's own (USERPROFILE) under a
 // throwaway name. A No to Windows and Try again, the restart WSL needs, and the run at the next sign-in.
-// The box is left as it was, so four things are stand-ins, and only those: the admin part (the real one would point this box's own
-// CI runner elsewhere), a No (the script is given a program that isn't there), WSL's list of disks (an empty one), and the restart.
+// The box is left as it was, so these are stand-ins, and only those: the admin part (the real one would point this box's own
+// CI runner elsewhere) and its Yes (it runs without asking: no rig can answer Windows' own prompt), a No (the script is given a program that isn't there), WSL's list of disks (an empty one), and the restart.
 // A dev copy takes no machine's connection, so a stand-in here serves the script, the join and the connection (wco/rig.ts up).
 //   node setup.mjs <config URL from rig.ts up's box line>
 // Prints PASS/FAIL lines (exit 1 on a FAIL); shots land in companion-rig\ in the checkout (fetch_file reads them).
@@ -46,7 +46,7 @@ writeFileSync(uptime, '3600000');
 const admin = `param([string]$CitadelUrl, [string]$Node, [string]$AgentDir, [string]$MachineToken, [string]$PersonSid)
 '{"git":"here","runner":"installed","wsl":"installed","boot":"added","testbox":"","restart":true,"why":{}}' | Set-Content -Encoding UTF8 (Join-Path $AgentDir 'lend-admin.json')
 "elevated: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'))" | Set-Content (Join-Path $AgentDir 'admin-ran.txt')`;
-const script = async (o) => swap(await lendScript({ url, ...o }), 'CurrentVersion\\Lxss', 'CurrentVersion\\Lxss-setup-rig');
+const script = async (o) => swap(swap(await lendScript({ url, ...o }), 'CurrentVersion\\Lxss', 'CurrentVersion\\Lxss-setup-rig'), "FilePath = 'powershell.exe'; Verb = 'RunAs'", "FilePath = 'powershell.exe'");
 let cookie = '';
 let id = 0;
 let connects = 0;
@@ -95,7 +95,7 @@ own.answer = async (request) => {
   cookie = /^cookie: (.*)$/im.exec(request)?.[1] ?? '';
   const text = await script(who === name ? { app: true, machine: name, machineId: id } : { app: true, code: who });
   // The first run's No: Windows starts nothing, which is what the script sees when someone presses No.
-  return { status: 200, body: asked.length === 1 ? swap(text, "FilePath = 'powershell.exe'; Verb = 'RunAs'", "FilePath = 'C:\\setup-rig\\no.exe'; Verb = 'RunAs'") : text };
+  return { status: 200, body: asked.length === 1 ? swap(text, "FilePath = 'powershell.exe'", "FilePath = 'C:\\setup-rig\\no.exe'") : text };
 };
 
 const procs = () => ps(`Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -like '*machine-agent-${name}.log*' | ForEach-Object ProcessId`).split(/\s+/).filter(Boolean).map(Number);

@@ -197,7 +197,8 @@ test('a worker that dies is started again with its queue: every write lands, in 
   assert.deepEqual(onDisk(store.path), { 'race-k': 3, 'race-late': 'after the death' });
   assert.equal(store.getEvent(e.id)?.id, e.id);
   assert.notEqual(w.thread(), died);
-  assert.ok(store.setSetting('race-k', 4) instanceof Promise, 'sent to the new worker, not run here');
+  const sent: unknown = store.setSetting('race-k', 4);
+  assert.ok(sent instanceof Promise, 'sent to the new worker, not run here');
   await until('the steps close, so reader threads answer again', () => !w.queued() && w.shared[1] === 1n && w.shared[3] >= w.shared[4]);
   assert.equal(store.healthEventsSince(['db-writer-restarted'], 0).length, 1);
   assert.equal(store.healthEventsSince(['db-writer-stopped'], 0).length, 0);

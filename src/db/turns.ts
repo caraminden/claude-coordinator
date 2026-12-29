@@ -113,8 +113,9 @@ export const turnQueries = {
   stepRatio(this: Store, projectId: number): number {
     const sum = (where: string, ...args: number[]) =>
       this.db
+        // CROSS JOIN: SQLite reads the newest steps first off their index and stops, not every step of the scheme to sort (#3086).
         .prepare(`SELECT COUNT(*) AS n, SUM(work_ms) AS work, SUM(estimate) AS guess FROM (
-      SELECT s.work_ms, s.estimate FROM step_times s JOIN tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL AND s.work_ms <= ${STEP_RATIO.longestMs} ${where}
+      SELECT s.work_ms, s.estimate FROM step_times s CROSS JOIN tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL AND s.work_ms <= ${STEP_RATIO.longestMs} ${where}
       ORDER BY s.finished_at DESC LIMIT ${STEP_RATIO.recent})`)
         .get(...args) as { n: number; work: number | null; guess: number | null };
     const own = sum('AND t.project_id = ?', projectId);
@@ -214,6 +215,7 @@ export const turnQueries = {
 
   /** What every payer's Fable turns cost since `since` (#1061), from the per-model split, so turns before it was kept count for nothing. */
   fableSpend(this: Store, since: number): number {
-    return (this.db.prepare("SELECT COALESCE(SUM(m.cost_usd), 0) AS c FROM turn_models m JOIN turns u ON u.id = m.turn_id WHERE u.ended_at >= ? AND m.model LIKE '%fable%'").get(since) as { c: number }).c;
+    // CROSS JOIN: start from the turns ended since, not a scan of every turn's model split (#3086).
+    return (this.db.prepare("SELECT COALESCE(SUM(m.cost_usd), 0) AS c FROM turns u CROSS JOIN turn_models m ON m.turn_id = u.id WHERE u.ended_at >= ? AND m.model LIKE '%fable%'").get(since) as { c: number }).c;
   },
 };

@@ -8,6 +8,7 @@ import type { MachinePools } from '../src/machine-pools.ts';
 import { awayTimes, machineFollows, machineLink, type MachineLaunch, placeTurn, syncTurns, workerInfo } from '../src/machine-turn.ts';
 import { Runner } from '../src/runner.ts';
 import { wrapperAlive } from '../src/running-turn.ts';
+import { endFiles } from '../src/turn-files.ts';
 testPins();
 
 // A turn sent to a connected computer whose agent is at its cap (#3112): the agent leaves it for a later sync and says
@@ -74,6 +75,17 @@ test('a computer with room that never takes its turn is still found out', async 
   await sync(id, 1, []);
   age(dir);
   assert.equal(wrapperAlive(dir), false);
+});
+
+test('a turn its computer never took is told apart from one that ran there', async () => {
+  const id = 100 + ++n;
+  const dir = await placed(id);
+  await sync(id, 1, []);
+  assert.equal((await endFiles({ dir })).neverTaken, `box-${id}`);
+  const given = statSync(join(dir, 'machine')).mtimeMs;
+  await until('a later clock tick', () => Date.now() > given + 1);
+  await sync(id, 1, [dir]);
+  assert.equal((await endFiles({ dir })).neverTaken, null, 'it ran, so its end is a real one');
 });
 
 test('a turn nothing here follows is not offered because someone looked at it, and one held is let go', async () => {
@@ -164,7 +176,7 @@ test('a turn launching as the server hands over is not placed; the next server r
       for (const d of offered(await sync(id, 3, []))) seen.add(d);
       return seen.size;
     });
-    await until('the old launch is over', () => !(old as unknown as { launching: { get(id: number): unknown } }).launching.get(t.id));
+    await until('the old launch is over', () => !old['launching'].get(t.id));
     for (const d of offered(await sync(id, 3, []))) seen.add(d);
     assert.equal(seen.size, 1, [...seen].join(' '));
     assert.equal(store.getTicket(t.id)?.status, 'running', "the old server's launch leaves the minion as the next one has it");

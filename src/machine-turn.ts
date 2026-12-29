@@ -272,7 +272,10 @@ export function forgetMachine(machineId: number) {
   contact.delete(machineId);
   sentAt.delete(machineId);
   lines.delete(machineId);
-  for (const dir of placed.get(machineId) ?? []) if (placedOn.get(dir)?.id === machineId) placedOn.delete(dir);
+  for (const dir of placed.get(machineId) ?? []) {
+    slotWaits.delete(dir);
+    if (placedOn.get(dir)?.id === machineId) placedOn.delete(dir);
+  }
   placed.delete(machineId);
 }
 

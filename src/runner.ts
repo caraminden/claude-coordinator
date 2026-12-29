@@ -1637,7 +1637,7 @@ export class Runner {
     this.resumes.armKillResumes();
     // Failed turns waiting for their one retry get it (#2258).
     this.resumes.armFailTimer();
-    // Folders of turns nobody follows any more and whose process is gone.
+    // Folders of turns nobody follows any more.
     sweepTurnDirs(this.turnsDir, new Set([...this.turns.values()].map((t) => t.dir)));
     // The last server's turns are all found: a computer's that isn't among them is let go there (src/machine-turn.ts).
     machineFollows.dir = (dir) => [...this.turns.values()].some((t) => t.dir === dir);

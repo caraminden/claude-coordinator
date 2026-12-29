@@ -99,7 +99,7 @@ async function sweepDropped(root: string): Promise<void> {
   for (const d of found) await removeTree(d).catch(() => {});
 }
 
-/** At boot: delete the turn folders in `root` that nobody follows (`followed`: those somebody does) and whose process is gone. */
+/** At boot: delete the turn folders in `root` that nobody follows (`followed`: those somebody does): a connected computer's at once, which stops it there, any other once its process is gone. */
 export function sweepTurnDirs(root: string, followed: ReadonlySet<string>) {
   try {
     // Container turns' folders sit one deeper, in their person's folder (ClaudeLink.turnsDir). Only what startTurn

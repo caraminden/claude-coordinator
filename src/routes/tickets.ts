@@ -1221,10 +1221,11 @@ export const ticketRoutes: Route[] = [
         return json(res, 200, await store.props.set('artifact', a.id, a.project_id, body.properties, session.name));
       }
       const owner = () => String(store.props.forTarget('minion', id).assigned ?? '');
+      await store.allWritten(); // a handover still queued isn't this one's to announce
       const before = owner();
       const r = await store.props.set('minion', id, ticket.project_id, body.properties, session.name);
       // A handover (#690) is said in the minion's chat and the Taskmaster's: "Josh took over #612".
-      const after = owner();
+      const after = String(r.properties.assigned ?? ''); // as this write left it
       if (after !== before && ticket.kind === 'ticket') {
         const agent = session.agent != null ? store.getTicket(session.agent) : null;
         const by = !agent ? session.name : agent.kind === 'coordinator' ? 'The Taskmaster' : `#${agent.number}`;

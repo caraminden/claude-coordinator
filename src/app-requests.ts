@@ -269,12 +269,15 @@ export async function tellCancel(app: App, r: AppRequest, why: string) {
 
 /** A dismissed minion's open requests end as cancelled, each app told; nobody is woken (no expiry, Cara's F3). */
 export async function cancelRequestsOf(app: App, ticketId: number) {
-  for (const r of app.store.ticketAppRequests(ticketId, true)) {
-    lastProgress.delete(r.id);
-    if (!(await app.store.endAppRequest(r.id, 'cancelled', 'dismissed', null, Date.now()))) continue;
-    syncCard(app, r.id);
-    void tellCancel(app, r, 'cancelled');
-  }
+  // All sent at once: a stop while the disk is slow writes what is queued, and would never see one still to be sent.
+  await Promise.all(
+    app.store.ticketAppRequests(ticketId, true).map(async (r) => {
+      lastProgress.delete(r.id);
+      if (!(await app.store.endAppRequest(r.id, 'cancelled', 'dismissed', null, Date.now()))) return;
+      syncCard(app, r.id);
+      void tellCancel(app, r, 'cancelled');
+    }),
+  );
 }
 
 /** The request is no longer open: the app's or minion's call that tried to end it learns how it ended. */
@@ -463,7 +466,10 @@ export async function requestCallback({ req, res, app, url, params, contraption 
     const now = Date.now();
     if (now - (lastProgress.get(r.id) ?? 0) < 1000) return json(res, 200, { kept: false });
     lastProgress.set(r.id, now); // before the wait, so a second one meanwhile isn't kept too
-    if (!(await store.setAppRequestProgress(r.id, JSON.stringify({ line, done: body.done ?? null, of: body.of ?? null, at: new Date(now).toISOString() })))) throw ended(store.appRequest(r.id)!);
+    if (!(await store.setAppRequestProgress(r.id, JSON.stringify({ line, done: body.done ?? null, of: body.of ?? null, at: new Date(now).toISOString() })))) {
+      lastProgress.delete(r.id);
+      throw ended(store.appRequest(r.id)!);
+    }
     syncCard(app, r.id);
     return json(res, 200, { kept: true });
   }

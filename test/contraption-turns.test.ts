@@ -1105,6 +1105,25 @@ test('deleting a session forgets the name and deletes its transcript', async () 
   assert.equal(await turns.deleteSession(mandate, cara.id, 'aura-gone'), 'missing');
 });
 
+test('a turn sent in a name whose delete is still saving is told busy, never started on the deleted session (#3080)', async () => {
+  await turn(mandate, { session: 'slow-gone' });
+  const drop = store.deleteContraptionSession;
+  let save = () => {};
+  store.deleteContraptionSession = async function (this: Store, ...args) {
+    await new Promise<void>((r) => (save = r));
+    return drop.apply(this, args);
+  };
+  try {
+    const gone = turns.deleteSession(mandate, cara.id, 'slow-gone');
+    assert.equal(errorOf(await turn(mandate, { session: 'slow-gone' })), 'busy');
+    save();
+    assert.equal(await gone, 'deleted');
+  } finally {
+    store.deleteContraptionSession = drop;
+  }
+  assert.ok(!turns.sessions(mandate.id, cara.id).some((s) => s.name === 'slow-gone'));
+});
+
 test("a Codex pick the person can't run falls back to the app's default, or Claude's own, and start says so (#409)", async () => {
   // codexWhy says Codex isn't set up, as it does by default here.
   const start = (evs: Ev[]) => [evs[0].data.provider, evs[0].data.model];

@@ -936,6 +936,7 @@ export const contraptionRoutes: Route[] = [
         if (app.outbox) void checkFileWakes(app.store, app.outbox, app.dataDir, scheme.id); // wake_when_file
         const id = await fileAsk(app, c, scheme, person, kind);
         await app.store.linkContraptionAsk(id, t.id);
+        if (app.store.getTicket(t.id)?.status === 'closed') throw new HttpError(409, `#${minion} in ${scheme.name} was dismissed meanwhile: a person reopens it first`);
         const ask = askMessage(c, scheme, person, member, kind, text!, paths, item);
         // Under the person's own name, so the turn runs as them (runner.turnPerson goes by author); never typed, so never a go to merge.
         app.runner.send(t.id, person.name, ask.text, [], { asker: person.id, hold: true, ask: { kind, contraption: c.title, person: person.name, member, summary, ...(item ? { item } : {}) } });

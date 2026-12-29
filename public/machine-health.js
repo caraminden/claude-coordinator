@@ -161,7 +161,9 @@ function ofRest(m, live, setups, c) {
     return { tone: 'warn', word: 'Disk full', say: 'Build caches are being cleared', why: `Citadel keeps ${Math.round(disk.used_gb)} GB here, over its ${disk.cap_gb}. The oldest build caches go, and those builds start cold.`, act: to ? { kind: 'raise', label: `Raise to ${to} GB`, role: 'ci', to } : null, need: true };
   }
   if (has('ci') && c?.off?.startsWith('has only ')) return { tone: 'warn', word: 'Low on disk', say: 'No new CI job starts here', why: `It ${c.off}. Free some space on that computer.`, need: true };
-  const failed = setups.find((x) => x.run?.done && !x.run.ok && (!x.run.interrupted || x.run.failed_before));
+  const broke = setups.filter((x) => x.run?.done && !x.run.ok && (!x.run.interrupted || x.run.failed_before));
+  // Minion turns' first: its owner's minions wait on it, and its worker being there makes the self-test its fix.
+  const failed = broke.find((x) => x.r.role === 'turns' && m.worker?.here) ?? broke[0];
   // Its worker is there, so only the self-test is left, and a pass gives it turns again (#3087).
   if (failed?.r.role === 'turns' && m.worker?.here)
     return {

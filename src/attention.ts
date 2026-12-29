@@ -65,7 +65,7 @@ export interface Facts {
    * up that failed, `setting` a Set up running now, `manages` whether the viewer may press Set up (its owner),
    * `run` the id of the role's last run.
    */
-  machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean; setting?: boolean; manages?: boolean; run?: string | null }[];
+  machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean; setting?: boolean; manages?: boolean; run?: string | null; why?: string | null }[];
   /** The viewer's own workers that are on and here with a Claude sign-in to make (src/worker-join.ts signInTrouble): the accounts `expired` there, and those it `works` with, none when no turn of theirs starts there. */
   signIns: { machine: number; name: string; schemes: number[]; expired: number[]; works: number[] }[];
   now: number;
@@ -218,6 +218,19 @@ export function attentionItems(f: Facts): Item[] {
         continue;
       }
       const setUp = m.failed ? 'Set up again' : 'Set up';
+      // Its owner's own minions wait on it, so it is theirs to act on. One item over its retests, so none comes back each hour (#3087).
+      if (m.role === 'turns' && m.failed && m.manages) {
+        items.push({
+          id: `machine:${m.machine}:turns:${s}`,
+          scheme: s,
+          group: 'you',
+          what: `${m.name} gets no minion turns: its last set-up or self-test failed`,
+          waitsOn: { on: 'person', who: null, since: f.now, chip: 'Needs a look', why: `${m.why ? `${m.why.replace(/\.$/, '')}. ` : ''}Your turns run elsewhere until it passes`, next: `Press ${setUp}: with its worker connected, that only runs the self-test`, page },
+          pages: ['machines'],
+          action: { label: setUp, post: `api/machines/${m.machine}/roles/turns/setup`, body: { kind: 'setup' } },
+        });
+        continue;
+      }
       items.push({
         id,
         scheme: s,

@@ -8,6 +8,7 @@ import { pausedRoles, pausedUntil } from '../machine-pause.ts';
 import { ROLE_NAMES } from '../machine-roles.ts';
 import { orLast } from '../last-known.ts';
 import { CITADEL_TARGET } from '../releases.ts';
+import { type Run, turnsFailure } from '../role-setup.ts';
 import { signInTrouble } from '../worker-join.ts';
 
 /** How a Pause all reads in the strip: its end too, when it has one (#3035). */
@@ -75,13 +76,14 @@ async function facts({ app, session, req }: Pick<Ctx, 'app' | 'session' | 'req'>
     else if (pausedRoles(store, m.id)?.includes('ci')) pauses.push({ machine: m.id, name: m.name, by: null, words: withAll(pausedUntil(store, m.id)), kind: 'all', schemes: lent, manages });
     const { blocks } = app.machines.demand(m);
     for (const r of roles) {
-      const run = r.setup?.run as { id?: string; ok?: boolean | null; done?: number | null; kind?: string } | undefined;
-      const failed = r.on && run?.ok === false;
+      const run = r.setup?.run as Run | undefined;
+      const why = r.role === 'turns' ? turnsFailure(run ?? null) : null;
+      const failed = r.on && (r.role === 'turns' ? why !== null : run?.ok === false);
       // A Set up running now replaced the failed run: the item stays, moving, until it ends.
-      const setting = r.on && run?.kind === 'setup' && !run.done;
+      const setting = r.on && !!run && (run.kind === 'setup' || r.role === 'turns') && !run.done;
       // Set up runs installers on that PC, so only its owner may press it (src/role-setup.ts start), admins included.
       const setsUp = m.owner_id !== null && m.owner_id === session.uid;
-      if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed, setting, manages: setsUp, run: run?.id || null });
+      if (failed || blocks.includes(r.role)) machines.push({ machine: m.id, name: m.name, role: r.role, roleName: ROLE_NAMES[r.role], schemes: r.projects, blocks: blocks.includes(r.role), failed, setting, manages: setsUp, run: run?.id || null, why });
     }
     // The viewer's own worker with a sign-in to make (signInTrouble): what public/machine-worker-row.js workerState checks first stays its own.
     const w = m.owner_id !== null && m.owner_id === session.uid ? app.machines.workers?.view(m) : null;

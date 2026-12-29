@@ -120,6 +120,9 @@ test('a failed Minion turns Set up on a computer whose worker is there says why 
   assert.deepEqual([h.word, h.say, h.act?.kind, h.need], ['Set-up failed', 'No minion of yours starts here', 'test', true]);
   assert.match(h.why ?? '', /failed: Access is denied\. Your minions run here again once its self-test passes/);
   assert.match(health(at({ kind: 'test', interrupted: true, why: 'Citadel restarted', failed_before: 'Access is denied.' }), null).why ?? '', /Access is denied/, 'a test a restart cut short leaves it failed');
+  const both = at({});
+  both.roles?.unshift(role('screen', { setup: { run: { role: 'screen', kind: 'setup', done: 5, ok: false, why: null, steps: [] } } }) as object as NonNullable<MachineRow['roles']>[number]);
+  assert.equal(health(both, null).act?.kind, 'test', 'before another role that failed too');
   assert.equal(word(at({ kind: 'test', done: null, ok: null })), 'Testing');
   assert.equal(word(at({ kind: 'test', ok: true })), 'Ready');
 });

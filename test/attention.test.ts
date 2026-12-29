@@ -124,6 +124,18 @@ test("GPU set up failed with no GPU job queued is quiet and leaves the dot all c
   assert.deepEqual(stuck.verdicts[TOC], { tone: 'stuck', word: '1 stuck' });
 });
 
+test("a PC whose Minion turns failed is its owner's to act on at the top, one item over its retests; another person's stays quiet (#3087)", () => {
+  const turns = { machine: 7, name: 'desk', role: 'turns' as const, roleName: 'Minion turns', schemes: [TOC], blocks: false, failed: true, manages: true, run: 'r1', why: 'Access is denied.' };
+  const { items, verdicts } = attention({ ...empty(), machines: [turns] });
+  assert.equal(items[0].group, 'you');
+  assert.match(items[0].what, /desk gets no minion turns/);
+  assert.match(items[0].waitsOn.why, /^Access is denied\. Your turns run elsewhere/);
+  assert.deepEqual(items[0].action, { label: 'Set up again', post: 'api/machines/7/roles/turns/setup', body: { kind: 'setup' } });
+  assert.notEqual(verdicts[TOC].tone, 'clear');
+  assert.equal(attention({ ...empty(), machines: [{ ...turns, run: 'r2' }] }).items[0].id, items[0].id);
+  assert.equal(attention({ ...empty(), machines: [{ ...turns, manages: false }] }).items[0].group, 'quiet');
+});
+
 test("a blocking role its viewer manages carries Set up again (Set up before any run), posting the role card's own setup; one they don't links to the card", () => {
   const gpu = { machine: 4, name: 'dragonbox', role: 'gpu' as const, roleName: 'GPU jobs', schemes: [TOC], blocks: true, failed: true, manages: true };
   const item = (m: Facts['machines'][number]) => attention({ ...empty(), machines: [m] }).items[0];
@@ -294,10 +306,13 @@ test("GET /api/attention: Set up again only on the viewer's own machine, since o
       const m = store.createMachine(name, '', 'Cara', owner);
       store.setMachineRole(m.id, 'gpu', { on: true, projects: [p.id], setup: { run } });
     }
+    const desk = store.createMachine('desk', '', 'Cara', cara.id);
+    store.setMachineRole(desk.id, 'turns', { on: true, projects: [p.id], setup: { run: { ...run, role: 'turns', kind: 'test', interrupted: true, failed_before: 'Access is denied' } } });
     const items: { id: string; what: string; action?: { label: string; post?: string; href?: string } }[] = ok(await srv.call(`/api/attention?scheme=${p.id}`)).items;
     const of = (name: string) => items.find((i) => i.what.includes(name))!;
     assert.equal(of('caras-box').action?.label, 'Set up again');
     assert.match(of('caras-box').id, /:r1$/);
+    assert.match(of('desk').what, /gets no minion turns/);
     assert.deepEqual(of('danas-box').action, { label: 'Machines', href: `#/p/${p.id}/machines/danas-box` });
     await srv.settled();
   } finally {

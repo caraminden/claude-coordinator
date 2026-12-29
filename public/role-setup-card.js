@@ -138,7 +138,10 @@ export function setupPart(m, r, redraw, { admin = true } = {}) {
   const run = runOf(m, r.role) ?? lastRun(r);
   const can = presses(m);
   const going = !!run && !run.done;
-  const turnsHere = r.role === 'turns' && !!m.worker?.host;
+  const turns = r.role === 'turns';
+  const turnsHere = turns && !!m.worker?.here;
+  // Installed and only away: nothing to set up, unless its last Set up failed.
+  const installed = turnsHere || (turns && !!m.worker?.host && (!run || !!run.ok));
   // Minion turns' own self-test (T5's) is on the card already once its worker is there: Set up is for a PC without one.
   // CI's runner agent is a program of its own: its Set up installs it with the PC's agent off or absent.
   const offline = r.role !== 'turns' && r.role !== 'ci' && !m.online;
@@ -154,7 +157,7 @@ export function setupPart(m, r, redraw, { admin = true } = {}) {
   return h(
     'section',
     { class: 'worker-part role-setup', 'data-role': r.role },
-    h('div', { class: 'worker-part-head' }, h('h4', {}, 'Set up and test'), chip(run), can && !turnsHere ? button('setup', !run?.ok) : null, can && (r.role === 'turns' ? turnsHere && run && !run.ok : run?.ok) ? button('test', r.role === 'turns') : null),
+    h('div', { class: 'worker-part-head' }, h('h4', {}, 'Set up and test'), chip(run), can && !installed ? button('setup', !run?.ok) : null, can && (r.role === 'turns' ? turnsHere && run && !run.ok : run?.ok) ? button('test', r.role === 'turns') : null),
     !run && can ? h('p', { class: 'muted small' }, ABOUT[r.role]) : null,
     !can && !run ? h('p', { class: 'muted small' }, 'Its owner sets it up.') : null,
     // With an administrator command, that block says what to do: the run's own why would only repeat it.

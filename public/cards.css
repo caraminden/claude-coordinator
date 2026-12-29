@@ -155,7 +155,8 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .acard .aexact > summary::before { content: '▸'; margin-right: 0.35rem; }
 .acard .aexact[open] > summary::before { content: '▾'; }
 @media (max-width: 700px) { .acard .aexact > summary { min-height: var(--citadel-control-h); } }
-.acard .acmd { margin: 0; padding: 0.45rem 0.6rem; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
+/* A long text scrolls in its box: the shade at the bottom says there is more, and goes at its end. */
+.acard .acmd { margin: 0; padding: 0.45rem 0.6rem; background: linear-gradient(var(--code-bg), var(--code-bg)) 0 calc(100% + 3px) / 100% 1.4rem no-repeat local, linear-gradient(transparent, color-mix(in srgb, var(--ink) 28%, transparent)) bottom / 100% 1.1rem no-repeat scroll, var(--code-bg); border: 1px solid var(--line); border-radius: 6px; font-size: 0.85em; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
 .acard .acmd.extra { font-size: 0.78em; color: var(--muted); }
 .acard .anote { font-size: 0.85em; color: var(--muted); }
 .acard.answered { border-color: var(--line); }

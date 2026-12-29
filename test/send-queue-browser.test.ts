@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, before, test } from 'node:test';
+import { eventsPath } from '../src/events-db.ts';
 import { sendIdOf, sendOnce } from '../src/send-ids.ts';
 import { bootServer, until, type Booted } from './helpers.ts';
 import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
@@ -64,7 +66,7 @@ async function minion(title: string) {
   return t;
 }
 
-const texts = async (id: number) => (await srv.call(`/api/tickets/${id}/events?after=0`)).data.filter((e: { kind: string }) => e.kind === 'user_message').map((e: { data: string }) => JSON.parse(e.data).text);
+const texts = async (id: number, from: Pick<typeof srv, 'call'> = srv) => (await from.call(`/api/tickets/${id}/events?after=0`)).data.filter((e: { kind: string }) => e.kind === 'user_message').map((e: { data: string }) => JSON.parse(e.data).text);
 
 test("a retry of a message the server already took doesn't send it twice", async () => {
   const t = await minion('Dedupe');
@@ -91,6 +93,17 @@ test('a retry after a restart, which forgets the first send, finds it in the cha
   assert.equal((await send('never came', 'fresh', true)).status, 202);
   const all = (await own.call(`/api/tickets/${id}/events?after=0`)).data.filter((e: { kind: string }) => e.kind === 'user_message').map((e: { data: string }) => JSON.parse(e.data).text);
   assert.deepEqual(all, ['hi', 'kept', 'never came']);
+  // Words typed on a card the server acts on itself go the same way.
+  const db = new DatabaseSync(eventsPath(join(own.data, 'coordinator.db'))!, { timeout: 30_000 });
+  const card = { id: 'qstart', startCost: true, questions: [{ question: 'Start it?', options: [{ label: 'Start' }, { label: 'Not now' }] }] };
+  db.prepare("INSERT INTO events (id, ticket_id, kind, data, created_at) VALUES ((SELECT COALESCE(MAX(id), 0) + 1 FROM events), ?, 'question', ?, ?)").run(id, JSON.stringify(card), Date.now());
+  db.close();
+  for (let i = 0; i < 2; i++) {
+    if (i) own = await bootServer({ root });
+    assert.equal((await own.call(`/api/tickets/${id}/answer`, { questionId: 'qstart', answers: [{ selected: [], other: 'Why?' }], sendId: 'card-words' })).status, 202);
+    if (!i) await own.stop({ keepTurns: true });
+  }
+  assert.equal((await texts(id, own)).filter((x: string) => x.includes('Why?')).length, 1);
 });
 
 test('a catch-up read takes a piece at a time', async () => {
@@ -295,4 +308,20 @@ test('a send that hangs shows as not sent with a retry, lets the next one go, an
   await page.eval(`document.querySelector('.msg.not-sent [aria-label="Send it again"]')?.click()`);
   await waitFor(page, 'nothing left unsent', `!document.querySelector('.msg.not-sent, .msg.pending')`);
   assert.deepEqual((await texts(t.id)).sort(), ['behind', 'hi', 'stuck']);
+});
+
+test('a send whose reply hangs after the server took it says nothing went wrong', { skip }, async () => {
+  const t = await minion('Took it');
+  const page = await open(1280, t);
+  await page.eval(`(() => {
+    const up = new AbortController(), limit = AbortSignal.timeout;
+    window.timeUp = () => up.abort();
+    AbortSignal.timeout = (ms) => (ms >= 20_000 && ms < 21_000 ? up.signal : limit.call(AbortSignal, ms));
+  })()`);
+  await type(page, 'landed');
+  await waitFor(page, 'it on its way', 'held.length === 1');
+  await srv.call(`/api/tickets/${t.id}/messages`, { text: 'landed', sendId: await page.eval('held[0].body.sendId') });
+  await waitFor(page, "the server's copy", `!!${bubble('landed')} && !document.querySelector('.msg.pending')`);
+  await page.eval('timeUp()');
+  assert.equal(await page.eval(`new Promise((r) => setTimeout(() => r(document.querySelectorAll('.cui-toast, .msg.not-sent').length), 300))`), 0); // timing-ok: a toast would be up by then
 });

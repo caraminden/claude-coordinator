@@ -1094,7 +1094,7 @@ export async function route() {
   for (const a of document.querySelectorAll('#coordinator-row .thread-row, #threads .thread-row')) a.classList.toggle('active', a.getAttribute('href') === hash);
   document.body.classList.add('navigating');
   document.getElementById('app')?.classList.add('nav-dim');
-  const opened = slowOpen(() => (prefetching.clear(), route())); // a retry waits on nothing that hung
+  const opened = slowOpen(route, () => ++routeSeq);
   try {
     // Leaving the file viewer for the chat under it just closes it; anywhere else goes on from there.
     if (!hash.startsWith('#/f/') && closeViewer() === hash) {

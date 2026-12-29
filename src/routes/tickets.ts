@@ -1038,11 +1038,10 @@ export const ticketRoutes: Route[] = [
       const hasFiles = (Array.isArray(body.images) && body.images.length > 0) || (Array.isArray(body.files) && body.files.length > 0);
       const noPick = data.job ? !MachineJobs.choiceOf(picked0) : data.kitSync ? ![KIT_SHIP, KIT_TRY_AGAIN, KIT_NOT_NOW].includes(picked0) : data.startCost ? picked0 !== START && picked0 !== SPLIT : false;
       if (noPick && (answers[0]?.other || hasFiles)) {
-        const about = String(questions[0]?.question ?? 'its')
-          .split('\n')[0]
-          .slice(0, 120);
+        const about = /^.{0,120}/.exec(String(questions[0]?.question ?? 'its'))?.[0]; // its first line
         const text = `${session.name} wrote about your card "${about}" (it is still open; this is not a pick):${answers[0]?.other ? `\n\n${answers[0].other}` : ''}`;
-        await sendOnce(id, sendIdOf(body.sendId), async () => void deliverAnswer(app, id, session.name, text, {}, await saveImages(app, ticket, body.images), await messageFiles(app, ticket, body.files)));
+        const sendId = sendIdOf(body.sendId);
+        await sendOnce(id, sendId, async () => (sendId && store.tookSend(id, sendId, 1000) ? undefined : deliverAnswer(app, id, session.name, text, { sendId }, await saveImages(app, ticket, body.images), await messageFiles(app, ticket, body.files))));
         return json(res, 202, ticketView(app, id));
       }
       const addedNote = answers[0]?.other ? ` They added: ${answers[0].other}` : '';

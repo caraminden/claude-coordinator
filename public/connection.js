@@ -1,5 +1,5 @@
 // What a page says while Citadel can't be reached: the live stream is down (Reconnecting…), or a page is slow to open (#3084).
-import { h, newsArrived } from './base.js';
+import { dropReads, h } from './base.js';
 import { catchingUp } from './resync.js';
 
 // While the live stream is down (a restart, mostly) the page stays as it is, clicks wait for the next server,
@@ -29,15 +29,17 @@ let quietUntil = 0;
 
 /**
  * A page not open after a few seconds says so, with a retry and a way back (#3084). Over the page you were on, or in the
- * page's place when there is none (which lifts the splash). @param {() => void} retry @returns {() => void} call once it is open, or given up
+ * page's place when there is none (which lifts the splash). @param {() => void} retry
+ * @param {() => void} [drop] forget the try that hangs, so its failure draws nothing @returns {() => void} call once it is open, or given up
  */
-export function slowOpen(retry) {
+export function slowOpen(retry, drop) {
   endSlowOpen(); // one at a time: a newer page's stands for the one it overtook
   /** @type {HTMLElement | null} */ let note = null;
   const again = () => {
     note?.remove();
-    newsArrived(); // or the retry would share the read that hangs
-    retry();
+    drop?.();
+    dropReads();
+    setTimeout(retry); // once what waited on them has heard
   };
   const timer = setTimeout(() => {
     const app = /** @type {HTMLElement} */ (document.getElementById('app'));

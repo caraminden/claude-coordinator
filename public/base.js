@@ -188,6 +188,14 @@ const GET_MS = 60_000;
 const WRITE_MS = 120_000;
 /** A wait, from half to one and a half of it, so tabs that failed together don't come back together. @param {number} ms */
 export const jittered = (ms) => ms * (0.5 + Math.random());
+let reads = new AbortController();
+/** Give up every read still out, so a retry's own go to the server: neither %APP_NAME% nor the browser joins them to one that hangs (#3084). */
+export function dropReads() {
+  const old = reads;
+  reads = new AbortController();
+  inflight.clear();
+  old.abort();
+}
 // Each request is timed for the slow-load recorder (public/slow-moments.js, #1752), its answer read whole first.
 /** @typedef {{ method?: string, body?: unknown, ms?: number }} ApiOpts */
 /** @param {string} path @param {ApiOpts} opts */
@@ -196,7 +204,8 @@ const send = async (path, { ms, ...opts }) => {
     timed = (/** @type {Response | null} */ res) => /** @type {{ citadelSlow?: { request(method: string | undefined, path: string, start: number, res: Response | null): void } }} */ (globalThis).citadelSlow?.request(opts.method, path, start, res);
   const read = !opts.method || opts.method === 'GET';
   const sending = opts.body ? JSON.stringify(opts.body) : undefined;
-  const signal = AbortSignal.timeout(read ? GET_MS : (ms ?? WRITE_MS) + Math.round((sending?.length ?? 0) / 20));
+  const limit = AbortSignal.timeout(read ? GET_MS : (ms ?? WRITE_MS) + Math.round((sending?.length ?? 0) / 20));
+  const signal = read ? AbortSignal.any([limit, reads.signal]) : limit;
   try {
     for (;;) {
       const res = await fetch(path, {

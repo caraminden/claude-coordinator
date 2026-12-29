@@ -106,6 +106,7 @@ test("a Taskmaster brief over $50 waits for a person's start card; under it, or 
     const ask = () => s.call(`/api/tickets/${id}/answer`, { questionId: held.d.id, answers: [{ selected: [], other: 'Why so much?' }], sendId: 'words-1' });
     const typed = await ask();
     assert.equal((await ask()).status, 202); // sent again after no answer (#3084)
+    assert.match(JSON.stringify(await events(id)), /words-1/, 'the id is kept in the chat, for a retry after a restart');
     assert.equal((await events(id)).filter((e) => e.kind === 'user_message' && /Why so much\?/.test(JSON.parse(e.data).text)).length, 1, 'the words are in the chat once');
     assert.equal(typed.status, 202, JSON.stringify(typed.data));
     assert.ok(

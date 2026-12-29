@@ -831,7 +831,7 @@ export function questionCard(ticketId, card, opts = {}) {
     let unanswer = () => {}; // #1409: the lists drop it at the click
     // A card the server acts on itself, sent words and no pick: the server delivers them as a message and the card stays open.
     const wordsOnly = !!(card.job || card.kitSync || card.startCost) && picks.every((p) => !p.selected.size);
-    const said = JSON.stringify([answers, images.length, files]);
+    const said = JSON.stringify([answers, images, files]);
     if (words.said !== said) words = { said, sendId: crypto.randomUUID() };
     const { sendId } = words;
     optimistic({

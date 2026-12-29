@@ -26,11 +26,15 @@ const STUB = pageStub(`
   window.push = { subscribed: true, muted: [1, 3], everything: [2], onlyPinned: true };
   window.failing = null;
   window.failed = 0;
+  window.hang = location.search === '?slow' ? /properties$/ : null; // paths never answered (a RegExp)
   window.asks = []; // each history read's query
   window.stuck = false; // a history read is never answered
   window.gate = null; // a promise the scheme's answer waits for, once it is made up
   window.live = (msg) => streams.at(-1).onmessage({ data: JSON.stringify(msg) });
+  // As a real fetch does, one never answered ends when its caller gives up.
+  const hung = (init) => new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal.reason)));
   async function route(path, url, init) {
+    if (hang?.test(path)) return hung(init);
     if (failing?.test(path)) return failed++, reply(500, { error: 'down' });
     // This device's push row, as src/routes/push.ts keeps it: a new one starts with nothing set.
     if (path === 'api/push/subscription') {
@@ -54,7 +58,7 @@ const STUB = pageStub(`
     if (one?.[2]) {
       asks.push(url.search);
       const mine = log.filter((e) => e.ticket_id === Number(one[1]) && e.id > Number(url.searchParams.get('after') ?? 0)).slice(0, Number(url.searchParams.get('limit') ?? 1e9));
-      if (stuck) await new Promise(() => {});
+      if (stuck) return hung(init);
       return reply(200, url.search.includes('after=') ? mine : { events: mine, tasks: [], more: false });
     }
     if (one) return reply(200, { ticket: rows.find((t) => t.id === Number(one[1])) });
@@ -308,4 +312,12 @@ test('a chat slow to open says so; Try again opens it, and Go back leaves it', {
   await page.eval(`stuck = false`);
   await press('Go back');
   await waitFor(page, 'the chat it left', `location.hash === '#/p/1/t/2' && ${texts} === 'other' && !${note}`);
+});
+
+test('Try again asks afresh for whatever hung, a read the page shares included, and the try it gave up on draws no error', { skip }, async () => {
+  const page = await browser.page(`${base}?slow#/p/1`, { width: 1280, height: 800 });
+  await waitFor(page, 'the notice', `!!document.querySelector('.slow-open')`);
+  await page.eval(`window.drew = 0, new MutationObserver(() => document.querySelector('.route-error') && drew++).observe(document.body, { childList: true, subtree: true }), hang = null, document.querySelector('.slow-open button').click()`);
+  await waitFor(page, 'the page', `!document.querySelector('.slow-open') && !document.body.classList.contains('navigating')`);
+  assert.equal(await page.eval('drew'), 0);
 });

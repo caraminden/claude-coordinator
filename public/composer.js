@@ -601,7 +601,14 @@ export function composer(chatId, ticket) {
                 return ticket;
               } catch (err) {
                 // Hung (#3084): not sent, with its Retry. The server takes a sendId once, so sending again is safe even if this one went.
-                if (/** @type {{ timedOut?: boolean }} */ (err)?.timedOut) throw new Error("no answer from %APP_NAME%. Sending it again won't post it twice");
+                const { timedOut } = /** @type {{ timedOut?: boolean }} */ (err);
+                if (timedOut && entry.state === 'sending' && !outbox(chatId).includes(entry)) {
+                  // Its reply hung but the server's copy is in the chat (thread.js swapped it in): it went.
+                  entry.state = 'sent';
+                  setSending(sending - 1);
+                  return null;
+                }
+                if (timedOut) throw new Error("no answer from %APP_NAME%. Sending it again won't post it twice");
                 if (!noConnection(err) || entry.state !== 'sending') throw err;
               }
               notSent(chatId, entry, true);

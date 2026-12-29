@@ -122,7 +122,7 @@ function outsideBill() {
   });
   return h(
     'div',
-    { class: 'spend-split outside-bill' },
+    { class: 'spend-split outside-bill', 'data-part': 'outside-spend-cap' },
     h('h4', {}, 'Outside APIs this month, by scheme'),
     outside.length
       ? h(

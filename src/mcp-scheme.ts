@@ -209,7 +209,7 @@ export const GET_PROJECT_SETTINGS = {
 export const SET_PROJECT_SETTINGS = {
   name: 'set_project_settings',
   description:
-    "Replace the machine needs, approval rules, plugin folders, optional plugin folders, quiet CI workflows, watched CI workflows, default effort, fast mode, kit sync hold (hold_kit_sync), screenshot widths, themes, requirement and note, onboarding step, and/or the name and repo URL of this scheme; leave out what should stay, and send the whole new list, not just the change (an empty list clears it, except screenshot widths and themes, which keep at least one). They apply from each minion's next turn. Only change them when people ask, or (onboarding) as setup moves along.",
+    "Replace the machine needs, approval rules, plugin folders, optional plugin folders, quiet CI workflows, watched CI workflows, default effort, fast mode, kit sync hold (hold_kit_sync), screenshot widths, themes, requirement and note, onboarding step, and/or the name and repo URL of this scheme; leave out what should stay, and send the whole new list, not just the change (an empty list clears it, except screenshot widths and themes, which keep at least one). They apply from each minion's next turn. Only change them when people ask, or (onboarding) as setup moves along; for an idea of your own, propose_setting puts it on a card.",
   inputSchema: {
     type: 'object',
     properties: {

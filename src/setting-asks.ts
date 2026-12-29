@@ -73,7 +73,8 @@ export function checkSettingAsk(store: Store, ticket: TicketFields, texts: strin
     409,
     `Not posted: this card sends a person to find a Citadel setting ("${hit.slice(0, 200)}") with no button that changes it and no link to it. ` +
       'If it is what a computer lends or which jobs it does for this scheme (tools, screen, CI, turns, GPU, builds), post propose_machine_lend instead: its Approve makes the change. ' +
-      "Otherwise put the spot's markdown link in the text: run `citadel-where <words>` (`citadel-where GPU jobs on <computer>` for a computer's job; list_machines prints each computer's link). " +
+      'For any other Citadel setting, post propose_setting instead: list_settings has its key, and the card saves it or links to its exact spot. ' +
+      "Where neither fits, put the spot's markdown link in the text: run `citadel-where <words>` (`citadel-where GPU jobs on <computer>` for a computer's job; list_machines prints each computer's link). " +
       'If it asks for no such change, send the same card again and it posts.',
   );
 }

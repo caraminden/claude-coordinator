@@ -1424,7 +1424,7 @@ function githubOwnerField() {
   });
   return h(
     'div',
-    { class: 'github-owner settings-anchor', id: 'github-owner-section' },
+    { class: 'github-owner settings-anchor', id: 'github-owner-section', 'data-part': 'github-owner' },
     h('h3', { class: 'settings-label' }, 'GitHub owner for new schemes'),
     settingsHelp('A scheme started with a new repo gets a private GitHub repo under this account or organisation.', "Blank uses the owner of Citadel's own repo."),
     h('div', { class: 'row' }, input, save, status),

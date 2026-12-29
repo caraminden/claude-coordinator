@@ -69,6 +69,10 @@ Code: `machine`, `mcp__<name>-ws`
 A person letting a scheme use their Machine: for its turns, its CI jobs or its tools. The owner sets the limits and can take it back.
 Code: `propose_machine_lend`, `src/machine-lend.ts`
 
+**Settings card**:
+A minion or Taskmaster asking for a change to one setting: what it is now, what is asked for and why, with a button that saves it. A login, a key or who can get in is only linked.
+Code: `propose_setting`, `list_settings`, `src/settings-registry.ts`
+
 **Need**:
 One thing a minion's turns can't do their work without where they run: a command on PATH, a path, or `windows` (its scheme's lent Windows tools). Its turns go only where every need is met; the scheme has needs of its own too ("Machine needs" in its settings).
 Code: `need`, `needs` (create_ticket, update_ticket, the minion's `need` tool), `src/machine-needs.ts`

@@ -88,7 +88,7 @@ function field(key: Field, label: string, part: string, s: Partial<ButtonSetting
     part,
     field: key,
     read: ({ project }) => {
-      const v = (project as unknown as Record<string, unknown>)[key] ?? fallback ?? '';
+      const v = new Map<string, unknown>(Object.entries(project)).get(key) ?? fallback ?? '';
       if (bool) return !!v;
       if (!sep) return v as Value;
       return sep === 'json'
@@ -279,7 +279,7 @@ const BUTTONS: ButtonSetting[] = [
   },
   {
     key: 'pause',
-    label: 'Pause this scheme',
+    label: 'Pause scheme',
     scope: 'scheme',
     page: '/pause',
     kind: 'choice',
@@ -312,7 +312,7 @@ const BUTTONS: ButtonSetting[] = [
   wide('cloud_helpers', 'Cloud helpers', 'cloud-helpers', 'Minions in every scheme.', ({ app }) => helpersOn(app.store)),
   wide('sched_outside', "Scheduler: GitHub's runners and cloud sessions", 'sched-outside', 'Jobs from every scheme.', ({ app }) => outsideOn(app.store)),
   wide('sched_perigee', 'Perigee in the scheduler', 'sched-perigee', 'Heavy jobs from every scheme.', ({ app }) => app.store.getSetting<boolean>(PERIGEE_SWITCH) === true),
-  wide('github_owner', 'GitHub owner', 'github-owner', "Where new schemes' repos are made.", ({ app }) => app.store.getSetting<string>(GITHUB_OWNER) ?? '', { kind: 'text', options: undefined }),
+  wide('github_owner', 'GitHub owner for new schemes', 'github-owner', "Where new schemes' repos are made.", ({ app }) => app.store.getSetting<string>(GITHUB_OWNER) ?? '', { kind: 'text', options: undefined }),
   {
     key: 'fable_cap',
     label: 'Weekly Fable cap',

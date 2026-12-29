@@ -7,7 +7,7 @@ import { optimistic } from './ui/optimistic.js';
 /**
  * An admin switch for every scheme, off by default: cloud sessions (#2193) or cloud helpers (#2200), each a boolean in
  * api/app/settings. The switch and its words are one button, so the whole line is the tap target.
- * @param {{ field: 'cloud_sessions' | 'cloud_helpers' | 'sched_outside' | 'sched_perigee', id: string, title: string, label: string, help: [string, string], on: string, off: string }} c
+ * @param {{ field: 'cloud_sessions' | 'cloud_helpers' | 'sched_outside' | 'sched_perigee', id: string, part: string, title: string, label: string, help: [string, string], on: string, off: string }} c
  */
 function cloudSwitchField(c) {
   const state = h('span', {}, 'Loading…');
@@ -39,7 +39,7 @@ function cloudSwitchField(c) {
       state.textContent = `Could not load it: ${err.message}`;
     },
   );
-  return h('div', { class: 'cloud-sessions settings-anchor', id: `${c.id}-section` }, h('h3', { class: 'settings-label' }, c.title), settingsHelp(...c.help), flip);
+  return h('div', { class: 'cloud-sessions settings-anchor', id: `${c.id}-section`, 'data-part': c.part }, h('h3', { class: 'settings-label' }, c.title), settingsHelp(...c.help), flip);
 }
 
 /** Off, a minion's turns run at perigee or a machine; a running session keeps its follow-ups. */
@@ -47,6 +47,7 @@ export const cloudSessionsField = () =>
   cloudSwitchField({
     field: 'cloud_sessions',
     id: 'cloud-sessions',
+    part: 'cloud-sessions',
     title: 'Cloud sessions',
     label: 'cloud sessions',
     help: ["Whether a minion's first turn may start as a Claude Code cloud session, in every scheme.", 'Off, a session already running keeps its follow-ups, and a minion that runs a turn here stays here once it is back on.'],
@@ -59,6 +60,7 @@ export const cloudHelpersField = () =>
   cloudSwitchField({
     field: 'cloud_helpers',
     id: 'cloud-helpers',
+    part: 'cloud-helpers',
     title: 'Cloud helpers',
     label: 'cloud helpers',
     help: [
@@ -74,6 +76,7 @@ export const schedOutsideField = () =>
   cloudSwitchField({
     field: 'sched_outside',
     id: 'sched-outside',
+    part: 'sched-outside',
     title: "Scheduler: GitHub's runners and cloud sessions",
     label: "the scheduler's GitHub and cloud places",
     help: [
@@ -89,6 +92,7 @@ export const schedPerigeeField = () =>
   cloudSwitchField({
     field: 'sched_perigee',
     id: 'sched-perigee',
+    part: 'sched-perigee',
     title: 'Perigee in the scheduler',
     label: 'perigee in the scheduler',
     help: ["Whether a minion's heavy builds and test runs on perigee are booked by Citadel's scheduler, on perigee's measured room with the server's own share set aside, alongside its turns and CI.", 'Off, they wait for a heavy slot as before. With the server down or restarting they wait for a slot either way.'],

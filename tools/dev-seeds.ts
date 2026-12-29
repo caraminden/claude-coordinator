@@ -35,6 +35,7 @@ import { loginSeed } from './dev-seeds-login.ts';
 import { shipHoldSeed } from './dev-seeds-hold.ts';
 import { requestCardsSeed } from './dev-seeds-requests.ts';
 import { approvalSeeds } from './dev-seeds-taskmaster.ts';
+import { settingCardsSeed } from './dev-seeds-settings.ts';
 import { stepsCardSeed } from './dev-seeds-steps.ts';
 
 export interface SeedCtx {
@@ -1292,6 +1293,7 @@ mock.boards('#takes', { boards: [
       return route(c, t, e.id);
     },
   },
+  'setting-cards': settingCardsSeed,
   'role-blocks': {
     about: "a seeded desktop whose GPU jobs Set up failed while a GPU job waits for it: the Machines strip's stuck item with Set up again (#2400)",
     seed(c) {

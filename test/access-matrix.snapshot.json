@@ -4839,6 +4839,26 @@
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },
+ "POST /api/tickets/:minion1/setting": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "member": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "outsider": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "tmA": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "tmB": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "m1": "400 No setting called undefined: list_settings has their keys",
+  "m2": "403 A minion may only update itself"
+ },
+ "GET /api/tickets/:minion1/settings": {
+  "anon": "401 Not logged in",
+  "person": "403 Not for people",
+  "member": "403 Not for people",
+  "outsider": "403 Not for people",
+  "tmA": "403 Not available to the Taskmaster",
+  "tmB": "403 Not available to the Taskmaster",
+  "m1": "200",
+  "m2": "403 A minion may only update itself"
+ },
  "POST /api/tickets/:minion1/settle": {
   "anon": "401 Not logged in",
   "person": "403 Only the minion itself can settle its question cards",
@@ -6026,6 +6046,26 @@
   "outsider": "404 No such minion",
   "tmA": "403 Only people mark minions seen",
   "tmB": "403 Only people mark minions seen",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "POST /api/tickets/:taskmasterA/setting": {
+  "anon": "401 Not logged in",
+  "person": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "member": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "outsider": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "tmA": "400 No setting called undefined: list_settings has their keys",
+  "tmB": "403 Only the minion or Taskmaster itself can ask for a settings change in its chat",
+  "m1": "403 A minion may only update itself",
+  "m2": "403 A minion may only update itself"
+ },
+ "GET /api/tickets/:taskmasterA/settings": {
+  "anon": "401 Not logged in",
+  "person": "403 Not for people",
+  "member": "403 Not for people",
+  "outsider": "403 Not for people",
+  "tmA": "200",
+  "tmB": "403 Not available to the Taskmaster",
   "m1": "403 A minion may only update itself",
   "m2": "403 A minion may only update itself"
  },

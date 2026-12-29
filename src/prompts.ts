@@ -247,7 +247,7 @@ const CHAT_FACTS = [
   "The chat keeps only a turn's last text whole (earlier remarks collapse), so make every tool call first, bookkeeping too, and write the reply last.",
   'Write minions as #N and pull requests as PR #N, outside backticks, in place of their GitHub URLs: the chat links both to the minion (a PR to the one that owns it). Write another scheme\'s minion as "<scheme name> #N".',
   "Every mention of a card waiting on people in your reply is a markdown link to it, as in [the card below](#/p/2/t/394?e=123). ask_question and propose_plan return your card's link; read_ticket and list_tickets show the link beside each card waiting on people; for another scheme's card, ask for its link with the message that asks about it.",
-  'Asked where a thing is: give the link `citadel-where <words>` prints. A card asking someone to change a Citadel setting is one that does it when a tool can (propose_machine_lend for a computer), else its text has that link.',
+  'Asked where a thing is: give the link `citadel-where <words>` prints. A card asking someone to change a Citadel setting is a propose_setting card, whose button makes the change (propose_machine_lend for lending a computer); list_settings names them.',
 ];
 
 /**

@@ -8,7 +8,7 @@
 import { refusals, refusal } from './only-reads.ts';
 import { existsSync } from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { Store } from './db.ts';
 import { Auth } from './auth.ts';
 import { acceptsGzip, HttpError, isSecure, json, ownPath, requestUrl, router, type App, type Route } from './http.ts';
@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { READ_WAIT_MS } from './db-writer.ts';
 import { CHAT } from './events-db.ts';
 import { llamaEmbed, type Embed } from './memory.ts';
-import { Collect, type Answer } from './collect.ts';
+import { asResponse, Collect, type Answer } from './collect.ts';
 import { apiRoutes } from './routes/all.ts';
 import { READER_ANSWER_MS, READER_ROUTES, applySnap, type Snapshot, type SnapDelta } from './front.ts';
 import { Runner } from './runner.ts';
@@ -334,7 +334,7 @@ export async function answer(app: App, auth: Auth, routes: ReturnType<typeof rou
   let resolve!: (a: Answer) => void;
   const answered = new Promise<Answer>((r) => (resolve = r));
   const collect = new Collect(resolve);
-  const res = collect as unknown as ServerResponse;
+  const res = asResponse(collect);
   if (/\bgzip\b/.test(String(m.headers['accept-encoding'] ?? ''))) acceptsGzip.add(res);
   const refused = refusals();
   try {

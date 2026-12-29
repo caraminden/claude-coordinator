@@ -582,7 +582,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     });
   const fable = () =>
     choice(
-      { icon: 'spark', hue: 'running', title: 'Fable' },
+      { part: 'fable-in-scheme', icon: 'spark', hue: 'running', title: 'Fable' },
       settingsHelp('Whether Fable can be used in this scheme, for a minion or a Grunt.', 'On: it is used only when a person picks or asks for it. Off greys it in the model picker and tells every Taskmaster and minion not to use it. A minion already on Fable keeps its model until you change it.'),
       'fable_ok',
       [
@@ -594,7 +594,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     );
   const builds = () =>
     choice(
-      { icon: 'spark', hue: 'running', title: 'Plots' },
+      { part: 'plots', icon: 'spark', hue: 'running', title: 'Plots' },
       settingsHelp('Whether the Taskmaster may suggest a Plot with its own branch for a big multi-minion feature.', 'Off leaves the Plots line out of its prompt. Plots already running carry on.'),
       'builds',
       [
@@ -606,7 +606,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     );
   const grill = () =>
     choice(
-      { icon: 'spark', hue: 'running', title: 'Grill before code' },
+      { part: 'grill', icon: 'spark', hue: 'running', title: 'Grill before code' },
       settingsHelp(
         'How much a feature minion questions its requester, as cards, before it writes code.',
         'Features that need design, the default, grills only features whose work needs design: a new screen, data model or flow. Each minion judges that from its brief, not from its type property (design-type minions question people as part of their own work anyway). Every feature grills every feature; Never skips it. Whichever you pick, bugs, chores and small features or tweaks with a clear spec skip it.',
@@ -622,7 +622,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     );
   const ghRunners = () =>
     choice(
-      { icon: 'spark', hue: 'running', title: "GitHub's own runners" },
+      { part: 'github-runners', icon: 'spark', hue: 'running', title: "GitHub's own runners" },
       settingsHelp("CI on GitHub's runners costs Actions minutes on a private repo.", "Ask makes a minion get a person's go first; OK lets it use them; Never keeps CI on this scheme's own runners."),
       'gh_runners',
       [
@@ -635,7 +635,7 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
     );
   const smallBugs = () =>
     choice(
-      { icon: 'spark', hue: 'running', title: 'Small bugs' },
+      { part: 'small-bugs', icon: 'spark', hue: 'running', title: 'Small bugs' },
       settingsHelp(
         'Whether a small, low-risk bug a minion finds gets fixed without asking you.',
         'Small means plainly broken, with a known cause, low risk and about $10 or less. Start by themselves: the Taskmaster starts the fix at once and says so in its reply. Ask first: you get a card. Features, saved data, logins, permissions and undoing something a person picked get a card either way.',
@@ -920,20 +920,20 @@ export function pickers({ settingsRow, settingsHelp, saveProject, typedDraft }) 
   };
   const messages = () => [
     number(
-      { icon: 'spark', hue: 'running', title: 'Loop guard: messages' },
+      { part: 'loop-guard-messages', icon: 'spark', hue: 'running', title: 'Loop guard: messages' },
       settingsHelp('How many messages a minion and its Taskmaster (or two minions) may swap per window before the next is held for a person.', 'Raise it for chatty work; each message wakes a turn, so a runaway exchange costs more before it stops. Lower it to stop loops sooner.'),
       'msg_loop_limit',
       'Loop guard count',
       'messages',
     ),
-    number({ icon: 'spark', hue: 'running', title: 'Loop guard: window' }, settingsHelp('How long the loop guard counts messages for.', 'A longer window catches slow loops but also holds steady work; a shorter one forgets sooner.'), 'msg_loop_min', 'Loop guard window', 'minutes'),
+    number({ part: 'loop-guard-window', icon: 'spark', hue: 'running', title: 'Loop guard: window' }, settingsHelp('How long the loop guard counts messages for.', 'A longer window catches slow loops but also holds steady work; a shorter one forgets sooner.'), 'msg_loop_min', 'Loop guard window', 'minutes'),
     // Cold after and Hold at most went with the cold hold (#1603): a message meant to wake its reader wakes it.
     neverHold(),
   ];
   /** Never hold (#1067; Josh, 2026-11-19, "this kind of message should not wait"): kinds of mail that wake their reader at once. */
   const neverHold = () =>
     live(
-      { icon: 'spark', hue: 'running', title: 'Never hold' },
+      { part: 'never-hold', icon: 'spark', hue: 'running', title: 'Never hold' },
       settingsHelp('Kinds of message that always wake their reader, even a fyi. The held-mail card in a chat sets these too.', "Each wake re-reads the whole context, so turn on only what can't wait. A sealed minion and the loop guard still hold everything."),
       (mount) => {
         const on = new Set((stored().msg_never_hold ?? '').split(',').filter(Boolean));

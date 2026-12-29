@@ -1,7 +1,7 @@
 // A route's answer without a socket: collected whole, for the reader thread's own answers (src/reader.ts) and for a
 // card that saves through a page's route (pageCall, #3111).
-import { Readable } from 'node:stream';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { IncomingMessage, type ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import type { Session } from './auth.ts';
 import { HttpError, type App, type router } from './http.ts';
 
@@ -37,13 +37,19 @@ export class Collect {
   }
 }
 
+/** A Collect where a route wants its response: it has all that json() and send() call. */
+export const asResponse = (c: Collect) => c as unknown as ServerResponse;
+
 /** One of this server's own routes called in-process as `session`: every check the page's request meets, its answer handed back. A refusal comes as its HttpError. */
 export async function pageCall(app: App, routes: ReturnType<typeof router>, session: Session, method: string, path: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
   // An agent's session would be answered as the agent: this is for the person pressing the button.
   if (session.agent !== undefined) throw new HttpError(403, 'Only people save a setting this way');
-  const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method, url: path, headers: { 'content-type': 'application/json' }, socket: {} }) as unknown as IncomingMessage;
+  const req = new IncomingMessage(new Socket());
+  Object.assign(req, { method, url: path, headers: { 'content-type': 'application/json' } });
+  req.push(JSON.stringify(body));
+  req.push(null);
   const answered = Promise.withResolvers<Answer>();
-  await routes(app, req, new Collect(answered.resolve) as unknown as ServerResponse, new URL(path, 'http://localhost'), session);
+  await routes(app, req, asResponse(new Collect(answered.resolve)), new URL(path, 'http://localhost'), session);
   const { status, body: bytes } = await answered.promise;
   return { status, body: JSON.parse(Buffer.from(bytes).toString() || 'null') };
 }

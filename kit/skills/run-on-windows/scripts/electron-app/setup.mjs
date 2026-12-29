@@ -131,8 +131,8 @@ async function open() {
   await c.send('Page.navigate', { url: `${origin}/c/${cfg.route}/machines` });
   await c.until('the app bridge', `!!window.citadelDesktop?.setupPc && !!document.getElementById('this-pc')`);
 }
-/** Follow a run to its end: the steps the card showed, a shot of each on the way. */
-async function follow(shot) {
+/** Follow a run that began after `last` to its end: the steps the card showed, a shot of each on the way. */
+async function follow(shot, last) {
   const seen = [];
   for (const t0 = Date.now(); Date.now() - t0 < 300_000; await sleep(150)) {
     // The connection is up: the page hears it from the dev copy's own live update of the row.
@@ -140,7 +140,7 @@ async function follow(shot) {
     const at = await c.ev(`document.querySelector('.this-pc-steps [aria-current]')?.textContent`);
     if (at && at !== seen.at(-1)) seen.push(at), await c.shot(`${shot}-${seen.length}`);
     const run = JSON.parse(await c.ev(`window.citadelDesktop.thisPc().then((x) => JSON.stringify(x.fix))`));
-    if (run && run.state !== 'running') return { ...run, seen };
+    if (run && run.at !== last?.at && run.state !== 'running') return { ...run, seen };
   }
   throw new Error('the run never ended');
 }
@@ -156,7 +156,7 @@ try {
 
   await press('Set up this PC');
   let run = await follow('setup-1');
-  check(joins === 1 && /^[A-Z0-9-]{6,}$/i.test(asked[0]) && asked[0] !== name, `the button took a join code, and the script joined with it once (${joins})`);
+  check(joins === 1 && /^cj_/.test(asked[0]), `the button took a join code, and the script joined with it once (${joins})`);
   check(run.seen.length >= 3, `each step showed as it ran: ${run.seen.join(' > ')}`);
   check(connects >= 1 && procs().length >= 2, `the real agent runs from its own task and is connected (${connects}, ${procs().length} processes)`);
   check(ps(`(Get-ScheduledTask -TaskName '${task}').State`) === 'Running', 'its task is on and running');
@@ -168,7 +168,7 @@ try {
   check(mine.rows.length === 1 && mine.rows[0] === mine.me, `one row on the Machines page, owned by who is signed in to the app (${js(mine)})`);
 
   await press('Try again');
-  run = await follow('setup-3');
+  run = await follow('setup-3', run);
   check(asked[1] === name && joins === 1, 'Try again carries on with the connection it has: no second code, no second PC');
   check(run.state === 'done' && run.steps.at(-1).key === 'restart', `it went on to the end, which is a restart (${run.state} ${run.why}; ${run.steps.map((s) => s.key).join(' ')})`);
   console.log('the admin part ran', readFileSync(path.join(files, 'admin-ran.txt'), 'utf8').trim());
@@ -227,7 +227,7 @@ try {
 }
 c?.close();
 await stop();
-ps(`Get-ScheduledTask -TaskName '${task}', '${task} at boot' -ErrorAction SilentlyContinue | ForEach-Object { Stop-ScheduledTask $_.TaskName; Unregister-ScheduledTask $_.TaskName -Confirm:$false }`);
+ps(`Get-ScheduledTask -TaskName '${task}', '${task} at boot' -ErrorAction SilentlyContinue | ForEach-Object { Stop-ScheduledTask $_.TaskName; Unregister-ScheduledTask $_.TaskName -Confirm:$false }; exit 0`);
 if (runOnce().includes(home)) ps(`Remove-ItemProperty '${RUNONCE}' -Name 'Citadel lend'`);
 for (const pid of procs()) spawnSync('taskkill.exe', ['/f', '/pid', String(pid)]);
 await sleep(1000);

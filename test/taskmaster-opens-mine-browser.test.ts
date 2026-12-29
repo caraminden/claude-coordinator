@@ -69,10 +69,13 @@ test('a saved Everyone opens on Mine and never asks for Everyone; a click does, 
   await click(page, 'Everyone');
   await waitFor(page, 'the request', 'window.letGo');
   assert.equal(await page.eval(on), 'Everyone', 'the pick shows at once');
-  assert.ok(await page.eval(`document.getElementById('app').classList.contains('nav-dim')`), 'loading');
+  assert.ok(await page.eval(`document.getElementById('log').classList.contains('loading')`), 'loading');
+  await click(page, 'Mine');
+  await waitFor(page, 'Mine again', `${on} === 'Mine' && !document.querySelector('#log.loading')`); // while Everyone is still held
+  await click(page, 'Everyone');
   await page.eval('letGo()');
   await waitFor(page, 'every session', shown('only in everyone'));
-  assert.ok(!(await page.eval(`document.getElementById('app').classList.contains('nav-dim')`)));
+  assert.ok(!(await page.eval(`document.getElementById('log').classList.contains('loading')`)));
 
   await page.eval(`void (location.hash = '#/p/1/t/7')`);
   await waitFor(page, 'the minion', `!document.querySelector('.tm-views')`);
@@ -115,6 +118,20 @@ test("a Needs-you row for another person's Taskmaster opens Everyone, that once"
   await waitFor(page, 'the jump', `document.querySelector('#log [data-eid="10"].jumped')`);
   assert.equal(await page.eval(on), 'Everyone');
   assert.ok(!(await page.eval('asked.includes("mine")')), 'straight there');
+  await page.eval(`void (location.hash = '#/p/1/t/7')`);
+  await waitFor(page, 'the minion', `!document.querySelector('.tm-views')`);
+  await page.eval(`void (location.hash = '#/p/1')`);
+  await waitFor(page, 'the chat', shown('mine to see'));
+  assert.equal(await page.eval(on), 'Mine');
+});
+
+test('the row clicked in your own Taskmaster chat leaves the next visit on Mine', { skip }, async () => {
+  const page = await open('#/p/1');
+  await waitFor(page, 'the strip', `${shown('mine to see')} && document.querySelector('.inbox-toggle:not(.inbox-empty)')`);
+  await page.eval(`void (document.querySelector('.inbox-row') ?? document.querySelector('.inbox-toggle').click())`);
+  await waitFor(page, 'the row', `document.querySelector('.inbox-row')`);
+  await page.eval(`document.querySelector('.inbox-row').click()`);
+  await waitFor(page, 'the jump', `document.querySelector('#log [data-eid="10"].jumped')`);
   await page.eval(`void (location.hash = '#/p/1/t/7')`);
   await waitFor(page, 'the minion', `!document.querySelector('.tm-views')`);
   await page.eval(`void (location.hash = '#/p/1')`);

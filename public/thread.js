@@ -84,20 +84,18 @@ async function setTmView(mode) {
   const { src } = /** @type {Merged} */ (v.merged);
   try {
     const cached = cachedEvents(src);
-    // The chat dims under route()'s spinner until its history is in.
-    if (!cached) document.getElementById('app')?.classList.add('nav-dim');
-    const page =
-      cached ??
-      (await loadEvents(src).finally(() => {
-        if (!document.body.classList.contains('navigating')) document.getElementById('app')?.classList.remove('nav-dim');
-      }));
+    // The old history dims under a spinner until the new one is in; a flip back to one already loaded ends that at once.
+    document.getElementById('log')?.classList.toggle('loading', !cached);
+    const page = cached ?? (await loadEvents(src));
     if (view !== v || /** @type {Merged} */ (v.merged).src !== src) return; // another view, or another flip, overtook this one
     v.page = page;
+    document.getElementById('log')?.classList.remove('loading');
     renderHistory();
     scrollToBottom();
     await catchUpEvents().catch(() => {}); // tried again by itself (resync.js)
   } catch {
     if (view !== v || /** @type {Merged} */ (v.merged).src !== src) return;
+    document.getElementById('log')?.classList.remove('loading');
     v.merged = mergedView(v.projectId, v.id, v.taskmasters, before);
     renderTicketHead();
     toast(`Couldn't load ${mode === 'everyone' ? 'Everyone' : 'Mine'}. Try again in a moment.`, { tone: 'warn' });
@@ -300,6 +298,7 @@ function holdInPlace(el, top) {
  */
 /** @param {string} target */
 export async function jumpToEvent(target) {
+  everyoneNext = false; // a row clicked in the chat it opens: nothing opens anew to use it up
   const id = target === 'latest' ? openView().latestReply : Number(target);
   if (!id) return false;
   const find = () => /** @type {HTMLElement | null} */ (document.querySelector(`#log [data-eid="${id}"]`));

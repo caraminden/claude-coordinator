@@ -121,7 +121,7 @@ export function cannot(m, r) {
 export const blocking = (m, r) => !!rowNow(m).blocks?.includes(/** @type {MachineRoleKey} */ (r.role));
 /** A role switched on that nothing has asked for, or whose setup failed with nothing queued: grey, or amber saying it blocks nothing. @param {MachineRow} m @param {MachineRole} r */
 const unset = (m, r) => {
-  if (ciGone(m, r)) return { text: 'runner agent not connected', tone: 'warn' };
+  if (ciGone(m, r)) return { text: 'not connected', tone: 'warn' };
   if (failedRun(r)) return blocking(m, r) ? { text: 'set up failed', tone: 'danger' } : { text: 'set up failed · blocks nothing', tone: 'warn' };
   return blocking(m, r) ? { text: 'not set up yet', tone: 'danger' } : { text: 'not needed yet', tone: 'neutral' };
 };

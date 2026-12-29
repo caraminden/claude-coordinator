@@ -311,6 +311,11 @@ test("GET /api/attention: Set up again only on the viewer's own machine, since o
     const items: { id: string; what: string; action?: { label: string; post?: string; href?: string } }[] = ok(await srv.call(`/api/attention?scheme=${p.id}`)).items;
     const of = (name: string) => items.find((i) => i.what.includes(name))!;
     assert.equal(of('caras-box').action?.label, 'Set up again');
+    // A Set up a restart cut short, or Tools with nothing ticked, is no failure.
+    const box = store.createMachine('cut-short', '', 'Cara', cara.id);
+    store.setMachineRole(box.id, 'gpu', { on: true, projects: [p.id], setup: { run: { ...run, interrupted: true } } });
+    store.setMachineRole(box.id, 'tools', { on: true, projects: [p.id], caps: { ticks: { server: null, workspaces: [] } }, setup: { run: { ...run, role: 'tools' } } });
+    assert.ok(!JSON.stringify(ok(await srv.call(`/api/attention?scheme=${p.id}`)).items).includes('cut-short'));
     assert.match(of('caras-box').id, /:r1$/);
     assert.match(of('desk').what, /gets no minion turns/);
     assert.deepEqual(of('danas-box').action, { label: 'Machines', href: `#/p/${p.id}/machines/danas-box` });

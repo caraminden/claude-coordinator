@@ -7,6 +7,7 @@ import { front, HttpError, json, type Route } from '../http.ts';
 import { pausedRoles, pausedUntil } from '../machine-pause.ts';
 import { ROLE_NAMES } from '../machine-roles.ts';
 import { orLast } from '../last-known.ts';
+import { nothingTicked } from '../machine-notices.ts';
 import { CITADEL_TARGET } from '../releases.ts';
 import { type Run, turnsFailure } from '../role-setup.ts';
 import { signInTrouble } from '../worker-join.ts';
@@ -78,7 +79,7 @@ async function facts({ app, session, req }: Pick<Ctx, 'app' | 'session' | 'req'>
     for (const r of roles) {
       const run = r.setup?.run as Run | undefined;
       const why = r.role === 'turns' ? turnsFailure(run ?? null) : null;
-      const failed = r.on && (r.role === 'turns' ? why !== null : run?.ok === false);
+      const failed = r.on && (r.role === 'turns' ? why !== null : run?.ok === false && !run.interrupted && !nothingTicked(r));
       // A Set up running now replaced the failed run: the item stays, moving, until it ends.
       const setting = r.on && !!run && (run.kind === 'setup' || r.role === 'turns') && !run.done;
       // Set up runs installers on that PC, so only its owner may press it (src/role-setup.ts start), admins included.

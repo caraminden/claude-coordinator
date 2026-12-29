@@ -253,7 +253,7 @@ const checkFailed = (run: Run | null) => !!run && run.by === CHECK_BY && run.don
 /** Why only a Set up brings its Builds back, or null: a ship changed the images, or a Test found one missing. */
 const needsImages = (run: Run | null) => (imagesChanged(run) ? 'changed' : imagesMissing(run) ? 'missing' : null);
 /** Tools with nothing ticked: its Test could only fail. Ticks nobody has set (null, before_ticks) are an older agent's, which picks its own. */
-const nothingTicked = ({ role, caps: { ticks } }: RoleRow) => role === 'tools' && !!ticks && !ticks.before_ticks && !ticks.server && !ticks.workspaces.length;
+export const nothingTicked = ({ role, caps: { ticks } }: RoleRow) => role === 'tools' && !!ticks && !ticks.before_ticks && !ticks.server && !ticks.workspaces.length;
 
 export interface NoticeDeps {
   store: Store;

@@ -342,7 +342,7 @@ test("a part's chip and note: a Set up a restart cut short didn't fail, one need
   assert.doesNotMatch(roleNote(m(), cut) ?? '', /failed/);
   assert.match(roleNote(m(), role('gpu', { run: { done: 1, ok: false, admin: { needs: ['wsl'], pm: null, script: true } } })) ?? '', /administrator command/);
   const ci = role('ci', { runner_agent: true });
-  assert.deepEqual(standing(m(), ci), { text: 'runner agent not connected', tone: 'warn' });
+  assert.deepEqual(standing(m(), ci), { text: 'not connected', tone: 'warn' });
   assert.match(roleNote(m(), ci) ?? '', /No CI job starts here/);
   assert.equal(standing(m({ runner_agents: [{ os: 'windows' }] }), ci).tone, 'ok');
   const bare = role('tools', { run: { done: 1, ok: false } });

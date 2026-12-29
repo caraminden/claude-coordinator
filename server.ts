@@ -2050,10 +2050,16 @@ const rollback = new Rollback({
 });
 /** Citadel's quick trains as the last ship-line read found them (#2245), for its server card. */
 let quickNow: { scheme: number; info: QuickInfo } | null = null;
+/** The ship lines' inputs the readers answer from (src/reader-live.ts). */
+const shipInputs = () => ({ queue: waits.queue, releases: releases.view(() => true) });
 const releases = new Releases({
   store,
   readers: [citadelServer, contraptionReader, ciPackageReader, apkReader, new FileReader({ finder: targetFinder }), mainReader],
-  broadcast,
+  // To the readers first, as listChanged does: the page asks for the scheme list's green counts again on it (#3081).
+  broadcast: (msg) => {
+    throughFront?.publish({ ships: shipInputs() });
+    broadcast(msg);
+  },
   deploy: (tv) => autoDeploy.info(tv),
   rollback: (tv, views) => rollback.info(tv, views),
   // Quick trains on Citadel's own server card (#2245): off until a person turns them on after the recount (ADR 0035).
@@ -3873,7 +3879,7 @@ if (config.front) {
     ownScheme: () => ownScheme()?.id ?? null,
     previews: !!previews,
     status,
-    ships: () => ({ queue: waits.queue, releases: releases.view(() => true) }),
+    ships: shipInputs,
     statusInputs: {
       bootAt: BOOT_AT,
       commit: BOOT_COMMIT ?? '',

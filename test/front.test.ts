@@ -722,6 +722,18 @@ test("a running turn, a queued message and an approval card: the readers' list, 
         const [r, m] = [sansNow(reader.body), sansNow(main.body)];
         assert.deepEqual(r, m, `${who} ${p}: ${differs(r, m).slice(0, 5).join(', ')}`);
       }
+    // A minion waiting for a worker counts as working, though its row isn't running yet (#3081). The other one waits on its card.
+    assert.equal((await live.call('/api/workers', { pause: true }, 'PUT')).status, 200);
+    const second = (await live.call(`/api/projects/${project.id}/tickets`, { message: 'wait your turn' })).data;
+    const w = second.ticket ?? second;
+    const waiting = JSON.parse((await until('it waits for a worker', async () => ((g) => JSON.parse(g.body).ticket.worker_wait && g)(await page(`/api/tickets/${w.id}`, true)))).body).ticket;
+    assert.ok(waiting.worker_wait && !('in_line' in waiting));
+    for (const p of ['/api/projects', '/api/home']) {
+      const reader = JSON.parse((await fromReader(live, p, live.cookie)).body);
+      const main = JSON.parse((await page(p, true)).body);
+      const working = (b: { schemes?: { id: number; working: number }[] } & { id: number; working: number }[]) => (b.schemes ?? b).find((x) => x.id === project.id)!.working;
+      assert.deepEqual([working(reader), working(main)], [1, 1], p);
+    }
     // The dots' verdicts (#2881) are a reader's alone: main refuses one handed back. /api/attention, main's own answer, gets them (who sees which: test/attention.test.ts).
     assert.equal((await page('/api/status/verdicts', true)).status, 503);
     for (const [who, cookie] of Object.entries(callers)) {

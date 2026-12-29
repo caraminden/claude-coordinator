@@ -355,7 +355,7 @@ if (workerData?.reader) {
   }
   const store = new Store(data.dbPath, { reader: true });
   const auth = new Auth(data.password, data.secret, undefined, store);
-  // The reads' writes go to the main thread, which makes every write: route counts in batches, and history's page-plan cache.
+  // The reads' writes go to the main thread, which makes every write: route counts in batches, and what a page read saves (history's page-plan cache, a person's Home visit, time zone and first-seen items).
   let usage: unknown[][] = [];
   store.usage.used = (...args: unknown[]) => void usage.push(args);
   store.setSetting = (key: string, value: unknown) => {

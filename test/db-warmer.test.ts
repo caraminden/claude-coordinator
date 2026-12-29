@@ -57,14 +57,23 @@ test("the chat log's pass reads what was said in every open minion's chat, and n
   store.updateTicket(closed, { status: 'closed' });
   const said = store.listEvents(open).filter((e) => e.kind !== 'claude').length;
   assert.equal(await new ChatWarmer(store.path, store.statePath!).pass(), said, "the open one's three and any note of its own");
-  let othersTurn = false;
-  setImmediate(() => (othersTurn = true));
-  await new ChatWarmer(store.path, store.statePath!).pass();
-  assert.ok(othersTurn, "the thread's other timer, the database's own pass, runs between two chats");
   const w = warmDatabase(store, 30, 30)!;
   try {
     await until('the worker has read the chat log too', () => w.stats().chat_rows === said);
   } finally {
     w.stop();
   }
+});
+
+test("the chat log's pass lets the thread's other timer run between two chats (#3075)", async () => {
+  const store = new Store(join(dir, 'turns.db'));
+  const project = store.createProject('P', null);
+  // No cards, so nothing but the chats themselves.
+  for (let i = 0; i < 3; i++) store.createTicket({ project_id: project.id, title: 't', permission_mode: 'default', created_by: 'ada' });
+  let [turns, done] = [0, false];
+  const count = () => void (done || (turns++, setImmediate(count)));
+  setImmediate(count);
+  await new ChatWarmer(store.path, store.statePath!).pass();
+  done = true;
+  assert.ok(turns >= 3, `the database's own pass got ${turns} turns in 3 chats`);
 });

@@ -34,7 +34,7 @@ const RECENT_CARDS = 200;
 const SLOW_CHAT_MS = 10_000;
 const CHUNK = 1 << 20;
 
-/** The last pass as the Status page's sample stores it; backoffs counts since the server started. */
+/** The last pass; backoffs counts since the server started. The Status page's sample stores the first three. */
 export interface WarmStats {
   ms: number;
   mb: number;
@@ -193,8 +193,8 @@ if (!isMainThread && workerData?.warm) {
     } catch (err) {
       console.error(`Database warmer: reading the chat log: ${thrown(err).message ?? err}`);
     }
-    const ms = rows && performance.now() - t0;
-    shared[3] = Math.round(ms * 10) / 10;
+    const ms = performance.now() - t0;
+    shared[3] = rows && Math.round(ms * 10) / 10; // off or failed: 0
     shared[4] = rows;
     if (ms > SLOW_CHAT_MS) console.warn(`Database warmer: reading the chat log took ${Math.round(ms / 1000)} s`);
     setTimeout(() => void chatLoop(), Math.max(ms, everyMs - ms));

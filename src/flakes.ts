@@ -139,18 +139,35 @@ export const PROOF_RUNS = 50;
 export const PROOF_BATCH = 10;
 const FILE = /^[\w./-]+\.test\.ts$/;
 
-/** What the smoke check printed for `file`'s first failing test (tools/land/prepare.sh, #3055): `land: flake: × <file>:<line> › <test>`, then its error's lines, indented. */
-function smokeError(lines: string[], file: string): { testName: string; message: string; cls: FlakeClass } | null {
-  const isHead = (l: string) => l.startsWith(`land: flake: × ${file}:`) || l.startsWith(`land: flake: × ${file} › `);
-  const at = lines.findIndex(isHead);
-  if (at < 0) return null;
-  const testName = scrubSecrets(lines[at].slice(lines[at].indexOf(' › ') + 3));
-  const body: string[] = [];
-  for (const l of lines.slice(at + 1)) {
-    if (!l.startsWith('land: flake:   ') || /^land: flake: {3}at /.test(l)) break; // the next failure, or the stack
-    body.push(l.slice('land: flake:   '.length));
+const STACK = /^\s*at .*:\d+:\d+\)?$/;
+
+/**
+ * What the smoke check printed for `file`'s failure (tools/land/prepare.sh, #3055): `land: flake: × <file>:<line> › <test>`, then
+ * its error's lines, indented. The first failing test, but for one only cancelled because its suite's hook failed.
+ */
+export function smokeError(output: string, file: string): { testName: string; message: string; cls: FlakeClass } | null {
+  const lines = output.split('\n');
+  const found: { name: string; body: string[] }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith(`land: flake: × ${file}:`) && !lines[i].startsWith(`land: flake: × ${file} › `)) continue;
+    let body: string[] = [];
+    while (lines[i + 1 + body.length]?.startsWith('land: flake:   ')) body.push(lines[i + 1 + body.length].slice('land: flake:   '.length));
+    const name = lines[i].slice(lines[i].indexOf(' › ') + 3);
+    // A file that crashed shows all it printed: its error is the last one there, after any logging.
+    if (name === '(the file itself)')
+      body = body.slice(
+        Math.max(
+          0,
+          body.findLastIndex((l) => /^(?:Uncaught )?\w*Error\b.*:/.test(l)),
+        ),
+      );
+    const stack = body.findIndex((l) => STACK.test(l));
+    found.push({ name, body: stack < 0 ? body : body.slice(0, stack) });
   }
-  const message = scrubSecrets(body.join('\n').trim()).slice(0, MESSAGE_MAX) || testName;
+  const f = found.find((x) => !/did not finish before its parent/.test(x.body[0] ?? '')) ?? found[0];
+  if (!f) return null;
+  const testName = scrubSecrets(f.name);
+  const message = scrubSecrets(f.body.slice(0, 8).join('\n').trim()).slice(0, MESSAGE_MAX) || testName;
   return { testName, message, cls: classifyFlake(message) };
 }
 
@@ -164,7 +181,7 @@ export function parseFlakes(output: string): { file: string; source: string; det
   const all = output.split('\n');
   return [...seen].map(([file, source]) => {
     const lines = all.filter((l) => l.includes(file) && !l.startsWith('land: flake:')).slice(0, 5);
-    return { file, source: source.replace(/\s+/g, ' ').slice(0, 40), detail: lines.join('\n').slice(0, 400), ...smokeError(all, file) };
+    return { file, source: source.replace(/\s+/g, ' ').slice(0, 40), detail: lines.join('\n').slice(0, 400), ...smokeError(output, file) };
   });
 }
 
@@ -172,10 +189,10 @@ export function parseFlakes(output: string): { file: string; source: string; det
  * The flake lines of one day's retro log (shared/retro-log/<day>/land.md), written by land.sh's retro_log and run-tests.sh's
  * log_flake: `- 02:45:47Z · flake · test/x.test.ts · load 16.43 · <branch> · in CI`. Every line is a sighting, whether or not the
  * land that saw it was one the server read (a minion's own test run, a deploy's, a land that ended while the server was down),
- * which is the undercount #1120 fixes. "flake rerun" lines are no sightings.
+ * which is the undercount #1120 fixes. A smoke line's branch is `ship`, not `branch`: the same-flake alarm doesn't count it. "flake rerun" lines are no sightings.
  */
-export function parseRetroFlakes(md: string, day: string): { file: string; at: number; source: string; branch?: string }[] {
-  const out: { file: string; at: number; source: string; branch?: string }[] = [];
+export function parseRetroFlakes(md: string, day: string): { file: string; at: number; source: string; branch?: string; ship?: string }[] {
+  const out: { file: string; at: number; source: string; branch?: string; ship?: string }[] = [];
   for (const m of md.matchAll(/^- (\d\d:\d\d:\d\d)Z · flake · (.+)$/gm)) {
     const parts = m[2].split(' · ');
     const at = Date.parse(`${day}T${m[1]}Z`);
@@ -183,7 +200,7 @@ export function parseRetroFlakes(md: string, day: string): { file: string; at: n
     const source = parts.includes('in CI') ? 'in CI' : parts[1] === 'smoke' ? 'smoke' : 'run-tests';
     // land.sh and run-tests.sh write the branch after the load: `· load 16.4 · ticket/945-x · in CI`.
     const branch = source === 'smoke' ? undefined : parts.slice(1).find((x) => x !== 'in CI' && !x.startsWith('load '));
-    out.push({ file: parts[0], at, source, ...(branch ? { branch } : {}) });
+    out.push({ file: parts[0], at, source, ...(branch ? { branch } : {}), ...(source === 'smoke' && parts[2] ? { ship: parts[2] } : {}) });
   }
   return out;
 }

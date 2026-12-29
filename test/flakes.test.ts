@@ -87,6 +87,31 @@ test('the brief names the file, the count, the skill and the failing outputs', (
   assert.match(b.message, /boom/);
 });
 
+test('a smoke flake keeps the real error of a crash behind its logging, of a failed hook, and one starting "at " (#3055)', () => {
+  const q = (...ls: string[]) => ls.map((l) => `land: flake:   ${l}`);
+  const got = parseFlakes(
+    [
+      'land: flake: × test/crash.test.ts › (the file itself)',
+      ...q(...Array.from({ length: 12 }, (_, i) => `server: request ${i}`), 'file:///w/test/crash.test.ts:3', 'throw new Error("x")', '      ^', '', 'Error: THE REAL ERROR', '    at file:///w/test/crash.test.ts:3:7', '', 'Node.js v26.1.0'),
+      'land: flake: × test/hook.test.ts:4 › s › x',
+      ...q('test did not finish before its parent and was cancelled'),
+      'land: flake: × test/hook.test.ts:2 › s',
+      ...q('hook blew up', 'at Suite.<anonymous> (test/hook.test.ts:3:9)'),
+      'land: flake: × test/at.test.ts:1 › t',
+      ...q('at capacity: no slot free', 'at TestContext.<anonymous> (test/at.test.ts:2:9)'),
+      ...['crash', 'hook', 'at'].map((f) => `land: flake: test/${f}.test.ts · smoke`),
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    got.map((f) => [f.testName, f.message]),
+    [
+      ['(the file itself)', 'Error: THE REAL ERROR'],
+      ['s', 'hook blew up'],
+      ['t', 'at capacity: no slot free'],
+    ],
+  );
+});
+
 // A flake fix has to prove it held (#1120).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { FlakeFixes } from '../src/flake-fixes.ts';

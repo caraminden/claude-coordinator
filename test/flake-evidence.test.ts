@@ -93,7 +93,7 @@ test("an assertion's bare message, as citadel-test prints it, is a wrong value l
   for (const m of ['The input did not match the regular expression /a/. Input:', 'The expression evaluated to a falsy value:', 'The input was expected to not match the regular expression /a/. Input:', 'Missing expected exception.']) assert.equal(classifyFlake(m), 'wrong value', m);
 });
 
-test('ingest stores the message and class of a CI sighting, none for others, and counts and the brief show them', async () => {
+test('ingest stores the message and class of a CI or smoke sighting, none for others, and counts and the brief show them', async () => {
   const dir = mkdtempSync(join(root, 'ing-'));
   const st = new Store(join(dir, 'c.db'));
   const project = st.createProject('P', null);
@@ -110,6 +110,7 @@ test('ingest stores the message and class of a CI sighting, none for others, and
     start: async () => ({ id: 0 }),
     runs: async () => [],
     jobs: async () => [],
+    shipOutput: async (_p, branch) => (branch === 'ticket/1-x' ? 'land: flake: × test/c.test.ts:3 › boots\nland: flake:   connect ECONNREFUSED\n' : null),
     evidence: async (_p, _b, file) => (file === 'test/a.test.ts' ? { name: 'case', message: 'Timed out waiting for x' } : null),
   });
   await fx.ingest(project, Date.now());
@@ -119,7 +120,7 @@ test('ingest stores the message and class of a CI sighting, none for others, and
     [
       ['test/a.test.ts', 'Timed out waiting for x', 'timed out waiting'],
       ['test/b.test.ts', '', ''],
-      ['test/c.test.ts', '', ''],
+      ['test/c.test.ts', 'connect ECONNREFUSED', 'child or server exit'], // read from the ship still in line (#3055)
     ],
   );
   const m = st.flakeMessages(project.id, 'test/a.test.ts', 0);

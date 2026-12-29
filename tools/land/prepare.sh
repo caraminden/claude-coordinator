@@ -194,7 +194,7 @@ smoke() {
         fi
         if [ ${#failed[@]} -gt 0 ] && [ ${#still[@]} -eq 0 ] && [ -z "$own" ]; then
           # What each printed, for the flake record (parseFlakes, #3055): × not ✖, which readers take for a refusal's red.
-          grep -A8 '^✖ [^ ]*\.test\.' <<<"$out" | sed -n 's/^✖/land: flake: ×/p; s/^  /land: flake:   /p' >&2
+          grep -A40 '^✖ [^ ]*\.test\.' <<<"$out" | sed -n 's/^✖/land: flake: ×/p; s/^  /land: flake:   /p' >&2
           for f in "${failed[@]}"; do retro_log "flake · $f · smoke · $label"; say "flake: $f · smoke"; done
           say "smoke: ${failed[*]} failed, then passed alone: likely load, not your change, so it doesn't decide: getting in line"
         else

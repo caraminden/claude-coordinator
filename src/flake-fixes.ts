@@ -14,7 +14,7 @@ import type { Job, Run } from './ci-health.ts';
 import type { FlakeFix, Project, Store } from './db.ts';
 import { classifyFlake } from './flake-evidence.ts';
 import { thrown } from './thrown.ts';
-import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, holdsFix, latestFix, parseRetroFlakes } from './flakes.ts';
+import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, smokeError, holdsFix, latestFix, parseRetroFlakes } from './flakes.ts';
 
 /** A log line within this of a counted sighting of the same file is that sighting: a land counts at its end, the log at the flake. */
 /** Minions one scheme's pass starts at most. */
@@ -89,6 +89,8 @@ export interface FlakeFixDeps {
   front?: (project: Project, ticketId: number, reason: string) => 'moved' | 'first' | 'refused' | null;
   /** The failing test's name and error from the CI run behind a flake line (#1438); null when the log can't say. server.ts reads the scheme's GitHub repo with gh; without it no row keeps one. */
   evidence?: (project: Project, branch: string, file: string, at: number) => Promise<{ name: string; message: string } | null>;
+  /** What the newest ship of `branch` has printed so far (its log on this server), for a smoke flake's error while it is still in line (#3055); null with none. */
+  shipOutput?: (project: Project, branch: string) => Promise<string | null>;
   now?: () => number;
 }
 
@@ -115,7 +117,7 @@ export class FlakeFixes {
       return 0;
     }
     const since = now - FLAKE_WINDOW_MS;
-    const fresh: { file: string; at: number; source: string; branch?: string }[] = [];
+    const fresh: { file: string; at: number; source: string; branch?: string; ship?: string }[] = [];
     for (const day of days) {
       if (Date.parse(`${day}T23:59:59Z`) < since) continue;
       let md: string;
@@ -132,10 +134,12 @@ export class FlakeFixes {
     // The first pass after a deploy reads 14 days of lines: only a few hours' newest ones are looked up, a few per pass, so the alarm behind this isn't held. The rest keep no message.
     let looked = 0;
     for (const s of fresh) {
-      // Only a CI run has a log the server can read; perigee's own runs and smoke lines keep no message. A failed read never holds the row back.
+      // A CI run's log is read from GitHub, a smoke line's error from its ship's own; perigee's other runs keep no message. A failed read never holds the row back.
       const branch = s.source === 'in CI' && s.branch && now - s.at < EVIDENCE_MAX_AGE_MS && looked++ < MAX_EVIDENCE_PER_PASS ? s.branch : null;
       const found = branch ? await this.evidence(project, branch, s.file, s.at).catch(() => null) : null;
-      this.d.store.addFlakeEvents(project.id, null, null, s.at, [{ file: s.file, source: s.source, detail: '', ...(found ? { testName: found.name, message: found.message, cls: classifyFlake(found.message) } : {}) }]);
+      const ship = s.ship && now - s.at < EVIDENCE_MAX_AGE_MS ? await this.d.shipOutput?.(project, s.ship).catch(() => null) : null;
+      const smoke = ship ? smokeError(ship, s.file) : null;
+      this.d.store.addFlakeEvents(project.id, null, null, s.at, [{ file: s.file, source: s.source, detail: '', ...(smoke ?? {}), ...(found ? { testName: found.name, message: found.message, cls: classifyFlake(found.message) } : {}) }]);
     }
     return fresh.length;
   }

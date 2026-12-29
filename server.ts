@@ -2421,6 +2421,10 @@ const flakeFixes = new FlakeFixes({
     const slug = repoSlug(p.repo_url);
     return slug && p.repo_dir ? ciEvidence(slug, githubOf(p.repo_dir), branch, file, at) : null;
   },
+  shipOutput: async (p, branch) => {
+    const t = store.ticketByBranch(branch, p.id);
+    return t ? readFile(landings.log(t.id), 'utf8').catch(() => null) : null;
+  },
 });
 if (!BOOT_CHECK && !PREVIEW) every('flake fixes', 5 * 60_000, () => flakeFixes.tick(store.listProjects().filter((p) => p.repo_dir)));
 const shipApps = shipDeploys({ store, landings, services, autoDeploy, startDeploy: (row, by, uid) => startDeploy(app, row, by, null, uid) });

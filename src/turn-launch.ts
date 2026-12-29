@@ -3,6 +3,7 @@
 // both build their launches from these.
 import { turnUse, type AiUse } from './ai-use.ts';
 import { LIVE_MANIFEST } from './host-tools.ts';
+import { killGuardEnv } from './kill-guard.ts';
 import { msgEnv, msgSettings } from './msg-settings.ts';
 import { chmodSync, cpSync, statSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -920,6 +921,8 @@ export interface TurnFacts {
   shipInLine?: boolean;
   /** The systemd unit it runs in, or null for a plain child (and in a container). */
   unit: string | null;
+  /** The library that keeps its signals to its own processes (src/kill-guard.ts), or null where it could not be built. */
+  killGuard?: string | null;
   /** Its Citadel tools and machine links come from its place's shared tool server (#1259), not helpers of its own. Never a Codex turn's. */
   pool?: boolean;
   /** It is placed on a connected machine (Build 7 T2, src/machine-turn.ts): its agent runs the wrapper there, and nothing is spawned here. */
@@ -1159,6 +1162,8 @@ export async function launchPlan(facts: TurnFacts): Promise<LaunchPlan> {
   // The kit's open-cards check (#2760) reads this minion's own open cards from the turn's live scheme-refs snapshot.
   if (ticket.kind !== 'coordinator') Object.assign(env, { CITADEL_MINION_TITLE: ticket.title, CITADEL_SCHEME_REFS: join(dir, 'scheme-refs.json') });
   if (facts.shipInLine) env.CITADEL_SHIP_IN_LINE = '1';
+  // Its own processes from earlier turns too: those working in its worktree (never a folder it only shares) or its temp folder.
+  if (facts.killGuard && facts.unit && place.host) Object.assign(env, killGuardEnv(facts.killGuard, facts.unit, [ticket.cwd?.startsWith(`${facts.folders.tickets}/`) ? ticket.cwd : null, tmp]));
   // The server login's extra Claude account (#779): its own config folder, so nothing of the host's own login may win over it.
   if (place.host && place.env) {
     for (const v of AUTH_VARS) delete env[v];

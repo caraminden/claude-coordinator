@@ -122,6 +122,16 @@ const adds: [string, Partial<TurnFacts>, Record<string, string>][] = [
   ['a temp folder', { folders: { ...base.folders, tmp: '/t' } }, { TMPDIR: '/t', TMP: '/t', TEMP: '/t', CLAUDE_CODE_TMPDIR: '/t' }],
   ['files and shared folders', { folders: { ...base.folders, files: '/f', shared: '/s' } }, { COORDINATOR_FILES_DIR: '/f', COORDINATOR_SHARED_DIR: '/s' }],
 ];
+// Only a turn in a unit of its own: a container's sees no other processes, and a side question's fork runs nothing.
+test('a host turn is loaded with the kill guard, told its unit, its worktree and its temp folder (#3088)', async () => {
+  const over = { killGuard: '/g.so', unit: 'citadel-turn-ab-7-5', ticket: { ...minion, cwd: join(root, 'tickets', '7') }, folders: { ...base.folders, tmp: '/t' } };
+  const { env } = await plan(over);
+  assert.equal(env.LD_PRELOAD, '/g.so');
+  assert.equal(env.CITADEL_KILL_GUARD, `citadel-turn-ab-7-5:${join(root, 'tickets', '7')}:/t`);
+  assert.equal((await plan({ ...over, ticket: { ...minion, cwd: '/home/someone' } })).env.CITADEL_KILL_GUARD, 'citadel-turn-ab-7-5:/t', 'a folder that is not its worktree is not its own');
+  for (const none of [{ place: container }, { unit: null }, { killGuard: null }]) assert.equal((await plan({ ...over, ...none })).env.LD_PRELOAD, undefined);
+});
+
 for (const [name, over, extra] of adds) {
   test(`${name} adds ${Object.keys(extra).join(', ')} to the environment and nothing else`, async () => {
     assert.deepEqual((await plan(over)).env, { ...(await plan()).env, ...extra });

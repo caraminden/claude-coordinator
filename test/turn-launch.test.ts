@@ -95,7 +95,12 @@ function scrub<T>(value: T): T {
     [PATH, '<PATH>'],
   ];
   for (const [path, name] of names.sort((a, b) => b[0].length - a[0].length)) text = text.replaceAll(JSON.stringify(path).slice(1, -1), name);
-  return JSON.parse(text.replace(/-\d{13}\b/g, '-<TIME>').replace(/citadel-turn-[0-9a-f]{8}-/g, 'citadel-turn-<TAG>-')) as T;
+  return JSON.parse(
+    text
+      .replace(/-\d{13}\b/g, '-<TIME>')
+      .replace(/citadel-turn-[0-9a-f]{8}-/g, 'citadel-turn-<TAG>-')
+      .replace(/(kill-guard\/)[0-9a-f]{16}\.so/g, '$1<HASH>.so'),
+  ) as T;
 }
 
 /** The parts of a launch's record these tests read. */

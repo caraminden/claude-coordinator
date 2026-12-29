@@ -4,6 +4,7 @@
 // Starting the turn, and what it means for the minion, stays in runner.ts (launchTurn).
 // Moved out of runner.ts (#2045): it takes what it needs from the Runner as `TurnLaunchesDeps`.
 import { aiUse } from './ai-use.ts';
+import { killGuardLib } from './kill-guard.ts';
 import { jobMachinesFor } from './machine-jobs.ts';
 import { handedTools, namedTools, WINDOWS_POOL } from './turn-tools.ts';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -311,6 +312,7 @@ export class TurnLaunches {
         effort,
         deploys,
         unit,
+        killGuard: unit ? await killGuardLib(join(dirname(this.d.turnsDir()), 'kill-guard')) : null,
         pool: this.d.pool() && !codex && !gemini && (!!f.worker || !(place.host && !unit && this.d.units())),
         machine: !!f.worker,
         ...(f.worker && f.reach ? { hostReach: f.reach } : {}),

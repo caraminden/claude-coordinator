@@ -87,6 +87,7 @@ Scripts already here besides the WCO rig (the `scripts/electron-app/` drag, keys
 - `scripts/electron-app/saved-login.mjs`: the desktop app's saved password (#1754) end to end on the WCO rig's dev copy: Remember, filled after sign-out and restart, a refused one dropped, Forget.
 - `scripts/electron-app/companion.mjs`: the desktop app's "This computer" card, tray dot and menu, built-in page and Start with Windows (#3035), behind the real launcher on the WCO rig's dev copy. Run it with the `run` task.
 - `scripts/electron-app/fix-it.mjs`: the card's and tray's Fix it (#3036): an agent of its own, with its own task and home folder, broken three ways and put right by the button. Same rig and `run` task as `companion.mjs`; both use `app-rig.mjs`.
+- `scripts/electron-app/setup.mjs`: the card's Set up this PC (#3038): the real script joins a throwaway PC, with a No, Try again and the run after the restart. Same rig and `run` task; its header lists the four stand-ins.
 - `scripts/electron-app/install.ps1`: the first-install zip unzipped and its launcher started, as a person does it; `-Keep` leaves it up for a screenshot.
 
 ## Testing Citadel itself

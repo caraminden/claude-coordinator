@@ -1,4 +1,4 @@
-// What the desktop app's rigs share (companion.mjs, fix-it.mjs): an install folder as people have it, a stand-in Tailscale, a
+// What the desktop app's rigs share (companion.mjs, fix-it.mjs, setup.mjs): an install folder as people have it, a stand-in Tailscale, a
 // way to cut Citadel off, the app's page over CDP and the real mouse on its tray icon. Import it, then finish() at the end.
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,7 +38,7 @@ export const dir = mkdtempSync(path.join(os.tmpdir(), 'citadel-companion-'));
 const build = path.join(dir, 'versions', '1');
 export const launcher = path.join(dir, 'citadel.exe');
 cpSync(base, build, { recursive: true });
-const appDir = path.join(build, 'resources', 'app');
+export const appDir = path.join(build, 'resources', 'app');
 rmSync(appDir, { recursive: true, force: true });
 mkdirSync(appDir);
 const from = path.join(repo, 'desktop');

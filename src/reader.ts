@@ -511,7 +511,7 @@ if (workerData?.reader) {
     try {
       await searchVector(m);
       await homeNotes(m);
-      // Never older than the person's own last write, nor half of one main step: or the main thread answers.
+      // Never older than the person's own last write, nor half of one main step unless that is stuck (HALF_STEP_MS): or the main thread answers.
       a = await inWholeStep(async (behind) => {
         const got = await answer(/\/events(?:\/\d+)?(?:\?|$)/.test(m.url) ? rowOnly : app, auth, routes, m);
         if (got && behind) got.headers[BEHIND_HEADER] = '1';

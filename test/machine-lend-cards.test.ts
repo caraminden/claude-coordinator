@@ -221,26 +221,30 @@ const setRole = (body: object) => call('Cara', `/api/machines/${box.id}/roles`, 
 
 test('a job is worked out against its own list as it is now, and bad job calls are refused', () => {
   const roles = [
-    { role: 'gpu' as const, projects: [1, 3], caps: {} },
-    { role: 'ci' as const, projects: [2], caps: {} },
+    { role: 'gpu' as const, on: true, projects: [1, 3], caps: {} },
+    { role: 'ci' as const, on: false, projects: [2, 5], caps: {} },
   ];
   assert.deepEqual(jobPatches({ lend_jobs: ['gpu', 'ci'] }, roles, 2), [{ role: 'gpu', projects: [1, 3, 2] }], 'the one it has already is left alone');
-  assert.deepEqual(jobPatches({ take_jobs: ['ci'] }, roles, 2), [{ role: 'ci', projects: [] }]);
+  assert.deepEqual(jobPatches({ take_jobs: ['ci'] }, roles, 2), [{ role: 'ci', projects: [5] }]);
+  assert.deepEqual(jobPatches({ lend_jobs: ['ci'], switch_on: ['ci'] }, roles, 7), [{ role: 'ci', projects: [2, 5, 7], on: true }], 'switched on, on its own list');
+  assert.deepEqual(jobPatches({ lend_jobs: ['ci'], switch_on: ['ci'] }, roles, 2), [{ role: 'ci', on: true }]);
   const now = { projects: [], lend: null, workspace_tools: false, always_on: false, roles, owner: 'Cara' };
-  assert.deepEqual(lendLines({ lend_jobs: ['gpu'] }, now, { id: 2, name: 'S' }, 'm'), ["+ Lend GPU jobs on m to S: S's minions can run GPU jobs on m, in turns Cara asks for"]);
+  assert.deepEqual(lendLines({ lend_jobs: ['gpu'] }, now, { id: 2, name: 'S' }, 'm'), ['+ Lend GPU jobs on m to S: its minions can run GPU work there, in turns Cara asks for']);
+  assert.deepEqual(lendLines({ lend_jobs: ['ci'], switch_on: ['ci'] }, now, { id: 7, name: 'S' }, 'm'), ['+ Switch CI runners on m on: it is off now, and 2 other schemes already on its list get it too', '+ Lend CI runners on m to S: its CI can run there']);
   assert.deepEqual(lendLines({ take_jobs: ['ci'] }, now, { id: 2, name: 'S' }, 'm'), ['− Take CI runners on m from S: nothing new of its starts there']);
   assert.throws(() => parseLendChange({ lend_jobs: ['gpus'] }), /lend_jobs must be a list of jobs: tools, screen, ci, turns, gpu, builds/);
   assert.throws(() => parseLendChange({ lend_jobs: ['gpu'], take_jobs: ['gpu'] }), /both lend_jobs and take_jobs/);
+  assert.throws(() => parseLendChange({ lend_jobs: ['gpu'], gpu: true }), /leave gpu out/);
   assert.throws(() => parseLendChange({ here: true, lend_jobs: ['gpu'] }), /either here or the jobs/);
 });
 
 test('what still keeps a lent job from starting is said, the first thing to fix first', () => {
   const fine = { role: 'ci' as const, on: true, paused: false, ready: true, failed: false, ownerIn: true, owner: 'Cara', lendsNothing: false };
   assert.equal(jobNeed(fine, 'm', 'S'), null);
-  assert.match(jobNeed({ ...fine, on: false }, 'm', 'S')!, /^CI runners is switched off on m, .* Cara or an admin also has to switch it on\.$/);
-  assert.match(jobNeed({ ...fine, role: 'turns', on: false, paused: true }, 'm', 'S')!, /is paused on m, .* Only Cara also has to resume it\.$/);
-  assert.match(jobNeed({ ...fine, failed: true, failure: 'GitHub refused it' }, 'm', 'S')!, /failed its last set up or test on m \(GitHub refused it\)/);
-  assert.match(jobNeed({ ...fine, ready: false }, 'm', 'S')!, /isn't set up on m/);
+  assert.match(jobNeed({ ...fine, on: false }, 'm', 'S')!, /^m has CI runners switched off, .* Cara or an admin also has to switch it on\.$/);
+  assert.match(jobNeed({ ...fine, role: 'turns', on: false, paused: true }, 'm', 'S')!, /^m has Minion turns paused, .* Cara also has to resume it\.$/);
+  assert.match(jobNeed({ ...fine, failed: true, failure: 'GitHub refused it' }, 'm', 'S')!, /^m failed its last CI runners set up or test \(GitHub refused it\)/);
+  assert.match(jobNeed({ ...fine, ready: false }, 'm', 'S')!, /^m isn't set up for CI runners/);
   assert.match(jobNeed({ ...fine, ownerIn: false }, 'm', 'S')!, /^Cara isn't in S/);
   assert.match(jobNeed({ ...fine, role: 'tools', lendsNothing: true }, 'm', 'S')!, /no folder or server ticked/);
 });
@@ -253,18 +257,18 @@ test("Approve lends one job as its scheme chip does, and leaves the machine's ot
   const c = await card(minion, r.id);
   assert.equal(c.summary, 'Lend GPU jobs on box to Cantrips');
   assert.equal(c.machineLend.after, undefined, 'it changes no folder, so it lists none');
-  assert.match(c.machineLend.needs!.join(), /GPU jobs isn't set up on box/);
-  assert.match(c.plan, /Still needed: GPU jobs isn't set up on box/);
+  assert.match(c.machineLend.needs!.join(), /box isn't set up for GPU jobs/);
+  assert.match(c.plan, /Still needed: box isn't set up for GPU jobs/);
   // On the page meanwhile, another scheme gets it: Approve keeps that.
   await setRole({ role: 'gpu', projects: [other.id] });
   await assert.rejects(verdict('Dana', minion, r.id, 'approve'), /403 Only Cara/);
   await verdict('Cara', minion, r.id, 'approve');
   assert.deepEqual((await role('gpu')).projects.sort(), [project.id, other.id].sort());
   assert.deepEqual((await role('tools')).projects, tools);
-  assert.match(await lastMessage(minion), /^Approved: .*Still needed before work starts there: GPU jobs isn't set up on box/s);
+  assert.match(await lastMessage(minion), /^Approved: .*Still needed before work starts there: box isn't set up for GPU jobs/s);
   await idle(minion);
 
-  await assert.rejects(propose({ machine: 'box', lend_jobs: ['gpu'] }), /400 Nothing to change: box already has all of that\. GPU jobs isn't set up on box.*\(#\/p\/\d+\/machines\/box\)/);
+  await assert.rejects(propose({ machine: 'box', lend_jobs: ['gpu'] }), /400 Nothing to change: box already has all of that\. box isn't set up for GPU jobs.*\(#\/p\/\d+\/machines\/box\)/);
   const back = await propose({ machine: 'box', take_jobs: ['gpu'] });
   assert.equal((await card(minion, back.id)).summary, 'Take GPU jobs on box from Cantrips');
   await verdict('Cara', minion, back.id, 'approve');
@@ -272,22 +276,67 @@ test("Approve lends one job as its scheme chip does, and leaves the machine's ot
   await idle(minion);
 });
 
-test('a job switched off is said on the card, lending it with its switch does both, and one the computer can’t do gets no card', async () => {
-  await assert.rejects(
-    propose({ machine: 'box', lend_jobs: ['gpu'], gpu: true }).then(async () => (await setRole({ role: 'gpu', on: false }), propose({ machine: 'box', lend_jobs: ['gpu'] }))),
-    /409 GPU jobs can't go on for box: No GPU found/,
-  );
+test("a job that is off is switched on by the same Approve, on its own list and no other job's; one the computer can't do gets no card", async () => {
+  await setRole({ role: 'gpu', on: false });
+  await assert.rejects(propose({ machine: 'box', lend_jobs: ['gpu'] }), /409 GPU jobs can't go on for box: No GPU found/);
   const theirs = async () => (await call('Cara', '/api/machines')).find((m: { name: string }) => m.name === 'josh-box');
-  const gpu = async () => (await theirs()).roles.find((r: { role: string }) => r.role === 'gpu');
-  await call('Josh', `/api/machines/${(await theirs()).id}/roles`, { method: 'PATCH', body: { role: 'gpu', on: false, projects: [] } });
-  const off = await propose({ machine: 'josh-box', lend_jobs: ['gpu'] }, joshs);
-  assert.match((await card(joshs, off.id)).machineLend.needs!.join(), /GPU jobs is switched off on josh-box.*Josh or an admin also has to switch it on/);
-  const both = await propose({ machine: 'josh-box', lend_jobs: ['gpu'], gpu: true }, joshs);
-  assert.doesNotMatch((await card(joshs, both.id)).machineLend.needs!.join(), /switched off/);
-  await verdict('Josh', joshs, both.id, 'approve');
+  const gpu = async () => (await theirs()).roles.find((r: { role: string }) => r.role === 'gpu') as { on: boolean; projects: number[] };
+  const { id } = await theirs();
+  const as = (body: object) => call('Cara', `/api/machines/${id}/roles`, { method: 'PATCH', body });
+  const [kept, elsewhere] = [await call('Cara', '/api/projects', { method: 'POST', body: { name: 'Kept' } }), await call('Cara', '/api/projects', { method: 'POST', body: { name: 'Elsewhere' } })];
+  await as({ role: 'gpu', on: false, projects: [kept.id] });
+  await as({ role: 'tools', on: true, projects: [elsewhere.id] });
+  const r = await propose({ machine: 'josh-box', lend_jobs: ['gpu'] }, joshs);
+  assert.deepEqual((await card(joshs, r.id)).machineLend.lines, ['+ Switch GPU jobs on josh-box on: it is off now, and 1 other scheme already on its list gets it too', '+ Lend GPU jobs on josh-box to Cantrips: its minions can run GPU work there, in turns Josh asks for']);
+  await verdict('Josh', joshs, r.id, 'approve');
   const now = await gpu();
-  assert.ok(now.on && now.projects.includes(project.id));
+  assert.equal(now.on, true);
+  assert.deepEqual(now.projects.sort(), [project.id, kept.id].sort());
   await idle(joshs);
+
+  // Switched off on the page while a card that didn't say so waits: it stays off, and the minion hears it.
+  await as({ role: 'gpu', projects: [kept.id] });
+  const late = await propose({ machine: 'josh-box', lend_jobs: ['gpu'] }, joshs);
+  await as({ role: 'gpu', on: false });
+  await verdict('Josh', joshs, late.id, 'approve');
+  assert.equal((await gpu()).on, false);
+  assert.match(await lastMessage(joshs), /josh-box has GPU jobs switched off/);
+  await idle(joshs);
+
+  // Minion turns run on the owner's own Claude login, so an admin's Approve can't switch them on, and saves nothing.
+  const turns = await propose({ machine: 'josh-box', lend_jobs: ['turns'] }, joshs);
+  await assert.rejects(verdict('Cara', joshs, turns.id, 'approve'), /403 Only Josh can switch Minion turns on/);
+  assert.equal((await card(joshs, turns.id)).status, 'pending');
+  await verdict('Josh', joshs, turns.id, 'approve');
+  assert.equal((await theirs()).roles.find((x: { role: string }) => x.role === 'turns').on, true);
+  await idle(joshs);
+});
+
+test("someone else's computer with one job lent to everyone shows its name to a card for jobs, never its folders", async () => {
+  const m = (await call('Cara', '/api/machines')).find((x: { name: string }) => x.name === 'josh-box');
+  await assert.rejects(propose({ machine: 'josh-box', take_jobs: ['ci'] }), /404 No machine called josh-box/);
+  await call('Josh', `/api/machines/${m.id}/roles`, { method: 'PATCH', body: { role: 'ci', on: true, projects: [project.id], everyone: true } });
+  await assert.rejects(propose({ machine: 'josh-box', lend_jobs: ['ci'], tick: ['nope'] }), /404 No machine called josh-box/);
+  const r = await propose({ machine: 'josh-box', take_jobs: ['ci'] });
+  assert.equal(r.owner, 'Josh');
+  await verdict('Cara', minion, r.id, 'revise');
+  await idle(minion);
+});
+
+test('a CI runner host can lend CI runners, and nothing else', async () => {
+  const { machine, token } = await call('Cara', '/api/machines', { method: 'POST', body: { name: 'runner-pc' } });
+  await call('Cara', `/api/machines/${machine.id}/roles`, { method: 'PATCH', body: { role: 'ci', on: true, projects: [] } });
+  const stream = await fetch(`${srv.base}/api/machines/connect?kind=runners&host=runner-pc&command=citadel`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(stream.status, 200);
+  const runnerPc = async () => (await call('Cara', '/api/machines')).find((x: { name: string }) => x.name === 'runner-pc');
+  await until('it to read as a runner host', async () => (await runnerPc()).runners);
+  await assert.rejects(propose({ machine: 'runner-pc', lend_jobs: ['ci', 'gpu'] }), /404 runner-pc is a CI runner host: it lends no tools, only CI runners/);
+  const r = await propose({ machine: 'runner-pc', lend_jobs: ['ci'] });
+  assert.equal((await card(minion, r.id)).machineLend.needs, undefined, 'its runner agent is there, so nothing more is needed');
+  await verdict('Cara', minion, r.id, 'approve');
+  assert.deepEqual((await runnerPc()).roles.find((x: { role: string }) => x.role === 'ci').projects, [project.id]);
+  await stream.body!.cancel();
+  await idle(minion);
 });
 
 test('a person who left the scheme can’t lend it a job, and nothing of the card is saved', async () => {

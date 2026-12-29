@@ -1268,18 +1268,18 @@ mock.boards('#takes', { boards: [
     },
   },
   'machine-lend': {
-    about: "a minion's pending propose_machine_lend card: lend a seeded box's GPU jobs (switched off there, so the card says what is still needed) to this scheme and tick a workspace, with what it lends after and a link to the box on the Machines page (#1638, #3107)",
+    about: "a minion's pending propose_machine_lend card: lend a seeded box's GPU jobs (off and not set up there, so the card switches them on and says what is still needed) to this scheme and tick a workspace, with what it lends after and a link to the box on the Machines page (#1638, #3107)",
     seed(c) {
       const name = `seeded-box-${hex().slice(0, 4)}`;
       const m = c.store.createMachine(name, hex(), c.who, seedOwner(c));
       const lend = { server: 'godot-ai', workspaces: ['art'] };
       c.store.updateMachine(m.id, { lend: JSON.stringify(lend) });
       const t = minion(c, 'Render the sprite sheets on the box', { note: 'needs the box lent here' });
-      const change: LendChange = { lend_jobs: ['gpu'], tick: ['cantrips'] };
-      const now = { projects: [], lend, workspace_tools: false, always_on: false, roles: [{ role: 'gpu' as const, projects: [], caps: {} }], owner: c.who };
+      const change: LendChange = { lend_jobs: ['gpu'], switch_on: ['gpu'], tick: ['cantrips'] };
+      const now = { projects: [], lend, workspace_tools: false, always_on: false, roles: [{ role: 'gpu' as const, on: false, projects: [], caps: {} }], owner: c.who };
       const scheme = { id: c.project.id, name: c.project.name };
       const [lines, after] = [lendLines(change, now, scheme, name), lendAfter(change, now, c.project.id)];
-      const needs = [jobNeed({ role: 'gpu', on: false, paused: false, ready: false, failed: false, ownerIn: true, owner: c.who, lendsNothing: false }, name, scheme.name)!];
+      const needs = [jobNeed({ role: 'gpu', on: true, paused: false, ready: false, failed: false, ownerIn: true, owner: c.who, lendsNothing: false }, name, scheme.name)!];
       const why = 'The sprite renders need a GPU and run in the cantrips folder on the box.';
       const page = `#/p/${c.project.id}/machines/${name}`;
       const e = c.store.addEvent(t.id, 'plan', {

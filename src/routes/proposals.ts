@@ -43,34 +43,35 @@ import { decideTidy } from './memory-curator.ts';
 const APPROVAL_POLL_MS = 25_000;
 
 /** What still keeps each job a lending card lends from starting work for its scheme (src/machine-lend.ts jobNeed), in words. */
-function jobNeeds(app: Ctx['app'], machine: Machine, change: LendChange, scheme: { id: number; name: string }): string[] {
+function jobNeeds(app: Ctx['app'], machine: Machine, change: LendChange, scheme: { id: number; name: string }, pending = false): string[] {
   const { store, machines } = app;
   const roles = store.machineRoles(machine.id);
   const view = machines.view(machine);
   const owner = store.getUser(machine.owner_id ?? -1);
   const lends = lendAfter(change, { projects: [], lend: view.lend, workspace_tools: false, always_on: false }, scheme.id);
-  return roles.flatMap((r) => {
+  const needs = roles.flatMap((r) => {
     if (!change.lend_jobs?.includes(r.role)) return [];
     const run = r.setup?.run as { ok?: unknown; steps?: { text: string; state: string; scheme?: number }[] } | undefined;
     const done = run?.ok === true;
     const need = jobNeed(
       {
         role: r.role,
-        on: r.role === 'gpu' ? (change.gpu ?? r.on) : r.on,
+        on: r.on || (pending && !!change.switch_on?.includes(r.role)),
         paused: !!view.paused?.includes(r.role),
         // The proof each job has that it can start there; a computer that joined before Set up has no run to show.
-        ready: { tools: true, screen: done, ci: done || view.runners || runnerSeen(roles), turns: !!view.worker, gpu: machines.gpuFound(machine), builds: done }[r.role],
+        ready: { tools: machine.last_seen_at !== null, screen: done || !!view.screen, ci: done || view.runners || runnerSeen(roles), turns: !!view.worker, gpu: machines.gpuFound(machine), builds: done }[r.role],
         failed: setupFailed(r, scheme.id, () => new Map(store.listProjects().map((p) => [p.id, p.name]))),
         failure: run?.steps?.find((s) => s.state === 'fail' && (s.scheme ?? scheme.id) === scheme.id)?.text.slice(0, 200),
         ownerIn: ownerAsked(store, machine.owner_id, [machine.owner_id ?? -1], scheme.id),
         owner: owner?.name ?? null,
-        lendsNothing: r.role === 'tools' && !!view.managed && !lends.workspaces.length && !lends.server,
+        lendsNothing: r.role === 'tools' && !!(view.managed || (view.lend && !view.lend.before_ticks)) && !lends.workspaces.length && !lends.server,
       },
       machine.name,
       scheme.name,
     );
     return need ? [need] : [];
   });
+  return [...new Set(needs)]; // an owner outside the scheme is one need, however many jobs
 }
 
 export const proposalRoutes: Route[] = [
@@ -144,12 +145,14 @@ export const proposalRoutes: Route[] = [
       const project = store.getProject(ticket.project_id)!;
       // Any machine by name, lent here or not: asking for one not lent yet is the point. Approving is who can save it on the page.
       // Someone else's machine stays out of sight (#306): only the turn's asker's own, and those whose owner lent their tools to everyone.
+      // One job of theirs lent to everyone shows its name to a card for jobs alone, never its folders.
+      const jobsOnly = Object.keys(change).length > 0 && Object.keys(change).every((k) => k === 'lend_jobs' || k === 'take_jobs');
       const asker = store.turnAsker(ticket.id);
-      const seen = store.listMachines().filter((m) => (asker !== null && m.owner_id === asker) || (['tools', ...(change.lend_jobs ?? []), ...(change.take_jobs ?? [])] as const).some((r) => lendsToEveryone(store, m, r)));
+      const seen = store.listMachines().filter((m) => (asker !== null && m.owner_id === asker) || lendsToEveryone(store, m, 'tools') || (jobsOnly && [...(change.lend_jobs ?? []), ...(change.take_jobs ?? [])].some((r) => lendsToEveryone(store, m, r))));
       const machine = seen.find((m) => m.name === name);
       const view = machine && app.machines.view(machine);
       // A CI runner host lends runner tokens and nothing else, so CI runners is the one job to ask of it (#3107).
-      const ciOnly = Object.entries(change).every(([k, v]) => (k === 'lend_jobs' || k === 'take_jobs') && (v as Role[]).every((r) => r === 'ci')) && Object.keys(change).length > 0;
+      const ciOnly = jobsOnly && [...(change.lend_jobs ?? []), ...(change.take_jobs ?? [])].every((r) => r === 'ci');
       if (!machine || !view || (view.runners && !ciOnly)) {
         const names = seen.filter((m) => !app.machines.view(m).runners).map((m) => (m.vm_of != null ? `${m.name} (a VM on ${store.getMachine(m.vm_of)?.name ?? 'another machine'})` : m.name));
         throw new HttpError(404, machine ? `${name} is a CI runner host: it lends no tools, only CI runners (lend_jobs: ['ci'])` : `No machine called ${name}; there are ${names.join(', ') || 'none'}`);
@@ -173,13 +176,15 @@ export const proposalRoutes: Route[] = [
         const cannot = roles.find((r) => r.role === role)?.on ? null : roleCannot(storedReport(machine), role, app.machines.gpuFound(machine));
         if (cannot) throw new HttpError(409, `${ROLE_NAMES[role]} can't go on for ${name}: ${cannot}`);
       }
+      // Cara, 2026-12-29: "a button to just do it": Approve switches on a job that is off too, and the card says so. A paused one stays paused.
+      const off = roles.filter((r) => change.lend_jobs?.includes(r.role) && !r.on && !view.paused?.includes(r.role)).map((r) => r.role);
+      if (off.length) change.switch_on = off;
       const now = { projects: view.projects, lend: view.lend, workspace_tools: view.workspace_tools, always_on: view.always_on, managed: view.managed, roles, owner };
       const scheme = { id: project.id, name: project.name };
       const lines = lendLines(change, now, scheme, name);
-      const needs = jobNeeds(app, machine, change, scheme);
+      const needs = jobNeeds(app, machine, change, scheme, true);
       if (!lines.length) throw new HttpError(400, `Nothing to change: ${name} already ${Object.keys(change).length ? 'has all of that' : 'is as it is; name what should change'}${needs.length ? `. ${needs.join(' ')} Link the person to [${name} on the Machines page](${page})` : ''}`);
       // A card for jobs alone changes no folder, so it doesn't list them.
-      const jobsOnly = Object.keys(change).every((k) => k === 'lend_jobs' || k === 'take_jobs');
       const after = jobsOnly ? undefined : lendAfter(change, now, project.id);
       const names = (r: Role[] | undefined) => (r ?? []).filter((x) => jobPatches(change, roles, project.id).some((p) => p.role === x)).map((x) => ROLE_NAMES[x]);
       const [lent, taken] = [names(change.lend_jobs), names(change.take_jobs)];
@@ -334,7 +339,9 @@ export const proposalRoutes: Route[] = [
           const v = app.machines.view(machine);
           const patch = lendPatch(ml.change, { projects: v.projects, lend: v.lend, workspace_tools: v.workspace_tools, always_on: v.always_on, managed: v.managed }, ml.scheme.id);
           const jobs = jobPatches(ml.change, store.machineRoles(machine.id), ml.scheme.id);
-          if ((patch.projects?.includes(ml.scheme.id) || jobs.some((j) => j.projects.includes(ml.scheme.id))) && !store.canSee(session, ml.scheme.id)) throw new HttpError(403, `You aren't in ${ml.scheme.name}, so you can't lend ${ml.name} to it`);
+          if ((patch.projects?.includes(ml.scheme.id) || jobs.some((j) => j.projects?.includes(ml.scheme.id))) && !store.canSee(session, ml.scheme.id)) throw new HttpError(403, `You aren't in ${ml.scheme.name}, so you can't lend ${ml.name} to it`);
+          // Refused before anything is saved, as the page's switch refuses it.
+          if (jobs.some((j) => j.on && j.role === 'turns') && machine.owner_id !== session.uid) throw new HttpError(403, `Only ${ml.owner ?? 'its owner'} can switch Minion turns on: it's their computer and their Claude login`);
           // The same save as the page's: the agent is told the ticks, and sessions on what is no longer lent end.
           if (Object.keys(patch).length) await patchMachine(app, session, machine, patch);
           // As its scheme chips do, one job at a time, each on its list as it is once the save above is in.

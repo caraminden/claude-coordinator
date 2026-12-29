@@ -25,10 +25,12 @@ export type LendChange = {
   /** Jobs to lend to the proposing scheme, and to take back from it. */
   lend_jobs?: Role[];
   take_jobs?: Role[];
+  /** Of lend_jobs, those that were off when asked, so the card says it switches them on (set by the route). One switched off since stays off. */
+  switch_on?: Role[];
 };
 
 /** The machine's state a change applies to: what the Machines page shows. */
-export type MachineNow = { projects: number[]; lend: Lend | null; workspace_tools: boolean; always_on: boolean; managed?: boolean | null; roles?: Pick<RoleRow, 'role' | 'projects' | 'caps'>[]; owner?: string | null };
+export type MachineNow = { projects: number[]; lend: Lend | null; workspace_tools: boolean; always_on: boolean; managed?: boolean | null; roles?: Pick<RoleRow, 'role' | 'on' | 'projects' | 'caps'>[]; owner?: string | null };
 
 const names = (v: unknown, what: string): string[] | undefined => {
   if (v === undefined) return undefined;
@@ -70,6 +72,7 @@ export function parseLendChange(body: Record<string, unknown>): LendChange {
     const v = bool(body[k], k);
     if (v !== undefined) change[k] = v;
   }
+  if (change.gpu !== undefined && (lend?.includes('gpu') || take?.includes('gpu'))) throw new Error('lend_jobs switches GPU jobs on where it is off, and take_jobs leaves the switch alone: leave gpu out with them');
   return change;
 }
 
@@ -97,24 +100,28 @@ export function lendPatch(change: LendChange, now: MachineNow, schemeId: number)
   return patch;
 }
 
-/** The roles PATCHes that lend or take back jobs, on their lists as they are now: only those that would differ. */
-export function jobPatches(change: LendChange, roles: Pick<RoleRow, 'role' | 'projects'>[], schemeId: number): { role: Role; projects: number[] }[] {
-  return roles.flatMap(({ role, projects }) => {
+/**
+ * The roles PATCHes that lend or take back jobs, on their lists as they are now: only what would differ. A job in switch_on
+ * is switched on with its own list plus this scheme, as the page's switch keeps it (not lend.gpu_off's, which replaces it).
+ */
+export function jobPatches(change: LendChange, roles: Pick<RoleRow, 'role' | 'on' | 'projects'>[], schemeId: number): { role: Role; projects?: number[]; on?: true }[] {
+  return roles.flatMap(({ role, on, projects }) => {
     const has = projects.includes(schemeId);
-    if (change.lend_jobs?.includes(role) && !has) return [{ role, projects: [...projects, schemeId] }];
     if (change.take_jobs?.includes(role) && has) return [{ role, projects: projects.filter((id) => id !== schemeId) }];
-    return [];
+    if (!change.lend_jobs?.includes(role)) return [];
+    const flip = !on && !!change.switch_on?.includes(role);
+    return has && !flip ? [] : [{ role, ...(has ? {} : { projects: [...projects, schemeId] }), ...(flip ? { on: true as const } : {}) }];
   });
 }
 
-/** What lending a job lets a scheme do, in words. */
-const JOB_USE: Record<Role, (scheme: string, machine: string) => string> = {
-  tools: (s, m) => `${s}'s minions can use the folders and tools ${m} lends`,
-  screen: (s, m) => `${s}'s minions can run apps on ${m}'s Windows screen`,
-  ci: (s, m) => `${s}'s CI jobs can run on ${m}`,
-  turns: (s, m) => `minion turns in ${s} can run on ${m}`,
-  gpu: (s, m) => `${s}'s minions can run GPU jobs on ${m}`,
-  builds: (s, m) => `${s}'s builds can run on ${m}`,
+/** What a scheme gets with a job, in words. */
+const JOB_USE: Record<Role, string> = {
+  tools: 'its minions can use the folders and tools lent there',
+  screen: 'its minions can run apps on that Windows screen',
+  ci: 'its CI can run there',
+  turns: 'its minion turns can run there',
+  gpu: 'its minions can run GPU work there',
+  builds: 'its builds can run there',
 };
 
 /** The change in words, one line each, for the card and its notification: what differs from now, and what it lends after. */
@@ -124,10 +131,17 @@ export function lendLines(change: LendChange, now: MachineNow, scheme: { id: num
   const was = now.lend ?? { server: null, workspaces: [] };
   const lines: string[] = [];
   if (patch.projects) lines.push(change.here ? `+ Lend ${machine} to ${scheme.name}` : `− Take ${machine} from ${scheme.name}: its minions lose it now, mid-turn too`);
-  for (const { role } of jobPatches(change, now.roles ?? [], scheme.id)) {
+  for (const { role, projects, on } of jobPatches(change, now.roles ?? [], scheme.id)) {
     // Not lent to everyone, a job a turn asks for goes only to its owner's turns (access.ts lendsRole).
     const only = role !== 'ci' && role !== 'builds' && !now.roles?.find((r) => r.role === role)?.caps.everyone && now.owner ? `, in turns ${now.owner} asks for` : '';
-    lines.push(change.lend_jobs?.includes(role) ? `+ Lend ${ROLE_NAMES[role]} on ${machine} to ${scheme.name}: ${JOB_USE[role](scheme.name, machine)}${only}` : `− Take ${ROLE_NAMES[role]} on ${machine} from ${scheme.name}: nothing new of its starts there`);
+    const row = now.roles?.find((r) => r.role === role);
+    const job = `${ROLE_NAMES[role]} on ${machine}`;
+    if (on) {
+      const others = row?.projects.filter((id) => id !== scheme.id).length ?? 0;
+      lines.push(`+ Switch ${job} on: it is off now${others ? `, and ${others} other scheme${others === 1 ? '' : 's'} already on its list get${others === 1 ? 's' : ''} it too` : ''}`);
+    }
+    if (!projects) continue;
+    lines.push(change.lend_jobs?.includes(role) ? `+ Lend ${job} to ${scheme.name}: ${JOB_USE[role]}${only}` : `− Take ${job} from ${scheme.name}: ${role === 'tools' ? 'its minions lose them now, mid-turn too' : 'nothing new of its starts there'}`);
   }
   if (patch.lend) {
     for (const w of lend.workspaces.filter((w) => !was.workspaces.includes(w))) lines.push(`+ Tick the ${w} workspace`);
@@ -155,11 +169,11 @@ export type JobFacts = { role: Role; on: boolean; paused: boolean; ready: boolea
  */
 export function jobNeed(f: JobFacts, machine: string, scheme: string): string | null {
   const job = ROLE_NAMES[f.role];
-  const who = f.owner ?? 'its owner';
+  const who = f.owner ?? 'Its owner';
   if (!f.ownerIn) return `${who} isn't in ${scheme}, and a computer only works for schemes its owner is in. Add ${who} to ${scheme} first.`;
-  if (!f.on) return `${job} is ${f.paused ? 'paused' : 'switched off'} on ${machine}, so nothing starts there yet. ${f.role === 'turns' ? `Only ${who}` : `${who} or an admin`} also has to ${f.paused ? 'resume it' : 'switch it on'}.`;
-  if (f.failed) return `${job} failed its last set up or test on ${machine}${f.failure ? ` (${f.failure})` : ''}, so nothing starts there yet. It also has to be set up again and pass.`;
+  if (!f.on) return `${machine} has ${job} ${f.paused ? 'paused' : 'switched off'}, so nothing starts there yet. ${who}${f.role === 'turns' ? '' : ' or an admin'} also has to ${f.paused ? 'resume it' : 'switch it on'}.`;
+  if (f.failed) return `${machine} failed its last ${job} set up or test${f.failure ? ` (${f.failure})` : ''}, so nothing starts there yet. It also has to be set up again and pass.`;
+  if (!f.ready) return `${machine} isn't set up for ${job}, so nothing starts there yet. It also has to be set up.`;
   if (f.lendsNothing) return `${machine} has no folder or server ticked, so there is nothing to use there yet. One also has to be ticked.`;
-  if (!f.ready) return `${job} isn't set up on ${machine}, so nothing starts there yet. It also has to be set up.`;
   return null;
 }

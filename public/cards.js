@@ -321,7 +321,7 @@ function lendBody(card) {
   return [
     h('pre', { class: 'instructions-diff' }, ...ml.lines.map((/** @type {string} */ l) => h('div', { class: l.startsWith('+') ? 'add' : 'del' }, l))),
     ml.needs?.length ? h('div', { class: 'cui-notice', 'data-tone': 'warn' }, ...ml.needs.map((n) => h('p', {}, h('b', {}, 'Still needed: '), n))) : '',
-    after ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'After this it lends: '), [after.server ? `the ${after.server} MCP server` : '', after.workspaces.length ? `workspaces ${after.workspaces.join(', ')}` : 'no workspaces'].filter(Boolean).join('; ')) : '',
+    after ? h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Folders and tools it lends after this: '), [after.server ? `the ${after.server} MCP server` : '', after.workspaces.length ? `workspaces ${after.workspaces.join(', ')}` : 'no workspaces'].filter(Boolean).join('; ')) : '',
     ml.why ? h('div', { class: 'small' }, ml.why) : '',
     h('div', { class: 'small' }, h('a', { href: ml.page }, `${ml.name} on the Machines page`)),
   ];

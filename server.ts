@@ -1093,6 +1093,8 @@ if (!BOOT_CHECK)
     runner.pools?.sweepExpired();
     workers.tick();
   });
+/** The scheme whose repo and GitHub login the proof job runs with. */
+const proofProject = () => store.listProjects().find((p) => repoSlug(p.repo_url)?.toLowerCase() === PROOF_REPO && p.repo_dir);
 // A role's Set up and self-test (Build 7 M4).
 machines.roleSetups = new RoleSetups({
   store,
@@ -1114,9 +1116,9 @@ machines.roleSetups = new RoleSetups({
     listed: (project) => runnerTokens.listed(project),
     noCi: async (p) => !!p.repo_dir && (await gitOut(['ls-tree', '--name-only', 'HEAD', '.github/workflows/'], p.repo_dir)) === '',
     // F9: the proof job runs from Citadel's own repo, so the login is that scheme's.
-    proofScheme: () => store.listProjects().find((p) => repoSlug(p.repo_url)?.toLowerCase() === PROOF_REPO && p.repo_dir)?.id,
+    proofScheme: () => proofProject()?.id,
     proof: (id, os) => {
-      const own = store.listProjects().find((p) => repoSlug(p.repo_url)?.toLowerCase() === PROOF_REPO && p.repo_dir);
+      const own = proofProject();
       if (!own) return Promise.resolve({ ok: false, seconds: 0, why: `No scheme has ${PROOF_REPO} as its repo here` });
       return proveMachine({ gh: ghApi(githubOf(own.repo_dir!)), now: Date.now, sleep: (ms) => sleep(ms).then(() => {}) }, id, os);
     },

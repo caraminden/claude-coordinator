@@ -9,7 +9,7 @@ import { away, ciOf, freeGb, health, SHARED_ROLES } from './machine-health.js';
 import { ciUsePart, jobsNow, keepsLine, mannersPart, mannersWords, resumeCi } from './machine-lending.js';
 import { meterPart } from './machine-meter.js';
 import { removing } from './machine-remove.js';
-import { blocking, cannot, changeRole, editCap, limitLines, managesRoles, msvcButton, noMsvc, pauseButton, roleNote, roleOf, schemeChips, setCap, sizeOfferPart, standing } from './machine-role-cards.js';
+import { blocking, cannot, changeRole, editCap, limitLines, managesRoles, msvcButton, noMsvc, pauseButton, refusedNotice, refusedPart, roleNote, roleOf, schemeChips, setCap, sizeOfferPart, standing } from './machine-role-cards.js';
 import { diskBar, installPart, runSelfTest, signInCommand, signInHere, signInPart, workerState } from './machine-worker-row.js';
 import { lastRun } from './role-setup.js';
 import { setupPart } from './role-setup-card.js';
@@ -241,6 +241,7 @@ function roleLine(m, r, { live, redraw, extras }) {
       ? h(
           'div',
           { class: 'mrole-more' },
+          refusedPart(m, r),
           note ? h('p', { class: blocking(m, r) ? 'small' : 'muted small' }, note, r.role === 'ci' ? msvcButton(m, redraw) : null) : null,
           r.on ? schemeChips(m, r, redraw) : null,
           // #2184: its owner lent it to every turn in those schemes; without it only their own turns use it.
@@ -401,7 +402,12 @@ export function machineRow(m, p) {
   const asked = steps?.kind === 'signin' && steps.id === m.id && (!!steps.asked || !!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
   const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
   // Its card above says how it is, and has its Resume, or its setup, which comes before a line to run or picking what it does.
-  const fix = st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup')))) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
+  const fix =
+    st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup'))))
+      ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p))
+      : st.refused
+        ? h('div', { class: 'mrow-fix' }, refusedNotice(st.refused.slice(0, 1)), fixButton(st, m, p))
+        : null;
   // A closed row asks for one thing: with a fix there already, an update that is due waits at the top of the opened row.
   const due = !fix || opened ? p.due(m) : null;
   const update = due ? h('div', { class: 'mrow-fix' }, h('p', {}, due.say), due.button, due.more) : null;

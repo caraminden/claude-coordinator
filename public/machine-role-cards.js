@@ -14,6 +14,7 @@ import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
 /** @import { MachineRole, MachineRoleCaps, MachineRoleKey, MachineRow } from './types.js' */
+/** @import { Trouble } from './role-setup.js' */
 /** @typedef {() => void} Redraw */
 
 // Each role's limits (spec section 7), a line each: its name, its unit, and what an empty one means. CI's threads are the
@@ -190,6 +191,23 @@ export function msvcButton(m, redraw) {
 /** The schemes GitHub refused (schemeTroubles), while CI can run there: with its runner agent off, that is the news. @param {MachineRow} m @param {MachineRole} r */
 export const refusedSchemes = (m, r) => (m.runner_agents?.length || (m.runners && m.online) ? schemeTroubles(r) : []);
 
+/** Text with its web addresses and owner/repo names as links. @param {string} text */
+const linked = (text) => text.split(/(https:\/\/[^\s)]*[^\s).,]|[\w-]+\/[\w.-]*[\w-])/).map((part, i) => (i % 2 ? h('a', { href: part.startsWith('https://') ? part : `https://github.com/${part}`, target: '_blank', rel: 'noopener' }, part) : part));
+
+/** What GitHub refused, then who can fix it on a line of its own. @param {Trouble[]} troubles */
+export const refusedNotice = (troubles) =>
+  h(
+    'div',
+    { class: 'cui-notice refused', 'data-tone': 'warn' },
+    troubles.map((t) => [h('p', {}, linked(t.why)), t.fix ? h('p', {}, h('b', {}, 'Fix: '), t.fix) : null]),
+  );
+
+/** The refused schemes in the opened CI part. @param {MachineRow} m @param {MachineRole} r */
+export function refusedPart(m, r) {
+  const troubles = r.on ? refusedSchemes(m, r) : [];
+  return troubles.length ? [refusedNotice(troubles), h('p', { class: 'muted small' }, 'Other schemes’ CI runs here as usual. Citadel checks again each hour; Test checks now.')] : null;
+}
+
 /** How a role stands, in a few words, and the tone of its chip. @param {MachineRow} m @param {MachineRole} r */
 export function standing(m, r) {
   if (!r.on) return { text: m.paused?.includes(r.role) ? 'paused' : 'off', tone: 'neutral' };
@@ -228,8 +246,7 @@ export function standing(m, r) {
 export function roleNote(m, r) {
   if (!r.on || standing(m, r).tone === 'ok') return null;
   if (r.role === 'ci' && noMsvc(m)) return msvcNote(m);
-  const refused = refusedSchemes(m, r);
-  if (refused.length) return `${refused.join(' ')} Other schemes’ CI runs here as usual. Citadel checks again each hour; Test checks now.`;
+  if (refusedSchemes(m, r).length) return null; // refusedPart says it
   const run = lastRun(r);
   const n = r.projects.length;
   if (run?.done && !run.ok && !blocking(m, r)) return r.role === 'gpu' && !gpuBox(m) ? 'Setup failed; nothing is waiting for it. Fix: run the Linux connect command in WSL.' : 'Setup failed; nothing is waiting for it. Fix: press Set up again.';

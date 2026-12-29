@@ -396,6 +396,7 @@ test("a scheme GitHub refuses is that scheme's problem: the PC's CI set-up still
   await settle();
   await settle();
   assert.deepEqual([t.run('ci')!.ok, t.ci.proofs.length], [true, 1]);
+  assert.equal(t.run('ci')!.report, '1 runner for 2 schemes', 'the refused one is not counted as served');
   t.ci.runners.set(delve.id, [{ id: 1, name: 'JOSH-PC', status: 'offline', busy: false, labels: ['delve-ci'] }]);
   assert.equal((await go()).ok, false, 'its own runner is off');
   t.ci.runners.delete(delve.id);

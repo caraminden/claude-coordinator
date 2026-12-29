@@ -438,7 +438,8 @@ export class RoleSetups {
         seconds = Math.max(seconds, p.seconds);
       }
     }
-    a.run.report = ok ? (proof && agents.length ? `First real job ran in ${seconds} s` : `${runners} runner${runners === 1 ? '' : 's'} for ${schemes.length} scheme${schemes.length === 1 ? '' : 's'}`) : null;
+    const served = schemes.length - refusals.length;
+    a.run.report = !ok ? null : proof && agents.length ? `First real job ran in ${seconds} s` : served || !refusals.length ? `${runners} runner${runners === 1 ? '' : 's'} for ${served} scheme${served === 1 ? '' : 's'}` : null;
     this.finish(a, ok, ok ? null : 'A check failed: its line says why.');
   }
 

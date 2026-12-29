@@ -48,7 +48,7 @@ export const NOTICE = {
   /** The owner's time zone before their browser has said one: Citadel's Pacific (Josh, 2026-11-12). */
   defaultTz: ZONE,
   /**
-   * How often each role's daily check runs, and how soon a failed one, or one that couldn't start, is tried again: a
+   * How often each role's daily check runs, and how soon a failed one, one that couldn't start, or a CI one with a scheme refused, is tried again: a
    * failed run keeps the role's work off (machine-roles.ts setupFailed), so a blip mustn't hold it for a day.
    */
   checkEveryMs: 24 * HOUR,

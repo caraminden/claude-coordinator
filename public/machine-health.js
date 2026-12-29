@@ -8,11 +8,12 @@ import { lastRun } from './role-setup.js';
 
 /** @import { MachineRole, MachineRoleKey, MachineRow } from './types.js' */
 /** @import { Live } from './machine-card.js' */
+/** @import { Trouble } from './role-setup.js' */
 /** @typedef {{ kind: 'raise' | 'signin' | 'test' | 'lend' | 'setup' | 'connect' | 'role' | 'fix' | 'resume' | 'resume-ci', label: string, role?: MachineRoleKey, to?: number, verb?: string }} Act what the row's one button does */
 /**
  * `say` is its short line, `why` the sentence beside the fix; `need`: its owner has something to do, so it sorts first;
- * `up`: it can take work now.
- * @typedef {{ tone: 'ok' | 'warn' | 'danger' | 'info' | 'neutral', word: string, say: string, why?: string, act?: Act | null, need?: boolean, up?: boolean }} Health
+ * `up`: it can take work now; `refused`: the schemes whose CI GitHub refused, on a computer that works.
+ * @typedef {{ tone: 'ok' | 'warn' | 'danger' | 'info' | 'neutral', word: string, say: string, why?: string, act?: Act | null, need?: boolean, up?: boolean, refused?: Trouble[] }} Health
  */
 
 /** The roles a PC lends to its owner's schemes, in the page's order (spec section 3). @type {MachineRoleKey[]} */
@@ -100,8 +101,7 @@ function found(m, live) {
   // GitHub refused a scheme it lends CI to (#3077): shown, but the computer works and its owner may have no say in that repo.
   const refused = on.flatMap((r) => refusedSchemes(m, r));
   if (refused.length && rest.up) {
-    const more = refused.length - 1;
-    return { ...rest, tone: 'warn', word: 'Needs access', why: `${refused[0]}${more ? ` ${count(more, 'more scheme')} like it: see CI runners.` : ''}`, act: { kind: 'role', label: 'See CI runners', role: 'ci' } };
+    return { ...rest, refused, act: { kind: 'role', label: refused.length > 1 ? `See all ${refused.length}` : 'See CI runners', role: 'ci' } };
   }
   return rest;
 }

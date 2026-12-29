@@ -65,7 +65,7 @@ test('a later boot changes nothing: an owner picked since stays, Josh again incl
   );
 });
 
-test("it does nothing when Josh doesn't own the scheme any more, or scheme 8 is another one", () => {
+test("it does nothing when Josh doesn't own the scheme any more, or scheme 8 is another one, even with FuckSpamTexts at a different number", () => {
   const moved = before();
   const third = open(moved.file, (s) => {
     const rachel = s.createUser({ name: 'Rachel', login: 'rachel' });
@@ -82,12 +82,13 @@ test("it does nothing when Josh doesn't own the scheme any more, or scheme 8 is 
   const other = before();
   open(other.file, (s) => {
     s.db.prepare("UPDATE projects SET owner_id = ?, name = 'Something else' WHERE id = 8").run(other.josh.id);
+    s.db.prepare("UPDATE projects SET name = 'FuckSpamTexts' WHERE id = 4").run();
     s.setSetting('schema_version', at - 1);
   });
-  assert.equal(
-    open(other.file, (s) => s.getProject(8)?.owner_id),
-    other.josh.id,
-  );
+  open(other.file, (s) => {
+    assert.deepEqual(people(s, 8), ['josh owner', 'cara']);
+    assert.deepEqual(people(s, 4), ['josh owner']);
+  });
 });
 
 test('a database without scheme 8, or with no Cara in it, opens unchanged', () => {

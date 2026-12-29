@@ -1,0 +1,16 @@
+# A system unit (README, "Down alerts"): root copies it to /etc/systemd/system. It runs as cara but outside
+# user@1002.service, so it still pushes when the account's service manager and everything under it is gone (#3098).
+[Unit]
+Description=Citadel down alert: web-pushes every admin (and a contraption's owner) when Citadel or a contraption is down
+
+[Service]
+Type=oneshot
+User=cara
+UMask=0077
+# How systemctl --user reaches the account's service manager from out here; without one, whether Citadel answers decides.
+Environment=XDG_RUNTIME_DIR=/run/user/1002
+# /var/lib/citadel-watchdog: when each one was first seen down, and whether the push went out.
+StateDirectory=citadel-watchdog
+# argv[0] is citadel-watchdog, not node: ananicy-cpp's rule for node would run it at idle priority (deploy/priority.md).
+ExecStart=@/usr/bin/node citadel-watchdog /home/cara/claude-coordinator/tools/watchdog.ts
+TimeoutStartSec=2min

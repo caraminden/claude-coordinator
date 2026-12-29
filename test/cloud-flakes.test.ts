@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, mock, test } from 'node:test';
-import { CLOUD_SOURCE, cloudCostUsd, HELPERS_SWITCH, keepNights, nightSightings, readNight, SWEEP, sweepsKey, type SweepNight } from '../src/cloud-flakes.ts';
+import { CLOUD_SOURCE, cloudCostUsd, HELPERS_SWITCH, keepNights, nightSightings, ON_GITHUB, readNight, SWEEP, sweepsKey, type SweepNight } from '../src/cloud-flakes.ts';
 import { pickPlace } from '../src/cloud-pick.ts';
 import { Store } from '../src/db.ts';
 import { OUTSIDE_SWITCH } from '../src/sched-outside.ts';
@@ -14,7 +14,7 @@ import { printedResult } from '../src/cloud-turn.mjs';
 import { cloudHelperRoutes } from '../src/routes/cloud-helpers.ts';
 import { projectRoutes } from '../src/routes/projects.ts';
 import { flakeBrief } from '../src/flakes.ts';
-import { batchStep, collect, fits, flag, helpersOff, io, judge, type Plan, proof, type Ran, readBatches, replyBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
+import { batchStep, collect, fits, flag, helpersOff, io, judge, onGithub, type Plan, proof, type Ran, readBatches, replyBatches, sessionText, sweep } from '../tools/cloud-flake.ts';
 
 // Flake repeat-runs in cloud sessions (#2187): a night's results as a minion posts them, the cloud sightings they make, which
 // the Test health tab shows as cloud-only and the fix-minion count never sees, and the VM script's verdicts.
@@ -428,6 +428,65 @@ test('a sweep ends by its deadline: the batches back by then are posted as its n
     Object.assign(io, saved);
     env === undefined ? delete process.env.COORDINATOR_TOKEN : (process.env.COORDINATOR_TOKEN = env);
   }
+});
+
+test("a file the cloud VM can't run gets its batch on GitHub's runners, and both halves are one night", async () => {
+  const saved = { ...io };
+  const env = process.env.COORDINATOR_TOKEN;
+  const [file] = ON_GITHUB;
+  const plans: Plan[] = [];
+  const posted: { files: { file: string }[]; error: string | null; sessions: number }[] = [];
+  const now = 1_800_000_000_000;
+  let github = [row(file, 'clean')];
+  Object.assign(io, {
+    helpersOff: async () => null,
+    noCloud: () => null,
+    now: () => now,
+    picks: async () => ['test/a.test.ts', file],
+    github: async (f: string, copies: number, deadline: number) => (assert.deepEqual([f, copies, deadline], [file, 10, now + 25 * 60_000]), readBatches(github.map((r) => JSON.stringify(r)).join('\n'))),
+    start: async (p: Plan): Promise<Ran> => (plans.push(p), { batches: readBatches(JSON.stringify(row('test/a.test.ts', 'clean'))), started: true, minutes: 9, sha: null, error: null }),
+    post: async (night: (typeof posted)[0]) => (posted.push(night), { sightings: 0 }),
+  });
+  try {
+    process.env.COORDINATOR_TOKEN = 'x';
+    assert.equal(await sweep(10, 10, true), 0);
+    assert.equal(plans[0].steps.length, 1, 'the session gets only the other file');
+    assert.doesNotMatch(plans[0].steps[0], new RegExp(file));
+    assert.deepEqual([posted[0].files.map((f) => f.file), posted[0].error], [['test/a.test.ts', file], null]);
+    // GitHub gave nothing back: the night says so, as for any file.
+    github = [];
+    assert.equal(await sweep(10, 10, true), 1);
+    assert.equal(posted[1].error, `1 of 2 files came back with no result: ${file}`);
+    // Only such files picked: no session is started, or counted.
+    github = [row(file, 'red', 10)];
+    Object.assign(io, { picks: async () => [file] });
+    assert.equal(await sweep(10, 10, true), 0);
+    assert.deepEqual([plans.length, posted[2].sessions, posted[2].files.length], [2, 0, 1]);
+  } finally {
+    Object.assign(io, saved);
+    env === undefined ? delete process.env.COORDINATOR_TOKEN : (process.env.COORDINATOR_TOKEN = env);
+  }
+});
+
+test("a batch on GitHub's runners comes back by its own line, is stopped at the deadline, and never runs on perigee", async () => {
+  const [file] = ON_GITHUB;
+  const dir = mkdtempSync(join(root, 'heavy-'));
+  const heavy = (name: string, body: string) => {
+    writeFileSync(join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    return join(dir, name);
+  };
+  const later = Date.now() + 3_600_000;
+  const asked = join(dir, 'asked');
+  const ran = heavy('ran', `printf '%s\\n' "$CITADEL_HEAVY_GITHUB" "$3" > '${asked}'\necho '{"other":1}'\necho '${JSON.stringify(row(file, 'flaky', 3))}'`);
+  assert.deepEqual(
+    (await onGithub(file, 10, later, ran)).map((b) => [b.file, b.verdict, b.failed]),
+    [[file, 'flaky', 3]],
+  );
+  assert.match(readFileSync(asked, 'utf8'), new RegExp(`^1\\n.*; bash tools/cloud-flake-vm\\.sh run ${file} 10 '' \\d+ && tail -n 1 `));
+  // No runner took it, so citadel-heavy runs the command here: it stops at once.
+  assert.deepEqual(await onGithub(file, 10, later, heavy('here', 'unset GITHUB_ACTIONS; "$@"')), []);
+  assert.deepEqual(await onGithub(file, 10, Date.now(), heavy('stuck', 'sleep 600')), []);
+  assert.deepEqual(await onGithub(file, 10, later, join(dir, 'missing')), []);
 });
 
 test("citadel-cloud's live line: one note per step, rewritten in place, and only this minion's own", async () => {

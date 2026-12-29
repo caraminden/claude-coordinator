@@ -36,6 +36,13 @@ export const SWEEP = {
   keep: 30,
 };
 
+/**
+ * Files the nightly sweep runs on GitHub's own runners, not on the cloud VM (#3076; Cara, 2026-12-29, picked "Run it on GitHub's
+ * machines"). The VM's guarded `tar` saves a link that leads outside the folder as a plain file, on purpose, and a turn's folder
+ * holds one (to Node), so a turn sent to a PC never starts there.
+ */
+export const ON_GITHUB: readonly string[] = ['test/machine-turn.test.ts'];
+
 /** What one batch of a file came to on the VM (tools/cloud-flake-vm.sh's verdicts). */
 export const VERDICTS = ['clean', 'flaky', 'red', 'skipped', 'stopped'] as const;
 export type Verdict = (typeof VERDICTS)[number];

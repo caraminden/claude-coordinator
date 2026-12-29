@@ -18,6 +18,7 @@
 //       on GitHub; the night (results, sessions × minutes, its cost) goes to the Test health tab, and each flaky file there
 //       becomes a cloud sighting, marked cloud-only, which never refuses a ship or starts a fix minion. Exits 1 when a
 //       picked file came back with no result (the night says which). While the cloud helpers switch is off it runs nothing.
+//       A file that can't run on the VM (ON_GITHUB, src/cloud-flakes.ts) gets its batch on GitHub's own runners, beside the session.
 //       It prints a line as each batch comes back and ends by itself within 25 minutes, posting what came back by then, cut short.
 //
 // The session runs tools/cloud-flake-vm.sh's steps, each under 25 minutes, and pushes its results to a cloud/ branch, which
@@ -28,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLOUD, cloudBranch } from '../src/cloud-pool.ts';
-import { cloudCostUsd, HELPERS_OFF, readNight, SWEEP, type SweepFile } from '../src/cloud-flakes.ts';
+import { cloudCostUsd, HELPERS_OFF, ON_GITHUB, readNight, SWEEP, type SweepFile } from '../src/cloud-flakes.ts';
 import { githubRepo } from '../src/github.ts';
 import { jsonLines } from '../src/json-lines.ts';
 
@@ -281,6 +282,7 @@ export const io = {
     const back = await teleport(job, id).catch((err: unknown) => console.log(`cloud-flake: the read failed: ${err instanceof Error ? err.message : String(err)}`));
     return back?.result?.reply ?? '';
   },
+  github: (file: string, copies: number, deadline: number) => onGithub(file, copies, deadline),
   /** The files to sweep: the scheme's flakiest (or CLOUD_FLAKE_PICKS, comma-separated, for a try), those on the ref's tip. */
   picks: async (n: number, ref: string) => {
     git('fetch', '-q', 'origin', ref);
@@ -291,6 +293,33 @@ export const io = {
   post: async (night: unknown) => (await api('cloud-sweep', night)) as { sightings: number },
   now: () => Date.now(),
 };
+
+/** A file's batch on GitHub's own runners, judged there by the VM's script; none when it didn't come back by the deadline. It never runs on perigee: citadel-heavy falls back to it when no runner takes the job. */
+export async function onGithub(file: string, copies: number, deadline: number, heavy = join(tools, 'citadel-heavy')): Promise<SweepFile[]> {
+  const cmd = `[ -n "\${GITHUB_ACTIONS:-}" ] || { echo "cloud-flake: no GitHub runner took it"; exit 69; }; ${batchStep(file, copies)} '' ${vmUntil(deadline)} && tail -n 1 .citadel/out/flake.jsonl`;
+  const child = spawn(heavy, ['bash', '-c', cmd], { cwd: repo, detached: true, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CITADEL_HEAVY_GITHUB: '1', CITADEL_HEAVY_JUDGE: '0' } });
+  const late = setTimeout(
+    () => {
+      try {
+        process.kill(-(child.pid ?? 0), 'SIGTERM');
+      } catch {} // it has just ended
+    },
+    Math.max(0, deadline - Date.now()),
+  );
+  let out = '';
+  child.stdout.setEncoding('utf8').on('data', (s: string) => (out += s));
+  await new Promise<void>((done) => child.once('error', () => done()).once('close', () => done()));
+  clearTimeout(late);
+  // Only the batch's own line: the runner's other output may hold JSON too.
+  const got = readBatches(
+    out
+      .split('\n')
+      .filter((l) => l.startsWith(`{"file":"${file}"`))
+      .join('\n'),
+  );
+  if (!got.length) console.log(`cloud-flake: ${file}: no result from GitHub's runners${out.trim() ? `:\n${out.trim().slice(-1500)}` : ''}`);
+  return got;
+}
 
 function home(files: string[], copies: number, why: string): boolean {
   let ok = true;
@@ -389,23 +418,26 @@ export async function sweep(n: number, copies: number, post: boolean): Promise<n
   const branch = cloudBranch(id, Date.now());
   const beat = { branch: `${branch}-beat`, deadline };
   console.log(`cloud-flake: sweeping ${picks.length} files × ${copies} copies on ${ref}, a line as each batch comes back, until ${new Date(deadline).toISOString()}: ${picks.join(', ')}`);
-  const ran = await io.start({ repo: io.repo(), ref, branch, beat: beat.branch, deadline, steps: picks.map((f) => batchStep(f, copies, beat)) });
-  for (const b of ran.batches ?? []) console.log(line(b));
+  const vm = picks.filter((f) => !ON_GITHUB.includes(f));
+  const none: Ran = { batches: [], started: false, minutes: 0, sha: null, error: null };
+  const [ran, ...github] = await Promise.all([vm.length ? io.start({ repo: io.repo(), ref, branch, beat: beat.branch, deadline, steps: vm.map((f) => batchStep(f, copies, beat)) }) : none, ...picks.filter((f) => ON_GITHUB.includes(f)).map((f) => io.github(f, copies, deadline))]);
+  const files = [...(ran.batches ?? []), ...github.flat()];
+  for (const b of files) console.log(line(b));
   if (ran.readBack) console.log("cloud-flake: read off the session's printed result, with no failure detail: its pushes to GitHub didn't arrive (the VM script's 'push failed' lines say why)");
-  console.log(costLine(ran.minutes));
-  const missing = ran.batches ? picks.filter((f) => !ran.batches!.some((b) => b.file === f)) : [];
+  if (vm.length) console.log(costLine(ran.minutes));
+  const missing = ran.batches ? picks.filter((f) => !files.some((b) => b.file === f)) : [];
   // The VM's own stop counts too: its skipped batches can reach home before the deadline, as a whole result with files missing.
   const short = ran.cut || io.now() >= vmUntil(deadline) * 1000 ? `cut short at the sweep's ${cap}-minute deadline: ` : '';
   const error = ran.batches ? (missing.length ? `${short}${missing.length} of ${picks.length} files came back with no result: ${missing.join(', ')}` : null) : `${short}${ran.error ?? 'no result'}`;
   if (missing.length) console.log(`cloud-flake: ${error}`);
-  const night = { sha: ran.sha, sessions: ran.started ? 1 : 0, minutes: ran.started ? ran.minutes : 0, files: ran.batches ?? [], error };
+  const night = { sha: ran.sha, sessions: ran.started ? 1 : 0, minutes: ran.started ? ran.minutes : 0, files, error };
   if (!post) {
     console.log(`cloud-flake: not posted (--no-post): ${JSON.stringify(night)}`);
-    if (!ran.batches?.length) console.log(failed(picks.length, error));
+    if (!files.length) console.log(failed(picks.length, error));
     return error ? 1 : 0;
   }
   const saved = await io.post(night);
-  if (ran.batches?.length) console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
+  if (files.length) console.log(`cloud-flake: the night is on the Test health tab; ${saved.sightings} cloud sighting(s) recorded${error ? `; ${error}` : ''}`);
   else console.log(failed(picks.length, error));
   return error ? 1 : 0;
 }
@@ -433,7 +465,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(
       readFileSync(fileURLToPath(import.meta.url), 'utf8')
         .split('\n')
-        .slice(1, 24)
+        .slice(1, 25)
         .join('\n')
         .replace(/^\/\/ ?/gm, ''),
     );

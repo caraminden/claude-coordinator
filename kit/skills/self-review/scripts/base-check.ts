@@ -698,6 +698,7 @@ function planData(root: string, base: string, changes: Change[], cmd: string | n
     };
     // Every changed data file the test names, each once, or one of that name when the path leads nowhere here.
     const written = [...new Set([...text.matchAll(/(['"`])([^'"`\n]+\.json)\1/g)].map((m) => m[2]))];
+    const found = new Set(written.map(find));
     const named = new Set(written.map((w) => find(w) ?? [...changed].find((q) => basename(q) === basename(w))).filter((f) => f !== undefined));
     if (jvm) {
       for (const file of named) {
@@ -709,6 +710,7 @@ function planData(root: string, base: string, changes: Change[], cmd: string | n
         const shared = new Set([...named].flatMap((f) => (f === file ? innerKeys(head) : [...Object.keys(Object(json(f).head)), ...innerKeys(json(f).head)])));
         if (cmd) note(file, keys, '--cmd runs only changed test files');
         else if (typeof task === 'string') note(file, keys, task);
+        else if (!found.has(file)) note(file, keys, 'it names a file of that name by a path that leads nowhere here, so whether it reads this one is a guess');
         else if (!writes.has(file)) note(file, keys, 'the file sits outside a test folder, so the base would read its own copy');
         else {
           const all = casesOf(text, 'jvm');
@@ -748,7 +750,9 @@ function planData(root: string, base: string, changes: Change[], cmd: string | n
         continue;
       }
       if (blocks.length) add({ rows: [...(entry?.rows ?? []), ...blocks] });
-      const loose = keys.filter((k) => !calls.some((c) => c.name === name && (c.keys[0] ?? '') === k));
+      // A test that only ever takes other lists of the file by name has nothing to do with this one.
+      const whole = [...text.matchAll(new RegExp(`\\b${name}\\b(?!\\s*(?:\\.\\w|\\[['"]))`, 'g'))].length > 1;
+      const loose = keys.filter((k) => !calls.some((c) => c.name === name && (c.keys[0] ?? '') === k) && (!k || whole || new RegExp(`\\b${k.replace(/\W/g, '\\$&')}\\b`).test(text)));
       if (loose.length) note(file, loose, "no test.each takes them as they are, so it can't tell which case reads them");
     }
   }
@@ -1026,6 +1030,8 @@ function runGroup(argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv },
     };
     // Ctrl-C and a stop reach this process only, now that the test has its own group: pass them on, and let main clean up.
     const onSignal = (signal: NodeJS.Signals) => {
+      // `timeout` signals twice: with nobody listening, the second would end this process halfway through the cleanup.
+      for (const s of signals) process.on(s, () => {});
       stop();
       settle();
       reject(new Error(`stopped by ${signal}`));

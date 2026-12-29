@@ -752,6 +752,18 @@ test('Gradle tests are judged per case on the base; one that needs the new code 
   r = checkGradle(rows);
   assert.match(r.stdout, /^skipped +\S+RowsTest\.kt › RowsTest\.words: it fails on the base, but didn't pass there with the old rows of rows\.json words, so nothing shows/m, r.stdout + r.stderr);
   assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 1 skipped$/m);
+
+  // The path in the test leads nowhere, and only the file's name fits: a guess too.
+  writeFileSync(join(rows, 'test', 'rows.json'), JSON.stringify({ words: ['old'] }));
+  writeFileSync(join(rows, src, 'RowsTest.kt'), readFileSync(join(rows, src, 'RowsTest.kt'), 'utf8').replace('../../test/rows.json', 'tmp/rows.json'));
+  git(rows, 'switch', '-q', '-C', 'main');
+  commit(rows);
+  git(rows, 'switch', '-q', '-C', 'feature');
+  writeFileSync(join(rows, 'test', 'rows.json'), JSON.stringify({ words: ['old', 'package'] }));
+  commit(rows);
+  r = checkGradle(rows);
+  assert.match(r.stdout, /^skipped +\S+RowsTest\.kt with test\/rows\.json: .*is a guess/m, r.stdout + r.stderr);
+  assert.match(r.stdout, /^Result: 0 pass on the base, 0 red, 1 skipped$/m);
 });
 
 test('when Gradle, the SDK or the time runs out it says it did not check, and why', () => {
@@ -826,7 +838,10 @@ test('end to end: a row added to a JSON file is judged in the test.each suite th
   const dir = repo('rows');
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'vitest run' } }));
   writeFileSync(join(dir, '.gitignore'), 'node_modules\n');
-  writeFileSync(join(dir, 'test', 'double-cases.json'), JSON.stringify({ doubles: [{ n: 1, want: 2 }], odd: [1] }));
+  writeFileSync(join(dir, 'test', 'double-cases.json'), JSON.stringify({ doubles: [{ n: 1, want: 2 }], odd: [1], kept: [1] }));
+  // One that only takes a list nobody changed is left alone; one that reads the file some other way is said.
+  writeFileSync(join(dir, 'test', 'kept.test.ts'), "import cases from './double-cases.json' with { type: 'json' };\n\ntest.each(cases.kept)('kept', () => {});\n");
+  writeFileSync(join(dir, 'test', 'spread.test.ts'), "const { doubles } = JSON.parse(readFileSync(new URL('./double-cases.json', import.meta.url), 'utf8'));\ntest.each(doubles)('x', () => {});\n");
   writeFileSync(join(dir, 'test', 'rows.test.ts'), "import cases from './double-cases.json' with { type: 'json' };\n\ntest.each(cases.doubles)('double $n', ({ n, want }) => expect(double(n)).toBe(want));\ntest('odd', () => cases.odd.forEach(check));\n");
   // A stand-in vitest: runs double() over the rows as the real one would, and writes the report it is asked for.
   mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
@@ -858,6 +873,7 @@ import(process.cwd() + '/math.ts').then(({ double }) => {
         { n: 3, want: 6 },
       ],
       odd: [1, 3],
+      kept: [1],
     }),
   );
   commit(dir);
@@ -867,7 +883,9 @@ import(process.cwd() + '/math.ts').then(({ double }) => {
   assert.match(r.stdout, /^PASSES ON BASE +test\/rows\.test\.ts › double 3 \(double-cases\.json doubles\[2\]\)$/m);
   assert.doesNotMatch(r.stdout, /double 1 /, 'the untouched row is not judged');
   assert.match(r.stdout, /^skipped +test\/rows\.test\.ts with test\/double-cases\.json: new or changed rows in odd: no test\.each takes them as they are/m);
-  assert.match(r.stdout, /^Result: 1 pass on the base .*, 1 red, 1 skipped$/m);
+  assert.match(r.stdout, /^skipped +test\/spread\.test\.ts with test\/double-cases\.json: new or changed rows in doubles, odd: it isn't read into a name of its own/m);
+  assert.doesNotMatch(r.stdout, /kept/);
+  assert.match(r.stdout, /^Result: 1 pass on the base .*, 1 red, 2 skipped$/m);
 });
 
 const alive = (pid: number) => {
@@ -914,8 +932,10 @@ test('stopping the base check itself stops the test it is running', async () => 
   const p = spawn(process.execPath, [SCRIPT], { cwd: dir, env, stdio: 'ignore' });
   const exited = new Promise((r) => p.once('exit', r));
   await until('the test started', () => pids().length === 3);
-  p.kill('SIGTERM');
+  // Again and again until it's gone, as `timeout` sends it twice: the cleanup still runs to its end.
+  const again = setInterval(() => p.kill('SIGTERM'), 1);
   await exited;
+  clearInterval(again);
   await allGone(pids());
   assert.equal(git(dir, 'worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1, 'its scratch worktree is cleaned up');
 });

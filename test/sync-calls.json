@@ -92,6 +92,7 @@
  },
  "src/db-warmer.ts": {
   "readThrough": ["boot",1,"db-warmer worker thread only"],
+  "ChatWarmer.constructor": ["boot",1,"db-warmer worker thread only"],
   "(module)": ["boot",3,"db-warmer worker thread only"]
  },
  "src/db-writer.ts": {

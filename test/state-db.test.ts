@@ -48,6 +48,7 @@ test('opening a database moves its session state into state.db, and the main fil
   assert.equal(s.getClaudeState('projects/a/1.jsonl', true)!.data!.length, 2_000_000);
   assert.equal(s.listClaudeState(1, null).length, 1);
   assert.equal(s.listClaudeState(1, 1).length, 1);
+  assert.deepEqual([s.hasClaudeState(1, 1), s.hasClaudeState(1, 99), s.hasClaudeState(99, 1)], [true, true, false], "its own, its scheme's shared, neither");
   assert.equal((s.db.prepare('PRAGMA state.auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum, 2, 'incremental, for the prune');
   s.db.exec('PRAGMA state.wal_checkpoint(TRUNCATE)');
   s.putClaudeState(row('projects/a/big.jsonl', 1, 20_000_000));

@@ -1,14 +1,19 @@
 // Keeps coordinator.db and its -wal in the box's memory (#1560). perigee evicts file cache from the server's group even with
 // gigabytes free, so the server's one thread spent 8 to 9% of its time waiting for database pages to come off disk (#1537).
 // Measured there: a file read once was 5% in memory 16 s later; re-read every 5 s it stayed at 100%, every 15 s it did not.
-// So a worker thread reads both files end to end every WARM_MS. It never touches SQLite and never the event loop.
+// So a worker thread reads both files end to end every WARM_MS, never on the event loop.
+//
+// events.db is several GB, too big to keep whole, so after each pass the worker asks SQLite for the part the server's thread
+// reads all day (ChatWarmer, #3075): what people, notes and cards said in every open minion's chat, and the newest events of any.
 //
 // It limits itself: a pass that read at under SLOW_MB_S means the pages were coming off disk. After SLOW_PASSES of those in a row
 // it waits BACKOFF_MS before the next pass (and counts that), so it can't become the box's top disk reader. One pass at a time:
 // a pass longer than the period just delays the next, nothing queues.
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, Worker, workerData } from 'node:worker_threads';
 import type { Store } from './db.ts';
+import { attachEventsIfThere } from './events-db.ts';
 import { thrown } from './thrown.ts';
 
 export const WARM_MS = 5000;
@@ -18,6 +23,8 @@ export const BACKOFF_MS = 30_000;
 /** A pass smaller than this says nothing about the disk's speed: it is not counted as slow. */
 export const MIN_MB_FOR_SPEED = 8;
 export const WARMER_SETTING = 'db-warmer';
+/** How many of the newest events ChatWarmer keeps in memory whatever their kind: about a day of them, 41 MB (Dec 29). */
+export const RECENT_EVENTS = 20_000;
 const CHUNK = 1 << 20;
 
 /** The last pass as the Status page's sample stores it; backoffs counts since the server started. */
@@ -53,9 +60,44 @@ export class Pacer {
   }
 }
 
+/**
+ * Reads through SQLite the chat log's pages that reads on the server's thread touch, so none of those waits for the disk
+ * (#3075: finding the open cards, or one card's answer, held everyone up to 7.7 s). For the 173 open minions it was 27,000
+ * rows, 17 MB (Dec 29); a chat's Claude events, nearly all of the file, are left out but for the newest.
+ */
+export class ChatWarmer {
+  private db: DatabaseSync;
+  private hasState: boolean;
+  constructor(path: string, statePath: string) {
+    this.db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+    attachEventsIfThere(this.db, path);
+    this.hasState = existsSync(statePath);
+    if (this.hasState) this.db.prepare('ATTACH DATABASE ? AS state').run(statePath);
+    // No cache of its own: a page it already held would not be read again, and the box would drop it from memory.
+    for (const { name } of this.db.prepare('PRAGMA database_list').all() as { name: string }[]) this.db.exec(`PRAGMA "${name}".cache_size = 0`);
+  }
+
+  /** One pass; the events read. A statement per chat, so no read holds a snapshot (and the WAL's reset) for long. */
+  pass(): number {
+    const count = (sql: string, ...args: number[]) => Number((this.db.prepare(sql).get(...args) as { n: number }).n);
+    let rows = 0;
+    // length() of a text reads all of it, its overflow pages too.
+    for (const { id } of this.db.prepare("SELECT id FROM tickets WHERE status != 'closed'").all() as { id: number }[]) {
+      rows += count("SELECT COUNT(length(data)) AS n FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind != 'claude'", id);
+      count('SELECT COUNT(*) AS n FROM events INDEXED BY events_ticket WHERE ticket_id = ?', id);
+    }
+    rows += count("SELECT COUNT(length(data)) AS n FROM events WHERE id > (SELECT MAX(id) FROM events) - ? AND kind = 'claude'", RECENT_EVENTS);
+    // Which session files are saved, looked up as a turn starts and ends. Never the files themselves, up to 60 MB each.
+    if (this.hasState) count("SELECT COUNT(mtime) AS n FROM state.claude_state INDEXED BY claude_state_owner WHERE ticket_id IS NULL OR ticket_id IN (SELECT id FROM tickets WHERE status != 'closed')");
+    return rows;
+  }
+}
+
 export interface Warmer {
   worker: Worker;
   stats: () => WarmStats;
+  /** The chat log's last pass (ChatWarmer): how long it took and how many events it read. */
+  chat: () => { ms: number; rows: number };
   stop: () => void;
 }
 
@@ -65,10 +107,10 @@ export interface Warmer {
  */
 export function warmDatabase(store: Store, everyMs = WARM_MS, settingMs = 5000): Warmer | null {
   if (!store.statePath) return null;
-  // [last pass ms, last pass MB, backoffs]; and one flag, 1 = on.
-  const shared = new Float64Array(new SharedArrayBuffer(8 * 3));
+  // [last pass ms, last pass MB, backoffs, the chat log's last pass ms, its rows]; and one flag, 1 = on.
+  const shared = new Float64Array(new SharedArrayBuffer(8 * 5));
   const flag = new Int32Array(new SharedArrayBuffer(4));
-  const worker = new Worker(new URL(import.meta.url), { workerData: { warm: { path: store.path, everyMs, shared, flag } }, trackUnmanagedFds: false });
+  const worker = new Worker(new URL(import.meta.url), { workerData: { warm: { path: store.path, statePath: store.statePath, everyMs, shared, flag } }, trackUnmanagedFds: false });
   worker.unref();
   const apply = () => {
     try {
@@ -85,6 +127,7 @@ export function warmDatabase(store: Store, everyMs = WARM_MS, settingMs = 5000):
   return {
     worker,
     stats: () => ({ ms: shared[0], mb: shared[1], backoffs: shared[2] }),
+    chat: () => ({ ms: shared[3], rows: shared[4] }),
     stop: () => {
       clearInterval(timer);
       void worker.terminate();
@@ -93,7 +136,7 @@ export function warmDatabase(store: Store, everyMs = WARM_MS, settingMs = 5000):
 }
 
 if (!isMainThread && workerData?.warm) {
-  const { path, everyMs, shared, flag } = workerData.warm as { path: string; everyMs: number; shared: Float64Array; flag: Int32Array };
+  const { path, statePath, everyMs, shared, flag } = workerData.warm as { path: string; statePath: string; everyMs: number; shared: Float64Array; flag: Int32Array };
   const buf = Buffer.allocUnsafe(CHUNK);
   // The database's own fd is opened once and never closed: closing any fd on a file drops the process's SQLite locks on it (#860).
   // The Worker is made with trackUnmanagedFds: false, so even this worker's exit leaves it open.
@@ -121,6 +164,17 @@ if (!isMainThread && workerData?.warm) {
     }
     return { bytes, ms: performance.now() - t0 };
   };
+  let chat: ChatWarmer | null = null;
+  const chatPass = () => {
+    const t0 = performance.now();
+    try {
+      chat ??= new ChatWarmer(path, statePath);
+      shared[4] = chat.pass();
+    } catch (err) {
+      console.error(`Database warmer: reading the chat log: ${thrown(err).message ?? err}`);
+    }
+    return (shared[3] = Math.round((performance.now() - t0) * 10) / 10);
+  };
   const loop = () => {
     let wait = everyMs;
     if (Atomics.load(flag, 0) !== 1) {
@@ -133,7 +187,9 @@ if (!isMainThread && workerData?.warm) {
       shared[0] = Math.round(ms * 10) / 10;
       shared[1] = Math.round(mb * 10) / 10;
       if (p.backoff) shared[2]++;
-      wait = p.wait;
+      // A backoff is about the first pass's 500 MB. The chat log's share is small and always goes on, at most half the time.
+      const chatMs = chatPass();
+      if (!p.backoff) wait = Math.max(chatMs, p.wait - chatMs);
     }
     setTimeout(loop, wait);
   };

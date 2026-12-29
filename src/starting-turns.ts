@@ -78,7 +78,7 @@ export class StartingTurns extends Map<number, StartMark> {
       const ticket = this.host.noTurns() ? undefined : store.getTicket(id);
       const project = ticket && store.getProject(ticket.project_id);
       // Nothing stored, nothing to restore: no need to ask whose Claude it runs on.
-      if (ticket && project && ticket.status !== 'closed' && (store.listClaudeState(project.id, ticket.id).length || store.listClaudeState(project.id, null).length)) {
+      if (ticket && project && ticket.status !== 'closed' && store.hasClaudeState(project.id, ticket.id)) {
         const place = this.host.placeFor(person(ticket, project), warmKey(ticket));
         if (!('refused' in place)) ahead = this.restore(store, ticket, project, place.host ? (place.configDir ?? claudeConfigDir(process.env)) : place.configDir);
       }

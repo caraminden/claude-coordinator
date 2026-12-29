@@ -664,9 +664,13 @@ export class Schedules {
     console.log(`Schedules: ${was.length} standard audits now run on their template's model and effort`);
   }
 
-  /** Whether a schedule's run made this minion, its schedule since removed or not. */
+  /**
+   * Whether a schedule's run made this minion, its schedule since removed or not. Citadel itself creates those, so a minion
+   * someone else created is answered from its row: its notes, all read to find none, held everyone 7.7 s (#3075).
+   */
   isRun(ticketId: number): boolean {
-    return !!this.db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${madeByRun('t.id')}`).get(ticketId);
+    const t = this.db.prepare('SELECT created_by FROM tickets WHERE id = ?').get(ticketId) as { created_by: string } | undefined;
+    return t?.created_by === 'Citadel' && !!this.db.prepare(`SELECT 1 FROM tickets t WHERE t.id = ? AND ${madeByRun('t.id')}`).get(ticketId);
   }
 
   /**

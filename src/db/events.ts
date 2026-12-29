@@ -263,12 +263,12 @@ export const eventQueries = {
    */
   turnMarks(this: Store, ticketId: number, since: number): { at: number; start: boolean }[] {
     const rows = this.db
-      .prepare(`SELECT created_at, kind, data FROM events WHERE ticket_id = ? AND created_at >= ? AND (
+      .prepare(`SELECT created_at, kind, data FROM events WHERE ticket_id = ? AND id >= ? AND created_at >= ? AND (
           (kind = 'claude' AND (data LIKE '{"type":"system","subtype":"init"%' OR data LIKE '{"type":"result"%'))
           OR kind = 'error'
           OR (kind = 'note' AND (data LIKE '{"text":"Stopped by user.%' OR data LIKE '{"text":"The server restarted during this turn%')))
         ORDER BY id`)
-      .all(ticketId, since) as { created_at: number; kind: string; data: string }[];
+      .all(ticketId, this.eventIdAt(since), since) as { created_at: number; kind: string; data: string }[];
     return rows.map((r) => ({ at: r.created_at, start: r.kind === 'claude' && r.data.startsWith('{"type":"system"') }));
   },
 

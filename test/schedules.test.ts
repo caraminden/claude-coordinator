@@ -400,3 +400,18 @@ test("a run starts unpinned; the old self-pins come off once, a person's pin sta
     [run, gone.id].sort(),
   );
 });
+
+test("whether a schedule's run made a minion is answered without reading a person's minion's notes (#3075)", () => {
+  const store = new Store(':memory:');
+  const project = store.createProject('P', null);
+  const made = (by: string) => store.createTicket({ project_id: project.id, title: 't', permission_mode: 'default', created_by: by }).id;
+  const [hers, run, other] = [made('ada'), made('Citadel'), made('Citadel')];
+  // A note no JSON reader gets past: reading it throws.
+  store.db.prepare("INSERT INTO events (ticket_id, kind, data, created_at) VALUES (?, 'note', 'unread', 1)").run(hers);
+  store.addEvent(run, 'note', { text: 'Started by the schedule "Nightly" (daily).' });
+  store.addEvent(other, 'note', { text: 'Hello' });
+  assert.deepEqual(
+    [hers, run, other].map((id) => store.schedules.isRun(id)),
+    [false, true, false],
+  );
+});

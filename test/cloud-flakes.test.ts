@@ -483,6 +483,9 @@ test("a file the cloud VM can't run gets its batch on GitHub's runners, and both
     });
     assert.equal(await proof([file], 10, 2, null), 0);
     assert.deepEqual(refs, [pushed[0], pushed[0]], 'both batches');
+    // Stopped partway, it ends there: nothing starts at home.
+    Object.assign(io, { github: async () => (process.emit('SIGTERM'), []) });
+    assert.equal(await proof([file], 10, 1, null), 1);
   } finally {
     Object.assign(io, saved);
     env === undefined ? delete process.env.COORDINATOR_TOKEN : (process.env.COORDINATOR_TOKEN = env);

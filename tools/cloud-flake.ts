@@ -358,6 +358,9 @@ export async function proof(files: string[], copies: number, batches: number, se
   const id = Number(process.env.COORDINATOR_TICKET) || 0;
   const src = `cloud/src-t${id}-${Date.now().toString(36)}`;
   io.push(src);
+  let stopped = false;
+  const stop = () => void (stopped = true);
+  process.on('SIGTERM', stop).on('SIGINT', stop);
   try {
     const each = (fs: string[]) => fs.flatMap((f) => Array.from({ length: batches }, () => f));
     const vm = cloud.filter((f) => !ON_GITHUB.includes(f));
@@ -366,12 +369,18 @@ export async function proof(files: string[], copies: number, batches: number, se
     const back = [...(ran.batches ?? []), ...github.flat()];
     for (const b of back) console.log(line(b));
     if (ran.started) console.log(costLine(ran.minutes));
+    // Whoever stopped the proof doesn't want it started again on perigee.
+    if (stopped) {
+      console.log('cloud-flake: stopped, so nothing runs at home');
+      return 1;
+    }
     const { again, clean } = judge(cloud, batches, back);
     ok = clean && ok;
     if (again.length) ok = io.home(again, copies, ran.batches ? 'the cloud stopped it, skipped a test or ran fewer batches' : 'the cloud session gave no results') && ok;
     console.log(`cloud-flake: ${ok ? 'every batch clean' : 'not clean'}`);
     return ok ? 0 : 1;
   } finally {
+    process.off('SIGTERM', stop).off('SIGINT', stop);
     try {
       io.drop(src);
     } catch (err) {

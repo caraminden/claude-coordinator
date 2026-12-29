@@ -236,7 +236,8 @@ if (!isMainThread && workerData?.repeats) {
   } finally {
     db.close();
   }
-  parentPort!.postMessage(await compare(rows, project, now));
+  // No top-level await: a worker's modules may not have one (test/worker-tla.test.ts). A throw reaches the parent as the worker's 'error'.
+  void compare(rows, project, now).then((found) => parentPort!.postMessage(found));
 }
 
 /**

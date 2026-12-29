@@ -128,6 +128,10 @@ export const WRITES = [
   'bookJobs',
   'booksSweep',
   'schedWouldSave',
+  // The outbox's rows: decided here on the rows with the queue laid over them, written whole there (src/db/deliveries.ts, #3080).
+  'putDeliveries',
+  'pruneDeliveries',
+  'runBatch',
 ];
 
 /**
@@ -201,11 +205,7 @@ export const VALUE_WRITES = [
   'reviews.create',
   'reviews.save',
   'reviews.restore',
-  'addDelivery',
-  'updateDelivery',
-  'pruneDeliveries',
   'importDeliveries',
-  'deliveryTransaction',
 ];
 
 /** The writes whose first statement writes the chat file, not the main one. */
@@ -549,7 +549,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   const prepare = db.prepare.bind(db);
   db.prepare = ((sql: string, ...rest: never[]) => {
     const st = prepare(sql, ...rest) as StatementSync;
-    const before = WRITE_SQL.test(sql) ? () => (openStep(), applied() < seq && beforeWrite(sqlWhat(sql))) : () => beforeRead(sql);
+    const before = WRITE_SQL.test(sql) ? () => (notInBatch(sql), openStep(), applied() < seq && beforeWrite(sqlWhat(sql))) : () => beforeRead(sql);
     for (const m of ['run', 'get', 'all', 'iterate'] as const) {
       const f = (st as Stmt)[m].bind(st);
       (st as Stmt)[m] = (...a: unknown[]) => {
@@ -561,6 +561,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
   }) as typeof db.prepare;
   const exec = db.exec.bind(db);
   db.exec = ((sql: string) => {
+    if (!db.isTransaction && !inline) notInBatch(sql);
     openStep();
     if (!db.isTransaction && applied() < seq) beforeWrite(sqlWhat(sql));
     return exec(sql);
@@ -585,11 +586,35 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     },
   });
 
+  // A transaction's writes, gathered while its code runs and sent as one (#3080): on this thread it held the server for as
+  // long as the queue took. They are noted for the reads above at the number the batch will get, and again as it is sent.
+  let batch: [string, unknown[]][] | null = null;
+  const transaction = store.deliveryTransaction.bind(store) as <T>(fn: () => T) => T;
+  store.deliveryTransaction = <T>(fn: () => T): T => {
+    if (gone() || inline || db.isTransaction) return transaction(fn);
+    if (batch) throw new Error('db-writer: a transaction inside another');
+    const writes: [string, unknown[]][] = (batch = []);
+    const back = hot.mark();
+    let out: T;
+    try {
+      out = fn();
+    } finally {
+      batch = null;
+      back();
+    }
+    if (writes.length) store.runBatch(writes);
+    return out;
+  };
+  const notInBatch = (what: string) => {
+    if (batch) throw new Error(`db-writer: ${what} writes on its own, so it can't be part of a transaction sent to the worker`);
+  };
+
   for (const name of VALUE_WRITES) {
     const { obj, method } = owner(store, name);
     const f = obj[method];
     if (typeof f !== 'function') throw new Error(`db-writer: no ${name} to run on the server's thread`);
     obj[method] = function (this: unknown, ...args: unknown[]) {
+      notInBatch(name);
       openStep();
       beforeWrite(name);
       inline++;
@@ -607,6 +632,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     if (typeof f !== 'function') throw new Error(`db-writer: no ${name} to send to the write worker`);
     here.set(name, (args) => f.apply(obj, args));
     obj[method] = function (this: unknown, ...args: unknown[]) {
+      notInBatch(name);
       openStep();
       if (gone() || inline || db.isTransaction) return f.apply(this, args);
       const n = send(name, args);
@@ -642,6 +668,11 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
       openStep();
       // Inside a transaction or another write on this thread it runs with that, or the worker would wait on our lock.
       if (gone() || inline || db.isTransaction) return f.apply(this, args);
+      if (batch) {
+        batch.push([name, args]);
+        hot.sent(seq + 1, name, args);
+        return Promise.resolve();
+      }
       const n = send(name, args);
       if (n === null) {
         // An argument postMessage can't copy: run it here, after the queue.

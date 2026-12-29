@@ -12,7 +12,7 @@ import { Memory } from './memory.ts';
 import { MinionIndex, MINION_INDEX_SCHEMA } from './minion-index.ts';
 import { ciNumberQueries } from './db/ci-numbers.ts';
 import { contraptionRunQueries } from './db/contraption-runs.ts';
-import { deliveryQueries } from './db/deliveries.ts';
+import { deliveryQueries, type DeliveryRow } from './db/deliveries.ts';
 import { flakeQueries } from './db/flakes.ts';
 import { flowQueries } from './db/flow.ts';
 import { machineQueries } from './db/machines.ts';
@@ -107,6 +107,8 @@ export class StateDb {
     this.db.close();
   }
 }
+
+const NONE_QUEUED: ReadonlyMap<number, DeliveryRow> = new Map();
 
 /** Columns added after the first release, for databases created before them. */
 const MIGRATIONS: [table: string, column: string, ddl: string][] = [
@@ -798,6 +800,11 @@ export class Store {
   eventIds: { next: number; floor: () => number } | null = null;
   /** Paths of session rows being deleted off this thread (src/sessions.ts dropStored), each with its ask's number: reads leave them out. */
   stateDrops = new Map<string, number>();
+  /** The newest delivery id handed out here, maybe still queued (src/db/deliveries.ts). */
+  lastDelivery = 0;
+  /** Deliveries whose write is still queued, as they will be; and a read without its wait for the queue. Both set by src/db-writer.ts. */
+  queuedDeliveries: () => ReadonlyMap<number, DeliveryRow> = () => NONE_QUEUED;
+  fresh: <T>(read: () => T) => T = (read) => read();
   /** Resolves once every write queued on the write worker has run (null: none queued, or no worker), for async code
    * that writes on this thread next, so it waits off the event loop (src/db-writer.ts). */
   allWritten: () => Promise<void> | null = () => null;

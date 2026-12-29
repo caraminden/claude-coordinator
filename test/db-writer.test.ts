@@ -580,3 +580,80 @@ test('writes still queued when the process exits are written first, and writes m
   assert.equal((db.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'k%' OR key = 'at exit'").get() as { n: number }).n, 11);
   db.close();
 });
+
+// Slow saves never stall the server (#3080): queued messages were the writes that waited on the server's thread most.
+test('queued messages on a stalled disk: added, claimed once, dropped and listed at once, the event loop never held, and the file ends the same (#3080)', async () => {
+  const { store, w } = open(400);
+  const t = ticket(store);
+  await until('the setup is written', () => !w.queued());
+  const to = { project_id: t.project_id, to_kind: 'minion', to_id: t.id, when_kind: 'at', set_by: 'x' } as const;
+  store.setSetting('k', 1); // in line before them
+  const waited = w.waited();
+  const a = store.addDelivery({ ...to, kind: 'wake_at', when_arg: 5, payload: { note: 'a', setBy: 'x' }, dedupe_key: 'a' });
+  const b = store.addDelivery({ ...to, kind: 'wake_at', when_arg: 6, payload: { note: 'b', setBy: 'x' }, dedupe_key: 'b' });
+  assert.equal(b.id, a.id + 1);
+  assert.equal(store.updateDelivery(a.id, { state: 'sending' }, ['waiting']), true);
+  assert.equal(store.updateDelivery(a.id, { state: 'sending' }, ['waiting']), false, 'claimed once');
+  assert.throws(() => store.addDelivery({ ...to, kind: 'wake_at', dedupe_key: 'b' }), /already waiting/);
+  store.addDelivery({ ...to, kind: 'wake_at', when_arg: 7, payload: { note: 'newer', setBy: 'x' }, dedupe_key: 'a' });
+  assert.equal(store.updateDelivery(a.id, { state: 'waiting' }, ['sending']), true);
+  assert.equal(store.getDelivery(a.id)?.state, 'dropped', 'its key is taken by a newer row (#1431)');
+  assert.equal(store.updateDelivery(9999, { state: 'sent' }), false);
+  const list = () => store.listDeliveries({ to: t.id }).map((d) => [d.id, d.state, (d.payload as { note: string }).note]);
+  const seen = list();
+  assert.deepEqual(seen, [
+    [a.id, 'dropped', 'a'],
+    [b.id, 'waiting', 'b'],
+    [b.id + 1, 'waiting', 'newer'],
+  ]);
+  assert.deepEqual(
+    store.listDeliveries({ to: t.id, states: ['waiting'] }).map((d) => d.id),
+    [b.id, b.id + 1],
+  );
+  assert.ok(w.queued() > 0, 'all of it while the worker was held');
+  assert.equal(w.waited(), waited, 'and the thread never waited for it');
+  await until('the rows are written', () => !w.queued());
+  assert.deepEqual(list(), seen, 'the file holds what was read while they waited');
+  assert.deepEqual(store.healthCount('db-write-error', 0, Date.now() + 1000).count, 0);
+});
+
+test("a transaction of queued messages and settings goes to the worker whole; one that throws leaves nothing, and the queue's own values stay (#3080)", async () => {
+  const { store, w } = open(300);
+  const t = ticket(store);
+  await until('the setup is written', () => !w.queued());
+  const row = { project_id: t.project_id, kind: 'wake_at', to_kind: 'minion', to_id: t.id, when_kind: 'at', set_by: 'x' } as const;
+  store.setSetting('told', 'before');
+  const waited = w.waited();
+  assert.throws(
+    () =>
+      store.deliveryTransaction(() => {
+        store.setSetting('told', 'never');
+        store.addDelivery(row);
+        throw new Error('no');
+      }),
+    /no/,
+  );
+  assert.equal(store.getSetting('told'), 'before');
+  assert.equal(store.listDeliveries().length, 0);
+  const seen = store.deliveryTransaction(() => {
+    store.setSetting('told', 'after');
+    store.addDelivery(row);
+    return [store.getSetting('told'), store.listDeliveries().length];
+  });
+  assert.deepEqual(seen, ['after', 1], 'it reads its own writes');
+  assert.throws(() => store.deliveryTransaction(() => store.db.exec("DELETE FROM settings WHERE key = 'told'")), /part of a transaction/);
+  assert.equal(w.queued(), 2, 'the setting, and the transaction as one write');
+  assert.equal(w.waited(), waited);
+  await until('both are written', () => !w.queued());
+  assert.equal(store.getSetting('told'), 'after');
+  assert.equal(store.listDeliveries().length, 1);
+  // Refused halfway on the worker: none of it is kept.
+  store.db.exec("CREATE TRIGGER refuse BEFORE INSERT ON deliveries BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  store.deliveryTransaction(() => {
+    store.setSetting('told', 'half');
+    store.addDelivery(row);
+  });
+  await until('it is refused', () => !w.queued());
+  await until('and forgotten', () => store.getSetting('told') === 'after');
+  assert.equal(store.listDeliveries().length, 1);
+});

@@ -2,6 +2,7 @@
 import { NOT_PEOPLE } from './auth.ts';
 import { type EventRow, onboardingOpen, type Project, type Ticket } from './db-rows.ts';
 import type { Store } from './db.ts';
+import type { DeliveryRow } from './db/deliveries.ts';
 import { APP_INSTRUCTIONS, ticketSettingKeys } from './db-keys.ts';
 import { movedKey } from './properties.ts';
 import { inScope } from './read-scope.ts';
@@ -18,6 +19,7 @@ export const HOT_WRITES = {
   tickets: ['setTicketDir', 'deleteTicket', 'updateTicketQuietly', 'updateTicket', 'setLastActivity', 'deleteUser'],
   settings: ['setSetting', 'deleteSetting', 'setSettings', 'deleteTicket', 'updateTicket', 'deleteUser', 'setAppInstructions', 'setProjectSettings'],
   cards: ['insertEvent', 'setEventData', 'updateTicket', 'deleteTicket'],
+  deliveries: ['putDeliveries', 'pruneDeliveries'],
 };
 
 type Patch = { seq: number; apply: (t: Ticket | undefined) => Ticket | undefined };
@@ -49,6 +51,7 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
   const onboarding = new Map<number, { seq: number; value: Project['onboarding'] }>(); // a scheme's setup stage, queued
   const settings = new Map<string, Setting>();
   const cards: Queued[] = [];
+  const deliveries = new Map<number, { seq: number; row: DeliveryRow }>();
   const rawTicket = store.getTicket.bind(store);
   const rawSetting = store.getSetting.bind(store);
   const rawCards = store.openCardsWhere.bind(store);
@@ -67,6 +70,14 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
   /** What the write numbered `seq` will change for the three reads, noted as it goes to the worker. */
   const sent = (seq: number, name: string, args: unknown[]) => {
     switch (name) {
+      case 'runBatch':
+        for (const [n, a] of args[0] as [string, unknown[]][]) sent(seq, n, a);
+        return;
+      case 'pruneDeliveries':
+        return; // rows that ended days ago: read until it lands
+      case 'putDeliveries':
+        for (const row of args[0] as DeliveryRow[]) deliveries.set(row.id, { seq, row });
+        return;
       case 'setSetting':
         return void set(args[0] as string, seq, args[1]);
       case 'deleteSetting':
@@ -145,12 +156,31 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
       else tickets.delete(id);
     }
     for (const [k, s] of settings) if (s.seq <= done) settings.delete(k);
+    for (const [id, d] of deliveries) if (d.seq <= done) deliveries.delete(id);
   };
-  const clear = () => (tickets.clear(), settings.clear(), onboarding.clear(), (cards.length = 0), (everyTicket.length = 0));
+  const clear = () => (tickets.clear(), settings.clear(), deliveries.clear(), onboarding.clear(), (cards.length = 0), (everyTicket.length = 0));
+  /** What is noted now, to go back to: a batch's writes are noted while it gathers them, before it is sent or given up. */
+  const mark = () => {
+    const maps = [tickets, onboarding, settings, deliveries].map((m) => [m as Map<unknown, unknown>, [...m].map(([k, v]) => [k, Array.isArray(v) ? [...v] : v] as const)] as const);
+    const lists = [everyTicket, cards].map((l) => [l as unknown[], l.length] as const);
+    return () => {
+      for (const [m, was] of maps) {
+        m.clear();
+        for (const [k, v] of was) m.set(k, v);
+      }
+      for (const [l, n] of lists) l.length = n;
+    };
+  };
   // Inside a read scope a row is read once and kept (src/read-scope.ts), maybe before a write that lands during it: lay
   // on everything not yet forgotten (landed() runs between tasks, never inside a scope). Outside one, only what is
   // still queued, so a write here after the queue (a value write, raw SQL) isn't undone by one before it.
   const after = () => (inScope(store.db) ? -1 : applied());
+
+  store.fresh = (read) => (live() ? fresh(read) : read());
+  store.queuedDeliveries = () => {
+    const done = live() ? after() : Number.POSITIVE_INFINITY;
+    return new Map([...deliveries].filter(([, d]) => d.seq > done).map(([id, d]) => [id, d.row]));
+  };
 
   store.getTicket = (id: number) => {
     if (!live()) return rawTicket(id);
@@ -228,5 +258,5 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
     return [...rows.values()].filter((e) => (store.getTicket(e.ticket_id)?.status ?? 'closed') !== 'closed').sort((a, b) => a.id - b.id);
   };
 
-  return { sent, landed, clear };
+  return { sent, landed, clear, mark };
 }

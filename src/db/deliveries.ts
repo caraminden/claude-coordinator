@@ -68,37 +68,91 @@ export type DeliveryQuery = { kind?: DeliveryKind; to?: number; toKind?: string;
 // The states of a row not yet sent or dropped, which a read scope keeps.
 const LIVE: DeliveryState[] = ['waiting', 'held', 'sending'];
 /** A row as stored: both JSON columns still text. */
-type DeliveryRow = DeliveryBase & { kind: DeliveryKind; when_arg: string; payload: string };
+export type DeliveryRow = DeliveryBase & { kind: DeliveryKind; when_arg: string; payload: string };
 const row = (r: DeliveryRow): Delivery => ({ ...r, when_arg: JSON.parse(r.when_arg), payload: JSON.parse(r.payload) });
 const PATCHABLE = new Set(['when_arg', 'payload', 'state', 'due', 'met_at', 'attempts', 'last_error', 'reason', 'event_id']);
 
-function insert(store: Store, d: NewDelivery, now: number): number {
-  const cols = ['project_id', 'kind', 'to_kind', 'to_id', 'when_kind', 'when_arg', 'payload', 'set_by', 'state', 'due', 'met_at', 'dedupe_key', 'origin', 'reason', 'created_at', 'updated_at'];
-  const vals = [d.project_id, d.kind, d.to_kind, d.to_id, d.when_kind, JSON.stringify(d.when_arg ?? null), JSON.stringify(d.payload ?? {}), d.set_by, d.state ?? 'waiting', d.due ?? null, d.met_at ?? null, d.dedupe_key ?? null, d.origin ?? null, d.reason ?? null, now, now];
-  if (d.id != null) cols.unshift('id'), vals.unshift(d.id);
-  const r = store.db.prepare(`INSERT INTO deliveries (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) ON CONFLICT (origin) DO NOTHING`).run(...vals);
-  return r.changes ? Number(r.lastInsertRowid) : 0;
+const COLS = ['project_id', 'kind', 'to_kind', 'to_id', 'when_kind', 'when_arg', 'payload', 'set_by', 'state', 'due', 'met_at', 'dedupe_key', 'origin', 'attempts', 'last_error', 'reason', 'event_id', 'created_at', 'updated_at'] as const;
+
+const newRow = (id: number, d: NewDelivery, now: number): DeliveryRow => ({
+  id,
+  project_id: d.project_id,
+  kind: d.kind,
+  to_kind: d.to_kind,
+  to_id: d.to_id,
+  when_kind: d.when_kind,
+  when_arg: JSON.stringify(d.when_arg ?? null),
+  payload: JSON.stringify(d.payload ?? {}),
+  set_by: d.set_by,
+  state: d.state ?? 'waiting',
+  due: d.due ?? null,
+  met_at: d.met_at ?? null,
+  dedupe_key: d.dedupe_key ?? null,
+  origin: d.origin ?? null,
+  attempts: 0,
+  last_error: null,
+  reason: d.reason ?? null,
+  event_id: null,
+  created_at: now,
+  updated_at: now,
+});
+
+function insert(store: Store, r: DeliveryRow): boolean {
+  return store.db.prepare(`INSERT INTO deliveries (id, ${COLS.join(', ')}) VALUES (?, ${COLS.map(() => '?').join(', ')}) ON CONFLICT (origin) DO NOTHING`).run(r.id, ...COLS.map((c) => r[c])).changes > 0;
 }
 
+const lastId = (store: Store) => (store.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'deliveries'").get() as { seq: number } | undefined)?.seq ?? 0;
+
+/** Lay the rows still queued for the write worker over what the file holds, keeping those `keep` takes, in id order. */
+function laid(store: Store, read: () => DeliveryRow[], keep: (r: DeliveryRow) => boolean): DeliveryRow[] {
+  const queued = store.queuedDeliveries(); // before the read: a row landing during it is laid over itself
+  const rows = store.fresh(read);
+  if (!queued.size) return rows;
+  return [...rows.filter((r) => !queued.has(r.id)), ...[...queued.values()].filter(keep)].sort((a, b) => a.id - b.id);
+}
+
+/**
+ * A change is worked out here, from the row as it is with every queued write on it, and the whole row goes to the write
+ * worker (putDeliveries): the answer (the row, whether a claim won) never waits for the disk (#3080). Sound because
+ * src/outbox.ts's server is the table's one writer.
+ */
 export const deliveryQueries = {
   /** Add a row and return it. */
   addDelivery(this: Store, d: NewDelivery, now = Date.now()): Delivery {
-    return this.getDelivery(insert(this, d, now))!;
+    const id =
+      d.id ??
+      Math.max(
+        this.lastDelivery,
+        this.fresh(() => lastId(this)),
+      ) + 1;
+    const r = newRow(id, d, now);
+    if (r.dedupe_key != null && ['waiting', 'held'].includes(r.state) && this.listDeliveries({ kind: r.kind, dedupe: r.dedupe_key, states: ['waiting', 'held'] }).length) throw new Error(`a ${r.kind} row with the key ${r.dedupe_key} is already waiting`);
+    this.lastDelivery = Math.max(this.lastDelivery, id);
+    this.putDeliveries([r]);
+    return row(r);
+  },
+
+  /** Store rows whole, in order: again does nothing more, so a write run twice (a worker that died) is harmless. */
+  putDeliveries(this: Store, rows: DeliveryRow[]) {
+    const update = this.db.prepare(`UPDATE deliveries SET ${COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`);
+    for (const r of rows) if (!update.run(...COLS.map((c) => r[c]), r.id).changes) insert(this, r);
   },
 
   getDelivery(this: Store, id: number): Delivery | undefined {
-    const r = this.db.prepare('SELECT * FROM deliveries WHERE id = ?').get(id);
+    const queued = this.queuedDeliveries().get(id);
+    const r = queued ?? this.fresh(() => this.db.prepare('SELECT * FROM deliveries WHERE id = ?').get(id));
     return r ? row(r as unknown as DeliveryRow) : undefined;
   },
 
   /** Rows in id order, narrowed by kind, target (a minion's id unless toKind says otherwise), states or dedupe key. */
   listDeliveries(this: Store, q: DeliveryQuery = {}): Delivery[] {
+    const keep = (r: DeliveryRow) => (q.kind == null || r.kind === q.kind) && (q.to == null || (r.to_kind === (q.toKind ?? 'minion') && Number(r.to_id) === Number(q.to))) && (q.dedupe == null || r.dedupe_key === q.dedupe) && (!q.states?.length || q.states.includes(r.state));
     // In a read scope (src/read-scope.ts) every row still to go is read once (or every row in the states asked, which the
     // prune keeps short), and each ask for some of them filters that: a scheme's list asked twice a minion (#1527).
     if (inScope(this.db) && q.dedupe == null && q.states?.length) {
       const states = q.states.every((s) => LIVE.includes(s)) ? LIVE : [...new Set(q.states)].sort();
-      const live = scoped(this.db, `deliveries:${states.join(',')}`, () => this.db.prepare(`SELECT * FROM deliveries WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY id`).all(...states) as unknown as DeliveryRow[]);
-      return live.filter((r) => (q.kind == null || r.kind === q.kind) && (q.to == null || (r.to_kind === (q.toKind ?? 'minion') && Number(r.to_id) === Number(q.to))) && q.states!.includes(r.state)).map(row);
+      const file = () => scoped(this.db, `deliveries:${states.join(',')}`, () => this.db.prepare(`SELECT * FROM deliveries WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY id`).all(...states) as unknown as DeliveryRow[]);
+      return laid(this, file, keep).filter(keep).map(row);
     }
     const where: string[] = [];
     const args: (string | number)[] = [];
@@ -106,30 +160,26 @@ export const deliveryQueries = {
     if (q.to != null) where.push('to_kind = ? AND to_id = ?'), args.push(q.toKind ?? 'minion', q.to);
     if (q.dedupe != null) where.push('dedupe_key = ?'), args.push(q.dedupe);
     if (q.states?.length) where.push(`state IN (${q.states.map(() => '?').join(', ')})`), args.push(...q.states);
-    return (this.db.prepare(`SELECT * FROM deliveries ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id`).all(...args) as unknown as DeliveryRow[]).map(row);
+    return laid(this, () => this.db.prepare(`SELECT * FROM deliveries ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id`).all(...args) as unknown as DeliveryRow[], keep).map(row);
   },
 
   /** Change a row, only if it is still in one of `from` (when given). True if it changed: a claim that lost says false. */
   updateDelivery(this: Store, id: number, patch: DeliveryPatch, from?: DeliveryState[], now = Date.now()): boolean {
+    const me = this.getDelivery(id);
+    if (!me || (from?.length && !from.includes(me.state))) return false;
     // A row going back to waiting or held while a twin with its dedupe key already is would break the unique index and
     // abort the outbox pass (#1431): it is dropped as the twin's duplicate instead (the twin carries the newer payload).
-    if (patch.state === 'waiting' || patch.state === 'held') {
-      const me = this.db.prepare('SELECT kind, dedupe_key, state FROM deliveries WHERE id = ?').get(id) as { kind: string; dedupe_key: string | null; state: string } | undefined;
-      if (me?.dedupe_key != null && (!from?.length || from.includes(me.state as DeliveryState)) && !['waiting', 'held'].includes(me.state)) {
-        const twin = this.db.prepare("SELECT 1 FROM deliveries WHERE kind = ? AND dedupe_key = ? AND state IN ('waiting', 'held') AND id != ?").get(me.kind, me.dedupe_key, id);
-        if (twin) patch = { state: 'dropped', reason: 'a newer row with the same key is waiting' };
-      }
-    }
-    const keys = (Object.keys(patch) as (keyof DeliveryPatch)[]).filter((k) => PATCHABLE.has(k));
-    const vals = keys.map((k) => (k === 'payload' || k === 'when_arg' ? JSON.stringify(patch[k]) : (patch[k] ?? null)));
-    const guard = from?.length ? ` AND state IN (${from.map(() => '?').join(', ')})` : '';
-    const sets = [...keys.map((k) => `${k} = ?`), 'updated_at = ?'].join(', ');
-    return this.db.prepare(`UPDATE deliveries SET ${sets} WHERE id = ?${guard}`).run(...vals, now, id, ...(from ?? [])).changes > 0;
+    const waits: DeliveryState[] = ['waiting', 'held'];
+    if (patch.state && waits.includes(patch.state) && me.dedupe_key != null && !waits.includes(me.state) && this.listDeliveries({ kind: me.kind, dedupe: me.dedupe_key, states: waits }).length) patch = { state: 'dropped', reason: 'a newer row with the same key is waiting' };
+    const next: Record<string, unknown> = { ...me, updated_at: now };
+    for (const k of Object.keys(patch) as (keyof DeliveryPatch)[]) if (PATCHABLE.has(k)) next[k] = patch[k] ?? null;
+    this.putDeliveries([{ ...next, when_arg: JSON.stringify(next.when_arg), payload: JSON.stringify(next.payload) } as DeliveryRow]);
+    return true;
   },
 
   /** Delete sent rows older than `sentBefore` and dropped or failed rows older than `endedBefore`. */
-  pruneDeliveries(this: Store, sentBefore: number, endedBefore: number): number {
-    return Number(this.db.prepare("DELETE FROM deliveries WHERE (state = 'sent' AND updated_at < ?) OR (state IN ('dropped', 'failed') AND updated_at < ?)").run(sentBefore, endedBefore).changes);
+  pruneDeliveries(this: Store, sentBefore: number, endedBefore: number) {
+    this.db.prepare("DELETE FROM deliveries WHERE (state = 'sent' AND updated_at < ?) OR (state IN ('dropped', 'failed') AND updated_at < ?)").run(sentBefore, endedBefore);
   },
 
   /** Whether a turn of `ticketId` started after event `eventId` was posted: its session's init comes after it (output alone could be the turn it queued behind). */
@@ -137,7 +187,11 @@ export const deliveryQueries = {
     return !!this.db.prepare("SELECT 1 FROM events WHERE ticket_id = ? AND kind = 'claude' AND id > ? AND json_extract(data, '$.subtype') = 'init' LIMIT 1").get(ticketId, eventId);
   },
 
-  /** Run `fn` in one transaction on this connection, so the settings it writes commit with its rows or not at all (alert wakes' `told`, #1392). */
+  /**
+   * Run `fn`'s writes in one transaction, so the settings it writes commit with its rows or not at all (alert wakes' `told`,
+   * #1392). With a write worker they are gathered and sent as one write (runBatch, src/db-writer.ts), which `fn`'s own reads
+   * of deliveries, settings and tickets see; so only the writes the worker runs may be made in it.
+   */
   deliveryTransaction<T>(this: Store, fn: () => T): T {
     beginWrite(this.db);
     try {
@@ -150,6 +204,17 @@ export const deliveryQueries = {
     }
   },
 
+  /** The writes of one deliveryTransaction: a method's name ('setSetting', 'props.setBuild') and its arguments each. */
+  runBatch(this: Store, writes: [name: string, args: unknown[]][]) {
+    this.deliveryTransaction(() => {
+      for (const [name, args] of writes) {
+        const path = name.split('.');
+        const obj = path.slice(0, -1).reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], this) as Record<string, (...a: unknown[]) => unknown>;
+        obj[path.at(-1)!](...args);
+      }
+    });
+  },
+
   /**
    * Move an old settings key's rows into the table and empty the key, in one transaction: all of them or none (ADR 0021,
    * "Steps"). A row keeps its old id when the table never used it, so an id a minion remembers still names its wake; an
@@ -160,9 +225,9 @@ export const deliveryQueries = {
     beginWrite(this.db);
     try {
       for (const d of [...rows].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) {
-        const seq = (this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'deliveries'").get() as { seq: number } | undefined)?.seq ?? 0;
-        const id = insert(this, { ...d, id: d.id != null && d.id > seq ? d.id : undefined }, now);
-        if (id) ids.push(id);
+        const last = Math.max(this.lastDelivery, lastId(this));
+        const id = d.id != null && d.id > last ? d.id : last + 1;
+        if (insert(this, newRow(id, d, now))) ids.push((this.lastDelivery = id));
       }
       this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
       this.db.exec('COMMIT');

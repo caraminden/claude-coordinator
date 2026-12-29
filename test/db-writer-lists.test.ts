@@ -14,6 +14,7 @@ after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own t
 // #1285: writes added to the Store after #795 (touch, on every chat message) missed both lists and held the server on a
 // slow disk. Every method whose source runs a statement is in WRITES, VALUE_WRITES or here, with why.
 const STAYS_ON_THREAD: Record<string, string> = {
+  deliveryTransaction: 'src/db-writer.ts gathers its writes and sends them as one runBatch',
   // The constructor's one-time migrations: they run before the writer starts.
   ...Object.fromEntries(
     [

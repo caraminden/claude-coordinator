@@ -221,9 +221,9 @@ test('every queued write that changes a minion row, a setting or the events tabl
     const also = fks.flatMap((f) => [...(acts(f.on_delete) ? [`DELETE FROM\\s+${f.parent}`] : []), ...(acts(f.on_update) ? [`UPDATE\\s+${f.parent}`] : [])]);
     return new RegExp([`\\b(UPDATE|INTO|DELETE FROM)\\s+${table}\\b`, ...also.map((a) => `\\b${a}\\b`)].join('|'));
   };
-  const tables = { tickets: writesTo('tickets'), settings: writesTo('settings'), cards: writesTo('events') };
+  const tables = { tickets: writesTo('tickets'), settings: writesTo('settings'), cards: writesTo('events'), deliveries: writesTo('deliveries') };
   assert.match('DELETE FROM users WHERE id = ?', tables.tickets, "a person's delete clears person_id on their minions");
-  const found: Record<keyof typeof tables, string[]> = { tickets: [], settings: [], cards: [] };
+  const found: Record<keyof typeof tables, string[]> = { tickets: [], settings: [], cards: [], deliveries: [] };
   for (const name of [...WRITES, ...ASYNC_WRITES]) {
     const [space, method] = name.includes('.') ? name.split('.') : ['', name];
     assert.ok(fn(space, method), `${name} is on the Store`);

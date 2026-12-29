@@ -26,11 +26,15 @@ export type SlowMoment = {
 };
 
 export const slowMomentQueries = {
-  /** How many host samples since `since` had CPU pressure (at a load of `busyLoad` or more: under it cores are free, #2988), memory pressure at or over each line, and free memory under each (#1892). */
-  hostCrossings(this: Store, since: number, cpu: number[], mem: number[], freeGb: number[], busyLoad: number): { total: number; cpu: number[]; mem: number[]; free: number[] } {
+  /** How many host samples since `since` had CPU pressure (with `busyCores` or more in use on average since the sample before: under it cores are free, #2988; a sample with no average counts), memory pressure at or over each line, and free memory under each (#1892). */
+  hostCrossings(this: Store, since: number, cpu: number[], mem: number[], freeGb: number[], busyCores: number): { total: number; cpu: number[]; mem: number[]; free: number[] } {
     const GB = 1024 ** 3;
-    const sums = [...cpu.map(() => '(cpu_psi >= ? AND load1 >= ?)'), ...mem.map(() => 'mem_psi >= ?'), ...freeGb.map(() => 'mem_avail < ?')].map((c, i) => `COALESCE(SUM(${c}), 0) AS c${i}`);
-    const row = this.db.prepare(`SELECT COUNT(*) AS total, ${sums.join(', ')} FROM host_samples WHERE at >= ?`).all(...cpu.flatMap((c) => [c, busyLoad]), ...mem, ...freeGb.map((g) => g * GB), since)[0] as Record<string, number>;
+    const sums = [...cpu.map(() => '(cpu_psi >= ? AND COALESCE(used >= ?, 1))'), ...mem.map(() => 'mem_psi >= ?'), ...freeGb.map(() => 'mem_avail < ?')].map((c, i) => `COALESCE(SUM(${c}), 0) AS c${i}`);
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total, ${sums.join(', ')} FROM (SELECT *, CASE WHEN ms >= was THEN 1.0 * (ms - was) / (at - prev) END AS used FROM (SELECT *, LAG(ms) OVER (ORDER BY at) AS was, LAG(at) OVER (ORDER BY at) AS prev FROM (SELECT at, cpu_psi, mem_psi, mem_avail, json_extract(cpu_ledger, '$.h[0]') AS ms FROM host_samples WHERE at >= ?)))`,
+      )
+      .all(...cpu.flatMap((c) => [c, busyCores]), ...mem, ...freeGb.map((g) => g * GB), since)[0] as Record<string, number>;
     const v = [row.total, ...sums.map((_, i) => row[`c${i}`])];
     return { total: v[0], cpu: v.slice(1, 1 + cpu.length), mem: v.slice(1 + cpu.length, 1 + cpu.length + mem.length), free: v.slice(1 + cpu.length + mem.length) };
   },

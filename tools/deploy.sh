@@ -52,7 +52,7 @@ REPORT_RETRY=${DEPLOY_REPORT_RETRY:-60} # and how long to keep trying one that n
 REMOTE=${DEPLOY_REMOTE-origin} # set it empty to skip the push (dev copies)
 BACKUPS=${DEPLOY_BACKUPS:-3} # pre-deploy copies of the database to keep
 HOLD=${DEPLOY_PRESSURE_HOLD:-600} # the longest a restart waits for a starved box, then it goes anyway (#1417)
-# The starved line is src/pressure.ts's (and citadel-heavy's): "some avg60" CPU pressure at 50 % with the cores busy too (cores_idle), memory at 20 %.
+# The starved line is src/pressure.ts's (and citadel-heavy's): "some avg60" CPU pressure at 50 % with the cores busy too (look_cores), memory at 20 %.
 MAX_CPU=${CITADEL_HEAVY_MAX_PRESSURE:-50} MAX_MEM=${CITADEL_HEAVY_MAX_MEM_PRESSURE:-20}
 # Tests only (test/deploy.test.ts, test/land-deploy.test.ts, test/land-recover-fixture.ts), so their waits take tenths of a second. Only tests set these
 # (scriptEnv drops every DEPLOY_* a person exports), and the queued restart unit is never handed them.
@@ -63,7 +63,7 @@ LIVE_POLL=${DEPLOY_TEST_LIVE_POLL:-1} # seconds between a deploy's looks for liv
 IDLE_RECHECK=${DEPLOY_TEST_IDLE_RECHECK:-2} # seconds the restart waits before it asks again that no turn started (#1615)
 REPORT_PAUSE=${DEPLOY_TEST_REPORT_PAUSE:-} # set: every pause between a report's tries, in place of the 1, 2, 4 s backoff
 PSI_CPU=${DEPLOY_TEST_PSI_CPU:-/proc/pressure/cpu} PSI_MEM=${DEPLOY_TEST_PSI_MEMORY:-/proc/pressure/memory} # the box's pressure files (#1417)
-PROC=/proc; [ -z "${DEPLOY_TEST_PSI_CPU:-}" ] || PROC=${DEPLOY_TEST_PROC:-/nowhere} # cores_idle's; a made-up pressure never meets the real load
+PROC=/proc; [ -z "${DEPLOY_TEST_PSI_CPU:-}" ] || PROC=${DEPLOY_TEST_PROC:-/nowhere} # look_cores's; a made-up pressure never meets the real cores
 
 say() { echo "deploy: $*" >&2; }
 git_live() { git -C "$LIVE" "$@"; }
@@ -390,13 +390,24 @@ turns() {
   if [ -n "$names" ]; then echo " ($names)"; else echo; fi
 }
 
-# Cores are free: load under 3/4 of them, src/pressure.ts's IDLE_LOAD (#2988: a container held to its own CPU cap reads as
-# pressure on an idle box). Fails when it can't be read. Not nproc, which counts this unit's CPU quota.
-cores_idle() {
-  local cores
-  [[ $(head -n 1 "$PROC/loadavg" 2>/dev/null) =~ ^([0-9]+)\.([0-9]{2}) ]] || return 1
-  cores=$(grep -c '^processor' "$PROC/cpuinfo" 2>/dev/null) || return 1
-  [ $((10#${BASH_REMATCH[1]}${BASH_REMATCH[2]} * 4)) -lt $((cores * 300)) ]
+# Sets $cores: "idle" with under 3/4 of them in use since the last look at /proc/stat, 5 to 60 s ago by its own ticks, else "busy";
+# empty until two looks have measured it, "busy" when it can't be read. src/pressure.ts's coresLook (#2988: a container held to its
+# own CPU cap reads as pressure on an idle box; #3093: so does the load after a burst of tasks). $used: the percent in use.
+cores='' cores_at='' used=''
+look_cores() {
+  local f n v ticks all=0 idle was_all was_idle was
+  n=$(grep -c '^cpu[0-9]' "$PROC/stat" 2>/dev/null) || n=0
+  read -ra f < <(grep -m 1 '^cpu ' "$PROC/stat" 2>/dev/null) || f=()
+  if [ "$n" = 0 ] || [ ${#f[@]} -lt 9 ]; then cores=busy cores_at=; return 0; fi
+  for v in "${f[@]:1:8}"; do all=$((all + v)); done
+  idle=$((f[4] + f[5])) was=$cores_at
+  read -r was_all was_idle <<<"$was" || true
+  ticks=$(((all - ${was_all:-0}) / n))
+  [ -z "$was" ] || [ "$ticks" -lt 0 ] || [ "$ticks" -ge 500 ] || return 0
+  cores_at="$all $idle"
+  if [ -z "$was" ] || [ "$ticks" -lt 0 ] || [ "$ticks" -gt 6000 ]; then cores=; return 0; fi
+  used=$(((all - was_all - idle + was_idle) * 100 / (all - was_all)))
+  if [ $(((all - was_all - idle + was_idle) * 4)) -lt $(((all - was_all) * 3)) ]; then cores=idle; else cores=busy; fi
 }
 
 # "CPU pressure 63%" while the box is starved by src/pressure.ts's line, else nothing. No pressure file: not starved.
@@ -407,7 +418,7 @@ starved() {
     [[ $(grep -m1 '^some' "$f" 2>/dev/null) =~ avg60=([0-9]+) ]] || continue
     v=$((10#${BASH_REMATCH[1]}))
     [ "$v" -ge "$max" ] || continue
-    [ "$name" = memory ] || ! cores_idle || continue
+    [ "$name" = memory ] || [ "$cores" != idle ] || continue
     echo "$name pressure $v%"
     return 0
   done
@@ -421,13 +432,12 @@ live_by() { echo "live by about $(TZ=America/Los_Angeles date -d "@$(($1 + 60))"
 # can't hold it for good), then it goes anyway and says so. A roll back, an urgent fix's restart (<state>/urgent: LAND_URGENT
 # or LAND_FIX, the land tool's outage: true or fix: true) and one while lands wait for a fix (<state>/bad) never wait; --now skips the whole wait loop.
 # Returns 0 while it holds. <state>/hold ("<latest go> <why>") tells the deploy and the riders when it expects to go.
-held_since='' held_total=0 R_HOLD=''
+held_since='' held_total=0 measured='' R_HOLD=''
 # Ends a hold that didn't run out: the box eased, or a turn started (its own wait follows, and a later starved look holds
-# again with what is left of HOLD). The first hold is the one reported.
+# again with what is left of HOLD). The report gives every stretch together (#3093).
 unhold() {
   rm -f "$STATE/hold"
-  [ -z "$held_since" ] || [ -n "$R_HOLD" ] || R_HOLD="held $((SECONDS - held_since)) s for a starved box"
-  [ -z "$held_since" ] || held_total=$((held_total + SECONDS - held_since))
+  [ -z "$held_since" ] || { held_total=$((held_total + SECONDS - held_since)); R_HOLD="held $held_total s for a starved box"; }
   held_since=''
 }
 hold() {
@@ -436,6 +446,8 @@ hold() {
     unhold
     return 1
   fi
+  # The cores aren't measured yet: one more look at the turns first, then what is known decides.
+  if [ -z "$cores$held_since$measured" ] && [[ $why = CPU* ]]; then measured=1; return 0; fi
   if [ -z "$held_since" ] && [ "$held_total" -lt "$HOLD" ]; then
     held_since=$SECONDS
     echo "$(($(date +%s) + HOLD - held_total)) $why" >"$STATE/hold"
@@ -446,6 +458,7 @@ hold() {
   [ "$spent" -ge "$HOLD" ] || return 0
   R_HOLD="held $spent s for a starved box, $why, then went anyway"
   say "the box is still starved ($why) after $spent s in all: restarting anyway"
+  held_since=''
   rm -f "$STATE/hold"
   return 1
 }
@@ -462,6 +475,7 @@ restart() {
   local i=0 n unknown='' told=''
   # $STATE/now: a --now deploy that found this restart already queued and waiting.
   while [ -z "$NOW" ] && [ ! -e "$STATE/now" ]; do
+    look_cores
     n=$(interruptible)
     if [ "$n" = 0 ]; then
       sleep "$IDLE_RECHECK"
@@ -494,6 +508,7 @@ restart() {
     fi
     sleep "$IDLE_POLL"
   done
+  unhold # a --now that ended the wait mid-hold
 
   # The restart lock, not the deploy lock (#566, tools/deploy-queue.sh): the next landing rebases and passes its gate
   # beside this, and takes this lock before it moves main or the checkout.

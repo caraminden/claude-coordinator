@@ -6,17 +6,23 @@
 // misses on zram swap) counts too once the server hands it over with `useEase`: easing or tight is starved.
 //
 // CPU pressure alone isn't starved (#2988): "some" also counts tasks held back by their own cgroup's cpu.max, so one container
-// capped at 1 CPU read 97 % with 13 of 16 cores idle. The load average (the same minute; a held-back task isn't in it) must
-// also be at IDLE_LOAD of the box's cores. citadel-heavy's and deploy.sh's cores_idle and tools/test-gate.ts are the same rule
+// capped at 1 CPU read 97 % with 13 of 16 cores idle. BUSY_SHARE of the cores must also be in use, measured from /proc/stat between
+// two looks. Not the load average, which counts tasks, not cores: one burst of 200 kept it over 16 for minutes on a half idle box
+// (#3093, docs/adr/0072-*). look_cores in citadel-heavy and deploy.sh and lookCores in tools/test-gate.ts are the same rule
 // (test/pressure.test.ts compares them).
 //
-// Small API: `pressure.read()` (the reading), `pressure.gate(name)` (true: run this pass), `createPressure()` (tests).
-import { cores as hostCores, hostText, LOADAVG, PSI_FILES } from './host-signals.ts';
+// Small API: `pressure.read()` (the reading), `pressure.gate(name)` (true: run this pass), `pressure.start()` (the server: keeps the
+// cores measured between reads), `createPressure()` (tests).
+import { hostText, PROC_STAT, PSI_FILES } from './host-signals.ts';
 
 /** CPU pressure at or above this percent is starved: tools/citadel-heavy's CITADEL_HEAVY_MAX_PRESSURE default. */
 export const MAX_CPU_PRESSURE = 50;
-/** Load under this share of the cores: cores are free, whatever the CPU pressure says. In the week to 2026-12-26 no starved reading under it used more than 8 of 16 cores (docs/adr/0065-*). */
-export const IDLE_LOAD = 0.75;
+/** Less than this share of the cores in use: cores are free, whatever the CPU pressure says (docs/adr/0065-*, 0072-*). */
+export const BUSY_SHARE = 0.75;
+/** Two looks at /proc/stat measure the cores when they are this far apart, in seconds: closer says little, further says nothing of now. */
+const LOOK_MIN_S = 5;
+const LOOK_MAX_S = 60;
+const LOOK_EVERY_MS = 10_000;
 /** Memory pressure at or above this percent is starved: CITADEL_HEAVY_MAX_MEM_PRESSURE's default (#1298). */
 export const MAX_MEM_PRESSURE = 20;
 /** A pass skipped this long in a row runs anyway, so a starved box still indexes eventually. */
@@ -28,7 +34,7 @@ export interface PressureReading {
   cpu: number | null;
   mem: number | null;
   io: number | null;
-  /** At least a quarter of the cores are free, so `cpu` is tasks held to their own caps. False when the load can't be read; a machine doesn't say. */
+  /** At least a quarter of the cores are free, so `cpu` is tasks held to their own caps. False when that isn't measured; a machine doesn't say. */
   idle?: boolean;
   starved: boolean;
   why: string;
@@ -41,9 +47,8 @@ export interface PressureOptions {
   cpuFile?: string;
   memFile?: string;
   ioFile?: string;
-  /** Default /proc/loadavg; none when `cpuFile` is a stand-in, so a made-up pressure never meets the real box's load. */
-  loadFile?: string;
-  cores?: number;
+  /** Default /proc/stat; none when `cpuFile` is a stand-in, so a made-up pressure never meets the real box's cores. */
+  statFile?: string;
   now?: () => number;
   log?: (line: string) => void;
   maxCpu?: number;
@@ -62,28 +67,36 @@ export async function readPsi(file: string): Promise<number | null> {
   }
 }
 
-/** Whether at least a quarter of `cores` are free at this 1-minute load; false for no reading. */
-export const coresIdle = (load: number | null, cores: number): boolean => load !== null && load < cores * IDLE_LOAD;
+/** Whether at least a quarter of the cores are free at this share in use (0 to 1); false for no reading. */
+export const coresIdle = (busy: number | null): boolean => busy !== null && busy < BUSY_SHARE;
 
 /** The one rule for CPU: pressure at the line and the cores busy. */
-export const cpuStarved = (cpu: number | null, load: number | null, cores: number, max = MAX_CPU_PRESSURE): boolean => cpu !== null && cpu >= max && !coresIdle(load, cores);
+export const cpuStarved = (cpu: number | null, busy: number | null, max = MAX_CPU_PRESSURE): boolean => cpu !== null && cpu >= max && !coresIdle(busy);
 
-/** /proc/loadavg's 1-minute load; null when the file is missing or odd. */
-async function readLoad(file: string): Promise<number | null> {
-  try {
-    const m = (await hostText(file)).match(/^\d+\.\d+/);
-    return m ? Number(m[0]) : null;
-  } catch {
-    return null;
-  }
+/** The counters of the last look that measured, in ticks (100 a second a core), and the share of the cores in use it found (null: not yet). */
+export interface CoresLook {
+  all: number;
+  idle: number;
+  busy: number | null;
+}
+
+/** The next look from /proc/stat's text and the last one; null when the text is odd. The time between them is the counters' own. */
+export function coresLook(text: string, was: CoresLook | null): CoresLook | null {
+  const f = (/^cpu +(\d+(?: \d+){7})/m.exec(text)?.[1] ?? '').split(' ').map(Number);
+  const cores = text.match(/^cpu\d/gm)?.length;
+  if (f.length < 8 || !cores) return null;
+  const all = f.reduce((a, b) => a + b, 0);
+  const idle = f[3] + f[4];
+  const secs = was ? (all - was.all) / cores / 100 : Infinity;
+  if (!was || secs < 0 || secs > LOOK_MAX_S) return { all, idle, busy: null };
+  return secs < LOOK_MIN_S ? was : { all, idle, busy: 1 - (idle - was.idle) / (all - was.all) };
 }
 
 export function createPressure(opts: PressureOptions = {}) {
   const cpuFile = opts.cpuFile ?? process.env.CITADEL_PSI_CPU ?? PSI_FILES.cpu;
   const memFile = opts.memFile ?? process.env.CITADEL_PSI_MEMORY ?? PSI_FILES.memory;
   const ioFile = opts.ioFile ?? process.env.CITADEL_PSI_IO ?? PSI_FILES.io;
-  const loadFile = opts.loadFile ?? (cpuFile === PSI_FILES.cpu ? LOADAVG : '');
-  const cores = opts.cores ?? hostCores();
+  const statFile = opts.statFile ?? (cpuFile === PSI_FILES.cpu ? PROC_STAT : '');
   const maxCpu = opts.maxCpu ?? (Number(process.env.CITADEL_HEAVY_MAX_PRESSURE) || MAX_CPU_PRESSURE);
   const maxMem = opts.maxMem ?? (Number(process.env.CITADEL_HEAVY_MAX_MEM_PRESSURE) || MAX_MEM_PRESSURE);
   const runAnywayMs = opts.runAnywayMs ?? RUN_ANYWAY_MS;
@@ -93,11 +106,18 @@ export function createPressure(opts: PressureOptions = {}) {
   let cached: { at: number; reading: Promise<PressureReading> } | null = null;
   const skipping = new Map<string, number>(); // pass name -> when its current run of skips began
 
+  let cores: CoresLook | null = null;
+  const lookCores = async (): Promise<number | null> => {
+    const text = statFile ? await hostText(statFile).catch(() => '') : '';
+    cores = coresLook(text, cores);
+    return cores?.busy ?? null;
+  };
+
   const look = async (): Promise<PressureReading> => {
-    const [cpu, mem, io, load] = await Promise.all([readPsi(cpuFile), readPsi(memFile), readPsi(ioFile), readLoad(loadFile)]);
+    const [cpu, mem, io, busy] = await Promise.all([readPsi(cpuFile), readPsi(memFile), readPsi(ioFile), lookCores()]);
     const e = ease?.();
-    const why = cpuStarved(cpu, load, cores, maxCpu) ? `CPU pressure ${cpu}%` : mem !== null && mem >= maxMem ? `memory pressure ${mem}%` : e && e.level !== 'ok' ? `memory ${e.level}: ${e.why}` : '';
-    return { cpu, mem, io, idle: coresIdle(load, cores), starved: why !== '', why };
+    const why = cpuStarved(cpu, busy, maxCpu) ? `CPU pressure ${cpu}%` : mem !== null && mem >= maxMem ? `memory pressure ${mem}%` : e && e.level !== 'ok' ? `memory ${e.level}: ${e.why}` : '';
+    return { cpu, mem, io, idle: coresIdle(busy), starved: why !== '', why };
   };
 
   /** The current reading, at most 5 s old. */
@@ -135,7 +155,13 @@ export function createPressure(opts: PressureOptions = {}) {
     cached = null;
   };
 
-  return { read, gate, useEase };
+  /** Keeps the cores measured between reads, which can be minutes apart. */
+  const start = () => {
+    void lookCores();
+    setInterval(() => void lookCores(), LOOK_EVERY_MS).unref();
+  };
+
+  return { read, gate, useEase, start };
 }
 
 /** The server's one reader. */

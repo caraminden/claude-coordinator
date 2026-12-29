@@ -8,7 +8,7 @@
 // How many places: CITADEL_TEST_FILES (4 to start; 0 = off), moved by the host's CPU pressure ("some avg60" of
 // /proc/pressure/cpu, the reading the worker pool in src/turn-limits.ts uses, whose pool grows under 35% and shrinks at 50%):
 //   under 8%: ceiling (CITADEL_TEST_FILES_MAX, 8) | under 15%: start + 2 | 15-24%: start | 25-34%: start - 1 | 35% and up: floor (_MIN, 2)
-//   at 15% and up with cores free (load under 3/4 of them, src/pressure.ts): start, as that pressure is tasks held to their own caps (#2988)
+//   at 15% and up with cores free (under 3/4 of them in use, src/pressure.ts): start, as that pressure is tasks held to their own caps (#2988)
 // Tests give way first: they shed at 25%, ten points before the pool stops growing, and are down to the floor at 35%, so the
 // pressure our own test files raise never carries the pool past its grow mark, and the pool, which only shrinks at 50%, never
 // sees tests holding its reading up. The limit is read at each file's start: files already running finish, none is killed.
@@ -20,8 +20,7 @@
 // The run's first file to wait half a second writes one line to $CITADEL_TEST_GATE_NOTE, which citadel-test prints as it
 // appears. Any error here lets the file run.
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { cpus, loadavg } from 'node:os';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -45,10 +44,33 @@ function pressure(): number | null {
   }
 }
 
-/** src/pressure.ts's IDLE_LOAD rule, written out: this file is copied and run without src/. A made-up pressure never meets the real load. */
-function coresIdle(): boolean {
-  const cores = cpus().length;
-  return !env.CITADEL_HEAVY_PRESSURE && loadavg()[0] < cores * 0.75;
+/** src/pressure.ts's coresLook, written out: this file is copied and run without src/. A look is "<ticks> <idle ticks> [idle|busy]"; '' when the text is odd. */
+export function lookCores(text: string, was: string): string {
+  const f = (/^cpu +(\d+(?: \d+){7})/m.exec(text)?.[1] ?? '').split(' ').map(Number);
+  const cores = text.match(/^cpu\d/gm)?.length;
+  if (f.length < 8 || !cores) return '';
+  const all = f.reduce((a, b) => a + b, 0);
+  const idle = f[3] + f[4];
+  const [wasAll, wasIdle] = was.split(' ').map(Number);
+  const secs = was ? (all - wasAll) / cores / 100 : Infinity;
+  if (!(secs >= 0 && secs <= 60)) return `${all} ${idle}`;
+  return secs < 5 ? was : `${all} ${idle} ${1 - (idle - wasIdle) / (all - wasAll) < 0.75 ? 'idle' : 'busy'}`;
+}
+
+/** Whether cores are free. Each file is a process of its own, so they share the last look in a file. A made-up pressure never meets the real cores. */
+function coresIdle(dir: string): boolean {
+  if (env.CITADEL_HEAVY_PRESSURE) return false;
+  const f = join(dir, 'test-cores');
+  let was = '';
+  try {
+    was = readFileSync(f, 'utf8');
+  } catch {}
+  const now = lookCores(readFileSync('/proc/stat', 'utf8'), was);
+  if (now !== was) {
+    writeFileSync(`${f}.${process.pid}`, now);
+    renameSync(`${f}.${process.pid}`, f);
+  }
+  return now.endsWith(' idle');
 }
 
 // Counts the held places, the ones above a shrunk limit too, and takes a free one when fewer than the limit are held; one lock
@@ -120,7 +142,7 @@ async function gate() {
         }
       });
       const p = pressure();
-      const limit = limitAt(p, start, min, max, coresIdle());
+      const limit = limitAt(p, start, min, max, coresIdle(dir));
       const capped = now - firstWait() >= cap;
       // Past the cap it starts whatever is held, still taking a place if one is free, so the others count it.
       if ((capped || live.sort()[0] === me) && (await take(dir, places, capped ? max : limit))) return;

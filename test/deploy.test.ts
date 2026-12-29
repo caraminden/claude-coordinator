@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync, type ChildProcess } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -1033,30 +1033,46 @@ test('a deploy hands over warm, and restarts as before when the handover is off,
   assert.equal(old.restarts, 1);
 });
 
-// #2988: 97 % CPU pressure came from one capped container while about 3 of 16 cores were in use, and held a finished ship 447 s.
-test('a restart is not held by CPU pressure while cores are free, and is on a busy box (#2988)', { timeout: 120_000 }, async () => {
-  const run = (name: string, load: string) => {
+// #2988, #3093: 96 % CPU pressure and a load of 62 with 6.5 of 16 cores in use held a finished ship on Dec 29. Each health ask is 6 s of
+// the box's counters, so the looks between them measure it.
+test('a restart is not held by CPU pressure or load while cores are free, and is on a busy box (#2988, #3093)', { timeout: 120_000 }, async () => {
+  const run = (name: string, busyCores: number) => {
     const proc = join(root, `${name}-proc`);
     mkdirSync(proc);
-    writeFileSync(join(proc, 'cpu'), 'some avg10=97.00 avg60=97.21 avg300=1.00 total=1\n');
-    writeFileSync(join(proc, 'loadavg'), `${load} 5.00 5.00 3/2454 1\n`);
+    let secs = 0;
+    const tick = () => {
+      secs += 6;
+      writeFileSync(join(proc, 'stat.new'), `cpu  ${busyCores * secs * 100} 0 0 ${(16 - busyCores) * secs * 100} 0 0 0 0 0 0\n${'cpu0 0 0 0 0 0 0 0 0 0 0\n'.repeat(16)}`);
+      renameSync(join(proc, 'stat.new'), join(proc, 'stat'));
+    };
+    tick();
+    writeFileSync(join(proc, 'cpu'), 'some avg10=96.00 avg60=96.21 avg300=1.00 total=1\n');
+    writeFileSync(join(proc, 'loadavg'), '62.12 28.00 20.00 3/2454 1\n');
     writeFileSync(join(proc, 'cpuinfo'), 'processor\t: 0\n\n'.repeat(16));
-    return restartWith(name, (restarts, _n, c) => JSON.stringify({ ok: true, commit: restarts >= 1 ? c.target : c.good, interruptible: 0 }), {
-      DEPLOY_NOW: '',
-      DEPLOY_IDLE_POLL: '0.2',
-      DEPLOY_TEST_IDLE_RECHECK: '0',
-      DEPLOY_PRESSURE_HOLD: '1',
-      DEPLOY_TEST_PSI_CPU: join(proc, 'cpu'),
-      DEPLOY_TEST_PSI_MEMORY: join(proc, 'none'),
-      DEPLOY_TEST_PROC: proc,
-    });
+    return restartWith(
+      name,
+      (restarts, _n, c) => {
+        tick();
+        return JSON.stringify({ ok: true, commit: restarts >= 1 ? c.target : c.good, interruptible: 0 });
+      },
+      {
+        DEPLOY_NOW: '',
+        DEPLOY_IDLE_POLL: '0.2',
+        DEPLOY_TEST_IDLE_RECHECK: '0',
+        DEPLOY_PRESSURE_HOLD: '1',
+        DEPLOY_TEST_PSI_CPU: join(proc, 'cpu'),
+        DEPLOY_TEST_PSI_MEMORY: join(proc, 'none'),
+        DEPLOY_TEST_PROC: proc,
+      },
+    );
   };
-  const [idle, busy] = await Promise.all([run('idle-cores', '6.76'), run('busy-cores', '40.00')]);
+  const [idle, busy] = await Promise.all([run('idle-cores', 6.5), run('busy-cores', 15)]);
   assert.equal(idle.status, 0, idle.stderr);
   assert.doesNotMatch(idle.stderr, /starved/);
   assert.equal(idle.restarts, 1);
   assert.equal(busy.status, 0, busy.stderr);
-  assert.match(busy.stderr, /the box is starved \(CPU pressure 97%\), so the restart waits/);
+  assert.match(busy.stderr, /the box is starved \(CPU pressure 96%\), so the restart waits/);
+  assert.match(busy.reports[0].text, /The restart held [1-9]\d* s for a starved box, CPU pressure 96%, then went anyway\./);
 });
 
 // #1417: once no turn would be cut off, a box starved by src/pressure.ts's line (CPU "some avg60" at 50 %, memory at 20 %)
@@ -1163,6 +1179,36 @@ test('a restart waits for a starved box at most its hold, then goes anyway and s
   assert.match(flicker.stderr, /the box is still starved \(CPU pressure 63%\) after (?:[4-9]|\d{2,}) s in all: restarting anyway/);
   assert.equal(flicker.restarts, 1);
   assert.match(restartLine('flicker')[0], /· restart · live · held (?:[4-9]|\d{2,}) s for a starved box, CPU pressure 63%, then went anyway$/);
+
+  // Two stretches with a turn between, then the box eases: the report counts both (#3093: it gave the first alone, 255 s of a wait of
+  // about 11 minutes). Each stretch lasts over 2 s, so together they are at least 4 and the first alone is not.
+  let stretch = 0;
+  let turnAsks = 0;
+  let firstHeld = 0;
+  const twice = await restartWith(
+    'twice',
+    (restarts, _n, c) => {
+      const note = statSync(join(state('twice'), 'hold'), { throwIfNoEntry: false });
+      if (restarts > 0) return health(restarts, c);
+      if (turnAsks > 0) {
+        turnAsks--;
+        return JSON.stringify({ ok: true, commit: c.good, interruptible: 1 });
+      }
+      if (note && Date.now() - note.mtimeMs > 2100) {
+        if (++stretch === 1) {
+          firstHeld = Date.now() - note.mtimeMs;
+          turnAsks = 1;
+          return JSON.stringify({ ok: true, commit: c.good, interruptible: 1 });
+        }
+        writeFileSync(join(root, 'twice-psi-cpu'), 'some avg10=5.00 avg60=5.00 avg300=1.00 total=1\n');
+      }
+      return health(restarts, c);
+    },
+    { ...waiting, ...psi('twice', 63), DEPLOY_PRESSURE_HOLD: '600', COORDINATOR_SHARED_DIR: shared('twice') },
+  );
+  assert.equal(twice.status, 0, twice.stderr);
+  const held = Number(/· held (\d+) s for a starved box$/.exec(restartLine('twice')[0])?.[1]);
+  assert.ok(held >= firstHeld / 1000 + 1, `both stretches: ${held} s, the first alone ${firstHeld / 1000} s`);
 
   // Memory pressure at its line starves the box too.
   const mem = await restartWith('starved-mem', (restarts, _n, c) => health(restarts, c), { ...waiting, ...psi('starved-mem', 10, 25), DEPLOY_PRESSURE_HOLD: '1' });

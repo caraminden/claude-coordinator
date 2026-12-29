@@ -9,7 +9,7 @@ import { checkNeeds, MINION_NEEDS, ownNeeds, SCHEME_NEEDS, schemeSet, setOwnNeed
 import { POOLED_WINDOWS } from '../machine-pick.ts';
 import { namedTools } from '../turn-tools.ts';
 import { cores } from '../host-signals.ts';
-import { IDLE_LOAD } from '../pressure.ts';
+import { BUSY_SHARE } from '../pressure.ts';
 import { DEFAULT_LIMITS, LIMIT_INFO, MACHINE_LIMITS, type LimitKey } from '../turn-limits.ts';
 
 const SIZE_MAX = 50;
@@ -28,13 +28,13 @@ function limitRows({ runner, store }: Pick<App, 'runner' | 'store'>, place = 0) 
         lines('cpu').map((i) => now[i.key]),
         lines('mem').map((i) => now[i.key]),
         lines('free').map((i) => now[i.key]),
-        cores() * IDLE_LOAD,
+        cores() * BUSY_SHARE,
       );
   const at = (share: 'cpu' | 'mem' | 'free', key: LimitKey) => (crossed?.[share][lines(share).findIndex((i) => i.key === key)] ?? 0) / (crossed?.total || 1);
   // How long a wait may hold a worker is the server's own; a machine has no say in it.
   return LIMIT_INFO.filter(({ key }) => !place || key !== 'waitHold').map(({ key, label, unit, lo, hi, share }) => ({
     key,
-    // Only perigee knows its load (#2988).
+    // Only perigee knows its cores in use (#2988).
     label: share === 'cpu' && !place ? `${label} (counts if cores are busy)` : label,
     unit,
     lo,

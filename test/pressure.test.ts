@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { coresIdle, cpuStarved, createPressure, IDLE_LOAD, MAX_CPU_PRESSURE, MAX_MEM_PRESSURE, RUN_ANYWAY_MS } from '../src/pressure.ts';
+import { coresIdle, coresLook, cpuStarved, createPressure, MAX_CPU_PRESSURE, MAX_MEM_PRESSURE, RUN_ANYWAY_MS } from '../src/pressure.ts';
 
 const psi = (avg60: number) => `some avg10=0.00 avg60=${avg60.toFixed(2)} avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n`;
 const root = mkdtempSync(join(tmpdir(), 'psi-'));
@@ -111,56 +111,93 @@ test("deploy.sh's starved-box hold and pressure.ts agree on the line (#1417)", (
   assert.equal(Number(script.match(/MAX_MEM=\$\{CITADEL_HEAVY_MAX_MEM_PRESSURE:-(\d+)\}/)?.[1]), MAX_MEM_PRESSURE);
 });
 
-// #2988: "some" CPU pressure also counts tasks held back by their own cgroup's cap, so one container capped at 1 CPU read 97 %
-// with 13 of 16 cores idle. Load under IDLE_LOAD of the cores says nobody else waits.
-test('high CPU pressure with cores free is not starved; a busy box, memory and an unreadable load are as before (#2988)', async () => {
+// "some" CPU pressure also counts tasks held back by their own cgroup's cap, so one container capped at 1 CPU read 97 % with 13 of
+// 16 cores idle (#2988); and the load counts every queued task, so one burst of 200 kept it over the cores for minutes (#3093).
+// A box in use at `share` of its cores for `s` seconds, after `from`'s counters: /proc/stat's text, plus what the old rule read.
+const stat = (used: number, idle: number, cores: number) => `cpu  ${used} 0 0 ${idle} 0 0 0 0 0 0\n${Array.from({ length: cores }, (_, i) => `cpu${i} 0 0 0 0 0 0 0 0 0 0\n`).join('')}intr 5 1\nprocesses 9\n`;
+const later = (busyCores: number, s: number, cores: number, from = 1000) => stat(from + Math.round(busyCores * s * 100), from + Math.round((cores - busyCores) * s * 100), cores);
+
+test('high CPU pressure with cores free is not starved, whatever the load; a busy box, memory and unreadable counters are as before (#2988, #3093)', async () => {
   const s = setup();
-  const loadFile = join(s.dir, 'loadavg');
-  const p = createPressure({ cpuFile: s.cpuFile, memFile: s.memFile, ioFile: s.ioFile, loadFile, cores: 16, now: () => 0, log: () => {} });
-  const read = async (cpu: number, load: string | null, mem = 0) => {
+  const statFile = join(s.dir, 'stat');
+  writeFileSync(join(s.dir, 'loadavg'), '62.12 28.00 20.00 3/2454 1\n');
+  const read = async (cpu: number, busyCores: number | null, mem = 0, secs = 10) => {
+    const p = createPressure({ cpuFile: s.cpuFile, memFile: s.memFile, ioFile: s.ioFile, statFile, now: () => 0, log: () => {} });
+    const fresh = () => p.useEase(() => ({ level: 'ok', why: '' })); // drops the 5 s cache
     writeFileSync(s.cpuFile, psi(cpu));
     writeFileSync(s.memFile, psi(mem));
-    writeFileSync(loadFile, load === null ? '' : `${load} 9.00 9.00 3/2454 1\n`);
-    p.useEase(() => ({ level: 'ok', why: '' })); // drops the 5 s cache
+    writeFileSync(statFile, busyCores === null ? 'junk\n' : stat(1000, 1000, 16));
+    await p.read();
+    if (busyCores !== null) writeFileSync(statFile, later(busyCores, secs, 16));
+    fresh();
     const r = await p.read();
     return [r.cpu, r.idle, r.starved, r.why];
   };
-  assert.deepEqual(await read(97, '6.76'), [97, true, false, ''], 'the held ship: 97 % with about 3 of 16 cores used');
-  assert.deepEqual(await read(97, '11.99'), [97, true, false, '']);
-  assert.deepEqual(await read(97, '12.00'), [97, false, true, 'CPU pressure 97%'], 'three quarters of the cores: busy');
-  assert.deepEqual(await read(97, null), [97, false, true, 'CPU pressure 97%'], 'no load to read: pressure alone decides');
-  assert.deepEqual(await read(97, '1.00', MAX_MEM_PRESSURE), [97, true, true, 'memory pressure 20%'], 'idle cores say nothing of memory');
-  assert.equal(await p.gate('memory index'), false);
+  assert.deepEqual(await read(96, 6.5), [96, true, false, ''], 'the restart held on Dec 29: 96 %, load 62, 6.5 of 16 cores used');
+  assert.deepEqual(await read(97, 11.9), [97, true, false, '']);
+  assert.deepEqual(await read(97, 12), [97, false, true, 'CPU pressure 97%'], 'three quarters of the cores: busy');
+  assert.deepEqual(await read(97, 16), [97, false, true, 'CPU pressure 97%']);
+  assert.deepEqual(await read(97, null), [97, false, true, 'CPU pressure 97%'], 'no counters to read: pressure alone decides');
+  assert.deepEqual(await read(97, 3, 0, 2), [97, false, true, 'CPU pressure 97%'], 'too short a look to tell');
+  assert.deepEqual(await read(97, 3, 0, 90), [97, false, true, 'CPU pressure 97%'], 'an old look says nothing of now');
+  assert.deepEqual(await read(97, 1, MAX_MEM_PRESSURE), [97, true, true, 'memory pressure 20%'], 'idle cores say nothing of memory');
 });
 
-test("citadel-heavy's and deploy.sh's cores_idle and test-gate's line are pressure.ts's rule (#2988)", () => {
-  const dir = mkdtempSync(join(root, 'idle-'));
+test('the cores in use are measured from each look to the next, so a box that fills up reads as busy', async () => {
+  const s = setup();
+  const statFile = join(s.dir, 'stat');
+  writeFileSync(s.cpuFile, psi(97));
+  writeFileSync(s.memFile, psi(0));
+  const p = createPressure({ cpuFile: s.cpuFile, memFile: s.memFile, ioFile: s.ioFile, statFile, now: () => 0, log: () => {} });
+  let used = 1000,
+    idle = 1000;
+  const after = async (busyCores: number, secs: number) => {
+    used += Math.round(busyCores * secs * 100);
+    idle += Math.round((16 - busyCores) * secs * 100);
+    writeFileSync(statFile, stat(used, idle, 16));
+    p.useEase(() => ({ level: 'ok', why: '' }));
+    return (await p.read()).starved;
+  };
+  assert.deepEqual([await after(0, 0), await after(4, 10), await after(16, 2), await after(16, 10), await after(4, 10)], [true, false, false, true, false], 'a 2 s look keeps the last answer');
+});
+
+test("citadel-heavy's, deploy.sh's and test-gate's look at the cores is pressure.ts's rule (#2988, #3093)", async () => {
   const text = (f: string) => readFileSync(new URL(`../tools/${f}`, import.meta.url), 'utf8');
-  const cases: [string, number][] = [
-    ['0.00', 1],
-    ['6.76', 16],
-    ['11.99', 16],
-    ['12.00', 16],
-    ['99.10', 16],
-    ['2.99', 4],
-    ['3.00', 4],
-    ['0.09', 2],
-    ['junk', 16],
-    ['1.00', 0],
+  const fns = ['citadel-heavy', 'deploy.sh'].map((f) => {
+    const fn = text(f).match(/^look_cores\(\) \{\n[\s\S]*?^\}/m)?.[0];
+    assert.ok(fn, `${f} has look_cores`);
+    return fn;
+  });
+  assert.equal(fns[0], fns[1], 'the two scripts hold the same lines');
+  const start = stat(1000, 1000, 16);
+  const cases: [string, string, string][] = [
+    ['Dec 29', start, later(6.5, 10, 16)],
+    ['just under the line', start, later(11.9, 10, 16)],
+    ['at the line', start, later(12, 10, 16)],
+    ['full', start, later(16, 10, 16)],
+    ['4 cores, 2 used', stat(1000, 1000, 4), later(2, 10, 4)],
+    ['4 cores, 3 used', stat(1000, 1000, 4), later(3, 10, 4)],
+    ['5 s', start, later(2, 5, 16)],
+    ['too short', start, later(2, 4.9, 16)],
+    ['60 s', start, later(2, 60, 16)],
+    ['too old', start, later(2, 61, 16)],
+    ['went back (a reboot)', later(2, 30, 16), start],
+    ['junk', 'junk\n', 'junk\n'],
+    ['junk after a look', start, 'junk\n'],
+    ['no cores', stat(1000, 1000, 0), later(1, 10, 0)],
   ];
-  for (const [i, [load, cores]] of cases.entries()) {
-    const proc = join(dir, String(i));
-    mkdirSync(proc);
-    writeFileSync(join(proc, 'loadavg'), `${load} 1.00 1.00 1/2 3\n`);
-    writeFileSync(join(proc, 'cpuinfo'), Array.from({ length: cores }, (_, n) => `processor\t: ${n}\nmodel name\t: x\n\n`).join(''));
-    const want = load !== 'junk' && coresIdle(Number(load), cores);
-    for (const f of ['citadel-heavy', 'deploy.sh']) {
-      const fn = text(f).match(/^cores_idle\(\) \{\n[\s\S]*?^\}/m)?.[0];
-      assert.ok(fn, `${f} has cores_idle`);
-      const r = spawnSync('bash', ['-euc', `PROC=$1; ${fn}\nif cores_idle; then echo idle; else echo busy; fi`, 'bash', proc], { encoding: 'utf8' });
-      assert.deepEqual([r.stdout, r.stderr], [want ? 'idle\n' : 'busy\n', ''], `${f}: load ${load} on ${cores} cores`);
-    }
+  const { lookCores } = await import('../tools/test-gate.ts');
+  for (const [i, [name, a, b]] of cases.entries()) {
+    const want = coresIdle(coresLook(b, coresLook(a, null))?.busy ?? null);
+    const proc = join(root, `look-${i}`);
+    mkdirSync(join(proc, 'a'), { recursive: true });
+    mkdirSync(join(proc, 'b'));
+    writeFileSync(join(proc, 'a', 'stat'), a);
+    writeFileSync(join(proc, 'b', 'stat'), b);
+    const r = spawnSync('bash', ['-euo', 'pipefail', '-c', `cores='' cores_at=''; ${fns[0]}\nPROC=$1/a; look_cores; PROC=$1/b; look_cores; echo "$cores"`, 'bash', proc], { encoding: 'utf8' });
+    assert.deepEqual([r.stdout.trim() === 'idle', r.stderr, r.status], [want, '', 0], `the scripts: ${name}`);
+    assert.equal(lookCores(b, lookCores(a, '')).endsWith(' idle'), want, `test-gate: ${name}`);
+    if (name === 'Dec 29' || name === 'at the line') assert.equal(want, name === 'Dec 29');
   }
-  assert.equal(Number(text('test-gate.ts').match(/< cores \* ([\d.]+)/)?.[1]), IDLE_LOAD);
-  assert.deepEqual([cpuStarved(50, 12, 16), cpuStarved(50, 11, 16), cpuStarved(49, 99, 16), cpuStarved(null, 99, 16), cpuStarved(50, null, 16)], [true, false, false, false, true]);
+  assert.deepEqual([cpuStarved(50, 0.75), cpuStarved(50, 0.74), cpuStarved(49, 1), cpuStarved(null, 1), cpuStarved(50, null)], [true, false, false, false, true]);
 });

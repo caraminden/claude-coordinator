@@ -1090,7 +1090,13 @@ test('the Workers tile reads the limits with the last 7 days beside each line, a
   const row = (key: string) => tile.limits.find((l: { key: string }) => l.key === key);
   assert.deepEqual([row('shrinkCpu').value, row('shrinkCpu').default, row('shrinkCpu').share], [50, 50, 50], '5 of 10 at 50% or more');
   assert.equal(row('shrinkCpu').label, 'Shrink at CPU pressure (counts if cores are busy)');
-  assert.deepEqual(store.hostCrossings(now - 3_600_000, [50], [], [], 100).cpu, [0], 'pressure while cores are free crosses nothing (#2988)');
+  // Those samples hold no CPU counters, so the pressure alone counts. With them, the cores in use since the sample before decide, not the load of 99 (#3093):
+  // a minute at 6.5 cores, one at 12, a restart (the counters start over), then one with none.
+  const later = now + 3_600_000;
+  for (const [i, busyMs] of [1000, 391_000, 1_111_000, 500, null].entries())
+    store.addHostSample({ at: later + i * 60_000, mem_total: 1, mem_avail: 16 * GB, disk_total: 1, disk_free: 1, load1: 99, rss: 0, cpu_psi: 96, mem_psi: 0, cpu_ledger: busyMs === null ? null : JSON.stringify({ v: 1, s: {}, h: [busyMs, 0, 0, 0] }) });
+  assert.deepEqual(store.hostCrossings(later, [50], [], [], 12).cpu, [4], 'only the minute at 6.5 cores crosses nothing');
+  store.db.prepare('DELETE FROM host_samples WHERE at >= ?').run(later);
   assert.equal(row('shrinkMem').share, 10);
   assert.equal(row('shrinkFreeGb').share, 20);
   assert.equal(row('shrinkCpu').by, undefined);

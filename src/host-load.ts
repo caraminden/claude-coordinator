@@ -2,10 +2,10 @@
 // holds them, the line behind them, the CPU-pressure gate, and a week of waits per scheme from its history file.
 // Read-only: the slot count stays a file (X2 was left unpicked: raising it put the load near 100 on Nov 10).
 import { readFile } from 'node:fs/promises';
-import { cores as hostCores, hostTextSync, loadavg, PSI_FILES } from './host-signals.ts';
+import { hostTextSync, PSI_FILES } from './host-signals.ts';
 import { join } from 'node:path';
 import { median, type HeavyJob, type HeavyJobs } from './waits.ts';
-import { cpuStarved, MAX_CPU_PRESSURE } from './pressure.ts';
+import { MAX_CPU_PRESSURE, pressure as box } from './pressure.ts';
 import { longView, readLongJobs } from './long-jobs.ts';
 
 /** citadel-heavy's defaults (its header): pressure at or above 50% holds a free slot, for at most 5 minutes. */
@@ -153,7 +153,7 @@ export interface HostLoad {
   now: number;
 }
 
-export async function hostLoad(dir: string, heavy: HeavyJobs, now = Date.now(), pressureFile?: string, owners?: AppOwners, longs = readLongJobs(dir), load: number | null = pressureFile ? null : loadavg()[0], cores = hostCores()): Promise<HostLoad> {
+export async function hostLoad(dir: string, heavy: HeavyJobs, now = Date.now(), pressureFile?: string, owners?: AppOwners, longs = readLongJobs(dir), idle?: boolean): Promise<HostLoad> {
   const pressure = readPressure(pressureFile);
   const { holders, waiters } = heavy;
   const tag = (j: HeavyJob) => ({ ...j, scheme: schemeOfWho(j.who, owners) });
@@ -169,7 +169,7 @@ export async function hostLoad(dir: string, heavy: HeavyJobs, now = Date.now(), 
     waiters: waiters.filter((w) => w.reason !== 'ease').map(tag) /* a nested session claude-pace holds is no heavy job */,
     pressure,
     maxPressure: MAX_PRESSURE,
-    starved: cpuStarved(pressure, load, cores),
+    starved: pressure !== null && pressure >= MAX_PRESSURE && !(idle ?? (!pressureFile && (await box.read()).idle)),
     loadWaitS: LOAD_WAIT_S,
     week: parseHistory(history, now - WEEK_MS, owners),
     places: parsePlaces(history, now - WEEK_MS),

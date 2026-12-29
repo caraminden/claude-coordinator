@@ -577,6 +577,9 @@ export class StatusPage {
     const cpuWindows = { hour: cpuTable(cpuSteps, now, 3_600_000), day: cpuTable(cpuSteps, now, 86_400_000), week: cpuTable(cpuSteps, now, 7 * 86_400_000) };
     // CPU (#1273): load against the cores, today's peak, and whether it has sat high for CPU_WARN_MS.
     const cores = this.deps.cores ?? hostCores();
+    const lastStep = cpuSteps.at(-1);
+    // The share of the cores in use since the sample before the latest (src/pressure.ts).
+    const latestBusy = lastStep?.h && lastStep.at === latest?.at ? lastStep.h[0] / 1000 / lastStep.sec / cores : null;
     const today = samples.filter((s) => dayOf(s.at) === days.at(-1));
     const peak = today.reduce<HostSample | null>((p, s) => (!p || s.load1 > p.load1 ? s : p), null);
     // Readings must cover the window (the first within one sample of its start), so two high readings 5 min apart aren't 15 min.
@@ -670,7 +673,7 @@ export class StatusPage {
         latest: latest && { ...latest, cpu_ledger: null },
         sampledFrom: samples[0]?.at ?? null,
         cores,
-        starved: !!latest && (cpuStarved(latest.cpu_psi ?? null, latest.load1, cores) || (latest.mem_psi ?? 0) >= MAX_MEM_PRESSURE),
+        starved: !!latest && (cpuStarved(latest.cpu_psi ?? null, latestBusy) || (latest.mem_psi ?? 0) >= MAX_MEM_PRESSURE),
         cpuWarn: cores * CPU_WARN_PER_CORE,
         cpuWarnMin: CPU_WARN_MS / 60_000,
         peak: peak && { at: peak.at, load1: Math.round(peak.load1 * 10) / 10 },

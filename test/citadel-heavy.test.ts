@@ -190,7 +190,7 @@ test('with a slot free but the box busy, the job waits, says the pressure, and s
   try {
     await until('the job to say it waits on load', () => /box is busy/.test(a.err()));
     assert.ok(!existsSync(join(root, 'load-up')), 'it waits though all 3 slots are free');
-    assert.match(a.err(), /a heavy slot is free, but the box is busy: CPU pressure 72% over the last minute \(it waits at 50%; load \d+ on \d+ cores\)/);
+    assert.match(a.err(), /a heavy slot is free, but the box is busy: CPU pressure 72% over the last minute \(it waits at 50%\)/);
     assert.match(a.err(), /at most 5 min, then it starts anyway \(Peek #4: sh -c/);
     assert.match(a.err(), /Raising the slot count would make every suite slower, not faster/);
     // The next job in line waits behind it rather than slipping past to the free slots.
@@ -245,17 +245,34 @@ test('it goes by slots alone below the limit and without a pressure file, and th
   assert.match(r.stderr, /CPU pressure 49% .*it waits at 40%/);
 });
 
-test('CPU pressure holds no job while cores are free, and does on a busy box (#2988)', () => {
-  const { dir, env } = folder(1, 97);
-  const proc = `${dir}-proc`;
-  mkdirSync(proc);
-  writeFileSync(join(proc, 'cpuinfo'), 'processor\t: 0\n\n'.repeat(16));
-  const run = (load: string) => {
-    writeFileSync(join(proc, 'loadavg'), `${load} 5.00 5.00 3/2454 1\n`);
-    return spawnSync(heavy, ['true'], { env: { ...env, CITADEL_HEAVY_PROC: proc, CITADEL_HEAVY_LOAD_WAIT: '0' }, encoding: 'utf8', timeout: 10_000 });
+test('CPU pressure and load hold no job while cores are free, and do on a busy box (#2988, #3093)', async () => {
+  const run = async (busyCores: number) => {
+    const { dir, env } = folder(1, 96);
+    const proc = `${dir}-proc`;
+    mkdirSync(proc);
+    writeFileSync(join(proc, 'cpuinfo'), 'processor\t: 0\n\n'.repeat(16));
+    writeFileSync(join(proc, 'loadavg'), '62.12 28.00 20.00 3/2454 1\n');
+    // The box's counters run at 10 times the clock, so a look half a second long is 5 s of them.
+    const from = Date.now();
+    const tick = () => {
+      const t = 1 + (Date.now() - from) / 100;
+      writeFileSync(join(proc, 'stat.new'), `cpu  ${Math.round(busyCores * t * 100)} 0 0 ${Math.round((16 - busyCores) * t * 100)} 0 0 0 0 0 0\n${'cpu0 0 0 0 0 0 0 0 0 0 0\n'.repeat(16)}`);
+      renameSync(join(proc, 'stat.new'), join(proc, 'stat'));
+    };
+    tick();
+    const clock = setInterval(tick, 20);
+    try {
+      const j = job({ ...env, CITADEL_HEAVY_PROC: proc, CITADEL_HEAVY_LOAD_WAIT: '0', CITADEL_HEAVY_CORES_LOOK: '1' }, 'Peek #1', 'true');
+      assert.equal(await j.done, 0);
+      return j.err();
+    } finally {
+      clearInterval(clock);
+    }
   };
-  assert.equal(run('6.76').stderr, 'citadel-heavy: placed on perigee, heavy slot 1\n');
-  assert.match(run('40.00').stderr, /CPU pressure 97%/);
+  const [free, busy] = await Promise.all([run(6.5), run(15)]);
+  assert.match(free, /placed on perigee, heavy slot 1/);
+  assert.doesNotMatch(free, /busy/, '96 %, load 62, 6.5 of 16 cores used');
+  assert.match(busy, /the box is still busy \(CPU pressure 96% .*9[34]% of the CPU in use/);
 });
 
 test('the slots file can carry comments, digits and all', async () => {

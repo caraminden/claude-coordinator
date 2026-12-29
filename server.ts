@@ -1640,6 +1640,7 @@ const memoryEase = new MemoryEase({
   after: (level) => growthStop.tick(level),
 });
 pressure.useEase(() => memoryEase.get());
+pressure.start();
 if (!BOOT_CHECK) memoryEase.start();
 // Idle Taskmasters and cabal leads with a long context start fresh sessions while their prompt cache is still warm (#406).
 if (!BOOT_CHECK && !PREVIEW) warmUsage(store);

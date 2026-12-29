@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import type { App } from './http.ts';
 import { replaceOldCards } from './schedule-cards.ts';
+import type { SettingCard } from './setting-cards.ts';
 
 /** Plan cards (by event id) a person is answering right now: a second answer to the same card is refused (#1287 F3), and a newer card doesn't supersede it mid-answer, or its answer would overwrite "superseded". */
 export const deciding = new Set<number>();
@@ -13,23 +14,25 @@ type PlanFields = Record<string, unknown> & { machine?: { id: number; name?: str
 export const planKind = (c: PlanFields) =>
   c.machine
     ? `machine:${c.machine.id}`
-    : c.machineLend
-      ? `lend:${(c.machineLend as { id: number }).id}`
-      : c.folderAdd
-        ? `folder:${(c.folderAdd as { id: number; scheme: { id: number } }).id}:${(c.folderAdd as { scheme: { id: number } }).scheme.id}`
-        : c.releaseKey
-          ? `key:${c.releaseKey.app}`
-          : c.hostTool
-            ? `tool:${c.hostTool.source}:${c.hostTool.package}`
-            : c.memory
-              ? 'memory'
-              : c.instructions
-                ? 'instructions'
-                : 'plan';
+    : c.setting
+      ? `setting:${(c.setting as SettingCard).key}:${(c.setting as SettingCard).target ?? ''}`
+      : c.machineLend
+        ? `lend:${(c.machineLend as { id: number }).id}`
+        : c.folderAdd
+          ? `folder:${(c.folderAdd as { id: number; scheme: { id: number } }).id}:${(c.folderAdd as { scheme: { id: number } }).scheme.id}`
+          : c.releaseKey
+            ? `key:${c.releaseKey.app}`
+            : c.hostTool
+              ? `tool:${c.hostTool.source}:${c.hostTool.package}`
+              : c.memory
+                ? 'memory'
+                : c.instructions
+                  ? 'instructions'
+                  : 'plan';
 
 /**
  * Post a plan card that waits, across restarts, for a person. A new one replaces any earlier one of its kind still open
- * (waiting, or sent back for changes): a plan replaces plans, a machine's notes card (#617) that machine's earlier ones, a lending card (#1638) that machine's,
+ * (waiting, or sent back for changes): a plan replaces plans, a machine's notes card (#617) that machine's earlier ones, a lending card (#1638) that machine's, a settings card (#3111) that setting's,
  * a release key card (#837) that app's, a host tool card (#1147) that tool's, and a held instructions edit (#1162) the earlier held edits.
  */
 export function postPlan(app: App, id: number, card: PlanFields & { summary: string; plan: string; memory?: object; instructions?: object }) {

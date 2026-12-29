@@ -36,6 +36,7 @@ import { schemePauseRoutes } from './scheme-pause.ts';
 import { shipHoldRoutes } from './ship-hold.ts';
 import { workerRoutes } from './workers.ts';
 import { roleSetupRoutes } from './role-setup.ts';
+import { settingsAskRoutes } from './settings-ask.ts';
 import { lendRoutes } from './machine-lend.ts';
 import { judgeRoutes } from './judge.ts';
 import { youtubeRoutes } from './youtube.ts';
@@ -76,6 +77,7 @@ export const apiRoutes = [
   ...workerRoutes,
   ...roleSetupRoutes,
   ...lendRoutes,
+  ...settingsAskRoutes,
   ...machineFolderRoutes,
   ...machineTaskRoutes,
   ...urgentRoutes,

@@ -293,3 +293,10 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .rqcard .rq-menu > summary::-webkit-details-marker { display: none; }
 .rqcard .rq-menu[open] > button { position: absolute; right: 0; top: 1.6rem; z-index: 5; white-space: nowrap; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 12px rgb(0 0 0 / 0.12); }
 @media (max-width: 700px) { .rqcard .rq-head > b, .rqcard .rq-line { white-space: normal; } .rqcard .rq-actions > * { min-height: 40px; } .rqcard .rq-menu > summary { display: inline-grid; place-items: center; min-width: 40px; min-height: 40px; padding: 0 0.6rem; } .rqcard .rq-menu[open] > button { min-height: var(--control-h); } }
+
+/* A settings card (#3111, public/setting-card.js): now and asked for in their own colours. */
+.setting-body, .setting-said { display: flex; flex-direction: column; gap: 0.5rem; }
+.setting-body p { margin: 0; }
+.setting-now .was { color: var(--waiting); }
+.setting-now .asked { color: var(--done); }
+.setting-why { overflow-wrap: anywhere; }

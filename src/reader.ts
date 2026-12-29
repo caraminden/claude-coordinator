@@ -17,6 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { READ_WAIT_MS } from './db-writer.ts';
 import { CHAT } from './events-db.ts';
 import { llamaEmbed, type Embed } from './memory.ts';
+import { Collect, type Answer } from './collect.ts';
 import { apiRoutes } from './routes/all.ts';
 import { READER_ANSWER_MS, READER_ROUTES, applySnap, type Snapshot, type SnapDelta } from './front.ts';
 import { Runner } from './runner.ts';
@@ -287,38 +288,6 @@ export function wholeSteps(db: DatabaseSync, shared: BigInt64Array | null, pin =
       release();
     }
   };
-}
-
-type Answer = { status: number; headers: Record<string, string | string[]>; body: Uint8Array };
-
-/** Just enough of a ServerResponse for json() and send(): the answer is collected and posted back whole. */
-class Collect {
-  headersSent = false;
-  destroyed = false;
-  private status = 200;
-  private headers: Record<string, string | string[]> = {};
-  private done: (a: Answer) => void;
-  constructor(done: (a: Answer) => void) {
-    this.done = done;
-  }
-  setHeader(k: string, v: string | string[]) {
-    this.headers[k.toLowerCase()] = v;
-    return this;
-  }
-  getHeader(k: string) {
-    return this.headers[k.toLowerCase()];
-  }
-  writeHead(status: number, headers: Record<string, string | number | string[]> = {}) {
-    this.status = status;
-    for (const [k, v] of Object.entries(headers)) this.headers[k.toLowerCase()] = typeof v === 'number' ? String(v) : v;
-    this.headersSent = true;
-    return this;
-  }
-  end(body?: string | Uint8Array) {
-    this.headersSent = true;
-    this.done({ status: this.status, headers: this.headers, body: typeof body === 'string' ? Buffer.from(body) : (body ?? new Uint8Array()) });
-    return this;
-  }
 }
 
 /**

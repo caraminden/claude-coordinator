@@ -151,6 +151,30 @@ export const PROPOSE_PLAN = {
   },
 };
 
+// propose_setting and list_settings (#3111; Cara, 2026-12-29: "a more generic system for minions/taskmasters to be able to
+// ask for settings type changes", "a button to just do it").
+export const PROPOSE_SETTING = {
+  name: 'propose_setting',
+  description:
+    "Ask a person for a change to a Citadel setting, as a card in this chat with a button that saves it. Use it whenever you want a setting changed (a scheme's Minion rules, its pause or spend cap, Citadel-wide switches) instead of telling a person which page to open. The card shows the setting as its page does, its value now, the one you ask for and your why; the person can pick another value before approving. Approving saves it exactly as the page does, so only who could change it there can approve; the answer comes as a message saying what was saved, which may not be what you asked for. If someone changed it while the card waited, nothing is overwritten and the card asks again. Passwords, logins, who can see what, and settings with their own page get a card that links to the exact spot instead: ask those the same way, and never put a password or key in value or why. A person who already asked you in this chat for a change you can make yourself needs no card. A computer's lending has its own card: propose_machine_lend. Link every mention of the card, as with propose_plan.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      setting: { type: 'string', maxLength: 60, description: "The setting's key, from list_settings, e.g. go_from" },
+      value: { description: 'What you want it to be, as list_settings says it takes: one of its options, a number, null for none where it says so, text, or for a list the whole new list. Leave out for a login or key' },
+      why: { type: 'string', maxLength: 500, description: 'Why, for a person who has not followed your work: at most 500 characters' },
+      target: { type: 'string', maxLength: 200, description: 'Which one, where the setting is one per thing (auto_deploy: the release target)' },
+      to: { type: 'string', maxLength: 80, description: "For someone's own setting: whose it is. Default: the person this minion works for" },
+    },
+    required: ['setting', 'why'],
+  },
+};
+export const LIST_SETTINGS = {
+  name: 'list_settings',
+  description: "Look up Citadel's settings: each one's key for propose_setting, its name with a link to its spot, its value now, what it takes and who may change it. Some are link only, with why. Passwords, keys and people's own settings are named, never their values.",
+  inputSchema: { type: 'object', properties: { query: { type: 'string', maxLength: 100, description: 'Words to narrow it, e.g. "auto-deploy" or "spend". Leave out for all of them' } } },
+};
+
 // propose_machine_lend (#1638; Cara, 2026-11-22): Taskmasters and minions both, as a card a person approves.
 export const PROPOSE_MACHINE_LEND = {
   name: 'propose_machine_lend',
@@ -405,6 +429,16 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
       if (!C().MACHINES.includes(String(args.machine ?? '').toLowerCase())) throw new Error(C().MACHINES.length ? `No machine called ${args.machine} that this turn got: it has ${C().MACHINES.join(', ')}` : 'This turn got no connected machines, so there are no notes to propose');
       const { href, owner } = await call('POST', `/api/tickets/${C().TICKET}/machine-notes`, { machine: args.machine, notes: args.notes });
       return `The notes card is in the chat; its link is ${href}. Link every mention of it, e.g. [the notes card below](${href}). Only ${owner ? `${owner} (its owner) or an admin` : 'an admin'} can approve it, and the answer comes as a message. Keep working on what doesn't depend on it.`;
+    }
+    case 'propose_setting': {
+      const { value, ...rest } = args;
+      const r = await call<{ href: string; page: string; label: string; link: string | null; admin: boolean; to: string | null }>('POST', `/api/tickets/${C().TICKET}/setting`, 'value' in args ? { ...rest, value } : rest);
+      const who = r.to ? `Only ${r.to} can answer it` : r.admin ? 'Only an admin can approve it' : 'Any member can approve it';
+      return `The settings card is in the chat; its link is ${r.href}. Link every mention of it, e.g. [the settings card below](${r.href}).${r.link ? ` It has no button (${r.link}): it links to [${r.label}](${r.page}), and the person says when it is done.` : ''} ${who}, and the answer comes as a message. Keep working on what doesn't depend on it.`;
+    }
+    case 'list_settings': {
+      const { lines } = await call<{ lines: string[] }>('GET', `/api/tickets/${C().TICKET}/settings?q=${encodeURIComponent(String(args.query ?? ''))}`);
+      return lines.length ? lines.join('\n') : 'No setting matches: try fewer words, or none for all of them.';
     }
     case 'propose_machine_lend': {
       const { href, owner, page, needs } = await call<{ href: string; owner: string | null; page: string; needs: string[] }>('POST', `/api/tickets/${C().TICKET}/machine-lend`, args);

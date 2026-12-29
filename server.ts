@@ -241,6 +241,7 @@ import { PrsInFlight } from './src/release-prs.ts';
 import type { PrSnapshot } from './src/github.ts';
 import { TargetFinder } from './src/release-targets.ts';
 import { CiRuns } from './src/ci-wait.ts';
+import { pageCall } from './src/collect.ts';
 import { apiRoutes } from './src/routes/all.ts';
 import { KIT_DIR, listSkills, warmUsage } from './src/skills.ts';
 import { themeCss } from './src/theme.ts';
@@ -3382,6 +3383,7 @@ const app: App = {
     ...store.schedules.allNames().map((n) => ({ kind: 'schedule' as const, name: usageName(n) })),
     ...(await listSkills(KIT_DIR, null)).map((i) => ({ kind: i.kind === 'agent' ? ('grunt' as const) : ('skill' as const), name: i.name })),
   ],
+  pageCall: (session, method, path, body) => pageCall(app, routes, session, method, path, body),
   store,
   runner,
   auth,

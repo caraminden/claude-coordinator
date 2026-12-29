@@ -6,6 +6,8 @@ import { lines, mcpMerge, mergeTarget, plainMerge } from '../approvals.ts';
 import { lendsRole, lendsToEveryone, managesMachine, ownerAsked } from '../access.ts';
 import { APP_NAME } from '../appname.ts';
 import { cardHref } from '../card-links.ts';
+import type { Value } from '../settings-registry.ts';
+import { approveSetting, type SettingCard } from '../setting-cards.ts';
 import { keyFiles } from '../release-key.ts';
 import { originRepo } from '../github.ts';
 import { judgedFirst, planCheck } from '../judge-gate.ts';
@@ -279,7 +281,8 @@ export const proposalRoutes: Route[] = [
       // A host tool card (#1147) too.
       // A machine lending card (#1638) too, and a memory tidy card (#1803).
       // A folder card (#2599) too: its owner's Approve clones the scheme's repo onto their PC.
-      const fixed = card.machine || card.releaseKey || card.hostTool || card.machineLend || card.memory || card.folderAdd;
+      const fixed = card.machine || card.releaseKey || card.hostTool || card.machineLend || card.memory || card.folderAdd || card.setting;
+      const st = card.setting as SettingCard | undefined;
       const ml = card.machineLend;
       const fa = card.folderAdd as FolderCard | undefined;
       const notes = body.verdict === 'approve' ? null : (fixed || ins) && !String(body.notes ?? '').trim() ? '' : str(body.notes, 'Notes', 10_000);
@@ -289,24 +292,26 @@ export const proposalRoutes: Route[] = [
       if (card.status === 'superseded')
         throw new HttpError(
           409,
-          card.machine
-            ? `A newer proposal for ${card.machine.name}'s notes replaced this one`
-            : ml
-              ? `A newer proposal for ${ml.name}'s lending replaced this one`
-              : fa
-                ? `A newer card for ${fa.scheme.name}'s folder on ${fa.name} replaced this one`
-                : card.releaseKey
-                  ? 'A newer card for this key replaced this one'
-                  : card.hostTool
-                    ? `A newer proposal for ${card.hostTool.package} replaced this one`
-                    : 'A newer plan replaced this one',
+          st
+            ? `A newer ask for ${st.label} replaced this one`
+            : card.machine
+              ? `A newer proposal for ${card.machine.name}'s notes replaced this one`
+              : ml
+                ? `A newer proposal for ${ml.name}'s lending replaced this one`
+                : fa
+                  ? `A newer card for ${fa.scheme.name}'s folder on ${fa.name} replaced this one`
+                  : card.releaseKey
+                    ? 'A newer card for this key replaced this one'
+                    : card.hostTool
+                      ? `A newer proposal for ${card.hostTool.package} replaced this one`
+                      : 'A newer plan replaced this one',
         );
       if (ins && card.status !== 'pending') throw new HttpError(409, `${card.by} already ${card.status === 'approved' ? 'saved' : card.status === 'rejected' ? 'cancelled' : 'sent back'} this edit`);
       if (card.status !== 'pending')
         throw new HttpError(
           409,
           fixed
-            ? `${card.by} already ${card.status === 'approved' ? 'approved' : 'rejected'} ${card.machine ? 'these notes' : ml ? 'this change' : fa ? 'this clone' : card.hostTool ? 'this tool' : card.memory ? 'this memory tidy' : 'this key'}`
+            ? `${card.by} already ${card.status === 'approved' ? 'approved' : 'rejected'} ${st ? 'this change' : card.machine ? 'these notes' : ml ? 'this change' : fa ? 'this clone' : card.hostTool ? 'this tool' : card.memory ? 'this memory tidy' : 'this key'}`
             : `${card.by} already ${card.status === 'approved' ? 'approved this plan' : 'asked for changes'}`,
         );
       // One answer per card: the key, the notes and the install each take time (keytool, a write) before the card says "approved",
@@ -314,6 +319,21 @@ export const proposalRoutes: Route[] = [
       if (deciding.has(event.id)) throw new HttpError(409, `${card.by}'s card is being answered right now`);
       deciding.add(event.id);
       try {
+        let settingSaid = '';
+        let saved: Value | undefined;
+        if (st) {
+          // One person's own setting: theirs alone to answer (#3111).
+          if (st.scope === 'Your own' && card.to && card.to !== session.name) throw new HttpError(403, `Only ${card.to} can answer this: it's their own setting`);
+          const done = notes === null ? await approveSetting(app, session, st, body.value) : null;
+          if (done && 'newer' in done) {
+            // Changed since the card showed it: nothing saved, and the card asks again with what it is now.
+            store.setEventData(event.id, { ...card, setting: done.newer });
+            runner.emit(id, 'plan_result', { id: card.id, status: 'pending', setting: done.newer });
+            throw new HttpError(409, `Someone changed ${st.label} to ${done.now} since this was asked. Nothing was saved: the card shows it now, so look again`);
+          }
+          settingSaid = done?.said ?? '';
+          saved = done?.saved;
+        }
         if (card.machine && notes === null) {
           const machine = store.getMachine(card.machine.id);
           if (!machine) throw new HttpError(409, `${card.machine.name} was removed`);
@@ -377,10 +397,10 @@ export const proposalRoutes: Route[] = [
         }
         // A release key card (#837): any member of the app's home scheme makes the key, as the Releases page's button does.
         if (card.releaseKey && notes === null) await makeKey(app, session, card.releaseKey.app);
-        const result = { status: body.verdict === 'approve' ? 'approved' : fixed || body.verdict === 'reject' ? 'rejected' : 'revising', by: session.name, at: Date.now() };
+        const result = { status: body.verdict === 'approve' ? 'approved' : fixed || body.verdict === 'reject' ? 'rejected' : 'revising', by: session.name, at: Date.now(), ...(saved !== undefined ? { saved } : {}) };
         store.setEventData(event.id, { ...card, ...result });
         runner.emit(id, 'plan_result', { id: card.id, ...result });
-        runner.echoOverlordAnswer(ticket, session.name, `${card.summary}\n→ ${notes === null ? (ins ? 'Saved anyway' : 'Approved') : body.verdict === 'reject' ? `Cancelled${notes ? `: ${notes}` : ''}` : `Sent back${notes ? `: ${notes}` : ''}`}`, undefined, session.uid);
+        runner.echoOverlordAnswer(ticket, session.name, `${card.summary}\n→ ${notes === null ? (ins ? 'Saved anyway' : settingSaid || 'Approved') : body.verdict === 'reject' ? `Cancelled${notes ? `: ${notes}` : ''}` : `Sent back${notes ? `: ${notes}` : ''}`}`, undefined, session.uid);
         deliverAnswer(
           app,
           id,
@@ -409,17 +429,21 @@ export const proposalRoutes: Route[] = [
                     ? notes === null
                       ? `Approved: ${ml.name}'s lending is saved as the card showed${lendResult}. Its agent has it now, and minion turns that start from now get it: a minion that needs it ends its turn and carries on in the next.${lendNeeds.length ? `\n\nStill needed before work starts there: ${lendNeeds.join(' ')} Link the person to [${ml.name} on the Machines page](${ml.page}).` : ''}`
                       : `Rejected your proposed lending for ${ml.name}; nothing changed.${notes ? `\n\n${notes}` : ''}`
-                    : card.memory
+                    : st
                       ? notes === null
-                        ? `Approved: ${session.name} approved your memory tidy (${card.memory.counts}). Call apply_memory now: it applies every change on the card, deletes too, and says what changed. Then report that in a few lines and close yourself with close_self.`
-                        : `${session.name} turned the memory tidy down; nothing on its card was applied.${notes ? `\n\n${notes}` : ''} Close yourself with close_self.`
-                      : card.machine
+                        ? settingSaid
+                        : `${session.name} turned down changing ${st.label}; nothing changed. Don't ask again unless something new comes up.${notes ? `\n\n${notes}` : ''}`
+                      : card.memory
                         ? notes === null
-                          ? `Approved: ${card.machine.name}'s new notes are saved, and turns read them from their next start.`
-                          : `Rejected your proposed notes for ${card.machine.name}; they are unchanged.${notes ? `\n\n${notes}` : ''}`
-                        : notes === null
-                          ? `Plan approved: build it this way. ("${card.summary}")`
-                          : `Revise the plan ("${card.summary}") before building:\n\n${notes}\n\nPost the revised plan with propose_plan, and write no code until it is approved.`,
+                          ? `Approved: ${session.name} approved your memory tidy (${card.memory.counts}). Call apply_memory now: it applies every change on the card, deletes too, and says what changed. Then report that in a few lines and close yourself with close_self.`
+                          : `${session.name} turned the memory tidy down; nothing on its card was applied.${notes ? `\n\n${notes}` : ''} Close yourself with close_self.`
+                        : card.machine
+                          ? notes === null
+                            ? `Approved: ${card.machine.name}'s new notes are saved, and turns read them from their next start.`
+                            : `Rejected your proposed notes for ${card.machine.name}; they are unchanged.${notes ? `\n\n${notes}` : ''}`
+                          : notes === null
+                            ? `Plan approved: build it this way. ("${card.summary}")`
+                            : `Revise the plan ("${card.summary}") before building:\n\n${notes}\n\nPost the revised plan with propose_plan, and write no code until it is approved.`,
           { plan: { planId: card.id, verdict: body.verdict } },
         );
         // After the answer, so its message comes first; it runs behind the click (an install can take minutes).

@@ -576,6 +576,8 @@ export interface App {
   pinnedFiles(projectId: number): Promise<SharedFile[]>;
   sharedDir(ticket: TicketFields): string;
   registryChanged(projectId: number, global: boolean): void;
+  /** One of the API's own routes, called as the person whose click this is (src/collect.ts pageCall, #3111). */
+  pageCall(session: Session, method: string, path: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }>;
 }
 
 export type TicketView = ReturnType<Runner['view']>;

@@ -215,6 +215,24 @@ test('while its fix runs the entry stays and says so', () => {
   }
 });
 
+test('a run that only points at its line says that line, raw errors behind Details', () => {
+  const steps = [
+    { text: 'Pull the images', state: 'ok' as const },
+    { text: RAW, state: 'fail' as const },
+  ];
+  for (const turns of [true, false]) {
+    const part = role(turns ? 'turns' : 'gpu', { run: run(turns ? 'turns' : 'gpu', { why: 'A step failed: its line says why.', steps }) });
+    const [p] = look([pc({ row: { roles: [part], ...(!turns && { worker: null }) } })]).list;
+    assert.match(p!.why, /Windows refused to save the task/);
+    assert.equal(p!.details, RAW);
+  }
+});
+
+test('a worker that died in the middle of a self-test is told of, not hidden behind the test', () => {
+  const [p] = held([pc({ row: { worker: worker({ here: false, seen: NOW, test: { at: NOW, done: null, ok: null, why: null, lines: [] } }) } })]);
+  assert.equal(p?.kind, 'off');
+});
+
 test('a full disk and two copies show at once: nothing runs there meanwhile', () => {
   for (const row of [{ worker: worker({ full: true, disk_gb: 60 }) }, { copies: { picked: false } }]) assert.equal(look([pc({ row })]).list.length, 1);
 });

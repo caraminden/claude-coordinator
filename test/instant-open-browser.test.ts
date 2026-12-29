@@ -167,6 +167,8 @@ test('signing out forgets the kept chat, and what was asked, so the next person 
   const page = await openOnce(srv, hash);
   const asked = `import(new URL('base.js', location.href)).then((m) => Object.keys(m.keptAnswers(${ticket.project_id}, ${ticket.id})).length)`;
   assert.ok((await page.eval(asked)) > 0);
+  // Your computers' problems reach an open page by its stream, so the one asked for is old by the next open (#3106).
+  assert.deepEqual(await page.eval(`import(new URL('base.js', location.href)).then((m) => [performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/machine-problems')), 'api/machine-problems' in m.keptAnswers(${ticket.project_id}, ${ticket.id})])`), [true, false]);
   await page.eval(`import(new URL('core.js', location.href)).then((m) => m.logout())`);
   assert.equal(await page.eval(`localStorage.getItem('cc-last-chat')`), null);
   assert.equal(await page.eval(asked), 0);

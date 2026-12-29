@@ -9,7 +9,7 @@ import { picksPart } from './machine-card.js';
 import { allRows } from './machine-rows.js';
 import { signInFlow, signingIn, startSignIn } from './machine-signin.js';
 import { roleNote } from './machine-role-cards.js';
-import { diskBar, signInCommand } from './machine-worker-row.js';
+import { diskBar, installPart, signInCommand } from './machine-worker-row.js';
 import { setupPart } from './role-setup-card.js';
 import { copyText, markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
@@ -275,7 +275,7 @@ function openedPart(p, place) {
       return h('div', { class: 'mprob-more' }, h('p', {}, `Paste this in ${terminalOf(m)} on ${p.name}. This entry goes once it is signed in.`), block(m.worker?.wsl ? 'powershell' : 'bash', signInCommand(m, p.act.kind === 'github' ? 'signin-github' : undefined)));
     case 'role': {
       const r = m.roles?.find((x) => x.role === p.act?.role);
-      return r ? h('div', { class: 'mprob-more' }, p.kind === 'full' ? diskBar(m) : [h('p', {}, roleNote(m, r)), setupPart(m, r, drawProblems)]) : null;
+      return r ? h('div', { class: 'mprob-more' }, p.kind === 'full' ? diskBar(m) : p.kind === 'nosetup' ? [installPart(m, drawProblems), setupPart(m, r, drawProblems)] : [h('p', {}, roleNote(m, r)), setupPart(m, r, drawProblems)]) : null;
     }
     case 'copies':
       return h('div', { class: 'mprob-more' }, copiesPart(m, drawProblems, true));

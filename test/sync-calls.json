@@ -208,7 +208,7 @@
  },
  "src/runner.ts": {
   "Runner.noteStrays": ["boot",3,"Runner.recover at startup"],
-  "Runner.recover": ["boot",7,"runner.recover() at startup, server.ts:488"],
+  "Runner.recover": ["boot",4,"runner.recover() at startup, server.ts:488"],
   "Runner.reattach": ["boot",1,"Runner.recover re-attach at startup"],
   "Runner.spawnWrapper": ["rare",1,"writeFileSync only if the wrapper spawn errors; turn start path"],
   "Runner.readStreamAtBoot": ["boot",3,"Runner.reattach at startup, for a turn found ended; the poll reads off the thread (#2134)"]
@@ -299,7 +299,8 @@
  },
  "src/turn-tmp.ts": {
   "clearTmpDir": ["boot",1,"only via sweepTmpDirs in Runner.recover at boot"],
-  "sweepTmpDirs": ["boot",1,"Runner.recover once at boot"]
+  "sweepTmpDirs": ["boot",1,"Runner.recover once at boot"],
+  "sweepTurnDirs": ["boot",3,"Runner.recover once at boot"]
  },
  "src/waits.ts": {
   "read": ["rare",1,"a person's action only since #2135 (the 2 s poll, the Releases timer and auto-deploy's check read the line async): moving a ship or setting its order (setOrder's pollNow), stopping one (stopInLine, stopMinionShip), a fresh Releases read on a ship-line action"],

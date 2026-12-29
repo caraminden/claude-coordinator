@@ -171,6 +171,7 @@ export class GoneLive {
       const free = words.filter((w) => w.said_at <= l.seen && !taken.has(`${l.target} ${w.id}`));
       const landed = free.filter((w) => w.finished_at! <= l.seen);
       // A ship marked finished a little late is this deployment's only when nothing else explains the minion being in it: else it is the next one's.
+      // shortcut: two ships in one deployment, the second marked finished after it, leave the second's words out until the next: better than calling live what isn't. Save each deployment's commits when that is missed.
       const its = l.version.startsWith('ship ') ? words.filter((w) => l.version === `ship ${w.id}`) : landed.length ? landed : free.filter((w) => w.finished_at! <= l.seen + LATE[w.source]);
       const r = rows.find((x) => x.id === l.id);
       for (const w of its) {

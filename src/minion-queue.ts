@@ -32,7 +32,7 @@ export interface QueueRecord {
   msgs?: QueuedMessage[];
   /** Held mail (#405, #413, #718): waits for the next turn something else starts, or a release (unseal, cold cap). */
   held?: QueuedMessage[];
-  /** Refused for its payer's Claude sign-in (#3092): goes with its sender's next turn (take), wakes none and never picks who pays (Runner.waiting). */
+  /** Refused for its payer's Claude sign-in (#3092): goes with the next turn on the login its own would use (riding), wakes none and never picks who pays (Runner.waiting). */
   refused?: QueuedMessage[];
   /** Held by the scheme's pause (#2803): in no turn until its Resume, which puts them back in msgs. */
   paused?: QueuedMessage[];

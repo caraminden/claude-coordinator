@@ -572,6 +572,95 @@ test('a second piece the leader shipped from another branch is waited for too (#
   assert.deepEqual(s.r.sent.map((x) => x.id).sort(), [live.id, merged.id].sort());
 });
 
+/** The server runs `sha`, its restart confirmed. */
+const runs = (w: LiveWaiters, sha: string) => Object.assign(w, { head: sha, proven: sha });
+/** `make` its commits an hour back: a reflog entry is stamped with the committer date, and a chain counts commits from when it was set. */
+const earlier = (make: () => void) => {
+  process.env.GIT_COMMITTER_DATE = `${Math.floor(Date.now() / 1000) - 3600} +0000`;
+  try {
+    make();
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+};
+/** Ship a commit of `leader`'s from another branch than its own. */
+const shipOther = (w: LiveWaiters, leader: { id: number; branch: string }) => {
+  const branch = `${leader.branch}-part2`;
+  git('branch', '-q', branch, 'main');
+  const head = work(branch);
+  merge(branch);
+  w.lastShip = async (id) => (id === leader.id ? { branch, head } : null);
+};
+
+test("a follower set while its leader's work waits for the restart starts at that restart (#3114)", async () => {
+  const s = server();
+  await s.outbox.boot();
+  runs(s.waiters, git('rev-parse', 'main'));
+  const leader = minion();
+  earlier(() => work(leader.branch));
+  merge(leader.branch);
+  const shipped = git('rev-parse', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'someone else');
+  await chain(s.waiters, leader.id, 'live');
+  assert.equal(await s.waiters.check(), 0, 'on main, not live');
+  assert.equal(await s.waiters.check(shipped), 1, 'the leader still open');
+});
+
+test("a follower set while its leader's second piece waits for the restart starts at that restart (#3114)", async () => {
+  const s = server();
+  await s.outbox.boot();
+  const leader = minion();
+  earlier(() => work(leader.branch));
+  merge(leader.branch);
+  runs(s.waiters, git('rev-parse', 'main'));
+  earlier(() => shipOther(s.waiters, leader));
+  await chain(s.waiters, leader.id, 'live');
+  assert.equal(await s.waiters.check(), 0, 'its own branch is live, the second piece only on main');
+  assert.equal(await s.waiters.check(git('rev-parse', 'main')), 1);
+});
+
+for (const [set, first] of [
+  ['before', false],
+  ['after', true],
+] as const) {
+  test(`a leader that only shipped from another branch counts, its follower set ${set} that ship (#3114)`, async () => {
+    const s = server();
+    await s.outbox.boot();
+    runs(s.waiters, git('rev-parse', 'main'));
+    const leader = minion();
+    if (first) earlier(() => shipOther(s.waiters, leader));
+    await chain(s.waiters, leader.id, 'live');
+    assert.equal(await s.waiters.check(), 0);
+    if (!first) shipOther(s.waiters, leader);
+    assert.equal(await s.waiters.check(), 0, 'on main, not live');
+    assert.equal(await s.waiters.check(git('rev-parse', 'main')), 1);
+  });
+}
+
+for (const [what, own] of [
+  ['with no commits yet', false],
+  ['whose earlier work is live', true],
+] as const) {
+  test(`a leader ${what}, caught up to a main that isn't live, is waited on for its next commit (#3114)`, async () => {
+    const s = server();
+    await s.outbox.boot();
+    const leader = minion();
+    if (own) {
+      earlier(() => work(leader.branch));
+      merge(leader.branch);
+    }
+    runs(s.waiters, git('rev-parse', 'main'));
+    git('commit', '-q', '--allow-empty', '-m', 'someone else, not live');
+    git('update-ref', '-m', 'merge main: Fast-forward', `refs/heads/${leader.branch}`, 'main');
+    await chain(s.waiters, leader.id, 'live');
+    assert.equal(await s.waiters.check(git('rev-parse', 'main')), 0, "someone else's work going live is not the leader's");
+    work(leader.branch);
+    merge(leader.branch);
+    assert.equal(await s.waiters.check(), 0, 'on main, not live');
+    assert.equal(await s.waiters.check(git('rev-parse', 'main')), 1);
+  });
+}
+
 test('a check with nothing waiting runs no git', async () => {
   const s = server();
   await s.outbox.boot();

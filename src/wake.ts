@@ -18,7 +18,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { buildRefOf, madeCommits } from './branch.ts';
+import { buildRefOf, lastMade, madeCommits } from './branch.ts';
 import { CloudPool } from './cloud-pool.ts';
 import { buildOwnerKey, type Project, type Store, type Ticket } from './db.ts';
 import { HttpError } from './http.ts';
@@ -671,7 +671,8 @@ export class LiveWaiters {
     if (this.shipping(c.after)) return 'wait'; // its end checks again
     const b = await this.tip(c.after);
     if (!b) return closed ? 'go' : 'wait'; // no repo: dismissed is all there is to wait for
-    if (!closed && !(await this.committed(b.repo, b.branch, c.base ? (c.since ?? Infinity) : 0))) return 'wait';
+    const since = c.base ? (c.since ?? Infinity) : 0;
+    if (!closed && !(await this.committed(b.repo, b.branch, since)) && !(await this.shippedOther(leader, b.repo, since))) return 'wait';
     const landed = await this.landed(b);
     if (!landed) {
       // A feeder merged into its build (specs/build-branches.md) has shipped as far as it goes alone, and
@@ -682,11 +683,30 @@ export class LiveWaiters {
       return closed ? 'unshipped' : 'wait';
     }
     if (c.when === 'merged') return 'go';
-    const here = await runsRepoLater(b.repo, this.head);
-    for (const commit of await this.pieces(leader, b.repo, landed)) {
-      if (here ? !(await this.live({ ticket: c.ticket, commit, reason: '', since: null })) : await this.undeployed(c.after, commit)) return 'wait';
-    }
-    return 'go';
+    return (await this.notOut(c.after, b.repo, await this.pieces(leader, b.repo, landed))) ? 'wait' : 'go';
+  }
+
+  /** Whether any of leader `after`'s `commits`, all on main, isn't live yet (in a scheme this server doesn't run: its app's deploy failed). */
+  private async notOut(after: number, repo: string, commits: string[]): Promise<boolean> {
+    const here = await runsRepoLater(repo, this.head);
+    for (const commit of commits) if (here ? !(await this.isLive(after, commit)) : await this.undeployed(after, commit)) return true;
+    return false;
+  }
+
+  /** Whether the leader's last ship, on main from another branch than its own, has commits made there since `since` (#3114). */
+  private async shippedOther(leader: Pick<Ticket, 'id' | 'branch'>, repo: string, since: number): Promise<boolean> {
+    const second = await this.secondPiece(leader, repo);
+    return !!second?.commit && !!second.ship.branch && (await this.committed(repo, second.ship.branch, since));
+  }
+
+  /**
+   * The commit by which main has the leader's own last work, or null. Its tip (`landed`) can be someone else's: a branch
+   * caught up to a newer main has that main's tip, which says nothing about the leader's work (#3114).
+   */
+  private async ownWork(b: { repo: string; branch: string; tip: string }, landed: string): Promise<string | null> {
+    if (landed !== b.tip) return landed;
+    const own = await lastMade(b.repo, b.branch, 0);
+    return own ? await this.merged(b.repo, own) : null;
   }
 
   /**
@@ -695,11 +715,14 @@ export class LiveWaiters {
    */
   async follow(after: number, when: Chain['when']): Promise<{ state: 'go' | 'wait' | 'unshipped'; base: string | null; since: number }> {
     const b = await this.tip(after);
-    // Work on main that isn't out yet (its ship runs, or its app's deploy failed) is what this waits for, not the leader's next commit.
+    // Work on main that isn't out yet (its ship runs, it waits for the restart, or its app's deploy failed) is what this waits for, not the leader's next commit.
     const shipping = this.shipping(after);
     const landed = b && !shipping ? await this.landed(b) : null;
     let base = landed ? b!.tip : null;
-    if (landed && when === 'live') for (const commit of await this.pieces(this.store.getTicket(after)!, b!.repo, landed)) if (await this.undeployed(after, commit)) base = null;
+    if (landed && when === 'live') {
+      const commits = [await this.ownWork(b!, landed), (await this.secondPiece(this.store.getTicket(after)!, b!.repo))?.commit].filter((c) => c != null);
+      if (await this.notOut(after, b!.repo, commits)) base = null;
+    }
     const since = Math.floor(Date.now() / 1000);
     return { state: await this.chainState({ ticket: 0, after, when, message: '', from: '', base, since }), base, since };
   }

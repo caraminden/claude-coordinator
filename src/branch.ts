@@ -205,6 +205,12 @@ export async function buildRefOf(repoDir: string, build: number): Promise<string
  * fast-forwards don't count. Null when the branch has no reflog.
  */
 export async function madeCommits(repoDir: string, branch: string, since: number): Promise<boolean | null> {
+  const made = await lastMade(repoDir, branch, since);
+  return made === null ? null : made !== false;
+}
+
+/** The newest commit madeCommits counts, or false when there is none. */
+export async function lastMade(repoDir: string, branch: string, since: number): Promise<string | false | null> {
   const lines = ((await tryGit(['reflog', 'show', '--date=unix', '--format=%H %gd %gs', `refs/heads/${branch}`], repoDir)) ?? '')
     .split('\n')
     .map((line) => line.match(/^(\w+) .*?@\{(\d+)\}\s+(.*)$/))
@@ -212,9 +218,9 @@ export async function madeCommits(repoDir: string, branch: string, since: number
   if (!lines.length) return null;
   for (const [i, [, sha, time, what]] of lines.entries()) {
     if (Number(time) < since) break;
-    if (/^(commit(?! \(merge\))|cherry-pick|revert)\b/.test(what)) return true;
+    if (/^(commit(?! \(merge\))|cherry-pick|revert)\b/.test(what)) return sha;
     if (!/^rebase\b.*\(finish\)/.test(what)) continue;
-    if (!what.endsWith(` onto ${sha}`)) return true;
+    if (!what.endsWith(` onto ${sha}`)) return sha;
     const before = lines[i + 1]?.[1];
     if (!before || (await contains(repoDir, sha, before)) !== true) return false;
   }

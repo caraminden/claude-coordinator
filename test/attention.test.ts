@@ -142,7 +142,7 @@ test("a blocking role its viewer manages carries Set up again (Set up before any
 });
 
 test("a signed-out worker of the viewer's needs them: Sign in opens that PC's card, in each scheme it runs turns for", () => {
-  const { items, verdicts } = attention({ ...empty(), signIns: [{ machine: 7, name: 'cara-desktop', schemes: [CITADEL, PEEK, 99] }] });
+  const { items, verdicts } = attention({ ...empty(), signIns: [{ machine: 7, name: 'cara-desktop', schemes: [CITADEL, PEEK, 99], expired: [], works: [] }] });
   assert.deepEqual(
     items.map((i) => [i.scheme, i.group, i.action]),
     [
@@ -152,6 +152,21 @@ test("a signed-out worker of the viewer's needs them: Sign in opens that PC's ca
   );
   assert.ok(items.every((i) => i.pages.includes('machines')));
   assert.deepEqual(verdicts[PEEK], { tone: 'you', word: 'needs you' });
+});
+
+test('a Claude sign-in that expired on a computer stays in the list, saying whether turns go on there, and opens that sign-in', () => {
+  const at = (more: { expired: number[]; works: number[] }) => attention({ ...empty(), signIns: [{ machine: 7, name: 'caras-laptop', schemes: [CITADEL], ...more }] });
+  const mixed = at({ expired: [1], works: [2] });
+  assert.equal(mixed.items.length, 1);
+  const [i] = mixed.items;
+  assert.deepEqual([i.group, i.pages, i.action], ['you', ['machines'], { label: 'Sign in', href: `#/p/${CITADEL}/machines/caras-laptop/signin/1` }]);
+  assert.match(i.what, /account 1/);
+  assert.match(i.what, /account 2/);
+  assert.doesNotMatch(i.what, /no minion turn/);
+  assert.deepEqual(mixed.pages.machines, { tone: 'you', word: 'needs you' });
+  const none = at({ expired: [1], works: [] }).items[0];
+  assert.match(none.what, /account 1.*no minion turn of yours starts there/);
+  assert.equal(none.id, i.id, 'one item for one computer, however it stands');
 });
 
 test("CI problems: a red nobody's on is stuck and shows on Releases too, one a fixer runs is moving, an informational one quiet", () => {

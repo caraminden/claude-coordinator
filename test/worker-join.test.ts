@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { diskParts, agentConfig, interopOff, WorkerAgent } from '../public/worker-agent.mjs';
 import { Worker } from '../public/machine-worker.mjs';
 import type { Machine } from '../src/db.ts';
-import { cleanCaps, signInMissing, WorkerJoin } from '../src/worker-join.ts';
+import { cleanCaps, signInTrouble, WorkerJoin } from '../src/worker-join.ts';
 import { bootServer, ok, tempRoot, until } from './helpers.ts';
 
 const scratch = tempRoot('worker-join-');
@@ -693,18 +693,12 @@ test('a sign-in that expired there reads expired on the row, and the others as t
   ]);
 });
 
-test('Needs you lists a computer with no sign-in at all, not one whose sign-in expired: that has its own card (#3022)', () => {
-  assert.equal(
-    signInMissing({
-      signed_in: true,
-      accounts: [
-        { n: 1, there: 'expired' },
-        { n: 2, there: 'out' },
-      ],
-    }),
-    false,
-  );
-  assert.equal(signInMissing({ signed_in: true, accounts: [{ n: 1, there: 'out' }] }), true);
-  assert.equal(signInMissing({ signed_in: false, accounts: null }), true);
-  assert.equal(signInMissing({ signed_in: null, accounts: null }), false);
+test('what needs signing in there: an expired sign-in even beside one that works, and a computer with none at all (#3071)', () => {
+  const of = (...there: ('in' | 'out' | 'other' | 'expired')[]) => signInTrouble({ signed_in: true, accounts: there.map((t, i) => ({ n: i + 1, there: t })) });
+  assert.deepEqual(of('expired', 'in'), { expired: [1], works: [2] });
+  assert.deepEqual(of('expired', 'out'), { expired: [1], works: [] });
+  assert.deepEqual(of('out'), { expired: [], works: [] });
+  assert.equal(of('in', 'out'), null, 'an account never signed in there is no trouble beside one that is');
+  assert.deepEqual(signInTrouble({ signed_in: false, accounts: null }), { expired: [], works: [] });
+  assert.equal(signInTrouble({ signed_in: null, accounts: null }), null);
 });

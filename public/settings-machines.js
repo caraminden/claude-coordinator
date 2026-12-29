@@ -4,7 +4,7 @@ import { account, ago, api, h, icon, view } from './base.js';
 import { agentLog, machineSetupPosix, machineSetupRunnerAgent, machineSetupRunnerAgentLinux, machineSetupWindows } from './machine-setup.js';
 import { machineJobsSection } from './jobs.js';
 import { connectWizardRedraw, openConnectPanel, openConnectWizard, reportLine } from './machine-connect.js';
-import { isMine, lentRows, machineRow, openMachine, openSignIn, otherVms } from './machine-card.js';
+import { forgetAsked, isMine, lentRows, machineRow, openMachine, openSignIn, otherVms } from './machine-card.js';
 import { jobsBlockLimits, programsBlock, screenLockEdit, serverActs, serverAdder, showsScreenLock } from './machine-config-edit.js';
 import { editableFolder, screenshotsSwitch } from './machine-folder-edit.js';
 import { foldersPart } from './machine-folders.js';
@@ -110,6 +110,7 @@ export function machinesPage(main = {}) {
     const signin = /** @type {{ signin?: number }} */ (main).signin; // the account a notification named, 0 for none
     const wantsSignIn = signin !== undefined;
     const focus = main.machine && allRows(view.machines ?? []).find((m) => m.name === main.machine);
+    if (!wantsSignIn) forgetAsked();
     if (focus && !wantsSignIn) openMachine(focus);
     renderMachineSetup();
     renderMachineList();

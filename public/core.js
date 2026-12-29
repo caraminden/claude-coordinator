@@ -1139,7 +1139,7 @@ export async function route() {
     else if ((m = hash.match(/^#\/f\/(\d+)\/(.+)$/))) await showFile(Number(m[1]), decodeURIComponent(m[2]));
     else if ((m = hash.match(/^#\/p\/(\d+)\/t\/(\d+)$/))) await showProject(Number(m[1]), { kind: 'chat', number: Number(m[2]) });
     else if ((m = hash.match(/^#\/t\/(\d+)$/))) await showTicket(Number(m[1]));
-    else await openStartScheme();
+    else await openStartScheme(!!reloadPending);
     if (seq === routeSeq) keepOpenChatSoon();
   } catch (err) {
     if (/** @type {Error} */ (err).message !== 'Not logged in' && seq === routeSeq) {

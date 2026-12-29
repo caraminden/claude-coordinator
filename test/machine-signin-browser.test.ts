@@ -247,3 +247,20 @@ test('signed in to another organization than that account: it says so, never tha
   assert.doesNotMatch(said, /use this login/);
   assert.match(away, /unchanged\. Try again once it is back online/);
 });
+
+test("a link to an account's sign-in lands on it though Citadel believes the account is fine: signed in, with another go", { skip }, async () => {
+  const [{ id: project }] = (await srv.call('/api/projects')).data;
+  for (const n of ['/1', '']) {
+    await page.eval(`location.hash = '#/home'`);
+    await wait('it to leave', `location.hash.startsWith('#/home')`);
+    await page.eval(`location.hash = '#/p/${project}/machines/pc/signin${n}'`);
+    const under = `${row}.querySelector('.mrow-steps')`;
+    await wait('its sign-in under the head', `/Claude: signed in/.test(${under}.textContent) && !![...${under}.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Sign in again')`);
+    await wait('its plain address, not Home', `location.hash === '#/p/${project}/machines/pc'`);
+    assert.equal(await page.eval(`!!${flow}`), false, 'a sign-in that works is not started over by a link');
+  }
+  await page.eval(`location.hash = '#/home'`);
+  await wait('it to leave', `location.hash.startsWith('#/home')`);
+  await page.eval(`location.hash = '#/p/${project}/machines'`);
+  await wait('the page opened plainly shows only the row', `!${row}.querySelector('.mrow-steps')`);
+});

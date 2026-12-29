@@ -49,3 +49,21 @@ test('a PC paused in part says so on its row, as its card does, and one paused w
   const paused = (on: boolean) => health(pc({ paused: ['ci'], roles: [role('gpu', { on })] }));
   assert.deepEqual([paused(true).word, paused(false).word], ['Partly paused', 'Paused']);
 });
+
+test('one Claude account expired there beside one that works: the closed row names it, has its button, and says turns run on the other', () => {
+  const ready = { image: { state: 'ready', text: '' }, passed: true, github: true };
+  const accounts = (...there: string[]) => there.map((t, i) => ({ n: i + 1, there: t }));
+  const h = health(pc({ worker: worker({ ...ready, accounts: accounts('expired', 'in') }) }));
+  assert.deepEqual([h.tone, h.word, h.need, h.act?.kind, h.act?.label, h.act?.verb], ['warn', 'Needs sign-in', true, 'signin', 'Sign in', undefined]);
+  assert.match(h.why ?? '', /Claude account 1 .*expired/);
+  assert.match(h.why ?? '', /account 2/);
+  // Turns run there: it counts as ready and says so, as it does with nothing wrong.
+  assert.equal(h.up, true);
+  assert.equal(h.say, health(pc({ worker: worker({ ...ready, accounts: accounts('in', 'in') }) })).say);
+  // Claude's comes before GitHub's, a worse trouble there before both, and one never signed in there is no trouble.
+  assert.equal(health(pc({ worker: worker({ ...ready, github: false, accounts: accounts('expired', 'in') }) })).act?.verb, undefined);
+  assert.equal(word(pc({ worker: worker({ ...ready, accounts: accounts('expired', 'in') }), signed_out: true })), 'Signed out');
+  assert.equal(word(pc({ worker: worker({ ...ready, accounts: accounts('in', 'out') }) })), 'Ready');
+  // Two of three: both are named.
+  assert.match(health(pc({ worker: worker({ ...ready, accounts: accounts('expired', 'expired', 'in') }) })).why ?? '', /accounts 1 and 2 .*account 3/);
+});

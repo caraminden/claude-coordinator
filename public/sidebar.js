@@ -5,7 +5,7 @@ import { account, ago, openView, todayPacific, api, costText, dismissedWhen, h, 
 /** @import { CardLink, SchemeListed, Ticket, View } from './types.js' */
 /** @import { ListedTicket as Row, MemoryHit, RowState, WaitRow } from './types/list.js' */
 /** @import { Tips } from './ui/tip.js' */
-import { app, crumbs, openHash, stopChat, stoppingIds, usage } from './core.js';
+import { app, crumbs, openHash, reloadNow, stopChat, stoppingIds, usage } from './core.js';
 import { propFilter, renderPropFilter } from './properties.js';
 import { matchesPicks } from './propfilter.js';
 import { cabalSplit, threadMatches, threadSections } from './threadgroups.js';
@@ -35,8 +35,12 @@ export const LAST_SCHEME = 'cc-scheme'; // the scheme this browser last had open
 /** Your schemes the shelf lists: not hidden, and yours (#674). Home (#1140) shows for two or more. @param {SchemeListed[] | null | undefined} projects */
 export const shelfSchemes = (projects) => (projects ?? []).filter((p) => !p.hidden && p.member !== false);
 
-/** The app's front door: Home when you're in two or more schemes (#1140; Josh, 2026-11-19: "Always opens to Home"), else the last scheme (or Citadel, or the first); with none, offer to make one. */
-export async function openStartScheme() {
+/** The app's front door: Home when you're in two or more schemes (#1140; Josh, 2026-11-19: "Always opens to Home"), else the last scheme (or Citadel, or the first); with none, offer to make one. @param {boolean} [behind] a newer front end waits (unsent work holds it back), and this one doesn't know the address: it says so, where it used to go Home (#3071) */
+export async function openStartScheme(behind = false) {
+  if (behind && location.hash.length > 2) {
+    setView(null);
+    return app.replaceChildren(h('div', { class: 'cui-notice route-error', role: 'alert', 'data-tone': 'info' }, h('p', {}, 'This page is new since you opened Citadel. Reload to open it.'), h('p', {}, h('button', { type: 'button', onclick: reloadNow }, 'Reload'), ' ', h('a', { href: '#/' }, 'Home'))));
+  }
   const projects = /** @type {SchemeListed[]} */ (await api('api/projects'));
   if (shelfSchemes(projects).length > 1) return replaceHash('#/home');
   let last = NaN;

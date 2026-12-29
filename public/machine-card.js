@@ -40,7 +40,7 @@ let openId = 0;
 let openVm = 0;
 /** @type {Map<number, MachineRoleKey | null>} */
 const openRoles = new Map();
-/** The steps shown under a closed row: how to sign in, or what a new one is for. @type {{ id: number, kind: 'signin' | 'setup' } | null} */
+/** The steps shown under a closed row: how to sign in, or what a new one is for. `asked`: a link or button named that computer's sign-ins, so they show though nothing there needs one. @type {{ id: number, kind: 'signin' | 'setup', asked?: boolean } | null} */
 let steps = null;
 
 /** Open a machine's row, at one of its roles; the one open before closes. @param {MachineRow} m @param {MachineRoleKey | null} [role] */
@@ -349,16 +349,18 @@ function fixButton(st, m, p) {
 /** Whether a computer's sign-ins show under its row's head: asked for there, or one under way (or just over) while the row is closed. @param {ReturnType<typeof health>} st @param {boolean} opened */
 const signsUp = ({ on, act }, opened) => (steps?.kind === 'signin' && steps.id === on.id && (act?.kind === 'signin' || !!on.worker?.signin)) || (!opened && isMine(on) && !!on.worker?.signin);
 
+/** The Machines page opened with no link to a sign-in: one a link showed before is put away. */
+export const forgetAsked = () => void (steps?.asked && (steps = null));
+
 /** Its owner's sign-in under the row's head, open or closed, and started where the page can (#3037: the app and its notification link here). @param {MachineRow} m @param {Redraw} redraw @param {number} [n] the account a notification named */
 export function openSignIn(m, redraw, n) {
   const w = m.worker;
-  // Where the page can't start one, or nothing needs it any more (an old notification clicked late), the row opens.
+  // One that works is not started over: it shows as signed in, with Sign in again beside it (#3071). A computer that is off or away opens its row.
   const starts = !!w?.on && !!w.here && !!w.signs && (!!w.accounts?.some((a) => (!n || a.n === n) && a.there !== 'in') || (!n && w.signed_in === false));
-  if (!starts || m.vm_of != null) openMachine(m); // a VM's row is inside its computer's
-  if (starts) {
-    steps = { id: m.id, kind: 'signin' };
-    signInHere(m, redraw, n);
-  }
+  const shows = !!w?.on && !!w.here;
+  if (!shows || m.vm_of != null) openMachine(m); // a VM's row is inside its computer's
+  if (shows) steps = { id: m.id, kind: 'signin', asked: true };
+  if (starts) signInHere(m, redraw, n);
   redraw();
 }
 
@@ -396,7 +398,7 @@ export function machineRow(m, p) {
   // The sign-in it asks for shows below with its own buttons.
   const signing = st.act?.kind === 'signin' && !!st.on.worker?.signin && signsUp(st, opened);
   // Its own sign-in, asked for by openSignIn, shows even while the row's fix is a VM's or nothing.
-  const asked = steps?.kind === 'signin' && steps.id === m.id && (!!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
+  const asked = steps?.kind === 'signin' && steps.id === m.id && (!!steps.asked || !!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
   const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
   // Its card above says how it is, and has its Resume, or its setup, which comes before a line to run or picking what it does.
   const fix = st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup')))) ? h('div', { class: 'mrow-fix' }, h('p', {}, st.why), signing ? null : fixButton(st, m, p)) : null;
@@ -404,6 +406,7 @@ export function machineRow(m, p) {
   const due = !fix || opened ? p.due(m) : null;
   const update = due ? h('div', { class: 'mrow-fix' }, h('p', {}, due.say), due.button, due.more) : null;
   const toggle = () => {
+    if (opened && steps?.id === m.id && steps.asked) steps = null; // closing the row puts it away
     if (vm) openVm = opened ? 0 : m.id;
     else openId = opened ? 0 : m.id;
     p.redraw();

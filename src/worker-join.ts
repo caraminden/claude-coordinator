@@ -169,8 +169,15 @@ export interface WorkerJoinDeps {
   now: () => number;
 }
 
-/** Its owner has a sign-in to make there that nothing else tells them of: one that expired has a card of its own (#3022, src/login-notices.ts). */
-export const signInMissing = (w: Pick<WorkerView, 'signed_in' | 'accounts'>) => w.signed_in === false || (!!w.accounts?.length && !w.accounts.some((a) => a.there === 'in' || a.there === 'expired'));
+/**
+ * The Claude sign-in its owner has to make there, or null: the accounts whose sign-in expired, whatever else works (#3071),
+ * or none signed in at all. `works`: the accounts turns there go on with.
+ */
+export function signInTrouble(w: Pick<WorkerView, 'signed_in' | 'accounts'>): { expired: number[]; works: number[] } | null {
+  const of = (there: string) => (w.accounts ?? []).filter((a) => a.there === there).map((a) => a.n);
+  const [expired, works] = [of('expired'), of('in')];
+  return expired.length || w.signed_in === false || (w.accounts?.length && !works.length) ? { expired, works } : null;
+}
 
 export class WorkerJoin {
   private d: WorkerJoinDeps;

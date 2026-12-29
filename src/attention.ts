@@ -66,14 +66,16 @@ export interface Facts {
    * `run` the id of the role's last run.
    */
   machines: { machine: number; name: string; role: Role; roleName: string; schemes: number[]; blocks: boolean; failed: boolean; setting?: boolean; manages?: boolean; run?: string | null }[];
-  /** The viewer's own workers that are on and here but signed out of Claude, so none of their turns start there (public/machine-worker-row.js workerState). */
-  signIns: { machine: number; name: string; schemes: number[] }[];
+  /** The viewer's own workers that are on and here with a Claude sign-in to make (src/worker-join.ts signInTrouble): the accounts `expired` there, and those it `works` with, none when no turn of theirs starts there. */
+  signIns: { machine: number; name: string; schemes: number[]; expired: number[]; works: number[] }[];
   now: number;
 }
 
 const GROUP_OF: Record<WaitsOn['on'], Group> = { person: 'you', machine: 'stuck', blocked: 'stuck', rest: 'quiet', minion: 'moving', self: 'moving', runner: 'moving' };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const listOf = (names: string[]) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+/** A person's Claude accounts by number: "account 1", "accounts 1 and 2". */
+const accounts = (ns: number[]) => `account${ns.length === 1 ? '' : 's'} ${listOf(ns.map(String))}`;
 const actionOf = (w: WaitsOn): Action | undefined => (w.card ? { label: 'Open the card', href: w.card } : w.page);
 
 /** Every item of the schemes in `facts`, the ones that need a person first, then stuck, moving and quiet, oldest first in each. */
@@ -230,16 +232,20 @@ export function attentionItems(f: Facts): Item[] {
     }
   }
 
-  // A worker of the viewer's own that is signed out of Claude runs none of their turns: only they can sign in, on that PC.
+  // A worker of the viewer's own that is signed out of Claude, or whose sign-in expired: only they can sign in. An expired
+  // one is listed until it is made again, also once its card (src/login-notices.ts) is put away; nothing here pings.
   for (const w of f.signIns) {
+    const lost = w.expired.length ? `${w.name}'s sign-in to your Claude ${accounts(w.expired)} expired` : '';
+    const what = !lost ? `${w.name} needs a Claude sign-in: no minion turn of yours starts there` : w.works.length ? `${lost}: your minion turns there use ${accounts(w.works)}` : `${lost}: no minion turn of yours starts there`;
+    const why = !lost ? `${w.name}'s worker is signed out of Claude, so your turns run elsewhere` : `${lost}, so your turns run ${w.works.length ? `on ${accounts(w.works)} there` : 'elsewhere'}`;
     for (const s of w.schemes.filter((x) => shown.has(x))) {
-      const href = `#/p/${s}/machines/${w.name}`;
+      const href = `#/p/${s}/machines/${w.name}${lost ? `/signin/${w.expired[0]}` : ''}`;
       items.push({
         id: `signin:${w.machine}:${s}`,
         scheme: s,
         group: 'you',
-        what: `${w.name} needs a Claude sign-in: no minion turn of yours starts there`,
-        waitsOn: { on: 'person', who: null, since: f.now, chip: 'Needs your sign-in', why: `${w.name}'s worker is signed out of Claude, so your turns run elsewhere`, next: `Sign in to Claude on ${w.name} itself` },
+        what,
+        waitsOn: { on: 'person', who: null, since: f.now, chip: 'Needs your sign-in', why, next: lost ? `Sign in again from ${w.name}'s row` : `Sign in to Claude on ${w.name} itself` },
         pages: ['machines'],
         action: { label: 'Sign in', href },
       });

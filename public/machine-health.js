@@ -87,16 +87,26 @@ function found(m, live) {
   const blocked = mine ? ofTurns(m, live) : null;
   if (blocked) return blocked;
   const rest = ofRest(m, live, setups, c);
+  // One Claude account expired there while another works (#3071): a warning, since turns go on; a worse trouble speaks first.
+  const expired = mine ? (w.accounts ?? []).filter((a) => a.there === 'expired') : [];
+  if (expired.length && !rest.need) {
+    const why = `Your Claude ${accountsOf(expired)} sign-in here expired. Your minions here use ${accountsOf((w?.accounts ?? []).filter((a) => a.there === 'in'))} until you sign in again.`;
+    return { tone: 'warn', word: 'Needs sign-in', say: rest.say, why, act: { kind: 'signin', label: 'Sign in' }, need: true, up: rest.up };
+  }
   // Signed out of GitHub, it still runs minions and jobs: it counts as ready, and a worse trouble speaks first.
   if (mine && w.github === false && !rest.need)
     return { tone: 'warn', word: 'Needs sign-in', say: rest.up ? rest.say : 'Your minions can’t push from here', why: 'Your minions there can’t push or open pull requests until you sign in to GitHub on that computer.', act: { kind: 'signin', label: 'Sign in', verb: 'signin-github' }, need: true, up: rest.up };
   return rest;
 }
 
+/** "account 1", "accounts 1 and 2". @param {{ n: number }[]} list */
+const accountsOf = (list) => `account${list.length === 1 ? '' : 's'} ${new Intl.ListFormat('en').format(list.map((a) => String(a.n)))}`;
+
 /** What stops its owner's minions there, or null when nothing does. @param {MachineRow} m @param {Live | null} live @returns {Health | null} */
 function ofTurns(m, live) {
   const w = /** @type {NonNullable<MachineRow['worker']>} */ (m.worker);
   const st = workerState(m);
+  const expired = (w.accounts ?? []).filter((a) => a.there === 'expired');
   switch (st.word) {
     case 'Ready':
     case 'Ready · no mise':
@@ -108,7 +118,7 @@ function ofTurns(m, live) {
         tone: 'warn',
         word: 'Needs sign-in',
         say: 'No minion of yours starts here',
-        why: w.accounts?.some((a) => a.there === 'expired') ? 'Your Claude sign-in on that computer expired: sign in again there.' : 'Your minions need you signed in to Claude on that computer.',
+        why: expired.length ? `Your Claude ${(w.accounts?.length ?? 0) > 1 ? `${accountsOf(expired)} ` : ''}sign-in on that computer expired: sign in again there.` : 'Your minions need you signed in to Claude on that computer.',
         act: { kind: 'signin', label: 'Sign in' },
         need: true,
       };

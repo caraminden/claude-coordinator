@@ -181,6 +181,7 @@ function fakeApp() {
     landings: {
       look: async (id: number) => landing[id] ?? null,
       lastLook: (id: number) => landing[id] ?? null,
+      whenLaunched: async () => false,
       markStopped: (...a: unknown[]) => stopped.push(a),
       landPid: async (id: number) => landing[id]?.pid ?? null,
     },

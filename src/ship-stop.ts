@@ -5,6 +5,7 @@
 // its EXIT trap leaves the line, lets go of the lock, drops its ship train and cancels its CI run, as for any refusal,
 // and main is untouched until its fast-forward. What it started (a CI poll's sleep, gh, a test run) would outlive it,
 // so those get the signal too. Once main has moved (deploying, or the kit's push) it is refused: it ends by itself.
+import { setTimeout as sleep } from 'node:timers/promises';
 import { unquoted } from './land.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -234,6 +235,8 @@ export async function stopShip(app: Pick<App, 'releases' | 'waits' | 'store' | '
  * before it joined the line, its land.sh directly. Says what happened, or why it keeps running.
  */
 export async function stopMinionShip(app: Pick<App, 'releases' | 'waits' | 'store' | 'landings' | 'runner'>, ticketId: number, who: string, signal: (pid: number) => void = (pid) => signalTree(pid)): Promise<string | null> {
+  // A ship still being started (its folder built off the thread) is stopped once land.sh runs, which takes its wrapper a moment.
+  if (await app.landings.whenLaunched(ticketId)) for (let i = 0; i < 100 && !(await app.landings.landPid(ticketId)) && (await app.landings.look(ticketId))?.code === null; i++) await sleep(100);
   const run = await app.landings.look(ticketId);
   if (run?.code !== null) return null;
   const t = app.store.getTicket(ticketId);

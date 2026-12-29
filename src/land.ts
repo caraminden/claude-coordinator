@@ -16,7 +16,7 @@ import { access, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { faultPoint } from './fault-points.ts';
-import { HostJobs } from './host-job.ts';
+import { HostJobs, moveAsideLater } from './host-job.ts';
 import { pacificStamp } from './pacific.ts';
 import { thrown } from './thrown.ts';
 
@@ -172,11 +172,14 @@ export class Landings {
       // in the folder built aside: with its note whole, take it in, so it is reported as a ship that ended.
       for (const next of all.filter((n) => /^\d+\.new$/.test(n))) {
         const n = next.slice(0, -'.new'.length);
-        if (names.includes(n)) continue;
+        // The last run's folder is still there when the kill came before it was renamed away: it goes, unless it holds
+        // an unreported hand-off of its own, which is reported (and re-queued) instead.
+        if (names.includes(n) && (await this.unreported(Number(n)))) continue;
         try {
           JSON.parse(await readFile(join(this.root, next, HANDOFF), 'utf8'));
+          await moveAsideLater(join(this.root, n));
           await rename(join(this.root, next), join(this.root, n));
-          names.push(n);
+          if (!names.includes(n)) names.push(n);
         } catch {
           // No whole note (nothing was handed off), or a new start has the folder: prune's.
         }
@@ -204,15 +207,16 @@ export class Landings {
     return join(this.root, String(ticketId));
   }
 
-  /** Minions whose start or hand-off is reading its folder now: a second one meanwhile counts it as running. */
-  private readonly launching = new Set<number>();
+  /** Minions whose start or hand-off is under way: a second one meanwhile counts it as running. Resolves at its end. */
+  private readonly launching = new Map<number, PromiseWithResolvers<void>>();
   /** Hand-offs being settled: their rename of the hand-off file, which a new hand-off waits for. */
   private readonly settling = new Map<number, Promise<void>>();
 
   /** Start land.sh for a minion, with `args` from landArgs(), unless one runs already; the tool polls look() until it ends. */
   async start(ticketId: number, cwd: string, env: Record<string, string>, args: string[] = []): Promise<Landing> {
     if (this.launching.has(ticketId)) return { output: '', code: null };
-    this.launching.add(ticketId);
+    this.launching.set(ticketId, Promise.withResolvers());
+    this.talkedNow.delete(ticketId); // the last run's: a message from here on is this one's
     try {
       await this.scanned; // its take-in of a cut-off start must not take the folder being built here
       await this.settling.get(ticketId); // a hand-off settled just now has its file renamed away first, as handOff waits
@@ -227,7 +231,6 @@ export class Landings {
   }
 
   private async run(ticketId: number, cwd: string, env: Record<string, string>, args: string[], files?: Record<string, string>) {
-    this.talkedNow.delete(ticketId);
     const waited = this.waiting.has(ticketId);
     // A hand-off counts from before the folder is built, so a message meanwhile is kept; look() calls it running.
     const started = this.jobs.startLater({ dir: this.dir(ticketId), cwd, argv: ['bash', 'tools/land.sh', ...args], env, unit: `citadel-land-${this.unitTag}-${ticketId}-${Date.now()}`, description: `tools/land.sh for minion ${ticketId}`, ticketId, files });
@@ -240,8 +243,16 @@ export class Landings {
     }
   }
 
-  /** The end of a start or hand-off, however it went: a message that came meanwhile is written down now. */
+  /** Resolves once a start or hand-off under way has launched land.sh or given up; false when none was. */
+  async whenLaunched(ticketId: number): Promise<boolean> {
+    const under = this.launching.get(ticketId);
+    await under?.promise;
+    return !!under;
+  }
+
+  /** The end of a start or hand-off, however it went: a message that came meanwhile is written down. */
   private launched(ticketId: number) {
+    this.launching.get(ticketId)?.resolve();
     this.launching.delete(ticketId);
     if (this.talkedNow.has(ticketId)) this.noteTalked(ticketId);
   }
@@ -260,7 +271,8 @@ export class Landings {
    */
   async handOff(ticketId: number, cwd: string, env: Record<string, string>, args: string[], h: Handoff, again = false): Promise<boolean> {
     if (this.launching.has(ticketId)) return false;
-    this.launching.add(ticketId);
+    this.launching.set(ticketId, Promise.withResolvers());
+    this.talkedNow.delete(ticketId); // the last run's: a message from here on is this one's
     try {
       await this.scanned; // as start() waits
       await this.settling.get(ticketId); // a hand-off settled just now has its file renamed away first
@@ -351,7 +363,7 @@ export class Landings {
   talked(ticketId: number) {
     if (!this.hasHandoff(ticketId)) return;
     this.talkedNow.add(ticketId);
-    if (!this.launching.has(ticketId)) this.noteTalked(ticketId); // during a start, run() writes it once the folder is in
+    if (!this.launching.has(ticketId)) this.noteTalked(ticketId); // during a start, launched() writes it once the folder is in
   }
 
   private noteTalked(ticketId: number) {

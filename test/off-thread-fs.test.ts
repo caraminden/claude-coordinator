@@ -26,7 +26,7 @@ import { commandsKey } from '../src/turn-keys.ts';
 import { LandsInFlight } from '../src/release-readers.ts';
 import { Releases } from '../src/releases.ts';
 import { moveShip } from '../src/ship-line.ts';
-import { shipLines, stopShip } from '../src/ship-stop.ts';
+import { shipLines, stopMinionShip, stopShip } from '../src/ship-stop.ts';
 import { readTailA, tailNow, tailsRead } from '../src/land-news.ts';
 import { KitSync, templateBlobs, type KitSyncState } from '../src/kit-sync.ts';
 import { FlakeFixes } from '../src/flake-fixes.ts';
@@ -1058,4 +1058,39 @@ test('a daily prune during a start leaves the folder being built (#3102)', async
     syncBuiltinESMExports();
   }
   await until('land.sh ends', async () => (await landings.look(1))?.code === 1);
+});
+
+test('a Stop while a ship is being started stops it once land.sh runs (#3102)', async () => {
+  const data = join(root, 'stopping-data');
+  const cwd = join(root, 'stopping-repo');
+  mkdirSync(join(cwd, 'tools'), { recursive: true });
+  writeFileSync(join(cwd, 'tools', 'land.sh'), `until [ -e ${JSON.stringify(join(cwd, 'gate'))} ]; do sleep 0.05; done\n`);
+  const landings = new Landings(data);
+  await landings.scanned;
+  const app = { landings, store: new Store(':memory:') } as Parameters<typeof stopMinionShip>[0];
+  const signalled: number[] = [];
+  const handing = landings.handOff(1, cwd, { PATH: process.env.PATH! }, [], { summary: 'x', risk: 'low', reason: 'test' });
+  assert.match((await stopMinionShip(app, 1, 'Cara', (pid) => signalled.push(pid))) ?? '', /stopped too/);
+  assert.equal(signalled.length, 1);
+  assert.equal((await landings.stopped(1))?.by, 'Cara');
+  await handing;
+  writeFileSync(join(cwd, 'gate'), '');
+  await until('land.sh ends', async () => (await landings.look(1))?.code === 0);
+});
+
+test('a start cut off before the last run’s folder was renamed away is taken in at the next start (#3102)', async () => {
+  const data = join(root, 'cutoff-data');
+  const landing = (name: string, files: Record<string, string>) => {
+    const dir = join(data, 'run', 'landings', name);
+    mkdirSync(dir, { recursive: true });
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+  };
+  landing('1', { code: '0', 'handoff.done.json': '{}' });
+  landing('1.new', { started: '0', 'handoff.json': '{"summary":"new"}' });
+  landing('2', { code: '1', 'handoff.json': '{"summary":"unreported"}' });
+  landing('2.new', { started: '0', 'handoff.json': '{"summary":"re-queue"}' });
+  const landings = new Landings(data);
+  assert.deepEqual((await landings.pending()).sort(), [1, 2]);
+  assert.equal((await landings.readHandoff(1))?.summary, 'new');
+  assert.equal((await landings.readHandoff(2))?.summary, 'unreported');
 });

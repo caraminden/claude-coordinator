@@ -248,6 +248,8 @@ export interface ReleasesDeps {
   inFlight?: (views: Omit<TargetView, 'testCopies'>[], fresh: boolean) => void;
   /** Read the ship lines off the server's thread, for the next inFlight that isn't `fresh` (LandsInFlight.refresh, #1980). */
   lines?: () => Promise<void>;
+  /** Told what each poll read (src/gone-live-watch.ts). */
+  seen?: (views: SchemeReleases[]) => void;
 }
 
 /** A target's releases named by its own template (#764): "Build {n}" → "Build 997"; a next with no number yet "Next build". */
@@ -346,6 +348,7 @@ export class Releases {
   /** Read again, and send each scheme whose part changed (an empty one when it has nothing any more). Whatever acts on the ship line polls `fresh`. */
   poll(fresh = true) {
     this.last = this.read(fresh);
+    this.d.seen?.(this.last);
     const now = new Map(this.last.map((s) => [s.projectId, s]));
     for (const id of new Set([...this.shown.keys(), ...now.keys()])) {
       const s = now.get(id) ?? { projectId: id, targets: [], testCopies: [] };

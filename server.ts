@@ -112,6 +112,7 @@ import { curatorTarget } from './src/memory-curator.ts';
 import { addAppTurnsChecks, addAreaReviews, addArchitectureChecks, addGlossaryDrifts, addMemoryCurators, addShipLessons, backfillStandardAudits } from './src/standard-audits.ts';
 import { queueLesson } from './src/ship-lessons.ts';
 import { prMerged, settlePrs } from './src/ship-words.ts';
+import { GoneLiveWatch } from './src/gone-live-watch.ts';
 import { faultsIn } from './src/ship-unfixed.ts';
 import { backfillRuns, importAllRubrics } from './src/review-set.ts';
 import { serverWorkWatch } from './src/server-work.ts';
@@ -2061,8 +2062,10 @@ const rollback = new Rollback({
 let quickNow: { scheme: number; info: QuickInfo } | null = null;
 /** The ship lines' inputs the readers answer from (src/reader-live.ts). */
 const shipInputs = () => ({ queue: waits.queue, releases: releases.view(() => true) });
+const goneLive = new GoneLiveWatch({ store, finder: targetFinder, broadcast });
 const releases = new Releases({
   store,
+  seen: (views) => void goneLive.read(views),
   readers: [citadelServer, contraptionReader, ciPackageReader, apkReader, new FileReader({ finder: targetFinder }), mainReader],
   // To the readers first, as listChanged does: the page asks for the scheme list's green counts again on it (#3081).
   broadcast: (msg) => {

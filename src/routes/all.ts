@@ -31,6 +31,7 @@ import { cabalRoutes } from './cabals.ts';
 import { unitRoutes } from './units.ts';
 import { contraptionRoutes } from './contraptions.ts';
 import { skillRoutes } from './skills.ts';
+import { goneLiveRoutes } from './gone-live.ts';
 import { urgentRoutes } from './urgent.ts';
 import { schemePauseRoutes } from './scheme-pause.ts';
 import { shipHoldRoutes } from './ship-hold.ts';
@@ -81,6 +82,7 @@ export const apiRoutes = [
   ...machineFolderRoutes,
   ...machineTaskRoutes,
   ...urgentRoutes,
+  ...goneLiveRoutes,
   ...schemePauseRoutes,
   ...shipHoldRoutes,
   ...judgeRoutes,

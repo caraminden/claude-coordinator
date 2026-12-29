@@ -261,6 +261,9 @@ export class TurnLaunches {
       if (ticket.kind === 'ticket' && helpersOn(this.d.store)) parts.turn.cloudHelpers = [CLOUD_HELPER_LINE];
       const jobs = this.d.jobs()?.turnLine(ticket.id);
       if (jobs) parts.turn.jobs = [jobs];
+      // What went live since a Taskmaster's last turn (#3104); a side question's fork isn't that turn.
+      const wentLive = ticket.kind === 'coordinator' && !f.side ? this.d.store.goneLive.taskmasterLine(ticket) : null;
+      if (wentLive) parts.turn.wentLive = [wentLive];
       // What changed since the held prompt, last in the turn's [System] note. A side question's fork gets the prompt, not the note.
       if (hold?.note) parts.turn.rulesChanged = [hold.note];
       const context = promptText(parts.turn);

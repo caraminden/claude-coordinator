@@ -91,6 +91,12 @@ const STAYS_ON_THREAD: Record<string, string> = {
       'shipWords.deployReported',
       'shipWords.finish',
       'shipWords.insert',
+      // A press of the card's buttons, a row each, and its answer counts on the row.
+      'goneLive.clear',
+      'goneLive.undo',
+      'goneLive.setMark',
+      'goneLive.gotIt',
+      'goneLive.turn',
       'ideas.upsert',
       'ideas.restatus',
       'ideas.restatusWith',

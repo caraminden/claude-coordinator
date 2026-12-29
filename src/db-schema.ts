@@ -872,6 +872,55 @@ CREATE TABLE IF NOT EXISTS deploy_failures (
   at INTEGER NOT NULL,
   fixed_at INTEGER
 );
+-- What went live, one row per deployment of any target (src/gone-live.ts, ADR 0075): outcome live, failed, or fixed (fixes: the failed
+-- row). at: when; seen: when this server saw it. The minions in it are went_live_changes.
+CREATE TABLE IF NOT EXISTS went_live (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL,
+  target TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  version TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  link TEXT,
+  back INTEGER NOT NULL DEFAULT 1,
+  "commit" TEXT,
+  at INTEGER NOT NULL,
+  seen INTEGER NOT NULL,
+  fixes INTEGER,
+  UNIQUE (project_id, target, version, outcome)
+);
+CREATE INDEX IF NOT EXISTS went_live_scheme ON went_live(project_id, id);
+CREATE INDEX IF NOT EXISTS went_live_fixes ON went_live(fixes);
+CREATE TABLE IF NOT EXISTS went_live_changes (
+  live_id INTEGER NOT NULL,
+  ticket_id INTEGER NOT NULL,
+  PRIMARY KEY (live_id, ticket_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS went_live_changes_ticket ON went_live_changes(ticket_id);
+-- A person's Got it: went_live rows after from_id up to to_id. n deployments and failed ones it counted; both 0, no line in the chat.
+CREATE TABLE IF NOT EXISTS live_clears (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  project_id INTEGER NOT NULL,
+  from_id INTEGER NOT NULL,
+  to_id INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  failed INTEGER NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS live_clears_person ON live_clears(user_id, project_id);
+-- What a person said of a ship's words (ship_words.id): works, or off with their text and the minion that got it (fresh: started for it).
+CREATE TABLE IF NOT EXISTS live_marks (
+  user_id INTEGER NOT NULL,
+  words_id INTEGER NOT NULL,
+  mark TEXT NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  to_ticket INTEGER,
+  fresh INTEGER NOT NULL DEFAULT 0,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, words_id)
+) WITHOUT ROWID;
 -- The usage ledger (src/usage-ledger.ts, #1306): one row per Pacific day, kind and name; people is how many different people.
 CREATE TABLE IF NOT EXISTS usage_counts (
   day TEXT NOT NULL,

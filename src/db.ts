@@ -6,6 +6,7 @@ import { ReviewSet } from './review-set.ts';
 import { Claims } from './claims.ts';
 import { MemoryProposals, MEMORY_PROPOSALS_SCHEMA } from './memory-curator.ts';
 import { ShipLessons } from './ship-lessons.ts';
+import { GoneLive } from './gone-live.ts';
 import { ShipWords } from './ship-words.ts';
 import { UsageLedger } from './usage-ledger.ts';
 import { Ideas } from './ideas.ts';
@@ -423,6 +424,7 @@ export const SCHEMA_HISTORY = [
   [153, "host_samples.server_mem: what the server's memory is, JS heap or buffers or neither (#2983)"],
   [154, 'FuckSpamTexts (scheme 8) goes from Josh to Cara, with Josh a member, once (#3078)'],
   [155, 'ship_words and deploy_failures: what each ship changed for people, and the deployments of Citadel that failed (#3103)'],
+  [156, 'went_live, went_live_changes, live_clears and live_marks: what went live for each person until they press Got it (#3104)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 
@@ -440,6 +442,8 @@ export class Store {
   lessons: ShipLessons;
   /** What each ship changed for people, and Citadel's failed deployments (src/ship-words.ts, ADR 0074). */
   shipWords: ShipWords;
+  /** What went live for each person until their Got it (src/gone-live.ts, ADR 0075). */
+  goneLive: GoneLive;
   /** The ideas ledger, per scheme (src/ideas.ts, #1150). */
   ideas: Ideas;
   /** What gets used, by day (src/usage-ledger.ts, #1306). */
@@ -479,6 +483,7 @@ export class Store {
       this.claims = new Claims(this.db);
       this.lessons = new ShipLessons(this.db);
       this.shipWords = new ShipWords(this.db);
+      this.goneLive = new GoneLive(this);
       this.ideas = new Ideas(this.db);
       this.usage = new UsageLedger(this.db);
       this.memory = new Memory(this);
@@ -512,6 +517,7 @@ export class Store {
     this.claims = new Claims(this.db);
     this.lessons = new ShipLessons(this.db);
     this.shipWords = new ShipWords(this.db);
+    this.goneLive = new GoneLive(this);
     this.ideas = new Ideas(this.db);
     this.usage = new UsageLedger(this.db);
     this.memory = new Memory(this);

@@ -24,4 +24,4 @@ A dev copy gets 30 s to re-read `public/` before ui-shot or `ui-measure` gives u
 
 A dev copy is a preview: it starts no turns, sends no pushes, makes no new minions, runs few of `server.ts`'s timers (a wait
 on a hold check or a host sample hangs) and takes no machine connection. Test those on a booted server (`bootServer`,
-`test/helpers.ts`). `start` copies the live data unless you pass `--data empty`.
+`test/helpers.ts`). By default `start` copies the live data; `--data empty` or `--data <file.db>` picks other data.

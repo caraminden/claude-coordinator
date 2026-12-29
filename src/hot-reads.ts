@@ -16,7 +16,7 @@ import { inScope } from './read-scope.ts';
  * to READ_WAIT_MS for the queue (src/db-writer.ts). Every other read keeps that wait (no general guarantee).
  */
 export const HOT_WRITES = {
-  tickets: ['setTicketDir', 'deleteTicket', 'updateTicketQuietly', 'updateTicket', 'setLastActivity', 'deleteUser', 'props.write', 'props.joinEffort'],
+  tickets: ['addTicket', 'setTicketDir', 'deleteTicket', 'updateTicketQuietly', 'updateTicket', 'setLastActivity', 'deleteUser', 'props.write', 'props.joinEffort'],
   settings: ['setSetting', 'deleteSetting', 'setSettings', 'deleteTicket', 'updateTicket', 'deleteUser', 'setAppInstructions', 'setProjectSettings'],
   cards: ['insertEvent', 'setEventData', 'updateTicket', 'deleteTicket'],
   deliveries: ['putDeliveries', 'pruneDeliveries'],
@@ -114,6 +114,8 @@ export function hotReads(store: Store, { applied, live, fresh }: { applied: () =
       }
       case 'updateTicketQuietly':
         return patch(args[0] as number, seq, columns(args[1] as Record<string, unknown>));
+      case 'addTicket':
+        return; // nobody has its id before it is in the file
       case 'props.joinEffort':
         return; // the property alone: no column of the minion's row
       case 'props.write': {

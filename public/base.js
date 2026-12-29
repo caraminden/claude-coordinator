@@ -183,7 +183,7 @@ export function poller(read, every) {
 export const missedNews = (hiddenAt, heardAt, now, frozen) => frozen || now - hiddenAt >= 60_000 || heardAt < hiddenAt;
 
 /** Answers the server gave without saves still waiting for its disk (src/reader.ts, BEHIND_HEADER): resync.js asks again soon. */
-export const behind = { answers: 0, tell: () => {} };
+export const behind = { answers: 0, path: '', tell: () => {} };
 
 /** A read not answered in this long fails, so the page shows its retry instead of loading forever (#2003). */
 const GET_MS = 60_000;
@@ -231,7 +231,12 @@ const send = async (path, { ms, ...opts }) => {
         if (!signal.aborted) continue;
       }
       timed(res);
-      if (read && res.headers?.get('x-citadel-behind')) behind.answers++, behind.tell();
+      if (read && res.headers?.get('x-citadel-behind')) {
+        behind.answers++;
+        behind.path = path;
+        if (body && !Array.isArray(body)) body.behind = true; // a chat's page of messages says so itself (EventsPage)
+        behind.tell();
+      }
       return { res, body };
     }
   } catch (err) {

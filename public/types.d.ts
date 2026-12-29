@@ -342,6 +342,8 @@ export interface Account {
 
 /** A chat history page (GET api/tickets/:id/events): its events and the plan as of the page's start. */
 export interface EventsPage {
+  /** Read without saves still stuck behind a slow disk (behind, base.js): newer messages may be missing from its end. */
+  behind?: boolean;
   events: ChatEvent[];
   more: boolean;
   plan?: Partial<Progress>;

@@ -427,15 +427,10 @@ export const projectRoutes: Route[] = [
               const tickets = [...store.listTickets(p.id, true), ...store.closedPendingDeploy(p.id)]; // all the counts below can count
               const waiting = hidden.has(p.id) ? [] : inboxWaiting(store, runner.approvals, p.id, session.name, store.seenTimes(session.name, p.id));
               const seen = seenItems.get(p.id);
-              if (!hidden.has(p.id) && !seen)
-                noteAside(() =>
-                  store.setSeenItems(
-                    session.name,
-                    p.id,
-                    waiting.map((i) => i.key),
-                    true,
-                  ),
-                );
+              if (!hidden.has(p.id) && !seen) {
+                const keys = waiting.map((i) => i.key);
+                noteAside(() => store.setSeenItems(session.name, p.id, keys, true));
+              }
               const inbox = minionCount(waiting);
               return {
                 ...p,

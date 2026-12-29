@@ -14,7 +14,7 @@ import { schedulePaintRefs } from './refstate.js';
 import { markSeen } from './seen.js';
 import { renderSidebar } from './sidebar.js';
 import { forgetOtherSchemes, refreshSchemeCounts } from './inbox.js';
-/** @import { ChatEvent, Ticket, View } from './types.js' */
+/** @import { ChatEvent, EventsPage, Ticket, View } from './types.js' */
 
 /** The page's view, in a place that only runs with a scheme open (as before). */
 const cur = () => /** @type {View} */ (view);
@@ -64,17 +64,33 @@ function failed(seq) {
   retry ??= setTimeout(
     () => {
       retry = null;
-      if (view?.kind === 'project' || (old && !typing())) resync();
-      else if (old)
-        failed(bad); // a page loaded afresh would lose what you're typing
+      if (view?.kind === 'project' && view.id) resync(old && !chatHoled());
+      else if (old) landed();
+      else if (view?.kind === 'project') resync();
       else stopCatchingUp(); // another page meanwhile, loaded afresh
     },
     jittered(Math.min(30_000, (view?.kind === 'project' ? 1000 : 3000) * 2 ** tries++)),
   );
 }
 
-/** Refresh the open scheme and chat in place, so a half-typed message in the composer survives. Never rejects. */
-export async function resync() {
+/** A page with no chat, drawn without the newest saves, is loaded afresh once they are in: asked with the read that lacked them. */
+async function landed() {
+  const n = behind.answers;
+  try {
+    await api(behind.path);
+  } catch (err) {
+    // A 4xx is an answer (that page is gone since): the saves are in.
+    const status = /** @type {{ status?: number }} */ (err).status ?? 0;
+    if (status < 400 || status >= 500) return failed(++asked);
+  }
+  if (behind.answers !== n) return; // still stuck: behind.tell has set the next try
+  if (typing()) return failed(++asked); // loaded afresh now, it would lose what you're typing
+  stopCatchingUp();
+  route();
+}
+
+/** Refresh the open scheme and chat in place, so a half-typed message in the composer survives. Never rejects. `listsOnly`: the chat's messages are all here. */
+export async function resync(listsOnly = false) {
   refreshFrames(); // the pages open in the viewer and in Open tabs, whatever is on screen (#1862)
   if (view?.kind !== 'project') {
     stopCatchingUp(); // route() loads the page afresh
@@ -87,7 +103,7 @@ export async function resync() {
     ok = false;
   };
   // Together: however long the lists take, the chat's own messages don't wait for them.
-  await Promise.all([refreshLists(v).catch(fell), catchUpEvents().catch(fell)]);
+  await Promise.all([refreshLists(v).catch(fell), listsOnly || catchUpEvents().catch(fell)]);
   if (!ok) return failed(seq);
   if (view === v) good = Math.max(good, seq);
   if (good >= bad) stopCatchingUp();
@@ -185,7 +201,11 @@ function letGo(hold) {
 /** Hold a live event for the open chat if a catch-up is owed; whether it was held. */
 /** @param {ChatEvent} event */
 export function holdEvent(event) {
-  if (held?.view !== view) return false;
+  if (held?.view !== view) {
+    // Drawn without a message still being saved, and not caught up yet: this one would move the cursor past it.
+    if (!view?.page?.behind) return false;
+    held = { view, events: [], owed: 0, good: 0, bad: ++asked };
+  }
   held.events.push(event);
   return true;
 }
@@ -193,10 +213,12 @@ export function holdEvent(event) {
 /** The open chat lacks messages a failed catch-up was to bring. */
 export const chatHoled = () => held?.view === view && holed(held);
 
-/** What came after event `after`, in pieces: a tab away for days must not take it all in one lump (#3084). @param {number | string} src @param {number} after @returns {AsyncGenerator<ChatEvent[], void>} */
-export async function* eventsSince(src, after) {
+/** What came after event `after`, in pieces: a tab away for days must not take it all in one lump (#3084). @param {number | string} src @param {number} after @param {EventsPage} [page] marked behind if a read lacked the newest saves @returns {AsyncGenerator<ChatEvent[], void>} */
+export async function* eventsSince(src, after, page) {
+  const before = behind.answers;
   for (;;) {
     /** @type {ChatEvent[]} */ const got = await api(eventsUrl(src, `after=${after}&limit=${CATCH_UP_EVENTS}`));
+    if (page && behind.answers !== before) page.behind = true;
     yield got;
     if (got.length < CATCH_UP_EVENTS) return;
     after = got[got.length - 1].id;
@@ -223,8 +245,10 @@ export async function catchUpEvents() {
         }
     }
     // One read without the newest saves lacks messages already sent live: the retry `behind` set brings them.
-    if (behind.answers === before) hold.good = Math.max(hold.good, seq);
-    else hold.bad = Math.max(hold.bad, seq);
+    if (behind.answers === before) {
+      hold.good = Math.max(hold.good, seq);
+      if (v.page) v.page.behind = false;
+    } else hold.bad = Math.max(hold.bad, seq);
     return added;
   } catch (err) {
     hold.bad = Math.max(hold.bad, seq);

@@ -395,7 +395,7 @@ function keepOpenChat() {
   if (v?.kind !== 'project' || !v.id || v.merged?.mode === 'everyone' || keptOpen || chatHoled() || !/^#\/p\/\d+(\/t\/\d+)?$/.test(location.hash)) return;
   const src = v.merged?.src ?? v.id;
   const page = eventCache.get(src);
-  if (!page) return;
+  if (!page || page.behind) return;
   // Cut as the page is (eventcut.js): live events join the page whole.
   const kept = cutToKeep(page, v);
   keepChat(location.hash, v.projectId, v.id, { [eventsUrl(src)]: JSON.stringify({ ...kept, events: kept.events.map(cutEvent) }) });
@@ -890,10 +890,10 @@ export const eventsUrl = (/** @type {number | string} */ src, query = '') => (ty
 /** @param {number | string} ticketId */ export async function loadEvents(ticketId) {
   // A prefetch already on its way is the head start: wait for it, then fetch only what came after.
   await prefetching.get(ticketId);
-  const cached = eventCache.get(ticketId);
+  const cached = eventCache.get(ticketId)?.behind ? null : eventCache.get(ticketId); // one that lacks messages mid-way can't be topped up
   const page = cached ?? (await api(eventsUrl(ticketId)));
   if (cached) {
-    for await (const fresh of eventsSince(ticketId, page.events.at(-1)?.id ?? 0)) {
+    for await (const fresh of eventsSince(ticketId, page.events.at(-1)?.id ?? 0, page)) {
       // Another load, or live events, may have added some of these while this one was on its way.
       const last = page.events.at(-1)?.id ?? 0;
       page.events = page.events.concat(fresh.filter((e) => e.id > last));
@@ -909,7 +909,7 @@ export const eventsUrl = (/** @type {number | string} */ src, query = '') => (ty
  */
 /** @param {number | string} ticketId */ export function cachedEvents(ticketId) {
   const page = eventCache.get(ticketId);
-  if (!page || prefetching.has(ticketId)) return null;
+  if (!page || page.behind || prefetching.has(ticketId)) return null;
   remember(ticketId, page);
   return page;
 }
@@ -934,7 +934,7 @@ const PREFETCH_ROWS = 2;
   if (eventCache.has(ticketId) || prefetching.has(ticketId) || eventCache.size >= EVENT_CACHE_THREADS) return prefetching.get(ticketId) ?? Promise.resolve(); // always a promise: prefetchTopRows chains on it
   const p = api(eventsUrl(ticketId))
     .then((page) => {
-      if (!eventCache.has(ticketId) && eventCache.size < EVENT_CACHE_THREADS) eventCache.set(ticketId, page);
+      if (!page.behind && !eventCache.has(ticketId) && eventCache.size < EVENT_CACHE_THREADS) eventCache.set(ticketId, page);
     })
     .catch(() => {})
     .finally(() => prefetching.delete(ticketId));

@@ -17,15 +17,22 @@ const STUB = pageStub(
   window.note = note;
   window.saved = [note(1, 'first')];
   window.behind = true; // a save is stuck: every answer lacks it
+  window.asks = [];
+  // The page's waits of a second and more, twenty times shorter.
+  const wait = window.setTimeout;
+  window.setTimeout = (f, ms, ...rest) => wait(f, ms >= 1000 && ms < 60_000 ? ms / 20 : ms, ...rest);
   const answer = (body) => {
     const r = reply(200, body);
     if (window.behind) r.headers.set('X-Citadel-Behind', '1');
     return r;
   };
   function route(path, url) {
+    asks.push(path);
+    if (path === 'api/projects/1/members' || path === 'api/people') return answer([]);
     if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 0, icon: null }]);
     if (path === 'api/projects/1') return answer({ project: { id: 1, name: 'Alpha', instructions: '' }, coordinator: minion(100, 0, 'Taskmaster'), tickets: [b], dismissed: 0, seen: {}, person_notes: {}, pins: [], builds: [], build_previews: [], cabals: [] });
     if (/\\/events$/.test(path)) {
+      if (url.searchParams.get('after')) asks.push('after');
       const after = Number(url.searchParams.get('after') ?? 0);
       const events = saved.filter((e) => e.id > after);
       return answer(url.search.includes('after=') ? events : { events, tasks: [], more: false });
@@ -61,4 +68,31 @@ test('a chat opened while a save is stuck catches up once it lands, in order', {
   await waitFor(page, 'both, in order', `/first[^]*second[^]*third/.test(${text})`);
   await waitFor(page, 'the chip gone', `!document.querySelector('.reconnecting')`);
   assert.equal(await page.eval(`${text}.split('third').length`), 2, 'once each');
+});
+
+test('a message told live just as the chat is drawn waits for the stuck one before it', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/`, { width: 1280, height: 800 });
+  // The moment the first message is on screen, before the chat has asked what came since.
+  await page.eval(`new MutationObserver((_, o) => {
+    if (!document.getElementById('log')?.innerText.includes('first')) return;
+    o.disconnect();
+    window.toldBeforeAsk = !asks.some((p) => p === 'after');
+    es.onmessage({ data: JSON.stringify({ type: 'event', ticketId: 102, event: note(3, 'third') }) });
+  }).observe(document.body, { childList: true, subtree: true })`);
+  await page.eval(`location.hash = '#/p/1/t/2'`);
+  await waitFor(page, 'the live message told', `window.toldBeforeAsk`);
+  await page.eval(`saved.push(note(2, 'second'), note(3, 'third')); behind = false;`);
+  await waitFor(page, 'all three, in order', `/first[^]*second[^]*third/.test(document.getElementById('log').innerText)`);
+});
+
+test('a page with no chat, read while a save is stuck, is loaded afresh once, when the save is in', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/settings`, { width: 1280, height: 800 });
+  const asked = `asks.filter((p) => p === 'api/tickets/102/events').length`; // the read asked again: the last one that lacked the save
+  await waitFor(page, 'the page, and a few asks after it', `${asked} >= 4`);
+  await page.eval(`document.querySelector('main').dataset.drawn = 'before'; document.querySelector('main').append(Object.assign(document.createElement('i'), { id: 'kept' }));`);
+  const before = await page.eval<number>(asked);
+  await waitFor(page, 'more asks', `${asked} > ${before}`);
+  assert.ok(await page.eval(`!!document.getElementById('kept')`), 'the page is not redrawn while the save is stuck');
+  await page.eval(`behind = false`);
+  await waitFor(page, 'the page loaded afresh', `!document.getElementById('kept') && !document.querySelector('.reconnecting')`);
 });

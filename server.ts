@@ -2874,6 +2874,7 @@ machines.notices = new MachineNotices({
   lastSeen: (m) => ((seen) => (seen ? Math.max(seen, m.last_seen_at ?? 0) : (m.last_seen_at ?? null)))(workers.view(m).seen),
   diskLow: (id) => (store.machineRoles(id).some((r) => r.role === 'ci' && r.on) ? lowDisk(diskUse(diskSaid(id), undefined).free) : null),
   workerFull: (id) => workers.atCap(id),
+  workerHere: (id) => workers.here(id),
   reconnects: (id, since) => machines.reconnects(id, since),
   copy: (id) => machines.strayCopy(id),
   // As F4's awake hold reads it (ownerBusy's running), and its owner neither busy nor holding it.

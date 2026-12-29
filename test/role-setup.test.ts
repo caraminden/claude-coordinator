@@ -9,7 +9,7 @@ import { router } from '../src/http.ts';
 import { ROLES, setupFailed } from '../src/machine-roles.ts';
 import type { CheckResult } from '../src/machines.ts';
 import { agentRoutes } from '../src/routes/machines.ts';
-import { BUILD_IMAGES_FILE, buildImages, CHECK_BY, QUIET_MS, RoleSetups, storedRun, WORKER_WAIT_MS, type RoleSetupDeps } from '../src/role-setup.ts';
+import { BUILD_IMAGES_FILE, buildImages, CHECK_BY, QUIET_MS, RoleSetups, storedRun, turnsFailure, WORKER_WAIT_MS, type RoleSetupDeps } from '../src/role-setup.ts';
 import type { SelfTest } from '../src/worker-join.ts';
 import type { Listed } from '../src/ci-runner.ts';
 import type { Project } from '../src/db.ts';
@@ -211,6 +211,37 @@ test('a run cut off by a restart shows as failed', () => {
   assert.match(t.run('gpu')!.why!, /restarted/);
   // Red on the card, but not a failed Set up: the role still gets work (machine-roles.ts setupFailed).
   assert.equal(t.run('gpu')!.interrupted, true);
+});
+
+test('an old failed Minion turns Set up gives turns again once a self-test there passes, never by the worker being connected or a test cut short (#3087)', () => {
+  const t = world();
+  const scheme = t.store.createProject('Delve', null, t.josh.id);
+  const m = t.machine();
+  t.store.setMachineRole(m.id, 'turns', { on: true, projects: [scheme.id] });
+  const gets = () => t.store.roleGrants(m.id, 'turns', scheme.id);
+  t.setups.start(m, 'turns', 'setup', t.josh);
+  t.setups.heard(m, { id: t.run('turns')!.id, done: { ok: false, why: 'Access is denied' } });
+  t.w.here = true;
+  t.tick(5000);
+  assert.equal(gets(), false, 'connected, with no pass since');
+  t.setups.start(m, 'turns', 'test', t.josh);
+  assert.equal(gets(), false, 'nor while its test runs');
+  const after = new RoleSetups(t.deps); // a restart cuts it short
+  assert.equal(t.run('turns')!.interrupted, true);
+  assert.equal(gets(), false, 'nor once a restart cut that test short');
+  after.start(m, 'turns', 'test', t.josh);
+  assert.equal(turnsFailure(t.run('turns')), 'Access is denied', 'the first reason stands');
+  const lines = t.w.test!.lines;
+  t.w.test = { ...t.w.test!, done: 1, ok: false, why: 'No image' };
+  after.tick();
+  assert.deepEqual([gets(), turnsFailure(t.run('turns'))], [false, 'No image']);
+  after.start(m, 'turns', 'test', t.josh);
+  t.w.test = { ...t.w.test!, done: 1, ok: true, lines };
+  after.start(m, 'turns', 'test', t.josh); // pressed again before the tick saw that pass: not refused
+  assert.equal(t.run('turns')!.failed_before, undefined);
+  t.w.test = { ...t.w.test!, done: 1, ok: true, lines };
+  after.tick();
+  assert.deepEqual([gets(), turnsFailure(t.run('turns'))], [true, null]);
 });
 
 test('Minion turns on Linux with an agent from before Set up: the card shows the install command, then T5 self-test runs once the worker is here', () => {

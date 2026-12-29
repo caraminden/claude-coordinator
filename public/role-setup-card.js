@@ -154,7 +154,7 @@ export function setupPart(m, r, redraw, { admin = true } = {}) {
   return h(
     'section',
     { class: 'worker-part role-setup', 'data-role': r.role },
-    h('div', { class: 'worker-part-head' }, h('h4', {}, 'Set up and test'), chip(run), can && !turnsHere ? button('setup', !run?.ok) : null, can && run?.ok && r.role !== 'turns' ? button('test', false) : null),
+    h('div', { class: 'worker-part-head' }, h('h4', {}, 'Set up and test'), chip(run), can && !turnsHere ? button('setup', !run?.ok) : null, can && (r.role === 'turns' ? turnsHere && run && !run.ok : run?.ok) ? button('test', r.role === 'turns') : null),
     !run && can ? h('p', { class: 'muted small' }, ABOUT[r.role]) : null,
     !can && !run ? h('p', { class: 'muted small' }, 'Its owner sets it up.') : null,
     // With an administrator command, that block says what to do: the run's own why would only repeat it.

@@ -350,6 +350,8 @@ export interface SetupRun {
   ok: boolean | null;
   /** A restart cut it short: red, but not a failed Set up (src/role-setup.ts). */
   interrupted?: boolean;
+  /** Minion turns: the failure this run is trying again, which stands until it passes. */
+  failed_before?: string;
   why: string | null;
   admin: SetupAdmin | null;
   worker_install: boolean;

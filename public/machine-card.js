@@ -203,7 +203,7 @@ function forMe(m, { live, redraw }) {
     r.on && !installed && isMine(m) && w ? installPart(m, redraw) : null,
     r.on && !away(m) ? sizeOfferPart(m, redraw) : null,
     installed && r.on ? limitLines(m, r, redraw, { free: freeGb(m, live), used: w?.disk_gb ?? null, under: diskBar(m) }) : null,
-    r.on && (!w?.here || (run && !run.ok)) ? setupPart(m, r, redraw) : null,
+    r.on && (!w?.here || (run && !run.ok && run.kind === 'setup')) ? setupPart(m, r, redraw) : null,
   );
 }
 

@@ -2,8 +2,8 @@
 // Cara, 2026-11-29, picked "Machines fix themselves": "a friend's PC nobody watches recovers on its own and tells its owner
 // when it can't"). A friend never opens the Machines page, so its dot never reaches them: this does, by push to the
 // owner's own devices and a line in Home's "Broken now" strip, never through a scheme, its CI alerts or a Taskmaster.
-//   - Eight cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
-//     Windows screen on (F1), free disk under the pool's floor (F3), its worker stopped at its disk cap (#2924), a role's daily check failed, a ship's new build
+//   - Nine cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
+//     Windows screen on (F1), free disk under the pool's floor (F3), its worker stopped at its disk cap (#2924), a role's daily check failed or Minion turns' Set up did, a ship's new build
 //     images that stopped its Builds until its owner presses Set up (#2794), its agent connecting again and again, and a
 //     second copy on its token (F1).
 //   - One notice per spell: a case opens a spell, the spell sends once (after its grace, so a blip says nothing), and it
@@ -12,14 +12,15 @@
 //     waits for 08:00, and a case fixed before then sends nothing. Home's line shows at once, with when it rings.
 //   - The daily check: each switched-on role's own Test (src/role-setup.ts) runs once a day at an idle moment (nothing of
 //     Citadel's running there, its owner not busy and no manner of theirs holding it), and its card shows "Tested by the
-//     daily check" with when and how it went.
+//     daily check" with when and how it went. A failed Minion turns Set up whose worker came up since is tested too: its
+//     pass is what gives the PC turns again (#3087).
 // Every number here is a starting value (the brief's "2 h and 5-in-30-min are starting values in one place"): tune them here.
 import type { BrokenRow } from './ci-health.ts';
 import type { Machine, Store } from './db.ts';
 import { ROLE_NAMES, type Role, type RoleRow } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
-import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun } from './role-setup.ts';
+import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun, turnsFailure } from './role-setup.ts';
 import { boxKey, type BoxSetting, boxStatus } from './test-box.ts';
 import type { WorkerJoin } from './worker-join.ts';
 
@@ -40,7 +41,7 @@ export const NOTICE = {
    * failed check waits out its retry (checkRetryMs, and its run), so only one that fails twice says so. A worker at its
    * disk cap clears what it can first (public/worker-agent.mjs tidy, a look every 5 minutes).
    */
-  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, worker: 30 * MIN, check: 90 * MIN, images: 0, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
+  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, worker: 30 * MIN, check: 90 * MIN, images: 0, turns: 90 * MIN, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
   /** A case back this soon after its clear is the same spell. */
   reopenMs: 30 * MIN,
   /** Pushes wait from `from` to `to` o'clock in the owner's time zone. */
@@ -55,8 +56,8 @@ export const NOTICE = {
   checkRetryMs: HOUR,
 } as const;
 
-export type NoticeKind = 'away' | 'signin' | 'disk' | 'worker' | 'check' | 'images' | 'restarts' | 'copies';
-export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'worker', 'check', 'images', 'restarts', 'copies'];
+export type NoticeKind = 'away' | 'signin' | 'disk' | 'worker' | 'check' | 'images' | 'turns' | 'restarts' | 'copies';
+export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'worker', 'check', 'images', 'turns', 'restarts', 'copies'];
 /** One case open now, in the words the owner reads. */
 export interface Case {
   kind: NoticeKind;
@@ -92,6 +93,8 @@ export interface NoticeFacts {
   workerFull?: ReturnType<WorkerJoin['atCap']>;
   /** The roles whose last run is a daily check that failed. */
   failed: { role: Role; why: string | null }[];
+  /** Why Minion turns gets none: its last Set up or self-test failed, whoever pressed it (#3087); null when it didn't. */
+  turnsFailed?: string | null;
   /** Its Builds role lacks a build image, so it gets no build jobs until its owner presses Set up: a ship changed them, or a Test found one missing. */
   images?: 'changed' | 'missing' | null;
   /** Its agent's connects in the last NOTICE.reconnectWindowMs, not counting its first since this server started. */
@@ -147,6 +150,7 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
     out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its row shows each step; press Test there once it's fixed.` });
   }
+  if (f.turnsFailed) out.push({ kind: 'turns', title: `${f.name} gets no minion turns`, body: `Its last ${ROLE_NAMES.turns} Set up or self-test failed: ${f.turnsFailed.replace(/\.$/, '')}. Its row shows each step and has the button to try again.` });
   if (f.images) out.push({ kind: 'images', title: `${f.name}: build images ${f.images}, press Set up`, body: `It doesn't have Citadel's ${f.images === 'changed' ? 'new ' : ''}build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} in its row.` });
   if (f.reconnects >= NOTICE.reconnects) {
     out.push({ kind: 'restarts', title: `${f.name}'s agent keeps restarting`, body: `It connected again ${f.reconnects} times in the last ${NOTICE.reconnectWindowMs / MIN} minutes. Check that PC's network, or restart it.` });
@@ -264,6 +268,8 @@ export interface NoticeDeps {
   diskLow(machineId: number): string | null;
   /** Its minion worker stopped at its disk cap (worker-join.ts atCap). Left out, never. */
   workerFull?(machineId: number): NoticeFacts['workerFull'];
+  /** Its minion worker is connected. Left out, it isn't. */
+  workerHere?(machineId: number): boolean;
   /** Its agent's connects since `since`, not counting its first since this server started. */
   reconnects(machineId: number, since: number): number;
   copy(machineId: number): { host: string } | null;
@@ -322,10 +328,13 @@ export class MachineNotices {
     const roles = this.d.store.machineRoles(m.id);
     const on = roles.filter((r) => r.on).map((r) => r.role);
     const checked = roles.filter((r) => r.on && !nothingTicked(r)).map((r) => r.role);
-    const failed = checked.filter(isSetupRole).flatMap((role) => {
-      const run = storedRun(this.d.store, m.id, role);
-      return checkFailed(run) ? [{ role, why: run!.why }] : [];
-    });
+    const failed = checked
+      .filter(isSetupRole)
+      .filter((role) => role !== 'turns')
+      .flatMap((role) => {
+        const run = storedRun(this.d.store, m.id, role);
+        return checkFailed(run) ? [{ role, why: run!.why }] : [];
+      });
     const boxHeld = this.boxHold(m, now);
     const heldAt = this.boxHeldAt.get(m.id) ?? null;
     const seen = this.d.lastSeen?.(m) ?? m.last_seen_at ?? null;
@@ -343,6 +352,7 @@ export class MachineNotices {
       diskLow: this.d.diskLow(m.id),
       workerFull: this.d.workerFull?.(m.id),
       failed,
+      turnsFailed: on.includes('turns') ? turnsFailure(storedRun(this.d.store, m.id, 'turns')) : null,
       images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
       copy: this.d.copy(m.id),
@@ -384,9 +394,10 @@ export class MachineNotices {
     for (const r of this.d.store.machineRoles(m.id)) {
       if (!r.on || !isSetupRole(r.role) || nothingTicked(r)) continue;
       const run = storedRun(this.d.store, m.id, r.role);
-      // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat.
+      // Never set up, still running, or a Set up that failed: that's its owner's to press, not a check's to repeat. Unless
+      // it's Minion turns' and its worker is here: only the self-test is left, which installs nothing.
       // Nor one that lacks its build images: a Test can't pull them.
-      if (!run || run.done === null || needsImages(run) || !(run.ok || run.by === CHECK_BY || run.interrupted)) continue;
+      if (!run || run.done === null || needsImages(run) || !(run.ok || run.by === CHECK_BY || run.interrupted || (r.role === 'turns' && this.d.workerHere?.(m.id)))) continue;
       // A CI check that passed with a scheme refused keeps that scheme's jobs off (setupFailed), so it is asked again as soon.
       const every = run.ok && !run.steps?.some((s) => s.state === 'fail') ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
       if (now - run.done < every || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;

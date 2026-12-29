@@ -576,7 +576,8 @@ test('the program joins: builds its image, says its sign-ins, holds the disk cap
       return w.signed_in === true && w.github === true;
     });
 
-    // The self-test, whole.
+    // The self-test, whole. An old failed Set up of the role keeps turns off until it passes (#3087).
+    const turnsRole = async () => (await view()).roles.find((r: { role: string }) => r.role === 'turns');
     ok(await srv.call(`/api/machines/${machine.id}/self-test`, {}));
     await until('the test', async () => (await view()).worker.test?.done);
     const test = (await view()).worker.test;
@@ -589,6 +590,7 @@ test('the program joins: builds its image, says its sign-ins, holds the disk cap
     assert.match(test.lines.find((l: { key: string }) => l.key === 'link').text, /^\d+ Mbit\/s down, \d+ up, [\d.]+ ms$/);
     assert.ok((await view()).worker.passed);
     assert.equal(existsSync(join(work, 'self-test')), false, 'it leaves nothing');
+    await until('the role to say the same', async () => (await turnsRole()).setup?.run?.ok === true);
     assert.deepEqual([...synced], ['citadel-worker'], "the test's own worker never asks for turns: it would be handed this machine's");
 
     // One that breaks says where; what depends on it says it wasn't tried.
@@ -599,6 +601,7 @@ test('the program joins: builds its image, says its sign-ins, holds the disk cap
     assert.equal(bad.sync, 'fail: git there: fatal: no');
     assert.match(bad.tools, /^fail: not tried/);
     assert.match(bad.process, /^ok/);
+    await until('the role to say it failed too', async () => (await turnsRole()).setup.run.ok === false);
 
     // The disk cap: no new turn, and the row says so.
     pod.state.kb = 70 * 1_048_576;

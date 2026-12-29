@@ -82,6 +82,7 @@ function found(m, live) {
   const setups = on.map((r) => ({ r, run: lastRun(r) })).filter((x) => x.run);
   if (!turns?.on && !w?.host && !roles.some((r) => r.projects.length) && !setups.length) return { tone: 'info', word: 'New', say: 'Connected, not doing anything yet', why: 'What should it do?', act: { kind: 'setup', label: 'Set it up' }, need: true };
   const busy = setups.find((x) => !x.run?.done && !x.run?.interrupted);
+  if (busy?.run?.kind === 'test') return { tone: 'info', word: 'Testing', say: `Testing ${busy.r.name}` };
   if (busy) return { tone: 'info', word: 'Setting up', say: `Setting up ${busy.r.name}` };
   const stuck = SHARED_ROLES.flatMap((k) => roleOf(m, k) ?? []).filter((r) => blocking(m, r));
   if (stuck.length) return { tone: 'danger', word: 'Blocking work', say: `${stuck.map((r) => r.name).join(', ')}: work is waiting`, why: `Work is waiting for ${stuck.map((r) => r.name).join(' and ')}, and this computer can't run it yet.`, act: { kind: 'role', label: 'Set it up', role: stuck[0].role }, need: true };
@@ -160,7 +161,17 @@ function ofRest(m, live, setups, c) {
     return { tone: 'warn', word: 'Disk full', say: 'Build caches are being cleared', why: `Citadel keeps ${Math.round(disk.used_gb)} GB here, over its ${disk.cap_gb}. The oldest build caches go, and those builds start cold.`, act: to ? { kind: 'raise', label: `Raise to ${to} GB`, role: 'ci', to } : null, need: true };
   }
   if (has('ci') && c?.off?.startsWith('has only ')) return { tone: 'warn', word: 'Low on disk', say: 'No new CI job starts here', why: `It ${c.off}. Free some space on that computer.`, need: true };
-  const failed = setups.find((x) => x.run?.done && !x.run.ok && !x.run.interrupted);
+  const failed = setups.find((x) => x.run?.done && !x.run.ok && (!x.run.interrupted || x.run.failed_before));
+  // Its worker is there, so only the self-test is left, and a pass gives it turns again (#3087).
+  if (failed?.r.role === 'turns' && m.worker?.here)
+    return {
+      tone: 'danger',
+      word: 'Set-up failed',
+      say: 'No minion of yours starts here',
+      why: `Its last Set up failed: ${(failed.run?.failed_before ?? failed.run?.why ?? 'a step failed').replace(/\.$/, '')}. Your minions run here again once its self-test passes. It takes about a minute.`,
+      act: { kind: 'test', label: 'Run the self-test' },
+      need: true,
+    };
   if (failed) return { tone: 'warn', word: 'Set-up failed', say: `${failed.r.name} isn't set up`, why: `Setting up ${failed.r.name} failed. Nothing is waiting for it.`, act: { kind: 'role', label: 'See why', role: failed.r.role }, need: true };
   if (m.signed_out && on.length) return { tone: 'warn', word: 'Signed out', say: 'Nobody is signed in to Windows there', why: 'Desktop jobs wait until someone signs in to Windows on that computer.', need: true };
   // The server's own findings about tools and folders count only while they are lent to someone.

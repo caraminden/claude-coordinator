@@ -347,6 +347,34 @@ test("a role whose Set up failed, or one never set up, isn't checked", async () 
   assert.deepEqual(w.tests, []);
 });
 
+test("Minion turns' failed Set up is tested again by itself once its worker is here, and its owner is told while it gets none (#3087)", async () => {
+  const w = world();
+  w.s.here = true;
+  let worker = false;
+  const notices = new MachineNotices({ ...w.deps, workerHere: () => worker });
+  const failed = run({ role: 'turns', kind: 'setup', by: 'Amy', ok: false, done: 0, why: 'Access is denied.' });
+  w.store.setMachineRole(w.m.id, 'turns', { on: true, setup: { run: failed } });
+  await notices.sweep();
+  assert.deepEqual(w.tests, [], 'no worker: its Set up is the owner’s to press');
+  const line = () => notices.lines({ name: 'Amy', uid: w.amy.id }).map((r) => r.what);
+  assert.deepEqual(line(), [], 'not before its grace');
+  worker = true;
+  await notices.sweep();
+  assert.deepEqual(w.tests, [{ role: 'turns', by: CHECK_BY }]);
+  // Still trying again, over and over: one notice, and it stands while a test runs.
+  w.store.setMachineRole(w.m.id, 'turns', { setup: { run: run({ role: 'turns', by: CHECK_BY, ok: null, done: null, failed_before: 'Access is denied.' }) } });
+  w.s.now += NOTICE.graceMs.turns;
+  await notices.sweep();
+  assert.deepEqual(
+    w.pushes.map((p) => [p.msg.title, p.msg.body]),
+    [['amy-pc gets no minion turns', 'Its last Minion turns Set up or self-test failed: Access is denied. Its row shows each step and has the button to try again.']],
+  );
+  assert.deepEqual(line(), ['amy-pc gets no minion turns']);
+  w.store.setMachineRole(w.m.id, 'turns', { setup: { run: run({ role: 'turns', by: CHECK_BY, done: w.s.now, ok: true }) } });
+  await notices.sweep();
+  assert.deepEqual(line(), [], 'a pass clears it');
+});
+
 test('Tools with nothing ticked gets no daily check, and unticking everything clears a failed one; an agent from before ticks is still checked', async () => {
   const w = world();
   w.s.here = true;

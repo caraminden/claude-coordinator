@@ -1252,7 +1252,9 @@ export const machineRoutes: Route[] = [
       if (!workers.here(machine.id)) throw new HttpError(409, `${machine.name}'s worker isn't running`);
       if (app.machines.shipsAtWorker(machine.id)) throw new HttpError(409, "A ship's tests are running on that PC: run it once they end");
       if (workers.testing(machine.id)) throw new HttpError(409, 'Its self-test is already running');
-      workers.startTest(machine);
+      // Minion turns' own Test, so its saved run says what this one did: a pass here ends an old failed Set up (#3087).
+      if (!app.machines.roleSetups) throw new HttpError(503, 'No role setup here');
+      app.machines.roleSetups.start(machine, 'turns', 'test', { id: session.uid, name: session.name, admin: !!session.admin });
       return json(res, 202, { machine: app.machines.view(machine) });
     }),
   },

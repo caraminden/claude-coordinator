@@ -61,8 +61,17 @@ export type Run = {
   images?: Record<string, string>;
   /** A restart cut it short: red on the card, but not a failed Set up, so the role still gets work (setupFailed). */
   interrupted?: true;
+  /** Minion turns: why the last run that ended had failed. It keeps turns off until this run passes (setupFailed). */
+  failed_before?: string;
   /** What a boot's refusals() read it from, so that can be put back; the next run drops it. */
   before?: Pick<Run, 'ok' | 'why' | 'steps'>;
+};
+
+/** Why Minion turns' last Set up or self-test failed, over a rerun of it that hasn't ended or was cut short; null when it didn't. */
+export const turnsFailure = (run: Run | null): string | null => {
+  if (!run) return null;
+  if (run.interrupted || run.ok === null) return run.failed_before ?? null;
+  return run.ok ? null : (run.why ?? 'a step failed');
 };
 
 type Phase = 'server' | 'agent' | 'worker' | 'test' | 'runner';
@@ -225,6 +234,9 @@ export class RoleSetups {
     const name = ROLE_NAMES[role];
     // It runs installers and programs on that PC: its owner's press (a shared machine's: an admin's).
     if (machine.owner_id !== person.id) throw new HttpError(403, `Only ${machine.name}'s owner sets up and tests its roles`);
+    // Its self-test may have ended since the last tick: "Test again" right after isn't refused.
+    const testing = this.active.get(machine.id);
+    if (testing?.phase === 'test' && testing.run.role === 'turns') this.mirror(testing, machine);
     const going = this.active.get(machine.id);
     if (going) throw new HttpError(409, `${ROLE_NAMES[going.run.role]} ${going.run.kind === 'setup' ? 'Set up' : 'test'} is still running on ${machine.name}: one at a time`);
     const report = storedReport(machine);
@@ -272,7 +284,8 @@ export class RoleSetups {
       }
     }
     const now = this.d.now();
-    const run: Run = { id: randomBytes(6).toString('hex'), role, kind, at: now, by: person.name, done: null, ok: null, why: null, admin: null, worker_install: workerInstall, steps: [], report: null, shot: null, ...(images ? { images: images.images } : {}) };
+    const failedBefore = role === 'turns' ? turnsFailure(storedRun(this.d.store, machine.id, role)) : null;
+    const run: Run = { id: randomBytes(6).toString('hex'), role, kind, at: now, by: person.name, done: null, ok: null, why: null, admin: null, worker_install: workerInstall, steps: [], report: null, shot: null, ...(images ? { images: images.images } : {}), ...(failedBefore ? { failed_before: failedBefore } : {}) };
     const a: Active = { run, machineId: machine.id, phase, heard: now };
     this.active.set(machine.id, a);
     if (workerInstall && role === 'ci') run.steps.push({ text: 'Run the install commands below on that PC', state: 'running' }, { text: "The runner agent connects to Citadel (it's waited for up to 30 minutes)", state: 'waiting' });
@@ -568,7 +581,8 @@ export class RoleSetups {
     if (this.active.get(a.machineId) === a) this.active.delete(a.machineId);
     // Steps still going when it ended didn't finish.
     for (const s of a.run.steps) if (s.state === 'running' || s.state === 'waiting') s.state = ok ? 'ok' : 'fail';
-    this.save(a.machineId, { ...a.run, done: this.d.now(), ok, why });
+    const { failed_before: _, ...run } = a.run;
+    this.save(a.machineId, { ...run, done: this.d.now(), ok, why });
   }
 
   private save(machineId: number, run: Run) {

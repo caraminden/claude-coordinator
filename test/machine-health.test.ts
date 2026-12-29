@@ -113,3 +113,13 @@ test('a scheme GitHub refuses shows on a working computer’s row by name, with 
   ]);
   assert.equal(word(ci(run({ ok: false }))), 'Set-up failed', 'the computer’s own failure speaks first');
 });
+
+test('a failed Minion turns Set up on a computer whose worker is there says why no turn starts and offers the self-test; a pass reads Ready (#3087)', () => {
+  const at = (run: object, more: object = {}) => pc({ worker: worker({ passed: 9, image: { state: 'ready', text: '' }, ...more }), roles: [role('turns', { setup: { run: { role: 'turns', kind: 'setup', done: 5, ok: false, why: 'Access is denied.', steps: [], ...run } } })] });
+  const h = health(at({}), null);
+  assert.deepEqual([h.word, h.say, h.act?.kind, h.need], ['Set-up failed', 'No minion of yours starts here', 'test', true]);
+  assert.match(h.why ?? '', /failed: Access is denied\. Your minions run here again once its self-test passes/);
+  assert.match(health(at({ kind: 'test', interrupted: true, why: 'Citadel restarted', failed_before: 'Access is denied.' }), null).why ?? '', /Access is denied/, 'a test a restart cut short leaves it failed');
+  assert.equal(word(at({ kind: 'test', done: null, ok: null })), 'Testing');
+  assert.equal(word(at({ kind: 'test', ok: true })), 'Ready');
+});

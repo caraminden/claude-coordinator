@@ -28,12 +28,14 @@ export type RoleRow = { role: Role; on: boolean; caps: Caps; setup: Record<strin
 /**
  * Whether a role's last Set up or self-test failed for this scheme, so none of its work goes to the PC with the box ticked
  * (Cara, 2026-11-29: "We should not try to send jobs to a machine that has failed setup for the job, even if it has the box
- * checked"). CI checks each scheme on a line of its own (src/role-setup.ts ciTest): a scheme's failed line keeps only that
+ * checked"). Minion turns' failure stands until a self-test there passes: the run that tries again carries it (`failed_before`),
+ * so neither a rerun going on nor one a restart cut short lifts it (#3087). CI checks each scheme on a line of its own (src/role-setup.ts ciTest): a scheme's failed line keeps only that
  * scheme's jobs off, also in a run that passed (GitHub refused that scheme), any other failed line all of them. A run a restart cut short (`interrupted`) didn't fail. `names` is
  * every scheme's, read only for a failed CI run.
  */
 export function setupFailed(r: Pick<RoleRow, 'role' | 'setup'>, projectId: number, names: () => ReadonlyMap<number, string>): boolean {
-  const run = r.setup?.run as { ok?: unknown; interrupted?: unknown; steps?: { text: string; state: string; scheme?: number }[] } | undefined;
+  const run = r.setup?.run as { ok?: unknown; interrupted?: unknown; failed_before?: unknown; steps?: { text: string; state: string; scheme?: number }[] } | undefined;
+  if (run?.failed_before && (run.interrupted || typeof run.ok !== 'boolean')) return true;
   if (!run || run.interrupted || typeof run.ok !== 'boolean' || (run.ok && r.role !== 'ci')) return false;
   const fails = (run.steps ?? []).filter((s) => s.state === 'fail');
   if (r.role !== 'ci' || !fails.length) return !run.ok;

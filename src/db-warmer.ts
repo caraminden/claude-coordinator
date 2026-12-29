@@ -3,14 +3,15 @@
 // Measured there: a file read once was 5% in memory 16 s later; re-read every 5 s it stayed at 100%, every 15 s it did not.
 // So a worker thread reads both files end to end every WARM_MS, never on the event loop.
 //
-// events.db is several GB, too big to keep whole, so after each pass the worker asks SQLite for the part the server's thread
-// reads all day (ChatWarmer, #3075): what people, notes and cards said in every open minion's chat, and its newest events.
+// events.db is several GB, too big to keep whole, so on a timer of its own the worker asks SQLite for the part the server's
+// thread reads all day (ChatWarmer, #3075): what people, notes and cards said in every open minion's chat, and its newest events.
 //
 // It limits itself: a pass that read at under SLOW_MB_S means the pages were coming off disk. After SLOW_PASSES of those in a row
 // it waits BACKOFF_MS before the next pass (and counts that), so it can't become the box's top disk reader. One pass at a time:
 // a pass longer than the period just delays the next, nothing queues.
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate } from 'node:timers/promises';
 import { isMainThread, Worker, workerData } from 'node:worker_threads';
 import type { Store } from './db.ts';
 import { attachEventsIfThere } from './events-db.ts';
@@ -29,6 +30,8 @@ export const RECENT_EVENTS = 400;
 export const RECENT_OF_TASKMASTER = 3000;
 /** Each scheme's newest cards, on open minions or closed: Store.recentCards reads them and their answers as a card is posted. */
 const RECENT_CARDS = 200;
+/** A chat log pass this long is logged: its pages were coming off a slow disk. */
+const SLOW_CHAT_MS = 10_000;
 const CHUNK = 1 << 20;
 
 /** The last pass as the Status page's sample stores it; backoffs counts since the server started. */
@@ -36,6 +39,9 @@ export interface WarmStats {
   ms: number;
   mb: number;
   backoffs: number;
+  /** The chat log's last pass (ChatWarmer): how long it took and how many events it read. */
+  chat_ms: number;
+  chat_rows: number;
 }
 
 /** Reads `fd` to its end, `chunk` bytes at a time into `buf`; the bytes read. */
@@ -81,8 +87,11 @@ export class ChatWarmer {
     for (const { name } of this.db.prepare('PRAGMA database_list').all() as { name: string }[]) this.db.exec(`PRAGMA "${name}".cache_size = 0`);
   }
 
-  /** One pass; the events read. A statement per chat, so no read holds a snapshot (and the WAL's reset) for long. */
-  pass(): number {
+  /**
+   * One pass; the events read. A statement per chat, so no read holds a snapshot (and the WAL's reset) for long, and the
+   * thread's other timer gets its turn between two of them: a slow disk here never makes the database's own pass late.
+   */
+  async pass(): Promise<number> {
     const count = (sql: string, ...args: number[]) => Number((this.db.prepare(sql).get(...args) as { n: number }).n);
     let rows = 0;
     // length() of a text reads all of it, its overflow pages too.
@@ -90,12 +99,16 @@ export class ChatWarmer {
       rows += count("SELECT COUNT(length(data)) AS n FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind != 'claude'", id);
       count('SELECT COUNT(*) AS n FROM events INDEXED BY events_ticket WHERE ticket_id = ?', id);
       count('SELECT COUNT(length(data)) AS n FROM (SELECT data FROM events INDEXED BY events_ticket WHERE ticket_id = ? ORDER BY id DESC LIMIT ?)', id, kind === 'coordinator' ? RECENT_OF_TASKMASTER : RECENT_EVENTS);
+      await setImmediate();
     }
     const asked = this.db
       .prepare(`SELECT DISTINCT id FROM (SELECT e.ticket_id AS id, ROW_NUMBER() OVER (PARTITION BY t.project_id ORDER BY e.id DESC) AS n
         FROM events e INDEXED BY events_cards JOIN tickets t ON t.id = e.ticket_id WHERE e.kind IN ('question', 'plan', 'approval')) WHERE n <= ?`)
       .all(RECENT_CARDS) as { id: number }[];
-    for (const { id } of asked) count("SELECT COUNT(length(data)) AS n FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind IN ('user_message', 'question', 'plan', 'approval', 'approval_result')", id);
+    for (const { id } of asked) {
+      count("SELECT COUNT(length(data)) AS n FROM events INDEXED BY events_ticket_kind WHERE ticket_id = ? AND kind IN ('user_message', 'question', 'plan', 'approval', 'approval_result')", id);
+      await setImmediate();
+    }
     // Which session files are saved, looked up as a turn starts and ends. Never the files themselves, up to 60 MB each.
     if (this.hasState) count("SELECT COUNT(mtime) AS n FROM state.claude_state INDEXED BY claude_state_owner WHERE ticket_id IS NULL OR ticket_id IN (SELECT id FROM tickets WHERE status != 'closed')");
     return rows;
@@ -105,8 +118,6 @@ export class ChatWarmer {
 export interface Warmer {
   worker: Worker;
   stats: () => WarmStats;
-  /** The chat log's last pass (ChatWarmer): how long it took and how many events it read. */
-  chat: () => { ms: number; rows: number };
   stop: () => void;
 }
 
@@ -135,8 +146,7 @@ export function warmDatabase(store: Store, everyMs = WARM_MS, settingMs = 5000):
   worker.once('exit', () => clearInterval(timer));
   return {
     worker,
-    stats: () => ({ ms: shared[0], mb: shared[1], backoffs: shared[2] }),
-    chat: () => ({ ms: shared[3], rows: shared[4] }),
+    stats: () => ({ ms: shared[0], mb: shared[1], backoffs: shared[2], chat_ms: shared[3], chat_rows: shared[4] }),
     stop: () => {
       clearInterval(timer);
       void worker.terminate();
@@ -174,15 +184,20 @@ if (!isMainThread && workerData?.warm) {
     return { bytes, ms: performance.now() - t0 };
   };
   let chat: ChatWarmer | null = null;
-  const chatPass = () => {
+  // On its own timer: a backoff is about the database's 500 MB, so it never holds this small share up. It reads at most half the time.
+  const chatLoop = async () => {
     const t0 = performance.now();
+    let rows = 0;
     try {
-      chat ??= new ChatWarmer(path, statePath);
-      shared[4] = chat.pass();
+      if (Atomics.load(flag, 0) === 1) rows = await (chat ??= new ChatWarmer(path, statePath)).pass();
     } catch (err) {
       console.error(`Database warmer: reading the chat log: ${thrown(err).message ?? err}`);
     }
-    return (shared[3] = Math.round((performance.now() - t0) * 10) / 10);
+    const ms = rows && performance.now() - t0;
+    shared[3] = Math.round(ms * 10) / 10;
+    shared[4] = rows;
+    if (ms > SLOW_CHAT_MS) console.warn(`Database warmer: reading the chat log took ${Math.round(ms / 1000)} s`);
+    setTimeout(() => void chatLoop(), Math.max(ms, everyMs - ms));
   };
   const loop = () => {
     let wait = everyMs;
@@ -196,11 +211,10 @@ if (!isMainThread && workerData?.warm) {
       shared[0] = Math.round(ms * 10) / 10;
       shared[1] = Math.round(mb * 10) / 10;
       if (p.backoff) shared[2]++;
-      // A backoff is about the first pass's 500 MB. The chat log's share is small and always goes on, at most half the time.
-      const chatMs = chatPass();
-      if (!p.backoff) wait = Math.max(chatMs, p.wait - chatMs);
+      wait = p.wait;
     }
     setTimeout(loop, wait);
   };
   loop();
+  void chatLoop();
 }

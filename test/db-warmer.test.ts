@@ -56,10 +56,14 @@ test("the chat log's pass reads what was said in every open minion's chat, and n
   for (const id of [open, closed]) for (const kind of ['user_message', 'note', 'question', 'claude']) store.addEvent(id, kind, { text: 'x'.repeat(9000) });
   store.updateTicket(closed, { status: 'closed' });
   const said = store.listEvents(open).filter((e) => e.kind !== 'claude').length;
-  assert.equal(new ChatWarmer(store.path, store.statePath!).pass(), said, "the open one's three and any note of its own");
+  assert.equal(await new ChatWarmer(store.path, store.statePath!).pass(), said, "the open one's three and any note of its own");
+  let othersTurn = false;
+  setImmediate(() => (othersTurn = true));
+  await new ChatWarmer(store.path, store.statePath!).pass();
+  assert.ok(othersTurn, "the thread's other timer, the database's own pass, runs between two chats");
   const w = warmDatabase(store, 30, 30)!;
   try {
-    await until('the worker has read the chat log too', () => w.chat().rows === said);
+    await until('the worker has read the chat log too', () => w.stats().chat_rows === said);
   } finally {
     w.stop();
   }

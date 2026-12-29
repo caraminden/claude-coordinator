@@ -19,6 +19,9 @@ export function newestPart(page) {
   return gap ? { events: page.events.filter((e) => e.id >= gap.before), more: true, tasks: gap.tasks, plan: gap.plan } : page;
 }
 
+/** Events of both, each once, in order: what settled a part's cards comes ahead of its place, and again with its own part. @param {ChatEvent[]} a @param {ChatEvent[]} b */
+const join = (a, b) => [...new Map([...b, ...a].map((e) => [e.id, e])).values()].sort((x, y) => x.id - y.id);
+
 /**
  * The page with an older one put before it. `around`: `older` was asked for around an event, so it goes before the newest
  * stretch and replaces the part an earlier jump loaded; else it is the page before all that's loaded.
@@ -26,21 +29,13 @@ export function newestPart(page) {
  */
 export function withOlder(page, older, around) {
   const base = around ? newestPart(page) : page;
-  const first = base.events[0].id;
-  const gap = older.gapAfter ? { after: older.gapAfter, before: first, tasks: base.tasks, plan: base.plan } : base.gap;
-  return { events: older.events.filter((e) => e.id < first).concat(base.events), more: older.more, tasks: older.tasks, plan: older.plan, gap };
+  const gap = older.gapAfter ? { after: older.gapAfter, before: base.events[0].id, tasks: base.tasks, plan: base.plan } : base.gap;
+  return { events: join(base.events, older.events), more: older.more, tasks: older.tasks, plan: older.plan, gap };
 }
 
-/** The page with `newer`, what came right after its older part, put in the gap; `whole`: nothing more came after those. @param {EventsPage} page @param {ChatEvent[]} newer @param {boolean} whole @returns {EventsPage} */
-export function withNewer(page, newer, whole) {
-  const { gap } = page;
-  if (!gap) return page;
-  const last = newer.at(-1)?.id ?? gap.before;
-  const closed = whole || last >= gap.before;
-  const fresh = newer.filter((e) => e.id > gap.after && e.id < gap.before);
-  // What settled the older part's cards came ahead of its place: the same event isn't drawn twice.
-  const rest = page.events.filter((e) => e.id > gap.after && (e.id >= gap.before || (!closed && e.id > last)));
-  return { ...page, events: page.events.filter((e) => e.id <= gap.after).concat(fresh, rest), gap: closed ? undefined : { ...gap, after: last } };
+/** The page with the next part of its gap filled in; no `gapAfter`: that was the last of it. @param {EventsPage} page @param {{ events: ChatEvent[], gapAfter?: number }} newer @returns {EventsPage} */
+export function withNewer(page, { events, gapAfter }) {
+  return { ...page, events: join(page.events, events), gap: page.gap && gapAfter ? { ...page.gap, after: gapAfter } : undefined };
 }
 
 /** Whether event `id` is one this page left out: before all of it, or in its gap. @param {EventsPage} page @param {number} id */

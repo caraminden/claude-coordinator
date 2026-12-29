@@ -15,8 +15,10 @@ const PERSON_WROTE = `json_extract(a.data, '$.from') IS NULL AND json_extract(a.
   AND coalesce(json_extract(a.data, '$.author'), '') NOT LIKE '#%'`;
 
 const CARD_KINDS = new Set(['question', 'plan', 'request', 'approval', 'ultrareview']);
-const SETTLES_CARD = ['question_more', 'question_step', 'question_result', 'card_reply', 'plan_result', 'request_result', 'approval_result', 'ultrareview_result'];
-const CHANGES_EVENT = ['strike', 'note_edit', 'replaced'];
+const SETTLING_KINDS = [
+  ...['question_more', 'question_step', 'question_result', 'card_reply', 'plan_result', 'request_result', 'approval_result', 'ultrareview_result', 'user_message'], // a card's
+  ...['strike', 'note_edit', 'replaced', 'unqueued', 'side_answer', 'loop_continued'],
+];
 
 export const cardQueries = {
   /**
@@ -29,19 +31,24 @@ export const cardQueries = {
     return [...scoped(this.db, `project-cards:${projectId}`, () => this.openCardsWhere('t.project_id = ?', projectId))];
   },
 
-  /** Ids of the events in [from, before) that settle, answer or change `shown`, a chat's earlier events: a card's answer or result, a strike, an edit. */
+  /**
+   * Ids of the events in [from, before) that settle or change `shown`, a chat's earlier events: a card's answer or result, a
+   * strike, an edit, a message taken back, a side question's answer, a paused loop's Continue. The chat draws those onto the
+   * earlier event (drawEvent in public/thread.js), so a new kind that does belongs here too.
+   */
   settlingEvents(this: Store, ticketId: number, shown: EventRow[], from: number, before: number): number[] {
-    const ids = shown.map((e) => e.id);
-    const cards = shown.filter((e) => CARD_KINDS.has(e.kind)).map((e) => (JSON.parse(e.data) as { id?: string }).id ?? '');
-    const kinds = [...SETTLES_CARD, ...CHANGES_EVENT, 'user_message'];
+    const field = (kinds: Set<string>, key: string) => JSON.stringify(shown.filter((e) => kinds.has(e.kind)).map((e) => (JSON.parse(e.data) as Record<string, unknown>)[key] ?? null));
     const rows = this.db
       .prepare(`
-      SELECT id FROM events WHERE ticket_id = ? AND kind IN (SELECT value FROM json_each(?)) AND id >= ? AND id < ? AND CASE
-        WHEN kind = 'user_message' THEN coalesce(json_extract(data, '$.answer.questionId'), json_extract(data, '$.plan.planId')) IN (SELECT value FROM json_each(?))
-        WHEN kind IN (SELECT value FROM json_each(?)) THEN json_extract(data, '$.event') IN (SELECT value FROM json_each(?))
-        ELSE json_extract(data, '$.id') IN (SELECT value FROM json_each(?)) END
+      SELECT id FROM events WHERE ticket_id = ?1 AND kind IN (SELECT value FROM json_each(?2)) AND id >= ?3 AND id < ?4 AND CASE
+        WHEN kind = 'user_message' THEN coalesce(json_extract(data, '$.answer.questionId'), json_extract(data, '$.plan.planId')) IN (SELECT value FROM json_each(?5))
+        WHEN kind IN ('strike', 'note_edit', 'replaced') THEN json_extract(data, '$.event') IN (SELECT value FROM json_each(?6))
+        WHEN kind = 'unqueued' THEN json_extract(data, '$.id') IN (SELECT value FROM json_each(?6))
+        WHEN kind = 'side_answer' THEN json_extract(data, '$.ask') IN (SELECT value FROM json_each(?6))
+        WHEN kind = 'loop_continued' THEN json_extract(data, '$.minion') IN (SELECT value FROM json_each(?7))
+        ELSE json_extract(data, '$.id') IN (SELECT value FROM json_each(?5)) END
       ORDER BY id`)
-      .all(ticketId, JSON.stringify(kinds), from, before, JSON.stringify(cards), JSON.stringify(CHANGES_EVENT), JSON.stringify(ids), JSON.stringify(cards)) as { id: number }[];
+      .all(ticketId, JSON.stringify(SETTLING_KINDS), from, before, field(CARD_KINDS, 'id'), JSON.stringify(shown.map((e) => e.id)), field(new Set(['loop_paused']), 'minion')) as { id: number }[];
     return rows.map((r) => r.id);
   },
 

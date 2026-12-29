@@ -85,6 +85,7 @@
   "replayPlan": ["boot",2,"only on a worker: src/off-thread-reads.ts plans"],
   "historyPage": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "aroundPage": ["boot",3,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
+  "gapPage": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "planBefore": ["boot",1,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "mergedPage": ["boot",5,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],
   "eventsAfter": ["boot",2,"the chat pages: answered by a reader thread (READER_ROUTES, src/front.ts)"],

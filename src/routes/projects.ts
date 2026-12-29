@@ -53,7 +53,7 @@ import { inScope, searchDecisions } from '../decisions.ts';
 import { chainsOf, type Chain as ChainView, type WaitLink } from '../chains.ts';
 import { cloneProject, projectDir, projectSharedDir, removeProjectDir } from '../workspace.ts';
 import { relayFile } from '../taskmaster-files.ts';
-import { mergedAfter, mergedPage } from '../history.ts';
+import { gapPage, mergedAfter, mergedPage } from '../history.ts';
 import { iconHeaders, iconVersion, readIcon } from '../scheme-icon.ts';
 import { addArchitectureCheck, addMemoryCurator } from '../standard-audits.ts';
 import { shipUnfixed } from '../ship-unfixed.ts';
@@ -798,8 +798,9 @@ export const projectRoutes: Route[] = [
       // Someone who hasn't written yet has no Taskmaster of their own, so theirs is the Overlord: Mine filters it too.
       const parts = !own ? [] : [{ id: own.id, mine: !everyone && own.coordinator_of == null && list.length > 1 }, ...list.filter((t) => t.id !== own.id && (everyone || t.coordinator_of == null)).map((t) => ({ id: t.id, mine: !everyone }))];
       const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
+      if (num('after') && num('until')) return json(res, 200, gapPage(store, parts, num('after')!, num('until')!));
       if (url.searchParams.has('after')) return json(res, 200, mergedAfter(store, parts, num('after') ?? 0, num('limit')));
-      return json(res, 200, mergedPage(store, parts, { before: num('before'), limit: num('limit'), around: num('around') }));
+      return json(res, 200, mergedPage(store, parts, { before: num('before'), limit: num('limit'), around: num('around'), until: num('until') }));
     },
   },
   {

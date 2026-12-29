@@ -24,7 +24,7 @@ import { buildOwnerKey, EFFORTS, MODELS, PERSON_NOTE_MAX, TICKET_STATES, type Ti
 import { moveEffort } from '../effort-retros.ts';
 import { unsealedBy } from '../held-mail.ts';
 import { buildBranchLater } from '../workspace.ts';
-import { eventsAfter, historyPage } from '../history.ts';
+import { eventsAfter, gapPage, historyPage } from '../history.ts';
 import { factsText, liveFacts } from '../live-facts.ts';
 import { hostCheckAnswer } from '../host-check.ts';
 import { shipRisk, shipRiskText } from '../ship-risk.ts';
@@ -674,15 +674,16 @@ export const ticketRoutes: Route[] = [
       const { res, url, app, ticket } = ctx;
       const { id } = ticket;
       const { store } = app;
-      // ?after=: everything since (catch-up), or the first ?limit= of it. Else a page of whole turns before ?before= (history.ts).
+      // ?after=: everything since (catch-up), or the first ?limit= of it. With ?until=, the next part of a gap. Else a page of whole turns before ?before= (history.ts).
       const num = (k: string) => Number(url.searchParams.get(k)) || undefined;
       if (url.searchParams.has('after')) {
         const after = num('after');
+        if (after && num('until')) return json(res, 200, gapPage(store, [{ id }], after, num('until')!));
         if (after || num('limit')) return json(res, 200, eventsAfter(store, id, after, num('limit')));
         await store.allWritten();
         return jsonText(res, await readOff(store.db, 'allEvents', { id }));
       }
-      return json(res, 200, historyPage(store, id, { before: num('before'), limit: num('limit'), around: num('around') }));
+      return json(res, 200, historyPage(store, id, { before: num('before'), limit: num('limit'), around: num('around'), until: num('until') }));
     },
   },
   {

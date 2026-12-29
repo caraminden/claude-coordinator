@@ -918,7 +918,7 @@ export const eventsUrl = (/** @type {number | string} */ src, query = '') => (ty
 /** @param {number | string} ticketId @param {EventsPage} page @param {number} [around] */ export function loadEarlier(ticketId, page, around) {
   return inLine(page, async () => {
     const first = (around && page.gap?.before) || page.events[0].id;
-    Object.assign(page, withOlder(page, await api(eventsUrl(ticketId, `before=${first}${around ? `&around=${around}` : ''}`)), !!around));
+    Object.assign(page, withOlder(page, await api(eventsUrl(ticketId, `before=${first}${around ? `&around=${around}` : page.gap ? `&until=${page.gap.before}` : ''}`)), !!around));
     remember(ticketId, page);
     return page;
   });

@@ -339,14 +339,12 @@ export function showEarlier(button, around) {
   return showMore(button, 'earlier', (src, page) => loadEarlier(src, page, around), !around);
 }
 
-const NEWER_EVENTS = 200;
 /** Load what comes after the part an old link or Find loaded, up to the newest messages. @param {HTMLButtonElement} button */
 function showNewer(button) {
   return showMore(button, 'newer', (src, page) =>
     inLine(page, async () => {
       if (!page.gap) return page;
-      const got = await api(eventsUrl(src, `after=${page.gap.after}&limit=${NEWER_EVENTS}`));
-      return Object.assign(page, withNewer(page, got, got.length < NEWER_EVENTS));
+      return Object.assign(page, withNewer(page, await api(eventsUrl(src, `after=${page.gap.after}&until=${page.gap.before}`))));
     }),
   );
 }
@@ -451,13 +449,14 @@ function chatFindBox() {
   const input = h('input', { type: 'search', class: 'chat-find', placeholder: matchMedia('(max-width: 800px)').matches ? '🔍 Find' : 'Find in chat', 'aria-label': 'Find in chat', ...noAutofill('chat-find') });
   const count = h('span', { class: 'find-count muted' });
   // `hits`: every event the server found the words in, newest first; `dead`: those with nothing to see once loaded.
-  /** @type {{ marks: HTMLElement[], at: number, hits: number[], dead: Set<number>, goal: number | null }} */
-  const state = { marks: [], at: -1, hits: [], dead: new Set(), goal: null };
+  /** @type {{ marks: HTMLElement[], at: number, hits: number[], dead: Set<number>, goal: number | null, was: { eid: number, nth: number, fromEnd: number } | null }} */
+  const state = { was: null, marks: [], at: -1, hits: [], dead: new Set(), goal: null };
   const unloaded = () => state.hits.filter((id) => !state.dead.has(id) && openView().page && leftOut(openView().page, id));
-  const eidOf = (/** @type {HTMLElement | undefined} */ mark) => Number(/** @type {HTMLElement | null | undefined} */ (mark?.closest('[data-eid]'))?.dataset.eid);
+  // The event a match is in; a collapsed row's own words go by the first line inside it.
+  const eidOf = (/** @type {HTMLElement | undefined} */ mark) => Number(/** @type {HTMLElement | null | undefined} */ (mark?.closest('[data-eid]') ?? mark?.closest('#log > *')?.querySelector('[data-eid]'))?.dataset.eid);
   const sayCount = () => {
     const more = unloaded().length > 0;
-    count.textContent = state.marks.length ? `${state.at + 1}/${state.marks.length}${more ? '+' : ''}` : input.value.trim().length < 2 ? '' : more ? '…' : 'none';
+    count.textContent = state.marks.length ? `${state.at + 1}/${state.marks.length}${more ? '+' : ''}` : input.value.trim().length < 2 ? '' : more ? '0+' : 'none';
     count.title = more ? 'More matches in messages not loaded yet: ↑ and ↓ load them' : '';
   };
   /** @param {number} i */
@@ -466,6 +465,8 @@ function chatFindBox() {
     state.marks[state.at]?.classList.remove('current');
     state.at = (i + state.marks.length) % state.marks.length;
     const mark = state.marks[state.at];
+    const eid = eidOf(mark);
+    state.was = { eid, nth: state.marks.filter((m) => eidOf(m) === eid).indexOf(mark), fromEnd: state.marks.length - state.at };
     mark.classList.add('current');
     // Open any collapsed block it is in, then bring it to the middle of the screen.
     for (let d = mark.closest('details'); d; d = d.parentElement?.closest('details') ?? null) d.open = true;
@@ -478,8 +479,8 @@ function chatFindBox() {
     const log = document.getElementById('log');
     if (!log) return;
     timer = null;
-    // Older history loaded under you: the match you are on counts the same from the end.
-    const fromEnd = keep && state.at >= 0 ? state.marks.length - state.at : 0;
+    // More history loaded round you: the match you are on is the same one of its message's.
+    const was = keep && state.at >= 0 ? state.was : null;
     if (state.marks.length) clearHighlights(log);
     const q = input.value.trim();
     state.marks = q.length >= 2 ? [...log.querySelectorAll('.msg, .note')].filter((m) => !m.parentElement?.closest('.note')).flatMap((m) => highlight(m, q)) : [];
@@ -489,8 +490,11 @@ function chatFindBox() {
     if (landed >= 0) {
       show(landed);
       holdInPlace(state.marks[landed], state.marks[landed].getBoundingClientRect().top);
-    } else if (fromEnd && fromEnd <= state.marks.length) show(state.marks.length - fromEnd, false);
-    else show(state.marks.length - 1);
+    } else {
+      const same = was ? (was.eid ? state.marks.indexOf(state.marks.filter((m) => eidOf(m) === was.eid)[was.nth]) : state.marks.length - was.fromEnd) : -1;
+      if (same >= 0) show(same, false);
+      else show(state.marks.length - 1);
+    }
     if (!keep) {
       Object.assign(state, { hits: [], dead: new Set() });
       if (q.length >= 2 && (openView().page?.more || openView().page?.gap)) findUnloaded(q);
@@ -507,19 +511,23 @@ function chatFindBox() {
     sayCount();
     if (!state.marks.length) await loadHit(unloaded()[0]);
   };
-  /** Load the part around hit `id` and go to it; one with nothing to see there is passed over. @param {number | undefined} id */
+  /** Load the part around hit `id` and go to it; one with nothing to see there is passed over. @param {number | undefined} id @returns {Promise<void>} */
   const loadHit = async (id) => {
     if (!id || state.goal != null) return;
+    const q = input.value.trim();
     state.goal = id;
     count.textContent = '…';
     await showEarlier(null, id);
     state.goal = null;
+    if (!input.isConnected) return;
+    if (input.value.trim() !== q) return state.marks.length ? undefined : loadHit(unloaded()[0]); // they typed on meanwhile
     if (openView().page && !leftOut(openView().page, id) && !state.marks.some((m) => eidOf(m) === id)) state.dead.add(id);
     sayCount();
   };
   /** @param {number} d */
   const go = (d) => {
     const { marks, at } = state;
+    if (!marks.length) return loadHit(d < 0 ? unloaded()[0] : unloaded().at(-1));
     const to = at + d;
     const next = hitOnTheWay(unloaded(), eidOf(marks[at]), eidOf(marks[(to + marks.length) % marks.length]), d, to < 0 || to >= marks.length);
     if (next) loadHit(next);
@@ -533,8 +541,9 @@ function chatFindBox() {
     timer = setTimeout(run, 150);
   });
   input.addEventListener('refind', () => {
+    const typed = !!timer; // new words, not searched for yet
     clearTimeout(timer ?? undefined);
-    run(true);
+    run(!typed);
   });
   input.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') && timer) {

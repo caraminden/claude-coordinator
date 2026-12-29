@@ -433,7 +433,7 @@ details.turn-end .actions { text-align: left; padding: 0 0 0 0.2rem; font-size: 
 /* A turn's in-between remarks, collapsed into a row per stretch between messages */
 .unread-divider { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0; color: var(--accent); font-size: 0.8em; font-weight: 600; }
 .unread-divider::before, .unread-divider::after { content: ''; flex: 1; border-top: 1px solid var(--accent); }
-.chat-gap { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem 0.75rem; margin: 0.75rem 0; padding: 0.75rem 0; border-block: 1px dashed var(--line); color: var(--muted); font-size: 0.9em; }
+.chat-gap { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem 0.75rem; margin: 0.75rem 0; padding: 0.75rem 0; border-block: 1px dashed var(--control-line); color: var(--muted); font-size: 0.9em; }
 .load-earlier { display: flex; justify-content: center; padding: 0.5rem 0; }
 :is(.load-earlier, .chat-gap) > button { display: inline-flex; align-items: center; gap: 0.45em; }
 :is(.load-earlier, .chat-gap) > button[aria-busy='true'] { opacity: 1; color: var(--muted); }

@@ -1,27 +1,28 @@
 // What tells a machine's owner that their PC needs them (friends' PCs F2, specs/friends-pcs.md section 1, gaps 3 and 4;
 // Cara, 2026-11-29, picked "Machines fix themselves": "a friend's PC nobody watches recovers on its own and tells its owner
 // when it can't"). A friend never opens the Machines page, so its dot never reaches them: this does, by push to the
-// owner's own devices and a line in Home's "Broken now" strip, never through a scheme, its CI alerts or a Taskmaster.
-//   - Nine cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
-//     Windows screen on (F1), free disk under the pool's floor (F3), its worker stopped at its disk cap (#2924), a role's daily check failed or Minion turns' Set up did, a ship's new build
+// owner's own devices, never through a scheme, its CI alerts or a Taskmaster.
+//   - Its cases, each from facts the server already has: away while a role was on, at the sign-in screen with the
+//     Windows screen on (F1), free disk under the pool's floor (F3), its worker stopped at its disk cap (#2924), a role's daily check failed or a Set up its owner pressed did, a ship's new build
 //     images that stopped its Builds until its owner presses Set up (#2794), its agent connecting again and again, and a
 //     second copy on its token (F1).
 //   - One notice per spell: a case opens a spell, the spell sends once (after its grace, so a blip says nothing), and it
 //     clears when the case is fixed. A case back within NOTICE.reopenMs of its clear is the same spell and sends nothing.
 //   - Held from 22:00 to 08:00 in the owner's time zone (their browser's, saved when it subscribes to push): the push
-//     waits for 08:00, and a case fixed before then sends nothing. Home's line shows at once, with when it rings.
+//     waits for 08:00, and a case fixed before then sends nothing. What Needs you and Home show is src/machine-problems.ts's, at any hour.
 //   - The daily check: each switched-on role's own Test (src/role-setup.ts) runs once a day at an idle moment (nothing of
 //     Citadel's running there, its owner not busy and no manner of theirs holding it), and its card shows "Tested by the
 //     daily check" with when and how it went. A failed Minion turns Set up whose worker came up since is tested too: its
 //     pass is what gives the PC turns again (#3087).
 // Every number here is a starting value (the brief's "2 h and 5-in-30-min are starting values in one place"): tune them here.
 import { personTzKey } from './db-keys.ts';
-import type { BrokenRow } from './ci-health.ts';
 import type { Machine, Store } from './db.ts';
+import type { MachineProblems } from './machine-problems.ts';
 import { ROLE_NAMES, type Role, type RoleRow } from './machine-roles.ts';
 import { ZONE } from './pacific.ts';
 import type { PushMessage } from './push.ts';
 import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, type Run, type SetupRole, storedRun, turnsFailure, untested } from './role-setup.ts';
+import { SETUP_ROLES } from '../public/role-setup.js';
 import { boxKey, type BoxSetting, boxStatus } from './test-box.ts';
 import type { WorkerJoin } from './worker-join.ts';
 
@@ -42,7 +43,7 @@ export const NOTICE = {
    * failed check waits out its retry (checkRetryMs, and its run), so only one that fails twice says so. A worker at its
    * disk cap clears what it can first (public/worker-agent.mjs tidy, a look every 5 minutes).
    */
-  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, worker: 30 * MIN, check: 90 * MIN, images: 0, turns: 90 * MIN, restarts: 0, copies: 10 * MIN } as Record<NoticeKind, number>,
+  graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, worker: 30 * MIN, check: 90 * MIN, images: 0, turns: 90 * MIN, restarts: 0, copies: 10 * MIN } as Record<Exclude<NoticeKind, SetupKind>, number>,
   /** A case back this soon after its clear is the same spell. */
   reopenMs: 30 * MIN,
   /** Pushes wait from `from` to `to` o'clock in the owner's time zone. */
@@ -57,8 +58,11 @@ export const NOTICE = {
   checkRetryMs: HOUR,
 } as const;
 
-export type NoticeKind = 'away' | 'signin' | 'disk' | 'worker' | 'check' | 'images' | 'turns' | 'restarts' | 'copies';
-export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'worker', 'check', 'images', 'turns', 'restarts', 'copies'];
+export type NoticeKind = 'away' | 'signin' | 'disk' | 'worker' | 'check' | 'images' | 'turns' | 'restarts' | 'copies' | SetupKind;
+/** A Set up its owner pressed that failed, a kind for each part: one push each (Minion turns' is `turns`). */
+type SetupKind = `setup:${Exclude<SetupRole, 'turns'>}`;
+const SETUP_KINDS = SETUP_ROLES.filter((r) => r !== 'turns').map((r) => `setup:${r}` as SetupKind);
+export const NOTICE_KINDS: readonly NoticeKind[] = ['away', 'signin', 'disk', 'worker', 'check', 'images', 'turns', 'restarts', 'copies', ...SETUP_KINDS];
 /** One case open now, in the words the owner reads. */
 export interface Case {
   kind: NoticeKind;
@@ -94,6 +98,8 @@ export interface NoticeFacts {
   workerFull?: ReturnType<WorkerJoin['atCap']>;
   /** The roles whose last run is a daily check that failed. */
   failed: { role: Role; why: string | null }[];
+  /** The parts whose Set up its owner pressed and it failed: not a restart's cut, new build images or a want of ticks. */
+  setups?: { role: Exclude<SetupRole, 'turns'>; why: string | null; admin: boolean }[];
   /** Why Minion turns gets none: its last Set up or self-test failed, whoever pressed it (#3087); null when it didn't. */
   turnsFailed?: string | null;
   /** Its Builds role lacks a build image, so it gets no build jobs until its owner presses Set up: a ship changed them, or a Test found one missing. */
@@ -105,6 +111,32 @@ export interface NoticeFacts {
   now: number;
 }
 
+export const dot = (s: string) => `${s.trim().replace(/[.\s]+$/, '')}.`;
+const RAW = /\r|\n|FullyQualifiedErrorId|CategoryInfo|HRESULT|At line:|Traceback|Exception:/;
+
+/** Why a run failed in words a person reads, with the machine's own words apart when they aren't, and the command they hold if any. */
+export function plainWhy(why: string | null, step?: string | null): { why: string; details: string | null; command?: { tag: string; text: string; after: string } } {
+  const raw = (why ?? '').trim();
+  if (!raw) return { why: step ? `“${step}” failed.` : 'One of its steps failed.', details: null };
+  // The worker installer's own words for a task only an administrator can change (#3099).
+  const run = /^([\s\S]*?)\s*In PowerShell as administrator run:\s*([\s\S]+?)\s{2,}then press Set up again\.?\s*$/.exec(raw);
+  if (run)
+    return {
+      why: dot(
+        run[1]!
+          .split('\n')
+          .at(-1)!
+          .replace(/^.*?(The task )/, '$1'),
+      ),
+      details: raw,
+      command: { tag: 'powershell-admin', text: run[2]!, after: 'Then press Set up again.' },
+    };
+  if (!RAW.test(raw)) return raw.length > 220 ? { why: `${raw.slice(0, 200).replace(/\s\S*$/, '')}…`, details: raw } : { why: dot(raw), details: null };
+  if (/ScheduledTask/.test(raw) && /denied|0x80070005/i.test(raw)) return { why: 'Windows refused to save the task that keeps minions running there.', details: raw };
+  if (/denied|0x80070005/i.test(raw)) return { why: 'That computer refused it: access denied.', details: raw };
+  return { why: step ? `“${step}” stopped on an error.` : 'It stopped on an error.', details: raw };
+}
+
 const listOf = (names: string[]) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** A clock time in `tz`, "3:05 PM PST", with its day ("Nov 27, 3:05 PM PST") when it's 20 h or more before `now`. */
@@ -114,7 +146,7 @@ export function clockIn(tz: string, at: number, now = at): string {
 }
 
 /** What its owner does when nobody is signed in: a test box's likelier fix (tools/win-test-box/README.md, "If something goes wrong"), or sign in. */
-function signInFix(name: string, box: NoticeFacts['box']): string {
+export function signInFix(name: string, box: NoticeFacts['box']): string {
   if (!box) return 'Sign in on that PC.';
   if (box.cause === 'password') return `${box.host} says the box refuses its saved password, so someone likely changed citadel's password inside the box. On ${box.host}, in PowerShell as administrator, run the test box README's "The box's password changed" with $box = '${name}'.`;
   return `Its automatic sign-in likely broke, as after a Windows update. On ${box.host}, in PowerShell as administrator, run fix-autologon.ps1 -Name ${name}, as the test box README's "The box sits at the sign-in screen" shows.`;
@@ -144,14 +176,17 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
     out.push({
       kind: 'worker',
       title: `${f.name}: Minion turns is at its disk cap`,
-      body: `It uses ${used_gb} of ${cap_gb} GB, so no new turn starts there, and clearing what it can wasn't enough.${fills.length ? ` It holds ${fills.join(', ')}.` : ''} Press Raise on its row, or close minions you're done with that ran there.`,
+      body: `It uses ${used_gb} of ${cap_gb} GB, so no new turn starts there, and clearing what it can wasn't enough.${fills.length ? ` It holds ${fills.join(', ')}.` : ''} Press Raise in Needs you, or close minions you're done with that ran there.`,
     });
   }
   if (f.failed.length) {
     const why = f.failed.length === 1 && f.failed[0]!.why ? `: ${f.failed[0]!.why}` : '';
     out.push({ kind: 'check', title: `${f.name} failed its daily check`, body: `${listOf(f.failed.map((r) => ROLE_NAMES[r.role]))} didn't pass${why}. Its row shows each step; press Test there once it's fixed.` });
   }
-  if (f.turnsFailed) out.push({ kind: 'turns', title: `${f.name} gets no minion turns`, body: `Its last ${ROLE_NAMES.turns} Set up or self-test failed: ${f.turnsFailed.replace(/\.$/, '')}. Its row shows each step and has the button to try again.` });
+  if (f.turnsFailed) out.push({ kind: 'turns', title: `${f.name} gets no minion turns`, body: `Its last ${ROLE_NAMES.turns} Set up or self-test failed: ${f.turnsFailed.replace(/\.$/, '')}. Needs you has the button to try again.` });
+  for (const r of f.setups ?? []) {
+    out.push({ kind: `setup:${r.role}`, title: `${f.name}: ${ROLE_NAMES[r.role]} didn't set up`, body: r.admin ? 'It needs one command run as administrator on that PC. Needs you has it.' : `${plainWhy(r.why).why} Needs you has the button to try again.` });
+  }
   if (f.images) out.push({ kind: 'images', title: `${f.name}: build images ${f.images}, press Set up`, body: `It doesn't have Citadel's ${f.images === 'changed' ? 'new ' : ''}build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} in its row.` });
   if (f.reconnects >= NOTICE.reconnects) {
     out.push({ kind: 'restarts', title: `${f.name}'s agent keeps restarting`, body: `It connected again ${f.reconnects} times in the last ${NOTICE.reconnectWindowMs / MIN} minutes. Check that PC's network, or restart it.` });
@@ -186,7 +221,7 @@ export function step(was: Spells, cases: Case[], now: number, quiet: boolean): {
       continue;
     }
     const open: Spell = s ? { since: s.since, sent: s.sent, title: c.title, body: c.body } : { since: now, sent: null, title: c.title, body: c.body };
-    if (open.sent === null && now - open.since >= NOTICE.graceMs[kind] && !quiet) {
+    if (open.sent === null && now - open.since >= ((NOTICE.graceMs as Partial<Record<NoticeKind, number>>)[kind] ?? 0) && !quiet) {
       open.sent = now;
       send.push(c);
     }
@@ -194,9 +229,6 @@ export function step(was: Spells, cases: Case[], now: number, quiet: boolean): {
   }
   return { spells, send };
 }
-
-/** Whether an open spell shows on Home: sent, or past its grace and waiting out the night. */
-export const shown = (kind: NoticeKind, s: Spell, now: number) => s.cleared === undefined && (s.sent !== null || now - s.since >= NOTICE.graceMs[kind]);
 
 function safeTz(tz: string): string {
   try {
@@ -285,6 +317,8 @@ export interface NoticeDeps {
 }
 
 export class MachineNotices {
+  /** Everything wrong with each person's computers, for Needs you, Home and the Machines page (src/machine-problems.ts). */
+  problems: MachineProblems | null = null;
   private d: NoticeDeps;
   /** When each machine's role last had a daily check refused at its start (`<machine>:<role>`), so it waits NOTICE.checkRetryMs. */
   private refused = new Map<string, number>();
@@ -335,6 +369,10 @@ export class MachineNotices {
         const run = storedRun(this.d.store, m.id, role);
         return checkFailed(run) ? [{ role, why: run!.why }] : [];
       });
+    const setups = checked.filter(isSetupRole).flatMap((role) => {
+      const run = storedRun(this.d.store, m.id, role);
+      return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, why: run.why, admin: !!run.admin }] : [];
+    });
     const boxHeld = this.boxHold(m, now);
     const heldAt = this.boxHeldAt.get(m.id) ?? null;
     const seen = this.d.lastSeen?.(m) ?? m.last_seen_at ?? null;
@@ -352,6 +390,7 @@ export class MachineNotices {
       diskLow: this.d.diskLow(m.id),
       workerFull: this.d.workerFull?.(m.id),
       failed,
+      setups,
       turnsFailed: on.includes('turns') ? turnsFailure(storedRun(this.d.store, m.id, 'turns')) : null,
       images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
@@ -399,13 +438,17 @@ export class MachineNotices {
       // Nor one that lacks its build images: a Test can't pull them.
       if (!run || run.done === null || needsImages(run) || !(run.ok || run.by === CHECK_BY || run.interrupted || untested(run) || (r.role === 'turns' && this.d.workerHere?.(m.id)))) continue;
       // A CI check that passed with a scheme refused keeps that scheme's jobs off (setupFailed), so it is asked again as soon.
-      const every = run.ok && !run.steps?.some((s) => s.state === 'fail') ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
-      if (now - run.done < every || now - (this.refused.get(`${m.id}:${r.role}`) ?? 0) < NOTICE.checkRetryMs) continue;
+      // One tick after a test that failed for want of any is what it waited for, so it goes at once, and once.
+      const key = `${m.id}:${r.role}`;
+      const ticked = untested(run);
+      const every = ticked ? 0 : run.ok && !run.steps?.some((s) => s.state === 'fail') ? NOTICE.checkEveryMs : NOTICE.checkRetryMs;
+      if (now - run.done < every || now - (this.refused.get(key) ?? 0) < NOTICE.checkRetryMs) continue;
       try {
         this.d.test(m, r.role, { id: owner.id, name: CHECK_BY, admin: false });
-        this.refused.delete(`${m.id}:${r.role}`);
+        if (ticked) this.refused.set(key, now);
+        else this.refused.delete(key);
       } catch (err) {
-        this.refused.set(`${m.id}:${r.role}`, now);
+        if (!ticked) this.refused.set(key, now);
         console.log(`Machines: ${m.name}: its daily ${ROLE_NAMES[r.role]} check didn't start: ${(err as Error).message}`);
       }
       return; // one run at a time on a machine (RoleSetups)
@@ -417,26 +460,5 @@ export class MachineNotices {
     const hidden = this.d.store.hiddenProjects(ownerId);
     const scheme = [...this.d.store.memberSchemes(ownerId)].find((id) => !hidden.has(id));
     return scheme === undefined ? '#/' : `#/p/${scheme}/machines/${m.name}`;
-  }
-
-  /** The person's open notices as Home's "Broken now" rows: each names its PC, says what to do and opens its card. */
-  lines(person: { name: string; uid?: number }, now = this.d.now()): BrokenRow[] {
-    if (person.uid === undefined) return [];
-    const tz = personTz(this.d.store, person.name);
-    return this.d.store
-      .listMachines()
-      .filter((m) => m.owner_id === person.uid)
-      .flatMap((m) => {
-        const spells = this.d.store.getSetting<Spells>(spellsKey(m.id)) ?? {};
-        const href = this.cardHref(m, person.uid!);
-        const scheme = Number(href.match(/^#\/p\/(\d+)\//)?.[1] ?? 0);
-        return NOTICE_KINDS.flatMap((kind) => {
-          const s = spells[kind];
-          if (!s || !shown(kind, s, now)) return [];
-          const row: BrokenRow = { scheme: this.d.store.getProject(scheme)?.name ?? '', schemeId: scheme, key: `machine:${m.id}:${kind}`, what: s.title, next: s.body, since: s.since, ringing: s.sent !== null, who: { kind: 'person', label: 'Open its card', href }, machine: m.name };
-          if (s.sent === null) row.ringsAt = quietEnds(tz, now);
-          return [row];
-        });
-      });
   }
 }

@@ -3,8 +3,10 @@
 // the command the owner runs as administrator is made here, from these words only, so a machine's token can't put a
 // command of its own in front of its owner. No DOM: src/role-setup.ts imports it too.
 
+import { WORKER_LIMITS } from './machine-setup.js';
+
 /** @import { SetupAdmin, SetupRun } from './types.js' */
-/** @typedef {{ lead: string, why: string, fix: string | null }} Trouble a scheme GitHub refused, and who can fix it when GitHub's line doesn't say */
+/** @typedef {{ lead: string, why: string, fix: string | null, scheme: number, who: string | null, raw: string }} Trouble a scheme GitHub refused, and who can fix it when GitHub's line doesn't say */
 
 /** The roles whose Set up and Test this release runs. */
 export const SETUP_ROLES = ['tools', 'screen', 'turns', 'gpu', 'ci', 'builds'];
@@ -124,7 +126,7 @@ export function schemeTroubles(r) {
   if (r.role !== 'ci' || !run?.ok) return [];
   return run.steps
     .filter((s) => s.state === 'fail' && s.scheme !== undefined && r.projects.includes(s.scheme))
-    .map(({ text }) => {
+    .map(({ text, scheme }) => {
       const at = text.indexOf(': ');
       const why = text
         .slice(at + 2)
@@ -132,6 +134,30 @@ export function schemeTroubles(r) {
         .replace(/, and registering a runner needs admin on the repo|: registering one needs admin on the repo/, '');
       // A limited link's own fix is in GitHub's line. A repo in a personal account has no admins but its owner: only an organization's repo can name more.
       const who = /^(.+?)'s GitHub login isn't/.exec(why)?.[1];
-      return { lead: `CI for ${text.slice(0, at)} can’t run here:`, why: `${why.replace(/\.$/, '')}.`, fix: who ? `${who} needs to own that repo, or be an admin of it in a GitHub organization.` : null };
+      return { lead: `CI for ${text.slice(0, at)} can’t run here:`, why: `${why.replace(/\.$/, '')}.`, fix: who ? `${who} needs to own that repo, or be an admin of it in a GitHub organization.` : null, scheme: /** @type {number} */ (scheme), who: who ?? null, raw: text };
     });
+}
+
+/** Bounds of each limit on the page; workers may be 0 (none at once). */
+/** @type {Record<string, number[]>} */
+export const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]], keep_threads: [0, WORKER_LIMITS.threads[1]] };
+
+/** @typedef {{ threads?: number | null, memory_gb?: number | null } | null | undefined} PcRoom */
+/**
+ * The most a limit may be there: the PC's threads or memory, or what its drive has room for; never under what is set.
+ * @param {{ worker?: { pc?: PcRoom } | null, report?: PcRoom }} m @param {string} role @param {string} key @param {number | null} now @param {{ free?: number | null, used?: number | null }} disk
+ */
+export function capMax(m, role, key, now, { free = null, used = null } = {}) {
+  const pc = role === 'turns' ? (m.worker?.pc ?? m.report) : (m.report ?? m.worker?.pc);
+  const has = key === 'disk_gb' ? (free == null ? null : free + (used ?? 0)) : key === 'memory_gb' ? pc?.memory_gb : key === 'workers' ? null : pc?.threads;
+  const [min, most] = LIMITS[key];
+  return Math.min(most, Math.max(min, now ?? 0, has == null ? most : Math.floor(has)));
+}
+
+/** Up to the next 10 GB. @param {number} n */
+export const tens = (n) => Math.ceil(n / 10) * 10;
+/** What a full disk's button raises it to: half as much again, as far as the drive has room; null when it has none. @param {number} cap @param {number | null} used @param {number} max */
+export function raiseTo(cap, used, max) {
+  const to = Math.min(tens(Math.max(cap, used ?? 0) * 1.5), max);
+  return to > Math.max(cap, used ?? 0) ? to : null;
 }

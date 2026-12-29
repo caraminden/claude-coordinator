@@ -4,12 +4,12 @@
 // in (the server's doing, "Every scheme you're in"); off drains. Only its owner or an admin changes anything, and caps
 // on a person's own machine only its owner. Every click shows at once, with its request behind (ui/optimistic.js).
 import { account, api, h, icon, view } from './base.js';
-import { WORKER_CAPS, WORKER_LIMITS, workerSize } from './machine-setup.js';
+import { WORKER_CAPS, workerSize } from './machine-setup.js';
 import { removing } from './machine-remove.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
 import { schemeHue, toneChip } from './look.js';
 import { rowNow } from './machine-rows.js';
-import { adminCommand, lastRun, schemeTroubles } from './role-setup.js';
+import { adminCommand, capMax, lastRun, LIMITS, schemeTroubles, tens } from './role-setup.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
 
@@ -37,9 +37,6 @@ const CAPS = {
   // The most CPU threads a build there may take (H2 sizes each build job to fit under it).
   builds: [['threads', 'CPU threads for a build', '', 'All']],
 };
-/** Bounds of each limit on the page; workers may be 0 (none at once). */
-/** @type {Record<string, number[]>} */
-const LIMITS = { ...WORKER_LIMITS, workers: [0, WORKER_LIMITS.workers[1]], keep_threads: [0, WORKER_LIMITS.threads[1]] };
 
 /** Its owner, or an admin (access.ts managesMachine). @param {MachineRow} m */
 export const managesRoles = (m) => !!account?.admin || (m.owner_id !== null && m.owner_id === account?.id);
@@ -349,25 +346,6 @@ function capLabel(m, role, key) {
 
 /** GB free on its drive: the runner pool's measure, else its agent's. @param {MachineRow} m @param {number | null | undefined} [pool] */
 export const freeOf = (m, pool) => pool ?? m.report?.disk_free_gb ?? null;
-
-/**
- * The most a limit may be there: the PC's threads or memory, or what its drive has room for; never under what is set.
- * @param {MachineRow} m @param {string} role @param {string} key @param {number | null} now @param {{ free?: number | null, used?: number | null }} disk
- */
-export function capMax(m, role, key, now, { free = null, used = null } = {}) {
-  const pc = role === 'turns' ? (m.worker?.pc ?? m.report) : (m.report ?? m.worker?.pc);
-  const has = key === 'disk_gb' ? (free == null ? null : free + (used ?? 0)) : key === 'memory_gb' ? pc?.memory_gb : key === 'workers' ? null : pc?.threads;
-  const [min, most] = LIMITS[key];
-  return Math.min(most, Math.max(min, now ?? 0, has == null ? most : Math.floor(has)));
-}
-
-/** Up to the next 10 GB. @param {number} n */
-const tens = (n) => Math.ceil(n / 10) * 10;
-/** What a full disk's button raises it to: half as much again, as far as the drive has room; null when it has none. @param {number} cap @param {number | null} used @param {number} max */
-export function raiseTo(cap, used, max) {
-  const to = Math.min(tens(Math.max(cap, used ?? 0) * 1.5), max);
-  return to > Math.max(cap, used ?? 0) ? to : null;
-}
 
 /** The numbers a limit's box offers. @param {string} key @param {number | null} now @param {number | null} used @param {number} max @param {number | undefined} pc */
 function presets(key, now, used, max, pc) {

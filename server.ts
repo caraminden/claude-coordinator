@@ -122,6 +122,7 @@ import { HeavyBook, PERIGEE, perigeeBuildThreads, PERIGEE_SWITCH, PerigeeMeter, 
 import { HEAVY, HeavyPlacer } from './src/heavy-place.ts';
 import { type DiskSaid, diskBudget, diskUse, lowDisk, needsOf, RunnerPool } from './src/runner-pool.ts';
 import { MachineNotices } from './src/machine-notices.ts';
+import { MachineProblems, type Problem } from './src/machine-problems.ts';
 import { POOL as RUNNER_POOL } from './src/runner-pool.ts';
 import { poolSight } from './src/pool-sight.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
@@ -529,13 +530,15 @@ function broadcast(msg: object) {
   const scope = messageScope(store, msg);
   // The machines list goes to everyone, each person's cut to the machines they manage (#306).
   const machineList = (msg as { type?: string }).type === 'machines' ? withMeter((msg as { machines: ReturnType<MachineRelay['list']> }).machines, meterReady?.views()) : null;
+  const problems = new Map<number, Problem[]>();
+  const problemsFor = (uid: number) => problems.get(uid) ?? (problems.set(uid, machines.notices?.problems?.of(uid, (msg as { machines: ReturnType<MachineRelay['list']> }).machines) ?? []), problems.get(uid)!);
   for (const [res, who] of clients) {
     // Drop clients that stopped reading rather than buffering for them forever.
     if (res.writableLength > MAX_CLIENT_BACKLOG) {
       clients.delete(res);
       res.destroy();
     } else if (mayReceive(store, who, scope) && (!('payer' in msg) || runner.payerOf(who.uid) === (msg as { payer: number | null }).payer) && (!('to' in msg) || who.uid === (msg as { to: number }).to)) {
-      res.write(machineList ? `data: ${JSON.stringify({ ...msg, machines: machinesFor(who, machineList) })}\n\n` : data);
+      res.write(machineList ? `data: ${JSON.stringify({ ...msg, machines: machinesFor(who, machineList), problems: who.uid === undefined ? [] : problemsFor(who.uid) })}\n\n` : data);
     }
   }
 }
@@ -2902,7 +2905,20 @@ machines.notices = new MachineNotices({
   push: (name, msg) => pusher.tell(name, msg),
   now: Date.now,
 });
-if (!BOOT_CHECK && !PREVIEW) every('machine notices', 60_000, () => machines.notices?.sweep(), 120_000);
+machines.notices.problems = new MachineProblems({
+  store,
+  views: () => machines.list(),
+  facts: (id, now, was) => ((m) => (m ? machines.notices!.facts(m, now, was) : null))(store.getMachine(id)),
+  ci: () => new Map(runnerPool.view().machines.map((m) => [m.id, m])),
+  rust: (id) => ((p) => !!p && buildsRust(p))(store.getProject(id)),
+  now: Date.now,
+});
+const noticesSweep = async () => {
+  await machines.notices?.sweep();
+  // A problem past its grace, or a start read since: no change to a machine tells the pages of those.
+  if (machines.notices?.problems?.moved(new Set([...clients.values()].flatMap((who) => who.uid ?? [])))) machinesChanged();
+};
+if (!BOOT_CHECK && !PREVIEW) every('machine notices', 60_000, noticesSweep, 120_000);
 // The runner pool's backup for when GitHub's run lists lie (#2638): idle while they're right. A queue down is one note in
 // each waiting ship's chat (no turn) and a wake for each of their schemes' Taskmasters at its start and its end.
 const poolBackup =

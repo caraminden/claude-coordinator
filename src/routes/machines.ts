@@ -1059,6 +1059,13 @@ export const machineRoutes: Route[] = [
       json(res, 200, withMeter(machinesFor(session, app.machines.list()), app.meter?.views()));
     },
   },
+  // What is wrong with this person's own computers, in whichever scheme they are (src/machine-problems.ts).
+  {
+    method: 'GET',
+    path: '/api/machine-problems',
+    ...people,
+    handler: ({ res, app, session }) => json(res, 200, app.machines.notices?.problems?.of(session.uid) ?? []),
+  },
   // Others' computers lent to the schemes this person is in: a narrow view, since a member's /api/machines holds only their own.
   {
     method: 'GET',

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { MachineRow } from '../public/types.d.ts';
 import { health } from '../public/machine-health.js';
-import { capMax, raiseTo } from '../public/machine-role-cards.js';
+import { capMax, raiseTo } from '../public/role-setup.js';
 import { signInCommand, testWord } from '../public/machine-worker-row.js';
 import { imagesChanged, imagesMissing } from '../src/role-setup.ts';
 
@@ -102,7 +102,7 @@ test('a scheme GitHub refuses shows on a working computer’s row by name, with 
   const ci = (setup: object, projects = [1, 8], more: object = {}) => pc({ worker: null, runner_agents: [{ os: 'windows' }], ...more, roles: [role('ci', { projects, setup })] });
   const h = health(ci(run({})));
   assert.deepEqual([h.word, h.tone, h.say, h.need, h.up, h.act?.role], ['Ready', 'ok', "Waiting for your schemes' work", undefined, true, 'ci'], 'the computer works; the trouble is the scheme’s');
-  assert.deepEqual(h.refused, [{ lead: 'CI for Spam can’t run here:', why: "Josh's GitHub login isn't an admin of caraminden/spam (or the repo is gone or renamed).", fix: 'Josh needs to own that repo, or be an admin of it in a GitHub organization.' }]);
+  assert.deepEqual(h.refused, [{ lead: 'CI for Spam can’t run here:', why: "Josh's GitHub login isn't an admin of caraminden/spam (or the repo is gone or renamed).", fix: 'Josh needs to own that repo, or be an admin of it in a GitHub organization.', scheme: 8, who: 'Josh', raw: step(8, 'Spam').text }]);
   const two = health(ci(run({ steps: [step(8, 'Spam'), step(1, 'Delve')] })));
   assert.deepEqual([two.refused?.length, two.act?.label], [2, 'See all 2']);
   assert.equal(health(ci(run({}), [1])).refused, undefined, 'no longer lent to it');
@@ -110,7 +110,7 @@ test('a scheme GitHub refuses shows on a working computer’s row by name, with 
   // A limited link's fix is the repo owner's install, already in GitHub's line.
   const limited = "Spam: Josh's GitHub login can't manage runners on caraminden/spam: registering one needs admin on the repo. Their GitHub link is the limited kind, which reaches caraminden/spam only once its owner has installed Citadel's GitHub App on it. (GitHub said \"Not Found\" (404))";
   assert.deepEqual(health(ci(run({ steps: [{ text: limited, state: 'fail', scheme: 8 }] }))).refused, [
-    { lead: 'CI for Spam can’t run here:', why: "Josh's GitHub login can't manage runners on caraminden/spam. Their GitHub link is the limited kind, which reaches caraminden/spam only once its owner has installed Citadel's GitHub App on it.", fix: null },
+    { lead: 'CI for Spam can’t run here:', why: "Josh's GitHub login can't manage runners on caraminden/spam. Their GitHub link is the limited kind, which reaches caraminden/spam only once its owner has installed Citadel's GitHub App on it.", fix: null, scheme: 8, who: null, raw: limited },
   ]);
   assert.equal(word(ci(run({ ok: false }))), 'Set-up failed', 'the computer’s own failure speaks first');
 });

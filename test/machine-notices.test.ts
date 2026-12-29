@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { MachineRelay } from '../src/machines.ts';
-import { type Case, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, quietEnds, savePersonTz, personTz, step } from '../src/machine-notices.ts';
+import { type Case, casesOf, MachineNotices, NOTICE, type NoticeDeps, type NoticeFacts, quietAt, savePersonTz, personTz, type Spells, spellsKey, step } from '../src/machine-notices.ts';
 import type { Ticks } from '../src/machine-roles.ts';
 import type { PushMessage } from '../src/push.ts';
 import { buildImages, CHECK_BY, RoleSetups, type RoleSetupDeps, type Run } from '../src/role-setup.ts';
@@ -37,6 +37,13 @@ const facts = (o: Partial<NoticeFacts> = {}): NoticeFacts => ({
   now: AFTERNOON,
   ...o,
 });
+/** The owner's spells open past their grace: what they were told, or hear of in the morning. */
+const open = (store: Store, uid: number, now: number) =>
+  store
+    .listMachines()
+    .flatMap((m) =>
+      Object.entries(m.owner_id === uid ? (store.getSetting<Spells>(spellsKey(m.id)) ?? {}) : {}).flatMap(([kind, s]) => (s.cleared === undefined && (s.sent !== null || now - s.since >= ((NOTICE.graceMs as Record<string, number>)[kind] ?? 0)) ? [{ machine: m.name, what: s.title, ringing: s.sent !== null }] : [])),
+    );
 const kinds = (cs: Case[]) => cs.map((c) => c.kind);
 const away: Case = { kind: 'away', title: 'amy-pc is away', body: 'b' };
 
@@ -108,13 +115,6 @@ test('the night hold: 22:00 to 08:00 in the owner’s time zone', () => {
   assert.equal(quietAt('Europe/London', Date.parse('2026-12-01T08:00:00Z')), false);
   assert.equal(quietAt('Europe/London', AFTERNOON), true);
   assert.equal(quietAt('Not/AZone', NIGHT), true, 'an unknown zone falls back to Pacific');
-  assert.equal(quietEnds(LA, NIGHT), Date.parse('2026-12-01T16:00:00Z'));
-  assert.equal(quietEnds(LA, AFTERNOON), AFTERNOON);
-  assert.equal(quietEnds(LA, Date.parse('2026-12-01T15:59:30Z')), Date.parse('2026-12-01T16:00:00Z'));
-  assert.equal(quietEnds('Europe/London', NIGHT), Date.parse('2026-12-01T08:00:00Z'));
-  // The night clocks fall back (Nov 1, 2026 in Los Angeles): 08:00 is 16:00 UTC, not 15:00.
-  assert.equal(quietEnds(LA, Date.parse('2026-11-01T06:00:00Z')), Date.parse('2026-11-01T16:00:00Z'));
-  assert.equal(quietEnds(LA, Date.parse('2026-03-08T07:00:00Z')), Date.parse('2026-03-08T15:00:00Z'), 'and when they spring forward');
 });
 
 test('away names the day once it is 20 hours or more ago', () => {
@@ -247,7 +247,7 @@ test('a full PC that sleeps and comes back still full tells its owner once; one 
 
 const run = (o: Partial<Run>): Run => ({ id: 'r', role: 'gpu', kind: 'test', at: 0, by: 'Amy', done: 0, ok: true, why: null, admin: null, worker_install: false, steps: [], report: null, shot: null, ...o });
 
-test("a sweep pushes to the machine's owner once, shows a Home line that opens its card, and clears it when it's back", async () => {
+test("a sweep pushes to the machine's owner once, and clears it when it's back", async () => {
   const w = world();
   w.store.setMachineRole(w.m.id, 'gpu', { on: true });
   await w.notices.sweep();
@@ -255,22 +255,22 @@ test("a sweep pushes to the machine's owner once, shows a Home line that opens i
   assert.equal(w.pushes[0]!.name, 'Amy');
   assert.equal(w.pushes[0]!.msg.title, 'amy-pc is away');
   assert.equal(w.pushes[0]!.msg.url, `/c/#/p/${w.scheme.id}/machines/amy-pc`);
-  const lines = w.notices.lines({ name: 'Amy', uid: w.amy.id });
+  const lines = open(w.store, w.amy.id, w.s.now);
   assert.deepEqual(
-    lines.map((l) => [l.machine, l.what, l.who.kind, l.who.href, l.ringing]),
-    [['amy-pc', 'amy-pc is away', 'person', `#/p/${w.scheme.id}/machines/amy-pc`, true]],
+    lines.map((l) => [l.machine, l.what, l.ringing]),
+    [['amy-pc', 'amy-pc is away', true]],
   );
-  assert.deepEqual(w.notices.lines({ name: 'Bob', uid: w.amy.id + 1 }), [], 'another person sees none of it');
+  assert.deepEqual(open(w.store, w.amy.id + 1, w.s.now), [], 'another person sees none of it');
   w.s.now += 5 * MIN;
   await w.notices.sweep();
   assert.equal(w.pushes.length, 1, 'once per spell');
   w.s.here = true;
   w.store.updateMachine(w.m.id, { last_seen_at: w.s.now });
   await w.notices.sweep();
-  assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
+  assert.deepEqual(open(w.store, w.amy.id, w.s.now), []);
 });
 
-test('a server restart keeps an away spell it already sent: no Home gap, no second push', async () => {
+test('a server restart keeps an away spell it already sent: no gap, no second push', async () => {
   const w = world();
   w.store.setMachineRole(w.m.id, 'gpu', { on: true });
   await w.notices.sweep();
@@ -279,21 +279,20 @@ test('a server restart keeps an away spell it already sent: no Home gap, no seco
   for (let i = 0; i < 4; i++) {
     w.s.now += HOUR;
     await restarted.sweep();
-    assert.equal(restarted.lines({ name: 'Amy', uid: w.amy.id }).length, 1, `still shown ${i + 1} h after the restart`);
+    assert.equal(open(w.store, w.amy.id, w.s.now).length, 1, `still shown ${i + 1} h after the restart`);
   }
   assert.equal(w.pushes.length, 1, 'once per spell, across a restart');
 });
 
-test('at night the Home line shows at once with when it rings, and the push waits', async () => {
+test('at night a push waits for the morning', async () => {
   const w = world();
   w.store.setMachineRole(w.m.id, 'gpu', { on: true });
   w.s.now = NIGHT;
   w.store.updateMachine(w.m.id, { last_seen_at: NIGHT - 3 * HOUR });
   await w.notices.sweep();
   assert.equal(w.pushes.length, 0);
-  const [line] = w.notices.lines({ name: 'Amy', uid: w.amy.id });
+  const [line] = open(w.store, w.amy.id, w.s.now);
   assert.equal(line?.ringing, false);
-  assert.equal(line?.ringsAt, Date.parse('2026-12-01T16:00:00Z'));
   w.s.now = MORNING;
   await w.notices.sweep();
   assert.equal(w.pushes.length, 1);
@@ -329,7 +328,7 @@ test('the daily check: a switched-on role set up well is tested once a day at an
   // A pass clears it, and the next check is a day later.
   w.store.setMachineRole(w.m.id, 'gpu', { setup: { run: run({ by: CHECK_BY, done: w.s.now, ok: true }) } });
   await w.notices.sweep();
-  assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
+  assert.deepEqual(open(w.store, w.amy.id, w.s.now), []);
   w.s.now += NOTICE.checkRetryMs;
   await w.notices.sweep();
   assert.equal(w.tests.length, 2, 'a passed check waits a day');
@@ -356,7 +355,7 @@ test("Minion turns' failed Set up is tested again by itself once its worker is h
   w.store.setMachineRole(w.m.id, 'turns', { on: true, setup: { run: failed } });
   await notices.sweep();
   assert.deepEqual(w.tests, [], 'no worker: its Set up is the owner’s to press');
-  const line = () => notices.lines({ name: 'Amy', uid: w.amy.id }).map((r) => r.what);
+  const line = () => open(w.store, w.amy.id, w.s.now).map((r) => r.what);
   assert.deepEqual(line(), [], 'not before its grace');
   worker = true;
   await notices.sweep();
@@ -367,7 +366,7 @@ test("Minion turns' failed Set up is tested again by itself once its worker is h
   await notices.sweep();
   assert.deepEqual(
     w.pushes.map((p) => [p.msg.title, p.msg.body]),
-    [['amy-pc gets no minion turns', 'Its last Minion turns Set up or self-test failed: Access is denied. Its row shows each step and has the button to try again.']],
+    [['amy-pc gets no minion turns', 'Its last Minion turns Set up or self-test failed: Access is denied. Needs you has the button to try again.']],
   );
   assert.deepEqual(line(), ['amy-pc gets no minion turns']);
   w.store.setMachineRole(w.m.id, 'turns', { setup: { run: run({ role: 'turns', by: CHECK_BY, done: w.s.now, ok: true }) } });
@@ -395,6 +394,10 @@ test('Tools with nothing ticked gets no daily check, and unticking everything cl
   tools({ server: 'godot', workspaces: [] }, { ...pressed, why: 'A server failed to list its tools: its line says why.' });
   await w.notices.sweep();
   assert.deepEqual(w.tests, []);
+  assert.deepEqual(
+    w.pushes.splice(0).map((p) => p.msg.title),
+    ["amy-pc: Tools and folders didn't set up"],
+  );
   // Its server fails the check for long enough to tell the owner, who then unticks it.
   const failed = { by: CHECK_BY, ok: false, why: 'A server failed to list its tools: its line says why.' };
   tools({ server: 'godot', workspaces: [] }, failed);
@@ -404,7 +407,7 @@ test('Tools with nothing ticked gets no daily check, and unticking everything cl
   assert.equal(w.pushes.length, 1);
   tools({ server: null, workspaces: [] }, failed);
   await w.notices.sweep();
-  assert.deepEqual(w.notices.lines({ name: 'Amy', uid: w.amy.id }), []);
+  assert.deepEqual(open(w.store, w.amy.id, w.s.now), []);
 });
 
 test('a CI check that passed with a scheme refused is asked again within the hour, since that scheme’s jobs stay off until it is; a clean one waits its day', async () => {
@@ -532,7 +535,7 @@ test("a PC refusing desktop CI starts for nobody signed in tells its owner once 
   assert.match(msg.body, /^Nobody is signed in on amy-pc-box, so desktop CI jobs can't run there/);
   assert.match(msg.body, /automatic sign-in likely broke.*On amy-pc, .*fix-autologon\.ps1 -Name amy-pc-box.*"The box sits at the sign-in screen"/, 'no word of a bad password from its PC: the autologon fix');
   assert.equal(w.pushes[0]!.name, 'Amy');
-  assert.equal(notices.lines({ name: 'Amy', uid: w.amy.id }).filter((l) => l.machine === 'amy-pc-box').length, 1, 'one Home line');
+  assert.equal(open(w.store, w.amy.id, w.s.now).filter((l) => l.machine === 'amy-pc-box').length, 1, 'one Home line');
   for (let k = 0; k < 3; k++) {
     w.s.now += 10 * MIN;
     await notices.sweep();
@@ -542,7 +545,7 @@ test("a PC refusing desktop CI starts for nobody signed in tells its owner once 
   w.s.now += MIN;
   await notices.sweep();
   assert.deepEqual(
-    notices.lines({ name: 'Amy', uid: w.amy.id }).filter((l) => l.machine === 'amy-pc-box'),
+    open(w.store, w.amy.id, w.s.now).filter((l) => l.machine === 'amy-pc-box'),
     [],
     'a session back: settled',
   );
@@ -580,7 +583,7 @@ function buildsWorld(last: Partial<Run>) {
   const keep = (o: Partial<Run>) => w.store.setMachineRole(w.m.id, 'builds', { on: true, projects: [w.scheme.id], setup: { run: run({ role: 'builds', done: AFTERNOON - 48 * HOUR, ...o }) } });
   keep(last);
   const boot = (buildImages?: string) => new RoleSetups({ store: w.store, now: () => w.s.now, changed: () => {}, ...(buildImages === undefined ? {} : { buildImages }) } as Partial<RoleSetupDeps> as RoleSetupDeps);
-  const home = () => w.notices.lines({ name: 'Amy', uid: w.amy.id }).map((l) => l.what);
+  const home = () => open(w.store, w.amy.id, w.s.now).map((l) => l.what);
   return { ...w, kept, keep, boot, home };
 }
 const OLD = { ...buildImages().images, rust: `ghcr.io/caraminden/citadel-build-rust@sha256:${'0'.repeat(64)}` };
@@ -649,4 +652,43 @@ test('new images stop a run cut off by the restart or a failed daily check too, 
   assert.equal(after({ ok: false, why: 'WSL is missing' }).why, 'WSL is missing');
   assert.equal(after({ done: null, ok: null, images: buildImages().images }).interrupted, true, 'the same images: only cut off');
   assert.equal(after({}, 'not json').ok, true);
+});
+
+test('a Set up its owner pressed that failed sends one push, whichever part it is; one a restart cut short sends none (#3106)', async () => {
+  const w = world();
+  w.s.here = true;
+  const gpu = (o: Partial<Run>) => w.store.setMachineRole(w.m.id, 'gpu', { on: true, setup: { run: run({ role: 'gpu', kind: 'setup', by: 'Amy', ok: false, why: 'No NVIDIA GPU answered.', done: w.s.now - 24 * HOUR, ...o }) } });
+  gpu({ interrupted: true, why: 'Citadel restarted while it ran: press it again.' });
+  await w.notices.sweep();
+  assert.equal(w.pushes.length, 0);
+  w.tests.length = 0; // a cut one is tested again
+  gpu({});
+  for (let i = 0; i < 3; i++) await w.notices.sweep(), (w.s.now += HOUR);
+  assert.deepEqual(
+    w.pushes.map((p) => [p.msg.title, p.msg.body]),
+    [["amy-pc: GPU jobs didn't set up", 'No NVIDIA GPU answered. Needs you has the button to try again.']],
+    'one that failed before anybody was told of it is told once too',
+  );
+  assert.deepEqual(w.tests, [], 'only a Test starts by itself, never a Set up');
+});
+
+test('the first tick after a test that had none starts one at the next idle moment, and only once an hour while it fails (#3106)', async () => {
+  const w = world();
+  w.s.here = true;
+  const none = 'Tick an MCP server or a folder on Tools and folders, then test again.';
+  const tools = (ticks: Ticks) => w.store.setMachineRole(w.m.id, 'tools', { on: true, caps: { ticks }, setup: { run: run({ role: 'tools', kind: 'setup', by: 'Amy', ok: false, why: none, done: w.s.now }) } });
+  tools({ server: null, workspaces: [] });
+  await w.notices.sweep();
+  assert.deepEqual([w.tests, w.pushes], [[], []]);
+  tools({ server: 'godot', workspaces: [] });
+  w.s.idle = false;
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, []);
+  w.s.idle = true;
+  await w.notices.sweep();
+  assert.deepEqual(w.tests.splice(0), [{ role: 'tools', by: CHECK_BY }]);
+  w.s.now += MIN;
+  await w.notices.sweep();
+  assert.deepEqual(w.tests, []);
+  assert.deepEqual(w.pushes, []);
 });

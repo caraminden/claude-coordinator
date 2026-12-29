@@ -484,8 +484,8 @@ export const projectRoutes: Route[] = [
       });
       // #1662: what's broken now in the schemes they can see, for the strip at the top (CI problems, then failed timer jobs).
       const see = (id: number) => store.canSee(session, id);
-      // Friends' PCs F2: their own machines' notices first, as they're theirs to fix.
-      const broken = [...(machines.notices?.lines(session) ?? []), ...(ciHealth?.broken(see) ?? []), ...timerBroken(store, see)];
+      // Their own computers' problems lead the strip too, as the page has them (/api/machine-problems).
+      const broken = [...(ciHealth?.broken(see) ?? []), ...timerBroken(store, see)];
       json(res, 200, { ...home, tickets, seen, broken });
     },
   },

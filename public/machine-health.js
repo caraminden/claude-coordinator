@@ -2,9 +2,9 @@
 // thing that fixes it. It only reads; machine-card.js draws the row and does the fix.
 import { account, ago } from './base.js';
 import { removing } from './machine-remove.js';
-import { blocking, capMax, ciGone, failedRun, freeOf, lendsNothing, managesRoles, raiseTo, refusedSchemes, roleOf } from './machine-role-cards.js';
+import { blocking, ciGone, failedRun, freeOf, lendsNothing, managesRoles, refusedSchemes, roleOf } from './machine-role-cards.js';
 import { heldCaps, workerState } from './machine-worker-row.js';
-import { lastRun } from './role-setup.js';
+import { capMax, lastRun, raiseTo } from './role-setup.js';
 
 /** @import { MachineRole, MachineRoleKey, MachineRow } from './types.js' */
 /** @import { Live } from './machine-card.js' */

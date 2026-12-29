@@ -242,6 +242,7 @@ test('a login Anthropic refuses to renew is found dead with no turn, looked at o
   const dead = () => agent.worker.facts().accounts?.map((a) => [a.n, a.dead]);
   await facts();
   assert.deepEqual(pod.looks, ['.claude'], 'one already dead is left alone');
+  assert.equal(pod.logged, false, 'nothing it prints goes to the journal');
   await facts();
   assert.deepEqual(dead(), [
     [1, undefined],

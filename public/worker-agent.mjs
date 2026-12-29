@@ -544,7 +544,7 @@ export class WorkerAgent {
    * answered by Claude Code itself, with no model turn; starting up, it renews a login whose token ran out, as any turn
    * does, and blanks one Anthropic refuses to renew. The next read of the files finds that. `claude auth status` won't do:
    * in a home that was used before it never asks Anthropic (tried on 2.1.358). The limit is long, since a renewal cut off
-   * halfway could lose a good login.
+   * halfway could lose a good login. What it says stays out of the computer's journal, where podman logs by default.
    * @param {{ n: number, dead?: boolean }[]} slots
    */
   async lookAtLogins(slots) {
@@ -553,7 +553,7 @@ export class WorkerAgent {
       const dir = n === 1 ? [] : ['-e', `CLAUDE_CONFIG_DIR=/home/worker/${this.accounts.accountDir(n)}`];
       await this.exec(
         this.cfg.podman,
-        ['run', '--rm', '--init', '--userns=keep-id', '--network=host', '-e', 'HOME=/home/worker', ...dir, '-w', '/home/worker', '-v', `${HOME_VOLUME}:/home/worker`, this.worker.cfg.image, 'timeout', '-k', '5', '120', 'claude', '-p', '/usage', '--strict-mcp-config', '--no-session-persistence'],
+        ['run', '--rm', '--log-driver=none', '--init', '--userns=keep-id', '--network=host', '-e', 'HOME=/home/worker', ...dir, '-w', '/home/worker', '-v', `${HOME_VOLUME}:/home/worker`, this.worker.cfg.image, 'timeout', '-k', '5', '120', 'claude', '-p', '/usage', '--strict-mcp-config', '--no-session-persistence'],
         150_000,
       );
     }

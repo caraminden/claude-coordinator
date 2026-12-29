@@ -22,6 +22,8 @@ export function signInPod(dir: string) {
     /** What Anthropic says of a login Claude Code looks at (`claude -p /usage`): a refusal blanks its file. */
     refuses: false,
     looks: [] as string[],
+    /** One of those looks would have its output kept in the computer's journal. */
+    logged: false,
     file: (name: string) => (existsSync(join(home, name)) ? readFileSync(join(home, name), 'utf8') : null),
     put: (name: string, text: string) => {
       mkdirSync(join(home, name, '..'), { recursive: true });
@@ -51,6 +53,7 @@ export function signInPod(dir: string) {
       if (args.join(' ').includes(' claude -p /usage ')) {
         const dir = args.find((a) => a.startsWith('CLAUDE_CONFIG_DIR='))?.replace('CLAUDE_CONFIG_DIR=/home/worker/', '') ?? '.claude';
         pod.looks.push(dir);
+        pod.logged ||= !args.includes('--log-driver=none');
         if (pod.refuses) pod.put(`${dir}/.credentials.json`, BLANKED);
       }
       if (args[0] === 'volume') return { code: 0, out: `${home}\n`, err: '' };

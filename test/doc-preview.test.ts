@@ -60,11 +60,19 @@ test('pages are shot in the order they were asked for, whichever disk read ends 
 test('a kept picture and a page that failed answer at once, with a shot still running', async () => {
   const dir = join(root, 'at-once');
   let finish = () => {};
-  const previews = new DocPreviews(dir, (url) => (url === 'bad' ? Promise.reject(new Error('net::ERR_FAILED')) : url === 'slow' ? new Promise((r) => (finish = () => r(Buffer.from(url)))) : Promise.resolve(Buffer.from(url))));
+  let begun = () => {};
+  const started = new Promise<void>((r) => (begun = r));
+  const previews = new DocPreviews(dir, (url) => {
+    if (url === 'bad') return Promise.reject(new Error('net::ERR_FAILED'));
+    if (url !== 'slow') return Promise.resolve(Buffer.from(url));
+    begun();
+    return new Promise((r) => (finish = () => r(Buffer.from(url))));
+  });
   const [kept, bad, slow] = ['/kept.html', '/bad.html', '/slow.html'].map((p) => DocPreviews.key(p, 1, 1));
   await previews.get(kept, () => 'kept');
   await previews.get(bad, () => 'bad');
   const shooting = previews.get(slow, () => 'slow');
+  await started;
   assert.equal(String(await previews.get(kept, () => 'kept')), 'kept');
   assert.equal(await previews.get(bad, () => 'bad'), null);
   finish();

@@ -589,6 +589,10 @@ test('a second piece shipped from another branch holds pending-deploy until a li
   assert.equal(await dismissable(), true, 'the second piece is live');
   git('branch', '-q', '-D', 'ticket/first-part2');
   assert.equal(await dismissable(), true, 'its branch deleted since: asked by the commit handed off');
+  git('checkout', '-q', 'ticket/first');
+  commit('later.txt');
+  git('checkout', '-q', 'main');
+  assert.equal(await dismissable(), false, 'an old hand-off does not answer for newer commits on the own branch');
 });
 
 test('the last hand-off is read while it waits and after it is reported (#3100)', async () => {

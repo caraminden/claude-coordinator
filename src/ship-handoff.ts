@@ -23,7 +23,7 @@ import { parseLearned, touchedFiles } from './ship-lessons.ts';
 import { givenWords, type Words, wordsReply } from './ship-words.ts';
 import { offSkills } from './skills.ts';
 import { thrown } from './thrown.ts';
-import { within } from './wake.ts';
+import { shippedAt } from './wake.ts';
 import { inBuild } from './workspace.ts';
 import { armForLane, takeFreeLane } from './armed-handoff.ts';
 import { shipPrepKey } from './waits-on.ts';
@@ -332,13 +332,6 @@ export async function lastHandoff(landings: Pick<App['landings'], 'readHandoff'>
 
 /** The branch a hand-off ships to: its build, or the repo's default branch. */
 const shipTarget = async (cwd: string, args: string[]) => (args[0] === '--into' ? args[1] : ((await defaultBranch(cwd)) ?? 'main'));
-
-/**
- * The commit by which `target` has what was handed off, or null. By the ref of the branch handed off, which land.sh rebased: never
- * HEAD, which a rebase cut off part way leaves on main itself, nor the minion's own branch, which can be an older piece already on
- * main. A branch that went on since is asked by the commit handed off.
- */
-const shippedAt = async (cwd: string, target: string, h: Handoff) => (h.branch ? await within(cwd, target, `refs/heads/${h.branch}`) : null) ?? (h.head ? await within(cwd, target, h.head) : null);
 
 /** How a killed ship went, when the branch it ships to has its work all the same (#3096), else null. */
 export async function shippedAnyway(app: App, ticketId: number, h: Handoff & { args: string[] }, how: (commit: string) => Promise<Pick<LandResult, 'kind' | 'running'>>): Promise<LandResult | null> {

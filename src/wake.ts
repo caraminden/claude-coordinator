@@ -1157,8 +1157,9 @@ export class LiveWaiters {
    * Minions in pending-deploy whose last shipped work the live commit contains, by hash or by change. A deploy
    * reports only to the minions that ran it, so this also catches one whose commit went live in someone else's
    * restart. A ship from another branch than the minion's own is asked about by that branch, then by the commit
-   * handed off (#3100): the own branch can be an older piece, live already. A branch the minion never committed
-   * on is no evidence: any live commit contains it.
+   * handed off (#3100): the own branch can be an older piece, live already. Its commits have to be live too, as
+   * the hand-off kept can be older than what it shipped since. A branch the minion never committed on is no
+   * evidence: any live commit contains it.
    */
   async pendingLive(): Promise<number[]> {
     if (!this.proven) return [];
@@ -1167,15 +1168,24 @@ export class LiveWaiters {
       if (!p.repo_dir) continue;
       for (const t of this.store.listTickets(p.id, true)) {
         if (t.state !== 'pending-deploy' || t.status === 'closed' || !t.branch) continue;
-        // A scheme whose repo doesn't have the live commit (another app's) fails here, as it should.
         const h = await this.lastShip(t.id);
-        const live = h?.branch && h.branch !== t.branch ? ((await within(p.repo_dir, this.proven, `refs/heads/${h.branch}`)) ?? (h.head ? await within(p.repo_dir, this.proven, h.head) : null)) : (await this.committed(p.repo_dir, t.branch, 0)) && (await within(p.repo_dir, this.proven, `refs/heads/${t.branch}`));
-        if (live) ids.push(t.id);
+        const elsewhere = h?.branch && h.branch !== t.branch ? h : null;
+        const own = await this.committed(p.repo_dir, t.branch, 0);
+        // A scheme whose repo doesn't have the live commit (another app's) fails here, as it should.
+        if (elsewhere ? !(await shippedAt(p.repo_dir, this.proven, elsewhere)) : !own) continue;
+        if (!own || (await within(p.repo_dir, this.proven, `refs/heads/${t.branch}`))) ids.push(t.id);
       }
     }
     return ids;
   }
 }
+
+/**
+ * The commit by which `target` has what was handed off, or null. By the ref of the branch handed off, which land.sh rebased: never
+ * HEAD, which a rebase cut off part way leaves on main itself, nor the minion's own branch, which can be an older piece already on
+ * main. A branch that went on since, or is gone, is asked by the commit handed off.
+ */
+export const shippedAt = async (repo: string, target: string, h: { branch?: string; head?: string }) => (h.branch ? await within(repo, target, `refs/heads/${h.branch}`) : null) ?? (h.head ? await within(repo, target, h.head) : null);
 
 /**
  * Start a chained minion (LiveWaiters.start, Start now): catch its branch up to what a new minion would

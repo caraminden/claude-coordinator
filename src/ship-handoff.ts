@@ -164,6 +164,8 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
   // The commit a re-queue (#2030) checks the branch still holds, read after the last check that waits.
   const head = await gitOut(['rev-parse', 'HEAD'], ticket.cwd);
   if (head) h.head = head;
+  const branch = await gitOut(['symbolic-ref', '-q', '--short', 'HEAD'], ticket.cwd);
+  if (branch) h.branch = branch;
   // Its three lines (#1119) ride with the hand-off and queue on a clean land; they never refuse it.
   const learned = parseLearned(body.learned);
   if (learned !== null) {
@@ -260,10 +262,11 @@ export async function requeueShip(app: App, ticketId: number, h: Handoff & { arg
   const target = await shipTarget(t.cwd, h.args);
   const left = await gitOut(['cherry', target, 'HEAD'], t.cwd); // '+' a commit not there; a ship train's copy of one is '-'
   if (left === null) return `it couldn't tell whether your commits are already on ${target}`;
-  if (!/^\+/m.test(left)) return `your commits are already on ${target}, so check what is left to do`;
+  if (await shippedAt(t.cwd, target, h)) return `your commits are already on ${target}, so check what is left to do`;
   if (!(await sameChange(t.cwd, h.head))) return 'your branch moved since the hand-off';
   const dirty = await gitOut(['status', '--porcelain', '--untracked-files=no'], t.cwd);
   if (dirty !== '') return 'your worktree has uncommitted changes or a rebase in progress';
+  if (!/^\+/m.test(left)) return `your commits are already on ${target}, so check what is left to do`;
   const lane = (await laneRefusal(app, t)) ?? (h.args.length ? null : await besideRefusal(app, t));
   if (lane) return lane;
   const hold = shipHold(app, t, h);
@@ -288,14 +291,18 @@ export async function requeueShip(app: App, ticketId: number, h: Handoff & { arg
 const shipTarget = async (cwd: string, args: string[]) => (args[0] === '--into' ? args[1] : ((await defaultBranch(cwd)) ?? 'main'));
 
 /**
- * How a killed ship went, when the branch it ships to has its work all the same (#3096), else null. By the branch's own ref,
- * never HEAD: a rebase cut off part way leaves HEAD on main itself. A branch that went on since is asked by the commit handed off.
+ * The commit by which `target` has what was handed off, or null. By the ref of the branch handed off, which land.sh rebased: never
+ * HEAD, which a rebase cut off part way leaves on main itself, nor the minion's own branch, which can be an older piece already on
+ * main. A branch that went on since is asked by the commit handed off.
  */
+const shippedAt = async (cwd: string, target: string, h: Handoff) => (h.branch ? await within(cwd, target, `refs/heads/${h.branch}`) : null) ?? (h.head ? await within(cwd, target, h.head) : null);
+
+/** How a killed ship went, when the branch it ships to has its work all the same (#3096), else null. */
 export async function shippedAnyway(app: App, ticketId: number, h: Handoff & { args: string[] }, how: (commit: string) => Promise<Pick<LandResult, 'kind' | 'running'>>): Promise<LandResult | null> {
   const t = app.store.getTicket(ticketId);
-  if (!t?.cwd || !t.branch) return null;
+  if (!t?.cwd) return null;
   const target = await shipTarget(t.cwd, h.args);
-  const at = (await within(t.cwd, target, `refs/heads/${t.branch}`)) ?? (h.head ? await within(t.cwd, target, h.head) : null);
+  const at = await shippedAt(t.cwd, target, h);
   const [commit, short, subject] = (at && (await gitOut(['log', '-1', '--format=%H%n%h%n%s', at], t.cwd)))?.split('\n') ?? [];
   return commit ? { ...(h.args[0] === '--into' ? { kind: 'landed' as const } : await how(commit)), commit: short, subject } : null;
 }

@@ -57,6 +57,8 @@ export interface Handoff {
   touched?: string[];
   /** The branch's commit when it was handed off, before land.sh's rebase: a re-queue (#2030) needs the same change. */
   head?: string;
+  /** The branch checked out when it was handed off, the one land.sh ships: not always the minion's own (#3096). */
+  branch?: string;
   /** hand_off_land's fix and outage, kept for a re-queue's land.sh (LAND_FIX, LAND_URGENT). */
   fix?: true;
   outage?: true;
@@ -1054,7 +1056,7 @@ export class LandHandoffs {
     const t = store.getTicket(id);
     if (!t || t.status === 'closed') return;
     if (r.kind === 'restart' && !h.stayOpen) {
-      store.updateTicket(id, { state: 'pending-deploy', note: held ? `deployed, starved box: ${held[2]}` : 'deployed, live after the restart' });
+      store.updateTicket(id, { state: 'pending-deploy', note: cut && !r.running ? 'on main, not deployed yet' : held ? `deployed, starved box: ${held[2]}` : 'deployed, live after the restart' });
       runner.deployPending(id);
       runner.broadcastTicket(id);
     }
@@ -1084,15 +1086,15 @@ export class LandHandoffs {
         r.running || r.kind === 'live'
           ? 'that it works where it runs, and that main reached GitHub (the next deploy pushes it if not)'
           : r.kind === 'restart'
-            ? 'that a deploy of it is queued or running. If none is, the next ship either deploys it or takes it back off main, so look at `git log main` after that one: only if it is gone does it need shipping again'
+            ? 'that a deploy of it is queued or running. If none is, the next ship either deploys it or takes it back off main: set wake_at for half an hour from now and look at `git log main` then, since only if it is gone does it need shipping again'
             : into
               ? `that ${into} holds what you expect`
               : "that main reached GitHub and any deploy of it went out. If GitHub lacks it, don't push main yourself: hand_off_land once more merges nothing new and only pushes";
       // Owed its wake at live like any other (#942); false when it went live meanwhile.
-      const queued = r.kind === 'restart' && h.stayOpen && h.waitingOn ? await once('waiter', () => this.d.wakeWhenLive?.(id, r.commit ?? null, `Your handed-off land is live now (${what}). You handed it off waiting on: ${h.waitingOn}. Run your after-land steps now.`)) : false;
+      const queued = r.kind === 'restart' && h.stayOpen && h.waitingOn ? await once('waiter', () => this.d.wakeWhenLive?.(id, r.commit ?? null, `Your handed-off land is live now (${what}). You handed it off waiting on: ${h.waitingOn}. Run your after-land steps now.`)) : undefined;
       const then = h.stayOpen
         ? h.waitingOn
-          ? `You handed it off waiting on: ${h.waitingOn}. ${queued ? 'You are woken for those after-ship steps once it is live.' : 'Those after-ship steps are still owed.'}`
+          ? `You handed it off waiting on: ${h.waitingOn}. ${queued ? 'You are woken for those after-ship steps once it is live.' : queued === false ? 'It went live just now, so run those after-ship steps.' : 'Those after-ship steps are still owed.'}`
           : 'Then carry on with your next piece.'
         : r.kind === 'restart'
           ? 'You stay in pending-deploy unless you set another state, and are dismissed once it is live.'

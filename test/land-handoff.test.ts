@@ -527,6 +527,7 @@ test('a cut-off ship on main but not live waits in pending-deploy and hears what
   assert.doesNotMatch(wait.sent[0], /didn't go through|hand it off again/);
   assert.match(wait.notes[0], / Not live until a deploy takes it/, 'words src/ship-unfixed.ts knows as the end of the reason');
   assert.equal(wait.ticket.state, 'pending-deploy');
+  assert.equal(wait.ticket.note, 'on main, not deployed yet');
 
   const build = setup('cut-build');
   build.deps.shippedAnyway = async () => ({ kind: 'landed', ...at });
@@ -541,6 +542,11 @@ test('a cut-off ship on main but not live waits in pending-deploy and hears what
   assert.equal(stay.ticket.state, null);
   assert.equal(stay.waits.length, 1, 'woken again at live for its after-ship steps (#942)');
   assert.match(stay.waits[0].text, /live now \(abc1234 .*waiting on: Cara testing/);
+
+  const met = setup('cut-stay-live', { liveAtWait: true });
+  met.deps.shippedAnyway = async () => ({ kind: 'restart', ...at });
+  await ended(met, BOX['cut off by a restart'], { stayOpen: true, waitingOn: 'Cara testing' });
+  assert.match(met.sent[0], /went live just now, so run those/, 'live meanwhile: no wake comes');
 
   // The first report after a boot: the server runs it, the restart not yet confirmed.
   const boot = setup('cut-boot', { liveAlready: true });
@@ -560,7 +566,7 @@ test('a cut-off ship on main but not live waits in pending-deploy and hears what
 
 test('shippedAnyway asks git about the branch, not a half-done rebase, and about the commit handed off when the branch went on (#3096)', async () => {
   const g = rebasedShip('cut-git');
-  const ask = (args: string[] = []) => shippedAnyway(g.app, 1, { ...H, args, head: g.head }, async () => ({ kind: 'restart' }));
+  const ask = (args: string[] = []) => shippedAnyway(g.app, 1, { ...H, args, head: g.head, branch: 'ticket/1-x' }, async () => ({ kind: 'restart' }));
   assert.equal(await ask(), null, 'rebased, main not moved');
   git(g.cwd, 'checkout', '-q', '--detach', 'main');
   assert.equal(await ask(), null, 'a rebase cut off with the worktree on main itself');
@@ -570,6 +576,17 @@ test('shippedAnyway asks git about the branch, not a half-done rebase, and about
   git(g.cwd, 'branch', '-f', 'main', 'ticket/1-x');
   g.commit('d.txt', 'more\n', 'more');
   assert.deepEqual(await ask(), { kind: 'restart', commit: g.tip, subject: '#7: mine' }, 'a commit made since is not the ship');
+  // A second piece shipped from a branch of its own, the minion's own branch being on main already.
+  git(g.cwd, 'checkout', '-qb', 'ticket/1-part2', 'main');
+  git(g.cwd, 'branch', '-f', 'ticket/1-x', 'main');
+  g.commit('e.txt', 'part 2\n', 'part 2');
+  const part2 = { ...H, args: [], head: git(g.cwd, 'rev-parse', 'HEAD').trim(), branch: 'ticket/1-part2' };
+  assert.equal(await shippedAnyway(g.app, 1, part2, async () => ({ kind: 'restart' })), null, 'nothing of it is on main');
+  // land.sh's rebase changed the lines around it, so its patch is a new one: only the branch it shipped tells.
+  writeFileSync(join(g.cwd, 'e.txt'), 'part 2, merged\n');
+  git(g.cwd, 'commit', '-qa', '--amend', '-m', 'part 2, rebased');
+  git(g.cwd, 'branch', '-f', 'main', 'ticket/1-part2');
+  assert.equal((await shippedAnyway(g.app, 1, part2, async () => ({ kind: 'restart' })))?.subject, 'part 2, rebased');
 });
 
 test("a box refusal that deploy's refusing note, a skipped test or the ship's own cause is part of wakes the minion (#2051)", async () => {
@@ -1184,6 +1201,9 @@ test('the server puts a passed-alone refusal back in line with no turn, and wake
     const said = () => store.listEvents(minion.id).map((e) => String(e.data));
     await until('the refusal after the re-queue wakes the minion', () => said().some((d) => d.includes("didn't go through")));
     assert.equal(readFileSync(runs, 'utf8'), 'run\nrun\n', 'land.sh ran twice: the hand-off and the one re-queue');
+    const done = join(srv.data, 'run', 'landings', String(minion.id), 'handoff.done.json');
+    await until('the hand-off is settled', () => existsSync(done));
+    assert.equal(JSON.parse(readFileSync(done, 'utf8')).branch, 'ticket/1-m', 'the branch it ships, kept through the re-queue (#3096)');
     assert.equal(said().filter((d) => d.includes('put this ship back in line by itself')).length, 1, 'one note for the re-queue');
     assert.equal(said().filter((d) => d.includes("didn't go through")).length, 1, 'one wake, only after the second refusal');
   } finally {

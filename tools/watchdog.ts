@@ -21,10 +21,12 @@ const minutes = Number(env.WATCHDOG_MINUTES) || 10;
 const systemctl = env.CITADEL_SYSTEMCTL || 'systemctl';
 const wants = join(home, '.config/systemd/user/default.target.wants');
 
+/** A state file not rewritten for this long means nobody is doing rounds. */
+const STALE_MS = 5 * 60_000;
 // Only one of the two timers pushes (#3098): the account's own steps aside while the system one's rounds are fresh, and
 // picks up again if they stop. The system one's state goes stale only when it isn't running: every round rewrites it.
 const systemState = env.WATCHDOG_SYSTEM_STATE || '/var/lib/citadel-watchdog/state.json';
-if (!dry && env.STATE_DIRECTORY && stateFile !== systemState && Date.now() - (statSync(systemState, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 5 * 60_000) {
+if (!dry && env.STATE_DIRECTORY && stateFile !== systemState && Date.now() - (statSync(systemState, { throwIfNoEntry: false })?.mtimeMs ?? 0) < STALE_MS) {
   rmSync(stateFile, { force: true }); // what it saw before is old news by the time it picks up again
   console.log('The system watchdog is running: nothing to do here.');
   process.exit(0);
@@ -34,6 +36,8 @@ const db = new DatabaseSync(join(dataDir, 'coordinator.db'), { readOnly: true })
 let prev: WatchState = {};
 try {
   prev = JSON.parse(readFileSync(stateFile, 'utf8'));
+  // Rounds stopped for a while (the box was off): one not said yet starts its clock again, or a first round before Citadel is up would push at once.
+  if (Date.now() - statSync(stateFile).mtimeMs > STALE_MS) prev = Object.fromEntries(Object.entries(prev).filter(([, e]) => e.alerted));
 } catch (err) {
   if (thrown(err).code !== 'ENOENT') console.error(`Starting afresh: ${stateFile} unreadable (${thrown(err).message})`);
 }

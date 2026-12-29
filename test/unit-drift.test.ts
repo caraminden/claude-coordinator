@@ -55,7 +55,7 @@ test('a system unit is checked against /etc/systemd/system, with the root comman
   const rows = (await checkUnits(deploy, inst, root, etc)).filter((r) => r.name.startsWith('system/'));
   assert.deepEqual(rows, [
     { name: 'system/s.service', state: 'installed', fix: null },
-    { name: 'system/s.timer', state: 'missing', fix: `install -m 644 ${deploy}/system/s.timer ${etc}/s.timer; systemctl daemon-reload; systemctl enable --now s.timer` },
+    { name: 'system/s.timer', state: 'missing', fix: `sudo install -m 644 ${deploy}/system/s.timer ${etc}/s.timer && sudo systemctl daemon-reload && sudo systemctl enable --now s.timer` },
   ]);
 });
 

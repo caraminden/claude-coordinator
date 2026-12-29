@@ -300,9 +300,10 @@ test("with the account's service manager gone, tools/watchdog.ts pushes that Cit
   mkdirSync(join(dir, 'backups'));
   writeFileSync(join(dir, 'backups', 'coordinator-2026-12-29.db'), 'x');
   const stateFile = join(dir, 'state.json');
-  const run = (downFor: number) => {
+  const run = (downFor: number, lastRound = 0) => {
     const entry = (title: string) => ({ title, since: Date.now() - downFor, why: 'x', alerted: false });
     writeFileSync(stateFile, JSON.stringify({ citadel: entry('Citadel'), 'app:on': entry('On') }));
+    utimesSync(stateFile, new Date(), new Date(Date.now() - lastRound));
     // A systemctl that isn't there fails as one with no manager to ask does. Port 1 refuses, as Citadel's does once everything on the account has stopped.
     const env = { PATH: process.env.PATH, HOME: dir, DATA_DIR: dir, WATCHDOG_STATE: stateFile, CITADEL_SYSTEMCTL: join(dir, 'no-systemctl'), WATCHDOG_CITADEL_PORT: '1' };
     return new Promise<string>((ok, fail) => tmp.track(execFile(process.execPath, ['tools/watchdog.ts'], { env }, (err, out) => (err ? fail(err) : ok(String(out))))));
@@ -310,6 +311,8 @@ test("with the account's service manager gone, tools/watchdog.ts pushes that Cit
   const early = await run(MIN);
   assert.match(early, /^3 watched, /, 'Citadel, the app switched on, the backup; not the one switched off');
   assert.equal(pushes, 0, 'nothing at 1 minute');
+  await run(480 * MIN, 479 * MIN);
+  assert.equal(pushes, 0, 'the box was off for hours: the first round after boot starts the clock again');
   const out = await run(2 * MIN);
   assert.match(out, /Pushing to Cara: Citadel down: Down: Citadel 2 min \(\/api\/health .+, the account's service manager is not answering\)\./, 'the app waits for its 10 minutes');
   assert.equal(pushes, 1);

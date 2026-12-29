@@ -1,6 +1,6 @@
 // The down-alert watchdog (#302): tools/watchdog.ts runs this every minute from a system timer
 // (deploy/system/citadel-watchdog.timer, outside the account so it outlives it, #3098), or the account's own
-// (deploy/citadel-watchdog.timer) where that isn't installed. It checks Citadel's unit and /api/health, and each contraption's
+// (deploy/citadel-watchdog.timer) while that one isn't running. It checks Citadel's unit and /api/health, and each contraption's
 // enabled citadel-app-<name>.service and its health path (or port). Once one has been down for the
 // threshold it web-pushes every admin, and a contraption's home-scheme owner (see recipients), straight from here, since Citadel (and Mandate) may be the thing
 // that's down, and again when it's back. It reads the database read-only and never restarts anything:

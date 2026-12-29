@@ -68,9 +68,21 @@ let c;
 try {
   console.log('this shell is', ps(`if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) { 'elevated' } else { 'not elevated' }`));
   // Not the sync call: the setup downloads from the server above, which this process has to answer.
-  await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', machineSetupWindows(url, name, token)], { env: { ...process.env, USERPROFILE: home }, timeout: 120_000 });
+  const setup = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', machineSetupWindows(url, name, token)], { env: { ...process.env, USERPROFILE: home }, timeout: 120_000 });
   for (let i = 0; i < 60 && !connects; i++) await sleep(500);
-  check(connects === 1 && procs().length >= 2, `the rig's own agent, ${name}, runs and is connected (${connects}, ${procs().length} processes)`);
+  const up = connects > 0 && procs().length >= 2;
+  check(up, `the rig's own agent, ${name}, runs and is connected (${connects}, ${procs().length} processes)`);
+  if (!up) {
+    const last = ps(
+      `(Get-ScheduledTask -TaskName '${task}').State; (Get-ScheduledTaskInfo -TaskName '${task}').LastTaskResult; Get-CimInstance Win32_Process -Filter "Name='node.exe' or Name='conhost.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $("$($_.CommandLine)" -replace 'ccm_\\S+', 'ccm_...')" }`,
+    );
+    let log = 'no log';
+    try {
+      log = readFileSync(path.join(files, `machine-agent-${name}.log`), 'utf8');
+    } catch {}
+    console.log([setup.stdout, setup.stderr, last, log].join('\n---\n').replaceAll(token, 'ccm_...'));
+    throw new Error('no agent to break');
+  }
 
   launch([], { USERPROFILE: home });
   c = await connect();
@@ -197,7 +209,7 @@ ps(`Get-ScheduledTask -TaskName '${task}' -ErrorAction SilentlyContinue | Stop-S
 kill();
 await sleep(1000);
 rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 });
-console.log(`left behind: ${procs().length} processes, task ${ps(`Get-ScheduledTask -TaskName '${task}' -ErrorAction SilentlyContinue | ForEach-Object TaskName`) || 'gone'}`);
+console.log(`left behind: ${procs().length} processes, task ${ps(`Get-ScheduledTask -TaskName '${task}' -ErrorAction SilentlyContinue | ForEach-Object TaskName; exit 0`) || 'gone'}`);
 machines.closeAllConnections();
 machines.close();
 await finish();

@@ -1517,9 +1517,8 @@ export class Runner {
     for (const p of this.store.listProjects()) {
       // every minion: once at boot, for closed ones' leftover queues
       for (const t of this.store.listTickets(p.id)) {
-        // A minion dismissed with messages still in its queue: its chat says so. Its held mail stays: mail sent after a
-        // dismissal waits for a reopen (#783). Read one by one: a key listing doesn't see the boot migration's rows
-        // still queued on the write worker.
+        // A minion dismissed with messages still in its queue: its chat says so. Its held mail stays: mail sent after a dismissal
+        // waits for a reopen (#783). Read one by one: a key listing doesn't see the boot migration's rows still queued on the write worker.
         if (t.status === 'closed' && Object.keys(this.queue.get(t.id)).some((k) => k !== 'held')) this.closedCleanup(t.id, true);
         // A keepalive cut off by a restart (#862) is dropped, not resumed: the next sweep sends another if it is still due.
         // What waited behind it waits for the save below, or starts a turn.

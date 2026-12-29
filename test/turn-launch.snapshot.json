@@ -623,7 +623,6 @@
      "Read(//proc/meminfo)",
      "Read(//proc/uptime)",
      "Read(//proc/pressure/**)",
-     "Edit(/<ROOT>/host-claude/projects/<ROOT-AS-SLUG>-repo/memory/**)",
      "Bash(node \"<ROOT>/run/turns/3-<TIME>/pin/kit/skills/briefing/../../model-tiers.ts\")",
      "Bash(node \"<ROOT>/run/turns/3-<TIME>/pin/kit/skills/subagents/../../model-tiers.ts\")",
      "Bash(git -C <ROOT>/repo fetch)",

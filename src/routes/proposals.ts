@@ -425,9 +425,10 @@ export const proposalRoutes: Route[] = [
       }
       // Claude Code asks about any edit under ~/.claude but its auto-memory folder's, whatever the rules allow (real runs, 2.1.335 to
       // 2.1.358): a Taskmaster's note for its scheme's minions is one, and only this answer lifts it (#3059).
-      if (taskmaster && !judged.verdict && (tool === 'Write' || tool === 'Edit') && project.repo_dir && (await isMinionsNote(input.file_path, claudeConfigDir(process.env), project.repo_dir))) {
+      if (taskmaster && !judged.verdict && (tool === 'Write' || tool === 'Edit') && project.repo_dir) {
+        const note = await isMinionsNote(input.file_path, claudeConfigDir(process.env), project.repo_dir);
         const turn = store.getSetting<TurnState>(turnKey(id));
-        const asks = turn?.dir ? await askRules([join(turn.dir, 'settings.json'), join(turn.configDir ?? claudeConfigDir(process.env), 'settings.json')]) : null;
+        const asks = note && turn?.dir ? await askRules([join(turn.dir, 'settings.json'), join(turn.configDir ?? claudeConfigDir(process.env), 'settings.json')]) : null;
         if (!runner.isRunning(id)) throw new HttpError(409, 'The minion is not mid-turn');
         if (asks && ![...lines(project.approval_rules), ...asks].some((r) => /^(Edit|Write|\*)/.test(r))) return json(res, 200, { allowed: true });
       }

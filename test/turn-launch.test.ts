@@ -296,8 +296,7 @@ test("a Taskmaster's auto-memory is the scheme's until its notes are split, then
   writeFileSync(join(own, 'MEMORY.md'), '- [Start limit](start-limit.md) - one at a time\n');
   const tm = await launch({ kind: 'coordinator', project: project.id });
   assert.equal(tm.settings.autoMemoryDirectory, `${minions}/taskmaster`, "the Taskmaster's MEMORY.md is its own, not the one every minion loads");
-  // It still writes the minions' notes: the folder added, and an Edit allow rule, which Claude Code needs under its config dir.
-  assert.ok(tm.settings.permissions.allow.includes(`Edit(/${minions}/**)`));
+  // It still writes the minions' notes: the folder added, and the server answers Claude Code's question about each (#3059).
   const args: string[] = tm.spec.args;
   assert.ok(args.slice(args.indexOf('--add-dir') + 1).includes(minions), "the minions' folder is one of the added dirs");
 });

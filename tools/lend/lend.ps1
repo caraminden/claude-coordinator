@@ -134,12 +134,14 @@
         # A task made from an admin PowerShell is only an administrator's to change: Windows asks once, only to switch it on
         # and start it as it stands. By the error's code: its words are in Windows' language.
         if (-not $Fix -or "$($_.FullyQualifiedErrorId)" -notmatch '0x80070005') { throw }
-        Write-Step 'agent' 'running' 'This connection was set up as administrator, so Windows asks before it starts...'
+        # The app's card shows this one's words while it is the last step: a prompt nobody explained gets a No.
+        Write-Step 'ask' 'running' 'Windows is asking for a Yes, because this connection was set up as administrator'
         $log = Join-Path $dir "machine-agent-$name.log"
         $skip = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue).Count
         $start = "Get-ScheduledTask -TaskName 'Coordinator agent ($name)', 'Coordinator agent ($name) at boot' -ErrorAction SilentlyContinue | Enable-ScheduledTask | Out-Null; Start-ScheduledTask -TaskName 'Coordinator agent ($name)'"
         try { Start-Process -FilePath powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', "`"$start`"") }
-        catch { throw "Windows asked for an administrator's Yes and didn't get it. The stuck copy is closed, and Windows tries the connection again within 5 minutes. Or press Try again and answer Yes." }
+        catch { throw "Windows asked for an administrator's Yes and didn't get it. The stuck copy is closed: press Try again and answer Yes to start the connection." }
+        Write-Step 'agent' 'running' "Starting the agent for $name..."
         foreach ($i in 1..40) {
           Start-Sleep -Milliseconds 500
           $all = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)

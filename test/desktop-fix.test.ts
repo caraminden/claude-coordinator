@@ -110,6 +110,8 @@ test("Fix it's failure reaches the card and the tray in its own words", async ()
   assert.deepEqual([s.word, s.why, s.fix], ['Fix it didn’t work', 'No room', true]);
   assert.equal(standing(m, null, { names: ['box'] }).fix, undefined);
   // Just fixed, it says so before what else the PC needs.
+  const asks = standing(m, null, { ...pc, fix: { ...pc.fix, state: 'running', steps: [{ key: 'ask', state: 'running', text: 'Windows is asking for a Yes' }] } });
+  assert.equal(asks.line, 'Windows is asking for a Yes', 'why Windows asks is on the card while it does');
   const back = standing({ ...m, online: true, roles: [{ role: 'turns', on: true }] as Row['roles'] }, null, { ...pc, fix: { ...pc.fix, state: 'done', at: Date.now() } });
   assert.deepEqual([back.word, back.tone], ['Connected again', 'ok']);
   // Paused, or with its minions' worker still here, a broken connection is still offered Fix it.

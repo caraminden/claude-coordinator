@@ -18,4 +18,4 @@ Set up without pasting; Login ran out".
 - The log people can open has any token cut out.
 - A connection set up from an admin PowerShell has a task its own person may only read (seen on the Windows test PC). Only then
   does Fix it ask for admin: Windows' own prompt, once, for a command that switches the task on and starts it as it stands.
-  A No leaves the stuck copy closed and the fresh one in place, for the task's own retry.
+  The card says why Windows is asking. A No leaves the stuck copy closed and the fresh one in place, and Try again asks again.

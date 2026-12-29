@@ -37,6 +37,12 @@ const STEPS = [
   ['agent', 'Start it and wait for Citadel'],
 ];
 
+/** What to know while it runs: that Windows is asking for a Yes, and why, while it does. @param {FixRun | null | undefined} run */
+export const fixLine = (run) => {
+  const last = run?.steps.at(-1);
+  return last?.key === 'ask' ? last.text : 'This takes a moment';
+};
+
 /** Its steps, the ones to come too. @param {FixRun} run */
 export function fixSteps(run) {
   const done = STEPS.map(([key]) => run.steps.some((s) => s.key === key && s.state === 'ok'));

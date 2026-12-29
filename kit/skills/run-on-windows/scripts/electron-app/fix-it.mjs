@@ -73,7 +73,7 @@ try {
   // Not the sync call: the setup downloads from the server above, which this process has to answer.
   const setup = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', machineSetupWindows(url, name, token)], { env: { ...process.env, USERPROFILE: home }, timeout: 120_000 });
   for (let i = 0; i < 60 && !connects; i++) await sleep(500);
-  const up = connects > 0 && procs().length >= 2;
+  const up = connects === 1 && procs().length >= 2;
   check(up, `the rig's own agent, ${name}, runs and is connected (${connects}, ${procs().length} processes)`);
   if (!up) {
     const last = ps(

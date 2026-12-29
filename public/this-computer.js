@@ -6,7 +6,7 @@ import { account, ago, api, h, icon, me } from './base.js';
 import { away, health } from './machine-health.js';
 import { meter } from './look.js';
 import { managesRoles, pausePc } from './machine-role-cards.js';
-import { closeLog, fixActs, fixPc, fixState, fixSteps } from './this-computer-fix.js';
+import { closeLog, fixActs, fixLine, fixPc, fixState, fixSteps } from './this-computer-fix.js';
 import { toast } from './ui/status.js';
 
 /** @import { MachineRow } from './types.js' */
@@ -43,7 +43,7 @@ export function standing(m, live, pc) {
   const can = managesRoles(m);
   // The agent's own word: a worker (minion turns in WSL) can reach Citadel while the connection is down.
   const mend = fixState(m, pc, { gone: !m.online, seen: m.last_seen_at ?? 0 });
-  if (mend === 'run') return { tone: 'trouble', word: 'Fixing it', line: 'This takes a moment', mend, pause: null };
+  if (mend === 'run') return { tone: 'trouble', word: 'Fixing it', line: fixLine(pc.fix), mend, pause: null };
   const broken = mend === 'offer' || mend === 'failed';
   const until = m.paused_until?.words ?? 'until resumed';
   // A role switched back on by hand during a pause takes work: the rest waits.

@@ -236,9 +236,13 @@ test('Fix it stops at the connection: a fresh copy, the old one closed, started 
   // Its task is an administrator's: Windows asks once, only to switch it on and start it.
   const asked = await runPaste({ machine: 'sams-pc', fix: 'closes', denied: true });
   assert.deepEqual(steps(asked.r.stdout).at(-1), ['done', 'ok Connected again']);
+  assert.ok(
+    steps(asked.r.stdout).some(([key]) => key === 'ask'),
+    'the card says why Windows asks',
+  );
   assert.match(asked.adminArgs!, /^RunAs -NoProfile -Command "Get-ScheduledTask [^"]* \| Enable-ScheduledTask \| Out-Null; Start-ScheduledTask -TaskName 'Coordinator agent \(sams-pc\)'"/);
   assert.doesNotMatch(asked.adminArgs!, /ccm_/);
-  assert.match((await why({ denied: true, admin: 'no' }))[1], /^fail Windows asked for an administrator's Yes and didn't get it\..* press Try again and answer Yes\.$/);
+  assert.match((await why({ denied: true, admin: 'no' }))[1], /^fail Windows asked for an administrator's Yes and didn't get it\. .* press Try again and answer Yes to start the connection\.$/);
   assert.deepEqual(await why({ fix: 'stuck' }), ['stopped', "fail The old copy won't close (process 42). Restart this PC: it connects again by itself."]);
   assert.deepEqual(await why({ agentSays: 'It has not connected yet' }), ['stopped', "fail The fresh copy started, but it hasn't reached Citadel. The log says why."]);
   assert.match((await why({ agentSays: 'The app rejected this token.' }))[1], /^fail Citadel no longer knows this connection\. Connect this computer again/);

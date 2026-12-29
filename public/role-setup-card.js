@@ -97,12 +97,16 @@ export function press(m, r, kind, redraw) {
   });
 }
 
-/** @param {SetupRun | null} run */
-function chip(run) {
-  // Before any run the role's own header chip says where it stands; this part adds only its button and what it does.
-  if (!run) return null;
-  if (!run.done) return toneChip('info', run.kind === 'test' ? 'Testing…' : 'Setting up…');
-  return run.ok ? toneChip('ok', run.kind === 'test' ? '✓ Test passed' : '✓ Set up') : toneChip('danger', run.kind === 'test' ? 'Test failed' : 'Set up failed');
+/** Before any run the role's own header chip says where it stands; this part adds only its button and what it does. @param {SetupRun | null} run */
+const chip = (run) => (run ? toneChip(...runWord(run)) : null);
+
+/** How a run stands, for its chip; one a restart cut short didn't fail. @param {SetupRun} run @returns {['ok' | 'danger' | 'info' | 'neutral', string]} */
+export function runWord(run) {
+  const test = run.kind === 'test';
+  if (!run.done) return ['info', test ? 'Testing…' : 'Setting up…'];
+  if (run.interrupted) return ['neutral', test ? 'Test cut short' : 'Set up cut short'];
+  if (run.ok) return ['ok', test ? '✓ Test passed' : '✓ Set up'];
+  return ['danger', test ? 'Test failed' : 'Set up failed'];
 }
 
 /** The administrator command a step needs, built from fixed words only (role-setup.js), with where it runs. */

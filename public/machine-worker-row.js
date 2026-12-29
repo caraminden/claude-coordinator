@@ -223,7 +223,7 @@ export function testWord(m, passed, all) {
   if (!test) return ['neutral', 'Not run yet'];
   if (!test.done) return ['info', `${passed} of ${all}`];
   if (!test.ok) return ['danger', `${all - passed} of ${all} failed`];
-  return workerState(m).word === 'Needs a Claude sign-in' ? ['warn', 'Passed · needs sign-in'] : ['ok', 'All passed'];
+  return workerState(m).word === 'Needs a Claude sign-in' ? ['warn', 'Passed · needs Claude sign-in'] : ['ok', 'All passed'];
 }
 
 /** @param {MachineRow} m @param {Redraw} redraw */

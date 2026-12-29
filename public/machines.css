@@ -370,6 +370,7 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .mbox .limit { padding: 0; }
 .mbox .limit-line { padding: 0.4rem 0.75rem; }
 .limit-name, .mrole-name { flex: 1; min-width: 0; }
+.mrole-name .cui-chip { max-width: 100%; white-space: normal; }
 .limit-side { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.85em; }
 .limit-under { padding: 0 0.75rem 0.5rem; font-size: 0.85em; }
 .limit-edit { display: grid; gap: 0.5rem; padding: 0.6rem 0.75rem; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 5%, transparent); }

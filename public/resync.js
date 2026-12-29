@@ -107,9 +107,10 @@ async function refreshLists(v) {
   refreshSchemeCounts();
   setArtifacts(artifacts);
   // Its rows change only when one is told (server.ts machinesChanged): what was told meanwhile is asked for.
+  const rows = v.machines;
   if (document.getElementById('machine-list'))
     api('api/machines')
-      .then((machines) => view === v && onMachinesUpdate(machines))
+      .then((machines) => view === v && v.machines === rows && onMachinesUpdate(machines))
       .catch(() => {});
   if (!chat) return;
   cur().ticket = freshest(cur().ticket, was.ticket, chat.ticket);

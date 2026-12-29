@@ -340,6 +340,9 @@ test("a part's chip and note: a Set up a restart cut short didn't fail, one need
   const cut = role('gpu', { run: { done: 1, ok: false, interrupted: true } });
   assert.deepEqual(standing(m(), cut), { text: 'not needed yet', tone: 'neutral' });
   assert.doesNotMatch(roleNote(m(), cut) ?? '', /failed/);
+  const { runWord } = await import('../public/role-setup-card.js');
+  assert.deepEqual(runWord({ kind: 'setup', done: 1, ok: false, interrupted: true } as never), ['neutral', 'Set up cut short']);
+  assert.deepEqual(runWord({ kind: 'setup', done: 1, ok: false } as never), ['danger', 'Set up failed']);
   assert.match(roleNote(m(), role('gpu', { run: { done: 1, ok: false, admin: { needs: ['wsl'], pm: null, script: true } } })) ?? '', /administrator command/);
   const ci = role('ci', { runner_agent: true });
   assert.deepEqual(standing(m(), ci), { text: 'not connected', tone: 'warn' });

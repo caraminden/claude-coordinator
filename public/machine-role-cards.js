@@ -253,9 +253,9 @@ export function roleNote(m, r) {
   if (refusedSchemes(m, r).length) return null; // refusedPart says it
   const run = lastRun(r);
   const n = r.projects.length;
-  if (ciGone(m, r)) return 'No CI job starts here until its runner agent is back. Restart that computer; if it stays away, set it up again below.';
+  if (ciGone(m, r)) return 'No CI job starts here until its runner agent is back. Restart that computer. If the agent doesn’t come back, set CI up again below.';
   if (failedRun(r) && !blocking(m, r) && !lendsNothing(m, r)) {
-    const fix = adminCommand(run?.admin) ? 'run the administrator command below, then press Set up again' : r.role === 'gpu' && !gpuBox(m) ? 'run the Linux connect command in WSL' : 'press Set up again';
+    const fix = adminCommand(run?.admin) ? 'run the administrator command below and follow the line under it' : r.role === 'gpu' && !gpuBox(m) ? 'run the Linux connect command in WSL' : 'press Set up again';
     return `Setup failed; nothing is waiting for it. Fix: ${fix}.`;
   }
   if (r.role === 'tools' && !blocking(m, r) && !(m.lend?.server || m.lend?.workspaces?.length)) return 'Tick a server or folder to lend.';

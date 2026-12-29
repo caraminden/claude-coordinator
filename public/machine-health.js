@@ -177,7 +177,7 @@ function ofRest(m, live, setups, c) {
     };
   // Its Builds worked until Citadel's build images changed (src/role-setup.ts imagesChanged, imagesMissing).
   if (failed?.r.role === 'builds' && /build images changed since|isn't pulled on this PC/.test(failed.run?.why ?? ''))
-    return { tone: 'warn', word: 'Needs set-up', say: 'Builds need new build images', why: 'Citadel’s build images are new or missing there: no build starts here until Set up pulls them.', act: { kind: 'role', label: 'See Builds', role: 'builds' }, need: true };
+    return { tone: 'warn', word: 'Needs set-up', say: 'Builds need new build images', why: 'This computer lacks Citadel’s newest build images. No build starts here until you press Set up under Builds.', act: { kind: 'role', label: 'See Builds', role: 'builds' }, need: true };
   if (failed) return { tone: 'warn', word: 'Set-up failed', say: `${failed.r.name} isn't set up`, why: `Setting up ${failed.r.name} failed. Nothing is waiting for it.`, act: { kind: 'role', label: 'See why', role: failed.r.role }, need: true };
   if (m.signed_out && on.length) return { tone: 'warn', word: 'Signed out', say: 'Nobody is signed in to Windows there', why: 'Desktop jobs wait until someone signs in to Windows on that computer.', need: true };
   // The server's own findings about tools and folders count only while they are lent to someone.

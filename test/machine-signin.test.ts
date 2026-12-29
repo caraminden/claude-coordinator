@@ -282,6 +282,17 @@ test('a self-test has the logins looked at now, not at their next six hours: its
   await facts();
   assert.equal(pod.looks.length, 2);
   assert.equal(agent.worker.facts().accounts?.[0]?.dead, true);
+  // One asked for while a look still runs waits for it: a sign-in waits on both, and no login is renewed twice at once.
+  let end = () => {};
+  agent.looking = new Promise<void>((done) => (end = done));
+  pod.put('.claude/.credentials.json', '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r"}}');
+  agent.at.signIn = agent.at.logins = 0;
+  await agent.keepFacts();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(pod.looks.length, 2);
+  end();
+  await agent.looking;
+  assert.equal(pod.looks.length, 3);
 });
 
 test('a sign-in waits for a look at the old login to end, which could blank the new one', async () => {

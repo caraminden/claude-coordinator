@@ -159,5 +159,5 @@ test('Builds waiting for new build images say so, not that their set-up failed',
 test('a passed self-test does not read all good while no Claude sign-in there works', () => {
   const chip = (there: string) => testWord(pc({ worker: worker({ passed: 1, image: { state: 'ready', text: '' }, test: { id: 'a', at: 1, done: 2, ok: true, why: null, lines: [] }, accounts: [{ n: 1, there }] }) }), 9, 9);
   assert.deepEqual(chip('in'), ['ok', 'All passed']);
-  assert.deepEqual(chip('expired'), ['warn', 'Passed · needs sign-in']);
+  assert.deepEqual(chip('expired'), ['warn', 'Passed · needs Claude sign-in']);
 });

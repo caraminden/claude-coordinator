@@ -534,7 +534,8 @@ export class WorkerAgent {
       if (got.slots && said(got.slots) !== said(this.worker.signedIn.slots)) await this.worker.checkSignIn(got);
       if (now - this.at.logins >= LOGIN_MS && got.slots && !this.signin && this.worker.cfg.image !== NO_IMAGE && (this.image?.state === 'own' || this.image?.state === 'ready')) {
         this.at.logins = now;
-        this.looking = this.lookAtLogins(got.slots);
+        // After one still under way: a self-test can ask for the next early.
+        this.looking = this.looking.then(() => this.lookAtLogins(got.slots ?? []));
       }
     }
   }

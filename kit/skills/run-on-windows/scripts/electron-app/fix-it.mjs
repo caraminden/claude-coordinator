@@ -74,7 +74,7 @@ try {
   check(up, `the rig's own agent, ${name}, runs and is connected (${connects}, ${procs().length} processes)`);
   if (!up) {
     const last = ps(
-      `(Get-ScheduledTask -TaskName '${task}').State; (Get-ScheduledTaskInfo -TaskName '${task}').LastTaskResult; Get-CimInstance Win32_Process -Filter "Name='node.exe' or Name='conhost.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $("$($_.CommandLine)" -replace 'ccm_\\S+', 'ccm_...')" }`,
+      `(Get-ScheduledTask -TaskName '${task}').State; (Get-ScheduledTaskInfo -TaskName '${task}').LastTaskResult; Get-CimInstance Win32_Process -Filter "Name='node.exe' or Name='conhost.exe'" | Where-Object CommandLine -like '*${name}*' | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $("$($_.CommandLine)" -replace 'ccm_\\S+', 'ccm_...')" }`,
     );
     let log = 'no log';
     try {

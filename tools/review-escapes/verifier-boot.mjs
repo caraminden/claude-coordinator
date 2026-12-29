@@ -45,9 +45,9 @@ async function stop() {
   } catch {
     /* gone */
   }
-  // Gone before a restart opens the same database and port.
-  for (let i = 0; i < 40 && alive(s.pgid); i++) await sleep(250);
-  if (alive(s.pgid))
+  // The whole group gone (the shell goes before the server) before a restart opens the same database and port.
+  for (let i = 0; i < 40 && alive(-s.pgid); i++) await sleep(250);
+  if (alive(-s.pgid))
     try {
       process.kill(-s.pgid, 'SIGKILL');
     } catch {

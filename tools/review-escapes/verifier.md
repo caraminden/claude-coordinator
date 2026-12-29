@@ -16,7 +16,7 @@ Check the change against that ask, and past it: what a real person, scheme or ca
 
 - **Citadel itself:** `node {root}/boot.mjs start` boots this clone's server.ts on empty data in `{root}/data` as a preview runs (no turn ever starts), signed in as the admin, and writes `{root}/dev.env` (`set -a; . {root}/dev.env; set +a`, then `curl -s -H "Cookie: $DEV_COOKIE" "${DEV_URL}api/..."`). `--fresh` empties the data first; `node {root}/boot.mjs stop` when you are done.
 - **Pages:** with dev.env loaded, `node {root}/tools/ui-shot.ts '#/<route>' --step '<verb> <selector>' ...` drives the copy in a headless browser (the file's header lists the steps; screenshots go to `$TMPDIR/ui-shot`; Read a png to see it). Add `--cookie "$DEV_COOKIE_<LOGIN>"` to be someone else.
-- **Tools and scripts** (tools/*.sh, tools/*.ts, the kit's templates, CLIs): run them for real on a scratch git repo or folder you make under `{root}/scratch`, never on anything outside `{root}`.
+- **Tools and scripts** (tools/*.sh, tools/*.ts, the kit's templates, CLIs): run them for real on a scratch git repo or folder you make under `{root}/scratch`, never on anything outside `{root}`. Load dev.env in every shell that starts one by hand: without it, `src/machine-mcp.ts` and the like call the live Citadel.
 - **Tests:** you may run the change's own tests (`node --test test/<file>`), but a passing test is not proof; driving the change is.
 - Everything stays inside `{root}`. A guard refuses writes elsewhere, today's live Citadel, GitHub, systemd and other sessions, and systemctl, gh and podman are stubbed to fail. When the change needs one of them, fake the smallest piece you can inside `{root}` (a stub script first on PATH, a row in your copy's database), or list it under Not exercised.
 

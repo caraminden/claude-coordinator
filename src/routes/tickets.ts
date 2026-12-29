@@ -28,6 +28,7 @@ import { historyPage } from '../history.ts';
 import { factsText, liveFacts } from '../live-facts.ts';
 import { hostCheckAnswer } from '../host-check.ts';
 import { shipRisk, shipRiskText } from '../ship-risk.ts';
+import { readOff } from '../off-thread-reads.ts';
 import { GLOBAL_OWNER } from '../properties.ts';
 import { landArgs } from '../land.ts';
 import { checkHandoff, isShipOption, prepareHandoff, shipOnClick, startHandoff } from '../ship-handoff.ts';
@@ -1467,7 +1468,7 @@ export const ticketRoutes: Route[] = [
     path: '/api/tickets/:ticket/peer',
     who: ['minion'],
     refuse: 'Only a minion reads another this way',
-    handler({ res, url, app, ticket }) {
+    async handler({ res, url, app, ticket }) {
       const { store, runner } = app;
       const n = Number(url.searchParams.get('number'));
       const last = Math.min(Math.max(Number(url.searchParams.get('last')) || 10, 1), 50);
@@ -1476,21 +1477,7 @@ export const ticketRoutes: Route[] = [
       const v = runner.view(target);
       // Its spend against its budget too (#1114), which list_tickets' lines leave out.
       const line = { ...Object.fromEntries(LINE_FIELDS.map((k) => [k, v[k]])), cost: v.cost, budget: v.budget, ...(target.cwd ? { worktree: target.cwd } : {}) };
-      const events = store.listEvents(target.id).flatMap((e) => {
-        const d = JSON.parse(e.data);
-        const keep =
-          e.kind === 'user_message'
-            ? { author: d.author, text: d.text ?? '', ...(d.comment ? { comment: { about: d.comment.about } } : {}) }
-            : e.kind === 'note' || e.kind === 'error'
-              ? { text: d.text ?? '' }
-              : e.kind === 'claude' && d.type === 'assistant' && !d.replaced && (d.message?.content ?? []).some((b: ContentBlock) => b.type === 'text' && b.text!.trim())
-                ? { type: 'assistant', message: { content: d.message.content.filter((b: ContentBlock) => b.type === 'text') }, ...(d.parent_tool_use_id ? { parent_tool_use_id: d.parent_tool_use_id } : {}) }
-                : e.kind === 'claude' && d.type === 'result'
-                  ? { type: 'result', is_error: !!d.is_error, ...(d.stop_reason ? { stop_reason: d.stop_reason } : {}) }
-                  : null;
-        return keep ? [{ kind: e.kind, data: JSON.stringify(keep) }] : [];
-      });
-      return json(res, 200, { ticket: line, events: events.slice(-last), skipped: Math.max(events.length - last, 0) });
+      return json(res, 200, { ticket: line, ...(await readOff(store.db, 'readableEvents', { id: target.id, last })) });
     },
   },
   {

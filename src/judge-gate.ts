@@ -4,79 +4,19 @@
 // and minions read is kit/skills/critique/references/fresh-judge.md, the line and its numbers docs/adr/0066.
 import { stat } from 'node:fs/promises';
 import { basename, extname, relative } from 'node:path';
-import type { ContentBlock } from './claude-events.ts';
-import { isCodexModel } from './codex.ts';
+import { type JudgeRun, outsider } from './chat-reads.ts';
 import type { Store, Ticket } from './db.ts';
-import { GEMINI_MODELS } from './gemini.ts';
 import { HttpError, type App } from './http.ts';
-import { failed, runsReview, words } from './review-gate.ts';
+import { readOff } from './off-thread-reads.ts';
 import { offSkills } from './skills.ts';
-
-type Row = { type?: string; model?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
-/** One judge a minion ran: what it was, its brief, and whether it reported, is still going, or couldn't run (`why`). */
-export type JudgeRun = { agent: string; brief: string; end: 'back' | 'running' | 'failed'; why?: string /** The event that started it. */; at: number };
 
 type Minion = Pick<Ticket, 'id' | 'project_id' | 'kind' | 'cwd' | 'created_at' | 'model' | 'last_model'>;
 
-const JUDGE = /(?:^|:)(critic|fresh-eyes|reviewer)$/;
 /** States that say the work isn't handed over yet. */
 const UNDERWAY = new Set(['outside', 'sealed', 'parked', 'blocked', 'pending-deploy']);
 /** Minions whose pictures, clips and sound are the work; anyone else's are proof of it. */
 const MAKERS = new Set(['art', 'design', 'ideation']);
 const MEDIA = /^\.(png|jpe?g|gif|webp|svg|mp4|webm|mov|mp3|wav|ogg)$/;
-const LIMIT = /usage limit|rate limit|hit your .{0,20}limit|overloaded|API Error/i;
-
-const blocks = (e: Row) => (Array.isArray(e.message?.content) ? e.message.content : []) as ContentBlock[];
-/** A judge's whole answer is Claude's own word that it couldn't run. */
-const stopped = (s: string) => s.length < 600 && LIMIT.test(s);
-const firstLine = (s: string) => s.trim().split('\n')[0].slice(0, 160);
-
-/** The judges this minion ran, oldest first, from its stored chat. A Codex or Gemini turn has no Grunts: its outside review command is its judge. */
-export function judgeRuns(store: Store, ticket: Pick<Minion, 'id' | 'model' | 'last_model'>): JudgeRun[] {
-  const outside = outsider(ticket);
-  const runs = new Map<string, JudgeRun>();
-  const background = new Set<string>();
-  const first = store.db.prepare(`SELECT id FROM events WHERE ticket_id = ? AND kind = 'claude' AND (data LIKE '%"subagent_type"%'${outside ? " OR data LIKE '%-review%'" : ''}) ORDER BY id LIMIT 1`).get(ticket.id) as { id: number } | undefined;
-  if (!first) return [];
-  // How a review's exit reads goes by the model of the turn that ran it, named on that turn's init row alone.
-  const init = store.db.prepare(`SELECT data FROM events WHERE ticket_id = ? AND id < ? AND kind = 'claude' AND data LIKE '%"subtype":"init"%' ORDER BY id DESC LIMIT 1`).get(ticket.id, first.id) as { data: string } | undefined;
-  let model = (init && (JSON.parse(init.data) as Row).model) || (ticket.last_model ?? ticket.model);
-  const rows = store.db.prepare("SELECT id, data FROM events WHERE ticket_id = ? AND id >= ? AND kind = 'claude' ORDER BY id").iterate(ticket.id, first.id) as Iterable<{ id: number; data: string }>;
-  for (const { id, data } of rows) {
-    const e = JSON.parse(data) as Row;
-    if (e.type === 'system' && e.model) model = e.model;
-    const own = e.parent_tool_use_id ? runs.get(e.parent_tool_use_id) : undefined;
-    // A background judge has reported when its latest message is words with no call beside them.
-    if (own && background.has(e.parent_tool_use_id!)) {
-      const said =
-        e.type === 'assistant' && blocks(e).every((b) => b.type === 'text')
-          ? blocks(e)
-              .map((b) => b.text ?? '')
-              .join('\n')
-          : null;
-      Object.assign(own, said === null ? { end: 'running' } : stopped(said) ? { end: 'failed', why: firstLine(said) } : { end: 'back' });
-    }
-    if (e.parent_tool_use_id) continue;
-    for (const b of blocks(e)) {
-      if (b.type === 'tool_use' && b.id) {
-        const input = (b.input ?? {}) as { subagent_type?: unknown; prompt?: unknown; command?: unknown };
-        const agent = JUDGE.exec(String(input.subagent_type ?? ''))?.[1];
-        const command = String(input.command ?? '');
-        if (agent && (b.name === 'Agent' || b.name === 'Task')) runs.set(b.id, { agent, brief: String(input.prompt ?? ''), end: 'running', at: id });
-        else if (outside && (runsReview(command, 'codex') || runsReview(command, 'gemini'))) runs.set(b.id, { agent: 'outside', brief: command, end: 'running', at: id });
-      } else if (b.type === 'tool_result' && b.tool_use_id) {
-        const run = runs.get(b.tool_use_id);
-        if (!run) continue;
-        const text = words(b);
-        if (text.startsWith('Async agent launched')) background.add(b.tool_use_id);
-        // An outside review says it couldn't run by how it exits; its words are its report.
-        else if (run.agent === 'outside' ? failed(b, isGemini(model) ? 'gemini' : undefined) : b.is_error || stopped(text)) Object.assign(run, { end: 'failed', why: firstLine(text) });
-        else run.end = 'back';
-      }
-    }
-  }
-  return [...runs.values()];
-}
 
 /** What a hand-over needs: nothing, a line in the chat saying no judge read it, or a refusal. */
 export type Judged = { refusal?: string; note?: string /** With a reply's refusal: the names of the work it is about. */; files?: string };
@@ -101,14 +41,6 @@ function wordsJudge(store: Store, ticket: Minion): string {
   return eyes && !eyes.enabled ? 'citadel:critic' : 'citadel:fresh-eyes';
 }
 
-const isGemini = (model: string | null | undefined) => GEMINI_MODELS.some(([id]) => model?.startsWith(id));
-
-/** A Codex or Gemini turn has no Grunts: its outside review is its judge. */
-const outsider = (ticket: Pick<Minion, 'model' | 'last_model'>): string | null => {
-  const model = ticket.last_model ?? ticket.model;
-  return isCodexModel(model) ? 'citadel-codex-review' : isGemini(model) ? 'citadel-gemini-review' : null;
-};
-
 /** What to run, with `gives` for the work the brief names. */
 function run(store: Store, ticket: Minion, first: string, gives: string): string {
   const own = outsider(ticket);
@@ -125,17 +57,24 @@ const names = (brief: string, file: string) =>
     .some((before) => !/[\w.-]$/.test(before));
 const named = (runs: JudgeRun[], path: string) => runs.filter((r) => r.agent === 'outside' || names(r.brief, basename(path)));
 
+/** judgeRuns off the server's thread, once what this turn just wrote is there to read: it goes through the whole chat. */
+async function judged(store: Store, ticket: Minion): Promise<JudgeRun[]> {
+  await store.allWritten();
+  const { id, model, last_model } = ticket;
+  return readOff(store.db, 'judgeRuns', { ticket: { id, model, last_model } });
+}
+
 /** A choices page about to go on a card. One already on a card in this chat was handed over before. */
-export function pageCheck(store: Store, ticket: Minion, path: string): Judged {
+export async function pageCheck(store: Store, ticket: Minion, path: string): Promise<Judged> {
   if (off(store, ticket) || store.eventsOfKinds(ticket.id, ['question']).some((e) => JSON.parse(e.data).doc?.path === path)) return {};
-  return settle(named(judgeRuns(store, ticket), path), basename(path), run(store, ticket, "Have it read against the person's own words.", path));
+  return settle(named(await judged(store, ticket), path), basename(path), run(store, ticket, "Have it read against the person's own words.", path));
 }
 
 /** A propose_plan card's own fields: a memory, machine or instructions edit is kept as a plan too, with a field of its own. */
 const PLAN_KEYS = new Set(['id', 'summary', 'plan', 'to', 'status', 'by', 'at']);
 
 /** A plan about to go on a card: the first one, or a new one after an approved plan. A revision answers a person's notes on a plan already read. */
-export function planCheck(store: Store, ticket: Minion): Judged {
+export async function planCheck(store: Store, ticket: Minion): Promise<Judged> {
   if (off(store, ticket)) return {};
   const before = store
     .eventsOfKinds(ticket.id, ['plan'])
@@ -143,15 +82,15 @@ export function planCheck(store: Store, ticket: Minion): Judged {
     .filter((p) => Object.keys(p.card).every((k) => PLAN_KEYS.has(k)))
     .at(-1);
   if (before && before.card.status !== 'approved') return {};
-  const read = judgeRuns(store, ticket).filter((r) => r.at > (before?.id ?? 0) && (r.agent === 'outside' || (r.agent !== 'reviewer' && /plan/i.test(r.brief))));
+  const read = (await judged(store, ticket)).filter((r) => r.at > (before?.id ?? 0) && (r.agent === 'outside' || (r.agent !== 'reviewer' && /plan/i.test(r.brief))));
   return settle(read, 'this plan', run(store, ticket, "Save the plan to a file named plan-<what>.md, then have it read against the person's own words.", 'its path'));
 }
 
 /** Pictured options about to go on a question card: takes to pick from. A sheet or folder can stand for them, so any judge of the minion's counts. */
-export function picturesCheck(store: Store, ticket: Minion): Judged {
+export async function picturesCheck(store: Store, ticket: Minion): Promise<Judged> {
   if (off(store, ticket)) return {};
   return settle(
-    judgeRuns(store, ticket).filter((r) => r.agent !== 'reviewer'),
+    (await judged(store, ticket)).filter((r) => r.agent !== 'reviewer'),
     "this card's pictures",
     run(store, ticket, "Have them read against the person's own words.", "the pictures' paths"),
   );
@@ -183,7 +122,7 @@ export async function replyCheck(store: Store, ticket: Minion, files: string[], 
   if (UNDERWAY.has(state ?? '') || off(store, ticket)) return {};
   const mine = await deliverables(store, ticket, files, since);
   if (!mine.length) return {};
-  const all = judgeRuns(store, ticket);
+  const all = await judged(store, ticket);
   const runs = all.filter((r) => r.agent !== 'reviewer');
   // A document in the worktree ships, so the change's own reviewer read it. Pictures reach a critic on a sheet, under another name.
   const judges = (f: string) => (MEDIA.test(extname(f).toLowerCase()) ? runs : f.startsWith(`${ticket.cwd}/`) && all.some((r) => r.agent === 'reviewer' && r.end === 'back') ? all.filter((r) => r.agent === 'reviewer') : named(runs, f));

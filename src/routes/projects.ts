@@ -58,7 +58,7 @@ import { iconHeaders, iconVersion, readIcon } from '../scheme-icon.ts';
 import { addArchitectureCheck, addMemoryCurator } from '../standard-audits.ts';
 import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
-import { spokenText } from '../memory.ts';
+import { spokenText } from '../chat-reads.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
 import { afterAllWrites, HttpError, json, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
 

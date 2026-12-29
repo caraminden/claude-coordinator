@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { ftsQuery, heredocTargets, shortPath, type HandoffHit, type MinionHit } from '../src/minion-index.ts';
+import { heredocTargets, shortPath } from '../src/chat-reads.ts';
+import { ftsQuery, type HandoffHit, type MinionHit } from '../src/minion-index.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 import { agentToken, bootServer, until } from './helpers.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
@@ -48,7 +49,7 @@ test('paths, heredocs and queries', () => {
   assert.equal(ftsQuery('NEAR( * " OR -'), '"near" "or"', 'operators and quotes never reach MATCH');
 });
 
-test('a closed minion is indexed with its brief, last words and the files it wrote; open ones and other schemes are not', () => {
+test('a closed minion is indexed with its brief, last words and the files it wrote; open ones and other schemes are not', async () => {
   const store = new Store(join(root, 'one.db'));
   const A = store.createProject('A', null);
   const B = store.createProject('B', null);
@@ -59,8 +60,8 @@ test('a closed minion is indexed with its brief, last words and the files it wro
   const unrelated = store.createTicket({ project_id: A.id, title: 'Usage bar colours', permission_mode: 'default', created_by: 'Cara' });
   store.updateTicket(unrelated.id, { status: 'closed' });
 
-  assert.equal(store.minionIndex.indexClosed(A.id), 2);
-  assert.equal(store.minionIndex.indexClosed(A.id), 0, 'nothing new: no rebuild');
+  assert.equal(await store.minionIndex.indexClosed(A.id), 2);
+  assert.equal(await store.minionIndex.indexClosed(A.id), 0, 'nothing new: no rebuild');
   const hits = store.minionIndex.search(A.id, 'seed script') as Hit[];
   assert.deepEqual(
     hits.map((h) => h.number),
@@ -83,11 +84,11 @@ test('a closed minion is indexed with its brief, last words and the files it wro
 
   // Closing the open one indexes it on the next call; reopening and closing again replaces its row.
   store.updateTicket(open.id, { status: 'closed' });
-  assert.equal(store.minionIndex.indexClosed(A.id), 1);
+  assert.equal(await store.minionIndex.indexClosed(A.id), 1);
   store.updateTicket(open.id, { status: 'idle' });
   store.updateTicket(open.id, { title: 'Seeding, renamed' });
   store.updateTicket(open.id, { status: 'closed' });
-  assert.equal(store.minionIndex.indexClosed(A.id), 1);
+  assert.equal(await store.minionIndex.indexClosed(A.id), 1);
   assert.deepEqual(
     (store.minionIndex.search(A.id, 'renamed') as Hit[]).map((h) => h.title),
     ['Seeding, renamed'],
@@ -100,26 +101,26 @@ test('a closed minion is indexed with its brief, last words and the files it wro
   const after = seeder(store, A.id, 'Closed after the broken one');
   const index = store.minionIndex as any;
   const real = index.indexTicket;
-  index.indexTicket = function (p: number, t: { id: number }) {
+  index.indexTicket = function (p: number, t: { id: number }, text: unknown) {
     if (t.id === bad.id) throw new Error('bad json');
-    return real.call(this, p, t);
+    return real.call(this, p, t, text);
   };
   const quiet = console.error;
   console.error = () => {};
   try {
-    assert.equal(store.minionIndex.indexClosed(A.id), 2);
+    assert.equal(await store.minionIndex.indexClosed(A.id), 2);
   } finally {
     console.error = quiet;
     index.indexTicket = real;
   }
-  assert.equal(store.minionIndex.indexClosed(A.id), 0, 'the broken one is not retried');
+  assert.equal(await store.minionIndex.indexClosed(A.id), 0, 'the broken one is not retried');
   assert.ok((store.minionIndex.search(A.id, 'closed after broken') as Hit[]).some((h) => h.ticket_id === after.id));
 
   // since: only minions closed on or after it.
   assert.deepEqual(store.minionIndex.search(A.id, 'seed', { since: Date.now() + 60_000 }), []);
 
   // B's own search sees B's.
-  store.minionIndex.indexClosed(B.id);
+  await store.minionIndex.indexClosed(B.id);
   assert.deepEqual(
     (store.minionIndex.search(B.id, 'seed script') as Hit[]).map((h) => h.ticket_id),
     [other.id],
@@ -254,7 +255,7 @@ test('the route and search_minions: the server fills the index itself, and a min
   }
 });
 
-test('a re-close in the same millisecond as the first close is indexed again', () => {
+test('a re-close in the same millisecond as the first close is indexed again', async () => {
   const store = new Store(join(root, 'same-ms.db'));
   const p = store.createProject('Same ms', null);
   const t = store.createTicket({ project_id: p.id, title: 'Quick', permission_mode: 'default', created_by: 'Cara' });
@@ -263,10 +264,10 @@ test('a re-close in the same millisecond as the first close is indexed again', (
   Date.now = () => frozen;
   try {
     store.updateTicket(t.id, { status: 'closed' });
-    assert.equal(store.minionIndex.indexClosed(p.id), 1);
+    assert.equal(await store.minionIndex.indexClosed(p.id), 1);
     store.updateTicket(t.id, { status: 'idle' });
     store.updateTicket(t.id, { status: 'closed' });
-    assert.equal(store.minionIndex.indexClosed(p.id), 1);
+    assert.equal(await store.minionIndex.indexClosed(p.id), 1);
   } finally {
     Date.now = realNow;
   }

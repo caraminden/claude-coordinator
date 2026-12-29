@@ -5,6 +5,8 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { type ClosedText, closedText, judgeRuns, reviewsSinceShip } from './chat-reads.ts';
+import type { ContentBlock } from './claude-events.ts';
 import { eventQueries } from './db/events.ts';
 import { releaseQueries } from './db/releases.ts';
 import type { Store } from './db.ts';
@@ -69,6 +71,47 @@ const reads = {
       day: number;
       bytes: number;
     }[];
+  },
+
+  /** What a minion said and was told, for read_minion: the newest `last`, and how many came before them. */
+  readableEvents(db: DatabaseSync, { id, last }: { id: number; last: number }): { events: { kind: string; data: string }[]; skipped: number } {
+    const rows = eventQueries.listEvents.call({ db } as Store, id);
+    const events = rows.flatMap((e) => {
+      const d = JSON.parse(e.data);
+      const keep =
+        e.kind === 'user_message'
+          ? { author: d.author, text: d.text ?? '', ...(d.comment ? { comment: { about: d.comment.about } } : {}) }
+          : e.kind === 'note' || e.kind === 'error'
+            ? { text: d.text ?? '' }
+            : e.kind === 'claude' && d.type === 'assistant' && !d.replaced && (d.message?.content ?? []).some((b: ContentBlock) => b.type === 'text' && b.text!.trim())
+              ? { type: 'assistant', message: { content: d.message.content.filter((b: ContentBlock) => b.type === 'text') }, ...(d.parent_tool_use_id ? { parent_tool_use_id: d.parent_tool_use_id } : {}) }
+              : e.kind === 'claude' && d.type === 'result'
+                ? { type: 'result', is_error: !!d.is_error, ...(d.stop_reason ? { stop_reason: d.stop_reason } : {}) }
+                : null;
+      return keep ? [{ kind: e.kind, data: JSON.stringify(keep) }] : [];
+    });
+    return { events: events.slice(-last), skipped: Math.max(events.length - last, 0) };
+  },
+
+  /** What the minion index keeps of each closed minion, or why its chat couldn't be read. */
+  closedTexts(db: DatabaseSync, { ids }: { ids: number[] }): (ClosedText | string)[] {
+    return ids.map((id) => {
+      try {
+        return closedText(db, id);
+      } catch (e) {
+        return (e as Error).message;
+      }
+    });
+  },
+
+  /** The reviews a ship is checked against (reviewRefusal, src/review-gate.ts). */
+  reviewsSinceShip(db: DatabaseSync, { id }: { id: number }): ReturnType<typeof reviewsSinceShip> {
+    return reviewsSinceShip({ db }, id);
+  },
+
+  /** The judges a card or a reply is checked against (src/judge-gate.ts). */
+  judgeRuns(db: DatabaseSync, { ticket }: { ticket: Parameters<typeof judgeRuns>[1] }): ReturnType<typeof judgeRuns> {
+    return judgeRuns({ db }, ticket);
   },
 
   /** Minions' task lists replayed from all their events, for rebuildPlans (src/turn-progress.ts). */

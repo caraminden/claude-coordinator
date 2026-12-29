@@ -134,7 +134,7 @@ export async function cleanQuestions(app: App, ticket: Ticket | TicketView, raw:
     }
   }
   resolveAfters(questions);
-  if (questions.some((q) => q.options.some((o) => o.image))) judgedFirst(app, ticket, picturesCheck(app.store, ticket));
+  if (questions.some((q) => q.options.some((o) => o.image))) judgedFirst(app, ticket, await picturesCheck(app.store, ticket));
   return questions;
 }
 
@@ -157,6 +157,6 @@ export async function choicesDoc(app: App, ticket: Ticket | TicketView, raw: unk
   const kit = /\bwhy[-_]not\b/.test(html) ? await readFile(join(dirname(found.file), 'mockkit.js'), 'utf8').catch(() => null) : null;
   if (kit != null && !kit.includes('mk-why-not')) throw new HttpError(400, "the mockkit.js beside doc is too old to show its reasons: copy the kit's current mockkit.js and mockkit.css over it (citadel:docs-and-mocks skill)");
   // A fresh judge reads it before a person decides from it (#3000).
-  judgedFirst(app, ticket, pageCheck(app.store, ticket, found.abs));
+  judgedFirst(app, ticket, await pageCheck(app.store, ticket, found.abs));
   return { path: found.abs, title: pageTitle(html, found.abs) };
 }

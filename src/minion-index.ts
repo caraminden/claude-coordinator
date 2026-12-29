@@ -4,9 +4,10 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { type ClosedText, cut } from './chat-reads.ts';
 import type { Store } from './db.ts';
 import { reconcileMoved, tidyForClosed } from './handoff-tidy.ts';
-import { spokenText } from './memory.ts';
+import { readOff } from './off-thread-reads.ts';
 import { projectSharedDir } from './workspace.ts';
 
 // rowid is the ticket's id, so a minion closed again replaces its row. Porter stems "scripts" and "seeding".
@@ -18,27 +19,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS handoff_index USING fts5(name, body, project_
 /** A folder listed within this long of its last change is listed again next pass: see syncHandoffs. */
 const RACY_MS = 2_000;
 const BRIEF_MAX = 3000;
-const SAID_MAX = 4000;
 /** Minions indexed between yields: each reads its events (0.2 to 1.6 MB on Citadel's), so a few keep the server's loop free. */
 const PER_CALL = 5;
-const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
-
-/** A path as a reader would say it: worktree-relative, $TMPDIR/… for scratch, shared/… for the shared folder. */
-export function shortPath(p: string): string {
-  return p
-    .replace(/^.*\/projects\/\d+\/tickets\/\d+\//, '')
-    .replace(/^.*\/projects\/\d+\/tmp\/\d+\//, '$TMPDIR/')
-    .replace(/^.*\/projects\/\d+\/shared\/project\//, 'shared/')
-    .replace(/^"?\$\{?TMPDIR\}?"?\//, '$TMPDIR/')
-    .replace(/"$/, '');
-}
-
-/** Files a Bash command writes from a heredoc (`cat > x <<EOF`, `tee x <<EOF`): how most scratch scripts get made. */
-export function heredocTargets(cmd: string): string[] {
-  const out: string[] = [];
-  for (const m of cmd.matchAll(/(?:\bcat\s*>>?|\btee\s+(?:-a\s+)?)\s*("?)([^\s"'<>|;&]+)\1\s*<</g)) out.push(m[2]);
-  return out;
-}
 
 /** A person's or agent's words as an FTS5 query: every word quoted (no operators get through), all of them, or any with `any`. */
 export function ftsQuery(q: string, any = false): string {
@@ -80,17 +62,21 @@ export class MinionIndex {
   private markKey = (projectId: number) => `minion_index_after:${projectId}`;
 
   /** Index the scheme's minions closed since the last call, oldest first, at most `max`; returns how many. */
-  indexClosed(projectId: number, max = PER_CALL): number {
+  async indexClosed(projectId: number, max = PER_CALL): Promise<number> {
     const [at, id] = this.store.getSetting<[number, number]>(this.markKey(projectId)) ?? [0, 0];
     const rows = this.db
       .prepare(`SELECT id, number, title, coalesce(closed_at, updated_at) AS at FROM tickets
       WHERE project_id = :p AND kind = 'ticket' AND status = 'closed' AND (coalesce(closed_at, updated_at) > :at OR (coalesce(closed_at, updated_at) = :at AND id > :id))
       ORDER BY at, id LIMIT :max`)
       .all({ p: projectId, at, id, max }) as { id: number; number: number; title: string; at: number }[];
-    for (const t of rows) {
+    if (!rows.length) return 0;
+    const texts = await readOff(this.db, 'closedTexts', { ids: rows.map((t) => t.id) });
+    for (const [i, t] of rows.entries()) {
       // One unreadable transcript is skipped, not retried: the mark must still pass it, or the scheme's index stops there.
       try {
-        const briefText = this.indexTicket(projectId, t);
+        const text = texts[i];
+        if (typeof text === 'string') throw new Error(text);
+        const briefText = this.indexTicket(projectId, t, text);
         this.onClosed?.(projectId, briefText);
       } catch (e) {
         console.error(`minion index: skipped #${t.number} (ticket ${t.id}): ${(e as Error).message}`);
@@ -100,36 +86,10 @@ export class MinionIndex {
     return rows.length;
   }
 
-  private indexTicket(projectId: number, t: { id: number; number: number; title: string; at: number }): string {
-    const brief = (this.db.prepare("SELECT data FROM events WHERE ticket_id = ? AND kind = 'user_message' ORDER BY id LIMIT 1").get(t.id) as { data: string } | undefined)?.data;
-    let briefText = '';
-    try {
-      briefText = brief ? spokenText('user_message', JSON.parse(brief)) : '';
-    } catch {}
-    // Its last words: the newest top-level replies (not a Grunt's), newest last, up to SAID_MAX.
-    const said: string[] = [];
-    let len = 0;
-    for (const r of this.db.prepare("SELECT data FROM events WHERE ticket_id = ? AND kind = 'claude' ORDER BY id DESC LIMIT 400").iterate(t.id) as Iterable<{ data: string }>) {
-      try {
-        const d = JSON.parse(r.data);
-        if (d.parent_tool_use_id) continue;
-        const text = spokenText('claude', d).trim();
-        if (!text) continue;
-        said.unshift(cut(text, 1500));
-        if ((len += text.length) >= SAID_MAX) break;
-      } catch {}
-    }
-    const files = new Set<string>();
-    const calls = this.db
-      .prepare(`SELECT json_extract(c.value, '$.name') AS name, json_extract(c.value, '$.input.file_path') AS path, json_extract(c.value, '$.input.command') AS cmd
-      FROM events e, json_each(e.data, '$.message.content') c
-      WHERE e.ticket_id = ? AND e.kind = 'claude' AND e.data LIKE '%"tool_use"%' AND json_valid(e.data) AND json_extract(c.value, '$.type') = 'tool_use'
-        AND (json_extract(c.value, '$.name') IN ('Write', 'Edit', 'MultiEdit', 'NotebookEdit') OR (json_extract(c.value, '$.name') = 'Bash' AND json_extract(c.value, '$.input.command') LIKE '%<<%'))`)
-      .all(t.id) as { name: string; path: string | null; cmd: string | null }[];
-    for (const c of calls) for (const p of c.name === 'Bash' ? heredocTargets(c.cmd ?? '') : c.path ? [c.path] : []) files.add(shortPath(p));
+  private indexTicket(projectId: number, t: { id: number; number: number; title: string; at: number }, { briefText, said, files }: ClosedText): string {
     const type = String(this.store.props.forTarget('minion', t.id).type ?? '');
     this.db.prepare('DELETE FROM minion_index WHERE rowid = ?').run(t.id);
-    this.db.prepare('INSERT INTO minion_index (rowid, title, type, brief, said, files, project_id, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(t.id, t.title, type, cut(briefText, BRIEF_MAX), said.join('\n\n'), [...files].slice(0, 200).join('\n'), projectId, t.at);
+    this.db.prepare('INSERT INTO minion_index (rowid, title, type, brief, said, files, project_id, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(t.id, t.title, type, cut(briefText, BRIEF_MAX), said.join('\n\n'), files.slice(0, 200).join('\n'), projectId, t.at);
     return briefText;
   }
 
@@ -277,7 +237,7 @@ export class MinionIndexer {
     try {
       for (const p of this.store.listProjects()) {
         await new Promise((r) => setImmediate(r));
-        while (this.store.minionIndex.indexClosed(p.id) > 0) await new Promise((r) => setImmediate(r));
+        while ((await this.store.minionIndex.indexClosed(p.id)) > 0) await new Promise((r) => setImmediate(r));
         for (const [projectId, briefText] of this.closed.splice(0)) {
           try {
             await tidyForClosed(this.store, this.dataDir, projectId, briefText);

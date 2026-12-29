@@ -7,7 +7,7 @@ import { setImmediate as yieldLoop } from 'node:timers/promises';
 import type { Store } from './db.ts';
 import { inLine } from './turn-line.ts';
 import { thrown } from './thrown.ts';
-import type { ContentBlock } from './claude-events.ts';
+import { spokenText } from './chat-reads.ts';
 
 // No foreign keys, like person_notes, so an older release's deleteTicket still works after a rollback;
 // reads join tickets and drop rows older than their minion (an id reused after such a delete).
@@ -57,30 +57,11 @@ export const TWIN_SCORE = 0.63;
 /** Texts in, one unit-length vector per text out; `query` marks a search, which the model wants instructed. */
 export type Embed = (texts: string[], query?: boolean) => Promise<Float32Array[]>;
 
-/** What spokenText reads of an event's data: a message's text, or a Claude event. */
-interface Spoken {
-  text?: unknown;
-  type?: unknown;
-  replaced?: unknown;
-  message?: { content?: ContentBlock[] };
-}
-
 /** An embedder answer that names its input as the problem (a 4xx), not the connection. */
 const refused = (err: unknown) => {
   const { status } = thrown(err);
   return typeof status === 'number' && status >= 400 && status < 500;
 };
-
-/** What people and Claude said in an event, for searching (not tool calls or their output). */
-export function spokenText(kind: string, data: Spoken | null | undefined): string {
-  if (kind === 'user_message') return typeof data?.text === 'string' ? data.text : '';
-  // A reply the link check sent back that its rewrite replaced (#281) isn't in the chat to jump to.
-  if (data?.type !== 'assistant' || data.replaced) return '';
-  return (data.message?.content ?? [])
-    .filter((b) => b?.type === 'text' && typeof b.text === 'string')
-    .map((b) => b.text)
-    .join('\n');
-}
 
 // About 600 tokens a chunk at most: embedding costs about 7 CPU-seconds per 500 tokens on perigee (#331's benchmark).
 const USER_MAX = 1000;

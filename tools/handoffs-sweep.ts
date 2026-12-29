@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { findBriefs } from '../public/briefs.js';
 import { handoffIn } from '../src/ideas.ts';
-import { spokenText } from '../src/memory.ts';
+import { spokenText } from '../src/chat-reads.ts';
 import { isLoose, markedNotPicked, moveFile, NOT_PICKED, SHIPPED } from '../src/handoff-tidy.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
 import { cabalQueries } from '../src/db/cabals.ts';

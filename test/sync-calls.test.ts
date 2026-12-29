@@ -85,7 +85,7 @@ export function syncCalls(text: string): string[] {
 const RARE_MOST = 250;
 const OWED_MOST = 6;
 
-type Class = 'boot' | 'proc' | 'rare' | 'owed';
+type Class = 'boot' | 'proc' | 'rare' | 'few' | 'owed';
 /** file → function → [class, calls, why (owed: the handoff or reason; others: what triggers it)]. */
 type Allow = Record<string, Record<string, [Class | 'unclassed', number, string?]>>;
 
@@ -115,7 +115,7 @@ const MEMBER = /^  (?:(?:public|private|protected|static|async|override|readonly
  * inside a class, `(module)` at the top level. It goes by the formatter's layout (a top-level declaration starts its
  * line, a class member is indented once), which is enough to name where a call lives.
  */
-export function callsByFunction(text: string): Record<string, number> {
+export function callsByFunction(text: string, call = CALL): Record<string, number> {
   const out: Record<string, number> = {};
   let top = '(module)',
     cls = '',
@@ -133,13 +133,36 @@ export function callsByFunction(text: string): Record<string, number> {
       const m = MEMBER.exec(line);
       if (m) member = m[1];
     }
-    const n = line.match(CALL)?.length ?? 0;
+    const n = line.match(call)?.length ?? 0;
     if (n) {
       const who = cls ? `${cls}.${member || '(fields)'}` : top;
       out[who] = (out[who] ?? 0) + n;
     }
   }
   return out;
+}
+
+/** file → function → calls, in every file the server imports. */
+function found(call = CALL): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  for (const f of sources()) {
+    const calls = callsByFunction(readFileSync(f, 'utf8'), call);
+    if (Object.keys(calls).length) out[relative(repo, f)] = calls;
+  }
+  return out;
+}
+
+/** UPDATE_SYNC_CALLS=1: the counts from the code, each function's class and reason kept. */
+function rewrite(file: string, calls: Record<string, Record<string, number>>, allowed: Allow) {
+  const next: Allow = {};
+  for (const [f, fns] of Object.entries(calls)) {
+    next[f] = {};
+    for (const [fn, n] of Object.entries(fns)) {
+      const was = allowed[f]?.[fn];
+      next[f][fn] = was ? ([was[0], n, ...(was[2] ? [was[2]] : [])] as Allow[string][string]) : ['unclassed', n];
+    }
+  }
+  writeFileSync(file, format(next));
 }
 
 /** One function to a line, so a diff shows exactly which call was classed or moved. */
@@ -155,25 +178,10 @@ function format(allow: Allow): string {
 
 test("every blocking call the server's thread can reach is classed, and the ones on busy paths only go down (#1463, #2111)", () => {
   const allowed: Allow = JSON.parse(readFileSync(allowFile, 'utf8'));
-  const found: Record<string, Record<string, number>> = {};
-  for (const f of sources()) {
-    const calls = callsByFunction(readFileSync(f, 'utf8'));
-    if (Object.keys(calls).length) found[relative(repo, f)] = calls;
-  }
-  if (process.env.UPDATE_SYNC_CALLS) {
-    const next: Allow = {};
-    for (const [file, fns] of Object.entries(found)) {
-      next[file] = {};
-      for (const [fn, n] of Object.entries(fns)) {
-        const was = allowed[file]?.[fn];
-        next[file][fn] = was ? ([was[0], n, ...(was[2] ? [was[2]] : [])] as Allow[string][string]) : ['unclassed', n];
-      }
-    }
-    writeFileSync(allowFile, format(next));
-    return;
-  }
+  const calls = found();
+  if (process.env.UPDATE_SYNC_CALLS) return rewrite(allowFile, calls, allowed);
   const over: string[] = [];
-  for (const [file, fns] of Object.entries(found))
+  for (const [file, fns] of Object.entries(calls))
     for (const [fn, n] of Object.entries(fns)) {
       const may = allowed[file]?.[fn];
       if (!may || may[0] === 'unclassed') over.push(`${file}: ${fn} makes ${n} blocking call${n > 1 ? 's' : ''} and has no class`);
@@ -194,9 +202,75 @@ test("every blocking call the server's thread can reach is classed, and the ones
   assert.deepEqual(named(rows.filter((r) => !Number.isInteger(r.row[1]) || r.row[1] < 1)), [], 'each entry counts at least one call');
   assert.deepEqual(named(rows.filter((r) => r.row[0] !== 'boot' && r.row[0] !== 'proc' && !r.row[2])), [], 'a rare or owed entry says what triggers it, and an owed one names its handoff');
   // The totals count the calls in the code, not the numbers in the file: a stale or made-up row can't make room for a new call.
-  const total = (c: Class) => rows.filter((r) => r.row[0] === c).reduce((a, r) => a + (found[r.file]?.[r.fn] ?? 0), 0);
+  const total = (c: Class) => rows.filter((r) => r.row[0] === c).reduce((a, r) => a + (calls[r.file]?.[r.fn] ?? 0), 0);
   assert.ok(total('rare') <= RARE_MOST, `${total('rare')} rare calls, at most ${RARE_MOST}: a new blocking call on a path that runs after listen is written the async way, not added as rare`);
   assert.ok(total('owed') <= OWED_MOST, `${total('owed')} owed calls, at most ${OWED_MOST}: this list only goes down`);
+});
+
+// The other blocking call: a query over a minion's stored chat (#3075). SQLite's reads are synchronous, a chat is up to
+// thousands of rows scattered over a 10 GB file, and on a loaded disk one such read held the server 29 s. A read of
+// `events` in SQL, or a call of a Store method that returns many of them, is classed in test/chat-log-reads.json:
+//
+//   boot   runs before the server listens or once after it starts, or off the server's thread (src/off-thread-reads.ts, a worker).
+//   few    a known small number of rows, found by an index: one by its id, a kind's newest, a page with a limit.
+//   owed   the rest, on the server's thread. What is left to move: its total only goes down.
+const CHAT_READ = /\b(?:FROM|JOIN)\s+events\b|\.(?:listEvents|eventsOfKinds|planEvents|eventsPage|eventsBetween|findEvents|replyTexts)\(/g;
+const CHAT_OWED_MOST = 20;
+const chatFile = join(import.meta.dirname, 'chat-log-reads.json');
+
+/** What is wrong with the chat reads found, against the allow file. */
+function chatFaults(calls: Record<string, Record<string, number>>, allowed: Allow): string[] {
+  return Object.entries(calls).flatMap(([file, fns]) =>
+    Object.entries(fns).flatMap(([fn, n]) => {
+      const [cls, may, why] = allowed[file]?.[fn] ?? ['unclassed', 0];
+      if (!['boot', 'few', 'owed'].includes(cls)) return [`${file}: ${fn} reads the chat log ${n} time${n > 1 ? 's' : ''} and has no class`];
+      if (n > may) return [`${file}: ${fn} reads the chat log ${n} times, ${may} allowed (${cls})`];
+      return why ? [] : [`${file}: ${fn} doesn't say why it is ${cls}`];
+    }),
+  );
+}
+
+test("every read of the stored chats the server's thread can reach is classed, and the long ones only go down (#3075)", () => {
+  const allowed: Allow = JSON.parse(readFileSync(chatFile, 'utf8'));
+  const calls = found(CHAT_READ);
+  if (process.env.UPDATE_SYNC_CALLS) return rewrite(chatFile, calls, allowed);
+  const faults = chatFaults(calls, allowed);
+  assert.deepEqual(
+    faults,
+    [],
+    `${faults.join('\n')}\n\nThe server has one thread, and a query that reads a whole chat holds all of it while the disk is busy (29 s on Dec 28). ` +
+      'Add the read to `reads` in src/off-thread-reads.ts and await readOff(). A read that touches a known few rows by an index goes in ' +
+      'test/chat-log-reads.json as `few`, with how many and why; .claude/rules/server-thread.md has the rule.',
+  );
+  const owed = Object.entries(allowed).flatMap(([file, fns]) =>
+    Object.entries(fns)
+      .filter(([, row]) => row[0] === 'owed')
+      .map(([fn]) => calls[file]?.[fn] ?? 0),
+  );
+  const total = owed.reduce((a, n) => a + n, 0);
+  assert.ok(total <= CHAT_OWED_MOST, `${total} owed chat reads, at most ${CHAT_OWED_MOST}: this list only goes down, so a new one runs through readOff`);
+});
+
+test('a new whole-chat read on the thread is caught, in SQL or through a Store method; one more in a classed function too', () => {
+  // The two shapes that froze the server on Dec 28 (madeByRun in src/schedules.ts, read_minion's route).
+  const old = callsByFunction(
+    [
+      'export class Schedules {',
+      '  madeByRun(id: number) {',
+      "    return this.db.prepare(`SELECT data FROM events WHERE ticket_id = ? AND data LIKE '%create_ticket%'`).all(id);",
+      '  }',
+      '}',
+      'function readMinion(store: Store, id: number) {',
+      '  return store.listEvents(id).map(readable); // FROM events in a comment',
+      '}',
+    ].join('\n'),
+    CHAT_READ,
+  );
+  assert.deepEqual(old, { 'Schedules.madeByRun': 1, readMinion: 1 });
+  const calls = { 'src/x.ts': old };
+  assert.equal(chatFaults(calls, {}).length, 2);
+  assert.deepEqual(chatFaults(calls, { 'src/x.ts': { 'Schedules.madeByRun': ['few', 1, 'why'], readMinion: ['few', 1, 'why'] } }), []);
+  assert.equal(chatFaults({ 'src/x.ts': { readMinion: 2 } }, { 'src/x.ts': { readMinion: ['few', 1, 'why'] } }).length, 1);
 });
 
 test('the files the server imports are found through every plain import form', () => {

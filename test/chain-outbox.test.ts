@@ -517,6 +517,58 @@ test("a leader whose app's deploy failed isn't live until a deploy holds its wor
   assert.deepEqual(s.r.sent.map((x) => x.id).sort(), [live.id, merged.id, late.id].sort());
 });
 
+test("in a scheme this server doesn't run, a second piece whose app's deploy failed is waited for (#3113)", async () => {
+  const s = server();
+  await s.outbox.boot();
+  const leader = minion();
+  work(leader.branch);
+  merge(leader.branch);
+  const part2 = `${leader.branch}-part2`;
+  git('branch', '-q', part2, 'main');
+  const head = work(part2);
+  merge(part2);
+  s.waiters.lastShip = async (id) => (id === leader.id ? { branch: part2, head } : null);
+  let failed = true;
+  s.waiters.undeployed = async (_id, commit) => failed && commit === head;
+  await chain(s.waiters, leader.id, 'live'); // armed after the failure: the redeploy is what it waits for
+  assert.equal(await s.waiters.check(), 0);
+  failed = false;
+  assert.equal(await s.waiters.check(), 1);
+});
+
+test('a second piece the leader shipped from another branch is waited for too (#3113)', async () => {
+  const s = server();
+  await s.outbox.boot();
+  const leader = minion();
+  const live = await chain(s.waiters, leader.id, 'live');
+  const merged = await chain(s.waiters, leader.id, 'merged');
+  work(leader.branch);
+  merge(leader.branch);
+  const own = git('rev-parse', 'HEAD');
+  const part2 = `${leader.branch}-part2`;
+  git('branch', '-q', part2, 'main');
+  const head = work(part2);
+  let handoff = { branch: part2, head };
+  s.waiters.lastShip = async (id) => (id === leader.id ? handoff : null);
+  const at = (sha: string) => Object.assign(s.waiters, { head: sha, proven: sha });
+  at(own);
+  const state = () => s.waiters.liveState(live.id, { after: leader.id, base: null, since: 0 });
+  assert.equal(await state(), 'go', 'a hand-off that failed never shipped');
+  merge(part2);
+  assert.equal(await state(), 'wait', 'the own branch is live, the second piece is only on main');
+  assert.equal(await s.waiters.check(), 1, 'the merged one');
+  store.updateTicket(leader.id, { status: 'closed' });
+  assert.equal(await state(), 'wait', 'dismissed too');
+  handoff = { branch: leader.branch, head };
+  assert.equal(await state(), 'go', 'shipped from its own branch, as before');
+  handoff = { branch: part2, head };
+  at(git('rev-parse', 'HEAD'));
+  assert.equal(await state(), 'go');
+  assert.equal(await s.waiters.check(), 1);
+  await s.outbox.poke({ type: 'tick' });
+  assert.deepEqual(s.r.sent.map((x) => x.id).sort(), [live.id, merged.id].sort());
+});
+
 test('a check with nothing waiting runs no git', async () => {
   const s = server();
   await s.outbox.boot();

@@ -647,8 +647,8 @@ export class LiveWaiters {
   }
 
   /**
-   * Where a chain stands: 'go' once the followed minion's work is in (live: the running server; merged:
-   * its scheme's main, or for a feeder its build's branch), 'unshipped' once it was dismissed with its work in neither and no ship of it under way (#2912), else 'wait'. Work
+   * Where a chain stands: 'go' once the followed minion's work is in (live: the running server, with
+   * a second piece it shipped from another branch; merged: its scheme's main, or for a feeder its build's branch), 'unshipped' once it was dismissed with its work in neither and no ship of it under way (#2912), else 'wait'. Work
    * means commits it made (since the chain was set, if its tip was on main then), or anything at all once
    * it is dismissed: a dismissed minion that never committed counts as done. A scheme whose
    * code this server doesn't run can't be live, so there live means merged, unless its ship's app deploy failed. A ship
@@ -682,8 +682,11 @@ export class LiveWaiters {
       return closed ? 'unshipped' : 'wait';
     }
     if (c.when === 'merged') return 'go';
-    if (!(await runsRepoLater(b.repo, this.head))) return (await this.undeployed(c.after, landed)) ? 'wait' : 'go';
-    return (await this.live({ ticket: c.ticket, commit: landed, reason: '', since: null })) ? 'go' : 'wait';
+    const here = await runsRepoLater(b.repo, this.head);
+    for (const commit of await this.pieces(leader, b.repo, landed)) {
+      if (here ? !(await this.live({ ticket: c.ticket, commit, reason: '', since: null })) : await this.undeployed(c.after, commit)) return 'wait';
+    }
+    return 'go';
   }
 
   /**
@@ -695,7 +698,8 @@ export class LiveWaiters {
     // Work on main that isn't out yet (its ship runs, or its app's deploy failed) is what this waits for, not the leader's next commit.
     const shipping = this.shipping(after);
     const landed = b && !shipping ? await this.landed(b) : null;
-    const base = landed && !(when === 'live' && (await this.undeployed(after, landed))) ? b!.tip : null;
+    let base = landed ? b!.tip : null;
+    if (landed && when === 'live') for (const commit of await this.pieces(this.store.getTicket(after)!, b!.repo, landed)) if (await this.undeployed(after, commit)) base = null;
     const since = Math.floor(Date.now() / 1000);
     return { state: await this.chainState({ ticket: 0, after, when, message: '', from: '', base, since }), base, since };
   }
@@ -1155,6 +1159,23 @@ export class LiveWaiters {
   }
 
   /**
+   * A minion's last ship when it went from another branch than its own (#3100), with the commit by which main has it (null
+   * while it is in line), else null. A hand-off that failed or was stopped never shipped: out of line, and main lacks it.
+   */
+  private async secondPiece(t: Pick<Ticket, 'id' | 'branch'>, repo: string): Promise<{ ship: { branch?: string; head?: string }; commit: string | null } | null> {
+    const ship = await this.lastShip(t.id);
+    if (!ship?.branch || ship.branch === t.branch) return null;
+    const commit = await shippedAt(repo, (await defaultBranch(repo)) ?? 'main', ship);
+    return commit || this.shipping(t.id) ? { ship, commit } : null;
+  }
+
+  /** The commits on main a leader's work is live by: its own branch's (`landed`), which can be an older piece, and a second piece's (#3113). */
+  private async pieces(leader: Pick<Ticket, 'id' | 'branch'>, repo: string, landed: string): Promise<string[]> {
+    const second = (await this.secondPiece(leader, repo))?.commit;
+    return second ? [landed, second] : [landed];
+  }
+
+  /**
    * Minions in pending-deploy whose last shipped work the live commit contains, by hash or by change. A deploy
    * reports only to the minions that ran it, so this also catches one whose commit went live in someone else's
    * restart. A ship from another branch than the minion's own is asked about by that branch, then by the commit
@@ -1169,10 +1190,7 @@ export class LiveWaiters {
       if (!p.repo_dir) continue;
       for (const t of this.store.listTickets(p.id, true)) {
         if (t.state !== 'pending-deploy' || t.status === 'closed' || !t.branch) continue;
-        const h = await this.lastShip(t.id);
-        let elsewhere = h?.branch && h.branch !== t.branch ? h : null;
-        // A hand-off that failed or was stopped never shipped: out of line, and main lacks it.
-        if (elsewhere && !this.shipping(t.id) && !(await shippedAt(p.repo_dir, (await defaultBranch(p.repo_dir)) ?? 'main', elsewhere))) elsewhere = null;
+        const elsewhere = (await this.secondPiece(t, p.repo_dir))?.ship;
         const own = await this.committed(p.repo_dir, t.branch, 0);
         // A scheme whose repo doesn't have the live commit (another app's) fails here, as it should.
         if (elsewhere ? !(await shippedAt(p.repo_dir, this.proven, elsewhere)) : !own) continue;

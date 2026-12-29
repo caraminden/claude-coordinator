@@ -214,3 +214,49 @@ test('while writes are backed up, page reads wait for them in a reader, the main
     await srv.stop();
   }
 });
+
+// #3081: with every read a reader can't answer sent to the main thread at once, a page's worth of them held it for as long as they all took.
+test("reads no reader can answer run on the main thread two at a time, the rest told to retry in their wait's time, and are counted", { timeout: 90_000 }, async () => {
+  const booted = Date.now();
+  const srv = await bootServer({ root, env: KNOBS, log: join(root, 'five.log') });
+  const ASKED = 24;
+  try {
+    await readersAnswer(srv, 'five.log');
+    const before = mainReads('five.log');
+    // 12 s of the main thread's time, against the 4 s a read waits.
+    const got = await Promise.all(Array.from({ length: ASKED }, (_, n) => get(srv, `/api/tickets/${M.id}/events?citadel-test-reader=main&citadel-test-main-read=500&n=${n}`)));
+    const answered = got.filter((g) => g.status === 200);
+    assert.ok(answered.length > 0 && answered.length < ASKED, `${answered.length} of ${ASKED} answered`);
+    for (const g of got) if (g.status !== 200) assert.deepEqual([g.status, g.by, JSON.parse(g.body).retry], [503, 'front', true]);
+    assert.equal((await fetch(`${srv.base}/api/health`)).status, 200);
+    assert.equal(mainReads('five.log') - before, answered.length, 'a read told to retry ran all the same');
+  } finally {
+    await srv.stop();
+  }
+  const after = new Store(join(root, 'data', 'coordinator.db'));
+  try {
+    const rows = after.healthEventsSince(['reader-fallback'], booted);
+    assert.match(rows.map((r) => r.detail).join(), /\d+ x \/api\/tickets\/N\/events \(a reader couldn't\)/);
+  } finally {
+    after.db.close();
+  }
+});
+
+test('reads whose pages have gone while the readers were held are not run once they are free (#3081)', { timeout: 90_000 }, async () => {
+  const srv = await bootServer({ root, env: KNOBS, log: join(root, 'six.log') });
+  try {
+    await readersAnswer(srv, 'six.log');
+    await stall(srv, 'six.log', 2000);
+    const gone = new AbortController();
+    const sent = Array.from({ length: 24 }, (_, n) => get(srv, `/api/tickets/${M.id}/events?citadel-test-reader=slow&n=${n}`, gone.signal).catch(() => null));
+    // The front has them all once it has answered one sent after them.
+    assert.equal((await fetch(`${srv.base}/api/health`)).status, 200);
+    gone.abort();
+    await Promise.all(sent);
+    await until('a reader answers', async () => (await get(srv, PAGE)).by === 'reader');
+    const ran = readFileSync(join(root, 'six.log'), 'utf8').split('Reader test hook: slow').length - 1;
+    assert.ok(ran <= 8, `${ran} of 24 ran`);
+  } finally {
+    await srv.stop();
+  }
+});

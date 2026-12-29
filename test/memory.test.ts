@@ -280,6 +280,7 @@ test('the route: the indexer fills it in the background, and nobody reads a sche
     for await (const c of req) body += c;
     const { input } = JSON.parse(body) as { input: string[] };
     // A query's instruction is the same words every time: left in, they'd swamp the fake model's word counts.
+    if (input[0].endsWith('dentist slowly')) await new Promise((r) => setTimeout(r, 2500)); // timing-ok: longer than a read may take (READER_ANSWER_MS)
     const embedding = (t: string) => [...fakeVec(t.replace(/^Instruct:[\s\S]*?\nQuery: /, ''))];
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: input.map((t, index) => ({ index, embedding: embedding(t) })) }));
   });
@@ -322,6 +323,9 @@ test('the route: the indexer fills it in the background, and nobody reads a sche
     assert.equal((await search(A.id, 'dentist', bearer(b1.id))).status, 403, "but not another scheme's");
     assert.ok((await search(B.id, 'dentist', bearer(b1.id))).data.hits.every((h) => h.ticket_id === b1.id));
     assert.equal((await search(A.id, 'x')).status, 400, 'too short to search');
+    // Its words take the embedder longer than a read has: worked out before the read, so a reader still answers (#3081).
+    const slow = await fetch(`${srv.base}/api/projects/${A.id}/memory?q=dentist%20slowly`, { headers: { Cookie: srv.cookie } });
+    assert.deepEqual([slow.status, slow.headers.get('x-citadel-answered')], [200, 'reader']);
 
     // The minion's MCP tool: listed only where memory is on, and answered through the route.
     const mcp = async (memory: boolean, method: string, params: object = {}) => mcpOnce(agentEnv(srv.base, agentToken(data, a1.id), a1, 'thread', { COORDINATOR_MEMORY: memory ? '1' : '' }), method, params, tmp.track);

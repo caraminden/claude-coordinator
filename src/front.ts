@@ -92,6 +92,12 @@ export const READER_ANSWER_MS = 2000;
 export const READER_STUCK_MS = 10_000;
 /** How often, at most, the front thread records page reads going wrong, per kind (reader-stuck, reader-busy). */
 const READER_NOTE_MS = 60_000;
+/** Reads a reader is asked at once; the rest wait here, so one whose page has gone is never run. */
+const READER_ASKS = 4;
+/** Page reads the main thread runs at once: the few no reader can answer (#3081). The rest wait their turn, or get the 503. */
+const MAIN_READS = 2;
+/** How often the front thread records the page reads the main thread answered (reader-fallback); at a stop too. */
+const FALLBACK_NOTE_MS = 15 * 60_000;
 
 /**
  * Citadel's own pages live under /c/ (manifest scope and start_url), so its installed app doesn't claim
@@ -271,20 +277,22 @@ export function listenThroughFront(server: Server, opts: FrontOptions, on: { lis
   const quiet = new Promise<void>((r) => (quieted = r));
   // How many snapshot changes main has posted: the front thread reads what it hasn't applied yet before it asks a reader,
   // so a reader never answers from older state than main had when the request came (a person's own click included).
-  const posted = new Int32Array(new SharedArrayBuffer(4));
+  // The second count is the front end's files, which a read has no need to wait for.
+  const posted = new Int32Array(new SharedArrayBuffer(8));
   let early: ({ snap: SnapDelta } | { statics: Statics })[] | null = [];
   // Counted before it is sent, and a snapshot change as soon as main has made it (`coming`): a reader asked in between
   // answered from the state before it, a page without the click its person had just made (#1963). Counted but not yet
-  // applied, the front thread sends the request to main instead.
+  // applied, the front thread holds the request until it is.
   let announced = 0;
   const post = (m: { snap: SnapDelta } | { statics: Statics }, counted = false) => {
     if (early) return void early.push(m);
+    const slot = 'snap' in m ? 0 : 1;
     if (counted && announced) announced--;
-    else Atomics.add(posted, 0, 1);
+    else Atomics.add(posted, slot, 1);
     try {
       front!.postMessage(m);
     } catch (err) {
-      Atomics.sub(posted, 0, 1); // never sent: a count the front thread can't reach would send every read to main for good
+      Atomics.sub(posted, slot, 1); // never sent: a count the front thread can't reach would hold every read
       throw err;
     }
   };
@@ -425,12 +433,12 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
 
   // The readers' snapshot (Snapshot), whole for a reader that starts, and each change main posts passed on in order.
   const snap = emptySnapshot();
-  let applied = 0;
+  const applied = [0, 0]; // as opts.posted: snapshot changes, the front end's files
   let statics: Statics | null = null;
   // Every change main posted before this request is applied first: false if one is still on its way.
-  const caughtUp = () => {
-    for (let m; Atomics.load(opts.posted, 0) !== applied && (m = receiveMessageOnPort(parentPort!)); ) fromMain(m.message);
-    return Atomics.load(opts.posted, 0) === applied;
+  const caughtUp = (slot: 0 | 1) => {
+    for (let m; Atomics.load(opts.posted, slot) !== applied[slot] && (m = receiveMessageOnPort(parentPort!)); ) fromMain(m.message);
+    return Atomics.load(opts.posted, slot) === applied[slot];
   };
 
   // Readers: started here, so their answers never wait on the main thread.
@@ -444,8 +452,9 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
   // module (it opens the database and hashes the sign-in keys there), and killing one then aborts the whole process:
   // V8's "Check failed: !is_null()", SIGTRAP, so the server dies on a signal instead of exiting 0 (#1625).
   type Reader = { worker: Worker; ready: boolean; late: boolean; silent: boolean; stuck: boolean; ended: boolean; heard: number; open: Map<number, { a: Ask; at: number; done: (got: Answer | null) => void }>; starting: Promise<void> };
-  // A page read, and the readers asked for it so far.
-  type Ask = { req: IncomingMessage; res: ServerResponse; asked: Set<Reader>; timer: NodeJS.Timeout };
+  // A page read, and the readers asked for it so far. want: the snapshot changes main had posted when it came, which a
+  // reader needs first. deaths: readers that died with it unanswered. why: no reader can answer it, so it is main's.
+  type Ask = { req: IncomingMessage; res: ServerResponse; asked: Set<Reader>; timer: NodeJS.Timeout; want: number; deaths: number; why?: string };
   const readers = new Set<Reader>();
   const asks = new Set<Ask>();
   let nextId = 1;
@@ -497,14 +506,16 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
         if (again) console.log('Reader thread started again: ready.');
       }
       if (m.id !== undefined) {
+        const [first] = r.open.keys();
         r.open.get(m.id)?.done(m.answer ?? null);
         r.open.delete(m.id);
+        // The next one starts now: its wait behind this one is no sign of a stuck thread.
+        const next = r.open.values().next().value;
+        if (first === m.id && next) next.at = Date.now();
       }
       if (m.usage || m.setting) parentPort!.postMessage({ usage: m.usage, setting: m.setting });
-      if (back) {
-        trim();
-        for (const a of asks) give(a);
-      }
+      if (back) trim();
+      if (back || m.id !== undefined) for (const a of asks) give(a);
     });
     r.worker.on('error', (err) => console.error(`Reader thread failed: ${thrown(err).stack ?? err}`));
     r.worker.once('exit', (code) => {
@@ -512,8 +523,9 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       started_up();
       const left = [...r.open.values()];
       r.open.clear();
-      // One that died: to the main thread. One replaced: the read it was stuck on is asked again by the page, the rest of another reader here.
-      if (!r.ended) for (const o of left) o.done(null);
+      // One that died: another reader is asked, but a read two have died on may be what kills them, and in the main thread it
+      // would take the server down. One replaced: the read it was stuck on is asked again by the page, the rest of another reader here.
+      if (!r.ended) for (const { a } of left) ++a.deaths > 1 && settle(a, () => busy(a.res));
       else if (left.length) settle(left[0].a, () => busy(left[0].a.res));
       if (stopping) return;
       if (r.ended) {
@@ -526,7 +538,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       const wait = Math.min(60_000, failures ? 1000 * 2 ** Math.min(failures, 6) : 0);
       console.error(`Reader thread stopped (exit code ${code}): starting another${wait ? ` in ${wait / 1000} s` : ''}.`);
       setTimeout(fill, wait).unref();
-      for (const a of asks) give(a); // with none left, to the main thread
+      for (const a of asks) give(a);
     });
   };
   for (let i = 0; i < opts.readers; i++) startReader();
@@ -565,7 +577,43 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     clearTimeout(a.timer);
     if (!a.res.destroyed) how();
   };
-  const main = (a: Ask) => settle(a, () => pass(a.req, a.res));
+  // How many reads the main thread answered, by path and why, since the last record (#3081).
+  const fallbacks = new Map<string, number>();
+  const noteFallbacks = () => {
+    if (!fallbacks.size) return;
+    const what = [...fallbacks].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} x ${k}`);
+    fallbacks.clear();
+    parentPort!.postMessage({ health: ['reader-fallback', `Page reads the main thread answered since the last record: ${what.join('; ')}`] });
+  };
+  setInterval(noteFallbacks, FALLBACK_NOTE_MS).unref();
+  let onMain = 0;
+  /** Give the main thread the reads that are its own, at most MAIN_READS at once: between them it answers everyone else. */
+  const pump = () => {
+    for (const a of asks) {
+      if (onMain >= MAIN_READS) return;
+      if (!a.why) continue;
+      const what = `${(a.req.url ?? '').split('?')[0].replace(/\d+/g, 'N')} (${a.why})`;
+      fallbacks.set(what, (fallbacks.get(what) ?? 0) + 1);
+      onMain++;
+      // One still open after that long is waiting on something outside (a search's embedding), not holding the thread.
+      const slow = setTimeout(() => over(), 4 * answerMs);
+      let done = false;
+      const over = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(slow);
+        onMain--;
+        pump();
+      };
+      a.res.once('close', over);
+      settle(a, () => pass(a.req, a.res));
+    }
+  };
+  const main = (a: Ask, why: string) => {
+    if (stopping || released) return settle(a, () => pass(a.req, a.res));
+    a.why ??= why;
+    pump();
+  };
   /**
    * Ask a reader that is free to answer, if it has none yet or the one it has is stuck on another read; else it waits for
    * one. The read a reader is stuck on stays with it, so one that never ends can't take every reader.
@@ -573,9 +621,10 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
   const give = (a: Ask) => {
     if (!asks.has(a)) return;
     if ([...a.asked].some((r) => !r.ended && readers.has(r) && (!r.late || [...r.open.values()][0]?.a === a))) return;
-    if (stopping || released || !heardFrom()) return main(a);
+    if (stopping || released || a.why || !heardFrom()) return main(a, 'no reader is up');
+    if (applied[0] < a.want && Atomics.load(opts.posted, 0) !== applied[0]) return; // fromMain gives it once they are here
     let best: Reader | null = null;
-    for (const r of readers) if (r.ready && !r.late && !r.ended && !a.asked.has(r) && (!best || r.open.size < best.open.size)) best = r;
+    for (const r of readers) if (r.ready && !r.late && !r.ended && r.open.size < READER_ASKS && !a.asked.has(r) && (!best || r.open.size < best.open.size)) best = r;
     if (!best) return;
     const r = best,
       id = nextId++;
@@ -586,7 +635,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     }, answerMs);
     const done = (got: Answer | null) => {
       clearTimeout(timer);
-      if (!got) return main(a);
+      if (!got) return main(a, "a reader couldn't");
       settle(a, () => {
         a.res.setHeader('X-Citadel-Answered', 'reader'); // for tests and probes: who answered
         a.res.writeHead(got.status, got.headers);
@@ -594,21 +643,21 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       });
     };
     r.open.set(id, { a, at: Date.now(), done });
-    r.worker.postMessage({ id, method: a.req.method, url: a.req.url, headers: a.req.headers });
+    r.worker.postMessage({ id, method: a.req.method, url: a.req.url, headers: a.req.headers, deaths: a.deaths });
   };
   // After a start on a busy box the first reader takes longer than that to load: a read waits for it (or, once none can be
   // hoped for, goes to the main thread), since callers that aren't the page don't ask again.
   const tooLong = (a: Ask) => {
     // One that came up meanwhile gets the whole wait to answer, counted from then.
     const left = upAt ? upAt + 4 * answerMs - Date.now() : answerMs;
-    if (left <= 0) return settle(a, () => busy(a.res));
+    if (left <= 0 || a.why) return settle(a, () => busy(a.res));
     a.timer = setTimeout(() => tooLong(a), left);
     give(a);
   };
   const ask = (req: IncomingMessage, res: ServerResponse) => {
-    // So every change main posted reaches the reader before the request does.
-    if (!caughtUp()) return pass(req, res);
-    const a: Ask = { req, res, asked: new Set(), timer: setTimeout(() => tooLong(a), 4 * answerMs) };
+    // So every change main posted reaches the reader before the request does (give).
+    caughtUp(0);
+    const a: Ask = { req, res, asked: new Set(), timer: setTimeout(() => tooLong(a), 4 * answerMs), want: Atomics.load(opts.posted, 0), deaths: 0 };
     asks.add(a);
     res.once('close', () => settle(a, () => {}));
     give(a);
@@ -642,7 +691,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.upgrade || (testHooks && /[?&]citadel-test-reader=main\b/.test(req.url ?? ''))) return false;
     const file = staticName(req.url ?? '/', appHost(req, opts.appsDomain) !== null);
     const held = statics;
-    if (!file || !caughtUp() || !held || !Object.hasOwn(held.files, file)) return false;
+    if (!file || !caughtUp(1) || !held || !Object.hasOwn(held.files, file)) return false;
     const answer = (off: boolean) => {
       const a = staticAnswer(held, file, req.headers, off)!;
       res.writeHead(a.status, { ...a.headers, 'X-Citadel-Answered': 'front' });
@@ -700,18 +749,20 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     }
     if (m !== 'stop' && 'statics' in m) {
       statics = m.statics;
-      applied++;
+      applied[1]++;
       return;
     }
     if (m !== 'stop') {
       applySnap(snap, m.snap);
-      applied++;
+      applied[0]++;
       for (const r of readers) r.worker.postMessage(m);
+      for (const a of asks) give(a);
       return;
     }
     // New connections wait in systemd's socket for the next server; open ones finish what they asked, readers' and
     // the main thread's alike (it keeps listening until told this is done), then the main thread exits.
     stopping = true;
+    noteFallbacks();
     for (const a of asks) give(a); // those no reader has: the main thread's, within the stop's grace
     front.close(() => {
       // At once: the main thread closes its own connections when it hears this, and holding it back for the readers

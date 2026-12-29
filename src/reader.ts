@@ -2,7 +2,7 @@
 // on READER_PATHS from its own read-only connection, with the real router, Auth, access checks and route objects, so
 // who sees what has one copy. What those pages show from the main thread's memory (a turn's steps, its approval
 // cards, the ship line, the Status page's live numbers) comes from main's snapshot (#1590, src/reader-live.ts). Anything it can't answer the same way the main thread would (a request it doesn't
-// know, a failure) it hands back, and the front thread asks the main thread instead. Waiting is never a reason to
+// know, a failure) it hands back, and the front thread asks the main thread instead, two at a time (#3081). Waiting is never a reason to
 // hand one back (#2003): the disk that slows a reader slows the main thread too, and there it holds up everyone.
 // First, so every module after it already sees a reader thread's guards (src/only-reads.ts).
 import { refusals, refusal } from './only-reads.ts';
@@ -16,7 +16,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { READ_WAIT_MS } from './db-writer.ts';
 import { CHAT } from './events-db.ts';
-import { llamaEmbed } from './memory.ts';
+import { llamaEmbed, type Embed } from './memory.ts';
 import { apiRoutes } from './routes/all.ts';
 import { READER_ANSWER_MS, READER_ROUTES, applySnap, type Snapshot, type SnapDelta } from './front.ts';
 import { Runner } from './runner.ts';
@@ -274,6 +274,21 @@ function freeFor(ms: number) {
   return { done, stop: () => clearInterval(timer) };
 }
 
+/** `embed`, keeping the last few searches' vectors, so one worked out before its read begins is there for the read. */
+export function keepEmbeds(embed: Embed): Embed {
+  const kept = new Map<string, ReturnType<Embed>>();
+  return (texts, query) => {
+    const key = JSON.stringify([query, texts]);
+    const had = kept.get(key);
+    if (had) return had;
+    const vecs = embed(texts, query);
+    kept.set(key, vecs);
+    vecs.catch(() => kept.delete(key)); // a failed one is asked again
+    if (kept.size > 20) kept.delete(kept.keys().next().value!);
+    return vecs;
+  };
+}
+
 /** Answer one request, or null to hand it to the main thread. */
 export async function answer(app: App, auth: Auth, routes: ReturnType<typeof router>, m: { method: string; url: string; headers: Record<string, string | string[] | undefined> }): Promise<Answer | null> {
   // Agents' tokens and contraptions' keys are the main thread's: their nonces and keys live there.
@@ -339,6 +354,15 @@ if (workerData?.reader) {
   const schemes = data.memorySchemes;
   const snap = workerData.snap as Snapshot;
   const status = readerStatus(store, snap, data.dataDir);
+  const indexed = (id: number) => !schemes || schemes.includes(id);
+  const embed = keepEmbeds(llamaEmbed(data.embedUrl));
+  // A memory search's words as a vector first, outside the read: waited on inside it, a slow one outlasted the read's time
+  // and the main thread did the whole search (#3081).
+  const searchVector = async (url: string) => {
+    const at = /\/api\/projects\/(\d+)\/memory\?(.*)/.exec(url);
+    const q = at && indexed(Number(at[1])) && (new URLSearchParams(at[2]).get('q') ?? '').trim().slice(0, 1000);
+    if (q && q.length >= 2) await Promise.race([embed([q], true).catch(() => {}), sleep(2 * READER_ANSWER_MS)]);
+  };
   const ships = () => {
     if (!snap.ships) throw new Error('No ship lines snapshot yet');
     return snap.ships;
@@ -348,7 +372,7 @@ if (workerData?.reader) {
   const app = mainOnly({
     store,
     runner: readerRunner(store, snap),
-    memory: { embed: llamaEmbed(data.embedUrl), model: data.embedModel, indexed: (id: number) => !schemes || schemes.includes(id) },
+    memory: { embed, model: data.embedModel, indexed },
     builds: { get: (id: number) => snap.builds[id] ?? [] },
     cabals: { get: (id: number) => snap.cabals[id] ?? [] },
     // The ship lines' (/api/ship-lines): main's queue folder and releases, the queue's files read here.
@@ -394,11 +418,12 @@ if (workerData?.reader) {
   const rowOnly = Object.assign(Object.create(app), { runner: { view: (t: Ticket) => t } }) as App;
   const inWholeStep = wholeSteps(store.db, data.shared);
   let wedged = false; // a test's: no request is answered from here on
-  parentPort!.on('message', async (m: { snap?: SnapDelta; id: number; method: string; url: string; headers: Record<string, string | string[] | undefined> }) => {
+  parentPort!.on('message', async (m: { snap?: SnapDelta; id: number; deaths: number; method: string; url: string; headers: Record<string, string | string[] | undefined> }) => {
     if (m.snap) return applySnap(snap, m.snap);
     let a: Answer | null = null;
     if (data.testHooks && /[?&]citadel-test-reader=main\b/.test(m.url)) return parentPort!.postMessage({ id: m.id, answer: null });
     if (data.testHooks && /[?&]citadel-test-reader=exit\b/.test(m.url)) process.exit(1);
+    if (data.testHooks && !m.deaths && /[?&]citadel-test-reader=once-exit\b/.test(m.url)) process.exit(1);
     if (data.testHooks && /[?&]citadel-test-reader=hang\b/.test(m.url)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     // Alive, and this request never answered (#2086).
     if (data.testHooks && /[?&]citadel-test-reader=wedge\b/.test(m.url)) (wedged = true), console.log('Reader test hook: wedged');
@@ -412,6 +437,7 @@ if (workerData?.reader) {
       await sleep(500);
     }
     try {
+      await searchVector(m.url);
       // Never older than the person's own last write, nor half of one main step: or the main thread answers.
       a = await inWholeStep(() => answer(/\/events(?:\/\d+)?(?:\?|$)/.test(m.url) ? rowOnly : app, auth, routes, m));
     } catch (err) {

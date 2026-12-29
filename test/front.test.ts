@@ -340,12 +340,31 @@ test('a reader never sees half of one main step: two writes in one run of the ma
   });
 });
 
-test('a reader that dies mid-request is replaced, and its request answered by the main thread', { timeout: 60_000 }, async () => {
-  const died = await get(srv, `${PATHS[0]}?citadel-test-reader=exit`, srv.cookie);
-  assert.equal(died.status, 200);
-  assert.equal(died.reader, false);
+test("a read that comes while a change for the readers is on its way waits for it, and is a reader's (#3081)", { timeout: 60_000 }, async () => {
+  await readerAnswers(srv);
+  const blocked = fetch(`${srv.base}/api/test/block?ms=1500&coming=1`);
+  // timing-ok: a busy main thread can't say it is busy; 200 ms puts these asks inside its loop
+  await new Promise((r) => setTimeout(r, 200));
+  const got = await Promise.all([PATHS[0], `/api/tickets/${M1.id}`].map((p) => get(srv, p, srv.cookie)));
+  assert.equal((await blocked).status, 200);
+  assert.deepEqual(
+    got.map((g) => [g.status, g.reader]),
+    [
+      [200, true],
+      [200, true],
+    ],
+  );
+});
+
+test("a reader that dies mid-request is replaced, and its request is another reader's; one two have died on is told to retry (#3081)", { timeout: 60_000 }, async () => {
+  const died = await get(srv, `${PATHS[0]}?citadel-test-reader=once-exit`, srv.cookie);
+  assert.deepEqual([died.status, died.reader], [200, true]);
   assert.equal(died.body, viaMain[`cara ${PATHS[0]}`].body);
   await until('the dead reader is replaced', () => readyAgain() === 1);
+  const killer = await get(srv, `${PATHS[0]}?citadel-test-reader=exit`, srv.cookie, true);
+  assert.equal(killer.status, 503);
+  assert.equal(JSON.parse(killer.body).retry, true);
+  await until('both dead readers are replaced', () => readyAgain() === 3);
   for (let i = 0; i < 6; i++) await fromReader(srv, PATHS[0]);
 });
 

@@ -3628,8 +3628,12 @@ const server = createServer({ shouldUpgradeCallback: (req) => upgrades(req, APPS
       }
       // test/front.test.ts: the main thread held busy, as a long timer holds it, to show reader routes still answer.
       if (SETTLED_ROUTE && req.url?.startsWith('/api/test/block')) {
-        const until = Date.now() + Math.min(Number(requestUrl(req).searchParams.get('ms')) || 0, 5000);
+        const q = requestUrl(req).searchParams;
+        const until = Date.now() + Math.min(Number(q.get('ms')) || 0, 5000);
+        // With a change for the readers made but not yet on its way.
+        if (q.has('coming')) throughFront?.coming();
         while (Date.now() < until);
+        if (q.has('coming')) throughFront?.publish({}, true);
         return json(res, 200, {});
       }
       // test/reader-stall.test.ts: a page read that holds this thread, as one on a swamped disk does.

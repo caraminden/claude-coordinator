@@ -71,10 +71,11 @@ async function post(path: string, body: object) {
   const res = await fetch(srv.base + path, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Citadel-Worker': 'b' }, body: JSON.stringify(body) });
   return (await res.json()) as { test: string | null };
 }
+/** One whole report, in the real worker's two posts: both from one copy of `says`, so a change in between waits for the next report. */
 async function word() {
-  await post('/api/machines/turns', { worker: { claude: '2.0.0', max: 3, signedIn: says.signedIn }, turns: [] });
-  asked = (await post('/api/machines/worker', { boot: 'b', installed: 1, host: 'MY-PC', wsl: true, caps: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, held: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, image: says.image, github: says.github, signin_why: says.why, ...says.disk, test: says.test }))
-    .test;
+  const now = { ...says };
+  await post('/api/machines/turns', { worker: { claude: '2.0.0', max: 3, signedIn: now.signedIn }, turns: [] });
+  asked = (await post('/api/machines/worker', { boot: 'b', installed: 1, host: 'MY-PC', wsl: true, caps: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, held: { workers: 3, threads: 4, memory_gb: 10, disk_gb: 80 }, image: now.image, github: now.github, signin_why: now.why, ...now.disk, test: now.test })).test;
 }
 
 test('switched on, the row shows the install line at once, with no number to type that would save nothing', { skip }, async () => {
@@ -98,7 +99,14 @@ test('switched on, the row shows the install line at once, with no number to typ
 
 test('signed out, the closed row says so and Sign in copies the line and shows the sign-ins there', { skip }, async () => {
   await word();
-  beat = setInterval(() => void word().catch(() => {}), 1000);
+  let saying: Promise<void> | null = null; // one report at a time, so a slow one can't land on top of a newer one
+  beat = setInterval(
+    () =>
+      void (saying ??= word()
+        .catch(() => {})
+        .finally(() => (saying = null))),
+    1000,
+  );
   await wait('the word', `/Needs sign-in/.test(${headOf()})`);
   assert.equal(await page.eval(`${row('my-pc')}.textContent.includes('ccm_1_') && !${row('my-pc')}.querySelector('.machine-token')`), false, 'the install line and its token are put away once it is set up');
   await page.eval(`(() => { window.copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => void (window.copied = t) } }); ${row('my-pc')}.querySelector('.mrow-head').click(); })()`);
@@ -155,17 +163,21 @@ test('a redraw keeps a half-typed upload cap and its focus, and waits while a dr
 });
 
 test("a sign-in it couldn't read says why, in the row and the chips, in place of checking (#2338)", { skip }, async () => {
-  says.signedIn = says.github = null;
-  says.why = "podman didn't answer: timed out.";
-  await wait('the reason', `/Couldn't check: podman didn't answer: timed out\\. It tries again/.test(${row('my-pc')}.textContent)`);
-  const text = await page.eval<string>(`${row('my-pc')}.querySelector('.mfolds').textContent`);
-  assert.match(text, /Claude: couldn't check/);
-  assert.match(text, /GitHub: couldn't check/);
-  assert.doesNotMatch(text, /checking/);
-  assert.doesNotMatch(text, /\.\./);
-  assert.match(await page.eval<string>(headOf()), /Can't read its sign-ins/);
-  says.signedIn = says.github = true;
-  says.why = null;
+  try {
+    says.signedIn = says.github = null;
+    says.why = "podman didn't answer: timed out.";
+    await wait('the reason', `/Couldn't check: podman didn't answer: timed out\\. It tries again/.test(${row('my-pc')}.textContent)`);
+    const text = await page.eval<string>(`${row('my-pc')}.querySelector('.mfolds').textContent`);
+    assert.match(text, /Claude: couldn't check/);
+    assert.match(text, /GitHub: couldn't check/);
+    assert.doesNotMatch(text, /checking/);
+    assert.doesNotMatch(text, /\.\./);
+    assert.match(await page.eval<string>(headOf()), /Can't read its sign-ins/);
+  } finally {
+    // Put back even when this fails: the tests after it need the sign-ins.
+    says.signedIn = says.github = true;
+    says.why = null;
+  }
 });
 
 test('the self-test runs from the closed row, its lines show under This computer, and the row ends Ready', { skip }, async () => {

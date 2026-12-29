@@ -46,6 +46,31 @@ test('requests for the same version share one shot, and shots run one at a time'
   assert.equal(most, 1);
 });
 
+test('pages are shot in the order they were asked for, whichever disk read ends first', async () => {
+  // Each round races three disk reads: enough rounds that a line joined after the read comes out wrong in some.
+  for (let round = 0; round < 500; round++) {
+    const shots: string[] = [];
+    const previews = new DocPreviews(join(root, `order${round}`), async (url) => (shots.push(url), Buffer.from(url)));
+    const names = ['a', 'b', 'c'].map((n) => `${n}${round}`);
+    await Promise.all(names.map((n) => previews.get(DocPreviews.key(n, 1, 1), () => n)));
+    assert.deepEqual(shots, names);
+  }
+});
+
+test('a kept picture and a page that failed answer at once, with a shot still running', async () => {
+  const dir = join(root, 'at-once');
+  let finish = () => {};
+  const previews = new DocPreviews(dir, (url) => (url === 'bad' ? Promise.reject(new Error('net::ERR_FAILED')) : url === 'slow' ? new Promise((r) => (finish = () => r(Buffer.from(url)))) : Promise.resolve(Buffer.from(url))));
+  const [kept, bad, slow] = ['/kept.html', '/bad.html', '/slow.html'].map((p) => DocPreviews.key(p, 1, 1));
+  await previews.get(kept, () => 'kept');
+  await previews.get(bad, () => 'bad');
+  const shooting = previews.get(slow, () => 'slow');
+  assert.equal(String(await previews.get(kept, () => 'kept')), 'kept');
+  assert.equal(await previews.get(bad, () => 'bad'), null);
+  finish();
+  assert.equal(String(await shooting), 'slow');
+});
+
 test('a page that fails gives null, is not shot again, and does not stop the next', async () => {
   let tries = 0;
   const dir = join(root, 'fail');

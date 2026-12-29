@@ -34,36 +34,37 @@ export class DocPreviews {
   }
 
   /** The picture of this version of the page, shooting it (one at a time) the first time; null if it can't be shot. */
-  async get(key: string, url: () => string): Promise<Buffer | null> {
-    const file = join(this.dir, `${key}.jpg`);
-    const kept = await readFile(file).catch(() => null);
-    if (kept) return kept;
-    if (this.failed.has(key)) return null;
+  get(key: string, url: () => string): Promise<Buffer | null> {
     let p = this.inFlight.get(key);
     if (!p) {
-      p = this.take(key, file, url()).finally(() => this.inFlight.delete(key));
+      p = this.find(key, url).finally(() => this.inFlight.delete(key));
       this.inFlight.set(key, p);
     }
     return p;
   }
 
-  private take(key: string, file: string, url: string): Promise<Buffer | null> {
-    const run = async () => {
-      try {
-        const img = await withTimeout(this.shoot(url), TIMEOUT_MS);
-        await mkdir(this.dir, { recursive: true });
-        await writeFile(file, img);
-        await this.prune();
-        return img;
-      } catch (err) {
-        console.warn(`doc preview of ${url.replace(/\/files\/[^/]+\//, '/files/…/')} failed: ${(err as Error).message.slice(0, 300)}`);
-        this.failed.add(key);
-        return null;
-      }
-    };
-    const p = this.queue.then(run);
-    this.queue = p.catch(() => {});
-    return p;
+  private async find(key: string, url: () => string): Promise<Buffer | null> {
+    const file = join(this.dir, `${key}.jpg`);
+    const kept = readFile(file).catch(() => null);
+    if (this.failed.has(key)) return kept;
+    // Its place in line is taken before the disk answers, so pages are shot in the order they were asked for.
+    const shot = this.queue.then(async () => (await kept) ?? this.take(key, file, url()));
+    this.queue = shot.catch(() => {});
+    return (await kept) ?? shot;
+  }
+
+  private async take(key: string, file: string, url: string): Promise<Buffer | null> {
+    try {
+      const img = await withTimeout(this.shoot(url), TIMEOUT_MS);
+      await mkdir(this.dir, { recursive: true });
+      await writeFile(file, img);
+      await this.prune();
+      return img;
+    } catch (err) {
+      console.warn(`doc preview of ${url.replace(/\/files\/[^/]+\//, '/files/…/')} failed: ${(err as Error).message.slice(0, 300)}`);
+      this.failed.add(key);
+      return null;
+    }
   }
 
   private async prune() {

@@ -4,6 +4,7 @@ import { optionImageProblem } from '../artifacts.ts';
 import { postCard } from '../ci-armed.ts';
 import { cardHref } from '../card-links.ts';
 import { untaggedFence } from '../card-questions.ts';
+import { checkSettingAsk } from '../setting-asks.ts';
 import { afterAllWrites, HttpError, json, readJson, str, ticketView, type Route } from '../http.ts';
 import { currentStep, MAX_STEPS, type Step, type StepResult, type Steps, stepsText } from '../step-card.ts';
 import { IMAGE_CAP, messageFiles, savedImages, saveImages, ticketRoots } from './files.ts';
@@ -80,6 +81,11 @@ export const stepRoutes: Route[] = [
         return card.steps?.title === steps.title && !card.settled;
       });
       if (twin) throw new HttpError(409, `That test is already waiting on people: ${cardHref(ticket, twin.id)}. Withdraw it with settle_question to post a new one`);
+      checkSettingAsk(
+        app.store,
+        ticket,
+        steps.list.map((s) => s.do),
+      );
       return json(res, 201, postCard(app, ticket, { questions: [], steps, ...(to ? { to } : {}) }));
     },
   },

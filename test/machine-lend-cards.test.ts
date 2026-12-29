@@ -268,7 +268,7 @@ test("Approve lends one job as its scheme chip does, and leaves the machine's ot
   assert.match(await lastMessage(minion), /^Approved: .*Still needed before work starts there: box isn't set up for GPU jobs/s);
   await idle(minion);
 
-  await assert.rejects(propose({ machine: 'box', lend_jobs: ['gpu'] }), /400 Nothing to change: box already has all of that\. box isn't set up for GPU jobs.*\(#\/p\/\d+\/machines\/box\)/);
+  await assert.rejects(propose({ machine: 'box', lend_jobs: ['gpu'] }), /400 Nothing to change: box already has all of that\. box isn't set up for GPU jobs.*\(#\/p\/\d+\/machines\/box\?show=gpu-box\)/);
   const back = await propose({ machine: 'box', take_jobs: ['gpu'] });
   assert.equal((await card(minion, back.id)).summary, 'Take GPU jobs on box from Cantrips');
   await verdict('Cara', minion, back.id, 'approve');

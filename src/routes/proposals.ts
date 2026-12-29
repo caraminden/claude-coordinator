@@ -28,6 +28,7 @@ import { homeApp, makeKey } from './app.ts';
 import { deciding, postPlan } from '../plan-cards.ts';
 import { saveInstructions, type HeldEdit } from '../instructions-save.ts';
 import { APP_TEXT_BUDGET, overBudget, SCHEME_TEXT_BUDGET } from '../prompt-cost.ts';
+import { jobLink } from '../show-parts.ts';
 import { storedReport } from '../machine-join.ts';
 import { machineNotes, patchMachine, patchRoles } from './machines.ts';
 import { jobNeed, jobPatches, type LendChange, lendAfter, lendLines, lendPatch, parseLendChange } from '../machine-lend.ts';
@@ -159,7 +160,8 @@ export const proposalRoutes: Route[] = [
       }
       // An online agent says what it has, so a typo is caught here, not after a person approves it. Offline, nobody knows.
       // A VM (Build 10 H4) is changed from its host's card.
-      const page = `#/p/${project.id}/machines/${(machine.vm_of != null && store.getMachine(machine.vm_of)?.name) || name}`;
+      const job = change.lend_jobs?.[0] ?? change.take_jobs?.[0];
+      const page = job ? jobLink(project.id, name, job) : `#/p/${project.id}/machines/${(machine.vm_of != null && store.getMachine(machine.vm_of)?.name) || name}`;
       if (view.managed === false && (change.tick || change.untick || change.server !== undefined)) {
         throw new HttpError(400, `${name}'s agent is from before ticks: it lends what its own command line says. Propose workspace_tools instead, or ask its owner to reinstall it from [${name} on the Machines page](${page})`);
       }

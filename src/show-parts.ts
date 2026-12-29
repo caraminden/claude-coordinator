@@ -6,12 +6,16 @@
 //
 // Plain data and node built-ins only: turn-launch.ts pins a copy of this file beside the turn's tools.
 
-/** `page` follows #/p/<scheme>: '' is the Taskmaster's chat, '/t/{minion}' a minion's chat, else a settings page. */
+/**
+ * `page` follows #/p/<scheme>: '' is the Taskmaster's chat, '/t/{minion}' a minion's chat, '/machines/{machine}' one
+ * computer on the Machines page (its part's name takes the computer's too: a computer and a VM in it show at once), else a settings page.
+ */
 export type Part = { name: string; label: string; page: string; where: string; words?: string };
 
 const CHAT = '';
 const MINION = '/t/{minion}';
 const RULES = '/approvals';
+const MACHINE = '/machines/{machine}';
 
 export const PARTS: Part[] = [
   // Any chat
@@ -45,6 +49,13 @@ export const PARTS: Part[] = [
   // The CI page (#2330)
   { name: 'ci-runners', label: 'CI runners and what they run', page: '/ci', where: 'the CI chip beside Releases, then Overview → Runners and what they run', words: 'ci runners busy idle jobs running now working pool machine desktop' },
   { name: 'ci-queue', label: 'CI jobs waiting and held runs', page: '/ci', where: 'the CI chip beside Releases, then Overview → Waiting to run', words: 'ci queue queued pending held waiting jobs runs concurrency behind' },
+  // One computer's jobs on the Machines page (#3107): a row each, its scheme chips inside. The words before -{machine} are src/machine-roles.ts's ROLES.
+  { name: 'tools-{machine}', label: 'Tools and folders', page: MACHINE, where: 'Settings → Machines → the computer', words: 'job chip lend scheme' },
+  { name: 'screen-{machine}', label: 'Windows screen', page: MACHINE, where: 'Settings → Machines → the computer', words: 'job chip lend scheme' },
+  { name: 'ci-{machine}', label: 'CI runners', page: MACHINE, where: 'Settings → Machines → the computer', words: 'job chip lend scheme' },
+  { name: 'turns-{machine}', label: 'Minion turns', page: MACHINE, where: 'Settings → Machines → the computer', words: 'job lend worker' },
+  { name: 'gpu-{machine}', label: 'GPU jobs', page: MACHINE, where: 'Settings → Machines → the computer', words: 'job chip lend scheme graphics card' },
+  { name: 'builds-{machine}', label: 'Builds', page: MACHINE, where: 'Settings → Machines → the computer', words: 'job chip lend scheme' },
   // Instructions
   { name: 'scheme-instructions', label: 'Scheme instructions', page: '/instructions', where: 'Orders → Instructions', words: 'instructions scheme rules prompt' },
   { name: 'my-instructions', label: 'My instructions', page: '/my-instructions', where: 'Settings → My instructions', words: 'my own personal instructions' },
@@ -60,8 +71,9 @@ export const PARTS: Part[] = [
   { name: 'invite-someone', label: 'Invite someone', page: '/people', where: 'Settings → People (admins)', words: 'invite person people add' },
 ];
 
-/** The link that shows `part`, as a route in the chat: in scheme `scheme`, on minion `minion`'s chat where the part is in one (none without it). */
-export function partLink(part: Part, scheme: number | string, minion?: number | string | null): string | null {
+/** The link that shows `part`, as a route in the chat: in scheme `scheme`, on minion `minion`'s chat or computer `machine` where the part is in one (none without it). */
+export function partLink(part: Part, scheme: number | string, minion?: number | string | null, machine?: string | null): string | null {
+  if (part.page === MACHINE) return machine ? `#/p/${scheme}/machines/${machine}?show=${part.name.replace('{machine}', machine)}` : null;
   if (part.page === MINION && !minion) return null;
   return `#/p/${scheme}${part.page === MINION ? `/t/${minion}` : part.page}?show=${part.name}`;
 }
@@ -132,27 +144,47 @@ export function findParts(query: string): Part[] {
   return best ? scored.filter((s) => s.score === best).map((s) => s.p) : [];
 }
 
+/** The link to one job (src/machine-roles.ts Role) on computer `machine`, open and outlined. */
+export const jobLink = (scheme: number | string, machine: string, role: string): string => partLink(PARTS.find((p) => p.name === `${role}-{machine}`)!, scheme, null, machine)!;
+
+/** `findParts`, and when a word is no part's but the rest name a computer's job, that word as the computer: "GPU jobs on cara-desktop". */
+export function findSpots(words: string[]): { parts: Part[]; machine: string | null } {
+  const parts = findParts(words.join(' '));
+  if (parts.length) return { parts, machine: null };
+  for (const [i, w] of words.entries()) {
+    const rest = words.filter((_, k) => k !== i).join(' ');
+    const jobs = /^[a-z0-9-]{1,30}$/.test(w) && findParts(rest).filter((p) => p.page === MACHINE);
+    if (jobs && jobs.length === 1) return { parts: jobs, machine: w };
+  }
+  return { parts: [], machine: null };
+}
+
 /** The scheme (and minion, by its own number unknown here: its internal id) a turn runs in, from its working folder. */
 export function turnPlace(cwd: string): { scheme: string | null; ticketId: string | null } {
   return { scheme: /\/projects\/(\d+)(?:\/|$)/.exec(cwd)?.[1] ?? null, ticketId: /\/tickets\/(\d+)(?:\/|$)/.exec(cwd)?.[1] ?? null };
 }
 
-const USAGE = `citadel-where [--scheme N] [--minion N] [--all] <words>
+const USAGE = `citadel-where [--scheme N] [--minion N] [--machine NAME] [--all] <words>
 Prints a markdown link that opens Citadel's page and outlines the part people asked about ("where is fast mode?").
   --scheme N  the scheme's id (default: from this turn's folder)
   --minion N  the minion's number, for parts in a minion's chat (default: this minion)
+  --machine NAME  the computer, for a job's row on the Machines page (or name it in the words: GPU jobs on my-pc)
   --all       every named part`;
 
 function main(argv: string[]): number {
   let scheme: string | null = null,
     minion: string | null = null,
+    machine: string | null = null,
     all = false;
   const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') return (void console.log(USAGE), 0);
     if (a === '--all') all = true;
-    else if (a === '--scheme' || a === '--minion') {
+    else if (a === '--machine') {
+      machine = argv[++i] ?? '';
+      if (!/^[a-z0-9-]{1,30}$/.test(machine)) return (void console.error(`--machine takes a computer's name\n${USAGE}`), 2);
+    } else if (a === '--scheme' || a === '--minion') {
       const v = argv[++i];
       if (!/^\d+$/.test(v ?? '')) return (void console.error(`${a} takes a number\n${USAGE}`), 2);
       if (a === '--scheme') scheme = v;
@@ -162,15 +194,17 @@ function main(argv: string[]): number {
   if (!all && !words.length) return (void console.error(USAGE), 2);
   const place = turnPlace(process.cwd());
   scheme ??= place.scheme;
-  const hits = all ? PARTS : findParts(words.join(' '));
+  const spots = findSpots(words.flatMap((w) => w.split(/\s+/)).filter(Boolean));
+  const hits = all ? PARTS : spots.parts;
+  machine ??= spots.machine;
   if (!hits.length) {
     console.log(`No named part matches "${words.join(' ')}". Try fewer words, or --all to see every one. Describe it in words instead.`);
     return 1;
   }
   for (const p of hits) {
     // A minion's chat: the number given, else this turn's own minion by its internal id (#/t/<id> opens it).
-    const link = p.page === MINION && !minion && place.ticketId ? `#/t/${place.ticketId}?show=${p.name}` : partLink(p, scheme ?? '<scheme id>', minion);
-    console.log(link ? `[${p.label}](${link})  ${p.where}` : `${p.label}: ${p.where}. It's in a minion's chat: pass --minion N for a link.`);
+    const link = p.page === MINION && !minion && place.ticketId ? `#/t/${place.ticketId}?show=${p.name}` : partLink(p, scheme ?? '<scheme id>', minion, machine);
+    console.log(link ? `[${p.label}](${link})  ${p.where}` : p.page === MACHINE ? `${p.label}: ${p.where}. Pass --machine NAME for a link (list_machines has the names).` : `${p.label}: ${p.where}. It's in a minion's chat: pass --minion N for a link.`);
   }
   if (!scheme) console.log('No scheme found from this folder: pass --scheme N.');
   return 0;

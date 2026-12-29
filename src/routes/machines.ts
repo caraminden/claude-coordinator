@@ -41,6 +41,7 @@ import { FILES_COMING } from '../mcp-call.ts';
 import { askCheckpoint, AWAY_MS, endAway, forgetMachine, heardAt, liveOn, machineLink, owned, placedNow, sendFolder, syncTurns } from '../machine-turn.ts';
 import { UNINSTALL } from '../machine-away.ts';
 import { BLOB_BYTES, type WorkerJoin } from '../worker-join.ts';
+import { jobLink } from '../show-parts.ts';
 import { joinState, makeJoin, redeemJoin, storedReport } from '../machine-join.ts';
 import { roleSetupAgentRoutes } from './role-setup.ts';
 import { ownerBusyAgentRoutes } from './owner-busy.ts';
@@ -646,6 +647,7 @@ function taskmasterMachines({ app, caller, project }: Ctx) {
         vm_on: m.vm_of == null ? null : (app.store.getMachine(m.vm_of)?.name ?? null),
         // The machine on the Machines page (#1638), for tool replies and cards to link.
         page: `#/p/${project.id}/machines/${(m.vm_of != null && app.store.getMachine(m.vm_of)?.name) || m.name}`,
+        job_page: jobLink(project.id, m.name, 'gpu'),
       };
     });
 }

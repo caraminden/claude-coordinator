@@ -14,6 +14,7 @@ import { AGENT_NAME, type Session } from '../auth.ts';
 import { commentMessage } from '../artifacts.ts';
 import { cardLabel, unanswered } from '../card-label.ts';
 import { cardTwin } from '../card-twins.ts';
+import { checkSettingAsk, questionTexts } from '../setting-asks.ts';
 import { checkNeed } from '../needs.ts';
 import { armForCi, type Card, mergeCard, postCard, replyToKey, tellTaskmaster } from '../ci-armed.ts';
 import { addRunnerWaiter } from '../runners-back.ts';
@@ -856,6 +857,7 @@ export const ticketRoutes: Route[] = [
       if (questions.some((q) => q.options.some((o) => o.start)) && (kind || ticket.kind === 'coordinator' || body.for_everyone === true)) throw new HttpError(400, "start goes on a minion's own question card, not a ship card or a Taskmaster's (a Taskmaster starts minions with create_ticket)");
       const mergeable = questions.length > 0 && !kind && body.when_ci_passes !== true;
       const card: Card = { questions, ...(mergeable ? { mergeable: true as const } : {}), ...(kind ? { kind } : {}), ...(into ? { into } : {}), ...(to ? { to } : {}), ...(notice ? { notice } : {}), ...(doc ? { doc } : {}), ...(secret ? { secret } : {}) };
+      if (!kind) checkSettingAsk(app.store, ticket, questionTexts(questions));
       // A card that repeats one open or just answered is refused once; not_duplicate posts it. Both are counted (settings
       // card_twin:refused and card_twin:override) so the false-alarm rate can be read.
       const checkTwin = () => {

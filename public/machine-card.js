@@ -192,7 +192,7 @@ function forMe(m, { live, redraw }) {
   const sub = why ?? (r.on ? `Runs ${who} own minions` : `Off: ${who} minions run elsewhere`);
   const control = flipper({ on: r.on, label: `Minion turns on ${m.name}`, disabled: (away(m) && installed) || !managesRoles(m) || !!why, title: why ?? (r.on ? 'Off: what runs finishes, nothing new starts' : 'Let your own minions run on this PC'), onclick: () => flipTurns(m, !r.on, redraw) });
   const run = lastRun(r);
-  return box(
+  const el = box(
     'For me',
     'me',
     sub,
@@ -205,6 +205,8 @@ function forMe(m, { live, redraw }) {
     installed && r.on ? limitLines(m, r, redraw, { free: freeGb(m, live), used: w?.disk_gb ?? null, under: diskBar(m) }) : null,
     r.on && (!w?.here || (run && !run.ok && run.kind === 'setup')) ? setupPart(m, r, redraw) : null,
   );
+  el.dataset.part = `turns-${m.name}`;
+  return el;
 }
 
 /** One role it shares: its schemes are the button that changes them, and its own switch. @param {MachineRow} m @param {MachineRole} r @param {RowParts} p */
@@ -221,7 +223,7 @@ function roleLine(m, r, { live, redraw, extras }) {
   const schemes = !r.on ? 'Off' : n ? `${n} scheme${n === 1 ? '' : 's'}` : 'No schemes';
   return h(
     'div',
-    { class: 'mrole', 'data-role': r.role, 'data-on': String(on) },
+    { class: 'mrole', 'data-part': `${r.role}-${m.name}`, 'data-role': r.role, 'data-on': String(on) },
     h(
       'div',
       { class: 'mrole-line' },
@@ -229,7 +231,7 @@ function roleLine(m, r, { live, redraw, extras }) {
       opens
         ? h(
             'button',
-            { type: 'button', class: 'limit-value', id: `machine-role-${m.id}-${r.role}`, 'aria-expanded': String(opened), 'aria-label': `${r.name}: ${schemes}. ${managesRoles(m) ? 'Change' : 'See'} them`, onclick: () => (openRoles.set(m.id, opened ? null : r.role), redraw()) },
+            { type: 'button', class: 'limit-value', id: `machine-role-${m.id}-${r.role}`, 'data-part-toggle': '', 'aria-expanded': String(opened), 'aria-label': `${r.name}: ${schemes}. ${managesRoles(m) ? 'Change' : 'See'} them`, onclick: () => (openRoles.set(m.id, opened ? null : r.role), redraw()) },
             opened ? 'Close' : [schemes, ' ', managesRoles(m) ? icon('pencil') : null],
           )
         : h('span', { class: 'muted small mrole-off' }, why ?? 'Off'),

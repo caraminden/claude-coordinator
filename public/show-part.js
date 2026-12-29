@@ -22,12 +22,20 @@ export function showPart(name, ready) {
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, stop, { capture: true, once: true });
   const until = Date.now() + WAIT_MS;
   let opened = false;
+  let toggled = false;
   const tick = () => {
     if (pending !== mine) return; // another show link took over
     const el = ready() && /** @type {HTMLElement | null} */ (document.querySelector(`[data-part="${name}"]`));
     if (el) {
       // A row that opens (settingsRow) opens, and so does any closed section around the part.
       for (let /** @type {HTMLDetailsElement | null | undefined} */ d = /** @type {HTMLDetailsElement | null} */ (el.closest('details:not([open])')); d; d = /** @type {HTMLDetailsElement | null | undefined} */ (d.parentElement?.closest('details:not([open])'))) d.open = true;
+      // A part folded behind its own button (a computer's job, #3107): open it once, which redraws it, then look again.
+      const fold = !toggled && /** @type {HTMLElement | null} */ (el.querySelector('[data-part-toggle][aria-expanded="false"]'));
+      if (fold) {
+        toggled = true;
+        fold.click();
+        return void setTimeout(tick, 0);
+      }
       // Behind a phone's drawer or ⋯ menu: open that once, then look again.
       const btn = !opened && !el.getClientRects().length && opener(el);
       if (btn) {

@@ -346,6 +346,8 @@ export interface MachineInfo {
   problems: string[];
   notes?: string;
   page?: string;
+  /** The link to its GPU jobs row (#3107); the other jobs' differ by that one word. */
+  job_page?: string;
   /** The computer it is a VM on (Build 10 H4), or null. */
   vm_on?: string | null;
   /** Its connected CI runner agents; a Windows one says whether it found MSVC (#2390), null when it didn't say. */
@@ -377,6 +379,7 @@ export function machineText(m: MachineInfo): string {
     m.notes ? `  notes: ${m.notes.replace(/\n+/g, ' ')}` : '',
     // #1638: a change goes through propose_machine_lend, and its page entry is a link.
     m.page ? `  change it: propose_machine_lend; on the page: [${m.vm_on ? `${m.vm_on}'s card` : m.name} on the Machines page](${m.page})` : '',
+    m.job_page ? `  link one job's row there: ${m.job_page}, or tools-, screen-, ci-, turns- or builds- for gpu-` : '',
   ]
     .filter(Boolean)
     .join('\n');

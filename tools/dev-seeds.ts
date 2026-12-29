@@ -1281,7 +1281,7 @@ mock.boards('#takes', { boards: [
       const [lines, after] = [lendLines(change, now, scheme, name), lendAfter(change, now, c.project.id)];
       const needs = [jobNeed({ role: 'gpu', on: true, paused: false, ready: false, failed: false, ownerIn: true, owner: c.who, lendsNothing: false }, name, scheme.name)!];
       const why = 'The sprite renders need a GPU and run in the cantrips folder on the box.';
-      const page = `#/p/${c.project.id}/machines/${name}`;
+      const page = `#/p/${c.project.id}/machines/${name}?show=gpu-${name}`;
       const e = c.store.addEvent(t.id, 'plan', {
         id: hex(),
         status: 'pending',

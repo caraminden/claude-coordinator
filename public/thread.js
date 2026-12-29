@@ -277,7 +277,7 @@ function drawGap(gap) {
   }
   Object.assign(openView(), drawingFrom(gap, true));
   const newer = h('button', { type: 'button', class: 'small secondary', onclick: (/** @type {MouseEvent} */ e) => showNewer(/** @type {HTMLButtonElement} */ (e.currentTarget)) }, 'Load newer');
-  /** @type {HTMLElement} */ (document.getElementById('log')).append(h('div', { class: 'chat-gap' }, h('span', {}, 'Later messages aren’t loaded here'), newer));
+  /** @type {HTMLElement} */ (document.getElementById('log')).append(h('div', { class: 'chat-gap' }, h('span', {}, 'Some messages aren’t loaded here'), newer));
 }
 
 /** Keep `el` at `top` px down the screen as what's above it lays out, until you scroll yourself. */

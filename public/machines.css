@@ -499,8 +499,9 @@ a.this-pc-work:hover > span:first-child { text-decoration: underline; }
 :is([data-place=strip], [data-place=line]) > .mprob { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
 :is([data-place=strip], [data-place=line]) > .mprob > :is(.mprob-what, .mprob-why) { grid-column: 1 / -1; }
 :is([data-place=strip], [data-place=line]) > .mprob > .mprob-go { grid-column: 2; grid-row: 3; }
-/* Room for the Taskmaster, the search and the filters under it in the pinned top (project.css, 60dvh). */
-.inbox-rows.has-problems { max-height: max(15rem, calc(60dvh - 12rem)); padding-top: 0; }
+/* Taller than a plain strip: the minions start below it (Cara picked take B over that cost). */
+.inbox-rows.has-problems { max-height: max(15rem, min(34rem, 62dvh)); padding-top: 0; }
+.panel-pin:has(.has-problems) { max-height: 86dvh; }
 .inbox-rows > .mprobs { margin: 0 -0.25rem; flex: none; }
 .inbox-rows > .mprobs > .mprob:first-child { border-top: 0; }
 .needs-line { display: none; }

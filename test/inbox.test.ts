@@ -651,6 +651,8 @@ test("an expired sign-in's card is left out while the computer's own entry asks 
   store.setSetting(problemsKey(cara.id), { 'm:7:signin': { shown: true } });
   assert.deepEqual(cards('Cara'), ['server']);
   assert.deepEqual(cards('Josh'), ['pc-7', 'server']);
+  store.setSetting(problemsKey(cara.id), { 'm:7:signin': { shown: true, quiet: true } });
+  assert.deepEqual(cards('Cara'), ['pc-7', 'server'], 'its computer went away, and the entry with it: the card tells again');
   store.setSetting(problemsKey(cara.id), { 'm:7:signin': { shown: true, gone: 1 } });
   assert.deepEqual(cards('Cara'), ['pc-7', 'server'], 'the entry went');
 });

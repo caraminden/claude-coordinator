@@ -283,6 +283,8 @@ function drawBroken() {
   for (const el of was.querySelectorAll('.home-broken-row')) el.remove();
   if (part.parentElement?.parentElement !== was) was.querySelector('.home-broken-rows')?.prepend(part);
   part.after(...list);
+  // Drawn before the computers' list came, it opens for them, unless someone shut it.
+  if (pcs.length && brokenOpen === null) /** @type {HTMLDetailsElement} */ (was).open = true;
 }
 
 function drawOverview() {

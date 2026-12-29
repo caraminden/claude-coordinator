@@ -78,8 +78,9 @@ const STUB = pageStub(
   const schemes = [{ id: 1, name: 'Delve', inbox: 0, icon: null }, { id: 2, name: 'Elsewhere', inbox: 0, icon: null }];
   const taskmaster = (id) => ({ id: id * 100, project_id: id, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 });
   async function route(path, url, init) {
+    if (path.endsWith('/inbox')) window.inboxReads++;
     if (path === 'api/projects') return reply(200, schemes);
-    if (path === 'api/home') return reply(200, { items: [], tickets: [], schemes: [], seen: {}, days: [], broken: [], me: 'Cara' });
+    if (path === 'api/home') return reply(200, { items: [], tickets: [], schemes: [], seen: {}, days: [], broken: window.brokenRows ?? [], me: 'Cara' });
     if (path === 'api/machines') return reply(200, window.rows);
     if (path === 'api/machine-problems') return reply(200, window.pcs);
     let m;
@@ -206,6 +207,34 @@ test('the strip opens by itself; shut, it stays shut over a reload until a new p
   assert.equal(await page.eval(shown), 'false');
   await told(`window.pcs = ${JSON.stringify([signin, selftest])}`);
   await wait('open again', `${shown} === 'true'`);
+  // Shut on both, then one fixed and broken again: that is a new problem.
+  await page.eval(`document.querySelector('.inbox-toggle').click()`);
+  await wait('shut on both', `${shown} === 'false'`);
+  await told(`window.pcs = ${JSON.stringify([signin])}`);
+  assert.equal(await page.eval(shown), 'false');
+  await told(`window.pcs = ${JSON.stringify([signin, selftest])}`);
+  await wait('open for the one that came back', `${shown} === 'true'`);
+});
+
+test('a sign-in that comes or goes has the scheme’s own cards read again, as its card gives way to the entry', { skip }, async () => {
+  await open([selftest]);
+  await wait('the entry', `${at('m:901:selftest')}`);
+  await page.eval('window.inboxReads = 0');
+  await told(`window.pcs = ${JSON.stringify([selftest, refused])}`);
+  assert.equal(await page.eval('window.inboxReads'), 0, 'another kind doesn’t');
+  await told(`window.pcs = ${JSON.stringify([signin, selftest])}`);
+  await wait('it is read', 'window.inboxReads === 1');
+  await told(`window.pcs = ${JSON.stringify([selftest])}`);
+  await wait('and again', 'window.inboxReads === 2');
+});
+
+test('what a button needs from its row opens under the entry', { skip }, async () => {
+  const line = entry({ id: 'm:901:nosetup', kind: 'nosetup', what: 'Your minions can’t run on my-pc yet', act: { kind: 'role', label: 'Show the line', role: 'turns' } });
+  await open([line]);
+  await wait('the entry', `${at('m:901:nosetup')}`);
+  await click('m:901:nosetup');
+  await wait('its part', `${at('m:901:nosetup')}.querySelector('.mprob-more')?.innerText.trim()`);
+  assert.equal(await page.eval('location.hash'), '#/p/1');
 });
 
 test('on a phone one line over the chat names the first problem and opens the same list', { skip }, async () => {
@@ -215,15 +244,32 @@ test('on a phone one line over the chat names the first problem and opens the sa
   assert.equal(await page.eval(`document.querySelectorAll('.needs-line .mprob').length`), 0);
   await page.eval(`document.querySelector('.needs-line .inbox-toggle').click()`);
   await wait('the list', `document.querySelectorAll('.needs-line .mprob').length === 2`);
+  await open([refused], '#/p/1', { width: 390 });
+  await wait('the list has come', `document.querySelector('.inbox-toggle')`);
+  assert.equal(await page.eval(`document.querySelector('.needs-line').hidden`), true, 'what only waits for Josh stays out of the chat');
 });
 
 test('Home and the Machines page show the same entries with their buttons, and the row there points up', { skip }, async () => {
   await open([signin, selftest, refused], '#/home');
   await wait('Home', `document.querySelectorAll('.home-broken .mprob').length === 3`);
   assert.equal(await page.eval(`document.querySelectorAll('.home-broken .mprob-act').length`), 2);
+  await open([refused], '#/home');
+  await wait('Home', `document.querySelector('.home-broken .mprob')`);
   await open([signin, selftest, refused], '#/p/1/machines');
   await wait('the page', `document.querySelectorAll('#machine-to-fix .mprob').length === 3`);
   assert.match(await page.eval<string>(`document.querySelector('#machine-to-fix').innerText`), /To fix · 2/);
   await wait('the row', `/2 to fix/.test(document.querySelector('.mrow[data-name="my-pc"]')?.innerText)`);
-  assert.equal(await page.eval(`document.querySelectorAll('.mrow .mprob-act').length`), 0);
+  assert.equal(await page.eval(`document.querySelectorAll('.mrow .mprob-act, .mrow .mrow-act').length`), 0);
+  // What To fix doesn't hold keeps its button on the row.
+  await told(`window.pcs = []; Object.assign(window.rows[0].worker, { image: { state: 'ready', text: '' }, passed: null, accounts: null })`);
+  await wait('the row’s own button', `document.querySelector('.mrow[data-name="my-pc"] .mrow-act')`);
+});
+
+test('Home opens "Broken now" for a computer whose problem comes after the CI rows were drawn', { skip }, async () => {
+  await open([], '#/home');
+  await page.eval(`window.brokenRows = [{ scheme: { id: 1, name: 'Delve' }, what: 'main is red', since: Date.now(), who: { kind: 'minion', label: '#4', href: '#/p/1/t/4' } }]`);
+  await page.eval(`(async () => { const h = await import(performance.getEntriesByType('resource').find((r) => r.name.includes('/home.js')).name); await h.refreshHome(); })()`);
+  await wait('the CI row, shut', `document.querySelector('.home-broken') && !document.querySelector('.home-broken').open`);
+  await told(`window.pcs = ${JSON.stringify([signin])}`);
+  await wait('open', `document.querySelector('.home-broken').open && document.querySelector('.home-broken .mprob')`);
 });

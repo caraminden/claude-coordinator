@@ -42,9 +42,12 @@ const row = (name: string) => `document.querySelector('.mrow[data-name="${name}"
 /** The For me part of an opened row: Minion turns' switch, its limits, and the install line until its worker is there. */
 const mineOf = (name = 'my-pc') => `${row(name)}?.querySelector('.mbox.me')`;
 const turnsSwitch = (name = 'my-pc') => `${mineOf(name)}?.querySelector('.rules-switch')`;
+const rowTextOf = () => `${row('my-pc')}.textContent`;
 const rowText = () => page.eval<string>(`${row('my-pc')}?.textContent ?? ''`);
 /** The row's one word and its line, read with nothing opened. */
 const headOf = (name = 'my-pc') => `${row(name)}.querySelector('.mrow-head').textContent`;
+/** Its entry in To fix, on top of the page (#3106): what is wrong and its button. */
+const toFix = (label = '') => `[...document.querySelectorAll('#machine-to-fix .mprob[data-id^="m:${id}:"]')].find((p) => (p.querySelector('.mprob-act')?.textContent ?? '').startsWith(${JSON.stringify(label)}))`;
 const button = (label: string, name = 'my-pc') => `[...${row(name)}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
 /** Opens a row, and every collapsed section in it. */
 const openRow = (name = 'my-pc') => page.eval(`(() => { const h = ${row(name)}.querySelector('.mrow-head'); if (h.getAttribute('aria-expanded') !== 'true') h.click(); ${row(name)}.querySelectorAll('.mfolds > details').forEach((d) => (d.open = true)); })()`);
@@ -107,13 +110,14 @@ test('signed out, the closed row says so and Sign in copies the line and shows t
         .finally(() => (saying = null))),
     1000,
   );
-  await wait('the word', `/Needs sign-in/.test(${headOf()})`);
+  await wait('the word', `/Never signed in to Claude/.test(${headOf()}) && /to fix/.test(${rowTextOf()})`);
   assert.equal(await page.eval(`${row('my-pc')}.textContent.includes('ccm_1_') && !${row('my-pc')}.querySelector('.machine-token')`), false, 'the install line and its token are put away once it is set up');
   await page.eval(`(() => { window.copied = null; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => void (window.copied = t) } }); ${row('my-pc')}.querySelector('.mrow-head').click(); })()`);
   await wait('the row to close', `!${row('my-pc')}.querySelector('.mrow-body')`);
-  await page.eval(`${button('Sign in')}.click()`);
+  await wait('its button on top', toFix('Sign in'));
+  await page.eval(`${toFix('Sign in')}.querySelector('.mprob-act').click()`);
   await wait('the line copied', `window.copied === 'wsl -d citadel-workers -u root --exec /usr/local/bin/citadel-worker signin'`);
-  await wait('the steps under the row', `[...${row('my-pc')}.querySelectorAll('.mrow-steps .worker-sign pre')].some((p) => p.textContent.trim() === window.copied)`);
+  await wait('the line under its entry', `[...document.querySelectorAll('#machine-to-fix .mprob-more pre')].some((p) => p.textContent.trim() === window.copied)`);
   says.signedIn = says.github = true;
   await wait('the next thing it needs', `/Needs a test/.test(${headOf()})`);
   await openRow();
@@ -180,11 +184,10 @@ test("a sign-in it couldn't read says why, in the row and the chips, in place of
   }
 });
 
-test('the self-test runs from the closed row, its lines show under This computer, and the row ends Ready', { skip }, async () => {
+test('the self-test runs from To fix with the row closed, its lines show under This computer, and the row ends Ready', { skip }, async () => {
   await page.eval(`${row('my-pc')}.querySelector('.mrow-head').click()`);
-  await wait('its test to be due', `!${row('my-pc')}.querySelector('.mrow-body') && !!${button('Run the self-test')}`);
-  await page.eval(`${row('my-pc')}.querySelector('.mrow-act').click()`);
-  await wait('it running, at once', `/Testing/.test(${headOf()})`);
+  await wait('its test to be due', `!${row('my-pc')}.querySelector('.mrow-body') && !!${toFix('Run the self-test')}`);
+  assert.match(await page.eval<string>(`(() => { const p = ${toFix('Run the self-test')}; p.querySelector('.mprob-act').click(); return document.querySelector('#machine-to-fix').innerText; })()`), /Testing, about a minute/, 'at once');
   await until('the worker to hear of it', () => asked);
   const keys = ['image', 'folders', 'sync', 'process', 'link', 'tools', 'disk', 'programs', 'turn'];
   says.test = {
@@ -203,21 +206,22 @@ test('the self-test runs from the closed row, its lines show under This computer
   assert.match(await rowText(), /Last passed whole/);
 });
 
-test('a full disk: the closed row says so, and Raise saves a new limit in one click, with Undo (#2924, #2939)', { skip }, async () => {
+test('a full disk: the closed row says so, and Raise in To fix saves a new limit in one click, with Undo (#2924, #2939)', { skip }, async () => {
   const stored = async () =>
     ok(await srv.call('/api/machines'))
       .find((m: { id: number }) => m.id === id)
       .roles.find((r: { role: string }) => r.role === 'turns').caps.disk_gb;
   await page.eval(`${row('my-pc')}.querySelector('.mrow-head').click()`);
   says.disk = { disk_gb: 81, full: true, disk_parts: { images: 13, caches: 1, minions: 63, other: 4 } };
-  await wait('the stop', `/Disk full/.test(${headOf()})`);
+  await wait('the stop', `/disk full/i.test(${headOf()}) && !!${toFix('Raise to')}`);
   assert.equal(await page.eval(`!!${row('my-pc')}.querySelector('.mrow-body')`), false, 'nothing opened');
   // "I tried to increase the disk cap on my laptop but it didnt work" (Cara, 2026-12-23): she had typed in a box that only made a command.
-  const to = Number((await page.eval<string>(`${row('my-pc')}.querySelector('.mrow-act').textContent`)).match(/^Raise to (\d+) GB$/)?.[1]);
+  const to = Number((await page.eval<string>(`${toFix('Raise to')}.querySelector('.mprob-act').textContent`)).match(/^Raise to (\d+) GB$/)?.[1]);
   assert.ok(to > 81, `it offers more than what is used: ${to}`);
-  await page.eval(`${row('my-pc')}.querySelector('.mrow-act').click()`);
+  await page.eval(`${toFix('Raise to')}.querySelector('.mprob-act').click()`);
   await until('the raise to be stored', async () => (await stored()) === to);
   await wait('its word while that PC takes it', `/Raising/.test(${headOf()})`);
+  await wait('its Undo', `[...document.querySelectorAll('button')].some((b) => b.textContent === 'Undo')`);
   await page.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Undo').click()`);
   await until('the old limit back', async () => (await stored()) === undefined);
 

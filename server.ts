@@ -2904,7 +2904,7 @@ machines.notices.problems = new MachineProblems({
 const noticesSweep = async () => {
   await machines.notices?.sweep();
   // A problem past its grace, or a start read since: no change to a machine tells the pages of those.
-  if (machines.notices?.problems?.moved(new Set([...clients.values()].flatMap((who) => who.uid ?? [])))) machinesChanged();
+  if (machines.notices?.problems?.moved()) machinesChanged();
 };
 if (!BOOT_CHECK && !PREVIEW) every('machine notices', 60_000, noticesSweep, 120_000);
 // The runner pool's backup for when GitHub's run lists lie (#2638): idle while they're right. A queue down is one note in

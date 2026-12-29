@@ -96,7 +96,7 @@ const READER_NOTE_MS = 60_000;
 const READER_ASKS = 4;
 /** Page reads the main thread runs at once: the few no reader can answer (#3081). The rest wait their turn, or get the 503. */
 const MAIN_READS = 2;
-/** A page that killed two readers is refused this long: asked again while they restart, it would be the main thread's. */
+/** How long a page (its URL) a reader died on is remembered: asked again by a reload, it is still what may be killing them. */
 const KILLER_MS = 60_000;
 /** How often the front thread records the page reads the main thread answered (reader-fallback); at a stop too. */
 const FALLBACK_NOTE_MS = 15 * 60_000;
@@ -396,12 +396,12 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
   const pass = (req: IncomingMessage, res: ServerResponse, over?: () => void) => {
     const up = request({ agent: toMain, socketPath: opts.sock, method: req.method, path: req.url, headers: mainHeaders(req) }, (r) => {
       if (over && res.destroyed) return void r.resume();
-      if (over) res.once('close', () => r.resume());
       const headers: IncomingHttpHeaders = Object.fromEntries(Object.entries(r.headers).filter(([k]) => !HOP.has(k) && k !== 'server-timing'));
       if (/\bclose\b/i.test(r.headers.connection ?? '')) headers.connection = 'close'; // the main thread ends this connection: so does the front
       res.writeHead(r.statusCode ?? 502, r.statusMessage, headers as Record<string, string | string[]>);
       res.flushHeaders(); // a live stream's headers go now, before its first event
       r.pipe(res, { end: false });
+      if (over) res.once('close', () => r.resume()); // after pipe's own, which pauses it
       // An answer before the whole body (a refused upload) ends once the rest is read: ended with it unread, the
       // connection resets and a client still sending never sees the answer. requestTimeout bounds it.
       r.once('end', () => {
@@ -459,8 +459,8 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
   // V8's "Check failed: !is_null()", SIGTRAP, so the server dies on a signal instead of exiting 0 (#1625).
   type Reader = { worker: Worker; ready: boolean; late: boolean; silent: boolean; stuck: boolean; ended: boolean; heard: number; open: Map<number, { a: Ask; at: number; done: (got: Answer | null) => void }>; starting: Promise<void> };
   // A page read, and the readers asked for it so far. want: the snapshot changes main had posted when it came, which a
-  // reader needs first. deaths: readers that died with it unanswered. why: no reader can answer it, so it is main's.
-  type Ask = { req: IncomingMessage; res: ServerResponse; asked: Set<Reader>; timer: NodeJS.Timeout; want: number; deaths: number; why?: string };
+  // reader needs first. why: no reader can answer it, so it is main's.
+  type Ask = { req: IncomingMessage; res: ServerResponse; asked: Set<Reader>; timer: NodeJS.Timeout; want: number; why?: string };
   const readers = new Set<Reader>();
   const asks = new Set<Ask>();
   let nextId = 1;
@@ -529,9 +529,10 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       started_up();
       const left = [...r.open.values()];
       r.open.clear();
-      // One that died: another reader is asked, but a read two have died on may be what kills them: refused for good, since
-      // asked again it would kill two more, and in the main thread it would take the server down. One replaced: the read it was stuck on is asked again by the page, the rest of another reader here.
-      if (!r.ended) for (const { a } of left) ++a.deaths > 1 && settle(a, () => fatal(a));
+      // One that died: another reader is asked, but a page two have died on, the last with only that to answer, is what kills
+      // them: refused, since asked again it would kill more, and in the main thread it would take the server down. One
+      // replaced: the read it was stuck on is asked again by the page, the rest of another reader here.
+      if (!r.ended) for (const { a } of left) died.set(a.req.url ?? '', { n: left.length === 1 && deaths(a) ? 2 : 1, at: Date.now() });
       else if (left.length) settle(left[0].a, () => busy(left[0].a.res));
       if (stopping) {
         for (const a of asks) give(a);
@@ -617,9 +618,20 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       settle(a, () => pass(a.req, a.res, over));
     }
   };
+  // Readers that died on each page: 2 once one had only that to answer, so the page is what kills them.
+  const died = new Map<string, { n: number; at: number }>();
+  const deaths = (a: Ask) => {
+    const d = died.get(a.req.url ?? '');
+    return d && Date.now() - d.at < KILLER_MS ? d.n : 0;
+  };
+  // Never the main thread's: a page a reader died on, whatever its query (a chat's catch-up asks for newer events each time).
+  const suspect = (a: Ask) => {
+    const page = (url?: string) => (url ?? '').split('?')[0];
+    return [...died].some(([url, d]) => page(url) === page(a.req.url) && Date.now() - d.at < KILLER_MS);
+  };
   const pagesOpen = (r: Reader) => [...r.open.values()].filter((o) => !/\/memory(\?|$)/.test(o.a.req.url ?? '')).length;
   const main = (a: Ask, why: string) => {
-    if (a.deaths) return settle(a, () => busy(a.res)); // it may be what killed the reader, and would take the server down
+    if (suspect(a)) return settle(a, () => busy(a.res)); // it may be what killed the reader, and would take the server down
     if (stopping || released) return settle(a, () => pass(a.req, a.res));
     a.why ??= why;
     pump();
@@ -630,12 +642,13 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
    */
   const give = (a: Ask) => {
     if (!asks.has(a)) return;
+    if (deaths(a) > 1) return settle(a, () => fatal(a));
     if (a.why) return main(a, a.why);
     if ([...a.asked].some((r) => !r.ended && readers.has(r) && (!r.late || [...r.open.values()][0]?.a === a))) return;
     // One a reader has died on waits for the next reader, and has it to itself: another that dies then was killed by this read.
-    if (stopping || released || (!heardFrom() && !a.deaths)) return main(a, 'no reader is up');
+    if (stopping || released || (!heardFrom() && !suspect(a))) return main(a, 'no reader is up');
     if (applied[0] < a.want && Atomics.load(opts.posted, 0) !== applied[0]) return; // fromMain gives it once they are here
-    const room = (r: Reader) => (a.deaths ? !r.open.size : pagesOpen(r) < READER_ASKS && ![...r.open.values()].some((o) => o.a.deaths));
+    const room = (r: Reader) => (deaths(a) ? !r.open.size : pagesOpen(r) < READER_ASKS && ![...r.open.values()].some((o) => deaths(o.a)));
     let best: Reader | null = null;
     for (const r of readers) if (r.ready && !r.late && !r.ended && room(r) && !a.asked.has(r) && (!best || r.open.size < best.open.size)) best = r;
     if (!best) return;
@@ -649,6 +662,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     const done = (got: Answer | null) => {
       clearTimeout(timer);
       if (!got) return main(a, "a reader couldn't");
+      died.delete(a.req.url ?? '');
       settle(a, () => {
         a.res.setHeader('X-Citadel-Answered', 'reader'); // for tests and probes: who answered
         a.res.writeHead(got.status, got.headers);
@@ -656,7 +670,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
       });
     };
     r.open.set(id, { a, at: Date.now(), done });
-    r.worker.postMessage({ id, method: a.req.method, url: a.req.url, headers: a.req.headers, deaths: a.deaths });
+    r.worker.postMessage({ id, method: a.req.method, url: a.req.url, headers: a.req.headers, deaths: deaths(a) });
   };
   // After a start on a busy box the first reader takes longer than that to load: a read waits for it (or, once none can be
   // hoped for, goes to the main thread), since callers that aren't the page don't ask again.
@@ -668,10 +682,9 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     give(a);
   };
   const ask = (req: IncomingMessage, res: ServerResponse) => {
-    if (Date.now() - (killers.get(req.url ?? '') ?? 0) < KILLER_MS) return refuse(res);
     // So every change main posted reaches the reader before the request does (give).
     caughtUp(0);
-    const a: Ask = { req, res, asked: new Set(), timer: setTimeout(() => tooLong(a), 4 * answerMs), want: Atomics.load(opts.posted, 0), deaths: 0 };
+    const a: Ask = { req, res, asked: new Set(), timer: setTimeout(() => tooLong(a), 4 * answerMs), want: Atomics.load(opts.posted, 0) };
     asks.add(a);
     res.once('close', () => settle(a, () => {}));
     give(a);
@@ -697,14 +710,9 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     note('reader-busy', what);
     return busyAnswer(res);
   };
-  const killers = new Map<string, number>(); // when each page last killed two readers
   const fatal = (a: Ask) => {
-    killers.set(a.req.url ?? '', Date.now());
     note('reader-died', `two reader threads died on one page read, refused: ${(a.req.url ?? '').split('?')[0]}`);
-    refuse(a.res);
-  };
-  const refuse = (res: ServerResponse) => {
-    res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'This page crashed what was reading it, twice. It is in the health log' }));
+    a.res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'This page crashed what was reading it, twice. It is in the health log' }));
   };
   const busyAnswer = (res: ServerResponse) => res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '1', 'X-Citadel-Answered': 'front' }).end(JSON.stringify({ error: 'The server is waiting for its disk: try again in a moment', retry: true }));
 

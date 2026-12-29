@@ -365,6 +365,16 @@ test("a reader that dies mid-request is replaced, and its request is another rea
   const cannot = await get(srv, `${PATHS[0]}?citadel-test-reader=once-exit-cannot`, srv.cookie, true);
   assert.deepEqual([cannot.status, JSON.parse(cannot.body).retry], [503, true]);
   await until('it is replaced', () => readyAgain() === 6);
+  // Two people on it at once: two readers die in all, not two each.
+  const both = await Promise.all([1, 2].map(() => get(srv, `${PATHS[0]}?citadel-test-reader=exit&n=2`, srv.cookie, true)));
+  assert.deepEqual(
+    both.map((g) => g.status),
+    [500, 500],
+  );
+  // With both down, the same page with another query waits for a reader or is told to ask again: not the main thread's.
+  const newer = await get(srv, `${PATHS[0]}?after=1`, srv.cookie, true);
+  assert.ok(newer.reader || newer.status === 503, `${newer.status}, by the main thread`);
+  await until('both are replaced once more', () => readyAgain() === 8);
   for (let i = 0; i < 6; i++) await fromReader(srv, PATHS[0]);
 });
 

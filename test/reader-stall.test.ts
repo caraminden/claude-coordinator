@@ -21,6 +21,9 @@ const cwd = join(root, 'work', String(M.id));
 mkdirSync(cwd, { recursive: true });
 store.setTicketDir(M.id, cwd, null);
 store.addEvent(M.id, 'note', { text: 'first' });
+// More than the sockets between the main thread and a page hold.
+const LONG = store.createTicket({ project_id: scheme.id, kind: 'ticket', title: 'Two', permission_mode: 'default', created_by: 'Cara' });
+const long = store.addEvent(LONG.id, 'note', { text: 'x'.repeat(32 * 1024 * 1024) });
 store.db.close();
 
 // A reader is late after 1 s, replaced after 3 s, and a page read waits 4 s for one (2, 10 and 8 s live).
@@ -249,6 +252,23 @@ test("reads no reader can answer run on the main thread two at a time, the rest 
     assert.match(rows.map((r) => r.detail).join(), /\d+ x \/api\/tickets\/N\/events \(a reader couldn't\)/);
   } finally {
     after.db.close();
+  }
+});
+
+test("a page that goes halfway through the main thread's answer gives its place there back (#3081)", { timeout: 90_000 }, async () => {
+  // A place is taken back from a read after 4 x this at the latest: well past the deadline below.
+  const srv = await bootServer({ root, env: { CITADEL_READER_ANSWER_MS: '8000' }, log: join(root, 'seven.log') });
+  try {
+    await readersAnswer(srv, 'seven.log');
+    for (const n of [1, 2]) {
+      const gone = new AbortController();
+      const res = await fetch(`${srv.base}/api/tickets/${LONG.id}/events/${long.id}?citadel-test-reader=main&n=${n}`, { headers: { Cookie: srv.cookie, 'Accept-Encoding': 'identity' }, signal: gone.signal });
+      assert.equal(res.status, 200);
+      gone.abort();
+    }
+    assert.equal((await get(srv, `/api/tickets/${M.id}/events?citadel-test-reader=main`, AbortSignal.timeout(20_000))).status, 200);
+  } finally {
+    await srv.stop();
   }
 });
 

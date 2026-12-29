@@ -225,7 +225,7 @@ import { HostJobs, jobLost } from './src/host-job.ts';
 import { FastMode, type FastState, fastStateKey } from './src/fast-mode.ts';
 import { type QuickInfo, readQuick } from './src/quick-view.ts';
 import { parseFlakes } from './src/flakes.ts';
-import { FlakeFixes, type FlakeFixDeps } from './src/flake-fixes.ts';
+import { FlakeFixes, unseenFlakes, type FlakeFixDeps } from './src/flake-fixes.ts';
 import { shipFirst } from './src/ship-line.ts';
 import { shipDeploys } from './src/ship-deploys.ts';
 import { SHIP_LANE, ShipLane } from './src/ship-lane.ts';
@@ -2349,7 +2349,7 @@ if (!BOOT_CHECK) ciHealth.start();
 // Handed-off lands (#706): the server reports each once its land.sh ends, with no turn on a clean land (src/land.ts).
 // Fast mode's testing behind (#1017, src/fast-mode.ts): the full suite on main after fast lands, in each fast scheme.
 const recordFlakes = (projectId: number, ticketId: number | null, commit: string | null, output: string) => {
-  const found = parseFlakes(output);
+  const found = unseenFlakes(store, projectId, ticketId, Date.now(), parseFlakes(output));
   if (found.length) store.addFlakeEvents(projectId, ticketId, commit, Date.now(), found);
 };
 const fastMode = new FastMode({
@@ -2423,7 +2423,7 @@ const flakeFixes = new FlakeFixes({
   },
   shipOutput: async (p, branch) => {
     const t = store.ticketByBranch(branch, p.id);
-    return t ? readFile(landings.log(t.id), 'utf8').catch(() => null) : null;
+    return t ? { ticketId: t.id, output: await readFile(landings.log(t.id), 'utf8') } : null; // no log: ingest keeps the row without an error
   },
 });
 if (!BOOT_CHECK && !PREVIEW) every('flake fixes', 5 * 60_000, () => flakeFixes.tick(store.listProjects().filter((p) => p.repo_dir)));

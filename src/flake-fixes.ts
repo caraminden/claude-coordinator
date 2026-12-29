@@ -14,7 +14,7 @@ import type { Job, Run } from './ci-health.ts';
 import type { FlakeFix, Project, Store } from './db.ts';
 import { classifyFlake } from './flake-evidence.ts';
 import { thrown } from './thrown.ts';
-import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, smokeError, holdsFix, latestFix, parseRetroFlakes } from './flakes.ts';
+import { ALARM_QUIET_MS, ALARM_WINDOW_MS, afterFix, branchShippedAt, FLAKE_REPEAT, type FixCut, sameFlake, suspectCommits, fileChangedAt, FLAKE_REPEAT_MS, FLAKE_WINDOW_MS, cleanRuns, flakeBrief, type parseFlakes, smokeError, holdsFix, latestFix, parseRetroFlakes } from './flakes.ts';
 
 /** A log line within this of a counted sighting of the same file is that sighting: a land counts at its end, the log at the flake. */
 /** Minions one scheme's pass starts at most. */
@@ -66,6 +66,9 @@ export async function flakeTable(store: Store, project: Project, since: number) 
   return { counted, beforeFix };
 }
 
+/** A ship's flakes (its whole output, read at its end) without the smoke ones ingest counted from the retro log while it was in line: each is one sighting (#3055). */
+export const unseenFlakes = (store: Store, projectId: number, ticketId: number | null, at: number, found: ReturnType<typeof parseFlakes>) => found.filter((f) => f.source !== 'smoke' || ticketId == null || !store.hasSmokeFlake(projectId, ticketId, f.file, at - EVIDENCE_MAX_AGE_MS));
+
 export interface FlakeFixDeps {
   store: Store;
   /** The scheme's shared folder, where retro-log/ is; null for a scheme with none. */
@@ -90,7 +93,7 @@ export interface FlakeFixDeps {
   /** The failing test's name and error from the CI run behind a flake line (#1438); null when the log can't say. server.ts reads the scheme's GitHub repo with gh; without it no row keeps one. */
   evidence?: (project: Project, branch: string, file: string, at: number) => Promise<{ name: string; message: string } | null>;
   /** What the newest ship of `branch` has printed so far (its log on this server), for a smoke flake's error while it is still in line (#3055); null with none. */
-  shipOutput?: (project: Project, branch: string) => Promise<string | null>;
+  shipOutput?: (project: Project, branch: string) => Promise<{ ticketId: number; output: string } | null>;
   now?: () => number;
 }
 
@@ -138,8 +141,8 @@ export class FlakeFixes {
       const branch = s.source === 'in CI' && s.branch && now - s.at < EVIDENCE_MAX_AGE_MS && looked++ < MAX_EVIDENCE_PER_PASS ? s.branch : null;
       const found = branch ? await this.evidence(project, branch, s.file, s.at).catch(() => null) : null;
       const ship = s.ship && now - s.at < EVIDENCE_MAX_AGE_MS ? await this.d.shipOutput?.(project, s.ship).catch(() => null) : null;
-      const smoke = ship ? smokeError(ship, s.file) : null;
-      this.d.store.addFlakeEvents(project.id, null, null, s.at, [{ file: s.file, source: s.source, detail: '', ...(smoke ?? {}), ...(found ? { testName: found.name, message: found.message, cls: classifyFlake(found.message) } : {}) }]);
+      const smoke = ship ? smokeError(ship.output, s.file) : null;
+      this.d.store.addFlakeEvents(project.id, ship?.ticketId ?? null, null, s.at, [{ file: s.file, source: s.source, detail: '', ...(smoke ?? {}), ...(found ? { testName: found.name, message: found.message, cls: classifyFlake(found.message) } : {}) }]);
     }
     return fresh.length;
   }
@@ -301,7 +304,7 @@ export class FlakeFixes {
         id = fix.id;
       }
       try {
-        const m = await this.d.start(project, { ...flakeBrief(file, kept.length, store.flakeDetails(project.id, file, 3, fixAt ?? 0)), ...intermittentTier() });
+        const m = await this.d.start(project, { ...flakeBrief(file, kept.length, store.flakeDetails(project.id, file, 3, fixAt ?? 0), store.flakeMessages(project.id, file, Math.max(now - FLAKE_WINDOW_MS, (fixAt ?? 0) + 1)).messages), ...intermittentTier() });
         store.updateFlakeFix(id, { ticket_id: m.id });
         started++;
       } catch (err) {

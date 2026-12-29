@@ -38,6 +38,11 @@ export const flakeQueries = {
     return !!this.db.prepare(`SELECT 1 FROM flake_events WHERE project_id = ? AND file = ? AND at BETWEEN ? AND ? ${NOT_CLOUD} LIMIT 1`).get(projectId, file, at - tolMs, at + tolMs);
   },
 
+  /** Whether minion `ticketId`'s ship already has a smoke sighting of `file` since `since`. */
+  hasSmokeFlake(this: Store, projectId: number, ticketId: number, file: string, since: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM flake_events WHERE project_id = ? AND ticket_id = ? AND file = ? AND source = 'smoke' AND at >= ? LIMIT 1").get(projectId, ticketId, file, since);
+  },
+
   /** Sightings of `file` since `since`, oldest first, with the commit each ran on (most have none: the retro log's) and whether a cloud sweep made it; `land`: only those made off the cloud (a fix minion's count, #2187). */
   flakeSightings(this: Store, projectId: number, file: string, since: number, land = false): { at: number; commit: string | null; cloud: number }[] {
     return this.db.prepare(`SELECT at, commit_sha AS 'commit', source = '${CLOUD_SOURCE}' AS cloud FROM flake_events WHERE project_id = ? AND file = ? AND at >= ? ${land ? NOT_CLOUD : ''} ORDER BY at, id`).all(projectId, file, since) as { at: number; commit: string | null; cloud: number }[];

@@ -1,7 +1,7 @@
 // The git habits every scheme shares: the tripwire's git rules, which gitReason in src/tripwire.ts runs for each `git` call.
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { hard, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
 
 // CLAUDE.md's "commit before you move", ported from Delve's git guard (tools/mods/delve/hooks, judgeGit).
@@ -426,4 +426,232 @@ function pushReason(args: Word[], dir: string | null): Verdict | null {
     if (dst.includes('*')) return hard(`The wildcard refspec \`${r}\` could push main. Push your minion branch by name.`);
   }
   return null;
+}
+
+/** What the call has done that git can't show yet (#3120): folders that will lead to another, and the branch each folder was switched to. */
+export interface RepoNotes {
+  from: { to: string; src: string }[];
+  on: { dir: string; name: string; made: boolean }[];
+}
+
+const REMOTE_VERBS = /^(add|remove|rm|rename|set-url|set-branches)$/;
+/** The options that take the next word as their value, for the calls below: that word names no branch. */
+const VALUED: Record<string, RegExp> = {
+  branch: /^(-u|--set-upstream-to|--sort|--format|--points-at|--(no-)?(contains|merged))$/,
+  'update-ref': /^-m$/,
+  'symbolic-ref': /^-m$/,
+  fetch: /^(-o|-j|--(upload-pack|server-option|depth|deepen|jobs|refmap|negotiation-tip|shallow-since|shallow-exclude|filter))$/,
+  pull: /^(-o|-j|-s|-X|--(upload-pack|server-option|depth|deepen|jobs|strategy|strategy-option|shallow-since|shallow-exclude|filter))$/,
+  rebase: /^(-s|-X|-x|--(onto|strategy|strategy-option|exec))$/,
+  config: /^(--(type|default|comment|value|url))$/,
+  worktree: /^(-b|-B|--reason)$/,
+};
+/** A branch as `git fetch` and `git update-ref` complete it. */
+const fullRef = (r: string) => (r.startsWith('refs/') ? r : r.startsWith('heads/') ? `refs/${r}` : `refs/heads/${r}`);
+
+/** The branch a checkout, switch or worktree add makes (-b, -c), or makes over (-B, -C: `force`), in every spelling git takes. */
+function madeBranch(sub: string, words: string[]): { name: string; force: boolean } | null {
+  const short = sub === 'switch' ? /^-[^-cC]*([cC])(.*)$/ : /^-[^-bB]*([bB])(.*)$/;
+  for (let k = 0; k < words.length && words[k] !== '--'; k++) {
+    const m = short.exec(words[k]);
+    if (m) return { name: m[2] || (words[k + 1] ?? ''), force: /[BC]/.test(m[1]) };
+    const long = sub === 'switch' ? /^--(force-)?cr?[a-z]*(?:=(.*))?$/.exec(words[k]) : null;
+    if (long && !words[k].startsWith('--conf')) return { name: long[2] ?? words[k + 1] ?? '', force: !!long[1] };
+  }
+  return null;
+}
+
+/** By its words alone, the refs a git call moves, rewrites or deletes ('HEAD': the current branch; `*` as git reads it), or 'remotes' when it changes those. */
+function changedRefs(sub: string, args: Word[]): string[] | 'remotes' {
+  const words = args.map((w) => (w.unknown ? '\0' : w.text));
+  const opts: string[] = [];
+  const plain: string[] = [];
+  for (let k = 0; k < words.length; k++) {
+    if (!words[k].startsWith('-')) plain.push(words[k]);
+    else if (words[k] !== '--') opts.push(words[k]);
+    if (VALUED[sub]?.test(words[k])) k++;
+  }
+  const flags = opts.filter((o) => /^-[a-tv-zA-Z]+$/.test(o)).join('');
+  const has = (short: RegExp | null, ...long: string[]) => !!short?.test(flags) || opts.some((o) => o.length > 3 && long.some((l) => l.startsWith(o.split('=')[0])));
+  switch (sub) {
+    case 'branch': {
+      const heads = (names: string[]) => names.map((n) => (n === 'HEAD' ? n : `refs/heads/${n}`));
+      if (has(/r/, '--remotes')) return [];
+      if (has(/d/i, '--delete')) return heads(plain);
+      if (has(/m/i, '--move')) return heads(plain.length === 1 ? ['HEAD', ...plain] : plain);
+      if (has(/c/i, '--copy')) return heads(plain.slice(-1));
+      return has(/f/, '--force') ? heads(plain.slice(0, 1)) : [];
+    }
+    case 'update-ref':
+      return has(null, '--stdin') ? ['refs/*'] : plain.slice(0, 1);
+    case 'symbolic-ref':
+      // HEAD to another branch is a switch: it moves none.
+      return (plain.length > 1 || has(/d/, '--delete')) && plain[0] !== 'HEAD' ? plain.slice(0, 1) : [];
+    case 'checkout':
+    case 'switch':
+    case 'worktree': {
+      const made = sub !== 'worktree' || plain[0] === 'add' ? madeBranch(sub, words) : null;
+      return made?.force ? [`refs/heads/${made.name}`] : [];
+    }
+    case 'fetch':
+    case 'pull':
+      return plain.slice(1).flatMap((r) => (r.includes(':') && !r.endsWith(':') ? [fullRef(r.slice(r.indexOf(':') + 1))] : []));
+    case 'rebase': {
+      if (has(null, '--abort', '--continue', '--quit', '--skip', '--edit-todo', '--show-current-patch')) return [];
+      const branch = plain[has(null, '--root') ? 0 : 1];
+      return [branch ? `refs/heads/${branch}` : 'HEAD'];
+    }
+    case 'filter-branch':
+      return opts.some((o) => /^--(all|branches)$/.test(o)) ? ['refs/*'] : ['HEAD', ...plain.map(fullRef)];
+    case 'filter-repo':
+      return ['refs/*'];
+    case 'reset':
+      return plain.length === 1 ? ['HEAD'] : [];
+    case 'commit':
+      return has(null, '--amend') ? ['HEAD'] : [];
+    case 'remote':
+      return REMOTE_VERBS.test(plain[0] ?? '') ? 'remotes' : [];
+    case 'config': {
+      // Another file than the repo's own, or a read.
+      if (opts.some((o) => /^(--(global|system|file|blob|get|list|show)|-[fl])/.test(o))) return [];
+      const verb = /^(get|list|set|unset|edit|(rename|remove)-section)$/.exec(plain[0] ?? '')?.[1];
+      const keys = verb ? plain.slice(1) : plain;
+      const writes = verb ? !/^(get|list|edit)$/.test(verb) : keys.length > 1 || opts.some((o) => /^--(unset|add|replace|re(name|move)-section)/.test(o));
+      return writes && /^(remote\.|url\..*\.(push)?insteadof$)/i.test(keys[0] ?? '') ? 'remotes' : [];
+    }
+  }
+  return [];
+}
+
+/** The scheme's shared repo a folder's git writes to (<data>/projects/<id>/repo, whose worktrees and links to them all lead there), or null: a clone has its own. */
+function sharedRepo(dir: string, cfg: TripwireConfig): string | null {
+  let projects: string;
+  let real: string;
+  try {
+    projects = realpathSync(join(cfg.data, 'projects'));
+    real = realpathSync(dir);
+  } catch {
+    // Not there yet: a clone or `git init` in the same call makes it.
+    return null;
+  }
+  const within = (p: string, folders: string) => (under(p, projects) ? new RegExp(`^(\\d+)/(${folders})(?=/|$)`).exec(p.slice(projects.length + 1)) : null);
+  retryUntil = Date.now() + 4000;
+  const r = gitRetry(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  // With no answer (a busy disk) the folder's own place decides.
+  const m = r ? (r.status === 0 ? within(r.out.trim(), 'repo') : null) : within(real, 'repo|tickets');
+  return m ? join(projects, m[1], 'repo') : null;
+}
+
+/** Whether a `git reset` takes the current branch off its commit; one that names paths, or no other commit, doesn't. */
+function resetMoves(args: Word[], dir: string): boolean {
+  const dd = args.findIndex((w) => w.text === '--');
+  const plain = (dd < 0 ? args : args.slice(0, dd)).filter((w) => !w.text.startsWith('-'));
+  if (plain.length !== 1 || (dd >= 0 && dd < args.length - 1)) return false;
+  // These never take a path, so the word is a commit even when git can't read it yet (a fetch in the same call makes FETCH_HEAD).
+  const commit = args.some((w) => /^--(ha|so|me|k)/.test(w.text));
+  if (plain[0].unknown || /^(FETCH|ORIG)_HEAD/.test(plain[0].text)) return commit;
+  const [to, head] = [plain[0].text, 'HEAD'].map((c) => git(dir, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`));
+  return to?.status === 0 ? to.out !== head?.out : commit;
+}
+
+const MAKE_CLONE = (repo: string) => `To try something out, use a clone of your own (\`git clone ${repo} "$TMPDIR/try"\`): everything in it is yours to change.`;
+
+/**
+ * Why a git call that moves, rewrites or deletes the default branch of a scheme's shared repo, or changes its remotes, is
+ * blocked (#3120): its worktrees share one set of branches and remotes, so a Verifier in a link to a worktree moved `main`
+ * for everyone. `dirs`: the folders git runs in; `read`: the values a word may hold. A folder or a branch it can't read
+ * passes, as does git inside a script: tools/land.sh works that way.
+ */
+export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null)[], read: (w: Word) => Word[], cfg: TripwireConfig, notes: RepoNotes): Verdict | null {
+  const values = args.map((w) => read(w));
+  // Each value of every word once (a loop's `$b`), not every mix of them.
+  const calls = Array.from({ length: Math.max(1, ...values.map((v) => v.length)) }, (_, t) => values.flatMap((v) => v.slice(Math.min(t, v.length - 1)).slice(0, 1)));
+  const shared = new Map<string, string | null>();
+  for (const call of calls) {
+    const refs = changedRefs(sub, call);
+    if (!refs.length) continue;
+    for (const named of dirs) {
+      if (!named) continue;
+      const link = notes.from.findLast((l) => under(named, l.to));
+      const at = link ? link.src + named.slice(link.to.length) : named;
+      const dir = basename(at) === '.git' ? dirname(at) : at;
+      if (!shared.has(dir)) shared.set(dir, sharedRepo(dir, cfg));
+      const repo = shared.get(dir);
+      if (!repo) continue;
+      const cmd = `\`git ${sub} ${call.map(shownWord).join(' ')}\``;
+      const where = `${repo}${under(named, repo) ? '' : ` (${named} leads there)`}, which every worktree of the scheme shares`;
+      if (refs === 'remotes') return hard(`${cmd} is blocked: it changes the repo's remotes, its link to GitHub, in ${where}. To reach another repo, name its address in the command (\`git fetch <url> <branch>\`); if the link itself is wrong, ask a person. ${MAKE_CLONE(repo)}`);
+      const main = movedMain(sub, call, refs, named, dir, notes);
+      if (main)
+        return hard(
+          `${cmd} is blocked: it moves, rewrites or deletes ${main} in ${where} and every ship builds on. ${main} changes only through the scheme's own route (tools/land.sh and tools/deploy.sh, or a merged pull request). To put your own branch on another commit, use \`git reset --hard <commit>\` in your worktree. ${MAKE_CLONE(repo)}`,
+        );
+    }
+  }
+  for (const dir of dirs) if (dir) noteGit(sub, calls[0], dir, notes);
+  return null;
+}
+
+/** Which default branch these refs reach in `dir`, or null. */
+function movedMain(sub: string, args: Word[], refs: string[], named: string, dir: string, notes: RepoNotes): string | null {
+  const origin = git(dir, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD')?.out.trim().replace('refs/remotes/origin/', '');
+  const isMain = (b: string | undefined) => !!b && (PROTECTED.test(b) || b === origin);
+  for (const ref of refs) {
+    if (ref === 'HEAD') {
+      const on = notes.on.findLast((o) => o.dir === named && (o.made || git(dir, 'rev-parse', '--verify', '--quiet', `${o.name}^{commit}`)?.status === 0));
+      const branch = on ? on.name : git(dir, 'symbolic-ref', '-q', '--short', 'HEAD')?.out.trim();
+      if (isMain(branch) && (sub !== 'reset' || resetMoves(args, dir))) return branch!;
+    } else if (ref.includes('*')) {
+      const [start, end] = ref.split('*');
+      const hit = [origin, 'main'].find((b) => b && `refs/heads/${b}`.startsWith(start) && `refs/heads/${b}`.endsWith(end));
+      if (hit) return hit;
+    } else if (ref.startsWith('refs/heads/') && isMain(ref.slice('refs/heads/'.length))) return ref.slice('refs/heads/'.length);
+  }
+  return null;
+}
+
+/** Notes a switch, and a worktree the call adds: git can't show either until the call has run. */
+function noteGit(sub: string, args: Word[], dir: string, notes: RepoNotes): void {
+  if (!/^(checkout|switch|worktree)$/.test(sub)) return;
+  const words = args.map((w) => (w.unknown ? '\0' : w.text));
+  const made = madeBranch(sub, words);
+  const plain = words.filter((t, k) => !t.startsWith('-') && !(sub === 'worktree' && VALUED.worktree.test(words[k - 1] ?? '')));
+  if (sub === 'worktree') {
+    if (plain[0] !== 'add' || !plain[1]) return;
+    const to = resolve(dir, plain[1]);
+    notes.from.push({ to, src: dir });
+    notes.on.push({ dir: to, name: made?.name ?? plain[2] ?? basename(to), made: true });
+  } else if (made) notes.on.push({ dir, name: made.name, made: true });
+  else if (words.some((t) => t === '--detach' || t === '-d')) notes.on.push({ dir, name: 'HEAD', made: true });
+  else if (plain.length === 1 && !words.slice(0, -1).includes('--')) notes.on.push({ dir, name: plain[0], made: false });
+}
+
+/** Notes a link to a worktree, or a copy of one (its .git file still names the shared repo), that an `ln` or `cp` makes. */
+export function noteLink(name: string, args: Word[], path: (w: Word) => string | undefined, notes: RepoNotes): void {
+  // A throw here (ENOTDIR: a file has no `.git` in it) would let the whole call through.
+  const look = (p: string) => {
+    try {
+      return lstatSync(p, { throwIfNoEntry: false });
+    } catch {
+      return undefined;
+    }
+  };
+  const paths = args.filter((w) => !w.text.startsWith('-')).map(path);
+  const to = paths.pop();
+  if (!to) return;
+  for (const src of paths) {
+    const git = src && look(join(src, '.git'));
+    if (!git || (name === 'cp' && !git.isFile())) continue;
+    const old = look(to);
+    // Into a folder that is there; over a link to one, `ln -n` decides, so both.
+    if (old) notes.from.push({ to: join(to, basename(src)), src });
+    if (!old?.isDirectory()) notes.from.push({ to, src });
+  }
+}
+
+/** Why a file git keeps the shared repo's main branch or remotes in is not written by hand, or null. */
+export function sharedRepoFile(p: string, cfg: TripwireConfig): string | null {
+  const projects = join(cfg.data, 'projects');
+  if (!under(p, projects) || !/^\d+\/repo\/\.git\/(config|packed-refs|refs\/heads\/(main|master))$/.test(p.slice(projects.length + 1))) return null;
+  return `${p} is the shared repo's own: its main branch and its link to GitHub, for every worktree of the scheme. ${MAIN_WHY}`;
 }

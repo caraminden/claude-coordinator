@@ -2320,3 +2320,190 @@ test('a kill may take the children of a process the command shows is its own, an
   ])
     assert.match(bash(no) ?? 'passes', /process listing/, no);
 });
+
+test("the shared repo's main branch and its remotes: moved or changed by hand from no folder that leads to it (#3120)", () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'tripwire-3120-'));
+  const [repo, wt, turnTmp] = ['repo', 'tickets/9', 'tmp/9'].map((p) => join(tmp, 'projects/2', p));
+  const c = { ...cfg, home: join(tmp, 'home/me'), checkout: join(tmp, 'home/me/claude-coordinator'), data: tmp, env: { TMPDIR: turnTmp } };
+  const [clone, made, link, side] = ['clone', 'made', 'v/repo', 'side'].map((p) => join(turnTmp, p));
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null' };
+  const sh = (cmd: string, cwd = repo) => execSync(cmd, { cwd, stdio: 'pipe', env });
+  const at = (command: string, cwd = wt) => tripwire({ tool_name: 'Bash', tool_input: { command }, cwd }, c, [])?.reason ?? 'passes';
+  const MAIN = /moves, rewrites or deletes main/;
+  const REMOTE = /changes the repo's remotes/;
+  try {
+    for (const d of [repo, made, join(turnTmp, 'v'), join(tmp, 'projects/2/tickets')]) mkdirSync(d, { recursive: true });
+    sh('git init -q -b main && echo a > a.txt && git add . && git commit -qm a && git commit -q --allow-empty -m b && git branch other HEAD~1');
+    sh(`git remote add origin https://github.com/x/y.git && git update-ref refs/remotes/origin/main HEAD~1 && git worktree add -q -b ticket/9 ${wt} && git worktree add -q --detach ${side}`);
+    sh(`git clone -q . ${clone} && git -C ${made} init -q -b main && git -C ${made} commit -q --allow-empty -m a`);
+    symlinkSync(wt, link);
+
+    const main = [
+      'branch -f main HEAD~1',
+      'branch --force main other',
+      'branch -qf main',
+      'branch -D main',
+      'branch -d other main',
+      'branch --delete --force main',
+      'branch -M main',
+      'branch -m main old',
+      'branch -M other main',
+      'branch -C other main',
+      'update-ref refs/heads/main HEAD~1',
+      'update-ref -m why refs/heads/main other',
+      'update-ref -d refs/heads/main',
+      'update-ref --stdin < refs.txt',
+      'symbolic-ref refs/heads/main refs/heads/other',
+      'symbolic-ref -d refs/heads/main',
+      'checkout -B main',
+      'checkout -q -B main other',
+      'checkout -qBmain other',
+      'switch -C main',
+      'switch --force-create main other',
+      'switch --force-create=main other',
+      `worktree add -B main ${turnTmp}/w other`,
+      'fetch . other:main',
+      'fetch . +other:refs/heads/main',
+      'fetch origin main:main',
+      "fetch origin '+refs/heads/*:refs/heads/*'",
+      'pull . other:main',
+      'rebase other main',
+      'rebase --onto other HEAD~1 main',
+      'filter-branch --msg-filter cat -- --all',
+      'filter-repo --path src',
+      'checkout main && git reset --hard other',
+    ];
+    const remote = [
+      'remote add up https://github.com/x/z.git',
+      'remote remove origin',
+      'remote rm origin',
+      'remote rename origin up',
+      'remote set-url origin https://github.com/x/z.git',
+      'remote -v set-url --push origin x',
+      'remote set-branches origin main',
+      'config remote.origin.url https://github.com/x/z.git',
+      'config --local Remote.origin.url x',
+      'config --type path remote.origin.url x',
+      'config --add remote.origin.fetch +refs/heads/x:refs/remotes/origin/x',
+      'config --unset remote.origin.url',
+      'config unset remote.origin.url',
+      'config set remote.origin.url x',
+      'config --remove-section remote.origin',
+      'config --rename-section remote.origin remote.up',
+      'config url.https://example.com/.insteadOf https://github.com/',
+    ];
+    for (const [subs, why] of [
+      [main, MAIN],
+      [remote, REMOTE],
+    ] as const)
+      for (const sub of subs) {
+        // The worktree, the main checkout, a link to a worktree and a worktree in scratch are all the one shared repo.
+        for (const dir of [wt, link]) assert.match(at(`git ${sub}`, dir), why, `${dir}: ${sub}`);
+        // A real clone, and a repo made in scratch, are the turn's own.
+        for (const dir of [clone, made]) assert.equal(at(`git ${sub}`, dir), 'passes', `${dir}: ${sub}`);
+      }
+
+    for (const [sub, why] of [
+      ['branch -f main other', MAIN],
+      ['fetch . other:main', MAIN],
+      ['remote remove origin', REMOTE],
+    ] as const) {
+      for (const dir of [repo, side]) assert.match(at(`git ${sub}`, dir), why, `${dir}: ${sub}`);
+      for (const cmd of [`git -C ${link} ${sub}`, `cd ${link} && git ${sub}`, `git --git-dir=${repo}/.git ${sub}`, `git --git-dir ${wt}/.git ${sub}`, `GIT_DIR=${repo}/.git git ${sub}`]) assert.match(at(cmd, made), why, cmd);
+      assert.equal(at(`git --git-dir=${clone}/.git ${sub}`), 'passes', sub);
+    }
+
+    // The accident's own call, on #3114's Verifier's folder.
+    assert.match(at(`V=${turnTmp}/v; git -C $V/repo remote remove origin; git -C $V/repo checkout -q -B main; git -C $V/repo log --oneline -1`), REMOTE);
+    assert.match(at(`V=${turnTmp}/v; git -C $V/repo checkout -q -B main`), MAIN);
+    // Values the command sets, a loop and a brace list.
+    for (const cmd of ['B=main; git branch -f $B other', 'for b in other main; do git branch -D $b; done', 'git branch -D {other,main}', 'bash -c "git branch -f main other"', 'R=refs/heads; git update-ref $R/main other']) assert.match(at(cmd), MAIN, cmd);
+    // A link or worktree the same call makes isn't on disk yet.
+    for (const cmd of [
+      `ln -s ${wt} ${turnTmp}/new && cd ${turnTmp}/new && git checkout -B main`,
+      `cd ${turnTmp} && ln -sfn ${wt} new; git -C new branch -f main other`,
+      `ln -s ${wt} ${made}; git -C ${made}/9 branch -f main other`,
+      `git worktree add -b x ${turnTmp}/new other && cd ${turnTmp}/new && git branch -f main other`,
+      `cp -a ${wt} ${turnTmp}/new && git -C ${turnTmp}/new branch -f main other`,
+    ])
+      assert.match(at(cmd), MAIN, cmd);
+    assert.equal(at(`git clone -q ${repo} ${turnTmp}/new && cd ${turnTmp}/new && git remote remove origin && git checkout -B main && git reset --hard HEAD~1`), 'passes');
+    assert.equal(at(`mkdir -p ${turnTmp}/new && cd ${turnTmp}/new && git init -q && git remote add origin x && git branch -M main`), 'passes');
+
+    // On main itself (the main checkout), what takes it off its commit; not on a minion's own branch.
+    const onMain = ['reset --hard other', 'reset --hard HEAD~1', 'reset --soft HEAD~1', 'reset other', 'reset --keep origin/main', 'reset --hard FETCH_HEAD', 'reset --hard "$(cat sha)"', 'rebase other', 'commit --amend --no-edit', 'update-ref HEAD other', 'branch -m old'];
+    for (const sub of onMain) {
+      assert.match(at(`git ${sub}`, repo), MAIN, sub);
+      assert.doesNotMatch(at(`git ${sub}`, wt), MAIN, sub);
+      assert.equal(at(`git ${sub}`, made), at(`git ${sub}`, wt) === 'passes' ? 'passes' : at(`git ${sub}`, made), sub);
+    }
+    for (const sub of ['reset --hard', 'reset --hard HEAD', 'reset --hard main', 'reset', 'reset a.txt', 'reset HEAD a.txt', 'reset other -- a.txt', 'commit -m x', 'pull --ff-only', 'merge --ff-only other', 'rebase --abort']) assert.equal(at(`git ${sub}`, repo), 'passes', sub);
+
+    // A minion's own work, build branches and every way to read stay free.
+    for (const sub of [
+      'reset --hard main',
+      'reset --hard origin/main',
+      'rebase main',
+      'rebase --onto main other',
+      'rebase --onto main other ticket/9',
+      'checkout -B ticket/9 main',
+      'checkout -b fix main',
+      'switch -C ticket/9 main',
+      'branch -f backup main',
+      'branch -f build/3 main',
+      'branch -D other',
+      'branch -c main copy',
+      'branch -dr origin/main',
+      'branch -u origin/main',
+      'branch --list main',
+      'branch --contains main',
+      'branch',
+      'update-ref refs/heads/build/3 main',
+      'update-ref -d refs/heads/other',
+      `worktree add -B build/3 ${turnTmp}/w main`,
+      `worktree add ${turnTmp}/w main`,
+      'fetch',
+      'fetch origin',
+      'fetch origin main',
+      'fetch origin +refs/heads/main:refs/remotes/origin/main',
+      "fetch origin '+refs/heads/*:refs/remotes/origin/*'",
+      'fetch origin pull/3/head:pr-3',
+      'pull --rebase origin main',
+      'symbolic-ref refs/remotes/origin/HEAD',
+      'commit --amend -m "git branch -f main"',
+      'log main',
+      'remote',
+      'remote -v',
+      'remote show origin',
+      'remote get-url origin',
+      'remote update',
+      'remote prune origin',
+      'remote set-head origin -a',
+      'config --get remote.origin.url',
+      'config remote.origin.url',
+      'config get remote.origin.url',
+      "config --get-regexp '^remote\\.'",
+      'config --list',
+      'config user.name x',
+      'config branch.ticket/9.remote origin',
+    ])
+      assert.equal(at(`git ${sub}`), 'passes', sub);
+    assert.equal(at('git checkout main; git checkout ticket/9; git reset --hard other'), 'passes');
+    assert.equal(at(`tools/land.sh && tools/deploy.sh; echo "git branch -f main x"`), 'passes');
+
+    // The files git keeps them in, written without git.
+    for (const cmd of [`echo x > ${repo}/.git/refs/heads/main`, `rm -f ${repo}/.git/refs/heads/main`, `sed -i s/x/y/ ${repo}/.git/config`, `cp other ${repo}/.git/packed-refs`]) assert.match(at(cmd), /shared repo's own/, cmd);
+    assert.equal(at(`cat ${repo}/.git/config`), 'passes');
+    assert.equal(at(`rm -f ${repo}/.git/refs/heads/main.lock`), 'passes');
+    assert.equal(at(`echo x > ${clone}/.git/refs/heads/main`), 'passes');
+
+    // Another name for the default branch, as origin has it.
+    sh('git branch trunk && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk');
+    assert.match(at('git branch -f trunk other'), /moves, rewrites or deletes trunk/);
+    assert.equal(sh('git rev-parse main~0 && git remote get-url origin').toString().split('\n')[1], 'https://github.com/x/y.git', 'the test itself moved nothing');
+    // The refusal says why and what to do instead.
+    assert.match(at('git branch -f main other', link), new RegExp(`${repo}.*every worktree.*git clone`, 's'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // timing-ok: own temp dir
+  }
+});

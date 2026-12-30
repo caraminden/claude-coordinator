@@ -7,7 +7,7 @@
 // live data) and the git habits every scheme shares (src/tripwire-git.ts: no stash; a checkout or restore of files or folders only once their diff is saved; no checkout,
 // merge or reset over uncommitted changes, outside a scratch clone in $TMPDIR and --ours/--theirs mid-merge;
 // no soft or mixed reset onto commits the branch lacks, a squash that reverts them; no push to main or plain force push from a minion's
-// worktree), and says why and what to do instead.
+// worktree; no moving main or changing remotes by hand in a scheme's shared repo), and says why and what to do instead.
 //
 // Two tiers. Real dangers are hard blocks. Things a person may reasonably want once (deleting or
 // changing files in the data dir other than the live database, installing or enabling a user unit)
@@ -30,7 +30,7 @@ import { existsSync, globSync, opendirSync, readFileSync, realpathSync, statSync
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hard, ownChildren, ownPids, savesNote, SOLE, under, type TripwireConfig, type Verdict, type Word } from './tripwire-base.ts';
-import { gitHabitReason, sideTreeReason, writeSaves, type Save } from './tripwire-git.ts';
+import { gitHabitReason, noteLink, sharedRepoFile, sharedRepoReason, sideTreeReason, writeSaves, type RepoNotes, type Save } from './tripwire-git.ts';
 
 export type { TripwireConfig, Verdict } from './tripwire-base.ts';
 
@@ -54,6 +54,8 @@ function writeReason(p: string, cfg: TripwireConfig): string | null {
   const app = cfg.readOnly?.find((d) => under(p, d));
   if (app) return `${app} is a contraption's folder, which you may read but not change: work there goes to its scheme's Taskmaster with message_taskmaster.`;
   if (under(p, cfg.checkout)) return `${cfg.checkout} is the live checkout the service runs from. Change code in your own worktree and merge to main. ${deployNote(cfg)}`;
+  const own = sharedRepoFile(p, cfg);
+  if (own) return own;
   const projects = join(cfg.data, 'projects');
   if (under(p, projects) && p !== projects) {
     const id = p.slice(projects.length + 1).split('/')[0];
@@ -835,6 +837,7 @@ interface State {
   moved?: boolean;
   maybe?: boolean;
   saves?: Save[];
+  repo: RepoNotes;
 }
 
 // Only these commands count as writes. Anything else is taken as a read, so an interpreter or tool
@@ -1305,6 +1308,8 @@ function gitReason(args: Word[], st: State, cfg: TripwireConfig, assigned: Map<s
   const at = (ws: Word[]) => (ws.length ? ws.flatMap((w) => foldersOf(w, dirs, st, cfg)) : dirs);
   const sides = gitDirs.length || trees.length ? [...at(gitDirs), ...at(trees)] : [];
   const sub = args[j]?.text ?? '';
+  const byHand = sharedRepoReason(sub, args.slice(j + 1), gitDirs.length ? at(gitDirs) : dirs, (w) => expand(w, st, cfg).flatMap((x) => (x.unknown ? [x] : braces(x.text).map((text) => ({ text, unknown: false })))), cfg, st.repo);
+  if (byHand) return byHand;
   const rest = args.slice(j + 1).map((w) => w.text);
   const opts = rest.filter((t) => t.startsWith('-'));
   const plain = rest.filter((t) => !t.startsWith('-'));
@@ -1505,7 +1510,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
         // Its $1…$9 are its own words, not those of a function it sits in.
         const values = new Map(st.values);
         if (name !== 'eval') for (let n = 1; n <= 9; n++) values.delete(`__${n}`);
-        const why = commandReason(inner, { cwd: st.cwd, others: st.others, vars: new Set([...vars, '__unknown', ...(name === 'eval' ? [] : ['__1', '__2', '__3', '__4', '__5', '__6', '__7', '__8', '__9'])]), values, saves: st.saves }, cfg);
+        const why = commandReason(inner, { cwd: st.cwd, others: st.others, vars: new Set([...vars, '__unknown', ...(name === 'eval' ? [] : ['__1', '__2', '__3', '__4', '__5', '__6', '__7', '__8', '__9'])]), values, saves: st.saves, repo: st.repo }, cfg);
         if (why) return why;
       }
       return null;
@@ -1633,6 +1638,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
   }
 
   if (name === 'git') return gitReason(args, st, cfg, assigned);
+  if (name === 'ln' || name === 'cp') noteLink(name, args, (w) => pathsOf(w, st, cfg)[0], st.repo);
   // xargs hands the command paths from stdin, which can't be read here.
   if (viaXargs && (REMOVERS.has(name) || name === 'truncate')) return hard(`\`xargs ${name}\` takes its paths from its input, so the tripwire can't tell whether they reach ${cfg.data}, the live data dir. Name the paths in the command, or use \`find <folder> … -delete\` on a folder outside it. ${SCRATCH}`);
   for (const w of writeTargets(name, args)) {
@@ -1934,7 +1940,7 @@ export function tripwire(input: HookCall | null, cfg: TripwireConfig, saves?: Sa
   const ti = (input?.tool_input ?? {}) as Record<string, unknown>;
   const cwd = typeof input?.cwd === 'string' ? input.cwd : null;
   if (tool === 'Bash') {
-    const v = typeof ti.command === 'string' ? commandReason(ti.command, { cwd, vars: new Set(), values: new Map(), saves }, cfg) : null;
+    const v = typeof ti.command === 'string' ? commandReason(ti.command, { cwd, vars: new Set(), values: new Map(), saves, repo: { from: [], on: [] } }, cfg) : null;
     if (!v?.ask) return v;
     if (!cfg.ask) return hard(v.reason);
     if (explanation(ti)) return v;
@@ -1948,7 +1954,7 @@ export function tripwire(input: HookCall | null, cfg: TripwireConfig, saves?: Sa
   // Glob with no path: an absolute pattern searches from its folder part (`~/.ssh/**` from ~/.ssh).
   const file = ti.file_path ?? ti.notebook_path ?? ti.path ?? (tool === 'Glob' && /^[/~]/.test(String(ti.pattern)) ? String(ti.pattern).replace(/\/[^/]*[*?[{].*$/, '') || '/' : undefined);
   if (typeof file !== 'string' || !file) return null;
-  const st = { cwd, vars: new Set<string>(), values: new Map<string, string[]>() };
+  const st = { cwd, vars: new Set<string>(), values: new Map<string, string[]>(), repo: { from: [], on: [] } };
   const word = { text: file, unknown: false };
   const all = pathsOf(word, st, cfg);
   const p = all[0];

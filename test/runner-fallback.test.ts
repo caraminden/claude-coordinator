@@ -673,7 +673,7 @@ test("a flake proof's wait is told once, in its last 2 hours before GitHub drops
   assert.deepEqual([w.told.length, again.told.length], [2, 0]);
 });
 
-test("the pool hands every waiting job's reason on for the long-wait tell, its clock starting once GitHub stops holding its run pending (#2484)", () => {
+test("the pool hands every waiting job's reason on for the long-wait tell, its clock starting when GitHub let the job go (#2484, #3117)", () => {
   const peek = 'caraminden/peek-auras';
   let now = NOW;
   const waits: { id: number; since: number; why: string }[][] = [];
@@ -688,13 +688,13 @@ test("the pool hands every waiting job's reason on for the long-wait tell, its c
     start: async () => ({ name: '', ok: true, output: '' }),
     fallback: { look: () => {}, waits: (js) => waits.push(js.map((x) => ({ id: x.job.id, since: x.since, why: x.why }))) },
   });
-  const j = (id: number, pending = false): SeenJob => ({ repo: peek, id, run: id, name: `job ${id}`, labels: ['self-hosted', 'peek-auras-ci'], ship: false, created: NOW - 30 * 60_000, status: 'queued', runner: null, ...(pending ? { pending } : {}) });
+  const j = (id: number, created = NOW - 30 * 60_000): SeenJob => ({ repo: peek, id, run: id, name: `job ${id}`, labels: ['self-hosted', 'peek-auras-ci'], ship: false, created, status: 'queued', runner: null });
   const sight = (jobs: SeenJob[]): PoolSight => ({ jobs, runs: new Set(jobs.map((x) => `${peek}#${x.run}`)), known: new Set(jobs.map((x) => `${peek}#${x.run}`)), repos: new Set([peek]) });
-  // Job 1's run is running; job 2's is still pending on GitHub.
-  pool.pass(sight([j(1), j(2, true)]));
+  // Job 2's run is held: GitHub lists no job for it until it lets the run go, and makes the job then.
+  pool.pass(sight([j(1)]));
   assert.deepEqual(waits.at(-1), [{ id: 1, since: NOW - 30 * 60_000, why: 'too big for now: needs 4 threads, and the most CI may use on any machine for it is 2' }]);
   now += POOL.pollMs;
-  pool.pass(sight([j(1), j(2)]));
+  pool.pass(sight([j(1), j(2, NOW)]));
   assert.deepEqual(
     waits.at(-1)?.map((x) => [x.id, x.since]),
     [

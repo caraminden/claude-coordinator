@@ -36,6 +36,8 @@ export const POOL = {
   reapMs: 2 * 60_000,
   /** A pool runner neither said to have taken a job nor seen on one in this long is forgotten: the agent's reaper stopped it at reapMs. */
   forgetMs: 3 * 60_000,
+  /** This many runners started for a queued job and stopped with none taken: GitHub isn't handing it out, so CI health restarts its run (#3117). */
+  untakenAfter: 3,
   /** A runner that took a job but was never seen on it (its job too short to be read running, or its `ended` lost) is forgotten after this. */
   tookMs: 10 * 60_000,
   /**

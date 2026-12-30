@@ -309,13 +309,13 @@ export interface PendingRun {
 
 /**
  * The runs GitHub holds (#2330, status `pending`: its concurrency group has another run going), oldest first. One with a job queued or
- * further is let go, whatever its status says, and its job is on the page as waiting or running (#3117). GitHub names no group,
+ * running is let go, whatever its status says: that job is on the page as waiting or running (#3117). GitHub names no group,
  * so the run it waits behind is the nearest earlier unfinished run of the same workflow, and `runner` is where that one's job runs.
  */
 export function pendingRuns(runs: Run[], jobs: Job[], minion: (r: Run) => number | null): PendingRun[] {
   const at = (r: Run) => Date.parse(r.created_at);
   return runs
-    .filter((r) => r.status === 'pending' && !jobs.some((j) => j.run_id === r.id && j.status !== 'pending'))
+    .filter((r) => r.status === 'pending' && !jobs.some((j) => j.run_id === r.id && (j.status === 'queued' || j.status === 'in_progress')))
     .sort((a, b) => at(a) - at(b))
     .map((r) => {
       const ahead = runs.filter((x) => x.id !== r.id && x.workflow_id === r.workflow_id && x.status !== 'completed' && at(x) <= at(r) && (at(x) < at(r) || x.id < r.id)).sort((a, b) => at(b) - at(a))[0];

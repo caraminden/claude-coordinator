@@ -154,6 +154,12 @@ test('pendingRuns: a run GitHub still calls pending with its job queued is let g
     got.map((r) => [r.run, r.behind?.run]),
     [[6, 5]],
   );
+  // One job done and the next held by its own group: the run waits, so it stays on the page.
+  const partway = [job(5, 'build', ['self-hosted'], 'completed', 'success', T('10:01')), job(5, 'check', ['self-hosted'], 'pending', null)];
+  assert.deepEqual(
+    pendingRuns([holder], partway, () => null).map((r) => r.run),
+    [5],
+  );
 });
 
 test('pendingRuns: of several runs ahead, a pending run waits behind the one nearest before it, oldest pending first', () => {

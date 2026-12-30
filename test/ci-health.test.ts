@@ -2767,7 +2767,7 @@ test("a ship's push-to-verdict is handed over with its tier from a shard's log, 
   assert.deepEqual(Object.fromEntries(got), { 103: undefined, 106: undefined });
 });
 
-test('a run GitHub leaves pending past STUCK_MS with its concurrency group free is cancelled and re-run once (#2582)', async () => {
+test('a run GitHub leaves pending past STUCK_MS, its job handed to none of the runners started for it, is cancelled and re-run once (#2582, #3117)', async () => {
   const w = world();
   const posts: string[] = [];
   // Peek's main desktop run 46726867362 on Dec 1: pending 12 min, its only job queued; the run before it was cancelled 11 min ago.
@@ -2782,7 +2782,11 @@ test('a run GitHub leaves pending past STUCK_MS with its concurrency group free 
     if (path.endsWith('/rerun')) (stuck.status = 'queued'), (stuck.conclusion = null);
     return { status: path.endsWith('/cancel') ? 202 : 201 };
   };
-  const health = new CiHealth(w.store, { ...w.deps, post });
+  let untaken: number[] = [];
+  const health = new CiHealth(w.store, { ...w.deps, post, poolUntaken: (slug) => (slug === 'caraminden/peek-auras' ? untaken : []) });
+  await health.tick(NOW - MIN);
+  assert.deepEqual(posts, [], 'its job waits for a machine: the runner pool gives it one');
+  untaken = [stuck.id];
   await health.tick(NOW);
   assert.deepEqual(posts, ['repos/caraminden/peek-auras/actions/runs/46726867362/cancel', 'repos/caraminden/peek-auras/actions/runs/46726867362/rerun']);
   // Its rerun sits pending again: no second cancel, ever, for this run.

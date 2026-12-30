@@ -68,7 +68,7 @@ const reasonKind = (why: string) => why.replace(/(?<![\w.-])\d+(\.\d+)?(?![\w-])
 type Open = { repo: string; id: number; run: number; scheme: number; name: string; size: number; books?: number; runner: string | null; ranOn: number | null; startedAt: number | null };
 
 /** A one-job runner the pool started, until its agent says it ended or stopped, its job ends, or it is forgotten. */
-type Started = PoolRunner & { scheme: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string; tookAt?: number; booked?: boolean; moved?: boolean; done?: boolean; dropped?: boolean };
+type Started = PoolRunner & { scheme: number; run: number; os: Os; slot: number; size: number; jobName: string; took: boolean; ran: boolean; session: boolean; ship: boolean; told?: boolean; standby?: string; tookAt?: number; booked?: boolean; moved?: boolean; done?: boolean; dropped?: boolean };
 
 /** Which machine a runner is on: a pool slot's `pool-m<id>-` (P2's src/runner-slots.ts), else the hostname its name starts with (the longest that fits). */
 export function machineOfRunner(runner: string, pcs: readonly Pick<PoolPc, 'id' | 'hosts'>[]): number | null {
@@ -172,6 +172,8 @@ export class RunnerPool {
   private stuckJobs = new Map<string, StuckJob>();
   /** Repos a look has read since the start: before that, stuck() doesn't know. */
   private lookedRepos = new Set<string>();
+  /** How many runners started for a job stopped having taken nothing, by `repo#job`, until it leaves GitHub's queue (#3117). */
+  private untook = new Map<string, { repo: string; run: number; n: number }>();
   private started = new Map<string, Started>();
   /** A job whose runner didn't start: not tried again before `until`, and `why` says what went wrong. */
   private failed = new Map<string, { until: number; why: string }>();
@@ -310,6 +312,11 @@ export class RunnerPool {
     return this.lookedRepos.has(r) ? [...this.stuckJobs.values()].filter((s) => s.repo === r && s.scheme === scheme) : null;
   }
 
+  /** The repo's runs with a queued job GitHub gave to none of the last POOL.untakenAfter runners started for it (#3117). */
+  untaken(repo: string): number[] {
+    return [...this.untook.values()].filter((u) => u.repo === repo.toLowerCase() && u.n >= POOL.untakenAfter).map((u) => u.run);
+  }
+
   /** The machines lending the scheme CI that refused their last POOL.refusedAfter starts in a row (its own), with the last refusal (#2320): CI health goes red on them. */
   refusals(scheme: number): { machine: string; why: string }[] {
     return this.d
@@ -379,7 +386,11 @@ export class RunnerPool {
       this.d.backup?.took(this.d.now());
     } else if (r.event === 'ended' || r.event === 'stopped') {
       // A standby stopped idle is its own idle limit, not a sign that GitHub's queue hands out nothing.
-      if (r.event === 'stopped' && !rec.took && !rec.standby) this.d.backup?.idle(rec.repo, this.d.now());
+      if (r.event === 'stopped' && !rec.took && !rec.standby) {
+        this.d.backup?.idle(rec.repo, this.d.now());
+        const key = `${rec.repo}#${rec.job}`;
+        this.untook.set(key, { repo: rec.repo, run: rec.run, n: (this.untook.get(key)?.n ?? 0) + 1 });
+      }
       if (rec.standby) this.spareDone(rec);
       this.started.delete(r.runner);
       this.gone.add(r.runner.toLowerCase());
@@ -472,12 +483,13 @@ export class RunnerPool {
   private noteStuck(sight: PoolSight, waiting: readonly { job: PoolJob; why: string | null }[], now: number) {
     const listed = new Map(sight.jobs.map((j) => [`${j.repo}#${j.id}`, j.status]));
     for (const repo of sight.repos) this.lookedRepos.add(repo);
-    for (const [key, s] of this.stuckJobs) {
-      const status = listed.get(key);
-      const run = `${s.repo}#${s.run}`;
-      const gone = status === undefined && sight.repos.has(s.repo) && !(sight.runs.has(run) && !sight.known.has(run));
-      if (gone || status === 'in_progress' || status === 'completed') this.stuckJobs.delete(key);
-    }
+    for (const jobs of [this.stuckJobs, this.untook])
+      for (const [key, s] of jobs) {
+        const status = listed.get(key);
+        const run = `${s.repo}#${s.run}`;
+        const gone = status === undefined && sight.repos.has(s.repo) && !(sight.runs.has(run) && !sight.known.has(run));
+        if (gone || status === 'in_progress' || status === 'completed') jobs.delete(key);
+      }
     for (const { job, why } of waiting) {
       const key = `${job.repo}#${job.id}`;
       if (now - job.since < POOL.stuckMs) continue;
@@ -1065,7 +1077,7 @@ export class RunnerPool {
       this.lastStart.set(job.scheme, now);
     }
     const name = tag ? `${prefix(slot)}${tag}` : poolName(machine, os, slot, job.id, again);
-    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, os, slot, size, jobName: job.name, took: false, ran: false, session: job.needs.session, ship: job.ship, ...(job.standby ? { standby: job.standby } : {}) };
+    const rec: Started = { name, repo: job.repo, machine, job: job.id, labels, at: now, scheme: job.scheme, run: job.run, os, slot, size, jobName: job.name, took: false, ran: false, session: job.needs.session, ship: job.ship, ...(job.standby ? { standby: job.standby } : {}) };
     this.started.set(name, rec);
     const fail = (why: string, refusal = true) => {
       this.started.delete(name);

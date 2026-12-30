@@ -14,7 +14,8 @@
 //
 // A run whose own job is queued for a self-hosted machine isn't stuck, whatever its status says, nor is one behind it: GitHub
 // has let it go and hands the job to any runner that comes, so the runner pool starts one (#3117). All 28 runs restarted
-// from Dec 22 to 29 were such a run or waited behind one, because the pool refused it a runner.
+// from Dec 22 to 29 were such a run or waited behind one, because the pool refused it a runner. Only when GitHub gave the job
+// to none of POOL.untakenAfter runners is that run, the one holding the group, restarted.
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Problem } from './ci-problems.ts';
 import type { GhBody, Run } from './ci-view.ts';
@@ -63,6 +64,8 @@ export interface UnstickDeps {
   save: (records: Unstuck[]) => void;
   /** Each step, findable (a `ci-unstick` health event and the server log). */
   log: (line: string) => void;
+  /** Runs whose queued job GitHub gave to none of the runners the pool started for it (src/runner-pool.ts untaken). */
+  untaken?: () => number[];
   /** Waits between looks at a cancel; a no-op in tests. */
   wait?: (ms: number) => Promise<void>;
 }
@@ -119,15 +122,16 @@ export function groupPerRef(yml: string | null): boolean {
 /**
  * The runs pending past STUCK_MS that may be stuck, from a poll's runs (newest first, any branch): not a ship's, not
  * done already, with no run of their workflow going in the list, nothing newer on their branch, and nothing in their
- * workflow ended within FREE_MS. The group's own file and fresh reads settle it (unstick).
+ * workflow ended within FREE_MS. The group's own file and fresh reads settle it (unstick). `untaken`: runs whose job GitHub
+ * won't hand out, which hold back the newer ones (#3117).
  */
-export function stuckRuns(runs: Run[], records: Unstuck[], now: number): Run[] {
+export function stuckRuns(runs: Run[], records: Unstuck[], now: number, untaken: ReadonlySet<number> = new Set()): Run[] {
   const done = new Set(records.map((r) => r.run));
   return runs.filter((r) => {
     if (r.status !== 'pending' || done.has(r.id) || SHIP_RUN.test(r.head_branch ?? '') || now - at(r.created_at) < STUCK_MS) return false;
     const kin = runs.filter((x) => x.id !== r.id && x.workflow_id === r.workflow_id);
     // A newer run on its branch replaced it, or is about to: GitHub's own to sort out.
-    if (kin.some((x) => x.head_branch === r.head_branch && (at(x.created_at) > at(r.created_at) || x.id > r.id))) return false;
+    if (!untaken.has(r.id) && kin.some((x) => x.head_branch === r.head_branch && (at(x.created_at) > at(r.created_at) || x.id > r.id))) return false;
     if (kin.some((x) => GOING.includes(x.status))) return false;
     return !kin.some((x) => x.status === 'completed' && now - at(x.updated_at ?? x.created_at) < FREE_MS);
   });
@@ -135,10 +139,10 @@ export function stuckRuns(runs: Run[], records: Unstuck[], now: number): Run[] {
 
 /**
  * Whether a run pending past the wait is held for good reason: its own job is queued for a self-hosted machine, which the
- * runner pool gives it (#3117), or has just started, or another run holds its group.
+ * runner pool gives it unless GitHub handed it to none of them (`untaken`, #3117), or has just started, or another run holds its group.
  */
-async function held(slug: string, r: Run, runs: Run[], read: UnstickDeps['read']): Promise<boolean> {
-  if ((await jobsOf(slug, r.id, read)).some((j) => j.status === 'in_progress' || (j.status === 'queued' && j.labels?.includes('self-hosted')))) return true;
+async function held(slug: string, r: Run, runs: Run[], read: UnstickDeps['read'], untaken: ReadonlySet<number>): Promise<boolean> {
+  if ((await jobsOf(slug, r.id, read)).some((j) => j.status === 'in_progress' || (j.status === 'queued' && !untaken.has(r.id) && j.labels?.includes('self-hosted')))) return true;
   return groupBusy(slug, r, await workflowYml(slug, r, read), read, runs);
 }
 
@@ -147,7 +151,8 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
   const records = had.filter((r) => now - r.at < KEEP_MS);
   const save = () => deps.save(records);
   // Pending past the wait with its group free, by the poll's list alone (a re-run keeps its run's created_at).
-  const stuckNow = new Map(stuckRuns(runs, [], now).map((r) => [r.id, r]));
+  const untaken = new Set(deps.untaken?.());
+  const stuckNow = new Map(stuckRuns(runs, [], now, untaken).map((r) => [r.id, r]));
   for (const rec of records) {
     // Saved while asking: if the run is as it was, with nothing newer, a restart lost the request. Told, never asked twice.
     if (rec.asking !== undefined) {
@@ -161,15 +166,15 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
     // Its re-run sits pending again past the wait: told, never cancelled twice.
     else if (rec.step === 'rerun' && now - rec.at >= STUCK_MS) {
       const r = stuckNow.get(rec.run);
-      if (r && !(await held(slug, r, runs, deps.read))) fail(rec, 'its re-run sat pending again', deps, save);
+      if (r && !(await held(slug, r, runs, deps.read, untaken))) fail(rec, 'its re-run sat pending again', deps, save);
     }
   }
-  for (const r of stuckRuns(runs, records, now)) {
+  for (const r of stuckRuns(runs, records, now, untaken)) {
     const rec: Unstuck = { run: r.id, workflow: r.workflow_id, name: r.name, branch: r.head_branch, sha: r.head_sha, at: now, step: 'cancelled' };
     // Fresh reads: the poll's list holds 50 runs, and the run may have started since.
     const fresh = await deps.read<Run>(`repos/${slug}/actions/runs/${r.id}`);
     if (fresh?.status !== 'pending') continue;
-    if (await held(slug, r, runs, deps.read)) continue;
+    if (await held(slug, r, runs, deps.read, untaken)) continue;
     records.push(rec);
     // PER_HOUR already this hour on this workflow and branch: something GitHub-side keeps doing it.
     if (records.filter((x) => x !== rec && x.workflow === rec.workflow && x.branch === rec.branch && x.step !== 'moved' && !x.limited && now - x.at < AGAIN_MS).length >= PER_HOUR) {
@@ -243,13 +248,13 @@ function fail(rec: Unstuck, why: string, deps: UnstickDeps, save: () => void) {
 
 /**
  * The runs Citadel couldn't start again, while they still wait (pending, or left cancelled) with nothing newer on their
- * branch: each rings the scheme's people and wakes its Taskmaster once, as it opens.
+ * branch (a newer one pending behind one still pending is held by it, #3117): each rings the scheme's people and wakes its Taskmaster once, as it opens.
  */
 export function unstuckProblems(scheme: string, records: Unstuck[], runs: Run[]): Problem[] {
   return records.flatMap((rec) => {
     const r = runs.find((x) => x.id === rec.run);
     if (rec.step !== 'failed' || !r || !(r.status === 'pending' || r.conclusion === 'cancelled')) return [];
-    if (runs.some((x) => x.workflow_id === rec.workflow && x.head_branch === rec.branch && x.id !== rec.run && at(x.created_at) > at(r.created_at))) return [];
+    if (runs.some((x) => x.workflow_id === rec.workflow && x.head_branch === rec.branch && x.id !== rec.run && at(x.created_at) > at(r.created_at) && !(r.status === 'pending' && x.status === 'pending'))) return [];
     return [
       {
         key: `unstick:${rec.run}`,
@@ -263,7 +268,7 @@ export function unstuckProblems(scheme: string, records: Unstuck[], runs: Run[])
 }
 
 /** One scheme's poll (CI health): its records kept in a setting, each step a `ci-unstick` health event; the problems to raise. */
-export async function unstickScheme(store: Pick<Store, 'getSetting' | 'setSetting' | 'addHealthEvent'>, p: { id: number; name: string }, slug: string, runs: Run[], now: number, io: Pick<UnstickDeps, 'read' | 'post'>): Promise<Problem[]> {
+export async function unstickScheme(store: Pick<Store, 'getSetting' | 'setSetting' | 'addHealthEvent'>, p: { id: number; name: string }, slug: string, runs: Run[], now: number, io: Pick<UnstickDeps, 'read' | 'post' | 'untaken'>): Promise<Problem[]> {
   const key = `ci-unstick:${p.id}`;
   const log = (line: string) => {
     console.log(`CI unstick: ${p.name}: ${line}`);

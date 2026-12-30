@@ -1225,3 +1225,24 @@ test('#2956: a job with no machine for POOL.stuckMs is stuck, with the reason ke
   assert.ok(!stuck()!.some((x) => x.job === 'job 12'));
   assert.deepEqual(w.pool.stuck(PEEK, w.toc), [], "another scheme's");
 });
+
+test('a run whose job GitHub gives to none of 3 runners started for it is named, until the job starts (#3117)', () => {
+  const w = poolWorld({ limit: 8 });
+  const look = (f = {}) => {
+    w.pool.pass(w.sight([w.j(w.toc, 12, f)]));
+    w.tick(POOL.pollMs);
+  };
+  for (let i = 0; i < POOL.untakenAfter; i++) {
+    assert.deepEqual(w.pool.untaken(w.toc), [], `after ${i}`);
+    look();
+    assert.equal(w.starts.length, i + 1);
+    w.pool.onSlot({ runner: w.names[i], event: 'stopped' });
+  }
+  const run = w.j(w.toc, 12).run;
+  assert.deepEqual([w.pool.untaken(w.toc), w.pool.untaken(w.peek)], [[run], []]);
+  look();
+  assert.deepEqual(w.pool.untaken(w.toc), [run], 'still queued');
+  w.pool.onSlot({ runner: w.names[3], event: 'took' });
+  look({ status: 'in_progress', runner: w.names[3] });
+  assert.deepEqual(w.pool.untaken(w.toc), []);
+});

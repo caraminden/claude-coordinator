@@ -261,6 +261,7 @@ export interface CiHealthDeps {
   poolStranded?: (p: Project) => { job: string; labels: string[] }[];
   /** #2956: the repo's jobs stuck without a machine (src/runner-pool.ts stuck). */
   poolStuck?: (p: Project, slug: string) => StuckJob[] | null;
+  poolUntaken?: (slug: string) => number[]; // #3117: its runs whose queued job GitHub hands to no runner (src/runner-pool.ts untaken)
   /** #2554: a pool scheme's job kinds over their line, half the CI room of the smallest PC lending them (src/runner-pool.ts oversize). */
   poolOversize?: (p: Project) => Oversize[];
   /** #2231: a scheme's retro-log lines from `since` (its ship script's fallbacks); none, and no fallbacks show or ring. */
@@ -588,7 +589,7 @@ export class CiHealth {
     const all: Job[] = [];
     for (const r of seen) all.push(...(await this.jobs(slug, r, as)));
     await this.sweepOrphans(p, slug, seen, as, now);
-    const io = { read: <T>(path: string) => this.read<T>(path, as, true), post: (path: string, f?: Record<string, string>) => (this.deps.post ?? ghPost)(path, as, f) };
+    const io = { read: <T>(path: string) => this.read<T>(path, as, true), post: (path: string, f?: Record<string, string>) => (this.deps.post ?? ghPost)(path, as, f), untaken: () => this.deps.poolUntaken?.(slug) ?? [] };
     out.push(...(await unstickScheme(this.store, p, slug, seen, now, io)));
     const late = every.filter((r) => !seen.includes(r) && r.conclusion === 'failure' && now - at(r.updated_at ?? r.created_at) <= FRESH_MS); // a day waiting for room, then lost
     await this.lost.pass(p, slug, [...seen, ...late], [...all, ...(await Promise.all(late.map((r) => this.jobs(slug, r, as)))).flat()], now);

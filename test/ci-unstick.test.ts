@@ -261,3 +261,23 @@ test('a pending run whose own job is queued for a self-hosted machine is waiting
   await unstick(SLUG, [s], [], NOW, hosted.deps);
   assert.equal(hosted.posts.length, 2);
 });
+
+test('GitHub hands a queued job to none of the runners started for it: the run holding the group is restarted, not the newer one behind it (#3117)', async () => {
+  const holder = stuck({ created_at: iso(40 * MIN) });
+  const newest = stuck({ created_at: iso(20 * MIN) });
+  const runs = [newest, holder];
+  const jobs = { [holder.id]: [{ status: 'queued', labels: ['self-hosted', 'peek-auras-ci'] }] };
+  const g = gh(runs, { jobs });
+  const untaken = () => [holder.id];
+  assert.deepEqual(await unstick(SLUG, runs, [], NOW, g.deps), [], 'before the pool says so, neither');
+  const kept = await unstick(SLUG, runs, [], NOW, { ...g.deps, untaken });
+  assert.deepEqual(g.posts, [`repos/${SLUG}/actions/runs/${holder.id}/cancel`, `repos/${SLUG}/actions/runs/${holder.id}/rerun`]);
+  // Its re-run's job is handed to nobody either: told, though a newer run waits behind it, and not cancelled again.
+  Object.assign(holder, { status: 'pending' });
+  const again = await unstick(SLUG, runs, kept, NOW + 15 * MIN, { ...g.deps, untaken });
+  assert.equal(g.posts.length, 2);
+  assert.deepEqual(
+    unstuckProblems('Peek Auras', again, runs).map((x) => x.key),
+    [`unstick:${holder.id}`],
+  );
+});

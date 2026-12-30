@@ -90,6 +90,7 @@ export class MinionQueue {
   private edit(id: number, change: (r: QueueRecord) => void) {
     const r = this.get(id) as QueueRecord;
     change(r);
+    for (const k of ['msgs', 'held'] as const) if (r[k]?.some((m) => m.rides)) r[k] = [...r[k].filter((m) => !m.rides), ...r[k].filter((m) => m.rides)];
     this.save(id, r);
   }
 
@@ -153,9 +154,9 @@ export class MinionQueue {
     const r = this.get(id);
     const rides = this.riding(id, paid, r);
     const stay = r.refused?.filter((m) => !rides.includes(m));
-    // A cut-off turn's message that rides in a turn something else starts lends it nothing of its sender's: not their secrets, nor their word (#3159).
-    const held = (r.held ?? []).map((m) => (m.rerun && r.msgs?.length ? { ...m, own: undefined, typed: undefined, rides: true as const } : m));
-    const batch = [...held.filter((m) => m.rerun), ...(r.msgs ?? []), ...held.filter((m) => !m.rerun), ...rides]; // a cut-off turn's came before the rest
+    const all = [...(r.msgs ?? []), ...(r.held ?? []), ...rides];
+    // A message no turn heard, beside what started this one, lends it nothing of its sender's: not their secrets, nor their word (#3159).
+    const batch = all.some((m) => !m.rides) ? all.map((m) => (m.rides ? { ...m, own: undefined, typed: undefined } : m)) : all;
     if (!batch.length && !r.owed && !r.coldAt) return [];
     this.edit(id, (r) => {
       r.taken = [...(r.taken ?? []), ...batch];
@@ -174,13 +175,13 @@ export class MinionQueue {
 
   /**
    * A turn that never started gives its batch back, ahead of whatever came since; `held` makes it held mail, which starts
-   * no turn, and `rerun` marks a batch whose turn did start, but was cut off before claude had it. A refused message is
+   * no turn, and `rerun` marks a batch whose turn did start, but was cut off before claude had it (held too, it `rides`: last in line). A refused message is
    * refused again either way, or it could pick who pays; only `held` returns them too, so a rerun of nothing else isn't one.
    */
   giveBack(id: number, held = false, rerun = false): QueuedMessage[] {
     const taken = this.get(id).taken ?? [];
     if (!taken.length) return [];
-    const back = taken.filter((m) => !m.refused).map((m) => (rerun ? { ...m, rerun: true as const } : m));
+    const back = taken.filter((m) => !m.refused).map((m) => (rerun ? { ...m, rerun: true as const, ...(held ? { rides: true as const } : {}) } : m));
     this.edit(id, (r) => {
       if (held) r.held = [...back, ...(r.held ?? [])];
       else r.msgs = [...back, ...(r.msgs ?? [])];

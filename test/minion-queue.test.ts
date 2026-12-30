@@ -250,9 +250,18 @@ test("a cut-off turn's message lends a turn someone else starts nothing of its s
   const relayed = unheard();
   relayed.put(1, { author: 'Minion #7', text: 'a relay', images: [], from: 7, asker: 2 });
   const batch = relayed.take(1);
-  assert.deepEqual(texts(batch), ['mine', 'a relay'], 'read in the order they were sent');
+  assert.deepEqual(texts(batch), ['a relay', 'mine'], 'what started the turn is first, so it picks who pays');
   assert.deepEqual(ask(batch, 1), { asker: 2, askers: [2], secretPerson: null, from: 7 });
   assert.ok(!batch.some((m) => m.typed));
+
+  relayed.giveBack(1, false, true);
+  assert.deepEqual(texts(relayed.msgs(1)), ['a relay', 'mine'], 'and still, once a restart gives both back');
+
+  const delivered = unheard();
+  delivered.hold(1, { author: 'Minion #7', text: 'held mail', images: [], from: 7, asker: 2 }, 5);
+  assert.deepEqual(texts(delivered.heldMail(1)), ['held mail', 'mine']);
+  delivered.release(1, true);
+  assert.equal(ask(delivered.take(1), 1).secretPerson, null, 'nor when held mail beside it is let through');
 
   const other = unheard();
   other.put(1, { author: 'Josh', text: 'and mine', images: [], typed: true, own: true });

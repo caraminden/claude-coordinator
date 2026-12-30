@@ -147,7 +147,7 @@ for (const behind of ['', 'queued', 'steered']) {
     for (const pid of [wrapper, -claude]) process.kill(pid, 'SIGKILL');
     await until('the resume to finish', () => turnsOf(id) === 2 && !runner.isRunning(id) && !runner.busy(id));
     const [resume] = promptsOf('was killed').filter((l) => l.startsWith(`${id} `));
-    assert.match(resume, /was killed[\s\S]*says nothing/);
+    assert.match(resume, /says nothing[\s\S]*was killed/);
     if (behind) assert.match(resume, /says nothing[\s\S]*sent after/);
     assert.equal(store.getTicket(id)!.status, 'idle');
   });

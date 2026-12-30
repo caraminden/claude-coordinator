@@ -75,7 +75,7 @@ export interface QueuedMessage {
   go?: true; // a person's click sent it (a Deliver, a card's answer, a file comment), so a scheme's pause lets it through (#2803)
   now?: true; // a person sent it to a minion waiting out the usage limit: it tries now, not at the reset (#477)
   rerun?: true; // a cut-off turn's, given back to run again (#1958): it wakes nobody, so a seal set since stays
-  rides?: true; // a cut-off turn's, in a turn something else started: who that turn answers is the rest's to say (MinionQueue.take, #3159)
+  rides?: true; // its turn ended before claude said a word (#3159): it waits behind everything else, so it never picks who pays for a turn something else starts; the prompt puts it first
   refused?: true; // its payer's Claude sign-in wasn't working when it was sent (#3092): it rides with the next turn (QueueRecord.refused)
   quick?: boolean; // its sender's own word on the quick lane (#1986): a plan's answer or red CI that failed a ship may use it, an agent's Unseal not
   here?: true; // its turn runs at perigee, whatever its minion's others do: what it asks for is read there (a conflict prep's record, #3116)

@@ -177,8 +177,9 @@ export async function writeTurnFolder(d: TurnFolderDeps, i: TurnFolderInput) {
     d.promptHolds().save(ticket.id, step ? { ...h, record: { ...h.record, pending: undefined } } : h);
     if (h.reload) console.log(`[prompt-hold] minion ${ticket.id}: takes the current prompt (${h.reload})`);
   }
-  // Refused messages were written before what started this turn (#3092); they come behind it in the batch, so it decides the turn.
-  const asked = [...batch.filter((m) => m.refused), ...batch.filter((m) => !m.refused)];
+  // Refused messages were written before what started this turn (#3092), as were those no turn heard (#3159); they come behind it in the batch, so it decides the turn.
+  const early = (m: QueuedMessage) => !!(m.refused || m.rides);
+  const asked = [...batch.filter(early), ...batch.filter((m) => !early(m))];
   const prompt =
     step === 'compact'
       ? JSON.stringify({ type: 'user', message: { role: 'user', content: COMPACT_COMMAND } }) + '\n'

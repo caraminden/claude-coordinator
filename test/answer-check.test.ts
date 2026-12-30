@@ -111,6 +111,12 @@ test('proposalLine skips only an anchored none, nothing or no after the colon', 
   for (const t of ['No objections, proposal: ship it', 'Follow-ups: nothing blocks the rest, but do X', 'Next steps: none of these are done', 'Proposal: no more than three']) assert.notEqual(proposalLine(t), null, t);
 });
 
+test('proposalLine reads a lead-in whose bold or italic closes after the colon, as it reads a plain one', () => {
+  for (const t of ['**Follow-ups:** file a card', '- **Next steps:** file a card', '__Proposal:__ file a card', '*Recommendation:* file a card', '_Follow-up:_ file a card', '**Follow-ups**: file a card']) assert.equal(proposalLine(t), t);
+  for (const t of ['**Follow-ups:** none', '__Follow-ups:__ none', '**Follow-ups:** **none**', '_Next steps:_ nothing.', '**Not fixed:** a follow-up handoff', '**Not fixed (follow-up handed off):** the cap', '**Risk:** low, no follow-up', '**Risk (follow-up):** medium', '**Note:** the follow-up shipped'])
+    assert.equal(proposalLine(t), null, t);
+});
+
 test("proposalLine reads past a report's Not fixed and Risk lines (#3100)", () => {
   const notFixed = 'Not fixed (none of these has a follow-up handoff):';
   for (const t of [notFixed, `**${notFixed}**`, '## Not fixed: no follow-up', 'Risk (follow-up): medium: agent instructions, server logic']) assert.equal(proposalLine(`${t}\n- a`), null, t);

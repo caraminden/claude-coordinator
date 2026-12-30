@@ -46,6 +46,8 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .qcard > .who .to-wait { color: var(--waiting); font-weight: 500; }
 .qcard > .who .to-wait.done { color: var(--done); }
 .qcard.notice .qtitle { margin-bottom: 0; }
+/* Got it (outlined) and Sign in (filled) are one height. */
+.qcard.notice > .row { align-items: stretch; }
 /* A choices card (#804): its one button opens the page the picks are made on. */
 .qcard.doc a.button:not(.secondary) { background: var(--accent); color: var(--on-accent); }
 .qcard.doc .qtitle { margin-bottom: 0; }

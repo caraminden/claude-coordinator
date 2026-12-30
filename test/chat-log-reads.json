@@ -19,7 +19,8 @@
   "noCard": ["few",2,"two kinds of row of one minion by the kind index: its cards (tens at most), and messages after the newest ship card"]
  },
  "src/card-hold.ts": {
-  "tapRefusal": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
+  "tapRefusal": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"],
+  "typedSince": ["few",1,"one kind of row of one minion by the kind index: the messages after its held ship card"]
  },
  "src/card-answer.ts": {
   "answerableCard": ["few",2,"one kind of row of one minion by the kind index (its cards: tens at most)"]

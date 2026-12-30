@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import type { Armed } from '../src/ci-armed.ts';
 import { Store } from '../src/db.ts';
 import { queueKey } from '../src/minion-queue.ts';
 import { git } from './git.ts';
@@ -59,7 +60,7 @@ async function minion() {
   git(cwd, 'commit', '-qm', 'change');
   store.setTicketDir(t.id, cwd, `ticket/${t.number}-m`);
   addReview(store, t.id);
-  const post = () =>
+  const post = (extra: object = {}) =>
     as(t.id)(`/api/tickets/${t.id}/questions`, {
       kind: 'ship',
       questions: [
@@ -72,6 +73,7 @@ async function minion() {
         },
       ],
       hand_off: HAND_OFF,
+      ...extra,
     });
   const posted = await post();
   assert.equal(posted.status, 201, JSON.stringify(posted.data));
@@ -195,7 +197,32 @@ test('a one-tap Ship It is refused on a held card; the same words typed still go
   assert.equal(tap.status, 409);
   assert.match(tap.data.error, /on hold/);
   quiet(m);
+  for (const text of ['Yes, ship it', 'Ship now', 'Go ahead and ship it']) assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text, tap: true })).status, 409, text);
   assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text: 'Ship it' })).status, 202);
+  assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).status, 200, 'the typed go counts, so the minion can settle the card it answers');
+  assert.equal((await m.press()).status, 409);
+});
+
+test('a ship card still waiting for CI is held and withdrawn like a posted one', async () => {
+  const m = await minion();
+  await as(m.id)(`/api/tickets/${m.id}/settle`, {});
+  const cwd = m.state().cwd!;
+  mkdirSync(join(cwd, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(cwd, '.github', 'workflows', 'ci.yml'), 'on:\n  pull_request:\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-qm', 'ci');
+  const armed = () => store.listDeliveries({ kind: 'ci_armed', dedupe: String(m.id), states: ['waiting'] })[0]?.payload as Armed | undefined;
+  assert.equal((await m.post({ when_ci_passes: true, hand_off: undefined })).status, 202);
+  const q = await question();
+  const r = await m.hold({ action: 'hold', why: WHY, question: q.href });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(armed()!.card!.hold!.href, q.href);
+  assert.equal((await m.post()).status, 409, 'nor posted another way');
+  assert.equal((await m.hold({ action: 'lift' })).status, 200);
+  assert.equal(armed()!.card!.hold, undefined);
+  assert.equal((await m.hold({ action: 'withdraw', why: WHY })).status, 200);
+  assert.equal(armed(), undefined, 'it never goes out');
+  assert.equal((await m.hold({ action: 'withdraw', why: WHY })).status, 409);
 });
 
 test('a hold and a press at the same moment: one wins and the other is told', async () => {

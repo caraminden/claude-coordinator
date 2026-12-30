@@ -3,9 +3,13 @@
 // own event, and every way to press one reads it here. Answering the newer question lifts nothing by itself: after "Fix
 // first" that would arm the very press the hold stops. The Taskmaster hears of the leftover each turn (leftoverLine) until it decides.
 import { cardHref } from './card-links.ts';
+import type { Armed, Card } from './ci-armed.ts';
 import type { EventRow, Store, Ticket } from './db.ts';
+import type { Delivery } from './db/deliveries.ts';
+import { personWrote } from './hot-reads.ts';
 import { HttpError } from './http.ts';
 import { SHIP_REPLY } from './pre-ship.ts';
+import { mergeGo } from './approvals.ts';
 
 /** On a held card's data. `ask`: the newer question it waits on. */
 export interface CardHold {
@@ -42,11 +46,21 @@ export const shipCard = (e: EventRow): ShipCard | null => {
 /** A minion's open cards asking for the go to ship (or to merge into a build), oldest first. */
 export const openShipCards = (store: Pick<Store, 'openCardsOf'>, ticketId: number) => store.openCardsOf(ticketId).filter((e) => shipCard(e));
 
-/** The hold a minion's open ship card is on, if any: a card it posts next takes it too (a card armed for CI is posted with nobody there to refuse it). */
-export const heldBy = (store: Pick<Store, 'openCardsOf'>, ticketId: number): CardHold | undefined =>
+/** A ship card that isn't posted yet: it goes out by itself when CI passes (when_ci_passes), so a hold has to reach it here. */
+export function armedShipCard(store: Pick<Store, 'listDeliveries'>, ticketId: number): { row: Delivery; armed: Armed; card: Card } | null {
+  const [row] = store.listDeliveries({ kind: 'ci_armed', dedupe: String(ticketId), states: ['waiting'] });
+  const armed = row?.payload as Armed | undefined;
+  return armed?.card?.kind === 'merge' ? { row, armed, card: armed.card } : null;
+}
+
+/** The hold a minion's ship card is on, if any: one it posts next takes it too. */
+export const heldBy = (store: Pick<Store, 'openCardsOf' | 'listDeliveries'>, ticketId: number): CardHold | undefined =>
   openShipCards(store, ticketId)
     .map((e) => shipCard(e)!.hold)
-    .find(Boolean);
+    .find(Boolean) ?? armedShipCard(store, ticketId)?.card.hold;
+
+/** Whether a person wrote in the minion's chat since the hold: their typed go counts, so the minion may settle the card it answers. */
+export const typedSince = (store: Pick<Store, 'eventsOfKinds'>, card: EventRow, hold: CardHold) => store.eventsOfKinds(card.ticket_id, ['user_message'], card.id).some((e) => e.created_at >= hold.at && personWrote(JSON.parse(e.data)));
 
 export const cardName = (c: { into?: number }) => (c.into ? 'Merge' : 'Ship It');
 
@@ -71,7 +85,8 @@ export function tapRefusal(store: Pick<Store, 'eventsOfKinds' | 'getTicket'>, ti
   return pressRefusal(card);
 }
 
-export const isShipReply = (text: string) => SHIP_REPLY.test(text.trim());
+/** A reply button that is a go to ship, in any wording the server takes as one ("Yes, ship it", "Ship now"). */
+export const isShipReply = (text: string) => SHIP_REPLY.test(text.trim()) || mergeGo(text) != null;
 
 export const replies = (t: Pick<Ticket, 'replies'> | undefined): string[] => (t?.replies ? JSON.parse(t.replies) : []);
 

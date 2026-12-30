@@ -161,11 +161,13 @@ test('a busy minute keeps what fits, a freeze after a request is not put down to
   await page.eval(`(async () => {
     await fetch('api/no-such-thing', { method: 'POST' });
     for (let i = 0; i < 13; i++) await Promise.all(Array.from({ length: 10 }, () => fetch('api/me')));
-    await fetch('api/me');
-    const t = performance.now(); while (performance.now() - t < 700);
   })()`);
+  // From a task of its own, as a page's code runs: what comes after an awaited request.
+  await page.eval(`{ const port = new MessageChannel(); port.port1.onmessage = async () => { await fetch('api/me'); const t = performance.now(); while (performance.now() - t < 700); }; port.port2.postMessage(1); }`);
   await until('the freeze measured', () => page.eval<boolean>(`citadelSlow.frozen().some((f) => f.end - f.start > 300)`));
-  assert.doesNotMatch(await page.eval<string>(`JSON.stringify(citadelSlow.frozen())`), /last-minute/);
+  const by = await page.eval<string>(`JSON.stringify(citadelSlow.frozen())`);
+  assert.match(by, /fetch/);
+  assert.doesNotMatch(by, /last-minute/);
   await press(page, '#log .msg.user', 'right');
   await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
   await page.eval(pickWrong);

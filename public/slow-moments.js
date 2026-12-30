@@ -79,7 +79,8 @@
   };
   /** "renderHistory in thread.js", or what called it when the function has no name. @param {Frame['scripts'][number]} s */
   const scriptName = (s) => {
-    const file = fileOf(s.sourceURL);
+    // last-minute.js wraps every request (#3143), so Chrome names it for whatever ran after one: say only that.
+    const file = fileOf(s.sourceURL).replace(/^last-minute\.js$/, '');
     return `${s.sourceFunctionName || s.invoker || 'a script'}${file ? ` in ${file}` : ''}`.split('?')[0].slice(0, 100);
   };
 

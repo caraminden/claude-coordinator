@@ -125,20 +125,6 @@ function asked(method, url) {
   };
 }
 
-/**
- * Looks at the answer after the caller has: a freeze in the caller's code is put down to what ran first (slow-moments.js).
- * shortcut: a failed fetch() that nobody waits for no longer counts as uncaught; its own line says it failed.
- * @param {Promise<Response>} answer @param {(end: string | number) => void} done
- */
-async function ended(answer, done) {
-  await null;
-  try {
-    done((await answer).status);
-  } catch (err) {
-    done(err instanceof DOMException && /Abort|Timeout/.test(err.name) ? `given up (${err.name})` : 'failed, no answer');
-  }
-}
-
 function watchRequests() {
   globalThis.fetch = new Proxy(globalThis.fetch, {
     apply(fetch, self, args) {
@@ -148,10 +134,17 @@ function watchRequests() {
         const [input, init] = args;
         done = asked(String(init?.method ?? (input instanceof Request ? input.method : 'GET')), input instanceof Request ? input.url : input);
       })();
-      /** @type {Promise<Response>} */
-      const answer = Reflect.apply(fetch, self, args);
-      ended(answer, done);
-      return answer;
+      // The caller gets this promise, so a failure nobody catches still counts as uncaught.
+      return Reflect.apply(fetch, self, args).then(
+        (/** @type {Response} */ res) => {
+          done(res.status);
+          return res;
+        },
+        (/** @type {unknown} */ err) => {
+          done(err instanceof DOMException && /Abort|Timeout/.test(err.name) ? `given up (${err.name})` : 'failed, no answer');
+          throw err;
+        },
+      );
     },
   });
   // Uploads with a progress bar.

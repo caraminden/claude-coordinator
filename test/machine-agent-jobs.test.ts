@@ -403,7 +403,7 @@ test('a result the app refused is reported with why, and its folder is listed fo
   assert.equal(huge.uploaded, false);
   assert.match(huge.why ?? '', /413|cap/);
   await until('the owner is told', () => told > 0, undefined, statesTail);
-  const lines = r.leftover();
+  const lines = await r.leftover();
   assert.equal(lines.length, 1);
   assert.match(lines[0], new RegExp(`\\b${msg.id}\\b`));
   assert.match(lines[0], /never deleted/);
@@ -630,6 +630,43 @@ test('a running job that fills the jobs folder past its cap is stopped', async (
   assert.match(lastState(msg.id)!.error!, /went over/);
 });
 
+test('adding up a big jobs folder leaves the agent hearing the app: it hung up on a good connection when it could not (#3150)', async () => {
+  const dir = mkdtempSync(join(root, 'many-'));
+  mkdirSync(join(dir, 'cache', 'uv'), { recursive: true });
+  for (let i = 0; i < 300; i++) writeFileSync(join(dir, 'cache', 'uv', String(i)), 'x');
+  const r = runner(block({ dir }));
+  await r.ready;
+  let heard = 0;
+  let on = true;
+  const listen = () => void (on && (heard++, setImmediate(listen)));
+  setImmediate(listen);
+  assert.equal(await r.makeRoom(0), true);
+  on = false;
+  assert.ok(heard > 100, `the loop came round ${heard} times over 300 files`);
+});
+
+test('while a start waits for its room a stop finds it, a second start is refused, and nothing is on disk; a folder being added up holds no limit (#3150)', async () => {
+  const dir = mkdtempSync(join(root, 'slow-'));
+  const r = runner(block({ dir }));
+  await r.ready;
+  const room = Promise.withResolvers<boolean>();
+  r.makeRoom = () => room.promise;
+  const [first, second] = [start({ limit_s: 1 }), start()];
+  const starting = r.handle(first);
+  await r.handle(second);
+  assert.match(lastState(second.id)?.error ?? '', new RegExp(`job ${first.id} holds this machine's GPU slot`));
+  assert.deepEqual([readdirSync(dir), r.known().map((j) => j.id)], [[], [Number(first.id)]]);
+  r.handle({ type: 'job.stop', id: first.id });
+  room.resolve(true);
+  await starting;
+  await until('stopped', () => lastState(first.id)?.state === 'stopped', undefined, statesTail);
+  const third = start({ limit_s: 1 });
+  await r.handle(third);
+  r.makeRoom = () => new Promise(() => {});
+  await until('stopped at its limit', () => lastState(third.id)?.state === 'failed', undefined, statesTail);
+  assert.match(lastState(third.id)!.error!, /time limit/);
+});
+
 test('room for a new job deletes the oldest finished folders only, and none when that would not be enough', async () => {
   const dir = mkdtempSync(join(root, 'room-'));
   const done = (id: number, ended: number, bytes: number) => {
@@ -644,13 +681,13 @@ test('room for a new job deletes the oldest finished folders only, and none when
   const r = runner(block({ dir, max_disk_gb: 12_000 / 1024 ** 3 }));
   await r.ready;
   // Needs 40 KB: even deleting all three wouldn't do it, so none goes.
-  assert.equal(r.makeRoom(40_000), false);
+  assert.equal(await r.makeRoom(40_000), false);
   assert.deepEqual(
     ['1', '2', '3'].filter((id) => existsSync(join(dir, id))),
     ['1', '2', '3'],
   );
   // Needs 5 KB: the oldest one is enough.
-  assert.equal(r.makeRoom(5000), true);
+  assert.equal(await r.makeRoom(5000), true);
   assert.deepEqual(
     ['1', '2', '3'].filter((id) => existsSync(join(dir, id))),
     ['2', '3'],
@@ -692,7 +729,7 @@ test('idle caches go least recently used first, one with no record as the oldest
     const { dir, left } = withCaches(caches, used);
     const r = runner(block({ dir, max_disk_gb: kb(41) }));
     await r.ready;
-    return [r.makeRoom(need, { kind: { name: 'a mine', network: true } }), left()];
+    return [await r.makeRoom(need, { kind: { name: 'a mine', network: true } }), left()];
   };
   assert.deepEqual(await at(500), [true, ['a_mine', 'b_new', 'c_old', 'd_none']]);
   assert.deepEqual(await at(5000), [true, ['a_mine', 'b_new', 'c_old']]);
@@ -719,9 +756,9 @@ test('a cache that will not delete does not hide the next one', { skip: process.
     const r = runner(block({ dir, max_disk_gb: kb(21) }));
     await r.ready;
     // Both would be enough, but the stuck one won't go and the other alone isn't: it stays.
-    assert.equal(r.makeRoom(15_000), false);
+    assert.equal(await r.makeRoom(15_000), false);
     assert.deepEqual(left(), ['stuck', 'next']);
-    assert.equal(r.makeRoom(5000), true);
+    assert.equal(await r.makeRoom(5000), true);
     assert.deepEqual(left(), ['stuck']);
     // Nothing else to clear: refused, with the stuck one named for what it is.
     const msg = start({}, { name: 'other', network: true });
@@ -740,7 +777,7 @@ test('finished job folders go before any cache', async () => {
   writeFileSync(join(dir, '1', 'job.json'), JSON.stringify({ id: '1', kind: { name: 'k' }, state: 'done', final: { state: 'done' }, final_sent: true, ended_at: Date.now(), outputs: [] }));
   const r = runner(block({ dir, max_disk_gb: kb(21) }));
   await r.ready;
-  assert.equal(r.makeRoom(5000), true);
+  assert.equal(await r.makeRoom(5000), true);
   assert.ok(!existsSync(join(dir, '1')));
   assert.deepEqual(left(), ['k']);
 });
@@ -762,7 +799,7 @@ test('a job marks its cache as used when it starts and when it ends, and a new a
   rmSync(join(dir, String(msg.id)), { recursive: true });
   const second = runner(block({ dir, max_disk_gb: kb(21) }));
   await second.ready;
-  assert.equal(second.makeRoom(5000), true);
+  assert.equal(await second.makeRoom(5000), true);
   assert.deepEqual(left(), ['whisperx']);
 });
 
@@ -807,7 +844,7 @@ test("a running job that fills the folder has other kinds' caches cleared first,
   // Paused, it still has its cache: nothing else is left to clear, so there is no room.
   await r.handle({ type: 'job.pause', id: msg.id });
   await until('paused', () => lastState(msg.id)?.state === 'paused', undefined, statesTail);
-  assert.equal(r.makeRoom(30_000), false);
+  assert.equal(await r.makeRoom(30_000), false);
   await r.handle({ type: 'job.resume', id: msg.id });
   await until('running again', () => lastState(msg.id)?.state === 'running', undefined, statesTail);
   // Its own cache alone over the cap: the job ends, as before.

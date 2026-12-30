@@ -37,6 +37,7 @@ import { createConnection, createServer as netServer } from 'node:net';
 import { homedir, hostname, release, totalmem } from 'node:os';
 // availableParallelism and statfsSync came in Node 18.14 and 18.15: a named import of either would stop an older Node 18 loading the agent at all.
 import * as nodeFs from 'node:fs';
+import { lstat, readdir, rm } from 'node:fs/promises';
 import * as nodeOs from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -1357,17 +1358,21 @@ const DISK_CHECK_TICKS = 6;
 // podman's k8s-file log prefixes every line with a time, the stream and F (full) or P (partial).
 const K8S_LOG_PREFIX = /^\S+ (?:stdout|stderr) [FP] ?/gm;
 
-/** The size of everything under a folder, symlinks counted as themselves. */
-function du(path) {
-  let st;
-  try {
-    st = lstatSync(path);
-  } catch {
-    return 0;
-  }
+/**
+ * The size of everything under a folder, symlinks counted as themselves. Never with the sync calls: through WSL's share a
+ * cache takes over a minute, and the agent, deaf that long, gave up a connection that was fine (#3150).
+ */
+async function du(path) {
+  const st = await lstat(path).catch(() => null);
+  if (!st) return 0;
   if (!st.isDirectory()) return st.size;
   let total = 0;
-  for (const e of readdirSync(path)) total += du(join(path, e));
+  // A running job deletes files as this walks: a folder gone since holds nothing.
+  const names = await readdir(path).catch((err) => {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  });
+  for (const e of names) total += await du(join(path, e));
   return total;
 }
 
@@ -1537,6 +1542,7 @@ export class JobRunner {
     this.ownPodman = podman;
     this.jobs = new Map();
     this.children = new Set();
+    this.roomTurn = Promise.resolve();
     this.ticks = 0;
     this.lastSample = Date.now();
     // One tick at a time (#1550): a tick that outlasts the interval (a slow nvidia-smi) was joined by the next, each
@@ -1587,7 +1593,7 @@ export class JobRunner {
   }
 
   /** For the owner's Machines page: job folders holding results the app never took, which nothing here deletes (MA3). */
-  leftover() {
+  async leftover() {
     const dir = this.block?.dir;
     if (!dir) return [];
     const left = [];
@@ -1596,7 +1602,7 @@ export class JobRunner {
         if (!JOB_ID.test(e)) continue;
         try {
           const j = JSON.parse(readFileSync(join(dir, e, 'job.json'), 'utf8'));
-          if (j.final_sent && (j.outputs ?? []).some((o) => o && o.uploaded === false)) left.push({ id: e, bytes: du(join(dir, e)) });
+          if (j.final_sent && (j.outputs ?? []).some((o) => o && o.uploaded === false)) left.push({ id: e, bytes: await du(join(dir, e)) });
         } catch {}
       }
     } catch {
@@ -1644,6 +1650,7 @@ export class JobRunner {
   }
 
   save(job) {
+    if (job._waiting) return; // no folder yet
     const file = this.dir(job, 'job.json');
     writeFileSync(
       `${file}.new`,
@@ -1735,8 +1742,6 @@ export class JobRunner {
     // One on its way out (the app stopped it and moved on) is waited for; any other is a refusal (2MA2).
     const busy = holders.find((j) => !j.stopping);
     if (!why && busy) why = `job ${busy.id} holds this machine's GPU slot (${busy.state})`;
-    const need = why ? 0 : msg.inputs.reduce((n, f) => n + f.size, 0);
-    if (!why && !this.makeRoom(need, { kind: msg.kind })) why = `the jobs folder would go over its ${block.max_disk_gb} GB. ${this.heldText(need, msg.kind)}`;
     if (why) return this.refuse(msg, why);
     const { name, image, command, gpu, network, reads, resumable } = msg.kind;
     const job = {
@@ -1755,7 +1760,9 @@ export class JobRunner {
       final: null,
       final_sent: false,
     };
-    this.jobs.set(job.id, job);
+    const need = msg.inputs.reduce((n, f) => n + f.size, 0);
+    why = await this.takeRoom(job, async () => ((await this.makeRoom(need, { kind: msg.kind })) ? null : `the jobs folder would go over its ${block.max_disk_gb} GB. ${await this.heldText(need, msg.kind, block.dir)}`));
+    if (why) return this.refuse(msg, why);
     for (const d of ['in', 'out', 'state']) mkdirSync(this.dir(job, d), { recursive: true });
     mkdirSync(join(block.dir, 'cache', cacheName(name)), { recursive: true });
     this.cacheUsed(job);
@@ -2096,7 +2103,7 @@ export class JobRunner {
 
   /** Every tick: GPU use, the time limit, the disk cap now and then, and a report for each live job (a starting one too, so the app knows it isn't lost: MA8). */
   async tick() {
-    const live = [...this.jobs.values()].filter((j) => ['starting', 'running', 'paused'].includes(j.state) && !j.final);
+    const live = [...this.jobs.values()].filter((j) => ['starting', 'running', 'paused'].includes(j.state) && !j.final && !j._waiting);
     const now = Date.now();
     // shortcut: a tick longer than two intervals (a slow nvidia-smi) leaves gpu_busy_s short by the rest of it; count from the tick's end if that number is ever more than a display.
     const dt = Math.min(now - this.lastSample, 2 * this.tickMs) / 1000;
@@ -2117,9 +2124,13 @@ export class JobRunner {
           this.stop(j, 'failed', `it hit its time limit of ${Math.round(j.limit_s / 60)} min`);
           continue;
         }
-        if (cap && !this.makeRoom(0, { home: j.home })) {
-          this.stop(j, 'failed', `the jobs folder went over its ${cap / 1024 ** 3} GB`);
-          continue;
+        // Not waited for either: a big folder takes minutes to add up, and the next tick's limits don't wait on it.
+        if (cap && !j._sizing) {
+          j._sizing = true;
+          this.inRoomTurn(() => this.makeRoom(0, { home: j.home }))
+            .then((ok) => !ok && j.state === 'running' && this.stop(j, 'failed', `the jobs folder went over its ${cap / 1024 ** 3} GB`))
+            .catch((err) => this.log(`Jobs: ${err.message}`))
+            .finally(() => (j._sizing = false));
         }
       }
       this.save(j);
@@ -2151,18 +2162,37 @@ export class JobRunner {
     }
   }
 
+  /** One look at the folder at a time, and none while a start is settling: what one means to delete, no other starts to use. */
+  inRoomTurn(fn) {
+    const turn = this.roomTurn.then(fn);
+    this.roomTurn = turn.catch(() => {});
+    return turn;
+  }
+
+  /** Lists a job from here on (a stop finds it), with nothing on disk until `why` says there is room; resolves with the refusal, if any. */
+  takeRoom(job, why) {
+    job._waiting = true;
+    this.jobs.set(job.id, job);
+    return this.inRoomTurn(async () => {
+      const no = await why().catch((err) => `its folder could not be read: ${err.message}`);
+      job._waiting = false;
+      if (no) this.jobs.delete(job.id);
+      return no;
+    });
+  }
+
   /** What is in the jobs folder: finished job folders and idle caches, which may be deleted, and what must stay. */
-  holdings(home) {
+  async holdings(home) {
     const jobs = [];
     const caches = [];
     const kept = { results: 0, ids: [], inUse: 0 };
     // A job on its way out has its cache until its container is gone.
-    const live = [...this.jobs.values()].filter((j) => ['starting', 'running', 'paused'].includes(j.state) || (j.state === 'uploading' && !j._gone));
+    const live = [...this.jobs.values()].filter((j) => (['starting', 'running', 'paused'].includes(j.state) && !j._waiting) || (j.state === 'uploading' && !j._gone));
     for (const e of readdirSync(home)) {
       if (!JOB_ID.test(e)) continue;
       const path = join(home, e);
       if (live.some((j) => j.id === e)) {
-        kept.inUse += du(path);
+        kept.inUse += await du(path);
         continue;
       }
       let j = null;
@@ -2172,7 +2202,7 @@ export class JobRunner {
       if (!j) continue;
       // Results the server never took (over its cap, or an upload that failed) exist only here: the owner clears those.
       if (this.jobs.get(e)?.final_sent === false || !j.final_sent || (j.outputs ?? []).some((o) => o && o.uploaded === false)) {
-        kept.results += du(path);
+        kept.results += await du(path);
         kept.ids.push(e);
       } else jobs.push({ id: e, path, at: j.ended_at ?? 0, what: `Job ${e}: its folder` });
     }
@@ -2182,7 +2212,7 @@ export class JobRunner {
     for (const e of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) {
       if (!e.isDirectory()) continue;
       const path = join(root, e.name);
-      if (busy.has(e.name)) kept.inUse += du(path);
+      if (busy.has(e.name)) kept.inUse += await du(path);
       // One from before last use was noted has none, so it counts as the oldest.
       else caches.push({ name: e.name, path, at: Number(used[e.name]) || 0, what: `Jobs: the cache of ${e.name}, used by no job here now,` });
     }
@@ -2195,23 +2225,24 @@ export class JobRunner {
    * @param {number} need
    * @param {{ home?: string, kind?: { name: string, network?: boolean } | null }} [of]
    */
-  makeRoom(need, { home = this.block.dir, kind = null } = {}) {
+  async makeRoom(need, { home = this.block?.dir, kind = null } = {}) {
+    if (!this.block) return true; // turned off while it waited: no cap to hold to
     const cap = this.block.max_disk_gb * 1024 ** 3;
     const own = kind && cacheName(kind.name);
     const oldest = (a, b) => a.at - b.at;
     // What wouldn't go is left out of the next look, so one stuck folder doesn't hide the others.
     this.stuck = new Set();
     for (;;) {
-      const used = du(home);
+      const used = await du(home);
       if (used + need <= cap) return true;
-      const { jobs, caches } = this.holdings(home);
+      const { jobs, caches } = await this.holdings(home);
       const idle = caches.filter((c) => c.name !== own || kind.network === true).sort((a, b) => Number(a.name === own) - Number(b.name === own) || oldest(a, b));
       // Only as many as it takes; none at all when even every one wouldn't make room.
       let free = used;
       const go = [];
       for (const d of [...jobs.sort(oldest), ...idle]) {
         if (free + need <= cap) break;
-        const size = this.stuck.has(d.path) ? 0 : du(d.path);
+        const size = this.stuck.has(d.path) ? 0 : await du(d.path);
         if (!size) continue;
         free -= size;
         go.push({ ...d, size });
@@ -2220,7 +2251,7 @@ export class JobRunner {
       const before = this.stuck.size;
       for (const { id, path, what, size } of go) {
         try {
-          rmSync(path, { recursive: true, force: true });
+          await rm(path, { recursive: true, force: true });
         } catch (err) {
           this.stuck.add(path);
           this.log(`${what} could not be deleted to make room: ${err.message}`);
@@ -2234,16 +2265,19 @@ export class JobRunner {
   }
 
   /** After makeRoom said no: what holds the space, in words for the person whose job was refused. */
-  heldText(need, kind) {
-    const home = this.block.dir;
-    const { jobs, caches, kept } = this.holdings(home);
-    const sum = (list) => list.reduce((n, d) => n + du(d.path), 0);
+  async heldText(need, kind, home = this.block.dir) {
+    const { jobs, caches, kept } = await this.holdings(home);
+    const sum = async (list) => {
+      let n = 0;
+      for (const d of list) n += await du(d.path);
+      return n;
+    };
     const all = [...jobs, ...caches];
-    const stuck = sum(all.filter((d) => this.stuck.has(d.path)));
+    const stuck = await sum(all.filter((d) => this.stuck.has(d.path)));
     const mine = (d) => kind.network !== true && d.name === cacheName(kind.name);
-    const own = sum(all.filter((d) => !this.stuck.has(d.path) && mine(d)));
-    const clear = sum(all) - stuck - own;
-    const other = du(home) - clear - stuck - own - kept.results - kept.inUse;
+    const own = await sum(all.filter((d) => !this.stuck.has(d.path) && mine(d)));
+    const clear = (await sum(all)) - stuck - own;
+    const other = (await du(home)) - clear - stuck - own - kept.results - kept.inUse;
     const { ids } = kept;
     const parts = [
       need && `this job's input files need ${sizeText(need)}`,
@@ -2396,7 +2430,7 @@ export class BuildRunner extends JobRunner {
   }
 
   async start(msg) {
-    const why = refuseBuild(msg) ?? (this.makeRoom(msg.inputs[0].size) ? null : `the builds folder would go over its ${this.block.max_disk_gb} GB`);
+    let why = refuseBuild(msg);
     if (why) return this.refuse(msg, why);
     const { name, image, command, network, volume, at, threads } = msg.kind;
     const job = {
@@ -2415,7 +2449,8 @@ export class BuildRunner extends JobRunner {
       final: null,
       final_sent: false,
     };
-    this.jobs.set(job.id, job);
+    why = await this.takeRoom(job, async () => ((await this.makeRoom(msg.inputs[0].size)) ? null : `the builds folder would go over its ${this.block.max_disk_gb} GB`));
+    if (why) return this.refuse(msg, why);
     for (const d of ['in', 'out']) mkdirSync(this.dir(job, d), { recursive: true });
     this.save(job);
     this.log(`Build ${job.id}: ${name}, ${threads} threads, up to ${Math.round(job.limit_s / 60)} min`);
@@ -3571,6 +3606,7 @@ async function main() {
     await builds.ready;
     const jobs = runner.offer();
     const report = await machineReport();
+    const left = [...(await runner.leftover()), ...(await builds.leftover())];
     sentHyperv = report.hyperv;
     await fetch(new URL('/api/machines/info', appUrl), {
       method: 'POST',
@@ -3580,7 +3616,7 @@ async function main() {
         ...(managed ? { v: 2, found: (reported = found()) } : { servers: offered() }),
         report,
         ...(host ? host.summary() : {}),
-        problems: [...(host?.summary().problems ?? []), ...runner.leftover(), ...builds.leftover()],
+        problems: [...(host?.summary().problems ?? []), ...left],
         ...(jobs ? { jobs } : {}),
         // GPU jobs folder not read yet: only the builds, which the server reconciles alone.
         ...(runner.restored ? { known_jobs: [...runner.known(), ...builds.known()] } : builds.restored ? { known_builds: builds.known() } : {}),

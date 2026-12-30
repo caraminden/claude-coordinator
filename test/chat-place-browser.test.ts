@@ -246,6 +246,7 @@ for (const [label, size] of [
           redraw: () => steady(document.getElementById('threads'), () => {}),
           redrawShorter: () => steady(document.getElementById('threads'), () => above.remove()),
           land: () => log.append(box(100)),
+          jump: () => scrollBy(0, -innerHeight),
           scrollUp: () => { dispatchEvent(new Event('wheel')); scrollBy(0, -200); },
         };
         for (const step of ${JSON.stringify(order.split(' '))}) does[step]();
@@ -255,6 +256,7 @@ for (const [label, size] of [
     assert.equal(await followed('shrink redraw land'), true, 'moved to the shorter end, then a message');
     assert.equal(await followed('shrink land redraw'), true, 'both before it measured');
     assert.equal(await followed('redrawShorter land'), true, 'shorter by the redraw itself');
+    assert.equal(await followed('jump redraw land'), false, 'a link took you further up');
     assert.equal(await followed('scrollUp redraw land'), false, 'you scrolled up');
   });
 

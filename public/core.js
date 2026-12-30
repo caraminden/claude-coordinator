@@ -256,8 +256,8 @@ document.addEventListener(
   { passive: true, capture: true },
 );
 let pinnedWhen = 0;
-/** The browser moved a followed chat itself (chat-place.js says when): it is followed from there. @param {number} touched when you last could have scrolled */
-export const stillFollowed = (touched) => void (followChat && (touched < pinnedWhen || atBottom()) && (pinnedAt = chatScroller()?.scrollTop ?? window.scrollY));
+/** The browser moved a followed chat itself, a little (chat-place.js says when): it is followed from there. Further is a jump to something. @param {number} touched when you last could have scrolled */
+export const stillFollowed = (touched) => void (followChat && ((touched < pinnedWhen && Math.abs((chatScroller()?.scrollTop ?? window.scrollY) - pinnedAt) < innerHeight / 2) || atBottom()) && (pinnedAt = chatScroller()?.scrollTop ?? window.scrollY));
 export function scrollToBottom() {
   const el = chatScroller();
   if (el) el.scrollTop = el.scrollHeight;

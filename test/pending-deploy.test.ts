@@ -114,6 +114,59 @@ test('a question card the minion settled (answered in a typed reply) does not ke
   assert.equal(runner.deployLive(id), true);
 });
 
+/** A by-hand card, and what someone picked on it. */
+function byHand(id: number, card: string, header: string, pick: string | null, options = ['Doing it now', 'Later', "Can't"]) {
+  store.addEvent(id, 'question', { id: card, questions: [{ question: `${header}?`, header, options: options.map((label) => ({ label })) }] });
+  if (pick) store.addEvent(id, 'user_message', { author: 'Cara', text: 'x', answer: { questionId: card, answers: [{ selected: [pick] }] } });
+}
+const stepsCard = (id: number, card: string, title: string, marks: object[], extra: object = {}) => store.addEvent(id, 'question', { id: card, questions: [], steps: { title, why: 'w', list: marks.map((m) => ({ title: 's', do: 'd', see: 's', ...m })) }, settled: { at: 1, by: 'Cara' }, ...extra });
+const worked = { worked: { by: 'Cara', at: 1 } };
+const off = { off: { by: 'Cara', at: 1 } };
+
+test('a step someone said they were doing, or would do later, keeps a shipped minion open (#3141)', () => {
+  for (const pick of ['Doing it now', 'Later', 'Later, keep it open']) {
+    const id = newTicket();
+    byHand(id, 'q1', 'Google setup', pick, ['Doing it now', 'Later', 'Later, keep it open', "Can't"]);
+    assert.match(String(runner.keptOpen(id, true)), /Google setup/, 'the close of a ship that is live now, and close_self');
+    assert.equal(runner.deployLive(id), false, pick);
+    assert.equal(status(id), 'idle');
+    assert.equal(store.getTicket(id)!.state, null, "it is people's turn, not the deploy's");
+    const said = JSON.parse(store.listEvents(id).at(-1)!.data).text;
+    assert.match(said, new RegExp(`The deploy is live, but Cara picked "${pick}" on "Google setup"`));
+  }
+});
+
+test('a minion that owes no step is dismissed as before (#3141)', () => {
+  const cases: [string, (id: number) => void][] = [
+    ['done', (id) => byHand(id, 'q1', 'Setup', 'Done', ['Done', 'Later'])],
+    ["can't", (id) => byHand(id, 'q1', 'Setup', "Can't")],
+    ['Later on a card that asks for no step by hand', (id) => byHand(id, 'q1', 'Start it', 'Later', ['Start now', 'Later'])],
+    ['a later card on the same step says done', (id) => (byHand(id, 'q1', 'Setup', 'Doing it now'), byHand(id, 'q2', 'Setup', 'Done, it works', ['Done, it works', 'Later']))],
+    ['the minion said it is done', (id) => (byHand(id, 'q1', 'Setup', 'Doing it now'), store.setEventData(store.eventsOfKinds(id, ['question'])[0].id, { ...JSON.parse(store.eventsOfKinds(id, ['question'])[0].data), stepDone: { at: 1, note: 'x' } }))],
+    ['every step worked', (id) => stepsCard(id, 's1', 'Peek', [worked, worked])],
+    ['a steps card a person dismissed', (id) => stepsCard(id, 's1', 'Peek', [worked, {}], { settled: { at: 1, by: 'Cara', dismissed: true } })],
+    ['a steps card the minion withdrew', (id) => stepsCard(id, 's1', 'Peek', [worked, {}], { settled: { at: 1 } })],
+    ['carried on under another title, and it worked', (id) => (stepsCard(id, 's1', 'Peek', [worked, off]), stepsCard(id, 's2', 'Peek again', [worked, worked], { continues: 's1' }))],
+  ];
+  for (const [what, set] of cases) {
+    const id = newTicket();
+    set(id);
+    assert.equal(runner.keptOpen(id, true), null, what);
+    assert.equal(runner.deployLive(id), true, what);
+  }
+});
+
+test('a steps card that ended with something off keeps it open, and so does a second step while another is done (#3141)', () => {
+  const steps = newTicket();
+  stepsCard(steps, 's1', 'Peek', [worked, off]);
+  assert.match(String(runner.keptOpen(steps, true)), /1 of 2 done/);
+  assert.equal(runner.deployLive(steps), false);
+  const two = newTicket();
+  byHand(two, 'q1', 'Google setup', 'Doing it now');
+  byHand(two, 'q2', 'Reboot', 'Done', ['Done', 'Later']);
+  assert.match(String(runner.keptOpen(two, true)), /Google setup/);
+});
+
 test('a person who wrote after the deploy keeps it open, and its state is cleared', () => {
   const id = newTicket();
   runner.personWrote(id);

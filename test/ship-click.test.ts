@@ -494,3 +494,47 @@ test('a card the review gate has no say on still goes up unreviewed (#3139)', as
   store.setProjectSettings(off, { skills_off: 'self-review' } as never);
   await posts(await minion({ project: off, reviewed: false }), 'a scheme that switched self-review off');
 });
+
+/** A by-hand card someone answered in this minion's chat. */
+function answered(id: number, header: string, pick: string) {
+  store.addEvent(id, 'question', { id: `hand${id}`, questions: [{ question: `${header}?`, header, options: ['Doing it now', 'Later', "Can't"].map((label) => ({ label })) }] });
+  store.addEvent(id, 'user_message', { author: 'Cara', from: 'x', text: 'x', answer: { questionId: `hand${id}`, answers: [{ selected: [pick] }] } });
+}
+
+test('hand_off_land comes back while a step by hand is owed, and goes through with stay_open or once it is said done (#3141)', async () => {
+  const hand = (m: Minion, extra: object = {}) => srv.as({ token: agentToken(srv.data, m.id) })(`/api/tickets/${m.id}/land/handoff`, { ...HAND_OFF, risk: 'low', ...extra });
+  const settle = (m: Minion, body: object) => srv.as({ token: agentToken(srv.data, m.id) })(`/api/tickets/${m.id}/settle`, body);
+
+  const m = await minion();
+  answered(m.id, 'Google setup', 'Doing it now');
+  const refused = await hand(m);
+  assert.equal(refused.status, 409, JSON.stringify(refused.data));
+  assert.match(refused.data.error, /Cara picked "Doing it now" on "Google setup".*stay_open.*waiting_on.*settle_question/s);
+  assert.notEqual(m.state().state, 'outside', 'nothing shipped');
+  assert.equal((await hand(m, { stay_open: true, waiting_on: 'Cara: Google setup' })).status, 202);
+
+  const done = await minion();
+  answered(done.id, 'Google setup', 'Later');
+  assert.equal((await settle(done, { questionId: `hand${done.id}`, done: '' })).status, 400, 'it says who said so');
+  assert.equal((await settle(done, { questionId: 'nope', done: 'Cara: done' })).status, 404);
+  assert.equal((await settle(done, { questionId: `hand${done.id}`, done: 'Cara, 11:20: the secret is saved' })).status, 200);
+  assert.ok(
+    done.texts().some((x) => /Google setup.*Cara, 11:20: the secret is saved/.test(x)),
+    'the chat shows it',
+  );
+  assert.equal((await hand(done)).status, 202);
+  await until('it closes', () => done.state().status === 'closed');
+
+  const steps = await minion();
+  store.addEvent(steps.id, 'question', { id: 'st', questions: [], steps: { title: 'Peek', why: 'w', list: [{ title: 'a', do: 'd', see: 's' }] } });
+  assert.match((await hand(steps)).data.error, /"Peek".*0 of 1 done/);
+});
+
+test('a pressed Ship It ships though a step by hand is owed, and leaves the minion open for it (#3141)', async () => {
+  const m = await minion({ handOff: { ...HAND_OFF, risk: 'low' } });
+  const card = await m.card();
+  answered(m.id, 'Google setup', 'Later');
+  assert.equal((await m.press(card)).status, 202);
+  await until('it says why it stays', () => m.texts().find((x) => /It shipped, but Cara picked "Later" on "Google setup"/.test(x)));
+  assert.notEqual(m.state().status, 'closed');
+});

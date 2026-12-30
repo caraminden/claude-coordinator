@@ -28,6 +28,7 @@ import { inBuild } from './workspace.ts';
 import { armForLane, takeFreeLane } from './armed-handoff.ts';
 import { shipPrepKey } from './waits-on.ts';
 import { COMMAND_MS } from './exec.ts';
+import { owedRefusal } from './owed-steps.ts';
 
 /** A hand-off that passed every check, ready for startHandoff. */
 interface Ready {
@@ -133,6 +134,10 @@ export async function checkHandoff(app: App, ticket: Ticket, body: Record<string
     h.stayOpen = true;
     if (body.waiting_on !== undefined) h.waitingOn = str(body.waiting_on, 'waiting_on', 120);
   }
+  // A step by hand still owed (#3141). Only where the minion can answer (its own call, or posting a ship card): a click or an armed
+  // ship goes, and the close at its end keeps the minion open (keptOpen, deployLive).
+  const owed = typeof caller === 'string' && !h.stayOpen && owedRefusal(app.store, ticket.id);
+  if (owed) throw new HttpError(409, `Not handed off: ${owed}`);
   let args: string[];
   try {
     args = landArgs(body, ticket.cwd);

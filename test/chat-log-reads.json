@@ -126,6 +126,10 @@
  "src/off-thread-reads.ts": {
   "reads": ["boot",3,"on a worker: src/off-thread-reads.ts"]
  },
+ "src/owed-steps.ts": {
+  "owedSteps": ["few",2,"one minion's cards by the kind index (tens at most), and only when one asks for a step by hand, the messages after it (32 at most, Dec 30)"],
+  "stepDone": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
+ },
  "src/plan-cards.ts": {
   "postPlan": ["few",1,"one kind of row of one minion by the kind index (its cards: tens at most)"]
  },

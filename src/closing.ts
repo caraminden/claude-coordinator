@@ -24,6 +24,7 @@ import type { LinePlaces } from './line-place.ts';
 import type { TurnLine } from './turn-line.ts';
 import type { RunsOn } from './runs-on.ts';
 import type { Urgent } from './urgent.ts';
+import { owedWhy } from './owed-steps.ts';
 import { contextKey, windowKey, closeCancelledKey, sealKey, cutSealKey, type Seal, turnKey, talkedKey, commandsKey, DEPLOY_WAIT_PREFIX } from './turn-keys.ts';
 import type { Broadcast, TurnState } from './runner.ts';
 
@@ -274,8 +275,8 @@ export class Closing {
 
   /**
    * A deploy this minion queued is live (tools/deploy.sh reported ok). A minion waiting on it in state
-   * pending-deploy is dismissed, unless something is still open: a question card, a failed last turn,
-   * or a person who wrote to it since it went into pending-deploy.
+   * pending-deploy is dismissed, unless something is still open: a question card, a step owed by hand (owed-steps.ts),
+   * a failed last turn, or a person who wrote to it since it went into pending-deploy.
    * Mid-turn or with messages queued (approval cards only exist mid-turn), it waits for the last of
    * those turns to end. Returns whether it was dismissed.
    */
@@ -298,6 +299,13 @@ export class Closing {
     }
     if (this.d.store.openCards(t.project_id).some((e) => e.ticket_id === ticketId && e.kind === 'question')) {
       this.d.emit(ticketId, 'note', { text: 'The deploy is live, but a question card is still open, so this minion stays open.' });
+      return false;
+    }
+    const owed = owedWhy(this.d.store, ticketId);
+    if (owed) {
+      this.d.store.updateTicket(ticketId, { state: null });
+      this.d.broadcastTicket(ticketId);
+      this.d.emit(ticketId, 'note', { text: `The deploy is live, but ${owed}, so this minion stays open.` });
       return false;
     }
     const work = this.d.store.cabalOpenWork(ticketId);
@@ -331,7 +339,7 @@ export class Closing {
 
   /**
    * Why close_self must leave this minion open for people, or null: a question, plan or approval card still
-   * waiting on them, or a state (try, ready, complete) that tells them something is theirs to do. The deploy's
+   * waiting on them, a step by hand still owed (owed-steps.ts), or a state (try, ready, complete) that tells them something is theirs to do. The deploy's
    * own dismissal (deployLive) has its own checks. `atCall`, for close_self's own answer: the card
    * reason carries the card's link, and ready doesn't count, since a finished minion sets it by habit
    * before close_self (closeAfterTurn clears it, #480). At the turn end it does count: a ready set
@@ -342,6 +350,8 @@ export class Closing {
       const card = atCall && this.d.cardLinks(this.d.store.getTicket(ticketId)!)[0];
       return card ? `${card.kind === 'approval' ? 'an' : 'a'} ${cardText(card)} is still waiting on people` : 'a question, plan or approval card is still waiting on people';
     }
+    const owed = owedWhy(this.d.store, ticketId);
+    if (owed) return owed;
     // A Plot's lead stays open until its last member is dismissed (#2325): its Plot card, and the starts it still owns, live on it.
     const work = this.d.store.cabalOpenWork(ticketId);
     if (work.length) return `its Plot still has open work (${work.join('; ')}): seal it until every member is dismissed (Citadel wakes it), start or remove its unstarted rows, then close`;

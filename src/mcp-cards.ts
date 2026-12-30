@@ -132,7 +132,10 @@ export const SETTLE_QUESTION = {
     "Settle a card of yours that someone answered by typing a reply instead of clicking it, or that a newer card replaced, or withdraw one no longer wanted. Use your judgement: settle a question only if their message really answers it. A settled question card greys out as answered and a plan-type card (propose_plan, edit_instructions' held edit) as withdrawn; either leaves the needs-you list, can no longer be answered, and no longer holds the minion open. Without question_id it settles your one open question card, and refuses when more than one is open, listing them; a plan-type card is withdrawn only by its id.",
   inputSchema: {
     type: 'object',
-    properties: { question_id: { type: 'string', description: "The card's id (from ask_question, propose_plan or edit_instructions), or its link; needed for a plan-type card; leave out only when one question card is open" } },
+    properties: {
+      question_id: { type: 'string', description: "The card's id (from ask_question, propose_plan or edit_instructions), or its link; needed for a plan-type card; leave out only when one question card is open" },
+      done: { type: 'string', maxLength: 300, description: 'For an answered card whose step by hand is owed (Doing it now, Later): who said it is done or not wanted, once all its steps are' },
+    },
   },
 };
 
@@ -435,7 +438,8 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
       return `The steps card (id ${cardId}) is in the chat${args.to ? ` for ${args.to}` : ''}; its link is ${href}. Link every mention of it, e.g. [the steps below](${href}), and don't repeat the steps in your reply. End your turn now with a short reply: you get one message when every step has worked, or as soon as something's off.`;
     }
     case 'settle_question': {
-      const { settled } = await call<{ settled: unknown[] }>('POST', `/api/tickets/${C().TICKET}/settle`, { questionId: args.question_id ?? null });
+      const { settled } = await call<{ settled: unknown[] }>('POST', `/api/tickets/${C().TICKET}/settle`, { questionId: args.question_id ?? null, done: args.done });
+      if (args.done != null) return `Noted in the chat: ${settled.join(', ')} owes no step now.`;
       return settled.length ? `Settled ${settled.join(', ')}: shown as answered (a plan-type card as withdrawn) in the chat.` : 'No card of yours was open.';
     }
     case 'hold_ship_card': {

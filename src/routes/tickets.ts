@@ -6,6 +6,7 @@ import { type CardQuestion, choicesDoc, cleanQuestions, type SecretAsk, secretAs
 import { azureSpeech } from '../azure-speech.ts';
 import { CARD_STOP, money, SPLIT, splitCeiling, START, startHoldKey } from '../minion-budget.ts';
 import { bookSpend, parseSpend } from '../outside-spend.ts';
+import { stepDone } from '../owed-steps.ts';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 import { cleanPluginPicks, lines } from '../approvals.ts';
@@ -903,7 +904,8 @@ export const ticketRoutes: Route[] = [
       // settle_question: the minion judged that a typed reply answered its card (or a newer card replaced
       // it). The card stops waiting on people: out of the inbox, no longer holding a deploy's dismissal.
       // A plan-type card (propose_plan, edit_instructions' held edit) is withdrawn instead (#1488).
-      const only = (await readJson(req)).questionId;
+      const { questionId: only, done } = await readJson(req);
+      if (done != null) return json(res, 200, { settled: [stepDone(app, id, only, done)] });
       const open = store.openCardsOf(id);
       // By the id its tool returned, its event id, or its link (`?e=<event id>`): the held edit's tool gave only a link.
       const want = only == null ? null : String(only).trim();

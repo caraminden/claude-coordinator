@@ -54,6 +54,8 @@ export interface Card {
   secret?: { name: string; scope: string; why?: string };
   /** A test a person does by hand, step by step (#2847). */
   steps?: Steps;
+  /** The steps card this one carries on from, by id. */
+  continues?: string;
   asker?: number /** A minion's budget card past 10x (#1672): its Stop stops the turn. */;
   budget?: true /** A start card (#1674): the brief's expected cost; the server acts on its answer. */;
   startCost?: number /** The card of a turn that waits for the computer it is marked for (Build 7 T4): the server acts on its answer. */;
@@ -81,7 +83,7 @@ const short = (sha: string) => sha.slice(0, 7);
 /** Post a question card in a minion's chat, as ask_question does; returns its id and link. */
 export function postCard(app: App, ticket: TicketFields, card: Card): { id: string; href: string } {
   const { runner } = app;
-  const { questions, kind, into, to, notice, doc, secret, steps, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe, url } = card;
+  const { questions, kind, into, to, notice, doc, secret, steps, continues, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe, url } = card;
   const id = randomBytes(6).toString('hex');
   // A minion on hold (#3125): the card armed for CI before the hold goes out with nobody there to refuse it.
   const hold = kind && heldBy(app.store, ticket.id);
@@ -105,6 +107,7 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
     ...(doc ? { doc } : {}),
     ...(secret ? { secret } : {}),
     ...(steps ? { steps } : {}),
+    ...(continues ? { continues } : {}),
     ...(asker ? { asker } : {}),
   };
   const event = runner.emit(ticket.id, 'question', data);

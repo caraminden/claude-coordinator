@@ -1,0 +1,88 @@
+// What a minion still owes people by hand (#3141): a step someone said they were doing, or would do later, and a steps card
+// not finished. An answered card no longer waits on anyone, so a ship closed the minion over it and the step was lost.
+import type { Store } from './db.ts';
+import { HttpError, str } from './http.ts';
+import { stepsProgress, currentStep, type Steps } from './step-card.ts';
+
+interface Card {
+  id: string;
+  questions?: { question: string; header?: string; options?: { label: string }[] }[];
+  steps?: Steps;
+  /** On a steps card that carries on from another: that card's id. */
+  continues?: string;
+  settled?: { by?: string; dismissed?: boolean };
+  /** The minion's word (settle_question's `done`) that its steps are done or no longer wanted. */
+  stepDone?: { at: number; note: string };
+}
+export interface Owed {
+  event: number;
+  card: string;
+  what: string;
+  /** Why it is owed, to follow "but". */
+  why: string;
+}
+
+// The answers a by-hand card offers (the Citadel-wide instructions, "Replies"). Later alone doesn't make one: "Start now, or Later?" asks for no step.
+const BY_HAND = /^(doing it now|done|can['’]t)\b/i;
+const OWED = /^(doing it now|later)\b/i;
+
+/** The steps still owed on this minion's cards, oldest first. The newest answer about a step (a card's header, a steps card's title) counts. */
+export function owedSteps(store: Pick<Store, 'eventsOfKinds'>, ticketId: number): Owed[] {
+  const cards = store.eventsOfKinds(ticketId, ['question']).map((e) => ({ event: e.id, card: JSON.parse(e.data) as Card }));
+  const mine = cards.filter(({ card }) => card.steps || card.questions?.some((q) => q.options?.some((o) => BY_HAND.test(o.label))));
+  if (!mine.length) return [];
+  const answers = new Map<string, { by: string; picks: { selected?: string[] }[] }>();
+  for (const e of store.eventsOfKinds(ticketId, ['user_message'], mine[0].event)) {
+    const d = JSON.parse(e.data);
+    if (d.answer?.questionId && d.answer.answers) answers.set(d.answer.questionId, { by: d.author ?? 'Someone', picks: d.answer.answers });
+  }
+  const owed = new Map<string, Owed>();
+  for (const { event, card } of mine) {
+    if (card.steps) {
+      for (const [key, o] of owed) if (o.card === card.continues) owed.delete(key);
+      const key = `steps: ${card.steps.title}`;
+      owed.delete(key);
+      // Settled with no name is the minion's own: it withdrew the card, or a typed reply answered it.
+      const over = card.stepDone || card.settled?.dismissed || (card.settled && !card.settled.by) || currentStep(card.steps) === card.steps.list.length;
+      if (!over) owed.set(key, { event, card: card.id, what: card.steps.title, why: `the steps card "${card.steps.title}" isn't finished (${stepsProgress(card.steps)})` });
+      continue;
+    }
+    const answer = answers.get(card.id);
+    for (const [i, q] of (card.questions ?? []).entries()) {
+      const pick = answer?.picks[i]?.selected?.[0];
+      if (!pick || !q.options?.some((o) => BY_HAND.test(o.label))) continue;
+      const what = q.header || q.question;
+      owed.delete(what);
+      if (!card.stepDone && OWED.test(pick)) owed.set(what, { event, card: card.id, what, why: `${answer!.by} picked "${pick}" on "${what}" and nothing since says it's done` });
+    }
+  }
+  return [...owed.values()];
+}
+
+/** Why a ship leaves this minion open, or null when it owes nothing. */
+export const owedWhy = (store: Pick<Store, 'eventsOfKinds'>, ticketId: number): string | null =>
+  owedSteps(store, ticketId)
+    .map((o) => o.why)
+    .join('; ') || null;
+
+/** hand_off_land's refusal: a clean ship would close the minion over these. */
+export function owedRefusal(store: Pick<Store, 'eventsOfKinds'>, ticketId: number): string | null {
+  const owed = owedSteps(store, ticketId);
+  if (!owed.length) return null;
+  const ids = [...new Set(owed.map((o) => o.card))].join(', ');
+  return `${owed.map((o) => o.why).join('; ')}, and this ship would close you over it. Hand it off again with stay_open: true and waiting_on naming the step: you are woken once it is live. If it is done or no longer wanted, first call settle_question with question_id (${ids}) and done: one line on who said so`;
+}
+
+/** settle_question's `done`: the minion says an owed card's steps are done or no longer wanted, and who said so. Shown in the chat. */
+export function stepDone(app: { store: Store; runner: { emit(id: number, kind: string, data: unknown): unknown } }, ticketId: number, cardId: unknown, said: unknown): string {
+  const note = str(said, 'done', 300);
+  const owed = owedSteps(app.store, ticketId);
+  const want = String(cardId ?? '').trim();
+  const event = Number(/[?&]e=(\d+)/.exec(want)?.[1] ?? NaN);
+  const mine = owed.filter((o) => o.card === want || o.event === event);
+  if (!mine.length) throw new HttpError(404, `No card with that id owes a step.${owed.length ? ` Owed: ${owed.map((o) => `${o.card} ("${o.what}")`).join('; ')}` : ' None of yours does.'}`);
+  const row = app.store.eventsOfKinds(ticketId, ['question'], mine[0].event - 1)[0];
+  app.store.setEventData(row.id, { ...JSON.parse(row.data), stepDone: { at: Date.now(), note } });
+  app.runner.emit(ticketId, 'note', { text: `No longer owed: ${mine.map((o) => `"${o.what}"`).join(', ')}. ${note}` });
+  return mine[0].card;
+}

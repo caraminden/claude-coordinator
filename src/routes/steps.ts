@@ -50,6 +50,7 @@ export const stepRoutes: Route[] = [
       const body = await readJson(req);
       const to = addressee(app, ticket, body.to);
       let old: Steps | null = null;
+      let continues: string | undefined;
       if (body.continues != null) {
         const want = String(body.continues).trim();
         const cards = app.store.eventsOfKinds(ticket.id, ['question']).map((e) => ({ href: cardHref(ticket, e.id), data: JSON.parse(e.data) }));
@@ -57,6 +58,7 @@ export const stepRoutes: Route[] = [
         if (!card) throw new HttpError(404, 'continues names no steps card of yours: pass its id or link');
         if (!card.settled) throw new HttpError(409, 'That steps card is still open. Withdraw it first with settle_question, then carry on from it');
         old = card.steps as Steps;
+        continues = card.id;
       }
       const done = old ? currentStep(old) : 0;
       const rest = old && body.steps == null ? null : cleanSteps(body.steps, untaggedFence, MAX_STEPS - done);
@@ -82,7 +84,7 @@ export const stepRoutes: Route[] = [
       });
       if (twin) throw new HttpError(409, `That test is already waiting on people: ${cardHref(ticket, twin.id)}. Withdraw it with settle_question to post a new one`);
       checkSettingAsk(app.store, ticket, [steps.why, ...steps.list.flatMap((s) => [s.title, s.do, s.see])]);
-      return json(res, 201, postCard(app, ticket, { questions: [], steps, ...(to ? { to } : {}) }));
+      return json(res, 201, postCard(app, ticket, { questions: [], steps, continues, ...(to ? { to } : {}) }));
     },
   },
   {

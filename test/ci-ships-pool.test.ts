@@ -205,7 +205,7 @@ test('a run that drops off the lists having finished in between is read once, an
   assert.equal(store.rows.find((x) => x.job_id === 21)!.ended_at, now);
 });
 
-test("a dropped run whose read fails keeps its jobs open and is read again; after a restart the pool's open runs are followed; a pending run's job stays held (Codex review)", async () => {
+test("a dropped run whose read fails keeps its jobs open and is read again; after a restart the pool's open runs are followed; a pending run's job stays in sight (Codex review)", async () => {
   const repo = 'caraminden/peek-auras';
   const queuedRuns = `repos/${repo}/actions/runs?status=queued&per_page=20`;
   const pendingRuns = `repos/${repo}/actions/runs?status=pending&per_page=20`;
@@ -222,14 +222,14 @@ test("a dropped run whose read fails keeps its jobs open and is read again; afte
   let w = watch();
   const row = (id: number) => store.rows.find((r) => r.job_id === id)!;
   await w.tick(now);
-  // Both runs drop off the lists; run 1's read fails (a 404 here, a 502 live): its job stays open. Run 3 was pending: its job stays held.
+  // Both runs drop off the lists; run 1's read fails (a 404 here, a 502 live): its job stays open. Run 3 was pending: its job stays in sight.
   now += POOL.pollMs;
   gh.pages[queuedRuns] = { workflow_runs: [] };
   gh.pages[pendingRuns] = { workflow_runs: [] };
   delete gh.pages[jobsOf(1)];
   await w.tick(now);
   assert.equal(row(11).ended_at, null);
-  assert.equal(sights.at(-1)!.jobs.find((j) => j.id === 31)?.pending, true);
+  assert.equal(sights.at(-1)!.jobs.find((j) => j.id === 31)?.status, 'queued');
   now += POOL.pollMs;
   gh.pages[jobsOf(1)] = job(11, { status: 'completed', runner_name: 'pool-m7-w1-j11' });
   await w.tick(now);
@@ -359,10 +359,10 @@ test("runs GitHub's status lists leave out but its plain list has are read: thei
   const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: (l) => void logs.push(l), pool: (s) => void sights.push(s) });
   await w.tick(0);
   assert.deepEqual(
-    sights[0].jobs.map((j: SeenJob) => [j.id, j.status, j.ship, !!j.pending]),
+    sights[0].jobs.map((j: SeenJob) => [j.id, j.status, j.ship]),
     [
-      [71, 'queued', true, false],
-      [81, 'queued', true, true],
+      [71, 'queued', true],
+      [81, 'queued', true],
     ],
   );
   assert.ok(!gh.asked.includes(jobsOf(6)), 'a finished run on the plain list is not read');

@@ -11,6 +11,10 @@
 // Each new run that sticks is restarted too, up to PER_HOUR an hour per workflow and branch (#2655; Peek Auras'
 // Taskmaster, for Cara, 2026-12-03: "say up to 3 per workflow per hour, and only ring people when one fails or the limit
 // is hit"). The next one in that hour is told, not cancelled, so nothing loops.
+//
+// A run whose own job is queued for a self-hosted machine isn't stuck, whatever its status says, nor is one behind it: GitHub
+// has let it go and hands the job to any runner that comes, so the runner pool starts one (#3117). All 28 runs restarted
+// from Dec 22 to 29 were such a run or waited behind one, because the pool refused it a runner.
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Problem } from './ci-problems.ts';
 import type { GhBody, Run } from './ci-view.ts';
@@ -79,12 +83,23 @@ export async function workflowYml(slug: string, r: Run, read: UnstickDeps['read'
   return typeof file?.content === 'string' ? Buffer.from(file.content, 'base64').toString() : null;
 }
 
-/** Whether another run is going in a run's concurrency group, by fresh reads. */
-export async function groupBusy(slug: string, r: Run, perRef: boolean, read: UnstickDeps['read']): Promise<boolean> {
-  for (const s of GOING) {
-    const going = (await read<GhBody>(`repos/${slug}/actions/workflows/${r.workflow_id}/runs?status=${s}&per_page=100`))?.workflow_runs ?? [];
-    if (going.some((x) => x.id !== r.id && sameGroup(x, r, perRef))) return true;
-  }
+/** A run's jobs, by a fresh read. */
+const jobsOf = async (slug: string, run: number, read: UnstickDeps['read']) => (await read<GhBody>(`repos/${slug}/actions/runs/${run}/jobs?per_page=100`))?.jobs ?? [];
+
+/**
+ * Whether another run holds a run's concurrency group (its workflow file's, null when unread), by fresh reads: one going,
+ * or one GitHub still calls pending though it has jobs (#3117: a run the group holds back has none). `polled`: runs already
+ * in hand, for a pending one GitHub's filtered list leaves out (#2629).
+ */
+export async function groupBusy(slug: string, r: Run, yml: string | null, read: UnstickDeps['read'], polled: Run[] = []): Promise<boolean> {
+  const inStatus = async (s: string) => ((await read<GhBody>(`repos/${slug}/actions/workflows/${r.workflow_id}/runs?status=${s}&per_page=100`))?.workflow_runs ?? []).concat(polled.filter((x) => x.status === s));
+  const perRef = groupPerRef(yml);
+  const kin = (x: Run) => x.id !== r.id && sameGroup(x, r, perRef);
+  const pending = await inStatus('pending'); // read first, so one that starts meanwhile is seen going (#3118)
+  for (const s of GOING) if ((await inStatus(s)).some(kin)) return true;
+  // With no top-level group, a job its own job-level group holds (it reads pending) keeps no other run waiting.
+  const grouped = yml === null || groupOf(yml) !== null;
+  for (const id of new Set(pending.filter(kin).map((x) => x.id))) if ((await jobsOf(slug, id, read)).some((j) => grouped || j.status !== 'pending')) return true;
   return false;
 }
 
@@ -118,12 +133,21 @@ export function stuckRuns(runs: Run[], records: Unstuck[], now: number): Run[] {
   });
 }
 
+/**
+ * Whether a run pending past the wait is held for good reason: its own job is queued for a self-hosted machine, which the
+ * runner pool gives it (#3117), or another run holds its group.
+ */
+async function held(slug: string, r: Run, runs: Run[], read: UnstickDeps['read']): Promise<boolean> {
+  if ((await jobsOf(slug, r.id, read)).some((j) => j.status === 'queued' && j.labels?.includes('self-hosted'))) return true;
+  return groupBusy(slug, r, await workflowYml(slug, r, read), read, runs);
+}
+
 /** Each poll: carry on with the runs found stuck before, then deal with newly stuck ones. Returns the records, to keep. */
 export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: number, deps: UnstickDeps): Promise<Unstuck[]> {
   const records = had.filter((r) => now - r.at < KEEP_MS);
   const save = () => deps.save(records);
   // Pending past the wait with its group free, by the poll's list alone (a re-run keeps its run's created_at).
-  const stuckNow = new Set(stuckRuns(runs, [], now).map((r) => r.id));
+  const stuckNow = new Map(stuckRuns(runs, [], now).map((r) => [r.id, r]));
   for (const rec of records) {
     // Saved while asking: if the run is as it was, with nothing newer, a restart lost the request. Told, never asked twice.
     if (rec.asking !== undefined) {
@@ -135,8 +159,9 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
       else save();
     } else if (rec.step === 'cancelled') await restart(slug, rec, now, deps, save);
     // Its re-run sits pending again past the wait: told, never cancelled twice.
-    else if (rec.step === 'rerun' && stuckNow.has(rec.run) && now - rec.at >= STUCK_MS) {
-      fail(rec, 'its re-run sat pending again', deps, save);
+    else if (rec.step === 'rerun' && now - rec.at >= STUCK_MS) {
+      const r = stuckNow.get(rec.run);
+      if (r && !(await held(slug, r, runs, deps.read))) fail(rec, 'its re-run sat pending again', deps, save);
     }
   }
   for (const r of stuckRuns(runs, records, now)) {
@@ -144,7 +169,7 @@ export async function unstick(slug: string, runs: Run[], had: Unstuck[], now: nu
     // Fresh reads: the poll's list holds 50 runs, and the run may have started since.
     const fresh = await deps.read<Run>(`repos/${slug}/actions/runs/${r.id}`);
     if (fresh?.status !== 'pending') continue;
-    if (await groupBusy(slug, r, groupPerRef(await workflowYml(slug, r, deps.read)), deps.read)) continue;
+    if (await held(slug, r, runs, deps.read)) continue;
     records.push(rec);
     // PER_HOUR already this hour on this workflow and branch: something GitHub-side keeps doing it.
     if (records.filter((x) => x !== rec && x.workflow === rec.workflow && x.branch === rec.branch && x.step !== 'moved' && !x.limited && now - x.at < AGAIN_MS).length >= PER_HOUR) {

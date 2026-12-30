@@ -81,13 +81,6 @@ export function books(rows: PoolRow[] = []) {
     poolSaveTries(t: Record<string, PoolTries>) {
       this.tries = structuredClone(t);
     },
-    pending: {} as Record<string, number>,
-    poolPending() {
-      return { ...this.pending };
-    },
-    poolSavePending(p: Record<string, number>) {
-      this.pending = { ...p };
-    },
     poolOpen: () => rows.filter((r) => r.ended_at === null),
     poolLastStarts: () => [],
     poolKinds: (since: number) => {

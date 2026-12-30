@@ -430,8 +430,6 @@ export interface PlaceIn {
 
 /** Why a desktop job waits when this look gave its scheme's earlier desktop jobs the screens: they may be starting, or waiting for room themselves. */
 export const SCREENS_AHEAD = "its scheme's desktop jobs ahead of it in line get the screen first";
-/** Why a job in a run GitHub still lists as pending waits (#2364). */
-export const PENDING_WHY = "GitHub still has its run pending (its workflow's concurrency group holds it), so no runner can take it; it starts once GitHub starts the run";
 
 /** Whether a machine is a test-box VM. */
 export const isTestVm = (m: Pick<PoolMachine, 'vm' | 'session'>): boolean => !!(m.vm ?? m.session);

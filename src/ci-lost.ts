@@ -13,7 +13,7 @@
 // #2997: a job that failed because its PC couldn't look up an address runs again too, once (Cara, 2026-12-29, picked "Yes,
 // once per job", until the cause is fixed). Lookups on the lent PCs fail now and then for a few seconds: 4 jobs died of it
 // Dec 22 to 26, 2026. Only the job's log says so (lookupFailed). Each one is a `ci-lost` health event, so they can be counted.
-import { groupBusy, groupOf, groupPerRef, SHIP_RUN, workflowYml } from './ci-unstick.ts';
+import { groupBusy, groupOf, SHIP_RUN, workflowYml } from './ci-unstick.ts';
 import { type GhBody, type GhNote, type Job, poolMachineName, type Run } from './ci-view.ts';
 import type { Project, Store } from './db.ts';
 import { HEAVY_WORKFLOW } from './ci-problems.ts';
@@ -292,7 +292,7 @@ export class LostJobs {
     if (!can.length) return this.end(p, rec, 'told', lost.some((x) => x.why === 'machine') ? `it lost its machine ${MOST + 1} times` : 'its address lookup failed again');
     // A run started in a busy concurrency group can cancel the run going or waiting there, so this one waits for it to free.
     const yml = await workflowYml(slug, r, (x) => this.read(p, x));
-    if ((yml === null || groupOf(yml) !== null) && (await groupBusy(slug, r, groupPerRef(yml), (x) => this.read(p, x)))) {
+    if ((yml === null || groupOf(yml) !== null) && (await groupBusy(slug, r, yml, (x) => this.read(p, x)))) {
       if (now - at(r.updated_at) > GROUP_MS) this.end(p, rec, 'told', `other runs of ${rec.name} kept its concurrency group busy for ${GROUP_MS / 3600_000} hours`);
       return;
     }

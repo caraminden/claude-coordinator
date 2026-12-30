@@ -37,7 +37,6 @@ import {
   needsOf,
   type Os,
   pcsFirst,
-  PENDING_WHY,
   percentile,
   place,
   POOL,
@@ -100,8 +99,6 @@ export interface PoolDeps {
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
     /** When each job's run was last seen pending, kept across restarts (#2956); left out, not kept. */
-    poolPending?(): Record<string, number>;
-    poolSavePending?(pending: Record<string, number>): void;
   };
   /** Every runner's stored samples since `since`, oldest first (CiLoad.runnerSamples), for the jobs running through a restart (#2858); left out, none. */
   samples?(since: number): { machine: number; cpu: readonly RunnerCpu[] }[];
@@ -172,9 +169,6 @@ export class RunnerPool {
   private said = new Map<string, number>();
   /** Each waiting pool job's reason at the last look, numbers aside, so it is logged only when it changes (#2362). */
   private waits = new Map<string, string>();
-  /** When each open job's run was last seen pending on GitHub: its wait for a machine starts after (#2484). */
-  private pendingAt = new Map<string, number>();
-  private savedPending = '{}';
   /** Jobs that waited POOL.stuckMs for a machine, by `repo#job`, until one leaves GitHub's queue: a runner starting for it, or a list not read, leaves it. */
   private stuckJobs = new Map<string, StuckJob>();
   /** Repos a look has read since the start: before that, stuck() doesn't know. */
@@ -418,7 +412,6 @@ export class RunnerPool {
         if (r.machine !== null) this.warm.set(r.project_id, r.machine);
       }
       for (const [k, t] of Object.entries(this.d.store.poolTries?.() ?? {})) if (Number.isSafeInteger(t?.n) && Number.isFinite(t?.at)) this.tries.set(k, { n: t.n, at: t.at });
-      for (const [k, at] of Object.entries(this.d.store.poolPending?.() ?? {})) this.pendingAt.set(k, at);
       // A job started before its starts were kept (the first restart with #2364, or a lost setting): a runner from then may
       // hold any name up to its count, so its next one starts past any count a run reaches.
       if (this.d.store.poolTries) for (const r of this.d.store.poolOpen()) if (r.placed_at !== null && !this.tries.has(`${r.repo}#${r.job_id}`)) this.tries.set(`${r.repo}#${r.job_id}`, { n: POOL.unkeptTries, at: r.placed_at });
@@ -488,7 +481,7 @@ export class RunnerPool {
     }
     for (const { job, why } of waiting) {
       const key = `${job.repo}#${job.id}`;
-      if (now - Math.max(job.since, this.pendingAt.get(key) ?? 0) < POOL.stuckMs) continue;
+      if (now - job.since < POOL.stuckMs) continue;
       // The words are kept for an hour unless the reason changes, so the alert isn't re-sent each time a number moves.
       const was = this.stuckJobs.get(key);
       if (!was || reasonKind(was.why) !== reasonKind(why!) || now - was.whyAt >= 3600_000) this.stuckJobs.set(key, { repo: job.repo, scheme: job.scheme, job: job.name, run: job.run, queuedAt: job.since, why: why!, whyAt: now });
@@ -506,7 +499,6 @@ export class RunnerPool {
     const model = this.d.model?.();
     const profileOf = (repo: string, name: string, os: Os | null) => model?.profile(repo, name, os) ?? null;
     const waiting: PoolJob[] = [];
-    const pending: PoolJob[] = [];
     const listed = new Set<string>();
     const queued = new Map<number, { needs: Needs; sizes: ReadonlyMap<number, number> }[]>();
     const schemes = new Map(sight.jobs.map((j) => [j.repo, this.d.scheme(j.repo)]));
@@ -606,12 +598,7 @@ export class RunnerPool {
       const job: PoolJob = { repo: j.repo, id: j.id, run: j.run, name: j.name, scheme: s.id, ship, first: ship && j.repo === first, since: Number.isFinite(j.created) ? j.created : now, needs, watched: !this.d.start };
       const runAt = began.get(`${j.repo}#${j.run}`);
       if (runAt !== undefined) job.runBegan = Number.isFinite(runAt) ? runAt : job.since;
-      // GitHub hands a pending run's job to no runner, so it stays out of the line's places, taking no room or screen
-      // from a job that can run; it is shown and logged with why (#2364).
-      if (j.pending) pending.push(job);
-      else {
-        waiting.push(job);
-      }
+      waiting.push(job);
     }
     // The pool's own runners: which job each holds now (a same-repo swap included, settle()), and which are done with.
     const onOpen = new Set([...open.values()].flatMap((o) => (o.runner ? [o.runner.toLowerCase()] : [])));
@@ -929,18 +916,10 @@ export class RunnerPool {
       // The books' wait_why too (#2406): the gate writes only its own refusals, so a job the pool itself kept waiting had none.
       (look.waits ??= []).push({ repo: p.job.repo, job_id: p.job.id, why: p.why });
     }
-    for (const j of pending) {
-      const key = `${j.repo}#${j.id}`;
-      this.pendingAt.set(key, now);
-      waits.set(key, PENDING_WHY);
-      if (this.waits.get(key) !== PENDING_WHY) this.d.log(`Runner pool: ${j.repo} "${j.name}" (job ${j.id}) waits: ${PENDING_WHY}`);
-    }
     this.waits = waits;
     // A job waiting FALLBACK.longWaitMs for a machine is told to its Taskmaster (#2484): from when GitHub queued it, or
     // from when its run stopped being pending (its workflow's own queueing is no wait for a machine).
-    for (const k of this.pendingAt.keys()) if (!open.has(k)) this.pendingAt.delete(k);
-    this.savePending();
-    this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: Math.max(p.job.since, this.pendingAt.get(`${p.job.repo}#${p.job.id}`) ?? 0), why: p.why! })));
+    this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: p.job.since, why: p.why! })));
     this.noteStuck(
       sight,
       placed.filter((p) => p.machine === null && p.why && !p.job.watched && p.job.needs.os !== null && !covered.has(`${p.job.repo}#${p.job.id}`)),
@@ -993,8 +972,6 @@ export class RunnerPool {
           return lineJob(j, { place: 0, step: stepOf(j, now), machine: nameOf(r.machine), why: null, starting: true }, r.size);
         }),
         ...inLine.map((p, k) => lineJob(p.job, { place: k + 1, step: p.step, machine: nameOf(p.machine), why: p.why, starting: false }, p.size)),
-        // Last in line: GitHub hasn't started their runs.
-        ...pending.map((j, k) => lineJob(j, { place: inLine.length + k + 1, step: stepOf(j, now), machine: null, why: PENDING_WHY, starting: false })),
       ],
       machines: machines.map((m) => ({
         id: m.id,
@@ -1015,15 +992,6 @@ export class RunnerPool {
       })),
     };
     return this.current;
-  }
-
-  /** To the minute, so a job that stays pending isn't written every look. */
-  private savePending() {
-    const kept = Object.fromEntries([...this.pendingAt].map(([k, at]) => [k, Math.floor(at / 60_000) * 60_000]));
-    const text = JSON.stringify(kept);
-    if (text === this.savedPending) return;
-    this.savedPending = text;
-    this.d.store.poolSavePending?.(kept);
   }
 
   private saveTries() {

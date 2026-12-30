@@ -535,6 +535,20 @@ test("numbered things: a version already past main's ships as it is", () => {
   assert.equal(show(r, TOC) + '\n', toc('0.2.5'));
 });
 
+test('numbered things: a file and a version raised in one ship both name the added lines that still say the old version, v1.2.3 too', () => {
+  const r = numbered();
+  r.commit(r.wt, TOC, '## Title: Beacon\n## Version: 0.2.1\n');
+  r.commit(r.wt, 'db/migrations/0002-mine.sql', "values ('0.2.1')\n");
+  r.commit(r.wt, 'notes.md', '0.2.1 adds 0002-mine.sql\nget v0.2.1\nnot 10.2.1\n');
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  r.commit(r.main, TOC, '## Title: Beacon\n## Version: 0.2.1\n');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /left as written, so check them: db\/migrations\/0003-mine\.sql:1, notes\.md:1, notes\.md:2 still say the old number/);
+  assert.equal(show(r, TOC), '## Title: Beacon\n## Version: 0.2.2');
+  assert.equal(show(r, 'notes.md').split('\n')[0], '0.2.1 adds 0003-mine.sql');
+});
+
 test('numbered things: a second version line that git merged as the same on both sides is named when its twin is raised', () => {
   const r = numbered();
   const gradle = (n: number) => `android {\n  versionCode = ${n}\n  versionName = "0.${n}"\n}\n`;

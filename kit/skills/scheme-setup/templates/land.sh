@@ -1237,11 +1237,13 @@ numbered_clashes() {
       if (my $was = join "|", map quotemeta $_->[2], @raises) {
         my %added; $in = "";
         for (split /\n/, git_or_die("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", $fork, $pre)) {
-          if (/^\+\+\+ (?:b\/)?(.*?)\t?$/) { $in = $1 } elsif (/^\+(.*(?<![a-z\d])(?:$was)(?![a-z\d]).*)/i) { $added{$in}{$1} = 1 }
+          if (/^\+\+\+ (?:b\/)?(.*?)\t?$/) { $in = $1 } elsif (/^\+(.*(?<![a-z\d])v?(?:$was)(?![a-z\d]).*)/i) { $added{$in}{$1} = 1 }
         }
-        for my $f (sort keys %added) { # where they are now: the raised line is no longer one
-          open my $fh, "<:raw", $f or next;
-          while (<$fh>) { chomp; push @says, "$f:$." if $added{$f}{$_} }
+        my %now = map { $_->[0] => $_->[1] } @moves;
+        for my $f (sort keys %added) { # where they are now, as the moves left them: the raised line is no longer one
+          my %line = map { (@moves ? s/(?<![\w-])($names)(?![\w-])/$to{$1}/gr : $_) => 1 } keys %{$added{$f}};
+          open my $fh, "<:raw", $now{$f} // $f or next;
+          while (<$fh>) { chomp; push @says, ($now{$f} // $f) . ":$." if $line{$_} }
         }
       }
       print "left as written, so check them: ", join(", ", @says[0 .. ($#says < 9 ? $#says : 9)]), (@says > 10 ? " and " . (@says - 10) . " more" : ""), " still say the old number\n" if @says;

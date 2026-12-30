@@ -271,6 +271,10 @@ export function inboxStrip() {
 /** @type {HTMLElement | null} */
 let line = null;
 let lineOpen = false;
+// Another chat: the list opened over the last one shuts (#3147).
+globalThis.addEventListener?.('hashchange', () => {
+  if (lineOpen) (lineOpen = false), drawLine();
+});
 /** On a phone, over the chat while one of your computers has a problem (#3106): the first one named, and the strip's list under a press. Empty otherwise. */
 export function needsLine() {
   line ??= h('div', { class: 'needs-line', hidden: true });

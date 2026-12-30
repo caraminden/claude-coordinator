@@ -83,7 +83,7 @@ const STUB = pageStub(
     if (path.endsWith('/inbox')) window.inboxReads++;
     if (path === 'api/projects') return reply(200, schemes);
     if (path === 'api/home') return reply(200, { items: [], tickets: [], schemes: [], seen: {}, days: [], broken: window.brokenRows ?? [], me: 'Cara' });
-    if (path === 'api/machines') return reply(200, window.rows);
+    if (path === 'api/machines') return window.failRows ? reply(500, { error: 'down' }) : reply(200, window.rows);
     if (path === 'api/machine-problems') return reply(200, window.pcs);
     let m;
     if ((m = path.match(/^api\\/projects\\/(\\d+)$/))) return reply(200, { project: { ...schemes[m[1] - 1], instructions: '' }, coordinator: taskmaster(Number(m[1])), tickets: [], dismissed: 0, seen: {}, person_notes: {}, pins: [] });
@@ -347,3 +347,27 @@ test('a card for someone else, or for an account signed in to in Settings, has t
   await told('window.rows[0].worker.here = true; window.rows[0].worker.signs = false');
   await wait('the command', `/signin 2/.test(${card}.querySelector('pre')?.innerText) && !${inCard('Sign in')}`);
 });
+
+test('on a phone the open list is shut by opening another chat', { skip }, async () => {
+  await open([signin, selftest], '#/p/1', { width: 390 });
+  await wait('the line', `document.querySelector('.needs-line:not([hidden])')?.offsetHeight`);
+  const shown = `document.querySelector('.needs-line .inbox-toggle').getAttribute('aria-expanded')`;
+  await page.eval(`document.querySelector('.needs-line .inbox-toggle').click()`);
+  await wait('the list', `${shown} === 'true'`);
+  await page.eval(`void (location.hash = '#/p/2')`);
+  await wait('shut over the next chat', `${shown} === 'false' && !document.querySelector('.needs-line-list')`);
+});
+
+for (const [label, kind] of [
+  ['See which', { kind: 'role', label: 'See which', role: 'tools' }],
+  ['Fix', { kind: 'fix', label: 'Fix' }],
+] as const) {
+  test(`“${label}” says so when the computer's row can't be read`, { skip }, async () => {
+    await open([entry({ id: 'm:901:tools', kind: 'tools', what: 'A tool is missing on my-pc', act: kind })]);
+    await wait('the entry', `${at('m:901:tools')}`);
+    // A page that doesn't hold the row yet.
+    await page.eval(`import('/base.js').then((m) => { m.view.machines = []; window.failRows = true; })`);
+    await click('m:901:tools');
+    await wait('it says so', `/Couldn’t read my-pc/.test(document.body.innerText)`);
+  });
+}

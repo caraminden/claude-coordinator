@@ -14,6 +14,7 @@ import { toast } from './ui/status.js';
 import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, keptOpen, loadEarlier, markdown, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
+import { arrivedInChat } from './unsent-words.js';
 import { TRACKING } from './heldmsg.js';
 import { jobOf, rowState, workerWaitLabel, workingBy, workingLabel } from './threadstate.js';
 import { jobCard, jobMovedNote } from './jobs.js';
@@ -763,6 +764,7 @@ function drawEvent(event, scroll, followed = false) {
     if (openView().folds.length) openView().folds.push({ fate: 'break' });
     else openView().narrationEl = null;
     if (data.author === me && data.sendId) {
+      arrivedInChat(event.ticket_id, data.sendId); // out of a draft kept from a send with no reply
       // Our own message, already shown when it was sent: swap in the server's copy, found by its sendId (#392).
       const i = openView().pendingMessages.findIndex((m) => m.sendId === data.sendId);
       // null, not false, when it isn't ours to swap (a reload replays every message): ?. passes false through.

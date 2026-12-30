@@ -21,7 +21,7 @@ import { looksSecret } from './secret-check.js';
 import { noteChip, savedNote } from './last-minute-note.js';
 import { startPick } from './pick.js';
 /** @import { SlashCommand } from './slash-commands.js' */
-import { noteHeld } from './unsent-words.js';
+import { noteHeld, sendAs } from './unsent-words.js';
 import { chatCommandList, matchCommands, mentionQuery, menuQuery, parseCommand } from './slash-commands.js';
 import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
 
@@ -559,7 +559,7 @@ export function composer(chatId, ticket) {
       uploads.map((u) => ({ ...u, href: uploadUrl(chatId, u.name) })),
     );
     /** @type {PendingMessage} */
-    const entry = { el, urls, text, sendId: crypto.randomUUID(), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new', tries: 0 };
+    const entry = { el, urls, text, ...sendAs(chatId, text), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new' };
     const body = { text, images, ...(files.length ? { files } : {}), ...(queue ? { after: true } : {}), ...(unpark ? { unpark: true } : {}), ...(tap ? { tap: true } : {}), sendId: entry.sendId };
     const went = () => void ((entry.state = 'sent'), setSending(sending - 1));
     setSending(sending + 1); // until it's in or taken back: a reload now would lose it

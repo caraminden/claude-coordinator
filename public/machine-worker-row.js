@@ -395,8 +395,11 @@ export function workerSetup(m, redraw, signsUp = false) {
   return [mine(m) && !signsUp && (w.here || w.signin) ? signIns(m, keptFor(m.id), redraw) : null, selfTest(m, redraw), mine(m) ? again(m, keptFor(m.id), redraw) : null];
 }
 
-/** The account to sign in there first: one that expired, else one missing. @param {MachineRow} m */
-const toSignIn = ({ worker }) => worker?.accounts?.find((a) => a.there === 'expired') ?? worker?.accounts?.find((a) => a.there !== 'in');
+/** The account to sign in there next: one that expired, else one missing. @param {MachineRow} m @param {number} [not] just signed in, whatever its row still says */
+export const toSignIn = ({ worker }, not) => {
+  const out = (worker?.accounts ?? []).filter((a) => a.there !== 'in' && a.n !== not);
+  return out.find((a) => a.there === 'expired') ?? out[0];
+};
 
 /** The line that signs in the Claude account that expired there, or else the first one missing, or the one `verb` names (GitHub's). @param {MachineRow} m @param {string} [verb] */
 export function signInCommand(m, verb) {

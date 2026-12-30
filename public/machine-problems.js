@@ -9,7 +9,7 @@ import { picksPart } from './machine-card.js';
 import { allRows } from './machine-rows.js';
 import { signInFlow, signingIn, startSignIn } from './machine-signin.js';
 import { roleNote } from './machine-role-cards.js';
-import { diskBar, installPart, signInCommand } from './machine-worker-row.js';
+import { diskBar, installPart, signInCommand, toSignIn } from './machine-worker-row.js';
 import { setupPart } from './role-setup-card.js';
 import { copyText, markdownElement } from './ui/markdown.js';
 import { optimistic } from './ui/optimistic.js';
@@ -101,15 +101,9 @@ function nextSignIn() {
     const s = m?.worker?.signin;
     if (!p || !m || s?.step !== 'done' || s.id === r.last) continue;
     r.last = s.id;
-    const n = accountOf(m, s.n);
+    const n = toSignIn(m, s.n)?.n;
     if (n) void startSignIn(m, n, drawProblems);
   }
-}
-
-/** The account to sign in next: one that expired, else one never signed in. @param {MachineRow} m @param {number} [not] just signed in, whatever its row still says */
-function accountOf(m, not) {
-  const out = (m.worker?.accounts ?? []).filter((a) => a.there !== 'in' && a.n !== not);
-  return (out.find((a) => a.there === 'expired') ?? out[0])?.n ?? null;
 }
 
 /** Its computer's row, once the page has them. @param {MachineProblem} p @returns {MachineRow | undefined} */
@@ -153,10 +147,14 @@ const flip = (key) => {
   drawProblems();
 };
 
+/** @param {string} name */
+const unread = (name) => void toast(`Couldn’t read ${name}. Try again.`, { tone: 'danger' });
+
 /** Open its computer's settings on the Machines page. @param {MachineProblem} p */
 async function toRow(p) {
   const row = await rowFor(p).catch(() => undefined);
-  if (row) (await import('./settings-machines.js')).showRow(row, p.act?.role ?? (p.act?.kind === 'fix' ? 'tools' : null));
+  if (!row) return unread(p.name);
+  (await import('./settings-machines.js')).showRow(row, p.act?.role ?? (p.act?.kind === 'fix' ? 'tools' : null));
 }
 
 /** @param {MachineProblem} p */
@@ -219,7 +217,7 @@ async function act(p) {
     default: {
       // These need the computer's row; with it here, the click itself shows the step.
       const m = rowOf(p) ?? (await rowFor(p).catch(() => undefined));
-      if (!m) return void toast(`Couldn’t read ${name}. Try again.`, { tone: 'danger' });
+      if (!m) return unread(name);
       if (a.kind === 'github' || (a.kind === 'signin' && !m.worker?.signs)) {
         pressed.add(p.id);
         opened.add(`${p.id} act`);
@@ -230,7 +228,7 @@ async function act(p) {
       if (a.kind === 'signin') {
         pressed.add(p.id);
         rounds.set(p.id, { of: a.rounds ?? 1, last: m.worker?.signin?.id ?? '' });
-        if (!signingIn(m.worker?.signin)) void startSignIn(m, accountOf(m) ?? 1, drawProblems);
+        if (!signingIn(m.worker?.signin)) void startSignIn(m, toSignIn(m)?.n ?? 1, drawProblems);
         return;
       }
       pressed.add(p.id);

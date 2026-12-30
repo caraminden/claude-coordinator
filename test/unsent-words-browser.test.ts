@@ -132,3 +132,39 @@ test('phone: an option that is a long file path stays inside its card', { skip }
   })()`;
   assert.equal(await page.eval(past), 0);
 });
+
+// A message whose reply never came: it may be on the server all the same. The page's POST is played as failing (the
+// server isn't reached), and the test posts it by the same sendId where "it went" is the case.
+const hang = (page: Page) => page.eval(`(() => { const real = window.fetch; window.sent = []; window.fetch = (u, o) => String(u).endsWith('/messages') ? (window.sent.push(JSON.parse(o.body)), Promise.reject(new Error('no answer'))) : real(u, o); })()`);
+const note = (page: Page) => page.eval(`(() => { const real = window.fetch; window.sent = []; window.fetch = (u, o) => { if (String(u).endsWith('/messages')) window.sent.push(JSON.parse(o.body)); return real(u, o); }; })()`);
+async function timedOut(title: string, words: string) {
+  const { page, id } = await chat(title);
+  await hang(page);
+  await send(page, words);
+  await waitFor(page, 'not sent', `!!document.querySelector('.unsent-tag:not(.waiting-tag)')`);
+  const [first] = await page.eval<{ sendId: string }[]>('window.sent');
+  await reload(page);
+  return { page, id, sendId: first.sendId };
+}
+
+test('a draft of a timed-out message is sent as the same message, so it lands once', { skip }, async () => {
+  const { page, id, sendId } = await timedOut('Once', 'did this go?');
+  assert.equal(await page.eval(`${box}.value`), 'did this go?', 'never lost');
+  await note(page);
+  await send(page, 'did this go?');
+  await until('it went', async () => (await said(id)).includes('did this go?'));
+  const [again] = await page.eval<{ sendId: string; again?: boolean }[]>('window.sent');
+  assert.deepEqual([again.sendId, again.again], [sendId, true]);
+  // The first one's late arrival is the same message.
+  ok(await srv.call(`/api/tickets/${id}/messages`, { text: 'did this go?', sendId, again: true }));
+  assert.deepEqual(await said(id), ['hi', 'did this go?']);
+});
+
+test('once the server shows a timed-out message, its words leave the draft and the rest stays', { skip }, async () => {
+  const { page, id, sendId } = await timedOut('Went', 'this one landed');
+  await page.eval(`(() => { const b = ${box}; b.value += '\\nand more'; b.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  ok(await srv.call(`/api/tickets/${id}/messages`, { text: 'this one landed', sendId }));
+  await waitFor(page, 'the words gone', `${box}.value === 'and more'`);
+  await reload(page);
+  assert.equal(await page.eval(`${box}.value`), 'and more');
+});

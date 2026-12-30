@@ -7,7 +7,7 @@ import { mountComposer } from '/apps/_citadel/ui/composer.js';
 
 const box = mountComposer(document.getElementById('compose'), {
   placeholder: 'Message the agent…',
-  draftKey: `draft:${chatId}`,           // optional: unsent text survives a reload, per chat
+  draftKey: `draft:${chatId}`,           // optional: unsent text, and text still on its way, survives a reload, per chat
   send: (text) => postMessage(text),     // resolve once accepted; reject and the text goes back in the box
   stop: () => cancelTurn(),              // optional: Send shows as Stop while busy
   whileBusy: 'send',                     // optional: keep Send, with Stop beside it, while busy

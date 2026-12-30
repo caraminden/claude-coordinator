@@ -15,6 +15,7 @@
 //     daily check" with when and how it went. A failed Minion turns Set up whose worker came up since is tested too: its
 //     pass is what gives the PC turns again (#3087).
 // Every number here is a starting value (the brief's "2 h and 5-in-30-min are starting values in one place"): tune them here.
+import type { Drops } from './agent-links.ts';
 import { personTzKey } from './db-keys.ts';
 import type { Machine, Store } from './db.ts';
 import type { MachineProblems } from './machine-problems.ts';
@@ -107,6 +108,8 @@ export interface NoticeFacts {
   images?: 'changed' | 'missing' | null;
   /** Its agent's connects in the last NOTICE.reconnectWindowMs, not counting its first since this server started. */
   reconnects: number;
+  /** Why each of those connections ended (#3150). */
+  drops?: Drops;
   /** A second copy on its token, kept off, that its owner hasn't picked between (F1). */
   copy: { host: string } | null;
   now: number;
@@ -153,6 +156,25 @@ export function signInFix(name: string, box: NoticeFacts['box']): string {
   return `Its automatic sign-in likely broke, as after a Windows update. On ${box.host}, in PowerShell as administrator, run fix-autologon.ps1 -Name ${name}, as the test box README's "The box sits at the sign-in screen" shows.`;
 }
 
+/** What a PC's reconnects say is wrong (#3150), for the push and the row in Needs you: only what is known, never a guess. Pure. */
+export function dropWords(f: NoticeFacts, tz: string) {
+  const { list, runner } = f.drops ?? { list: [], runner: null };
+  const restarts = list.filter((d) => d.restarted).length;
+  const cause =
+    restarts * 2 > f.reconnects
+      ? `Its agent program started again ${restarts === f.reconnects ? 'each time' : `${restarts} of those times`}, so it isn't the network.`
+      : runner === 'dropped'
+        ? "Its CI runner dropped too: check that PC's network."
+        : runner === 'held'
+          ? 'Its CI runner stayed connected, so its network looks fine.'
+          : '';
+  return {
+    what: list.some((d) => d.cut) ? `Tools minions had open on ${f.name} were cut off` : `${f.name} keeps reconnecting`,
+    why: [`Its agent reconnected ${f.reconnects} times in ${NOTICE.reconnectWindowMs / MIN} minutes.`, cause, 'It comes back by itself, and this clears once it holds.'].filter(Boolean).join(' '),
+    details: list.map((d) => `${clockIn(tz, d.at)}: ${d.why}${d.cut ? `; ${d.cut} open tool connection${d.cut === 1 ? '' : 's'} cut off` : ''}`).join('\n') || 'Citadel kept no reasons for these.',
+  };
+}
+
 /** Every case open on one machine now. Pure. */
 export function casesOf(f: NoticeFacts, tz: string): Case[] {
   const out: Case[] = [];
@@ -190,7 +212,8 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
   }
   if (f.images) out.push({ kind: 'images', title: `${f.name}: build images ${f.images}, press Set up`, body: `It doesn't have Citadel's ${f.images === 'changed' ? 'new ' : ''}build images, so it gets no build jobs until it does. Press Set up under ${ROLE_NAMES.builds} in its row.` });
   if (f.reconnects >= NOTICE.reconnects) {
-    out.push({ kind: 'restarts', title: `${f.name}'s agent keeps restarting`, body: `It connected again ${f.reconnects} times in the last ${NOTICE.reconnectWindowMs / MIN} minutes. Check that PC's network, or restart it.` });
+    const w = dropWords(f, tz);
+    out.push({ kind: 'restarts', title: w.what, body: w.why });
   }
   if (f.copy) out.push({ kind: 'copies', title: `${f.name} has two copies of its agent`, body: `A second copy on ${f.copy.host || 'another PC'} uses the same token and is kept off. Keep one of them in its row.` });
   return out;
@@ -305,6 +328,8 @@ export interface NoticeDeps {
   workerHere?(machineId: number): boolean;
   /** Its agent's connects since `since`, not counting its first since this server started. */
   reconnects(machineId: number, since: number): number;
+  /** Why each of those connections ended (#3150). Left out, nothing is said of it. */
+  drops?(machineId: number, since: number): Drops;
   copy(machineId: number): { host: string } | null;
   /** When it was last here, its worker's own beats folded in (a worker alone never moves last_seen_at); left out, the row's. */
   lastSeen?(machine: Machine): number | null;
@@ -398,6 +423,7 @@ export class MachineNotices {
       turnsStep: turnsSaid?.step ?? null,
       images: on.includes('builds') ? needsImages(storedRun(this.d.store, m.id, 'builds')) : null,
       reconnects: this.d.reconnects(m.id, now - NOTICE.reconnectWindowMs),
+      drops: this.d.drops?.(m.id, now - NOTICE.reconnectWindowMs),
       copy: this.d.copy(m.id),
       now,
     };

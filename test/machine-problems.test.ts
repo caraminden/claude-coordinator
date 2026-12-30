@@ -116,7 +116,7 @@ const STATES: [string, Bits, RegExp, string, boolean][] = [
   ['new', { row: { online: false, worker: null }, notice: { here: false, lastSeenAt: null } }, /^Nothing runs on cara-desktop yet/, 'Show its line', true],
   ['away', { row: { online: false, worker: null, roles: [role('turns'), role('ci')] }, notice: { here: false, lastSeenAt: NOW - 3 * HOUR } }, /^Your minions and CI don’t run on cara-desktop/, 'Comes back by itself', false],
   ['copies', { row: { copies: { picked: false } } }, /^One of two copies/, 'Pick one', true],
-  ['restarts', { notice: { reconnects: 5 } }, /may be cut off.*It reconnected 5 times/, 'Waits for you, at that computer', true],
+  ['restarts', { notice: { reconnects: 5 } }, /^cara-desktop keeps reconnecting\. Its agent reconnected 5 times in 30 minutes\. It comes back by itself/, 'See each time', true],
   ['idle', { row: { worker: null, roles: [] } }, /isn’t doing anything yet/, 'Set it up', true],
   ['nosetup', { row: { worker: worker({ here: false, host: null }) } }, /can’t run on cara-desktop yet/, 'Show the line', true],
   ['signin', { row: { worker: worker({ signed_in: false, accounts: [{ n: 1, there: 'out' }] }) } }, /You haven’t signed in to Claude/, 'Sign in', true],
@@ -130,10 +130,10 @@ const STATES: [string, Bits, RegExp, string, boolean][] = [
   ['image', { row: { worker: worker({ signed_in: null, accounts: null, signin_why: 'claude hung' }) } }, /can’t read its Claude sign-ins/, 'Citadel retries it', false],
   ['claude', { row: { worker: worker({ claude_wanted: '3' }) } }, /It updates itself/, 'Updates itself', false],
   ['twice', { row: { worker: worker({ twice: true }) } }, /Two workers run there/, 'Show the steps', true],
-  ['off', { row: { worker: worker({ here: false, seen: NOW - HOUR }) } }, /Sign in to Windows there/, 'Waits for you, at that computer', true],
+  ['off', { row: { worker: worker({ here: false, seen: NOW - HOUR }) } }, /starts by itself, within 5 minutes, while somebody is signed in/, 'Sign in to Windows there', true],
   ['caches', { row: { roles: [role('ci')], worker: null }, ci: { off: null, disk: { free: 500e9, used_gb: 120, cap_gb: 100 } } }, /run slower/, 'Raise to 180 GB', true],
-  ['low', { row: { roles: [role('ci')], worker: null }, notice: { diskLow: 'has only 9 GB free on disk' } }, /No new CI job.*it has only 9 GB free/, 'Waits for you, at that computer', true],
-  ['winout', { row: { roles: [role('screen')], worker: null }, notice: { signedOut: true } }, /Nobody is signed in to Windows/, 'Waits for you, at that computer', true],
+  ['low', { row: { roles: [role('ci')], worker: null }, notice: { diskLow: 'has only 9 GB free on disk' } }, /No new CI job.*it has only 9 GB free/, 'Free some space there', true],
+  ['winout', { row: { roles: [role('screen')], worker: null }, notice: { signedOut: true } }, /Nobody is signed in to Windows/, 'Sign in to Windows there', true],
   ['cigone', { row: { roles: [role('ci', { setup: { runner_agent: true } })], worker: null, runner_agents: [] } }, /its CI runner isn’t/, 'Show how to start it', true],
   ['cpp', { row: { roles: [role('ci')], worker: null, runner_agents: [{ os: 'windows', msvc: false }] } }, /Rust builds for Windows skip/, 'Install them', true],
   ['images', { row: { roles: [role('builds', { run: run('builds', { why: "Citadel's build images changed since this Set up: press Set up again to pull the new ones." }) })], worker: null } }, /lacks the new ones/, 'Set up', true],
@@ -159,6 +159,21 @@ for (const [kind, bits, words, asks, counts] of STATES)
     assert.ok(p.since > 0 && p.since <= NOW, 'a start');
     assert.ok(p.short && p.fixed, 'its row name and what a fix says');
   });
+
+test('a PC that keeps reconnecting: the row says only what is known, never blames a network that held, and tells of no cut that was not (#3150)', () => {
+  const drop = (o = {}) => ({ at: NOW - MIN, ended: NOW - 2 * MIN, why: 'the connection closed', restarted: false, cut: 0, ...o });
+  const row = (list: ReturnType<typeof drop>[], runner: 'held' | 'dropped' | null) => held([pc({ notice: { reconnects: list.length, drops: { list, runner } } })])[0]!;
+  const five = (o = {}) => Array.from({ length: 5 }, () => drop(o));
+  const kept = row(five(), 'held');
+  assert.match(kept.why, /CI runner stayed connected, so its network looks fine/);
+  assert.doesNotMatch(`${kept.what} ${kept.why}`, /check|cut off|restart it/i);
+  assert.match(row(five(), 'dropped').why, /CI runner dropped too: check that PC's network/);
+  assert.match(row(five({ restarted: true }), 'dropped').why, /program started again each time, so it isn't the network/);
+  assert.doesNotMatch(row(five({ restarted: null }), null).why, /network|program started/, 'nothing known, nothing guessed');
+  const cut = row([...five(), drop({ cut: 2 })], 'held');
+  assert.equal(cut.what, 'Tools minions had open on cara-desktop were cut off');
+  assert.match(cut.details!, /^\d+:\d\d [AP]M P[SD]T: the connection closed\n[^]*2 open tool connections cut off$/);
+});
 
 test('with nothing wrong, paused by its owner, held by its hours or being removed, nothing is listed', () => {
   const off = { worker: worker({ on: false }), roles: [role('turns', { on: false }), role('ci', { on: false })] };

@@ -2901,6 +2901,7 @@ machines.notices = new MachineNotices({
   workerFull: (id) => workers.atCap(id),
   workerHere: (id) => workers.here(id),
   reconnects: (id, since) => machines.reconnects(id, since),
+  drops: (id, since) => machines.drops(id, since),
   copy: (id) => machines.strayCopy(id),
   // As F4's awake hold reads it (ownerBusy's running), and its owner neither busy nor holding it.
   idle: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) === 0 && !store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length && runner.turnLine.used(id) === 0 && !ownerBusy.use(id).busy && !ownerBusy.held(id),

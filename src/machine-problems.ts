@@ -9,7 +9,7 @@
 import type { Store } from './db.ts';
 import type { MachineRelay } from './machines.ts';
 import { problemsKey } from './login-notices.ts';
-import { casesOf, dot, type NoticeFacts, plainWhy, signInFix, type Spells, spellsKey } from './machine-notices.ts';
+import { casesOf, dot, dropWords, NOTICE, type NoticeFacts, personTz, plainWhy, signInFix, type Spells, spellsKey } from './machine-notices.ts';
 import { ROLE_NAMES, type Role } from './machine-roles.ts';
 import { CHECK_BY, imagesChanged, imagesMissing, isSetupRole, reasonOf, type Run, turnsFailure, untested } from './role-setup.ts';
 import { adminCommand, capMax, raiseTo, schemeTroubles } from '../public/role-setup.js';
@@ -48,7 +48,7 @@ export interface Problem {
   /** When a refusal last happened, where only that is known. */
   last?: number;
   act: ProblemAct | null;
-  /** Who or what it waits for: `you` at that computer, by itself, or somebody else by name. */
+  /** Who or what it waits for: `you` (the text is the step to take, never where to go, #3150), by itself, or somebody else by name. */
   waits: { who: 'you' | 'self' | 'other'; text: string } | null;
   /** Its owner can fix it, so it counts. */
   counts: boolean;
@@ -91,6 +91,8 @@ export interface PcFacts {
 }
 export interface Env {
   me: string;
+  /** The reader's own time zone, for the clock times in an entry's details. */
+  tz?: string;
   scheme(id: number): string;
   rust(id: number): boolean;
 }
@@ -143,9 +145,9 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
         grace: GRACE.off,
         since: w.seen,
         what: `No new minion starts on ${pc}`,
-        why: w.wsl ? 'Its worker stopped. Sign in to Windows there and it starts by itself.' : 'Its worker stopped. “sudo citadel-worker status” there says why.',
+        why: w.wsl ? 'Its worker stopped. It starts by itself, within 5 minutes, while somebody is signed in to Windows there.' : 'Its worker stopped. “sudo citadel-worker status” in a terminal there says why.',
         act: null,
-        waits: { who: 'you', text: 'Waits for you, at that computer' },
+        waits: { who: 'you', text: w.wsl ? 'Sign in to Windows there' : 'Run that command there' },
         short: 'Minions off',
         fixed: 'Its worker is back.',
         clears: 'its worker',
@@ -214,7 +216,7 @@ function turnsProblems({ row: m, notice, spells, ci, expired }: PcFacts): Found[
       what: `No new minion starts on ${pc}`,
       why: own ? `Its Claude is ${w.claude}, and Citadel runs ${w.claude_wanted}. You built its image yourself, so update it there.` : `Its Claude is ${w.claude}, and Citadel runs ${w.claude_wanted}. It updates itself.`,
       act: null,
-      waits: own ? { who: 'you', text: 'Waits for you, at that computer' } : { who: 'self', text: 'Updates itself' },
+      waits: own ? { who: 'you', text: 'Update its image there' } : { who: 'self', text: 'Updates itself' },
       short: 'Wrong Claude version',
       fixed: 'Its Claude is up to date.',
       clears: 'its Claude update',
@@ -311,7 +313,6 @@ function sharedProblems({ row: m, notice, ci }: PcFacts, env: Env): Found[] {
   const out: Found[] = [];
   const on = m.roles.filter((r) => r.on);
   const has = (role: Role) => on.some((r) => r.role === role);
-  const atPc = { who: 'you' as const, text: 'Waits for you, at that computer' };
   const ticks = m.lend;
   const lendsNothing = !!ticks && !ticks.server && !ticks.workspaces?.length;
   for (const r of on) {
@@ -352,7 +353,19 @@ function sharedProblems({ row: m, notice, ci }: PcFacts, env: Env): Found[] {
   if (ciRole && m.online && !m.runners && !m.runner_agents.length && ciRole.setup?.runner_agent)
     out.push({ ...ciWork, id: 'cigone', kind: 'cigone', grace: GRACE.ci, what: WORK.ci.off(pc), why: 'The computer is connected, its CI runner isn’t.', act: { kind: 'role', label: 'Show how to start it', role: 'ci' }, short: 'CI runner stopped', fixed: 'Its CI runner is back.', clears: 'its CI runner' });
   if (notice.diskLow && ciRole)
-    out.push({ ...ciWork, id: 'low', kind: 'low', grace: GRACE.disk, what: `No new CI job starts on ${pc}`, why: `The drive is nearly full: it ${notice.diskLow}. It clears by itself once you free some space.`, act: null, waits: atPc, short: 'Low on disk', fixed: 'It has room.', clears: 'disk space' });
+    out.push({
+      ...ciWork,
+      id: 'low',
+      kind: 'low',
+      grace: GRACE.disk,
+      what: `No new CI job starts on ${pc}`,
+      why: `The drive is nearly full: it ${notice.diskLow}. It clears by itself once you free some space.`,
+      act: null,
+      waits: { who: 'you', text: 'Free some space there' },
+      short: 'Low on disk',
+      fixed: 'It has room.',
+      clears: 'disk space',
+    });
   const disk = ciRole ? ci?.disk : null;
   if (disk?.used_gb != null && disk.cap_gb != null && disk.used_gb > disk.cap_gb) {
     const to = raiseTo(disk.cap_gb, disk.used_gb, capMax(m, 'ci', 'disk_gb', disk.cap_gb, { free: freeGb(m, ci), used: disk.used_gb }));
@@ -381,7 +394,7 @@ function sharedProblems({ row: m, notice, ci }: PcFacts, env: Env): Found[] {
       what: `Windows screen jobs wait on ${pc}`,
       why: `Nobody is signed in to Windows there. ${signInFix(pc, notice.box ?? null)}`,
       act: null,
-      waits: atPc,
+      waits: { who: 'you', text: 'Sign in to Windows there' },
       short: 'Signed out of Windows',
       fixed: 'Somebody is signed in there.',
       clears: 'someone to sign in to Windows',
@@ -477,11 +490,9 @@ export function problemsOf(f: PcFacts, env: Env): Found[] {
       via: 'agent',
       id: 'restarts',
       kind: 'restarts',
-      what: `Jobs on ${pc} may be cut off`,
-      why: `It reconnected ${f.notice.reconnects} times in 30 minutes. Check its network, or restart it.`,
-      act: null,
-      waits: { who: 'you', text: 'Waits for you, at that computer' },
-      short: 'Its agent keeps restarting',
+      ...dropWords(f.notice, env.tz ?? NOTICE.defaultTz),
+      act: { kind: 'details', label: 'See each time' },
+      short: 'Keeps reconnecting',
       fixed: 'It holds its connection.',
       clears: null,
     });
@@ -636,7 +647,7 @@ export class MachineProblems {
       const notice = this.d.facts(row.id, now, spells);
       return notice ? [{ row, notice, spells, ci: ci.get(row.id) ?? null, expired: dead[row.id] ?? {} }] : [];
     });
-    const { kept, list } = settle(was, all, { me: user.name, scheme: (id) => store.getProject(id)?.name ?? 'A scheme', rust: this.d.rust }, now);
+    const { kept, list } = settle(was, all, { me: user.name, tz: personTz(store, user.name), scheme: (id) => store.getProject(id)?.name ?? 'A scheme', rust: this.d.rust }, now);
     if (JSON.stringify(kept) !== JSON.stringify(was)) {
       if (Object.keys(kept).length) store.setSetting(problemsKey(user.id), kept);
       else store.deleteSetting(problemsKey(user.id));

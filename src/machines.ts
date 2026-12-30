@@ -41,6 +41,7 @@ import { mannersOf } from './owner-busy.ts';
 import { readScope } from './read-scope.ts';
 import { ToolInstalls } from './tool-install.ts';
 import { boxView } from './test-box.ts';
+import { AgentLinks, type EndSeen } from './agent-links.ts';
 import type { MachineNotices } from './machine-notices.ts';
 
 /** A VM on a computer (Build 10 H4): it shows only on its host's card, and its owner is its host's. */
@@ -748,8 +749,8 @@ export class MachineRelay {
   notices: MachineNotices | null = null;
   readonly runTicket = (machineId: number, job: string) => this.boxJobs.ticketOf(machineId, job, this.sessions.values()); // the minion whose Windows run a PC's agent asks room for (#3062)
   desktopOut: (machineId: number) => boolean = () => false; // its desktop CI starts refused for no console session (runner-pool.ts signedOut, #2594)
-  /** When each machine's agent connected again since this server started (F2's restarts case): its first connect isn't one. */
-  private redials = new Map<number, number[]>();
+  /** When and why each machine's agent connected again since this server started (F2's restarts case, #3150): its first connect isn't one. */
+  private links = new AgentLinks();
 
   /** Which Windows machine each minion's pooled tools use (Build 7 M5), so it stays on one while it can. */
   readonly windows = new WindowsPool((ticketId) => this.boxJobs.lastMachine(ticketId));
@@ -822,7 +823,7 @@ export class MachineRelay {
     this.store.setSetting(keptKey(machine.id), { keep: id(keep), off: both.filter((c) => !sameCopy(c, keep)).map(id) } satisfies KeptCopy);
     if (agent && here && !sameCopy(here, keep)) {
       agent.res.write(`data: ${JSON.stringify({ replaced: true, standby: true, by: keep.host })}\n\n`);
-      this.dropAgent(machine.id, agent);
+      this.dropAgent(machine.id, agent, 'copy');
       this.contenders.set(machine.id, { ...here, seen: Date.now() });
     } else this.onChange();
     return true;
@@ -837,7 +838,8 @@ export class MachineRelay {
   }
 
   /** Its agent's connects since `since`, its first since this server started not counted (F2). */
-  reconnects = (machineId: number, since: number) => (this.redials.get(machineId) ?? []).filter((t) => t >= since).length;
+  reconnects = (machineId: number, since: number) => this.links.since(machineId, since).list.length;
+  drops = (machineId: number, since: number) => this.links.since(machineId, since, this.runnersOn(machineId));
   /** A second copy on its token, kept off, that its owner hasn't picked between (#2416), for F2's notice; null: none. */
   strayCopy = (machineId: number) => ((c) => (c && !c.picked ? { host: c.other.host } : null))(this.copies(machineId, this.agents.get(machineId)));
 
@@ -855,7 +857,7 @@ export class MachineRelay {
   }
 
   /** A machine's agent connected: hold the stream open and send it its sessions' messages. */
-  connectAgent(machine: Machine, res: ServerResponse, info: { host: string; command: string; runners?: boolean; managed?: boolean; os?: 'windows' | 'linux'; selfUpdate?: boolean; instance?: string; path?: string; boot?: boolean }) {
+  connectAgent(machine: Machine, res: ServerResponse, info: { host: string; command: string; runners?: boolean; managed?: boolean; os?: 'windows' | 'linux'; selfUpdate?: boolean; instance?: string; path?: string; boot?: boolean; started?: number; why?: string }) {
     if (info.runners) return this.connectRunner(machine, res, info.host, info.os ?? 'windows', info.selfUpdate === true);
     // Two copies on one token (#2416): the one connected keeps the row while it beats, and a copy from another PC (or
     // another install on this one) is kept off, told whose it is, and shown on the card beside it, where the owner keeps
@@ -890,7 +892,7 @@ export class MachineRelay {
     }
     if (old) {
       old.res.write(`data: ${JSON.stringify({ replaced: true, by: info.host })}\n\n`);
-      this.dropAgent(machine.id, old);
+      this.dropAgent(machine.id, old, 'redialled');
     }
     const waiting = this.contenders.get(machine.id);
     if (waiting && sameCopy(waiting, me)) this.contenders.delete(machine.id);
@@ -900,15 +902,14 @@ export class MachineRelay {
     if (mcp) void untilSaved(() => this.store.updateMachine(machine.id, mcp));
     const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [], selfUpdate: info.selfUpdate === true, instance: me.instance, path: me.path, boot: me.boot };
     this.agents.set(machine.id, agent);
-    const dials = this.redials.get(machine.id);
-    if (dials) dials.push(agent.since), dials.splice(0, Math.max(0, dials.length - 50));
-    else this.redials.set(machine.id, []);
+    const drop = this.links.connected(machine.id, info, agent.since);
+    if (drop) console.log(`Machines: ${machine.name}'s agent is back after ${Math.round((drop.at - drop.ended) / 1000)} s: ${drop.why}.`);
     this.sendAgentFiles(agent);
     void untilSaved(() => this.store.updateMachine(machine.id, { last_seen_at: agent.since }));
     this.onChange();
     agent.timers.push(setTimeout(() => this.checkIfDue(machine.id), CHECK_UNASKED_MS).unref(), setInterval(() => this.checkIfDue(machine.id), CHECK_EVERY_MS).unref());
     const ping = setInterval(() => {
-      if (agent.beat && Date.now() - agent.beat > BEAT_LOST_MS && this.agents.get(machine.id) === agent) return this.dropAgent(machine.id, agent);
+      if (agent.beat && Date.now() - agent.beat > BEAT_LOST_MS && this.agents.get(machine.id) === agent) return this.dropAgent(machine.id, agent, 'silent');
       res.write(': ping\n\n');
     }, PING_MS);
     res.on('close', () => {
@@ -1047,8 +1048,9 @@ export class MachineRelay {
     return [...this.runnerAgents].filter(([k]) => k.startsWith(`${machineId}:`)).map(([, r]) => r);
   }
 
-  private dropAgent(machineId: number, agent: Agent) {
+  private dropAgent(machineId: number, agent: Agent, seen: EndSeen = 'closed') {
     this.agents.delete(machineId);
+    this.links.ended(machineId, seen, agent.sessions.size, agent.update?.state === 'updating');
     this.hostStarts.dropped(machineId);
     this.folderEdits.dropped(machineId);
     // Their MCP servers are gone with the agent; ending the proxies' streams tells claude so.
@@ -1075,7 +1077,7 @@ export class MachineRelay {
   /** Disconnect a machine's agent (it was removed, or got a new token). */
   disconnect(machineId: number) {
     const agent = this.agents.get(machineId);
-    if (agent) this.dropAgent(machineId, agent);
+    if (agent) this.dropAgent(machineId, agent, 'removed');
     for (const r of this.runnersOn(machineId)) this.dropRunner(`${machineId}:${r.os}`, r);
   }
 
@@ -1664,7 +1666,7 @@ export class MachineRelay {
     const agent = this.agents.get(s.machineId);
     if (!agent) return false;
     if (agent.res.writableLength > MAX_BACKLOG) {
-      this.dropAgent(s.machineId, agent);
+      this.dropAgent(s.machineId, agent, 'backlog');
       return false;
     }
     // The agent starts a session's server on its first message, so each one says which.

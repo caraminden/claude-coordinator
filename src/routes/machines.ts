@@ -432,6 +432,8 @@ export const agentRoutes: Route[] = [
       instance: info('instance'),
       path: info('path'),
       boot: url.searchParams.get('boot') === '1',
+      started: Number(info('started')) || undefined,
+      why: info('why'),
     });
   }),
   // A CI runner agent's update (#2310): the files version it runs and whether it is updating, waiting on a job, or failed and why.

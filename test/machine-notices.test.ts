@@ -454,6 +454,7 @@ test("the restart count: each agent connect after its first since this server st
   for (let i = 0; i < 3; i++) relay.connectAgent(box, stream(), { host: 'pc', command: 'fake-mcp', instance: 'aaaa' });
   assert.equal(relay.reconnects(box.id, 0), 3);
   assert.equal(relay.reconnects(box.id, Date.now() + 1), 0, 'only those since the time asked');
+  assert.match(relay.drops(box.id, 0).list[0]!.why, /connected again while its last connection still looked open/);
   // A second copy keeps trying and is kept off: no count, and the owner hears of it until they pick.
   for (let i = 0; i < 5; i++) relay.connectAgent(box, stream(), { host: 'laptop', command: 'fake-mcp', instance: 'bbbb' });
   assert.equal(relay.reconnects(box.id, 0), 3);

@@ -3866,6 +3866,9 @@ async function main() {
     process.exit(0);
   }, 5_000).unref();
   let retry = 0;
+  // Why the last connection ended, told as it dials in again beside when this process started (#3150): the first error, not the retries' own.
+  let ended = '';
+  const started = String(Date.now());
   let fastUntil = 0;
   let keptOff = '';
   async function connect() {
@@ -3880,6 +3883,8 @@ async function main() {
     url.searchParams.set('instance', instance);
     url.searchParams.set('path', agentFile);
     if (boot) url.searchParams.set('boot', '1');
+    url.searchParams.set('started', started);
+    if (ended) url.searchParams.set('why', ended);
     // The app pings every 25 s. Silence for a minute (after a sleep, say) means the connection is dead though
     // nothing said so: drop it and connect again. A beat every 20 s tells the app this computer is awake, and on a test box who has its screen (#1422).
     const quiet = new AbortController();
@@ -3911,6 +3916,7 @@ async function main() {
       if (msg.hello) {
         log(`Connected to ${new URL(appUrl).host} as "${msg.hello}". Minions can use ${describe}${!managed && host?.workspaces.size ? ` and workspaces ${[...host.workspaces.keys()].join(', ')}` : ''} while this runs.`);
         retry = 0;
+        ended = '';
         keptOff = '';
         // After the info that lists what this agent holds: then whatever ended while it was away is reported.
         sendInfo().then(() => (runner.connected(), builds.connected()));
@@ -3986,8 +3992,10 @@ async function main() {
       for (const id of [...sessions.keys()]) stopServer(id);
       const s = reconnectWait({ err, retry, fastUntil });
       if (!err.standby && !err.replaced) retry++;
+      const why = err.cause?.code ? `${err.message} (${err.cause.code})` : err.message;
+      ended ||= why;
       // Kept off: said once, not every minute.
-      if (!err.standby || keptOff !== err.by) log(`Disconnected: ${err.message}. Retrying in ${Math.round(s)}s.`);
+      if (!err.standby || keptOff !== err.by) log(`Disconnected: ${why}. Retrying in ${Math.round(s)}s.`);
       keptOff = err.standby ? err.by : '';
       await new Promise((r) => setTimeout(r, s * 1000));
     }

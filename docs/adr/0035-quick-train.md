@@ -44,3 +44,9 @@ Status: accepted, 2026-11-24; the gap train built and off, 2026-11-27 (#2243). M
   front goes on as a full train's front (#2661's pick, not Cara's). Its limit, `LAND_QUICK_LIMIT`, went from 720 s to
   900 s, and it waits for a runner only while 360 s are left for the run, for the burn-in. The light check runs without it. Switching on is still a person's
   `touch` above.
+- **A runner waited for 60 s, not 360 s (#3166):** `LAND_QUICK_QUEUE`, its own setting; the light check keeps
+  `LAND_LIGHT_CHECK_QUEUE` (360 s, ADR 0020). Cara, 2026-12-30, picked "Cut the wait" on the card "Some small ships lose
+  6 minutes waiting for your desktop when it's busy." Of the 32 quick checks sent from Dec 20 to Dec 30, 23 got a runner:
+  19 within 40 s, the rest after 59, 95, 124 and 131 s. The other 9 got none and lost the 6 minutes, then ran the full
+  suite anyway (285 s on average for rebase and tests). At 60 s those 9 save about 45 minutes in all, and the 3 slow
+  ones lose about 8. Waiting 135 s would keep those 3 but cost the 9 about 11 minutes more.

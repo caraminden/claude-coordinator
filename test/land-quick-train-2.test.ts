@@ -95,6 +95,31 @@ test('gap train: with nothing in line that needs the full suite it ships at once
   l.done();
 });
 
+// #3166: ships lost 6 minutes to a full desktop, for a check that saves 1 to 3. The light check keeps its 360 s
+// (land-train-early-2.test.ts, "queue 360").
+test('gap train: a quick check gives up on a runner after 60 s and its ship goes on to the full suite; one free sooner is waited for', async () => {
+  for (const [free, more, quickly] of [
+    ['61', {}, false],
+    ['60', {}, true],
+    ['61', { LAND_QUICK_QUEUE: '90' }, true],
+  ] as [string, Record<string, string>, boolean][]) {
+    const l = await line([{}, { env: low }], (d) => ({ ...quick(d), FAKE_QUICK_FREE: free, ...more }), on);
+    const done = await l.go();
+    done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
+    assert.equal(quickCalls(l.r.dir).length, 1);
+    const onCi = l.c.calls().includes(`head_sha=${git(l.r.source, 'rev-parse', 'ticket/2-x')}`);
+    if (quickly) {
+      assert.match(done[1].stderr, /land: no CI run: a quick train, green on its quick check/);
+      assert.ok(!onCi, 'no full suite');
+    } else {
+      assert.match(done[1].stderr, /nothing ran on CI \(no runner took it within 60 s\)\), so CI runs on it as a full train/);
+      assert.ok(onCi, 'the full suite ran on it');
+    }
+    assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f2.txt: 2']);
+    l.done();
+  }
+});
+
 test('gap train: LAND_QUICK_MAX caps a quick train at that many ships, its front included', async () => {
   const l = await line(mixed, (d) => ({ ...quick(d), LAND_QUICK_MAX: '1' }), on);
   const done = await l.go();

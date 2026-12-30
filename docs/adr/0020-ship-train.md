@@ -368,7 +368,7 @@ Nov 24, 8:29 PM PST) none ran at all, since only the own check calls one: 0 in t
 
 - Any side runner registered counts, asleep or online, as the own check's runner does (#2241): the job's labels wake
   it. None registered: `skipped: no side runner registered`.
-- One busy is queued for, not skipped, up to `LAND_LIGHT_CHECK_QUEUE` (360 s); later jobs queue behind it, and
+- One busy is queued for, not skipped, up to `LAND_LIGHT_CHECK_QUEUE` (360 s; a quick train's check waits 60 s, ADR 0035); later jobs queue behind it, and
   #1902's hold already keeps optional work off the desktop while a ship is in line. Past it heavy-ci.ts cancels the run
   whatever else runs on CI (since #2209 that is mostly ships on GitHub's runners, which say nothing of the desktop) and
   exits 120, and the ship joins the line unchecked: `skipped: nothing ran on CI (<why>)`.

@@ -6,7 +6,8 @@ import { shared, type Ship } from './land-train-fixture.ts';
 
 // The judge (tools/quick-train.ts) stands in: a ship qualifies when its label is low and it changes no s*.txt file (the
 // "sensitive" one here). The quick check's run (heavy-ci.ts) stands in too: it logs where it ran and prints its n-th
-// call's FAKE_QUICK_OUT_<n>, else FAKE_QUICK_OUT, else a green, once <FAKE_QUICK_GATE>-<n> exists when that is set.
+// call's FAKE_QUICK_OUT_<n>, else FAKE_QUICK_OUT, else a green, once <FAKE_QUICK_GATE>-<n> exists when that is set. With
+// FAKE_QUICK_FREE, a runner is free after that many seconds (none pass here): a shorter queue limit gives up, as heavy-ci.ts does.
 export const quick = (d: string) => {
   mkdirSync(join(d, 'bin'), { recursive: true });
   writeFileSync(
@@ -24,6 +25,10 @@ if [ -n "$s" ]; then echo "not: sensitive: test ($s)"; elif [ "$risk" != low ]; 
 n=$(($(wc -l <"${join(d, 'quick-calls')}" 2>/dev/null || echo 0) + 1))
 echo "head $(git log -1 --format=%s) $(git rev-parse HEAD) args $*" >>"${join(d, 'quick-calls')}"
 v=FAKE_QUICK_OUT_$n
+if [ -n "\${FAKE_QUICK_FREE:-}" ] && [ "$CITADEL_HEAVY_CI_QUEUE" -lt "$FAKE_QUICK_FREE" ]; then
+  echo "no runner took it within $CITADEL_HEAVY_CI_QUEUE s" >"$CITADEL_HEAVY_FALLBACK_FILE"
+  exit 120
+fi
 sleep "\${FAKE_QUICK_SLEEP:-0}"
 [ -z "\${FAKE_QUICK_GATE:-}" ] || until [ -e "$FAKE_QUICK_GATE-$n" ]; do sleep 0.05; done
 printf '%b\\n' "\${!v:-\${FAKE_QUICK_OUT:-light check: green}}"

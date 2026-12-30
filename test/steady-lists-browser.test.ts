@@ -54,8 +54,8 @@ after(async () => {
 
 const LIST = '#threads .thread-row[data-id="110"]';
 const STRIP = '.inbox-row[href$="/t/10"]';
-const open = async (hash: string, rows: string, width = 1280) => {
-  const page = await browser.page(`${app.base}${hash}`, { width, height: 800 });
+const open = async (hash: string, rows: string, width = 1280, height = 800) => {
+  const page = await browser.page(`${app.base}${hash}`, { width, height });
   await waitFor(page, 'the rows', `document.querySelectorAll('${rows}').length >= 30`);
   await settle(page);
   return page;
@@ -197,9 +197,28 @@ for (const leave of ['the pointer leaves', 'it leaves the window', 'you scroll i
       return;
     }
     if (leave === 'the pointer leaves') await page.mouse(900, 600);
-    else await page.eval(`document.documentElement.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))`);
+    else await page.mouse(-10, -10);
     assert.equal(await top(), 0);
   });
+
+test('in a mid-width window, where the page scrolls, it goes back to its top once the pointer leaves the list', { skip }, async () => {
+  const page = await open('#/p/1', '#threads .thread-row', 1000, 1600);
+  await page.eval(`waiting = []; change(102, { status: 'closed' }); import('/inbox.js').then((m) => m.refreshInbox())`);
+  await waitFor(page, 'it to leave', `!document.querySelector('#threads section:not(.g-closed) .thread-row[data-id="102"]')`);
+  await page.eval('document.scrollingElement.scrollTop = 0');
+  const { x, y } = await page.centre('#threads .thread-row[data-id="105"] .name');
+  await page.mouse(x, y);
+  const was = await rowAt(page, x, y);
+  assert.match(was, /Minion 5$/);
+  await page.eval(`change(102, { status: 'idle' })`);
+  await waitFor(page, 'it to come back', `!!document.querySelector('#threads section:not(.g-closed) .thread-row[data-id="102"]')`);
+  await settle(page);
+  assert.equal(await rowAt(page, x, y), was);
+  assert.ok((await page.eval<number>('document.scrollingElement.scrollTop')) > 0, 'the page made room');
+  const right = await page.eval<number>(`document.querySelector('.sidebar').getBoundingClientRect().right`);
+  await page.mouse(right + 60, 400);
+  assert.equal(await page.eval('document.scrollingElement.scrollTop'), 0);
+});
 
 test('a minion read in your other tab is read here, and only yours', { skip }, async () => {
   const page = await open('#/p/1', '#threads .thread-row');

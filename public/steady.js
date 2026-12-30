@@ -4,14 +4,14 @@
 
 /** @type {{ x: number, y: number, at: number } | null} */
 let mouse = null; // where a mouse last moved; a touch has no resting place
-/** Where a redraw scrolled a list that was at its top, to put back once the pointer leaves it. Any other scroll since is the person's own. @type {Map<Element, number>} */
+/** Where a redraw scrolled a list that was at its top, to put back once the pointer leaves it. Any other scroll since is the person's own. @type {Map<Element, { top: number, area: Element }>} */
 const nudged = new Map();
 const POINTING_MS = 2000; // a mouse still this long is parked, not aiming
 
 /** @param {Node | null} over what the pointer is on now */
 function putBack(over) {
-  for (const [box, top] of nudged) {
-    if (box.contains(over)) continue;
+  for (const [box, { top, area }] of nudged) {
+    if (area.contains(over)) continue;
     if (box.scrollTop === top) box.scrollTop = 0;
     nudged.delete(box);
   }
@@ -86,7 +86,7 @@ function keepPlace(root) {
   const none = () => {};
   if (!root.isConnected) return none;
   const box = scrollerOf(root);
-  const held = nudged.get(box) === box.scrollTop; // until the pointer leaves, however long it rests: putting it back sooner moves the row under it
+  const held = nudged.get(box)?.top === box.scrollTop; // until the pointer leaves, however long it rests: putting it back sooner moves the row under it
   if (!held) nudged.delete(box);
   const over = mouse && (held || performance.now() - mouse.at < POINTING_MS) ? document.elementFromPoint(mouse.x, mouse.y) : null;
   const pointing = !!over && root.contains(over);
@@ -117,6 +117,6 @@ function keepPlace(root) {
     // The nearest row that stayed among its neighbours: one that moved to another section goes alone, and isn't followed there.
     const by = shifts.find((s, i) => !s || shifts.some((other, j) => j !== i && other === s)) ?? shifts[0];
     if (by) box.scrollTop += by;
-    if (held || (atTop && by)) nudged.set(box, box.scrollTop);
+    if (held || (atTop && by)) nudged.set(box, { top: box.scrollTop, area: page ? (root.closest('.sidebar') ?? root) : box }); // the page is never left
   };
 }

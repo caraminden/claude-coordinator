@@ -12,9 +12,13 @@ export interface StartMark {
   was?: Ticket['status'];
 }
 
+/** What a start waits on for good once its server has handed over: its lane stays taken, so nothing here acts on a minion that is the next server's (#3112). */
+export const HANDED_OVER = new Promise<never>(() => {});
+
 interface StartHost {
   store(): Store;
   noTurns(): boolean;
+  detached(): boolean;
   placeFor(person: number | null, warm: string | undefined): TurnPlace | { refused: string };
   broadcastTicket(id: number): void;
   /** A start that ended with no turn and no launch: stopped, or its step had nothing to run. */
@@ -59,7 +63,7 @@ export class StartingTurns extends Map<number, StartMark> {
     const mark = this.begin(id, keepalive);
     if (!mark.keepalive) this.host.broadcastTicket(id);
     return wait
-      .then((got) => (mark.stopped ? undefined : go(got)))
+      .then((got) => (this.host.detached() ? HANDED_OVER : mark.stopped ? undefined : go(got)))
       .finally(() => {
         // A launch that took the mark on has ended it.
         if (this.end(id, mark)) this.host.startedNone(id, mark);

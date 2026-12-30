@@ -46,7 +46,7 @@ import type { ClaudeEvent, ContentBlock } from './claude-events.ts';
 import { KillWaves } from './kill-wave.ts';
 import { killedSpend } from './turn-row.ts';
 import { accountUsageKey, API_ACCOUNT, usageKey } from './account-pick.ts';
-import { type StartMark, StartingTurns } from './starting-turns.ts';
+import { HANDED_OVER, type StartMark, StartingTurns } from './starting-turns.ts';
 import { type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
@@ -631,6 +631,7 @@ export class Runner {
   private launching = new StartingTurns({
     store: () => this.store,
     noTurns: () => this.noTurns,
+    detached: () => this.detached,
     placeFor: (person, warm) => this.placeFor?.(person, warm) ?? { host: true },
     broadcastTicket: (id) => this.broadcastTicket(id),
     startedNone: (id, mark) => this.startedNone(id, mark),
@@ -2617,7 +2618,7 @@ export class Runner {
    * holds the messages for its resume: only `now` (a message or a release arriving) starts a turn that takes them sooner.
    */
   private next(ticketId: number, now = false) {
-    if (this.held.pauseHolds(ticketId)) return;
+    if (this.detached || this.held.pauseHolds(ticketId)) return;
     if (!this.queue.size(ticketId) && !this.fresh.freshStep(ticketId) && !this.keepalivePending.has(ticketId)) return;
     // Waiting for the usage limit to reset: the messages go into the resume, not a turn that would fail at once.
     if (this.limitHolds(ticketId)) return;
@@ -3044,7 +3045,8 @@ export class Runner {
     } finally {
       this.launching.end(id, mark);
       // Handed over meanwhile: the minion's row and queue are the next server's now (#3112).
-      if (!this.turns.has(id) && !this.detached) {
+      if (this.detached) await HANDED_OVER;
+      if (!this.turns.has(id)) {
         if (shown && this.store.getTicket(id)?.status === 'running') this.setStatus(id, was);
         // A resume that couldn't start pays its debt too, so the freed lane doesn't try it again at once.
         this.queue.owe(id, null);

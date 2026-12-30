@@ -9,6 +9,8 @@ import { awayTimes, machineFollows, machineLink, type MachineLaunch, placeTurn, 
 import { Runner } from '../src/runner.ts';
 import { wrapperAlive } from '../src/running-turn.ts';
 import { endFiles } from '../src/turn-files.ts';
+import { settled } from '../src/settled.ts';
+import { freshKey } from '../src/turn-keys.ts';
 testPins();
 
 // A turn sent to a connected computer whose agent is at its cap (#3112): the agent leaves it for a later sync and says
@@ -212,6 +214,39 @@ test('a turn launching as the server hands over is not placed; the next server r
     store.db.close();
   }
 });
+
+for (const fresh of [false, true])
+  test(`a Taskmaster's ${fresh ? 'fresh start' : 'message'} launching as the server hands over is the next server's alone`, async () => {
+    const { store, runner } = minion(`taskmaster-${fresh}`, 100 + ++n);
+    const project = store.listProjects()[0];
+    const t = store.createTicket({ project_id: project.id, title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara', kind: 'coordinator' });
+    store.setTicketDir(t.id, tmp.dir, null);
+    const [old, next] = [runner(), runner()];
+    for (const r of [old, next]) (r.turnLine as { placeOf: (id: number) => number }).placeOf = () => 0;
+    next.turnsDir = tmp.path(`taskmaster-next-${fresh}`);
+    try {
+      if (fresh) store.setSetting(freshKey(t.id), { why: 'asked' });
+      old.send(t.id, 'Cara', 'the ask');
+      assert.ok(old['launching'].get(t.id), 'launching');
+      if (fresh) assert.equal(old.queued(t.id), 1, 'the ask waits behind the handoff');
+      old.detachAll();
+      next.resumeGapMs = 1;
+      next['next'] = next['resume'] = () => {}; // its start is still to come: what is there now is what it will find
+      next.recover();
+      await until('the old launch is over', () => !old['launching'].get(t.id));
+      await settled();
+      assert.equal(next.queued(t.id), 1, 'the ask still waits for the next server');
+      if (fresh) assert.ok(store.getSetting(freshKey(t.id)), 'and so does the fresh start');
+      assert.deepEqual(
+        store.eventsOfKinds(t.id, ['note', 'error']).map((e) => String(JSON.parse(e.data).text)),
+        [],
+      );
+    } finally {
+      next.detachAll();
+      await stopTurns(tmp.dir);
+      store.db.close();
+    }
+  });
 
 for (const limited of [false, true])
   test(`a launch stopped just before the server hands over stays stopped${limited ? ", a usage limit's resume too" : ''}`, async () => {

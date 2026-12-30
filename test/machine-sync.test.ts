@@ -200,6 +200,16 @@ test('a turn running on the machine never sees a config with something missing w
   }
 });
 
+test('another start leaves a running turn the settings of a branch it was on only on the server', async () => {
+  const s = await scheme();
+  for (const b of [['-b', 'feature'], ['ticket/7']]) sh(s.cwd, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', ...b);
+  sh(s.repo, 'config', 'branch.feature.remote', 'origin');
+  const other = s.minion(8);
+  await s.machine.sync({ start: true });
+  await other.machine.sync({ start: true });
+  assert.equal(sh(s.there, 'config', 'branch.feature.remote'), 'origin');
+});
+
 test('a config.lock a killed git left on the machine stops no start, and is gone after it', async () => {
   const s = await scheme();
   await s.machine.sync({ start: true });

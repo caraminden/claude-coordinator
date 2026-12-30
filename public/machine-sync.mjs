@@ -598,6 +598,9 @@ export const configEntries = (out) =>
     .filter((l) => l.includes('\n'))
     .map((l) => /** @type {[string, string]} */ ([l.slice(0, l.indexOf('\n')), l.slice(l.indexOf('\n') + 1)]));
 
+/** In a worktree's git folder on a machine: the branches whose settings its last start was sent. */
+const SENT = 'citadel-branches';
+
 /** The branch a setting is about, if it is a branch's. @param {string} key */
 export const branchOf = (key) => /^branch\.([^]+)\.[^.]+$/.exec(key)?.[1] ?? null;
 
@@ -1174,12 +1177,16 @@ export class Machine {
       await git(['init', '-q', repo]);
     }
     const kept = ['--git-dir', common];
-    const others = await branchesElsewhere(common, gitDir);
-    for (const n of await readdir(join(common, 'worktrees')).catch(() => [])) if (n !== look.name) for (const b of await beenOn(join(common, 'worktrees', n))) others.add(`refs/heads/${b}`);
+    const sent = new Set(look.config.map(([k]) => branchOf(k)));
+    /** The branches the other turns here have been on, or were sent settings of: one it was on only on the server is in no reflog here. @type {Set<string>} */
+    const others = new Set();
+    for (const d of (await readdir(join(common, 'worktrees')).catch(() => [])).filter((n) => n !== look.name).map((n) => join(common, 'worktrees', n))) {
+      for (const b of [...(await beenOn(d)), ...(await readFile(join(d, SENT), 'utf8').catch(() => '')).split('\n')]) others.add(`refs/heads/${b}`);
+    }
     await this.replaceConfig(common, async () => {
-      // What this turn needs, and the settings of the branches the other turns here are or have been on (their own
-      // `push -u` made some).
-      const sent = new Set(look.config.map(([k]) => branchOf(k)));
+      // What this turn needs, and the settings of the other turns' branches (their own `push -u` made some). The ones
+      // they are on now are read with the lock held: one may have been made while this waited for it.
+      for (const b of await branchesElsewhere(common, gitDir)) others.add(b);
       const here = configEntries(await git(['config', '--file', join(common, 'config'), '--list', '-z'], { ok: [1, 128] }));
       const theirs = here.filter(([k]) => others.has(`refs/heads/${branchOf(k)}`) && !sent.has(branchOf(k)));
       return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n${configText([...look.config, ...theirs])}`;
@@ -1210,6 +1217,7 @@ export class Machine {
       // Relative, so it holds whatever folder the container has it under.
       await writeFile(join(work, '.git'), `gitdir: ${relative(work, gitDir)}\n`);
     }
+    await writeFile(join(gitDir, SENT), [...sent].filter((b) => b).join('\n'));
 
     const { branch: own } = await snapHead(common, look.snap);
     if (own) await this.claim(common, gitDir, own);

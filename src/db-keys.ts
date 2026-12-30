@@ -16,7 +16,7 @@ export const personTzKey = (person: string) => `person-tz:${person.toLowerCase()
 /** The settings a page read saves, the only ones a reader thread may send the main thread to write (src/reader.ts). */
 export const PAGE_READ_SETTING = /^(?:plan:\d+:page|home-visit:.+|person-tz:.+)$/;
 /** The settings a minion's delete takes with it (Store.deleteTicket; src/hot-reads.ts reads them as gone while it is queued). */
-export const ticketSettingKeys = (ticketId: number) => [askerKey(ticketId), planKey(ticketId), pagePlanKey(ticketId), ownMemoryKey(ticketId), `runs-on:${ticketId}`];
+export const ticketSettingKeys = (ticketId: number) => [askerKey(ticketId), planKey(ticketId), pagePlanKey(ticketId), ownMemoryKey(ticketId), `runs-on:${ticketId}`, cardHoldKey(ticketId)];
 
 /** When the schemes that asked on high risk moved to `auto` (#2848, ShipHolds.switchOver): it happens once. */
 export const SWITCHED_KEY = 'ship-auto:switched';
@@ -35,3 +35,5 @@ export const WAITS_SINCE_KEY = 'wait_records_since';
 
 /** When the review gate began comparing a ship with what its last review read (#2999, src/review-gate.ts), ms: an older review isn't compared. */
 export const LATE_LINES_SINCE = 'late-lines-since';
+/** A Taskmaster's hold on a minion's ship cards (CardHold, src/card-hold.ts); with '' the prefix of them all. */
+export const cardHoldKey = (ticketId: number | '') => `card-hold:${ticketId}`;

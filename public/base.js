@@ -487,15 +487,27 @@ export function heldWhilePressed(redraw) {
   held.add(redraw);
   return true;
 }
-const release = () => {
+const TAP_MS = 400; // a tap's click is here by then; a long press or a drag sends none
+/** @param {Event} e */
+const release = (e) => {
   if (!pressedAt) return;
-  pressedAt = 0;
-  // After the click, which the browser sends right after the pointerup.
-  setTimeout(() => {
-    const due = [...held];
-    held.clear();
-    for (const fn of due) fn();
-  });
+  const press = pressedAt;
+  const go = () => {
+    globalThis.removeEventListener('click', go, true);
+    clearTimeout(cap);
+    if (pressedAt !== press) return; // pressed again since: that release runs them
+    pressedAt = 0;
+    setTimeout(() => {
+      const due = [...held];
+      held.clear();
+      for (const fn of due) fn();
+    });
+  };
+  // A finger's click comes some time after its pointerup, and goes to whatever is under it by then (#3158); a mouse's comes right after.
+  const tap = e.type === 'pointerup' && /** @type {PointerEvent} */ (e).pointerType !== 'mouse';
+  const cap = tap ? setTimeout(go, TAP_MS) : undefined;
+  if (tap) globalThis.addEventListener('click', go, true);
+  else go();
 };
 globalThis.addEventListener?.(
   'pointerdown',

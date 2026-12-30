@@ -54,8 +54,8 @@ after(async () => {
 
 const LIST = '#threads .thread-row[data-id="110"]';
 const STRIP = '.inbox-row[href$="/t/10"]';
-const open = async (hash: string, rows: string, width = 1280, height = 800) => {
-  const page = await browser.page(`${app.base}${hash}`, { width, height });
+const open = async (hash: string, rows: string, width = 1280, height = 800, touch = false) => {
+  const page = await browser.page(`${app.base}${hash}`, { width, height, touch });
   await waitFor(page, 'the rows', `document.querySelectorAll('${rows}').length >= 30`);
   await settle(page);
   return page;
@@ -244,4 +244,43 @@ test('a scheme hidden in another tab leaves Home at once, and comes back when sh
   await waitFor(page, 'Beta to leave', `!${beta}`);
   await page.eval(`homeSchemes = [1, 2]; send({ type: 'hidden', name: 'Cara', projectId: 2, hidden: false })`);
   await waitFor(page, 'Beta to come back', `!!${beta}`);
+});
+
+for (const [what, news] of [
+  ['another minion joins above it', `tickets.unshift(mk(80, { created_at: Date.now(), updated_at: Date.now() })); change(180, {})`],
+  ['it moves into a Plot', `change(105, { build: 7 })`],
+] as const)
+  test(`a tap lands on the minion the finger came down on when ${what} mid-tap`, { skip }, async () => {
+    const page = await open('#/p/1', '#threads .thread-row', 390, 844, true);
+    await page.eval(`document.querySelector('.inbox-strip .inbox-toggle').click(); document.querySelector('.citadel-drawer-handle.right').click()`);
+    await waitFor(page, 'the drawer', `!!document.querySelector('.citadel-drawer .thread-row')`);
+    await settle(page);
+    // A phone sends the click some time after the finger lifts, to whatever is under it by then. Looked up by hand:
+    // a fast machine's own comes within 2 ms, and hides a redraw that didn't wait for it.
+    const hit = await page.eval(`(async () => {
+      const row = document.querySelector('#threads .thread-row[data-id="105"]'), r = row.querySelector('.name').getBoundingClientRect();
+      const x = r.left + 20, y = r.top + r.height / 2;
+      const under = () => document.elementFromPoint(x, y);
+      const send = (type) => under().dispatchEvent(new PointerEvent(type, { pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      if (!row.contains(under())) return 'the row is covered';
+      send('pointerdown');
+      ${news};
+      await wait(60);
+      send('pointerup');
+      await wait(60);
+      return under().closest('.thread-row')?.dataset.id;
+    })()`);
+    assert.equal(hit, '105');
+  });
+
+test('a long press sends no click, and what it held back is drawn all the same', { skip }, async () => {
+  const page = await open('#/p/1', '#threads .thread-row', 390, 844, true);
+  await page.eval(`(() => {
+    const send = (type) => document.querySelector('#threads .thread-row[data-id="105"]').dispatchEvent(new PointerEvent(type, { pointerType: 'touch', bubbles: true }));
+    send('pointerdown');
+    change(106, { title: 'Renamed' });
+    send('pointerup');
+  })()`);
+  await waitFor(page, 'the new name', `document.querySelector('#threads .thread-row[data-id="106"]').textContent.includes('Renamed')`);
 });

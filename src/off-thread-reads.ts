@@ -15,7 +15,7 @@ import { ideaRows, type IdeasAsk } from './idea-rows.ts';
 import { replayPlan, type SavedPlan } from './history.ts';
 
 const reads = {
-  /** Store.stepRatio, for the readout (#3156): hundreds of pages all over two files. */
+  /** Store.stepRatio, for the readout (#3156): hundreds of scattered pages across two tables. */
   stepRatio(db: DatabaseSync, { projectId, limits }: { projectId: number; limits: Parameters<typeof stepRatio>[2] }): number {
     return stepRatio(db, projectId, limits);
   },

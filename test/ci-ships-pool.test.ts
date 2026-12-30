@@ -286,80 +286,41 @@ test("the pool reads every queued run's jobs", async () => {
   );
 });
 
-test("a job GitHub made in a run it still lists as pending is in the pool's sight, marked pending, read once (#2364)", async () => {
-  // Nov 28 23:50 PST: Peek's desktop run 46238141901 had its plan job made (GitHub showed it started) while the run stayed
-  // pending in its concurrency group; neither the queued nor the in-progress list named it, so the pool never saw the job.
-  const repo = 'caraminden/peek-auras';
+test("a job GitHub queued in a run it still lists as pending is in the pool's sight like any other, read once, and gets a runner (#2364, #3117)", async () => {
+  // Dec 29 1:51 PM PST: TransitionTracker's run 52621426307 had its job queued the second the run before it ended, while the
+  // run went on reading pending. Refused a runner for that, it held its group 2 h 35 min. GitHub hands such a job to a
+  // runner within seconds (probed, 4 of 4); a run its group really holds lists no jobs, and a job-level group's job reads pending.
+  const w = poolWorld({ limit: 16 });
+  const repo = w.peek;
   const pendingRuns = `repos/${repo}/actions/runs?status=pending&per_page=20`;
   const jobsOf = (id: number) => `repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`;
+  const job = (id: number, status: string) => ({ jobs: [{ id, name: 'check', status, labels: ['self-hosted', 'peek-auras-ci'], created_at: new Date(NOW).toISOString() }] });
   const gh = github({
     [`repos/${repo}/actions/runs?status=queued&per_page=20`]: { workflow_runs: [] },
     [`repos/${repo}/actions/runs?status=in_progress&per_page=50`]: { workflow_runs: [] },
-    [pendingRuns]: {
-      workflow_runs: [
-        { id: 5, head_branch: 'main' },
-        { id: 6, head_branch: 'main' },
-      ],
-    },
-    [jobsOf(5)]: { jobs: [{ id: 51, name: 'plan', status: 'queued', labels: ['self-hosted', 'peek-auras-ci'], created_at: '2026-11-29T07:50:10Z' }] },
+    [pendingRuns]: { workflow_runs: [5, 6, 7].map((id) => ({ id, head_branch: 'main' })) },
+    [jobsOf(5)]: job(51, 'queued'),
     [jobsOf(6)]: { jobs: [] },
+    [jobsOf(7)]: job(71, 'pending'),
   });
   const sights: PoolSight[] = [];
-  const w = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, pool: (s) => void sights.push(s) });
-  await w.tick(0);
+  const watch = new ShipWatch({ repos: () => [repo], as: () => ({}), onShips: () => {}, get: gh.get, log: () => {}, pool: (s) => void (sights.push(s), w.pool.pass(s)) });
+  await watch.tick(0);
   assert.deepEqual(
-    sights[0].jobs.map((j) => [j.id, j.name, j.status, !!j.pending]),
-    [[51, 'plan', 'queued', true]],
+    sights[0].jobs.map((j) => [j.id, j.status]),
+    [[51, 'queued']],
   );
-  assert.ok(sights[0].repos.has(repo));
-  assert.deepEqual([...sights[0].known].sort(), [`${repo}#5`, `${repo}#6`], 'both pending runs are read, so a job gone from one ends');
-  // Unchanged: answered 304, nothing counted.
-  gh.counted.length = 0;
-  await w.tick(POOL.pollMs);
-  assert.deepEqual(gh.counted, []);
-  assert.equal(sights[1].jobs.length, 1);
-});
-
-test("a pending run's job is held with GitHub's reason, logged, and in the books, and starts once its run does (#2364)", async () => {
-  const w = poolWorld({ limit: 16 });
-  const plan = (o: Partial<SeenJob> = {}) => w.j(w.peek, 51, { name: 'plan', ...o });
-  const v = w.pool.pass(w.sight([plan({ pending: true })]));
-  assert.equal(w.starts.length, 0, 'no runner for a job GitHub hands out to none');
-  assert.match(v.line[0].why!, /^GitHub still has its run pending/);
-  assert.ok(
-    w.logs.some((l) => /"plan" \(job 51\) waits: GitHub still has its run pending/.test(l)),
-    'the journal says why, so the next one can be read',
-  );
-  assert.ok(
-    w.store.rows.some((r) => r.job_id === 51),
-    'it has a row in the books',
-  );
-  assert.equal(v.line[0].place, 1, 'last in line, numbered');
-  // GitHub starts the run: the job starts as any other.
-  w.tick(POOL.pollMs);
-  w.pool.pass(w.sight([plan()]));
   assert.deepEqual(
     w.starts.map((s) => s.job),
     [51],
+    'the released job, and neither held run',
   );
-});
-
-test("a pending run's desktop job takes no room or screen from one that can run (#2364, Codex review)", () => {
-  const w = poolWorld({ limit: 8 });
-  const desk = (id: number, o: Partial<SeenJob> = {}) => w.j(w.peek, id, { labels: ['self-hosted', 'peek-auras-desktop'], ...o });
-  // The pending one is older, so it would be first in line.
-  const v = w.pool.pass(w.sight([desk(51, { pending: true, created: NOW - 600_000, labels: ['self-hosted', 'peek-auras-desktop', 'citadel-heavy-suite'] }), desk(52)]));
-  assert.deepEqual(
-    w.starts.map((s) => s.job),
-    [52],
-  );
-  assert.deepEqual(
-    v.line.map((x) => [x.id, x.starting]),
-    [
-      [52, true],
-      [51, false],
-    ],
-  );
+  assert.deepEqual([...sights[0].known].sort(), [`${repo}#5`, `${repo}#6`, `${repo}#7`], 'every pending run is read, so a job gone from one ends');
+  // Unchanged: answered 304, nothing counted.
+  gh.counted.length = 0;
+  await watch.tick(POOL.pollMs);
+  assert.deepEqual(gh.counted, []);
+  assert.equal(sights[1].jobs.length, 1);
 });
 
 test("a failed read isn't passed off as new: the repo isn't counted as read, so no job is ended on it", async () => {

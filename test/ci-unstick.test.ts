@@ -20,7 +20,7 @@ const run = (f: Partial<Run> = {}): Run => ({ id: ids++, name: 'desktop', workfl
 const stuck = (f: Partial<Run> = {}) => run({ status: 'pending', conclusion: null, created_at: iso(12 * MIN), ...f });
 
 /** GitHub as the runs say: cancel ends a run, a re-run queues it; `refuse` answers those POSTs with an error. */
-function gh(runs: Run[], { yml = PER_REF as string | null, refuse = [] as RegExp[], cancelLags = false } = {}) {
+function gh(runs: Run[], { yml = PER_REF as string | null, refuse = [] as RegExp[], cancelLags = false, jobs = {} as Record<number, { status: string; labels: string[] }[]> } = {}) {
   const posts: string[] = [];
   const saves: Unstuck[][] = [];
   const logs: string[] = [];
@@ -28,6 +28,8 @@ function gh(runs: Run[], { yml = PER_REF as string | null, refuse = [] as RegExp
     read: async <T>(path: string): Promise<T | null> => {
       const one = /actions\/runs\/(\d+)$/.exec(path);
       if (one) return (runs.find((r) => r.id === Number(one[1])) ?? null) as T | null;
+      const js = /actions\/runs\/(\d+)\/jobs\?/.exec(path);
+      if (js) return { jobs: jobs[Number(js[1])] ?? [] } as T;
       const st = /workflows\/(\d+)\/runs\?status=(\w+)&/.exec(path);
       if (st) return { workflow_runs: runs.filter((r) => r.workflow_id === Number(st[1]) && r.status === st[2]) } as T;
       if (path.includes('/contents/')) return (yml == null ? null : { content: Buffer.from(yml).toString('base64') }) as T;
@@ -202,4 +204,56 @@ test('a restart between cancelling and hearing back on the re-run is told, and a
     assert.equal(kept[0].step, took ? 'rerun' : 'failed');
     assert.equal(unstuckProblems('Peek', kept, [s]).length, took ? 0 : 1);
   }
+});
+
+const HOME_JOB = { status: 'queued', labels: ['self-hosted', 'transitiontracker-ci-linux'] };
+
+test('a pending run behind an older pending run GitHub has let go is left alone: that one holds the group (#3117)', async () => {
+  // Dec 29, TransitionTracker's ci on main: run 52621426307 kept reading pending with its job queued, and each newer run
+  // behind it was cancelled and re-run instead, "its concurrency group free", until the limit rang people.
+  const holder = stuck({ created_at: iso(155 * MIN) });
+  const newest = stuck();
+  // Whether GitHub's filtered list names the holder, only the poll's own does (#2629), or only the filtered one.
+  for (const [polled, listed] of [
+    [
+      [newest, holder],
+      [newest, holder],
+    ],
+    [[newest, holder], [newest]],
+    [[newest], [newest, holder]],
+  ]) {
+    const g = gh(listed, { jobs: { [holder.id]: [HOME_JOB] } });
+    assert.deepEqual(await unstick(SLUG, polled, [], NOW, g.deps), []);
+    assert.deepEqual([g.posts, g.logs], [[], []]);
+  }
+  // Its re-run waiting behind the holder is no failed restart either: nobody is rung about the wrong run.
+  const kept: Unstuck[] = [{ run: newest.id, workflow: 7, name: 'ci', branch: 'main', sha: newest.head_sha, at: NOW - 15 * MIN, step: 'rerun' }];
+  const again = gh([newest, holder], { jobs: { [holder.id]: [HOME_JOB] } });
+  assert.equal((await unstick(SLUG, [newest, holder], kept, NOW, again.deps))[0].step, 'rerun');
+  // An older pending run with no jobs is held too, so it holds nothing.
+  const held = gh([newest, holder]);
+  await unstick(SLUG, [newest, holder], [], NOW, held.deps);
+  assert.equal(held.posts.length, 2);
+  // One on another branch holds only a whole-workflow group; a job its own job-level group holds still holds its run's group.
+  const other = stuck({ head_branch: 'feature', created_at: iso(155 * MIN) });
+  for (const [yml, posts] of [
+    [PER_REF, 2],
+    [WHOLE, 0],
+  ] as const) {
+    const s = stuck();
+    const g = gh([s, other], { yml, jobs: { [other.id]: [{ ...HOME_JOB, status: 'pending' }] } });
+    await unstick(SLUG, [s], [], NOW, g.deps);
+    assert.equal(g.posts.length, posts, yml);
+  }
+});
+
+test('a pending run whose own job is queued for a self-hosted machine is waiting for the pool, never cancelled (#3117)', async () => {
+  const s = stuck();
+  const g = gh([s], { jobs: { [s.id]: [HOME_JOB] } });
+  assert.deepEqual(await unstick(SLUG, [s], [], NOW, g.deps), []);
+  assert.deepEqual(g.posts, []);
+  // GitHub's own runners take such a job themselves, so one still there after STUCK_MS is stuck.
+  const hosted = gh([s], { jobs: { [s.id]: [{ status: 'queued', labels: ['ubuntu-latest'] }] } });
+  await unstick(SLUG, [s], [], NOW, hosted.deps);
+  assert.equal(hosted.posts.length, 2);
 });

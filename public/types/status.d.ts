@@ -158,6 +158,7 @@ export interface StatusSlowMoment {
   server_ms: number | null;
   network_ms: number;
   tab_ms: number;
+  held?: { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: 'mine' | 'everyone' } | null;
 }
 
 /** src/status-page.ts CitadelStatus. */

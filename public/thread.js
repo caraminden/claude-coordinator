@@ -653,10 +653,11 @@ export function appendEvent(event, scroll = true, followed = false) {
   // "Say hi" ticks as you send (#1151): only live items, and only while the welcome is still yours.
   if (scroll && event.kind === 'user_message' && account?.welcome && JSON.parse(event.data).author === me) refreshWelcome();
   const m = openView().merged;
-  if (!m) return drawEvent(event, scroll, followed);
   const id = event.ticket_id;
-  const part = m.parts.find((p) => p.id === id);
-  if (!part) return;
+  const part = m?.parts.find((p) => p.id === id);
+  if (m && !part) return;
+  /** @type {{ citadelSlow?: { drew(view?: string): void } }} */ (globalThis).citadelSlow?.drew(m?.mode);
+  if (!m || !part) return drawEvent(event, scroll, followed);
   if (m.last !== id) {
     // Another session's items start here, so the last one's words don't run on or collapse across them.
     const left = m.last === openView().id ? view : /** @type {View | undefined} */ (m.states.get(m.last)); // a saved session holds every SESSION_STATE field

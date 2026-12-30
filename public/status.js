@@ -662,6 +662,23 @@ const slowSplit = (m) => {
     .map(([v, w]) => `${s1(v)} ${w}`)
     .join(', ');
 };
+/** What held the tab (#3108): "Our code 3.1 s, mostly renderHistory › drawEvent in thread.js (1.9 s) · Measuring the page took 0.8 s of our code's time · Drawing 0.4 s · Unexplained 0.2 s · 3,412 chat items drawn in Everyone", in parts. None when it wasn't kept. */
+/** @param {StatusSlowMoment} m */
+const slowHeld = ({ held }) => {
+  if (!held) return [];
+  const { by = [], script = 0, render = 0, busy = 0, other = 0, mostly, drawn, view } = held;
+  const layout = by.reduce((n, [, , ms]) => n + ms, 0);
+  // Without the browser's own samples, what started the longest script is all there is.
+  const most = mostly ?? (by[0]?.[1] >= 50 ? [by[0][0], by[0][1]] : null);
+  return [
+    script >= 50 || mostly ? `Our code ${s1(Math.max(script, mostly?.[1] ?? 0))}${most ? `, mostly ${most[0]} (${s1(most[1])})` : ''}` : '',
+    layout >= 50 ? `Measuring the page took ${s1(layout)} of our code's time` : '',
+    render >= 50 ? `Drawing ${s1(render)}` : '',
+    busy >= 50 ? `Busy outside our scripts ${s1(busy)}` : '',
+    other >= 50 ? `Unexplained ${s1(other)}` : '',
+    drawn ? `${drawn.toLocaleString('en-US')} ${drawn === 1 ? 'chat item' : 'chat items'} drawn${view ? ` in ${view === 'mine' ? 'Mine' : 'Everyone'}` : ''}` : '',
+  ].filter(Boolean);
+};
 /** One slow moment in plain words (#1752): "20.1 s opening Citadel: 0.1 s server, 0.2 s network, 19.8 s the tab was frozen". */
 /** @param {StatusSlowMoment} m */
 export function slowWords(m) {
@@ -689,9 +706,17 @@ function slowTile(slow) {
   /** @param {StatusSlowMoment} m */
   const row = (m) => {
     const [hue, tone, cause] = slowCause(m);
-    return hueRow({ hue, lead: s1(m.total_ms) }, h('div', {}, ...pathText(slowDoing(m))), h('div', { class: 'st-slow-split' }, toneChip(tone, cause), ' ', slowSplit(m)), h('div', { class: 'muted' }, `${pacificClock(m.at)} · ${m.person} · ${m.device}`));
+    return hueRow(
+      { hue, lead: s1(m.total_ms) },
+      h('div', {}, ...pathText(slowDoing(m))),
+      h('div', { class: 'st-slow-split' }, toneChip(tone, cause), ' ', slowSplit(m)),
+      ...slowHeld(m).map((part) => h('div', { class: 'st-slow-held' }, ...pathText(part.replace(/(\d) s\b/g, '$1\u00a0s')))),
+      h('div', { class: 'muted' }, `${pacificClock(m.at)} · ${m.person} · ${m.device}`),
+    );
   };
-  const about = 'Pages note any wait over 2 s and whether the server, the network or the tab took it';
+  const about = 'Pages note any wait over 2 s and whether the server, the network or the tab took it. Busy outside our scripts: the browser restyling the page, or an extension. Unexplained: most likely the computer or the browser itself';
+  // What held the tab goes with the three longest only: the chart sent with Investigate is cut at 2,000 characters.
+  const longest = [...slow.rows.slice(0, 10)].sort((a, b) => b.total_ms - a.total_ms).slice(0, 3);
   return tile(
     'Slow moments',
     slow.count ? `${slow.count} in the last day` : 'None in the last day',
@@ -702,7 +727,7 @@ function slowTile(slow) {
       key: 'slow',
       chart: slow.rows
         .slice(0, 10)
-        .map((m) => `${pacificClockBare(m.at)} ${m.person} (${m.device}): ${slowWords(m)}`)
+        .map((m) => `${pacificClockBare(m.at)} ${m.person} (${m.device}): ${slowWords(m)}${longest.includes(m) && slowHeld(m).length ? `. ${slowHeld(m).join(' · ')}` : ''}`)
         .join('; '),
     },
   );

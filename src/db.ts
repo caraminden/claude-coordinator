@@ -140,6 +140,7 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['host_samples', 'tmp_used', 'ALTER TABLE host_samples ADD COLUMN tmp_used INTEGER'],
   ['host_samples', 'app_mem', 'ALTER TABLE host_samples ADD COLUMN app_mem TEXT'],
   ['host_samples', 'server_mem', 'ALTER TABLE host_samples ADD COLUMN server_mem TEXT'],
+  ['slow_moments', 'held', 'ALTER TABLE slow_moments ADD COLUMN held TEXT'],
   ['tickets', 'closed_at', 'ALTER TABLE tickets ADD COLUMN closed_at INTEGER'],
   ['tickets', 'kind', "ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'ticket'"],
   ['tickets', 'number', 'ALTER TABLE tickets ADD COLUMN number INTEGER'],
@@ -425,6 +426,7 @@ export const SCHEMA_HISTORY = [
   [154, 'FuckSpamTexts (scheme 8) goes from Josh to Cara, with Josh a member, once (#3078)'],
   [155, 'ship_words and deploy_failures: what each ship changed for people, and the deployments of Citadel that failed (#3103)'],
   [156, 'went_live, went_live_changes, live_clears and live_marks: what went live for each person until they press Got it (#3104)'],
+  [157, 'slow_moments.held: what held the tab in each slow moment (#3108)'],
 ] as const;
 export const SCHEMA_VERSION = SCHEMA_HISTORY.at(-1)![0];
 

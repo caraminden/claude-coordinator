@@ -27,6 +27,7 @@ test('a report keeps checked, clipped rows and names the scheme from the page', 
       server_ms: 100,
       network_ms: 200,
       tab_ms: 19_800,
+      held: null,
     },
   ]);
 });
@@ -92,4 +93,32 @@ test("a busy day's moments are all counted: the cap holds more than people's pag
   // What the first 36 hours brought (2026-11-25), inside one day.
   store.addSlowMoments(Array.from({ length: 1924 }, (_, i) => row(i)));
   assert.equal(slowView(store, fake<Viewer>({ canSee: () => true }), NOW).count, 1924);
+});
+
+test('what held the tab is checked, kept and shown; a row from before it was kept has none', () => {
+  const held = { by: [['renderHistory in thread.js', 1200.4, 800], ['b'.repeat(200) + '\u0000', -5, 'x'], 7, ['c', 1, 1], ['d', 1, 1]], script: 1210, render: 3000, busy: 40, other: 15_590, mostly: ['a › b in thread.js\u0007', 1900.2], drawn: 3412, view: 'everyone', more: 'x' };
+  const [row] = slowRows({ moments: [moment({ held })] }, 'Cara', 60, NOW);
+  const kept = {
+    by: [
+      ['renderHistory in thread.js', 1200, 800],
+      ['b'.repeat(100), 0, 0],
+      ['c', 1, 1],
+    ],
+    script: 1210,
+    render: 3000,
+    busy: 40,
+    other: 15_590,
+    mostly: ['a › b in thread.js', 1900],
+    drawn: 3412,
+    view: 'everyone',
+  };
+  assert.deepEqual(row.held, kept);
+  for (const bad of [undefined, null, 7, 'x', [], {}, { by: held.by }, { script: 1 }, { mostly: ['', 5] }, { mostly: ['a'] }, { view: 'mine' }, { drawn: 0, view: 'mine' }]) assert.equal(slowRows({ moments: [moment({ held: bad })] }, 'Cara', 60, NOW)[0].held, null, JSON.stringify(bad));
+  const store = new Store(':memory:');
+  const { held: _, ...old } = row;
+  store.addSlowMoments([row, { ...old, at: NOW - 6000 }]);
+  assert.deepEqual(
+    slowView(store, fake<Viewer>({ canSee: () => true }), NOW).rows.map((r) => r.held),
+    [kept, null],
+  );
 });

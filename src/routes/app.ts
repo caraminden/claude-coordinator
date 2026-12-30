@@ -10,7 +10,7 @@ import { fallbacks } from '../fallbacks.ts';
 import { prOwners } from '../prlinks.ts';
 import { ServiceError } from '../app-services.ts';
 import type { ContraptionRow, Store } from '../db.ts';
-import type { SlowMoment } from '../db/slow-moments.ts';
+import type { SlowHeld, SlowMoment } from '../db/slow-moments.ts';
 import { hasKey } from '../release-key.ts';
 import { mayReceive } from '../access.ts';
 import { randomUUID } from 'node:crypto';
@@ -37,6 +37,19 @@ const SLOW_KINDS = new Set(['request', 'open', 'load', 'freeze']);
 export function slowRows(body: Record<string, unknown> | null | undefined, person: string, room: number, now = Date.now()): Omit<SlowMoment, 'id'>[] {
   const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, '').slice(0, max) : '');
   const ms = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(Math.max(v, 0), SLOW_MAX_MS)) : null);
+  /** @returns what held the tab, checked like the rest; null when the page couldn't say. */
+  const heldOf = (v: unknown): SlowHeld | null => {
+    const m = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+    const by = (Array.isArray(m.by) ? m.by.slice(0, 4) : []).filter(Array.isArray).map((b): [string, number, number] => [text(b[0], 100), ms(b[1]) ?? 0, ms(b[2]) ?? 0]);
+    const [script, render, busy, other, drawn] = [m.script, m.render, m.busy, m.other, m.drawn].map(ms);
+    const held: SlowHeld = {};
+    if (script !== null && render !== null && busy !== null && other !== null) Object.assign(held, { by, script, render, busy, other });
+    const [path, pathMs] = Array.isArray(m.mostly) ? [text(m.mostly[0], 160), ms(m.mostly[1])] : ['', null];
+    if (path && pathMs) held.mostly = [path, pathMs];
+    if (drawn) held.drawn = drawn;
+    if (drawn && (m.view === 'mine' || m.view === 'everyone')) held.view = m.view;
+    return Object.keys(held).length ? held : null;
+  };
   const out: Omit<SlowMoment, 'id'>[] = [];
   for (const m of Array.isArray(body?.moments) ? (body.moments.slice(0, 20) as (Record<string, unknown> | null)[]) : []) {
     const total = ms(m?.total),
@@ -58,6 +71,7 @@ export function slowRows(body: Record<string, unknown> | null | undefined, perso
       server_ms: ms(m.server),
       network_ms: ms(m.network) ?? 0,
       tab_ms: ms(m.tab_ms) ?? 0,
+      held: heldOf(m.held),
     });
   }
   return out;
@@ -175,7 +189,7 @@ export const appRoutes: Route[] = [
     path: '/api/slow-moments',
     who: ['person'],
     async handler({ req, res, app, session }) {
-      const body = await readJson(req, 16_000);
+      const body = await readJson(req, 64_000);
       const who = String(session.name),
         t = Date.now();
       let seen = slowSeen.get(who);

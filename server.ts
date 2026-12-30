@@ -3342,6 +3342,8 @@ async function staticTable(assets: Map<string, Buffer>, version: string, hashes:
     headers['X-Front-Version'] = version;
     headers['X-Front-Hash'] = hashes.get(name) ?? '';
     if (name === 'index.html') headers['Accept-CH'] = COLOR_SCHEME_HINT;
+    // Lets the slow-load recorder ask Chrome which functions held a frozen tab (#3108); the second name is the newer spec's.
+    if (name === 'index.html') headers['Document-Policy'] = 'js-profiling, js-profiling-mode=lazy';
     if (name === 'manifest.webmanifest') headers.Vary = `Accept-Encoding, ${COLOR_SCHEME_HINT}`;
     return readyFile(headers, body, was);
   };

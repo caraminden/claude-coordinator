@@ -23,7 +23,11 @@ export type SlowMoment = {
   server_ms: number | null;
   network_ms: number;
   tab_ms: number;
+  /** What held the tab (#3108); null on rows from before it was kept, and when there was nothing to say. */
+  held?: SlowHeld | null;
 };
+/** Milliseconds by our scripts, `by` the longest as [name, ms, ms of it laying the page out], by drawing, by the rest of those frames (`busy`: restyling between scripts, or an extension), and by neither; absent where the browser can't tell. `mostly` is the functions most of the scripts' time went into, and the ms in the last of them. Then the chat items drawn (messages, tool steps, notes), and in which view of a Taskmaster's chat. */
+export type SlowHeld = { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: 'mine' | 'everyone' };
 
 export const slowMomentQueries = {
   /** How many host samples since `since` had CPU pressure (with `busyCores` or more in use on average since the sample before: under it cores are free, #2988; a sample with no average counts), memory pressure at or over each line, and free memory under each (#1892). */
@@ -41,11 +45,11 @@ export const slowMomentQueries = {
 
   /** One page's report, then everything older than the newest SLOW_KEEP dropped. */
   addSlowMoments(this: Store, rows: Omit<SlowMoment, 'id'>[]) {
-    const add = this.db.prepare('INSERT INTO slow_moments (at, person, device, tab, kind, what, page, project_id, total_ms, server_ms, network_ms, tab_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const add = this.db.prepare('INSERT INTO slow_moments (at, person, device, tab, kind, what, page, project_id, total_ms, server_ms, network_ms, tab_ms, held) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const nested = this.db.isTransaction;
     if (!nested) this.db.exec('BEGIN');
     try {
-      for (const r of rows) add.run(r.at, r.person, r.device, r.tab, r.kind, r.what, r.page, r.project_id, r.total_ms, r.server_ms, r.network_ms, r.tab_ms);
+      for (const r of rows) add.run(r.at, r.person, r.device, r.tab, r.kind, r.what, r.page, r.project_id, r.total_ms, r.server_ms, r.network_ms, r.tab_ms, r.held ? JSON.stringify(r.held) : null);
       this.db.prepare('DELETE FROM slow_moments WHERE id <= (SELECT MAX(id) FROM slow_moments) - ?').run(SLOW_KEEP);
       if (!nested) this.db.exec('COMMIT');
     } catch (err) {
@@ -60,6 +64,7 @@ export const slowMomentQueries = {
   },
   /** The newest since `since`, newest first. */
   slowMoments(this: Store, since: number, limit = 30): SlowMoment[] {
-    return this.db.prepare('SELECT * FROM slow_moments WHERE at >= ? ORDER BY at DESC LIMIT ?').all(since, limit) as unknown as SlowMoment[];
+    const rows = this.db.prepare('SELECT * FROM slow_moments WHERE at >= ? ORDER BY at DESC LIMIT ?').all(since, limit) as (Omit<SlowMoment, 'held'> & { held: string | null })[];
+    return rows.map((r) => ({ ...r, held: r.held ? JSON.parse(r.held) : null }));
   },
 };

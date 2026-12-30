@@ -15,7 +15,24 @@ const RECORDER = readFileSync(join(import.meta.dirname, '..', 'public', 'slow-mo
 const SLOW = 300;
 const PAGE = `<!doctype html><meta charset="utf-8"><script>globalThis.citadelSlowKnobs = { slow: ${SLOW}, sendAfterLoad: 200 }</script><script src="/slow-moments.js"></script><script>addEventListener("load", () => setTimeout(() => { window.ready = true; }))</script><body><p>page</p></body>`;
 
-type Row = { kind: string; what: string; page: string; total: number; server: number | null; network: number; tab_ms: number; tab: string };
+// Three ways to hold the tab, each run from its own task: a script, a script that lays the page out, and a page slow to lay out itself.
+const HOG = `
+  const spin = (ms) => { const t = performance.now(); while (performance.now() - t < ms) {} };
+  function busyWork() { spin(900); }
+  function measures() {
+    const box = document.body.appendChild(document.createElement('div'));
+    box.innerHTML = '<p>words and words</p>'.repeat(3000);
+    for (let t = performance.now(), w = 300; performance.now() - t < 900; w = 700 - w) { box.style.width = w + 'px'; box.offsetHeight; }
+    box.remove();
+  }
+  // As the app does its work: resumed after a request, where a frame names only what fetched.
+  async function openChat() { await fetch('/hog.js').then((r) => r.text()); drawAll(); }
+  function drawAll() { const t = performance.now(); while (performance.now() - t < 900) drawOne(); }
+  function drawOne() { spin(30); }
+  function bigPage() { document.body.insertAdjacentHTML('beforeend', '<p>words <b>and</b> words</p>'.repeat(120_000)); }
+`;
+
+type Row = { kind: string; what: string; page: string; total: number; server: number | null; network: number; tab_ms: number; tab: string; held?: { by?: [string, number, number][]; script?: number; render?: number; busy?: number; other?: number; mostly?: [string, number]; drawn?: number; view?: string } };
 let app: App;
 let browser: Browser;
 let reports: { device: string; tab: string; moments: Row[] }[] = [];
@@ -24,7 +41,8 @@ let refuse = false;
 before(async () => {
   if (skip) return;
   app = await serve((path, res) => {
-    if (path === '/') return void res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
+    if (path === '/') return void res.writeHead(200, { 'content-type': 'text/html', 'document-policy': 'js-profiling, js-profiling-mode=lazy' }).end(PAGE);
+    if (path === '/hog.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(HOG);
     if (path === '/slow-moments.js') return void res.writeHead(200, { 'content-type': 'text/javascript' }).end(RECORDER);
     // A request the server spends 400 ms on, as its stamp says: the answer itself comes 600 ms after it was asked (over SLOW).
     if (path === '/api/slow') return void setTimeout(() => res.writeHead(200, { 'server-timing': 'app;dur=400.0' }).end('{}'), SLOW + 300);
@@ -128,4 +146,114 @@ test('a request asked before the oldest kept page is still reported, with a page
   const [req] = await until('the request was reported', () => rows('request').length && rows('request'));
   assert.equal(req.what, 'GET /api/slow');
   assert.match(req.page, /^#\//);
+});
+
+/** Run one of HOG's functions as its own task and give back what the freeze says held the tab. */
+async function heldBy(fn: string, before = '') {
+  const page = await open();
+  await page.eval(`new Promise((r) => { const s = document.createElement('script'); s.src = '/hog.js'; s.onload = r; document.head.append(s); })`);
+  // timing-ok: no wait, only a task of its own
+  await page.eval(`${before}void setTimeout(${fn})`);
+  const freeze = await until('the freeze was reported', () => rows('freeze')[0]);
+  assert.ok(freeze.held?.by, JSON.stringify(freeze));
+  return { ...freeze, held: { by: [], script: 0, render: 0, busy: 0, other: 0, ...freeze.held } };
+}
+
+test('a freeze names the script that held the tab, and the messages drawn during it', { skip }, async () => {
+  // The heartbeat hears of a freeze up to a quarter second after it began.
+  const { held, tab_ms } = await heldBy('busyWork', `citadelSlow.drew('everyone'), citadelSlow.drew('everyone'); `);
+  const [name, ms, layout] = held.by[0];
+  assert.equal(name, 'busyWork in hog.js');
+  assert.ok(ms >= 600 && ms <= tab_ms + 300 && layout < 50, JSON.stringify(held));
+  assert.ok(held.other < 300 && held.render < 300, JSON.stringify(held));
+  assert.deepEqual([held.drawn, held.view], [2, 'everyone']);
+});
+
+test('time a script spends laying the page out is told apart from its own work', { skip }, async () => {
+  const { held } = await heldBy('measures');
+  assert.equal(held.by[0][0], 'measures in hog.js');
+  assert.ok(held.by[0][2] > 400, JSON.stringify(held));
+});
+
+test('work done after a request is named by the functions it ran, not by what fetched', { skip }, async () => {
+  const { held } = await heldBy('openChat');
+  assert.match(held.mostly![0], /^(openChat › )?drawAll › drawOne( › spin)? in hog\.js$|^openChat › drawAll in hog\.js$/, JSON.stringify(held));
+  assert.ok(held.mostly![1] >= 400, JSON.stringify(held));
+});
+
+test('drawing after the script is told apart from the script', { skip }, async () => {
+  const { held } = await heldBy('bigPage');
+  assert.ok(held.render > 150, JSON.stringify(held));
+});
+
+test('a stall no frame of ours explains is said to be nothing of ours', { skip }, async () => {
+  const page = await open();
+  // The browser reports no frame for it: as when the computer or the browser stops the tab, whose clock runs on.
+  await page.eval(`(() => { const real = performance.now.bind(performance), at = real(); performance.now = () => real() + (real() - at > 100 ? 5000 : 0); })()`);
+  const freeze = await until('the freeze was reported', () => rows('freeze')[0]);
+  assert.deepEqual(freeze.held?.by, []);
+  assert.ok((freeze.held?.other ?? 0) > 4000, JSON.stringify(freeze));
+});
+
+test('a browser that cannot say what held the tab still sends the freeze', { skip }, async () => {
+  const page = await open();
+  // Neither the frames nor the sampler, as in Firefox and Safari.
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(PerformanceObserver, 'supportedEntryTypes', { value: [] }); delete globalThis.Profiler;` });
+  await page.eval('location.reload()');
+  await until('the page came back', () => page.eval(`window.ready === true && !PerformanceObserver.supportedEntryTypes.length`).catch(() => false));
+  await page.eval(`(() => { const t = performance.now(); while (performance.now() - t < ${SLOW + 600}) {} })()`);
+  const freeze = await until('the freeze was reported', () => rows('freeze')[0]);
+  assert.deepEqual(freeze.held, {});
+});
+
+test('a freeze is kept before the sampler answers, so a reload then does not lose it', { skip }, async () => {
+  const page = await open();
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `globalThis.Profiler = class extends EventTarget { sampleInterval = 100; stop() { return new Promise(() => {}); } };` });
+  await page.eval('location.reload()');
+  await until('the page came back', () => page.eval(`window.ready === true && !String(Profiler).includes('native')`).catch(() => false));
+  await page.eval(`(() => { const t = performance.now(); while (performance.now() - t < ${SLOW + 600}) {} })()`);
+  await until('it was kept', () => page.eval(`Object.values(localStorage).some((v) => v.includes('"freeze"'))`));
+  assert.equal(rows('freeze').length, 0);
+  await page.eval('location.reload()');
+  await until('the next page sent it', () => rows('freeze')[0]);
+});
+
+test('time in a page frame with none of our scripts is told apart from ours and from a stall', { skip }, async () => {
+  const page = await open();
+  // As an extension runs: in a world of its own, whose scripts the browser doesn't list.
+  const { frameTree } = await page.send('Page.getFrameTree');
+  const world = await page.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'extension' });
+  await page.send('Runtime.evaluate', { contextId: world.executionContextId, expression: `void setTimeout(() => { const t = performance.now(); while (performance.now() - t < ${SLOW + 600}) {} })` }); // timing-ok: no wait, only a task of its own
+  const { held } = await until('the freeze was reported', () => rows('freeze')[0]);
+  assert.ok(held!.busy! > SLOW - 100 && held!.script! < 50 && held!.other! < 200, JSON.stringify(held));
+});
+
+test('work that never blocked the tab is not in what held it', { skip }, async () => {
+  const page = await open();
+  // Frames of 70 ms with room between them, then one real freeze: only that one may count.
+  await page.eval(`new Promise((done) => {
+    const start = performance.now();
+    const hold = (ms) => { const t = performance.now(); while (performance.now() - t < ms) {} };
+    let n = 0;
+    const id = setInterval(() => {
+      hold(n < 12 ? 70 : 600);
+      if (n++ < 12) return;
+      clearInterval(id);
+      citadelSlow.request('GET', '/api/x', start, null);
+      done(1);
+    }, 140);
+  })`);
+  const { held, tab_ms } = await until('the request was reported', () => rows('request')[0]);
+  assert.ok(held?.by && Math.abs(held.script! + held.render! + held.busy! + held.other! - tab_ms) <= 20, JSON.stringify({ held, tab_ms }));
+});
+
+test('scripts of ours too short for a frame to list are still ours when the sampler saw them', { skip }, async () => {
+  const page = await open();
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(PerformanceLongAnimationFrameTiming.prototype, 'scripts', { get: () => [] }); window.unlisted = true;` });
+  await page.eval('location.reload()');
+  await until('the page came back', () => page.eval(`window.ready === true && window.unlisted === true`).catch(() => false));
+  await page.eval(`new Promise((r) => { const s = document.createElement('script'); s.src = '/hog.js'; s.onload = r; document.head.append(s); })`);
+  await page.eval('void setTimeout(busyWork)'); // timing-ok: no wait, only a task of its own
+  const { held } = await until('the freeze was reported', () => rows('freeze')[0]);
+  assert.ok(held!.script! >= 400 && held!.script! === held!.mostly![1] && held!.busy! < 400, JSON.stringify(held));
 });

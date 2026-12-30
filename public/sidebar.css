@@ -441,7 +441,7 @@ details.orders-group[open] > summary::after { content: '▾'; }
 .home-group > h3 { display: flex; align-items: center; }
 .home-group > h3 .spacer { flex: 1; }
 .home-group > h3 .home-folded-count { font-weight: normal; opacity: 0.7; margin-left: 0.4rem; }
-.home-fold { background: transparent; border: 0; color: inherit; cursor: pointer; font-size: 0.85rem; line-height: 1; padding: 0.25rem 0.4rem; border-radius: 4px; }
+.home-fold { min-width: 24px; min-height: 24px; background: transparent; border: 0; color: inherit; cursor: pointer; font-size: 0.85rem; line-height: 1; padding: 0.25rem 0.4rem; border-radius: 4px; }
 .home-fold:hover { background: color-mix(in srgb, var(--h) 18%, transparent); }
 .new-tag { display: inline-block; margin-right: 0.35rem; padding: 0.05rem 0.4rem; border-radius: 999px; font-size: 0.75em; line-height: 1.3; vertical-align: 0.05em; color: var(--on-accent); background: var(--accent); }
 /* Until a row is picked: the counts, then a row per scheme with its last days' ships as bars (one scale for all). */

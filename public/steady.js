@@ -22,9 +22,9 @@ globalThis.document?.addEventListener(
   { capture: true, passive: true },
 );
 
-/** @param {Element} el @returns {Element} what scrolls it: the nearest scroller, else the page */
+/** @param {Element} el @returns {Element} what scrolls it: the nearest box with more than it shows (a mid-width window's sidebar has none), else the page */
 function scrollerOf(el) {
-  for (let at = /** @type {Element | null} */ (el); at && at !== document.body; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  for (let at = /** @type {Element | null} */ (el); at && at !== document.body; at = at.parentElement) if (at.scrollHeight > at.clientHeight && /auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
   return /** @type {Element} */ (document.scrollingElement);
 }
 

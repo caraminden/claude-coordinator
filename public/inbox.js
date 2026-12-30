@@ -389,11 +389,9 @@ export function onSeenItems(projectId) {
 /** Redraw the strip: the count while minimized; opened, one row per waiting minion, linking to its chat. */
 export function renderInbox() {
   if (view?.kind !== 'project' || heldWhilePressed(renderInbox)) return;
-  const rows = list; // none yet: the page is new, with nothing to hold
-  if (!rows) return drawInbox();
   // The strip sits over the minions list, so a row more or less in it moves that too.
   const threads = document.getElementById('threads');
-  const draw = () => steady(rows, drawInbox);
+  const draw = () => (list ? steady(list, drawInbox) : drawInbox());
   if (threads) steady(threads, draw);
   else draw();
 }

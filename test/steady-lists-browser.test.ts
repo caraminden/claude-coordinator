@@ -54,8 +54,8 @@ after(async () => {
 
 const LIST = '#threads .thread-row[data-id="110"]';
 const STRIP = '.inbox-row[href$="/t/10"]';
-const open = async (hash: string, rows: string) => {
-  const page = await browser.page(`${app.base}${hash}`, { width: 1280, height: 800 });
+const open = async (hash: string, rows: string, width = 1280) => {
+  const page = await browser.page(`${app.base}${hash}`, { width, height: 800 });
   await waitFor(page, 'the rows', `document.querySelectorAll('${rows}').length >= 30`);
   await settle(page);
   return page;
@@ -116,8 +116,8 @@ test('the keyboard stays on the second Plot’s own toggle, and is let go rather
 
 test('Needs you growing by a row leaves the scrolled minions list where it is', { skip }, async () => {
   const page = await open('#/p/1', '#threads .thread-row');
-  await page.eval(`waiting = [101]; import('/inbox.js').then((m) => m.refreshInbox())`);
-  await waitFor(page, 'one waiting', `document.querySelectorAll('.inbox-row').length === 1`);
+  await page.eval(`waiting = []; import('/inbox.js').then((m) => m.refreshInbox())`);
+  await waitFor(page, 'none waiting', `!!document.querySelector('.inbox-empty')`);
   await page.eval(`document.querySelector('${LIST}').closest('.sidebar').scrollTop = 600`);
   const top = `document.querySelector('#threads .thread-row[data-id="130"]').getBoundingClientRect().top`;
   const was = await page.eval<number>(top);
@@ -126,19 +126,23 @@ test('Needs you growing by a row leaves the scrolled minions list where it is', 
   assert.ok(Math.abs((await page.eval<number>(top)) - was) <= 1);
 });
 
-test('scrolled down the minions list, the rows on screen stay put when one above leaves or joins', { skip }, async () => {
-  const page = await open('#/p/1', '#threads .thread-row');
-  await page.eval(`document.querySelector('${LIST}').closest('.sidebar').scrollTop = 900`);
-  const x = await page.eval<number>(`document.querySelector('${LIST}').getBoundingClientRect().left + 40`);
-  const was = await rowAt(page, x, 500);
-  assert.match(was, /Minion \d+/);
-  await page.eval(`change(102, { status: 'closed' }); change(103, { status: 'closed' })`);
-  await waitFor(page, 'the two to leave', `!document.querySelector('#threads section:not(.g-closed) .thread-row[data-id="103"]')`);
-  assert.equal(await rowAt(page, x, 500), was);
-  await page.eval(`change(102, { status: 'idle' })`);
-  await waitFor(page, 'it to come back', `!!document.querySelector('#threads .thread-row[data-id="102"]')`);
-  assert.equal(await rowAt(page, x, 500), was);
-});
+for (const [where, width, scroller] of [
+  ['the minions list', 1280, `document.querySelector('.sidebar')`],
+  ['a mid-width window, where the page scrolls', 1000, 'document.scrollingElement'],
+] as const)
+  test(`scrolled down ${where}, the rows on screen stay put when one above leaves or joins`, { skip }, async () => {
+    const page = await open('#/p/1', '#threads .thread-row', width);
+    await page.eval(`${scroller}.scrollTop = 1500`);
+    const x = await page.eval<number>(`document.querySelector('${LIST}').getBoundingClientRect().left + 40`);
+    const was = await rowAt(page, x, 500);
+    assert.match(was, /Minion \d+/);
+    await page.eval(`change(102, { status: 'closed' }); change(103, { status: 'closed' })`);
+    await waitFor(page, 'the two to leave', `!document.querySelector('#threads section:not(.g-closed) .thread-row[data-id="103"]')`);
+    assert.equal(await rowAt(page, x, 500), was);
+    await page.eval(`change(102, { status: 'idle' })`);
+    await waitFor(page, 'it to come back', `!!document.querySelector('#threads .thread-row[data-id="102"]')`);
+    assert.equal(await rowAt(page, x, 500), was);
+  });
 
 test('scrolled down Home, the rows on screen stay put when one above leaves', { skip }, async () => {
   const page = await open('#/home', '.home-panel .thread-row');

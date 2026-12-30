@@ -230,8 +230,8 @@ test('a full disk: the closed row says so, and Raise in To fix saves a new limit
   const box = `role-cap-${id}-turns-disk_gb`;
   await page.eval(`document.getElementById('${box}-value').click()`);
   assert.equal(await page.eval('document.activeElement.id'), box, 'ready to type');
-  await page.eval(`(() => { const i = document.activeElement; i.value = '150'; i.dispatchEvent(new Event('input')); [...i.parentElement.querySelectorAll('button')].find((b) => b.textContent === 'Save').click(); })()`);
-  assert.match(await page.eval<string>(`document.getElementById('${box}-value').textContent`), /150 GB/, 'at once');
+  const said = await page.eval<string>(`(() => { const i = document.activeElement; i.value = '150'; i.dispatchEvent(new Event('input')); [...i.parentElement.querySelectorAll('button')].find((b) => b.textContent === 'Save').click(); return document.getElementById('${box}-value').textContent; })()`);
+  assert.match(said, /150 GB/, 'at once');
   await until('the limit to be stored', async () => (await stored()) === 150);
   const bar = await page.eval<string>(`${mineOf()}.querySelector('.disk-fill').textContent`);
   assert.match(bar, /minion files 63 GB/);

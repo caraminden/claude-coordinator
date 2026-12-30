@@ -15,7 +15,7 @@ from any browser. It took a third minion, because the first two left the problem
 1. **The critic saw it, and nobody passed it on.** On Dec 28 the screenshot critic looked at a computer with two accounts, one expired, and
    told #3022 that "nothing above the fold hints that account 1 expired"[^critic]. It was a note on a pass.
    - #3022 took a different note. Its ship card's report called the rest "three small layout notes"[^layout].
-   - An hour later #3025 had to open the closed "This computer" section to take a picture of its own button[^fold].
+   - Half an hour later #3025 had to open the closed "This computer" section to take a picture of its own button[^fold].
    - The next morning Cara wrote: "I cant find sign in again", then "It was DEEP in menus, when there is an issue it should surface at the
      top level"[^words]. #3071 was the fix.
    - The note alone would not have saved Cara that morning. The laptop's turns had failed before #3022 was live, and an expiry was only
@@ -40,7 +40,8 @@ from any browser. It took a third minion, because the first two left the problem
 - **Trying it for real before shipping.** #3071's first check passed its tests and would have done nothing on a real computer. A real
   container with an invented login showed that `claude auth status` renews a sign-in only in a brand-new home[^real].
 - **Burn-in.** One copy in ten of #3025's browser test failed. The fault was real: a page update wiped "Starting…" after a click[^burn].
-- **Settling the shared piece first.** #3022 sent #3020 the shape it needed within two minutes, and later rebased onto it cleanly.
+- **Settling the shared piece first.** #3022 sent #3020 the shape it needed within two minutes. Stacking on it
+  early met its conflicts then (four files), and the rebase at ship time was clean.
 - **The button worked on real computers.** Cara signed in on caras-laptop and on both cara-desktop accounts, each reported as signed in[^signed].
 
 [^t]: `citadel-db "SELECT id, datetime(created_at/1000,'unixepoch','-8 hours') FROM events WHERE id IN (2040901,2079698)"`, Dec 29: 08:52:34 and 12:11:59.
@@ -54,8 +55,8 @@ from any browser. It took a third minion, because the first two left the problem
 [^mark]: #3071's brief, event 2067762: nine failed turns, Dec 28, 6:30 to 6:42 AM; `worker-expired` had no rows.
 [^dup]: The reviewer's third finding, event 2044986; the fix is `signInMissing` in 1279fa368, undone by 8b3e8c6c7.
 [^order]: Events 2040838 (08:52:15), 2040901 (08:52:34) and 2041068 (08:53:13), Dec 28.
-[^sealed]: Events 2048949, 2048970 and 2051169, Dec 28.
-[^count]: `citadel-db "SELECT count(*) FROM events WHERE kind='user_message' AND created_at>1797984000000 AND data LIKE '%no hand-off prepared%' AND data LIKE '%Citadel didn%ship it by itself%'"` gives 3 (#136, #3022, #3025), and with `data LIKE '%didn%ship by itself: you were sealed%'` alone, 1. Dec 22 16:00 to Dec 29. The cost is those turns in `turns`: $1.12 to $1.23.
+[^sealed]: Events 2048949, 2048970, 2051169 and 2051188, Dec 28.
+[^count]: `citadel-db "SELECT count(*) FROM events WHERE kind='user_message' AND created_at>1797984000000 AND data LIKE '%no hand-off prepared%' AND data LIKE '%Citadel didn%ship it by itself%'"` gives 3 (#136, #3022, #3025), and with `data LIKE '%didn%ship by itself: you were sealed%'` alone, 1. Dec 22 16:00 to Dec 29. The cost is those turns in `turns`: $1.12 to $1.26.
 [^burn]: #3025's ship lessons (3170) and its fix, 582878ada, Dec 28.
 [^real]: #3071's ship lessons (3232), Dec 29.
 [^signed]: Events 2067729 and 2077542, Dec 29: "It says Signed in", "Both signed in".

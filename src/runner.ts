@@ -1567,8 +1567,6 @@ export class Runner {
           this.statuses.delete(t.id);
           // With its record gone (a crash after the resume was owed), the owed resume's carry stands.
           const carry = turn ? { ...(turn.from ? { from: turn.from } : {}), ...(status ? { status } : {}) } : (this.queue.owed(t.id)?.carry ?? {});
-          // Steers it never passed on go back to the queue.
-          this.queue.endSteers(t.id, turn?.dir ? unsentSteersAtBoot({ steered: this.queue.steers(t.id), dir: turn.dir }) : []);
           // A line read, or output it never read, says claude had its prompt (#1364): that turn resumes with its batch.
           // One cut off before claude wrote a line may never have had it, so its batch goes back and runs again as a
           // plain turn, not a resume of a session that may lack it. Not a stopped turn's batch (the stop dropped it),
@@ -1580,6 +1578,8 @@ export class Runner {
             /* no stream: it never began */
           }
           const back = !turn?.stopped && !saving && !wrote;
+          // Steers it never passed on go back to the queue, behind that batch; with no line from claude, passed on or not (#3159).
+          this.queue.endSteers(t.id, !turn?.dir ? [] : back ? this.queue.steers(t.id).map((s) => s.msg) : unsentSteersAtBoot({ steered: this.queue.steers(t.id), dir: turn.dir }));
           const rerun = back && this.queue.giveBack(t.id, false, true).length > 0;
           // The same rows as a watched turn's end (src/turn-outcome.ts), under the restart's own cap.
           // With no record, it died in its launch: the counts it started with are the owed resume's (R4, #2844).
@@ -1693,7 +1693,7 @@ export class Runner {
         live.machine?.id ?? (turn.cloud ? CLOUD_PLACE : 0),
       ),
     );
-    if (turn.card) this.endLive(live, ticketId);
+    if (turn.card || turn.stopped || turn.paused) this.endLive(live, ticketId); // its kill timers went with the last server (#3159)
     const { where } = runningTurn(live);
     console.log(`Ticket ${ticketId}: re-attached to its running turn${where ? ` in ${where}` : ''}.`);
     return true;

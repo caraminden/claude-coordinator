@@ -153,6 +153,28 @@ for (const behind of ['', 'queued', 'steered']) {
   });
 }
 
+test('a restart that finds a turn dead before claude said a word runs it again with its message and the one steered in after it', async () => {
+  const id = minion();
+  const old = makeRunner();
+  old.send(id, 'Cara', 'says nothing');
+  await until('claude to have its prompt', () => turnsOf(id) === 1 && existsSync(join(old['turns'].get(id)!.dir, 'pid.json')));
+  const { dir } = old['turns'].get(id)!;
+  old.send(id, 'Cara', 'sent after', [], {}, true);
+  await until('claude to be passed the steer', () => existsSync(join(dir, 'steer.sent')) && readFileSync(join(dir, 'steer.sent'), 'utf8') !== '0');
+  old.detachAll();
+  const { wrapper, claude } = JSON.parse(readFileSync(join(dir, 'pid.json'), 'utf8'));
+  for (const pid of [wrapper, -claude]) process.kill(pid, 'SIGKILL');
+  await until('the wrapper to be gone', () => !existsSync(`/proc/${wrapper}/exe`));
+  const next = makeRunner();
+  next.recover();
+  await until('the turn to run again', () => turnsOf(id) === 2);
+  const again = promptsOf('says nothing').filter((l) => l.startsWith(`${id} `));
+  assert.equal(again.length, 2);
+  assert.match(again[1], /says nothing[\s\S]*sent after/);
+  next.stop(id);
+  await until('the turn to end', () => !next.isRunning(id) && !next.busy(id));
+});
+
 test('a second kill in a row stops with the error and one push, and is not resumed again', async () => {
   pushes.length = 0;
   writeFileSync(hangAgain, '');

@@ -59,10 +59,10 @@ runner.signal = (live, sig) => {
   return signal(live, sig);
 };
 
-async function started(text: string) {
+async function started(text: string, r = runner) {
   const t = store.createTicket({ project_id: project.id, title: 'T', permission_mode: 'default', created_by: 'Cara' });
   store.setTicketDir(t.id, root, null);
-  runner.send(t.id, 'Cara', text);
+  r.send(t.id, 'Cara', text);
   await until('the first claude event', async () => store.listEvents(t.id).some((e) => e.kind === 'claude'), 10000);
   sent = [];
   return t.id;
@@ -150,3 +150,37 @@ test('a turn that left an empty exit.json ends as one that was killed', async ()
   assert.ok(store.listEvents(id).some((e) => e.kind === 'note' && e.data.includes('killed')));
   runner.stop(id);
 });
+
+/** A server of its own: its clock too, so what a restart sets again is told apart from what the last one had. */
+function server() {
+  const r = new Runner(
+    store,
+    () => {},
+    () => ({}),
+    fake,
+  );
+  r.pollMs = 10;
+  const itsClock = new FakeClock();
+  r.clock = itsClock;
+  return { r, itsClock };
+}
+
+for (const how of ['stopped', 'paused'] as const) {
+  test(`a turn ${how} just before a restart is ended by the next server, though claude ignores SIGINT`, async () => {
+    const old = server().r;
+    const id = await started('plain', old);
+    // The pause's own write: pausing for real would pause every scheme of this store.
+    if (how === 'stopped') old.stop(id);
+    else store.setSetting(`turn:${id}`, { ...store.getSetting<object>(`turn:${id}`), paused: true });
+    old.detachAll();
+    const { r: next, itsClock } = server();
+    next.recover();
+    assert.equal(next.isRunning(id), true, 'claude outlived the server');
+    await until('the grace and the kill to be set again', () => itsClock.pending().length === 2);
+    itsClock.advance(stopGraceMs);
+    await until('the turn to end', () => !next.isRunning(id));
+    next.stop(id); // a paused turn's place in the line
+    assert.equal(store.getTicket(id)!.status, 'idle');
+    next.detachAll();
+  });
+}

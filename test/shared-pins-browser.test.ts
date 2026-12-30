@@ -26,7 +26,7 @@ const STUB = pageStub(`
       asked.push(pinned ? 'pins' : 'all');
       if (pinned) await hold;
       const all = structuredClone(files);
-      return reply(200, pinned ? all.filter((f) => f.pinned_at) : { files: all, total: all.length, folders: { '': all.length }, kinds: { doc: all.length }, sections: { '': { files: all, total: all.length } }, open: null });
+      return reply(200, pinned ? all.filter((f) => f.pinned_at) : { files: all, total: all.length, folders: { '': all.length }, kinds: { doc: all.length }, sections: [{ folder: '', files: all, total: all.length }], sectioned: 1, open: null, behind: false });
     }
     if (path === 'api/projects/1/shared/file') return reply(200, { ...file(url.searchParams.get('path'), false), pinned_at: undefined, pinned_by: undefined, missing: undefined, listed: true });
     if (path === 'api/projects/1/shared/pin') {

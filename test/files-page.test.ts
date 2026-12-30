@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { ArtifactScanner } from '../src/artifact-scan.ts';
+import { filesPage } from '../src/files-page.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'files-page-'));
@@ -40,10 +41,10 @@ test('Files is sent a page of rows with every count right, by folder, by search 
   assert.equal(all.total, N);
   assert.equal(all.files.length, 1);
   assert.deepEqual(
-    all.sections.handoffs.files.map((f) => f.name),
+    all.sections[0].files.map((f) => f.name),
     [14997, 14994, 14991, 14988, 14985].map((i) => `file-${i}.md`),
   );
-  assert.equal(all.sections.handoffs.total, 5000);
+  assert.equal(all.sections[0].total, 5000);
   const folder = await ask('folder=reports');
   assert.equal(folder.files.length, 200, 'no limit is the longest page, never the whole list');
   assert.equal(folder.total, 5000);
@@ -74,4 +75,16 @@ test('a page is cut from the last walk; fresh walks again, and a pin and the top
     ],
   );
   assert.equal((await ask('q=file-0.md')).files[0].pinned_by, 'Cara');
+});
+
+test('All is sent a page of folders, the known ones first and the top level last, however many there are', () => {
+  const all = ['top.md', 'zoo/z.md', 'reports/r.md', ...Array.from({ length: 900 }, (_, i) => `f${String(i).padStart(3, '0')}/n.md`)].map((path) => ({ path, size: 1, mtime: 1 }));
+  const ask = (past: string) => filesPage(new URLSearchParams(`each=5&limit=1&first=inbox,reports${past}`), all);
+  const one = ask('');
+  assert.deepEqual([one.sections.length, one.sectioned, one.sections[0].folder, one.sections[1].folder], [40, 903, 'reports', 'f000']);
+  assert.equal(ask(`&past=${one.sections[39].folder}`).sections[0].folder, 'f039');
+  assert.deepEqual(
+    ask('&past=f899').sections.map((s) => s.folder),
+    ['zoo', ''],
+  );
 });

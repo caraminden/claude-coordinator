@@ -17,7 +17,7 @@ import { startUpload } from './ui/upload.js';
 /** @typedef {{ projectId: number, sel: string, q: string, kind: string, open: string | null, openItem: FileItem | null, limit: number, pending: PendingUpload[], added: SharedFile[], staged: Staged | null,
  *   answers: Map<string, FilesAnswer>, latest: FilesAnswer | null, stale: boolean, asking: string, failed: { key: string, message: string } | null, sent: number, taken: number }} FilesState
  * `added`: uploads done that no answer has yet; `answers`: by question; `latest`: the newest, for the folders; `stale`: walk the folder again; `asking`: the question and rows on their way. */
-/** The server's answer to one question, its `files` as far as they were asked for (src/files-page.ts). @typedef {{ files: SharedFile[], total: number, folders: Record<string, number>, kinds: Record<string, number>, sections: Record<string, { files: SharedFile[], total: number }>, open: SharedFile | null }} FilesAnswer */
+/** The server's answer to one question, its `files` as far as they were asked for (src/files-page.ts). @typedef {{ files: SharedFile[], total: number, folders: Record<string, number>, kinds: Record<string, number>, sections: { folder: string, files: SharedFile[], total: number }[], sectioned: number, open: SharedFile | null, behind: boolean }} FilesAnswer */
 /** One row of the view: a shared-folder file, a minion's artifact, or an upload on its way. @typedef {{ key: string, folder: string, where: string, href?: string, src?: string, file?: ArtifactFile | SharedFile, pending?: PendingUpload, name: string, kind: string, size: number, mtime: number, path: string, missing?: boolean, pinned?: boolean }} FileItem */
 /** The element the staged panel is drawn into remembers which pick it drew. @typedef {HTMLElement & { __staged?: Staged | null }} StageEl */
 
@@ -84,13 +84,18 @@ function question(s) {
   if (terms.length) q.set('q', terms.join(' '));
   if (terms.length || s.sel === 'all' || ownList(s)) q.set('skip', [...TOOLING].filter((f) => !terms.length || f !== s.sel).join(','));
   else q.set('folder', s.sel);
-  if (!terms.length && (s.sel === 'all' || ownList(s))) q.set('each', String(SECTION));
+  if (!terms.length && (s.sel === 'all' || ownList(s))) {
+    q.set('each', String(SECTION));
+    q.set('first', ORDER.join(','));
+  }
   if (s.kind !== 'all' && !ownList(s)) q.set('kinds', KIND_NAMES.filter(kindOf(s)[2]).join(','));
   return q.toString();
 }
 
-/** How many rows the list needs from the server: All draws its sections alone. @param {FilesState} s */
-const wanted = (s) => (sectioned(s) || ownList(s) ? 1 : s.limit);
+/** How many rows the list needs from the server, or folders on All, SECTION rows each. @param {FilesState} s */
+const wanted = (s) => (ownList(s) ? 0 : sectioned(s) ? s.limit / SECTION : s.limit);
+/** Whether `got` lacks some of them. @param {FilesState} s @param {FilesAnswer} got */
+const lacks = (s, got) => (sectioned(s) ? got.sections.length < Math.min(wanted(s), got.sectioned) : got.files.length < Math.min(wanted(s), got.total));
 
 /** Ask for what the list lacks, unless it is on its way or was just refused. @param {FilesState} s */
 function ask(s) {
@@ -98,7 +103,7 @@ function ask(s) {
   const got = s.answers.get(q);
   const key = `${wanted(s)} ${q}`;
   if (s.asking === key || s.failed?.key === key) return;
-  if (s.stale || !got || got.files.length < Math.min(wanted(s), got.total)) void load(s, q, key);
+  if (s.stale || !got || lacks(s, got)) void load(s, q, key);
 }
 
 /** @param {FilesState} s @param {string} q @param {string} key */
@@ -107,31 +112,36 @@ async function load(s, q, key) {
   const fresh = s.stale;
   const added = s.added;
   const want = wanted(s);
+  const folded = sectioned(s) || ownList(s);
   const open = s.open?.startsWith('s:') ? s.open : null;
   s.asking = key;
   s.failed = null;
   const kept = fresh ? undefined : s.answers.get(q);
   const files = [...(kept?.files ?? [])];
+  const sections = [...(kept?.sections ?? [])];
   /** @type {FilesAnswer | undefined} */
   let got = kept;
   try {
-    do {
+    for (let more = true; more; ) {
       const url = new URLSearchParams(q);
-      url.set('limit', String(Math.min(PAGE, Math.max(1, want - files.length))));
-      if (files.length) url.set('after', files[files.length - 1].path);
+      url.set('limit', String(folded ? 1 : Math.min(PAGE, Math.max(1, want - files.length))));
+      if (folded && sections.length) url.set('past', sections[sections.length - 1].folder);
+      else if (files.length) url.set('after', files[files.length - 1].path);
       if (open) url.set('open', open.slice(2));
-      if (fresh && !files.length) url.set('fresh', '1');
+      if (fresh && !got) url.set('fresh', '1');
       const page = /** @type {FilesAnswer} */ (await api(`api/projects/${s.projectId}/shared?${url}`));
-      const here = new Set(files.map((f) => f.path));
-      const more = page.files.filter((f) => !here.has(f.path));
-      files.push(...more);
-      got = { ...page, files };
-      if (more.length) continue;
-      // Nothing after the last row we have: the folder changed under us, so start over; read afresh, that is all there is.
+      const had = files.length + sections.length;
+      const here = new Set([...files.map((f) => f.path), ...sections.map((x) => `${x.folder}/`)]);
+      if (!folded) files.push(...page.files.filter((f) => !here.has(f.path))); // All draws its sections alone
+      sections.push(...page.sections.filter((x) => !here.has(`${x.folder}/`)));
+      got = { ...page, files, sections };
+      more = folded ? sections.length < Math.min(want, got.sectioned) : files.length < Math.min(want, got.total);
+      if (!more || files.length + sections.length > had) continue;
+      // Nothing after the last one we have: the folder changed under us, so start over; read afresh, that is all there is.
       if (kept) s.stale = true;
-      else got.total = files.length;
-      break;
-    } while (files.length < Math.min(want, got.total));
+      else Object.assign(got, folded ? { sectioned: sections.length } : { total: files.length });
+      more = false;
+    }
   } catch (err) {
     if (mine !== s.sent) return;
     s.asking = '';
@@ -144,7 +154,7 @@ async function load(s, q, key) {
   if (mine === s.sent) s.asking = '';
   if (fresh) {
     s.answers.clear();
-    s.added = s.added.filter((f) => !added.includes(f));
+    if (!got.behind) s.added = s.added.filter((f) => !added.includes(f));
     if (mine === s.sent) s.stale = false;
   }
   s.answers.delete(q);
@@ -306,7 +316,7 @@ export function renderFiles(asks = true) {
   if (!el) return;
   const s = state();
   const f = folders(s);
-  if (s.latest && s.sel !== 'all' && s.sel !== 'pinned' && !f.n.has(s.sel)) s.sel = 'all'; // its last file went, or its upload failed
+  if (s.latest && !s.stale && s.sel !== 'all' && s.sel !== 'pinned' && !f.n.has(s.sel)) s.sel = 'all'; // its last file went, or its upload failed
   const terms = termsOf(s);
   /** @param {FileItem} it */
   const inScope = (it) => (terms.length ? (!TOOLING.has(it.folder) || s.sel === it.folder) && terms.every((/** @type {string} */ t) => `${it.path} ${it.where}`.toLowerCase().includes(t)) : s.sel === 'all' ? !TOOLING.has(it.folder) : s.sel === 'pinned' ? it.pinned : it.folder === s.sel);
@@ -321,7 +331,7 @@ export function renderFiles(asks = true) {
   const mine = ownItems(s);
   // The server's rows: its answer, or the fitting ones of what it answered before.
   const from = got ? [got] : [...s.answers.values()];
-  const sent = new Map(from.flatMap((a) => [...a.files, ...Object.values(a.sections).flatMap((x) => x.files)]).map((x) => [x.path, x]));
+  const sent = new Map(from.flatMap((a) => [...a.files, ...a.sections.flatMap((x) => x.files)]).map((x) => [x.path, x]));
   const theirs = own ? (s.sel === 'pinned' ? pins : []) : sharedItems(s, [...sent.values()]).filter(inScope);
   const mineScoped = mine.filter((it) => inScope(it) && !(it.file && !('id' in it.file) && (s.sel === 'pinned' && !terms.length ? it.pinned : sent.has(it.path))));
   const uploads = mineScoped.filter((it) => it.pending);
@@ -410,11 +420,12 @@ export function renderFiles(asks = true) {
     const byFolder = (k) => all.filter((it) => it.folder === k);
     /** @param {string} k */
     const unseen = (k) => {
-      const part = got?.sections[k];
+      const part = got?.sections.find((x) => x.folder === k);
       return part ? part.total - part.files.length : 0;
     };
     const sections = [pinned ? section('pinned', newest([...pins, ...mine.filter((it) => it.pinned && 'id' in /** @type {object} */ (it.file))])) : '', ...['inbox', ...f.shared.filter((k) => k !== 'inbox')].map((k) => section(k, byFolder(k), unseen(k))), f.minions ? section(MINIONS, byFolder(MINIONS)) : ''];
-    list.replaceChildren(failed, ...sections, loading ? h('p', { class: 'muted' }, 'Loading…') : '');
+    const left = got ? got.sectioned - got.sections.length : 0;
+    list.replaceChildren(failed, ...sections, loading ? h('p', { class: 'muted' }, 'Loading…') : left > 0 && !failed ? moreButton(left, PAGE / SECTION, ' folders', !!got && lacks(s, got)) : '');
   } else {
     // The server's rows end part way: one of ours older than the last of them waits for its place.
     const end = !own && got && got.files.length < got.total ? (got.files[got.files.length - 1]?.mtime ?? Infinity) : -Infinity;
@@ -423,32 +434,31 @@ export function renderFiles(asks = true) {
       .slice(0, s.limit)
       .map((it) => row(it, true));
     const left = (count ?? rows.length) - rows.length;
-    const short = !own && got && got.files.length < Math.min(s.limit, got.total);
+    const short = !own && got && lacks(s, got);
     list.replaceChildren(
       s.sel !== MINIONS && !terms.length ? drop() : '',
       ...(rows.length || loading || failed ? rows : [h('p', { class: 'muted' }, terms.length ? 'Nothing matches.' : 'Nothing here yet.')]),
-      failed ||
-        (loading
-          ? h('p', { class: 'muted' }, 'Loading…')
-          : left > 0
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  class: 'secondary more',
-                  disabled: !!short,
-                  onclick: () => {
-                    state().limit += PAGE;
-                    renderFiles();
-                  },
-                },
-                short ? 'Loading…' : `Show ${Math.min(PAGE, left)} more of ${left}`,
-              )
-            : ''),
+      failed || (loading ? h('p', { class: 'muted' }, 'Loading…') : left > 0 ? moreButton(left, PAGE, '', !!short) : ''),
     );
   }
   renderPreview([...all, ...mine, ...pins]);
 }
+
+/** The button under a list: the next `n` of the `left` not drawn yet. @param {number} left @param {number} n @param {string} what @param {boolean} busy */
+const moreButton = (left, n, what, busy) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'secondary more',
+      disabled: busy,
+      onclick: () => {
+        state().limit += PAGE;
+        renderFiles();
+      },
+    },
+    busy ? 'Loading…' : `Show ${Math.min(n, left)} more${what} of ${left}`,
+  );
 
 /** @param {string} key */
 function choose(key) {

@@ -36,14 +36,33 @@ after(async () => {
   await tmp.teardown();
 });
 
+test('All draws a page of folders, and the rest on the button; a tab from before gets a list', { skip }, async () => {
+  const id = (await srv.call('/api/projects', { name: 'Many' })).data.id;
+  const many = projectSharedDir(tmp.path('data'), id);
+  for (let i = 0; i < 90; i++) {
+    mkdirSync(join(many, `f${100 + i}`), { recursive: true });
+    writeFileSync(join(many, `f${100 + i}`, 'n.md'), 'x');
+  }
+  const page = await openSignedIn(browser!, srv, `#/p/${id}/shared`, { width: 1440, height: 900 });
+  const drawn = `document.querySelectorAll('#files-list .files-row').length`;
+  const more = `document.querySelector('#files-list .more')`;
+  await waitFor(page, 'the first folders', `${drawn} === 40`);
+  assert.equal(await page.eval(`${more}.textContent`), 'Show 40 more folders of 50');
+  for (const n of [80, 90]) {
+    await page.eval(`{ ${more}.click(); }`);
+    await waitFor(page, `${n} folders`, `${drawn} === ${n}`);
+  }
+  assert.equal(await page.eval(`!!${more}`), false);
+  assert.ok(Array.isArray((await srv.call(`/api/projects/${id}/shared`)).data));
+});
+
 test('Files past one page of rows: folders, more, search, pin, preview, a new file and an upload', { skip }, async () => {
   const page = await openSignedIn(browser!, srv, `#/p/${scheme}/shared`, { width: 1440, height: 900 });
   const rows = `[...document.querySelectorAll('#files-list .files-row .name')].map((e) => e.textContent)`;
   const rail = (name: string) => `[...document.querySelectorAll('#files-rail button')].find((b) => b.textContent.startsWith('${name}'))`;
   await waitFor(page, 'All with its sections', `${rows}.join() === 'r449.md,r448.md,r447.md,r446.md,r445.md,s.md'`);
   assert.equal(await page.eval(`${rail('Reports')}.textContent + ' ' + ${rail('All')}.textContent`), 'Reports450 All451');
-  await page.eval(`{ ${rail('Reports')}.click(); }`);
-  assert.equal(await page.eval(`${rows}.length`), 5, 'the rows already here show at once');
+  assert.equal(await page.eval(`(${rail('Reports')}.click(), ${rows}.length)`), 5, 'the rows already here show at once');
   await waitFor(page, 'a page of the folder', `${rows}.length === 200`);
   const more = `document.querySelector('#files-list .more')`;
   assert.equal(await page.eval(`${more}.textContent`), 'Show 200 more of 250');
@@ -68,7 +87,20 @@ test('Files past one page of rows: folders, more, search, pin, preview, a new fi
   unlinkSync(join(dir, 'reports/r0.md'));
   assert.equal(await change(), 201);
   await waitFor(page, 'what landed while you look', `${rows}.join() === 'up.md,landed.md,s.md' && ${rail('Specs')}.textContent === 'Specs3'`);
+  // A busy box: the asks after the upload are answered from the walk before it.
+  await page.eval(`(async () => {
+    const real = window.fetch;
+    const ask = (u) => /\\/shared\\?/.test(String(u)) && String(u).includes('fresh=1');
+    const old = await (await real('api/projects/${scheme}/shared?folder=specs&limit=200&fresh=1')).json();
+    window.behind = 0;
+    window.fetch = (u, o) => (ask(u) && !window.caughtUp ? (window.behind++, Promise.resolve(Response.json({ ...old, behind: true }))) : real(u, o));
+  })()`);
   await page.eval(`{ const dt = new DataTransfer(); dt.items.add(new File(['# Mine'], 'mine.md')); document.getElementById('files-view').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }`);
   await page.eval(`{ [...document.querySelectorAll('#files-stage button')].find((b) => b.textContent === 'Upload').click(); }`);
-  await waitFor(page, 'the upload in its folder, once', `${rows}.join() === 'mine.md,up.md,landed.md,s.md' && !document.querySelector('.files-row.pending') && ${rail('Specs')}.textContent === 'Specs4'`);
+  await waitFor(page, 'an answer from before the upload', `behind > 0 && !document.querySelector('.files-row.pending')`);
+  await page.eval('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  assert.equal(await page.eval(`${rows}.join()`), 'mine.md,up.md,landed.md,s.md', 'the upload stays while the walk behind goes on');
+  await page.eval('{ window.caughtUp = true; }');
+  assert.equal(await change(), 201);
+  await waitFor(page, 'the upload in its folder, once', `/^up[^,]*,mine.md,up.md,landed.md,s.md$/.test(${rows}.join()) && !document.querySelector('.files-row.pending') && ${rail('Specs')}.textContent === 'Specs5'`);
 });

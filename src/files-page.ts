@@ -5,6 +5,8 @@ import { listPage } from './list-page.ts';
 
 /** Files each folder shows on All: the most `each` can ask for. */
 const MAX_EACH = 20;
+/** The most folders All is sent at once: a folder a minion or two adds up to hundreds. */
+const MAX_SECTIONS = 40;
 
 export type WalkedFile = FoundArtifact & { missing?: number };
 /** What a page holds, with its rows as `F`. */
@@ -17,8 +19,10 @@ export interface FilesPage<F> {
   folders: Record<string, number>;
   /** The files in the folder or search asked for, by kind, before `kinds` narrowed them. */
   kinds: Record<string, number>;
-  /** With `each`: the newest few files that match in every folder, with how many there are. */
-  sections: Record<string, { files: F[]; total: number }>;
+  /** With `each`: the newest few files that match in each of a page of folders, with how many there are. */
+  sections: { folder: string; files: F[]; total: number }[];
+  /** All the folders with a file that matches. */
+  sectioned: number;
   /** The file at `open` as it is now, or null when it is gone. */
   open: F | null;
 }
@@ -28,7 +32,8 @@ const words = (s: string | null) => (s ?? '').split(',').filter(Boolean);
 
 /**
  * The page `q` asks for of `all` (newest first): `folder` alone, or all but those in `skip`; `q`'s words, each somewhere in the
- * path; `kinds`; `each`, that many of every folder; `open`, one file besides; `limit` and `after` as in src/list-page.ts.
+ * path; `kinds`; `each`, that many of a page of folders: those in `first`, then by name, the top level last, on from `past`;
+ * `open`, one file besides; `limit` and `after` as in src/list-page.ts.
  */
 export function filesPage(q: URLSearchParams, all: WalkedFile[]): FilesPage<WalkedFile> {
   const skip = new Set(words(q.get('skip')));
@@ -39,7 +44,7 @@ export function filesPage(q: URLSearchParams, all: WalkedFile[]): FilesPage<Walk
   // Maps, so a folder named like one of Object's own keys counts as any other.
   const folders = new Map<string, number>();
   const kinds = new Map<string, number>();
-  const sections = new Map<string, { files: WalkedFile[]; total: number }>();
+  const sections = new Map<string, { folder: string; files: WalkedFile[]; total: number }>();
   const rows: WalkedFile[] = [];
   for (const f of all) {
     const at = folderOf(f.path);
@@ -54,13 +59,18 @@ export function filesPage(q: URLSearchParams, all: WalkedFile[]): FilesPage<Walk
     if (wanted.size && !wanted.has(kind)) continue;
     rows.push(f);
     if (!each) continue;
-    const s = sections.get(at) ?? { files: [], total: 0 };
+    const s = sections.get(at) ?? { folder: at, files: [], total: 0 };
     sections.set(at, s);
     if (++s.total <= each) s.files.push(f);
   }
   const asked = new URLSearchParams(q);
   if (!asked.has('limit')) asked.set('limit', '0'); // never the whole list: no limit is the longest page
   const page = listPage(asked, rows, (f) => f.path, all)!;
+  const first = words(q.get('first')).filter((k) => sections.has(k));
+  const named = [...sections.keys()].filter((k) => k && !first.includes(k)).sort();
+  const order = [...first, ...named, ...(sections.has('') ? [''] : [])];
+  const past = q.get('past');
+  const from = past === null ? 0 : order.indexOf(past) + 1;
   const open = q.get('open');
   return {
     files: page.rows,
@@ -68,7 +78,8 @@ export function filesPage(q: URLSearchParams, all: WalkedFile[]): FilesPage<Walk
     total: page.total,
     folders: Object.fromEntries(folders),
     kinds: Object.fromEntries(kinds),
-    sections: Object.fromEntries(sections),
+    sections: order.slice(from, from + MAX_SECTIONS).map((k) => sections.get(k)!),
+    sectioned: order.length,
     open: (open && all.find((f) => f.path === open)) || null,
   };
 }

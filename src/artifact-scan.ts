@@ -121,26 +121,29 @@ export class ArtifactScanner {
    * The documents, pages, pictures, clips and sound in a project's shared folder, newest first, paths relative to it, with
    * their pins. A pinned file that is gone stays listed as missing, like a pinned artifact.
    */
-  sharedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(projectId, await this.withPins(projectId, await this.walkShared(projectId, false)));
+  sharedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(await this.withPins(projectId, await this.walkShared(projectId, false)), this.pinsOf(projectId));
 
   /**
    * The page of them the Files view asks for (src/files-page.ts). Cut from the last walk, so typing in its search walks
    * nothing; `fresh` in `q`, as the view opens or hears of a change, walks again.
    */
-  sharedPage = async (projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile>> => {
-    const last = q.has('fresh') ? undefined : this.sharedLast.get(projectId);
-    const page = filesPage(q, await this.withPins(projectId, last ?? (await this.walkShared(projectId, true))));
-    const rows = (files: WalkedFile[]) => this.asShared(projectId, files);
+  sharedPage = async (projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile> & { behind: boolean }> => {
+    const last = this.sharedLast.get(projectId);
+    const walked = (!q.has('fresh') && last) || (await this.walkShared(projectId, true));
+    const page = filesPage(q, await this.withPins(projectId, walked));
+    const pins = this.pinsOf(projectId);
+    const rows = (files: WalkedFile[]) => this.asShared(files, pins);
     return {
       ...page,
       files: rows(page.files),
-      sections: Object.fromEntries(Object.entries(page.sections).map(([k, s]) => [k, { ...s, files: rows(s.files) }])),
+      sections: page.sections.map((s) => ({ ...s, files: rows(s.files) })),
       open: page.open && rows([page.open])[0],
+      behind: q.has('fresh') && walked === last, // the walk is still going: this is the one before
     };
   };
 
   /** The pinned files alone, each looked up by its path: all a scheme's sidebar draws, so opening one walks no folder (#2892). */
-  pinnedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(projectId, await this.withPins(projectId, []));
+  pinnedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(await this.withPins(projectId, []), this.pinsOf(projectId));
 
   /** `walked` and the pinned files it doesn't have, newest first. */
   private async withPins(projectId: number, walked: FoundArtifact[]): Promise<WalkedFile[]> {
@@ -164,9 +167,10 @@ export class ArtifactScanner {
     return files.sort((a, b) => b.mtime - a.mtime);
   }
 
+  private pinsOf = (projectId: number) => new Map(this.store.sharedPins(projectId).map((p) => [p.path, p]));
+
   /** Files of the shared folder as the pages take them. */
-  private asShared(projectId: number, files: WalkedFile[]): SharedFile[] {
-    const pins = new Map(this.store.sharedPins(projectId).map((p) => [p.path, p]));
+  private asShared(files: WalkedFile[], pins: ReturnType<ArtifactScanner['pinsOf']>): SharedFile[] {
     return files.map((f) => ({
       ...f,
       name: basename(f.path),

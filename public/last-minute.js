@@ -125,6 +125,20 @@ function asked(method, url) {
   };
 }
 
+/**
+ * Looks at the answer after the caller has: a freeze in the caller's code is put down to what ran first (slow-moments.js).
+ * shortcut: a failed fetch() that nobody waits for no longer counts as uncaught; its own line says it failed.
+ * @param {Promise<Response>} answer @param {(end: string | number) => void} done
+ */
+async function ended(answer, done) {
+  await null;
+  try {
+    done((await answer).status);
+  } catch (err) {
+    done(err instanceof DOMException && /Abort|Timeout/.test(err.name) ? `given up (${err.name})` : 'failed, no answer');
+  }
+}
+
 function watchRequests() {
   globalThis.fetch = new Proxy(globalThis.fetch, {
     apply(fetch, self, args) {
@@ -134,17 +148,10 @@ function watchRequests() {
         const [input, init] = args;
         done = asked(String(init?.method ?? (input instanceof Request ? input.method : 'GET')), input instanceof Request ? input.url : input);
       })();
-      // The caller gets this promise, so a failure nobody catches still counts as uncaught.
-      return Reflect.apply(fetch, self, args).then(
-        (/** @type {Response} */ res) => {
-          done(res.status);
-          return res;
-        },
-        (/** @type {unknown} */ err) => {
-          done(err instanceof DOMException && /Abort|Timeout/.test(err.name) ? `given up (${err.name})` : 'failed, no answer');
-          throw err;
-        },
-      );
+      /** @type {Promise<Response>} */
+      const answer = Reflect.apply(fetch, self, args);
+      ended(answer, done);
+      return answer;
     },
   });
   // Uploads with a progress bar.
@@ -199,20 +206,14 @@ function moved() {
   here = now;
 }
 
-/**
- * The browser's own words for an error, without a value they quote. An error the page made itself can hold anything (a
- * box's text, a server's answer), so that one gives its kind only: its place says which it was.
- * @param {unknown} err @param {unknown} message
- */
+// The browser's own errors, whole: these name code, never a value. Any other error's words can hold anything (a box's
+// text, a server's answer), so it gives its kind only, and its place says which it was.
+const NATIVE =
+  /^(Uncaught )?(\w+: )?(Cannot (read|set) properties of (null|undefined) \((reading|setting) '[\w$]+'\)|[\w$.]+ is not (a function|defined|iterable|a constructor)|Cannot access '[\w$]+' before initialization|Assignment to constant variable\.|Maximum call stack size exceeded|Failed to fetch|Load failed|ResizeObserver loop .*|Script error\.)$/;
+/** @param {unknown} err @param {unknown} message */
 function errorText(err, message) {
-  const own = err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
-  if (err != null && !own) return `${err instanceof DOMException || err instanceof Error ? String(err.name).replace(/\W.*/s, '') : typeof err} (its words are left out)`;
-  let text = String(message ?? '')
-    .replace(/(on string|search for) .*/s, '$1 …')
-    .replace(/https?:\/\/[^\s)'"]+/g, (u) => cleanUrl(u));
-  const words = typedNow();
-  if (words.length > 2) text = text.replaceAll(words, '…');
-  return text.replace(/\s+/g, ' ').slice(0, 200);
+  if (NATIVE.test(String(message))) return String(message);
+  return `${err instanceof DOMException || err instanceof Error ? String(err.name).replace(/\W.*/s, '') : 'something'} (its words are left out)`;
 }
 /** @param {string} kind @param {unknown} err @param {unknown} message @param {string} [place] */
 function failed(kind, err, message, place) {

@@ -56,7 +56,15 @@ button.reply-chip.sent { background: var(--accent); color: var(--on-accent); opa
 @media (max-width: 800px) { .attachments .file-chip button.minute-open { min-height: var(--citadel-control-h); } }
 .attachments .file-chip button.minute-open:hover .name { text-decoration: underline; }
 .minute-dialog { --cui-dialog-width: 760px; }
-.minute-dialog pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.82em; }
+.minute-dialog pre { margin: 0; max-height: 60dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.82em; }
+.minute-dialog pre span { display: block; }
+.minute-dialog pre .moment { padding-left: 9ch; text-indent: -9ch; }
+/* On a phone × is a 40 px target with the same round badge drawn in it, not the badge stretched. */
+@media (max-width: 800px) {
+  .attachments .file-chip button.remove, .attachments .thumb button.remove { width: var(--citadel-control-h); height: var(--citadel-control-h); border: 0; border-radius: 0; background: radial-gradient(circle, var(--ink) 0.68rem, transparent 0.72rem); }
+  .attachments .file-chip button.remove { margin: 0 -0.5rem; }
+  .attachments .thumb button.remove { top: calc((1.4rem - var(--citadel-control-h)) / 2 - 0.4rem); right: calc((1.4rem - var(--citadel-control-h)) / 2 - 0.4rem); }
+}
 
 /* Model and effort pickers beside Send */
 .composer .pickers { display: inline-flex; gap: 0.35rem; }

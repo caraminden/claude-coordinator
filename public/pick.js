@@ -71,11 +71,16 @@ export function startPick() {
           onclick: () => {
             wrong = !wrong;
             wrongButton?.setAttribute('aria-pressed', String(wrong));
-            /** @type {ChildNode} */ (hint.firstChild).textContent = wrong ? 'Tap what went wrong' : 'Tap the thing you mean';
+            wrongButton?.replaceChildren(wrong ? '✓ That was wrong' : 'That was wrong');
+            say('Tap');
           },
         },
         'That was wrong',
       );
+  /** @param {string} how */
+  const say = (how) => {
+    /** @type {ChildNode} */ (hint.firstChild).textContent = `${how} ${wrong ? 'what went wrong' : 'the thing you mean'}`;
+  };
   const hint = h('div', { class: 'pick-hint', role: 'status' }, h('span', {}, mouse ? 'Click the thing you mean' : 'Tap the thing you mean'), wrongButton, h('button', { type: 'button', class: 'secondary small', onclick: () => stop() }, 'Cancel'));
   // The dim catches every press, so nothing under it acts on the click that picks.
   const dim = h('div', { class: 'pick-dim' });
@@ -99,7 +104,7 @@ export function startPick() {
   const onMove = (e) => {
     if (e.pointerType === 'mouse') {
       show(under(e.clientX, e.clientY));
-      /** @type {ChildNode} */ (hint.firstChild).textContent = 'Click the thing you mean';
+      say('Click');
     }
     // Keep the hint off what the pointer is near: top unless the pointer's up there.
     hint.classList.toggle('low', e.clientY < 96);

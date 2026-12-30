@@ -18,7 +18,7 @@ import { toast } from './ui/status.js';
 import { pastedFiles } from './paste.js';
 import { sideColdCost } from './payer.js';
 import { looksSecret } from './secret-check.js';
-import { noteChip } from './last-minute-note.js';
+import { noteChip, savedNote } from './last-minute-note.js';
 import { startPick } from './pick.js';
 /** @import { SlashCommand } from './slash-commands.js' */
 import { chatCommandList, matchCommands, mentionQuery, menuQuery, parseCommand } from './slash-commands.js';
@@ -961,7 +961,7 @@ function createAttachments(chatId, onChange) {
   /** @param {AttachItem} item */
   const removeButton = (item) => h('button', { type: 'button', class: 'remove', title: 'Remove', 'aria-label': 'Remove', onclick: () => state.remove([item]) }, '×');
   const render = () => {
-    onChange(state.items.filter((i) => i.data || i.upload?.name || (i.note && !i.note.record)).map(({ mediaType, data, upload, note }) => (note ? { note } : upload ? { upload } : { mediaType, data })));
+    onChange(state.items.filter((i) => i.data || i.upload?.name || i.note).map(({ mediaType, data, upload, note }) => (note ? { note: savedNote(note) } : upload ? { upload } : { mediaType, data })));
     el.hidden = !state.items.length;
     el.replaceChildren(
       ...state.items.map((item) =>

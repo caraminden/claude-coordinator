@@ -121,7 +121,7 @@ test('That was wrong sends the failed request, the error and the freeze, and non
   assert.match(minute, /GET 127\.0\.0\.1:1\/api\/invite\/… → failed, no answer/);
   assert.match(minute, /GET \/c\/api\/find\/… → 40\d in/);
   assert.match(minute, /uncaught rejection: Error \(its words are left out\)/);
-  assert.match(minute, /error: Uncaught TypeError: bad …/);
+  assert.match(minute, /error: TypeError \(its words are left out\)/);
   assert.match(minute, /error: Uncaught TypeError: Cannot read properties of null \(reading 'rows'\)/);
   assert.match(minute, /error: SyntaxError \(its words are left out\)/);
   assert.match(minute, /live updates \(\/c\/api\/no-such-live\) dropped/);
@@ -144,7 +144,8 @@ test('the record comes off by itself, is never saved with the draft, and Point a
   await waitFor(page, 'the chips', `${chip} && !!document.querySelector(".attachments img")`);
   const saved = await page.eval<string>(`new Promise((ok) => { const r = indexedDB.open('cc-drafts', 1); r.onsuccess = () => { const db = r.result; const all = db.transaction(db.objectStoreNames[0]).objectStore(db.objectStoreNames[0]).getAll(); all.onsuccess = () => ok(JSON.stringify(all.result)); }; })`);
   assert.match(saved, /Pointed at/);
-  assert.doesNotMatch(saved, /last-minute/);
+  assert.match(saved, /its last minute is lost/);
+  assert.doesNotMatch(saved, /last-minute|live updates/);
   await page.eval(`document.querySelector('.minute-chip .remove').click()`);
   assert.equal(await page.eval(`${chip} || !document.querySelector('.point-chip')`), false, 'only the record goes');
   await page.eval(`document.querySelector('.point-chip .remove').click()`);
@@ -153,6 +154,29 @@ test('the record comes off by itself, is never saved with the draft, and Point a
   await page.eval(`document.querySelector('.cui-menu-item').click()`);
   await waitFor(page, 'the plain chip', '!!document.querySelector(".point-chip")');
   assert.equal(await page.eval(chip), false);
+});
+
+test('a busy minute keeps what fits, a freeze after a request is not put down to the recorder, and a reload says the record is lost', { skip }, async () => {
+  const { page } = await open('Wrong busy');
+  await page.eval(`(async () => {
+    await fetch('api/no-such-thing', { method: 'POST' });
+    for (let i = 0; i < 13; i++) await Promise.all(Array.from({ length: 10 }, () => fetch('api/me')));
+    await fetch('api/me');
+    const t = performance.now(); while (performance.now() - t < 700);
+  })()`);
+  await until('the freeze measured', () => page.eval<boolean>(`citadelSlow.frozen().some((f) => f.end - f.start > 300)`));
+  assert.doesNotMatch(await page.eval<string>(`JSON.stringify(citadelSlow.frozen())`), /last-minute/);
+  await press(page, '#log .msg.user', 'right');
+  await waitFor(page, 'the menu', '!!document.querySelector(".cui-menu")');
+  await page.eval(pickWrong);
+  await waitFor(page, 'the chips', `${chip} && !!document.querySelector(".attachments img")`);
+  const text = await record(page);
+  assert.match(text, /\d+ more left out: the oldest quick reads that worked\n/);
+  assert.equal(text.match(/^ *-\d/gm)?.length, 120, 'only as many as it takes are left out');
+  assert.match(text, /POST \/c\/api\/no-such-thing → 40\d/);
+  await page.eval('window.old = true; location.reload()').catch(() => {});
+  await waitFor(page, 'the draft back', '!window.old && document.querySelectorAll(".point-chip").length === 2');
+  assert.match(await page.eval<string>(`document.querySelector('.attachments').textContent`), /Last minute · lost when the page reloaded/);
 });
 
 test("on a phone, pick mode has it for what a long press doesn't reach", { skip }, async () => {
@@ -164,7 +188,7 @@ test("on a phone, pick mode has it for what a long press doesn't reach", { skip 
   await tap('[data-part=point-at]');
   await waitFor(page, 'pick mode', '!!document.querySelector(".pick-hint [aria-pressed]")');
   await tap('.pick-hint [aria-pressed]');
-  assert.equal(await page.eval(`document.querySelector('.pick-hint').textContent`), 'Tap what went wrongThat was wrongCancel');
+  assert.equal(await page.eval(`document.querySelector('.pick-hint').textContent`), 'Tap what went wrong✓ That was wrongCancel');
   await tap('[data-part=attach]');
   await waitFor(page, 'the chips', `${chip} && !!document.querySelector(".point-chip")`);
 });

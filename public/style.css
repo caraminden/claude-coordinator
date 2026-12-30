@@ -368,7 +368,7 @@ h2 { font-size: 1.15rem; margin: 0; }
   max-width: calc(100vw - 1.5rem); padding: 0.4rem 0.45rem 0.4rem 0.8rem; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.18); font-size: 0.92em; }
 .pick-hint { width: max-content; }
 .pick-hint button { flex: none; white-space: nowrap; }
-.pick-hint [aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.pick-hint [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .pick-hint.low { top: auto; bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)); }
 .route-error { max-width: 40rem; margin: 2rem auto; }
 .route-error > p { margin: 0.25rem 0; }

@@ -5,8 +5,9 @@ import type { Duplex } from 'node:stream';
 import type { AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
-import { bootServer, freePort, tempRoot, testPins, until } from './helpers.ts';
+import { bootServer, fakeClaude, freePort, tempRoot, testPins, until } from './helpers.ts';
 import type { McpReply, McpResult } from './mcp-agent.ts';
 import { json } from './typed.ts';
 
@@ -180,6 +181,74 @@ test('on SIGTERM the server exits at once despite an app event stream it proxies
   const out = readFileSync(log, 'utf8');
   assert.match(out, /SIGTERM: finishing requests/);
   assert.doesNotMatch(out, /still open after/, 'it sat out its grace period');
+});
+
+// An app's turn dies with the server, and the app must hear that: closing its stream bare read as the app hanging up, so
+// the turn was recorded `canceled` and the app was told nothing (#3164).
+test('on SIGTERM an app hears its running turn was cut off, a second cut in a row offers no retry, and the exit is no slower', async () => {
+  const dir = mkdtempSync(join(root, 'turn-'));
+  const log = join(dir, 'server.log');
+  // Both say something, then work for ever: the second more than an app that has stopped reading takes in.
+  const says = (n: number, text: string) => Array.from({ length: n }, (_, i) => JSON.stringify({ type: 'assistant', message: { id: `m${i}`, content: [{ type: 'text', text }] } }));
+  const release = join(dir, 'never');
+  const chat = fakeClaude(dir, { says: says(1, 'Half of the ans'), release });
+  const flood = fakeClaude(dir, { says: says(60, 'x'.repeat(5e5)), release, name: 'flood' });
+  const boot = async (CLAUDE_BIN = chat) => {
+    const srv = await bootServer({ root: dir, log, env: { TURN_UNITS: '0', CLAUDE_BIN } });
+    tmp.track(srv.proc);
+    return srv;
+  };
+  let srv = await boot();
+  const made = await srv.call('/api/contraptions', { name: 'stub', title: 'Stub', port: await tmp.down() });
+  assert.equal(made.status, 201, JSON.stringify(made.data));
+  const key = readFileSync(join(made.data.keys_dir, 'contraption.key'), 'utf8');
+  const person = (await srv.call('/api/me')).data.id;
+  assert.equal((await srv.call(`/api/contraptions/stub/people/${person}`, { enabled: true }, 'PUT')).status, 200);
+  const start = (session: string) =>
+    new Promise<IncomingMessage>((open, reject) => {
+      const req = request(`${srv.base}/api/contraptions/turns`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } }, open);
+      req.on('error', reject);
+      req.end(JSON.stringify({ person, session, prompt: 'hello' }));
+    });
+  const stop = async () => {
+    const closed = new Promise<string>((r) => srv.proc.once('close', (code, signal) => r(signal ? `killed by ${signal}` : `exit ${code}`)));
+    srv.proc.kill('SIGTERM');
+    assert.equal(await closed, 'exit 0', readFileSync(log, 'utf8').split('\n').slice(-20).join('\n'));
+    assert.doesNotMatch(readFileSync(log, 'utf8'), /still open after/, 'it sat out its grace period');
+  };
+  for (const retry of [true, false]) {
+    if (!retry) srv = await boot();
+    const stream = await start('chat');
+    let seen = '';
+    const ended = new Promise<string>((r) =>
+      stream
+        .on('data', (d) => (seen += d))
+        .on('end', () => r('end'))
+        .on('error', () => r('cut short')),
+    );
+    await until('the reply to be under way', () => seen.includes('Half of the ans'));
+    await stop();
+    assert.equal(await ended, 'end', 'its stream ends cleanly');
+    const [event, data] = seen.trim().split('\n\n').at(-1)!.split('\n');
+    assert.equal(event, 'event: error');
+    const said = JSON.parse(data.replace('data: ', ''));
+    assert.deepEqual([said.code, said.retry], ['interrupted', retry]);
+    assert.match(said.message, /Citadel restarted/);
+  }
+  // An app that has stopped reading doesn't hold the restart up.
+  srv = await boot(flood);
+  const stuck = await start('stuck');
+  stuck.on('error', () => {});
+  await until('the turn to be running', () => stuck.readableLength > 0);
+  await stop();
+  stuck.destroy();
+  const db = new DatabaseSync(join(dir, 'data', 'coordinator.db'), { readOnly: true, timeout: 30_000 });
+  const rows = db.prepare('SELECT outcome, ended_at IS NOT NULL AS ended FROM contraption_turns ORDER BY id').all();
+  db.close();
+  assert.deepEqual(
+    rows.map((r) => ({ ...r })),
+    [1, 2, 3].map(() => ({ outcome: 'interrupted', ended: 1 })),
+  );
 });
 
 // A reader thread (#1563) opens the database and builds the sign-in keys while it starts, and under load it was still

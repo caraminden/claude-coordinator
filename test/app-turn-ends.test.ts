@@ -187,3 +187,59 @@ test('a steer sent before or while the turn moves to another account reaches the
     ['start', 'taken', 'text', 'taken', 'text', 'end'],
   );
 });
+
+// Citadel's own restart (#3164): the server cuts every stream right after restarting() returns, so what an app hears and
+// what is kept must be there by then, whatever its turn was doing.
+test('a restart ends every turn at once, each with what became of it', async () => {
+  const outcome = (t: ReturnType<typeof go>) => store.getContraptionTurn(t.events[0].data.turn)?.outcome;
+  const cut = go('r-cut', `text('m', 'Half'); await forever()`);
+  const fresh = go('r-fresh', `text('m', 'Half'); await forever()`, { fresh: true });
+  const whole = go('r-whole', `text('m', 'All done.'); done(); await forever()`);
+  const stopped = go('r-stopped', `process.on('SIGTERM', () => {}); text('m', 'Half'); await forever()`);
+  await Promise.all([cut, fresh, whole, stopped].map((t) => t.seen('text')));
+  await until('the whole reply to be in', () => {
+    const s = turns.steer(app.id, whole.events[0].data.turn, cara.id, 'x');
+    return s && s !== 'other_person' && !s.steered;
+  });
+  turns.cancel(app.id, stopped.events[0].data.turn);
+  const setUp = go('r-set-up', `await forever()`); // its agent hasn't started: nothing of it is in the session
+  assert.deepEqual(setUp.events, []);
+  let open = () => {};
+  const hold = { count: 1, open: new Promise<void>((r) => (open = r)), release: () => {} };
+  turns['holds'].set(app.id, hold); // its service is restarting
+  const held = go('r-held', `await forever()`);
+  turns.stopping = true;
+  turns.restarting();
+  const last = (t: ReturnType<typeof go>) => [t.last(), (t.events.at(-1)!.data as { retry?: boolean }).retry];
+  try {
+    assert.deepEqual(last(cut), ['error interrupted', true]);
+    assert.deepEqual(last(fresh), ['error interrupted', false]);
+    assert.deepEqual(last(whole), ['end', undefined]);
+    assert.deepEqual(last(stopped), ['error canceled', undefined]);
+    assert.deepEqual(last(setUp), ['error interrupted', false]);
+    assert.deepEqual(last(held), ['error interrupted', false]);
+    assert.deepEqual([cut, fresh, whole, stopped].map(outcome), ['interrupted', 'interrupted', 'end', 'canceled']);
+    turns['holds'].delete(app.id);
+    const late = go('r-late', `await forever()`);
+    assert.deepEqual(last(late), ['error interrupted', false], 'one asked for from here on is told too');
+    open();
+    const all = [cut, fresh, whole, stopped, setUp, held, late];
+    const said = all.map((t) => t.events.length);
+    await Promise.all(all.map((t) => t.over));
+    assert.deepEqual(
+      all.map((t) => t.events.length),
+      said,
+      'nothing follows the last event',
+    );
+    assert.deepEqual([cut, fresh, whole, stopped].map(outcome), ['interrupted', 'interrupted', 'end', 'canceled'], 'the agent going changes nothing');
+  } finally {
+    turns.down = turns.stopping = false;
+  }
+  // The mark is kept: cut again before a turn ends, the session offers no retry.
+  const again = go('r-cut', `text('m', 'Half'); await forever()`);
+  await again.seen('text');
+  turns.restarting();
+  turns.down = false;
+  assert.deepEqual(last(again), ['error interrupted', false]);
+  await again.over;
+});

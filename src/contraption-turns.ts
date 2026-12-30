@@ -282,7 +282,9 @@ interface Live {
   child: ChildProcess | null;
   pidFile: string;
   /** Why Citadel stopped it, if it did. */
-  stopped: 'timeout' | 'canceled' | null;
+  stopped: 'timeout' | 'canceled' | 'interrupted' | null;
+  /** Its `end` event, once its whole answer is out and only its process is slow to go; null before that. */
+  answer: () => { usage: Usage } | null;
   /** Its machine proxies' key to the session routes (routes/machines.ts), and the machines it got at its start. */
   token: string;
   machines: number[];
@@ -299,6 +301,8 @@ interface Live {
   /** The person's API key, by name, while they have one added (#2489): hidden in everything the turn sends out or keeps. */
   hide: Map<string, string> | null;
 }
+
+const stoppedLine = (why: NonNullable<Live['stopped']>, req: TurnRequest) => (why === 'timeout' ? `The turn ran past ${req.timeoutSec} seconds and was stopped` : 'The turn was stopped');
 
 /** How long a turn's audit row is kept (#844), and how much of each text it holds. */
 export const AUDIT_DAYS = 14;
@@ -359,6 +363,10 @@ export class ContraptionTurns {
   noTurns = false;
   /** The server got SIGTERM (a restart): a turn cut off now says Citadel restarted. Set by server.ts. */
   stopping = false;
+  /** restarting() ran: no turn starts from here on, and an `end` or `error` is the last thing its stream has time for. */
+  down = false;
+  /** Each run()'s way to end at once, for restarting(). */
+  private cuts = new Set<() => void>();
   /** The person's own machines online now (#306), and the address their proxies reach Citadel at: set by server.ts. */
   machines: (person: number) => PersonMachine[] = () => [];
   apiUrl = () => '';
@@ -560,8 +568,13 @@ export class ContraptionTurns {
   async run(c: ContraptionRow, req: TurnRequest, emit: Emit, hungUp?: AbortSignal): Promise<void> {
     const fail = (code: TurnErrorCode, message: string) => emit('error', { code, message });
     if (this.noTurns) return fail('failed', 'This is a preview of Citadel: it never runs turns');
+    const unstarted = () => emit('error', this.cutOff(c, req, false));
+    if (this.down) return unstarted();
     // Its service is about to restart (#319): start once that's done, unless the app hung up meanwhile.
+    this.cuts.add(unstarted);
     for (let h; (h = this.holds.get(c.id)); ) await h.open;
+    this.cuts.delete(unstarted);
+    if (this.down) return; // restarting() told the app
     if (hungUp?.aborted) return fail('canceled', 'The app hung up before the turn started');
     if (!this.contraptions.enabled(c.name, req.person)) return fail('not_enabled', `${c.title} isn't enabled for this person`);
     const key = this.key(c.id, req.person, req.session);
@@ -598,6 +611,7 @@ export class ContraptionTurns {
       child: null,
       pidFile: join(dir.onHost, 'pid'),
       stopped: null,
+      answer: () => null,
       startedAt: Date.now(),
       token: `cmt_${randomBytes(32).toString('base64url')}`,
       machines: [],
@@ -618,7 +632,9 @@ export class ContraptionTurns {
     let retrying = false;
     let toolSince = false;
     let lastMessage: string | null = null;
+    let over = false; // restarting() sent the last event
     const out: Emit = (event, data) => {
+      if (over) return;
       if (event === 'start' && retrying) return;
       if (hide) data = hideSecretsIn(data, hide); // before the audit keeps any of it
       if (event !== 'start') sent = true;
@@ -635,6 +651,33 @@ export class ContraptionTurns {
       }
       emit(event, data);
     };
+    const record = () => {
+      this.store.endContraptionTurn(id, outcome, usage);
+      const cut = cutKey(c.id, req.person, req.session);
+      if (outcome === 'interrupted') this.store.setSetting(cut, true);
+      else if (this.store.getSetting<boolean>(cut)) this.store.deleteSetting(cut);
+      const a = live.audit;
+      try {
+        if (a) this.store.putTurnAudit(id, { model: a.model, blind: req.blind, images: req.imageBlocks?.length ?? 0, system: clip(a.system), prompt: clip(a.prompt), output: clip(a.output) });
+      } catch (err) {
+        // The app or the person was removed while it ran: its folder still has to go.
+        console.warn(`contraption ${c.name}: couldn't keep turn ${id}'s audit: ${thrown(err).code ?? 'error'}`);
+      }
+    };
+    // Ends it for the app at once, as its process may outlast the server: the outcome it would have come to, in turn()'s order.
+    const cut = () => {
+      const answer = live.stopped === 'canceled' ? null : live.answer();
+      if (answer) {
+        usage = answer.usage;
+        out('end', answer);
+      } else if (live.stopped) out('error', { code: live.stopped, message: stoppedLine(live.stopped, req) });
+      else out('error', this.cutOff(c, req, !!live.child));
+      outcome = answer ? 'end' : (live.stopped ?? 'interrupted');
+      over = true;
+      this.stop(live, 'interrupted');
+      record();
+    };
+    this.cuts.add(cut);
     // An API turn holds room under the key's cap (#2489), taken with no wait since the pick, so two turns at once can't both
     // slip under it; ended in the finally.
     let unhold = place.account === API_ACCOUNT ? (this.claude.apiTurn?.(req.person) ?? null) : null;
@@ -656,24 +699,15 @@ export class ContraptionTurns {
         if (next) r = await this.turn(c, req, next, next, wantAlt, live, dir, blind, out, () => false);
         else out('error', { code: 'limit', message: 'This person has no Claude account to carry on with' });
       }
-      ({ outcome, usage } = r);
+      if (!over) ({ outcome, usage } = r);
     } catch (err) {
-      fail('failed', String(thrown(err).message ?? err).slice(0, 300));
+      if (!over) fail('failed', String(thrown(err).message ?? err).slice(0, 300));
     } finally {
       unhold?.();
+      this.cuts.delete(cut);
       this.live.delete(id);
       this.names.delete(key);
-      this.store.endContraptionTurn(id, outcome, usage);
-      const cut = cutKey(c.id, req.person, req.session);
-      if (outcome === 'interrupted') this.store.setSetting(cut, true);
-      else if (this.store.getSetting<boolean>(cut)) this.store.deleteSetting(cut);
-      const a = live.audit;
-      try {
-        if (a) this.store.putTurnAudit(id, { model: a.model, blind: req.blind, images: req.imageBlocks?.length ?? 0, system: clip(a.system), prompt: clip(a.prompt), output: clip(a.output) });
-      } catch (err) {
-        // The app or the person was removed while it ran: its folder still has to go.
-        console.warn(`contraption ${c.name}: couldn't keep turn ${id}'s audit: ${thrown(err).code ?? 'error'}`);
-      }
+      if (!over) record();
       // The files go last, off the thread: the turn's records above are written before anything waits.
       await rm(dir.onHost, { recursive: true, force: true }).catch((err) => console.warn(`contraption ${c.name}: couldn't remove turn ${id}'s folder: ${thrown(err).code ?? 'error'}`));
       if (blind) await this.dropBlind(req.person, blind, at).catch((err) => console.warn(`contraption ${c.name}: couldn't remove turn ${id}'s blind folder: ${thrown(err).code ?? 'error'}`));
@@ -857,7 +891,7 @@ export class ContraptionTurns {
     }
     // Stopped while this attempt was being set up: a retry's app has had `start`, so the stream still owes its last event.
     if (live.stopped) {
-      emit('error', { code: live.stopped, message: live.stopped === 'timeout' ? `The turn ran past ${req.timeoutSec} seconds and was stopped` : 'The turn was stopped' });
+      emit('error', { code: live.stopped, message: stoppedLine(live.stopped, req) });
       return { outcome: live.stopped, usage: null };
     }
 
@@ -889,6 +923,10 @@ export class ContraptionTurns {
     let waited = false;
     const safeguards = new SafeguardReader();
     let refused: SafeguardHit | null = null;
+    // Its whole answer was out before a limit or a restart, and only the process was slow to go: that is an end.
+    const answered = () => !!result && !result.is_error && !owed && !live.steers.size;
+    const end = () => ({ stop: result?.stop_reason ?? result?.subtype ?? 'end_turn', usage: total, provider, model });
+    live.answer = () => (answered() ? end() : null);
     const handle = (ev: ClaudeEvent) => {
       for (const hit of alt ? [] : safeguards.read(ev)) {
         this.store.addSafeguard({ project_id: c.home_scheme, contraption_id: c.id }, hit, Date.now());
@@ -1036,10 +1074,8 @@ export class ContraptionTurns {
       emit('error', { code, message });
       return { outcome: code, usage };
     };
-    // Its whole answer was out before the limit, and only the process was slow to go: that is an end.
-    const answered = !!result && !result.is_error && !owed && !live.steers.size;
-    if (live.stopped === 'timeout' && !answered) return error('timeout', `The turn ran past ${req.timeoutSec} seconds and was stopped${waited ? `: ${CODEX_WAITING}` : ''}`);
-    if (live.stopped === 'canceled') return error('canceled', 'The turn was stopped');
+    if (live.stopped === 'timeout' && !answered()) return error('timeout', `${stoppedLine('timeout', req)}${waited ? `: ${CODEX_WAITING}` : ''}`);
+    if (live.stopped === 'canceled') return error('canceled', stoppedLine('canceled', req));
     if (result && !result.is_error) {
       // shortcut: steers that reached the turn aren't kept, so a replay sends only the first prompt; keep them if replays of steered turns matter.
       // Checked again at the end: the person may have opted out, or deleted the session, while the turn ran.
@@ -1071,7 +1107,7 @@ export class ContraptionTurns {
         }
       }
       // Last, so the session is free by the time the app hears it and sends its next turn.
-      emit('end', { stop: result.stop_reason ?? result.subtype ?? 'end_turn', usage: total, provider, model });
+      emit('end', end());
       return { outcome: 'end', usage };
     }
     const own = [typeof result?.result === 'string' ? result.result : '', ...(Array.isArray(result?.errors) ? result.errors.map(String) : [])].join('\n').trim();
@@ -1113,15 +1149,7 @@ export class ContraptionTurns {
     // transcript, so the app can send a turn in it to carry on. `retry` says that holds: false on a second cut in a
     // row (cutKey), so an app retrying by itself can't loop, and on a fresh or blind turn, which kept no session.
     if (code === 143 || signal === 'SIGTERM') {
-      const twice = !!this.store.getSetting<boolean>(cutKey(c.id, req.person, req.session));
-      const retry = !req.fresh && !twice;
-      emit('error', {
-        code: 'interrupted',
-        retry,
-        message: `${this.stopping ? 'Citadel restarted and cut this turn off' : 'The turn was cut off from outside Citadel'} before it finished. ${
-          retry ? 'Its work so far is kept in the session: send it again to carry on.' : twice ? 'It was cut off twice in a row, so try again in a minute.' : 'Send it again to start over.'
-        }`,
-      });
+      emit('error', this.cutOff(c, req, true));
       return { outcome: 'interrupted', usage };
     }
     return error('failed', `${alt ? ALT_NAME[alt] : 'Claude'} ended without a reply (exit ${code ?? 'unknown'})${why ? `: ${why.split('\n').filter(Boolean).at(-1)!.slice(0, 300)}` : ''}`);
@@ -1144,8 +1172,36 @@ export class ContraptionTurns {
     if (place.account === API_ACCOUNT) this.claude.keepApiSpend?.(person, total - base, 'app', c.home_scheme);
   }
 
+  /** The `interrupted` error's data. `started`: its agent ran, so its session may hold work to carry on from. */
+  private cutOff(c: ContraptionRow, req: TurnRequest, started: boolean) {
+    const twice = !!this.store.getSetting<boolean>(cutKey(c.id, req.person, req.session));
+    const retry = started && !req.fresh && !twice;
+    return {
+      code: 'interrupted',
+      retry,
+      message: `${this.stopping ? 'Citadel restarted and cut this turn off' : 'The turn was cut off from outside Citadel'} before it finished. ${
+        retry ? 'Its work so far is kept in the session: send it again to carry on.' : twice ? 'It was cut off twice in a row, so try again in a minute.' : 'Send it again to start over.'
+      }`,
+    };
+  }
+
+  /**
+   * Citadel is about to cut every stream and exit (#3164): each turn sends its last event and is recorded now, before the
+   * hang-up its cut stream looks like, and its agent is stopped. One asked for from here on is told the same.
+   */
+  restarting() {
+    this.down = true;
+    for (const cut of [...this.cuts]) {
+      try {
+        cut();
+      } catch (err) {
+        console.error('Ending an app turn for the restart failed:', err);
+      }
+    }
+  }
+
   /** Stop a running turn: its process group on the host, claude itself in a container. */
-  private stop(live: Live, why: 'timeout' | 'canceled') {
+  private stop(live: Live, why: 'timeout' | 'canceled' | 'interrupted') {
     if (live.stopped) return;
     live.stopped = why;
     const child = live.child;

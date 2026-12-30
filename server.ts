@@ -4017,6 +4017,7 @@ function closeDown(why: string) {
   machines.restarting(); // before their streams are cut below: agents dial the next server at once (#2416)
   agentListener?.close();
   for (const s of upgraded) s.destroy();
+  contraptionTurns.restarting(); // before their streams are cut too, or each reads as its app hanging up (#3164)
   // Every other event stream too (an app's through /apps/, a machine session, a contraption route): none ends by itself, so
   // each held the whole grace (#1578). The exit cuts them anyway; their callers reconnect to the next server.
   for (const [res] of inFlight) if (isEventStream(res)) res.destroy();

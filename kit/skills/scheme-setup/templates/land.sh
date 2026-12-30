@@ -1060,6 +1060,7 @@ numbered_clashes() {
   # No single quote anywhere in the Perl, comments included: it would end the bash string.
   perl -e "$RAISED_PL"'
     use strict; use warnings;
+    $SIG{__DIE__} = sub { $! = 255 }; # what a die exits with: never the 1, 2 or 3 below, as a failed git may
     my ($facts, $main, $fork, $pre, $trunk, $called) = @ARGV;
     my $list = $main eq "--versions"; $main = "HEAD" if $list;
     sub git { # its output, or undef when it fails; its errors are not shown

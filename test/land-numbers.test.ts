@@ -178,7 +178,8 @@ test("a schema merge whose diff for the branch's own lines fails is no clean mer
   const res = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'tools', 'ship-numbers.ts'), 'merge', 'ours', ...paths], { cwd: r.wt, env: { ...env, ...bad }, encoding: 'utf8' });
   assert.equal(res.status, 1, res.stderr);
   assert.match(res.stderr, /^git diff for the lines this branch adds failed: .*diff\.algorithm/m);
-  assert.equal(readFileSync(paths[1], 'utf8'), texts[1], "main's side as it was");
+  const left = readFileSync(paths[1], 'utf8');
+  for (const said of ['<<<<<<< ours', "[96, 'theirs (#2)']", "[96, 'mine (#1)']"]) assert.ok(left.includes(said), `${said}: git's own conflict, both sides in it:\n${left}`);
 });
 
 test("every ADR whose title carries a number carries its file name's", () => {

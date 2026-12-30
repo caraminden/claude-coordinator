@@ -366,13 +366,19 @@ test('numbered things: a search for the old name that fails stops the ship with 
   r.commit(r.wt, 'load.ts', "run('0002-mine.sql');\n");
   r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
   const main = git(r.main, 'rev-parse', 'main');
-  const res = r.run();
-  assert.equal(res.status, 1, res.stderr);
-  assert.match(res.stderr, /git grep .*0002-mine failed/);
-  assert.match(res.stderr, /renumbering this branch's files failed \(above\), and what it changed was put back/);
-  assert.equal(git(r.main, 'rev-parse', 'main'), main, 'main untouched');
-  assert.equal(git(r.wt, 'status', '--porcelain'), '');
-  assert.ok(existsSync(join(r.wt, 'db/migrations/0002-mine.sql')), 'not renamed');
+  const bin = join(r.dir, 'badgit'); // a git whose grep exits 2, which renumber reads as a line that doesn't parse
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" != grep ] || exit 2\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
+  const faults: Record<string, string>[] = [{}, { PATH: `${bin}:${process.env.PATH}` }];
+  for (const extra of faults) {
+    const res = r.run(extra);
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stderr, /git grep .*0002-mine failed/);
+    assert.match(res.stderr, /renumbering this branch's files failed \(above\), and what it changed was put back/);
+    assert.equal(git(r.main, 'rev-parse', 'main'), main, 'main untouched');
+    assert.equal(git(r.wt, 'status', '--porcelain'), '');
+    assert.ok(existsSync(join(r.wt, 'db/migrations/0002-mine.sql')), 'not renamed');
+  }
   git(r.wt, 'config', '--unset', 'grep.threads');
   const again = r.run();
   assert.equal(again.status, 0, again.stderr);

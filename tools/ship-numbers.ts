@@ -29,11 +29,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 << 20 });
-/** What git grep or git diff printed: exit 1 is an answer (no match, a difference), anything above stops here. */
-function answer(what: string, r: SpawnSyncReturns<string>): string {
+/** What git grep or git diff printed: exit 1 is an answer (no match, a difference); null, saying why, when it failed. */
+function answer(what: string, r: SpawnSyncReturns<string>): string | null {
   if (r.status === 0 || r.status === 1) return r.stdout;
-  console.error(`${what} failed: ${r.error?.message || r.stderr.trim() || r.signal}`);
-  process.exit(1);
+  console.error(`${what} failed: ${r.error?.message || r.stderr.trim() || r.signal || `exit ${r.status}`}`);
+  return null;
 }
 
 const OPEN = 'export const SCHEMA_HISTORY = [';
@@ -73,11 +73,15 @@ function mergeFile(mainSide: string, out: string, base: string, ours: string, th
   writeFileSync(out, r.stdout);
   return r.status === 0 ? 0 : 1;
 }
-/** The indexes of the lines `to` adds over `from`, by git's diff: by place, so a line main added too still counts. */
-function addedLines(from: string, to: string): Set<number> {
+/** The indexes of the lines `to` adds over `from`, by git's diff: by place, so a line main added too still counts; null when the diff failed. */
+function addedLines(from: string, to: string): Set<number> | null {
   const out = new Set<number>();
-  const diff = onTexts([from, to], ([a, b]) => ['diff', '--no-index', '--no-color', '-U0', a, b]);
-  for (const m of answer('git diff for the lines this branch adds', diff).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
+  const diff = answer(
+    'git diff for the lines this branch adds',
+    onTexts([from, to], ([a, b]) => ['diff', '--no-index', '--no-color', '-U0', a, b]),
+  );
+  if (diff === null) return null;
+  for (const m of diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
     for (let i = 0; i < Number(m[2] ?? 1); i++) out.add(Number(m[1]) - 1 + i);
   }
   return out;
@@ -104,6 +108,7 @@ function merge(mainSide: string, basePath: string, oursPath: string, theirsPath:
   const withHistory = (h: History) => [...h.lines.slice(0, h.start + 1), ...merged, ...h.lines.slice(h.end)];
   // Lines the moving side added over the base that check schema_version get the new numbers.
   const mine = addedLines(O, moveText);
+  if (!mine) return plain();
   const moved = withHistory({ ...move, lines: move.lines.map((l, i) => (!mine.has(i) || !l.includes('schema_version') ? l : l.replace(/\b\d+\b/g, (d) => String(to.get(Number(d)) ?? d)))) });
   const [ours, theirs] = mainSide === 'theirs' ? [moved, withHistory(keep)] : [withHistory(keep), moved];
   return mergeFile(mainSide, oursPath, O, ours.join('\n'), theirs.join('\n'));
@@ -159,11 +164,11 @@ function adr(onto: string, name = onto.replace(/^refs\/heads\//, '')): void {
     renames.push([n, m, f, m + f.slice(4)]);
   }
   // Every search before the first write, so one that fails leaves nothing half renamed.
-  const hits = renames.map(([, , from]) =>
-    answer(`git grep for ${from}`, spawnSync('git', ['grep', '-lzF', from], { encoding: 'utf8' }))
-      .split('\0')
-      .filter(Boolean),
-  );
+  const hits = renames.map(([, , from]) => {
+    const found = answer(`git grep for ${from}`, spawnSync('git', ['grep', '-lzF', from], { encoding: 'utf8' }));
+    if (found === null) process.exit(1);
+    return found.split('\0').filter(Boolean);
+  });
   // "ADR NNNN" and a bare "docs/adr/NNNN" on the branch's own added lines (not one that links <onto>'s ADR of that
   // number: that mention is its) and the renamed record's "# NNNN:" title; then links to the old file names anywhere, a link's "[NNNN]" text with
   // them.

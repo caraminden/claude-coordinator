@@ -337,7 +337,9 @@ function actions(v, where) {
     } else {
       items = [btn('Run in job hours', 'go:hours'), btn('Run now', 'go:now', 'small secondary'), btn('Always allow this kind', 'go:always', 'small secondary'), btn('No', 'go:no', 'small secondary')];
     }
-  } else if (v.state === 'queued') items = [...(isOwner(v) ? [btn('Run now', 'run-now')] : []), btn('Stop', 'stop', 'small secondary')];
+  }
+  // A go that is already "now" has nothing left for Run now to change (#3161).
+  else if (v.state === 'queued') items = [...(isOwner(v) && v.go !== 'now' ? [btn('Run now', 'run-now')] : []), btn('Stop', 'stop', 'small secondary')];
   else if (v.state === 'starting' || v.state === 'uploading') items = [btn('Stop', 'stop', 'small secondary')];
   else if (v.state === 'running') items = [btn('Pause', 'pause'), btn('Stop', 'stop', 'small secondary')];
   else if (v.state === 'paused') {

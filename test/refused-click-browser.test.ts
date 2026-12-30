@@ -57,6 +57,38 @@ test('a job that ended keeps saying so when the Stop that raced it is refused', 
   assert.equal(now, ended);
 });
 
+test("an owner's queued job offers Run now only when pressing it would change something (#3161)", { skip }, async () => {
+  const page = await open(`#/p/${projectId}`);
+  await page.eval(`(async () => {
+    const [m, { account }] = await Promise.all([import('/c/jobs.js'), import('/c/base.js')]);
+    window.jobs = m;
+    holdRe = /jobs\\/8\\d/;
+    window.put = (id, more, where = 'chat') => {
+      const v = { id, state: 'queued', go_by: account.name, decider_id: account.id, kind: { name: 'Voices', reads: [] }, machine: 'box', limit_s: 3600, log_tail: '', created_at: Date.now(), ...more };
+      const el = m.jobCard(id, v, where); document.body.append(el); return el;
+    };
+    window.offers = (el) => [...el.querySelectorAll('.jc-acts > *')].map((b) => b.textContent).join(', ');
+  })()`);
+  const offers = (id: number, more: object, where = 'chat') => page.eval(`offers(put(${id}, ${JSON.stringify(more)}, '${where}'))`);
+  assert.equal(await offers(80, { go: 'now' }), 'Stop');
+  assert.equal(await offers(81, { go: 'now' }, 'machines'), 'Stop');
+  for (const [i, go] of ['hours', 'standing', 'builds'].entries()) assert.equal(await offers(82 + i, { go }), 'Run now, Stop', go);
+
+  // While the go card is open, the chat's job card points at it and asks nothing itself; the Machines page has no go card.
+  assert.equal(await offers(85, { state: 'needs-go', when: 'hours', go: null }), '');
+  await page.eval(`(() => { const c = document.createElement('div'); c.dataset.goJob = '86'; document.body.append(c); })()`);
+  assert.equal(await offers(86, { state: 'needs-go', when: 'hours', go: null }), 'Answer on the go card');
+  assert.match(String(await offers(87, { state: 'needs-go', when: 'hours', go: null }, 'machines')), /^Run in job hours, Run now/);
+
+  // Pressed on a job-hours job: the button goes at once, and is back when the server refuses.
+  await page.eval(`(() => { window.pressed = put(88, { go: 'hours' }); held.length = 0; [...pressed.querySelectorAll('button')].find((b) => b.textContent === 'Run now').click(); })()`);
+  assert.equal(await page.eval('offers(pressed)'), 'Stop');
+  await waitFor(page, 'the press sent', `held.some((r) => r.url.endsWith('/run-now'))`);
+  await page.eval(`held.find((r) => r.url.endsWith('/run-now'))(409, { error: 'No.' })`);
+  await toasted(page);
+  assert.equal(await page.eval('offers(pressed)'), 'Run now, Stop');
+});
+
 test('a request that ended keeps saying so when the click that raced it is refused', { skip }, async () => {
   const page = await open(`#/t/${ticketId}`);
   await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);

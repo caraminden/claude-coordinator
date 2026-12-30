@@ -161,7 +161,8 @@ function revealCaret(textarea) {
 // keyboard is the way in: not on a touch-first or phone-wide screen, where it would pop the on-screen
 // keyboard over the chat. And only when the caret is free: on the page itself or nowhere, or (as the
 // chat comes up) on the link or button just used to open it. Never from another field, a menu or a
-// dialog. Nothing else moves it: not a redraw, a new message or loading earlier ones.
+// dialog. A click on Send or Stop brings it back too. Nothing else moves it: not a redraw, a new message or
+// loading earlier ones.
 
 const COARSE = '(pointer: coarse)';
 /** @type {HTMLTextAreaElement[]} */

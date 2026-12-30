@@ -17,13 +17,13 @@ export interface ComposerOptions {
   placeholder?: string;
   /** The box's accessible name (default: the placeholder, which names it as it changes; else "Message"). */
   label?: string;
-  /** Keep unsent text in localStorage under this key (as JSON), restored on mount: one key per chat. */
+  /** Keep unsent text in localStorage under this key (as JSON), and text still on its way in sessionStorage, restored on mount: one key per chat. */
   draftKey?: string;
   /** Whether a send may go, given the trimmed text (default: it isn't empty). For a message that can carry more than text, or to refuse while something is still getting ready. Also asked with '' before Citadel reloads the page by itself: true (files waiting) holds the reload, so answering '' must change nothing. */
   canSend?(text: string): boolean;
   /**
    * Put the caret in the box by itself (default true; false opts out): when it comes up, when the window
-   * comes back, and when a dialog or drawer closes. Desktop only (not under `(pointer: coarse)` or at
+   * comes back, when a dialog or drawer closes, and after a click on Send or Stop. Desktop only (not under `(pointer: coarse)` or at
    * 800px and under, where it would pop the keyboard over the chat), and only when nothing else has the
    * caret: never from another field, a menu or a dialog. With several boxes on the page, the newest shown one.
    */

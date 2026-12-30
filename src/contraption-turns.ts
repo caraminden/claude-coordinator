@@ -290,6 +290,8 @@ interface Live {
   replied: boolean;
   /** Ids of steers written to claude that it hasn't taken in yet. */
   steers: Set<string>;
+  /** Between two accounts (a limit moved the turn on): steers sent then wait here for the next claude. Null otherwise. */
+  held: { id: string; text: string }[] | null;
   /** Set when it asked for media (#732): who and where its media calls go, and its event stream for the `media` event. */
   media: MediaTurn | null;
   /** What the model got and said, for the audit row (#844): set once claude is about to start. */
@@ -601,6 +603,7 @@ export class ContraptionTurns {
       machines: [],
       replied: false,
       steers: new Set(),
+      held: null,
       audit: null,
       hide,
       media: req.media ? { person: req.person, name: c.name, home: c.home_scheme, emit, allow: req.mediaTools, codex: this.codexAt(req.person, place), gemini: this.geminiWhy(req.person) ? null : this.containerAt(req.person, place) } : null,
@@ -642,12 +645,14 @@ export class ContraptionTurns {
       if (r.retry) {
         // The limit moved this person's turns to their next account; turn() carries the session's transcript over to it.
         retrying = true;
+        live.child = null;
+        live.replied = false;
+        live.steers.clear();
+        live.held = [];
         const next = this.claude.place(req.person, known ? appWarmKey(c.id, req.session) : undefined, false, undefined, true);
         unhold?.();
         unhold = next?.account === API_ACCOUNT ? (this.claude.apiTurn?.(req.person) ?? null) : null;
         await rm(dir.onHost, { recursive: true, force: true }); // turn() makes it again
-        live.replied = false;
-        live.steers.clear();
         // Only a Claude turn retries, and its `at` is its place.
         if (next) r = await this.turn(c, req, next, next, wantAlt, live, dir, blind, out, () => false);
         else out('error', { code: 'limit', message: 'This person has no Claude account to carry on with' });
@@ -664,7 +669,12 @@ export class ContraptionTurns {
       if (outcome === 'interrupted') this.store.setSetting(cut, true);
       else if (this.store.getSetting<boolean>(cut)) this.store.deleteSetting(cut);
       const a = live.audit;
-      if (a) this.store.putTurnAudit(id, { model: a.model, blind: req.blind, images: req.imageBlocks?.length ?? 0, system: clip(a.system), prompt: clip(a.prompt), output: clip(a.output) });
+      try {
+        if (a) this.store.putTurnAudit(id, { model: a.model, blind: req.blind, images: req.imageBlocks?.length ?? 0, system: clip(a.system), prompt: clip(a.prompt), output: clip(a.output) });
+      } catch (err) {
+        // The app or the person was removed while it ran: its folder still has to go.
+        console.warn(`contraption ${c.name}: couldn't keep turn ${id}'s audit: ${thrown(err).code ?? 'error'}`);
+      }
       // The files go last, off the thread: the turn's records above are written before anything waits.
       await rm(dir.onHost, { recursive: true, force: true }).catch((err) => console.warn(`contraption ${c.name}: couldn't remove turn ${id}'s folder: ${thrown(err).code ?? 'error'}`));
       if (blind) await this.dropBlind(req.person, blind, at).catch((err) => console.warn(`contraption ${c.name}: couldn't remove turn ${id}'s blind folder: ${thrown(err).code ?? 'error'}`));
@@ -859,9 +869,13 @@ export class ContraptionTurns {
     child.stdin!.on('error', () => {}); // claude exited without reading it all
     // Open until the reply is out, as the turn wrapper keeps a minion turn's: steer() writes to it meanwhile.
     child.stdin!.write(userLine(prompt, undefined, req.imageBlocks));
+    const held = live.held ?? [];
+    live.held = null;
+    for (const s of held) this.writeSteer(live, s);
     const timer = setTimeout(() => this.stop(live, 'timeout'), req.timeoutSec * 1000);
 
     let result = null as ClaudeEvent | null;
+    let owed = false; // a steer was taken and has no result yet
     // Each steer claude takes after a reply is a query of its own, with its own result and usage.
     const total: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     let metered = false;
@@ -941,6 +955,7 @@ export class ContraptionTurns {
           }
         }
       } else if (ev.type === 'user' && ev.isReplay && !parent && live.steers.delete(ev.uuid ?? '')) {
+        owed = true;
         emit('taken', { id: ev.uuid });
       } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
         for (const b of ev.message.content) {
@@ -961,6 +976,7 @@ export class ContraptionTurns {
         }
       } else if (ev.type === 'result') {
         result = ev;
+        owed = false;
         if (ev.usage) metered = true;
         const u = ev.usage ?? {};
         total.input += u.input_tokens ?? 0;
@@ -997,6 +1013,8 @@ export class ContraptionTurns {
     clearTimeout(timer);
     if (!alt) this.claude.ran?.(req.person, appWarmKey(c.id, req.session), place.account ?? 1);
     if (!alt) this.keepCost(c, req.person, place, where, blind, result);
+    // It died answering a steer: the reply before it is no answer to that.
+    if (owed && code !== 0) result = null;
     if (alt) {
       // This turn's log joins the session's, for the way back to Claude; its folder goes when the turn ends.
       let log = '';
@@ -1019,10 +1037,11 @@ export class ContraptionTurns {
       emit('error', { code, message });
       return { outcome: code, usage };
     };
-    if (live.stopped === 'timeout') return error('timeout', `The turn ran past ${req.timeoutSec} seconds and was stopped${waited ? `: ${CODEX_WAITING}` : ''}`);
+    // Its whole answer was out before the limit, and only the process was slow to go: that is an end.
+    const answered = !!result && !result.is_error && !owed && !live.steers.size;
+    if (live.stopped === 'timeout' && !answered) return error('timeout', `The turn ran past ${req.timeoutSec} seconds and was stopped${waited ? `: ${CODEX_WAITING}` : ''}`);
     if (live.stopped === 'canceled') return error('canceled', 'The turn was stopped');
     if (result && !result.is_error) {
-      emit('end', { stop: result.stop_reason ?? result.subtype ?? 'end_turn', usage: total, provider, model });
       // shortcut: steers that reached the turn aren't kept, so a replay sends only the first prompt; keep them if replays of steered turns matter.
       // Checked again at the end: the person may have opted out, or deleted the session, while the turn ran.
       if (kept && keepAt && !this.store.getSetting(optOutKey(req.person)) && this.store.contraptionSession(c.id, req.person, req.session)) {
@@ -1052,6 +1071,8 @@ export class ContraptionTurns {
           console.warn(`contraption ${c.name}: couldn't keep a turn for replay: ${thrown(err).code ?? 'error'}`); // no content in the log
         }
       }
+      // Last, so the session is free by the time the app hears it and sends its next turn.
+      emit('end', { stop: result.stop_reason ?? result.subtype ?? 'end_turn', usage: total, provider, model });
       return { outcome: 'end', usage };
     }
     const own = [typeof result?.result === 'string' ? result.result : '', ...(Array.isArray(result?.errors) ? result.errors.map(String) : [])].join('\n').trim();
@@ -1136,16 +1157,24 @@ export class ContraptionTurns {
         pid = readFileSync(live.pidFile, 'utf8').trim();
       } catch {}
     }
+    const gone = child.exitCode !== null || child.signalCode !== null; // long gone, maybe: its group's number may be another's now
     const kill = (sig: 'TERM' | 'KILL') => {
       // claude in the container, which may outlive the podman exec that ran it, then the host's process group.
       if (/^\d+$/.test(pid)) spawn(this.podman, ['exec', live.container!, 'kill', `-${sig}`, pid], { stdio: 'ignore' }).on('error', () => {});
-      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (gone || child.stdout!.closed) return;
       try {
         process.kill(-child.pid!, `SIG${sig}`);
       } catch {}
     };
     kill('TERM');
-    this.clock.setTimeout(() => kill('KILL'), KILL_AFTER_MS).unref();
+    this.clock
+      .setTimeout(() => {
+        kill('KILL');
+        // Something it left behind may hold its output open for ever, and the turn ends only once that closes.
+        child.stdout!.destroy();
+        child.stderr!.destroy();
+      }, KILL_AFTER_MS)
+      .unref();
   }
 
   /** Cancel a contraption's own running turn; false when it has no such turn running. */
@@ -1173,12 +1202,17 @@ export class ContraptionTurns {
     if (live.person !== person) return 'other_person';
     if (live.stopped) return { steered: false, reason: 'ended' };
     if (live.replied) return { steered: false, reason: 'replied' };
-    if (!live.child?.stdin?.writable) return { steered: false, reason: 'ended' }; // claude has gone
+    if (!live.held && !live.child?.stdin?.writable) return { steered: false, reason: 'ended' }; // claude has gone
     const id = randomUUID();
     live.steers.add(id);
-    live.child.stdin.write(userLine(text, id));
-    if (live.audit) live.audit.prompt += AUDIT_STEER + text;
+    if (live.held) live.held.push({ id, text });
+    else this.writeSteer(live, { id, text });
     return { steered: true, id };
+  }
+
+  private writeSteer(live: Live, { id, text }: { id: string; text: string }) {
+    live.child!.stdin!.write(userLine(text, id));
+    if (live.audit) live.audit.prompt += AUDIT_STEER + text;
   }
 
   /** A person's sessions in a contraption: names, when last used, and whether a turn runs in one now. */

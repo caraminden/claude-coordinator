@@ -31,6 +31,7 @@ const KEPT: Record<string, Record<string, number>> = {
     // A slow stand-in git, not a fake claude (#3083).
     'test/restore-dir-async.test.ts': 1,
     'test/app-copy.test.ts': 1,
+    'test/app-turn-ends.test.ts': 2, // an agent that runs its prompt as a script (a child it leaves behind, dying mid-answer), and a podman that runs it: no shared helper plays those
     'test/app-services.test.ts': 1,
     'test/approvals.test.ts': 2,
     'test/auto-resume.test.ts': 1,

@@ -6,7 +6,6 @@ import { cardHref } from './card-links.ts';
 import type { Armed, Card } from './ci-armed.ts';
 import type { EventRow, Store, Ticket } from './db.ts';
 import type { Delivery } from './db/deliveries.ts';
-import { personWrote } from './hot-reads.ts';
 import { cardHoldKey } from './db-keys.ts';
 import { HttpError } from './http.ts';
 import { SHIP_REPLY } from './pre-ship.ts';
@@ -59,11 +58,11 @@ export function armedShipCard(store: Pick<Store, 'listDeliveries'>, ticketId: nu
 /** The hold a minion's ship cards are on. It is the minion's, not one card's: a card CI drops or the minion settles leaves it standing, and the next ship card starts on it. */
 export const heldBy = (store: Pick<Store, 'getSetting'>, ticketId: number) => store.getSetting<CardHold>(cardHoldKey(ticketId)) ?? undefined;
 
-/** Whether a person typed in the minion's chat since the hold: a typed go counts, so the minion may settle the card it answers. */
+/** Whether a person typed in the minion's chat since the hold: a typed go counts, so the minion may settle the card it answers. A tap on a reply button or an app's ask under their name is no typed go. */
 export const typedSince = (store: Pick<Store, 'eventsOfKinds'>, card: EventRow, hold: CardHold) =>
   store.eventsOfKinds(card.ticket_id, ['user_message'], card.id).some((e) => {
     const data = JSON.parse(e.data);
-    return e.created_at >= hold.at && data.answer == null && data.plan == null && personWrote(data);
+    return e.created_at >= hold.at && data.typed === true && !data.tap;
   });
 
 export const cardName = (c: { into?: number }) => (c.into ? 'Merge' : 'Ship It');
@@ -72,7 +71,7 @@ export const cardName = (c: { into?: number }) => (c.into ? 'Merge' : 'Ship It')
 export function pressRefusal(card: ShipCard): HttpError | null {
   const { hold, settled } = card;
   if (settled?.withdrawn) return new HttpError(409, `The Taskmaster withdrew this ${cardName(card)} card: ${settled.why}. Nothing shipped.`, false, { hold: { why: settled.why!, href: settled.href, withdrawn: true } satisfies HoldView });
-  if (hold && !settled) return new HttpError(409, `This ${hold.name} card is on hold: ${hold.why}. Nothing shipped. The Taskmaster's newer question comes first.`, false, { hold: { why: hold.why, href: hold.href } satisfies HoldView });
+  if (hold && !settled) return new HttpError(409, `This ${hold.name} card is on hold: ${hold.why}. Nothing shipped.`, false, { hold: { why: hold.why, href: hold.href } satisfies HoldView });
   return null;
 }
 

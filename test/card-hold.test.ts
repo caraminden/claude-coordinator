@@ -202,13 +202,28 @@ test('a one-tap Ship It is refused on a held card; the same words typed still go
   quiet(m);
   for (const text of ['Yes, ship it', 'Ship now', 'Go ahead and ship it']) assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text, tap: true })).status, 409, text);
   assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text: 'Ship it' })).status, 202);
+  await srv.call(`/api/tickets/${m.id}/messages`, { text: 'Show me', tap: true });
+  const said = store.eventsOfKinds(m.id, ['user_message']).map((e) => JSON.parse(e.data));
+  assert.deepEqual([said.at(-2).tap, said.at(-1).tap], [undefined, true], 'only the tap is marked as one');
+});
+
+test('a hold keeps the name of the card it was put on, once that card is settled', async () => {
+  const m = await minion();
+  const q = await question();
+  const [e] = store.eventsOfKinds(m.id, ['question']);
+  store.setEventData(e.id, { ...JSON.parse(e.data), into: 1 }); // a feeder's Merge card
+  await m.hold({ action: 'hold', why: WHY, question: q.href });
+  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Merge it', typed: true });
+  assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).status, 200);
+  await m.hold({ action: 'lift' });
+  assert.match(m.queue()!.held!.at(-1)!.text, /took your Merge card off hold/);
 });
 
 test('after a typed go the minion can settle its held card, but stays on hold', async () => {
   const m = await minion();
   const q = await question();
   await m.hold({ action: 'hold', why: WHY, question: q.href });
-  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Ship it' }); // sent through the server it would start a turn, whose end ends this test's token
+  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Ship it', typed: true }); // sent through the server it would start a turn, whose end ends this test's token
   assert.deepEqual((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).data, { settled: [m.card] }, 'the typed go counts, so the minion can settle the card it answers');
   assert.equal((await m.press()).status, 409);
   assert.equal((await m.post()).status, 409, 'settling the card leaves the minion on hold: it cannot post a card that ships');
@@ -217,13 +232,15 @@ test('after a typed go the minion can settle its held card, but stays on hold', 
   assert.equal((await m.post()).status, 201);
 });
 
-test('a click on another card or a plan is not a typed go: the held card stays', async () => {
+test('a click on another card, a plan or a reply button, or an app asking under your name, is not a typed go: the held card stays', async () => {
   const m = await minion();
   const q = await question();
   await m.hold({ action: 'hold', why: WHY, question: q.href });
   // As the server saves them; answered through it, each would start a turn, whose end ends this test's token.
   store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Blue', answer: { questionId: 'other', answers: [{ selected: ['Blue'], other: '' }] } });
   store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Plan approved', plan: { planId: 'p', verdict: 'approve' } });
+  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Show me', typed: true, tap: true });
+  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Fix the map', ask: { app: 'mandate' } });
   assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).status, 409);
 });
 

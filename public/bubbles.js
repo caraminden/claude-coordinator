@@ -30,7 +30,7 @@ const DRAW_CHARS = 10_000;
 /** @typedef {{ parent: Node, piece: DocumentFragment }} Held Nodes of a long message not on the page yet, and where they go back. In a fragment, so a file card found meanwhile can still replace its link (checkFileLinks). */
 /** @typedef {HTMLButtonElement & { held: Held[], fill: () => void, drawNext: (needle?: string, chars?: number) => boolean }} MoreButton A long message's "Show more"; `fill` formats what the opening left (messageBody). */
 
-/** Past this much source a message is formatted up to its fold as the chat opens, and the rest just after (#3130). */
+/** A message of over twice this much source is formatted from its first part as the chat opens, the rest just after (#3130). */
 const FORMAT_CHARS = 2 * DRAW_CHARS;
 
 /** @param {HTMLElement} body */

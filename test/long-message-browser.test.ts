@@ -218,3 +218,18 @@ test('the right-click menu copies all of a code block whose rest is not formatte
   await page.eval(`${item}.click()`);
   await waitFor(page, 'all of the code copied', `copied.trimEnd().endsWith('heron')`);
 });
+
+test('Find keeps its marks in a message whose rest was not formatted yet', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/t/7`, { width: 1200, height: 800 });
+  await waitFor(page, 'the message', `document.querySelector('#log .show-rest')`);
+  const marks = await page.eval<number>(`(async () => {
+    const { messageBody } = await import(new URL('bubbles.js', document.baseURI));
+    const el = messageBody('an otter\\n'.repeat(9000), null, 7, 1);
+    document.querySelector('#log .msg.user').append(el);
+    const find = document.querySelector('input.chat-find');
+    find.value = 'otter';
+    find.dispatchEvent(new Event('refind'));
+    return el.querySelectorAll('mark').length;
+  })()`);
+  assert.ok(marks > 100, `${marks} marks`);
+});

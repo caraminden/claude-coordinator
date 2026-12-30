@@ -37,7 +37,9 @@ export interface Page {
 }
 
 export interface Browser {
-  page(url: string, opts?: { width?: number; height?: number; touch?: boolean; dark?: boolean; scale?: number }): Promise<Page>;
+  /** `splash`: keep the cold-open splash. Without it a page opens as after an automatic reload: the splash is a full-screen
+   * animated map that headless Chrome draws on the CPU, half of a browser test's Chrome time (#3163). */
+  page(url: string, opts?: { width?: number; height?: number; touch?: boolean; dark?: boolean; scale?: number; splash?: boolean }): Promise<Page>;
   close(): Promise<void>;
 }
 
@@ -76,7 +78,7 @@ export async function launch(bin: string, args: string[] = []): Promise<Browser>
     });
 
   return {
-    async page(url, { width = 600, height = 400, touch = false, dark = false, scale = 1 } = {}) {
+    async page(url, { width = 600, height = 400, touch = false, dark = false, scale = 1, splash = false } = {}) {
       // Each page in its own context, so localStorage and cookies never carry from one test's page to the next.
       const { browserContextId } = await send('Target.createBrowserContext');
       const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -84,6 +86,8 @@ export async function launch(bin: string, args: string[] = []): Promise<Browser>
       const s = (method: string, params: object = {}) => send(method, params, sessionId);
       await s('Runtime.enable');
       await s('Page.enable');
+      // base.js reloadQuietly's stamp, before each document's own scripts (a data: or sandboxed page has no storage).
+      if (!splash) await s('Page.addScriptToEvaluateOnNewDocument', { source: "try { sessionStorage.setItem('cc-no-splash', String(Date.now())); } catch {}" });
       await s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: touch });
       if (touch) await s('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
       await s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });

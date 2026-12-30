@@ -316,7 +316,11 @@ load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null) || load='?'
 # That is a lost run, not a hang: land.sh reads this line (with no test failed before it) as a run cut off from outside.
 ran=$((SECONDS - started))
 if [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ "$ran" -ge "$limit" ]; }; then
-  echo "run-tests: the tests ran past ${limit}s and were stopped: a test hung (the files still running are named on the \"still running:\" lines above)." | tee -a "$log" >&2
+  # Tests still finishing in the last tenth of the limit: the suite is too slow for it, and hunting a hung test wastes a day (#3163).
+  why='a test hung' counts=$(sed -nE 's/^when stopped: (.*)/\1/p' "$log" | tail -1)
+  last=$(sed -nE 's/.*last test finished ([0-9]+)s before$/\1/p' <<<"$counts")
+  if [ -n "$last" ] && { [ "$last" -le 1 ] || [ $((last * 10)) -le "$limit" ]; }; then why='too slow for the limit, not hung: tests were still finishing'; fi
+  echo "run-tests: the tests ran past ${limit}s and were stopped: $why${counts:+ ($counts)} (the files still running are named on the \"still running:\" lines above)." | tee -a "$log" >&2
   # One line naming them, for land.sh's refusal (#2359: a lingering shard whose copy didn't pass either).
   stuck=$(sed -nE 's/^still running: ([^ ]+) \(.*/\1/p' "$log" | sort -u | paste -sd, - | sed 's/,/, /g')
   [ -z "$stuck" ] || echo "run-tests: unfinished when stopped: $stuck" | tee -a "$log" >&2

@@ -187,18 +187,22 @@ async function main() {
     );
   // Files running now (#1879): a file's own events have name === file; its tests' have the test's name. When the
   // time limit's TERM arrives, each file still running is named with its seconds and its running test(s).
+  // The counts after them let run-tests.sh tell a suite too slow for its limit from a hung test (#3163).
   const active = new Map<string, { t0: number; tests: Set<string> }>();
+  let [begun, finished, last] = [0, 0, 0];
   process.on('SIGTERM', () => {
     const lines = [...active].map(([f, a]) => `still running: ${f} (${Math.round((Date.now() - a.t0) / 1000)}s)${a.tests.size ? ` in test: ${[...a.tests].join(', ')}` : ''}\n`);
+    lines.push(`when stopped: ${finished} of ${files.length} files finished, ${files.length - begun} not started, ${last ? `last test finished ${Math.round((Date.now() - last) / 1000)}s before` : 'no test finished'}\n`);
     process.stdout.write(lines.join(''), () => process.exit(143));
   });
   for await (const event of stream as AsyncIterable<{ type: string; data: { file?: string; name?: string; nesting?: number; success?: boolean; details?: { duration_ms?: number } } }>) {
     const { type, data } = event;
+    if (type === 'test:complete') last = Date.now();
     if (data.file && (type === 'test:dequeue' || type === 'test:complete')) {
       const f = relative(process.cwd(), data.file);
       if (data.name === data.file) {
-        if (type === 'test:dequeue') active.set(f, { t0: Date.now(), tests: new Set() });
-        else active.delete(f);
+        if (type === 'test:dequeue') begun++, active.set(f, { t0: Date.now(), tests: new Set() });
+        else finished++, active.delete(f);
       } else if (data.name) {
         const a = active.get(f);
         if (type === 'test:dequeue') a?.tests.add(data.name);

@@ -42,7 +42,7 @@ import { Runner } from '../src/runner.ts';
 import type { LimitResume } from '../src/resumes.ts';
 import { sealKey } from '../src/turn-keys.ts';
 import { chainedStep, LiveWaiters, TimedWakes } from '../src/wake.ts';
-import { releaseFake, stopTurns, testPins, followed } from './helpers.ts';
+import { releaseFake, settled, stopTurns, testPins, followed } from './helpers.ts';
 import { pickRoot } from './shm-root.ts';
 import { until } from './wait.ts';
 testPins();
@@ -800,6 +800,7 @@ async function restartAt(flow: Flow, rec: Recorder, cut: Cut, id: number, hooks?
     r.detachAll();
     clearTimeout((r as any).limitTimer);
     await sleep(0);
+    await settled();
     store.db.close();
     rmSync(cut.dir, { recursive: true, force: true });
   }

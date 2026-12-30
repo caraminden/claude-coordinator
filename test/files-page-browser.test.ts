@@ -86,8 +86,9 @@ test('All draws a page of folders, and the rest on the button; a tab from before
   await upload(page, 'second.md');
   await waitFor(page, 'an answer from before the upload', `behind > 0 && !document.querySelector('.files-row.pending')`);
   await page.eval(`{ document.querySelector('#files-rail button').click(); }`);
+  // Every folder it had before shows, with no button, until the new answer is in.
   for (const n of [40, 80]) {
-    await waitFor(page, `${n} folders`, `document.querySelectorAll('.files-section').length >= ${n} && !${more}?.disabled`);
+    await waitFor(page, `${n} folders and the button`, `document.querySelectorAll('.files-section').length >= ${n} && ${more} && !${more}.disabled`);
     await page.eval(`{ ${more}.click(); }`);
   }
   await waitFor(page, 'every folder', `${drawn} >= 93 && !${more}`);

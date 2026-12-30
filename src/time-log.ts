@@ -126,7 +126,7 @@ function noteTag(text: string): { tag: MarkTag; text?: string } | null {
   if (hold) return { tag: 'hold', text: hold[1] };
   if (/unsealed (it|this)|so this minion started/.test(text)) return { tag: 'started' };
   if (/^Resumed/.test(text)) return null;
-  if (/process was killed|^Killed by SIG/.test(text)) return { tag: /resumes it by itself/.test(text) ? 'kill' : 'killed-for-good' };
+  if (/process was killed|^Killed by SIG|^The turn never started on /.test(text)) return { tag: /resumes it by itself/.test(text) ? 'kill' : 'killed-for-good' };
   if (/server restarted during this turn/.test(text)) return { tag: 'restart' };
   if (/hit your .*limit|usage limit/i.test(text)) return { tag: 'limit' };
   if (/^Stopped by user/.test(text)) return { tag: 'stopped' };

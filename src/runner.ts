@@ -2431,7 +2431,12 @@ export class Runner {
     const card = this.dropCard(ticketId, 'The turn was stopped while this waited.');
     // Still starting (#1808, #2844): it starts no turn (startedNone, startTurn), and as with a turn, its queue and its wait go too.
     const starting = live ? undefined : this.launching.get(ticketId);
-    if (starting) starting.stopped = true;
+    if (starting) {
+      starting.stopped = true;
+      // At once, not at the launch's end: a server that hands over before then would leave the next one a turn to resume (#3112).
+      if (starting.was && this.store.getTicket(ticketId)?.status === 'running') this.setStatus(ticketId, starting.was);
+      this.queue.owe(ticketId, null);
+    }
     if (!live) {
       const lined = this.turnLine.leave(ticketId);
       this.runsOn.over(ticketId);
@@ -3030,7 +3035,10 @@ export class Runner {
     // A crash meanwhile leaves it running with no turn saved: recover gives the batch back and runs it as a plain turn.
     const was = this.store.getTicket(id)?.status;
     const shown = !this.noTurns && !args[2][0]?.keepalive && was !== undefined && was !== 'running';
-    if (shown) this.setStatus(id, 'running');
+    if (shown) {
+      mark.was = was;
+      this.setStatus(id, 'running');
+    }
     try {
       return await track('turn launches', this.launchTurn(...args));
     } finally {
@@ -3668,7 +3676,7 @@ export class Runner {
     // A row that outlives the chat's (#1325): kill waves (systemd-oomd's, most often) are counted from these.
     if (out.killed) {
       const at = Date.now(),
-        how = exit?.signal ?? (exit ? 'SIGTERM (exit 143)' : 'its unit or process group was killed, no exit noted');
+        how = exit?.signal ?? (exit ? 'SIGTERM (exit 143)' : files.neverTaken ? `it never started on ${files.neverTaken}` : 'its unit or process group was killed, no exit noted');
       const row = (oom: boolean) => this.store.addHealthEvent('turn-killed', at, null, `minion ${ticketId}${live.unit ? ` (${live.unit})` : ''}: ${oom ? 'out of memory, says the journal: ' : ''}${how}`);
       if (live.unit) void oomKilled(live.unit).then(row, () => row(false));
       else row(false);

@@ -238,11 +238,12 @@ export async function neverTaken(dir: string): Promise<string | null> {
   return at && beat && given && beat.mtimeMs <= given.mtimeMs ? at.name : null;
 }
 
-/** Mark the turn in `dir` as `machine`'s, before it is told: the file is what every later call goes by. Its first beat counts it as running while the agent fetches it. */
-export async function placeTurn(dir: string, machine: { id: number; name: string }, launch: MachineLaunch) {
+/** Mark the turn in `dir` as `machine`'s, before it is told: the file is what every later call goes by. Its first beat counts it as running while the agent fetches it. `still` is asked last: false (this server has handed over) and nobody is told. */
+export async function placeTurn(dir: string, machine: { id: number; name: string }, launch: MachineLaunch, still = () => true) {
   await writeFile(join(dir, 'signals'), '');
   await writeFile(join(dir, 'beat'), '');
   await writeFile(join(dir, 'machine'), JSON.stringify({ id: machine.id, name: machine.name, ...launch } satisfies Placed), { mode: 0o600 });
+  if (!still()) return;
   note(machine.id, dir, machine.name);
   machineAway.placed(machine.id, dir, { id: machine.id, name: machine.name, ...launch });
   machineLink.poke(machine.id);
@@ -570,10 +571,10 @@ async function syncNow(machineId: number, body: SyncBody): Promise<Sync> {
     if (!t || typeof t.dir !== 'string') continue;
     held.add(t.dir);
     if (t.rescued) machineAway.rescued(machineId, t.dir, typeof t.rescueFailed === 'string' ? t.rescueFailed : null);
-    slotWaits.delete(t.dir);
     // One the last server lost in a restart: its `machine` file is there, but nothing follows it, so it would keep its slot for good.
     const lost = !placed.get(machineId)?.has(t.dir) && !machineFollows.dir(t.dir);
     turns[t.dir] = !lost && (await owned(machineId, t.dir)) ? await syncTurn(machineId, t) : (!t.rescued && machineAway.held(machineId, t.dir)) || { gone: true };
+    slotWaits.delete(t.dir); // after its first beat is in, or a look between the two takes it for dead
   }
   for (const c of (Array.isArray(body.cleared) ? body.cleared : []) as { dir?: unknown; stays?: unknown }[]) if (typeof c?.dir === 'string') machineAway.cleared(machineId, c.dir, typeof c.stays === 'string' ? c.stays : null);
   const clear = machineAway.clears(machineId, held);

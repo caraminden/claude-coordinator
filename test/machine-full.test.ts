@@ -88,6 +88,31 @@ test('a turn its computer never took is told apart from one that ran there', asy
   assert.equal((await endFiles({ dir })).neverTaken, null, 'it ran, so its end is a real one');
 });
 
+test('a turn that waited for its slot is never taken for dead while its first beat lands', async () => {
+  const id = 100 + ++n;
+  const [busy, late] = [await placed(id), await placed(id)];
+  await sync(id, 1, [busy]);
+  age(late);
+  let over = false;
+  const first = sync(id, 1, [late]).finally(() => (over = true));
+  const looks: (boolean | null)[] = [];
+  while (!over) {
+    looks.push(wrapperAlive(late));
+    await new Promise((r) => setImmediate(r));
+  }
+  await first;
+  assert.ok(looks.length > 1);
+  assert.deepEqual([...new Set(looks)], [true]);
+});
+
+test('a server that hands over while it writes the turn tells no computer of it', async () => {
+  const id = 100 + ++n;
+  const dir = tmp.path(`unit/turn-${n}`);
+  mkdirSync(dir, { recursive: true });
+  await placeTurn(dir, { id, name: 'desk' }, launch, () => false);
+  assert.deepEqual(offered(await sync(id, 1, [])), []);
+});
+
 test('a turn nothing here follows is not offered because someone looked at it, and one held is let go', async () => {
   const id = 100 + ++n;
   const dir = tmp.path(`unit/turn-${++n}`);
@@ -181,6 +206,30 @@ test('a turn launching as the server hands over is not placed; the next server r
     assert.equal(seen.size, 1, [...seen].join(' '));
     assert.equal(store.getTicket(t.id)?.status, 'running', "the old server's launch leaves the minion as the next one has it");
     assert.equal(store.getSetting<{ dir: string }>(`turn:${t.id}`)?.dir, [...seen][0]);
+  } finally {
+    next.detachAll();
+    await stopTurns(tmp.dir);
+    store.db.close();
+  }
+});
+
+test('a launch stopped just before the server hands over stays stopped', async () => {
+  const id = 100 + ++n;
+  const { store, t, runner } = minion('stopped', id);
+  const old = runner();
+  const next = runner();
+  next.turnsDir = tmp.path('stopped-next');
+  try {
+    const was = store.getTicket(t.id)?.status;
+    old.send(t.id, 'Cara', 'the ask');
+    assert.equal(store.getTicket(t.id)?.status, 'running', 'launching');
+    assert.equal(old.stop(t.id), true);
+    old.detachAll();
+    next.recover();
+    await until('the old launch is over', () => !old['launching'].get(t.id));
+    assert.equal(next.isRunning(t.id), false);
+    assert.equal(store.getTicket(t.id)?.status, was);
+    assert.deepEqual(offered(await sync(id, 3, [])), []);
   } finally {
     next.detachAll();
     await stopTurns(tmp.dir);

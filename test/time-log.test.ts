@@ -201,6 +201,14 @@ test('cards, ships, holds, limits, kills and dismissals are exact, and cut a gap
     [2, 7, 'lost', 'kill', ''],
   );
 
+  // Its computer never took it (#3112): lost time all the same.
+  const never = minion();
+  never.init(0);
+  never.note(5, 'The turn never started on desk.\nThat computer is connected, but never said it had taken the turn, so no Claude ran.\nCitadel resumes it by itself in a moment, once: killed again, it stops for good.');
+  never.init(7);
+  never.end(8);
+  assert.equal(segs(await never.log(8)).find((s) => s[2] === 'lost')?.[3], 'kill');
+
   const u = minion();
   u.init(0);
   u.note(3, "You've hit your weekly limit · resets 5pm");

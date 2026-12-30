@@ -8,6 +8,8 @@ import { thrown } from './thrown.ts';
 export interface StartMark {
   stopped: boolean;
   keepalive?: true;
+  /** The minion's status before it was shown running. */
+  was?: Ticket['status'];
 }
 
 interface StartHost {

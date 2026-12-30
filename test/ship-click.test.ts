@@ -557,6 +557,13 @@ test('a Ship It press the disk refuses to save leaves the card open, and pressed
   } finally {
     release();
   }
+  // Its place in the lane's queue is refused alone.
+  store.db.exec("CREATE TRIGGER refuse_queue BEFORE INSERT ON claim_queue BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  try {
+    assert.notEqual((await m.press(card)).status, 202);
+  } finally {
+    store.db.exec('DROP TRIGGER refuse_queue');
+  }
   const again = await m.press(card);
   assert.equal(again.status, 202, JSON.stringify(again.data));
   assert.equal(m.state().note, ARMED_NOTE);

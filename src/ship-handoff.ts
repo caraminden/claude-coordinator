@@ -217,9 +217,9 @@ export async function lookLand(app: App, ticketId: number): Promise<Landing | nu
   return run;
 }
 
-/** An armed hand-off's words, kept if it is ruled out and handed off again; not over those of a ship still running. Before it is armed: a refused save then arms nothing, and it can be asked for again (#3153). */
+/** An armed hand-off's words, kept if it is ruled out and handed off again; not over those of a ship still running, or ended and not reported yet. Before it is armed: a refused save then arms nothing, and it can be asked for again (#3153). */
 export async function keepWords(app: App, ticket: Ticket, words: Words | null) {
-  if ((await app.landings.look(ticket.id))?.code !== null) app.store.shipWords.say(ticket, words, 'ship');
+  if ((await app.landings.look(ticket.id))?.code !== null && !app.landings.hasHandoff(ticket.id)) app.store.shipWords.say(ticket, words, 'ship');
 }
 
 /** What a posted ship card's reply says when its hand-off came with no words. */

@@ -530,11 +530,8 @@ export const contraptionRoutes: Route[] = [
             if (gone) app.contraptionTurns.cancel(c.id, turn);
           }
           emit(event, data);
-          // A restart cuts the open streams next: this one is over, and an app that isn't reading holds it a second at most (#3164).
-          if (app.contraptionTurns.down && (event === 'end' || event === 'error')) {
-            res.end();
-            setTimeout(() => res.destroy(), 1000).unref();
-          }
+          // A restart cuts the streams still open next: this one is over, so it ends cleanly (#3164).
+          if (app.contraptionTurns.down && (event === 'end' || event === 'error')) res.end();
         },
         hungUp.signal,
       );

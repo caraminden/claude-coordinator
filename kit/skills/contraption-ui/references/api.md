@@ -379,7 +379,7 @@ tool calls don't arrive.
 | `busy` | A turn is already running in that session |
 | `timeout` | It ran past `timeoutSec` and was stopped |
 | `canceled` | You cancelled it, or hung up before it started |
-| `interrupted` | It was cut off from outside before it finished: a Citadel restart, or a stray SIGTERM to the agent. `retry: true` means send a turn in the same session to carry on; `false` means don't on your own: it was cut off twice in a row, or it was a fresh or blind turn with no session to carry on in (below) |
+| `interrupted` | It was cut off from outside before it finished: a Citadel restart, or a stray SIGTERM to the agent. `retry: true` means send a turn in the same session to carry on; `false` means don't on your own: it was cut off twice in a row, its agent hadn't started, or it was a fresh or blind turn with no session to carry on in (below) |
 | `refused` | One of Claude's safeguards stopped the turn and no other model took over. Adds `stop: "refusal"` and `category` (`cyber`, `bio`, …, or `null`; more can be added). Show `message`; never retry the same words on your own |
 | `failed` | Anything else (the agent ended without a reply; a preview copy of Citadel, which runs no turns) |
 
@@ -395,8 +395,9 @@ were." (the chat part's `RETRY_SAY`) works better than sending the first prompt 
 agent would see twice. Show a Retry, or retry once on your own; never more. `retry` is `false` when
 the session's previous turn was cut off too, so an app that retries by itself can't loop: say so and
 leave it to the person. Any other ending resets it. A `fresh` or `blind` turn kept no session, so its
-`retry` is always `false`: offer to send the whole prompt again, never by itself (tested). If Citadel
-goes down before it can send the event, your stream just closes without an `end` or `error`: Citadel
+`retry` is always `false`, and so is that of a turn cut off before its agent started (no `start` event):
+offer to send the whole prompt again, never by itself (tested). A turn whose whole reply was out by then ends with
+`end`, and one being stopped with `canceled` or `timeout`. If Citadel crashes or is killed before it can send the event, your stream just closes without an `end` or `error`: Citadel
 can't count those, so your server must: treat one as `interrupted` with `retry: true` only if that
 session's last turn didn't end cut off or closed the same way. In `ui/chat.js`, a mounted chat with `onReply` shows a Retry chip under the newest
 cut-off turn that sends `RETRY_SAY` through `onReply`, as reply chips do (tested in a browser).
@@ -1308,6 +1309,8 @@ red would hold a real release. So name what your updater gates on.
 
 Newest first.
 
+- **2026-12-30:** A Citadel restart again ends each running turn with its own last event, `interrupted` for one
+  it cut off, where since 2026-11-22 the stream just closed ("Cut off: `interrupted`").
 - **2026-12-23:** `GET /api/contraptions/openrouter` also answers `codex`: whether a media turn now would be
   offered `generate_image_codex` ("Media").
 - **2026-12-16:** `mediaTools` on a turn offers only the media tools you list, refusing any other before it

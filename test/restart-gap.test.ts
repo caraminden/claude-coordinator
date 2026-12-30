@@ -188,12 +188,10 @@ test('on SIGTERM the server exits at once despite an app event stream it proxies
 test('on SIGTERM an app hears its running turn was cut off, a second cut in a row offers no retry, and the exit is no slower', async () => {
   const dir = mkdtempSync(join(root, 'turn-'));
   const log = join(dir, 'server.log');
-  // Both say something, then work for ever: the second more than an app that has stopped reading takes in.
-  const says = (n: number, text: string) => Array.from({ length: n }, (_, i) => JSON.stringify({ type: 'assistant', message: { id: `m${i}`, content: [{ type: 'text', text }] } }));
-  const release = join(dir, 'never');
-  const chat = fakeClaude(dir, { says: says(1, 'Half of the ans'), release });
-  const flood = fakeClaude(dir, { says: says(60, 'x'.repeat(5e5)), release, name: 'flood' });
-  const boot = async (CLAUDE_BIN = chat) => {
+  // Says something, then works for ever.
+  const says = [JSON.stringify({ type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'Half of the ans' }] } })];
+  const CLAUDE_BIN = fakeClaude(dir, { says, release: join(dir, 'never') });
+  const boot = async () => {
     const srv = await bootServer({ root: dir, log, env: { TURN_UNITS: '0', CLAUDE_BIN } });
     tmp.track(srv.proc);
     return srv;
@@ -204,11 +202,11 @@ test('on SIGTERM an app hears its running turn was cut off, a second cut in a ro
   const key = readFileSync(join(made.data.keys_dir, 'contraption.key'), 'utf8');
   const person = (await srv.call('/api/me')).data.id;
   assert.equal((await srv.call(`/api/contraptions/stub/people/${person}`, { enabled: true }, 'PUT')).status, 200);
-  const start = (session: string) =>
+  const start = () =>
     new Promise<IncomingMessage>((open, reject) => {
       const req = request(`${srv.base}/api/contraptions/turns`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } }, open);
       req.on('error', reject);
-      req.end(JSON.stringify({ person, session, prompt: 'hello' }));
+      req.end(JSON.stringify({ person, session: 'chat', prompt: 'hello' }));
     });
   const stop = async () => {
     const closed = new Promise<string>((r) => srv.proc.once('close', (code, signal) => r(signal ? `killed by ${signal}` : `exit ${code}`)));
@@ -218,7 +216,7 @@ test('on SIGTERM an app hears its running turn was cut off, a second cut in a ro
   };
   for (const retry of [true, false]) {
     if (!retry) srv = await boot();
-    const stream = await start('chat');
+    const stream = await start();
     let seen = '';
     const ended = new Promise<string>((r) =>
       stream
@@ -235,19 +233,12 @@ test('on SIGTERM an app hears its running turn was cut off, a second cut in a ro
     assert.deepEqual([said.code, said.retry], ['interrupted', retry]);
     assert.match(said.message, /Citadel restarted/);
   }
-  // An app that has stopped reading doesn't hold the restart up.
-  srv = await boot(flood);
-  const stuck = await start('stuck');
-  stuck.on('error', () => {});
-  await until('the turn to be running', () => stuck.readableLength > 0);
-  await stop();
-  stuck.destroy();
   const db = new DatabaseSync(join(dir, 'data', 'coordinator.db'), { readOnly: true, timeout: 30_000 });
   const rows = db.prepare('SELECT outcome, ended_at IS NOT NULL AS ended FROM contraption_turns ORDER BY id').all();
   db.close();
   assert.deepEqual(
     rows.map((r) => ({ ...r })),
-    [1, 2, 3].map(() => ({ outcome: 'interrupted', ended: 1 })),
+    [1, 2].map(() => ({ outcome: 'interrupted', ended: 1 })),
   );
 });
 

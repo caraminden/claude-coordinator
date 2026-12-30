@@ -1,6 +1,6 @@
 // The Needs-you inbox: everything in the scheme waiting on a person, as a strip at the top of the
 // minions list, minimized to a count until you open it.
-import { hasProblems, onProblems, problems, problemsPart, toFix } from './machine-problems.js';
+import { hasProblems, justFixed, onProblems, problems, problemsPart, toFix } from './machine-problems.js';
 import { ago, api, h, heldWhilePressed, phase, isCoordinator, isSeen, jumpHref, schemeIcon, taskmasterLabel, threadHref, view } from './base.js';
 import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deployingCount, isWorking, itemTicket, minionCount, openPill, otherSchemes, rowTarget, schemePill, seenInScheme, stripItems, syncBadge, turnMoved, wantsBadge } from './schemecounts.js';
 import { everyoneRow } from './mine.js';
@@ -427,7 +427,8 @@ export function renderInbox() {
     const empty = h('div', { class: 'inbox-toggle inbox-empty' }, `Nothing needs you${working ? ` · ${working} working` : ''}`);
     return strip.replaceChildren(empty);
   }
-  const open = stripOpen() || opensItself(pcs);
+  // Open for the last one, it stays so while that says Fixed.
+  const open = stripOpen() || opensItself(pcs) || (justFixed() && strip.classList.contains('open'));
   // A minion's items share its row, in the order of its most urgent one. A card addressed to you is a row like the rest,
   // linking to it in its chat (Cara, 2026-11-14: "It should just link to the chat that has the card like it used to").
   /** @type {Map<number, InboxItem[]>} */

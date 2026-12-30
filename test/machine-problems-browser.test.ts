@@ -76,6 +76,7 @@ const STUB = pageStub(
   window.pcs = JSON.parse(asked.get('pcs') ?? '[]');
   window.rows = ${JSON.stringify([machine])};
   window.posts = [];
+  window.events = JSON.parse(asked.get('events') ?? '[]');
   const schemes = [{ id: 1, name: 'Delve', inbox: 0, icon: null }, { id: 2, name: 'Elsewhere', inbox: 0, icon: null }];
   const taskmaster = (id) => ({ id: id * 100, project_id: id, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 });
   async function route(path, url, init) {
@@ -87,7 +88,8 @@ const STUB = pageStub(
     let m;
     if ((m = path.match(/^api\\/projects\\/(\\d+)$/))) return reply(200, { project: { ...schemes[m[1] - 1], instructions: '' }, coordinator: taskmaster(Number(m[1])), tickets: [], dismissed: 0, seen: {}, person_notes: {}, pins: [] });
     if ((m = path.match(/^api\\/tickets\\/(\\d+)$/))) return reply(200, { ticket: taskmaster(Number(m[1]) / 100) });
-    if (/^api\\/tickets\\/\\d+\\/events$/.test(path)) return reply(200, url.search.includes('after=') ? [] : { events: [], tasks: [], more: false });
+    if (/^api\\/tickets\\/\\d+\\/events$/.test(path)) return reply(200, url.search.includes('after=') ? [] : { events: window.events, tasks: [], more: false });
+    if (/^api\\/tickets\\/\\d+\\/answer$/.test(path)) return reply(200, taskmaster(1));
     if (!path.startsWith('api/machines/901/')) return;
     if (path.endsWith('/token')) return reply(200, { token: 'tok-901', agent_url: 'https://citadel.test/agent' });
     if ((init?.method ?? 'GET') === 'GET') return reply(200, { link: { id: window.rows[0].worker.signin?.id, url: 'https://claude.com/x' } });
@@ -110,8 +112,8 @@ const answer = async (yes: boolean) => (await wait('the request', 'window.answer
 /** The server's list or the computer's sign-in changed, told over the page's stream. */
 const told = (js: string) => page.eval(`(() => { ${js}; es.onmessage({ data: JSON.stringify({ type: 'machines', machines: window.rows, problems: window.pcs }) }); })()`);
 
-async function open(problems: object[], hash = '#/p/1', { width = 1440 } = {}) {
-  page = await browser.page(`${app.base}?pcs=${encodeURIComponent(JSON.stringify(problems))}${hash}`, { width, height: 900 });
+async function open(problems: object[], hash = '#/p/1', { width = 1440, events = [] as object[] } = {}) {
+  page = await browser.page(`${app.base}?pcs=${encodeURIComponent(JSON.stringify(problems))}&events=${encodeURIComponent(JSON.stringify(events))}${hash}`, { width, height: 900 });
   await wait('the page', `document.querySelector('.inbox-strip, .home-main, #home, .needs-line, #machine-to-fix')`);
 }
 
@@ -283,4 +285,62 @@ test('Home opens "Broken now" for a computer whose problem comes after the CI ro
   await wait('the CI row, shut', `document.querySelector('.home-broken') && !document.querySelector('.home-broken').open`);
   await told(`window.pcs = ${JSON.stringify([signin])}`);
   await wait('open', `document.querySelector('.home-broken').open && document.querySelector('.home-broken .mprob')`);
+});
+
+const card = `document.querySelector('.qcard.notice')`;
+const inCard = (label: string) => `[...${card}.querySelectorAll('button')].find((b) => b.textContent === '${label}' && b.checkVisibility())`;
+const notice = (how: string, { to = 'Cara', n = 2, on = 'my-pc' } = {}) => ({
+  id: 5,
+  ticket_id: 100,
+  kind: 'question',
+  created_at: Date.now(),
+  data: JSON.stringify({ id: 'c1', questions: [], to, notice: `Claude sign-in expired: Account ${n} (two@example.com) on ${on}. Your turns carry on where a sign-in still works. To sign in again: ${how}.` }),
+});
+const ROW = 'its row on the Machines page';
+
+test('the chat’s sign-in card runs the sign-in inside it, in step with its Needs you entry, then says signed in (#3106)', { skip }, async () => {
+  await open([signin], '#/p/1', { events: [notice(ROW)] });
+  await wait('its button', inCard('Sign in'));
+  assert.equal(await page.eval(`${card}.querySelector('.qtitle a').getAttribute('href')`), '#/p/1/machines/my-pc');
+  await page.eval(`${inCard('Sign in')}.click()`);
+  const starting = (el: string) => `/Starting Claude Code/.test(${el}.innerText)`;
+  assert.deepEqual(await page.eval(`[${starting(card)}, ${starting(at('m:901:signin'))}]`), [true, true], 'in the click itself, both');
+  await wait('the request', 'window.answer');
+  assert.deepEqual(await page.eval('window.posts'), [['claude-signin', { account: 2 }]], 'the account the card names, not the first expired');
+  await page.eval(`window.rows[0].worker.signin = { id: 's1', n: 2, step: 'link', why: null }`);
+  await answer(true);
+  const box = `${card}.querySelector('input')`;
+  await wait('the code box', box);
+  assert.equal(await page.eval(`new Set([...document.querySelectorAll('.worker-login-code input')].map((i) => i.id)).size`), 2, 'an id each');
+  await page.eval(`(() => { const i = ${box}; i.focus(); i.value = 'half-'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await told('');
+  assert.deepEqual(await page.eval(`[${box}.value, document.activeElement === ${box}]`), ['half-', true]);
+  await told(`window.rows[0].worker.accounts[1].there = 'in'; window.rows[0].worker.signin = { id: 's1', n: 2, step: 'done', why: null }; window.pcs = []`);
+  await wait('it says so', `/Signed in\\./.test(${card}.innerText) && /· signed in/.test(${card}.innerText) && !${inCard('Sign in')}`);
+  await wait('the entry too', `/Fixed/.test(${at('m:901:signin')}?.innerText)`);
+});
+
+test('a refused start gives the card its button back; another account’s sign-in there holds it', { skip }, async () => {
+  await open([signin], '#/p/1', { events: [notice(ROW)] });
+  await wait('its button', inCard('Sign in'));
+  await page.eval(`${inCard('Sign in')}.click()`);
+  await answer(false);
+  await wait('the button', `${inCard('Sign in')} && /It went offline/.test(document.body.innerText)`);
+  await told(`window.rows[0].worker.signin = { id: 's2', n: 1, step: 'link', why: null }`);
+  await wait('held', `${inCard('Sign in')}.disabled && /Account 1's sign-in is under way there/.test(${card}.innerText)`);
+  await page.eval(`${inCard('Got it')}.click()`);
+  await wait('put away', `!${inCard('Sign in')} && !/under way/.test(${card}.innerText)`);
+});
+
+test('a card for someone else, or for an account signed in to in Settings, has the link and no button; an old worker gives its command', { skip }, async () => {
+  await open([], '#/p/1', { events: [notice(ROW, { to: 'Josh' })] });
+  await wait('the link', `${card}?.querySelector('.qtitle a')`);
+  assert.equal(await page.eval(`!!${inCard('Sign in')}`), false);
+  await open([], '#/p/1', { events: [notice('Settings → Your account → Claude', { on: 'perigee' })] });
+  await wait('the link', `${card}?.querySelector('.qtitle a')`);
+  assert.deepEqual(await page.eval(`[${card}.querySelector('.qtitle a').getAttribute('href'), !!${inCard('Sign in')}]`), ['#/p/1/account?show=claude-login', false]);
+  await open([], '#/p/1', { events: [notice(ROW)] });
+  await wait('its button', inCard('Sign in'));
+  await told('window.rows[0].worker.signs = false');
+  await wait('the command', `/signin 2/.test(${card}.querySelector('pre')?.innerText) && !${inCard('Sign in')}`);
 });

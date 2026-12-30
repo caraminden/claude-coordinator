@@ -34,6 +34,7 @@ import { refreshViewerBar, setViewerGallery } from './artifacts.js';
 import { appPathLinks } from './threadrefs.js';
 import { jobRecipe } from './jobs.js';
 import { settingBody } from './setting-card.js';
+import { signInNotice } from './signin-card.js';
 import { stepsCard, stepsSaid, unsentSteps } from './steps-card.js';
 
 /**
@@ -1127,8 +1128,13 @@ export function questionCard(ticketId, card, opts = {}) {
 function noticeCard(ticketId, card, opts) {
   const head = whoLine('tells', card, opts);
   const status = h('span', { class: 'muted' });
-  const got = h('button', { type: 'button', class: 'small' }, 'Got it');
-  const el = h('div', { class: 'qcard notice' }, head.el, h('div', { class: 'qtitle' }, cardText(card.notice ?? '', ticketId)), h('div', { class: 'row' }, status, h('span', { class: 'spacer' }), got));
+  let signedIn = false;
+  const signin = signInNotice(card, () => {
+    signedIn = true;
+    head.done('signed in');
+  });
+  const got = h('button', { type: 'button', class: signin?.go ? 'secondary small' : 'small' }, 'Got it');
+  const el = h('div', { class: 'qcard notice' }, head.el, h('div', { class: 'qtitle' }, signin?.words ?? cardText(card.notice ?? '', ticketId)), signin?.part, h('div', { class: 'row' }, status, h('span', { class: 'spacer' }), got, signin?.go));
   let seen = false;
   const handle = {
     el,
@@ -1137,7 +1143,9 @@ function noticeCard(ticketId, card, opts) {
       got.hidden = true;
       el.classList.add('answered');
       status.textContent = '';
-      head.done(settled?.by ? `seen by ${settled.by}` : 'settled in the chat');
+      signin?.close();
+      // Citadel takes a sign-in's card back itself.
+      if (!signedIn) head.done(signin && settled?.by === 'Citadel' ? 'settled by Citadel' : settled?.by ? `seen by ${settled.by}` : 'settled in the chat');
     },
   };
   got.addEventListener('click', () => {
@@ -1150,6 +1158,7 @@ function noticeCard(ticketId, card, opts) {
         seen = true;
         got.hidden = true;
         el.classList.add('answered');
+        signin?.close();
         head.done(`seen by ${me}`);
       },
       send: () => api(`api/tickets/${ticketId}/answer`, { method: 'POST', body: { questionId: card.id } }),
@@ -1158,6 +1167,7 @@ function noticeCard(ticketId, card, opts) {
         seen = false;
         got.hidden = false;
         el.classList.remove('answered');
+        signin?.close(false);
         head.done(`waiting on ${card.to === me ? 'you' : card.to}`);
       },
       label: 'mark the notice seen',

@@ -71,7 +71,7 @@ export const loginNoticeKey = (l: LoginAt) => `login_notice:${l.uid}:${l.n}:${l.
 /** A notice as a ping's plain text: a command block becomes its bare line. */
 export const plainNotice = (words: string) => words.replace(/\n```\S*\n([\s\S]*?)\n```/g, ' $1');
 
-/** The card's words: what happened, what it means for their turns, and how to sign in. */
+/** The card's words: what happened, what it means for their turns, and how to sign in. public/signin-card.js reads the account, the computer and the page to link from them (test/login-notices.test.ts). */
 export function loginWords(l: LoginTrouble): string {
   const who = `Account ${l.n}${l.label === `account ${l.n}` ? '' : ` (${l.label})`} on ${l.computer}`;
   const what = l.endsAt === undefined ? `Claude sign-in expired: ${who}.` : `Claude sign-in runs out ${pacificStamp(l.endsAt)}: ${who}.`;

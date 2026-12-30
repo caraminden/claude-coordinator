@@ -253,6 +253,23 @@ const terminalOf = (m) => (m.worker?.wsl ? 'PowerShell' : 'a terminal');
 /** @param {string} tag @param {string} text */
 const block = (tag, text) => markdownElement(`\`\`\`${tag}\n${text}\n\`\`\``);
 
+/** The line to run at a computer whose worker can't be asked for a sign-in. @param {MachineRow} m @param {number} n */
+export const terminalSteps = (m, n) => [h('p', {}, `Paste this in ${terminalOf(m)} on ${m.name}.`), block(m.worker?.wsl ? 'powershell' : 'bash', signInCommand(m, (m.worker?.accounts?.length ?? 0) > 1 || n > 1 ? `signin ${n}` : 'signin'))];
+
+/** The sign-in as it stands, at one of the places that can show it at once: each code field keeps an id of its own. @param {MachineRow} m @param {NonNullable<import('./types.js').MachineWorker['signin']>} s @param {string} place */
+export function flowAt(m, s, place) {
+  const flow = signInFlow(m, s, whoOf(m, s.n), drawProblems);
+  for (const el of flow.querySelectorAll('input, label')) el.setAttribute(el instanceof HTMLLabelElement ? 'for' : 'id', `machine-signin-code-${m.id}-${place}`);
+  return flow;
+}
+
+/** Start one account's sign-in from outside the list (its chat card): the computer's entry shows it, and says Fixed once it goes. @param {MachineRow} m @param {number} n */
+export function signInAt(m, n) {
+  const p = problems().find((x) => x.machine === m.id && x.act?.kind === 'signin');
+  if (p) pressed.add(p.id);
+  void startSignIn(m, n, drawProblems);
+}
+
 /** What its button opened under it. @param {MachineProblem} p @param {Place} place */
 function openedPart(p, place) {
   const m = rowOf(p);
@@ -261,9 +278,7 @@ function openedPart(p, place) {
   if (p.act.kind === 'signin' && s && (signingIn(s) || s.step === 'failed')) {
     const r = rounds.get(p.id);
     const of = r?.of ?? 1;
-    const flow = signInFlow(m, s, whoOf(m, s.n), drawProblems);
-    // Two places can show it at once (a phone's drawer and the line over its chat): each field keeps an id of its own.
-    for (const el of flow.querySelectorAll('input, label')) el.setAttribute(el instanceof HTMLLabelElement ? 'for' : 'id', `machine-signin-code-${m.id}-${place}`);
+    const flow = flowAt(m, s, place);
     return h('div', { class: 'mprob-more' }, of > 1 ? h('p', { class: 'mprob-round' }, `Sign-in ${Math.min(of, of - (p.act.rounds ?? 1) + 1)} of ${of}`) : null, flow);
   }
   if (!opened.has(`${p.id} act`)) return null;
@@ -341,6 +356,9 @@ const goneEntry = (p) => h('div', { class: 'mprob', 'data-id': p.id, 'data-done'
 /** Whether anything is drawn: what is open, and what was just fixed. */
 export const hasProblems = () => problems().length + fixed.size > 0;
 
+/** Whether one just fixed still says so. */
+export const justFixed = () => fixed.size > 0;
+
 /** @type {Map<Place, HTMLElement>} */
 const hosts = new Map();
 /** @type {Map<string, () => void>} */
@@ -367,10 +385,14 @@ export function problemsPart(place) {
 function fill(el, place) {
   const rows = problems().map((p) => entry(p, place));
   for (const { p, at } of fixed.values()) rows.splice(at, 0, goneEntry(p));
-  // A code half typed keeps its place over a redraw (its text is kept by the sign-in).
+  refill(el, rows);
+  el.hidden = !rows.length;
+}
+
+/** Draw `el` again: a code half typed keeps its place (its text is kept by the sign-in). @param {HTMLElement} el @param {(Node | string)[]} rows */
+export function refill(el, rows) {
   const at = document.activeElement instanceof HTMLInputElement && el.contains(document.activeElement) ? document.activeElement : null;
   el.replaceChildren(...rows);
-  el.hidden = !rows.length;
   const back = at?.id ? document.getElementById(at.id) : null;
   if (!(back instanceof HTMLInputElement) || !at) return;
   back.value = at.value;

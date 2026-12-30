@@ -110,6 +110,22 @@ test('the words say what stops with no other account, and where an account linke
   assert.equal(w, 'Claude sign-in expired: Account 2 (two@example.com) on perigee. No other account of yours can take over, so your turns stop until you sign in. To sign in again: Settings → Your account → Claude.');
 });
 
+test('the card reads its account, computer and page from the words (#3106)', async () => {
+  const { readSignIn } = await import('../public/signin-card.js');
+  const pc = { id: 4, name: 'cara-desktop' };
+  for (const covered of [true, false]) {
+    for (const endsAt of [undefined, Date.UTC(2026, 11, 30, 20)]) {
+      const at = { n: 2, label: 'two@example.com', command: null, covered, endsAt };
+      assert.deepEqual(readSignIn(loginWords(trouble(1, { ...at, machine: pc, computer: pc.name }))), { n: 2, computer: pc.name });
+      assert.deepEqual(readSignIn(loginWords(trouble(1, at))), { n: 2, computer: null });
+      assert.deepEqual(readSignIn(loginWords(trouble(1, { covered, endsAt }))), { n: 1, computer: null }, 'a command stays in the words');
+    }
+  }
+  // Word for word, the card that was open on 2026-12-29.
+  assert.deepEqual(readSignIn('Claude sign-in expired: Account 2 (two@example.com) on cara-desktop. Your turns carry on where a sign-in still works. To sign in again: its row on the Machines page.'), { n: 2, computer: 'cara-desktop' });
+  assert.equal(readSignIn('Your build is ready on cara-desktop.'), null);
+});
+
 /** The server login's person with these accounts, through the real ClaudeLink. */
 function linked(accounts: Partial<ClaudeAccount>[]) {
   const { user, project } = person();

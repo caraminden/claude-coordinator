@@ -1496,6 +1496,9 @@ export function podmanRunArgs(job, block, resume) {
 }
 
 const cacheName = (kind) => kind.replace(/[^A-Za-z0-9_-]/g, '_');
+/** When each kind's cache was last used, beside the caches: no kind's name has a dot, and no container sees it. */
+const cacheUsedFile = (home) => join(home, 'cache', '.used.json');
+const sizeText = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.ceil(bytes / 1024 ** 2)} MB`);
 
 /** Why a job.start must be refused, or null. Only what the owner's block allows gets past. */
 export function refuseStart(msg, block) {
@@ -1733,7 +1736,7 @@ export class JobRunner {
     const busy = holders.find((j) => !j.stopping);
     if (!why && busy) why = `job ${busy.id} holds this machine's GPU slot (${busy.state})`;
     const need = why ? 0 : msg.inputs.reduce((n, f) => n + f.size, 0);
-    if (!why && !this.makeRoom(need)) why = `the jobs folder would go over its ${block.max_disk_gb} GB`;
+    if (!why && !this.makeRoom(need, { kind: msg.kind.name })) why = `the jobs folder would go over its ${block.max_disk_gb} GB. ${this.heldText(need)}`;
     if (why) return this.refuse(msg, why);
     const { name, image, command, gpu, network, reads, resumable } = msg.kind;
     const job = {
@@ -1755,6 +1758,7 @@ export class JobRunner {
     this.jobs.set(job.id, job);
     for (const d of ['in', 'out', 'state']) mkdirSync(this.dir(job, d), { recursive: true });
     mkdirSync(join(block.dir, 'cache', cacheName(name)), { recursive: true });
+    this.cacheUsed(job);
     this.save(job);
     if (block.distro) {
       // Made through WSL's share they are root's (the distro's default user): the worker user's container writes in them.
@@ -1999,6 +2003,8 @@ export class JobRunner {
       if (rm.code !== 0 && (await this.exec(this.podman, ['inspect', '--format', '{{.State.Status}}', this.name(job)])).code === 0) {
         return this.log(`Job ${job.id}: its container won't go, /out waits: ${rm.out.slice(-300)}`);
       }
+      if (!job._gone) this.cacheUsed(job);
+      job._gone = true;
       await this.report(job);
       if (!(await this.uploadOutputs(job))) return;
       await this.uploadLog(job);
@@ -2111,7 +2117,7 @@ export class JobRunner {
           this.stop(j, 'failed', `it hit its time limit of ${Math.round(j.limit_s / 60)} min`);
           continue;
         }
-        if (cap && du(j.home) > cap) {
+        if (cap && !this.makeRoom(0, { home: j.home })) {
           this.stop(j, 'failed', `the jobs folder went over its ${cap / 1024 ** 3} GB`);
           continue;
         }
@@ -2126,36 +2132,116 @@ export class JobRunner {
     }
   }
 
-  /** Room for `need` more bytes under the disk cap, deleting the oldest finished job folders if it must. */
-  makeRoom(need) {
-    const cap = this.block.max_disk_gb * 1024 ** 3;
-    const used = du(this.block.dir);
-    if (used + need <= cap) return true;
-    const done = [];
-    for (const e of readdirSync(this.block.dir)) {
-      if (!JOB_ID.test(e) || this.jobs.get(e)?.final_sent === false) continue;
-      try {
-        const j = JSON.parse(readFileSync(join(this.block.dir, e, 'job.json'), 'utf8'));
-        // Results the server never took (over its cap, or an upload that failed) exist only here: the owner clears those.
-        if (j.final_sent && !(j.outputs ?? []).some((o) => o && o.uploaded === false)) done.push({ id: e, ended: j.ended_at ?? 0 });
-      } catch {}
+  /** Marks a job's kind's cache as used now. Written down, so an agent restart keeps the order. */
+  cacheUsed(job) {
+    const name = cacheName(job.kind.name);
+    try {
+      if (existsSync(join(job.home, 'cache', name))) writeFileSync(cacheUsedFile(job.home), JSON.stringify({ ...this.cachesUsed(job.home), [name]: Date.now() }));
+    } catch (err) {
+      this.log(`Job ${job.id}: could not note when its cache was used: ${err.message}`);
     }
-    // Oldest first, and only as many as it takes; none at all when even every one wouldn't make room.
+  }
+
+  cachesUsed(home) {
+    try {
+      return JSON.parse(readFileSync(cacheUsedFile(home), 'utf8')) ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** What is in the jobs folder: finished job folders and idle caches, which may be deleted, and what must stay. */
+  holdings(home) {
+    const jobs = [];
+    const caches = [];
+    const kept = { results: 0, ids: [], inUse: 0 };
+    // A job on its way out has its cache until its container is gone.
+    const live = [...this.jobs.values()].filter((j) => ['starting', 'running', 'paused'].includes(j.state) || (j.state === 'uploading' && !j._gone));
+    for (const e of readdirSync(home)) {
+      if (!JOB_ID.test(e)) continue;
+      const path = join(home, e);
+      if (live.some((j) => j.id === e)) {
+        kept.inUse += du(path);
+        continue;
+      }
+      let j = null;
+      try {
+        j = JSON.parse(readFileSync(join(path, 'job.json'), 'utf8'));
+      } catch {}
+      if (!j) continue;
+      // Results the server never took (over its cap, or an upload that failed) exist only here: the owner clears those.
+      if (this.jobs.get(e)?.final_sent === false || !j.final_sent || (j.outputs ?? []).some((o) => o && o.uploaded === false)) {
+        kept.results += du(path);
+        kept.ids.push(e);
+      } else jobs.push({ id: e, path, at: j.ended_at ?? 0, what: `Job ${e}: its folder` });
+    }
+    const used = this.cachesUsed(home);
+    const busy = new Set(live.map((j) => cacheName(j.kind.name)));
+    const root = join(home, 'cache');
+    for (const e of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) {
+      if (!e.isDirectory()) continue;
+      const path = join(root, e.name);
+      if (busy.has(e.name)) kept.inUse += du(path);
+      // One from before last use was noted has none, so it counts as the oldest.
+      else caches.push({ name: e.name, path, at: Number(used[e.name]) || 0, what: `Jobs: the cache of ${e.name}, used by no job here now,` });
+    }
+    return { jobs, caches, kept };
+  }
+
+  /**
+   * Room for `need` more bytes under the disk cap: finished job folders go first, then caches no job here is using, each
+   * oldest first, and the cache of `kind` (the job about to start) last.
+   * @param {number} need
+   * @param {{ home?: string, kind?: string | null }} [of]
+   */
+  makeRoom(need, { home = this.block.dir, kind = null } = {}) {
+    const cap = this.block.max_disk_gb * 1024 ** 3;
+    const used = du(home);
+    if (used + need <= cap) return true;
+    const { jobs, caches } = this.holdings(home);
+    const own = kind === null ? null : cacheName(kind);
+    const oldest = (a, b) => a.at - b.at;
+    // Only as many as it takes; none at all when even every one wouldn't make room.
     let free = used;
     const go = [];
-    for (const d of done.sort((a, b) => a.ended - b.ended)) {
+    for (const d of [...jobs.sort(oldest), ...caches.sort((a, b) => Number(a.name === own) - Number(b.name === own) || oldest(a, b))]) {
       if (free + need <= cap) break;
-      d.size = du(join(this.block.dir, d.id));
-      free -= d.size;
-      go.push(d);
+      const size = du(d.path);
+      if (!size) continue;
+      free -= size;
+      go.push({ ...d, size });
     }
     if (free + need > cap) return false;
-    for (const { id } of go) {
-      rmSync(join(this.block.dir, id), { recursive: true, force: true });
-      this.jobs.delete(id);
-      this.log(`Job ${id}: its folder deleted to make room`);
+    let failed = false;
+    for (const { id, path, what, size } of go) {
+      try {
+        rmSync(path, { recursive: true, force: true });
+      } catch (err) {
+        failed = true;
+        this.log(`${what} could not be deleted to make room: ${err.message}`);
+        continue;
+      }
+      if (id) this.jobs.delete(id);
+      this.log(`${what} deleted to make room (${sizeText(size)})`);
     }
-    return true;
+    return !failed || du(home) + need <= cap;
+  }
+
+  /** After makeRoom said no: what holds the space, in words for the person whose job was refused. */
+  heldText(need) {
+    const home = this.block.dir;
+    const { jobs, caches, kept } = this.holdings(home);
+    const clear = [...jobs, ...caches].reduce((n, d) => n + du(d.path), 0);
+    const other = du(home) - clear - kept.results - kept.inUse;
+    const { ids } = kept;
+    const parts = [
+      need && `this job's input files need ${sizeText(need)}`,
+      kept.results && `results Citadel never took hold ${sizeText(kept.results)} (job${ids.length === 1 ? '' : 's'} ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ` and ${ids.length - 8} more` : ''})`,
+      kept.inUse && `a job still ending holds ${sizeText(kept.inUse)} with its cache`,
+      clear && `old job folders and caches hold ${sizeText(clear)}, and clearing them is not enough`,
+      other > 1024 ** 2 && `other files there hold ${sizeText(other)}`,
+    ].filter(Boolean);
+    return `What takes the space: ${parts.join('; ')}`;
   }
 
   /** At start: every job folder, the unfinished ones picked up again where their containers are. */

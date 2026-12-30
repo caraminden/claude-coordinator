@@ -16,7 +16,10 @@ reports its state every 10 s. The design is the shared folder's `specs/desktop-g
 
 The owner's `jobs` block in `machine-agent.json` is the outer wall: whatever the app sends, a job reads only the
 folders listed there, runs at most `max_limit_h` hours of running time (paused time doesn't count) and the jobs
-folder holds at most `max_disk_gb`. Without the block every job is refused. A refused job shows its reason in the
+folder holds at most `max_disk_gb`, `/cache` included. When a job needs room, or a running one fills the folder, the
+agent deletes finished job folders and then the caches of kinds with no job here, least recently used first. So
+**`/cache` can be empty at any start**: a kind keeps there only what it can fetch again, and one whose jobs run with no
+network needs its download job run again after that. Without the block every job is refused. A refused job shows its reason in the
 app ("Refused by the machine: …").
 
 ## Set it up (once, on the PC)

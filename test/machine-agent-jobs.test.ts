@@ -657,6 +657,124 @@ test('room for a new job deletes the oldest finished folders only, and none when
   );
 });
 
+/** A jobs folder with caches of these sizes, as jobs before this one left them; `used` as an earlier agent noted it. */
+function withCaches(caches: Record<string, number>, used?: Record<string, number>) {
+  const dir = mkdtempSync(join(root, 'caches-'));
+  for (const [name, bytes] of Object.entries(caches)) {
+    mkdirSync(join(dir, 'cache', name, 'hf'), { recursive: true });
+    writeFileSync(join(dir, 'cache', name, 'hf', 'model.bin'), Buffer.alloc(bytes));
+  }
+  if (used) writeFileSync(join(dir, 'cache', '.used.json'), JSON.stringify(used));
+  const left = () => Object.keys(caches).filter((n) => existsSync(join(dir, 'cache', n, 'hf')));
+  return { dir, left };
+}
+const kb = (n: number) => (n * 1000) / 1024 ** 3;
+
+test("a cache another kind's finished job left behind does not lock the machine: the next job starts", async () => {
+  const { dir, left } = withCaches({ 'voice-model-trial': 60_000 });
+  const lines: string[] = [];
+  const r = runner(block({ dir, max_disk_gb: kb(50) }), (l) => lines.push(l));
+  const msg = start({}, { name: 'Tattoo pictures' });
+  await r.handle(msg);
+  await until('running', () => lastState(msg.id)?.state === 'running', undefined, statesTail);
+  assert.deepEqual(left(), []);
+  assert.ok(
+    lines.some((l) => /cache of voice-model-trial.*deleted to make room/.test(l)),
+    lines.join('\n'),
+  );
+});
+
+test('idle caches go least recently used first, one with no record as the oldest, the starting kind last, and only as many as it takes', async () => {
+  // Names in the opposite order to their last use, so a folder's listing order can't pass for it.
+  const caches = { a_mine: 10_000, b_new: 10_000, c_old: 10_000, d_none: 10_000 };
+  const used = { a_mine: 100, b_new: 300, c_old: 200 };
+  const at = async (need: number) => {
+    const { dir, left } = withCaches(caches, used);
+    const r = runner(block({ dir, max_disk_gb: kb(41) }));
+    await r.ready;
+    return [r.makeRoom(need, { kind: 'a mine' }), left()];
+  };
+  assert.deepEqual(await at(500), [true, ['a_mine', 'b_new', 'c_old', 'd_none']]);
+  assert.deepEqual(await at(5000), [true, ['a_mine', 'b_new', 'c_old']]);
+  assert.deepEqual(await at(15_000), [true, ['a_mine', 'b_new']]);
+  assert.deepEqual(await at(25_000), [true, ['a_mine']]);
+  assert.deepEqual(await at(35_000), [true, []]);
+  assert.deepEqual(await at(45_000), [false, ['a_mine', 'b_new', 'c_old', 'd_none']]);
+});
+
+test('finished job folders go before any cache', async () => {
+  const { dir, left } = withCaches({ k: 10_000 });
+  mkdirSync(join(dir, '1'));
+  writeFileSync(join(dir, '1', 'r.bin'), Buffer.alloc(10_000));
+  writeFileSync(join(dir, '1', 'job.json'), JSON.stringify({ id: '1', kind: { name: 'k' }, state: 'done', final: { state: 'done' }, final_sent: true, ended_at: Date.now(), outputs: [] }));
+  const r = runner(block({ dir, max_disk_gb: kb(21) }));
+  await r.ready;
+  assert.equal(r.makeRoom(5000), true);
+  assert.ok(!existsSync(join(dir, '1')));
+  assert.deepEqual(left(), ['k']);
+});
+
+test('a job marks its cache as used when it starts and when it ends, and a new agent still knows', async () => {
+  const { dir, left } = withCaches({ idle: 10_000, whisperx: 10_000 }, { idle: 1000, whisperx: 1 });
+  const used = () => JSON.parse(readFileSync(join(dir, 'cache', '.used.json'), 'utf8'));
+  const first = runner(block({ dir }));
+  const msg = start();
+  await first.handle(msg);
+  await until('running', () => lastState(msg.id)?.state === 'running', undefined, statesTail);
+  const began = used().whisperx;
+  assert.ok(began > 1000);
+  exitContainer(msg.id, 0);
+  await until('done', () => lastState(msg.id)?.state === 'done', undefined, statesTail);
+  assert.ok(used().whisperx > began);
+  assert.equal(used().idle, 1000);
+  first.close();
+  rmSync(join(dir, String(msg.id)), { recursive: true });
+  const second = runner(block({ dir, max_disk_gb: kb(21) }));
+  await second.ready;
+  assert.equal(second.makeRoom(5000), true);
+  assert.deepEqual(left(), ['whisperx']);
+});
+
+test('a refusal says what holds the space, and deletes nothing', async () => {
+  const { dir, left } = withCaches({ idle: 3_000_000 });
+  mkdirSync(join(dir, '7'));
+  writeFileSync(join(dir, '7', 'r.bin'), Buffer.alloc(9_000_000));
+  writeFileSync(join(dir, '7', 'job.json'), JSON.stringify({ id: '7', kind: { name: 'k' }, state: 'done', final: { state: 'done' }, final_sent: true, ended_at: 1, outputs: [{ path: 'r.bin', size: 9_000_000, uploaded: false }] }));
+  const r = runner(block({ dir, max_disk_gb: kb(5000) }));
+  const msg = start();
+  await r.handle(msg);
+  const why = lastState(msg.id)?.error ?? '';
+  assert.match(why, /would go over its/);
+  assert.match(why, /results Citadel never took hold 9 MB \(job 7\)/);
+  assert.match(why, /old job folders and caches hold 3 MB, and clearing them is not enough/);
+  assert.deepEqual(left(), ['idle']);
+  assert.ok(existsSync(join(dir, '7', 'r.bin')));
+});
+
+test("a running job that fills the folder has other kinds' caches cleared first, and its own is never touched", async () => {
+  const { dir, left } = withCaches({ idle: 30_000, whisperx: 10_000 });
+  const r = runner(block({ dir, max_disk_gb: kb(50) }));
+  const msg = start();
+  await r.handle(msg);
+  await until('running', () => lastState(msg.id)?.state === 'running', undefined, statesTail);
+  writeFileSync(join(dir, 'cache', 'whisperx', 'more.bin'), Buffer.alloc(20_000));
+  await until('the idle cache cleared', () => !left().includes('idle'), undefined, statesTail);
+  const seen = statesOf(msg.id).length;
+  await until('still reporting', () => statesOf(msg.id).length > seen + 8, undefined, statesTail);
+  assert.equal(lastState(msg.id)?.state, 'running');
+  // Paused, it still has its cache: nothing else is left to clear, so there is no room.
+  await r.handle({ type: 'job.pause', id: msg.id });
+  await until('paused', () => lastState(msg.id)?.state === 'paused', undefined, statesTail);
+  assert.equal(r.makeRoom(30_000), false);
+  await r.handle({ type: 'job.resume', id: msg.id });
+  await until('running again', () => lastState(msg.id)?.state === 'running', undefined, statesTail);
+  // Its own cache alone over the cap: the job ends, as before.
+  writeFileSync(join(dir, 'cache', 'whisperx', 'more.bin'), Buffer.alloc(60_000));
+  await until('stopped', () => lastState(msg.id)?.state === 'failed', undefined, statesTail);
+  assert.match(lastState(msg.id)!.error!, /went over/);
+  assert.deepEqual(left(), ['whisperx']);
+});
+
 test('an upload the app answers with a 5xx is tried again without a reconnect', async () => {
   const r = runner();
   const msg = start();

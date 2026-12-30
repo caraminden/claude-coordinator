@@ -869,7 +869,7 @@ function appTiles(a, days, ships, redraw) {
 /** @param {StatusApp['backup']} b */
 function appBackupTile({ day, ok, empty }) {
   const said = day ? (ok ? 'Yes' : 'Stale') : empty ? 'Nothing to copy' : 'None yet';
-  const why = day ? `Its newest nightly folder with files is ${day}` : empty ? 'Files must sit directly in backups/<day>/, not in subfolders' : 'It has not written backups/<day>/ under its data folder';
+  const why = day ? `Its newest nightly folder with files is ${day}` : empty ? 'Files must sit directly in backups/<day>/, not in subfolders' : 'No files in backups/<day>/ under its data folder yet';
   return tile('Last backup', said, why, null, { tone: empty || (day && !ok) ? 'warn' : null, key: 'backup' });
 }
 

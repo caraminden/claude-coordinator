@@ -50,6 +50,7 @@ const copied = (f: Dirent): boolean => f.isFile() && /^[A-Za-z0-9_][A-Za-z0-9._-
 /**
  * Whether the app had anything to back up when its newest day folder was made. By creation time: a live database's
  * modified time is always recent. One look at the app's own top level; what can't be read counts as yes, so a real miss still shows.
+ * shortcut: a file saved by writing a new one over it is new at every save, so an app whose whole top level is saved that way is missed; upgrade when an app is.
  */
 async function hadData(appData: string, newestDay: string): Promise<boolean> {
   try {

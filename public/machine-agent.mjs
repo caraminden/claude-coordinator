@@ -2003,7 +2003,7 @@ export class JobRunner {
       if (rm.code !== 0 && (await this.exec(this.podman, ['inspect', '--format', '{{.State.Status}}', this.name(job)])).code === 0) {
         return this.log(`Job ${job.id}: its container won't go, /out waits: ${rm.out.slice(-300)}`);
       }
-      if (!job._gone) this.cacheUsed(job);
+      this.cacheUsed(job, job.ended_at);
       job._gone = true;
       await this.report(job);
       if (!(await this.uploadOutputs(job))) return;
@@ -2132,11 +2132,12 @@ export class JobRunner {
     }
   }
 
-  /** Marks a job's kind's cache as used now. Written down, so an agent restart keeps the order. */
-  cacheUsed(job) {
+  /** Marks a job's kind's cache as used at `at`. Written down, so an agent restart keeps the order; an end sent late never moves it. */
+  cacheUsed(job, at = Date.now()) {
     const name = cacheName(job.kind.name);
     try {
-      if (existsSync(join(job.home, 'cache', name))) writeFileSync(cacheUsedFile(job.home), JSON.stringify({ ...this.cachesUsed(job.home), [name]: Date.now() }));
+      const used = this.cachesUsed(job.home);
+      if (existsSync(join(job.home, 'cache', name))) writeFileSync(cacheUsedFile(job.home), JSON.stringify({ ...used, [name]: Math.max(at, Number(used[name]) || 0) }));
     } catch (err) {
       this.log(`Job ${job.id}: could not note when its cache was used: ${err.message}`);
     }
@@ -2223,7 +2224,7 @@ export class JobRunner {
         } catch (err) {
           this.stuck.add(path);
           this.log(`${what} could not be deleted to make room: ${err.message}`);
-          continue;
+          break; // look again before anything else goes: without this one it may not be enough
         }
         if (id) this.jobs.delete(id);
         this.log(`${what} deleted to make room (${sizeText(size)})`);

@@ -718,6 +718,9 @@ test('a cache that will not delete does not hide the next one', { skip: process.
   try {
     const r = runner(block({ dir, max_disk_gb: kb(21) }));
     await r.ready;
+    // Both would be enough, but the stuck one won't go and the other alone isn't: it stays.
+    assert.equal(r.makeRoom(15_000), false);
+    assert.deepEqual(left(), ['stuck', 'next']);
     assert.equal(r.makeRoom(5000), true);
     assert.deepEqual(left(), ['stuck']);
     // Nothing else to clear: refused, with the stuck one named for what it is.
@@ -761,6 +764,17 @@ test('a job marks its cache as used when it starts and when it ends, and a new a
   await second.ready;
   assert.equal(second.makeRoom(5000), true);
   assert.deepEqual(left(), ['whisperx']);
+});
+
+test('an end the app hears only after an agent restart does not make its cache look newly used', async () => {
+  const { dir } = withCaches({ old: 1000, newer: 1000 }, { old: 1000, newer: 3000 });
+  mkdirSync(join(dir, '8', 'out'), { recursive: true });
+  const ended = { id: '8', home: dir, kind: { name: 'old', reads: [] }, limit_s: 60, inputs: [], state: 'uploading', run_ms: 0, since: null, gpu_busy_s: 0, started_at: 1, paused: null, outputs: [], final: { state: 'done', error: null, exit_code: 0 }, final_sent: false, ended_at: 2000 };
+  writeFileSync(join(dir, '8', 'job.json'), JSON.stringify(ended));
+  const r = runner(block({ dir }));
+  await r.connected();
+  await until('its end sent', () => r.jobs.get('8')?.final_sent === true, undefined, statesTail);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'cache', '.used.json'), 'utf8')), { old: 2000, newer: 3000 });
 });
 
 test('a refusal says what holds the space, and deletes nothing', async () => {

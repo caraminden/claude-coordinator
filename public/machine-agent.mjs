@@ -1762,7 +1762,7 @@ export class JobRunner {
       final_sent: false,
     };
     const need = msg.inputs.reduce((n, f) => n + f.size, 0);
-    why = await this.takeRoom(job, async () => ((await this.makeRoom(need, { home: job.home, kind: msg.kind })) ? null : `the jobs folder would go over its ${block.max_disk_gb} GB. ${await this.heldText(need, msg.kind, block.dir)}`));
+    why = await this.takeRoom(job, async () => ((await this.makeRoom(need, { home: job.home, kind: msg.kind, still: () => !job.stopping })) ? null : `the jobs folder would go over its ${block.max_disk_gb} GB. ${await this.heldText(need, msg.kind, block.dir)}`));
     if (why) return this.refuse(msg, why);
     for (const d of ['in', 'out', 'state']) mkdirSync(this.dir(job, d), { recursive: true });
     mkdirSync(join(block.dir, 'cache', cacheName(name)), { recursive: true });
@@ -2227,13 +2227,14 @@ export class JobRunner {
    * Room for `need` more bytes under the disk cap: finished job folders go first, then caches no job here is using, each
    * oldest first, and the cache of `kind` (the job about to start) last: never, when it has no network to fill it again.
    * @param {number} need
-   * Adding up takes minutes, so before each delete it looks again: `still` false (the job it was for ended) ends the look, and a
+   * Adding up takes minutes, so before each delete it looks again: `still` false (the job it was for ended) or a new cap ends the look, and a
    * cache a job has taken since stays.
    * @param {{ home?: string, kind?: { name: string, network?: boolean } | null, still?: () => boolean }} [of]
    */
   async makeRoom(need, { home = this.block?.dir, kind = null, still = () => true } = {}) {
-    if (!this.block) return true; // turned off while it waited: no cap to hold to
-    const cap = this.block.max_disk_gb * 1024 ** 3;
+    const { block } = this;
+    if (!block) return true; // turned off while it waited: no cap to hold to
+    const cap = block.max_disk_gb * 1024 ** 3;
     const own = kind && cacheName(kind.name);
     const oldest = (a, b) => a.at - b.at;
     const taken = (name) => name && name !== own && [...this.jobs.values()].some((j) => !JOB_ENDED.includes(j.state) && !j._gone && cacheName(j.kind.name) === name);
@@ -2257,7 +2258,7 @@ export class JobRunner {
       if (free + need > cap) return false;
       const before = this.stuck.size;
       for (const { id, name, path, what, size } of go) {
-        if (!still() || taken(name)) return true; // the next look counts again
+        if (!still() || this.block !== block || taken(name)) return true; // the next look counts again
         this.deleting = true;
         try {
           await rm(path, { recursive: true, force: true });
@@ -2460,7 +2461,7 @@ export class BuildRunner extends JobRunner {
       final: null,
       final_sent: false,
     };
-    why = await this.takeRoom(job, async () => ((await this.makeRoom(msg.inputs[0].size, { home: job.home })) ? null : `the builds folder would go over its ${this.block.max_disk_gb} GB`));
+    why = await this.takeRoom(job, async () => ((await this.makeRoom(msg.inputs[0].size, { home: job.home, still: () => !job.stopping })) ? null : `the builds folder would go over its ${this.block.max_disk_gb} GB`));
     if (why) return this.refuse(msg, why);
     for (const d of ['in', 'out']) mkdirSync(this.dir(job, d), { recursive: true });
     this.save(job);

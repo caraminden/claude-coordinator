@@ -801,6 +801,17 @@ test('what a disk check meant to delete stays when its job ends, or a new job ta
   await live.handle({ type: 'job.stop', id: msg.id });
   await until('stopped', () => lastState(msg.id)?.state === 'stopped', undefined, statesTail);
   assert.equal(of.still!(), false);
+
+  const early = runner(block());
+  await early.ready;
+  of = {};
+  early.makeRoom = (_need: number, o = {}) => ((of = o), new Promise<boolean>(() => {}));
+  const waiting = start();
+  void early.handle(waiting);
+  await until('the start to look', () => !!of.still);
+  assert.equal(of.still!(), true);
+  void early.handle({ type: 'job.stop', id: waiting.id });
+  assert.equal(of.still!(), false, 'stopped before it had its room: it clears nothing');
 });
 
 test('a cache that will not delete does not hide the next one', { skip: process.getuid?.() === 0 && 'root deletes anything' }, async () => {

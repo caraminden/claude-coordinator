@@ -4,7 +4,7 @@
 /** @import { Ticket, View } from './types.js' */
 import { ago, api, h, icon, keepView, view } from './base.js';
 import { threadRefs } from './core.js';
-import { modelName } from './composer.js';
+import { modelName } from './model-pickers.js';
 import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
 import { emptyCard, hueRow, showFirst, statTiles, toneChip } from './look.js';
 import { pausedScheme } from './scheme-pause.js';

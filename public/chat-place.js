@@ -1,6 +1,7 @@
 // Where a chat opens and comes back to: the message you were reading, or the top of a card too tall for the window (#3142).
 import { openView, view } from './base.js';
-import { chatScroller, followChat, forgetGrown, letGo, scrollToBottom, USER_SCROLL } from './core.js';
+import { chatScroller, followChat, forgetGrown, letGo, scrollToBottom, stillAtEnd, USER_SCROLL } from './core.js';
+import { onMeasured } from './steady.js';
 
 const headBottom = () => document.getElementById('ticket-head')?.getBoundingClientRect().bottom ?? 0;
 /** The chat's height in sight, between the thread bar and the message box. */
@@ -94,6 +95,9 @@ addEventListener('resize', () => {
   if (sizedAt === (sizedAt = layoutSize())) return;
   if (followChat && view?.kind === 'project' && view.id && document.getElementById('log')) scrollToBottom();
 });
+
+// A list's redraw that measures just as the chat got shorter moves it up to its new end: the same, before its scroll event (#3158).
+onMeasured.push(stillAtEnd);
 
 /** Where each thread was scrolled to, so coming back lands in the same place. */
 export function saveScroll() {

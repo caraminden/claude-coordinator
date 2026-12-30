@@ -222,6 +222,34 @@ for (const [label, to] of [
   });
 }
 
+for (const [label, size] of [
+  ['desktop', { width: 1440, height: 900 }],
+  ['phone', { width: 390, height: 780 }],
+] as const)
+  test(`${label}: the chat's end is still followed when what is above shrinks as a message lands and the page is measured`, { skip }, async () => {
+    const page = await open(chat('End 430').hash, size);
+    await scrollUp(page, 300);
+    await scrollUp(page, 0);
+    await page.eval(`(async () => {
+      const { scrollToBottom } = await import('/core.js');
+      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const box = (height) => { const el = document.createElement('div'); el.style.height = height + 'px'; return el; };
+      const log = document.getElementById('log');
+      const above = box(16);
+      log.prepend(above);
+      scrollToBottom();
+      await frames();
+      above.remove();
+      log.append(box(100));
+      document.documentElement.scrollHeight; // measured before the next frame, as any list's redraw may
+      await frames();
+    })()`);
+    assert.equal(await page.eval(`import('/core.js').then((m) => m.followChat)`), true);
+    // And only while followed: scrolled up, the browser holds what you read as before.
+    await scrollUp(page, 300);
+    assert.equal(await page.eval(`document.documentElement.classList.contains('following')`), false);
+  });
+
 test('a chat too big to keep from where you are reading is kept with its newest part, and a reload still comes back to the place', { skip }, async () => {
   const c = chat('Big');
   const page = await open(c.hash, { width: 1440, height: 900 });

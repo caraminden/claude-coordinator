@@ -6,6 +6,8 @@
 let mouse = null; // where a mouse last moved; a touch has no resting place
 /** Where a redraw scrolled a list that was at its top, to put back once the pointer leaves it. Any other scroll since is the person's own. @type {Map<Element, { top: number, area: Element }>} */
 const nudged = new Map();
+/** Run once a redraw has measured, which lays out the whole page, the chat beside the list too. @type {(() => void)[]} */
+export const onMeasured = [];
 const POINTING_MS = 2000; // a mouse still this long is parked, not aiming
 
 /** @param {Node | null} over what the pointer is on now */
@@ -51,6 +53,7 @@ const keyed = (root) => /** @type {NodeListOf<HTMLElement>} */ (root.querySelect
 export function steady(root, draw) {
   const refocus = keepFocus();
   const settle = keepPlace(root);
+  for (const told of onMeasured) told();
   draw();
   settle();
   refocus();

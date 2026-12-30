@@ -238,10 +238,11 @@ const atBottom = () => {
   return el ? el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - BOTTOM_SLACK;
 };
 export let followChat = true;
+/** The class turns the browser's own hold on what's above off (project.css). @param {boolean} on */ const follow = (on) => document.documentElement.classList.toggle('following', (followChat = on));
 /** Stop following the chat's end, now rather than on the scroll event, so what is caught up right after doesn't pull you down. */
 export function letGo() {
   pinnedAt = Infinity;
-  followChat = false;
+  follow(false);
 }
 let pinnedAt = Infinity; // where the last scrollToBottom left the chat: one that grew since still follows, till you move from it (#3108)
 // Captured, so the viewer's chat column (whose scroll events don't bubble) counts too.
@@ -249,18 +250,19 @@ document.addEventListener(
   'scroll',
   (e) => {
     if (e.target !== document && e.target !== chatScroller()) return;
-    followChat = atBottom() || (followChat && Math.abs((chatScroller()?.scrollTop ?? window.scrollY) - pinnedAt) < 1);
+    follow(atBottom() || (followChat && Math.abs((chatScroller()?.scrollTop ?? window.scrollY) - pinnedAt) < 1));
     document.querySelector('.to-latest')?.toggleAttribute('hidden', followChat);
     renderCardJump();
   },
   { passive: true, capture: true },
 );
+/** At its end right now, so that's where it is followed from (chat-place.js says when). */ export const stillAtEnd = () => void (followChat && atBottom() && (pinnedAt = chatScroller()?.scrollTop ?? window.scrollY));
 export function scrollToBottom() {
   const el = chatScroller();
   if (el) el.scrollTop = el.scrollHeight;
   else window.scrollTo(0, document.documentElement.scrollHeight);
   pinnedAt = el?.scrollTop ?? window.scrollY;
-  followChat = true;
+  follow(true);
 }
 // Images finish loading after they are added; stay pinned to the bottom if you were following.
 document.addEventListener(
@@ -298,7 +300,7 @@ export function scrollToUnread(el) {
     const head = headEl?.getBoundingClientRect().bottom ?? 0;
     window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - head - 8);
     // Set now, not on the scroll event, so events caught up right after don't pull you back down.
-    followChat = false;
+    follow(false);
   };
   const settle = new ResizeObserver(align);
   const stop = () => {

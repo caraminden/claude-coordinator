@@ -30,7 +30,7 @@ addEventListener('pagehide', (e) => {
       unsent.map((m) => m.text),
     );
     const files = unsent.flatMap((m) => m.saved ?? []);
-    if (files.length) chatAttachments(chatId).restore(/** @type {any} */ (files));
+    if (files.length) chatAttachments(chatId).restore(/** @type {import("./types/chat.d.ts").SavedItem[]} */ (files));
   }
   for (const [held, chatId] of holds)
     toDraft(

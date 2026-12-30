@@ -347,6 +347,19 @@ test('a card settled in place, by a result event or by a message closes at the f
   );
 });
 
+test('a settings card drawn again while it still waits is not answered yet', () => {
+  const row = (id: number, kind: string, data: unknown, at: number) => ({ id, ticket_id: 1, kind, data: JSON.stringify(data), created_at: at }) as EventRow;
+  const drawn = [row(1, 'plan', { id: 'p' }, 10), row(2, 'plan_result', { id: 'p', status: 'pending' }, 20)];
+  assert.deepEqual(
+    cardTimes(drawn, []).map((c) => c.end),
+    [null],
+  );
+  assert.deepEqual(
+    cardTimes([...drawn, row(3, 'plan_result', { id: 'p', status: 'approved' }, 50)], []).map((c) => c.end),
+    [50],
+  );
+});
+
 test('the longest chat reads in pages, and again for only what is new', async () => {
   const m = minion();
   m.init(0);

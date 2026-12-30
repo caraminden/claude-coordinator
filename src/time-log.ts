@@ -576,7 +576,9 @@ export function cardTimes(rows: EventRow[], marks: Mark[]): CardTime[] {
       cards.set(id, { id, event: r.id, at: r.created_at, end: null });
       const settled = d.settled as { at?: unknown } | undefined;
       if (typeof settled?.at === 'number') closeAt(id, settled.at);
-    } else closeAt(id, ((d.settled as { at?: number } | undefined)?.at ?? r.created_at) as number);
+    } else if (d.status !== 'pending')
+      // pending: a settings card redrawn with a newer value (#3111), still waiting
+      closeAt(id, ((d.settled as { at?: number } | undefined)?.at ?? r.created_at) as number);
   }
   for (const m of marks) if (m.answers) closeAt(m.answers, m.at);
   return [...cards.values()];

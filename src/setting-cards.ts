@@ -22,6 +22,8 @@ export interface SettingCard {
   /** No button, and why; `asked` is then in words. */
   link?: string;
   asked?: string;
+  /** Set with `link`: what it is now, in words, where that can be shown. */
+  now?: string;
   kind?: ButtonSetting['kind'];
   options?: [string | boolean, string][];
   min?: number;
@@ -71,6 +73,8 @@ async function describe(app: App, session: Session, project: Project, s: ButtonS
   if (s.kind !== 'choice') {
     const loose = s.loosens?.(was, s.kind === 'number' ? s.max! : value) ?? (s.kind === 'number' && s.none ? s.loosens?.(was, null) : null);
     if (loose) warn['*'] = loose;
+    const less = s.kind === 'number' && s.loosens?.(was, s.min!);
+    if (less) warn['-'] = less;
   }
   return {
     key: s.key,
@@ -94,6 +98,11 @@ async function describe(app: App, session: Session, project: Project, s: ButtonS
   };
 }
 
+/** What a setting with no button here is now, or undefined for a login, a person's own or a page of many. */
+function nowText(s: Setting, app: App, project: Project): string | undefined {
+  return hasButton(s) ? valueText(s, s.read({ app, project, target: '' })) : s.now?.(project);
+}
+
 /** The card for a call of propose_setting, or a 400 saying what to send instead. */
 export async function askCard(app: App, session: Session, project: Project, body: Record<string, unknown>): Promise<{ summary: string; plan: string; setting: SettingCard }> {
   const s = findSetting(body.setting);
@@ -107,11 +116,12 @@ export async function askCard(app: App, session: Session, project: Project, body
     if (!hasButton(s) && s.secret && body.value != null) throw new HttpError(400, `${s.label} is a login or a key: leave value out, and never put one in a chat. Say what is needed in why`);
     const asked = body.value == null ? '' : String(Array.isArray(body.value) ? body.value.join(', ') : body.value).slice(0, 300);
     const page = spotHref(s, project.id);
+    const now = nowText(s, app, project);
     const scope = s.scope === 'citadel' ? 'Citadel-wide' : s.scope === 'you' ? 'Your own' : project.name;
     return {
       summary: `Change "${s.label}"`,
-      plan: `${asked ? `Asked for: ${asked}\n\n` : ''}Why: ${why}\n\n[${s.label}](${page})`,
-      setting: { key: s.key, label: s.label, project: { id: project.id, name: project.name }, scope, affects: s.affects, why, page, link: closed!, ...(asked ? { asked } : {}) },
+      plan: `${now ? `Now: ${now}\n\n` : ''}${asked ? `Asked for: ${asked}\n\n` : ''}Why: ${why}\n\n[${s.label}](${page})`,
+      setting: { key: s.key, label: s.label, project: { id: project.id, name: project.name }, scope, affects: s.affects, why, page, link: closed!, ...(now ? { now } : {}), ...(asked ? { asked } : {}) },
     };
   }
   if (body.value === undefined) throw new HttpError(400, 'Pass value: what you want it to be');
@@ -126,7 +136,7 @@ export async function askCard(app: App, session: Session, project: Project, body
   };
 }
 
-export type Approved = { said: string; saved?: Value } | { newer: SettingCard; now: string };
+export type Approved = { said: string; saved?: Value } | { newer: SettingCard; now: string | null };
 
 /**
  * Approve: save `raw` (the value left on the card's control, else the one asked for) through the setting's own page route
@@ -143,11 +153,13 @@ export async function approveSetting(app: App, session: Session, card: SettingCa
   if (!project) throw new HttpError(409, `${card.project.name} was removed`);
   const w = { app, project, target: card.target ?? '' };
   if (s.targets && !s.targets.list(w).includes(w.target)) throw new HttpError(409, `${card.label} is gone`);
-  const value = (await tryValue(s, parseValue(s, raw === undefined ? card.value : raw), w, session)).value;
+  const { value, also } = await tryValue(s, parseValue(s, raw === undefined ? card.value : raw), w, session);
   const now = s.read(w);
   const asked = same(value, card.value!) ? '' : ` That is not what you asked for (${valueText(s, card.value!)}): ${session.name} picked it on the card.`;
   if (same(now, value)) return { saved: value, said: `Approved: ${card.label} is ${valueText(s, value)}.${same(now, card.was!) ? ` ${session.name} kept it as it was.` : ' It was already saved that way on its page.'}${asked}` };
   if (!same(now, seen as Value) || !same(now, card.was!)) return { newer: await describe(app, session, project, s, w.target, card.value!, card.why), now: valueText(s, now) };
+  // What else it moves changed since: said on the card before it is saved.
+  if (s.kind === 'choice' && (also ?? undefined) !== card.also?.[String(value)]) return { newer: await describe(app, session, project, s, w.target, card.value!, card.why), now: null };
   const save = s.save(value, w);
   const { status, body } = await app.pageCall(session, save.method, save.path, save.body);
   if (status >= 400) throw new HttpError(status, String((body as { error?: unknown } | null)?.error ?? `Its page refused the change (${status})`));
@@ -163,9 +175,9 @@ export function settingLines(app: App, project: Project, all: readonly Setting[]
     .flatMap((s) => {
       const at = `[${s.label}](${spotHref(s, project.id)})`;
       const who = s.scope === 'you' ? 'only the person it belongs to' : hasButton(s) && s.admin ? 'admins' : s.scope === 'citadel' ? 'admins' : 'any member';
-      if (!hasButton(s)) return [`${s.key}: ${at}. Link only: ${s.link}. Changed by ${who}.`];
+      if (!hasButton(s)) return [`${s.key}: ${at}${s.now ? `, now ${s.now(project)}` : ''}. Link only: ${s.link}. Changed by ${who}.`];
       const locked = s.locked?.(project);
-      if (locked) return [`${s.key}: ${at}. Link only: ${locked}.`];
+      if (locked) return [`${s.key}: ${at}, now ${nowText(s, app, project)}. Link only: ${locked}.`];
       const takes = s.kind === 'choice' ? s.options!.map(([v, l]) => `${JSON.stringify(v)} (${l})`).join(', ') : s.kind === 'number' ? `${s.min} to ${s.max} ${s.unit}${s.none ? `, or null (${s.none})` : ''}` : s.kind === 'list' ? 'the whole list, an array' : 'text';
       const targets = s.targets ? s.targets.list({ app, project }) : [''];
       return targets.map((target) => `${s.key}${target ? `, target ${target}` : ''}: ${at}, now ${valueText(s, s.read({ app, project, target }))}. Takes ${takes}. Changed by ${who}.`);

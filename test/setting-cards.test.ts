@@ -1,7 +1,9 @@
 // propose_setting (#3111; Cara, 2026-12-29, "a button to just do it"): an agent asks, a person presses, and it saves the way the page does.
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { Store } from '../src/db.ts';
 import { agentToken, bootServer, ok, stopProcs, tempRoot, until, type Booted } from './helpers.ts';
 import { machineFakes } from './machine-fakes.ts';
 import { agentEnv, mcpOnce } from './mcp-agent.ts';
@@ -23,7 +25,12 @@ let srv: Booted;
 const cookies: Record<string, string> = {};
 type Opts = { method?: string; body?: unknown };
 /** As a person (by name) or an agent ('agent:<ticket id>'). */
-const raw = (who: string, path: string, opts: Opts = {}) => srv.as(who.startsWith('agent:') ? { token: agentToken(srv.data, Number(who.slice(6))) } : { cookie: cookies[who] })(path, opts.body, opts.method ?? 'GET');
+const raw = async (who: string, path: string, opts: Opts = {}): Promise<Awaited<ReturnType<ReturnType<Booted['as']>>>> => {
+  const agent = who.startsWith('agent:') && agentToken(srv.data, Number(who.slice(6)));
+  const res = await srv.as(agent ? { token: agent } : { cookie: cookies[who] })(path, opts.body, opts.method ?? 'GET');
+  // An answer starts a turn, which swaps the token: read just before the swap, it is refused once.
+  return res.status === 401 && agent && agent !== agentToken(srv.data, Number(who.slice(6))) ? raw(who, path, opts) : res;
+};
 const call = async (who: string, path: string, opts: Opts = {}) => ok(await raw(who, path, opts));
 let project: { id: number };
 let minion: { id: number };
@@ -129,6 +136,8 @@ test('a value the page refuses is refused before anyone sees it, and one its pag
   await refused(post({ setting: 'land_mode', value: 'fast' }), 409, /land\.sh/);
   await refused(post({ setting: 'grill', value: 'all' }), 400, /already Every feature/);
   await refused(post({ setting: 'grill', value: 'never', why: '' }), 400, /Say why/);
+  await refused(post({ setting: 'machine_needs', value: ['not a need!'] }), 400, /is not a need/);
+  await refused(post({ setting: 'github_owner', value: 'my org!' }), 400, /account or organisation name/);
   await refused(post({ setting: 'auto_deploy', value: 'on' }), 400, /no release target/);
   // On a path where a person merges each pull request, every other threshold is refused, and going there moves the threshold too.
   const r = await ask({ setting: 'ship_path', value: 'pr-person' });
@@ -207,4 +216,37 @@ test('minions and Taskmasters get both tools; the lookup names each setting, its
   const c = (await events(taskmaster, 'plan')).at(-1)!;
   await ok(await answer('Josh', c.id, {}, taskmaster));
   assert.equal((await scheme()).try_first, 'features');
+});
+
+test("one person's own setting asked of two people is two cards; only the person asked can turn theirs down", async () => {
+  const josh = await ask({ setting: 'avatars', to: 'Josh' });
+  const cara = await ask({ setting: 'avatars', to: 'Cara' });
+  assert.deepEqual([(await card(josh.id)).status, (await card(cara.id)).status], ['pending', 'pending']);
+  await refused(answer('Cara', josh.id, { verdict: 'revise', notes: 'no' }), 403, /Only Josh/);
+});
+
+test('a link-only setting that is no secret says what it is now', async () => {
+  const c = await card((await ask({ setting: 'skills_off', value: 'dataviz off' })).id);
+  assert.deepEqual([c.setting.now, c.setting.asked], ['All on', 'dataviz off']);
+});
+
+test('what the change also moves changed while the card waited: shown again before it is saved', async () => {
+  await patch({ go_from: 'all' });
+  const r = await ask({ setting: 'ship_path', value: 'pr-person' });
+  assert.doesNotMatch((await card(r.id)).setting.also!['pr-person'], /A person's go/);
+  await patch({ go_from: 'high' });
+  await refused(answer('Cara', r.id), 409, /also changes is not what the card said/);
+  assert.match((await card(r.id)).setting.also!['pr-person'], /Also sets A person's go/);
+  await ok(await answer('Cara', r.id));
+  await patch({ ship_path: 'citadel', go_from: 'auto' });
+});
+
+test("an approved settings card never stands in for the chat's plan, which a setup round reads", async () => {
+  const store = new Store(join(srv.data, 'coordinator.db'));
+  try {
+    assert.ok((await events(minion, 'plan')).some((c) => c.setting && c.status === 'approved'));
+    assert.equal(store.latestPlan(minion.id), undefined);
+  } finally {
+    store.db.close();
+  }
 });

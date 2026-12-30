@@ -333,7 +333,13 @@ function repoSetupCard() {
     },
     (err) => body.replaceChildren(h('p', { class: 'error' }, `Could not read the repo: ${err.message}`)),
   );
-  return h('div', { class: 'settings-card settings-anchor', id: 'repo-setup' }, h('h3', { class: 'settings-label' }, "How this scheme's repo is set up"), h('div', { class: 'muted small' }, 'Read from CLAUDE.md and .claude/ in the repo each time you open this; change it by editing the repo or with a tune-up.'), body);
+  return h(
+    'div',
+    { class: 'settings-card settings-anchor', id: 'repo-setup', 'data-part': 'repo-setup' },
+    h('h3', { class: 'settings-label' }, "How this scheme's repo is set up"),
+    h('div', { class: 'muted small' }, 'Read from CLAUDE.md and .claude/ in the repo each time you open this; change it by editing the repo or with a tune-up.'),
+    body,
+  );
 }
 
 /** @param {Scheme} project */
@@ -426,7 +432,7 @@ export function projectTitle(project) {
   const show = () => {
     wrap.replaceChildren(
       schemeIcon(/** @type {View} */ (view).projects?.find((p) => p.id === project.id) ?? project),
-      h('button', { type: 'button', class: 'label', 'data-project-name': project.id, title: 'Rename scheme (its repo stays as it is)', onclick: edit }, /** @type {View} */ (view).project.name),
+      h('button', { type: 'button', class: 'label', 'data-part': 'scheme-name', 'data-project-name': project.id, title: 'Rename scheme (its repo stays as it is)', onclick: edit }, /** @type {View} */ (view).project.name),
       h('span', { class: 'divider', 'aria-hidden': 'true' }),
       settings,
     );

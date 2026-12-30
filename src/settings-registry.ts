@@ -10,11 +10,11 @@ import { GO_FROM, label as optionLabel, MERGE_RULES, SHIP_PATHS, TRY_FIRST } fro
 import { helpersOn } from './cloud-flakes.ts';
 import { fableCapPct } from './costs.ts';
 import { PERIGEE_SWITCH } from './heavy-book.ts';
-import { schemeSet } from './machine-needs.ts';
+import { checkNeeds, SCHEME_NEEDS, schemeSet } from './machine-needs.ts';
 import { MSG_BOUNDS, MSG_DEFAULTS } from './msg-settings.ts';
 import { schemePause } from './scheme-pause.ts';
 import { outsideOn } from './sched-outside.ts';
-import { GITHUB_OWNER } from './scheme-repo.ts';
+import { GITHUB_OWNER, validOwner } from './scheme-repo.ts';
 import { gateSettings, planSettings, SETTING_FIELDS } from './scheme-settings.ts';
 
 export type Value = string | number | boolean | null | string[];
@@ -50,6 +50,8 @@ export interface ButtonSetting extends Common {
   save(value: Value, w: Where): Save;
   /** A plain warning when going from one value to the other loosens a safety check. */
   loosens?(from: Value, to: Value): string | null;
+  /** For one that is no scheme field: what its page would refuse this value with, checked before anyone sees the card. */
+  check?: (v: Value) => string | null;
   /** Why this scheme's can't change at all, as its page greys it out. */
   locked?(project: Project): string | null;
 }
@@ -58,6 +60,8 @@ export interface LinkSetting extends Common {
   link: string;
   /** Its value is a password, a key or a login: never named, asked for or shown. */
   secret?: true;
+  /** What it is now, when that is a value to show. */
+  now?: (project: Project) => string;
   /** The routes its page saves through. */
   routes: string[];
 }
@@ -232,7 +236,15 @@ const BUTTONS: ButtonSetting[] = [
     affects: 'Minions that message each other.',
     loosens: bigger('Two minions can go back and forth for longer before a person is asked.'),
   }),
-  field('msg_loop_min', 'Loop guard: window', 'loop-guard-window', { kind: 'number', min: MSG_BOUNDS.loopMin[0], max: MSG_BOUNDS.loopMin[1], unit: 'minutes', fallback: MSG_DEFAULTS.loopMin, affects: 'Minions that message each other.' }),
+  field('msg_loop_min', 'Loop guard: window', 'loop-guard-window', {
+    kind: 'number',
+    min: MSG_BOUNDS.loopMin[0],
+    max: MSG_BOUNDS.loopMin[1],
+    unit: 'minutes',
+    fallback: MSG_DEFAULTS.loopMin,
+    affects: 'Minions that message each other.',
+    loosens: (from, to) => (Number(to) < Number(from) ? 'The guard forgets sooner, so two minions can go back and forth for longer before a person is asked.' : null),
+  }),
   field('msg_never_hold', 'Never hold', 'never-hold', { kind: 'list', sep: 'comma', send: 'list', affects: 'Which messages wake their reader at once.' }),
   // Minion rules → Checks and CI
   field('shot_widths', 'Screenshots: widths', 'screenshots', { kind: 'list', sep: 'comma', affects: 'The widths, in pixels, minions shoot UI changes at.' }),
@@ -261,6 +273,10 @@ const BUTTONS: ButtonSetting[] = [
     kind: 'list',
     affects: "Which machines this scheme's minions can run on.",
     read: ({ app, project }) => schemeSet(app.store, project.id),
+    check: (v) => {
+      const r = checkNeeds(v, SCHEME_NEEDS);
+      return 'error' in r ? r.error : null;
+    },
     save: (v, { project }) => ({ method: 'PUT', path: `/api/projects/${project.id}/machine-needs`, body: { needs: v } }),
   },
   {
@@ -312,7 +328,7 @@ const BUTTONS: ButtonSetting[] = [
   wide('cloud_helpers', 'Cloud helpers', 'cloud-helpers', 'Minions in every scheme.', ({ app }) => helpersOn(app.store)),
   wide('sched_outside', "Scheduler: GitHub's runners and cloud sessions", 'sched-outside', 'Jobs from every scheme.', ({ app }) => outsideOn(app.store)),
   wide('sched_perigee', 'Perigee in the scheduler', 'sched-perigee', 'Heavy jobs from every scheme.', ({ app }) => app.store.getSetting<boolean>(PERIGEE_SWITCH) === true),
-  wide('github_owner', 'GitHub owner for new schemes', 'github-owner', "Where new schemes' repos are made.", ({ app }) => app.store.getSetting<string>(GITHUB_OWNER) ?? '', { kind: 'text', options: undefined }),
+  wide('github_owner', 'GitHub owner for new schemes', 'github-owner', "Where new schemes' repos are made.", ({ app }) => app.store.getSetting<string>(GITHUB_OWNER) ?? '', { kind: 'text', options: undefined, check: (v) => (!v || validOwner(String(v)) ? null : 'GitHub owner must be an account or organisation name') }),
   {
     key: 'fable_cap',
     label: 'Weekly Fable cap',
@@ -333,14 +349,15 @@ const BUTTONS: ButtonSetting[] = [
 const LOGIN = 'It is a login or a key, so only the person enters it';
 const ACCESS = 'It decides who can get in or see what, so a person does it on its page';
 const OWN = "It is one of the person's own settings";
-const link = (key: string, label: string, scope: Common['scope'], page: string, part: string | undefined, why: string, affects: string, routes: string[], secret?: true): LinkSetting => ({ key, label, scope, page, ...(part ? { part } : {}), link: why, affects, routes, ...(secret ? { secret } : {}) });
+const SECRET = { secret: true as const };
+const link = (key: string, label: string, scope: Common['scope'], page: string, part: string | undefined, why: string, affects: string, routes: string[], rest: Pick<LinkSetting, 'secret' | 'now'> = {}): LinkSetting => ({ key, label, scope, page, ...(part ? { part } : {}), link: why, affects, routes, ...rest });
 
 const LINKS: LinkSetting[] = [
-  link('scheme_name', 'Name', 'scheme', '/instructions', undefined, 'Its page renames it in place', 'Everyone in the scheme.', []),
+  link('scheme_name', 'Name', 'scheme', '/instructions', 'scheme-name', 'It is renamed in place, at the top of the left column', 'Everyone in the scheme.', [], { now: (p) => p.name }),
   link('scheme_instructions', 'Scheme instructions', 'scheme', '/instructions', 'scheme-instructions', 'A long text is edited on its page, or by you with edit_instructions', EVERYONE, []),
-  link('repo_url', "How this scheme's repo is set up", 'scheme', '/instructions', undefined, 'Pointing a scheme at another repo is checked by hand', EVERYONE, []),
-  link('skills_off', 'Skills', 'scheme', '/skills', undefined, 'Each skill has its own switch on its page', EVERYONE, []),
-  link('ci_tools', 'CI tools', 'scheme', '/ci', undefined, 'It is picked on the CI page, beside what each tool costs', "The scheme's CI.", ['PUT /api/projects/:project/ci-tools']),
+  link('repo_url', "How this scheme's repo is set up", 'scheme', '/instructions', 'repo-setup', 'Pointing a scheme at another repo is checked by hand', EVERYONE, [], { now: (p) => p.repo_url || 'No repo' }),
+  link('skills_off', 'Skills', 'scheme', '/skills', undefined, 'Each skill has its own switch on its page', EVERYONE, [], { now: (p) => (p.skills_off ? `Off: ${p.skills_off.split('\n').join(', ')}` : 'All on') }),
+  link('ci_tools', 'CI tools', 'scheme', '/ci', 'ci-tools', 'It is picked on the CI page, beside what each tool costs', "The scheme's CI.", ['PUT /api/projects/:project/ci-tools']),
   link('taskmaster_allows', 'Taskmaster runs without asking', 'scheme', RULES, 'taskmaster-allows', 'Its page takes back an approval, one command at a time', "The scheme's Taskmasters.", ['DELETE /api/projects/:project/taskmaster-allows']),
   link('schedules', 'Schedules', 'scheme', '/schedules', undefined, 'Each schedule is changed on its own page', "The scheme's scheduled minions.", ['PATCH /api/schedules/:schedule', 'DELETE /api/schedules/:schedule']),
   link('reviewers', 'Reviewers', 'scheme', '/reviews', undefined, 'Each reviewer is changed on its own page', "Reviews of the scheme's changes.", ['PATCH /api/projects/:project/reviews/:slug']),
@@ -367,13 +384,16 @@ const LINKS: LinkSetting[] = [
     'PUT /api/machines/:machine/servers/:server',
     'DELETE /api/machines/:machine/servers/:server',
   ]),
-  link('claude_login', 'Claude', 'you', '/account', 'claude-login', LOGIN, 'Their own turns.', ['DELETE /api/me/claude', 'PUT /api/me/claude/api', 'PATCH /api/me/claude/api', 'DELETE /api/me/claude/api', 'DELETE /api/machines/:machine/claude-signin'], true),
-  link('github_login', 'GitHub', 'you', '/account', 'github-login', LOGIN, 'What their minions can push to.', ['DELETE /api/me/github'], true),
-  link('other_logins', 'Your account', 'you', '/account', undefined, LOGIN, 'Their own turns.', ['DELETE /api/me/codex', 'PUT /api/me/codex/switch', 'DELETE /api/me/gemini', 'PUT /api/me/gemini/switch', 'DELETE /api/me/openrouter', 'PATCH /api/me/openrouter'], true),
-  link('secrets', 'Secrets', 'you', '/account', 'secrets', LOGIN, 'The minions and apps that use them.', ['PUT /api/secrets', 'DELETE /api/secrets'], true),
-  link('password', 'Password', 'you', '/account', 'password', LOGIN, 'Only the person whose it is.', ['PUT /api/me/password'], true),
+  link('claude_login', 'Claude', 'you', '/account', 'claude-login', LOGIN, 'Their own turns.', ['DELETE /api/me/claude', 'PUT /api/me/claude/api', 'PATCH /api/me/claude/api', 'DELETE /api/me/claude/api', 'DELETE /api/machines/:machine/claude-signin'], SECRET),
+  link('github_login', 'GitHub', 'you', '/account', 'github-login', LOGIN, 'What their minions can push to.', ['DELETE /api/me/github'], SECRET),
+  link('codex_login', 'Codex', 'you', '/account', 'codex-login', LOGIN, 'Their own turns.', ['DELETE /api/me/codex', 'PUT /api/me/codex/switch'], SECRET),
+  link('gemini_login', 'Gemini', 'you', '/account', 'gemini-login', LOGIN, 'Their own turns.', ['DELETE /api/me/gemini', 'PUT /api/me/gemini/switch'], SECRET),
+  link('openrouter_login', 'OpenRouter', 'you', '/account', 'openrouter-login', LOGIN, 'The apps that use it for them.', ['DELETE /api/me/openrouter', 'PATCH /api/me/openrouter'], SECRET),
+  link('secrets', 'Secrets', 'you', '/account', 'secrets', LOGIN, 'The minions and apps that use them.', ['PUT /api/secrets', 'DELETE /api/secrets'], SECRET),
+  link('password', 'Password', 'you', '/account', 'password', LOGIN, 'Only the person whose it is.', ['PUT /api/me/password'], SECRET),
   link('avatars', 'Speaker avatars in chat', 'you', '/account', 'avatars', OWN, 'Only the person whose it is.', ['PUT /api/me/avatars', 'PUT /api/me/avatar', 'DELETE /api/me/avatar']),
-  link('ai_use', 'Your account', 'you', '/account', undefined, OWN, 'Their own turns.', ['PUT /api/me/ai-use', 'PUT /api/me/replay']),
+  link('ai_use', 'Usage ceiling', 'you', '/account', 'codex-login', OWN, 'Their own turns.', ['PUT /api/me/ai-use']),
+  link('replay_chats', 'App chats for replay tests', 'you', '/account', 'replay-chats', OWN, 'Which of their app chats may be kept.', ['PUT /api/me/replay']),
   link('my_instructions', 'My instructions', 'you', '/my-instructions', 'my-instructions', OWN, 'The minions they own.', ['PUT /api/projects/:project/my-instructions']),
   link('notifications', 'Notifications', 'you', '/notifications', 'notify-this-device', OWN, 'Only the person whose it is.', ['PUT /api/push/subscription', 'PATCH /api/push/subscription', 'DELETE /api/push/subscription']),
   link('hide_scheme', 'Hide this scheme', 'you', '/members', 'hide-scheme', OWN, 'Only the person whose it is.', ['PUT /api/projects/:project/hidden']),
@@ -434,7 +454,11 @@ export const same = (a: Value, b: Value) => JSON.stringify(a) === JSON.stringify
 
 /** What saving `value` really does, worked out by the save's own check with nothing written: the value as stored, and what else moves with it. */
 export async function tryValue(s: ButtonSetting, value: Value, w: Where, session: Session): Promise<{ value: Value; also: string | null }> {
-  if (!s.field) return { value, also: null };
+  if (!s.field) {
+    const wrong = s.check?.(value);
+    if (wrong) throw new HttpError(400, wrong);
+    return { value, also: null };
+  }
   // The person approving is checked when they approve; here only the value is.
   const plan = await planSettings(s.save(value, w).body, w.project, w.app.store, { ...session, admin: true }, null);
   gateSettings(w.project, plan.settings);

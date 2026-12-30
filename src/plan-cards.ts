@@ -15,7 +15,7 @@ export const planKind = (c: PlanFields) =>
   c.machine
     ? `machine:${c.machine.id}`
     : c.setting
-      ? `setting:${(c.setting as SettingCard).key}:${(c.setting as SettingCard).target ?? ''}`
+      ? `setting:${(c.setting as SettingCard).key}:${(c.setting as SettingCard).target ?? ''}:${c.to ?? ''}`
       : c.machineLend
         ? `lend:${(c.machineLend as { id: number }).id}`
         : c.folderAdd

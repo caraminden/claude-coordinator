@@ -5,7 +5,7 @@ import { h } from './base.js';
 
 /** @typedef {string | number | boolean | null | string[]} Value */
 /**
- * @typedef {{ key: string, label: string, scope: string, affects: string, why: string, page: string, admin?: boolean, link?: string, asked?: string,
+ * @typedef {{ key: string, label: string, scope: string, affects: string, why: string, page: string, admin?: boolean, link?: string, asked?: string, now?: string,
  *   kind?: 'choice' | 'number' | 'list' | 'text', options?: [string | boolean, string][], min?: number, max?: number, unit?: string, none?: string,
  *   was?: Value, value?: Value, warn?: Record<string, string>, also?: Record<string, string>, off?: Record<string, string> }} SettingCard
  */
@@ -28,7 +28,7 @@ export function valueText(st, v) {
 export function warnOf(st, v) {
   if (same(v, st.was)) return '';
   if (st.kind !== 'number') return st.warn?.[st.kind === 'choice' ? String(v) : '*'] ?? '';
-  return st.warn?.['*'] && st.was !== null && (v === null || Number(v) > Number(st.was)) ? st.warn['*'] : '';
+  return (st.was !== null && st.warn?.[v === null || Number(v) > Number(st.was) ? '*' : '-']) || '';
 }
 
 /** Lines taken out and put in, the rest between them. @param {string[]} was @param {string[]} now */
@@ -117,7 +117,11 @@ export function settingBody(id, first, onChange) {
     const small = (/** @type {string} */ k, /** @type {string} */ v) => h('div', { class: 'small' }, h('span', { class: 'muted' }, k), v);
     el.replaceChildren(
       ...(st.link
-        ? [h('p', {}, h('a', { class: 'cui-btn', href: st.page }, `Open ${st.label}`)), st.asked ? h('p', { class: 'setting-now' }, 'Asked for: ', h('b', { class: 'asked' }, st.asked)) : '', h('div', { class: 'small muted' }, `No button here: ${st.link.charAt(0).toLowerCase()}${st.link.slice(1)}.`)]
+        ? [
+            h('p', {}, h('a', { class: 'cui-btn', href: st.page }, `Open ${st.label}`)),
+            st.now || st.asked ? h('p', { class: 'setting-now' }, ...(st.now ? ['Now: ', h('b', { class: 'was' }, st.now), '. '] : []), ...(st.asked ? ['Asked for: ', h('b', { class: 'asked' }, st.asked)] : [])) : '',
+            h('div', { class: 'small muted' }, `No button here: ${st.link.charAt(0).toLowerCase()}${st.link.slice(1)}.`),
+          ]
         : done && st.kind !== 'list' && st.kind !== 'text'
           ? [said]
           : [control(), said]),

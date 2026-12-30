@@ -329,7 +329,7 @@ export const proposalRoutes: Route[] = [
             // Changed since the card showed it: nothing saved, and the card asks again with what it is now.
             store.setEventData(event.id, { ...card, setting: done.newer });
             runner.emit(id, 'plan_result', { id: card.id, status: 'pending', setting: done.newer });
-            throw new HttpError(409, `Someone changed ${st.label} to ${done.now} since this was asked. Nothing was saved: the card shows it now, so look again`);
+            throw new HttpError(409, `${done.now === null ? `What ${st.label} also changes is not what the card said` : `Someone changed ${st.label} to ${done.now} since this was asked`}. Nothing was saved: the card shows it now, so look again`);
           }
           settingSaid = done?.said ?? '';
           saved = done?.saved;

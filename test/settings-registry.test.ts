@@ -20,6 +20,8 @@ const writes = people.flatMap((r) =>
     .map((m) => ({ id: `${m} ${r.path}`, route: r })),
 ); // prettier-ignore
 
+/** The page is about nothing else, so its top is the spot. */
+const WHOLE_PAGE = new Set(['pause', 'skills_off', 'schedules', 'reviewers', 'members', 'contraptions', 'machines']);
 /** Writes that act on one minion, card, file or row rather than change a setting. */
 const ACTIONS = /^(PUT|PATCH|DELETE) \/api\/(tickets\/:ticket\b|machines\/:machine\/lend$|people\/me\b|me\/order\/|projects\/:project\/(claims|memory-files|seen-items|shared|views|reviews\/:slug\/verdicts|reviews\/pre-ship-review\/lessons)\b)/;
 /** Every POST a person makes today: each does a thing once. A new one that keeps a setting goes in the registry; one that does a thing goes here. */
@@ -114,7 +116,7 @@ test("each one has a key of its own, its page's name for it, and its spot", () =
       `no page says "${s.label}"`,
     );
     if (s.part) assert.equal(PARTS.find((p) => p.name === s.part)?.page, s.page, `${s.key}'s spot ${s.part} is not on ${s.page} in src/show-parts.ts`);
-    else assert.ok(!hasButton(s) || s.key === 'pause', `${s.key} has a button and no spot of its own`);
+    else assert.ok(WHOLE_PAGE.has(s.key), `${s.key} opens the top of ${s.page}: give it a spot of its own in src/show-parts.ts`);
   }
 });
 
@@ -153,6 +155,8 @@ test('a warning comes with loosening a safety check, never with tightening it', 
   assert.equal(loosens('try_first', 'never', 'ui'), null);
   assert.match(loosens('approval_rules', ['a', 'b'], ['b', 'c'])!, /before a\./);
   assert.equal(loosens('approval_rules', ['a'], ['a', 'b']), null);
+  assert.ok(loosens('msg_loop_min', 10, 5));
+  assert.equal(loosens('msg_loop_min', 5, 10), null);
   assert.ok(loosens('outside_spend_cap', 50, null));
   assert.equal(loosens('outside_spend_cap', null, 50), null);
   assert.ok(loosens('auto_deploy', false, true));

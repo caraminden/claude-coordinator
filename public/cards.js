@@ -429,6 +429,7 @@ export function planCard(ticketId, card, opts = {}) {
   };
   settingMoved();
   const revise = h('button', { type: 'button', class: 'small secondary' }, ins ? 'Work it in' : fixed ? 'Reject' : 'Revise');
+  if (own) revise.disabled = true; // theirs alone to answer, a no too
   const drop = h('button', { type: 'button', class: 'small secondary', hidden: !ins }, 'Cancel edit');
   const notes = h('textarea', { class: 'pnotes', rows: 3, maxlength: 10000, placeholder: ins ? 'Where should it go? (optional)' : fixed ? 'Why? (optional)' : 'What should change?', hidden: true });
   const cancel = h('button', { type: 'button', class: 'small secondary', hidden: true }, 'Cancel');

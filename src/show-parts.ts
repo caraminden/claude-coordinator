@@ -85,6 +85,13 @@ export const PARTS: Part[] = [
   { name: 'github-owner', label: 'GitHub owner for new schemes', page: '/app-instructions', where: 'Settings → Citadel-wide (admins)', words: 'github owner repo new schemes' },
   { name: 'avatars', label: 'Speaker avatars in chat', page: '/account', where: 'Settings → Your account', words: 'avatars pictures speakers' },
   { name: 'hide-scheme', label: 'Hide this scheme', page: '/members', where: 'Settings → Members', words: 'hide scheme mute' },
+  { name: 'codex-login', label: 'Codex', page: '/account', where: 'Settings → Your account', words: 'codex login openai chatgpt ceiling' },
+  { name: 'gemini-login', label: 'Gemini', page: '/account', where: 'Settings → Your account', words: 'gemini login google ceiling' },
+  { name: 'openrouter-login', label: 'OpenRouter', page: '/account', where: 'Settings → Your account', words: 'openrouter key apps' },
+  { name: 'replay-chats', label: 'App chats for replay tests', page: '/account', where: 'Settings → Your account', words: 'replay chats keep turns apps' },
+  { name: 'repo-setup', label: "How this scheme's repo is set up", page: '/instructions', where: 'Orders → Instructions', words: 'repo setup github url' },
+  { name: 'scheme-name', label: 'Scheme name', page: '/instructions', where: 'the top of the left column', words: 'scheme name rename' },
+  { name: 'ci-tools', label: 'CI tools', page: '/ci', where: 'the CI chip beside Releases', words: 'ci tools install' },
   { name: 'invite-someone', label: 'Invite someone', page: '/people', where: 'Settings → People (admins)', words: 'invite person people add' },
 ];
 

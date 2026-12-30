@@ -79,11 +79,11 @@ export const eventQueries = {
       .get(ticketId, among, sendId);
   },
 
-  /** A chat's newest plan card, or undefined: a real plan, not a machine's notes (#617), its lending (#1638) or a release key card (#837), which ride the same event kind. */
+  /** A chat's newest plan card, or undefined: a real plan, not a machine's notes (#617), its lending (#1638), a setting (#3111) or a release key card (#837), which ride the same event kind. */
   latestPlan(this: Store, ticketId: number): EventRow | undefined {
     return this.db
       .prepare(`SELECT * FROM events WHERE ticket_id = ? AND kind = 'plan' AND json_extract(data, '$.machine') IS NULL
-      AND json_extract(data, '$.releaseKey') IS NULL AND json_extract(data, '$.machineLend') IS NULL ORDER BY id DESC LIMIT 1`)
+      AND json_extract(data, '$.releaseKey') IS NULL AND json_extract(data, '$.machineLend') IS NULL AND json_extract(data, '$.setting') IS NULL ORDER BY id DESC LIMIT 1`)
       .get(ticketId) as unknown as EventRow | undefined;
   },
 

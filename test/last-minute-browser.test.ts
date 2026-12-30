@@ -136,6 +136,16 @@ test('That was wrong sends the failed request, the error and the freeze, and non
   assert.equal(await page.eval(chip), false, 'the chip went with the message');
 });
 
+test("a browser's own error that quotes what was typed is kept without it", { skip }, async () => {
+  const { page } = await open('Wrong key');
+  await press(page, '.composer textarea');
+  await page.send('Input.insertText', { text: 'giraffe' });
+  await page.eval(`queueMicrotask(() => null[document.querySelector('.composer textarea').value])`);
+  const kept = await page.eval<string>(`import('/c/last-minute.js').then((m) => JSON.stringify(m.lastMinute()))`);
+  assert.match(kept, /Cannot read properties of null \(reading '…'\)/);
+  assert.doesNotMatch(kept, /giraffe/);
+});
+
 test('the record comes off by itself, is never saved with the draft, and Point at this has none', { skip }, async () => {
   const { page } = await open('Wrong off');
   await press(page, '#log .msg.user', 'right');

@@ -199,13 +199,15 @@ function moved() {
   here = now;
 }
 
-// The browser's own errors, whole: these name code, never a value. Any other error's words can hold anything (a box's
+// The browser's own errors, whole: these name code (Chrome's words, and Safari's for the common ones). Any other error's words can hold anything (a box's
 // text, a server's answer), so it gives its kind only, and its place says which it was.
 const NATIVE =
-  /^(Uncaught )?(\w+: )?(Cannot (read|set) properties of (null|undefined) \((reading|setting) '[\w$]+'\)|[\w$.]+ is not (a function|defined|iterable|a constructor)|Cannot access '[\w$]+' before initialization|Assignment to constant variable\.|Maximum call stack size exceeded|Failed to fetch|Load failed|ResizeObserver loop .*|Script error\.)$/;
+  /^(Uncaught )?(\w+: )?(Cannot (read|set) properties of (null|undefined) \((reading|setting) '[\w$]+'\)|[\w$.]+ is not (a function|defined|iterable|a constructor)|Cannot access '[\w$]+' before initialization|Assignment to constant variable\.|Maximum call stack size exceeded|Failed to fetch|Load failed|(undefined|null) is not an object \(evaluating '[\w$.]+'\)|Can't find variable: [\w$]+|ResizeObserver loop .*|Script error\.)$/;
 /** @param {unknown} err @param {unknown} message */
 function errorText(err, message) {
-  if (NATIVE.test(String(message))) return String(message);
+  const words = typedNow();
+  // A name in them can still be what was typed: rows[box.value].
+  if (NATIVE.test(String(message))) return words ? String(message).replaceAll(`'${words}'`, "'…'") : String(message);
   return `${err instanceof DOMException || err instanceof Error ? String(err.name).replace(/\W.*/s, '') : 'something'} (its words are left out)`;
 }
 /** @param {string} kind @param {unknown} err @param {unknown} message @param {string} [place] */

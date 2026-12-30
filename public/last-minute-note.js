@@ -31,15 +31,16 @@ export function minuteNote({ at = Date.now(), app } = {}) {
   const version = document.querySelector('meta[name=citadel-version]')?.getAttribute('content');
   const lines = [
     `Counted back from ${pacificStamp(at)} (${new Date(at).toISOString()}).${app ? ` [${app.title}] is the app's page, the rest is Citadel's around it.` : ''}`,
-    ...(left ? [`${left} more left out: the oldest quick reads that worked${left > quick.size ? ', then the oldest of the rest' : ''}`] : []),
+    ...(left ? [`${left} more left out: ${[quick.size && 'the oldest quick reads that worked', left > quick.size && 'the oldest of the rest'].filter(Boolean).join(', then ')}`] : []),
     ...(moments.length ? moments.map((m) => `${`-${(Math.max(0, at - m.at) / 1000).toFixed(1)}s`.padStart(7)}  ${m.what}`) : ['Nothing happened in it.']),
     '',
     `Citadel ${version || '(version unknown)'} · window ${innerWidth}×${innerHeight} at ${devicePixelRatio}x · ${matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'} theme`,
     `Browser: ${navigator.userAgent}`,
   ];
+  const count = `${all} moment${all === 1 ? '' : 's'}`;
   // Its own fence language, so the chat can keep it short (thread.css); a backtick or a new line can't end the fence.
-  const text = ['⏱️ "That was wrong": what the page did in the last minute', '```last-minute', ...lines.map((l) => l.replace(/[\r\n]+/g, ' ').replace(/`/g, "'")), '```'].join('\n');
-  return { record: true, label: `Last minute · ${all} moment${all === 1 ? '' : 's'}`, text };
+  const text = [`⏱️ "That was wrong": what the page did in the last minute · ${count}`, '```last-minute', ...lines.map((l) => l.replace(/[\r\n]+/g, ' ').replace(/`/g, "'")), '```'].join('\n');
+  return { record: true, label: `Last minute · ${count}`, text };
 }
 
 /** What a saved draft keeps of a note: the record stays in the page's memory, so only a line saying it was there. @param {Note} note @returns {Note} */

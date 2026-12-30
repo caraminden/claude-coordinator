@@ -254,21 +254,29 @@ for (const fresh of [false, true])
     }
   });
 
-test('a fresh start stopped just before the server hands over stays off', async () => {
-  const { store, t, old, next, said, over } = taskmaster('fresh-stopped');
-  try {
-    store.setSetting(freshKey(t.id), { why: 'asked' });
-    old.send(t.id, 'Cara', 'the ask');
-    assert.equal(old.stop(t.id), true);
-    old.detachAll();
-    next.recover();
-    await until('the old launch is over', () => !old['launching'].get(t.id));
-    assert.ok(!store.getSetting(freshKey(t.id)));
-    assert.equal(said().filter((s) => s.startsWith('The handoff turn was stopped')).length, 1);
-  } finally {
-    await over();
-  }
-});
+for (const restoring of [false, true])
+  test(`a fresh start stopped ${restoring ? 'while its session is restored' : 'in its launch'}, just before the server hands over, stays off`, async () => {
+    const { store, t, old, next, said, over } = taskmaster(`fresh-stopped-${restoring}`);
+    let restored = () => {};
+    if (restoring) {
+      store.hasClaudeState = () => true;
+      old['launching'].restore = () => new Promise((r) => (restored = () => r(0)));
+    }
+    try {
+      store.setSetting(freshKey(t.id), { why: 'asked' });
+      old.send(t.id, 'Cara', 'the ask');
+      assert.equal(old.stop(t.id), true);
+      old.stop(t.id);
+      old.detachAll();
+      next.recover();
+      restored();
+      await settled();
+      assert.ok(!store.getSetting(freshKey(t.id)));
+      assert.equal(said().filter((s) => s.startsWith('The handoff turn was stopped')).length, 1);
+    } finally {
+      await over();
+    }
+  });
 
 test('a launch that fails once its server has handed over says nothing', async () => {
   const { store, t, old, next, said, over } = taskmaster('late-failure');

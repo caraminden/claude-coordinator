@@ -2435,10 +2435,11 @@ export class Runner {
     const starting = live ? undefined : this.launching.get(ticketId);
     if (starting) {
       starting.stopped = true;
-      if (starting.fresh) this.freshOff(ticketId, true);
       // At once, not at the launch's end: a server that hands over before then would leave the next one a turn to resume (#3112).
       if (starting.was && this.store.getTicket(ticketId)?.status === 'running') this.setStatus(ticketId, starting.was);
       this.queue.done(ticketId);
+      this.queue.drop(ticketId);
+      if (starting.fresh !== false && this.fresh.freshStep(ticketId)) this.freshOff(ticketId, true);
     }
     if (!live) {
       const lined = this.turnLine.leave(ticketId);
@@ -2686,7 +2687,7 @@ export class Runner {
             const fresh = this.fresh.freshStep(ticketId);
             if (!fresh) return rest();
             // Its launch's stop mark (startTurn takes it on), so a stop before the turn is followed calls the fresh start off as a stop after does.
-            const mark = Object.assign(this.launching.begin(ticketId), { fresh: true as const });
+            const mark = this.launching.begin(ticketId);
             return this.startTurn(project, ticket, [fresh], this.turnPerson(ticket, project, []))
               .catch((err) => {
                 // Thrown out of the step with the fresh start still pending, the freed lane would ask again at once, for ever: give up as below.
@@ -3031,7 +3032,7 @@ export class Runner {
   private async startTurn(...args: Parameters<Runner['launchTurn']>): ReturnType<Runner['launchTurn']> {
     const id = args[1].id;
     // Stopped while its launch awaited its files (#1808): stop() marks it, and the launch starts no turn.
-    const mark = this.launching.begin(id, !!args[2][0]?.keepalive);
+    const mark = Object.assign(this.launching.begin(id, !!args[2][0]?.keepalive), { fresh: !!args[2][0]?.fresh });
     // Owed until its turn is saved, so a restart in the launch keeps its counts: its wait went as its queue was taken (#2844).
     if (Object.keys(args[4] ?? {}).length && !this.queue.owed(id)) this.queue.owe(id, owedOf('restart', args[4]!));
     // Shown running from the send, as when the launch was all one step: a launch that runs no turn puts it back.

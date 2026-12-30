@@ -283,8 +283,8 @@ interface Live {
   pidFile: string;
   /** Why Citadel stopped it, if it did. */
   stopped: 'timeout' | 'canceled' | 'interrupted' | null;
-  /** Its `end` event, once its whole answer is out and only its process is slow to go; null before that. */
-  answer: () => { usage: Usage } | null;
+  /** What its agent has come to so far: its usage, and its last event once that is settled and only the process is slow to go. */
+  sofar: () => { usage: Usage | null; end?: object; refused?: object | null };
   /** Its machine proxies' key to the session routes (routes/machines.ts), and the machines it got at its start. */
   token: string;
   machines: number[];
@@ -611,7 +611,7 @@ export class ContraptionTurns {
       child: null,
       pidFile: join(dir.onHost, 'pid'),
       stopped: null,
-      answer: () => null,
+      sofar: () => ({ usage: null }),
       startedAt: Date.now(),
       token: `cmt_${randomBytes(32).toString('base64url')}`,
       machines: [],
@@ -664,15 +664,21 @@ export class ContraptionTurns {
         console.warn(`contraption ${c.name}: couldn't keep turn ${id}'s audit: ${thrown(err).code ?? 'error'}`);
       }
     };
-    // Ends it for the app at once, as its process may outlast the server: the outcome it would have come to, in turn()'s order.
+    // Ends it for the app at once, as its process may outlast the server. A limit or a sign-in's error still being read isn't
+    // told apart from a cut: the retry meets it.
     const cut = () => {
-      const answer = live.stopped === 'canceled' ? null : live.answer();
-      if (answer) {
-        usage = answer.usage;
-        out('end', answer);
-      } else if (live.stopped) out('error', { code: live.stopped, message: stoppedLine(live.stopped, req) });
-      else out('error', this.cutOff(c, req, !!live.child));
-      outcome = answer ? 'end' : (live.stopped ?? 'interrupted');
+      const { usage: used, end, refused } = live.sofar();
+      usage = used;
+      if (end && live.stopped !== 'canceled') {
+        outcome = 'end';
+        out('end', end);
+      } else if (live.stopped) {
+        outcome = live.stopped;
+        out('error', { code: live.stopped, message: stoppedLine(live.stopped, req) });
+      } else {
+        outcome = refused ? 'refused' : 'interrupted';
+        out('error', refused ?? this.cutOff(c, req, !!live.child));
+      }
       over = true;
       this.stop(live, 'interrupted');
       record();
@@ -926,7 +932,8 @@ export class ContraptionTurns {
     // Its whole answer was out before a limit or a restart, and only the process was slow to go: that is an end.
     const answered = () => !!result && !result.is_error && !owed && !live.steers.size;
     const end = () => ({ stop: result?.stop_reason ?? result?.subtype ?? 'end_turn', usage: total, provider, model });
-    live.answer = () => (answered() ? end() : null);
+    const refusal = (hit: SafeguardHit | null) => (hit && result?.stop_reason === 'refusal' ? { code: 'refused', message: safeguardAppLine(hit), stop: 'refusal', category: hit.category } : null);
+    live.sofar = () => ({ usage: metered ? total : null, ...(answered() ? { end: end() } : { refused: owed ? null : refusal(refused) }) });
     const handle = (ev: ClaudeEvent) => {
       for (const hit of alt ? [] : safeguards.read(ev)) {
         this.store.addSafeguard({ project_id: c.home_scheme, contraption_id: c.id }, hit, Date.now());
@@ -1115,9 +1122,9 @@ export class ContraptionTurns {
     // Claude's own words decide about its sign-in when it has them: a tool server's 401 on stderr isn't one (as in turn-outcome.ts).
     const told = own || stderr;
     // One of Claude's safeguards (#2815): its own code, so an app that retries a `failed` turn doesn't send the same words again.
-    if (refused && result?.stop_reason === 'refusal') {
-      const hit: SafeguardHit = refused;
-      emit('error', { code: 'refused', message: safeguardAppLine(hit), stop: 'refusal', category: hit.category });
+    const no = refusal(refused);
+    if (no) {
+      emit('error', no);
       return { outcome: 'refused', usage };
     }
     if (USAGE_LIMIT.test(why)) {

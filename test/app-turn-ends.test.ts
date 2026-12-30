@@ -196,11 +196,12 @@ test('a restart ends every turn at once, each with what became of it', async () 
   const fresh = go('r-fresh', `text('m', 'Half'); await forever()`, { fresh: true });
   const whole = go('r-whole', `text('m', 'All done.'); done(); await forever()`);
   const stopped = go('r-stopped', `process.on('SIGTERM', () => {}); text('m', 'Half'); await forever()`);
-  await Promise.all([cut, fresh, whole, stopped].map((t) => t.seen('text')));
-  await until('the whole reply to be in', () => {
-    const s = turns.steer(app.id, whole.events[0].data.turn, cara.id, 'x');
-    return s && s !== 'other_person' && !s.steered;
-  });
+  const refused = go('r-refused', `text('m', 'Half'); fs.writeSync(1, JSON.stringify({ type: 'system', subtype: 'model_refusal_no_fallback', original_model: 'claude-opus-5-6', api_refusal_category: 'cyber' }) + '\\n'); done({ is_error: true, stop_reason: 'refusal' }); await forever()`);
+  const steered = go('r-steered', `text('m', 'First.'); await take(); done(); await take(); text('n', 'Half of the sec'); await forever()`);
+  await Promise.all([cut, fresh, whole, stopped, refused, steered].map((t) => t.seen('text')));
+  for (const words of ['one', 'two']) turns.steer(app.id, steered.events[0].data.turn, cara.id, words);
+  await until('the second steer to be answered', () => steered.events.filter((e) => e.event === 'text').length === 2);
+  for (const t of [whole, refused]) await until('its result to be in', () => turns['live'].get(t.events[0].data.turn)?.replied);
   turns.cancel(app.id, stopped.events[0].data.turn);
   const setUp = go('r-set-up', `await forever()`); // its agent hasn't started: nothing of it is in the session
   assert.deepEqual(setUp.events, []);
@@ -216,6 +217,9 @@ test('a restart ends every turn at once, each with what became of it', async () 
     assert.deepEqual(last(fresh), ['error interrupted', false]);
     assert.deepEqual(last(whole), ['end', undefined]);
     assert.deepEqual(last(stopped), ['error canceled', undefined]);
+    assert.deepEqual(last(refused), ['error refused', undefined], 'never a retry: the words would be refused again');
+    assert.deepEqual(last(steered), ['error interrupted', true]);
+    assert.equal(store.getContraptionTurn(steered.events[0].data.turn)?.input_tokens, 1, 'what it had used is kept');
     assert.deepEqual(last(setUp), ['error interrupted', false]);
     assert.deepEqual(last(held), ['error interrupted', false]);
     assert.deepEqual([cut, fresh, whole, stopped].map(outcome), ['interrupted', 'interrupted', 'end', 'canceled']);
@@ -223,7 +227,7 @@ test('a restart ends every turn at once, each with what became of it', async () 
     const late = go('r-late', `await forever()`);
     assert.deepEqual(last(late), ['error interrupted', false], 'one asked for from here on is told too');
     open();
-    const all = [cut, fresh, whole, stopped, setUp, held, late];
+    const all = [cut, fresh, whole, stopped, refused, steered, setUp, held, late];
     const said = all.map((t) => t.events.length);
     await Promise.all(all.map((t) => t.over));
     assert.deepEqual(

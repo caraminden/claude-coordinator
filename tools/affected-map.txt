@@ -64,6 +64,8 @@ src/running-turn.ts: test/running-turn.test.ts test/claude-container.test.ts tes
 # turn's launch (#1799), and breaks each of the files below on purpose.
 src/runner.ts: test/list-reads.test.ts test/boot-check.test.ts
 src/db.ts: test/list-reads.test.ts
+# The switch that turns a test server's disk syncs off (#3131).
+src/host-signals.ts: test/db-sync.test.ts
 src/db/*.ts: test/list-reads.test.ts
 src/routes/projects.ts: test/list-reads.test.ts
 server.ts: test/boot-check.test.ts

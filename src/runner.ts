@@ -2435,7 +2435,7 @@ export class Runner {
       starting.stopped = true;
       // At once, not at the launch's end: a server that hands over before then would leave the next one a turn to resume (#3112).
       if (starting.was && this.store.getTicket(ticketId)?.status === 'running') this.setStatus(ticketId, starting.was);
-      this.queue.owe(ticketId, null);
+      this.queue.done(ticketId);
     }
     if (!live) {
       const lined = this.turnLine.leave(ticketId);

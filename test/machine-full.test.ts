@@ -213,29 +213,33 @@ test('a turn launching as the server hands over is not placed; the next server r
   }
 });
 
-test('a launch stopped just before the server hands over stays stopped', async () => {
-  const id = 100 + ++n;
-  const { store, t, runner } = minion('stopped', id);
-  const old = runner();
-  const next = runner();
-  next.turnsDir = tmp.path('stopped-next');
-  try {
-    const was = store.getTicket(t.id)?.status;
-    old.send(t.id, 'Cara', 'the ask');
-    assert.equal(store.getTicket(t.id)?.status, 'running', 'launching');
-    assert.equal(old.stop(t.id), true);
-    old.detachAll();
-    next.recover();
-    await until('the old launch is over', () => !old['launching'].get(t.id));
-    assert.equal(next.isRunning(t.id), false);
-    assert.equal(store.getTicket(t.id)?.status, was);
-    assert.deepEqual(offered(await sync(id, 3, [])), []);
-  } finally {
-    next.detachAll();
-    await stopTurns(tmp.dir);
-    store.db.close();
-  }
-});
+for (const limited of [false, true])
+  test(`a launch stopped just before the server hands over stays stopped${limited ? ", a usage limit's resume too" : ''}`, async () => {
+    const id = 100 + ++n;
+    const { store, t, runner } = minion(`stopped-${limited}`, id);
+    const old = runner();
+    const next = runner();
+    next.turnsDir = tmp.path(`stopped-next-${limited}`);
+    try {
+      const was = store.getTicket(t.id)?.status;
+      old.send(t.id, 'Cara', 'the ask');
+      assert.equal(store.getTicket(t.id)?.status, 'running', 'launching');
+      if (limited) old['resumes'].limit.put({ ticket: t.id, at: Date.now(), tries: 1 });
+      assert.equal(old.stop(t.id), true);
+      old.detachAll();
+      next.recover();
+      await until('the old launch is over', () => !old['launching'].get(t.id));
+      assert.equal(next.isRunning(t.id), false);
+      assert.equal(next.turnLine.has(t.id), false, 'nor waits to start');
+      if (limited) assert.equal(store.getTicket(t.id)?.note, 'Usage limit: stopped, send a message to carry on');
+      else assert.equal(store.getTicket(t.id)?.status, was);
+      assert.deepEqual(offered(await sync(id, 3, [])), []);
+    } finally {
+      next.detachAll();
+      await stopTurns(tmp.dir);
+      store.db.close();
+    }
+  });
 
 test("a computer's turn the last server lost goes at the next start, and its computer is told to let go", async () => {
   const id = 100 + ++n;

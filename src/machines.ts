@@ -1119,8 +1119,7 @@ export class MachineRelay {
     }
     if (Object.keys(save).length) {
       this.store.noteMachine(machine.id, save);
-      const saved = this.store.allWritten();
-      if (saved) await saved;
+      for (let saved = this.store.allWritten(); saved && !(await saved); saved = this.store.allWritten()); // false: 30 s on, still queued
       if (this.agents.get(machine.id) !== agent) return true; // dropped or replaced while it saved
     }
     // The Hyper-V VMs it reports that are machines of its owner's become its VMs (Build 10 H4).

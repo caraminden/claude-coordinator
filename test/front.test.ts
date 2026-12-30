@@ -95,8 +95,8 @@ const PATHS = [
 ];
 // What differs between two servers' boots (its start time, the answer probe, the machine's load), or ends now (a time log), is compared on one server instead.
 const BOOT_BOUND = new Set(['/api/status', '/api/status/verdicts', '/api/box-capacity', ...[M1.id, MB.id].map((id) => `/api/tickets/${id}/time-log`)]);
-// The clock a body carries, the one field that differs between two asks of the same answer.
-const unclocked = (body: string) => body.replace(/"(at|now)":\d+/g, '"$1":0');
+// The clock a body carries, all that differs between two asks of the same answer: its times, and a PC's last day in 5-minute steps.
+const unclocked = (body: string) => body.replace(/"(at|now)":\d+/g, '"$1":0').replace(/"series":\[\[.*?\]\]/g, '"series":[]');
 
 test("the readers' routes are GETs of the main thread's table, each asked for by a path here; the rest stay on main", () => {
   assert.deepEqual(
@@ -372,6 +372,23 @@ test("the CI page a reader answers still has the scheme's repo looked at for its
     return (await get(srv, '/api/ci', srv.cookie)).reader;
   });
   await until('its repo is read', () => lastRead(store, id)?.found[0]?.id === 'dotnet-8');
+});
+
+test('whoever starts an install on a PC sees it on the CI page at once, from a reader too (#3081)', { timeout: 60_000 }, async () => {
+  const { machine, token } = (await srv.call('/api/machines', { name: 'bare' })).data;
+  store.setMachineRole(machine.id, 'ci', { on: true, projects: [A.id] });
+  const auth = { Authorization: `Bearer ${token}` };
+  const agent = new AbortController();
+  try {
+    assert.equal((await fetch(`${srv.base}/api/machines/connect?kind=runners&v=2&os=windows&host=bare`, { headers: auth, signal: agent.signal })).status, 200);
+    await fromReader(srv, '/api/ci');
+    assert.equal((await srv.call(`/api/machines/${machine.id}/msvc-install`, {})).status, 202);
+    const got = await get(srv, '/api/ci', srv.cookie);
+    const { schemes } = JSON.parse(got.body) as { schemes: { id: number; tools: { machines: { name: string; install: { state: string } | null }[] } }[] };
+    assert.equal(schemes.find((x) => x.id === A.id)?.tools.machines.find((m) => m.name === 'bare')?.install?.state, 'asked', `the next read, by ${got.reader ? 'a reader' : 'the main thread'}, has it`);
+  } finally {
+    agent.abort();
+  }
 });
 
 test('a reader never sees half of one main step: two writes in one run of the main thread, a pause between them', { timeout: 60_000 }, async () => {

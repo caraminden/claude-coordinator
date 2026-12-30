@@ -808,8 +808,6 @@ let folderWatch: (() => void) | null = null;
 const machineTools = () => Object.fromEntries(store.listMachines().map(({ id }) => [id, { found: ciLoad.tools.get(id), msvc: machines.runnerMsvc.get(id), install: machines.toolInstalls.view(id) }]));
 /** Every change to a machine, told once per 100 ms however many agents dial in at once (src/soon.ts). */
 const machinesChanged = soon('the machines list to pages', 100, () => {
-  // The readers first: a page told of the change asks one of them for it.
-  throughFront?.publish({ tools: machineTools() });
   broadcast({ type: 'machines', machines: machines.list() });
   try {
     folderWatch?.();
@@ -817,7 +815,11 @@ const machinesChanged = soon('the machines list to pages', 100, () => {
     console.error('[folder-asks] checking waiting folders failed:', err);
   }
 });
-const machines = new MachineRelay(store, machinesChanged);
+const machines = new MachineRelay(store, () => {
+  // The readers at once: whoever clicked Install may ask one of them for the CI page next.
+  throughFront?.publish({ tools: machineTools() });
+  machinesChanged();
+});
 // Each Windows runner agent's last MSVC word from its stored samples (#2390): the pool's first looks after a restart read the
 // stored load too, so without this a Rust build could go to a PC without MSVC before its next sample. Oldest first, the newest wins.
 for (const [id, msvc] of msvcWords(store.runnerLoadSince(Date.now() - 15 * 60_000))) machines.runnerMsvc.set(id, msvc);

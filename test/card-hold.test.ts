@@ -232,6 +232,15 @@ test('after a typed go the minion can settle its held card, but stays on hold', 
   assert.equal((await m.post()).status, 201);
 });
 
+test('words typed after the card but before the hold are no typed go: the held card stays', async () => {
+  const m = await minion();
+  const q = await question();
+  const typed = store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Ship it', typed: true });
+  await until('the clock to pass the words', () => Date.now() > typed.created_at); // the hold is stamped to the millisecond
+  await m.hold({ action: 'hold', why: WHY, question: q.href });
+  assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).status, 409);
+});
+
 test('a click on another card, a plan or a reply button, or an app asking under your name, is not a typed go: the held card stays', async () => {
   const m = await minion();
   const q = await question();

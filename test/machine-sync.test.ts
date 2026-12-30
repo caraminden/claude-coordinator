@@ -125,6 +125,7 @@ function mess(cwd: string) {
 test('a worktree goes to a machine and comes back with every file, its index and its branch the same', async () => {
   const s = await scheme();
   mess(s.cwd);
+  sh(s.repo, 'config', 'credential.helper', 'store'); // the server's own, never a person's computer's
   put(join(s.cwd, 'ignored', 'big'), 'stays');
   put(join(s.cwd, '.env'), 'KEY=1');
   const before = gitView(s.cwd);
@@ -141,6 +142,7 @@ test('a worktree goes to a machine and comes back with every file, its index and
   assert.equal(sh(s.there, 'symbolic-ref', 'HEAD'), 'refs/heads/ticket/7');
   assert.ok(existsSync(join(s.prefix + s.repo, '.githooks', 'post-checkout')), "the scheme's own checkout is there for what reads it by path");
   assert.equal(sh(s.there, 'config', 'remote.origin.url'), 'https://example.com/x.git', 'no login goes along');
+  assert.doesNotMatch(sh(s.there, 'config', '--local', '--list'), /^credential\./m, 'nor a credential helper');
 
   // The turn works: commits, stages, deletes, leaves things about.
   sh(s.there, '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'on the machine');

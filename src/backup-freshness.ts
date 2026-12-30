@@ -50,10 +50,12 @@ const copied = (f: Dirent): boolean => f.isFile() && /^[A-Za-z0-9_][A-Za-z0-9._-
 /** An app's newest dated backup folder with something the off-box copy takes, and whether that is recent enough: today's or yesterday's Pacific day, with slack. Async: the server's thread never waits on the disk for it (#1878). */
 export async function appBackup(appData: string, now: number): Promise<{ day: string | null; ok: boolean; empty?: boolean }> {
   const backups = join(appData, 'backups');
-  const days = await readdir(backups).then(
+  // Folders only, no links: offbox.sh's `-d` and `! -L`.
+  const days = await readdir(backups, { withFileTypes: true }).then(
     (fs) =>
       fs
-        .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f))
+        .filter((f) => f.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(f.name))
+        .map((f) => f.name)
         .sort()
         .reverse(),
     () => [] as string[],

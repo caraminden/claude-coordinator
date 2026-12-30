@@ -87,6 +87,10 @@ test('an app whose dated folders hold nothing the off-box copy takes is a proble
   mkdirSync(backups('voice', '2026-11-19'), { recursive: true }); // only what the copy leaves out
   for (const f of ['.hidden', 'v.db-wal', 'v.db.tmp', 'has space.db']) writeFileSync(backups('voice', '2026-11-19', f), 'x');
   symlinkSync(backups('mandate', '2026-11-19', 'sub', 'm.db'), backups('voice', '2026-11-19', 'link.db'));
+  // No dated folder at all: a file named like a day, and a link to a folder with files, as offbox.sh skips both.
+  mkdirSync(backups('quiet'), { recursive: true });
+  writeFileSync(backups('quiet', '2026-11-19'), 'x');
+  symlinkSync(backups('mandate', '2026-11-19', 'sub'), backups('quiet', '2026-11-18'));
   const b = await readBackups(dir, dir, apps, NOW);
   assert.deepEqual(
     b.apps.map((a) => [a.name, a.ok, a.day, a.empty ?? false]),

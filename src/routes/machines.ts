@@ -465,7 +465,7 @@ export const agentRoutes: Route[] = [
     return json(res, 202, {});
   }),
   agent('POST', '/api/machines/info', async ({ req, res, app }, machine) => {
-    if (!app.machines.setInfo(machine, await readJson(req, 200_000))) throw new HttpError(409, 'Connect first');
+    if (!(await app.machines.setInfo(machine, await readJson(req, 200_000)))) throw new HttpError(409, 'Connect first');
     return json(res, 202, {});
   }),
   agent('POST', '/api/machines/upload', machineUpload),

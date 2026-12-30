@@ -30,7 +30,7 @@ import type { WorkerJoin } from './worker-join.ts';
 import type { RoleSetups } from './role-setup.ts';
 import { FolderEdits, foldersHere, stillTicked, tasksHere } from './machine-folders.ts';
 import { HostStarts, cleanPrograms, type HostProgram } from './host-reach.ts';
-import { cleanReport, agentIsOld, type MachineReport, storedReport } from './machine-join.ts';
+import { cleanReport, agentIsOld, mcpFromAgent, type MachineReport, storedReport } from './machine-join.ts';
 import { pausedRoles, pausedUntil, setPaused } from './machine-pause.ts';
 import { legacyFromRoles, ROLE_NAMES, rolesCannot, type Role, setupFailed } from './machine-roles.ts';
 import { BoxJobs, type BoxNews, JOB_WORDS, replyHead, replyText, type RpcReply, type ToolCall, unendedJob, waitingJob } from './box-jobs.ts';
@@ -73,19 +73,7 @@ export const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /** Names the app's own MCP servers already use, the tools the server runs (src/server-tools.ts) among them. */
 export const RESERVED_NAMES = new Set(['thread', 'coordinator', POOLED_WINDOWS, ...SERVER_TOOLS.map((t) => t.name)]);
 // A machine's workspace tools are the MCP server <name>-ws (src/machine-pick.ts), so no machine may be named that way.
-export { WS_SUFFIX };
-
-/**
- * What an agent says it runs (machine-agent.mjs `describe`), as a machine's mcp_kind and mcp_command (#308): for one
- * added before the Machines page kept them. Null when it can't tell: a description cut at the route's 200 characters, or a
- * command, which the agent joins with spaces and so loses its quoting (that machine's setup lines follow the form, saying so).
- */
-export function mcpFromAgent(describe: string): Pick<Machine, 'mcp_kind' | 'mcp_command'> | null {
-  if (!describe || describe.length >= 200) return null;
-  if (describe === 'workspace tools only') return { mcp_kind: 'none', mcp_command: '' };
-  const claude = describe.match(/^(.+) \(from Claude Code's config\)$/);
-  return claude ? { mcp_kind: 'claude', mcp_command: claude[1] } : null;
-}
+export { mcpFromAgent, WS_SUFFIX };
 
 /** An MCP server's name as an agent reports it (machine-agent.mjs SERVER_NAME), and a workspace's. */
 export const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$/;
@@ -899,7 +887,7 @@ export class MachineRelay {
     res.writeHead(200, SSE_HEADERS);
     res.write(`data: ${JSON.stringify({ hello: machine.name })}\n\n`);
     const mcp = machine.mcp_kind === null && mcpFromAgent(info.command);
-    if (mcp) void untilSaved(() => this.store.updateMachine(machine.id, mcp));
+    if (mcp) this.store.noteMachine(machine.id, mcp);
     const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [], selfUpdate: info.selfUpdate === true, instance: me.instance, path: me.path, boot: me.boot };
     this.agents.set(machine.id, agent);
     const drop = this.links.connected(machine.id, info, agent.since);
@@ -938,7 +926,6 @@ export class MachineRelay {
     res.write(`data: ${JSON.stringify({ pool: this.poolFor(machine.id) })}\n\n`);
     const disk = this.diskFor(machine.id, os);
     if (disk) res.write(`data: ${JSON.stringify({ disk })}\n\n`);
-    this.store.noteMachine(machine.id, { last_seen_at: runner.since });
     // Its CI role goes on the first time a runner agent connects, lent where the machine is; switched off after that, it stays off
     // (`runner_agent` marks that first time, and nothing else). As a role its owner switches on, it goes to every scheme they are
     // in (Josh's pick, "Every scheme you're in"); a row with no owner's to where the machine is.
@@ -958,6 +945,8 @@ export class MachineRelay {
         : legacyFromRoles(this.store.machineRoles(machine.id)).projects;
       void untilSaved(() => this.store.setMachineRole(machine.id, 'ci', { on: true, everyScheme, setup: { ...ci.setup, runner_agent: true } }));
     }
+    // Last: queued before the role writes, it would have them wait for it (#3156).
+    this.store.noteMachine(machine.id, { last_seen_at: runner.since });
     this.onChange();
     const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
     res.on('close', () => {
@@ -1082,7 +1071,10 @@ export class MachineRelay {
   }
 
   /** The agent says what it offers: its servers, and the workspaces in its config. False if it isn't connected. */
-  setInfo(machine: Machine, body: { v?: unknown; found?: unknown; servers?: unknown; workspaces?: unknown; problems?: unknown; jobs?: unknown; known_jobs?: unknown; known_builds?: unknown; programs?: unknown; config_file?: unknown; config_read?: unknown; screenshots?: unknown; report?: unknown }): boolean {
+  async setInfo(
+    machine: Machine,
+    body: { v?: unknown; found?: unknown; servers?: unknown; workspaces?: unknown; problems?: unknown; jobs?: unknown; known_jobs?: unknown; known_builds?: unknown; programs?: unknown; config_file?: unknown; config_read?: unknown; screenshots?: unknown; report?: unknown },
+  ): Promise<boolean> {
     const agent = this.agents.get(machine.id);
     // A runner agent posts no info: it offers no MCP server or workspaces.
     if (!agent) return false;
@@ -1095,20 +1087,19 @@ export class MachineRelay {
     // What the PC can do (Build 7 M2), kept for its row while it is offline; an agent from before says nothing, so its row offers Update.
     agent.report = cleanReport(body.report);
     const report = agent.report && JSON.stringify(agent.report);
-    if (report && report !== machine.report) this.store.noteMachine(machine.id, { report });
-    // The Hyper-V VMs it reports that are machines of its owner's become its VMs (Build 10 H4).
-    if (agent.report?.hyperv?.vms && vmsFound(this.store, machine, agent.report.hyperv.vms)) this.onChange();
+    // Everything it changes about the row goes in one queued write, waited for off the thread: one written here would wait for the others (#3156).
+    const save: Parameters<Store['noteMachine']>[1] = {};
+    if (report && report !== machine.report) save.report = report;
     agent.servers = agent.managed ? [...(agent.found.length ? ['mcp' as const] : []), ...(agent.workspaces.length ? ['ws' as const] : [])] : (['mcp', 'ws'] as const).filter((s) => Array.isArray(body.servers) && body.servers.includes(s));
     agent.problems = (Array.isArray(body.problems) ? body.problems : []).slice(0, 50).map((p) => String(p).slice(0, 500));
     // Its owner's jobs block (#857), or none, and the jobs it holds, which the queue reconciles. An agent lists them even
     // with no block (a typo in its config still leaves them running there); with no list at all nothing is taken as lost (MA1).
     const offer = cleanOffer(body.jobs);
-    if ((offer ? JSON.stringify(offer) : null) !== machine.jobs) this.store.updateMachine(machine.id, { jobs: offer ? JSON.stringify(offer) : null });
+    if ((offer ? JSON.stringify(offer) : null) !== machine.jobs) save.jobs = offer ? JSON.stringify(offer) : null;
     const known = cleanKnown(body.known_jobs);
     // Only the builds it holds (H2), when its GPU jobs folder can't be read yet: only build jobs are reconciled.
     const builds = known ? null : cleanKnown(body.known_builds);
     agent.jobs = (known ?? builds) && new Set((known ?? builds)!.map((k) => k.id));
-    if (offer || machine.jobs || known || builds) this.jobHooks?.info(this.store.getMachine(machine.id)!, known, agent.since, builds);
     if (agent.managed) {
       // Its first report as a managed agent: the ticks start from what it lent before, so a reinstall changes nothing a minion gets.
       const prev = storedLend(this.store, machine);
@@ -1120,13 +1111,22 @@ export class MachineRelay {
           ...(prev?.gpu_off ? { gpu_off: true as const } : {}),
           ...(prev?.worker ? { worker: true as const } : {}),
         };
-        this.store.updateMachine(machine.id, { lend: JSON.stringify(lend) });
+        save.lend = JSON.stringify(lend);
       } else {
         const workspaces = stillTicked(prev.workspaces, agent, body.config_read === true);
-        if (workspaces.length < prev.workspaces.length) this.store.updateMachine(machine.id, { lend: JSON.stringify({ ...prev, workspaces }) });
+        if (workspaces.length < prev.workspaces.length) save.lend = JSON.stringify({ ...prev, workspaces });
       }
-      this.sendLend(machine.id);
     }
+    if (Object.keys(save).length) {
+      this.store.noteMachine(machine.id, save);
+      const saved = this.store.allWritten();
+      if (saved) await saved;
+      if (this.agents.get(machine.id) !== agent) return true; // dropped or replaced while it saved
+    }
+    // The Hyper-V VMs it reports that are machines of its owner's become its VMs (Build 10 H4).
+    if (agent.report?.hyperv?.vms && vmsFound(this.store, machine, agent.report.hyperv.vms)) this.onChange();
+    if (offer || machine.jobs || known || builds) this.jobHooks?.info(this.store.getMachine(machine.id)!, known, agent.since, builds);
+    if (agent.managed) this.sendLend(machine.id);
     // A server it no longer offers is gone for the sessions using it.
     const offers = lentServers(this.store, this.store.getMachine(machine.id)!, agent);
     for (const server of ['mcp', 'ws'] as const) if (!offers.includes(server)) this.endServer(machine.id, server);

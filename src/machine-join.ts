@@ -197,3 +197,15 @@ function joinWith(store: Store, issueToken: (machineId: number) => string, body:
   store.setMachineJoined(join.id, machine.id);
   return { id: machine.id, name: machine.name, token };
 }
+
+/**
+ * What an agent says it runs (machine-agent.mjs `describe`), as a machine's mcp_kind and mcp_command (#308): for one
+ * added before the Machines page kept them. Null when it can't tell: a description cut at the route's 200 characters, or a
+ * command, which the agent joins with spaces and so loses its quoting (that machine's setup lines follow the form, saying so).
+ */
+export function mcpFromAgent(describe: string): Pick<Machine, 'mcp_kind' | 'mcp_command'> | null {
+  if (!describe || describe.length >= 200) return null;
+  if (describe === 'workspace tools only') return { mcp_kind: 'none', mcp_command: '' };
+  const claude = describe.match(/^(.+) \(from Claude Code's config\)$/);
+  return claude ? { mcp_kind: 'claude', mcp_command: claude[1] } : null;
+}

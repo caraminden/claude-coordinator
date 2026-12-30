@@ -39,16 +39,17 @@ test('a PC connecting, going quiet and reporting never waits for the disk', asyn
   w.drain();
   store.setSetting('queued', 1); // a write on the server's thread would now have to wait this one out
   const waited = w.waited();
-  relay.connectAgent(store.getMachine(box.id)!, stream(), { host: 'h', command: '' });
+  relay.connectAgent(store.getMachine(box.id)!, stream(), { host: 'h', command: "godot-ai (from Claude Code's config)" });
   relay.beat(box);
-  relay.setInfo(store.getMachine(box.id)!, { report: { os: 'linux', disk_free_gb: 5 } });
+  const info = relay.setInfo(store.getMachine(box.id)!, { v: 2, found: [{ name: 'godot-ai' }], jobs: { folders: [], max_limit_h: 12, gpu: true }, report: { os: 'linux', disk_free_gb: 5 } });
   mock.timers.tick(10 * 60_000); // no beats: the ping timer drops it
   mock.timers.reset();
+  await info;
   assert.equal(relay.isOnline(box.id), false, 'the timer dropped it');
   assert.equal(Math.round(w.waited() - waited), 0, "the server's thread waited for the writes");
   w.drain();
   const saved = store.getMachine(box.id)!;
-  assert.ok(saved.last_seen_at && saved.report, 'and they were still saved');
+  assert.ok(saved.last_seen_at && saved.report && saved.jobs && saved.mcp_kind && store.machineRoles(box.id).some((r) => r.role === 'tools' && r.caps.ticks), 'and they were still saved');
 });
 
 test("the steps' ratio is read off the server's thread", async () => {

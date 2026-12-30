@@ -190,8 +190,8 @@ export const machineQueries = {
     return this.getMachine(Number(lastInsertRowid))!;
   },
 
-  /** What a connected PC says about itself, which nothing acts on at once: queued for the write worker, so a beat lost on a slow disk holds nobody (#3156). */
-  noteMachine(this: Store, id: number, fields: Partial<Pick<Machine, 'last_seen_at' | 'report'>>) {
+  /** What a connected PC says about itself: queued for the write worker, so a slow disk holds nobody. A caller that reads it back waits for allWritten first (#3156). */
+  noteMachine(this: Store, id: number, fields: Partial<Pick<Machine, 'last_seen_at' | 'report' | 'jobs' | 'lend' | 'mcp_kind' | 'mcp_command'>>) {
     this.updateMachine(id, fields);
   },
 

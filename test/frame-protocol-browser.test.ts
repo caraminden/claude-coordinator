@@ -294,7 +294,7 @@ test("on a phone, a long press on an app's item opens the sheet with Point and t
     },
     10_000,
   );
-  assert.equal(await told(), 'Peek item | Menu | Point at this | Point and draw… | - | From Peek | Mark done | - | Copy text');
+  assert.equal(await told(), 'Peek item | Menu | Point at this | Point and draw… | That was wrong | - | From Peek | Mark done | - | Copy text');
   assert.equal(await page.eval(`document.querySelector('#frames iframe').contentDocument`), null);
   await ask({ menu: 'Mark done' });
   await waitFor(page, "the app's own item run", `window.echo.marked === true`);
@@ -322,7 +322,7 @@ test("right-click in a framed app gets Citadel's menu with the app's own items u
     },
     10_000,
   );
-  assert.equal(await page.eval(`window.echo.menu`), 'Peek item | Menu | Point at this | Point and draw… | - | From Peek | Mark done | - | Copy text');
+  assert.equal(await page.eval(`window.echo.menu`), 'Peek item | Menu | Point at this | Point and draw… | That was wrong | - | From Peek | Mark done | - | Copy text');
   await ask({ menu: 'Mark done' });
   await waitFor(page, "the app's own item run", `window.echo.marked === true`);
   for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 });
@@ -349,5 +349,5 @@ test("in the desktop app, Citadel's menu on an app's own item still ends with Re
     },
     10_000,
   );
-  assert.equal(await page.eval(`window.echo.menu`), 'Peek item | Menu | Point at this | Point and draw… | - | From Peek | Mark done | - | Copy text | - | Reload Peek | Inspect');
+  assert.equal(await page.eval(`window.echo.menu`), 'Peek item | Menu | Point at this | Point and draw… | That was wrong | - | From Peek | Mark done | - | Copy text | - | Reload Peek | Inspect');
 });

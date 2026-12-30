@@ -1,6 +1,6 @@
 // Citadel's right-click menu inside an app (#1665; Cara picked take B on #1661, 2026-11-22: "B · Citadel's own menu").
 // rail.js mounts it on every app page that loads /apps/_citadel/rail.js: right-click (or Shift+F10 / the Menu key) gets
-// Citadel UI's menu (ui/menu.js) with Point at this and Point and draw… (inside Citadel's frame, where a chat is to point
+// Citadel UI's menu (ui/menu.js) with Point at this, Point and draw… and That was wrong (inside Citadel's frame, where a chat is to point
 // into), then the app's own items for what was clicked, added with citadel.menu.add() and shown under "From <app>", then
 // Copy. In the desktop app it ends with Reload and Inspect. Text boxes and Shift+right-click keep the browser's own; on a phone a long press opens it as a
 // sheet on an app's own items and links only (#1670), and plain text keeps the phone's selection. Point and Inspect go up to Citadel's page (pick.js), which owns the chat box and the desktop app's
@@ -9,6 +9,7 @@
 import { mountMenus } from './ui/menu.js';
 import { copyText } from './ui/markdown.js';
 import { toast } from './ui/status.js';
+import { lastMinute } from './last-minute.js';
 import { PICKABLE, cropBox, cropPart, describePart } from './pick-crop.js';
 
 /** @typedef {MenuItem | '-' | null | undefined | false} MenuEntry */
@@ -88,7 +89,8 @@ export function appMenuFor(target, e, ctx) {
    * @param {string} [label]
    * @returns {MenuEntry[]}
    */
-  const point = (el, label = 'Point at this') => (ctx.framed ? [{ label, icon: '📍', point: true, run: () => pointAt(el, ctx) }, { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAt(el, ctx, true) }, '-'] : []);
+  const point = (el, label = 'Point at this') =>
+    ctx.framed ? [{ label, icon: '📍', point: true, run: () => pointAt(el, ctx) }, { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAt(el, ctx, { draw: true }) }, { label: 'That was wrong', icon: '⏱️', point: true, run: () => pointAt(el, ctx, { wrong: true }) }, '-'] : [];
   const [x, y] = e?.clientX || e?.clientY ? [e.clientX, e.clientY] : centre(target);
   const inspect = { label: 'Inspect', icon: '⌕', keys: 'Ctrl+Shift+I', run: () => ctx.post('inspect', { x, y }) };
   const reload = { label: `Reload ${title}`, icon: '↻', keys: 'Ctrl+R', run: () => location.reload() };
@@ -146,12 +148,13 @@ const centre = (el) => {
  * the frame, which Citadel's page screenshots (exact, where the copied crop can miss a picture or a canvas).
  * @param {HTMLElement} el
  * @param {AppMenuContext} ctx
- * @param {boolean} [draw]
+ * @param {{ draw?: boolean, wrong?: boolean }} [opts] `wrong` ("That was wrong", #3143) sends this page's last minute too
  */
-async function pointAt(el, ctx, draw = false) {
+async function pointAt(el, ctx, { draw = false, wrong = false } = {}) {
+  const minute = wrong ? { at: Date.now(), title: ctx.title(), moments: lastMinute() } : undefined;
   const note = describePart(el, ctx.title(), `${location.pathname}${location.search}${location.hash}`);
-  if (ctx.desktop()) return ctx.post('point', { note, draw, rect: cropBox(el) });
-  ctx.post('point', { note, draw, crop: await cropPart(el) });
+  if (ctx.desktop()) return ctx.post('point', { note, draw, minute, rect: cropBox(el) });
+  ctx.post('point', { note, draw, minute, crop: await cropPart(el) });
 }
 
 /**

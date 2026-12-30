@@ -343,6 +343,15 @@
   }
 
   /** @type {{ citadelSlow?: unknown }} */ (globalThis).citadelSlow = {
+    /** Each time the tab was blocked lately, in performance.now() time, with the scripts that held it longest (last-minute.js). */
+    frozen: () =>
+      blocked.map(([start, end]) => ({
+        start,
+        end,
+        by: heldBy(start, end, end - start)
+          .by?.slice(0, 2)
+          .map(([name, ms]) => `${name} ${ms} ms`),
+      })),
     /**
      * One request from api(): `start` from performance.now() as it was sent, `res` its answer or null if it failed.
      * @param {string | undefined} method

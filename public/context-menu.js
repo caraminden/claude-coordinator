@@ -1,6 +1,6 @@
 // Citadel's own right-click menu on its pages (#1663; Cara picked take B on #1661, 2026-11-22: "B · Citadel's own menu").
 // Right-click (or Shift+F10 / the Menu key) on a minion row, a message, a card, a file, a code block, a release, a link
-// or empty space: a menu headed by what it is, "Point at this" and "Point and draw…" first (they took the 🎯 button's
+// or empty space: a menu headed by what it is, "Point at this", "Point and draw…" and "That was wrong" (#3143: with the page's last minute) first (they took the 🎯 button's
 // place on a mouse), then that thing's own actions. Every action is one a button already does. Text boxes and
 // Shift+right-click keep the browser's menu. The menu itself is Citadel UI's (ui/menu.js), which apps get too.
 import { dismissedWhen, jumpHref, taskmasterName, threadHref, view } from './base.js';
@@ -70,7 +70,12 @@ const newTab = (href) => (desktop && new URL(href, location.href).origin === loc
  * @param {string} [label]
  * @returns {(MenuItem | '-')[]}
  */
-const pointItems = (el, label = 'Point at this') => [{ label, icon: '📍', keys: 'Alt+Shift+P', point: true, run: () => pointAtElement(el) }, { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAtElement(el, { draw: true }) }, '-'];
+const pointItems = (el, label = 'Point at this') => [
+  { label, icon: '📍', keys: 'Alt+Shift+P', point: true, run: () => pointAtElement(el) },
+  { label: 'Point and draw…', icon: '✎', point: true, run: () => pointAtElement(el, { draw: true }) },
+  { label: 'That was wrong', icon: '⏱️', point: true, run: () => pointAtElement(el, { wrong: true }) },
+  '-',
+];
 
 /**
  * The menu for what was right-clicked, as ui/menu.js's spec; null leaves the browser's own.

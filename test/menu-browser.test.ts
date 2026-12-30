@@ -66,7 +66,7 @@ test('right-clicking a message opens its menu, Point pair first; Point at this n
   await waitFor(page, 'the menu', menuOpen);
   assert.equal(await page.eval('document.querySelector(".cui-menu .cui-menu-kind").textContent'), 'Message');
   const labels = await page.eval<string[]>(items);
-  assert.deepEqual(labels.slice(0, 2), ['📍Point at thisAlt+Shift+P', '✎Point and draw…']);
+  assert.deepEqual(labels.slice(0, 3), ['📍Point at thisAlt+Shift+P', '✎Point and draw…', '⏱️That was wrong']);
   assert.ok(
     labels.some((l) => l.includes('Reply with a quote')),
     `its own actions follow: ${labels}`,
@@ -162,6 +162,7 @@ test('a long press on a link opens the menu as a sheet; its tap does nothing; th
   const rows = (await page.eval('[...document.querySelectorAll(".cui-menu .cui-menu-item")].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().height)])')) as [string, number][];
   assert.match(rows[0][0], /Point at this/);
   assert.match(rows[1][0], /Point and draw/);
+  assert.match(rows[2][0], /That was wrong/);
   assert.ok(
     rows.every(([, h]) => h >= 44),
     `every row is 44 px or taller: ${JSON.stringify(rows)}`,

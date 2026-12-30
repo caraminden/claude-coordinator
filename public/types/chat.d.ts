@@ -194,7 +194,7 @@ export interface SavedItem {
   mediaType?: string;
   data?: string;
   upload?: { name: string; size: number; type: string; label?: string };
-  note?: { text: string; label: string };
+  note?: { text: string; label: string; record?: boolean };
 }
 
 /** The chat's message box form with the hooks composer.js hangs on it for thread.js, replies and the paste listener. */

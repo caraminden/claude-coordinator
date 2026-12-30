@@ -341,6 +341,9 @@ test('the rail and drawers: their scripts are served to contraptions, and lists 
   const pickCrop = await get('/apps/_citadel/pick-crop.js');
   assert.equal(pickCrop.status, 200);
   assert.match(await pickCrop.text(), /export async function cropPart/);
+  const minute = await get('/apps/_citadel/last-minute.js');
+  assert.equal(minute.status, 200);
+  assert.match(await minute.text(), /export function lastMinute/);
   // With their types beside them (#286).
   for (const f of ['rail', 'drawers']) {
     const types = await get(`/apps/_citadel/${f}.d.ts`);

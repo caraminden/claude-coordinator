@@ -1054,7 +1054,7 @@ deploy:
 | `drawers.js`, `drawers.d.ts` | `initDrawers`, `NARROW`, `EDGE`, `classify`, `settleOpen`, `edgeSide` |
 | `appswitch.js` | Loaded by the rail (the Alt+` switcher) |
 | `reorder.js` | Loaded by the rail: drag (or Alt+Up and Alt+Down) to put your apps in your own order, saved to `PUT /api/me/order/apps` |
-| `extlinks.js`, `app-menu.js`, `pick-crop.js` | Loaded by the rail: links that open in Citadel's app view, the right-click menu, and its part picker |
+| `extlinks.js`, `app-menu.js`, `pick-crop.js`, `last-minute.js` | Loaded by the rail: links that open in Citadel's app view, the right-click menu, its part picker, and the page's last minute for That was wrong |
 | `ui/base.css` | The `cui-*` parts |
 | `ui/markdown.js` | `renderMarkdown`, `markdownElement`, `updateMarkdown`, `markdownLine`, `slug`, `copyText`, `copyPayload`, `linkify`, `linkifyHtml` |
 | `ui/marks.js` | `COLOURS`, `lineWidth`, `drawMark`, `markSvg`, `MAX_MARKS`, `MAX_LABEL`, `parseMarks`, `marksTitle`, `marksOverlay` |

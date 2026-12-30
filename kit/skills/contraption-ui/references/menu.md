@@ -6,7 +6,7 @@ it for their right-click menu (#1663); its look is `.cui-menu` in base.css.
 ## Your app already has one (rail.js)
 
 A page that loads `/apps/_citadel/rail.js` gets Citadel's right-click menu with nothing else to do (#1665): Point at
-this and Point and draw… (inside Citadel's frame: the chip lands in Citadel's chat box, with a crop), Copy for a
+this, Point and draw… and That was wrong (inside Citadel's frame: the chip lands in Citadel's chat box, with a crop), Copy for a
 selection, Open, Open in a new tab (browser only) and Copy link address on a link, Copy text on your own item's
 element, a Part menu for any other part of the page, and Copy link and Reload for the page. In the desktop app it
 ends with Reload and Inspect (Ctrl+Shift+I). Add your own items for your own things; they sit under a "From <your app>" line:
@@ -18,6 +18,12 @@ const remove = window.citadel.menu.add('.item[data-id]', (el, event) => [
   { label: 'Open item', icon: '↗', run: () => openItem(el.dataset.id) },
 ], { kind: 'Item', name: (el) => el.querySelector('.title').textContent });  // the header chip and name, both optional
 ```
+
+That was wrong (#3143) is Point at this plus the last minute of your page and Citadel's: which controls were pressed,
+page changes, requests with their status and time, dropped live updates, uncaught errors and freezes. It needs nothing
+from you: rail.js records it in the page's memory (it wraps `fetch`, `XMLHttpRequest`, `EventSource` and `WebSocket`),
+and it leaves the page only with a message the person sends. It never holds typed text, bodies or query values. Give an
+icon-only button an `aria-label` that says what it does, as that is its name there; don't put a person's words in one.
 
 The deepest match wins when selectors nest. The items function runs at each right-click, so read state then
 (falsy entries are skipped). Don't mount your own `mountMenus` beside rail.js's: one page, one menu. A page without

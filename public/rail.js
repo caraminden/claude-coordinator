@@ -39,7 +39,7 @@ let root = new URL(inContraption ? '../../c/' : './', import.meta.url);
  * { installed }, rail { open }, bar (its .cui-topbar, frames.js), key and blur (Alt+`, appswitch.js). Citadel →
  * contraption: state { hasRail, narrow, own, apps, domain, title, desktop }, strip { vars }, deployed { auto } (a new version is
  * live: reload, or with `auto` answer held while unsent text would be lost; it answers reloading before it does, #1690). Its right-click menu (app-menu.js) to
- * Citadel: point { note, draw, crop | rect }, inspect { x, y } (pick.js). A contraption's installed window → Citadel's page in its
+ * Citadel: point { note, draw, minute, crop | rect }, inspect { x, y } (pick.js). A contraption's installed window → Citadel's page in its
  * layer: layer { app }, go { app }, away (it's put away); and back: layer-close. Nothing secret goes in one, so the target is '*'.
  */
 export const FRAME = 'citadel-frame-1';

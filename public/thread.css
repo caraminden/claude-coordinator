@@ -248,6 +248,8 @@ button.secondary:is(.act-reopen, .act-unpark) { --act: var(--done); }
 img.pic-held { aspect-ratio: auto var(--pic-r); width: min(var(--pic-w), 100%, calc(var(--pic-max, 100vh) * var(--pic-r))); height: auto; }
 .msg .files { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 0 0.2rem; }
 .file-chip { display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 0.9em; line-height: 1.3; text-decoration: none; }
+/* The page's last minute that "That was wrong" sends (#3143): up to 120 lines, in a box that scrolls. */
+.msg pre:has(> code.language-last-minute) { max-height: 12rem; overflow: auto; }
 a.file-chip:hover { border-color: var(--muted); }
 .file-chip .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip .size { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }

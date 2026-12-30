@@ -8,6 +8,7 @@
 // window (desktop/main.cjs capturePage), exact even inside an app's frame.
 import { h, taskmasterName, threadHref, view } from './base.js';
 import { toast } from './ui/status.js';
+import { minuteNote } from './last-minute-note.js';
 import { PICKABLE, cropBox, cropPart, describePart } from './pick-crop.js';
 import { pointAt } from './composer.js';
 import { FRAME } from './rail.js';
@@ -39,13 +40,14 @@ function target() {
 }
 
 /**
- * Point at `el` with no dim step (the right-click menu, #1663); `draw` opens its crop in the drawing tools.
+ * Point at `el` with no dim step (the right-click menu, #1663); `draw` opens its crop in the drawing tools,
+ * `wrong` ("That was wrong", #3143) adds the page's last minute.
  * @param {Element} el
- * @param {{ draw?: boolean }} [opts]
+ * @param {{ draw?: boolean, wrong?: boolean }} [opts]
  */
-export function pointAtElement(el, { draw = false } = {}) {
+export function pointAtElement(el, { draw = false, wrong = false } = {}) {
   const to = target();
-  if (to) deliver(el, to.chatId, to.coordinator, draw);
+  if (to) deliver(el, to.chatId, to.coordinator, { draw, wrong });
 }
 
 export function startPick() {
@@ -55,7 +57,26 @@ export function startPick() {
   if (!to) return;
   const { chatId, coordinator } = to;
   const box = h('div', { class: 'pick-box', hidden: true });
-  const hint = h('div', { class: 'pick-hint', role: 'status' }, h('span', {}, matchMedia('(hover: hover)').matches ? 'Click the thing you mean' : 'Tap the thing you mean'), h('button', { type: 'button', class: 'secondary small', onclick: () => stop() }, 'Cancel'));
+  const mouse = matchMedia('(hover: hover)').matches;
+  let wrong = false;
+  // A long press reaches the menu's "That was wrong" only on some things, so a phone's pick mode has it for the rest (#3143).
+  const wrongButton = mouse
+    ? null
+    : h(
+        'button',
+        {
+          type: 'button',
+          class: 'secondary small',
+          'aria-pressed': 'false',
+          onclick: () => {
+            wrong = !wrong;
+            wrongButton?.setAttribute('aria-pressed', String(wrong));
+            /** @type {ChildNode} */ (hint.firstChild).textContent = wrong ? 'Tap what went wrong' : 'Tap the thing you mean';
+          },
+        },
+        'That was wrong',
+      );
+  const hint = h('div', { class: 'pick-hint', role: 'status' }, h('span', {}, mouse ? 'Click the thing you mean' : 'Tap the thing you mean'), wrongButton, h('button', { type: 'button', class: 'secondary small', onclick: () => stop() }, 'Cancel'));
   // The dim catches every press, so nothing under it acts on the click that picks.
   const dim = h('div', { class: 'pick-dim' });
   document.body.append(dim, box, hint);
@@ -106,7 +127,7 @@ export function startPick() {
     hint.remove();
     removeEventListener('keydown', onKey, true);
     setTimeout(stop, 300);
-    deliver(el, chatId, coordinator);
+    deliver(el, chatId, coordinator, { wrong });
   };
   /** @param {KeyboardEvent} e */
   const onKey = (e) => {
@@ -140,14 +161,16 @@ export function startPick() {
  * @param {Element} el
  * @param {number} chatId
  * @param {Ticket | null} coordinator
- * @param {boolean} [draw]
+ * @param {{ draw?: boolean, wrong?: boolean }} [opts]
  */
-async function deliver(el, chatId, coordinator, draw = false) {
+async function deliver(el, chatId, coordinator, { draw = false, wrong = false } = {}) {
+  const minute = wrong ? minuteNote() : null;
   // The note is in the message box at once; the crop (a picture of the part, which takes a moment) joins it when ready.
   // It starts before anything moves, so it sees the page as it was picked; a screenshot is taken before anything moves.
   const cropping = capture ? captureBox(cropBox(el)) : cropPart(el);
   if (capture) await cropping;
   pointAt(chatId, null, describe(el));
+  if (minute) pointAt(chatId, null, minute);
   if (coordinator && !(view?.main === 'chat' && view.id === chatId)) location.hash = threadHref(coordinator);
   const crop = await cropping;
   if (crop) pointAt(chatId, crop, null, { draw });
@@ -186,7 +209,7 @@ export function pageName() {
 }
 
 /**
- * A framed app's menu (app-menu.js): `point` { note: { label, text }, draw, crop?: Blob, rect? }, with the app's own crop or,
+ * A framed app's menu (app-menu.js): `point` { note: { label, text }, draw, minute?: { at, title, moments }, crop?: Blob, rect? }, with the app's own crop or,
  * in the desktop app, the part's place in the frame to screenshot; `inspect` { x, y } opens DevTools there (desktop app).
  * The chip goes to the chat under the frame (or the Taskmaster), which then shows.
  * @param {Record<string, number> | null | undefined} r
@@ -202,9 +225,12 @@ addEventListener('message', async (e) => {
   const to = target();
   if (!to) return;
   const note = { label: d.note.label.slice(0, 200), text: d.note.text.slice(0, 2000) };
+  const picked = Number(d.minute?.at);
+  const minute = d.minute ? minuteNote({ at: Math.abs(Date.now() - picked) < 60_000 ? picked : undefined, app: { title: String(d.minute.title).slice(0, 60), moments: d.minute.moments } }) : null;
   const r = frameRect(d.rect);
   const crop = d.crop instanceof Blob && d.crop.type === 'image/png' ? d.crop : capture && r ? await captureBox({ left: at.left + r.left, top: at.top + r.top, width: r.width, height: r.height }) : null;
   pointAt(to.chatId, null, note);
+  if (minute) pointAt(to.chatId, null, minute);
   if (to.ticket) location.hash = threadHref(to.ticket);
   if (crop) pointAt(to.chatId, crop, null, { draw: !!d.draw });
 });

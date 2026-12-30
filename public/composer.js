@@ -18,6 +18,7 @@ import { toast } from './ui/status.js';
 import { pastedFiles } from './paste.js';
 import { sideColdCost } from './payer.js';
 import { looksSecret } from './secret-check.js';
+import { noteChip } from './last-minute-note.js';
 import { startPick } from './pick.js';
 /** @import { SlashCommand } from './slash-commands.js' */
 import { chatCommandList, matchCommands, mentionQuery, menuQuery, parseCommand } from './slash-commands.js';
@@ -861,7 +862,7 @@ const MAX_FILE_BYTES = 200 * 1024 * 1024; // the server's cap (src/uploads.ts)
 /**
  * @typedef {{ name: string, size: number, type: string, label?: string }} Upload
  * @typedef {{ url?: string, mediaType?: string, data?: string }} Clean
- * @typedef {Clean & { upload?: Upload, note?: { text: string, label: string }, file?: File, progress?: number, xhr?: XMLHttpRequest, clean?: Clean, marks?: never[] }} AttachItem
+ * @typedef {Clean & { upload?: Upload, note?: import('./last-minute-note.js').Note, file?: File, progress?: number, xhr?: XMLHttpRequest, clean?: Clean, marks?: never[] }} AttachItem
  * @typedef {{ el: HTMLDivElement, items: AttachItem[], busy: number, adding: number, readonly working: boolean, readonly uploading: boolean, failures: number, whenIdle: (f: () => void) => void, add: (files: Iterable<File>, marked?: boolean) => Promise<void>, addNote: (note: { text: string, label: string }) => void, remove: (items: AttachItem[]) => void, restore: (saved: SavedItem[]) => AttachItem[], drawOn: (item: AttachItem) => void }} Attachments
  */
 
@@ -906,7 +907,7 @@ function pointTip() {
  * What a person pointed at (#1141, pick.js): its chip, then its crop if there is one, in the chat's message box. With
  * `draw` (the right-click menu's "Point and draw…", #1663), the crop opens in the drawing tools (#960) once it's added.
  */
-/** @param {number} chatId @param {Blob | null} crop @param {{ text: string, label: string } | null} note @param {{ draw?: boolean }} [opts] */
+/** @param {number} chatId @param {Blob | null} crop @param {import('./last-minute-note.js').Note | null} note @param {{ draw?: boolean }} [opts] */
 export async function pointAt(chatId, crop, note, { draw = false } = {}) {
   const attachments = chatAttachments(chatId);
   if (note) attachments.addNote(note);
@@ -960,12 +961,12 @@ function createAttachments(chatId, onChange) {
   /** @param {AttachItem} item */
   const removeButton = (item) => h('button', { type: 'button', class: 'remove', title: 'Remove', 'aria-label': 'Remove', onclick: () => state.remove([item]) }, '×');
   const render = () => {
-    onChange(state.items.filter((i) => i.data || i.upload?.name || i.note).map(({ mediaType, data, upload, note }) => (note ? { note } : upload ? { upload } : { mediaType, data })));
+    onChange(state.items.filter((i) => i.data || i.upload?.name || (i.note && !i.note.record)).map(({ mediaType, data, upload, note }) => (note ? { note } : upload ? { upload } : { mediaType, data })));
     el.hidden = !state.items.length;
     el.replaceChildren(
       ...state.items.map((item) =>
         item.note
-          ? h('div', { class: 'file-chip point-chip', title: item.note.text }, h('span', { class: 'icon', 'aria-hidden': 'true' }, '📍'), h('span', { class: 'name' }, item.note.label), removeButton(item))
+          ? noteChip(item.note, removeButton(item))
           : item.upload
             ? h(
                 'div',

@@ -145,7 +145,7 @@ test('the rule: fine, could do more, full, overloading, and no samples', () => {
   assert.equal(v(window({ cpu: 95, idle_sec: null }), full()).kind, 'over', "an agent that can't tell assumes someone is there");
   const some = [...window({ cpu: 95 }).slice(0, 12), ...window().slice(12)];
   assert.equal(v(some, full()).kind, 'fine', '6 of 15 minutes is a burst, not overload');
-  // Hyper-V's count is the true one: the host's own leaves its guests out.
+  // Hyper-V's count when it is the higher one.
   assert.equal(v(window({ cpu: 40, hv: { total: 96, vms: { 'citadel-test-box': 800 } } }), full()).kind, 'over');
   assert.match(v(window({ queue: 40 }), full()).text, /more threads waited for a core than it has \(40 now\)/);
   assert.match(v(window({ mem_free: 10e9, runners: [] }), []).text, /^Overloading: only 5% of its memory is free\. CI isn't the cause/);

@@ -659,7 +659,7 @@ export class RunnerPool {
       this.swept.add(s.repo);
       this.d.sweep?.({ repo: s.repo, scheme: s.scheme, before: this.born });
     }
-    const off = new Map(this.d.machines().flatMap((m) => (m.off ? [[m.id, m.off] as const] : [])));
+    const off = new Map(pcs.flatMap((m) => (m.off ? [[m.id, m.off] as const] : [])));
     for (const r of [...this.started.values()]) {
       if (!r.standby) continue;
       // One that took a job is that job's runner now: its standby row ends, and its set gets another.

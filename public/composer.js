@@ -91,8 +91,7 @@ export function composerPlaceholder(ticket) {
 
 // ---------- messages on their way ----------
 
-// Each chat's messages on their way or not sent, oldest first, as { el, text, sendId, saved, state, retry }.
-// The chat shows them below its history (thread.js chatView), so they outlive redraws and switching chats.
+// Each chat's messages on their way or not sent, oldest first: shown below its history (thread.js chatView), so they outlive redraws and switching chats.
 /** @type {Map<number, PendingMessage[]>} */
 export const outboxes = new Map();
 /** @param {number} chatId */

@@ -122,7 +122,7 @@ function laterOnDisk(dir: string) {
     return statSync(f).birthtimeMs;
   };
   const from = born(0);
-  for (let n = 1; born(n) <= from; n++);
+  for (let n = 1; born(n) <= from; n++) assert.ok(n < 100_000, 'the disk under the temp folder records no creation times');
 }
 
 test('empty day folders are a problem only for an app that had data when the newest was made (#3127)', async () => {

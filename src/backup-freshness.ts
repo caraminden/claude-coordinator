@@ -61,7 +61,10 @@ async function hadData(appData: string, newestDay: string): Promise<boolean> {
         .map((n) =>
           lstat(join(appData, n)).then(
             (s) => s.birthtimeMs,
-            () => Infinity, // gone since the listing, like a database's -wal
+            (e: NodeJS.ErrnoException) => {
+              if (e.code === 'ENOENT') return Infinity; // gone since the listing, like a database's -wal
+              throw e;
+            },
           ),
         ),
     );

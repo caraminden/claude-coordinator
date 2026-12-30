@@ -4,8 +4,8 @@
 // (core.js keepOpenChat) both send events through here; stored events stay whole.
 import { TASK_TOOLS, workKind } from './progress.js';
 
-/** @import { ChatAction, ToolBlock } from './types/chat.js' */
-/** @import { ChatEvent } from './types.js' */
+/** @import { ChatAction, SessionState, ToolBlock } from './types/chat.js' */
+/** @import { ChatEvent, TurnAsks } from './types.js' */
 /** @typedef {{ type?: string, text?: unknown, content?: unknown, id: string, input?: Record<string, unknown>, name: string, work?: string, cut?: unknown }} RawBlock */
 
 /** A Grunt's tool result: nothing reads it unopened but a failure's first line (progress-ui.js actionEl). */
@@ -63,3 +63,21 @@ export function cutEvent(row) {
 /** Whether an action ({ block, result } from thread.js) was cut on the way, so opening it fetches the rest. */
 /** @param {Pick<ChatAction, 'block' | 'result'>} action */
 export const actionCut = (action) => !!(action.block?.cut || action.result?.cut);
+
+/**
+ * When a turn started and what it was asked, kept as its events are drawn (thread.js appendEvent) and worked out by the
+ * server for a page that starts partway through a turn (src/history.ts turnSoFar, #3110).
+ * @param {TurnAsks} s @param {{ id: number, kind: string, created_at: number }} event @param {Partial<SessionState['pendingRequest'][number]> & { author: string, steered?: boolean, type?: string, subtype?: string }} data
+ */
+export function turnAsks(s, event, data) {
+  // A steer was read by the turn already running, so it isn't part of what the next turn works on.
+  if (event.kind === 'user_message' && !data.steered) (s.pendingRequest ??= []).push({ id: event.id, author: data.author, text: data.text || '(image)', mail: data.mail, need: data.need, parked: data.parked, typed: data.typed });
+  // Taken back before its turn: not what the next turn works on.
+  else if (event.kind === 'unqueued') s.pendingRequest = s.pendingRequest?.filter((m) => m.id !== data.id);
+  else if (event.kind === 'claude' && data.type === 'system' && data.subtype === 'init') {
+    s.turnInitAt = event.created_at;
+    // Messages queued since the last turn are what this turn works on.
+    if (s.pendingRequest?.length) s.turnRequest = s.pendingRequest;
+    s.pendingRequest = [];
+  }
+}

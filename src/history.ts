@@ -5,7 +5,8 @@ import type { Store } from './db.ts';
 import type { EventRow } from './db-rows.ts';
 import { pagePlanKey } from './db-keys.ts';
 import { applyEvent, createProgress, planPlace } from '../public/progress.js';
-import { cutEvent } from '../public/eventcut.js';
+import { cutEvent, turnAsks } from '../public/eventcut.js';
+import type { TurnAsks } from '../public/types.d.ts';
 
 type Progress = ReturnType<typeof createProgress>;
 /** The task-list rules a saved state was built by: one from another public/progress.js is rebuilt in full, so no deploy leaves old counts (#530). */
@@ -43,6 +44,14 @@ export function replayPlan(store: Pick<Store, 'db' | 'planEvents'>, ticketId: nu
 
 export const PAGE_EVENTS = 200;
 const MAX_PAGE_EVENTS = 1000;
+/**
+ * The most of one turn a page holds, in events and in what the chat draws of them; what's before is behind Load earlier (#3110).
+ * Above any turn of 3,000 in 2026-12 (1,655 events, 106 drawn), so only a runaway is cut: a cut page can't name a Grunt
+ * started before it. A page reaching back to a card can hold more.
+ */
+export const TURN_EVENTS = 2000;
+export const TURN_SHOWN = 120;
+const TURN_MOST = { events: TURN_EVENTS, shown: TURN_SHOWN };
 
 // Plans as they stood before a page's first event, per store by "ticket:event". History is append-only,
 // so an entry never goes stale; replaying a long minion's earlier events costs ~10 ms, and opens repeat.
@@ -102,13 +111,26 @@ export function historyPage(store: Store, ticketId: number, opts: PageOpts = {})
   // shortcut: a card with more than MAX_PAGE_EVENTS after it stays behind Load earlier; page towards it if that bites.
   const open = opts.before == null ? store.openCardEventId(ticketId, MAX_PAGE_EVENTS) : null;
   const from = open == null ? opts.from : Math.min(open, opts.from ?? open);
-  const { events, more } = store.eventsPage(ticketId, before, limit, from);
+  const { events, more } = store.eventsPage(ticketId, before, limit, from, TURN_MOST);
   // Long tool inputs and results go as a beginning; an opened action fetches the whole event (eventcut.js).
   return { events: events.map(cutEvent), more, ...(more ? planBefore(store, ticketId, events[0].id) : { tasks: [] }) };
 }
 
 /** The plan before a page: its steps, and where it is among them (#1923). */
-type PagePlan = { tasks: Progress['tasks']; plan?: ReturnType<typeof planPlace> };
+type PagePlan = { tasks: Progress['tasks']; plan?: ReturnType<typeof planPlace> & TurnSoFar };
+
+/** What a page starting partway through a turn can't tell from its own events: what the turn was asked, when it started, and its work so far. */
+type TurnSoFar = { turn?: TurnAsks } & Partial<Pick<Progress, 'turnActions' | 'lastAction' | 'planMoved'>>;
+
+/** TurnSoFar for the turn event `eventId` is partway through (`p`: its progress before that event); nothing when a turn starts there. */
+function turnSoFar(store: Store, ticketId: number, eventId: number, p: Progress): TurnSoFar {
+  const rows = store.turnAskEvents(ticketId, store.turnStart(ticketId, eventId), eventId);
+  const turn: TurnAsks = {};
+  for (const row of rows) turnAsks(turn, row, JSON.parse(row.data));
+  // The readout quotes a message's first sentence: a long one isn't sent again for that.
+  for (const m of [...(turn.pendingRequest ?? []), ...(turn.turnRequest ?? [])]) m.text = m.text.slice(0, 1000);
+  return rows.length ? { turn, turnActions: p.turnActions, lastAction: p.lastAction, planMoved: p.planMoved } : {};
+}
 
 function planBefore(store: Store, ticketId: number, eventId: number): PagePlan {
   const plans = plansByStore.get(store) ?? new Map<string, PagePlan>();
@@ -132,7 +154,7 @@ function planBefore(store: Store, ticketId: number, eventId: number): PagePlan {
     });
     addPoint(points, eventId, p);
     if (eventId > newest || rows.length > POINT_EVENTS) savePoints(store, ticketId, points);
-    plan = { tasks: p.tasks, plan: planPlace(p) };
+    plan = { tasks: p.tasks, plan: { ...planPlace(p), ...turnSoFar(store, ticketId, eventId, p) } };
     plans.set(key, plan);
     if (plans.size > PLANS_KEPT) plans.delete(plans.keys().next().value!);
   }
@@ -158,7 +180,7 @@ export function mergedPage(store: Store, parts: Part[], opts: PageOpts = {}): Hi
   let floor = 0;
   const pages = parts.map((p) => {
     if (!p.mine) {
-      const page = store.eventsPage(p.id, before, limit);
+      const page = store.eventsPage(p.id, before, limit, undefined, TURN_MOST);
       const from = page.events[0]?.id ?? before;
       if (page.more) floor = Math.max(floor, from);
       return { ...page, from };
@@ -222,7 +244,7 @@ function settling(store: Store, parts: Part[], events: EventRow[], from: number,
 /**
  * The part of a chat around event `around`, for a link or a Find hit older than what's loaded (from `before` on): all of it
  * when that is a page or less, else about a page's worth, so an old card never loads everything since (Cara, 2026-12-29:
- * "we should only load the relevant part of the chat"). In one chat the turn it starts in comes whole.
+ * "we should only load the relevant part of the chat"). In one chat the turn it starts in comes whole, up to TURN_MOST.
  */
 function aroundPage(store: Store, parts: Part[], before = Number.MAX_SAFE_INTEGER, around: number, page: (opts: PageOpts) => HistoryPage): HistoryPage {
   const since = parts.flatMap((p) => store.eventsBetween(p.id, around, before, p.mine, PAGE_EVENTS + 1).map((e) => e.id)).sort((a, b) => a - b);

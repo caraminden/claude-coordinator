@@ -8,6 +8,9 @@ import type { Store } from '../db.ts';
 const MINE_EVENTS = `kind <> 'claude' AND (json_extract(data, '$.everyone') = 1 OR kind IN ('question_result', 'question_more', 'question_step', 'card_reply', 'plan_result', 'approval_result')
   OR (kind = 'user_message' AND (json_extract(data, '$.answer') IS NOT NULL OR json_extract(data, '$.plan') IS NOT NULL)))`;
 
+/** Whether the chat draws an event as something of its own (a message, reply, card or note): tool calls and results, and a Grunt's words, fold into a line. */
+const isShown = (e: EventRow) => e.kind !== 'claude' || (e.data.startsWith('{"type":"assistant"') && e.data.includes('"type":"text"') && !e.data.includes('"parent_tool_use_id":"'));
+
 export const eventQueries = {
   addEvent(this: Store, ticketId: number, kind: string, data: unknown, reserved?: number): EventRow {
     const now = Date.now();
@@ -129,8 +132,10 @@ export const eventQueries = {
    * turns as fit in `limit` events, and always at least one, so a running or long turn comes whole.
    * A turn starts just after the previous turn's result, so the messages that started it come with it.
    * With `from`, the page reaches back to the start of the turn holding that event too.
+   * With `most`, no turn makes it longer than that: it starts partway through one of more events, or of more the chat
+   * draws (`shown`), which held the tab for seconds (#3110). With `from` that counts back from it, so its own turn is there as far as a cut page goes.
    */
-  eventsPage(this: Store, ticketId: number, before: number, limit: number, from?: number): { events: EventRow[]; more: boolean } {
+  eventsPage(this: Store, ticketId: number, before: number, limit: number, from?: number, most?: { events: number; shown: number }): { events: EventRow[]; more: boolean } {
     const recent = this.db
       .prepare(`
       SELECT id, kind = 'claude' AND json_extract(data, '$.type') = 'result' AS ends FROM events
@@ -143,7 +148,10 @@ export const eventQueries = {
       const i = recent.findLastIndex((r, n) => n > 0 && r.ends);
       start = i > 0 ? recent[i - 1].id : this.turnStart(ticketId, recent[0].id);
     }
-    if (from != null) start = Math.min(start, this.turnStart(ticketId, from));
+    // `id`, or the event `most` before `end` when that is later: where a turn that reaches `end` may start.
+    const near = (id: number, end: number) => Math.max(id, (most && (this.db.prepare('SELECT id FROM events WHERE ticket_id = ? AND id < ? ORDER BY id DESC LIMIT 1 OFFSET ?').get(ticketId, end, most.events - 1) as { id: number } | undefined)?.id) || 0);
+    start = near(start, before);
+    if (from != null) start = Math.min(start, near(this.turnStart(ticketId, from), from));
     // Notes after a long last turn (dismissed, deployed) aren't a turn: they come with the turn before them,
     // so a minion never opens on nothing but "Load earlier" (#288).
     const hasTurn = this.db
@@ -152,10 +160,24 @@ export const eventQueries = {
         OR (kind = 'claude' AND json_extract(data, '$.type') = 'system' AND json_extract(data, '$.subtype') = 'init')) LIMIT 1`)
       .get(ticketId, start, before);
     const prev = !hasTurn && (this.db.prepare('SELECT MAX(id) AS id FROM events WHERE ticket_id = ? AND id < ?').get(ticketId, start) as { id: number | null });
-    if (prev && prev.id != null) start = this.turnStart(ticketId, prev.id);
-    const events = this.db.prepare('SELECT * FROM events WHERE ticket_id = ? AND id >= ? AND id < ? ORDER BY id').all(ticketId, start, before) as unknown as EventRow[];
+    if (prev && prev.id != null) start = Math.min(start, near(this.turnStart(ticketId, prev.id), before)); // back only: `from` may be further
+    let events = this.db.prepare('SELECT * FROM events WHERE ticket_id = ? AND id >= ? AND id < ? ORDER BY id').all(ticketId, start, before) as unknown as EventRow[];
+    if (most && events.length > limit) {
+      let shown = 0; // counted back from `from`: what's after it stays
+      events = events.slice(events.findLastIndex((e) => (from == null || e.id <= from) && isShown(e) && ++shown > most.shown) + 1);
+      start = events[0].id;
+    }
     const more = !!this.db.prepare('SELECT 1 FROM events WHERE ticket_id = ? AND id < ? LIMIT 1').get(ticketId, start);
     return { events, more };
+  },
+
+  /** The events from `from` on and before `before` that say when a turn started and what it was asked (public/eventcut.js). */
+  turnAskEvents(this: Store, ticketId: number, from: number, before: number): EventRow[] {
+    // Every init, not the first: a turn cut off by a stop or a restart leaves no result, so the next one is in this span too.
+    // turnStart has just read these rows, so the disk isn't asked again.
+    const asks = this.db.prepare("SELECT id FROM events WHERE ticket_id = ? AND kind IN ('user_message', 'unqueued') AND id >= ? AND id < ?").all(ticketId, from, before) as { id: number }[];
+    const init = this.db.prepare(`SELECT id FROM events WHERE ticket_id = ? AND kind = 'claude' AND id >= ? AND id < ? AND data LIKE '{"type":"system","subtype":"init"%'`).all(ticketId, from, before) as { id: number }[];
+    return [...asks, ...init].map(({ id }) => this.getEvent(id)!).sort((a, b) => a.id - b.id);
   },
 
   /** The first event of the turn holding event `id`: the one after the last result before it. */

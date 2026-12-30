@@ -48,7 +48,7 @@
   "deliveryQueries": ["few",1,"stops at the first init row after one event"]
  },
  "src/db/events.ts": {
-  "eventQueries": ["few",30,"the Store methods themselves: the ones that return many rows are classed where they are called"]
+  "eventQueries": ["few",33,"the Store methods themselves: the ones that return many rows are classed where they are called"]
  },
  "src/db/health.ts": {
   "healthQueries": ["owed",2,"the deploy watch: the failed turns' errors of a window"]

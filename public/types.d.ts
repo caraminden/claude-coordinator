@@ -346,11 +346,15 @@ export interface EventsPage {
   behind?: boolean;
   events: ChatEvent[];
   more: boolean;
-  plan?: Partial<Progress>;
+  /** `turn`: on a page that starts partway through a turn, when it started and what it was asked. */
+  plan?: Partial<Progress> & { turn?: TurnAsks };
   tasks: ProgressTask[];
   /** The part left out after a jump far back (history-gap.js): events after `after` and before `before`; `tasks` and `plan` are where the newest stretch starts. */
-  gap?: { after: number; before: number; tasks: ProgressTask[]; plan?: Partial<Progress> };
+  gap?: { after: number; before: number; tasks: ProgressTask[]; plan?: EventsPage['plan'] };
 }
+
+/** When a turn started and what it was asked (eventcut.js). */
+export type TurnAsks = Partial<Pick<SessionState, 'turnInitAt' | 'pendingRequest' | 'turnRequest'>>;
 
 /**
  * What is on screen (base.js `view`): a scheme's page with its list, and the chat open in it (thread.js chatView). The

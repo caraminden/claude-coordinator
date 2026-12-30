@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
-import { eventsAfter, historyPage, mergedAfter, mergedPage } from '../src/history.ts';
+import { eventsAfter, historyPage, mergedAfter, mergedPage, TURN_EVENTS, TURN_SHOWN } from '../src/history.ts';
 import { applyEvent, createProgress, progressLine } from '../public/progress.js';
 import { bootServer, stopTurns } from './helpers.ts';
 
@@ -87,6 +87,103 @@ test('a turn longer than the limit comes whole, running or not', () => {
   assert.deepEqual([back.events.map((e) => e.id), back.more], [long, true]);
   const first = historyPage(store, t.id, { before: long[0], limit: 20 });
   assert.deepEqual([first.events.map((e) => e.id), first.more], [old, false]);
+});
+
+test('a page never holds more than TURN_EVENTS of one turn; the rest is a page back, and it still knows how the turn began (#3110)', () => {
+  const { store, t } = setup('huge-turn');
+  turn(store, t.id, 2);
+  const update = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'hu1', name: 'TodoWrite', input: { todos: [{ content: 'Sweep', status: 'in_progress', activeForm: 'Sweeping' }] } }] } };
+  const asked = store.addEvent(t.id, 'user_message', { author: 'Cara', text: `Find them all. ${'x'.repeat(5000)}` });
+  const init = store.addEvent(t.id, 'claude', { type: 'system', subtype: 'init', session_id: 's' });
+  store.addEvent(t.id, 'claude', update);
+  const next = store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'and mine' });
+  store.addEvent(t.id, 'user_message', { author: 'Josh', text: 'read now', steered: true });
+  for (let i = 0; i < TURN_EVENTS * 2; i++) store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id: `hw${++tool}`, name: 'Bash', input: { command: 'ls', description: 'List' } }] } });
+  const all = store.listEvents(t.id);
+  const full = createProgress();
+  for (const e of all) applyEvent(full, e.kind, JSON.parse(e.data), e.created_at);
+
+  const page = historyPage(store, t.id);
+  assert.deepEqual([page.events.length, page.more], [TURN_EVENTS, true]);
+  const { turn: began, ...place } = page.plan!;
+  assert.equal(began!.turnInitAt, init.created_at, 'when it started');
+  assert.deepEqual(
+    began!.turnRequest!.map((m) => [m.id, m.text.length]),
+    [[asked.id, 1000]],
+    'what it was asked, not the whole message again',
+  );
+  assert.deepEqual(
+    began!.pendingRequest!.map((m) => m.id),
+    [next.id],
+    'what waits for the next turn; a steer does not',
+  );
+  const seeded = { ...createProgress(), ...place, tasks: page.tasks };
+  for (const e of page.events) applyEvent(seeded, e.kind, JSON.parse(e.data), e.created_at);
+  assert.equal(progressLine(seeded, true), progressLine(full, true));
+  assert.equal(seeded.turnActions, full.turnActions);
+
+  // Paging back reaches every event once, each page capped.
+  let events = page.events;
+  for (let more = page.more; more; ) {
+    const back = historyPage(store, t.id, { before: events[0].id });
+    assert.ok(back.events.length <= TURN_EVENTS, `${back.events.length} events on a page`);
+    events = [...back.events, ...events];
+    more = back.more;
+  }
+  assert.deepEqual(
+    events.map((e) => e.id),
+    all.map((e) => e.id),
+  );
+  assert.equal(historyPage(store, t.id, { before: asked.id }).plan?.turn, undefined, 'a page of whole turns needs none of it');
+
+  // A card waiting in a huge turn is still on the newest page, and Everyone and Mine are capped too.
+  const merged = mergedPage(store, [{ id: t.id }]);
+  assert.deepEqual([merged.events.length, merged.plan?.turn?.turnInitAt], [TURN_EVENTS, init.created_at]);
+  const card = store.addEvent(t.id, 'question', { id: 'q-huge', questions: [] });
+  for (let i = 0; i < 500; i++) store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'text', text: `after ${i}` }] } });
+  const reach = historyPage(store, t.id).events;
+  assert.equal(
+    reach.findIndex((e) => e.id === card.id),
+    TURN_EVENTS,
+    'with its own turn before it, as far back as a page goes',
+  );
+});
+
+test('a turn of hundreds of replies loads the newest TURN_SHOWN of them, with the tool calls between (#3110)', () => {
+  const { store, t } = setup('many-replies');
+  store.addEvent(t.id, 'user_message', { author: 'Cara', text: 'go' });
+  for (let i = 0; i < 400; i++) {
+    store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'text', text: `reply ${i}` }] } });
+    store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id: `mr${++tool}`, name: 'Bash', input: { command: 'ls' } }] } });
+    store.addEvent(t.id, 'claude', { type: 'assistant', parent_tool_use_id: 'grunt', message: { content: [{ type: 'text', text: 'a Grunt, folded away' }] } });
+  }
+  const page = historyPage(store, t.id);
+  assert.deepEqual([page.events.length, page.more], [TURN_SHOWN * 3 + 2, true], 'from just after the last reply left out');
+  assert.match(page.events[2].data, new RegExp(`reply ${400 - TURN_SHOWN}"`));
+});
+
+test('a card far back in a chat keeps the whole of its own short turn above it, on a capped page too (#3110)', () => {
+  const { store, t } = setup('card-short-turn');
+  for (let i = 0; i < 40; i++) turn(store, t.id, 5);
+  const ask = store.addEvent(t.id, 'user_message', { author: 'Cara', text: 'which one?' });
+  for (let i = 0; i < 100; i++) store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'tool_use', id: `cs${++tool}`, name: 'Bash', input: { command: 'ls' } }] } });
+  store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'text', text: 'Pick below.' }] } });
+  store.addEvent(t.id, 'question', { id: 'q-short', questions: [] });
+  store.addEvent(t.id, 'claude', { type: 'result', subtype: 'success', duration_ms: 10 });
+  for (let i = 0; i < 500; i++) store.addEvent(t.id, 'note', { text: `note ${i}` });
+  assert.equal(historyPage(store, t.id).events[0].id, ask.id);
+});
+
+test('a turn that follows one cut off with no result says its own ask and start, not the cut one (#3110)', () => {
+  const { store, t } = setup('cut-off');
+  const begin = (text: string) => [store.addEvent(t.id, 'user_message', { author: 'Cara', text }), store.addEvent(t.id, 'claude', { type: 'system', subtype: 'init', session_id: 's' })];
+  begin('the first ask');
+  store.addEvent(t.id, 'note', { text: 'Stopped by user.' });
+  const [asked, init] = begin('the second ask');
+  store.db.prepare('UPDATE events SET created_at = created_at + 5000 WHERE id >= ?').run(asked.id);
+  for (let i = 0; i < 250; i++) store.addEvent(t.id, 'claude', { type: 'assistant', message: { content: [{ type: 'text', text: `step ${i}` }] } });
+  const began = historyPage(store, t.id).plan!.turn!;
+  assert.deepEqual([began.turnRequest!.map((m) => m.text), began.pendingRequest, began.turnInitAt], [['the second ask'], [], init.created_at + 5000]);
 });
 
 test('notes after a long last turn come with that turn, so the newest page is never just them (#288)', () => {
@@ -322,7 +419,7 @@ test('the events route pages by default, keeps after= as a plain list, and searc
   assert.equal((await srv.call(`/api/tickets/${other.id}/events/999999`)).status, 404);
 });
 
-test("a long turn's newest page comes whole but small: each tool call's input and result go as a beginning (#1530)", () => {
+test("a long turn's pages are small: each tool call's input and result go as a beginning (#1530)", () => {
   const { store, t } = setup('bytes');
   store.addEvent(t.id, 'user_message', { author: 'Cara', text: 'go' });
   store.addEvent(t.id, 'claude', { type: 'system', subtype: 'init', session_id: 's' });
@@ -335,9 +432,14 @@ test("a long turn's newest page comes whole but small: each tool call's input an
     store.addEvent(t.id, 'claude', { type: 'user', ...grunt, message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'o'.repeat(20_000) }] } });
   }
   const stored = store.listEvents(t.id);
-  const page = historyPage(store, t.id);
-  assert.equal(page.events.length, stored.length, 'the running turn comes whole');
-  const bytes = JSON.stringify(page).length;
+  let bytes = 0;
+  let read = 0;
+  for (let page = historyPage(store, t.id); ; page = historyPage(store, t.id, { before: page.events[0].id })) {
+    bytes += JSON.stringify(page).length;
+    read += page.events.length;
+    if (!page.more) break;
+  }
+  assert.equal(read, stored.length, 'the running turn comes whole, page by page');
   assert.ok(JSON.stringify(stored).length > 30_000_000);
   assert.ok(bytes < 600 * stored.length, `${bytes} bytes for ${stored.length} events`);
   assert.equal(store.getEvent(stored.at(-1)!.id)!.data, stored.at(-1)!.data, 'what is stored stays whole');

@@ -21,6 +21,7 @@ import { narrationSorter } from './narration.js';
 import { gist, groupTitle, gruntName, gruntOf } from './grunts.js';
 import { stepMark } from './ui/chat.js';
 import { replyStartsOpen } from './cardreply.js';
+import { turnAsks } from './eventcut.js';
 import { noteParts, pushNote, pushRun, pushRunParts, senderTone, sentFoldLabel, sentNote, sentText, shortDuration, shortNote } from './chattext.js';
 import { ultraCard, ultraResult } from './ultrareview.js';
 import { payerLine } from './payer.js';
@@ -595,8 +596,9 @@ const sessionState = (o) => /** @type {Partial<View>} */ (Object.fromEntries(SES
 /** A session's drawing state where a stretch of its history starts: the plan as it stood there; `begun`: it started before. */
 /** @param {Pick<EventsPage, 'tasks' | 'plan'>} at @param {boolean} begun */
 function drawingFrom({ tasks, plan }, begun) {
+  const { turn, ...place } = plan ?? {};
   return {
-    progress: { ...createProgress(), ...plan, tasks: structuredClone(tasks) },
+    progress: { ...createProgress(), ...place, tasks: structuredClone(tasks) },
     actions: new Map(),
     turnActions: [],
     lastPlan: null,
@@ -611,6 +613,7 @@ function drawingFrom({ tasks, plan }, begun) {
     folds: [],
     pendingRequest: [],
     turnRequest: undefined,
+    ...structuredClone(turn), // a page that starts partway through a turn: when it started, and what it was asked
   };
 }
 
@@ -711,18 +714,13 @@ function drawEvent(event, scroll, followed = false) {
   if (!log) return;
   const data = JSON.parse(event.data);
   recapEvent(event, data);
-  // A steer was read by the turn already running, so it isn't part of what the next turn works on.
-  if (event.kind === 'user_message' && !data.steered) (openView().pendingRequest ??= []).push({ id: event.id, author: data.author, text: data.text || '(image)', mail: data.mail, need: data.need, parked: data.parked, typed: data.typed });
+  turnAsks(openView(), event, data);
   if (event.kind === 'claude' && data.type === 'system' && data.subtype === 'init') {
     openView().turnActions = [];
     openView().turnNote = null;
-    openView().turnInitAt = event.created_at;
     openView().narration = narrationSorter();
     flushFolds();
     openView().narrationEl = null;
-    // Messages queued since the last turn are what this turn works on.
-    if (openView().pendingRequest?.length) openView().turnRequest = openView().pendingRequest;
-    openView().pendingRequest = [];
   }
   // A Grunt's words collapse into its own line, so they aren't the minion's reply or its working line.
   const grunt = gruntOf(event.kind, data);
@@ -835,8 +833,6 @@ function drawEvent(event, scroll, followed = false) {
       } else nodes.push(bubble);
     }
   } else if (event.kind === 'unqueued') {
-    // Taken back before its turn: not what the next turn works on.
-    openView().pendingRequest = openView().pendingRequest?.filter((m) => m.id !== data.id);
     const bubble = /** @type {HTMLElement | null} */ (log.querySelector(`[data-event="${data.id}"]`));
     if (bubble) showTakenBack(bubble, data.by, false);
   } else if (event.kind === 'question') {
@@ -990,7 +986,8 @@ function drawEvent(event, scroll, followed = false) {
       const acts = openView().turnActions;
       const bits = [];
       if (data.duration_ms) bits.push(shortDuration(data.duration_ms));
-      if (acts.length) bits.push(`${acts.length} action${acts.length === 1 ? '' : 's'}`);
+      const did = Math.max(acts.length, openView().progress.turnActions); // the turn's own count: a page can start partway through it
+      if (did) bits.push(`${did} action${did === 1 ? '' : 's'}`);
       const refused = data.stop_reason === 'refusal';
       const how = refused ? "Stopped by Claude's safeguards" : data.is_error ? 'Turn failed' : 'Turn finished';
       const title = [how, ...bits, data.total_cost_usd ? `$${data.total_cost_usd.toFixed(2)}` : ''].filter(Boolean).join(' · ');

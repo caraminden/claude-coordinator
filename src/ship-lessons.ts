@@ -170,9 +170,9 @@ const PRAISE = new Set('the brief briefs handoff handoffs cause causes fix fixes
 const isPraise = (t: string) => {
   const ws = t
     .toLowerCase()
-    .replace(/^(nothing|none)\s*[:;,.]/, '')
+    .replace(/^(nothing|none)\s*[:;,.—–-]/, '')
     .replace(/['’]s\b/g, '')
-    .split(/[\s:;,.!]+/)
+    .split(/[\s:;,.!—–-]+/)
     .filter(Boolean);
   return ws.every((w) => PRAISE.has(w)) && ws.some((w) => /^(brief|handoff)s?$/.test(w)) && ws.some((w) => /^(right|correct|held)$/.test(w));
 };

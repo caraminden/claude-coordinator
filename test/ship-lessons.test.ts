@@ -386,7 +386,7 @@ test('a line that only says the brief was right is filler; one that goes on to a
   const say = (number: number, lines: string) => queueLesson(store, dataDir, { id: 400 + number, project_id: p.id, number }, lines, [], 'land', (t) => sent.push(t));
   const praise = ["The brief's cause and suggested fix were both right.", "Nothing: the handoff's cause and fix were right.", "nothing: the handoff's cause and fix were right as written", 'The brief was right: cause and both edges held on current main.'];
   praise.forEach((l, i) => say(10 + i, l));
-  assert.deepEqual(sent, [], 'four praise lines alert nothing');
+  assert.deepEqual(sent, [], 'praise lines alert nothing');
   for (const l of praise) assert.equal(isFiller(l), true, l);
   for (const l of [
     "Handoff's two fixes-in-one were right. Brief didn't say: a scratch folder that is a repo's parent would have had `repo` removed once it became recursive",

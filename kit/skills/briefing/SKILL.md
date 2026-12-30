@@ -174,6 +174,10 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
   other handoff (or the file, when only two share it) that says it ships second and rebases on it, or move the edit
   into one handoff. "Start once #N ships" doesn't count: a leader goes on editing after its first ship. Text alone missed this three times
   (the Minions on Gemini retro: three siblings and their leader all edited one file).
+- A picked mock split between pieces: before the card is posted, list each button, card and saved thing on it beside the
+  one piece that builds it, and for each thing a person can add, the pieces that edit, delete and undo it, drawn on the
+  mock or not. A part with no piece goes into one, or the card names it as left out. A control ships in the piece that
+  makes it work, or its brief names the later piece that does.
 - A handoff in the set for another scheme's repo, waiting on this scheme's pieces, isn't left as held mail ("pass it on
   once 2–4 are live" fires nothing). Once the pieces are started and have numbers, queue it yourself:
   `relay_when_live` with `to` (that scheme), `after` (the pieces' #N) and the handoff's path; it goes when they're all live.

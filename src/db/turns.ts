@@ -1,13 +1,13 @@
 // Turns: what each cost, their steps' times, and spend by minion, day and payer (#1313: src/db.ts by area).
 import { API_ACCOUNT } from '../account-pick.ts';
-import { type FinishedStep, bookedSql, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
+import { type FinishedStep, bookedSql, STEP_RATIO, type SpendRowRaw, type Turn, type TurnResult } from '../db-rows.ts';
 import type { GruntRow } from '../grunts.ts';
 import type { KeepaliveRow } from '../keepalive.ts';
 import type { PromptHashes } from '../prompt-hashes.ts';
 import { scoped } from '../read-scope.ts';
 import { turnRow } from '../turn-row.ts';
 import type { Store } from '../db.ts';
-import { stepRatio } from '../step-ratio.ts';
+import { stepRatio } from '../chat-reads.ts';
 
 /** What kind of turn without a minion ran on an API key (#2489): an app chat's, or a review's. */
 export type ApiSpendKind = 'app' | 'review';
@@ -105,9 +105,9 @@ export const turnQueries = {
     }
   },
 
-  /** src/step-ratio.ts, on this thread: the server reads it on a worker (src/turn-progress.ts). */
+  /** src/chat-reads.ts, on this thread: the server reads it on a worker (src/turn-progress.ts). */
   stepRatio(this: Store, projectId: number): number {
-    return stepRatio(this.db, projectId);
+    return stepRatio(this.db, projectId, STEP_RATIO);
   },
 
   /** When a ticket's last finished turn ended (ms), or null before its first. */

@@ -212,7 +212,6 @@ uses the built-in `node:sqlite`. Nothing in `src/` imports a package: the devDep
 | `src/file-thread.ts`, `src/file-jobs.ts` | The one thread that walks folders and looks for scheme icons (#2892), so a page's file work is one message, not thousands of trips through Node's shared thread pool |
 | `src/last-known.ts` | A page's read on a busy box (#2892): the last answer when the new one takes over 300 ms, for the Files list and the attention list's Status verdicts |
 | `src/off-thread-reads.ts` | Reads that fetch thousands of scattered events (the scheme recap's counts, a schedule's ship count, a whole chat), run on a worker's read-only connection so they don't hold the server (#2663) |
-| `src/step-ratio.ts` | How long steps really take against their guesses, for the readout, in a module small enough for the read worker (#3156) |
 | `src/chat-reads.ts` | What a whole stored chat says, for those reads: the reviews and judges a minion ran, what the minion index keeps of it |
 | `src/effort-retros.ts` | Effort retros (#1751): when every minion sharing an `effortName` (named, or an unnamed start_after chain) has closed, the server starts a citadel:retro minion in that scheme; a judge that acts (Cara, 2026-11-24: "Start for real now"). Also `TroubleRetros` (#1796): a closed minion past four times its budget, or one a Taskmaster stepped up, gets one citadel:post-mortem minion, a second judge, log-only likewise |
 | `src/tripwire.ts` | PreToolUse hook every turn gets: blocks known accidents (live data, checkout, units, keys) |

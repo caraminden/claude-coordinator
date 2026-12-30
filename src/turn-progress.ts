@@ -4,6 +4,7 @@
 import { planKey, type FinishedStep, type Store, type Ticket } from './db.ts';
 import { applyEvent, createProgress, progressLine, stepInfo } from '../public/progress.js';
 import { packPlan, unpackPlan, type SavedPlan } from './history.ts';
+import { STEP_RATIO } from './db-rows.ts';
 import { readOff } from './off-thread-reads.ts';
 import { turnKey } from './turn-keys.ts';
 import type { TurnState } from './runner.ts';
@@ -172,7 +173,7 @@ export class TurnProgress {
     if (hit && Date.now() - hit.at < 60_000) return hit.ratio;
     const last = hit?.ratio ?? 1;
     this.stepRatios.set(projectId, { at: Date.now(), ratio: last });
-    void readOff(this.d.store.db, 'stepRatio', { projectId })
+    void readOff(this.d.store.db, 'stepRatio', { projectId, limits: STEP_RATIO })
       .then((ratio) => this.stepRatios.set(projectId, { at: Date.now(), ratio }))
       .catch((err) => console.error(`The steps' ratio of scheme ${projectId} wasn't read:`, err));
     return last;

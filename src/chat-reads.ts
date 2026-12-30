@@ -280,3 +280,24 @@ export function closedText(db: DatabaseSync, ticketId: number): ClosedText {
   for (const c of calls) for (const p of c.name === 'Bash' ? heredocTargets(c.cmd ?? '') : c.path ? [c.path] : []) files.add(shortPath(p));
   return { briefText, said, files: [...files] };
 }
+
+/**
+ * What steps really took against their guesses (#571): working minutes over guessed minutes, summed over the newest
+ * `limits.recent` finished steps with a guess. The scheme's own once it has `limits.scheme` of them, else every
+ * scheme's, and 1 until there are `limits.least` anywhere. A sum, not the median step's ratio: that undershoots whole
+ * plans (progress-estimates-2026-11 report). Here so the read worker can load it (#3156).
+ */
+export function stepRatio(db: DatabaseSync, projectId: number, limits: { recent: number; scheme: number; least: number; longestMs: number }): number {
+  // Across every scheme, CROSS JOIN reads the newest steps off their index and stops. One scheme's is left to SQLite: a
+  // quiet one's would walk every scheme's steps looking for enough of its own (#3086).
+  const sum = (join: 'JOIN' | 'CROSS JOIN', where: string, ...args: number[]) =>
+    db
+      .prepare(`SELECT COUNT(*) AS n, SUM(work_ms) AS work, SUM(estimate) AS guess FROM (
+      SELECT s.work_ms, s.estimate FROM step_times s ${join} tickets t ON t.id = s.ticket_id WHERE s.estimate IS NOT NULL AND s.work_ms <= ${limits.longestMs} ${where}
+      ORDER BY s.finished_at DESC LIMIT ${limits.recent})`)
+      .get(...args) as { n: number; work: number | null; guess: number | null };
+  const own = sum('JOIN', 'AND t.project_id = ?', projectId);
+  const pick = own.n >= limits.scheme ? own : sum('CROSS JOIN', '');
+  const ratio = pick.n >= limits.least && pick.guess ? pick.work! / 60_000 / pick.guess : 1;
+  return ratio > 0 ? ratio : 1;
+}

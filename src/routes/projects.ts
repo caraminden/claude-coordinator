@@ -1708,15 +1708,14 @@ const ideasSynced = new Map<number, number>();
 export async function ideasView(app: App, project: Project, status: string | null, q: string) {
   const shared = projectSharedDir(app.dataDir, project.id);
   const first = !ideasSynced.has(project.id);
-  if (!(await landedWithin(1000))) {
-    // A save is stuck, and the scan saves on the server's thread: the ledger as it was last read (#3080).
-  } else if (first || Date.now() - ideasSynced.get(project.id)! > IDEAS_FRESH_MS) {
+  const stuck = !(await landedWithin(1000)); // a save is: the ledger as last read, since the scan saves on the server's thread (#3080)
+  if (!stuck && (first || Date.now() - ideasSynced.get(project.id)! > IDEAS_FRESH_MS)) {
     ideasSynced.set(project.id, Date.now());
     // The first look in a server's life reads everything first, so the page opens full; later ones refresh behind it.
     // Paced either way: the read yields to other requests between its steps (#1414).
     if (first) await app.store.ideas.now(project.id, shared);
     else app.store.ideas.soon(project.id, shared, 0);
-  } else await app.store.ideas.restatus(project.id);
+  } else if (!stuck) await app.store.ideas.restatus(project.id);
   const all = app.store.ideas.list(project.id);
   const counts = Object.fromEntries(IDEA_STATUSES.map((s) => [s, all.filter((r) => r.status === s).length]));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);

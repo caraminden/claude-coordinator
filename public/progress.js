@@ -881,9 +881,10 @@ function sawWork(p, work, at) {
   // Newer work than the minion's own word: a step it took back is worked on again.
   if (to !== cur) for (const t of p.tasks) if (t.own === 'doing') t.own = undefined;
   if (to !== cur || stages[to].every((t) => t.own === 'todo' || t.own === 'done')) for (const t of stages[to]) if (t.own === 'todo') t.own = undefined;
+  const loose = p.prep;
   if (!prep || to !== cur) p.prep = prep;
   p.planMoved = true;
-  goTo(p, stages, to, at, kind);
+  goTo(p, stages, to, at, kind, { prep, loose });
 }
 
 /**
@@ -892,19 +893,27 @@ function sawWork(p, work, at) {
  * yet, a test or review never past a build or review it hasn't reached; and a read moves nothing once the stage is
  * underway, since reading goes on all through one. A stage come back to is on the last step reached there. A late
  * move, never a wrong one.
- * @param {Prog} p @param {ProgressTask[][]} stages @param {number} to @param {number | null | undefined} at @param {string} [kind]
+ * A reviewer started once something is built (#3171) is the first review after the last build reached, the builds
+ * between passed as they are between stages; fixing and re-testing what it found is still that review.
+ * `prep`: only the review skill was opened; `loose`: that is all that put the plan on its review.
+ * @param {Prog} p @param {ProgressTask[][]} stages @param {number} to @param {number | null | undefined} at @param {string} [kind] @param {{ prep?: boolean, loose?: boolean }} [opts]
  */
-function goTo(p, stages, to, at, kind) {
+function goTo(p, stages, to, at, kind, { prep = false, loose = false } = {}) {
   const st = stages[to];
   p.at = st[0].id;
   for (const t of st) if (t.own !== 'todo') t.seen = true;
   const r = reachedIn(p, st);
   const here = st.some((t) => t.id === p.front);
   const moves = !!kind && (kind !== 'read' || !here);
-  const back = moves && kind !== 'read' ? st.slice(0, r + 1).findLast((t) => isOpen(t) && t.kind === kind) : undefined;
+  const built = st.findLastIndex((t) => t.kind === 'build' && !!p.reached?.includes(t.id));
+  const judged = here && !loose && built >= 0 && st.findIndex((t) => t.id === p.front && t.kind === 'review') > built;
+  const last = moves && kind !== 'read' ? st.slice(0, r + 1).findLast((t) => isOpen(t) && t.kind === kind) : undefined;
+  const after = kind === 'review' && built >= 0 && st.some((t, i) => i > built && isOpen(t) && t.kind === kind);
+  const back = last && judged ? st.find((t) => t.id === p.front) : after && last && st.indexOf(last) < built ? undefined : last;
   const next = moves ? st.findIndex((t, i) => i > r && isOpen(t) && t.kind === kind) : -1;
-  const jumps = here && kind !== 'build' && st.slice(r + 1, next).some((t) => isOpen(t) && (t.kind === 'build' || t.kind === 'review'));
+  const jumps = here && kind !== 'build' && !(after && !prep) && st.slice(r + 1, next).some((t) => isOpen(t) && (t.kind === 'build' || t.kind === 'review'));
   const front = back ?? (next >= 0 && !jumps ? st[next] : undefined) ?? (here ? undefined : (st.slice(0, r + 1).findLast(isOpen) ?? st.find(isOpen)));
+  if (prep && front?.kind === 'review' && front.id !== p.front) p.prep = true;
   if (front) p.front = front.id;
   const ids = new Set(p.tasks.map((t) => t.id));
   p.reached = [...new Set([...(p.reached ?? []).filter((id) => ids.has(id)), ...(front ? [front.id] : [])])];
@@ -945,7 +954,17 @@ function arrange(p, stages, at) {
       // they're finished, unless a Grunt started for one is still out; those after it haven't started.
       const front = /** @type {ProgressTask} */ (frontOf(p, st));
       const r = reachIn(p, st);
+      // A reviewer at work, or one the plan has moved on from, ends the builds before it and what else was reached, as
+      // between stages (#3171); the review skill opened ahead of it doesn't.
+      const isReached = (/** @type {ProgressTask} */ t) => !!p.reached?.includes(t.id);
+      const review = st.findLastIndex((t, i) => i <= st.indexOf(front) && t.kind === 'review' && isReached(t) && !(p.prep && t === front));
+      const reviewed = st.slice(0, review + 1).some((t) => t.kind === 'build' && isReached(t));
+      const passed = reviewed ? st.slice(0, review + 1).filter((t) => t !== front && (t.kind === 'build' || isReached(t))) : [];
       for (const t of open) {
+        if (passed.includes(t) && !gruntOn(p, t)) {
+          setStatus(p, t, 'completed', at);
+          continue;
+        }
         if (st.indexOf(t) > r) {
           setStatus(p, t, 'pending', at);
           continue;

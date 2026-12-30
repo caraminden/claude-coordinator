@@ -447,6 +447,43 @@ test('a test never jumps a build it has not reached inside a stage (#2201)', () 
   assert.equal(c.bar(), 'ipppp', 'a baseline run while reading');
 });
 
+test('a reviewer started after building is the review that follows, past builds the calls could not tell apart (#3171)', () => {
+  // TWIReader #129's plan: build Grunts came back, a critic started, and the bar stayed on the first build.
+  const c = chat([['read'], ['build', 'Model'], ['build', 'Surfaces'], ['build', 'Light'], ['review', 'Critic rounds'], ['build', 'Film'], ['ask']]);
+  const grunt = (description, subagent_type = 'general-purpose') => c.inGrunt(c.grunt({ description, subagent_type }));
+  grunt('Build the inn model');
+  grunt('Dress the inn');
+  assert.deepEqual([c.bar(), stepName(c.p, true)], ['cippppp', 'Model']);
+  c.test();
+  assert.equal(stepName(c.p, true), 'Model', 'a test run is no sign the builds are over');
+  c.call('Skill', { skill: 'citadel:self-review' });
+  assert.equal(stepName(c.p, true), 'Model', 'nor is opening the review skill');
+  grunt('Blind critic, round 1', 'citadel:critic');
+  assert.deepEqual([c.bar(), progressLine(c.p, true)], ['ccccipp', 'Critic rounds… · 4 of 7 done']);
+  grunt("Fix the critic's findings");
+  c.edit();
+  assert.deepEqual([c.bar(), stepName(c.p, true)], ['ccccipp', 'Critic rounds'], 'fixing what it found is still the review');
+  c.plan([{ n: 6, status: 'doing' }]);
+  c.edit();
+  assert.deepEqual([c.bar(), stepName(c.p, true)], ['cccccip', 'Film'], "the minion's word moves it on, and no tick is taken back");
+  c.call('mcp__thread__ask_question', { questions: [] });
+  assert.equal(c.bar(), 'cccccci');
+});
+
+test('a review before the build is not gone back to by the one after it; the review skill alone ticks nothing (#3171)', () => {
+  const c = chat([['read'], ['review', 'Find the faults'], ['build', 'Write it'], ['review', 'Self-review'], ['ship']]);
+  c.inGrunt(c.grunt({ subagent_type: 'citadel:critic' }));
+  assert.equal(stepName(c.p, true), 'Find the faults');
+  c.edit();
+  assert.equal(stepName(c.p, true), 'Write it');
+  c.call('Skill', { skill: 'citadel:self-review' });
+  assert.deepEqual([c.bar()[2], stepName(c.p, true)], ['i', 'Self-review']);
+  c.edit();
+  assert.equal(stepName(c.p, true), 'Write it', 'read ahead of time');
+  c.review();
+  assert.deepEqual([c.bar(), stepName(c.p, true)], ['cccip', 'Self-review']);
+});
+
 test('Grunts out on steps show beside the step underway until they hand back, and a background one until the turn ends (#2201)', () => {
   const c = chat([['read', 'Look'], ['build', 'Parser'], ['build', 'Page'], ['test', 'Test'], ['read', 'Again'], ['ship']]);
   c.read();

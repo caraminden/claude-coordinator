@@ -31,6 +31,8 @@ test('thin last message: five tool calls ending on a short remark or a colon is 
   assert.deepEqual(answerCheck(hit), ['thin last message · 5 tool calls · "Now the tests."']);
   const colon = readTurn(jsonl(prompt('go'), calls(FIVE), say(`${ANSWER}\n\nHere is what changed:`)), 'p1');
   assert.match(answerCheck(colon)[0], /^thin last message/, 'a long text ending on a lead-in still hides the answer');
+  const bold = readTurn(jsonl(prompt('go'), calls(FIVE), say(`${ANSWER}\n\n**Here is what changed:**`)), 'p1');
+  assert.match(answerCheck(bold)[0] ?? '', /^thin last message/, 'a bold lead-in hides it as well');
   assert.deepEqual(answerCheck(readTurn(jsonl(prompt('go'), calls(FIVE), say(ANSWER)), 'p1')), []);
   // Text mid-turn doesn't count as the answer: only the last text does.
   const early = readTurn(jsonl(prompt('go'), say(ANSWER), calls(FIVE), say('Landing it.')), 'p1');
@@ -113,7 +115,18 @@ test('proposalLine skips only an anchored none, nothing or no after the colon', 
 
 test('proposalLine reads a lead-in whose bold or italic closes after the colon, as it reads a plain one', () => {
   for (const t of ['**Follow-ups:** file a card', '- **Next steps:** file a card', '__Proposal:__ file a card', '*Recommendation:* file a card', '_Follow-up:_ file a card', '**Follow-ups**: file a card']) assert.equal(proposalLine(t), t);
-  for (const t of ['**Follow-ups:** none', '__Follow-ups:__ none', '**Follow-ups:** **none**', '_Next steps:_ nothing.', '**Not fixed:** a follow-up handoff', '**Not fixed (follow-up handed off):** the cap', '**Risk:** low, no follow-up', '**Risk (follow-up):** medium', '**Note:** the follow-up shipped'])
+  for (const t of [
+    '**Follow-ups:** none',
+    '__Follow-ups:__ none',
+    '**Follow-ups:** **none**',
+    '**Follow-ups:** **none**.',
+    '_Next steps:_ nothing.',
+    '**Not fixed:** a follow-up handoff',
+    '**Not fixed (follow-up handed off):** the cap',
+    '**Risk:** low, no follow-up',
+    '**Risk (follow-up):** medium',
+    '**Note:** the follow-up shipped',
+  ])
     assert.equal(proposalLine(t), null, t);
 });
 

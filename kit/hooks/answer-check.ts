@@ -156,7 +156,7 @@ export function proposalLine(text: string): string | null {
     // A report's own "Not fixed …:" and "Risk …:" lines list what was left and why, often naming follow-ups (#3100).
     if ((heading || leadIn !== null) && /^[-#*_\s]*(?:not fixed\b|risk\s*(?:\([^)]*\))?\s*:)/i.test(line)) continue;
     // "Follow-ups: none." reports there is nothing to propose: only a bare none, nothing or no after the colon is excused.
-    if (/^(?:[-*]\s+)?[^:]{1,80}:[*_\s]*(?:none|nothing|no)\s*[.!]?[*_\s]*$/i.test(line)) continue;
+    if (/^(?:[-*]\s+)?[^:]{1,80}:[*_\s]*(?:none|nothing|no)[*_\s]*[.!]?[*_\s]*$/i.test(line)) continue;
     if ((heading && word.test(line)) || (leadIn !== null && word.test(leadIn))) return line;
   }
   return null;
@@ -223,7 +223,7 @@ export function answerCheck(turn: Turn): string[] {
   const hits: string[] = [];
   // A bare KEEP (the card-review side turn's answer) and a turn whose last call is fresh_session (the handoff is the answer) are not thin.
   const thinExempt = isBareReply(text) || /(?:^|__)fresh_session$/.test(turn.toolCalls[turn.toolCalls.length - 1] ?? '');
-  if (!thinExempt && turn.toolCalls.length >= MIN_TOOL_CALLS && (text.length < MIN_ANSWER_CHARS || text.endsWith(':'))) {
+  if (!thinExempt && turn.toolCalls.length >= MIN_TOOL_CALLS && (text.length < MIN_ANSWER_CHARS || /:[*_]*$/.test(text))) {
     hits.push(`thin last message · ${turn.toolCalls.length} tool calls · ${quote}`);
   }
   // A link to a card (#/p/2/t/475?e=399793) means the proposal already has one, maybe from an earlier turn.

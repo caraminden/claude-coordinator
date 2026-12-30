@@ -2263,8 +2263,8 @@ async function mandateAlert(what: string, project: Pick<Project, 'id' | 'name'>,
   const c = store.getContraption('mandate');
   const identity = c && contraptions.signIdentity(c.name, person, { name: `scheme-${project.id}`, title: project.name });
   if (!c || !identity) return false;
-  // CI health wakes each problem's own Taskmaster itself, once, as it opens (#983), so its bundled item doesn't wake Citadel's too; timer alerts too (#1662), an hour before they ring.
-  const wakes = title !== null && !quiet && what !== 'CI health' && what !== 'Timer alerts';
+  // CI health wakes each problem's own Taskmaster itself, once, as it opens (#983), so its bundled item doesn't wake Citadel's too; timer alerts too (#1662), an hour before they ring; down alerts have a sender of their own, no scheme (#3098).
+  const wakes = title !== null && !quiet && what !== 'CI health' && what !== 'Timer alerts' && what !== 'Down alerts';
   const scheme = wakes ? alertScheme(project.id) : 0;
   // A wake's item opens the Taskmaster's chat, but CI's keep their CI page (#968: what, why and the fix are there).
   if (scheme && store.getOverlord(scheme) && !link.endsWith('/ci')) link = `/c/#/p/${scheme}`;
@@ -3143,11 +3143,10 @@ const timerAlerts = new TimerAlerts(store, {
   },
 });
 if (!BOOT_CHECK && !services.opts.off) timerAlerts.start();
-// What the down-alert watchdog (tools/watchdog.ts) calls down is one Mandate alert each, cleared once it is back (#3098).
+// What the down-alert watchdog (tools/watchdog.ts) calls down is one Mandate alert, cleared once all is back (#3098).
 const downAlerts = new DownAlerts(store, {
   state: () => watchState(),
-  own: () => ownScheme() ?? null,
-  mandate: (from, person, key, title, quiet) => mandateAlert('Down alerts', from, person, key, title, undefined, quiet),
+  mandate: (from, person, key, title, quiet) => mandateAlert('Down alerts', from, person, key, title, '/c/', quiet),
 });
 if (!BOOT_CHECK && !services.opts.off) downAlerts.start();
 // Ships and checks in the line whose cgroup somebody froze (#1881): each freeze and thaw is a health event, and one frozen over 5 minutes is

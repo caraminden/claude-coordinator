@@ -11,8 +11,8 @@ export interface Entry {
   why: string;
   /** Whether the down push went out. */
   alerted: boolean;
-  /** Whether it went straight to people's devices, Citadel or Mandate being down (src/down-alerts.ts). */
-  pushed?: boolean;
+  /** Whose devices it went straight to, by user id, Citadel or Mandate being down: Mandate then shows it without a ring (src/down-alerts.ts). */
+  pushed?: number[];
   /** When an alerted one was found up again (or stopped being watched), until the all-clear goes out. */
   upAt?: number;
   /** How long it was down, once known. */

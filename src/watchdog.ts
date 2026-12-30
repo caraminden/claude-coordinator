@@ -94,49 +94,35 @@ export function targets(db: DatabaseSync, home: string, citadelPort = 8573): Tar
   ];
 }
 
-export interface Recipient {
-  name: string;
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-}
-
-/** Whether person `u` (a users row's alias) has Mandate on. */
-const HAS_MANDATE = "EXISTS (SELECT 1 FROM contraption_users cu JOIN contraptions m ON m.id = cu.contraption_id WHERE m.name = 'mandate' AND cu.user_id = u.id)";
-
 export interface Person {
   id: number;
   name: string;
+  /** Whether they have Mandate on, and hear there. */
+  mandate: boolean;
   /** The target keys they hear about; null for everything. */
   only: Set<string> | null;
 }
 
 /**
- * Who hears through Mandate (Cara, 2026-12-29): every admin about everything (Josh on #302, 2026-11-04: "Every admin"),
- * and a contraption's owner, the owner of its home scheme, about that contraption, all while they have Mandate on.
+ * Who hears: every admin about everything (Josh on #302, 2026-11-04: "Every admin"), and a contraption's owner, the owner
+ * of its home scheme, about that contraption, while they have Mandate on. In Mandate for who has it (Cara, 2026-12-29).
  */
 export function people(db: DatabaseSync): Person[] {
-  const admins = db.prepare(`SELECT id, name FROM users u WHERE admin = 1 AND disabled_at IS NULL AND ${HAS_MANDATE} ORDER BY id`).all() as unknown as Omit<Person, 'only'>[];
-  const owned = db
-    .prepare(`SELECT u.id, u.name, 'app:' || c.name AS key FROM contraptions c JOIN projects p ON p.id = c.home_scheme JOIN users u ON u.id = p.owner_id
-    WHERE u.admin = 0 AND u.disabled_at IS NULL AND ${HAS_MANDATE} ORDER BY u.id, c.name`)
-    .all() as { id: number; name: string; key: string }[];
-  const owners = new Map<number, Person & { only: Set<string> }>();
-  for (const { id, name, key } of owned) {
-    const p = owners.get(id) ?? { id, name, only: new Set<string>() };
-    p.only.add(key);
-    owners.set(id, p);
-  }
-  return [...admins.map((a) => ({ ...a, only: null })), ...owners.values()];
+  const users = db
+    .prepare(`SELECT id, name, admin, EXISTS (SELECT 1 FROM contraption_users cu JOIN contraptions m ON m.id = cu.contraption_id
+      WHERE m.name = 'mandate' AND cu.user_id = u.id) AS mandate FROM users u WHERE disabled_at IS NULL ORDER BY admin DESC, id`)
+    .all() as { id: number; name: string; admin: number; mandate: number }[];
+  const owned = db.prepare('SELECT c.name, p.owner_id FROM contraptions c JOIN projects p ON p.id = c.home_scheme ORDER BY c.name').all() as { name: string; owner_id: number }[];
+  return users.flatMap(({ id, name, admin, mandate }) => {
+    const only = admin ? null : new Set(owned.filter((c) => c.owner_id === id).map((c) => `app:${c.name}`));
+    return admin || (mandate && only?.size) ? [{ id, name, mandate: !!mandate, only }] : [];
+  });
 }
 
-/** An admin without Mandate hears everything on the devices they turned on in Citadel. */
-export function recipients(db: DatabaseSync): Recipient[] {
+/** The devices someone turned on in Citadel itself: for who has no Mandate, or whose devices there took nothing. */
+export function citadelDevices(db: DatabaseSync, name: string): { endpoint: string; p256dh: string; auth: string }[] {
   // Not a desktop app's device (#1186): hears through Citadel's own stream, down with it.
-  return db
-    .prepare(`SELECT s.name, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN users u ON u.name = s.name COLLATE NOCASE
-    WHERE s.endpoint NOT LIKE 'desktop:%' AND u.admin = 1 AND u.disabled_at IS NULL AND NOT ${HAS_MANDATE} ORDER BY s.id`)
-    .all() as unknown as Recipient[];
+  return db.prepare("SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE name = ? COLLATE NOCASE AND endpoint NOT LIKE 'desktop:%' ORDER BY id").all(name) as { endpoint: string; p256dh: string; auth: string }[];
 }
 
 export interface UnitState {

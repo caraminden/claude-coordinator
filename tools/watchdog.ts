@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { loadVapidKeys, postPush } from '../src/push.ts';
+import { loadVapidKeys, postPush, type PushMessage } from '../src/push.ts';
 import { readBackups, backupProblems } from '../src/backup-freshness.ts';
 import { mandateDevices } from '../src/mandate-push.ts';
-import { answer, CITADEL_MINUTES, check, installedAt, people, recipients, step, targets, unitState } from '../src/watchdog.ts';
+import { answer, CITADEL_MINUTES, check, citadelDevices, installedAt, people, step, targets, unitState, type Person } from '../src/watchdog.ts';
 import { STALE_MS, SYSTEM_STATE, type WatchState } from '../src/watchdog-state.ts';
 import { thrown } from '../src/thrown.ts';
 
@@ -53,23 +53,26 @@ found.set('backup', { title: 'Nightly backup', finding: missing.length ? missing
 // (src/down-alerts.ts); with either down, this pushes to Mandate's devices itself. That way is loaded every round, so one
 // that broke is a finding while Mandate can still say so.
 const who = people(db);
+const inMandate = who.filter((p) => p.mandate);
 const mandateRow = db.prepare("SELECT * FROM contraptions WHERE name = 'mandate'").get() as { name: string; folder: string | null; subdir?: string | null } | undefined;
 const relayed = found.get('citadel')?.finding === null && found.get('app:mandate')?.finding === null;
 let devices: Awaited<ReturnType<typeof mandateDevices>> = new Map();
-if (mandateRow && who.length) {
+if (mandateRow && inMandate.length) {
   let broken: string | null = null;
   try {
     devices = await mandateDevices(
       installedAt(mandateRow, home),
       home,
-      who.map((p) => p.id),
+      inMandate.map((p) => p.id),
     );
-    const none = who.filter((p) => !p.only && !devices.get(p.id)?.length).map((p) => p.name);
-    if (none.length) broken = `no device has notifications on in Mandate for ${none.join(', ')}, so nothing can reach them while Citadel or Mandate is down`;
+    const unread = inMandate.flatMap((p) => ((d) => (d instanceof Error ? [`${p.name}'s: ${d.message}`] : []))(devices.get(p.id)));
+    if (unread.length) broken = unread.join('; ');
+    // One admin who can be reached is enough; nobody is what went unseen when the alert first shipped.
+    else if (inMandate.some((p) => !p.only) && !inMandate.some((p) => !p.only && (devices.get(p.id) as unknown[]).length)) broken = 'no admin has a device with notifications on there';
   } catch (err) {
-    broken = `Mandate's devices can't be read (${thrown(err).message}), so nothing can reach phones while Citadel or Mandate is down`;
+    broken = thrown(err).message ?? 'failed';
   }
-  found.set('phones', { title: 'Down alerts to phones', finding: broken });
+  found.set('phones', { title: 'Down alerts to phones', finding: broken && `Mandate's devices can't be reached while Citadel or Mandate is down (${broken})` });
 }
 const { messageFor, sent, unsent } = step(prev, found, now, (key) => (key === 'citadel' ? CITADEL_MINUTES : minutes) * 60_000);
 const message = messageFor(null);
@@ -78,50 +81,64 @@ console.log(`${found.size} watched, ${down.length ? `down: ${down.join('; ')}` :
 
 let next = sent;
 if (message) {
-  const { title, body } = message;
-  // What was pushed while Mandate couldn't show it gets its all-clear the same way; the rest clears in Mandate.
-  const direct = !relayed || Object.values(unsent).some((e) => e.upAt && e.pushed);
-  const sends: { name: string; send: () => Promise<string | null> }[] = [];
-  const say = (name: string, to: string, msg: { title: string; body: string }) => console.log(`${dry ? 'Would push' : 'Pushing'} to ${name}${to}: ${msg.title}: ${msg.body}`);
-  if (direct) {
-    for (const p of who) {
-      const msg = messageFor(p.only);
-      const theirs = devices.get(p.id) ?? [];
-      if (!msg || !theirs.length) continue;
-      say(p.name, `${p.only ? ' (owner)' : ''} on ${theirs.length} Mandate device${theirs.length === 1 ? '' : 's'}`, msg);
-      for (const send of theirs) sends.push({ name: p.name, send: () => send({ title: msg.title, body: msg.body, tag: msg.tag }) });
-    }
-  } else if (who.length) console.log(`${dry ? 'Would leave' : 'Left'} for Citadel to put in Mandate: ${title}: ${body}`);
-  const subs = recipients(db);
   // Never make a key pair here: loadVapidKeys would, and a new one orphans every subscription.
   const keyFile = join(dataDir, 'vapid.json');
-  if (subs.length && !existsSync(keyFile)) console.error(`No ${keyFile}: nothing to sign pushes with.`);
-  else if (subs.length) {
-    const keys = loadVapidKeys(dataDir);
-    // The subject the server signs with (server.ts): a push service may refuse another.
-    const stored = db.prepare("SELECT value FROM settings WHERE key = 'push_subject'").get() as { value: string } | undefined;
-    const subject = env.PUSH_SUBJECT ?? (stored ? JSON.parse(stored.value) : null) ?? 'https://localhost';
-    for (const s of subs) {
-      say(s.name, '', message);
-      sends.push({
-        name: s.name,
-        send: () =>
-          postPush(s, message, keys, subject).then(
-            async (res) => (res.ok ? null : `answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`),
-            (err) => err.message,
-          ),
-      });
+  const keys = existsSync(keyFile) ? loadVapidKeys(dataDir) : null;
+  // The subject the server signs with (server.ts): a push service may refuse another.
+  const stored = db.prepare("SELECT value FROM settings WHERE key = 'push_subject'").get() as { value: string } | undefined;
+  const subject = env.PUSH_SUBJECT ?? (stored ? JSON.parse(stored.value) : null) ?? 'https://localhost';
+  const fresh = Object.entries(sent).filter(([k, e]) => e.alerted && !prev[k]?.alerted);
+
+  /** Push `msg` to all of someone's devices in one place; whether one took it. */
+  const toAll = async (p: Person, where: string, sends: (() => Promise<string | null>)[], msg: PushMessage): Promise<boolean> => {
+    if (!sends.length) return false;
+    console.log(`${dry ? 'Would push' : 'Pushing'} to ${p.name}${p.only ? ' (owner)' : ''} on ${sends.length} ${where} device${sends.length === 1 ? '' : 's'}: ${msg.title}: ${msg.body}`);
+    if (dry) return true;
+    const failed = await Promise.all(sends.map((send) => send()));
+    for (const f of failed) if (f) console.error(`Push to ${p.name} failed: ${f}`);
+    return failed.includes(null);
+  };
+  const tell = async (p: Person): Promise<'pushed' | 'left' | 'missed'> => {
+    const msg = messageFor(p.only);
+    if (!msg) return 'missed';
+    if (p.mandate) {
+      const theirs = (k: string) => !p.only || p.only.has(k);
+      // What was pushed to them gets its all-clear the same way; the rest clears in Mandate.
+      const back = Object.entries(unsent).some(([k, e]) => theirs(k) && e.upAt && e.pushed?.includes(p.id));
+      if (!back && (relayed || !fresh.some(([k]) => theirs(k)))) return 'left';
+      const there = devices.get(p.id);
+      if (
+        Array.isArray(there) &&
+        (await toAll(
+          p,
+          'Mandate',
+          there.map((send) => () => send(msg)),
+          msg,
+        ))
+      )
+        return 'pushed';
+    }
+    const push = async (s: ReturnType<typeof citadelDevices>[number]): Promise<string | null> => {
+      if (!keys) return `no ${keyFile} to sign with`;
+      const res = await postPush(s, msg, keys, subject);
+      return res.ok ? null : `answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`;
+    };
+    const here = citadelDevices(db, p.name).map((s) => () => push(s).catch((err) => String(thrown(err).message)));
+    if (await toAll(p, 'Citadel', here, msg)) return 'pushed';
+    return p.mandate && relayed ? 'left' : 'missed';
+  };
+  const told = await Promise.all(who.map(async (p) => ({ p, how: await tell(p) })));
+  if (told.some((t) => t.how === 'left')) console.log(`Left for Citadel to put in Mandate: ${message.title}: ${message.body}`);
+  // One person who got it is enough: the alert is out (Mandate rings who was missed once it can, and a phone that missed it hears the all-clear).
+  if (told.every((t) => t.how === 'missed')) {
+    console.log(`Nobody could be told: ${message.title}: ${message.body}`);
+    next = unsent; // keep it unsaid, so the next round tries again
+  } else {
+    for (const [k, e] of fresh) {
+      const ids = told.filter((t) => t.how === 'pushed' && (!t.p.only || t.p.only.has(k))).map((t) => t.p.id);
+      if (ids.length) e.pushed = ids;
     }
   }
-  const left = !direct && who.length > 0;
-  if (!sends.length && !left) console.log(`No device to push to: ${title}: ${body}`);
-  const results = dry ? [] : await Promise.all(sends.map(async (s) => ({ name: s.name, failed: await s.send() })));
-  for (const r of results) if (r.failed) console.error(`Push to ${r.name} failed: ${r.failed}`);
-  // One device that got it is enough: the alert is out (a phone that missed it hears the all-clear).
-  const delivered = dry || left || results.some((r) => !r.failed);
-  // Undelivered: keep it unsaid, so the next round tries again.
-  if (!delivered) next = unsent;
-  else if (direct) for (const [k, e] of Object.entries(sent)) if (e.alerted && !prev[k]?.alerted) e.pushed = true;
 }
 if (!dry) {
   mkdirSync(dirname(stateFile), { recursive: true });

@@ -10,7 +10,7 @@ import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { loadVapidKeys } from '../src/push.ts';
 import { tempRoot } from './helpers.ts';
-import { answer, check, people, recipients, step, targets, type Target } from '../src/watchdog.ts';
+import { answer, check, citadelDevices, people, step, targets, type Target } from '../src/watchdog.ts';
 import type { WatchState } from '../src/watchdog-state.ts';
 
 const tmp = tempRoot('watchdog-');
@@ -159,29 +159,20 @@ test('targets and recipients come from the database', () => {
   db.prepare("INSERT INTO contraptions (name, title, port, identity_public, identity_private, key_hash, keys_at, created_at, home_scheme) VALUES ('lees', 'Lees', 3003, 'p', 'q', 'h3', 0, 0, ?), ('joshs', 'Joshs', 3004, 'p', 'q', 'h4', 0, 0, ?)").run(leeScheme.id, joshScheme.id);
   db.prepare("UPDATE contraptions SET home_scheme = ? WHERE name IN ('peek', 'mandate')").run(patScheme.id);
   for (const u of [pat.id, josh.id]) db.prepare("INSERT INTO contraption_users (contraption_id, user_id, added_at) SELECT id, ?, 0 FROM contraptions WHERE name = 'mandate'").run(u);
-  assert.deepEqual(
-    people(db).map((p) => [p.name, p.only && [...p.only]]),
-    [['Pat', ['app:mandate', 'app:peek']]],
-    'an owner with Mandate on hears about their own; Lee has no Mandate, Josh is disabled, the admins have it off',
-  );
-  assert.deepEqual(
-    recipients(db).map((r) => r.name),
-    ['Cara', 'sam'],
-    "admins without Mandate hear on Citadel's own devices (not disabled ones, whatever the case of the name)",
-  );
+  const heard = () => people(db).map((p) => [p.name, p.mandate, p.only && [...p.only]]);
+  const pats = ['Pat', true, ['app:mandate', 'app:peek']];
+  assert.deepEqual(heard(), [['Cara', false, null], ['Sam', false, null], pats], 'admins hear everything (not disabled ones); an owner with Mandate on, their own; Lee has no Mandate');
   db.prepare("INSERT INTO contraption_users (contraption_id, user_id, added_at) SELECT c.id, u.id, 0 FROM contraptions c, users u WHERE c.name = 'mandate' AND u.name = 'Cara'").run();
+  assert.deepEqual(heard()[0], ['Cara', true, null]);
   assert.deepEqual(
-    people(db).map((p) => [p.name, p.only && [...p.only]]),
-    [
-      ['Cara', null],
-      ['Pat', ['app:mandate', 'app:peek']],
-    ],
-    'an admin with Mandate on hears everything there',
+    citadelDevices(db, 'Sam').map((d) => d.endpoint),
+    ['https://push.example/sam'],
+    'whatever the case of the name',
   );
   assert.deepEqual(
-    recipients(db).map((r) => r.name),
-    ['sam'],
-    'and not on both',
+    citadelDevices(db, 'Cara').map((d) => d.endpoint),
+    ['https://push.example/Cara'],
+    'not a desktop app',
   );
   db.close();
 });
@@ -224,7 +215,7 @@ test('tools/watchdog.ts pushes the admins a readable message and saves its state
     );
   const out = await run();
   assert.match(out, /2 watched, down: Citadel: failed/);
-  assert.match(out, /Pushing to Cara: Citadel down: Down: Citadel 11 min \(failed\)\./);
+  assert.match(out, /Pushing to Cara on 1 Citadel device: Citadel down: Down: Citadel 11 min \(failed\)\./);
   assert.equal(got.length, 1);
   assert.match(got[0].headers.authorization!, new RegExp(`^vapid t=.+, k=${keys.publicKey}$`));
   assert.equal(got[0].headers.topic, 'citadel-watchdog');
@@ -285,7 +276,7 @@ test('tools/watchdog.ts pushes once when the newest backup is a day old, and nam
     );
   const out = await run();
   assert.match(out, /Nightly backup: the database backup is 30 h old/);
-  assert.match(out, /Pushing to Cara: Nightly backup down/);
+  assert.match(out, /Pushing to Cara on 1 Citadel device: Nightly backup down/);
   assert.equal(got.length, 1);
   await run();
   assert.equal(got.length, 1, 'one push, not one a round');
@@ -330,7 +321,7 @@ test("with the account's service manager gone, tools/watchdog.ts pushes that Cit
   await run(480 * MIN, 479 * MIN);
   assert.equal(pushes, 0, 'the box was off for hours: the first round after boot starts the clock again');
   const out = await run(2 * MIN);
-  assert.match(out, /Pushing to Cara: Citadel down: Down: Citadel 2 min \(\/api\/health .+, the account's service manager is not answering\)\./, 'the app waits for its 10 minutes');
+  assert.match(out, /Pushing to Cara on 1 Citadel device: Citadel down: Down: Citadel 2 min \(\/api\/health .+, the account's service manager is not answering\)\./, 'the app waits for its 10 minutes');
   assert.equal(pushes, 1);
 });
 
@@ -354,10 +345,11 @@ test('with Mandate on, a down alert is left for Citadel to put there while both 
   const dir = mkdtempSync(join(root, 'mandate-'));
   const store = new Store(join(dir, 'coordinator.db'));
   const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true });
-  const got: { device: string; title: string; body: string; alert: boolean }[] = [];
+  const got: { device: string; title: string; body: string; alert?: boolean; nag?: boolean }[] = [];
+  let status = 201;
   const phone = createServer((req, res) => {
     let text = '';
-    req.on('data', (c) => (text += c)).on('end', () => (got.push({ device: req.url!.slice(1), ...JSON.parse(text) }), res.writeHead(201).end()));
+    req.on('data', (c) => (text += c)).on('end', () => (got.push({ device: req.url!.slice(1), ...JSON.parse(text) }), res.writeHead(status).end()));
   });
   const phonePort = await listen(phone);
   const up = createServer((_, res) => res.writeHead(200).end());
@@ -391,7 +383,7 @@ test('with Mandate on, a down alert is left for Citadel to put there while both 
   writeFileSync(join(dir, '.config/systemd/user/default.target.wants/citadel-app-mandate.service'), '');
   mkdirSync(join(dir, 'backups'));
   const stateFile = join(dir, 'state.json');
-  type Entry = { alerted: boolean; pushed?: boolean; why: string };
+  type Entry = { alerted: boolean; pushed?: number[]; why: string };
   const state = (): Record<string, Entry> => JSON.parse(readFileSync(stateFile, 'utf8'));
   const seed = (...keys: string[]) => writeFileSync(stateFile, JSON.stringify(Object.fromEntries(keys.map((k) => [k, { title: k, since: Date.now() - 11 * MIN, why: 'x', alerted: false }]))));
   const run = (citadel: number) => {
@@ -408,19 +400,53 @@ test('with Mandate on, a down alert is left for Citadel to put there while both 
   seed('citadel', 'backup');
   assert.match(await run(1), /Pushing to Cara on 1 Mandate device: Citadel, Nightly backup down/);
   assert.deepEqual([got.length, got[0].device, got[0].title, got[0].alert], [1, 'phone', 'Citadel, Nightly backup down', true]);
-  assert.equal(state().citadel.pushed, true);
+  assert.deepEqual(state().citadel.pushed, [cara.id]);
   await run(1);
   assert.equal(got.length, 1, 'once');
   await run(upPort);
-  assert.deepEqual([got.length, got[1].title], [2, 'Citadel back up'], 'pushed down, so pushed back up, though Mandate is up by now');
+  assert.deepEqual([got.length, got[1].title, got[1].alert, got[1].nag], [2, 'Citadel back up', undefined, true], 'pushed down, so pushed back up without a ring, though Mandate is up by now');
   await run(upPort);
   assert.equal(got.length, 2);
+
+  // Its push service refuses: the next round tries again, and one that took nothing back leaves no entry stuck.
+  status = 500;
+  seed('citadel');
+  assert.match(await run(1), /Nobody could be told: Citadel down/);
+  assert.equal(state().citadel.alerted, false);
+  writeFileSync(stateFile, JSON.stringify({ citadel: { title: 'Citadel', since: Date.now() - 11 * MIN, why: 'x', alerted: true, pushed: [cara.id] } }));
+  await run(upPort);
+  assert.equal(state().citadel, undefined);
+
+  // Someone whose Mandate devices take nothing hears on their Citadel ones.
+  const ua = createECDH('prime256v1');
+  ua.generateKeys();
+  loadVapidKeys(dir);
+  let citadelPushes = 0;
+  const browser = createServer((req, res) => (req.resume(), citadelPushes++, res.writeHead(201).end()));
+  const browserPort = await listen(browser);
+  after(() => browser.close());
+  store.savePushSubscription('Cara', `http://127.0.0.1:${browserPort}/sub`, ua.getPublicKey().toString('base64url'), randomBytes(16).toString('base64url'));
+  seed('citadel');
+  await run(1);
+  assert.deepEqual([citadelPushes, state().citadel.pushed], [1, [cara.id]]);
+  // One person's data that can't be read doesn't cost the others theirs.
+  status = 201;
+  const rachel = store.createUser({ name: 'Rachel', login: 'rachel', admin: true });
+  store.setContraptionUser(1, rachel.id, true, cara.id);
+  writeFileSync(join(users, `${rachel.id}.db`), 'not a database, and longer than a header so it is read as one'.repeat(20));
+  got.length = 0;
+  seed('citadel');
+  await run(1);
+  assert.deepEqual([got.length, state().citadel.pushed], [1, [cara.id]]);
+  assert.match(state().phones.why, /Rachel's: /);
+
+  store.setContraptionUser(1, rachel.id, false, cara.id);
 
   // The way round is checked while it isn't needed.
   writeFileSync(pushFile, pushCode.replace('export const pushable', 'export const renamed'));
   await run(upPort);
-  assert.match(state().phones.why, /^Mandate's devices can't be read \(.*pushable.*\)/);
+  assert.match(state().phones.why, /^Mandate's devices can't be reached .*pushable/);
   writeFileSync(pushFile, pushCode.replace('push_subscriptions', 'push_subscriptions WHERE 0'));
   await run(upPort);
-  assert.match(state().phones.why, /^no device has notifications on in Mandate for Cara/);
+  assert.match(state().phones.why, /no admin has a device with notifications on there/);
 });

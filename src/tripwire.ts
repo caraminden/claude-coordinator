@@ -1638,7 +1638,7 @@ function segmentReason(seg: Segment, st: State, cfg: TripwireConfig): Verdict | 
   }
 
   if (name === 'git') return gitReason(args, st, cfg, assigned);
-  if (name === 'ln' || name === 'cp') noteLink(name, args, (w) => pathsOf(w, st, cfg)[0], st.repo);
+  if (/^(ln|cp|rm)$/.test(name)) noteLink(name, args, (w) => pathsOf(w, st, cfg)[0], st.repo);
   // xargs hands the command paths from stdin, which can't be read here.
   if (viaXargs && (REMOVERS.has(name) || name === 'truncate')) return hard(`\`xargs ${name}\` takes its paths from its input, so the tripwire can't tell whether they reach ${cfg.data}, the live data dir. Name the paths in the command, or use \`find <folder> … -delete\` on a folder outside it. ${SCRATCH}`);
   for (const w of writeTargets(name, args)) {

@@ -2539,6 +2539,38 @@ test("the shared repo's main branch and its remotes: moved or changed by hand fr
     for (const d of ['--detach', '-d', '-fd']) assert.equal(at(`git worktree add ${d} ${turnTmp}/d main && cd ${turnTmp}/d && git reset --hard other`), 'passes', d);
     assert.match(at(`git worktree add -f ${turnTmp}/d main && cd ${turnTmp}/d && git reset --hard other`), MAIN);
 
+    // A switch counts for the whole worktree, from any folder of it, until the next one; `-` goes back.
+    mkdirSync(join(repo, 'src'));
+    mkdirSync(join(wt, 'src'));
+    for (const [cmd, cwd] of [
+      ['git checkout main && cd src && git reset --hard other', wt],
+      [`git checkout main && git -C ${wt}/src commit --amend --no-edit`, wt],
+      ['git checkout -b fix && git checkout main && cd src && git commit --amend --no-edit', wt],
+      ['git checkout other && git checkout - && git reset --hard HEAD~1', repo],
+      ['git checkout other && git checkout @{-1} && git reset --hard HEAD~1', repo],
+      ['git checkout HEAD && git reset --hard HEAD~1', repo],
+      ['git checkout a.txt && git reset --hard HEAD~1', repo],
+      ['git checkout main && git reset --hard HEAD@{1}', wt],
+      ['git reset HEAD@{1}', repo],
+    ])
+      assert.match(at(cmd, cwd), MAIN, cmd);
+    for (const [cmd, cwd] of [
+      [`git worktree add --detach ${turnTmp}/d main && cd ${turnTmp}/d/src && git reset --hard other`, repo],
+      [`git worktree add -b x ${turnTmp}/d && cd ${turnTmp}/d/src && git commit --amend --no-edit`, repo],
+      ['git checkout -b fix && cd src && git commit --amend --no-edit', repo],
+      ['git switch main; git switch -; git commit --amend --no-edit', wt],
+      ['git switch main; git log -1; cd src; git switch -; git reset --hard other', wt],
+      ['git switch main; git switch -; git commit --amend --no-edit', side],
+      // A copy that drops the worktree's link is a folder of its own.
+      [`cp -r ${wt} ${turnTmp}/c; cd ${turnTmp}/c; rm .git; git init -q -b main; git remote add origin /x`, wt],
+      [`cp -r ${wt} ${turnTmp}/c && rm -f ${turnTmp}/c/.git && cd ${turnTmp}/c && git init -q && git branch -f main x`, wt],
+    ])
+      assert.equal(at(cmd, cwd), 'passes', cmd);
+    assert.match(at(`cp -r ${wt} ${turnTmp}/c; cd ${turnTmp}/c; rm a.txt; git remote add up /x`), REMOTE);
+    // Back in a worktree on main since before the call.
+    sh('git checkout -q other && git checkout -q main');
+    assert.equal(at('git checkout - && git reset --hard HEAD~1', repo), 'passes');
+
     // Another name for the default branch, as origin has it.
     sh('git branch trunk && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk');
     assert.match(at('git branch -f trunk other'), /moves, rewrites or deletes trunk/);

@@ -429,10 +429,10 @@ function pushReason(args: Word[], dir: string | null): Verdict | null {
   return null;
 }
 
-/** What the call has done that git can't show yet (#3120): folders that will lead to another, and the branch each folder was switched to. */
+/** What the call has done that git can't show yet (#3120): folders that will lead to another, and the branch each worktree was switched to (`top`: its top folder, when it is there already). */
 export interface RepoNotes {
   from: { to: string; src: string }[];
-  on: { dir: string; name: string; made: boolean }[];
+  on: { dir: string; top?: string; name: string }[];
 }
 
 const REMOTE_VERBS = /^(add|remove|rm|rename|set-url|set-branches)$/;
@@ -550,6 +550,8 @@ function resetMoves(args: Word[], dir: string, branch: string): boolean {
   if (plain.length !== 1 || (dd >= 0 && dd < args.length - 1)) return false;
   // These never take a path, so the word is a commit even when git can't read it yet (a fetch in the same call makes FETCH_HEAD).
   const commit = args.some((w) => /^--(ha|so|me|k)/.test(w.text));
+  // Where HEAD was some moves ago: another commit, whatever it says before the call has run.
+  if (/^(HEAD|@)?@\{\d/.test(plain[0].text)) return true;
   if (plain[0].unknown || /^(FETCH|ORIG)_HEAD/.test(plain[0].text)) return commit;
   const [to, head] = [plain[0].text.replace(/^(HEAD|@)(?=$|[~^])/, branch), branch].map((c) => git(dir, 'rev-parse', '--verify', '--quiet', `${c}^{commit}`));
   return to?.status === 0 ? to.out !== head?.out : commit;
@@ -598,13 +600,24 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
   return null;
 }
 
+const topOf = (dir: string) => git(dir, 'rev-parse', '--show-toplevel')?.out.trim() || undefined;
+const currentBranch = (dir: string) => git(dir, 'symbolic-ref', '-q', '--short', 'HEAD')?.out.trim();
+
+/** The branches the call has switched a folder's worktree to, in order. One that isn't there yet belongs to the nearest folder noted. */
+function switches(dir: string, notes: RepoNotes): string[] {
+  if (!notes.on.length) return [];
+  const top = topOf(dir);
+  const near = notes.on.filter((o) => (top ? o.top === top : under(dir, o.dir)));
+  const depth = Math.max(...near.map((o) => o.dir.length));
+  return near.filter((o) => top || o.dir.length === depth).map((o) => o.name);
+}
+
 /** Which default branch these refs reach in `dir`, or null. */
 function movedMain(sub: string, args: Word[], refs: string[], named: string, dir: string, origin: string | undefined, notes: RepoNotes): string | null {
   const isMain = (b: string | undefined) => !!b && (PROTECTED.test(b) || b === origin);
   for (const ref of refs) {
     if (ref === 'HEAD') {
-      const on = notes.on.findLast((o) => o.dir === named && (o.made || git(dir, 'rev-parse', '--verify', '--quiet', `${o.name}^{commit}`)?.status === 0));
-      const branch = on ? on.name : git(dir, 'symbolic-ref', '-q', '--short', 'HEAD')?.out.trim();
+      const branch = switches(named, notes).at(-1) ?? currentBranch(dir);
       if (isMain(branch) && (sub !== 'reset' || resetMoves(args, dir, branch!))) return branch!;
     } else if (ref.includes('*')) {
       const [start, end] = ref.split('*');
@@ -620,19 +633,27 @@ function noteGit(sub: string, args: Word[], dir: string, notes: RepoNotes): void
   if (!/^(checkout|switch|worktree)$/.test(sub)) return;
   const words = args.map((w) => (w.unknown ? '\0' : w.text));
   const made = madeBranch(sub, words);
-  const plain = words.filter((t, k) => !t.startsWith('-') && !(sub === 'worktree' && VALUED.worktree.test(words[k - 1] ?? '')));
+  const plain = words.filter((t, k) => (t === '-' || !t.startsWith('-')) && !(sub === 'worktree' && VALUED.worktree.test(words[k - 1] ?? '')));
   const detached = words.some((t) => /^(--detach|-[fq]*d[fq]*)$/.test(t));
   if (sub === 'worktree') {
     if (plain[0] !== 'add' || !plain[1]) return;
     const to = resolve(dir, plain[1]);
     notes.from.push({ to, src: dir });
-    notes.on.push({ dir: to, name: made?.name ?? (detached ? 'HEAD' : (plain[2] ?? basename(to))), made: true });
-  } else if (made) notes.on.push({ dir, name: made.name, made: true });
-  else if (detached) notes.on.push({ dir, name: 'HEAD', made: true });
-  else if (plain.length === 1 && !words.slice(0, -1).includes('--')) notes.on.push({ dir, name: plain[0], made: false });
+    notes.on.push({ dir: to, name: made?.name ?? (detached ? 'HEAD' : (plain[2] ?? basename(to))) });
+    return;
+  }
+  let name = made?.name ?? (detached ? 'HEAD' : undefined);
+  if (!name && plain.length === 1 && !words.slice(0, -1).includes('--')) {
+    if (/^(-|@\{-1\})$/.test(plain[0])) {
+      // Back to the branch before this one: the call's own switches first, then what git remembers.
+      const was = switches(dir, notes);
+      name = (was.length > 1 ? was.at(-2) : was.length ? currentBranch(dir) : git(dir, 'rev-parse', '--abbrev-ref', '@{-1}')?.out.trim()) || 'HEAD';
+    } else if (plain[0] !== 'HEAD' && git(dir, 'rev-parse', '--verify', '--quiet', `${plain[0]}^{commit}`)?.status === 0) name = plain[0]; // else a file, or no switch
+  }
+  if (name) notes.on.push({ dir, top: topOf(dir), name });
 }
 
-/** Notes a link to a worktree, or a copy of one (its .git file still names the shared repo), that an `ln` or `cp` makes. */
+/** Notes a link to a worktree, or a copy of one (its .git file still names the shared repo), that an `ln` or `cp` makes, until an `rm` takes it or its .git away. */
 export function noteLink(name: string, args: Word[], path: (w: Word) => string | undefined, notes: RepoNotes): void {
   // A throw here (ENOTDIR: a file has no `.git` in it) would let the whole call through.
   const look = (p: string) => {
@@ -643,6 +664,10 @@ export function noteLink(name: string, args: Word[], path: (w: Word) => string |
     }
   };
   const paths = args.filter((w) => !w.text.startsWith('-')).map(path);
+  if (name === 'rm') {
+    notes.from = notes.from.filter((l) => !paths.some((p) => p === l.to || p === join(l.to, '.git')));
+    return;
+  }
   const to = paths.pop();
   if (!to) return;
   for (const src of paths) {

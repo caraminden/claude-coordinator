@@ -6,7 +6,9 @@ import { Auth } from '../src/auth.ts';
 import { ARMED_NOTE, type Armed } from '../src/armed-handoff.ts';
 import { keptCards } from '../src/card-wait.ts';
 import { armedKey } from '../src/db-keys.ts';
+import { CODEX_MODELS } from '../src/codex.ts';
 import { buildOwnerKey, Store } from '../src/db.ts';
+import { slimEvent } from '../src/stream-events.ts';
 import { queueKey } from '../src/minion-queue.ts';
 import { PrsInFlight } from '../src/release-prs.ts';
 import { shipPrepKey, type ShipPrep } from '../src/waits-on.ts';
@@ -481,6 +483,12 @@ test('a card the review gate has no say on still goes up unreviewed (#3139)', as
   store.updateTicket(owner.id, { build: 8 });
   store.setSetting(buildOwnerKey(built, 8), owner.id);
   assert.match(String((await owner.post(null)).data.error), /no reviewer has read this change/, "the build's own Ship It card ships to main, so it is checked");
+
+  const codex = await minion({ reviewed: false });
+  store.addEvent(codex.id, 'claude', slimEvent({ type: 'system', subtype: 'init', session_id: 's', model: CODEX_MODELS[0][0], cwd: '/w', tools: [] })!);
+  store.addEvent(codex.id, 'claude', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_codex', name: 'Bash', input: { command: 'citadel-codex-review < b.md' } }] } });
+  store.addEvent(codex.id, 'claude', { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_codex', content: 'x', is_error: true }] } });
+  await posts(codex, 'a Codex turn whose review failed, which asks a person with this card');
 
   const off = (await srv.call('/api/projects', { name: 'Off unread' })).data.id;
   store.setProjectSettings(off, { skills_off: 'self-review' } as never);

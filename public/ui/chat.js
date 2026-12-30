@@ -569,7 +569,12 @@ export function mountChat(el, opts = {}) {
     pressed = false;
     personUntil = performance.now() + PERSON_MS; // a fling keeps going after the finger lifts
   };
-  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(stick) : null;
+  const onSize = () => {
+    // Everything fits now, which fires no scroll event from the top: that is the end. (0 high: a hidden page.)
+    if (el.clientHeight && el.scrollHeight <= el.clientHeight) followEnd();
+    stick();
+  };
+  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(onSize) : null;
   /** @param {MouseEvent} e */
   const onClick = (e) => {
     const target = /** @type {Element} */ (e.target);

@@ -25,7 +25,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
   window.box = mount('draft:1');
   window.words = (n) => Array.from({ length: n }, (_, i) => 'Line ' + i + ' of some words that go on for a while so they wrap.').join('\\n\\n');
   window.turn = (ask, text) => ({ ask, events: [{ type: 'text', data: { delta: text } }, { type: 'end', data: {} }] });
-  window.settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20))));
+  window.settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
   window.ready = true;
 </script>`;
 
@@ -49,13 +49,18 @@ async function open(width = 1000): Promise<Page> {
   return page;
 }
 const resize = (page: Page, width: number, height: number) => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-async function click(page: Page, selector: string, times = 1) {
+/** A click; `twice` is a double click, its second press once `twice` holds in the page (the button changed under it). */
+async function click(page: Page, selector: string, twice?: string) {
   const at = await page.centre(selector);
-  for (let clickCount = 1; clickCount <= times; clickCount++) {
+  const press = async (clickCount: number) => {
     for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, button: 'left', clickCount, ...at });
-    await page.eval('new Promise((r) => setTimeout(r, 80))');
-  }
+  };
+  await press(1);
+  if (!twice) return;
+  await waitFor(page, 'the button to change', twice);
+  await press(2);
 }
+const reads = (label: string) => `box.sendButton.textContent === '${label}' && !box.sendButton.disabled`;
 async function reload(page: Page) {
   await page.eval('window.ready = false');
   await page.send('Page.reload');
@@ -99,17 +104,16 @@ test('a failed send in a chat no longer open keeps its words for when it opens a
 test('a double click on Send sends, and does not stop the turn it started', { skip }, async () => {
   const page = await open();
   await page.eval(`answer = () => (box.busy(true), Promise.resolve()); box.value = 'go'`);
-  await click(page, '.cui-composer-send', 2);
+  await click(page, '.cui-composer-send', reads('Stop'));
   assert.deepEqual(await page.eval('[sent, stops]'), [['go'], 0]);
-  await page.eval('new Promise((r) => setTimeout(r, 700))');
   await click(page, '.cui-composer-send');
   assert.equal(await page.eval('stops'), 1, 'a click of its own still stops it');
 });
 
 test('a double click on Stop stops, and does not send the half-typed words', { skip }, async () => {
   const page = await open();
-  await page.eval(`onStop = () => setTimeout(() => box.busy(false), 20); box.busy(true); box.value = 'half typed'`);
-  await click(page, '.cui-composer-send', 2);
+  await page.eval(`onStop = () => box.busy(false); box.busy(true); box.value = 'half typed'`);
+  await click(page, '.cui-composer-send', reads('Send'));
   assert.deepEqual(await page.eval('[sent, stops, box.value]'), [[], 1, 'half typed']);
 });
 
@@ -118,10 +122,11 @@ test('the caret is in the box after a click on Send or Stop', { skip }, async ()
   const caret = `settle().then(() => document.activeElement === box.textarea)`;
   await click(page, '#chat'); // the window has focus from here, so its own focus event can't move the caret
   await click(page, '.cui-composer-input');
-  await page.eval(`answer = () => new Promise((r) => setTimeout(r, 100)); box.value = 'go'`);
+  await page.eval(`answer = () => new Promise((r) => (window.accept = r)); box.value = 'go'`);
   await click(page, '.cui-composer-send');
+  assert.equal(await page.eval(caret), true, 'while it is on its way');
+  await page.eval(`accept(); onStop = () => box.busy(false); box.busy(true); settle()`);
   assert.equal(await page.eval(caret), true, 'after Send');
-  await page.eval(`new Promise((r) => setTimeout(r, 700)).then(() => (onStop = () => box.busy(false), box.busy(true)))`);
   await click(page, '.cui-composer-send');
   assert.deepEqual(await page.eval(`[stops, sent.length]`), [1, 1]);
   assert.equal(await page.eval(caret), true, 'after Stop');

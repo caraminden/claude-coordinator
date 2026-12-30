@@ -28,7 +28,7 @@ const CSS = `
   background: var(--citadel-surface); border: 1px solid var(--citadel-control-border); border-radius: var(--citadel-radius-lg);
 }
 :where(.cui-composer:has(.cui-composer-input:focus-visible)) { outline: 2px solid var(--citadel-focus); outline-offset: 2px; }
-:where(.cui-composer-error) { flex-basis: 100%; }
+:where(.cui-composer-error) { flex-basis: 100%; min-width: 0; }
 /* No border of its own, so one line is control-h tall, level with Send. */
 :where(.cui-composer-input) {
   flex: 1; min-width: 0; box-sizing: border-box; border: 0; background: transparent; outline: none;
@@ -222,8 +222,9 @@ function focusOnceShown(textarea, frames = 60) {
 /** A send that hasn't settled by now is taken as stuck: it stops holding the reload. Long enough for a video to upload. */
 const SEND_HOLD_MS = 10 * 60_000;
 /** @typedef {{ form: HTMLFormElement, canSend: (text: string) => boolean, shown: boolean }} SendingBox */
-/** @type {Set<{ at: number }>} */
-const inFlight = new Set(); // one { at } per send not settled yet
+/** @typedef {{ at: number, key: string | undefined, text: string, back: (text: string) => void }} Flight `back` puts the words in the box again */
+/** @type {Set<Flight>} */
+const inFlight = new Set(); // one per send not settled yet
 /** @type {Set<SendingBox>} */
 const boxes = new Set(); // every box that can send without words; one off the page stays while it has something to
 let asked = false;
@@ -261,6 +262,32 @@ const make = (tag, props, ...children) => {
   return el;
 };
 
+// A message still on its way is in no box, so a reload would lose its words (#3160). They wait in sessionStorage, so
+// this tab alone gives them back: to another tab they may be seconds from sent.
+/** @param {string} key */
+const sendingKey = (key) => `${key}:sending`;
+/** @param {string | undefined} key */
+const keepSending = (key) => {
+  if (!key) return;
+  const texts = [...inFlight].filter((f) => f.key === key).map((f) => f.text);
+  try {
+    if (texts.length) sessionStorage.setItem(sendingKey(key), JSON.stringify(texts));
+    else sessionStorage.removeItem(sendingKey(key));
+  } catch {}
+};
+/**
+ * The words a reload cut off mid-send, oldest first.
+ * @param {string} key
+ * @returns {string[]}
+ */
+const cutOff = (key) => {
+  try {
+    return JSON.parse(sessionStorage.getItem(sendingKey(key)) ?? '[]');
+  } catch {
+    return [];
+  }
+};
+
 /**
  * A message box appended to `el`: a form.cui-composer holding a one-line textarea and, beside it, a row
  * with Send. Returns
@@ -280,7 +307,10 @@ export function mountComposer(el, opts) {
   // whileBusy 'send': Stop is its own button, shown beside Send while busy, and Send keeps sending.
   const stopBeside = !!opts.stop && opts.whileBusy === 'send';
   const stopButton = stopBeside ? make('button', { type: 'button', className: 'cui-btn cui-danger cui-composer-stop', hidden: true }, 'Stop') : null;
-  stopButton?.addEventListener('click', () => opts.stop?.()); // there only with a stop()
+  stopButton?.addEventListener('click', () => {
+    opts.stop?.(); // there only with a stop()
+    caretBack();
+  });
   const row = make('div', { className: 'cui-composer-row' }, ...(stopButton ? [stopButton] : []), sendButton);
   const form = make('form', { className: 'cui-composer' }, error, textarea, row);
   el.append(form);
@@ -298,17 +328,49 @@ export function mountComposer(el, opts) {
     form.toggleAttribute('data-busy', busy);
     if (stopButton) stopButton.hidden = !busy;
   };
+  // A mouse on Send or Stop leaves the caret on the button, or nowhere once that is disabled: back in the box with it.
+  const caretBack = () => {
+    const at = document.activeElement;
+    if (opts.autofocus !== false && caretIsFree(at === sendButton || at === stopButton)) textarea.focus({ preventScroll: true });
+  };
+  let wasStop = false; // what the button was at a double click's first click: the second is never for what it became
   sendButton.addEventListener('click', (e) => {
-    if (!stopping()) return;
+    if (e.detail > 1 && stopping() !== wasStop) return e.preventDefault();
+    wasStop = stopping();
+    if (!wasStop) return;
     // Cancelled first: stop() may end busy at once, and this click would then submit as Send.
     e.preventDefault();
     opts.stop?.(); // stopping() says there is one
+    caretBack();
   });
 
   const fit = () => fitHeight(textarea);
   const save = () => draftKey && saveDraft(draftKey, textarea.value);
-  if (draftKey) textarea.value = loadDraft(draftKey) ?? '';
+  /** @param {string} text */
+  const putBack = (text) => {
+    textarea.value = textarea.value.trim() ? `${text}\n${textarea.value}` : text;
+    fit();
+    save();
+  };
+  if (draftKey) {
+    textarea.value = loadDraft(draftKey) ?? '';
+    const going = [...inFlight].filter((f) => f.key === draftKey);
+    // This chat left and opened again mid-send: a failure's words belong in the box people see now.
+    for (const f of going) f.back = putBack;
+    const lost = going.length ? [] : cutOff(draftKey);
+    if (lost.length) putBack(lost.join('\n'));
+    keepSending(draftKey);
+  }
   requestAnimationFrame(fit);
+  // Its width decides how many lines the text takes: a window resized, a phone turned, a hidden page shown.
+  let width = 0;
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      if (textarea.offsetWidth === width) return;
+      width = textarea.offsetWidth;
+      if (width) fit();
+    }).observe(textarea);
+  }
   textarea.addEventListener('input', () => {
     fit();
     save();
@@ -336,22 +398,24 @@ export function mountComposer(el, opts) {
     fit();
     save();
     sending++;
-    const flight = { at: Date.now() };
+    /** @type {Flight} */
+    const flight = { at: Date.now(), key: draftKey, text, back: putBack };
     inFlight.add(flight);
+    caretBack(); // before Send is disabled, which drops it
     render();
     // Called straight away, inside the submit, so a caller can read state it set just before requestSubmit().
     let sent;
     try {
-      sent = Promise.resolve(opts.send(text));
+      const answer = opts.send(text);
+      if (answer instanceof Promise) keepSending(draftKey); // else it went at once
+      sent = Promise.resolve(answer);
     } catch (err) {
       sent = Promise.reject(err);
     }
     sent
       .catch((err) => {
         // Not sent: put it back, ahead of anything typed since.
-        textarea.value = textarea.value.trim() ? `${text}\n${textarea.value}` : text;
-        fit();
-        save();
+        flight.back(text);
         if (opts.onError) opts.onError(err);
         else {
           error.textContent = `Not sent: ${err?.message || err}. Your message is back in the box.`;
@@ -361,6 +425,7 @@ export function mountComposer(el, opts) {
       .finally(() => {
         sending--;
         inFlight.delete(flight); // after a failure's words are back, so one or the other always holds
+        keepSending(draftKey);
         render();
       });
   });

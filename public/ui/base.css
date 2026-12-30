@@ -106,7 +106,7 @@
 :where(.cui-choice) {
   display: inline-flex; align-items: center; gap: var(--citadel-space-1); max-width: 100%;
   box-sizing: border-box; min-height: var(--citadel-control-h); margin: 0; padding: var(--citadel-space-1) var(--citadel-space-3);
-  border-radius: var(--citadel-radius-pill); font: 600 var(--citadel-size-small)/1.25 var(--citadel-font); cursor: pointer;
+  border-radius: var(--citadel-radius-pill); font: 600 var(--citadel-size-small)/1.25 var(--citadel-font); overflow-wrap: anywhere; cursor: pointer;
   background: color-mix(in srgb, var(--citadel-accent) 8%, var(--citadel-surface));
   border: 1px solid color-mix(in srgb, var(--citadel-accent) 55%, var(--citadel-control-border));
   color: color-mix(in srgb, var(--citadel-accent) 82%, var(--citadel-text));
@@ -123,7 +123,7 @@
   --cui-tint: var(--citadel-warn-tint); --cui-tone: var(--citadel-warn);
   padding: var(--citadel-space-2) var(--citadel-space-3); border-radius: var(--citadel-radius-sm);
   background: color-mix(in srgb, var(--cui-tint) 16%, var(--citadel-surface)); color: var(--citadel-text);
-  border-left: 3px solid var(--cui-tone); font: var(--citadel-size-body)/1.45 var(--citadel-font);
+  border-left: 3px solid var(--cui-tone); font: var(--citadel-size-body)/1.45 var(--citadel-font); overflow-wrap: break-word;
 }
 /* The tones, after the notice's warn default so they win at the same (zero) specificity. */
 :where(.cui-chip, .cui-notice, .cui-status, .cui-status-text, .cui-toast):where([data-tone="ok"]) { --cui-tone: var(--citadel-ok); }

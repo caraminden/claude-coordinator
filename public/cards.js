@@ -22,6 +22,7 @@ import { approvalCall, approvalWhy } from './approval-body.js';
 import { approvalSays } from './approval-words.js';
 import { asSpeaker } from './avatars.js';
 import { account, ago, api, fileHref, fileKind, fileUrl, h, noAutofill, isCoordinator, me, openView, taskmasterLabel, taskmasterName, view } from './base.js';
+import { bringInSight, holdAtEnd } from './chat-place.js';
 import { catchUpEvents, chatScroller, followChat, markdown, scrollToBottom, threadRefs } from './core.js';
 import { heldToast, holdNote, holdOf } from './card-hold.js';
 import { optimistic } from './ui/optimistic.js';
@@ -244,7 +245,9 @@ function mergeHead(m, desc, call) {
  */
 function toLatestAfter(card) {
   requestAnimationFrame(() => {
-    if (!followChat && card.closest('#log')) scrollToBottom();
+    if (followChat || !card.closest('#log')) return;
+    scrollToBottom();
+    holdAtEnd();
   });
 }
 
@@ -749,7 +752,7 @@ function answerRefButton(cardEl, text) {
       {
         type: 'button',
         title: 'Show the card',
-        onclick: () => cardEl.scrollIntoView({ block: 'center', behavior: 'smooth' }),
+        onclick: () => bringInSight(/** @type {HTMLElement} */ (cardEl), 'smooth'),
       },
       `${text} ↑`,
     ),
@@ -1136,6 +1139,7 @@ export function questionCard(ticketId, card, opts = {}) {
     drawHold,
     // The minion took a typed reply as the answer (settle_question).
     markSettled(/** @type {Settled | null | undefined} */ settled) {
+      if (!confirmed) for (const p of picks) p.selected.clear(); // never sent, so not the answer (#3142)
       answered = confirmed = true;
       cardPicks.delete(card.id);
       cardPictures.delete(card.id);
@@ -1149,7 +1153,7 @@ export function questionCard(ticketId, card, opts = {}) {
       holdEl.replaceWith((holdEl = settled?.withdrawn ? holdNote(ticketId, shipName, { why: settled.why ?? '', href: settled.href, withdrawn: true }, drawHold) : h('div', { hidden: true })));
       status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.withdrawn ? '' : settled?.dismissed ? `Dismissed by ${settled.by}` : 'Answered in the chat']));
       head.done(settled?.into ? `replaced by #${settled.into}` : settled?.withdrawn ? 'withdrawn' : settled?.dismissed ? `dismissed by ${settled.by}` : 'settled in the chat');
-      if (pictures) refreshViewerBar();
+      refresh();
     },
   };
   openView().cards.set(card.id, handle);

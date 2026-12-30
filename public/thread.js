@@ -5,12 +5,13 @@
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
 import { needsLine } from './inbox.js';
 import { account, api, baseName, fileHref, sharedHref, noAutofill, clearHighlights, h, highlight, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
+import { bringInSight, holdInPlace, restoreScroll } from './chat-place.js';
 import { hitOnTheWay, inLine, leftOut, withNewer } from './history-gap.js';
 import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { drawLive, liveSlot } from './live-card.js';
 import { toast } from './ui/status.js';
-import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
+import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, keptOpen, loadEarlier, markdown, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
 import { TRACKING } from './heldmsg.js';
@@ -190,11 +191,15 @@ export async function mountChat(chatId, ticket, page, fromCache) {
   const jump = takeJump();
   // Open at the first thing you haven't seen, marked New; a minion you've never opened, at the top of
   // what's loaded. Unread from before the loaded page also opens there, under "Load earlier".
+  history.scrollRestoration = 'manual'; // a reload's old pixels would pull you off the place found here (#3142)
   const place = async () => {
     const jumped = jump && (await jumpToEvent(jump));
     if (view?.id !== chatId || jumped) return;
     const divider = document.querySelector('#log > .unread-divider');
-    if (!divider) restoreScroll(chatId);
+    if (!divider) {
+      const older = restoreScroll(chatId);
+      if (older) backToOlder(chatId, older);
+    }
     // A Taskmaster's history runs long; past that much unread, its newest matters more than where you left off.
     else if (isCoordinator(ticket) && /** @type {HTMLElement} */ (divider.parentElement).querySelectorAll(':scope > .unread-divider ~ [data-at]').length > TASKMASTER_UNREAD_LIMIT) scrollToBottom();
     else scrollToUnread(divider);
@@ -221,6 +226,14 @@ export async function mountChat(chatId, ticket, page, fromCache) {
     })
     .then(() => void (isCoordinator(ticket) && view?.id === chatId && showRecap()))
     .catch(() => {}); // a missed catch-up is made good by the stream's next resync
+}
+
+/** Back to a place in a part that isn't loaded: load it, once the server can answer, unless you've scrolled meanwhile. @param {number} chatId @param {number} eid */
+async function backToOlder(chatId, eid) {
+  if (keptOpen) await new Promise((r) => addEventListener('cc-live', r, { once: true }));
+  if (view?.id !== chatId || openView().scrolledByYou || !leftOut(openView().page, eid)) return;
+  await showEarlier(null, eid);
+  if (view?.id === chatId && !openView().scrolledByYou) restoreScroll(chatId);
 }
 
 /** Mark the first item you haven't seen New, unless one is marked already. */
@@ -285,24 +298,6 @@ function drawGap(gap) {
   /** @type {HTMLElement} */ (document.getElementById('log')).append(h('div', { class: 'chat-gap' }, h('span', {}, 'Some messages aren’t loaded here'), newer));
 }
 
-/** Keep `el` at `top` px down the screen as what's above it lays out, until you scroll yourself. */
-/** @param {HTMLElement} el @param {number} top */
-function holdInPlace(el, top) {
-  const scroller = /** @type {Element} */ (chatScroller() ?? document.scrollingElement);
-  const align = () => {
-    scroller.scrollTop += el.getBoundingClientRect().top - top;
-  };
-  align();
-  const settle = new ResizeObserver(align);
-  const stop = () => {
-    settle.disconnect();
-    for (const type of USER_SCROLL) removeEventListener(type, stop, true);
-  };
-  for (const type of USER_SCROLL) addEventListener(type, stop, { capture: true, passive: true });
-  settle.observe(/** @type {HTMLElement} */ (document.getElementById('log')));
-  setTimeout(stop, 3000);
-}
-
 /**
  * Scroll the open chat to event `target` (an id, or 'latest' for the minion's latest reply) and flash it,
  * loading the part around it if it's older than the loaded page (#236, #3108). False when it isn't there: gone, or
@@ -323,7 +318,7 @@ export async function jumpToEvent(target) {
   // A line collapsed into the turn's updates opens its row (#578); a collapsed Taskmaster message shows as its row.
   for (let d = /** @type {HTMLElement} */ (found.parentElement).closest('#log details'); d; d = /** @type {HTMLElement} */ (d.parentElement).closest('#log details')) /** @type {HTMLDetailsElement} */ (d).open = true;
   const el = found;
-  el.scrollIntoView({ block: 'center' });
+  bringInSight(el);
   holdInPlace(el, el.getBoundingClientRect().top);
   el.classList.remove('jumped');
   void el.offsetWidth; // restart the flash on a second jump to the same thing
@@ -1074,6 +1069,8 @@ function drawEvent(event, scroll, followed = false) {
     releaseReply(); // only your own message ends the hold (T9)
   }
   if (scroll && spoke && (followChat || followOn || replyHold)) holdReply(spoke);
+  // A card with no words before it lands as a reply does: one taller than the chat shows its first question (#3142).
+  else if (scroll && nodes[0] && !replyHold && (followChat || followOn) && (event.kind === 'question' || event.kind === 'plan')) holdReply(nodes[0]);
   if (scroll) afterLiveDraw();
 }
 

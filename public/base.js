@@ -302,13 +302,14 @@ const KEPT_EVENTS = 80;
  * the task list brought up to where they start, as a page from the server carries it (src/history.ts planBefore).
  * One too big to keep with its card isn't kept (keepChat): a slower open shows the card, a shorter copy wouldn't.
  * shortcut: a TaskCreate whose result falls on the other side of the cut is lost until the chat is next loaded; cut at a turn's start if that bites.
- * @param {EventsPage} page @param {Pick<View, 'id' | 'merged' | 'coordinator' | 'tickets' | 'taskmasters'>} v the open chat; a merged one's cards are those of every session whose row this page has, its task list its own @returns {EventsPage}
+ * @param {EventsPage} page @param {Pick<View, 'id' | 'merged' | 'coordinator' | 'tickets' | 'taskmasters'>} v the open chat; a merged one's cards are those of every session whose row this page has, its task list its own
+ * @param {number} [place] the event you were reading, kept too: a reload comes back to it (#3142) @returns {EventsPage}
  */
-export function cutToKeep(page, v) {
+export function cutToKeep(page, v, place) {
   page = newestPart(page); // a part far back that a link loaded isn't kept
   const cards = (v.merged?.parts ?? [{ id: v.id }]).flatMap((p) => itemTicket(v, /** @type {number} */ (p.id))?.open_cards ?? []);
   const waiting = new Set(cards.map((c) => Number(c.href?.match(/[?&]e=(\d+)/)?.[1])));
-  const card = page.events.findIndex((e) => waiting.has(e.id));
+  const card = page.events.findIndex((e) => waiting.has(e.id) || e.id === place);
   const newest = Math.max(0, page.events.length - KEPT_EVENTS);
   const from = card < 0 ? newest : Math.min(card, newest);
   if (!from) return page;
@@ -339,10 +340,14 @@ export function keptAnswers(projectId, ticketId) {
   return out;
 }
 
-/** Keep the chat at `hash` with its history (`history`: { path: text }); one too big to keep forgets the last instead. @param {string} hash @param {number} projectId @param {number} ticketId @param {Record<string, string>} history */
-export function keepChat(hash, projectId, ticketId, history) {
+/**
+ * Keep the chat at `hash` with its history (`history`: { path: text }); one too big to keep forgets the last instead. `seenAt`: when you
+ * last saw it, as the scheme's own kept answer is from before you read what came since, and would mark that New again (#3142).
+ * @param {string} hash @param {number} projectId @param {number} ticketId @param {Record<string, string>} history @param {number} [seenAt]
+ */
+export function keepChat(hash, projectId, ticketId, history, seenAt) {
   if (!account) return;
-  const kept = JSON.stringify({ login: account.login, hash, at: Date.now(), me: account, answers: { ...keptAnswers(projectId, ticketId), ...history } });
+  const kept = JSON.stringify({ login: account.login, hash, at: Date.now(), me: account, ticketId, seenAt, answers: { ...keptAnswers(projectId, ticketId), ...history } });
   try {
     if (kept.length > KEPT_CHARS) throw new Error('too big');
     localStorage.setItem(KEPT, kept);
@@ -395,9 +400,14 @@ export function forgetKept() {
   } catch {}
 }
 
-/** While on, GETs answer from the kept chat's answers only (null turns it off). @param {{ answers: Record<string, string> } | null} kept */
+/** While on, GETs answer from the kept chat's answers only (null turns it off). @param {{ answers: Record<string, string>, ticketId?: number, seenAt?: number } | null} kept */
 export function replayKept(kept) {
   replay = kept;
+  const scheme = kept?.seenAt && Object.keys(kept.answers).find((path) => /^api\/projects\/\d+\?tickets=open$/.test(path));
+  if (!kept || !scheme) return;
+  const answer = JSON.parse(kept.answers[scheme]);
+  answer.seen = { ...answer.seen, [Number(kept.ticketId)]: kept.seenAt };
+  kept.answers[scheme] = JSON.stringify(answer);
 }
 
 /** A child h() appends: an element or text, nested lists of them, and null, undefined or false for none. @typedef {Node | string | number | boolean | null | undefined | readonly Child[]} Child */

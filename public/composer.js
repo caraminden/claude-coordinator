@@ -21,6 +21,7 @@ import { looksSecret } from './secret-check.js';
 import { noteChip, savedNote } from './last-minute-note.js';
 import { startPick } from './pick.js';
 /** @import { SlashCommand } from './slash-commands.js' */
+import { noteHeld } from './unsent-words.js';
 import { chatCommandList, matchCommands, mentionQuery, menuQuery, parseCommand } from './slash-commands.js';
 import { CLAUDE_MODELS, EFFORT_LEVELS } from './model-table.js';
 
@@ -92,7 +93,7 @@ export function composerPlaceholder(ticket) {
 // Each chat's messages on their way or not sent, oldest first, as { el, text, sendId, saved, state, retry }.
 // The chat shows them below its history (thread.js chatView), so they outlive redraws and switching chats.
 /** @type {Map<number, PendingMessage[]>} */
-const outboxes = new Map();
+export const outboxes = new Map();
 /** @param {number} chatId */
 export function outbox(chatId) {
   let box = outboxes.get(chatId);
@@ -373,6 +374,7 @@ export function composer(chatId, ticket) {
     }
     const failedAtStart = attachments.failures;
     holds.push({ el, text, queue, unpark, failedAtStart });
+    noteHeld(chatId, holds);
     if (holds.length > 1) return;
     attachments.whenIdle(function release() {
       const batch = holds.splice(0);
@@ -557,9 +559,8 @@ export function composer(chatId, ticket) {
       uploads.map((u) => ({ ...u, href: uploadUrl(chatId, u.name) })),
     );
     /** @type {PendingMessage} */
-    const entry = { el, urls, text, sendId: crypto.randomUUID(), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new' };
+    const entry = { el, urls, text, sendId: crypto.randomUUID(), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new', tries: 0 };
     const body = { text, images, ...(files.length ? { files } : {}), ...(queue ? { after: true } : {}), ...(unpark ? { unpark: true } : {}), ...(tap ? { tap: true } : {}), sendId: entry.sendId };
-    let tries = 0;
     const went = () => void ((entry.state = 'sent'), setSending(sending - 1));
     setSending(sending + 1); // until it's in or taken back: a reload now would lose it
     entry.retry = () =>
@@ -590,7 +591,7 @@ export function composer(chatId, ticket) {
             // With no connection it waits, in its place in the chat's queue, and tries again with the same sendId.
             for (let wait = 2000; ; wait = Math.min(wait * 2, 15_000)) {
               try {
-                const ticket = await api(`api/tickets/${chatId}/messages`, { method: 'POST', body: tries++ ? { ...body, again: true } : body, ms: SEND_MS });
+                const ticket = await api(`api/tickets/${chatId}/messages`, { method: 'POST', body: entry.tries++ ? { ...body, again: true } : body, ms: SEND_MS });
                 if (entry.state === 'sending') {
                   went();
                 }
@@ -869,7 +870,7 @@ const MAX_FILE_BYTES = 200 * 1024 * 1024; // the server's cap (src/uploads.ts)
 /** @type {Map<number, Attachments>} */
 const attachmentsByChat = new Map();
 /** @param {number} chatId */
-function chatAttachments(chatId) {
+export function chatAttachments(chatId) {
   // A strip left in a composer that's off the page would keep that whole page in memory (#1747).
   for (const a of attachmentsByChat.values()) if (!a.el.isConnected) a.el.remove();
   let attachments = attachmentsByChat.get(chatId);

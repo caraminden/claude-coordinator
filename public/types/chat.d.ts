@@ -67,6 +67,8 @@ export interface PendingMessage {
   sendId: string;
   saved: unknown[];
   state: string;
+  /** Times it was posted: 0 while it waits behind one that has not gone. */
+  tries: number;
   retry?: () => Promise<unknown>;
 }
 

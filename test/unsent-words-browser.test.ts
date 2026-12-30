@@ -1,0 +1,97 @@
+// What you typed isn't lost, or shown as the answer when it never went (#3142), in a real browser (headless Chromium,
+// test/browser.ts) against the real server.
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { agentToken, bootServer, ok, until, type Booted } from './helpers.ts';
+import { chromium, launch, skipMessage, waitFor, type Browser, type Page } from './browser.ts';
+
+const bin = chromium();
+const skip = !bin && skipMessage;
+const shots = process.env.SHOT_DIR; // a folder: before and after pictures for the PR
+
+let srv: Booted;
+let browser: Browser;
+let projectId = 0;
+before(async () => {
+  if (skip) return;
+  srv = await bootServer();
+  projectId = ok(await srv.call('/api/projects', { name: 'P' })).id;
+  browser = await launch(bin!);
+});
+after(async () => {
+  await browser?.close();
+  await srv?.stop();
+});
+
+async function chat(title: string, width = 1440) {
+  const t = ok(await srv.call(`/api/projects/${projectId}/tickets`, { title, message: 'hi' }));
+  await until('the first turn to end', async () => (await srv.call(`/api/tickets/${t.id}`)).data.ticket.status !== 'running');
+  const page = await browser.page('data:text/html,<script>window.ready=true</script>', { width, height: 800 });
+  const [name, value] = srv.cookie.split('=');
+  await page.send('Network.enable');
+  await page.send('Network.setCookie', { name, value, url: srv.base });
+  await page.send('Page.navigate', { url: `${srv.base}/#/p/${projectId}/t/${t.number}` });
+  await drawn(page);
+  return { page, id: t.id as number };
+}
+const drawn = (page: Page) => waitFor(page, 'the chat', `!window.old && !!document.querySelector('.composer textarea') && !document.body.classList.contains('navigating') && !document.querySelector('.reconnecting')`);
+async function reload(page: Page) {
+  await page.eval('window.old = true');
+  await page.send('Page.reload');
+  await drawn(page);
+}
+const box = `document.querySelector('.composer textarea')`;
+const send = (page: Page, text: string) => page.eval(`(() => { const b = ${box}; b.value = ${JSON.stringify(text)}; b.dispatchEvent(new Event('input', { bubbles: true })); b.form.requestSubmit(); })()`);
+async function shoot(page: Page, name: string) {
+  if (!shots) return;
+  const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(shots, `${name}.png`), Buffer.from(data, 'base64'));
+}
+const said = async (id: number) => ((await srv.call(`/api/tickets/${id}/events?after=0`)).data as { kind: string; data: string }[]).filter((e) => e.kind === 'user_message').map((e) => JSON.parse(e.data).text);
+
+test('messages still waiting to send are back in the box after a reload, before what was typed since', { skip }, async () => {
+  const { page, id } = await chat('Waiting');
+  await page.send('Network.setBlockedURLs', { urls: ['*/messages*'] });
+  await send(page, 'first, stuck');
+  await waitFor(page, 'the waiting mark', `!!document.querySelector('.unsent-tag')`);
+  await send(page, 'second, behind it');
+  await page.eval(`(() => { const b = ${box}; b.value = 'half typed'; b.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await page.send('Network.setBlockedURLs', { urls: [] });
+  await reload(page);
+  await shoot(page, 'unsent-after-reload');
+  assert.equal(await page.eval(`${box}.value`), 'first, stuck\nsecond, behind it\nhalf typed');
+  assert.deepEqual(await said(id), ['hi'], 'nothing went by itself');
+});
+
+test('a message the server refused is back in the box after a reload; one that went is not', { skip }, async () => {
+  const { page, id } = await chat('Refused');
+  await send(page, 'this one goes');
+  await until('it went', async () => (await said(id)).includes('this one goes'));
+  const long = 'x'.repeat(300_000); // over the server's limit
+  await send(page, long);
+  await waitFor(page, 'the refusal', `!!document.querySelector('.unsent-tag')`);
+  await reload(page);
+  assert.equal(await page.eval(`${box}.value.length`), long.length);
+});
+
+for (const [label, width] of [
+  ['desktop', 1440],
+  ['phone', 390],
+] as const) {
+  test(`${label}: a card dismissed by someone else doesn't show your unsent pick as the answer`, { skip }, async () => {
+    const { page, id } = await chat(`Dismissed ${label}`, width);
+    const option = (l: string, i: number) => ({ label: l, description: `about ${l}`, ...(i ? { why_not: 'It hides what people check' } : { recommended: true }) });
+    const asked = await srv.as({ token: agentToken(srv.data, id) })(`/api/tickets/${id}/questions`, { questions: [{ question: `Which one, ${label}?`, options: ['Alpha', 'Beta'].map(option) }], not_duplicate: true });
+    const card = ok(asked);
+    await waitFor(page, 'the card', `!!document.querySelector('#log .qcard')`);
+    await page.eval(`[...document.querySelectorAll('#log .qcard .opt')][1].click()`);
+    const picked = `document.querySelectorAll('#log .qcard .opt.picked').length`;
+    await waitFor(page, 'the pick', `${picked} > 0`);
+    ok(await srv.call(`/api/tickets/${id}/dismiss`, { cardId: card.id }));
+    await waitFor(page, 'the card settled', `document.querySelector('#log .qcard').classList.contains('answered')`);
+    await shoot(page, `dismissed-${label}`);
+    assert.equal(await page.eval(picked), 0);
+  });
+}

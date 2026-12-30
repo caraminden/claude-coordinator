@@ -4,6 +4,7 @@ import { accountLine, combineWindows } from './claudeusage.js';
 import { markCeiling } from './ai-use.js';
 import { reloadMoment, shouldReload } from './update-when.js';
 import { endSlowOpen, quietFor, reconnecting, slowOpen } from './connection.js';
+import { placeNow, saveScroll } from './chat-place.js';
 import { inMerged } from './mine.js';
 import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
 import { noteTicketChange } from './closedlist.js';
@@ -236,6 +237,11 @@ const atBottom = () => {
   return el ? el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - BOTTOM_SLACK;
 };
 export let followChat = true;
+/** Stop following the chat's end, now rather than on the scroll event, so what is caught up right after doesn't pull you down. */
+export function letGo() {
+  pinnedAt = Infinity;
+  followChat = false;
+}
 let pinnedAt = Infinity; // where the last scrollToBottom left the chat: one that grew since still follows, till you move from it (#3108)
 // Captured, so the viewer's chat column (whose scroll events don't bubble) counts too.
 document.addEventListener(
@@ -276,25 +282,6 @@ document.addEventListener(
   img.style.setProperty('--pic-w', `${size[0]}px`);
   img.style.setProperty('--pic-r', `${size[0] / size[1]}`);
   img.classList.add('pic-held');
-}
-
-/** Where each thread was scrolled to, so coming back lands in the same place. */
-function saveScroll() {
-  if (view?.kind !== 'project' || !view.id) return;
-  if (followChat) forgetGrown(view);
-  try {
-    sessionStorage.setItem(`cc-scroll:${view.id}`, JSON.stringify(followChat ? 'bottom' : window.scrollY));
-  } catch {}
-}
-
-/** @param {number} ticketId */ export function restoreScroll(ticketId) {
-  /** @type {'bottom' | number} */ let saved = 'bottom';
-  try {
-    saved = JSON.parse(String(sessionStorage.getItem(`cc-scroll:${ticketId}`))) ?? 'bottom';
-  } catch {}
-  pinnedAt = Infinity;
-  if (saved === 'bottom') scrollToBottom();
-  else window.scrollTo(0, saved);
 }
 
 /**
@@ -376,6 +363,7 @@ export async function goLive(who) {
   // The stream first: resync holds what it sends until the catch-up has fetched what came before.
   connectStream();
   await resync(); // the chip goes once it has worked
+  dispatchEvent(new Event('cc-live'));
   keepOpenChat();
 }
 
@@ -401,8 +389,8 @@ function keepOpenChat() {
   const page = eventCache.get(src);
   if (!page || page.behind) return;
   // Cut as the page is (eventcut.js): live events join the page whole.
-  const kept = cutToKeep(page, v);
-  keepChat(location.hash, v.projectId, v.id, { [eventsUrl(src)]: JSON.stringify({ ...kept, events: kept.events.map(cutEvent) }) });
+  const kept = cutToKeep(page, v, followChat ? undefined : placeNow()?.eid);
+  keepChat(location.hash, v.projectId, v.id, { [eventsUrl(src)]: JSON.stringify({ ...kept, events: kept.events.map(cutEvent) }) }, v.seen?.[v.id]);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') keepOpenChat();
@@ -1103,6 +1091,7 @@ export async function route() {
       if (jump) jumpToEvent(jump);
       return;
     }
+    history.scrollRestoration = 'auto'; // a chat turns it off for its own address (thread.js mountChat)
     // Home (#1140): its overview, or a chat opened from its list with the list kept beside it.
     if (hash === '#/home' || hash === '#/home/broken') {
       if (hash === '#/home/broken') openBroken();

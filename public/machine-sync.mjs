@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, realpathSync } from 'node:fs';
-import { chmod, copyFile, cp, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, link, lstat, mkdir, mkdtemp, open, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
@@ -584,6 +584,13 @@ export async function beenOn(gitDir, ...now) {
 
 // ---- a repo's config ----
 
+/** Whether a program has a file open, of those this one can see: its own container's. @param {string} file */
+async function isOpen(file) {
+  const path = await realpath(file).catch(() => null);
+  for (const pid of (await readdir('/proc').catch(() => [])).filter((p) => /^\d+$/.test(p))) for (const fd of await readdir(`/proc/${pid}/fd`).catch(() => [])) if (path && (await readlink(`/proc/${pid}/fd/${fd}`).catch(() => null)) === path) return true;
+  return false;
+}
+
 /** The settings `git config --list -z` printed, but for those with no value. @param {string} out */
 export const configEntries = (out) =>
   out
@@ -1117,7 +1124,8 @@ export class Machine {
 
   /**
    * Put a new config in place whole, holding its lock the way git does. Git holds that lock only while it writes the file,
-   * so one that stays as it is for `lockMs` was left by a git that was killed, and is removed.
+   * so one that stays as it is for `lockMs` and that no program here has open was left by a git that was killed, and is
+   * removed.
    * @param {string} common @param {() => Promise<string>} text made once the lock is held
    */
   async replaceConfig(common, text) {
@@ -1132,9 +1140,11 @@ export class Machine {
       });
       if (file) {
         try {
-          await file.writeFile(await text()).finally(() => file.close());
+          await file.writeFile(await text());
+          await file.close();
           return await rename(lock, config);
         } catch (err) {
+          await file.close().catch(() => {});
           await rm(lock, { force: true });
           throw err;
         }
@@ -1145,7 +1155,10 @@ export class Machine {
       );
       // Not the clock: a laptop that slept meanwhile has not watched it.
       if (now !== was) [was, since] = [now, performance.now()];
-      else if (now && performance.now() - since > this.lockMs) await rm(lock, { force: true });
+      else if (now && performance.now() - since > this.lockMs) {
+        if (await isOpen(lock)) throw new Error(`a program still running here holds ${lock}`);
+        await rm(lock, { force: true });
+      }
       await sleep(100);
     }
   }
@@ -1161,10 +1174,12 @@ export class Machine {
       await git(['init', '-q', repo]);
     }
     const kept = ['--git-dir', common];
+    const others = await branchesElsewhere(common, gitDir);
+    for (const n of await readdir(join(common, 'worktrees')).catch(() => [])) if (n !== look.name) for (const b of await beenOn(join(common, 'worktrees', n))) others.add(`refs/heads/${b}`);
     await this.replaceConfig(common, async () => {
-      // What this turn needs, and the branch settings of the other turns here (their own `push -u` made some).
+      // What this turn needs, and the settings of the branches the other turns here are or have been on (their own
+      // `push -u` made some).
       const sent = new Set(look.config.map(([k]) => branchOf(k)));
-      const others = await branchesElsewhere(common, gitDir);
       const here = configEntries(await git(['config', '--file', join(common, 'config'), '--list', '-z'], { ok: [1, 128] }));
       const theirs = here.filter(([k]) => others.has(`refs/heads/${branchOf(k)}`) && !sent.has(branchOf(k)));
       return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n${configText([...look.config, ...theirs])}`;

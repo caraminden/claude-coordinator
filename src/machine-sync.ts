@@ -158,7 +158,7 @@ function rootsOf(d: StateDeps, s: TurnState, t: Ticket, p: Project): StateRoot[]
 
 /** Settings a minion's git needs there, and no more: a remote's address without its login, none of this machine's helpers, and of the branches' only those of `branches`. */
 async function gitConfig(common: string, branches: Set<string>): Promise<[string, string][]> {
-  const keep = /^(remote\.[^\n]+\.(url|fetch)|core\.(hookspath|commentchar)|user\.(name|email))$/i;
+  const keep = /^(remote\.[^\n]+\.(url|fetch)|core\.(hookspath|commentchar)|user\.(name|email)|branch\.[^.\n]+)$/i;
   return configEntries(await git(['--git-dir', common, 'config', '--local', '--list', '-z']))
     .filter(([k]) => keep.test(k) || branches.has(branchOf(k) ?? ''))
     .map(([k, v]) => [k, k.endsWith('.url') ? v.replace(/^(\w+:\/\/)[^/@]+@/, '$1') : v]);
@@ -197,7 +197,7 @@ async function lookGit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work
   return {
     ...base,
     // The branches its worktree is or has been on, and the main checkout's: a scheme's repo can hold thousands of others.
-    config: await gitConfig(w.common, await beenOn(w.gitDir, branch, ...(onBranch ? [onBranch] : []))),
+    config: await gitConfig(w.common, await beenOn(w.gitDir, branch, t.branch, ...(onBranch ? [onBranch] : []))),
     exclude: await readFile(join(w.common, 'info', 'exclude'), 'utf8').catch(() => ''),
     main: head ? { head, branch: onBranch } : null,
     refs: await refsOf(w.common, ['refs/heads', 'refs/remotes', 'refs/tags', `refs/citadel/kept/${t.id}`]),

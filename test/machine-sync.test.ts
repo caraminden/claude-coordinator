@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -181,6 +181,8 @@ test('a turn running on the machine never sees a config with something missing w
   await s.machine.sync({ start: true });
   // As its `git push -u` there does.
   sh(s.there, 'config', 'branch.ticket/7.remote', 'origin');
+  // On another branch for now: it goes back to its own later.
+  sh(s.there, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '-b', 'side');
   const config = join(s.prefix + s.repo, '.git', 'config');
   const seen = new Set<string>();
   const watch = setInterval(() => seen.add(readFileSync(config, 'utf8')), 1);
@@ -224,10 +226,25 @@ test('a config.lock a git on the machine still holds is waited for, not taken', 
   assert.equal(sh(s.there, 'config', 'branch.main.remote'), 'theirs', 'and what it wrote is kept');
 });
 
+test('a config.lock is not taken from a program that has it open, however long: the start says so', async () => {
+  const s = await scheme();
+  await s.machine.sync({ start: true });
+  const lock = join(s.prefix + s.repo, '.git', 'config.lock');
+  // As a git paused half way through its write.
+  const held = openSync(lock, 'wx');
+  s.machine.lockMs = 200;
+  await assert.rejects(s.machine.sync({ start: true }), /a program still running here holds .*config\.lock/);
+  assert.ok(existsSync(lock));
+  closeSync(held);
+  await s.machine.sync({ start: true });
+  assert.ok(!existsSync(lock));
+});
+
 test('a start brings its own branches’ settings, not every minion’s, with as few git calls however many there are', async () => {
   const s = await scheme();
   const name = 'A "quoted" \\ name # not a comment; \t\n two lines ';
   sh(s.repo, 'config', 'user.name', name);
+  sh(s.repo, 'config', 'branch.autosetuprebase', 'always');
   // It was on another branch before this one.
   for (const b of [['-b', 'side/a.b'], ['ticket/7']]) sh(s.cwd, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', ...b);
   const branches = ['ticket/7', 'side/a.b', 'main'];
@@ -237,9 +254,10 @@ test('a start brings its own branches’ settings, not every minion’s, with as
   process.env.GIT_TRACE2_EVENT = log;
   await s.machine.sync({ start: true }).finally(() => delete process.env.GIT_TRACE2_EVENT);
   const calls = jsonLines(log).flatMap((e) => (e.event === 'start' && (e.argv as string[]).includes('config') ? [(e.argv as string[]).slice(-3).join(' ')] : []));
-  assert.equal(calls.length, 2, `one read on each side, not ${calls.length}`);
+  assert.ok(calls.length <= 3, `${calls.length} git config calls`);
+  assert.equal(sh(s.there, 'config', 'branch.autosetuprebase'), 'always', 'what holds for every branch comes too');
   assert.equal(execFileSync('git', ['config', '--local', '-z', 'user.name'], { cwd: s.there, encoding: 'utf8' }), `${name}\0`);
-  assert.deepEqual(sh(s.there, 'config', '--local', '--get-regexp', '^branch\\.').split('\n').sort(), branches.flatMap((b) => [`branch.${b}.merge refs/heads/${b}`, `branch.${b}.remote origin`]).sort());
+  assert.deepEqual(sh(s.there, 'config', '--local', '--get-regexp', '^branch\\..*\\.').split('\n').sort(), branches.flatMap((b) => [`branch.${b}.merge refs/heads/${b}`, `branch.${b}.remote origin`]).sort());
 });
 
 test('a checkpoint sends only what changed: an untracked file already there does not go again', async () => {

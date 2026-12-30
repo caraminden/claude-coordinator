@@ -150,7 +150,7 @@ for (const [label, size] of [
   test(`${label}: a reload and a switch of chats come back to the message you were reading, however far up`, { skip }, async () => {
     const [c, other] = [chat(`Place ${label}`), chat(`Other ${label}`)];
     const page = await open(c.hash, size);
-    await waitFor(page, 'the chat read', `JSON.parse(localStorage.getItem('cc-last-chat') || '{}').hash === ${JSON.stringify(c.hash)}`);
+    await read(c); // else it opens at New
     await page.eval(`document.querySelector('.load-earlier button').click()`);
     await waitFor(page, 'the older part', `document.getElementById('log').textContent.includes('answer 20 ')`);
     for (const up of [1500, 14_000]) {

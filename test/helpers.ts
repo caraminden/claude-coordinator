@@ -653,3 +653,12 @@ interface RunnerInsides {
 export const runnerInsides = (runner: object) => runner as unknown as RunnerInsides;
 /** Whether minion `id`'s turn is past its launch and followed: a launch writes its files and mints its token before then. */
 export const followed = (runner: object, id: number) => runnerInsides(runner).turns.has(id);
+
+/** Another connection holds the database's write lock, as a stuck disk would (#3080): the server's own writes are refused. Call what it returns to let go. */
+export function holdWrites(store: Store): () => void {
+  const other = new DatabaseSync(store.path);
+  other.exec('BEGIN IMMEDIATE');
+  return () => {
+    if (other.isOpen) other.close(); // rolls back
+  };
+}

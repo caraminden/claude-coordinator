@@ -13,7 +13,7 @@ import { queueKey } from '../src/minion-queue.ts';
 import { PrsInFlight } from '../src/release-prs.ts';
 import { shipPrepKey, type ShipPrep } from '../src/waits-on.ts';
 import { git, makeRepo } from './git.ts';
-import { addReview, agentToken, bootServer, PASSWORD, releaseFake, SECRET, type Booted, stopProcs, tempRoot, until } from './helpers.ts';
+import { addReview, agentToken, bootServer, holdWrites, PASSWORD, releaseFake, SECRET, type Booted, stopProcs, tempRoot, until } from './helpers.ts';
 
 // #1930 (Josh, 2026-11-25, "Yes, server ships it"): Ship It on a card whose minion prepared its hand-off ships at once
 // from the server, with no turn and no worker; anything that rules that out sends the minion the answer, with why.
@@ -543,4 +543,26 @@ test('a pressed Ship It ships though a step by hand is owed, and leaves the mini
   assert.equal((await m.press(card)).status, 202);
   await until('it says why it stays', () => m.texts().find((x) => /It shipped, but Cara picked "Later" on "Google setup"/.test(x)));
   assert.notEqual(m.state().status, 'closed');
+});
+
+test('a Ship It press the disk refuses to save leaves the card open, and pressed again it is armed (#3153)', async () => {
+  const someone = store.createTicket({ project_id: projectId, title: 'Holder', permission_mode: 'default', created_by: 'Cara' });
+  store.claims.take(projectId, 'pipeline-lane', someone.id, 'Cara');
+  const m = await minion({ file: 'src/pipe/slow.ts', handOff: { ...HAND_OFF, words: 'Maps load faster.' } });
+  const card = await m.card();
+  const release = holdWrites(store);
+  try {
+    const r = await m.press(card);
+    assert.equal(r.status, 503, JSON.stringify(r.data));
+  } finally {
+    release();
+  }
+  const again = await m.press(card);
+  assert.equal(again.status, 202, JSON.stringify(again.data));
+  assert.equal(m.state().note, ARMED_NOTE);
+  assert.ok(store.getSetting<Armed>(armedKey(m.id)));
+  assert.equal(store.shipWords.waiting(m.id, 'ship')?.words, 'Maps load faster.');
+  assert.equal(m.texts().filter((t) => t.startsWith('My answers to your question card')).length, 1, 'answered once');
+  store.claims.setQueue(projectId, 'pipeline-lane', [], 'Cara');
+  store.claims.release(projectId, 'pipeline-lane');
 });

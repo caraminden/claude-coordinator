@@ -689,6 +689,58 @@ test("numbered things: a feeder's clash with the build is renumbered as it merge
   assert.deepEqual(sql('main'), ['db/0001-base.sql', 'db/0002-main.sql', 'db/0003-main.sql', 'db/0004-one.sql', 'db/0005-two.sql']);
 });
 
+// #3134: a version, everywhere a file is renumbered.
+test('numbered things: a version a feeder, a --full run and --build find taken is raised past the one there', () => {
+  const b = buildSetup();
+  const toc = (v: string) => `## Title: A\n## Version: ${v}\n`;
+  const at = (ref: string) => git(b.main, 'show', `${ref}:a.toc`) + '\n';
+  b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** version *.toc "^## Version: (.+)"\n');
+  b.commit(b.main, 'a.toc', toc('0.1.0'));
+  git(b.main, 'branch', '-f', 'build/1', 'main');
+  for (const wt of b.wts) git(wt, 'rebase', '-q', 'main');
+  b.commit(b.wts[0], 'a.toc', toc('0.1.1'));
+  b.commit(b.wts[1], 'a.toc', toc('0.1.1'));
+  assert.equal(b.run(1, '--into', 'build/1', 'f1.txt').status, 0);
+  const two = b.run(2, '--into', 'build/1', 'f2.txt');
+  assert.equal(two.status, 0, two.stderr);
+  assert.match(two.stderr, /^land: a\.toc: version 0\.1\.1 → 0\.1\.2: build\/1 is at 0\.1\.1$/m);
+  assert.equal(at('build/1'), toc('0.1.2'));
+
+  // Main takes 0.1.2 too; the build minion merges main in by hand, which git does without a word, and runs --full.
+  b.commit(b.main, 'a.toc', toc('0.1.2'));
+  git(b.wts[2], 'merge', '-q', '--no-edit', 'build/1');
+  git(b.wts[2], 'merge', '-q', '--no-edit', 'main');
+  const full = b.run(3, '--into', 'build/1', '--full');
+  assert.equal(full.status, 0, full.stderr);
+  assert.equal(at('build/1'), toc('0.1.3'));
+
+  // Main moves two on before the build ships: a clash in the merge.
+  b.commit(b.main, 'a.toc', toc('0.1.3'));
+  b.commit(b.main, 'a.toc', toc('0.1.4'));
+  const build = b.run(3, '--build');
+  assert.equal(build.status, 0, build.stderr);
+  assert.match(build.stderr, /^land: a\.toc: version 0\.1\.3 → 0\.1\.5: main is at 0\.1\.4$/m);
+  assert.equal(at('main'), toc('0.1.5'));
+});
+
+test("numbered things: a feeder's version that came with a newer main is not raised: its clash with the build is refused", () => {
+  const b = buildSetup();
+  const toc = (v: string) => `## Version: ${v}\n`;
+  b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** version *.toc "^## Version: (.+)"\n');
+  b.commit(b.main, 'a.toc', toc('0.1.0'));
+  git(b.main, 'branch', '-f', 'build/1', 'main');
+  git(b.wts[0], 'rebase', '-q', 'main');
+  b.commit(b.wts[0], 'a.toc', toc('0.1.1'));
+  assert.equal(b.run(1, '--into', 'build/1', 'f1.txt').status, 0);
+  const at = b.at('build/1');
+  b.commit(b.main, 'a.toc', toc('0.1.1'));
+  git(b.wts[1], 'rebase', '-q', 'main');
+  const res = b.run(2, '--into', 'build/1', 'f2.txt');
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /a\.toc: this branch moves its version from 0\.1\.0 to 0\.1\.1, but main moved it to 0\.1\.1/);
+  assert.equal(b.at('build/1'), at);
+});
+
 test("numbered things: after a hand merge of the build, the renumbering's title still starts with the branch's #N", () => {
   const b = buildSetup();
   b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** files db/NNNN-*.sql\n');

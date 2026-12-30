@@ -55,9 +55,10 @@
 # 1. Rebases the branch onto the local main. A conflict stops here, unless MERGES has a rule for the file (ship-time
 #    merges). Then land.local.sh's land_rebased, if it has one (just before step 3's check): a commit it makes ships
 #    with the branch.
-# 2. Gives the files the branch adds the next free numbers when main took one of theirs (a migration: renumber below), in
-#    a commit of its own. Refuses when the branch takes a number main already has any other way (a version, a ledger id, a
-#    file it can't rename safely), as the "Numbered things" line in Project facts names them. No line, or "none": no check.
+# 2. Gives the files the branch adds the next free numbers when main took one of theirs (a migration), and a version both
+#    raised main's plus one (renumber below), in a commit of its own. Refuses when the branch takes a number main already has
+#    any other way (a minor or major version, a ledger id, a file it can't rename safely), as the "Numbered things" line in
+#    Project facts names them. No line, or "none": no check.
 #    And refuses a branch that removes what a recent landing added without naming it, such as a squash
 #    onto a newer main that keeps the branch's old files (undo_guard below; a message line "Undoes: <sha>"
 #    lets a meant undo through).
@@ -382,6 +383,8 @@ fi
 # hook runs first with LAND_MERGE_DIFF3=1 set, and where it can't merge cleanly it leaves this script's own clash
 # markers in <ours> (git merge-file -p --diff3 --marker-size=31 -L main -L base -L branch: the side that is $BRANCH first) and
 # exits non-zero; the path's other rules then take those clashes, as they would git's.
+# A version file (the "Numbered things" line) needs no rule: where both sides changed the version, $BRANCH's stands in the
+# merge and renumber raises it after, or numbered_clashes refuses.
 # Anything a rule isn't sure of stops the rebase, as a clash in any other file does, with git's own conflict markers
 # in the file (but a hook's), so a fix recorded ahead of time with git rerere still replays. <path> is a repo path. git runs
 # this script as the merge driver (tools/land.sh --merge <side> <base> <ours> <theirs> <path> [<marker size>: git's %L]; a copy made as the
@@ -551,9 +554,29 @@ merge_words() {
   rm -rf "$d"
   [ "$part" = out ] && printf '%s\n' "$out"
 }
+# merge_version <path> <folder> <main's> <base> <the branch's>: for a version file (listed in versions, beside this script's
+# copy), the base and the branch's in <folder>, saying main's version where both sides changed it. Fails for any other path.
+merge_version() {
+  perl -e '
+    use strict; use warnings;
+    my ($list, $path, $dir, @files) = @ARGV;
+    sub slurp { open my $fh, "<:raw", $_[0] or exit 1; local $/; <$fh> // "" }
+    my @rx = map { /^\Q$path\E\t(.*)/ ? $1 : () } split /\n/, slurp($list);
+    exit 1 unless @rx;
+    my @text = map slurp($_), @files;
+    for my $rx (@rx) {
+      my @at = map { /$rx/m ? defined $1 ? [$-[1], $+[1] - $-[1]] : [$-[0], $+[0] - $-[0]] : () } @text;
+      next if @at < 3;
+      my ($main, $base, $mine) = map substr($text[$_], $at[$_][0], $at[$_][1]), 0 .. 2;
+      next if $main eq $base || $mine eq $base;
+      substr($text[$_], $at[$_][0], $at[$_][1]) = $main for 1, 2;
+    }
+    for (1, 2) { open my $fh, ">:raw", "$dir/$_" or exit 1; print $fh $text[$_]; close $fh or exit 1 }
+  ' "$(dirname "${BASH_SOURCE[0]}")/versions" "$@" 2>/dev/null
+}
 # The driver itself: <side> (ours or theirs: which is $BRANCH's) <base> <ours> <theirs> <path>; the result goes in <ours>.
 merge_driver() {
-  local p rule re m o rc=0 out hook=''
+  local p rule re m o b=$2 rc=0 out hook=''
   local -a rules=()
   while read -r p rule re; do
     [ -n "$p" ] && [[ $p != \#* ]] && [ "$p" = "$5" ] || continue
@@ -573,16 +596,15 @@ merge_driver() {
     rm -f "$3.land"
     return 1
   fi
-  case ${rules[0]:-} in
-    '') return 1 ;;
-    main) [ "$m" = "$3" ] || cp "$m" "$3" || return 1; return 0 ;;
-  esac
-  out=$(mktemp) || return 1
-  merge3 "$m" "$2" "$o" >"$out" || rc=$?
-  if [ "$rc" -lt 128 ] && { [ "$rc" = 0 ] || { merge_hunks "${rules[@]}" <"$out" >"$out.2" && mv "$out.2" "$out"; }; }; then
-    cat "$out" >"$3" && rm -f "$out" && return 0
+  if [ "${rules[0]:-}" = main ]; then [ "$m" = "$3" ] || cp "$m" "$3" || return 1; return 0; fi
+  out=$(mktemp -d) || return 1
+  if merge_version "$5" "$out" "$m" "$2" "$o"; then b=$out/1 o=$out/2
+  elif [ ${#rules[@]} = 0 ]; then rm -rf "$out"; return 1; fi
+  merge3 "$m" "$b" "$o" >"$out/merged" || rc=$?
+  if [ "$rc" -lt 128 ] && { [ "$rc" = 0 ] || { [ ${#rules[@]} != 0 ] && merge_hunks "${rules[@]}" <"$out/merged" >"$out/ruled" && mv "$out/ruled" "$out/merged"; }; }; then
+    cat "$out/merged" >"$3" && rm -rf "$out" && return 0
   fi
-  rm -f "$out" "$out.2"
+  rm -rf "$out"
   git merge-file --marker-size="${6:-7}" "$3" "$2" "$4" >/dev/null 2>&1 # git's own markers, as with no rule: what git rerere's recorded fixes match
   return 1
 }
@@ -602,18 +624,6 @@ merge_dir='' regen_over=() top_over=() # a Regenerate ship's stand-ins for the r
 # drv_top <a driver's command>: it, run from the repo's top when LAND_TOP is set (trial()'s merge-tree runs drivers in its
 # scratch folder, where a relative one isn't found: Peek, Dec 9), the files git names it (%O %A %B, relative) made whole.
 drv_top() { local c=$1 p; for p in O A B; do c=${c//\'%$p\'/%$p} c=${c//\"%$p\"/%$p} c=${c//%$p/\"\$land_d\"/%$p}; done; printf '%s' "land_d=\$PWD; [ -z \"\${LAND_TOP:-}\" ] || { unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; cd \"\$LAND_TOP\"; } && $c"; }
-if [ -n "$MERGES" ]; then
-  merge_dir=$(git rev-parse --absolute-git-dir)/land-merge
-  mkdir -p "$merge_dir"
-  cp "${BASH_SOURCE[0]}" "$merge_dir/land.sh.$$" && mv -f "$merge_dir/land.sh.$$" "$merge_dir/land.sh"
-  if [ -f "$LOCAL" ]; then cp "$LOCAL" "$merge_dir/land.local.sh.$$" && mv -f "$merge_dir/land.local.sh.$$" "$merge_dir/land.local.sh"; else rm -f "$merge_dir/land.local.sh"; fi
-  # core.attributesFile stands in for the person's own: theirs first, so it still holds.
-  {
-    m_attr=$(git config core.attributesFile 2>/dev/null) || m_attr=${XDG_CONFIG_HOME:-$HOME/.config}/git/attributes
-    [ ! -f "${m_attr/#\~/$HOME}" ] || cat "${m_attr/#\~/$HOME}"
-    while read -r m_path _; do [ -z "$m_path" ] || [[ $m_path == \#* ]] || printf '%s merge=land-ship\n' "$m_path"; done <<<"$MERGES"
-  } >"$merge_dir/attributes"
-fi
 land_git() {
   local side=$1
   shift
@@ -1028,15 +1038,17 @@ check_holder() {
 # ids: what the regex's group matches, line by line, across the glob's files; an id the branch
 #   makes appear twice clashes (duplicates main already had are left alone).
 # version: the first match in each file; it clashes when the branch and main both changed it since
-#   the branch started. In globs, * and ? stop at '/'. Backticks are ignored.
+#   the branch started, unless the branch raised only its last part (0.2.1 to 0.2.2) and is past main's now. In globs, * and ? stop at '/'. Backticks are ignored.
 # Args: the revisions main is, the branch started from and the branch was before the rebase. Prints
 # one line per clash and exits 1; exits 0 when there are none and 2 when the line doesn't parse.
-# With <$BRANCH's ref> <what main is called> after them it renumbers instead (renumber, below): files entries only.
+# With <$BRANCH's ref> <what main is called> after them it renumbers instead (renumber, below): files and version entries.
+# With --versions alone it prints each version file and its regex, a tab between (the ship-time merges).
 numbered_clashes() {
   # No single quote anywhere in the Perl, comments included: it would end the bash string.
   perl -e '
     use strict; use warnings;
     my ($facts, $main, $fork, $pre, $trunk, $called) = @ARGV;
+    my $list = $main eq "--versions"; $main = "HEAD" if $list;
     sub git { # its output, or undef when it fails; its errors are not shown
       my @args = @_;
       my $pid = open(my $fh, "-|") // die "fork: $!\n";
@@ -1045,6 +1057,15 @@ numbered_clashes() {
       return $? ? undef : ($out // "");
     }
     sub git_or_die { my $out = git(@_); defined $out or die "git @_ failed\n"; $out }
+    sub edit { # a file rewritten and staged, when <do> changes its text ($_)
+      my ($f, $do) = @_;
+      open my $fh, "+<:raw", $f or die "$f: $!\n";
+      local $_ = do { local $/; <$fh> };
+      $do->() or return;
+      seek $fh, 0, 0; truncate $fh, 0; print $fh $_; close $fh or die "$f: $!\n";
+      git_or_die("--literal-pathspecs", "add", "--", $f);
+    }
+    sub parts { $_[0] =~ /^(.*\.|)(0|[1-9]\d{0,14})\s*\z/s ? ($1, $2) : () } # a version: up to its last part, and that, when a plain number
     sub norm { $_[0] =~ /^\d+$/ ? $_[0] + 0 : $_[0] }
     sub glob_re { # a glob as an anchored regex; with $nums, NNNN captures digits
       my ($glob, $nums) = @_;
@@ -1073,7 +1094,7 @@ numbered_clashes() {
     $line =~ /\G\s*$/gc or $bad->("an unclosed quote or a stray character");
     my $files = join "", map "$_\n", sort keys %head;
     my %added = map { $_ => 1 } split /\0/, git_or_die("diff", "-z", "--name-only", "--no-renames", "--diff-filter=A", $main, "HEAD");
-    my (@clashes, @moves, @unsafe);
+    my (@clashes, @moves, @unsafe, @raises);
     my %shipped = map { $_ => 1 } defined $trunk ? split /\0/, git_or_die("ls-tree", "-rz", "--name-only", $trunk) : ();
     # Every file this branch adds under one files glob, in order, past the highest number there, when one of them clashes.
     my $plan = sub {
@@ -1123,6 +1144,7 @@ numbered_clashes() {
       my $what = join " ", @$e;
       if ($kind eq "files") {
         (defined $glob && !defined $rx && $glob =~ /N{2,}/) or $bad->("\"$what\": files takes one glob with NNNN where the number goes");
+        next if $list;
         my $re = glob_re($glob, 1); my %by;
         if (defined $trunk) { $plan->($re); next }
         for (sort keys %head) { push @{$by{$1 + 0}}, $_ if $_ =~ $re }
@@ -1134,7 +1156,7 @@ numbered_clashes() {
         next;
       }
       ($kind eq "ids" || $kind eq "version") && defined $rx && !@rest or $bad->("\"$what\": the kinds are files <glob>, ids <glob> \"<regex>\" and version <glob> \"<regex>\"");
-      next if defined $trunk;
+      next if $kind eq "ids" && ($list || defined $trunk);
       my $re = eval { qr/$rx/m } or $bad->("\"$what\": the regex does not compile: $@");
       my $path_re = glob_re($glob, 0);
       my @matched = grep { $_ =~ $path_re } sort keys %head;
@@ -1149,31 +1171,46 @@ numbered_clashes() {
           for grep { $count{$_} > 1 && $count{$_} > ($was{$_} // 0) } sort keys %count;
         next;
       }
+      if ($list) { print "$_\t$rx\n" for @matched; next }
+      my $at = sub { my ($f, $rev) = @_; my $t = git("show", "$rev:$f"); defined $t && $t =~ $re ? ($1 // $&) : "" };
       for my $f (@matched) {
-        my ($was, $mine, $theirs) = map { my $t = git("show", "$_:$f"); defined $t && $t =~ $re ? ($1 // $&) : "" } $fork, $pre, $main;
-        push @clashes, "$f: this branch moves its version from $was to $mine, but main moved it to $theirs since the branch started"
-          if $mine ne $was && $theirs ne $was;
+        my ($was, $mine, $theirs, $now) = map $at->($f, $_), $fork, $pre, $main, "HEAD";
+        next unless $mine ne $was && $theirs ne $was;
+        my ($w, $m, $t, $n) = map [parts($_)], $was, $mine, $theirs, $now;
+        if (@$w && @$m && @$t && $m->[0] eq $w->[0] && $m->[1] > $w->[1]) { # only its last part raised
+          next if @$n && $n->[0] eq $t->[0] && $n->[1] > $t->[1];
+          # A version the branch has from $BRANCH is not its own to raise (a feeder on a newer one than its build), nor is one
+          # set by hand in a merge: those are left to the refusal.
+          push @raises, [$f, $re, "$m->[0]$m->[1]", $t->[0] . ($t->[1] + 1), "$t->[0]$t->[1]"]
+            if defined $trunk && ($now eq $theirs || $now eq $mine) && $mine ne $at->($f, git_or_die("merge-base", $trunk, $pre) =~ s/\s+\z//r);
+        }
+        push @clashes, "$f: this branch moves its version from $was to $mine, but main moved it to $theirs since the branch started" unless defined $trunk;
       }
     }
     if (@unsafe) { print "$_\n" for @unsafe; exit 3 }
-    if (@moves) {
+    if (@moves || @raises) {
       # Their names in the files this branch changes, all in one pass (one may take the name another leaves).
       my %to = map { $_->[2] => $_->[3] } @moves;
       my $names = join "|", map quotemeta, sort { length $b <=> length $a } keys %to;
       my %mine = map { $_ => 1 } split /\0/, git_or_die("diff", "-z", "--name-only", "--no-renames", "--diff-filter=AM", $main, "HEAD");
       for my $f (grep $mine{$_}, split /\0/, git("grep", "-lzIF", map { ("-e", $_) } keys %to) // "") {
-        open my $fh, "+<:raw", $f or die "$f: $!\n";
-        my $text = do { local $/; <$fh> };
-        $text =~ s/(?<![\w-])($names)(?![\w-])/$to{$1}/g or next;
-        seek $fh, 0, 0; truncate $fh, 0; print $fh $text; close $fh or die "$f: $!\n";
-        git_or_die("--literal-pathspecs", "add", "--", $f);
+        edit($f, sub { s/(?<![\w-])($names)(?![\w-])/$to{$1}/g });
       }
       git_or_die("mv", "--", $_->[0], "$_->[0].land-renumber") for @moves;
       git_or_die("mv", "--", "$_->[0].land-renumber", $_->[1]) for @moves;
       print "$_->[0] → ", $_->[1] =~ s{.*/}{}r, ": $_->[4]\n" for @moves;
+      for (@raises) {
+        my ($f, $re, $mine, $to, $theirs) = @$_;
+        edit($f, sub {
+          $_ =~ $re or die "$f has no version now\n";
+          my ($from, $len) = defined $1 ? ($-[1], $+[1] - $-[1]) : ($-[0], $+[0] - $-[0]);
+          substr($_, $from, $len) = substr($_, $from, $len) =~ s/^.*\S/$to/sr; # what ends the line (a CR) stays
+        });
+        print "$f: version $mine → $to: $called is at $theirs\n";
+      }
       # A bare number is never rewritten: the lines this branch adds that still say an old one are named instead.
-      my $old = join "|", map { $_->[2] =~ /(\d+)/ ? $1 : () } @moves;
-      my $own = join "|", map { quotemeta($_->[5] // "0" x 9) } @moves;
+      my $old = join "|", "0{9}", map { $_->[2] =~ /(\d+)/ ? $1 : () } @moves;
+      my $own = join "|", map quotemeta, (map { $_->[5] // "0" x 9 } @moves), map { $_->[2] } @raises;
       my ($in, $at, @says) = ("", 0);
       for (split /\n/, git_or_die("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", $main, "HEAD")) {
         if (/^\+\+\+ (?:b\/)?(.*?)\t?$/) { $in = $1 }
@@ -1190,19 +1227,38 @@ numbered_clashes() {
     exit(@clashes ? 1 : 0);
   ' "$FACTS" "$@"
 }
+# land_git's driver and attributes file. Down here, as the version files are in the Numbered things line (one that doesn't
+# parse lists none, and is refused in line).
+versions=$(cd "$(git rev-parse --show-toplevel)" && numbered_clashes --versions) || versions=''
+if [ -n "$MERGES$versions" ]; then
+  merge_dir=$(git rev-parse --absolute-git-dir)/land-merge
+  mkdir -p "$merge_dir"
+  cp "${BASH_SOURCE[0]}" "$merge_dir/land.sh.$$" && mv -f "$merge_dir/land.sh.$$" "$merge_dir/land.sh"
+  if [ -f "$LOCAL" ]; then cp "$LOCAL" "$merge_dir/land.local.sh.$$" && mv -f "$merge_dir/land.local.sh.$$" "$merge_dir/land.local.sh"; else rm -f "$merge_dir/land.local.sh"; fi
+  printf '%s\n' "$versions" >"$merge_dir/versions"
+  # core.attributesFile stands in for the person's own: theirs first, so it still holds.
+  {
+    m_attr=$(git config core.attributesFile 2>/dev/null) || m_attr=${XDG_CONFIG_HOME:-$HOME/.config}/git/attributes
+    [ ! -f "${m_attr/#\~/$HOME}" ] || cat "${m_attr/#\~/$HOME}"
+    while read -r m_path _; do [ -z "$m_path" ] || [[ $m_path == \#* ]] || printf '%s merge=land-ship\n' "$m_path"; done <<<"$MERGES"
+    [ -z "$versions" ] || sed -E 's|^([^\t]*)\t.*|"/\1" merge=land-ship|' <<<"$versions" # quoted: a path may have a space
+  } >"$merge_dir/attributes"
+fi
 
-# renumber <onto>: on the branch just rebased onto <onto> (or with it merged in), before any check: when <onto> has the
+# renumber <onto> [<the branch before>]: on the branch just rebased onto <onto> (or with it merged in), before any check: when <onto> has the
 # number of a file this branch adds (a files entry above), every file the branch adds there takes the next free ones, in
 # order, in a commit of its own (#3079; Cara, 2026-12-29: "Have shipping renumber it"). Their names change with them in
 # the files the branch changes; a bare number never does (the lines saying one are named). A file on $BRANCH is never renamed. What it can't do safely it
-# says, with the number to take, and leaves to numbered_clashes to refuse. The commit stays on the branch when a check
+# says, with the number to take, and leaves to numbered_clashes to refuse. A version whose last part the branch raised, when
+# <onto> changed it too, becomes <onto>'s plus one there (#3134; Cara, 2026-12-29, picked "Raise a taken version"); a
+# minor or major raise, or a last part that is no plain number, is refused. The commit stays on the branch when a check
 # then fails: the new number may be why. A dev or preview database that ran the file under its old number has to be
 # rebuilt; a live one runs only what is on $BRANCH, whose numbers never change.
 renumber() {
-  local out rc=0 n name=$BRANCH
+  local out rc=0 n name=$BRANCH was=${2:-$pre}
   [ "$mode" != into ] || name=$build
   trap 'git reset -q --hard HEAD 9>&- 6>&-; exit 143' TERM INT HUP # a Stop here leaves nothing half renamed
-  out=$(numbered_clashes "$1" '' '' "refs/heads/$BRANCH" "$name") || rc=$?
+  out=$(numbered_clashes "$1" "${under:-$(git merge-base "$1" "$was")}" "$was" "refs/heads/$BRANCH" "$name") || rc=$?
   [ "$rc" != 2 ] || { trap - TERM INT HUP; return 0; } # the line doesn't parse: numbered_clashes says so
   [ -z "$out" ] || sed 's/^/land: /' <<<"$out" >&2
   if [ "$rc" = 0 ] && [ -n "$out" ]; then
@@ -3350,8 +3406,8 @@ if [ "$mode" = into ] || [ "$mode" = full ]; then
       refuse "the rebase onto $build failed (see git's output above; conflicted files: $clashed), so $build is untouched. On conflicts: run git rebase $build, resolve them keeping the other feeders' changes, re-test, commit, then run this again"
     fi
   fi
-  # A full run is the build with $BRANCH merged in: the build's own files move past $BRANCH's.
-  if [ "$mode" = full ]; then renumber "$LAND_BUILD_BASE"; else renumber "$bbase"; fi
+  # A full run is the build with $BRANCH merged in: the build's own files and versions move past $BRANCH's.
+  if [ "$mode" = full ]; then renumber "$LAND_BUILD_BASE" "$bbase"; else renumber "$bbase"; fi
   claims_check "$BRANCH" names # again under the lock (a feeder that merged meanwhile may own a file now), naming others' lines
   rc=0
   clashes=$(numbered_clashes "$bbase" "$(git merge-base "$bbase" "$pre")" "$pre") || rc=$?

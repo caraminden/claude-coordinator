@@ -450,22 +450,112 @@ test('numbered things: a number in a folder name is refused, not half renamed', 
   refused(r, r.run(), mine, main, /not renumbered: the number is in a folder name.*Take 0003/);
 });
 
-test('numbered things: two identical version bumps, which git merges silently, are refused and stay refused', () => {
+// #3134 (Cara, 2026-12-29, picked "Raise a taken version").
+const toc = (version: string, title = 'Beacon', eol = '\n') => `## Title: ${title}${eol}## Version: ${version}${eol}## Notes: x${eol}`;
+const TOC = 'addons/beacon/beacon.toc';
+
+test("numbered things: a version main took ships as main's plus one, in its own commit, before the check, and the added lines saying the old one are named", () => {
+  const r = numbered(`cat ${TOC} >"$RAN"`);
+  r.commit(r.wt, TOC, '## Title: Beacon\n## Version: 0.2.1\n');
+  r.commit(r.wt, 'CHANGES.md', '0.2.1: mine\n');
+  r.commit(r.main, 'theirs.lua', 'y\n');
+  r.commit(r.main, TOC, '## Title: Beacon\n## Version: 0.2.1\n');
+  const ran = join(r.dir, 'ran');
+  const res = r.run({ RAN: ran });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /^land: addons\/beacon\/beacon\.toc: version 0\.2\.1 → 0\.2\.2: main is at 0\.2\.1$/m);
+  assert.match(res.stderr, /left as written, so check them: CHANGES\.md:1 still say/);
+  assert.equal(show(r, TOC), '## Title: Beacon\n## Version: 0.2.2');
+  assert.equal(readFileSync(ran, 'utf8'), '## Title: Beacon\n## Version: 0.2.2\n', 'the check saw the new version');
+  assert.equal(git(r.main, 'log', '-1', '--format=%s', 'main'), `${TOC}: version 0.2.1 → 0.2.2: main is at 0.2.1`);
+  assert.equal(git(r.main, 'log', '-1', '--format=', '--name-only', 'main'), TOC);
+  assert.equal(show(r, 'CHANGES.md'), '0.2.1: mine');
+});
+
+test("numbered things: a version main moved further, which git calls a conflict, ships past main's with both sides' other lines, each file apart", () => {
   const r = numbered();
-  r.commit(r.wt, 'addons/beacon/beacon.toc', '## Title: Beacon\n## Version: 0.2.1\n');
+  const files = { taken: 'addons/taken/taken.toc', spaced: 'addons/two words/crlf.toc', mine: 'addons/mine/mine.toc', theirs: 'addons/theirs/theirs.toc' };
+  for (const f of Object.values(files)) r.commit(r.main, f, toc('0.2.9', 'Base', f === files.spaced ? '\r\n' : '\n'));
+  git(r.wt, 'rebase', '-q', 'main');
+  r.commit(r.wt, files.taken, toc('0.2.10', 'Mine'));
+  r.commit(r.wt, files.spaced, toc('0.2.10', 'Base', '\r\n'));
+  r.commit(r.wt, files.mine, toc('0.5.0'));
+  r.commit(r.main, files.taken, toc('0.2.10', 'Base').replace('Notes: x', 'Notes: theirs'));
+  r.commit(r.main, files.taken, toc('0.2.11', 'Base').replace('Notes: x', 'Notes: theirs'));
+  r.commit(r.main, files.spaced, toc('1.0.0', 'Base', '\r\n'));
+  r.commit(r.main, files.theirs, toc('0.3.0'));
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(show(r, files.taken) + '\n', toc('0.2.12', 'Mine').replace('Notes: x', 'Notes: theirs'));
+  assert.equal(git(r.main, 'cat-file', '-p', `main:${files.spaced}`), toc('1.0.1', 'Base', '\r\n').trim());
+  assert.equal(show(r, files.mine) + '\n', toc('0.5.0'));
+  assert.equal(show(r, files.theirs) + '\n', toc('0.3.0'));
+});
+
+test("numbered things: a minor or major raise, a last part that is no plain number and a lowered version are refused with main's version named, and nothing changes", () => {
+  for (const [was, mine, theirs] of [
+    ['0.2.0', '0.3.0', '0.2.1'],
+    ['0.2.0', '1.0.0', '1.0.0'],
+    ['0.2.0', '0.2.1', '0.2.1-beta'],
+    ['0.2.0-1', '0.2.0-2', '0.2.0-2'],
+    ['0.2.5', '0.2.4', '0.2.6'],
+  ]) {
+    const r = numbered();
+    r.commit(r.main, TOC, toc(was));
+    git(r.wt, 'rebase', '-q', 'main');
+    r.commit(r.wt, TOC, toc(mine));
+    r.commit(r.main, 'theirs.lua', 'y\n');
+    r.commit(r.main, TOC, toc(theirs));
+    const at = git(r.main, 'rev-parse', 'main');
+    const res = r.run();
+    assert.ok(res.stderr.includes(`${TOC}: this branch moves its version from ${was} to ${mine}, but main moved it to ${theirs} since`), res.stderr);
+    refused(r, res, git(r.wt, 'rev-parse', 'ticket/1-x'), at, /bump the version past main's/);
+    assert.equal(git(r.wt, 'show', `HEAD:${TOC}`) + '\n', toc(mine));
+  }
+});
+
+test("numbered things: a version file with another real clash still stops the rebase, with git's own markers named", () => {
+  const r = numbered();
+  r.commit(r.main, TOC, toc('0.2.0'));
+  git(r.wt, 'rebase', '-q', 'main');
+  r.commit(r.wt, TOC, toc('0.2.1', 'Mine'));
+  r.commit(r.main, TOC, toc('0.2.2', 'Theirs'));
+  const res = r.run();
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /conflicted files: addons\/beacon\/beacon\.toc/);
+  assert.equal(git(r.wt, 'show', `HEAD:${TOC}`) + '\n', toc('0.2.1', 'Mine'));
+});
+
+test('numbered things: a raise kept after a red check is raised again only when main took that one too', () => {
+  const r = numbered('test -e fixed');
+  r.commit(r.wt, TOC, toc('0.2.1'));
+  r.commit(r.main, 'theirs.lua', 'y\n');
+  r.commit(r.main, TOC, toc('0.2.1'));
+  assert.equal(r.run().status, 1);
+  assert.equal(git(r.wt, 'show', `HEAD:${TOC}`) + '\n', toc('0.2.2'));
+  r.commit(r.main, TOC, toc('0.2.2'));
+  r.commit(r.wt, 'fixed', 'x\n');
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(show(r, TOC) + '\n', toc('0.2.3'));
+});
+
+test('numbered things: two identical minor bumps, which git merges silently, are refused and stay refused', () => {
+  const r = numbered();
+  r.commit(r.wt, 'addons/beacon/beacon.toc', '## Title: Beacon\n## Version: 0.3.0\n');
   r.commit(r.wt, 'mine.lua', 'x\n');
   // Main's bump comes second, or it would be the very same commit as the branch's (same parent, message and second).
   r.commit(r.main, 'theirs.lua', 'y\n');
-  r.commit(r.main, 'addons/beacon/beacon.toc', '## Title: Beacon\n## Version: 0.2.1\n');
+  r.commit(r.main, 'addons/beacon/beacon.toc', '## Title: Beacon\n## Version: 0.3.0\n');
   const mine = git(r.wt, 'rev-parse', 'HEAD');
   const main = git(r.main, 'rev-parse', 'main');
-  const says = /addons\/beacon\/beacon\.toc: this branch moves its version from 0\.2\.0 to 0\.2\.1, but main moved it to 0\.2\.1/;
+  const says = /addons\/beacon\/beacon\.toc: this branch moves its version from 0\.2\.0 to 0\.3\.0, but main moved it to 0\.3\.0/;
   refused(r, r.run(), mine, main, says);
   // Running it again without renumbering is refused again, since the branch went back unrebased.
   refused(r, r.run(), mine, main, says);
   // Bumped past main's, it lands.
   git(r.wt, 'rebase', '-q', '-X', 'theirs', 'main');
-  r.commit(r.wt, 'addons/beacon/beacon.toc', '## Title: Beacon\n## Version: 0.2.2\n');
+  r.commit(r.wt, 'addons/beacon/beacon.toc', '## Title: Beacon\n## Version: 0.3.1\n');
   const res = r.run();
   assert.equal(res.status, 0, res.stderr);
   assert.equal(git(r.main, 'rev-parse', 'main'), git(r.wt, 'rev-parse', 'HEAD'));

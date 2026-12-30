@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -61,13 +61,15 @@ async function scheme(o: { landing?: () => boolean } = {}) {
   sh(repo, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '-b', 'ticket/7', cwd);
   const session = '11111111-2222-3333-4444-555555555555';
   const ticket = { id: 7, cwd, project_id: 2, session_id: session as string | null };
+  /** The other minions `minion` made. */
+  const others = new Map<number, { ticket: typeof ticket; dir: string; at: Placed }>();
   const notes: string[] = [];
   const told: string[] = [];
   /** The machine's calls are about a copy it holds (src/machine-away.ts), not a running turn. */
   const mode = { copy: false };
   const deps = {
     tell: (_id: number, text: string) => told.push(text),
-    store: { getTicket: () => ticket, getProject: () => ({ id: 2, repo_dir: repo }) },
+    store: { getTicket: (id: number) => others.get(id)?.ticket ?? ticket, getProject: () => ({ id: 2, repo_dir: repo }) },
     files: () => join(server, 'shared', '7'),
     uploads: () => join(server, 'uploads', '7'),
     shared: () => join(server, 'shared', 'project'),
@@ -87,12 +89,22 @@ async function scheme(o: { landing?: () => boolean } = {}) {
     if (lose.has(op)) res.writeHead = () => res.destroy() as never;
     const { bytesRead, bytesWritten } = req.socket;
     res.on('close', () => bytes.push(req.socket.bytesRead - bytesRead + req.socket.bytesWritten - bytesWritten));
-    stateCall(deps, op, dir, at, req, res, mode.copy).catch((err) => (res.headersSent ? res.destroy() : json(res, err instanceof HttpError ? err.status : 500, { error: String(err.message) })));
+    const from = [...others.values()].find((m) => m.dir === new URL(req.url!, 'http://x').searchParams.get('dir')) ?? { dir, at };
+    stateCall(deps, op, from.dir, from.at, req, res, mode.copy).catch((err) => (res.headersSent ? res.destroy() : json(res, err instanceof HttpError ? err.status : 500, { error: String(err.message) })));
   });
   const port = await tmp.serve(http);
   const prefix = join(home, 'machine');
   const machine = new Machine({ app: `http://127.0.0.1:${port}`, dir, state: join(server, 'turns', '.sync'), prefix });
-  return { server, repo, cwd, config, session, ticket, notes, told, mode, calls, bytes, lose, dir, machine, there: prefix + cwd, prefix, slug: projectSlug(cwd) };
+  /** Another minion of the scheme, whose turn runs on the same machine. */
+  const minion = (id: number) => {
+    const its = join(server, 'tickets', String(id));
+    sh(repo, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '-b', `ticket/${id}`, its);
+    const turn = join(server, 'turns', `turn-of-${id}`);
+    mkdirSync(turn, { recursive: true });
+    others.set(id, { ticket: { ...ticket, id, cwd: its, session_id: null }, dir: turn, at: { ...at, cwd: its, state: { ...at.state!, ticket: id } } });
+    return { machine: new Machine({ app: `http://127.0.0.1:${port}`, dir: turn, state: join(server, 'turns', '.sync'), prefix }), there: prefix + its };
+  };
+  return { minion, server, repo, cwd, config, session, ticket, notes, told, mode, calls, bytes, lose, dir, machine, there: prefix + cwd, prefix, slug: projectSlug(cwd) };
 }
 
 /** A worktree in every state a turn leaves one in. */
@@ -161,6 +173,99 @@ test('a worktree goes to a machine and comes back with every file, its index and
   const { id_rsa: _k2, ...far } = all(s.there);
   assert.deepEqual(far, now);
   assert.equal(sh(s.there, 'rev-parse', 'HEAD'), sh(s.cwd, 'rev-parse', 'HEAD'));
+});
+
+/** Every setting of a repo's own config. */
+const settings = (dir: string) => sh(dir, 'config', '--local', '--list').split('\n');
+
+test('two turns starting at once on a machine new to the repo both start', async () => {
+  const s = await scheme();
+  const other = s.minion(8);
+  await Promise.all([s.machine.sync({ start: true }), other.machine.sync({ start: true })]);
+  for (const [dir, branch] of [
+    [s.there, 'ticket/7'],
+    [other.there, 'ticket/8'],
+  ]) {
+    assert.equal(sh(dir, 'rev-parse', '--abbrev-ref', 'HEAD'), branch);
+    assert.equal(sh(dir, 'status', '--porcelain'), '');
+    assert.equal(sh(dir, 'config', 'remote.origin.url'), 'https://example.com/x.git');
+  }
+});
+
+test('a turn running on the machine never sees a config with something missing while two others start', async () => {
+  const s = await scheme();
+  const two = [s.minion(8), s.minion(9)];
+  await s.machine.sync({ start: true });
+  // As its `git push -u` there does.
+  sh(s.there, 'config', 'branch.ticket/7.remote', 'origin');
+  const config = join(s.prefix + s.repo, '.git', 'config');
+  const seen = new Set<string>();
+  const watch = setInterval(() => seen.add(readFileSync(config, 'utf8')), 1);
+  await Promise.all(two.map((m) => m.machine.sync({ start: true }))).finally(() => clearInterval(watch));
+  seen.add(readFileSync(config, 'utf8'));
+  for (const text of seen) {
+    put(join(s.server, 'seen'), text);
+    const has = sh(s.repo, 'config', '--file', join(s.server, 'seen'), '--list').split('\n');
+    for (const want of ['core.bare=false', 'remote.origin.url=https://example.com/x.git', 'branch.ticket/7.remote=origin']) assert.ok(has.includes(want), `${want} in:\n${text}`);
+  }
+});
+
+test('a config.lock a killed git left on the machine stops no start, and is gone after it', async () => {
+  const s = await scheme();
+  await s.machine.sync({ start: true });
+  const lock = join(s.prefix + s.repo, '.git', 'config.lock');
+  put(lock, '[core]\n\tbare');
+  s.machine.lockMs = 300;
+  await s.machine.sync({ start: true });
+  assert.ok(!existsSync(lock));
+  sh(s.there, 'config', 'user.name', 'the turn can write it too');
+});
+
+test('a config.lock a git on the machine still holds is waited for, not taken', async () => {
+  const s = await scheme();
+  await s.machine.sync({ start: true });
+  const config = join(s.prefix + s.repo, '.git', 'config');
+  put(`${config}.lock`, `${readFileSync(config, 'utf8')}[branch "main"]\n\tremote = theirs\n`);
+  const held = lstatSync(`${config}.lock`).ino;
+  let done = false;
+  const start = s.machine.sync({ start: true }).then(() => (done = true));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(done, false);
+  assert.equal(lstatSync(`${config}.lock`).ino, held);
+  // The git that held it finishes, as git does.
+  renameSync(`${config}.lock`, config);
+  await start;
+  assert.ok(settings(s.there).includes('branch.main.remote=theirs'), 'and what it wrote is kept');
+});
+
+test('a start writes its own branches’ settings, not every minion’s, with a few git calls however many there are', async () => {
+  const s = await scheme();
+  const name = 'A "quoted" \\ name # not a comment; \t\n two lines ';
+  sh(s.repo, 'config', 'user.name', name);
+  let many = '';
+  for (const b of ['ticket/7', 'main', ...Array.from({ length: 1500 }, (_, i) => `old/${i}`)]) many += `[branch "${b}"]\n\tremote = origin\n\tmerge = refs/heads/${b}\n`;
+  appendFileSync(join(s.repo, '.git', 'config'), many);
+  const log = join(s.server, 'git-calls');
+  const bin = join(s.server, 'bin');
+  put(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()}' "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  await s.machine.sync({ start: true }).finally(() => (process.env.PATH = path));
+  assert.equal(
+    readFileSync(log, 'utf8')
+      .split('\n')
+      .filter((l) => / config /.test(l)).length,
+    2,
+    'one read on each side',
+  );
+  assert.equal(execFileSync('git', ['config', '--local', '-z', 'user.name'], { cwd: s.there, encoding: 'utf8' }), `${name}\0`);
+  assert.deepEqual(
+    settings(s.there)
+      .filter((l) => l.startsWith('branch.'))
+      .sort(),
+    ['branch.main.merge=refs/heads/main', 'branch.main.remote=origin', 'branch.ticket/7.merge=refs/heads/ticket/7', 'branch.ticket/7.remote=origin'],
+  );
 });
 
 test('a checkpoint sends only what changed: an untracked file already there does not go again', async () => {

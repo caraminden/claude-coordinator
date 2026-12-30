@@ -575,6 +575,71 @@ export async function branchesElsewhere(repo, gitDir) {
   return on;
 }
 
+/** The branches a worktree has been on. @param {string} gitDir @param {(string | null | undefined)[]} now */
+export async function beenOn(gitDir, ...now) {
+  const been = new Set(now.map((b) => b?.replace('refs/heads/', '') ?? '(no branch)'));
+  for (const l of (await git(['--git-dir', gitDir, 'reflog', 'show', '--format=%gs', 'HEAD', '--'], { ok: [128] })).split('\n')) for (const b of /^checkout: moving from (.+) to (.+)$/.exec(l)?.slice(1) ?? []) been.add(/^[0-9a-f]{40}$/.test(b) ? '(no branch)' : b);
+  return been;
+}
+
+// ---- a repo's config ----
+
+/** The settings `git config --list -z` printed, but for those with no value. @param {string} out */
+export const configEntries = (out) =>
+  out
+    .split('\0')
+    .filter((l) => l.includes('\n'))
+    .map((l) => /** @type {[string, string]} */ ([l.slice(0, l.indexOf('\n')), l.slice(l.indexOf('\n') + 1)]));
+
+/** The branch a setting is about, if it is a branch's. @param {string} key */
+export const branchOf = (key) => /^branch\.([^]+)\.[^.]+$/.exec(key)?.[1] ?? null;
+
+/** Settings as a config file's text. @param {[string, string][]} entries */
+function configText(entries) {
+  const quoted = (/** @type {string} */ v) => `"${v.replace(/[\\"]/g, '\\$&').replaceAll('\n', '\\n')}"`;
+  return entries
+    .map(([k, v]) => {
+      const [first, last] = [k.indexOf('.'), k.lastIndexOf('.')];
+      return `[${k.slice(0, first)}${first < last ? ` ${quoted(k.slice(first + 1, last))}` : ''}]\n\t${k.slice(last + 1)} = ${quoted(v)}\n`;
+    })
+    .join('');
+}
+
+/**
+ * Put a new config in place whole, holding its lock the way git does. Git holds that lock only while it writes the file,
+ * so one that stays as it is for `leftMs` was left by a git that was killed, and is removed.
+ * @param {string} common @param {number} leftMs @param {() => Promise<string>} text made once the lock is held
+ */
+async function replaceConfig(common, leftMs, text) {
+  const config = join(common, 'config');
+  const lock = `${config}.lock`;
+  /** @type {string | null} */
+  let was = null;
+  let since = 0;
+  for (;;) {
+    const file = await open(lock, 'wx').catch((err) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
+    if (file) {
+      try {
+        await file.writeFile(await text()).finally(() => file.close());
+        return await rename(lock, config);
+      } catch (err) {
+        await rm(lock, { force: true });
+        throw err;
+      }
+    }
+    const now = await stat(lock).then(
+      (st) => `${st.ino} ${st.size} ${st.mtimeMs}`,
+      () => null,
+    );
+    // Not the clock: a laptop that slept meanwhile has not watched it.
+    if (now !== was) [was, since] = [now, performance.now()];
+    else if (now && performance.now() - since > leftMs) await rm(lock, { force: true });
+    await sleep(100);
+  }
+}
+
 // ---- folders ----
 
 /** @typedef {[size: number, mtime: number]} Stat a file's size and time (ms) */
@@ -834,6 +899,7 @@ export class Machine {
     this.dir = o.dir;
     this.prefix = o.prefix ?? '';
     this.state = this.at(o.state);
+    this.lockMs = 10_000;
   }
 
   /** Where a path of the server's is here. @param {string} p */
@@ -1017,7 +1083,7 @@ export class Machine {
       if (snap.sha !== last) refs.push({ at: now, name: '', sha: snap.sha });
       const elsewhere = await branchesElsewhere(common, gitDir);
       for (const [name, sha] of Object.entries(await refsOf(common, ['refs/heads', 'refs/tags']))) if (name !== snap.branch && base[name] !== sha && base[`refused ${name}`] !== sha && !elsewhere.has(name)) refs.push({ at: now, name: name.slice('refs/'.length), sha });
-      for (const sha of await this.stashes(common, await this.beenOn(gitDir, snap.branch))) if (!base[`refs/stash/${sha}`]) refs.push({ at: now, name: `stash/${sha}`, sha });
+      for (const sha of await this.stashes(common, await beenOn(gitDir, snap.branch))) if (!base[`refs/stash/${sha}`]) refs.push({ at: now, name: `stash/${sha}`, sha });
     }
     const have = [...(last ? [last] : []), ...Object.keys(base).flatMap((k) => (/^(sent|refused) /.test(k) ? [] : [base[k]]))];
     return { common, refs, have, snaps: last ? [last] : [] };
@@ -1078,13 +1144,6 @@ export class Machine {
     return join(this.state, `refs-${createHash('sha256').update(look.repo).digest('hex').slice(0, 16)}.json`);
   }
 
-  /** The branches a worktree has been on. @param {string} gitDir @param {(string | null | undefined)[]} now */
-  async beenOn(gitDir, ...now) {
-    const been = new Set(now.map((b) => b?.replace('refs/heads/', '') ?? '(no branch)'));
-    for (const l of (await git(['--git-dir', gitDir, 'reflog', 'show', '--format=%gs', 'HEAD', '--'], { ok: [128] })).split('\n')) for (const b of /^checkout: moving from (.+) to (.+)$/.exec(l)?.slice(1) ?? []) been.add(/^[0-9a-f]{40}$/.test(b) ? '(no branch)' : b);
-    return been;
-  }
-
   /** Stashes made on those branches: the list is the repo's, every minion's here, and git names the branch each was made on. @param {string} common @param {Set<string>} been */
   async stashes(common, been) {
     const all = (await git(['--git-dir', common, 'reflog', 'show', '--format=%H %gs', 'refs/stash', '--'], { ok: [128] })).split('\n').filter(Boolean);
@@ -1099,17 +1158,23 @@ export class Machine {
     const gitDir = join(common, 'worktrees', look.name);
     if (!existsSync(common)) {
       await mkdir(repo, { recursive: true });
-      await git(['init', '-q', repo]);
+      // Made aside: another start here, or this one cut off, never leaves half a repo in its place.
+      const made = await mkdtemp(join(repo, '.git-new-'));
+      await git(['init', '-q', made]);
+      await rename(join(made, '.git'), common).catch((err) => {
+        if (!existsSync(common)) throw err;
+      });
+      await rm(made, { recursive: true, force: true });
     }
     const kept = ['--git-dir', common];
-    const was = await readFile(join(common, 'config'), 'utf8');
-    await writeFile(join(common, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n');
-    try {
-      for (const [k, v] of look.config) await git([...kept, 'config', '--add', k, v]);
-    } catch (err) {
-      await writeFile(join(common, 'config'), was);
-      throw err;
-    }
+    await replaceConfig(common, this.lockMs, async () => {
+      // What this turn needs, and the branch settings of the other turns here (their own `push -u` made some).
+      const sent = new Set(look.config.map(([k]) => branchOf(k)));
+      const others = await branchesElsewhere(common, gitDir);
+      const here = configEntries(await git(['config', '--file', join(common, 'config'), '--list', '-z'], { ok: [1, 128] }));
+      const theirs = here.filter(([k]) => others.has(`refs/heads/${branchOf(k)}`) && !sent.has(branchOf(k)));
+      return `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n${configText([...look.config, ...theirs])}`;
+    });
     await mkdir(join(common, 'info'), { recursive: true });
     await writeFile(join(common, 'info', 'exclude'), look.exclude);
 
@@ -1222,7 +1287,7 @@ export class Machine {
     /** What went before in a call whose answer did not come, and what home said it would not take. @param {string} name @param {string} sha */
     const offer = (name, sha) => base[`refused ${name}`] !== sha && refs.push({ name, old: base[name] ?? null, sent: (base[`sent ${name}`] ?? '').split(' ').filter(Boolean), sha });
     for (const [name, sha] of Object.entries(await refsOf(common, ['refs/heads', 'refs/tags']))) if (base[name] !== sha && !elsewhere.has(name)) offer(name, sha);
-    for (const sha of await this.stashes(common, await this.beenOn(gitDir, now.branch, look.branch))) if (!base[`refs/stash/${sha}`]) offer(`refs/stash/${sha}`, sha);
+    for (const sha of await this.stashes(common, await beenOn(gitDir, now.branch, look.branch))) if (!base[`refs/stash/${sha}`]) offer(`refs/stash/${sha}`, sha);
     const own = (/** @type {string} */ name) => name === now.branch || name === look.branch;
     /** @type {string | null} */
     let why = null;

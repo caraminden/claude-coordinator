@@ -13,7 +13,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Changed, Frames, ZERO, cutOff, place, branchesElsewhere, commonDir, complete, frame, git, gitDirOf, inside, listTree, packTo, refsOf, runs, same, snapHead, snapshot, statOf, take, unpack } from '../public/machine-sync.mjs';
+import { Changed, Frames, ZERO, beenOn, branchOf, configEntries, cutOff, place, branchesElsewhere, commonDir, complete, frame, git, gitDirOf, inside, listTree, packTo, refsOf, runs, same, snapHead, snapshot, statOf, take, unpack } from '../public/machine-sync.mjs';
 import type { Project, Store, Ticket } from './db.ts';
 import { HttpError, json, readJson } from './http.ts';
 import { ZONE } from './pacific.ts';
@@ -156,13 +156,11 @@ function rootsOf(d: StateDeps, s: TurnState, t: Ticket, p: Project): StateRoot[]
   return roots;
 }
 
-/** Settings a minion's git needs there, and no more: a remote's address without its login, none of this machine's helpers. */
-async function gitConfig(common: string): Promise<[string, string][]> {
-  const keep = /^(remote\.[^\n]+\.(url|fetch)|core\.(hookspath|commentchar)|user\.(name|email)|branch\.[^\n]+)$/i;
-  const all = (await git(['--git-dir', common, 'config', '--local', '--list', '-z'])).split('\0').filter((l) => l.includes('\n'));
-  return all
-    .map((l): [string, string] => [l.slice(0, l.indexOf('\n')), l.slice(l.indexOf('\n') + 1)])
-    .filter(([k]) => keep.test(k))
+/** Settings a minion's git needs there, and no more: a remote's address without its login, none of this machine's helpers, and of the branches' only those of `branches`. */
+async function gitConfig(common: string, branches: Set<string>): Promise<[string, string][]> {
+  const keep = /^(remote\.[^\n]+\.(url|fetch)|core\.(hookspath|commentchar)|user\.(name|email))$/i;
+  return configEntries(await git(['--git-dir', common, 'config', '--local', '--list', '-z']))
+    .filter(([k]) => keep.test(k) || branches.has(branchOf(k) ?? ''))
     .map(([k, v]) => [k, k.endsWith('.url') ? v.replace(/^(\w+:\/\/)[^/@]+@/, '$1') : v]);
 }
 
@@ -198,7 +196,8 @@ async function lookGit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work
   const onBranch = /^ref: (.+)$/m.exec(await readFile(join(w.common, 'HEAD'), 'utf8'))?.[1] ?? null;
   return {
     ...base,
-    config: await gitConfig(w.common),
+    // The branches its worktree is or has been on, and the main checkout's: a scheme's repo can hold thousands of others.
+    config: await gitConfig(w.common, await beenOn(w.gitDir, branch, ...(onBranch ? [onBranch] : []))),
     exclude: await readFile(join(w.common, 'info', 'exclude'), 'utf8').catch(() => ''),
     main: head ? { head, branch: onBranch } : null,
     refs: await refsOf(w.common, ['refs/heads', 'refs/remotes', 'refs/tags', `refs/citadel/kept/${t.id}`]),

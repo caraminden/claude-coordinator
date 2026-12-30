@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { type CardHold, leftoverLine } from '../src/card-hold.ts';
 import type { Armed } from '../src/ci-armed.ts';
+import { cardHoldKey } from '../src/db-keys.ts';
 import { Store } from '../src/db.ts';
 import { queueKey } from '../src/minion-queue.ts';
 import { git } from './git.ts';
@@ -199,8 +201,33 @@ test('a one-tap Ship It is refused on a held card; the same words typed still go
   quiet(m);
   for (const text of ['Yes, ship it', 'Ship now', 'Go ahead and ship it']) assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text, tap: true })).status, 409, text);
   assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text: 'Ship it' })).status, 202);
+});
+
+test('after a typed go the minion can settle its held card, but stays on hold', async () => {
+  const m = await minion();
+  const q = await question();
+  await m.hold({ action: 'hold', why: WHY, question: q.href });
+  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Ship it' }); // sent through the server it would start a turn, whose end ends this test's token
   assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).status, 200, 'the typed go counts, so the minion can settle the card it answers');
   assert.equal((await m.press()).status, 409);
+  assert.equal((await m.post()).status, 409, 'settling the card leaves the minion on hold: it cannot post a card that ships');
+  assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text: 'Ship it', tap: true })).status, 409);
+  assert.equal((await m.hold({ action: 'lift' })).status, 200, 'with no card left the hold still lifts');
+  assert.equal((await m.post()).status, 201);
+});
+
+test('a click on another card of the minion is not a typed go: the held card stays', async () => {
+  const m = await minion();
+  const q = await question();
+  await m.hold({ action: 'hold', why: WHY, question: q.href });
+  const options = [
+    { label: 'Blue', recommended: true },
+    { label: 'Red', why_not: 'Loud' },
+  ];
+  const other = await as(m.id)(`/api/tickets/${m.id}/questions`, { questions: [{ question: 'Which colour?', options }] });
+  assert.equal(other.status, 201, JSON.stringify(other.data));
+  assert.equal((await srv.call(`/api/tickets/${m.id}/answer`, { questionId: other.data.id, answers: [{ selected: ['Blue'], other: '' }] })).status, 202);
+  assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, { questionId: m.card })).status, 409);
 });
 
 test('a ship card still waiting for CI is held and withdrawn like a posted one', async () => {
@@ -216,10 +243,9 @@ test('a ship card still waiting for CI is held and withdrawn like a posted one',
   const q = await question();
   const r = await m.hold({ action: 'hold', why: WHY, question: q.href });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(armed()!.card!.hold!.href, q.href);
   assert.equal((await m.post()).status, 409, 'nor posted another way');
   assert.equal((await m.hold({ action: 'lift' })).status, 200);
-  assert.equal(armed()!.card!.hold, undefined);
+  assert.ok(armed(), 'still goes out when CI passes');
   assert.equal((await m.hold({ action: 'withdraw', why: WHY })).status, 200);
   assert.equal(armed(), undefined, 'it never goes out');
   assert.equal((await m.hold({ action: 'withdraw', why: WHY })).status, 409);
@@ -260,4 +286,17 @@ test('once the question is answered the card stays on hold, the Taskmaster is to
   const lifted = await srv.call(`/api/tickets/${m.id}/ship-card`, { action: 'lift' });
   assert.equal(lifted.status, 200, JSON.stringify(lifted.data));
   assert.match(m.queue()!.held!.at(-1)!.text, /Cara took your Ship It card off hold/);
+});
+
+test('a hold whose question was dismissed is reported to the Taskmaster that made it, or to any other once that one is gone', async () => {
+  const m = await minion();
+  const q = await question();
+  await m.hold({ action: 'hold', why: WHY, question: q.href });
+  const told = (id: number) => leftoverLine(store, { id, project_id: projectId })?.includes(`#${m.state().number}'s Ship It card`) ?? false;
+  assert.equal(told(taskmaster), false, 'its question is still open');
+  assert.equal((await srv.call(`/api/tickets/${taskmaster}/dismiss`, { cardId: q.id })).status, 200);
+  assert.equal(told(taskmaster), true);
+  assert.equal(told(otherTaskmaster), false, 'the one that holds it decides');
+  store.setSetting(cardHoldKey(m.id), { ...store.getSetting<CardHold>(cardHoldKey(m.id))!, taskmaster: 999_999 });
+  assert.equal(told(otherTaskmaster), true);
 });

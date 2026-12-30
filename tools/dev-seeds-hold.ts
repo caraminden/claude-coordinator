@@ -2,6 +2,8 @@
 import type { Armed } from '../src/armed-handoff.ts';
 import { armedKey } from '../src/db-keys.ts';
 import { cardHref } from '../src/card-links.ts';
+import type { CardHold } from '../src/card-hold.ts';
+import { cardHoldKey } from '../src/db-keys.ts';
 import { holdLine } from '../src/ship-hold.ts';
 import { chat, hex, minion, route, taskmaster, type SeedCtx } from './dev-seeds.ts';
 
@@ -42,8 +44,9 @@ export const heldCardSeed = {
       ],
     });
     const href = cardHref(tm, q);
-    const ship = (title: string, extra: object) => {
+    const ship = (title: string, extra: { hold?: CardHold; settled?: object }) => {
       const t = minion(c, title, { note: 'risk high: needs a go to ship' });
+      if (extra.hold) c.store.setSetting(cardHoldKey(t.id), extra.hold);
       const w = chat(c, t, 10);
       w.asked('Redraw the unread badges.');
       w.init();

@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { armedKey, armForCi, ciFinished, holdArmed, registerCiArmed, type Armed } from '../src/ci-armed.ts';
+import { armedKey, armForCi, ciFinished, registerCiArmed, type Armed } from '../src/ci-armed.ts';
 import { Outbox, type OutboxRunner } from '../src/outbox.ts';
 import { Store, type EventRow } from '../src/db.ts';
+import { cardHoldKey } from '../src/db-keys.ts';
 import type { App } from '../src/http.ts';
 import type { Runner } from '../src/runner.ts';
 import { fake } from './typed.ts';
@@ -287,31 +288,15 @@ test("a dismissed minion's armed row is held for 3 days", async () => {
   assert.match(deliveriesOf(s.store, 'ci_armed')[0].payload.note ?? '', /armed card for CI/);
 });
 
-// #3125: a Taskmaster's hold reaches a ship card before CI posts it.
+// #3125: a Taskmaster's hold is the minion's, so a card CI posts later starts on it, and CI dropping the card keeps it.
 const hold = { at: 1, why: 'the review found faults', href: '#/p/1/t/2?e=3', taskmaster: 2, ask: { event: 3, ticket: 2 } };
-test('a card held while armed is posted on hold, and a withdrawn one is not posted', async () => {
+test('a card CI posts for a minion on hold starts on hold, also after CI dropped an earlier one', async () => {
   const s = setup('held');
   await armForCi(s.app, s.ticket, { card });
-  assert.equal(holdArmed(s.app, s.ticket.id, hold), true);
-  await finish(s, pr(s.sha), 'passed');
-  assert.deepEqual((s.log.events.at(-1)![1] as { hold?: unknown }).hold, hold);
-
-  const w = setup('withdrawn');
-  await armForCi(w.app, w.ticket, { card, coordinator: { text: 'CI is green', urgent: false } });
-  assert.equal(holdArmed(w.app, w.ticket.id, 'withdraw'), true);
-  await finish(w, pr(w.sha), 'passed');
-  assert.deepEqual(
-    w.log.events.filter(([k]) => k === 'question'),
-    [],
-    'no card',
-  );
-  assert.equal(w.log.relays.length, 1, 'its message to the Taskmaster still goes');
-});
-
-test('a card posted by CI beside one already on hold starts on hold', async () => {
-  const s = setup('beside');
+  s.store.setSetting(cardHoldKey(s.ticket.id), hold);
+  assert.equal((await finish(s, pr(s.sha), 'failed'))!.fired, false);
   await armForCi(s.app, s.ticket, { card });
-  s.store.addEvent(s.ticket.id, 'question', { id: 'old', kind: 'merge', questions: card.questions, hold });
   await finish(s, pr(s.sha), 'passed');
-  assert.deepEqual((s.log.events.at(-1)![1] as { hold?: unknown }).hold, hold);
+  const posted = s.log.events.filter(([k]) => k === 'question').map(([, d]) => (d as { hold?: unknown }).hold);
+  assert.deepEqual(posted, [hold]);
 });

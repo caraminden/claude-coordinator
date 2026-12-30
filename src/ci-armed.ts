@@ -12,7 +12,7 @@ import type { Delivery, NewDelivery } from './db/deliveries.ts';
 import type { Outbox, Outcome } from './outbox.ts';
 import { plainNotice } from './login-notices.ts';
 import { runsOnPullRequest, type PrSnapshot } from './github.ts';
-import { armedShipCard, heldBy, type CardHold } from './card-hold.ts';
+import { heldBy } from './card-hold.ts';
 import { HttpError, type App } from './http.ts';
 import { NOTIFY_STATES } from './push.ts';
 import { ensureCoordinator } from './routes/projects.ts';
@@ -63,8 +63,6 @@ export interface Card {
   cabalForm?: { lead: number; width: number; rows: { id: number; sig: string }[] };
   /** A runner_probe card (#2608): whose container and which runner its Allow is for; only that person's pick counts. */
   probe?: { uid: number; runner: string; plan?: boolean };
-  /** A ship card held by the Taskmaster while it waited for CI (#3125): it is posted on hold. */
-  hold?: CardHold;
 }
 export interface Armed {
   sha: string;
@@ -85,8 +83,8 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
   const { runner } = app;
   const { questions, kind, into, to, notice, doc, secret, steps, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe, url } = card;
   const id = randomBytes(6).toString('hex');
-  // The minion's ship card is on hold (#3125): one posted beside it starts on hold too.
-  const hold = card.hold ?? (kind && ticket.kind === 'ticket' ? heldBy(app.store, ticket.id) : undefined);
+  // A minion on hold (#3125): the card armed for CI before the hold goes out with nobody there to refuse it.
+  const hold = kind && heldBy(app.store, ticket.id);
   const data = {
     id,
     questions,
@@ -184,17 +182,6 @@ export async function tellTaskmaster(app: App, ticket: TicketFields, text: strin
 }
 
 const git = (cwd: string, args: string[]) => gitOut(args, cwd);
-
-/** A Taskmaster holds, lifts (`hold` null) or withdraws the ship card a minion armed for CI. Whether there was one. */
-export function holdArmed(app: App, ticketId: number, hold: CardHold | null | 'withdraw'): boolean {
-  const found = armedShipCard(app.store, ticketId);
-  if (!found) return false;
-  const { row, armed, card } = found;
-  const { card: _, ...rest } = armed;
-  if (hold === 'withdraw' && !rest.coordinator) return app.outbox!.cancel(row.id, 'the Taskmaster withdrew it');
-  const payload = hold === 'withdraw' ? { ...rest, note: armNote(rest) } : { ...armed, card: { ...card, hold: hold ?? undefined } };
-  return app.store.updateDelivery(row.id, { payload }, ['waiting']);
-}
 
 async function prCi(cwd: string): Promise<boolean> {
   const dir = join(cwd, '.github', 'workflows');

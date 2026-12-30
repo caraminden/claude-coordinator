@@ -1,7 +1,7 @@
 // A Taskmaster holds, withdraws or lifts the hold on a minion's Ship It card (#3125); a person can lift one. The rules: src/card-hold.ts.
 import { armedShipCard, cardName, heldBy, isShipReply, newerQuestion, openShipCards, replies, shipCard, type CardHold } from '../card-hold.ts';
 import { cardWhat } from '../card-links.ts';
-import { holdArmed } from '../ci-armed.ts';
+import { cardHoldKey } from '../db-keys.ts';
 import { HttpError, json, oneOf, readJson, str, type App, type Route } from '../http.ts';
 import { pacificClock } from '../pacific.ts';
 import { deciding } from '../plan-cards.ts';
@@ -44,15 +44,19 @@ export const cardHoldRoutes: Route[] = [
       const cards = openShipCards(store, id);
       const armed = armedShipCard(store, id);
       const asksToMerge = runner.approvals.cards(id).some((c) => cardWhat('approval', c) === 'ship');
-      if (!cards.length && !armed) throw noCard(store, id, asksToMerge);
+      const was = heldBy(store, id);
+      if (!cards.length && !armed && !was) throw noCard(store, id, asksToMerge);
       if (cards.some((e) => deciding.has(e.id))) throw new HttpError(409, 'Too late to hold: someone is answering that card right now. Read the minion again in a moment to see their pick');
-      const name = cardName(cards.length ? shipCard(cards.at(-1)!)! : armed!.card);
+      const name = cardName((cards.length ? shipCard(cards.at(-1)!) : armed?.card) ?? {});
       const at = Date.now();
       if (action === 'lift') {
-        if (!heldBy(store, id)) throw new HttpError(409, `Its ${name} card isn't on hold`);
+        if (!was) throw new HttpError(409, `Its ${name} card isn't on hold`);
       } else if (action === 'hold' && (armed?.card.doc || cards.some((e) => shipCard(e)!.doc))) throw new HttpError(409, 'Its card is answered on a page of its own, where a hold does not show: withdraw it instead');
       const hold: CardHold | null = action === 'hold' ? { at, why, href: ask!.href, taskmaster: caller!.id, ask: { event: ask!.event, ticket: ask!.ticket } } : null;
-      if (armed) holdArmed(app, id, action === 'withdraw' ? 'withdraw' : hold);
+      // A card CI is about to post is dropped whole, a message to the Taskmaster armed with it too: the Taskmaster is the one withdrawing.
+      if (armed && action === 'withdraw' && !app.outbox!.withdraw(armed.row.id, 'the Taskmaster withdrew it')) throw new HttpError(409, 'CI just passed and its card is being posted right now: call this again in a moment');
+      if (hold) store.setSetting(cardHoldKey(id), hold);
+      else store.deleteSetting(cardHoldKey(id));
       for (const e of cards) {
         const { hold: _, ...card } = shipCard(e)!;
         if (action === 'withdraw') {

@@ -265,7 +265,7 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
     },
   },
   'question-card': {
-    about: 'a minion waiting on two open question cards: one pick with a recommended option, one multi-select',
+    about: 'a minion waiting on two open question cards: one pick with a recommended option, one multi-select that says its minion stays open',
     seed(c) {
       const t = minion(c, 'Sidebar badge colours', { note: 'needs a pick: badge colours' });
       const w = chat(c, t, 12);
@@ -290,6 +290,7 @@ export const SCENARIOS: Record<string, { about: string; seed: (c: SeedCtx) => st
       });
       w.put('question', {
         id: hex(),
+        stayOpen: 'it runs the chapter 1.00 film, which is still rendering',
         questions: [
           {
             question: 'Run this first, in an admin PowerShell window, then say which places should reach the new badge?\n\n```powershell-admin\nicacls "C:\\citadel" /grant Users:F\n```\n\nOr in WSL:\n\n```wsl\nls ~/citadel\n```',

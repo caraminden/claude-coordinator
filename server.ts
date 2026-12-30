@@ -800,6 +800,7 @@ function liveOn(head: string | null, booted = false) {
     if (booted && !(await waiters.prove())) return;
     waiters.proven = head;
     await waiters.check(head);
+    await longJobs.refresh(); // deployLive asks them, and a server just started has read none
     for (const id of await waiters.pendingLive()) runner.deployLive(id);
     await passLiveClaims();
     // Last, so nothing above waits on it; after waiters.check, which moves the head that says whose code is live.
@@ -1307,6 +1308,7 @@ const longJobs = new LongJobs({
   },
 });
 // The pump's and CI's lookups read this, not the folder (#1980).
+runner.followed = () => ({ longs: longJobs.list(), watches: machines.boxWatches() });
 if (!BOOT_CHECK) every('long jobs folder', 3_000, () => longJobs.refresh());
 if (!BOOT_CHECK && !PREVIEW) every('long heavy jobs', 60_000, () => longJobs.pump(), 30_000);
 // Contraption turns and app deploys run as the server's children: a restart waits for them. Ultra reviews

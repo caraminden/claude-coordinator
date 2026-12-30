@@ -74,6 +74,8 @@ export const KEEP_MS = 7 * 24 * 3600_000;
 const ID = /^[a-z0-9]+-\d+-[a-z0-9]+$/;
 const ACTIVE: LongState[] = ['dispatched', 'running'];
 const ENDED: LongState[] = ['done', 'failed', 'lost'];
+/** Whether the minion that queued it still has its end to hear. */
+export const longOwed = (j: LongJob) => (ENDED.includes(j.state) ? j.woke === false : true);
 const same = (a: string | null, b: string) => a?.toLowerCase() === b.toLowerCase();
 
 const dur = (ms: number) => (ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : `${(ms / 3600_000).toFixed(1)} h`);

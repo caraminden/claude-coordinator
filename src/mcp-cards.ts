@@ -67,6 +67,7 @@ export const ASK_QUESTION = () => ({
       },
       to: DIRECT_TO,
       not_duplicate: { type: 'boolean', description: 'true: post though refused as a twin; yours differs' },
+      stay_open: { type: 'string', maxLength: 160, description: 'With starts: why you carry on after them, shown on the card, e.g. "it runs the chapter 1.00 film". Left out, a pick that starts everything closes you once nothing is left' },
       doc: {
         type: 'string',
         maxLength: 1000,
@@ -421,11 +422,20 @@ export async function runCardsTool(name: string, args: Record<string, unknown>):
         armed,
         merged,
         warning,
-      } = await call('POST', `/api/tickets/${C().TICKET}/questions`, { questions: args.questions, ...(args.not_duplicate === true ? { not_duplicate: true } : {}), ...(args.kind ? { kind: args.kind } : {}), ...(args.hand_off !== undefined ? { hand_off: args.hand_off } : {}), ...direct, ...ci, ...everyone });
+      } = await call('POST', `/api/tickets/${C().TICKET}/questions`, {
+        questions: args.questions,
+        ...(args.not_duplicate === true ? { not_duplicate: true } : {}),
+        ...(args.stay_open != null ? { stay_open: args.stay_open } : {}),
+        ...(args.kind ? { kind: args.kind } : {}),
+        ...(args.hand_off !== undefined ? { hand_off: args.hand_off } : {}),
+        ...direct,
+        ...ci,
+        ...everyone,
+      });
       if (armed) return `${armed} End your turn now with a short reply that says the card comes once CI passes, and set state outside.`;
       // A card whose options carry starts (#2050) says once what a pick does, here rather than in the always-loaded schema.
       const starts = (args.questions as { options?: { start?: unknown }[] }[]).some((q) => q.options?.some((o) => o.start))
-        ? " A pick of options with start (no typed words) starts those minions by itself: when that was the whole answer and all started, you and your Taskmaster get it as held mail; else you are woken with what started and what refused. A pick with typed words starts nothing and wakes you as usual. A start joins no build or chain unless it says so (build, start_after: a minion that already exists). Siblings picked on this card chain with after (the leader option's label) and when (live, default, or merged): the leader starts first and the follower is sealed on its new number; a leader not picked is skipped: the follower waits for the nearest picked one before it, else starts at once, its brief saying so."
+        ? ` A pick of options with start (no typed words) starts those minions by itself: when that was the whole answer and all started, ${args.stay_open != null ? 'you stay open and are woken to carry on' : 'you and your Taskmaster get it as held mail, and you are closed once nothing is left for people (stay_open on the card says why you carry on instead)'}; else you are woken with what started and what refused. A pick with typed words starts nothing and wakes you as usual. A start joins no build or chain unless it says so (build, start_after: a minion that already exists). Siblings picked on this card chain with after (the leader option's label) and when (live, default, or merged): the leader starts first and the follower is sealed on its new number; a leader not picked is skipped: the follower waits for the nearest picked one before it, else starts at once, its brief saying so.`
         : '';
       // The handoff-set check (#2401): a warning line, first, so it is read before the end-your-turn text.
       const warned = warning ? `${warning}\n` : '';

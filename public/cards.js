@@ -1117,6 +1117,12 @@ export function questionCard(ticketId, card, opts = {}) {
     },
   );
   const row = h('div', { class: 'row' }, attach, status, h('span', { class: 'spacer' }), progress, dismiss, sendBtn);
+  const staysEl = h('div', { class: 'stays-open' });
+  const drawStays = (/** @type {string | undefined} */ why) => {
+    staysEl.hidden = !why;
+    if (why) staysEl.replaceChildren(h('b', {}, 'Stays open: '), cardText(why, ticketId));
+  };
+  drawStays(card.stayOpen);
   el.addEventListener('paste', (e) => {
     const files = /** @type {Element} */ (e.target).closest?.('.other') ? pastedFiles(/** @type {DataTransfer} */ (e.clipboardData)) : [];
     if (answered || !files.length) return;
@@ -1132,7 +1138,7 @@ export function questionCard(ticketId, card, opts = {}) {
     e.preventDefault();
     atts.add(dropped);
   });
-  el.append(head.el, holdEl, sentNote, ...card.questions.map(drawQ), atts.el, picker, row);
+  el.append(head.el, holdEl, sentNote, ...card.questions.map(drawQ), staysEl, atts.el, picker, row);
   refresh();
   if (card.hold) drawHold(card.hold);
 
@@ -1140,11 +1146,12 @@ export function questionCard(ticketId, card, opts = {}) {
     el,
     // Questions the minion added to this card later in its turn (question_more, which carries the whole list and
     // replays after the card itself): only the ones not drawn yet are added, above the Send row.
-    extend(/** @type {Q[]} */ questions) {
+    extend(/** @type {Q[]} */ questions, /** @type {string | undefined} */ stayOpen) {
+      drawStays(stayOpen);
       for (const q of questions.slice(card.questions.length)) {
         card.questions.push(q);
         if (picks.length < card.questions.length) picks.push({ selected: new Set(), other: '' }); // kept picks may already cover it (a redrawn card)
-        atts.el.before(drawQ(q, card.questions.length - 1));
+        staysEl.before(drawQ(q, card.questions.length - 1));
       }
       sendBtn.textContent = 'Send answers';
       el.removeAttribute('data-single'); // two questions now: the right-click "Answer: X" would answer only the first

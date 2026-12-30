@@ -734,7 +734,7 @@ function drawEvent(event, scroll, followed = false) {
     const card = /** @type {HTMLElement | null} */ (log.querySelector(`[data-eid="${data.event}"]:not(.card-reply)`));
     if (card && replyShows(data) && !card.previousElementSibling?.matches('.card-reply')) card.before(cardReply(data.reply, event.ticket_id));
   } else if (event.kind === 'question_more') {
-    openView().cards.get(data.id)?.extend(data.questions);
+    openView().cards.get(data.id)?.extend(data.questions, data.stayOpen);
   } else if (event.kind === 'question_step') {
     openView().cards.get(data.id)?.markStep?.(data.step, data.mark);
   } else if (event.kind === 'question_hold') {

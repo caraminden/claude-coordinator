@@ -345,6 +345,39 @@ test('an all-started pick dismisses its owner when nothing is left for people, a
   }
 });
 
+test('a card that says why its minion stays open shows it, and a pick that starts everything leaves the minion open and tells it what started (#3167)', async () => {
+  const s = await bootServer();
+  try {
+    const { data: p } = await s.call('/api/projects', { name: 'Delve' });
+    const { data: owner } = await s.call(`/api/projects/${p.id}/tickets`, { title: 'Film', message: 'Run the film.', model: 'claude-sonnet-5-5', effort: 'medium' });
+    await mintedAgentToken(s.data, owner.id);
+    await until(`#${owner.number} idle`, async () => (await s.call(`/api/tickets/${owner.id}`)).data.ticket.status !== 'running');
+    const handoffs = join(s.data, 'projects', String(p.id), 'shared', 'project', 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    writeFileSync(join(handoffs, 'a.md'), '# Handoff a\n\n## Goal\nDo a.\n');
+    const post = async (options: object[], extra: object) => {
+      const r = await fetch(`${s.base}/api/tickets/${owner.id}/questions`, { method: 'POST', headers: { Authorization: `Bearer ${agentToken(s.data, owner.id)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ questions: [{ question: 'Start it?', options }], ...extra }) });
+      return { status: r.status, data: await json<{ id: string; error?: string }>(r) };
+    };
+    const no = { label: 'No', why_not: 'Slower' };
+    const start = { label: 'Start a', recommended: true, start: { handoff: join(handoffs, 'a.md'), title: 'Do a', type: 'feature' } };
+    const why = 'it runs the chapter 1.00 film';
+    assert.equal((await post([{ label: 'Yes', recommended: true }, no], { stay_open: why })).status, 400, 'no start on it: no pick would close the minion');
+    const card = await post([start, no], { stay_open: why });
+    assert.equal(card.status, 201, JSON.stringify(card.data));
+    const events = async () => (await s.call(`/api/tickets/${owner.id}/events?after=0`)).data as Ev[];
+    assert.equal(JSON.parse((await events()).find((e) => e.kind === 'question')!.data).stayOpen, why, 'the card carries the reason people read');
+
+    assert.equal((await s.call(`/api/tickets/${owner.id}/answer`, { questionId: card.data.id, answers: [{ selected: ['Start a'] }] })).status, 202);
+    const { status, held_mail } = (await s.call(`/api/tickets/${owner.id}`)).data.ticket as { status: string; held_mail: Held };
+    assert.notEqual(status, 'closed');
+    assert.ok(!held_mail?.items.length, 'it is told now, not on some later turn');
+    assert.match(answerTo(await events(), card.data.id), /Citadel started #\d+ Do a .*You stay open, as your card said \(it runs the chapter 1\.00 film\): carry on\./);
+  } finally {
+    await s.stop();
+  }
+});
+
 test('leftForPeople keeps an owner open for its state, a turn, a card, a lead, and work on its branch not on main (#2175)', async () => {
   const repo = mkdtempSync(join(tmpdir(), 'left-'));
   try {

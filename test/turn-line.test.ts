@@ -885,7 +885,7 @@ test("a minion woken by the end of what it waited for goes ahead of its person's
 test('a Stop stops the job a minion waits for, says so, and a turn meanwhile hears of it; only a running minion turn starts one', async () => {
   const id = minion();
   let ran = true;
-  runner.jobs = { running: () => [], turnLine: () => 'The server still works on `npm test`', stop: (t) => t === id && ran && !(ran = false) };
+  runner.jobs = { running: () => [], unheard: () => [], turnLine: () => 'The server still works on `npm test`', stop: (t) => t === id && ran && !(ran = false) };
   try {
     assert.deepEqual(runner.jobTurn(id), { refuse: 'No turn of this minion is running' });
     say(id);

@@ -181,6 +181,8 @@ A handoff is a brief kept in a file so a fresh minion can begin from it.
 - A handoff in the set for another scheme's repo, waiting on this scheme's pieces, isn't left as held mail ("pass it on
   once 2–4 are live" fires nothing). Once the pieces are started and have numbers, queue it yourself:
   `relay_when_live` with `to` (that scheme), `after` (the pieces' #N) and the handoff's path; it goes when they're all live.
+- A pick that starts everything on your card closes you once nothing is left. With work of your own after it (a release
+  you run, results you wait for), pass `stay_open` with why: people read it on the card, and the pick wakes you to carry on.
 - A handoff matches the option it is offered as, before the card is posted: a card start passes the file
   unread (ADR 0038). When a pick comes with words or from a choices page and narrows or changes it (fewer
   pieces, another option, a different number), whoever reads it (the Taskmaster or the card's minion) edits

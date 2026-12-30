@@ -322,6 +322,7 @@ export interface QuestionCard {
   handoff?: object;
   to?: string;
   mergeable?: true;
+  stayOpen?: string;
   notice?: string;
   doc?: { path: string; title: string };
   secret?: { name: string; scope: string; why?: string };

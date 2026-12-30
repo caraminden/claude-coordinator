@@ -89,6 +89,18 @@ export async function cleanStart(app: App, projectId: number, raw: unknown, wher
   return { handoff, title, type, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(s.start_after != null ? { start_after: s.start_after as number } : {}), ...(build ? { build } : {}), ...(after ? { after } : {}), ...(when ? { when } : {}), ...(machines.length ? { machines } : {}) };
 }
 
+/**
+ * What a card with starts may be, and its `stay_open`: why its minion carries on after a pick that starts everything, shown on
+ * the card (Cara, 2026-12-30: "Yes, let it say so"). A start is a minion's plain card: a Taskmaster starts its own with create_ticket.
+ */
+export function cleanStayOpen(raw: unknown, questions: { options: { start?: CardStart }[] }[], plain: boolean): string | null {
+  const starts = questions.some((q) => q.options.some((o) => o.start));
+  if (starts && !plain) throw new HttpError(400, "start goes on a minion's own question card, not a ship card or a Taskmaster's (a Taskmaster starts minions with create_ticket)");
+  if (raw == null) return null;
+  if (!starts) throw new HttpError(400, 'stay_open goes on a card whose options carry a start: no other pick closes you');
+  return str(raw, 'stay_open', 160);
+}
+
 /** Once every option is cleaned: turn each `after` (a sibling's label or handoff) into that sibling's handoff, refusing an unknown sibling, itself, or a loop. */
 export function resolveAfters(questions: { options: { label: string; start?: CardStart }[] }[]): void {
   const opts = questions.flatMap((q) => q.options.filter((o) => o.start));

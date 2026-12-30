@@ -15,6 +15,11 @@ import { sweepTmpDirs } from './turn-tmp.ts';
 
 /** A dismissed minion's temp folder stays this long, so a reopen finds its files (#3167). At 170 dismissals a day of 150 MB each it holds about 25 GB. */
 const TMP_KEEP_MS = 24 * 3_600_000;
+/** A folder not made yet is empty; any other error is the caller's to log. */
+const noFolder = (err: unknown): string[] => {
+  if (thrown(err).code !== 'ENOENT') throw err;
+  return [];
+};
 
 /** What the cleanup needs from the Runner. */
 export interface CleanupDeps {
@@ -85,7 +90,7 @@ export class DismissedCleanup {
   async sweepTmp(): Promise<void> {
     const { store, turns, lanes } = this.d;
     let cleared = 0;
-    for (const name of await readdir(join(this.d.dataDir, 'projects')).catch(() => [] as string[])) {
+    for (const name of await readdir(join(this.d.dataDir, 'projects')).catch(noFolder)) {
       if (!/^\d+$/.test(name)) continue;
       const keep = (id: number) => {
         const t = store.getTicket(id);

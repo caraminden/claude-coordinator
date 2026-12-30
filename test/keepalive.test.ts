@@ -587,7 +587,7 @@ test('a minion waiting on a job the server runs is idle to keepalives, whatever 
   runner.keepaliveSweep(end + KEEPALIVE_AFTER_MS);
   await idle(id);
   assert.equal(callCount(), before, 'blocked alone turns it away');
-  runner.jobs = { running: () => [{}] as MinionJob[], turnLine: () => null, stop: () => false };
+  runner.jobs = { running: () => [{}] as MinionJob[], unheard: () => [], turnLine: () => null, stop: () => false };
   runner.keepaliveSweep(end + KEEPALIVE_AFTER_MS + 60_000);
   await until('the keepalive to run', () => callCount() > before);
   await idle(id);

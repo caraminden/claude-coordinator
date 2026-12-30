@@ -37,7 +37,12 @@ Status: accepted, 2026-11-25. Built by #2050. Reverses Cara's "Not now" of 2026-
 - And when nothing is left for people either, the server dismisses the owner there and then (#2175, 2026-11-26), with a
   "so the server dismissed this minion" note naming what started: no other card waits, its state is ready or none, no turn
   runs or waits, it leads no build or cabal, and its branch has nothing main lacks (commits or uncommitted files, and a git that can't tell keeps it open). Any of
-  those keeps it open with the held mail, as before (`leftForPeople`, src/card-starts.ts).
+  those keeps it open with the held mail, as before (`leftForPeople`, src/card-starts.ts). So does work the server still
+  does for it: a job, a handed-over wait, a long job, a job followed on a lent computer, a wake it set (#3167, 2026-12-30).
+- A minion with work of its own after the starts says so: `stay_open: "<why>"` on ask_question, beside options that carry
+  a start (#3167; Cara, 2026-12-30, picked "Yes, let it say so"). The card shows people "Stays open: <why>", and a pick
+  that starts everything wakes the owner with what started, to carry on, rather than closing it. A card without it closes
+  its minion as above.
 - The scheme's Taskmaster gets held mail (a fyi) naming what started.
 - A pick with typed words or a picture starts nothing: the words may change the brief, so the owner is woken as before
   and passes the picks on.

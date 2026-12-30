@@ -157,6 +157,11 @@ export class MinionJobs {
     return this.jobs.filter((j) => j.ticket === ticket && !j.quiet && j.ended === undefined);
   }
 
+  /** Its jobs whose end it hasn't heard: the running ones, and one that ended moments ago and still owes its wake. */
+  unheard(ticket: number): MinionJob[] {
+    return this.jobs.filter((j) => j.ticket === ticket && !j.quiet);
+  }
+
   /** Jobs in a person's container, which must not be stopped under them. */
   inContainer(container: string): number {
     return this.jobs.filter((j) => j.container === container && j.ended === undefined).length;

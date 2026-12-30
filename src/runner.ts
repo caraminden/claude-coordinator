@@ -27,7 +27,7 @@ import { taskmasterMemory } from './memory-files.ts';
 import { Fresh, roleWord, type FreshState } from './fresh.ts';
 import { HeldMail } from './held-mail.ts';
 import { KeepaliveRun } from './keepalive-run.ts';
-import { Closing, DeployWaits } from './closing.ts';
+import { Closing, type ClosingDeps, DeployWaits, withoutClose } from './closing.ts';
 import type { WaitRow } from './waits-readout.ts';
 import { TaskmasterCards } from './taskmaster-cards.ts';
 import { TurnEvents } from './turn-events.ts';
@@ -506,7 +506,9 @@ export class Runner {
   /** Whether its handed-off ship is still in line (src/ship-handoff.ts), asked as a turn starts; set by the server. */
   shipInLine: (ticketId: number) => Promise<boolean> = async () => false;
   /** The jobs it runs on the server past its turns (#1890, src/minion-jobs.ts), set by the server. */
-  jobs: Pick<MinionJobs, 'stop' | 'running' | 'turnLine'> | null = null;
+  jobs: Pick<MinionJobs, 'stop' | 'running' | 'unheard' | 'turnLine'> | null = null;
+  /** Every minion's long jobs and followed jobs on lent computers (src/long-jobs.ts, machines.boxWatches), set by the server. */
+  followed: ClosingDeps['followed'] = () => ({ longs: [], watches: [] });
   /** Each stream event of a turn as it arrived, the ones not stored too (the cut-off commands, #1992); never throws. */
   onRawEvent: (ticketId: number, ev: ClaudeEvent) => void = () => {};
   /** Called when a turn's process has exited, however the turn ended. */
@@ -945,6 +947,7 @@ export class Runner {
       forgetMaps: (id) => this.forgetMaps(id),
       jobs: () => this.jobs,
       waits: (t) => this.outboxWaits(t),
+      followed: () => this.followed(),
       onClose: (id) => this.onClose(id),
       endStartNow: (id) => this.startNow.end(id),
       clearBuild: (t) => this.cleanup.clearBuild(t),
@@ -3715,7 +3718,7 @@ export class Runner {
     if (close && !keep) {
       this.close(ticketId, `Claude dismissed this minion${closeReason ? `: ${closeReason}` : '.'}`);
     } else {
-      if (keep) this.emit(ticketId, 'note', { text: turn?.closingByServer ? `${closeReason} It stays open: ${keep}.` : `Claude asked to dismiss this minion, but ${keep}, so it stays open.` });
+      if (keep) this.emit(ticketId, 'note', { text: turn?.closingByServer ? `${withoutClose(closeReason ?? '')} It stays open: ${keep}.` : `Claude asked to dismiss this minion, but ${keep}, so it stays open.` });
       // The note is for people; the next turn hears it too, so the minion doesn't sit open unaware (#619).
       if (keep) this.store.setSetting(closeCancelledKey(ticketId), keep);
       this.setStatus(ticketId, status);
@@ -3761,7 +3764,7 @@ export class Runner {
   private actOnDeferred(ticketId: number, closing: boolean, closeReason: string | null, deployed: boolean, kept: string | null = null) {
     if (closing) {
       const keep = kept ?? (this.queue.msgs(ticketId).some((m) => !m.fyi) ? 'a new message arrived' : this.closer.keptAtTurnEnd(ticketId));
-      if (keep) this.emit(ticketId, 'note', { text: `${(closeReason ?? 'It was set to be dismissed.').replace(/,? so it dismissed this fix minion\.?$/, '.')} It stays open: ${keep}.` });
+      if (keep) this.emit(ticketId, 'note', { text: `${withoutClose(closeReason ?? 'It was set to be dismissed.')} It stays open: ${keep}.` });
       else void this.close(ticketId, closeReason ?? 'Claude dismissed this minion.');
     }
     if (deployed && !kept) this.deployLive(ticketId);

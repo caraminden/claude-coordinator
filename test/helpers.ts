@@ -649,6 +649,7 @@ interface RunnerInsides {
   turns: Map<number, { dir: string }>;
   launching: StartingTurns;
   resumes: Resumes;
+  noTurnDeferred: (id: number, mark: { stopped: boolean; keepalive?: true }) => void;
   launchTurn: (...args: unknown[]) => Promise<undefined>;
 }
 export const runnerInsides = (runner: object) => runner as unknown as RunnerInsides;

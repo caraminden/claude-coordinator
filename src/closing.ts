@@ -5,6 +5,8 @@ import { untilSaved } from './http.ts';
 import { clip } from './minion-relay.ts';
 import { ACTIVE } from './machine-jobs.ts';
 import type { MinionJobs } from './minion-jobs.ts';
+import { type LongJob, longOwed } from './long-jobs.ts';
+import type { BoxWatch } from './machines.ts';
 import { pacificWeekday } from './pacific.ts';
 import type { WaitRow } from './waits-readout.ts';
 import { isArmedNote } from './armed-handoff.ts';
@@ -56,6 +58,9 @@ export class DeployWaits extends Set<number> {
 }
 
 /** The waits in the outbox a minion set to be woken by; what others wait to send it (a relay, its brief) is not its own work. */
+/** A server close's reason without the part that says it closed, for a note that it stays open after all. */
+export const withoutClose = (reason: string) => reason.replace(/,? so it dismissed this fix minion\.?$/, '.');
+
 const OWN_WAKES = new Set(['wake_at', 'wake_when_live', 'file_wake', 'runners_back']);
 
 /** What closing a minion needs from the Runner. */
@@ -85,8 +90,9 @@ export interface ClosingDeps {
   leaveMail: (to: number, author: string, text: string) => void;
   dropCard: (ticketId: number, reason: string) => unknown;
   forgetMaps: (ticketId: number) => void;
-  jobs: () => Pick<MinionJobs, 'running'> | null;
+  jobs: () => Pick<MinionJobs, 'unheard'> | null;
   waits: (ticket: Ticket) => WaitRow[];
+  followed: () => { longs: LongJob[]; watches: BoxWatch[] };
   onClose: (ticketId: number) => Promise<void> | void;
   endStartNow: (ticketId: number) => void;
   clearBuild: DismissedCleanup['clearBuild'];
@@ -377,10 +383,16 @@ export class Closing {
    * film's render); a person's dismiss and the minion's own close_self say it is done, so they don't.
    */
   stillWorks(ticketId: number): string | null {
-    const job = this.d.jobs()?.running(ticketId)[0];
+    const job = this.d.jobs()?.unheard(ticketId)[0];
+    if (job?.ended !== undefined) return `the ${job.kind === 'wait' ? 'wait' : 'job'} it handed over has just ended (\`${job.what}\`) and it hasn't heard how`;
     if (job) return job.kind === 'wait' ? `the wait it handed over is still running (\`${job.what}\`)` : `its job is still running (\`${job.what}\`)`;
     const [lent] = this.d.store.machineJobs({ ticket: ticketId, states: ['needs-go', 'queued', ...ACTIVE] }, 1);
     if (lent) return `its job on a lent computer hasn't ended (${lent.kind_name})`;
+    const { longs, watches } = this.d.followed();
+    const long = longs.find((j) => j.ticket === ticketId && longOwed(j));
+    if (long) return `its long job hasn't ended (${long.what})`;
+    const watch = watches.find((w) => w.ticket === ticketId);
+    if (watch) return `its job on a lent computer hasn't ended (${watch.what})`;
     const wake = this.d.waits(this.d.store.getTicket(ticketId)!).find((w) => OWN_WAKES.has(w.kind) && (w.state === 'waiting' || w.state === 'held'));
     return wake ? `a wake it set is still to come (${wake.due ? pacificWeekday(wake.due) : wake.headline}: ${clip(wake.what)})` : null;
   }
@@ -408,14 +420,14 @@ export class Closing {
     const t = this.d.store.getTicket(ticketId);
     if (!t || t.status === 'closed') return;
     if (this.d.isRunning(ticketId) || this.d.queued(ticketId) || this.d.turnLine.has(ticketId)) {
-      if (!this.closeAfterTurn(ticketId, text, true)) this.d.emit(ticketId, 'note', { text: `${text.replace(/,? so it dismissed this fix minion\.?$/, '.')} It stays open for the work still under way.` });
+      if (!this.closeAfterTurn(ticketId, text, true)) this.d.emit(ticketId, 'note', { text: `${withoutClose(text)} It stays open for the work still under way.` });
       return;
     }
     const kept = this.keptOpen(ticketId) ?? this.stillWorks(ticketId);
     if (kept) {
       if (t.state === 'outside') this.d.store.updateTicket(ticketId, { state: null, note: null });
       this.d.broadcastTicket(ticketId);
-      this.d.emit(ticketId, 'note', { text: `${text.replace(/,? so it dismissed this fix minion\.?$/, '.')} It stays open: ${kept}.` });
+      this.d.emit(ticketId, 'note', { text: `${withoutClose(text)} It stays open: ${kept}.` });
       return;
     }
     this.d.store.updateTicket(ticketId, { state: null });

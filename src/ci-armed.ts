@@ -49,6 +49,8 @@ export interface Card {
   recipe?: object;
   to?: string /** A plain ask_question card: later questions of the same turn join it (mergeCard). */;
   mergeable?: true;
+  /** Why its minion carries on after a pick that starts everything (src/card-starts.ts cleanStayOpen). */
+  stayOpen?: string;
   notice?: string;
   doc?: { path: string; title: string };
   secret?: { name: string; scope: string; why?: string };
@@ -83,7 +85,7 @@ const short = (sha: string) => sha.slice(0, 7);
 /** Post a question card in a minion's chat, as ask_question does; returns its id and link. */
 export function postCard(app: App, ticket: TicketFields, card: Card): { id: string; href: string } {
   const { runner } = app;
-  const { questions, kind, into, to, notice, doc, secret, steps, continues, asker, job, recipe, mergeable, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe, url } = card;
+  const { questions, kind, into, to, notice, doc, secret, steps, continues, asker, job, recipe, mergeable, stayOpen, kitSync, budget, startCost, runsOn, handoff, cabalForm, probe, url } = card;
   const id = randomBytes(6).toString('hex');
   // A minion on hold (#3125): the card armed for CI before the hold goes out with nobody there to refuse it.
   const hold = kind && heldBy(app.store, ticket.id);
@@ -103,6 +105,7 @@ export function postCard(app: App, ticket: TicketFields, card: Card): { id: stri
     ...(probe ? { probe } : {}),
     ...(to ? { to } : {}),
     ...(mergeable ? { mergeable } : {}),
+    ...(stayOpen ? { stayOpen } : {}),
     ...(notice ? { notice } : {}),
     ...(doc ? { doc } : {}),
     ...(secret ? { secret } : {}),
@@ -149,9 +152,10 @@ export function mergeCard(app: App, chat: TicketFields, asker: TicketFields, car
   if (data.settled || data.questions.length + card.questions.length > CARD_MAX) return null;
   if (store.eventsOfKinds(chat.id, ['user_message'], open.id).some((e) => JSON.parse(e.data).answer?.questionId === data.id)) return null;
   const questions = [...data.questions, ...card.questions];
-  store.setEventData(open.id, { ...data, questions });
+  const stayOpen = card.stayOpen ?? data.stayOpen;
+  store.setEventData(open.id, { ...data, questions, ...(stayOpen ? { stayOpen } : {}) });
   // The full list rides along, so a page that replays both the card and this event adds only what it lacks.
-  runner.emit(chat.id, 'question_more', { id: data.id, questions });
+  runner.emit(chat.id, 'question_more', { id: data.id, questions, ...(stayOpen ? { stayOpen } : {}) });
   runner.broadcastTicket(chat.id);
   return { id: data.id, href: cardHref(chat, open.id), merged: true };
 }

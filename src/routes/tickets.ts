@@ -37,7 +37,7 @@ import { landArgs } from '../land.ts';
 import { checkHandoff, isShipOption, keepWords, lookLand, prepareHandoff, refuseUnread, shipOnClick, startHandoff, startLand, wordlessCard } from '../ship-handoff.ts';
 import { shipPrepKey, type ShipPrep } from '../waits-on.ts';
 import { holdHandoff, laneHandoff, triggerHandoff } from '../armed-handoff.ts';
-import { leftForPeople, startPicked } from '../card-starts.ts';
+import { cleanStayOpen, leftForPeople, startPicked } from '../card-starts.ts';
 import { reviewRefusal } from '../review-gate.ts';
 import { criticRefusal } from '../critic-gate.ts';
 import { parseLearned, queueLesson, touchedFiles } from '../ship-lessons.ts';
@@ -864,9 +864,9 @@ export const ticketRoutes: Route[] = [
       const proj = kind && ticket.build ? app.store.getProject(ticket.project_id) : null;
       const into = proj && ticket.kind !== 'coordinator' && (await buildBranchLater(proj.repo_dir, ticket.build)) && app.store.getSetting<number>(buildOwnerKey(proj.id, ticket.build!)) !== ticket.id ? ticket.build! : null;
       // A start (#2050) is a minion's plain card: a Taskmaster starts its own with create_ticket, and a ship card's pick is a go.
-      if (questions.some((q) => q.options.some((o) => o.start)) && (kind || ticket.kind === 'coordinator' || body.for_everyone === true)) throw new HttpError(400, "start goes on a minion's own question card, not a ship card or a Taskmaster's (a Taskmaster starts minions with create_ticket)");
+      const stayOpen = cleanStayOpen(body.stay_open, questions, !kind && ticket.kind !== 'coordinator' && body.for_everyone !== true);
       const mergeable = questions.length > 0 && !kind && body.when_ci_passes !== true;
-      const card: Card = { questions, ...(mergeable ? { mergeable: true as const } : {}), ...(kind ? { kind } : {}), ...(into ? { into } : {}), ...(to ? { to } : {}), ...(notice ? { notice } : {}), ...(doc ? { doc } : {}), ...(secret ? { secret } : {}) };
+      const card: Card = { questions, ...(stayOpen ? { stayOpen } : {}), ...(mergeable ? { mergeable: true as const } : {}), ...(kind ? { kind } : {}), ...(into ? { into } : {}), ...(to ? { to } : {}), ...(notice ? { notice } : {}), ...(doc ? { doc } : {}), ...(secret ? { secret } : {}) };
       if (!kind) checkSettingAsk(app.store, ticket, [...questionTexts(questions), notice ?? '']);
       const twinCheck = () => !kind && checkTwin(app.store, ticket, card, body.not_duplicate === true);
       // For everyone (#921): a person's Taskmaster asks a scheme-wide question in the Overlord's chat, where every member
@@ -1134,13 +1134,13 @@ export const ticketRoutes: Route[] = [
           const images = await saveImages(app, ticket, body.images);
           // A pick of an option carrying a start (#2050) starts that minion with no turn; held mail for the owner when that was all.
           const starts = (questions as CardQuestion[]).some((q) => q.options.some((o) => o.start)) ? await startPicked(app, store.getTicket(id)!, questions, answers, session, images.length + files.length > 0 || answers.some((a) => a.other)) : null;
-          if (starts?.held) {
+          if (starts?.held && !data.stayOpen) {
             runner.recordAnswer(id, session.name, mine, answer, { by: APP_NAME, text: `${mine}\n\n${starts.text}` });
             // Nothing left for people after it (#2175): dismissed now, not hours later by a Taskmaster.
             const left = await leftForPeople(app, id);
             if (!left) await runner.close(id, `Every pick on its card started, so the server dismissed this minion: ${starts.started.join('; ')}.`);
             else runner.emit(id, 'note', { text: `Every pick on its card started; this minion stays open because ${left}.` });
-          } else if (starts) deliverAnswer(app, id, session.name, `${mine}\n\n${starts.text}`, answer, images, files);
+          } else if (starts) deliverAnswer(app, id, session.name, `${mine}\n\n${starts.text}${starts.held ? ` You stay open, as your card said (${data.stayOpen}): carry on.` : ''}`, answer, images, files);
           const why = starts
             ? null
             : await shipOnClick(

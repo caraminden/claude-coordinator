@@ -164,7 +164,7 @@ test("a Taskmaster's for-everyone cards merge with the same asker's, never anoth
   });
   const card = (asker: { id: number }, text: string) => ({ questions: q(text), mergeable: true as const, asker: asker.id });
   const first = postCard(app, lord, card(a, 'a'));
-  const merged = mergeCard(app, lord, a, card(a, 'b'));
+  const merged = mergeCard(app, lord, a, { ...card(a, 'b'), stayOpen: 'it runs the film' });
   assert.equal(merged?.id, first.id);
   assert.equal(mergeCard(app, lord, b, card(b, 'c')), null, "another Taskmaster's card never joins it");
   const kinds = store.eventsOfKinds(lord.id, ['question', 'question_more']);
@@ -173,6 +173,11 @@ test("a Taskmaster's for-everyone cards merge with the same asker's, never anoth
     ['question', 'question_more'],
   );
   assert.equal(JSON.parse(kinds[0].data).questions.length, 2);
+  assert.deepEqual(
+    kinds.map((e) => JSON.parse(e.data).stayOpen),
+    ['it runs the film', 'it runs the film'],
+    'a later call’s reason joins the card, and pages that show it',
+  );
   assert.equal(JSON.parse(kinds[0].data).everyone, true, 'the card keeps its everyone mark');
   // Mine lets question_more through to every member's page, as it does the card's results.
   const { inMine } = await import('../public/mine.js');

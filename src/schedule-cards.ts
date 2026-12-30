@@ -40,7 +40,7 @@ export function tellWaiting({ store, runner }: Pick<App, 'store' | 'runner'>, sc
 }
 
 /** What a plain question card or choices page holds; any other field (a ship go, a job, a secret, a start's cost) is a card with its own way out. */
-const PLAIN = new Set(['id', 'questions', 'doc', 'to', 'mergeable']);
+const PLAIN = new Set(['id', 'questions', 'doc', 'to', 'mergeable', 'stayOpen']);
 /** A card a run puts its findings on: a plain question card, a choices page or a plan. Only these take in, or give way to, another run's. */
 export function findingsCard(kind: string, data: Record<string, unknown>): boolean {
   return kind === 'plan' ? planKind(data) === 'plan' : Object.keys(data).every((k) => PLAIN.has(k));

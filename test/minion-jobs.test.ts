@@ -143,8 +143,10 @@ test('the turn that started a short job reads its end itself: no wake', async ()
   end(dir);
   await w.jobs.pump();
   assert.equal(w.woken.length, 0, 'its turn is still there to read it');
+  assert.deepEqual([w.jobs.running(7).length, w.jobs.unheard(7).length], [0, 1], 'ended, its wake still owed');
   writeFileSync(join(dir, 'seen'), '');
   await w.jobs.pump();
+  assert.equal(w.jobs.unheard(7).length, 0, 'read');
   w.now += 60_000;
   await w.jobs.pump();
   assert.equal(w.woken.length, 0);

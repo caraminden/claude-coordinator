@@ -133,6 +133,8 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 /* Why it isn't the recommended one (#2879), set apart from what picking it means. */
 .qcard .opt .why-not { font-size: 0.85em; margin-top: 0.25rem; padding-left: 0.5rem; border-left: 2px solid var(--waiting); overflow-wrap: anywhere; }
 .qcard .opt .why-not b { font-weight: 600; color: var(--waiting); }
+.qcard .stays-open { font-size: 0.9em; color: var(--muted); overflow-wrap: anywhere; }
+.qcard .stays-open b { font-weight: 600; color: var(--ink); }
 .qcard .other { margin-top: 0.35rem; font-size: 0.92em; }
 /* One line until the words wrap. */
 .qcard textarea.other, .rqcard .rq-decline textarea { display: block; field-sizing: content; resize: none; max-height: 8rem; }

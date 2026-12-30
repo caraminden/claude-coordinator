@@ -534,7 +534,7 @@ test("a PC refusing desktop CI starts for nobody signed in tells its owner once 
   const msg = signins()[0]!.msg;
   assert.equal(msg.title, 'amy-pc-box needs you to sign in');
   assert.match(msg.body, /^Nobody is signed in on amy-pc-box, so desktop CI jobs can't run there/);
-  assert.match(msg.body, /automatic sign-in likely broke.*On amy-pc, .*fix-autologon\.ps1 -Name amy-pc-box.*"The box sits at the sign-in screen"/, 'no word of a bad password from its PC: the autologon fix');
+  assert.match(msg.body, /It signs in by itself as it starts, and this time it hasn't\. To fix it: on amy-pc, .*fix-autologon\.ps1 -Name amy-pc-box.*"The box sits at the sign-in screen"/, 'no word of a bad password from its PC: the autologon fix');
   assert.equal(w.pushes[0]!.name, 'Amy');
   assert.equal(open(w.store, w.amy.id, w.s.now).filter((l) => l.machine === 'amy-pc-box').length, 1, 'one Home line');
   for (let k = 0; k < 3; k++) {
@@ -562,6 +562,26 @@ test("a box whose PC says it refuses its saved password names the password fix; 
   assert.match(pc!.body, /^Nobody is signed in on amy-pc, so desktop CI jobs can't run there: they wait, or go to another PC\. Its other jobs still run\. Sign in on that PC\.$/);
   assert.deepEqual(kinds(casesOf(facts({ ...base, signedOut: true, rolesOn: ['screen'] }), LA)), ['signin'], 'both at once: still one case');
   assert.deepEqual(casesOf(facts({ ...base, here: false, lastSeenAt: null }), LA), [], 'offline: nothing to sign in to');
+});
+
+test('a box its PC holds, or let go under a boot ago, is told of for no sign-in; past it, it is', () => {
+  const w = world();
+  const box = w.store.createMachine('amy-pc-box', '', 'Amy', w.amy.id);
+  w.store.linkMachineVm(box.id, w.m.id);
+  w.store.setMachineRole(box.id, 'ci', { on: true });
+  w.store.setSetting(boxKey(w.m.id), { on: true, box: box.id, by: 'Amy', at: 0 });
+  let hold: string | null = 'Amy is in a game';
+  let heldAt = AFTERNOON;
+  const notices = new MachineNotices({ ...w.deps, here: () => true, desktopOut: () => true, hostHold: () => hold, hostHeldAt: () => heldAt });
+  const signin = (now: number) => casesOf(notices.facts(w.store.getMachine(box.id)!, now), LA).some((c) => c.kind === 'signin');
+  assert.equal(signin(AFTERNOON), false, 'held');
+  hold = null;
+  assert.equal(signin(AFTERNOON + NOTICE.bootMs - MIN), false, 'starting');
+  assert.equal(signin(AFTERNOON + NOTICE.bootMs), true);
+  heldAt = 0;
+  // The PC itself is no box: its own sign-in is told of whatever holds its box.
+  hold = 'Amy is in a game';
+  assert.equal(notices.facts(w.m, AFTERNOON).settling, false);
 });
 
 test("a box's cause is read from its PC's box status: the saved-password refusal box-host.ps1 reports, else the autologon (#2594)", () => {

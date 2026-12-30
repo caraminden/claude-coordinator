@@ -292,3 +292,17 @@ test('a start time is said as known, as first seen, or as not recorded, never ma
   assert.equal(sinceWords({ since: since - 86_400_000, exact: false }, now), 'seen since 10:52 AM PST yesterday');
   assert.equal(sinceWords({ since, exact: false, last: since }, now), 'last refused 10:52 AM PST today, start not recorded');
 });
+
+test('a test box held by its PC, or just let go, has no "runner isn\u2019t connected" or sign-in row, and one open before goes at once', () => {
+  const roles = [role('ci', { setup: { runner_agent: true } }), role('screen')];
+  const box = (notice: Partial<NoticeFacts>, online = true) => pc({ name: 'cara-desktop-box', notice: { desktopOut: true, ...notice }, row: { online, runner_agents: [], roles, worker: null } });
+  const kinds = (l: { kind: string }[]) => l.map((p) => p.kind).filter((k) => k === 'cigone' || k === 'winout');
+  assert.deepEqual(kinds(held([box({})])).sort(), ['cigone', 'winout'], 'both, on a box nothing holds');
+  assert.deepEqual(kinds(held([box({ settling: true })])), []);
+  // Open before the pause: gone with it, though the box is offline and can say nothing.
+  const was = look([box({})], look([box({})]).kept, NOW + HOUR).kept;
+  const down = look([box({ settling: true }, false)], was, NOW + HOUR);
+  assert.deepEqual(kinds(down.list), []);
+  // And it starts its wait afresh once the box is up again.
+  assert.deepEqual(kinds(look([box({})], down.kept, NOW + HOUR + 60_000).list), []);
+});

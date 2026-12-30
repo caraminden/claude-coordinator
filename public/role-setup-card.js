@@ -100,12 +100,12 @@ export function press(m, r, kind, redraw) {
 /** Before any run the role's own header chip says where it stands; this part adds only its button and what it does. @param {SetupRun | null} run */
 const chip = (run) => (run ? toneChip(...runWord(run)) : null);
 
-/** How a run stands, for its chip; one a restart cut short didn't fail. @param {SetupRun} run @returns {['ok' | 'danger' | 'info' | 'neutral', string]} */
+/** How a run stands, for its chip; one a restart cut short didn't fail, and a pass over an hour old says when, so it doesn't read as "works now". @param {SetupRun} run @returns {['ok' | 'danger' | 'info' | 'neutral', string]} */
 export function runWord(run) {
   const test = run.kind === 'test';
   if (!run.done) return ['info', test ? 'Testing…' : 'Setting up…'];
   if (run.interrupted) return ['neutral', test ? 'Test cut short' : 'Set up cut short'];
-  if (run.ok) return ['ok', test ? '✓ Test passed' : '✓ Set up'];
+  if (run.ok) return ['ok', `${test ? '✓ Test passed' : '✓ Set up'}${Date.now() - run.done > 3_600_000 ? ` ${ago(run.done)}` : ''}`];
   return ['danger', test ? 'Test failed' : 'Set up failed'];
 }
 

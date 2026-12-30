@@ -8,14 +8,14 @@ import { filesVersion, type RunnerManifest } from '../ci-runner.ts';
 import type { Machine } from '../db.ts';
 import { HttpError, json, ownWrites, readJson, type App, type Ctx, type Route } from '../http.ts';
 import { makeJoin } from '../machine-join.ts';
-import { boxCannot, boxKey, boxName, boxRow, boxStatus, cleanKit, cleanStatus, holds, setBoxStatus, setKitStatus, wantOf, type BoxSetting } from '../test-box.ts';
+import { boxCannot, boxKey, boxName, boxRow, boxStatus, cleanKit, cleanStatus, holdKey, setBoxStatus, setKitStatus, wantOf, type BoxHold, type BoxSetting } from '../test-box.ts';
 
 /** A join code for the box's own row, made when the PC says the box is ready to join and kept a while: codes last 15 minutes. */
 const codes = new Map<number, { code: string; at: number }>();
 const CODE_KEEP_MS = 10 * 60_000;
 
 /** What the box's routes use of the app: its tests hand in only this. */
-export type BoxApp = Pick<App, 'store' | 'broadcast'> & { machines: Pick<App['machines'], 'list'>; ownerBusy?: Pick<NonNullable<App['ownerBusy']>, 'use'> };
+export type BoxApp = Pick<App, 'store' | 'broadcast'> & { machines: Pick<App['machines'], 'list'>; testBoxes?: Pick<NonNullable<App['testBoxes']>, 'want' | 'boxHold'> };
 
 const broadcast = async (app: BoxApp) => {
   await ownWrites();
@@ -39,10 +39,14 @@ export async function boxAsk(app: BoxApp, host: Machine, body: Record<string, un
   if (s && !s.on && ['none', 'no-task', 'cannot'].includes(status.state)) {
     if (box) await drop(box);
     app.store.deleteSetting(key);
+    app.store.deleteSetting(holdKey(host.id));
     codes.delete(host.id);
     [s, box, moved] = [null, undefined, true];
   }
-  const want = wantOf(s, holds(app.ownerBusy?.use(host.id) ?? null));
+  const held = app.store.getSetting<BoxHold>(holdKey(host.id))?.until;
+  const want = app.testBoxes?.want(host.id, s, status.state) ?? wantOf(s, null);
+  // Held or let go: its card and the box's own say so.
+  moved ||= held !== app.store.getSetting<BoxHold>(holdKey(host.id))?.until;
   let code: string | null = null;
   if (want !== 'off' && box && status.state === 'joining') {
     const kept = codes.get(host.id);

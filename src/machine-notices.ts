@@ -45,6 +45,8 @@ export const NOTICE = {
    * disk cap clears what it can first (public/worker-agent.mjs tidy, a look every 5 minutes).
    */
   graceMs: { away: 0, signin: 15 * MIN, disk: 10 * MIN, worker: 30 * MIN, check: 90 * MIN, images: 0, turns: 90 * MIN, restarts: 0, copies: 10 * MIN } as Record<Exclude<NoticeKind, SetupKind>, number>,
+  /** How long a test box let go by its PC has to start, sign in and connect before anything of that counts as wrong. */
+  bootMs: 10 * MIN,
   /** A case back this soon after its clear is the same spell. */
   reopenMs: 30 * MIN,
   /** Pushes wait from `from` to `to` o'clock in the owner's time zone. */
@@ -84,12 +86,14 @@ export interface NoticeFacts {
   rolesOn: Role[];
   /** A manner of its owner's (pause, lending hours) holds it, so its absence is theirs to choose. */
   held: string | null;
+  /** A test box its PC holds, or let go under NOTICE.bootMs ago: shut down on purpose, or still starting. */
+  settling?: boolean;
   /** Its agent is the copy Windows started at boot (F1): nobody is signed in. */
   signedOut: boolean;
   /** Its desktop CI starts are refused for nobody signed in at its console (#2594). */
   desktopOut?: boolean;
   /**
-   * A test box Citadel made (F10), with its PC's name and the likelier reason nobody is signed in: its PC says the box
+   * A test box Citadel made (F10), with its PC's name and which fix it needs when nobody is signed in: its PC says the box
    * refuses its saved password (#2581), or else its autologon broke, as after an update. Null: not one.
    */
   box?: { host: string; cause: 'password' | 'autologon' } | null;
@@ -153,7 +157,7 @@ export function clockIn(tz: string, at: number, now = at): string {
 export function signInFix(name: string, box: NoticeFacts['box']): string {
   if (!box) return 'Sign in on that PC.';
   if (box.cause === 'password') return `${box.host} says the box refuses its saved password, so someone likely changed citadel's password inside the box. On ${box.host}, in PowerShell as administrator, run the test box README's "The box's password changed" with $box = '${name}'.`;
-  return `Its automatic sign-in likely broke, as after a Windows update. On ${box.host}, in PowerShell as administrator, run fix-autologon.ps1 -Name ${name}, as the test box README's "The box sits at the sign-in screen" shows.`;
+  return `It signs in by itself as it starts, and this time it hasn't. To fix it: on ${box.host}, in PowerShell as administrator, run fix-autologon.ps1 -Name ${name}, as the test box README's "The box sits at the sign-in screen" shows.`;
 }
 
 /** What a PC's reconnects say is wrong (#3150), for the push and the row in Needs you: only what is known, never a guess. Pure. */
@@ -184,7 +188,9 @@ export function casesOf(f: NoticeFacts, tz: string): Case[] {
   if (!f.here && f.rolesOn.length && f.lastSeenAt !== null && !f.held && f.now - Math.max(f.lastSeenAt, f.awayOpen ? 0 : f.startedAt) >= NOTICE.awayMs) {
     out.push({ kind: 'away', title: `${f.name} is away`, body: `It has been offline since ${clockIn(tz, f.lastSeenAt, f.now)}, with ${roles} switched on. Turn it on, or check its network.` });
   }
-  if (f.here && f.desktopOut) {
+  if (f.settling) {
+    // Nobody signed in is how a box looks on its way down and up.
+  } else if (f.here && f.desktopOut) {
     out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: `Nobody is signed in on ${f.name}, so desktop CI jobs can't run there: they wait, or go to another PC. Its other jobs still run. ${signInFix(f.name, f.box ?? null)}` });
   } else if (f.here && f.signedOut && f.rolesOn.includes('screen')) {
     out.push({ kind: 'signin', title: `${f.name} needs you to sign in`, body: 'Windows restarted it and nobody has signed in since, so its Windows screen jobs wait. CI and builds still run. Sign in on that PC.' });
@@ -320,6 +326,8 @@ export interface NoticeDeps {
   held(machineId: number): string | null;
   /** What holds a PC so its Windows test box is saved (src/test-box.ts holds: its Pause, manners or owner's use), or null. Left out, none does. */
   hostHold?(machineId: number): string | null;
+  /** When a PC last held its box (src/test-box.ts TestBoxes.heldAt), kept over a restart. Left out, only what this watch saw. */
+  hostHeldAt?(machineId: number): number | null;
   signedOut(machineId: number): boolean;
   /** Its desktop CI starts are refused for nobody signed in at its console (src/runner-pool.ts signedOut, #2594). Left out, never. */
   desktopOut?(machineId: number): boolean;
@@ -404,7 +412,8 @@ export class MachineNotices {
       return role !== 'turns' && run?.kind === 'setup' && run.by !== CHECK_BY && run.done !== null && run.ok === false && !run.interrupted && !needsImages(run) && !untested(run) ? [{ role, ...reasonOf(run, run.why), admin: !!run.admin }] : [];
     });
     const boxHeld = this.boxHold(m, now);
-    const heldAt = this.boxHeldAt.get(m.id) ?? null;
+    const box = this.boxOf(m);
+    const heldAt = box ? Math.max(this.boxHeldAt.get(m.id) ?? 0, this.d.hostHeldAt?.(m.vm_of!) ?? 0) || null : null;
     const seen = this.d.lastSeen?.(m) ?? m.last_seen_at ?? null;
     return {
       name: m.name,
@@ -416,7 +425,8 @@ export class MachineNotices {
       held: this.d.held(m.id) ?? boxHeld,
       signedOut: this.d.signedOut(m.id),
       desktopOut: this.d.desktopOut?.(m.id) ?? false,
-      box: this.boxOf(m),
+      box,
+      settling: heldAt !== null && now - heldAt < NOTICE.bootMs,
       diskLow: this.d.diskLow(m.id),
       workerFull: this.d.workerFull?.(m.id),
       failed,

@@ -350,7 +350,7 @@ function sharedProblems({ row: m, notice, ci }: PcFacts, env: Env): Found[] {
   }
   const ciRole = on.find((r) => r.role === 'ci');
   const ciWork = { work: 'ci' as const, waits: null, via: 'agent' as const };
-  if (ciRole && m.online && !m.runners && !m.runner_agents.length && ciRole.setup?.runner_agent)
+  if (!notice.settling && ciRole && m.online && !m.runners && !m.runner_agents.length && ciRole.setup?.runner_agent)
     out.push({ ...ciWork, id: 'cigone', kind: 'cigone', grace: GRACE.ci, what: WORK.ci.off(pc), why: 'The computer is connected, its CI runner isn’t.', act: { kind: 'role', label: 'Show how to start it', role: 'ci' }, short: 'CI runner stopped', fixed: 'Its CI runner is back.', clears: 'its CI runner' });
   if (notice.diskLow && ciRole)
     out.push({
@@ -384,7 +384,7 @@ function sharedProblems({ row: m, notice, ci }: PcFacts, env: Env): Found[] {
       clears: null,
     });
   }
-  if (m.online && (notice.desktopOut || (notice.signedOut && has('screen'))))
+  if (!notice.settling && m.online && (notice.desktopOut || (notice.signedOut && has('screen'))))
     out.push({
       ...ciWork,
       work: 'screen',
@@ -574,6 +574,8 @@ export interface ProblemDeps {
 export function settle(was: KeptProblems, all: PcFacts[], env: Env, now: number): { kept: KeptProblems; list: Problem[] } {
   const kept: KeptProblems = {};
   const list: Problem[] = [];
+  /** Gone for good, their start with them: a test box shut down on purpose, or starting, waits afresh for its runner and its sign-in. */
+  const dropped = new Set<string>();
   const show = (k: Kept, busy: string | null = k.problem.busy) => k.shown && list.push({ ...k.problem, busy, since: k.since, exact: k.exact });
   /** Open one: its first start holds for as long as it is open, or back within REOPEN_MS. */
   const open = (id: string, problem: Kept['problem'], at: number | null | undefined, exact: boolean, grace: number, via?: Kept['via']) => {
@@ -604,7 +606,8 @@ export function settle(was: KeptProblems, all: PcFacts[], env: Env, now: number)
       if (!id.startsWith(pre) || kept[id] || k.gone !== undefined || !k.via) continue;
       const worker = m.worker;
       const mute = k.via === 'worker' ? !!worker?.on && (!worker.here || worker.image === null || worker.signed_in === null) : !m.online;
-      if (!mute || m.removing) continue;
+      if (f.notice.settling && (k.problem.kind === 'cigone' || k.problem.kind === 'winout')) dropped.add(id);
+      if (!mute || m.removing || dropped.has(id)) continue;
       // Nothing can say yet, as after a restart: it shows on for a while, then only its start is kept.
       const unknown = k.unknown ?? now;
       const quiet = over || now - unknown >= HOLD_MS;
@@ -616,7 +619,7 @@ export function settle(was: KeptProblems, all: PcFacts[], env: Env, now: number)
   const mine = new Set(all.map((f) => String(f.row.id)));
   for (const [id, k] of Object.entries(was)) {
     // A removed computer's go with it: ids are reused.
-    if (kept[id] || (id.startsWith('m:') && !mine.has(id.split(':')[1]!))) continue;
+    if (kept[id] || dropped.has(id) || (id.startsWith('m:') && !mine.has(id.split(':')[1]!))) continue;
     const gone = k.gone ?? now;
     if (now - gone < REOPEN_MS) kept[id] = { ...k, gone };
   }

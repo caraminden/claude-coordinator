@@ -132,15 +132,17 @@ export class BusyWatch {
 }
 
 /**
- * The owner's own programs' share of the CPU in one sample: the PC's (the host's counters, which leave Hyper-V guests out)
- * less CI's there, the larger of what its runners measure and `ciBooked`, the threads its jobs on the sample's own OS are
- * booked for, as the pool's room counts CI (#2333). A Windows PC's WSL jobs stay out of both sides: its host counters
- * leave guests out (tools/ci-runner/sample-load.ps1). Windows can't see a runner's short-lived children, so its runners read
+ * The owner's own programs' share of the CPU in one sample: the PC's, less its Hyper-V guests' (WSL and the VMs: Citadel's CI
+ * and turns), less CI's on Windows itself, the larger of what its runners measure and `ciBooked`, the threads its jobs on the sample's own OS are
+ * booked for, as the pool's room counts CI (#2333). Windows' own reading holds the guests' work: over a day on cara-desktop it
+ * averaged 20.9% and Hyper-V's total 21.4%, 9.7 of them guests', and WSL's CI read as Cara's programs 15 times (#3162).
+ * shortcut: her own work inside WSL or a VM isn't counted as hers; upgrade when a PC's owner works in one. Windows can't see a runner's short-lived children, so its runners read
  * about 0 while builds fill the PC (#2382: Peek's builds read as Cara's own 51%).
  */
-export function ownerCpu(s: Pick<Sample, 'cpu' | 'runners'> & Partial<Pick<Sample, 'cores'>>, ciBooked = 0): number {
+export function ownerCpu(s: Pick<Sample, 'cpu' | 'runners'> & Partial<Pick<Sample, 'cores' | 'hv'>>, ciBooked = 0): number {
   const measured = s.runners.reduce((a, r) => a + r.cpu, 0);
-  return Math.max(0, s.cpu - Math.max(measured, s.cores ? (ciBooked / s.cores) * 100 : 0));
+  const guests = s.cores ? Object.values(s.hv?.vms ?? {}).reduce((a, pct) => a + pct, 0) / s.cores : 0;
+  return Math.max(0, s.cpu - guests - Math.max(measured, s.cores ? (ciBooked / s.cores) * 100 : 0));
 }
 
 export interface Pause {
@@ -184,6 +186,8 @@ export function pauseWords(p: Pick<Pause, 'until'>, now: number): string {
 export interface OwnerUse {
   pause: (Pause & { words: string }) | null;
   busy: BusyState | null;
+  /** A test box Citadel holds (src/test-box.ts TestBoxes.boxHold), the same words as `held`: said even once it is down. */
+  box?: string | null;
   /** Its owner's manners holding new starts, after `${name} is `: "outside its lending hours (lending again at 22:00 PST)", "on battery", "on a metered connection"; null or left out: none. */
   held?: string | null;
 }
@@ -308,6 +312,8 @@ export interface OwnerBusyDeps {
   ci?(machine: number, os: Sample['os']): number;
   /** Whether any job, build or turn of Citadel's runs on the machine now, which its agent keeps the PC awake for (F4). Left out, none. */
   running?(machine: number): boolean;
+  /** Why Citadel holds a test box it made, "paused: Cara is in a game", or null (src/test-box.ts TestBoxes). Left out, never. */
+  boxHold?(machine: number): string | null;
 }
 
 /** Every machine's pause and busy spell. The pool calls look() at each pass; the routes call front(), pause() and anyway(). */
@@ -331,15 +337,24 @@ export class OwnerBusy {
     return f && now - f.at < BUSY.frontStaleMs ? f.pc : NO_PC;
   }
 
+  /** A test box's hold, as a field to spread: nothing on any other machine. */
+  private boxOf(machine: number): Pick<OwnerUse, 'box'> {
+    const box = this.d.boxHold?.(machine);
+    return box ? { box } : {};
+  }
+
   /** Which of its owner's manners hold new work on the machine now (heldWords), for CI, builds and GPU jobs alike. */
   held(machine: number, skipHours = false): string | null {
+    const box = this.d.boxHold?.(machine);
+    if (box) return box;
     const now = this.d.now();
     // A VM's battery and network are its PC's.
     return heldWords(mannersOf(this.d.store, machine), this.pcOf(mannersHost(this.d.store, machine), now), now, skipHours);
   }
 
-  /** Whether a turn starting now gets the machine's Tools or Windows screen: its owner's own always, anyone else's only while no manner holds it. */
+  /** Whether a turn starting now gets the machine's Tools or Windows screen: its owner's own always, anyone else's only while no manner holds it; nobody's on a test box about to be shut down. */
   lendsNow(machine: { id: number; owner_id: number | null }, askers: readonly number[]): boolean {
+    if (this.d.boxHold?.(machine.id)) return false;
     return askers.includes(machine.owner_id ?? -1) || this.held(machine.id) === null;
   }
 
@@ -355,7 +370,7 @@ export class OwnerBusy {
     if (this.d.vm?.(machine)) {
       // A spell from before it was linked as a VM would still show on its card (use()).
       this.watches.delete(machine);
-      return { pause: this.pauseOf(machine, now), busy: null, held: this.held(machine) };
+      return { pause: this.pauseOf(machine, now), busy: null, held: this.held(machine), ...this.boxOf(machine) };
     }
     const f = this.fronts.get(machine);
     const s = this.d.sample(machine);
@@ -369,7 +384,7 @@ export class OwnerBusy {
 
   /** Its pause and busy spell as the last look left them, without feeding the watch. */
   use(machine: number): OwnerUse {
-    return { pause: this.pauseOf(machine, this.d.now()), busy: this.watches.get(machine)?.state() ?? null, held: this.held(machine) };
+    return { pause: this.pauseOf(machine, this.d.now()), busy: this.watches.get(machine)?.state() ?? null, held: this.held(machine), ...this.boxOf(machine) };
   }
 
   private pauseOf(machine: number, now: number): OwnerUse['pause'] {

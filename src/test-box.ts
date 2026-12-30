@@ -2,7 +2,8 @@
 // the VM", "Make it opt in, but yeah we should allow them to do this easily if they want to add that kind of job to the
 // network"). Its owner ticks it on the PC's card or at the end of the Connect wizard; Citadel makes the box's machine row
 // (a VM of the PC, lending the Windows screen and CI), and the PC's agent (public/machine-testbox-agent.mjs) asks here
-// each minute what the box should be: run, save (while its owner's manners or Pause hold the PC) or off (taken away). A
+// each minute what the box should be: run, save (while its owner's use, manners or Pause hold the PC, once nothing runs in
+// the box: TestBoxes) or off (taken away). A
 // SYSTEM task the lend paste's admin step installed (tools/win-test-box/box-host.ps1) makes that so on the PC.
 import type { Machine, Store } from './db.ts';
 import { HttpError } from './http.ts';
@@ -98,6 +99,88 @@ export function wantOf(setting: BoxSetting | null, hold: string | null): BoxWant
   return hold ? 'save' : 'run';
 }
 
+/** Why each PC's box is held, kept so a restart, which forgets a busy spell, doesn't start the box and stop it again (#3162). */
+export type BoxHold = {
+  why: string;
+  /** Its owner's Pause, which is kept itself: gone means resumed. */
+  pause: boolean;
+  /** When the box was let go; null while it is held. */
+  until: number | null;
+};
+export const holdKey = (host: number) => `test_box_hold:${host}`;
+/** How long after a start of Citadel's a kept hold stands, for the busy watch to see the PC again, and a running box isn't newly shut down, for its jobs to be read. */
+export const BOX_SETTLE_MS = 5 * 60_000;
+
+export interface TestBoxDeps {
+  store: Pick<Store, 'getSetting' | 'setSetting' | 'getMachine'>;
+  now(): number;
+  /** When this server started. */
+  startedAt(): number;
+  /** The PC's owner's use, or null when nothing reads it. */
+  use(host: number): OwnerUse | null;
+  /** Whether a CI job, a screen turn, a set-up run or any job of Citadel's runs in the box, or starts there. */
+  inUse(box: number): boolean;
+  log?(line: string): void;
+}
+
+/** Each PC's box's hold, and what its agent is told: a held box takes nothing new at once, and goes once it is idle. */
+export class TestBoxes {
+  private d: TestBoxDeps;
+  /** What each box was last told, for the log. */
+  private told = new Map<number, string>();
+  constructor(d: TestBoxDeps) {
+    this.d = d;
+  }
+
+  private settling = () => this.d.now() - this.d.startedAt() < BOX_SETTLE_MS;
+
+  /** Why the PC holds its box now, or null. */
+  hold(host: number): string | null {
+    const use = this.d.use(host);
+    const live = holds(use);
+    if (live || use?.busy?.anyway) return live;
+    const kept = this.d.store.getSetting<BoxHold>(holdKey(host));
+    return kept && kept.until === null && !kept.pause && this.settling() ? kept.why : null;
+  }
+
+  /** Why Citadel holds this machine, after "is ": "paused: Cara is in a game"; null for one that is no box of Citadel's. */
+  boxHold(machine: number): string | null {
+    const host = this.d.store.getMachine(machine)?.vm_of;
+    if (host == null) return null;
+    const s = this.d.store.getSetting<BoxSetting>(boxKey(host));
+    const why = s?.on && s.box === machine ? this.hold(host) : null;
+    return why && (why.startsWith('paused') ? why : `paused: ${why}`);
+  }
+
+  /** When the PC last held its box: now while it does, null if never. */
+  heldAt(host: number): number | null {
+    return this.hold(host) ? this.d.now() : (this.d.store.getSetting<BoxHold>(holdKey(host))?.until ?? null);
+  }
+
+  /** What the box should be, for its agent's ask; keeps the hold and logs each change with its reason. */
+  want(host: number, s: BoxSetting | null, state: BoxState): BoxWant {
+    const why = this.hold(host);
+    const want = wantOf(s, why);
+    if (want === 'off') return (this.tell(host, s, 'off', 'off'), want);
+    const was = this.d.store.getSetting<BoxHold>(holdKey(host));
+    // A figure in it moves every minute ("51% of the CPU"): only other words are news.
+    const words = (w: string) => w.replace(/[\d.]+/g, '#');
+    if (why && (was?.until !== null || words(was.why) !== words(why))) this.d.store.setSetting(holdKey(host), { why, pause: !!this.d.use(host)?.pause, until: null } satisfies BoxHold);
+    if (!why && was?.until === null) this.d.store.setSetting(holdKey(host), { ...was, until: this.d.now() } satisfies BoxHold);
+    if (!why) return (this.tell(host, s, 'run', was?.until === null ? `run (let go: ${was.why})` : 'run'), want);
+    // Only a box that is up has anything to finish: work the books still show in a box already down doesn't start it.
+    if (state === 'running' && (this.settling() || this.d.inUse(s!.box!))) return (this.tell(host, s, 'wait', `stays up until what runs in it ends, then shuts down (${why})`), 'run');
+    return (this.tell(host, s, 'save', `shut down (${why})`), want);
+  }
+
+  private tell(host: number, s: BoxSetting | null, word: string, line: string) {
+    const was = this.told.get(host);
+    this.told.set(host, word);
+    if (was === word || (was === undefined && word === 'off')) return;
+    (this.d.log ?? console.log)(`Test box ${this.d.store.getMachine(s?.box ?? -1)?.name ?? `of machine ${host}`}: ${line}`);
+  }
+}
+
 /** The box's machine name: the PC's with -box, in the Machines page's 30 characters, the next free one if taken. */
 export function boxName(host: string, taken: (name: string) => boolean): string {
   const base = `${host.slice(0, 26).replace(/-+$/, '')}-box`;
@@ -114,7 +197,8 @@ export function boxView(store: Pick<Store, 'getSetting'>, m: Machine) {
   if (m.vm_of != null || (r && r.os !== 'windows')) return null;
   const s = store.getSetting<BoxSetting>(boxKey(m.id));
   const status = boxStatus(m.id);
-  return { on: s?.on ?? false, box: s?.box ?? null, cannot: s?.on ? null : boxCannot(m, status), status, kit: kitStatus(m.id) };
+  const kept = store.getSetting<BoxHold>(holdKey(m.id));
+  return { on: s?.on ?? false, box: s?.box ?? null, cannot: s?.on ? null : boxCannot(m, status), status, kit: kitStatus(m.id), hold: s?.on && kept?.until === null ? kept.why : null };
 }
 
 /** The PC's box's row, or undefined once it's gone: ids are reused, so a row that isn't this PC's VM is someone else's machine. */
@@ -127,6 +211,7 @@ export function boxRow(store: Pick<Store, 'getMachine'>, host: Pick<Machine, 'id
 export function forgetBox(store: Pick<Store, 'getSetting' | 'deleteSetting' | 'getMachine'>, host: Machine): Machine | undefined {
   statuses.delete(host.id); // ids are reused: a new PC hears nothing of this one's box
   kits.delete(host.id);
+  store.deleteSetting(holdKey(host.id));
   const s = store.getSetting<BoxSetting>(boxKey(host.id));
   if (!s) return undefined;
   store.deleteSetting(boxKey(host.id));

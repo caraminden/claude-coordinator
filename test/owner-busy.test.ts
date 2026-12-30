@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { machineOff } from '../src/machine-fit.ts';
 import { BUSY, BusyWatch, busyShare, cleanManners, DEFAULT_MANNERS, heldWords, lendingOpen, mannersKey, mannersOf, memNeedGb, OwnerBusy, offWords, ownerCpu, pauseEnd, pauseWords, type BusyLook, type Manners } from '../src/owner-busy.ts';
 import type { Sample } from '../src/ci-load.ts';
 import { place } from '../src/runner-pool.ts';
@@ -531,4 +532,82 @@ test("a measured memory need over three quarters of a PC's memory counts as thre
   assert.equal(offWords(w.busy.look(7, 40)), null, '40 GB asked on a 32 GB PC with 25 free: capped at 24');
   w.setSample(2, 20);
   assert.equal(offWords(w.busy.look(7, 40)), 'is stepping back: only 20 GB of memory free, and the next job needs 24 GB');
+});
+
+/**
+ * cara-desktop (32 threads), 2026-12-30, 10:43 to 11:07 AM PST, from runner_load: [time, the PC's CPU %, Hyper-V's own total %,
+ * the sum of its guests' virtual processors in % of one thread]. Cara: "I am not doing anything much with my computer".
+ */
+const DEC30: [string, number, number, number][] = [
+  ['10:43:29', 53.2, 75.0, 1358],
+  ['10:44:01', 63.0, 65.0, 1359],
+  ['10:44:33', 51.3, 21.0, 352],
+  ['10:45:06', 58.4, 79.0, 1839],
+  ['10:45:38', 79.9, 87.0, 1943],
+  ['10:46:11', 81.4, 87.0, 1844],
+  ['10:46:43', 65.5, 80.0, 1772],
+  ['10:47:16', 78.2, 88.0, 1706],
+  ['10:47:49', 81.3, 87.0, 1818],
+  ['10:48:21', 76.5, 67.0, 1534],
+  ['10:48:54', 51.8, 54.0, 1412],
+  ['10:49:26', 55.3, 71.0, 1047],
+  ['10:49:58', 81.9, 82.0, 1607],
+  ['10:50:30', 63.1, 53.0, 859],
+  ['10:51:03', 59.5, 90.0, 1821],
+  ['10:51:35', 67.5, 48.0, 1106],
+  ['10:52:07', 58.4, 53.0, 409],
+  ['10:52:40', 80.2, 81.0, 1367],
+  ['10:53:14', 77.4, 90.0, 1747],
+  ['10:53:46', 63.4, 61.0, 1346],
+  ['10:54:18', 57.6, 67.0, 1191],
+  ['10:54:58', 81.1, 95.0, 1991],
+  ['10:55:31', 92.6, 96.0, 1949],
+  ['10:56:04', 96.4, 99.0, 2320],
+  ['10:56:37', 91.0, 89.0, 2081],
+  ['10:57:09', 72.9, 73.0, 1469],
+  ['10:57:41', 64.3, 84.0, 1715],
+  ['10:58:14', 82.3, 89.0, 2005],
+  ['10:58:46', 75.5, 87.0, 2101],
+  ['10:59:19', 84.2, 81.0, 1948],
+  ['10:59:52', 84.0, 63.0, 827],
+  ['11:00:25', 77.4, 72.0, 1316],
+  ['11:00:57', 71.2, 54.0, 1165],
+  ['11:01:29', 70.8, 77.0, 1512],
+  ['11:02:02', 62.7, 83.0, 1965],
+  ['11:02:34', 58.1, 57.0, 985],
+  ['11:03:06', 82.3, 93.0, 2065],
+  ['11:03:39', 88.6, 94.0, 2102],
+  ['11:04:12', 85.9, 82.0, 1496],
+  ['11:04:44', 74.7, 88.0, 2060],
+  ['11:05:16', 79.7, 95.0, 2109],
+  ['11:05:49', 93.9, 79.0, 2024],
+  ['11:06:21', 79.6, 83.0, 1909],
+  ['11:06:54', 63.2, 87.0, 1138],
+];
+
+test("the VMs' work in the PC's reading isn't its owner's own programs: cara-desktop's samples of Dec 30 make no busy spell", () => {
+  const mean = (f: (r: (typeof DEC30)[number]) => number) => DEC30.reduce((a, r) => a + f(r), 0) / DEC30.length;
+  // Why they come off: were guests left out of the PC's reading, Hyper-V's total would be the reading plus the guests.
+  assert.ok(Math.abs(mean((r) => r[1]) - mean((r) => r[2])) < 5, "the PC's reading is Hyper-V's own total");
+  assert.ok(mean((r) => r[3] / 32) > 40, "and over 40 points of it are the guests'");
+  const w = new BusyWatch();
+  for (const [at, cpu, total, guests] of DEC30) {
+    const own = ownerCpu({ cpu, cores: 32, runners: [], hv: { total, vms: { wsl: guests } } });
+    const now = Date.parse(`2026-12-30T${at}-08:00`);
+    assert.equal(w.see({ now, front: null, ownerCpu: own, memFree: null, memNeed: 0 }, 'Cara'), null, `${at}: ${own}%`);
+  }
+  assert.equal(ownerCpu({ cpu: 90, cores: 32, runners: [], hv: { total: 90, vms: { wsl: 640 } } }), 70, 'her own programs beside a guest are still hers');
+});
+
+test('a test box Citadel holds is held for everyone, its owner included, and says why', () => {
+  const store = { getSetting: () => null, setSetting: () => {}, deleteSetting: () => {} };
+  let why: string | null = 'paused: Cara is in a game';
+  const busy = new OwnerBusy({ store, now: () => T0, sample: () => null, owner: () => 'Cara', vm: () => true, boxHold: () => why });
+  assert.equal(busy.held(14, true), why, 'a Run now is no way in: the box is about to go');
+  assert.equal(busy.lendsNow({ id: 14, owner_id: 1 }, [1]), false);
+  // Offline once it is down, it still says why it is.
+  for (const runner of [true, false]) assert.equal(machineOff({ removing: false, links: { runner }, use: busy.look(14, 4) }, 'ci'), 'is paused: Cara is in a game');
+  why = null;
+  assert.equal(busy.held(14), null);
+  assert.equal(busy.lendsNow({ id: 14, owner_id: 1 }, [1]), true);
 });

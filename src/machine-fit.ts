@@ -30,6 +30,8 @@ const LINK: Record<FitKind, keyof MachineFacts['links']> = { ci: 'runner', build
  */
 export function machineOff(f: MachineFacts, kind?: FitKind): string | null {
   if (f.removing) return 'is being removed';
+  // A test box Citadel shut down is offline because of it, so that is the reason people read.
+  if (f.use?.box) return `is ${f.use.box}`;
   if (!f.links[kind ? LINK[kind] : 'agent']) return 'is offline';
   if ((kind === 'ci' || kind === 'build') && f.use) return offWords(f.use);
   if (kind === 'gpu' && f.jobsPaused) return 'has its jobs paused';

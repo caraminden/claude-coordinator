@@ -71,6 +71,9 @@ function found(m, live) {
   const w = m.worker;
   const c = ciOf(m, live);
   if (removing(m)) return { tone: 'neutral', word: 'Removing…', say: 'What runs there finishes first' };
+  // A test box Citadel holds (src/test-box.ts TestBoxes.boxHold): off, or about to be, on purpose.
+  const hold = m.vm_of ? /^paused(?:: (.+)| .+)$/.exec(m.manners?.held ?? '') : null;
+  if (hold) return { tone: 'neutral', word: 'Paused', say: hold[1] ? `Paused: ${hold[1]}` : hold[0].replace(/^p/, 'P'), why: away(m) ? 'Citadel shut this test box down to leave its PC room. It starts again by itself.' : 'What runs there finishes, then Citadel shuts this test box down to leave its PC room.' };
   if (away(m)) {
     const seen = Math.max(m.last_seen_at ?? 0, w?.seen ?? 0);
     if (!seen) return { tone: 'info', word: 'New', say: 'Not connected yet', why: 'Nothing has connected from it yet. Run its line on that computer.', act: { kind: 'connect', label: 'Show its line' }, need: true };

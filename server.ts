@@ -128,7 +128,7 @@ import { poolSight } from './src/pool-sight.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
 import { BUSY, mannersOf, OwnerBusy } from './src/owner-busy.ts';
 import { machineOff } from './src/machine-fit.ts';
-import { holds } from './src/test-box.ts';
+import { TestBoxes } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
@@ -2678,6 +2678,18 @@ const heavyPlacer = new HeavyPlacer({
 if (!BOOT_CHECK) every('heavy job leases', 15_000, () => heavyPlacer.expire());
 // Each CI machine's pause and its owner's busy spells (Build 11 P4, src/owner-busy.ts): the pool starts nothing new on one
 // that is paused or whose owner is in a game or working it hard, and says why in the job's reason.
+const noticesStarted = Date.now();
+/** Whether any CI job, build, GPU job or minion turn of Citadel's runs or starts on a machine. */
+const machineRuns = (id: number) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0;
+// The test boxes Citadel makes on lent PCs: held while their PC is, and shut down only once idle (#3162).
+const testBoxes = new TestBoxes({
+  store,
+  now: Date.now,
+  startedAt: () => noticesStarted,
+  use: (id) => ownerBusy.use(id),
+  // Its screen too: a turn with its Windows tools open or waiting there, one booked and not there yet, and a Set up or Test.
+  inUse: (id) => machineRuns(id) || machines.screenBusy(id, 0) > 0 || schedGate.screensHeld().has(id) || store.machineRoles(id).some((r) => (r.setup?.run as { done?: number | null } | undefined)?.done === null),
+});
 const ownerBusy = new OwnerBusy({
   store,
   now: Date.now,
@@ -2691,7 +2703,8 @@ const ownerBusy = new OwnerBusy({
   // CI's books there aren't its owner's own programs: Windows reads its runners at about 0 (#2382).
   ci: (id, os) => runnerPool.bookedOn(id, os, ciLoad.runnerThreads(id)),
   // F4: its agent keeps the PC awake while a CI job, a build, a GPU job or a minion turn of Citadel's runs there.
-  running: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) > 0 || store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length > 0 || runner.turnLine.used(id) > 0,
+  running: machineRuns,
+  boxHold: (id) => testBoxes.boxHold(id),
 });
 // What each PC can take now, for the pool, the scheduler and the builds lane (src/pool-sight.ts holds the rules).
 const pcSight = poolSight({
@@ -2885,14 +2898,14 @@ if (!BOOT_CHECK) {
 }
 // Friends' PCs F2 (src/machine-notices.ts): each machine's owner hears by push and a Home line when their PC needs them,
 // and each switched-on role's self-test runs once a day at an idle moment. Never through a scheme or its Taskmaster.
-const noticesStarted = Date.now();
 machines.notices = new MachineNotices({
   store,
   startedAt: noticesStarted,
   here: (id) => machines.isOnline(id) || !!machines.runnerHost(id, 'windows') || !!machines.runnerHost(id, 'linux') || workers.here(id),
   held: (id) => ownerBusy.held(id),
-  // A test box is saved while its PC is held, as its ask reads it (routes/test-box.ts boxAsk): no away push for that.
-  hostHold: (id) => holds(ownerBusy.use(id)),
+  // A test box is shut down while its PC is held (src/test-box.ts TestBoxes): no away push for that.
+  hostHold: (id) => testBoxes.hold(id),
+  hostHeldAt: (id) => testBoxes.heldAt(id),
   signedOut: (id) => machines.signedOut(id),
   desktopOut: (id) => runnerPool.signedOut(id),
   // As the machine's status reads it (machines.ts statusFacts): a worker alone never moves last_seen_at.
@@ -2904,7 +2917,7 @@ machines.notices = new MachineNotices({
   drops: (id, since) => machines.drops(id, since),
   copy: (id) => machines.strayCopy(id),
   // As F4's awake hold reads it (ownerBusy's running), and its owner neither busy nor holding it.
-  idle: (id) => runnerPool.bookedOn(id, 'windows', ciLoad.runnerThreads(id)) + runnerPool.bookedOn(id, 'linux', ciLoad.runnerThreads(id)) === 0 && !store.machineJobs({ machine: id, states: ['starting', 'running'] }, 1).length && runner.turnLine.used(id) === 0 && !ownerBusy.use(id).busy && !ownerBusy.held(id),
+  idle: (id) => !machineRuns(id) && !ownerBusy.use(id).busy && !ownerBusy.held(id),
   test: (m, role, person) => machines.roleSetups?.start(m, role, 'test', person),
   push: (name, msg) => pusher.tell(name, msg),
   now: Date.now,
@@ -3476,6 +3489,7 @@ const app: App = {
   ...(poolBackup ? { poolBackup } : {}),
   meter: pcMeter,
   ownerBusy,
+  testBoxes,
   youtube,
   buildPlacer,
   heavyBook,

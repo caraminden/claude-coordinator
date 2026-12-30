@@ -345,6 +345,9 @@ test("a part's chip and note: a Set up a restart cut short didn't fail, one need
   const { runWord } = await import('../public/role-setup-card.js');
   assert.deepEqual(runWord({ kind: 'setup', done: 1, ok: false, interrupted: true } as never), ['neutral', 'Set up cut short']);
   assert.deepEqual(runWord({ kind: 'setup', done: 1, ok: false } as never), ['danger', 'Set up failed']);
+  // An old pass says when it was, beside a runner that stopped since (#3162).
+  assert.deepEqual(runWord({ kind: 'test', done: Date.now() - 26 * 3_600_000, ok: true } as never), ['ok', '✓ Test passed 1d ago']);
+  assert.deepEqual(runWord({ kind: 'test', done: Date.now(), ok: true } as never), ['ok', '✓ Test passed']);
   assert.match(roleNote(m(), role('gpu', { run: { done: 1, ok: false, admin: { needs: ['wsl'], pm: null, script: true } } })) ?? '', /administrator command/);
   const ci = role('ci', { runner_agent: true });
   assert.deepEqual(standing(m(), ci), { text: 'not connected', tone: 'warn' });

@@ -8,6 +8,7 @@ import type { Answer, Ask } from './scheduler.ts';
 import type { OwnerCount } from './sched-outside.ts';
 import type { PcMeter } from './pc-meter.ts';
 import type { OwnerBusy } from './owner-busy.ts';
+import type { TestBoxes } from './test-box.ts';
 import type { YouTubeReads } from './youtube-reads.ts';
 import type { BuildPlacer } from './heavy-builds.ts';
 import type { HeavyBook } from './heavy-book.ts';
@@ -532,6 +533,8 @@ export interface App {
   meter?: Pick<PcMeter, 'views'>;
   /** Each CI machine's pause and its owner's busy spells (src/owner-busy.ts, Build 11 P4); absent in tests that don't need it. */
   ownerBusy?: Pick<OwnerBusy, 'front' | 'pause' | 'resume' | 'anyway' | 'use' | 'held' | 'lendsNow' | 'forget'>;
+  /** The test boxes Citadel makes on lent PCs, held while their PC is (src/test-box.ts); absent in tests that don't need them. */
+  testBoxes?: Pick<TestBoxes, 'want' | 'boxHold'>;
   /** The heavy jobs each place holds or has waiting (src/heavy-now.ts, #2109); absent in tests that don't need it. */
   heavyNow?: (canSee: (projectId: number) => boolean, owns: (machineId: number) => boolean) => HeavyNow;
   /** What each lent PC has booked and which turns wait, from the books (src/booked-now.ts, #2491); absent in tests that don't need it. */

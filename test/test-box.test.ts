@@ -17,7 +17,7 @@ import { DEFAULT_MANNERS, mannersKey, mannersOf, type OwnerUse } from '../src/ow
 import { dropMachine } from '../src/routes/machines.ts';
 import { lendScript } from '../src/routes/machine-lend.ts';
 import { boxAsk, boxTick, type BoxApp } from '../src/routes/test-box.ts';
-import { boxCannot, boxKey, boxLeftovers, boxName, boxStatus, boxView, cleanStatus, forgetBox, holds, setBoxStatus, wantOf, type BoxSetting } from '../src/test-box.ts';
+import { boxCannot, boxKey, boxLeftovers, boxName, boxStatus, boxView, cleanStatus, forgetBox, holds, setBoxStatus, TestBoxes, wantOf, type BoxSetting } from '../src/test-box.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'test-box-'));
 // timing-ok: own temp dir
@@ -35,16 +35,18 @@ function setup(osName = 'Windows 11 Pro') {
   const free: OwnerUse = { pause: null, busy: null, held: null };
   let use = free;
   const sent: string[] = [];
+  const logs: string[] = [];
+  const clock = { now: Date.now(), startedAt: 0, inUse: false };
   const app: BoxApp = {
     store,
-    ownerBusy: { use: () => use },
+    testBoxes: new TestBoxes({ store, now: () => clock.now, startedAt: () => clock.startedAt, use: () => use, inUse: () => clock.inUse, log: (l) => void logs.push(l) }),
     machines: { list: () => [] },
     broadcast: (e) => void sent.push((e as { type: string }).type),
   };
   const ask = (body: Record<string, unknown>, now = Date.now()) => boxAsk(app, host(), body, now, async (m) => store.deleteMachine(m.id));
   const host = () => store.getMachine(pc.id)!;
   const status = (state: string, text = '') => ({ status: { state, text } });
-  return { store, app, ask, sam, peek, host, status, sent, hold: (u: OwnerUse | null) => (use = u ?? free) };
+  return { store, app, ask, sam, peek, host, status, sent, logs, clock, hold: (u: OwnerUse | null) => (use = u ?? free) };
 }
 
 test('ticking makes the box as the PC’s own VM, owned by its owner, lending the screen and CI to the PC’s CI schemes', () => {
@@ -557,4 +559,62 @@ test('a working box is never made again: one from before box.json kept its setup
 test('Windows never starts the box at boot, whichever run finds it', { skip: noPwsh }, () => {
   assert.deepEqual(runBox({ box: { name: 'box', setup: true } }).calls, ['at boot Nothing', 'relay']);
   assert.deepEqual(runBox({ box: { name: 'box', setup: false }, fn: 'Invoke-Save' }).calls, ['at boot Nothing', 'save']);
+});
+
+const GAME = { pause: null, busy: { why: 'Sam is in a game', since: 0, anyway: false, memory: false }, held: null } satisfies OwnerUse;
+
+test('a busy spell never takes the box down while something runs in it, and nothing new starts there meanwhile', async () => {
+  const { store, app, ask, host, status, hold, clock, logs } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const box = store.getSetting<BoxSetting>(boxKey(host().id))!.box!;
+  assert.equal((await ask(status('running'))).want, 'run');
+  assert.equal(app.testBoxes!.boxHold(box), null);
+  clock.inUse = true;
+  hold(GAME);
+  assert.equal(app.testBoxes!.boxHold(box), 'paused: Sam is in a game', 'closed to new work before anything asks for the shutdown');
+  assert.equal((await ask(status('running'))).want, 'run', 'its job goes on');
+  assert.equal(boxView(store, host())?.hold, 'Sam is in a game', 'and its card says so');
+  clock.inUse = false;
+  assert.equal((await ask(status('running'))).want, 'save', 'idle: now it goes');
+  // Work the books still show from before it went down doesn't start it again.
+  clock.inUse = true;
+  assert.equal((await ask(status('saved'))).want, 'save');
+  hold(null);
+  assert.equal((await ask(status('saved'))).want, 'run');
+  assert.equal(boxView(store, host())?.hold, null);
+  assert.deepEqual(
+    logs.map((l) => l.replace(/^Test box sams-pc-box: /, '')),
+    ['run', 'stays up until what runs in it ends, then shuts down (Sam is in a game)', 'shut down (Sam is in a game)', 'run (let go: Sam is in a game)'],
+  );
+});
+
+test('a restart of Citadel neither starts a held box again nor takes one down before its jobs are known', async () => {
+  const { store, app, ask, host, status, hold, clock } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const box = store.getSetting<BoxSetting>(boxKey(host().id))!.box!;
+  hold(GAME);
+  assert.equal((await ask(status('running'))).want, 'save');
+  // The busy spell lives in memory: right after a restart nothing says the PC is held.
+  clock.startedAt = clock.now;
+  hold(null);
+  assert.equal((await ask(status('saved'))).want, 'save');
+  assert.equal(app.testBoxes!.boxHold(box), 'paused: Sam is in a game');
+  hold({ ...GAME, busy: { ...GAME.busy, anyway: true } });
+  assert.equal(app.testBoxes!.boxHold(box), null, '"Run CI anyway" is heard at once');
+  hold(null);
+  clock.now += 5 * 60_000;
+  assert.equal((await ask(status('saved'))).want, 'run', 'the spell had time to show again and did not');
+  // Held as Citadel restarts, with a job in the box it hasn't read yet.
+  clock.startedAt = clock.now;
+  hold(GAME);
+  assert.equal((await ask(status('running'))).want, 'run');
+  assert.equal((await ask(status('none'))).want, 'save', 'a box not made yet is not started for it');
+  clock.now += 5 * 60_000;
+  assert.equal((await ask(status('running'))).want, 'save');
+  // A Pause is kept by itself, so its end is known at once, restart or not.
+  hold({ pause: { until: null, by: 'Sam', at: 0, words: 'until resumed' }, busy: null, held: null });
+  await ask(status('saved'));
+  clock.startedAt = clock.now;
+  hold(null);
+  assert.equal((await ask(status('saved'))).want, 'run');
 });

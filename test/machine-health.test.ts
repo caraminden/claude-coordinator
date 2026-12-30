@@ -165,3 +165,22 @@ test('a passed self-test does not read all good while no Claude sign-in there wo
   assert.deepEqual(chip('in'), ['ok', 'All passed']);
   assert.deepEqual(chip('expired'), ['warn', 'Passed · needs Claude sign-in']);
 });
+
+test('a test box Citadel paused says so and why, on its way down and once it is off, not Away or Signed out', () => {
+  const box = (o: object) => health(pc({ vm_of: 7, worker: null, signed_out: true, roles: [role('screen')], manners: { held: 'paused: Cara is in a game' }, ...o }), null);
+  for (const online of [true, false]) {
+    const h = box({ online });
+    assert.deepEqual([h.tone, h.word, h.say, !!h.need], ['neutral', 'Paused', 'Paused: Cara is in a game', false]);
+  }
+  assert.match(box({ online: false }).why ?? '', /shut this test box down.*starts again by itself/);
+  assert.equal(box({ online: true, manners: { held: 'paused until resumed' } }).say, 'Paused until resumed');
+  assert.notEqual(box({ online: true, manners: { held: null } }).word, 'Paused');
+});
+
+test("the PC's own card says its test box is paused or pausing, and why", async () => {
+  const { boxWords } = await import('../public/test-box-part.js');
+  const at = (state: string, hold: string | null) => boxWords({ on: true, box: 14, cannot: null, hold, status: { state, text: 'Shut down while this PC is held.', at: 1 } } as never);
+  assert.deepEqual(at('saved', 'Cara is in a game').slice(1), ['Paused', 'Citadel shut it down to leave this PC room: Cara is in a game. It starts again by itself.']);
+  assert.equal(at('running', 'Cara is in a game')[1], 'Pausing');
+  assert.equal(at('running', null)[1], 'Lending');
+});

@@ -157,7 +157,7 @@ export function toolsWords(rows: readonly { machine_id: number; data: string }[]
   return words;
 }
 
-/** The PC's true CPU %: Hyper-V's own count where there is one, since a host's counters leave its guests out. */
+/** The PC's true CPU %: Hyper-V's own count where there is one, or the PC's own reading when that is higher. Both hold the guests' work (src/owner-busy.ts ownerCpu). */
 export const trueCpu = (s: Sample) => Math.max(s.cpu, s.hv?.total ?? 0);
 const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
 const avg = (list: number[]) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0);

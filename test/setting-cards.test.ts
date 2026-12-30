@@ -223,6 +223,9 @@ test("one person's own setting asked of two people is two cards; only the person
   const cara = await ask({ setting: 'avatars', to: 'Cara' });
   assert.deepEqual([(await card(josh.id)).status, (await card(cara.id)).status], ['pending', 'pending']);
   await refused(answer('Cara', josh.id, { verdict: 'revise', notes: 'no' }), 403, /Only Josh/);
+  const drop = (who: string, id: string) => raw(who, `/api/tickets/${minion.id}/dismiss`, { method: 'POST', body: { cardId: id } });
+  await refused(drop('Cara', josh.id), 403, /Only Josh/);
+  await ok(await drop('Josh', josh.id));
 });
 
 test('a link-only setting that is no secret says what it is now', async () => {

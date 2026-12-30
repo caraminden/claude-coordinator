@@ -53,7 +53,7 @@ import { chatCommands } from '../slash-commands.ts';
 import { afterAllWrites, buildNumber, HttpError, isRecord, json, jsonText, type JsonBody, oneOf, ownWrites, publicOrigin, readJson, replyList, slowJson, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type Ctx, type Route, type TicketView } from '../http.ts';
 import { SECRET_ENV_PREFIX, secretValue } from '../secrets.ts';
 import { fileUploadsDir, messageFiles, resolveTicketFile, saveImages, ticketRoots } from './files.ts';
-import { deciding, postPlan } from '../plan-cards.ts';
+import { deciding, onlyTheirs, postPlan } from '../plan-cards.ts';
 
 export { postPlan };
 import { ensureCoordinatorFor, LINE_FIELDS, schemeTarget } from './projects.ts';
@@ -936,8 +936,7 @@ export const ticketRoutes: Route[] = [
       const { req, res, app, session, ticket } = ctx;
       const { id } = ticket;
       const { store, runner } = app;
-      // A person dismisses an open question or plan card that is no longer relevant (Cara, 2026-11-22: "there should be a way
-      // to dismiss a card that is no longer relevant"). Whoever may answer it may dismiss it ('person' is the rule /answer uses).
+      // Cara, 2026-11-22: "there should be a way to dismiss a card that is no longer relevant". Whoever may answer it may dismiss it ('person', as /answer).
       const want = String((await readJson(req)).cardId ?? '');
       const event = store.openCardsOf(id).find((e) => JSON.parse(e.data).id === want);
       if (!event) {
@@ -954,6 +953,7 @@ export const ticketRoutes: Route[] = [
       // Ship and merge go cards keep their own buttons; a job's go, a notice's Got it and a memory tidy have their own way out.
       if (card.kind || card.job || card.kitSync || card.notice || card.memory) throw new HttpError(409, 'This card is answered with its own buttons, not dismissed');
       if (deciding.has(event.id)) throw new HttpError(409, 'A person is answering that card right now');
+      onlyTheirs(card, session.name);
       const result = { at: Date.now(), by: session.name };
       if (event.kind === 'plan') {
         store.setEventData(event.id, { ...card, status: 'dismissed', ...result });

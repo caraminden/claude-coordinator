@@ -489,6 +489,8 @@ export function planCard(ticketId, card, opts = {}) {
       status.textContent = '';
     },
   );
+  if (own) dismiss.disabled = true;
+
   const el = h(
     'div',
     { class: 'qcard pcard' },

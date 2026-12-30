@@ -1,7 +1,7 @@
 // Plan cards (propose_plan and the cards built on it): posted here, decided by /api/tickets/:ticket/verdict
 // (src/routes/tickets.ts). Its own module so any route can post one without importing the tickets routes.
 import { randomBytes } from 'node:crypto';
-import type { App } from './http.ts';
+import { HttpError, type App } from './http.ts';
 import { replaceOldCards } from './schedule-cards.ts';
 import type { SettingCard } from './setting-cards.ts';
 
@@ -49,4 +49,9 @@ export function postPlan(app: App, id: number, card: PlanFields & { summary: str
   runner.broadcastTicket(id);
   app.notify(id, { kind: 'plan', summary: card.summary, eventId: event.id, ...(typeof card.to === 'string' ? { to: card.to } : {}) });
   return event;
+}
+
+/** A card for one person's own setting is theirs alone to answer: an approve, a no or a dismissal. */
+export function onlyTheirs(card: { setting?: { scope: string }; to?: string }, name: string) {
+  if (card.setting?.scope === 'Your own' && card.to && card.to !== name) throw new HttpError(403, `Only ${card.to} can answer this: it's their own setting`);
 }

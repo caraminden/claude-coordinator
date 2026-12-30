@@ -27,7 +27,7 @@ import { claudeConfigDir } from '../sessions.ts';
 import { isMinionsNote } from '../memory-files.ts';
 import { type Ctx, HttpError, isRecord, json, ownWrites, readJson, str, ticketView, type Route } from '../http.ts';
 import { homeApp, makeKey } from './app.ts';
-import { deciding, postPlan } from '../plan-cards.ts';
+import { deciding, onlyTheirs, postPlan } from '../plan-cards.ts';
 import { saveInstructions, type HeldEdit } from '../instructions-save.ts';
 import { APP_TEXT_BUDGET, overBudget, SCHEME_TEXT_BUDGET } from '../prompt-cost.ts';
 import { jobLink } from '../show-parts.ts';
@@ -322,8 +322,7 @@ export const proposalRoutes: Route[] = [
         let settingSaid = '';
         let saved: Value | undefined;
         if (st) {
-          // One person's own setting: theirs alone to answer (#3111).
-          if (st.scope === 'Your own' && card.to && card.to !== session.name) throw new HttpError(403, `Only ${card.to} can answer this: it's their own setting`);
+          onlyTheirs(card, session.name);
           const done = notes === null ? await approveSetting(app, session, st, body.value, body.was) : null;
           if (done && 'newer' in done) {
             // Changed since the card showed it: nothing saved, and the card asks again with what it is now.

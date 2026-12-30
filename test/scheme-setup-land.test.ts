@@ -492,13 +492,15 @@ test("numbered things: a version main moved further, which git calls a conflict,
   assert.equal(show(r, files.theirs) + '\n', toc('0.3.0'));
 });
 
-test("numbered things: a minor or major raise, a last part that is no plain number and a lowered version are refused with main's version named, and nothing changes", () => {
+test('numbered things: a minor or major raise, a last part that is no plain number, a lowered version and a main that went back are refused, and nothing changes', () => {
   for (const [was, mine, theirs] of [
-    ['0.2.0', '0.3.0', '0.2.1'],
+    ['0.2.0', '0.3.0', '0.2.1'], // git's own conflict, whose advice (rebase, resolve) is the way out
     ['0.2.0', '1.0.0', '1.0.0'],
     ['0.2.0', '0.2.1', '0.2.1-beta'],
     ['0.2.0-1', '0.2.0-2', '0.2.0-2'],
     ['0.2.5', '0.2.4', '0.2.6'],
+    ['0.2.5', '0.2.6', '0.2.3'],
+    ['0.2.5', '0.2.6', '0.1.9'],
   ]) {
     const r = numbered();
     r.commit(r.main, TOC, toc(was));
@@ -507,11 +509,45 @@ test("numbered things: a minor or major raise, a last part that is no plain numb
     r.commit(r.main, 'theirs.lua', 'y\n');
     r.commit(r.main, TOC, toc(theirs));
     const at = git(r.main, 'rev-parse', 'main');
+    const branch = git(r.wt, 'rev-parse', 'HEAD');
     const res = r.run();
-    assert.ok(res.stderr.includes(`${TOC}: this branch moves its version from ${was} to ${mine}, but main moved it to ${theirs} since`), res.stderr);
-    refused(r, res, git(r.wt, 'rev-parse', 'ticket/1-x'), at, /bump the version past main's/);
-    assert.equal(git(r.wt, 'show', `HEAD:${TOC}`) + '\n', toc(mine));
+    if (mine === theirs) {
+      assert.ok(res.stderr.includes(`${TOC}: this branch moves its version from ${was} to ${mine}, but main moved it to ${theirs} since`), res.stderr);
+      refused(r, res, branch, at, /bump the version past main's/);
+    } else {
+      assert.equal(res.status, 1, `${was} ${mine} ${theirs}: ${res.stderr}`);
+      assert.match(res.stderr, /conflicted files: addons\/beacon\/beacon\.toc/);
+      assert.equal(git(r.main, 'rev-parse', 'main'), at);
+      assert.equal(git(r.wt, 'rev-parse', 'HEAD'), branch);
+    }
   }
+});
+
+test("numbered things: a version already past main's ships as it is", () => {
+  const r = numbered();
+  r.commit(r.main, TOC, toc('0.2.0'));
+  git(r.wt, 'rebase', '-q', 'main');
+  r.commit(r.wt, TOC, toc('0.2.5'));
+  r.commit(r.main, TOC, toc('0.2.1'));
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /→/);
+  assert.equal(show(r, TOC) + '\n', toc('0.2.5'));
+});
+
+test('numbered things: a second version line that git merged as the same on both sides is named when its twin is raised', () => {
+  const r = numbered();
+  const gradle = (n: number) => `android {\n  versionCode = ${n}\n  versionName = "0.${n}"\n}\n`;
+  r.commit(r.main, 'CLAUDE.md', '- **Numbered things:** version app/build.gradle.kts "versionCode = (\\d+)"\n');
+  r.commit(r.main, 'app/build.gradle.kts', gradle(10));
+  git(r.wt, 'rebase', '-q', 'main');
+  r.commit(r.wt, 'app/build.gradle.kts', gradle(11));
+  r.commit(r.main, 'theirs.lua', 'y\n');
+  r.commit(r.main, 'app/build.gradle.kts', gradle(11));
+  const res = r.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /left as written, so check them: app\/build\.gradle\.kts:3 still say the old number/);
+  assert.equal(show(r, 'app/build.gradle.kts') + '\n', gradle(11).replace('Code = 11', 'Code = 12'));
 });
 
 test("numbered things: a version file with another real clash still stops the rebase, with git's own markers named", () => {

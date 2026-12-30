@@ -32,16 +32,17 @@ pushes main; read its header. Ships wait for its lock in a line, oldest first, w
 limit while the line moves: a minion runs it in the background with a long timeout, since a run
 that is stopped loses its place. Before the check it deals with a number main already has, as the
 Numbered things line names them. A numbered file the branch adds (a migration) gets the next free
-number, with its name in the files the branch changes; the ship names each added line that still says
-the old number on its own, for you to read. A version both sides raised becomes main's with its last
-part plus one, when the branch raised only that part and it is a plain number. Any other version
-clash or a ledger id is refused, and so is a file it can't rename safely, such as one whose own text
-writes its number out: the refusal names the number to take. A dev or preview database that already
-ran the file under its old number has main's file missing and runs yours twice: rebuild it from a
-fresh copy. A live database runs only what is on main, where a number never changes; the one
-exception is a deploy that failed after migrating, so a scheme with its own `land_deploy` puts the
-data back as well as the code. When filling in the line, look for each thing minions number (`git
-log --diff-filter=A` on a migrations folder, version lines, numbered ledger entries), and
+number, with its name in the files the branch changes; the ship names each added line that still
+says the old number on its own, for you to read. A version both sides raised becomes main's with its
+last part plus one (or stays as it is when already past main's), when the branch raised only that
+part and it is a plain number. Any other version clash or a ledger id is refused, and so is a file
+it can't rename safely, such as one whose own text writes its number out: the refusal names the
+number to take. A dev or preview database that already ran the file under its old number has main's
+file missing and runs yours twice: rebuild it from a fresh copy. A live database runs only what is
+on main, where a number never changes; the one exception is a deploy that failed after migrating, so
+a scheme with its own `land_deploy` puts the data back as well as the code. When filling in the
+line, look for each thing minions number (`git log --diff-filter=A` on a migrations folder, version
+lines, numbered ledger entries), and
 check each regex matches what it should (`perl -ne 'print "$1\n" if /<regex>/' <file>`).
 
 When the plan has CI decide what ships (the scheme's checks run on runners, not on the shared

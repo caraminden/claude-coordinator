@@ -723,6 +723,30 @@ test('numbered things: a version a feeder, a --full run and --build find taken i
   assert.equal(at('main'), toc('0.1.5'));
 });
 
+test("numbered things: a feeder refused for a file it can't renumber keeps its version raise for the next try", () => {
+  const b = buildSetup();
+  const toc = (v: string) => `## Version: ${v}\n`;
+  b.commit(b.main, 'CLAUDE.md', '- **Numbered things:** files db/NNNN-*.sql; version *.toc "^## Version: (.+)"\n');
+  b.commit(b.main, 'a.toc', toc('0.1.0'));
+  git(b.main, 'branch', '-f', 'build/1', 'main');
+  for (const wt of b.wts.slice(0, 2)) git(wt, 'rebase', '-q', 'main');
+  b.commit(b.wts[0], 'a.toc', toc('0.1.1'));
+  b.commit(b.wts[0], 'a.toc', toc('0.1.2'));
+  b.commit(b.wts[0], 'db/0001-one.sql', 'one\n');
+  b.commit(b.wts[1], 'a.toc', toc('0.1.1'));
+  b.commit(b.wts[1], 'db/0001-two.sql', '-- migration 1\n'); // its own number in its text
+  assert.equal(b.run(1, '--into', 'build/1', 'f1.txt').status, 0);
+  const no = b.run(2, '--into', 'build/1', 'f2.txt');
+  assert.equal(no.status, 1);
+  assert.match(no.stderr, /not renumbered: db\/0001-two\.sql writes out a number/);
+  assert.equal(git(b.wts[1], 'show', 'HEAD:a.toc') + '\n', toc('0.1.3'));
+  git(b.wts[1], 'rm', '-q', 'db/0001-two.sql');
+  b.commit(b.wts[1], 'db/0002-two.sql', 'two\n');
+  const res = b.run(2, '--into', 'build/1', 'f2.txt');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(git(b.main, 'show', 'build/1:a.toc') + '\n', toc('0.1.3'));
+});
+
 test("numbered things: a feeder's version that came with a newer main is not raised: its clash with the build is refused", () => {
   const b = buildSetup();
   const toc = (v: string) => `## Version: ${v}\n`;

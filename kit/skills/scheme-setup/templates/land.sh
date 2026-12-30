@@ -383,8 +383,8 @@ fi
 # hook runs first with LAND_MERGE_DIFF3=1 set, and where it can't merge cleanly it leaves this script's own clash
 # markers in <ours> (git merge-file -p --diff3 --marker-size=31 -L main -L base -L branch: the side that is $BRANCH first) and
 # exits non-zero; the path's other rules then take those clashes, as they would git's.
-# A version file (the "Numbered things" line) needs no rule: where both sides changed the version, $BRANCH's stands in the
-# merge and renumber raises it after, or numbered_clashes refuses.
+# A version file (the "Numbered things" line) needs no rule: where both sides raised the version and the branch only its last
+# part, the higher one stands in the merge, and renumber raises it past $BRANCH's after.
 # Anything a rule isn't sure of stops the rebase, as a clash in any other file does, with git's own conflict markers
 # in the file (but a hook's), so a fix recorded ahead of time with git rerere still replays. <path> is a repo path. git runs
 # this script as the merge driver (tools/land.sh --merge <side> <base> <ours> <theirs> <path> [<marker size>: git's %L]; a copy made as the
@@ -554,10 +554,22 @@ merge_words() {
   rm -rf "$d"
   [ "$part" = out ] && printf '%s\n' "$out"
 }
+# Perl: raised(<version at the fork>, <the branch's>, <main's>) is the version the branch ships with when it raised only the
+# last part, a plain number: its own when that is past main's already, else main's plus one. undef for anything else, main
+# having gone back included.
+RAISED_PL='
+    sub raised {
+      my ($was, $mine, $main) = map { /^(.*\.|)(0|[1-9]\d{0,14})\s*\z/s ? [$1, $2] : return } @_;
+      return unless $mine->[0] eq $was->[0] && $mine->[1] > $was->[1];
+      my ($old, $new) = map [/\d+/g], @_[0, 2];
+      for (0 .. $#$old) { my $c = ($new->[$_] // 0) <=> $old->[$_]; last if $c > 0; return if $c < 0 }
+      $mine->[0] eq $main->[0] && $mine->[1] > $main->[1] ? join "", @$mine : $main->[0] . ($main->[1] + 1);
+    }
+'
 # merge_version <path> <folder> <main's> <base> <the branch's>: for a version file (listed in versions, beside this script's
-# copy), the base and the branch's in <folder>, saying main's version where both sides changed it. Fails for any other path.
+# copy), the base and the branch's in <folder>, saying main's version where renumber will raise it. Fails for any other path.
 merge_version() {
-  perl -e '
+  perl -e "$RAISED_PL"'
     use strict; use warnings;
     my ($list, $path, $dir, @files) = @ARGV;
     sub slurp { open my $fh, "<:raw", $_[0] or exit 1; local $/; <$fh> // "" }
@@ -569,7 +581,8 @@ merge_version() {
       next if @at < 3;
       my ($main, $base, $mine) = map substr($text[$_], $at[$_][0], $at[$_][1]), 0 .. 2;
       next if $main eq $base || $mine eq $base;
-      substr($text[$_], $at[$_][0], $at[$_][1]) = $main for 1, 2;
+      my $to = raised($base, $mine, $main) // next;
+      substr($text[$_], $at[$_][0], $at[$_][1]) = $main for 1, $mine =~ /^\Q$to\E\s*\z/ ? () : 2;
     }
     for (1, 2) { open my $fh, ">:raw", "$dir/$_" or exit 1; print $fh $text[$_]; close $fh or exit 1 }
   ' "$(dirname "${BASH_SOURCE[0]}")/versions" "$@" 2>/dev/null
@@ -1045,7 +1058,7 @@ check_holder() {
 # With --versions alone it prints each version file and its regex, a tab between (the ship-time merges).
 numbered_clashes() {
   # No single quote anywhere in the Perl, comments included: it would end the bash string.
-  perl -e '
+  perl -e "$RAISED_PL"'
     use strict; use warnings;
     my ($facts, $main, $fork, $pre, $trunk, $called) = @ARGV;
     my $list = $main eq "--versions"; $main = "HEAD" if $list;
@@ -1065,7 +1078,6 @@ numbered_clashes() {
       seek $fh, 0, 0; truncate $fh, 0; print $fh $_; close $fh or die "$f: $!\n";
       git_or_die("--literal-pathspecs", "add", "--", $f);
     }
-    sub parts { $_[0] =~ /^(.*\.|)(0|[1-9]\d{0,14})\s*\z/s ? ($1, $2) : () } # a version: up to its last part, and that, when a plain number
     sub norm { $_[0] =~ /^\d+$/ ? $_[0] + 0 : $_[0] }
     sub glob_re { # a glob as an anchored regex; with $nums, NNNN captures digits
       my ($glob, $nums) = @_;
@@ -1176,18 +1188,18 @@ numbered_clashes() {
       for my $f (@matched) {
         my ($was, $mine, $theirs, $now) = map $at->($f, $_), $fork, $pre, $main, "HEAD";
         next unless $mine ne $was && $theirs ne $was;
-        my ($w, $m, $t, $n) = map [parts($_)], $was, $mine, $theirs, $now;
-        if (@$w && @$m && @$t && $m->[0] eq $w->[0] && $m->[1] > $w->[1]) { # only its last part raised
-          next if @$n && $n->[0] eq $t->[0] && $n->[1] > $t->[1];
+        if (defined(my $to = raised($was, $mine, $theirs))) {
+          next if defined raised($theirs, $now, $theirs); # past main now
           # A version the branch has from $BRANCH is not its own to raise (a feeder on a newer one than its build), nor is one
           # set by hand in a merge: those are left to the refusal.
-          push @raises, [$f, $re, "$m->[0]$m->[1]", $t->[0] . ($t->[1] + 1), "$t->[0]$t->[1]"]
+          push @raises, [$f, $re, $mine =~ s/\s+\z//r, $to, $theirs =~ s/\s+\z//r]
             if defined $trunk && ($now eq $theirs || $now eq $mine) && $mine ne $at->($f, git_or_die("merge-base", $trunk, $pre) =~ s/\s+\z//r);
         }
         push @clashes, "$f: this branch moves its version from $was to $mine, but main moved it to $theirs since the branch started" unless defined $trunk;
       }
     }
-    if (@unsafe) { print "$_\n" for @unsafe; exit 3 }
+    if (@unsafe && !@raises) { print "$_\n" for @unsafe; exit 3 }
+    @moves = () if @unsafe; # a version is raised all the same: --into leaves the branch rebased, without its own raise
     if (@moves || @raises) {
       # Their names in the files this branch changes, all in one pass (one may take the name another leaves).
       my %to = map { $_->[2] => $_->[3] } @moves;
@@ -1210,7 +1222,7 @@ numbered_clashes() {
       }
       # A bare number is never rewritten: the lines this branch adds that still say an old one are named instead.
       my $old = join "|", "0{9}", map { $_->[2] =~ /(\d+)/ ? $1 : () } @moves;
-      my $own = join "|", map quotemeta, (map { $_->[5] // "0" x 9 } @moves), map { $_->[2] } @raises;
+      my $own = join "|", "0{9}", map { quotemeta($_->[5] // "0" x 9) } @moves;
       my ($in, $at, @says) = ("", 0);
       for (split /\n/, git_or_die("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", $main, "HEAD")) {
         if (/^\+\+\+ (?:b\/)?(.*?)\t?$/) { $in = $1 }
@@ -1221,9 +1233,20 @@ numbered_clashes() {
           $at++;
         }
       }
+      # For a version, the lines the branch added since its fork: one main added too is the same line on both sides.
+      if (my $was = join "|", map quotemeta $_->[2], @raises) {
+        my %added; $in = "";
+        for (split /\n/, git_or_die("-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", $fork, $pre)) {
+          if (/^\+\+\+ (?:b\/)?(.*?)\t?$/) { $in = $1 } elsif (/^\+(.*(?<![a-z\d])(?:$was)(?![a-z\d]).*)/i) { $added{$in}{$1} = 1 }
+        }
+        for my $f (sort keys %added) { # where they are now: the raised line is no longer one
+          open my $fh, "<:raw", $f or next;
+          while (<$fh>) { chomp; push @says, "$f:$." if $added{$f}{$_} }
+        }
+      }
       print "left as written, so check them: ", join(", ", @says[0 .. ($#says < 9 ? $#says : 9)]), (@says > 10 ? " and " . (@says - 10) . " more" : ""), " still say the old number\n" if @says;
     }
-    print "$_\n" for @clashes;
+    print "$_\n" for @unsafe, @clashes;
     exit(@clashes ? 1 : 0);
   ' "$FACTS" "$@"
 }
@@ -1250,8 +1273,8 @@ fi
 # order, in a commit of its own (#3079; Cara, 2026-12-29: "Have shipping renumber it"). Their names change with them in
 # the files the branch changes; a bare number never does (the lines saying one are named). A file on $BRANCH is never renamed. What it can't do safely it
 # says, with the number to take, and leaves to numbered_clashes to refuse. A version whose last part the branch raised, when
-# <onto> changed it too, becomes <onto>'s plus one there (#3134; Cara, 2026-12-29, picked "Raise a taken version"); a
-# minor or major raise, or a last part that is no plain number, is refused. The commit stays on the branch when a check
+# <onto> has that one or a later one, becomes <onto>'s plus one there (#3134; Cara, 2026-12-29, picked "Raise a taken
+# version"); a minor or major raise, or a last part that is no plain number, is refused, or stops the rebase. The commit stays on the branch when a check
 # then fails: the new number may be why. A dev or preview database that ran the file under its old number has to be
 # rebuilt; a live one runs only what is on $BRANCH, whose numbers never change.
 renumber() {

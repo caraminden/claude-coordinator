@@ -42,7 +42,7 @@ const POSTS = new Set(
   releases/release-key releases/rollback schedules/:schedule/run ship-lines/stop slow-moments status/investigate tickets/:ticket/answer
   tickets/:ticket/approve tickets/:ticket/check tickets/:ticket/comments tickets/:ticket/continue tickets/:ticket/deliver-mail tickets/:ticket/dismiss
   tickets/:ticket/fresh-session tickets/:ticket/leave tickets/:ticket/messages tickets/:ticket/preview tickets/:ticket/requests/:id/:action
-  tickets/:ticket/secret tickets/:ticket/seen tickets/:ticket/ship-now tickets/:ticket/side tickets/:ticket/sleep tickets/:ticket/spend-mute
+  tickets/:ticket/secret tickets/:ticket/seen tickets/:ticket/ship-card tickets/:ticket/ship-now tickets/:ticket/side tickets/:ticket/sleep tickets/:ticket/spend-mute
   tickets/:ticket/spend-stop tickets/:ticket/start tickets/:ticket/status tickets/:ticket/step tickets/:ticket/stop tickets/:ticket/time-log/explain
   tickets/:ticket/ultrareview tickets/:ticket/ultrareview/batch tickets/:ticket/ultrareview/batch/:row/start tickets/:ticket/unpark
   tickets/:ticket/unqueue tickets/:ticket/verdict tickets/:ticket/waits/:wait/cancel tickets/:ticket/wake usage/page welcome`.split(/\s+/),

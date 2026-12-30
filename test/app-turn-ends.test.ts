@@ -33,8 +33,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 const take = async () => { while (!queue.length) await new Promise((r) => (wake = r)); const m = queue.shift(); out({ ...m, isReplay: true, parent_tool_use_id: null }); return m.message.content.map((b) => b.text).join(''); };
 const text = (id, text) => out({ type: 'assistant', message: { id, content: [{ type: 'text', text }] } });
 const done = (x = {}) => out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage: { input_tokens: 1, output_tokens: 1 }, ...x });
+const seen = (f) => new Promise((r) => { const t = setInterval(() => fs.existsSync(f) && r(clearInterval(t)), 10); });
 const forever = () => new Promise(() => setInterval(() => {}, 1e6));
-take().then((p) => new (async () => {}).constructor('fs', 'cp', 'take', 'text', 'done', 'forever', p)(fs, cp, take, text, done, forever));
+take().then((p) => new (async () => {}).constructor('fs', 'cp', 'take', 'text', 'done', 'seen', 'forever', p)(fs, cp, take, text, done, seen, forever));
 `,
 );
 chmodSync(fake, 0o755);
@@ -88,7 +89,7 @@ test('Stop ends the turn, and what the agent started, when a child of it holds o
 
 test('the time limit ends a turn whose agent is gone but left its output open, and a whole reply is an end', async () => {
   const file = join(root, 'left.pid');
-  const t = go('left', `${holder(file)} text('m', 'All done.'); done(); const go = setInterval(() => fs.existsSync(${JSON.stringify(file)}) && process.exit(0), 20); await forever()`, { timeoutSec: 1 });
+  const t = go('left', `${holder(file)} text('m', 'All done.'); done(); await seen(${JSON.stringify(file)}); process.exit(0)`, { timeoutSec: 1 });
   await t.over;
   const pid = Number(readFileSync(file, 'utf8'));
   process.kill(pid, 'SIGKILL'); // the agent was long gone, so nothing says its group is still its own
@@ -110,7 +111,7 @@ test('an agent that dies answering a steer it took ends in an error, not as answ
     ['process.exit(3)', 'failed'],
   ]) {
     const sentIt = join(root, `sent-${code}`);
-    const t = go(`steer-${code}`, `text('m', 'First.'); while (!fs.existsSync(${JSON.stringify(sentIt)})) await new Promise((r) => setTimeout(r, 10)); done(); await take(); text('n', 'Half of the sec'); ${how}`);
+    const t = go(`steer-${code}`, `text('m', 'First.'); await seen(${JSON.stringify(sentIt)}); done(); await take(); text('n', 'Half of the sec'); ${how}`);
     const turn = (await t.seen('start')).data.turn;
     await t.seen('text');
     const sent = turns.steer(app.id, turn, cara.id, 'and the second thing?');
@@ -137,7 +138,7 @@ test("removing a person mid-turn still clears the turn's folder", async () => {
   const zed = store.createUser({ name: 'Zed', login: 'zed' });
   store.setContraptionUser(app.id, zed.id, true, cara.id);
   const file = join(root, 'removed');
-  const t = go('gone', `text('m', 'hi'); while (!fs.existsSync(${JSON.stringify(file)})) await new Promise((r) => setTimeout(r, 10)); done(); process.exit(0)`, { system: 'SECRET' }, undefined, zed.id);
+  const t = go('gone', `text('m', 'hi'); await seen(${JSON.stringify(file)}); done(); process.exit(0)`, { system: 'SECRET' }, undefined, zed.id);
   const { turn } = (await t.seen('start')).data;
   await t.seen('text');
   store.deleteUser(zed.id, cara.id);

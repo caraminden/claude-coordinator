@@ -92,8 +92,15 @@ test('while the file thread is behind, a page gets the last list and icon, then 
   const stuck = onFileThread('icon', join(root, 'stuck'));
   writeFileSync(join(dir, 'new.md'), 'new');
   const agent = names(false);
+  const wrote = Date.now();
+  await until('the clock to move', () => Date.now() > wrote);
   try {
-    assert.deepEqual(await names(true), ['old.md']);
+    const page = await scanner.sharedPage(1, new URLSearchParams('fresh'));
+    assert.deepEqual(
+      page.files.map((f) => f.path),
+      ['old.md'],
+    );
+    assert.ok(page.walked <= wrote, 'the answer says its walk began before the new file');
     assert.equal(await iconVersion(join(root, 'repo')), icon);
     assert.deepEqual(told, []);
   } finally {
@@ -103,6 +110,7 @@ test('while the file thread is behind, a page gets the last list and icon, then 
   assert.deepEqual(await agent, ['new.md', 'old.md']);
   await until('open pages are told', () => told.length > 0);
   assert.deepEqual(told, [{ type: 'artifacts', projectId: 1 }]);
+  assert.ok((await scanner.sharedPage(1, new URLSearchParams())).walked > wrote);
   // A rewritten file alone tells nobody: one written all the time would have every page asking again and again.
   rmSync(pipe);
   execFileSync('mkfifo', [pipe]);

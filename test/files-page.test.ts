@@ -56,7 +56,8 @@ test('Files is sent a page of rows with every count right, by folder, by search 
       [name],
     );
   assert.deepEqual((await ask('q=reports+FILE-14999')).kinds, { markdown: 1 });
-  assert.equal((await ask('folder=reports&kinds=image')).total, 0);
+  const images = await ask('folder=reports&kinds=image');
+  assert.deepEqual([images.total, images.kinds], [0, { markdown: 5000 }], 'the other kinds keep their counts');
   assert.equal((await ask('skip=handoffs,mockups')).total, 5000);
   assert.equal((await ask('folder=reports&open=handoffs/file-0.md')).open?.name, 'file-0.md');
   assert.equal((await ask('open=gone.md')).open, null);

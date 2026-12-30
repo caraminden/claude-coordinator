@@ -605,7 +605,7 @@ export interface App {
   /** Open cabals' cards in the minions list (src/cabal-cards.ts). */
   cabals: Pick<CabalCards, 'get' | 'refresh'> & Partial<Pick<CabalCards, 'warm'>>;
   sharedFiles(projectId: number): Promise<SharedFile[]>;
-  sharedPage(projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile> & { behind: boolean }>;
+  sharedPage(projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile> & { walked: number }>;
   pinnedFiles(projectId: number): Promise<SharedFile[]>;
   sharedDir(ticket: TicketFields): string;
   registryChanged(projectId: number, global: boolean): void;

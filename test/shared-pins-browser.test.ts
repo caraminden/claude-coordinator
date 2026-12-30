@@ -25,8 +25,9 @@ const STUB = pageStub(`
       const pinned = url.searchParams.has('pinned');
       asked.push(pinned ? 'pins' : 'all');
       if (pinned) await hold;
+      if (pinned && location.search === '?no-pins') return reply(500, { error: 'no' });
       const all = structuredClone(files);
-      return reply(200, pinned ? all.filter((f) => f.pinned_at) : { files: all, total: all.length, folders: { '': all.length }, kinds: { doc: all.length }, sections: [{ folder: '', files: all, total: all.length }], sectioned: 1, open: null, behind: false });
+      return reply(200, pinned ? all.filter((f) => f.pinned_at) : { files: all, total: all.length, folders: { '': all.length }, kinds: { doc: all.length }, sections: [{ folder: '', files: all, total: all.length }], sectioned: 1, open: null, walked: 0 });
     }
     if (path === 'api/projects/1/shared/file') return reply(200, { ...file(url.searchParams.get('path'), false), pinned_at: undefined, pinned_by: undefined, missing: undefined, listed: true });
     if (path === 'api/projects/1/shared/pin') {
@@ -68,6 +69,12 @@ test('a scheme opens on its pinned shared files; Files asks for the rest, and pi
   await page.eval('{ release(); }');
   await page.eval('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   assert.equal(await page.eval(LISTED), 2, 'the late pins took the place of the whole list');
+});
+
+test('a pins read that fails leaves Files its stars: the row says what the server said', { skip }, async () => {
+  const page = await browser.page(`${app.base}?no-pins#/p/1/shared`, { width: 1280, height: 800 });
+  await waitFor(page, 'every file on the Files page', `${LISTED} === 3`);
+  assert.equal(await page.eval(`document.querySelectorAll('#files-list .pin.on').length`), 1);
 });
 
 test("an unpinned shared file's page still has its Pin button, and pinning it puts it in the sidebar", { skip }, async () => {

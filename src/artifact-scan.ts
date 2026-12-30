@@ -63,13 +63,16 @@ const NAME_FIX_MS = 10 * 60_000;
 /** Claude events read per step of a reply scan, with the loop let go between steps (#609). */
 const REPLY_PAGE = 200;
 
+/** A shared folder's files, and when the walk that found them began. */
+type Walk = { files: FoundArtifact[]; at: number };
+
 export class ArtifactScanner {
   private timers: ScanTimers;
   private scanning = new Map<number, Promise<void>>();
   // What each project's shared folder held at the last scan, so a change can tell open pages to refresh.
   private sharedSeen = new Map<number, FoundArtifact[]>();
   // Each project's last walk of its shared folder, for a page asking on a busy box.
-  private sharedLast = new Map<number, FoundArtifact[]>();
+  private sharedLast = new Map<number, Walk>();
   private nameFixes = new Map<string, { match: string | null; at: number }>();
   // The paths each ticket's replies linked, up to the last event read: a scan reads only what came since (#609). A reply's
   // text never changes once stored (strikes and replaced only add fields; the one rewrite, events_slimmed, runs at boot).
@@ -98,22 +101,24 @@ export class ArtifactScanner {
    * The project's shared folder walked now, however many files it holds (#3129). `quick`, for a page: a slow walk gets the
    * last one's files (src/last-known.ts), and open pages are told once it ends if files came or went.
    */
-  private async walkShared(projectId: number, quick: boolean): Promise<FoundArtifact[]> {
+  private async walkShared(projectId: number, quick: boolean): Promise<Walk> {
     const last = quick ? this.sharedLast.get(projectId) : undefined;
-    let served: FoundArtifact[] | undefined;
-    const paths = (files: FoundArtifact[]) =>
-      files
+    let served: Walk | undefined;
+    const paths = (walk: Walk) =>
+      walk.files
         .map((f) => f.path)
         .sort()
         .join('\n');
-    const walk = findArtifacts(projectSharedDir(this.dataDir, projectId), false, sharedListable, Infinity).then((found) => {
+    const at = Date.now();
+    const walk = findArtifacts(projectSharedDir(this.dataDir, projectId), false, sharedListable, Infinity).then((files) => {
+      const found = { files, at };
       this.sharedLast.set(projectId, found);
       // Files come or gone only: one being written all the time would have every page ask again after each walk.
       if (served && paths(served) !== paths(found)) this.broadcast({ type: 'artifacts', projectId });
       return found;
     });
     const shown = await orLast(walk, last);
-    if (shown === last) served = last; // a walk that ended first is its own array
+    if (shown === last) served = last; // a walk that ended first is its own
     return shown;
   }
 
@@ -121,16 +126,15 @@ export class ArtifactScanner {
    * The documents, pages, pictures, clips and sound in a project's shared folder, newest first, paths relative to it, with
    * their pins. A pinned file that is gone stays listed as missing, like a pinned artifact.
    */
-  sharedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(await this.withPins(projectId, await this.walkShared(projectId, false)), this.pinsOf(projectId));
+  sharedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(await this.withPins(projectId, (await this.walkShared(projectId, false)).files), this.pinsOf(projectId));
 
   /**
    * The page of them the Files view asks for (src/files-page.ts). Cut from the last walk, so typing in its search walks
    * nothing; `fresh` in `q`, as the view opens or hears of a change, walks again.
    */
-  sharedPage = async (projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile> & { behind: boolean }> => {
-    const last = this.sharedLast.get(projectId);
-    const walked = (!q.has('fresh') && last) || (await this.walkShared(projectId, true));
-    const page = filesPage(q, await this.withPins(projectId, walked));
+  sharedPage = async (projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile> & { walked: number }> => {
+    const walk = (!q.has('fresh') && this.sharedLast.get(projectId)) || (await this.walkShared(projectId, true));
+    const page = filesPage(q, await this.withPins(projectId, walk.files));
     const pins = this.pinsOf(projectId);
     const rows = (files: WalkedFile[]) => this.asShared(files, pins);
     return {
@@ -138,7 +142,7 @@ export class ArtifactScanner {
       files: rows(page.files),
       sections: page.sections.map((s) => ({ ...s, files: rows(s.files) })),
       open: page.open && rows([page.open])[0],
-      behind: q.has('fresh') && walked === last, // the walk is still going: this is the one before
+      walked: walk.at, // a file newer than this may not be in it yet
     };
   };
 
@@ -183,7 +187,7 @@ export class ArtifactScanner {
   }
 
   private async scanShared(projectId: number) {
-    const found = await this.walkShared(projectId, false);
+    const found = (await this.walkShared(projectId, false)).files;
     const seen = this.sharedSeen.get(projectId);
     this.sharedSeen.set(projectId, found);
     // The first look after a start only records what is there. Compared in place: text of 15,000 files is megabytes a scan.

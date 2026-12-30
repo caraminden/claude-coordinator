@@ -5,7 +5,7 @@ import { mkdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { projectSharedDir } from '../src/workspace.ts';
-import { chromium, launch, openSignedIn, skipMessage, waitFor, type Browser } from './browser.ts';
+import { chromium, launch, openSignedIn, skipMessage, waitFor, type Browser, type Page } from './browser.ts';
 import { bootServer, tempRoot, type Booted } from './helpers.ts';
 
 const bin = chromium();
@@ -36,6 +36,21 @@ after(async () => {
   await tmp.teardown();
 });
 
+/** A busy box from here on, until the page's `caughtUp`: each fresh ask is answered with `url`'s answer of now, from the walk before. */
+const busyBox = (page: Page, url: string) =>
+  page.eval(`(async () => {
+    const real = window.fetch;
+    const ask = (u) => /\\/shared\\?/.test(String(u)) && String(u).includes('fresh=1');
+    const old = await (await real('${url}')).json();
+    window.behind = 0;
+    window.fetch = (u, o) => (ask(u) && !window.caughtUp ? (window.behind++, Promise.resolve(Response.json(old))) : real(u, o));
+  })()`);
+const upload = async (page: Page, name: string) => {
+  await page.eval(`{ const dt = new DataTransfer(); dt.items.add(new File(['# Mine'], '${name}')); document.getElementById('files-view').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }`);
+  await page.eval(`{ [...document.querySelectorAll('#files-stage button')].find((b) => b.textContent === 'Upload').click(); }`);
+};
+const settled = (page: Page) => page.eval('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+
 test('All draws a page of folders, and the rest on the button; a tab from before gets a list', { skip }, async () => {
   const id = (await srv.call('/api/projects', { name: 'Many' })).data.id;
   const many = projectSharedDir(tmp.path('data'), id);
@@ -53,7 +68,35 @@ test('All draws a page of folders, and the rest on the button; a tab from before
     await waitFor(page, `${n} folders`, `${drawn} === ${n}`);
   }
   assert.equal(await page.eval(`!!${more}`), false);
-  assert.ok(Array.isArray((await srv.call(`/api/projects/${id}/shared`)).data));
+  writeFileSync(join(many, 'f100', 'just-now.md'), 'x');
+  const old = (await srv.call(`/api/projects/${id}/shared`)).data;
+  assert.ok(Array.isArray(old) && old.some((f: { name: string }) => f.name === 'just-now.md'), 'a list, as the folder is now');
+  // The server tells of an upload before it answers the upload itself: counted once all the same.
+  const inbox = `[...document.querySelectorAll('#files-rail button')].find((b) => b.textContent.startsWith('Inbox'))?.textContent`;
+  await page.eval(`{ window.late = new Promise((r) => (window.answer = r)); const X = XMLHttpRequest; XMLHttpRequest = class extends X { set onload(f) { super.onload = async (e) => { await late; f.call(this, e); }; } }; }`);
+  await upload(page, 'first.md');
+  await waitFor(page, "the server's word of it", `document.querySelector('.files-row[data-key="s:inbox/first.md"]') && document.querySelector('.files-row.pending')`);
+  await page.eval('{ answer(); }');
+  await waitFor(page, 'it once', `!document.querySelector('.files-row.pending') && ${inbox} === 'Inbox1'`);
+  // Three pages of folders are drawn: only the first one's answer can say the walk is behind.
+  await busyBox(page, `api/projects/${id}/shared?each=5&limit=1&first=inbox&fresh=1`);
+  await upload(page, 'second.md');
+  await waitFor(page, 'an answer from before the upload', `behind > 0 && !document.querySelector('.files-row.pending')`);
+  await page.eval(`{ document.querySelector('#files-rail button').click(); }`);
+  for (const n of [40, 80]) {
+    await waitFor(page, `${n} folders`, `document.querySelectorAll('.files-section').length >= ${n} && !${more}?.disabled`);
+    await page.eval(`{ ${more}.click(); }`);
+  }
+  await waitFor(page, 'every folder', `${drawn} >= 93 && !${more}`);
+  // The server has walked since, so the pages after the first are from a newer walk than the page's own.
+  mkdirSync(join(many, 'zoo'));
+  writeFileSync(join(many, 'zoo', 'z.md'), 'x');
+  await srv.call(`/api/projects/${id}/shared?fresh=1`);
+  await page.eval('{ window.behind = 0; }');
+  assert.equal(await page.eval(`fetch('api/projects/${id}/shared/upload?folder=f100&name=again.md', { method: 'PUT', body: 'x' }).then((r) => r.status)`), 201);
+  await waitFor(page, 'all three pages read again', `behind > 0 && document.querySelector('.files-row[data-key="s:zoo/z.md"]')`);
+  await settled(page);
+  assert.ok(await page.eval(`!!document.querySelector('.files-row[data-key="s:inbox/second.md"]')`), 'the upload stays while the walk behind goes on');
 });
 
 test('Files past one page of rows: folders, more, search, pin, preview, a new file and an upload', { skip }, async () => {
@@ -87,18 +130,10 @@ test('Files past one page of rows: folders, more, search, pin, preview, a new fi
   unlinkSync(join(dir, 'reports/r0.md'));
   assert.equal(await change(), 201);
   await waitFor(page, 'what landed while you look', `${rows}.join() === 'up.md,landed.md,s.md' && ${rail('Specs')}.textContent === 'Specs3'`);
-  // A busy box: the asks after the upload are answered from the walk before it.
-  await page.eval(`(async () => {
-    const real = window.fetch;
-    const ask = (u) => /\\/shared\\?/.test(String(u)) && String(u).includes('fresh=1');
-    const old = await (await real('api/projects/${scheme}/shared?folder=specs&limit=200&fresh=1')).json();
-    window.behind = 0;
-    window.fetch = (u, o) => (ask(u) && !window.caughtUp ? (window.behind++, Promise.resolve(Response.json({ ...old, behind: true }))) : real(u, o));
-  })()`);
-  await page.eval(`{ const dt = new DataTransfer(); dt.items.add(new File(['# Mine'], 'mine.md')); document.getElementById('files-view').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }`);
-  await page.eval(`{ [...document.querySelectorAll('#files-stage button')].find((b) => b.textContent === 'Upload').click(); }`);
+  await busyBox(page, `api/projects/${scheme}/shared?folder=specs&limit=200&fresh=1`);
+  await upload(page, 'mine.md');
   await waitFor(page, 'an answer from before the upload', `behind > 0 && !document.querySelector('.files-row.pending')`);
-  await page.eval('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  await settled(page);
   assert.equal(await page.eval(`${rows}.join()`), 'mine.md,up.md,landed.md,s.md', 'the upload stays while the walk behind goes on');
   await page.eval('{ window.caughtUp = true; }');
   assert.equal(await change(), 201);

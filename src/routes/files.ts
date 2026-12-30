@@ -526,9 +526,10 @@ export const fileRoutes: Route[] = [
       // ?titles, for agents, who get the folder as it is now: each document's own title, and its absolute path. Only documents and pages, as
       // before #676: a folder of game snaps would bury list_artifacts.
       if (!url.searchParams.has('titles')) {
-        const page = await app.sharedPage(project.id, url.searchParams); // Files, a page at a time (#3129)
+        const old = !url.searchParams.size;
+        const page = await app.sharedPage(project.id, old ? new URLSearchParams('fresh=1') : url.searchParams); // Files, a page at a time (#3129)
         // A tab open since before that asks with nothing and expects a list: the newest, until it reloads.
-        return json(res, 200, url.searchParams.size ? page : page.files);
+        return json(res, 200, old ? page.files : page);
       }
       const files = await app.sharedFiles(project.id);
       return json(

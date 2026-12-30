@@ -139,7 +139,7 @@ export async function refreshArtifacts() {
 export function setArtifacts(artifacts, shared = page().shared) {
   page().filesFailed = artifacts === null;
   page().artifacts = artifacts ?? page().artifacts ?? [];
-  page().shared = shared ?? page().shared ?? [];
+  page().shared = shared ?? page().shared ?? null;
   renderShelf();
   if (page().main === 'files') renderFiles();
   if (page().main === 'artifact') renderArtifactHead();
@@ -714,7 +714,7 @@ export function renderSharedHead() {
   if (!el) return;
   const file = sharedFileShown();
   // Its entry in the Shared list carries the pin, kept live as it changes; one that isn't there has no pin.
-  const listed = /** @type {SharedFile[]} */ (page().shared).find((f) => f.path === file.path) ?? (file.listed ? { ...file, missing: 0, pinned_at: null, pinned_by: null } : null);
+  const listed = /** @type {SharedFile[]} */ (page().shared ?? []).find((f) => f.path === file.path) ?? (file.listed ? { ...file, missing: 0, pinned_at: null, pinned_by: null } : null);
   const src = `${sharedUrl(page().projectId, file.path)}&v=${file.mtime}`;
   el.replaceChildren(
     h(

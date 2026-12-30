@@ -327,8 +327,10 @@ button.nav-item.add { width: 100%; text-align: left; background: none; border: 0
 .files-section { margin-bottom: 0.9rem; }
 .files-section > header { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--line); margin-bottom: 0.2rem; }
 .files-section > header .count { color: var(--muted); font-size: 0.85em; }
-.files-section > header .link { background: none; border: 0; color: var(--accent); padding: 0.2rem 0; min-height: 0; font-size: 0.85em; }
+.files-section > header .link { flex: none; background: none; border: 0; color: var(--accent); padding: 0.2rem 0; min-height: 0; font-size: 0.85em; }
 .files-section > header .link:hover { text-decoration: underline; }
+.files-section > header b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 800px) { .files-section > header { padding-block: 0; min-height: var(--control-h); } .files-section > header .link { min-height: var(--control-h); } }
 .files-row .text { flex: 1; }
 .files-row .when { flex: none; text-align: right; font-size: 0.72em; color: var(--muted); line-height: 1.35; font-variant-numeric: tabular-nums; }
 .files-row .pin, .files-row .pin-space { flex: none; width: 1.9rem; }

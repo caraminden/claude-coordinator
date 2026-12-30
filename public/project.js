@@ -331,7 +331,7 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
     cabals: cabals ?? [], // open Plots' cards (src/cabal-cards.ts)
     buildPreviews: !!build_previews, // this server runs the scheme's code, so each build branch has a preview (src/previews.ts)
     artifacts: artifacts ?? [],
-    shared: shared ?? [],
+    shared: shared,
     filesFailed: artifacts === null, // the read failed: say so, not "no files" or "Artifact removed" (HP16)
     artifactId: main.artifact?.id ?? null,
     machines,

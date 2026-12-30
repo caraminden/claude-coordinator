@@ -17,7 +17,7 @@ import { startUpload } from './ui/upload.js';
 /** @typedef {{ projectId: number, sel: string, q: string, kind: string, open: string | null, openItem: FileItem | null, limit: number, pending: PendingUpload[], added: SharedFile[], staged: Staged | null,
  *   answers: Map<string, FilesAnswer>, latest: FilesAnswer | null, stale: boolean, asking: string, failed: { key: string, message: string } | null, sent: number, taken: number }} FilesState
  * `added`: uploads done that no answer has yet; `answers`: by question; `latest`: the newest, for the folders; `stale`: walk the folder again; `asking`: the question and rows on their way. */
-/** The server's answer to one question, its `files` as far as they were asked for (src/files-page.ts). @typedef {{ files: SharedFile[], total: number, folders: Record<string, number>, kinds: Record<string, number>, sections: { folder: string, files: SharedFile[], total: number }[], sectioned: number, open: SharedFile | null, behind: boolean }} FilesAnswer */
+/** The server's answer to one question, its `files` as far as they were asked for (src/files-page.ts). @typedef {{ files: SharedFile[], total: number, folders: Record<string, number>, kinds: Record<string, number>, sections: { folder: string, files: SharedFile[], total: number }[], sectioned: number, open: SharedFile | null, walked: number }} FilesAnswer */
 /** One row of the view: a shared-folder file, a minion's artifact, or an upload on its way. @typedef {{ key: string, folder: string, where: string, href?: string, src?: string, file?: ArtifactFile | SharedFile, pending?: PendingUpload, name: string, kind: string, size: number, mtime: number, path: string, missing?: boolean, pinned?: boolean }} FileItem */
 /** The element the staged panel is drawn into remembers which pick it drew. @typedef {HTMLElement & { __staged?: Staged | null }} StageEl */
 
@@ -110,7 +110,6 @@ function ask(s) {
 async function load(s, q, key) {
   const mine = ++s.sent;
   const fresh = s.stale;
-  const added = s.added;
   const want = wanted(s);
   const folded = sectioned(s) || ownList(s);
   const open = s.open?.startsWith('s:') ? s.open : null;
@@ -130,11 +129,16 @@ async function load(s, q, key) {
       if (open) url.set('open', open.slice(2));
       if (fresh && !got) url.set('fresh', '1');
       const page = /** @type {FilesAnswer} */ (await api(`api/projects/${s.projectId}/shared?${url}`));
+      // They have moved on: what is left of a long folder can wait until they are back.
+      if (question(s) !== q) {
+        if (mine === s.sent) s.asking = '';
+        return;
+      }
       const had = files.length + sections.length;
       const here = new Set([...files.map((f) => f.path), ...sections.map((x) => `${x.folder}/`)]);
       if (!folded) files.push(...page.files.filter((f) => !here.has(f.path))); // All draws its sections alone
       sections.push(...page.sections.filter((x) => !here.has(`${x.folder}/`)));
-      got = { ...page, files, sections };
+      got = { ...page, files, sections, walked: Math.min(page.walked, got?.walked ?? Infinity) };
       more = folded ? sections.length < Math.min(want, got.sectioned) : files.length < Math.min(want, got.total);
       if (!more || files.length + sections.length > had) continue;
       // Nothing after the last one we have: the folder changed under us, so start over; read afresh, that is all there is.
@@ -152,15 +156,13 @@ async function load(s, q, key) {
   if (!got || mine < s.taken) return;
   s.taken = mine;
   if (mine === s.sent) s.asking = '';
-  if (fresh) {
-    s.answers.clear();
-    if (!got.behind) s.added = s.added.filter((f) => !added.includes(f));
-    if (mine === s.sent) s.stale = false;
-  }
+  if (fresh && mine === s.sent) s.stale = false;
+  if (fresh || got.walked > (s.latest?.walked ?? 0)) s.answers.clear();
   s.answers.delete(q);
   s.answers.set(q, got);
   if (s.answers.size > ANSWERS) s.answers.delete(/** @type {string} */ (s.answers.keys().next().value));
   s.latest = got;
+  s.added = notWalked(s);
   if (open && s.open === open) s.openItem = got.open && sharedItem(s, got.open);
   redrawFor(s);
 }
@@ -197,9 +199,13 @@ const sharedItem = (s, f) => ({
  * @param {SharedFile[]} files
  */
 function sharedItems(s, files) {
+  if (!(/** @type {View} */ (view).shared)) return files.map((f) => sharedItem(s, f)); // the pins aren't in: the server's word on each
   const pins = new Map(sharedPinned().map((f) => [f.path, f]));
   return files.map((f) => sharedItem(s, pins.get(f.path) ?? Object.assign(f, { pinned_at: null, pinned_by: null })));
 }
+
+/** The uploads the server's last answer is too old to hold: its walk began before they were written. @param {FilesState} s */
+const notWalked = (s) => s.added.filter((f) => f.mtime >= (s.latest?.walked ?? 0));
 
 /** The files this page has without asking: uploads on their way, then ones just done and the minions' artifacts, newest first. @param {FilesState} s @returns {FileItem[]} */
 function ownItems(s) {
@@ -213,7 +219,7 @@ function ownItems(s) {
     ...pick(a),
   }));
   const pending = s.pending.map((p) => ({ key: `u:${p.path}`, folder: folderOf(p.path), where: dirOf(p.path) || 'top level', pending: p, name: p.file.name, kind: fileKind(p.file.name) ?? 'text', size: p.file.size, mtime: p.at, path: p.path }));
-  return [...pending, ...newest([...sharedItems(s, s.added), ...linked])];
+  return [...pending, ...newest([...sharedItems(s, notWalked(s)), ...linked])];
 }
 /** @param {FileItem[]} items */
 const newest = (items) => items.sort((a, b) => b.mtime - a.mtime);
@@ -457,7 +463,7 @@ const moreButton = (left, n, what, busy) =>
         renderFiles();
       },
     },
-    busy ? 'Loading…' : `Show ${Math.min(n, left)} more${what} of ${left}`,
+    busy ? 'Loading…' : `Show ${Math.min(n, left)} more${what}${left > n ? ` of ${left}` : ''}`,
   );
 
 /** @param {string} key */
@@ -507,8 +513,8 @@ function row(it, where) {
 function renderPreview(all) {
   const el = /** @type {HTMLElement} */ (document.getElementById('files-preview'));
   const s = state();
-  // A file picked in a list you have left since stays, as the server last had it (null: gone).
-  const it = s.open ? (all.find((x) => x.key === s.open) ?? (s.openItem?.key === s.open ? s.openItem : null)) : null;
+  // A shared file picked in a list you have left since stays, as the server last had it (null: gone).
+  const it = s.open ? (all.find((x) => x.key === s.open) ?? (s.open.startsWith('s:') && s.openItem?.key === s.open ? s.openItem : null)) : null;
   s.openItem = it;
   if (!it?.file) {
     if (el.dataset.key !== '') el.replaceChildren(h('p', { class: 'muted empty' }, 'Pick a file to preview it here.'));

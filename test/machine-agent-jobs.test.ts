@@ -810,7 +810,7 @@ test('what a disk check meant to delete stays when its job ends, or a new job ta
   void early.handle(waiting);
   await until('the start to look', () => !!of.still);
   assert.equal(of.still!(), true);
-  void early.handle({ type: 'job.stop', id: waiting.id });
+  await early.handle({ type: 'job.stop', id: waiting.id });
   assert.equal(of.still!(), false, 'stopped before it had its room: it clears nothing');
 });
 

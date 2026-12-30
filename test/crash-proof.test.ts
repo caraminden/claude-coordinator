@@ -62,6 +62,7 @@ test("a server that can't start still exits non-zero, so systemd restarts it", a
         ...process.env,
         MACHINES_URL: undefined,
         CITADEL_HOST_SIGNALS: 'fixed',
+        CITADEL_TEST_NO_SYNC: '1',
         CITADEL_ZONE: TEST_ZONE,
         PORT: String(busyPort),
         DATA_DIR: join(root, 'data'),

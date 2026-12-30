@@ -155,6 +155,7 @@ export function previewEnv(port: number, dir: string, password: string, secret: 
     COORDINATOR_PASSWORD: password,
     SESSION_SECRET: secret,
     CITADEL_HOST_SIGNALS: process.env.CITADEL_HOST_SIGNALS, // a test server's preview stays pinned (#1485); unset live
+    CITADEL_TEST_NO_SYNC: process.env.CITADEL_TEST_NO_SYNC, // and off the disk's log (#3131); unset live
     CITADEL_ZONE: process.env.CITADEL_ZONE, // and in its test's zone (#1536); unset live
   };
 }

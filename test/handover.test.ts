@@ -149,7 +149,7 @@ test('a copy that dies after go makes the old server exit, so systemd restarts t
 test('a standby copy of the real server does nothing before go, and goes when the old server does', async () => {
   const data = join(tmp.dir, 'standby-data');
   const copy = tmp.spawn(process.execPath, [join(REPO, 'server.ts')], {
-    env: { ...process.env, DATA_DIR: data, PORT: '0', COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: SECRET, CITADEL_HANDOVER: String(SCHEMA_VERSION), CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: TEST_ZONE },
+    env: { ...process.env, DATA_DIR: data, PORT: '0', COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: SECRET, CITADEL_HANDOVER: String(SCHEMA_VERSION), CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1', CITADEL_ZONE: TEST_ZONE },
     stdio: ['ignore', 'inherit', 'inherit', 'ignore', 'pipe'],
   });
   const ctl = copy.stdio[4]!;
@@ -175,7 +175,7 @@ test("a standby copy of the real server reads Home's ship notes and the card row
   const log = join(tmp.dir, 'warm.log');
   const logFd = openSync(log, 'a');
   const copy = tmp.spawn(process.execPath, [join(REPO, 'server.ts')], {
-    env: { ...process.env, DATA_DIR: data, PORT: '0', COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: SECRET, CITADEL_HANDOVER: String(SCHEMA_VERSION), CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: TEST_ZONE },
+    env: { ...process.env, DATA_DIR: data, PORT: '0', COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: SECRET, CITADEL_HANDOVER: String(SCHEMA_VERSION), CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1', CITADEL_ZONE: TEST_ZONE },
     stdio: ['ignore', logFd, logFd, 'ignore', 'pipe'],
   });
   const ctl = copy.stdio[4]!;

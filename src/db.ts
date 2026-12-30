@@ -47,6 +47,7 @@ import { viewQueries } from './db/views.ts';
 
 import { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey, WAITS_SINCE_KEY } from './db-keys.ts';
 import { scoped } from './read-scope.ts';
+import { SYNC, syncFirst } from './db-sync.ts';
 import { CHAT, attachEventsForWrite, cardFatesTrigger, eventsHome, eventsMoved, eventsPath, eventsSchema, moveEvents } from './events-db.ts';
 export { askerKey, buildOwnerKey, ownMemoryKey, pagePlanKey, planKey };
 import { SCHEMA } from './db-schema.ts';
@@ -86,7 +87,7 @@ export class StateDb {
   constructor(path: string) {
     // A long wait: it runs off the event loop, and the server's own connection may be writing.
     this.db = new DatabaseSync(path, { timeout: 30_000 });
-    this.db.exec('PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 16777216;');
+    this.db.exec(`PRAGMA synchronous = ${SYNC}; PRAGMA journal_size_limit = 16777216;`);
   }
 
   getData(path: string): { data: Uint8Array; mtime: number } | undefined {
@@ -468,16 +469,16 @@ export class Store {
     this.db = new DatabaseSync(path, { timeout: opts.writer ? WRITER_BUSY_MS : 5000, readOnly: !!opts.reader });
     // NORMAL: in WAL mode it fsyncs at checkpoints, not on every commit, which a busy disk made cost 150-300 ms
     // each. A power cut can lose the last few seconds of writes; an app crash loses nothing (#470, Cara 2026-11-10).
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+    this.db.exec(`${syncFirst('main')} PRAGMA journal_mode = WAL; PRAGMA synchronous = ${SYNC}; PRAGMA foreign_keys = ON;`);
     // FAST zeroes a freed cell's bytes inside its page at no extra I/O: an update, a REPLACE or a page split left the old
     // cell's text in the page's free space, so a swept audit row's prompt outlived the sweep (#844, #836). dropAudit
     // turns it fully on, which also zeroes whole freed pages, a cost the 1.3 GB database's other prunes don't need.
     this.db.exec('PRAGMA main.secure_delete = FAST;');
     if (opts.writer || opts.reader) {
       this.db.prepare('ATTACH DATABASE ? AS state').run(this.statePath);
-      this.db.exec('PRAGMA state.synchronous = NORMAL; PRAGMA main.journal_size_limit = 16777216; PRAGMA state.journal_size_limit = 16777216;');
+      this.db.exec(`PRAGMA state.synchronous = ${SYNC}; PRAGMA main.journal_size_limit = 16777216; PRAGMA state.journal_size_limit = 16777216;`);
       this.db.prepare(`ATTACH DATABASE ? AS ${CHAT}`).run(this.eventsPath);
-      this.db.exec(`PRAGMA ${CHAT}.synchronous = NORMAL; PRAGMA ${CHAT}.journal_size_limit = 16777216;`);
+      this.db.exec(`PRAGMA ${CHAT}.synchronous = ${SYNC}; PRAGMA ${CHAT}.journal_size_limit = 16777216;`);
       if (!opts.reader && eventsHome(this.db) === CHAT) this.db.exec(cardFatesTrigger(CHAT)); // a TEMP trigger is this connection's own
       this.props = new Registry(this.db);
       this.schedules = new Schedules(this.db);
@@ -566,7 +567,7 @@ export class Store {
   private attachState() {
     this.db.prepare('ATTACH DATABASE ? AS state').run(this.statePath ?? ':memory:');
     // auto_vacuum only takes before the file's first table, so a new state.db gets it, so the file can shrink when a vacuum is run on it.
-    this.db.exec('PRAGMA state.auto_vacuum = INCREMENTAL; PRAGMA state.journal_mode = WAL; PRAGMA state.synchronous = NORMAL;');
+    this.db.exec(`${syncFirst('state')} PRAGMA state.auto_vacuum = INCREMENTAL; PRAGMA state.journal_mode = WAL; PRAGMA state.synchronous = ${SYNC};`);
     // A WAL file keeps its biggest size unless capped: the move alone grew state.db's to its whole size.
     this.db.exec('PRAGMA main.journal_size_limit = 16777216; PRAGMA state.journal_size_limit = 16777216;');
     this.db.exec(`BEGIN IMMEDIATE; ${STATE_SCHEMA} COMMIT;`);

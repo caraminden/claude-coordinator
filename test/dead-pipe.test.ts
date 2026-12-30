@@ -24,6 +24,7 @@ async function deadPipeServer(exitWithParent: boolean) {
       ...process.env,
       MACHINES_URL: undefined,
       CITADEL_HOST_SIGNALS: 'fixed',
+      CITADEL_TEST_NO_SYNC: '1',
       CITADEL_ZONE: TEST_ZONE,
       CITADEL_EXIT_WITH_PARENT: exitWithParent ? '1' : undefined,
       TURN_POOL: '0',

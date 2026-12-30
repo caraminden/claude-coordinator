@@ -10,6 +10,7 @@ import { endianness } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { Store } from './db.ts';
+import { NO_SYNC, syncFirst } from './db-sync.ts';
 import { busySource } from './settled.ts';
 import { thrown } from './thrown.ts';
 
@@ -62,6 +63,7 @@ export function checkpointOffThread(store: Store, everyMs = CHECKPOINT_MS, walPa
 if (!isMainThread && workerData?.checkpoint) {
   const { paths, everyMs, walPages, maxWaitMs, busy } = workerData.checkpoint as { paths: string[]; everyMs: number; walPages: number; maxWaitMs: number; busy: Int32Array };
   const dbs = paths.map((p) => new DatabaseSync(p, { timeout: 5000 }));
+  for (const db of dbs) db.exec(syncFirst('main'));
   const last = paths.map(() => Date.now());
   setInterval(() => {
     Atomics.store(busy, 0, 1);
@@ -69,6 +71,7 @@ if (!isMainThread && workerData?.checkpoint) {
       try {
         const frames = walFrames(paths[i]);
         if (frames !== null && frames < walPages && Date.now() - last[i] < maxWaitMs) {
+          if (NO_SYNC) return; // a test server's
           // Not yet: only make what's in the WAL safe from a power cut, as the checkpoint's own fsync did.
           // Closing this fd is safe, unlike one on -shm or the database: SQLite takes no locks on the -wal file.
           const fd = openSync(`${paths[i]}-wal`, 'r');

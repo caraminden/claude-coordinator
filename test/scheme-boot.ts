@@ -13,6 +13,7 @@ export async function bootPeople(tmp: TempRoot) {
       ...process.env,
       MACHINES_URL: undefined,
       CITADEL_HOST_SIGNALS: 'fixed',
+      CITADEL_TEST_NO_SYNC: '1',
       CITADEL_ZONE: TEST_ZONE,
       PORT: '0',
       DATA_DIR: join(tmp.dir, 'data'),

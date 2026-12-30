@@ -24,27 +24,27 @@ test('the server reads host signals only through src/host-signals.ts', () => {
   assert.deepEqual(hits, [], 'read it through src/host-signals.ts, or say why not with // host-signal-ok: <why>');
 });
 
-/** "file:line" for each spawn of server.ts whose call (up to its first `})`) doesn't set CITADEL_HOST_SIGNALS: 'fixed' and hand it the test's CITADEL_ZONE. */
+/** "file:line" for each spawn of server.ts whose call (up to its first `})`) doesn't set CITADEL_HOST_SIGNALS: 'fixed' and CITADEL_TEST_NO_SYNC: '1' (src/db-sync.ts) and hand it the test's CITADEL_ZONE. */
 export function unpinnedStarts(file: string, text: string): string[] {
   return [...text.matchAll(/spawn\([^\n]*server\.ts'/g)].flatMap((m) => {
     const end = text.indexOf('})', m.index);
     const call = text.slice(m.index, end === -1 ? undefined : end);
-    return call.includes("CITADEL_HOST_SIGNALS: 'fixed'") && call.includes('CITADEL_ZONE: ') ? [] : [`${file}:${text.slice(0, m.index).split('\n').length}`];
+    return call.includes("CITADEL_HOST_SIGNALS: 'fixed'") && call.includes("CITADEL_TEST_NO_SYNC: '1'") && call.includes('CITADEL_ZONE: ') ? [] : [`${file}:${text.slice(0, m.index).split('\n').length}`];
   });
 }
 
-test('every test that starts server.ts itself pins its host signals and hands it its zone', () => {
+test('every test that starts server.ts itself pins its host signals, skips the disk syncs and hands it its zone', () => {
   assert.deepEqual(
     unpinnedStarts(
       'a.ts',
-      "spawn(node, [join(r, 'server.ts')], {\n  env: { PORT: '0' },\n});\nspawn(node, [join(r, 'server.ts')], { env: { CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: TEST_ZONE } });\nspawn(node, ['-e', `spawn(x, [${s(join(r, 'server.ts'))}], { env: {} })`]); // CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: \nspawn(node, [join(r, 'server.ts')], { env: { CITADEL_HOST_SIGNALS: 'fixed' } });",
+      "spawn(node, [join(r, 'server.ts')], {\n  env: { PORT: '0' },\n});\nspawn(node, [join(r, 'server.ts')], { env: { CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1', CITADEL_ZONE: TEST_ZONE } });\nspawn(node, ['-e', `spawn(x, [${s(join(r, 'server.ts'))}], { env: {} })`]); // CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1', CITADEL_ZONE: \nspawn(node, [join(r, 'server.ts')], { env: { CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1' } });\nspawn(node, [join(r, 'server.ts')], { env: { CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: TEST_ZONE } });",
     ),
-    ['a.ts:1', 'a.ts:5', 'a.ts:6'],
+    ['a.ts:1', 'a.ts:5', 'a.ts:6', 'a.ts:7'],
   );
   const missing = readdirSync(join(REPO, 'test'))
     .filter((f) => f.endsWith('.ts') && f !== 'host-signals.test.ts' && f !== 'host-signals-guards.test.ts')
     .flatMap((f) => unpinnedStarts(join('test', f), readFileSync(join(REPO, 'test', f), 'utf8')));
-  assert.deepEqual(missing, [], "start it with bootServer, or put CITADEL_HOST_SIGNALS: 'fixed' and CITADEL_ZONE: TEST_ZONE in its env");
+  assert.deepEqual(missing, [], "start it with bootServer, or put CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1' and CITADEL_ZONE: TEST_ZONE in its env");
 });
 
 // #2914 (#2895): the server imports a few public/ modules, and whatever those import loads with them. One that names the real

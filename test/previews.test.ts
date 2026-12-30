@@ -86,6 +86,7 @@ before(async () => {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
       CITADEL_HOST_SIGNALS: 'fixed',
+      CITADEL_TEST_NO_SYNC: '1',
       CITADEL_ZONE: TEST_ZONE,
       PORT: '0',
       DATA_DIR: data,

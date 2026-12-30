@@ -64,6 +64,7 @@ before(async () => {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
       CITADEL_HOST_SIGNALS: 'fixed',
+      CITADEL_TEST_NO_SYNC: '1',
       CITADEL_ZONE: TEST_ZONE,
       PORT: '0',
       DATA_DIR: data,
@@ -133,7 +134,7 @@ test('a preview exits once the server that started it is gone', async () => {
     process.execPath,
     [
       '-e',
-      `require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(repo, 'server.ts'))}], { stdio: ['ignore', 'inherit', 'ignore'], env: { PATH: process.env.PATH, HOME: process.env.HOME, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)}, PORT: '0', DATA_DIR: ${JSON.stringify(dir)}, PREVIEW: '1', CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(dir, 'claude'))}, COORDINATOR_PASSWORD: '${PASSWORD}', SESSION_SECRET: '${'x'.repeat(40)}' } }); setInterval(() => {}, 1000);`,
+      `require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(repo, 'server.ts'))}], { stdio: ['ignore', 'inherit', 'ignore'], env: { PATH: process.env.PATH, HOME: process.env.HOME, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)}, PORT: '0', DATA_DIR: ${JSON.stringify(dir)}, PREVIEW: '1', CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(dir, 'claude'))}, COORDINATOR_PASSWORD: '${PASSWORD}', SESSION_SECRET: '${'x'.repeat(40)}' } }); setInterval(() => {}, 1000);`,
     ],
     { stdio: ['ignore', 'pipe', 'ignore'] },
   );
@@ -155,7 +156,21 @@ test('a dev copy exits by itself once nobody has asked it anything for IDLE_EXIT
   const p = spawn(process.execPath, [join(repo, 'server.ts')], {
     cwd: repo,
     stdio: ['ignore', 'pipe', 'ignore'],
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: TEST_ZONE, PORT: '0', DATA_DIR: dir, PREVIEW: '1', IDLE_EXIT_MS: '1500', CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: join(dir, 'claude'), COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: 'x'.repeat(40) },
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      CITADEL_HOST_SIGNALS: 'fixed',
+      CITADEL_TEST_NO_SYNC: '1',
+      CITADEL_ZONE: TEST_ZONE,
+      PORT: '0',
+      DATA_DIR: dir,
+      PREVIEW: '1',
+      IDLE_EXIT_MS: '1500',
+      CLAUDE_BIN: '/bin/false',
+      CLAUDE_CONFIG_DIR: join(dir, 'claude'),
+      COORDINATOR_PASSWORD: PASSWORD,
+      SESSION_SECRET: 'x'.repeat(40),
+    },
   });
   tmp.track(p);
   const port = await listeningPort(p);

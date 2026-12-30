@@ -28,7 +28,7 @@ const gone = (dir: string, what: string) => until(what, async () => procsUnder([
 const standIn = (root: string, data: string, pidFile: string, more: Record<string, string> = {}) => `
     const { spawn } = require('node:child_process');
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, CITADEL_EXIT_WITH_PARENT: '1', PORT: '0', DATA_DIR: ${JSON.stringify(data)}, CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(root, 'claude'))}, COORDINATOR_PASSWORD: ${JSON.stringify(PASSWORD)}, SESSION_SECRET: ${JSON.stringify(SECRET)}, ...${JSON.stringify({ ...compileCache(), ...more })} };
-    const server = spawn(process.execPath, [${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: ['ignore', 'inherit', 'ignore'], env: { ...env, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
+    const server = spawn(process.execPath, [${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: ['ignore', 'inherit', 'ignore'], env: { ...env, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
     require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(server.pid));
     // Detached, in a group of its own, as a supervisor in its unit is.
     spawn('sh', ['-c', 'sleep 300; :', 'supervisor', ${JSON.stringify(join(data, 'turns/.supervisor/v1'))}], { stdio: 'ignore', detached: true }).unref();
@@ -165,7 +165,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 const t = tempRoot('late-inner-');
 rmSync(t.dir, { recursive: true }); // timing-ok: empty, and this process is about to be killed
 const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, PORT: '0', DATA_DIR: ${JSON.stringify(join(root, 'data'))}, CLAUDE_BIN: '/bin/false', CLAUDE_CONFIG_DIR: ${JSON.stringify(join(root, 'claude'))}, COORDINATOR_PASSWORD: PASSWORD, SESSION_SECRET: SECRET, ...${JSON.stringify(compileCache())} };
-const p = t.spawn('sh', ['-c', 'while kill -0 ' + process.pid + ' 2>/dev/null; do sleep 0.05; done; "$0" "$@" >"$OUT" 2>&1; echo $? >"$OUT.code"', process.execPath, ${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: 'ignore', detached: true, env: { ...env, OUT: ${JSON.stringify(tmp.path('late.out'))}, CITADEL_PROC_DIR: ${JSON.stringify(join(root, 'proc'))}, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
+const p = t.spawn('sh', ['-c', 'while kill -0 ' + process.pid + ' 2>/dev/null; do sleep 0.05; done; "$0" "$@" >"$OUT" 2>&1; echo $? >"$OUT.code"', process.execPath, ${JSON.stringify(join(REPO, 'server.ts'))}], { stdio: 'ignore', detached: true, env: { ...env, OUT: ${JSON.stringify(tmp.path('late.out'))}, CITADEL_PROC_DIR: ${JSON.stringify(join(root, 'proc'))}, CITADEL_HOST_SIGNALS: 'fixed', CITADEL_TEST_NO_SYNC: '1', CITADEL_ZONE: ${JSON.stringify(TEST_ZONE)} } });
 writeFileSync(${JSON.stringify(tmp.path('late.pid'))}, String(p.pid));
 process.kill(process.pid, 'SIGKILL');
 `,

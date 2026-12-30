@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { SYNC, syncFirst } from './db-sync.ts';
 
 export const EVENTS_FILE = 'events.db';
 /** The schema name events.db is attached under. */
@@ -89,7 +90,7 @@ export function attachEventsIfThere(db: DatabaseSync, dbPath: string): boolean {
 /** Attach events.db as `chat` on a connection that writes it, made WAL like the main file. */
 export function attachEventsForWrite(db: DatabaseSync, file: string) {
   db.prepare(`ATTACH DATABASE ? AS ${CHAT}`).run(file);
-  db.exec(`PRAGMA ${CHAT}.journal_mode = WAL; PRAGMA ${CHAT}.synchronous = NORMAL; PRAGMA ${CHAT}.journal_size_limit = 16777216;`);
+  db.exec(`${syncFirst(CHAT)} PRAGMA ${CHAT}.journal_mode = WAL; PRAGMA ${CHAT}.synchronous = ${SYNC}; PRAGMA ${CHAT}.journal_size_limit = 16777216;`);
 }
 
 /**
@@ -187,7 +188,7 @@ if (!isMainThread && workerData?.moveEvents) {
   const path: string = workerData.moveEvents;
   const db = new DatabaseSync(path, { timeout: 30_000 });
   try {
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    db.exec(`${syncFirst('main')} PRAGMA journal_mode = WAL; PRAGMA synchronous = ${SYNC};`);
     attachEventsForWrite(db, eventsPath(path)!);
     const done = eventsHome(db) === 'main' ? moveEvents(db, eventsPath(path)!) : null;
     const moved = done && `Moved the chat log to ${eventsPath(path)}: ${done.rows} events in ${done.ms} ms.`;

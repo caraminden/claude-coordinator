@@ -106,3 +106,20 @@ for (const [label, width] of [
     assert.equal(await page.eval(picked), 0);
   });
 }
+
+test('phone: an option that is a long file path stays inside its card', { skip }, async () => {
+  const { page, id } = await chat('Long path', 390);
+  const path = `/home/${'averylongfoldername/'.repeat(3)}file.ts`;
+  const options = [
+    { label: path, description: `about ${path}`, recommended: true },
+    { label: 'Beta', why_not: 'It hides what people check' },
+  ];
+  ok(await srv.as({ token: agentToken(srv.data, id) })(`/api/tickets/${id}/questions`, { questions: [{ question: 'Which path?', options }], not_duplicate: true }));
+  await waitFor(page, 'the card', `!!document.querySelector('#log .qcard .opt .desc')`);
+  await shoot(page, 'long-path');
+  const past = `(() => {
+    const opt = document.querySelector('#log .qcard .opt');
+    return [...opt.querySelectorAll('.label, .desc')].filter((el) => el.scrollWidth > opt.clientWidth || el.getBoundingClientRect().right > opt.getBoundingClientRect().right).length;
+  })()`;
+  assert.equal(await page.eval(past), 0);
+});

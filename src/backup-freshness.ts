@@ -4,7 +4,7 @@
 // renames SHA256SUMS into place only once every step before it passed), and which apps wrote a dated folder
 // under their own DATA_DIR/backups/<day>/ (the #828 convention, before 04:00 PST).
 import type { Dirent } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pacificDay } from './pacific.ts';
 
@@ -19,7 +19,7 @@ export interface AppBackup {
   title: string;
   day: string | null;
   ok: boolean;
-  /** It has dated folders, and none holds a file the off-box copy takes. */
+  /** It has dated folders, none holds a file the off-box copy takes, and it had data when the newest was made (#3127). */
   empty?: boolean;
 }
 export interface BackupInfo {
@@ -47,6 +47,29 @@ const newest = async (dir: string, pattern: RegExp): Promise<string | null> => {
 /** What deploy/offbox.sh copies from a day folder: a plain file with a plain name, never a live or half-written one. */
 const copied = (f: Dirent): boolean => f.isFile() && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(f.name) && !f.name.includes('..') && !/(-wal|-shm|-journal|\.tmp|\.part)$/.test(f.name);
 
+/**
+ * Whether the app had anything to back up when its newest day folder was made. By creation time: a live database's
+ * modified time is always recent. One look at the app's own top level; what can't be read counts as yes, so a real miss still shows.
+ */
+async function hadData(appData: string, newestDay: string): Promise<boolean> {
+  try {
+    const [made, names] = await Promise.all([lstat(join(appData, 'backups', newestDay)), readdir(appData)]);
+    const born = await Promise.all(
+      names
+        .filter((n) => n !== 'backups')
+        .map((n) =>
+          lstat(join(appData, n)).then(
+            (s) => s.birthtimeMs,
+            () => Infinity, // gone since the listing, like a database's -wal
+          ),
+        ),
+    );
+    return born.some((at) => at < made.birthtimeMs);
+  } catch {
+    return true;
+  }
+}
+
 /** An app's newest dated backup folder with something the off-box copy takes, and whether that is recent enough: today's or yesterday's Pacific day, with slack. Async: the server's thread never waits on the disk for it (#1878). */
 export async function appBackup(appData: string, now: number): Promise<{ day: string | null; ok: boolean; empty?: boolean }> {
   const backups = join(appData, 'backups');
@@ -61,17 +84,17 @@ export async function appBackup(appData: string, now: number): Promise<{ day: st
     () => [] as string[],
   );
   let day: string | null = null;
+  let wrote = false; // something is in a day folder, or one can't be read
   for (const d of days) {
-    const has = await readdir(join(backups, d), { withFileTypes: true }).then(
-      (fs) => fs.some(copied),
-      () => false,
-    );
-    if (has) {
+    const fs = await readdir(join(backups, d), { withFileTypes: true }).catch(() => null);
+    if (!fs || fs.length) wrote = true;
+    if (fs?.some(copied)) {
       day = d;
       break;
     }
   }
-  return { day, ok: !!day && day >= pacificDay(now - 30 * HOUR), ...(!day && days.length ? { empty: true } : {}) };
+  const empty = !day && days.length > 0 && (wrote || (await hadData(appData, days[0])));
+  return { day, ok: !!day && day >= pacificDay(now - 30 * HOUR), ...(empty ? { empty: true } : {}) };
 }
 
 export async function readBackups(dataDir: string, home: string, apps: { name: string; title: string }[], now: number): Promise<BackupInfo> {
@@ -95,7 +118,7 @@ export async function readBackups(dataDir: string, home: string, apps: { name: s
 
 /**
  * What is missing, in words, for the alert and the line's colour. An app that never wrote a backup isn't listed (only
- * Mandate was known to, 2026-11-19); one that did and stopped is, and so is one whose dated folders hold nothing to copy. A never-pulled off-box copy isn't a miss yet.
+ * Mandate was known to, 2026-11-19); one that did and stopped is, and so is one that had data and whose dated folders hold nothing to copy. A never-pulled off-box copy isn't a miss yet.
  */
 export function backupProblems(b: BackupInfo, now: number): string[] {
   const out: string[] = [];

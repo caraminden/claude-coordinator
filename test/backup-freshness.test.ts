@@ -1,7 +1,7 @@
 // Backup freshness (#1142): what the Status line and the watchdog's push read.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -112,6 +112,54 @@ test('a newest day with nothing to copy is not the last backup: the older day wi
   writeFileSync(backups('2026-11-16', 'm.db'), 'x');
   const b = await readBackups(dir, dir, apps.slice(0, 1), NOW);
   assert.deepEqual(backupProblems(b, NOW).slice(1), ['Mandate last wrote a backup on 2026-11-16']);
+});
+
+/** Files made from here on have a later creation time than everything before: the disk's clock moves in steps of a few ms. */
+function laterOnDisk(dir: string) {
+  const born = (n: number) => {
+    const f = join(dir, `.tick-${n}`);
+    writeFileSync(f, '');
+    return statSync(f).birthtimeMs;
+  };
+  const from = born(0);
+  for (let n = 1; born(n) <= from; n++);
+}
+
+test('empty day folders are a problem only for an app that had data when the newest was made (#3127)', async () => {
+  const dir = mkdtempSync(join(root, 'new-app-'));
+  const app = (name: string, ...parts: string[]) => join(dir, '.local/share', name, ...parts);
+  const names = ['before', 'after', 'nothing', 'subfolder', 'unreadable'];
+  mkdirSync(app('before', 'people'), { recursive: true });
+  laterOnDisk(dir);
+  for (const day of ['2026-11-18', '2026-11-19']) for (const n of names) mkdirSync(app(n, 'backups', day), { recursive: true });
+  mkdirSync(app('subfolder', 'backups', '2026-11-18', 'sub')); // its job did copy something, to the wrong place
+  laterOnDisk(dir);
+  // A write after the backup must not make old data look new.
+  writeFileSync(app('before', 'people', 'a.db'), 'x');
+  for (const n of ['after', 'subfolder', 'unreadable']) writeFileSync(app(n, 'app.db'), 'x');
+  chmodSync(app('unreadable'), 0o100); // its backups can be opened, its own list can't be read
+  try {
+    const b = await readBackups(
+      dir,
+      dir,
+      names.map((name) => ({ name, title: name })),
+      NOW,
+    );
+    assert.deepEqual(
+      b.apps.map((a) => [a.name, a.ok, a.day, a.empty ?? false]),
+      [
+        ['before', false, null, true],
+        ['after', false, null, false],
+        ['nothing', false, null, false],
+        ['subfolder', false, null, true],
+        ['unreadable', false, null, true],
+      ],
+    );
+    const why = 'has nothing to copy in its backup folders (files must sit directly in the day folder)';
+    assert.deepEqual(backupProblems(b, NOW).slice(1), [`before ${why}`, `subfolder ${why}`, `unreadable ${why}`]);
+  } finally {
+    chmodSync(app('unreadable'), 0o700);
+  }
 });
 
 test('deploy/offbox-serve.sh list marks the pull', async () => {

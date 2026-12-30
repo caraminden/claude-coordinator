@@ -848,7 +848,7 @@ export const projectRoutes: Route[] = [
         try {
           store.renameProject(project.id, name);
         } catch (err) {
-          throw new HttpError(409, thrown(err).message!);
+          throw nameTaken(err, thrown(err).message!);
         }
         const coordinator = store.getOverlord(project.id);
         if (coordinator) runner.emit(coordinator.id, 'note', { everyone: true, text: `${session.name} renamed the scheme from "${project.name}" to "${name}".` });

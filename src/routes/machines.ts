@@ -114,8 +114,8 @@ export async function patchMachine(app: Ctx['app'], session: Ctx['session'], mac
   // Awaited: on the DB write worker (#795) its UNIQUE failure only reaches this request through the promise.
   try {
     await app.store.updateMachine(machine.id, fields);
-  } catch {
-    throw new HttpError(409, 'A machine with that name already exists');
+  } catch (err) {
+    throw nameTaken(err, 'A machine with that name already exists');
   }
   if (typeof fields.name === 'string') app.runner.runsOn.renamed(machine.id, machine.name, fields.name);
   if (projects !== undefined) app.store.setMachineProjects(machine.id, projects);

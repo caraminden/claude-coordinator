@@ -549,7 +549,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     return new Promise<boolean>((resolve) => {
       const w = { seq: own, done: (saved = true) => (clearTimeout(timer), waiters.delete(w), resolve(saved)) };
       const timer = setTimeout(() => {
-        if (!everyone) console.error(`A response waited ${drainMs} ms for its request's DB writes, ${own - applied()} still queued: it says they aren't saved yet.`);
+        if (!everyone) console.error(`A response waited ${drainMs} ms for its request's DB writes, ${own - applied()} still queued.`);
         w.done(false);
       }, drainMs).unref();
       waiters.add(w);

@@ -122,13 +122,14 @@ test('an answer whose saves are still queued when its wait ends says so, never O
     assert.equal(res.status, 500);
     assert.match(((await res.json()) as { error: string }).error, /^Not saved yet: .*It may still go through/);
     // A refusal goes out at once, with its own reason, though a save the request made first is still queued.
-    const refused = await fetch(`${url}/create`, { method: 'POST' });
-    assert.equal(refused.status, 503);
-    assert.match(((await refused.json()) as { error: string }).error, /^Not saved: the disk is slow/);
-    // One with more to do once its rows are saved waits on, and does it.
     const landed = writes.landed!;
     let waits = 0;
     writes.landed = (everyone) => (waits++, landed(everyone));
+    const refused = await fetch(`${url}/create`, { method: 'POST' });
+    assert.equal(refused.status, 503);
+    assert.equal(waits, 0, 'its answer waited for the save before it');
+    assert.match(((await refused.json()) as { error: string }).error, /^Not saved: the disk is slow/);
+    // One with more to do once its rows are saved waits on, and does it.
     const reads = fetch(`${url}/reads-back`, { method: 'POST' });
     await until('it waits again after its first wait ended', () => waits >= 2);
     release();

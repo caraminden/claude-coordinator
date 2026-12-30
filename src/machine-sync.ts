@@ -187,13 +187,18 @@ async function lookGit(d: StateDeps, dir: string, at: string, t: Ticket, w: Work
   if (!shipping) await finish(d, dir, at, w, t.id);
   const last = await refAt(w.common, mark(t.id));
   const base = { repo: w.repo, cwd: w.cwd, name: basename(w.gitDir), last };
+  const onBranch = /^ref: (.+)$/m.exec(await readFile(join(w.common, 'HEAD'), 'utf8'))?.[1] ?? null;
+  // What a ship of its is checked against, which another's ship moves mid-turn (#3138).
+  const refsNow = async () => {
+    const names = [...(onBranch ? [onBranch] : []), ...(t.build != null ? [`refs/heads/build/${t.build}`] : [])];
+    return names.length ? refsOf(w.common, names) : {};
+  };
   // Mid-landing its worktree is half way between two states: the machine keeps what it has.
-  if (!start && last && shipping) return { ...base, snap: last, moved: false };
+  if (!start && last && shipping) return { ...base, shipsTo: await refsNow(), snap: last, moved: false };
   const { sha: snap, branch } = await snapshot(w.cwd);
-  if (!start) return { ...base, snap, branch, moved: snap !== (await refAt(w.common, left(t.id))) };
+  if (!start) return { ...base, shipsTo: await refsNow(), snap, branch, moved: snap !== (await refAt(w.common, left(t.id))) };
   await git(['--git-dir', w.common, 'update-ref', '--stdin'], lines(`update ${mark(t.id)} ${snap}`, `update ${left(t.id)} ${snap}`));
   const head = await refAt(w.common, 'HEAD');
-  const onBranch = /^ref: (.+)$/m.exec(await readFile(join(w.common, 'HEAD'), 'utf8'))?.[1] ?? null;
   return {
     ...base,
     // The branches its worktree is or has been on, and the main checkout's: a scheme's repo can hold thousands of others.

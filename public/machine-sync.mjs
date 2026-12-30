@@ -857,7 +857,7 @@ export function reconcile(local, remote, base, o = {}) {
 // ---- the machine's side ----
 
 /**
- * @typedef {{ repo: string, cwd: string, name: string, config: [string, string][], exclude: string, main: { head: string, branch: string | null } | null, refs: Record<string, string> | null, snap: string, last: string | null, moved?: boolean, branch?: string | null }} GitLook
+ * @typedef {{ repo: string, cwd: string, name: string, config: [string, string][], exclude: string, main: { head: string, branch: string | null } | null, refs: Record<string, string> | null, snap: string, last: string | null, moved?: boolean, branch?: string | null, shipsTo?: Record<string, string> }} GitLook
  * @typedef {{ now: number, ticket: number, git: GitLook | null, roots: (Root & { files: [string, number, number][] })[] }} Look
  */
 
@@ -934,6 +934,8 @@ export class Machine {
       const kept = look.git && (await this.checkpoint(look.git, look.ticket));
       // Everything the turn had at the look is home: a turn that ends away carries on from here (src/machine-away.ts).
       if (!kept && !left.size && !o.roots && o.git !== false) await this.json('done', { at: look.now });
+      // The turn's work is home whether or not this comes: the next checkpoint asks again.
+      if (look.git) await this.follow(look.git).catch(() => {});
       return { kept };
     }
     if (!look.git) return { kept: null };
@@ -1119,6 +1121,14 @@ export class Machine {
     return join(this.state, `refs-${createHash('sha256').update(look.repo).digest('hex').slice(0, 16)}.json`);
   }
 
+  /** @param {GitLook} look @param {Record<string, string>} base */
+  async saveRefs(look, base) {
+    const file = this.refsFile(look);
+    await mkdir(this.state, { recursive: true });
+    await writeFile(`${file}.tmp`, JSON.stringify(base));
+    await rename(`${file}.tmp`, file);
+  }
+
   /** Stashes made on those branches: the list is the repo's, every minion's here, and git names the branch each was made on. @param {string} common @param {Set<string>} been */
   async stashes(common, been) {
     const all = (await git(['--git-dir', common, 'reflog', 'show', '--format=%H %gs', 'refs/stash', '--'], { ok: [128] })).split('\n').filter(Boolean);
@@ -1224,9 +1234,8 @@ export class Machine {
     // The server's refs, but for branches another minion here is on, and this server's deletions of what it once sent.
     const elsewhere = await branchesElsewhere(common, gitDir);
     const main = look.main?.branch ?? null;
-    const baseFile = this.refsFile(look);
     /** @type {Record<string, string>} */
-    const base = JSON.parse(await readFile(baseFile, 'utf8').catch(() => '{}'));
+    const base = JSON.parse(await readFile(this.refsFile(look), 'utf8').catch(() => '{}'));
     /** @type {string[]} */
     const lines = [];
     /** @type {string[]} */
@@ -1265,9 +1274,7 @@ export class Machine {
     const now = await snapshot(work);
     if (now.sha !== look.snap) throw new Error(`the copy here differs from the server's (${now.sha.slice(0, 9)}, not ${look.snap.slice(0, 9)})`);
     await git([...kept, 'update-ref', mark, look.snap]);
-    await mkdir(this.state, { recursive: true });
-    await writeFile(`${baseFile}.tmp`, JSON.stringify(base));
-    await rename(`${baseFile}.tmp`, baseFile);
+    await this.saveRefs(look, base);
   }
 
   /** What changed here goes home; why it did not go over the worktree there, if so. @param {GitLook} look @param {number} ticket @returns {Promise<string | null>} */
@@ -1278,15 +1285,9 @@ export class Machine {
     const mark = `refs/citadel/machine/${ticket}`;
     let last = (await git(['--git-dir', common, 'rev-parse', '--verify', '--quiet', mark], { ok: [1] })).trim();
     if (!last) throw new Error('this turn has no copy of its worktree here');
-    const baseFile = this.refsFile(look);
     /** @type {Record<string, string>} */
-    const base = JSON.parse(await readFile(baseFile, 'utf8').catch(() => '{}'));
+    const base = JSON.parse(await readFile(this.refsFile(look), 'utf8').catch(() => '{}'));
     const elsewhere = await branchesElsewhere(common, gitDir);
-    const save = async () => {
-      await mkdir(this.state, { recursive: true });
-      await writeFile(`${baseFile}.tmp`, JSON.stringify(base));
-      await rename(`${baseFile}.tmp`, baseFile);
-    };
     // What home has: not what is on its way there, or was turned away.
     const held = () => Object.keys(base).flatMap((k) => (/^(sent|refused) /.test(k) ? [] : [base[k]]));
     const done = (/** @type {string} */ snap) => git(['--git-dir', common, 'update-ref', '--stdin'], { input: `update ${mark} ${snap}\ndelete ${mark}-next\ndelete ${mark}-from\n` });
@@ -1294,7 +1295,7 @@ export class Machine {
     if (cut && !cut.back) {
       const { branch, head } = await snapHead(common, cut.snap);
       if (branch && head) base[branch] = head;
-      await save();
+      await this.saveRefs(look, base);
       last = cut.snap;
     }
     if (cut) await done(last);
@@ -1323,7 +1324,7 @@ export class Machine {
         throw err;
       }
       if (branch && head) base[branch] = head;
-      await save();
+      await this.saveRefs(look, base);
       await done(look.snap);
     } else if (now.sha === last && !refs.length && look.last === last) {
       return null;
@@ -1334,7 +1335,7 @@ export class Machine {
         return got.need ? got : this.json('commit', { snap: now.sha, prev: last, refs, nested: now.nested });
       };
       for (const r of refs) if (!r.sent.includes(r.sha)) base[`sent ${r.name}`] = [...r.sent, r.sha].join(' ');
-      await save();
+      await this.saveRefs(look, base);
       let said = await send([last, ...held()]);
       // It no longer holds what it once had (a branch deleted and cleaned up): everything, then.
       if (said.need) said = await send([]);
@@ -1348,9 +1349,25 @@ export class Machine {
       // Kept aside at home: the next checkpoint offers it again, with whatever is new.
       if (said.applied) await git(['--git-dir', common, 'update-ref', mark, now.sha]);
       why = said.kept ?? null;
-      await save();
+      await this.saveRefs(look, base);
     }
     return why;
+  }
+
+  /** The branches a ship is checked against, moved at home since the turn began: a rebase here must be onto the same ones (#3138). @param {GitLook} look */
+  async follow(look) {
+    const common = await commonDir(await gitDirOf(this.at(look.cwd)));
+    const mine = await refsOf(common, ['refs/heads', 'refs/remotes', 'refs/tags']);
+    const base = JSON.parse(await readFile(this.refsFile(look), 'utf8').catch(() => '{}'));
+    const turns = await branchesElsewhere(common, common);
+    for (const [name, sha] of Object.entries(look.shipsTo ?? {})) {
+      // One a turn here is on, or has moved, is that turn's. The main checkout is nobody's: its files follow at the next start.
+      if (mine[name] === sha || mine[name] !== base[name] || turns.has(name)) continue;
+      await unpack(common, await this.call('pack', { want: [sha], have: Object.values(mine) }));
+      if (!(await complete(common, [sha]))) throw new Error('what came from the app is not whole');
+      await git(['--git-dir', common, 'update-ref', name, sha, mine[name] ?? ZERO]);
+      await this.saveRefs(look, Object.assign(base, { [name]: sha }));
+    }
   }
 
   // -- folders --

@@ -436,6 +436,48 @@ test('a worktree that moved here while the turn changed nothing there goes to th
   assert.deepEqual(s.notes, []);
 });
 
+test('a hand-off refused because a sibling shipped mid-turn: main and the build on the machine are the ones it was checked against', async () => {
+  const s = await scheme();
+  Object.assign(s.ticket, { build: 5 });
+  sh(s.repo, 'branch', 'build/5');
+  const eight = s.minion(8);
+  await s.machine.sync({ start: true });
+  await eight.machine.sync({ start: true });
+  const c = (cwd: string, ...a: string[]) => sh(cwd, '-c', 'core.hooksPath=/dev/null', ...a);
+  c(s.there, 'commit', '-q', '--allow-empty', '-m', 'ours');
+  const ship = (branch: string, title: string) => {
+    const sha = c(s.repo, 'commit-tree', `${branch}^{tree}`, '-p', branch, '-m', title);
+    sh(s.repo, 'update-ref', `refs/heads/${branch}`, sha);
+    return sha;
+  };
+  const main = ship('main', 'a sibling shipped');
+  const build = ship('build/5', 'a sibling merged');
+  // What the hand-off's call runs before the turn hears its answer.
+  await s.machine.sync({});
+  assert.equal(sh(s.there, 'rev-parse', 'main'), main);
+  assert.equal(sh(s.there, 'rev-parse', 'build/5'), build);
+  c(s.there, 'rebase', '-q', 'main');
+  assert.equal(sh(s.there, 'log', '--format=%s', '-2'), 'ours\na sibling shipped');
+  await s.machine.sync({});
+  assert.equal(sh(s.cwd, 'log', '--format=%s', '-2'), 'ours\na sibling shipped');
+
+  // Nothing new: nothing is sent for it again.
+  const was = s.calls.length;
+  await s.machine.sync({});
+  assert.deepEqual(s.calls.slice(was), ['look', 'done']);
+
+  // A branch another turn there is on, or that was moved there, stays as that turn has it.
+  c(eight.there, 'checkout', '-q', 'build/5');
+  ship('build/5', 'another merged');
+  await s.machine.sync({});
+  assert.equal(sh(s.there, 'rev-parse', 'build/5'), build);
+  assert.deepEqual(s.notes, []);
+  c(eight.there, 'checkout', '-q', 'ticket/8');
+  sh(s.there, 'update-ref', 'refs/heads/build/5', 'HEAD');
+  await s.machine.sync({});
+  assert.equal(sh(s.there, 'rev-parse', 'build/5'), sh(s.there, 'rev-parse', 'HEAD'));
+});
+
 test('a restore cut off by a restart is finished before anything else is read', async () => {
   const s = await scheme();
   await s.machine.sync({ start: true });

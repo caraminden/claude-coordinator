@@ -771,6 +771,38 @@ test('a job with no network keeps the cache its kind filled: it is refused, and 
   assert.deepEqual(left(), ['whisperx']);
 });
 
+test('what a disk check meant to delete stays when its job ends, or a new job takes the cache, while it adds up (#3150)', async () => {
+  const { dir, left } = withCaches({ mine: 10_000, other: 10_000 }, { mine: 1, other: 2 });
+  const r = runner(block({ dir, max_disk_gb: kb(12) }));
+  await r.ready;
+  assert.equal(await r.makeRoom(0, { still: () => false }), true);
+  assert.deepEqual(left(), ['mine', 'other'], 'its job has ended: nothing goes');
+  const look = r.holdings.bind(r);
+  r.holdings = async (home: string) => {
+    const seen = await look(home);
+    // Comes in after the look, as the cache's size is read.
+    const mine = seen.caches.find((c: { name: string }) => c.name === 'mine')!;
+    const { path } = mine;
+    Object.defineProperty(mine, 'path', { enumerable: true, get: () => (r.jobs.set('77', { id: '77', state: 'starting', _waiting: true, kind: { name: 'mine' } }), path) });
+    return seen;
+  };
+  await r.makeRoom(0);
+  assert.deepEqual(left(), ['mine', 'other'], 'the cache the new job waits to use stays, and the next look counts again');
+  r.jobs.delete('77');
+
+  const live = runner(block());
+  await live.ready;
+  const msg = start();
+  await live.handle(msg);
+  let of: { home?: string; still?: () => boolean } = {};
+  live.makeRoom = (_need: number, o = {}) => ((of = o), new Promise<boolean>(() => {}));
+  await until('running, and its check to begin', () => !!of.still);
+  assert.deepEqual([of.home, of.still!()], [jobsDir, true]);
+  await live.handle({ type: 'job.stop', id: msg.id });
+  await until('stopped', () => lastState(msg.id)?.state === 'stopped', undefined, statesTail);
+  assert.equal(of.still!(), false);
+});
+
 test('a cache that will not delete does not hide the next one', { skip: process.getuid?.() === 0 && 'root deletes anything' }, async () => {
   const { dir, left } = withCaches({ stuck: 10_000, next: 10_000 }, { stuck: 1, next: 2 });
   const locked = join(dir, 'cache', 'stuck', 'hf');

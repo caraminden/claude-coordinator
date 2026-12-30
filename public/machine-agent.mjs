@@ -1543,6 +1543,7 @@ export class JobRunner {
     this.jobs = new Map();
     this.children = new Set();
     this.roomTurn = Promise.resolve();
+    this.deleting = false;
     this.ticks = 0;
     this.lastSample = Date.now();
     // One tick at a time (#1550): a tick that outlasts the interval (a slow nvidia-smi) was joined by the next, each
@@ -1761,7 +1762,7 @@ export class JobRunner {
       final_sent: false,
     };
     const need = msg.inputs.reduce((n, f) => n + f.size, 0);
-    why = await this.takeRoom(job, async () => ((await this.makeRoom(need, { kind: msg.kind })) ? null : `the jobs folder would go over its ${block.max_disk_gb} GB. ${await this.heldText(need, msg.kind, block.dir)}`));
+    why = await this.takeRoom(job, async () => ((await this.makeRoom(need, { home: job.home, kind: msg.kind })) ? null : `the jobs folder would go over its ${block.max_disk_gb} GB. ${await this.heldText(need, msg.kind, block.dir)}`));
     if (why) return this.refuse(msg, why);
     for (const d of ['in', 'out', 'state']) mkdirSync(this.dir(job, d), { recursive: true });
     mkdirSync(join(block.dir, 'cache', cacheName(name)), { recursive: true });
@@ -2127,7 +2128,7 @@ export class JobRunner {
         // Not waited for either: a big folder takes minutes to add up, and the next tick's limits don't wait on it.
         if (cap && !j._sizing) {
           j._sizing = true;
-          this.inRoomTurn(() => this.makeRoom(0, { home: j.home }))
+          this.inRoomTurn(() => this.makeRoom(0, { home: j.home, still: () => j.state === 'running' }))
             .then((ok) => !ok && j.state === 'running' && !j.pausing && this.stop(j, 'failed', `the jobs folder went over its ${cap / 1024 ** 3} GB`))
             .catch((err) => this.log(`Jobs: ${err.message}`))
             .finally(() => (j._sizing = false));
@@ -2226,20 +2227,23 @@ export class JobRunner {
    * Room for `need` more bytes under the disk cap: finished job folders go first, then caches no job here is using, each
    * oldest first, and the cache of `kind` (the job about to start) last: never, when it has no network to fill it again.
    * @param {number} need
-   * @param {{ home?: string, kind?: { name: string, network?: boolean } | null }} [of]
+   * Adding up takes minutes, so before each delete it looks again: `still` false (the job it was for ended) ends the look, and a
+   * cache a job has taken since stays.
+   * @param {{ home?: string, kind?: { name: string, network?: boolean } | null, still?: () => boolean }} [of]
    */
-  async makeRoom(need, { home = this.block?.dir, kind = null } = {}) {
+  async makeRoom(need, { home = this.block?.dir, kind = null, still = () => true } = {}) {
     if (!this.block) return true; // turned off while it waited: no cap to hold to
     const cap = this.block.max_disk_gb * 1024 ** 3;
     const own = kind && cacheName(kind.name);
     const oldest = (a, b) => a.at - b.at;
+    const taken = (name) => name && name !== own && [...this.jobs.values()].some((j) => !JOB_ENDED.includes(j.state) && !j._gone && cacheName(j.kind.name) === name);
     // What wouldn't go is left out of the next look, so one stuck folder doesn't hide the others.
     this.stuck = new Set();
     for (;;) {
       const used = await du(home);
       if (used + need <= cap) return true;
       const { jobs, caches } = await this.holdings(home);
-      const idle = caches.filter((c) => c.name !== own || kind.network === true).sort((a, b) => Number(a.name === own) - Number(b.name === own) || oldest(a, b));
+      const idle = caches.filter((c) => !taken(c.name) && (c.name !== own || kind.network === true)).sort((a, b) => Number(a.name === own) - Number(b.name === own) || oldest(a, b));
       // Only as many as it takes; none at all when even every one wouldn't make room.
       let free = used;
       const go = [];
@@ -2252,13 +2256,17 @@ export class JobRunner {
       }
       if (free + need > cap) return false;
       const before = this.stuck.size;
-      for (const { id, path, what, size } of go) {
+      for (const { id, name, path, what, size } of go) {
+        if (!still() || taken(name)) return true; // the next look counts again
+        this.deleting = true;
         try {
           await rm(path, { recursive: true, force: true });
         } catch (err) {
           this.stuck.add(path);
           this.log(`${what} could not be deleted to make room: ${err.message}`);
           break; // look again before anything else goes: without this one it may not be enough
+        } finally {
+          this.deleting = false;
         }
         if (id) this.jobs.delete(id);
         this.log(`${what} deleted to make room (${sizeText(size)})`);
@@ -2452,7 +2460,7 @@ export class BuildRunner extends JobRunner {
       final: null,
       final_sent: false,
     };
-    why = await this.takeRoom(job, async () => ((await this.makeRoom(msg.inputs[0].size)) ? null : `the builds folder would go over its ${this.block.max_disk_gb} GB`));
+    why = await this.takeRoom(job, async () => ((await this.makeRoom(msg.inputs[0].size, { home: job.home })) ? null : `the builds folder would go over its ${this.block.max_disk_gb} GB`));
     if (why) return this.refuse(msg, why);
     for (const d of ['in', 'out']) mkdirSync(this.dir(job, d), { recursive: true });
     this.save(job);
@@ -3877,7 +3885,7 @@ async function main() {
       if (host?.busy.size) return plural(host.busy.size, 'workspace task');
       const building = [...builds.jobs.values()].filter((j) => !JOB_ENDED.includes(j.state)).length;
       if (building) return plural(building, 'build');
-      if ([...runner.jobs.values()].some((j) => j._waiting)) return 'a GPU job starting'; // nothing on disk yet for the new agent to take up
+      if (runner.deleting || builds.deleting || [...runner.jobs.values()].some((j) => j._waiting)) return 'a job settling its room'; // half deleted, or nothing on disk to take up
       if (worker?.turns.size) return plural(worker.turns.size, 'minion turn');
       const mcp = draining ? 0 : [...sessions.values()].filter((s) => s.proc).length;
       return mcp ? plural(mcp, 'MCP session') : null;

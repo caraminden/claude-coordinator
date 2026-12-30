@@ -667,6 +667,29 @@ test('while a start waits for its room a stop finds it, a second start is refuse
   assert.match(lastState(third.id)!.error!, /time limit/);
 });
 
+test('a start waits out a disk check still going, and one whose stopped neighbour is refused its room goes on (#3150)', async () => {
+  const dir = mkdtempSync(join(root, 'turns-'));
+  const r = runner(block({ dir }));
+  await r.ready;
+  const looks: ((ok: boolean) => void)[] = [];
+  r.makeRoom = () => new Promise<boolean>((ok) => looks.push(ok));
+  void r.inRoomTurn(() => r.makeRoom(0)); // a tick's check, mid-walk
+  const [first, second] = [start(), start()];
+  const starting = r.handle(first);
+  await until('the check to begin', () => looks.length > 0);
+  await new Promise(setImmediate);
+  assert.equal(looks.length, 1, 'the start has not looked while the check may still delete');
+  void r.handle({ type: 'job.stop', id: first.id });
+  void r.handle(second);
+  looks[0]!(true);
+  await until("the first start's look", () => looks.length === 2);
+  looks[1]!(false);
+  await starting;
+  await until("the second's look", () => looks.length === 3);
+  looks[2]!(true);
+  await until('running', () => lastState(second.id)?.state === 'running', undefined, statesTail);
+});
+
 test('room for a new job deletes the oldest finished folders only, and none when that would not be enough', async () => {
   const dir = mkdtempSync(join(root, 'room-'));
   const done = (id: number, ended: number, bytes: number) => {

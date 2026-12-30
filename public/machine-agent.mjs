@@ -2128,7 +2128,7 @@ export class JobRunner {
         if (cap && !j._sizing) {
           j._sizing = true;
           this.inRoomTurn(() => this.makeRoom(0, { home: j.home }))
-            .then((ok) => !ok && j.state === 'running' && this.stop(j, 'failed', `the jobs folder went over its ${cap / 1024 ** 3} GB`))
+            .then((ok) => !ok && j.state === 'running' && !j.pausing && this.stop(j, 'failed', `the jobs folder went over its ${cap / 1024 ** 3} GB`))
             .catch((err) => this.log(`Jobs: ${err.message}`))
             .finally(() => (j._sizing = false));
         }
@@ -2176,7 +2176,10 @@ export class JobRunner {
     return this.inRoomTurn(async () => {
       const no = await why().catch((err) => `its folder could not be read: ${err.message}`);
       job._waiting = false;
-      if (no) this.jobs.delete(job.id);
+      if (no) {
+        job.state = 'failed'; // a start waiting for this one to end goes on
+        this.jobs.delete(job.id);
+      }
       return no;
     });
   }
@@ -3604,9 +3607,9 @@ async function main() {
   async function sendInfo() {
     await runner.ready;
     await builds.ready;
-    const jobs = runner.offer();
     const report = await machineReport();
     const left = [...(await runner.leftover()), ...(await builds.leftover())];
+    const jobs = runner.offer();
     sentHyperv = report.hyperv;
     await fetch(new URL('/api/machines/info', appUrl), {
       method: 'POST',
@@ -3874,6 +3877,7 @@ async function main() {
       if (host?.busy.size) return plural(host.busy.size, 'workspace task');
       const building = [...builds.jobs.values()].filter((j) => !JOB_ENDED.includes(j.state)).length;
       if (building) return plural(building, 'build');
+      if ([...runner.jobs.values()].some((j) => j._waiting)) return 'a GPU job starting'; // nothing on disk yet for the new agent to take up
       if (worker?.turns.size) return plural(worker.turns.size, 'minion turn');
       const mcp = draining ? 0 : [...sessions.values()].filter((s) => s.proc).length;
       return mcp ? plural(mcp, 'MCP session') : null;

@@ -271,7 +271,7 @@ export class TurnLaunches {
       // What changed since the held prompt, last in the turn's [System] note. A side question's fork gets the prompt, not the note.
       if (hold?.note) parts.turn.rulesChanged = [hold.note];
       const context = promptText(parts.turn);
-      // Its own temp folder on disk, cleared on dismissal (#218). CLAUDE_CODE_TMPDIR moves Claude Code's
+      // Its own temp folder on disk, cleared a day after its dismissal (#218, #3167). CLAUDE_CODE_TMPDIR moves Claude Code's
       // /tmp/claude-<uid>, which ignores TMPDIR. A command or script that sets its own TMPDIR still wins.
       let tmp: string | null = null;
       try {

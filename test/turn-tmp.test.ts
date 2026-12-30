@@ -6,8 +6,9 @@ import { execFile } from 'node:child_process';
 import { after, test } from 'node:test';
 import { promisify } from 'node:util';
 import { Store } from '../src/db.ts';
-import { clearTmpDir, makeTmpDir, sweepTmpDirs, tmpDirFor } from '../src/turn-tmp.ts';
+import { clearTmpDirLater, makeTmpDir, sweepTmpDirs, tmpDirFor } from '../src/turn-tmp.ts';
 import { stopTurns, testPins } from './helpers.ts';
+import { until } from './wait.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'turn-tmp-'));
 after(async () => {
@@ -18,12 +19,12 @@ process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
 const { Runner } = await import('../src/runner.ts');
 testPins();
 
-test('a temp folder is only ever a ticket id directly under an absolute root', () => {
+test('a temp folder is only ever a ticket id directly under an absolute root', async () => {
   assert.equal(tmpDirFor('/data/tmp', 7), '/data/tmp/7');
   for (const bad of [0, -1, 1.5, NaN, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => tmpDirFor('/data/tmp', bad), /Not a ticket id/);
   assert.throws(() => tmpDirFor('tmp', 7), /absolute/);
   assert.throws(() => tmpDirFor('', 7), /absolute/);
-  assert.throws(() => clearTmpDir('/data/tmp', '..' as any), /Not a ticket id/);
+  await assert.rejects(() => clearTmpDirLater('/data/tmp', '..' as any), /Not a ticket id/);
 });
 
 test('clearing a folder removes what is in it but never what its symlinks point at', async () => {
@@ -35,7 +36,7 @@ test('clearing a folder removes what is in it but never what its symlinks point 
   mkdirSync(join(dir, 'build'));
   writeFileSync(join(dir, 'build', 'out.dll'), 'x');
   symlinkSync(outside, join(dir, 'link'));
-  clearTmpDir(tmpRoot, 3);
+  await clearTmpDirLater(tmpRoot, 3);
   assert.ok(!existsSync(dir));
   assert.ok(existsSync(join(outside, 'keep.txt')));
   assert.ok(existsSync(tmpRoot), 'the root stays');
@@ -71,13 +72,10 @@ test('the sweep removes only ticket folders it is told to, and leaves anything e
   for (const id of [1, 2, 3]) await makeTmpDir(tmpRoot, id);
   for (const other of ['notes', '01', '2-old', '.hidden']) mkdirSync(join(tmpRoot, other));
   writeFileSync(join(tmpRoot, '4'), 'a file named like a ticket');
-  const gone = sweepTmpDirs(tmpRoot, (id) => id === 2);
+  const gone = await sweepTmpDirs(tmpRoot, (id) => id === 2);
   assert.deepEqual(gone.sort(), [1, 3, 4]);
   for (const kept of ['2', 'notes', '01', '2-old', '.hidden']) assert.ok(existsSync(join(tmpRoot, kept)), kept);
-  assert.deepEqual(
-    sweepTmpDirs(join(root, 'missing'), () => false),
-    [],
-  );
+  assert.deepEqual(await sweepTmpDirs(join(root, 'missing'), () => false), []);
 });
 
 test('a folder the sweep cannot delete is logged and left, and the others still go (#2985)', async (t) => {
@@ -91,23 +89,23 @@ test('a folder the sweep cannot delete is logged and left, and the others still 
   const logged = t.mock.method(console, 'error', () => {});
   // Root (the cloud sweep's VM) deletes through any mode, so there nothing is stuck and all three go.
   if (process.getuid?.() === 0) {
-    assert.deepEqual(sweepTmpDirs(tmpRoot, () => false).sort(), [1, 2, 3]);
+    assert.deepEqual((await sweepTmpDirs(tmpRoot, () => false)).sort(), [1, 2, 3]);
     assert.ok(!existsSync(join(tmpRoot, '2')));
     assert.equal(logged.mock.callCount(), 0);
     return;
   }
   try {
-    assert.deepEqual(sweepTmpDirs(tmpRoot, () => false).sort(), [1, 3]);
+    assert.deepEqual((await sweepTmpDirs(tmpRoot, () => false)).sort(), [1, 3]);
     assert.ok(existsSync(join(locked, 'file')));
     for (const id of ['1', '3']) assert.ok(!existsSync(join(tmpRoot, id)), id);
     assert.equal(logged.mock.callCount(), 1);
-    assert.match(String(logged.mock.calls[0]!.arguments[0]), /stuck\/2\b.*EACCES/);
+    assert.match(String(logged.mock.calls[0]!.arguments[0]), /stuck\/2\b.*Permission denied/s);
   } finally {
     chmodSync(locked, 0o700);
   }
 });
 
-test("dismissing a minion clears its temp folder, and a restart sweeps those of dismissed minions (#218), not of minions it can't find (#259)", async () => {
+test("a dismissal leaves the temp folder (#3167), and a restart sweeps those of minions dismissed over a day ago (#218), not of minions it can't find (#259)", async () => {
   const data = join(root, 'data');
   mkdirSync(data);
   const store = new Store(join(data, 'test.db'));
@@ -124,15 +122,15 @@ test("dismissing a minion clears its temp folder, and a restart sweeps those of 
 
   const dismissed = ticket();
   writeFileSync(join(await makeTmpDir(tmpRoot, dismissed), 'leftover'), 'x');
-  await runner.close(dismissed, 'Dismissed.'); // resolves once the folder is gone: the delete doesn't hold up the server (#526)
-  assert.ok(!existsSync(join(tmpRoot, String(dismissed))));
+  await runner.close(dismissed, 'Dismissed.');
   assert.equal(store.getTicket(dismissed)!.status, 'closed');
 
-  // Left behind by a server that died before clearing them; and one of a minion deleted since, which stays.
+  // Dismissed two days ago; and one of a minion deleted since, which stays.
   const taskmaster = store.createTicket({ project_id: project.id, kind: 'coordinator', title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara' }).id;
   const open = ticket();
   const closedEarlier = ticket();
   store.updateTicket(closedEarlier, { status: 'closed' });
+  store.db.prepare('UPDATE tickets SET closed_at = ? WHERE id = ?').run(Date.now() - 48 * 3_600_000, closedEarlier);
   const deleted = ticket();
   for (const id of [taskmaster, open, closedEarlier, deleted]) await makeTmpDir(tmpRoot, id);
   store.deleteTicket(deleted);
@@ -141,12 +139,12 @@ test("dismissing a minion clears its temp folder, and a restart sweeps those of 
   await makeTmpDir(runner.tmpRoot(other.id), open);
   const stray = join(tmpRoot, 'not-a-ticket');
   mkdirSync(stray);
-  runner.recover();
+  runner.recover(); // its sweep runs on after it
+  await until('the sweep', () => !existsSync(join(tmpRoot, String(closedEarlier))) && !existsSync(join(runner.tmpRoot(other.id), String(open))));
   assert.ok(existsSync(join(tmpRoot, String(open))), 'an open minion keeps its folder');
   assert.ok(existsSync(join(tmpRoot, String(taskmaster))), 'so does the Taskmaster');
-  assert.ok(!existsSync(join(tmpRoot, String(closedEarlier))));
+  assert.ok(existsSync(join(tmpRoot, String(dismissed), 'leftover')), 'dismissed just now: kept for a reopen');
   // A minion the database doesn't know is no proof its folder is stale (#259): a restored backup lacks the newest minions.
   assert.ok(existsSync(join(tmpRoot, String(deleted))));
-  assert.ok(!existsSync(join(runner.tmpRoot(other.id), String(open))));
   assert.ok(existsSync(stray));
 });

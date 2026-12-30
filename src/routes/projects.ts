@@ -1465,7 +1465,7 @@ export const projectRoutes: Route[] = [
       const found = (t: Ticket | undefined) => t && shown(t);
       const chains = chainsOf({
         tickets: store.listTickets(project.id, true).map(shown), // chainsOf draws only open ones
-        waitsOf: (t) => app.runner.outboxWaits(t) as WaitLink[],
+        waitsOf: (t) => app.runner.outboxWaits(t),
         find: (p, n) => found(store.getTicketByNumber(p, n)),
         get: (id) => found(store.getTicket(id)),
         claims: store.claims.list(project.id).map((c) => ({ name: c.name, holder: c.holder, waiting: store.claims.waiting(project.id, c.name) })),

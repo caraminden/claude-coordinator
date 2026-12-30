@@ -3,6 +3,10 @@
 // Moved out of runner.ts (#1840): it takes what it needs from the Runner as `ClosingDeps`.
 import { untilSaved } from './http.ts';
 import { clip } from './minion-relay.ts';
+import { ACTIVE } from './machine-jobs.ts';
+import type { MinionJobs } from './minion-jobs.ts';
+import { pacificWeekday } from './pacific.ts';
+import type { WaitRow } from './waits-readout.ts';
 import { isArmedNote } from './armed-handoff.ts';
 import { armedKey, proofKey } from './db-keys.ts';
 import { askerKey, pagePlanKey, planKey, type EventRow, type Project, type Store, type Ticket } from './db.ts';
@@ -14,7 +18,6 @@ import { cardText, type CardLink } from './card-links.ts';
 import type { Lanes } from './lanes.ts';
 import type { DismissedCleanup } from './dismissed-cleanup.ts';
 import { thrown } from './thrown.ts';
-import { clearTmpDirLater } from './turn-tmp.ts';
 import { size } from './build-output.ts';
 import { keepaliveKey } from './keepalive.ts';
 import { startHoldKey } from './minion-budget.ts';
@@ -52,6 +55,9 @@ export class DeployWaits extends Set<number> {
   }
 }
 
+/** The waits in the outbox a minion set to be woken by; what others wait to send it (a relay, its brief) is not its own work. */
+const OWN_WAKES = new Set(['wake_at', 'wake_when_live', 'file_wake', 'runners_back']);
+
 /** What closing a minion needs from the Runner. */
 export interface ClosingDeps {
   store: Store;
@@ -79,7 +85,8 @@ export interface ClosingDeps {
   leaveMail: (to: number, author: string, text: string) => void;
   dropCard: (ticketId: number, reason: string) => unknown;
   forgetMaps: (ticketId: number) => void;
-  tmpRoot: (projectId: number) => string;
+  jobs: () => Pick<MinionJobs, 'running'> | null;
+  waits: (ticket: Ticket) => WaitRow[];
   onClose: (ticketId: number) => Promise<void> | void;
   endStartNow: (ticketId: number) => void;
   clearBuild: DismissedCleanup['clearBuild'];
@@ -92,6 +99,8 @@ export interface ClosingDeps {
 
 export class Closing {
   private d: ClosingDeps;
+  /** The closes waiting for a turn's end that the server set, not the minion's own close_self (closeAfterTurn); read only while `closing` has the minion. */
+  private byServer = new Set<number>();
   constructor(d: ClosingDeps) {
     this.d = d;
   }
@@ -177,8 +186,8 @@ export class Closing {
   }
 
   /**
-   * Close a ticket that is not running. Its worktree and branch are kept. Its temp folder, preview and
-   * build output (#336) go on its lane, after its last turn's save; resolves once they are gone.
+   * Close a ticket that is not running. Its worktree and branch are kept, and its temp folder for a day (#3167,
+   * DismissedCleanup.sweepTmp). Its preview and build output (#336) go on its lane, after its last turn's save; resolves once they are gone.
    */
   close(ticketId: number, text: string): Promise<void> {
     // A wait's messages stay in the queue: dropQueue below names them.
@@ -213,15 +222,6 @@ export class Closing {
     const gone = this.d.store.getTicket(ticketId);
     if (gone && gone.kind !== 'coordinator' && this.d.store.isSplit(gone.project_id)) this.d.store.noteDigest(gone.project_id, 0, `#${gone.number} ${gone.title} was dismissed`);
     return this.d.lanes.run(ticketId, 'dismissal cleanup', async () => {
-      const ticket = this.d.store.getTicket(ticketId);
-      // Reopened while this waited (the status route): its temp folder is in use again.
-      if (ticket?.status === 'closed') {
-        try {
-          await clearTmpDirLater(this.d.tmpRoot(ticket.project_id), ticketId);
-        } catch (err) {
-          console.error(`Ticket ${ticketId}: could not clear its temp folder: ${thrown(err).message}`);
-        }
-      }
       await this.d.onClose(ticketId);
       // Read again: it may have been reopened while its preview stopped.
       const still = this.d.store.getTicket(ticketId);
@@ -276,7 +276,7 @@ export class Closing {
   /**
    * A deploy this minion queued is live (tools/deploy.sh reported ok). A minion waiting on it in state
    * pending-deploy is dismissed, unless something is still open: a question card, a step owed by hand (owed-steps.ts),
-   * a failed last turn, or a person who wrote to it since it went into pending-deploy.
+   * work the server still does for it (stillWorks), a failed last turn, or a person who wrote to it since it went into pending-deploy.
    * Mid-turn or with messages queued (approval cards only exist mid-turn), it waits for the last of
    * those turns to end. Returns whether it was dismissed.
    */
@@ -306,6 +306,13 @@ export class Closing {
       this.d.store.updateTicket(ticketId, { state: null });
       this.d.broadcastTicket(ticketId);
       this.d.emit(ticketId, 'note', { text: `The deploy is live, but ${owed}, so this minion stays open.` });
+      return false;
+    }
+    const works = this.stillWorks(ticketId);
+    if (works) {
+      this.d.store.updateTicket(ticketId, { state: null });
+      this.d.broadcastTicket(ticketId);
+      this.d.emit(ticketId, 'note', { text: `The deploy is live, but ${works}, so this minion stays open.` });
       return false;
     }
     const work = this.d.store.cabalOpenWork(ticketId);
@@ -365,6 +372,35 @@ export class Closing {
   }
 
   /**
+   * What the server still does for this minion past its turns, which wakes it when it ends, or null: a citadel-job, a wait
+   * it handed over, a job on a lent computer, a wake it set. Every close the server makes by itself asks (#3167: one ended a
+   * film's render); a person's dismiss and the minion's own close_self say it is done, so they don't.
+   */
+  stillWorks(ticketId: number): string | null {
+    const job = this.d.jobs()?.running(ticketId)[0];
+    if (job) return job.kind === 'wait' ? `the wait it handed over is still running (\`${job.what}\`)` : `its job is still running (\`${job.what}\`)`;
+    const [lent] = this.d.store.machineJobs({ ticket: ticketId, states: ['needs-go', 'queued', ...ACTIVE] }, 1);
+    if (lent) return `its job on a lent computer hasn't ended (${lent.kind_name})`;
+    const wake = this.d.waits(this.d.store.getTicket(ticketId)!).find((w) => OWN_WAKES.has(w.kind) && (w.state === 'waiting' || w.state === 'held'));
+    return wake ? `a wake it set is still to come (${wake.due ? pacificWeekday(wake.due) : wake.headline}: ${clip(wake.what)})` : null;
+  }
+
+  /** Why a dismissal that waited for its turn's end leaves the minion open after all, or null: work the turn handed over keeps it from the server's close, not from its own. */
+  keptAtTurnEnd(ticketId: number): string | null {
+    return this.keptOpen(ticketId) ?? (this.byServer.has(ticketId) ? this.stillWorks(ticketId) : null);
+  }
+
+  /** A restart mid-turn found a close the server had set (TurnState.closingByServer). */
+  serverSetClose(ticketId: number) {
+    this.byServer.add(ticketId);
+  }
+
+  /** Whether the close its running turn waits for is the server's. */
+  closeIsServers(ticketId: number): boolean {
+    return this.d.closing.has(ticketId) && this.byServer.has(ticketId);
+  }
+
+  /**
    * #1074: the red this minion fixed is green again, so dismiss it as its live deploy would have: after a running
    * turn, and not past a card or a state that keeps it open for people.
    */
@@ -372,10 +408,10 @@ export class Closing {
     const t = this.d.store.getTicket(ticketId);
     if (!t || t.status === 'closed') return;
     if (this.d.isRunning(ticketId) || this.d.queued(ticketId) || this.d.turnLine.has(ticketId)) {
-      if (!this.closeAfterTurn(ticketId, text)) this.d.emit(ticketId, 'note', { text: `${text.replace(/,? so it dismissed this fix minion\.?$/, '.')} It stays open for the work still under way.` });
+      if (!this.closeAfterTurn(ticketId, text, true)) this.d.emit(ticketId, 'note', { text: `${text.replace(/,? so it dismissed this fix minion\.?$/, '.')} It stays open for the work still under way.` });
       return;
     }
-    const kept = this.keptOpen(ticketId);
+    const kept = this.keptOpen(ticketId) ?? this.stillWorks(ticketId);
     if (kept) {
       if (t.state === 'outside') this.d.store.updateTicket(ticketId, { state: null, note: null });
       this.d.broadcastTicket(ticketId);
@@ -389,13 +425,16 @@ export class Closing {
   /**
    * Close a running ticket once its current turn finishes cleanly. A turn that fails or is
    * stopped, or a message that arrives during it, leaves the ticket open instead. A state ready
-   * is cleared here (keptOpen's atCall).
+   * is cleared here (keptOpen's atCall). `byServer`: the server's own close (its ship is in, its red is green), which work
+   * handed over in that turn still stops (keptAtTurnEnd); one the minion asked for first stays its own.
    */
-  closeAfterTurn(ticketId: number, reason: string | null): boolean {
+  closeAfterTurn(ticketId: number, reason: string | null, byServer = false): boolean {
     if (!this.d.isRunning(ticketId) || this.keptOpen(ticketId, true)) return false;
     if (this.d.store.getTicket(ticketId)?.state === 'ready') this.d.store.updateTicket(ticketId, { state: null });
+    if (!byServer) this.byServer.delete(ticketId);
+    else if (!this.d.closing.has(ticketId)) this.byServer.add(ticketId);
     this.d.closing.set(ticketId, reason);
-    if (this.d.turns.has(ticketId)) this.d.saveTurn(ticketId, { closing: reason });
+    if (this.d.turns.has(ticketId)) this.d.saveTurn(ticketId, { closing: reason, closingByServer: this.closeIsServers(ticketId) || undefined });
     this.d.broadcastTicket(ticketId);
     return true;
   }
@@ -416,14 +455,14 @@ export class Closing {
 
   /**
    * Close a finished minion once a member has read it (#811): its state is complete, no turn is running or queued,
-   * no card waits, no step by hand is owed, and `name` had it open at its latest update (seen_at is at least updated_at, the sidebar's own
+   * no card waits, no step by hand is owed, the server works on nothing for it (stillWorks), and `name` had it open at its latest update (seen_at is at least updated_at, the sidebar's own
    * isSeen). Called when they leave it, so nobody is closed out from under their reading. Try, ready and by-hand
    * work are never complete, so they stay open. A message to the closed minion reopens it as before.
    */
   closeIfSeen(ticketId: number, name: string): boolean {
     const t = this.d.store.getTicket(ticketId);
     if (!t || t.state !== 'complete' || t.status === 'closed' || t.status === 'running' || this.d.isRunning(ticketId) || this.d.store.cabalOpenWork(ticketId).length) return false;
-    if (this.d.queue.size(ticketId) || this.d.queue.get(ticketId).paused || this.d.turnLine.has(ticketId) || this.d.store.openCardAt(ticketId) !== null || this.d.approvals.waiting(ticketId) || owedWhy(this.d.store, ticketId)) return false;
+    if (this.d.queue.size(ticketId) || this.d.queue.get(ticketId).paused || this.d.turnLine.has(ticketId) || this.d.store.openCardAt(ticketId) !== null || this.d.approvals.waiting(ticketId) || owedWhy(this.d.store, ticketId) || this.stillWorks(ticketId)) return false;
     if (this.d.store.seenAt(name, ticketId) < t.updated_at) return false;
     void this.close(ticketId, `Closed: ${name} saw its result`);
     return true;

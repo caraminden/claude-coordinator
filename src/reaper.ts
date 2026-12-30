@@ -130,7 +130,7 @@ export async function scanProcs(): Promise<Proc[]> {
 /** A minion's folder that `path` is in or is: its project, its id and which folder. Null for anything else. */
 export function folderOf(projectsRoot: string, path: string): { projectId: number; ticketId: number } | null {
   if (!path.startsWith(projectsRoot + '/')) return null;
-  // Close removes the scratch folder before it reaps, so a process still in it reads `…/tmp/<id> (deleted)`.
+  // The scratch folder may be swept (a day after the close) under a process still in it, which then reads `…/tmp/<id> (deleted)`.
   path = path.replace(/ \(deleted\)$/, '');
   const m = /^(\d+)\/(tickets|tmp)\/(\d+)(\/|$)/.exec(path.slice(projectsRoot.length + 1));
   return m ? { projectId: Number(m[1]), ticketId: Number(m[3]) } : null;

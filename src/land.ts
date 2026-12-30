@@ -855,8 +855,9 @@ export interface HandoffDeps {
     close(id: number, text: string): Promise<void>;
     unpark(id: number, by: string, author: string, quiet?: boolean): boolean;
     relayMinion(from: number, to: number, author: string, text: string, urgent?: boolean, wake?: boolean, unparked?: boolean): unknown;
-    closeAfterTurn(id: number, reason: string | null): boolean;
+    closeAfterTurn(id: number, reason: string | null, byServer?: boolean): boolean;
     keptOpen(id: number, atCall?: boolean): string | null;
+    stillWorks(id: number): string | null;
     isRunning(id: number): boolean;
     queued(id: number): number;
     deployPending(id: number): void;
@@ -1222,7 +1223,9 @@ export class LandHandoffs {
       if (await this.d.liveAlready(id)) runner.deployLive(id);
       return;
     }
-    const kept = runner.keptOpen(id, true);
+    const midTurn = runner.isRunning(id) || runner.queued(id);
+    // Mid-turn, what the server still does for it is asked at the turn's end instead (closeAfterTurn's byServer).
+    const kept = runner.keptOpen(id, true) ?? (midTurn ? null : runner.stillWorks(id));
     if (kept) {
       store.updateTicket(id, { state: null, note: null });
       runner.broadcastTicket(id);
@@ -1230,11 +1233,11 @@ export class LandHandoffs {
       return;
     }
     const why = r.kind === 'live' ? 'Shipped and live' : 'Shipped';
-    if (runner.isRunning(id) || runner.queued(id)) {
+    if (midTurn) {
       store.updateTicket(id, { state: null, note: null });
       runner.broadcastTicket(id);
       await once('told-close', () => {
-        if (!runner.closeAfterTurn(id, `${why}.`)) runner.emit(id, 'note', { text: `${why}; this minion has a turn running or queued, so it stays open.` });
+        if (!runner.closeAfterTurn(id, `${why}.`, true)) runner.emit(id, 'note', { text: `${why}; this minion has a turn running or queued, so it stays open.` });
       });
       return;
     }

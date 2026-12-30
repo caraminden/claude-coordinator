@@ -28,7 +28,21 @@ const RESTART = 'land: main is now at def5678 "#9: server bit"\ndeploy: restart 
 /** A Landings in a data dir of its own, a minion worktree whose land.sh prints `out` and exits `code`, and fake deps that record what the server did. */
 function setup(
   name: string,
-  opts: { owner?: number | null; ownerState?: string | null; running?: boolean; kept?: string | null; runners?: boolean; liveAlready?: boolean; liveAtWait?: boolean; apps?: string[]; deployOps?: DeployOps; requeue?: HandoffDeps['requeue']; redOwner?: HandoffDeps['redOwner']; room?: () => boolean } = {},
+  opts: {
+    owner?: number | null;
+    ownerState?: string | null;
+    running?: boolean;
+    kept?: string | null;
+    works?: string | null;
+    runners?: boolean;
+    liveAlready?: boolean;
+    liveAtWait?: boolean;
+    apps?: string[];
+    deployOps?: DeployOps;
+    requeue?: HandoffDeps['requeue'];
+    redOwner?: HandoffDeps['redOwner'];
+    room?: () => boolean;
+  } = {},
 ) {
   const data = join(root, name, 'data');
   const cwd = join(root, name, 'wt');
@@ -81,6 +95,7 @@ function setup(
         return true;
       },
       keptOpen: () => opts.kept ?? null,
+      stillWorks: () => opts.works ?? null,
       isRunning: () => !!opts.running,
       queued: () => 0,
       deployPending: () => {
@@ -828,7 +843,15 @@ test('a clean land with a card still open, or a turn running, is not dismissed o
   assert.ok(!card.did.some((d) => d.startsWith('close')));
   assert.ok(card.notes.some((n) => /stays open/.test(n)));
 
-  const busy = setup('busy', { running: true });
+  // Work the server still does for it (#3167): kept open with the reason said; mid-turn it is asked at the turn's end instead.
+  const works = 'its job is still running (`render`)';
+  const working = setup('working', { works });
+  await working.land(LIVE);
+  await working.handoffs.poll();
+  assert.ok(!working.did.some((d) => d.startsWith('close')));
+  assert.ok(working.notes.includes(`It shipped, but ${works}, so this minion stays open.`));
+
+  const busy = setup('busy', { running: true, works });
   await busy.land(LIVE);
   await busy.handoffs.poll();
   assert.ok(busy.did.includes('closeAfterTurn'), 'dismissed once its turn ends');

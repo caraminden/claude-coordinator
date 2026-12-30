@@ -360,6 +360,7 @@ function handoff(opts: { running?: boolean } = {}) {
           return true;
         }),
         keptOpen: alive(() => null),
+        stillWorks: alive(() => null),
         isRunning: alive(() => !!opts.running),
         queued: alive(() => 0),
         deployPending: alive(() => void did.push('pending-deploy')),

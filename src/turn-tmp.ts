@@ -3,7 +3,7 @@
  * than in perigee's /tmp, a 15 GB tmpfs every session shares, which their leftovers filled on 2026-10-31.
  * A folder is named by its ticket id; nothing but such a folder, directly under the root, is ever removed.
  */
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { chmod, mkdir, readdir, rename } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { removeTree } from './build-output.ts';
@@ -34,34 +34,30 @@ export async function makeTmpDir(root: string, ticketId: number): Promise<string
   return dir;
 }
 
-/** Remove the ticket's folder and all in it (symlinks inside are removed, never followed). */
-export function clearTmpDir(root: string, ticketId: number) {
-  rmSync(tmpDirFor(root, ticketId), { recursive: true, force: true });
-}
-
-/** The same without holding up the server (#526): a minion's folder can hold 20,000 files, over a second of deleting, or many more (removeTree, #2983). */
+/** Remove the ticket's folder and all in it (symlinks inside are removed, never followed) without holding up the server (#526): a minion's folder can hold 20,000 files, over a second of deleting, or many more (removeTree, #2983). */
 export async function clearTmpDirLater(root: string, ticketId: number): Promise<void> {
   await deleting(removeTree(tmpDirFor(root, ticketId)));
 }
 
-/** Remove every ticket's folder that `keep` refuses; anything else in the root stays. One that can't be deleted is logged and left (#2985). Returns the ids removed. */
-export function sweepTmpDirs(root: string, keep: (ticketId: number) => boolean): number[] {
-  let names: string[];
-  try {
-    names = readdirSync(root);
-  } catch {
-    return [];
+/**
+ * Remove every ticket's folder that `keep` refuses, one at a time; anything else in the root stays. `keep` is asked again in
+ * `step`, which puts a delete on the minion's lane (or skips it). One that can't be deleted is logged and left (#2985). Returns the ids removed.
+ */
+export async function sweepTmpDirs(root: string, keep: (ticketId: number) => boolean, step: (ticketId: number, clear: () => Promise<void>) => Promise<void> = (_id, clear) => clear()): Promise<number[]> {
+  const gone: number[] = [];
+  for (const id of (await readdir(root).catch(() => [] as string[])).filter((n) => TICKET_NAME.test(n)).map(Number)) {
+    if (keep(id)) continue;
+    await step(id, async () => {
+      if (keep(id)) return;
+      try {
+        await clearTmpDirLater(root, id);
+        gone.push(id);
+      } catch (err) {
+        console.error(`Could not clear the temp folder ${tmpDirFor(root, id)}: ${thrown(err).message}`);
+      }
+    });
   }
-  const left = names.filter((n) => TICKET_NAME.test(n) && !keep(Number(n))).map(Number);
-  return left.filter((id) => {
-    try {
-      clearTmpDir(root, id);
-      return true;
-    } catch (err) {
-      console.error(`Could not clear the temp folder ${tmpDirFor(root, id)}: ${thrown(err).message}`);
-      return false;
-    }
-  });
+  return gone;
 }
 
 /** A finished turn's folder renamed aside, awaiting its delete: not `<minion>-<ms>`, so no sweep takes it for a turn. */

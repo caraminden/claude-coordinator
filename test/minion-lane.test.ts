@@ -385,14 +385,14 @@ test("a dismissal's cleanup waits for the last turn's save, and a turn's end tha
   writeFileSync(go, '');
   r.send(id, 'Cara', 'one');
   await until('the turn to end and start saving', () => save.saves() === 1);
-  const tmp = join(r.tmpRoot(project.id), String(id));
-  assert.ok(existsSync(tmp));
+  let cleaned = false;
+  r.onClose = () => void (cleaned = true);
   const closed = r.close(id, 'Dismissed.');
   await sleep(50);
-  assert.ok(existsSync(tmp), 'the temp folder stays until the save is in');
+  assert.ok(!cleaned, 'nothing is cleaned up until the save is in');
   save.open();
   await closed;
-  assert.ok(!existsSync(tmp));
+  assert.ok(cleaned);
   // Something after the turn's exit fails (a callback, a store write): the next message still runs.
   let thrown = false;
   r.onTurnEnd = () => {

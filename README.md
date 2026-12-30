@@ -30,8 +30,8 @@ This is the proof-of-concept stage: minions, chat, live output and a board.
   alert for every admin (`src/fallbacks.ts`).
 - Each minion and Taskmaster gets its own temp folder, `$DATA_DIR/projects/<scheme id>/tmp/<ticket id>`
   (`TMPDIR`, `TMP`, `TEMP` and `CLAUDE_CODE_TMPDIR`), on disk rather than in the
-  shared `/tmp` tmpfs. Dismissing a minion clears it, and server start sweeps the
-  folders of dismissed or deleted ones (`src/turn-tmp.ts`).
+  shared `/tmp` tmpfs. A dismissed minion's stays a day, so a reopen finds its files; server
+  start and an hourly sweep then clear it (`sweepTmp`, `src/dismissed-cleanup.ts`).
 - People sign in with their own login and password. An admin invites them from
   Settings → People with a one-time link (7 days) that sets their password; the
   same button makes a reset link later. Each person sees only the schemes they own

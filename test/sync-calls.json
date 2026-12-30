@@ -303,8 +303,6 @@
   "feeder": ["boot",6,"wrapper/supervisor child process, not the server"]
  },
  "src/turn-tmp.ts": {
-  "clearTmpDir": ["boot",1,"only via sweepTmpDirs in Runner.recover at boot"],
-  "sweepTmpDirs": ["boot",1,"Runner.recover once at boot"],
   "sweepTurnDirs": ["boot",3,"Runner.recover once at boot"]
  },
  "src/waits.ts": {

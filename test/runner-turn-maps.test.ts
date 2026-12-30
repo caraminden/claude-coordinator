@@ -11,6 +11,7 @@ const src = runnerSource();
 const SAVED: Record<string, string> = {
   turns: 'dir',
   closing: 'closing',
+  byServer: 'closingByServer',
   deployedMidTurn: 'deployed',
   turnFrom: 'from',
   statuses: 'status',

@@ -2,6 +2,7 @@
 // worktrees, and a reopen's restore. The rules are in src/worktree-sweep.ts and src/build-output.ts; this runs them.
 // Moved out of runner.ts (#1840): it takes what it needs from the Runner as `CleanupDeps`.
 import { dropMachineRefs } from './machine-sync.ts';
+import { readdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import type { EventRow, Project, Store, Ticket } from './db.ts';
 import type { Lanes } from './lanes.ts';
@@ -10,6 +11,10 @@ import { thrown } from './thrown.ts';
 import { clearBuildOutput, exists, size, ticketWorktree } from './build-output.ts';
 import { clearTrash, GRACE_MS, GRUNT_AGE_MS, isGrunt, madeAt, ownCheckout, removeWorktree, saveWork, savedRef, worktrees, type Worktree } from './worktree-sweep.ts';
 import { pacificDay } from './pacific.ts';
+import { sweepTmpDirs } from './turn-tmp.ts';
+
+/** A dismissed minion's temp folder stays this long, so a reopen finds its files (#3167). At 170 dismissals a day of 150 MB each it holds about 25 GB. */
+const TMP_KEEP_MS = 24 * 3_600_000;
 
 /** What the cleanup needs from the Runner. */
 export interface CleanupDeps {
@@ -18,6 +23,7 @@ export interface CleanupDeps {
   /** The running turns, by minion. */
   turns: ReadonlyMap<number, { startedAt: number }>;
   lanes: Lanes;
+  tmpRoot: (projectId: number) => string;
   emit: (ticketId: number, kind: string, data: unknown) => EventRow;
 }
 
@@ -69,6 +75,28 @@ export class DismissedCleanup {
     }
     if (freed.worktrees) console.log(`Cleared ${size(freed.bytes)} of build output from ${freed.worktrees} dismissed minion${freed.worktrees === 1 ? "'s worktree" : "s' worktrees"}.`);
     return freed;
+  }
+
+  /**
+   * Clear the temp folders of minions dismissed over TMP_KEEP_MS ago: at boot and hourly (server.ts). Removed only on
+   * proof: that, or its folder sits in another scheme's root. A minion the database doesn't know (a restored backup, say)
+   * keeps its folder (#259). Each goes on its lane, so a reopened minion's next turn starts after a delete under way.
+   */
+  async sweepTmp(): Promise<void> {
+    const { store, turns, lanes } = this.d;
+    let cleared = 0;
+    for (const name of await readdir(join(this.d.dataDir, 'projects')).catch(() => [] as string[])) {
+      if (!/^\d+$/.test(name)) continue;
+      const keep = (id: number) => {
+        const t = store.getTicket(id);
+        return !t || turns.has(id) || (t.project_id === Number(name) && (t.status !== 'closed' || (t.closed_at ?? 0) > Date.now() - TMP_KEEP_MS));
+      };
+      const gone = await sweepTmpDirs(this.d.tmpRoot(Number(name)), keep, async (id, clear) => {
+        if (!lanes.busy(id)) await lanes.run(id, 'temp folder sweep', clear);
+      });
+      cleared += gone.length;
+    }
+    if (cleared) console.log(`Cleared the temp folders of ${cleared} dismissed minion${cleared === 1 ? '' : 's'}.`);
   }
 
   private restoring = new Map<number, Promise<void>>();

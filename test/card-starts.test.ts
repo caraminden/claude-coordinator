@@ -355,10 +355,10 @@ test('leftForPeople keeps an owner open for its state, a turn, a card, a lead, a
     const wt = join(repo, 'wt');
     const base = { id: 1, kind: 'ticket', status: 'idle', state: 'ready', project_id: 1, build: null, branch: 'ticket/1', cwd: wt, created_at: Date.now() - 60_000 } as Ticket;
     let t: Ticket = { ...base };
-    const seen = { running: false, kept: null as string | null, cabal: false, owner: null as number | null };
+    const seen = { running: false, kept: null as string | null, works: null as string | null, cabal: false, owner: null as number | null };
     const app: Parameters<typeof leftForPeople>[0] = {
       store: { getTicket: () => t, getProject: () => ({ repo_dir: repo }) as Project, getCabal: () => (seen.cabal ? ({} as CabalRow) : undefined), getSetting: <T>() => seen.owner as T | null },
-      runner: { busy: () => seen.running, keptOpen: () => seen.kept },
+      runner: { busy: () => seen.running, keptOpen: () => seen.kept, stillWorks: () => seen.works },
     };
     assert.equal(await leftForPeople(app, 1), null, 'ready, idle, no card, a branch with nothing of its own: nothing left');
     for (const state of ['try', 'pending-deploy', 'parked', 'outside']) {
@@ -373,6 +373,9 @@ test('leftForPeople keeps an owner open for its state, a turn, a card, a lead, a
     seen.kept = 'a question card is still waiting on people';
     assert.equal(await leftForPeople(app, 1), seen.kept, 'another card');
     seen.kept = null;
+    seen.works = 'its job is still running (`render`)';
+    assert.equal(await leftForPeople(app, 1), seen.works, 'work the server still does for it (test/working-close.test.ts has each kind)');
+    seen.works = null;
     seen.cabal = true;
     assert.match((await leftForPeople(app, 1)) ?? '', /leads/, 'a cabal lead');
     seen.cabal = false;

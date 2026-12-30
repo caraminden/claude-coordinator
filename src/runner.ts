@@ -28,6 +28,7 @@ import { Fresh, roleWord, type FreshState } from './fresh.ts';
 import { HeldMail } from './held-mail.ts';
 import { KeepaliveRun } from './keepalive-run.ts';
 import { Closing, DeployWaits } from './closing.ts';
+import type { WaitRow } from './waits-readout.ts';
 import { TaskmasterCards } from './taskmaster-cards.ts';
 import { TurnEvents } from './turn-events.ts';
 import { TurnLaunches } from './launch-build.ts';
@@ -50,7 +51,7 @@ import { HANDED_OVER, type StartMark, StartingTurns } from './starting-turns.ts'
 import { type TurnPlace } from './claude-link.ts';
 import { asData } from './quote.ts';
 import { type Chain } from './wake.ts';
-import { dropTurnDir, sweepTmpDirs, sweepTurnDirs } from './turn-tmp.ts';
+import { dropTurnDir, sweepTurnDirs } from './turn-tmp.ts';
 import { endFiles, STEER_PENDING, steerLater, unsentSteers, unsentSteersAtBoot, readExit, type EndFiles, type TurnFiles } from './turn-files.ts';
 import { size } from './build-output.ts';
 import { gradleCacheDir } from './build-cache.ts';
@@ -146,6 +147,8 @@ export interface TurnState {
   pass?: CardPass;
   /** Present (a reason or null) once the thread asked to close after this turn. */
   closing?: string | null;
+  /** That close is the server's own, not its close_self (Closing.keptAtTurnEnd, #3167). */
+  closingByServer?: true;
   /** The turn's folder (see src/turn-wrapper.mjs); absent for turns from before they had one. */
   dir?: string;
   /** Its transient unit, or null when it runs as a child of the server (and dies with it). */
@@ -515,7 +518,7 @@ export class Runner {
   /** What wakes a sealed minion by itself (an unheld start_after, wake_when_live, wake_when_runners_back), or null (set by the server). */
   wakesOn: (ticketId: number) => string | null = () => null;
   /** What the minion waits for, for the list's chip (src/waits-readout.ts, set by the server). */
-  outboxWaits: (ticket: Ticket) => unknown[] = () => [];
+  outboxWaits: (ticket: Ticket) => WaitRow[] = () => [];
   /** Approve / Deny cards waiting on people, for projects with approval rules. */
   approvals: Approvals;
   /** Cards whose minion's process ended while they waited (#1916). */
@@ -914,7 +917,7 @@ export class Runner {
     };
     this.turnsDir = join(dirname(store.path), 'run', 'turns');
     this.dataDir = resolve(dirname(store.path));
-    this.cleanup = new DismissedCleanup({ store, dataDir: this.dataDir, turns: this.turns, lanes: this.lanes, emit: (id, kind, data) => this.emit(id, kind, data) });
+    this.cleanup = new DismissedCleanup({ store, dataDir: this.dataDir, turns: this.turns, lanes: this.lanes, tmpRoot: (id) => this.tmpRoot(id), emit: (id, kind, data) => this.emit(id, kind, data) });
     this.closer = new Closing({
       store,
       queue: this.queue,
@@ -940,7 +943,8 @@ export class Runner {
       leaveMail: (to, author, text) => this.leaveMail(to, author, text),
       dropCard: (id, reason) => this.dropCard(id, reason),
       forgetMaps: (id) => this.forgetMaps(id),
-      tmpRoot: (projectId) => this.tmpRoot(projectId),
+      jobs: () => this.jobs,
+      waits: (t) => this.outboxWaits(t),
       onClose: (id) => this.onClose(id),
       endStartNow: (id) => this.startNow.end(id),
       clearBuild: (t) => this.cleanup.clearBuild(t),
@@ -1398,12 +1402,16 @@ export class Runner {
     return this.closer.keptOpen(ticketId, atCall);
   }
 
+  stillWorks(ticketId: number): string | null {
+    return this.closer.stillWorks(ticketId);
+  }
+
   ciGreen(ticketId: number, text: string) {
     return this.closer.ciGreen(ticketId, text);
   }
 
-  closeAfterTurn(ticketId: number, reason: string | null): boolean {
-    return this.closer.closeAfterTurn(ticketId, reason);
+  closeAfterTurn(ticketId: number, reason: string | null, byServer = false): boolean {
+    return this.closer.closeAfterTurn(ticketId, reason, byServer);
   }
 
   shipHandedOff(ticketId: number) {
@@ -1439,6 +1447,11 @@ export class Runner {
   /** Clear dismissed minions' build output (src/dismissed-cleanup.ts): at boot and daily. */
   sweepBuildOutput() {
     return this.cleanup.sweepBuildOutput();
+  }
+
+  /** Clear the temp folders of minions dismissed over a day ago (src/dismissed-cleanup.ts): at boot and hourly. */
+  sweepTmp() {
+    return this.cleanup.sweepTmp();
   }
 
   private restoreDir(ticket: Ticket, project: Project) {
@@ -1643,23 +1656,7 @@ export class Runner {
     sweepTurnDirs(this.turnsDir, new Set([...this.turns.values()].map((t) => t.dir)));
     // The last server's turns are all found: a computer's that isn't among them is let go there (src/machine-turn.ts).
     machineFollows.dir = (dir) => [...this.turns.values()].some((t) => t.dir === dir);
-    // Temp folders of minions dismissed or deleted while no server watched (or whose clearing failed).
-    try {
-      const gone = readdirSync(join(this.dataDir, 'projects'))
-        .filter((name) => /^\d+$/.test(name))
-        .flatMap((name) => {
-          // Removed only on proof: the minion was dismissed, or its folder sits in another scheme's root. A
-          // minion the database doesn't know (a restored backup, say) keeps its folder (#259).
-          const keep = (id: number) => {
-            const t = this.store.getTicket(id);
-            return !t || this.turns.has(id) || this.lanes.busy(id) || (t.project_id === Number(name) && t.status !== 'closed');
-          };
-          return sweepTmpDirs(this.tmpRoot(Number(name)), keep);
-        });
-      if (gone.length) console.log(`Cleared the temp folders of ${gone.length} dismissed or deleted minion${gone.length === 1 ? '' : 's'}.`);
-    } catch (err) {
-      if (thrown(err).code !== 'ENOENT') console.error(`Could not sweep the temp folders: ${thrown(err).message}`);
-    }
+    this.sweepTmp().catch((err) => console.error(`Could not sweep the temp folders: ${thrown(err).message}`));
   }
 
   /** Follow a turn a previous server started, if it still runs or ended while no server watched it. */
@@ -1682,6 +1679,7 @@ export class Runner {
       return false;
     }
     if ('closing' in turn) this.closing.set(ticketId, turn.closing ?? null);
+    if (turn.closingByServer) this.closer.serverSetClose(ticketId);
     if (turn.deployed) this.deployedMidTurn.add(ticketId);
     // The calls it had open, in what the chat kept of this turn.
     for (const e of this.store.eventsOfKinds(ticketId, ['claude'], this.store.lastTurnEvent(ticketId))) if (e.created_at >= live.startedAt) noteCalls(live.calls, JSON.parse(e.data));
@@ -3291,7 +3289,7 @@ export class Runner {
       ...(fp ? { fp, fpParts: fpParts! } : {}),
       // A deploy or close_self that came while it launched (deployLive, closeAfterTurn) is saved with it, as for a running turn.
       ...(this.deployedMidTurn.has(ticket.id) ? { deployed: true as const } : {}),
-      ...(this.closing.has(ticket.id) ? { closing: this.closing.get(ticket.id) } : {}),
+      ...(this.closing.has(ticket.id) ? { closing: this.closing.get(ticket.id), closingByServer: this.closer.closeIsServers(ticket.id) || undefined } : {}),
       ...(!keepalive && this.turnFrom.has(ticket.id) ? { from: this.turnFrom.get(ticket.id) } : {}),
     };
     const kept = keepalive ? null : this.cardWaits.get(ticket.id);
@@ -3713,11 +3711,11 @@ export class Runner {
     // A notice that needs no action (the PR it just merged, #619) doesn't count as a new message; it stays in the chat, unrun.
     const close = out.followUps.includes('close');
     const asks = this.queue.msgs(ticketId).some((m) => !m.fyi);
-    const keep = close ? (asks ? 'a new message arrived' : this.keptOpen(ticketId)) : null;
+    const keep = close ? (asks ? 'a new message arrived' : this.closer.keptAtTurnEnd(ticketId)) : null;
     if (close && !keep) {
       this.close(ticketId, `Claude dismissed this minion${closeReason ? `: ${closeReason}` : '.'}`);
     } else {
-      if (keep) this.emit(ticketId, 'note', { text: `Claude asked to dismiss this minion, but ${keep}, so it stays open.` });
+      if (keep) this.emit(ticketId, 'note', { text: turn?.closingByServer ? `${closeReason} It stays open: ${keep}.` : `Claude asked to dismiss this minion, but ${keep}, so it stays open.` });
       // The note is for people; the next turn hears it too, so the minion doesn't sit open unaware (#619).
       if (keep) this.store.setSetting(closeCancelledKey(ticketId), keep);
       this.setStatus(ticketId, status);
@@ -3762,7 +3760,7 @@ export class Runner {
    */
   private actOnDeferred(ticketId: number, closing: boolean, closeReason: string | null, deployed: boolean, kept: string | null = null) {
     if (closing) {
-      const keep = kept ?? (this.queue.msgs(ticketId).some((m) => !m.fyi) ? 'a new message arrived' : this.keptOpen(ticketId));
+      const keep = kept ?? (this.queue.msgs(ticketId).some((m) => !m.fyi) ? 'a new message arrived' : this.closer.keptAtTurnEnd(ticketId));
       if (keep) this.emit(ticketId, 'note', { text: `${(closeReason ?? 'It was set to be dismissed.').replace(/,? so it dismissed this fix minion\.?$/, '.')} It stays open: ${keep}.` });
       else void this.close(ticketId, closeReason ?? 'Claude dismissed this minion.');
     }

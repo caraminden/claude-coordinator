@@ -371,3 +371,24 @@ test('a heading keeps a # that ends its last word; a closing run of #s after a s
   assert.equal(text('## Title'), 'Title');
   assert.equal(text('## ##'), '');
 });
+
+test('text that repeats an opening mark renders in linear time, and deep nesting never overflows (#3110)', () => {
+  const n = 100_000;
+  const of = (/** @type {string} */ s) => s.repeat(n / s.length);
+  // Each took over 10 s at this size, or threw "Maximum call stack size exceeded".
+  const cases = { brackets: of('['), images: of('!['), brackets_after_a_link: `https://a.com/${of(')')}`, table_rule: `a|b\n${of(' ')}x|`, heading: `# a${of(' ')}x`, comments: of('<!-- '), lists: of('1. '), quotes: of('> '), rules: `${of('- ')}x` };
+  for (const [name, src] of Object.entries(cases))
+    for (const breaks of [true, false]) {
+      const start = performance.now();
+      renderMarkdown(src, { breaks });
+      const ms = performance.now() - start;
+      assert.ok(ms < 5000, `${name} took ${Math.round(ms)} ms`);
+    }
+});
+
+test('a paragraph too long to format in one go keeps all its words, and the marks inside each part (#3110)', () => {
+  const src = Array.from({ length: 2000 }, (_, i) => `Word ${i} is **bold** here.`).join(' ');
+  const html = renderMarkdown(src);
+  assert.equal(html.replace(/<[^>]*>/g, ''), src.replaceAll('**', ''));
+  assert.ok(html.split('<strong>bold</strong>').length > 1990, 'at most one mark is lost at a cut');
+});

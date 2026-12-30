@@ -890,16 +890,22 @@ export function highlight(el, text) {
   /** @type {Text[]} */
   const nodes = [];
   while (walker.nextNode()) nodes.push(/** @type {Text} */ (walker.currentNode)); // SHOW_TEXT yields only text nodes
-  for (let node of nodes) {
-    let i;
-    while ((i = node.data.toLowerCase().indexOf(needle)) >= 0) {
-      const match = node.splitText(i);
-      node = match.splitText(needle.length);
-      const mark = h('mark', { class: 'find' });
-      match.replaceWith(mark);
-      mark.append(match);
+  for (const node of nodes) {
+    // Built once and put in whole: splitting the node at each match copied the rest of it every time (#3110).
+    const { data } = node;
+    const lower = data.toLowerCase();
+    const parts = document.createDocumentFragment();
+    let at = 0;
+    for (let i = lower.indexOf(needle); i >= 0; i = lower.indexOf(needle, at)) {
+      const mark = h('mark', { class: 'find' }, data.slice(i, i + needle.length));
+      if (i > at) parts.append(data.slice(at, i));
+      parts.append(mark);
       marks.push(mark);
+      at = i + needle.length;
     }
+    if (!at) continue;
+    parts.append(data.slice(at));
+    node.replaceWith(parts);
   }
   return marks;
 }

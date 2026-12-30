@@ -56,7 +56,7 @@ export function turnRequestLine(messages) {
   const notes = messages.length - asks.length - (noted ? 1 : 0);
   const rest = [more && `${more} more message${more === 1 ? '' : 's'}`, notes && `${notes} ${noted ? 'more ' : ''}note${notes === 1 ? '' : 's'}`].filter(Boolean).join(' and ');
   const what = noted ? `a note from ${who}` : isPerson(main) ? `${who}'s request` : `a request from ${who}`;
-  return { lead: what + (rest && `, with ${rest}`), quote: firstSentence(markdownWords(main.text), 160) };
+  return { lead: what + (rest && `, with ${rest}`), quote: firstSentence(markdownWords(main.text.slice(0, 5000)), 160) };
 }
 
 /** "45s", "1m 47s", "12m", "1h 5m". */
@@ -160,7 +160,7 @@ export function sentText(text) {
 export function noteParts(text) {
   const parts = [];
   let at = 0;
-  for (const m of text.matchAll(/\[([^\]\n]+)\]\(([^)\s]+)\)|(?<![\w.:/~=-])\/(?:home|Users|tmp)\/[^\s"'`()<>[\]]*[^\s"'`()<>[\].,:;!?…*]/g)) {
+  for (const m of text.matchAll(/\[([^[\]\n]+)\]\(([^)\s]+)\)|(?<![\w.:/~=-])\/(?:home|Users|tmp)\/[^\s"'`()<>[\]]*[^\s"'`()<>[\].,:;!?…*]/g)) {
     const [all, label, target] = m;
     // Not a line number: the file opens without it.
     const to = target ?? all.replace(/(:\d+)+$/, '');

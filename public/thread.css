@@ -443,7 +443,7 @@ details.turn-end .actions { text-align: left; padding: 0 0 0 0.2rem; font-size: 
 .msg.narration .note-text > :last-child { margin-bottom: 0; }
 /* A long message from the middle of a turn: its first lines, fading out above "Show all" */
 .msg.clamped > .md { max-height: 16em; overflow: hidden; mask-image: linear-gradient(to bottom, #000 65%, transparent); }
-.msg > .show-all { display: block; margin: 0.4rem 0 0.1rem; padding: 0.2rem 0.65rem; font-size: 0.85em; }
+:is(.msg, .md) > .show-all { display: block; margin: 0.4rem 0 0.1rem; padding: 0.2rem 0.65rem; font-size: 0.85em; }
 .state-dots { display: none; font-weight: 700; letter-spacing: 0.1em; }
 .state-dots i { font-style: normal; }
 .state-dots i:nth-child(2) { animation: state-dot2 1.2s steps(1, end) infinite; }

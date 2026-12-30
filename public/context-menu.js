@@ -4,6 +4,7 @@
 // place on a mouse), then that thing's own actions. Every action is one a button already does. Text boxes and
 // Shift+right-click keep the browser's menu. The menu itself is Citadel UI's (ui/menu.js), which apps get too.
 import { dismissedWhen, jumpHref, taskmasterName, threadHref, view } from './base.js';
+import { drawAll } from './bubbles.js';
 import { stopChat } from './core.js';
 import { renderSidebar } from './sidebar.js';
 import { jobOf } from './threadstate.js';
@@ -172,6 +173,7 @@ function minionMenu(row, t) {
  * @returns {MenuSpec}
  */
 function messageMenu(msg, form) {
+  drawAll(msg); // the whole message, not its first part (#3110)
   const text = [...msg.children]
     .filter((c) => !c.classList.contains('who'))
     .map((c) => /** @type {HTMLElement} */ (c).innerText)
@@ -200,6 +202,7 @@ function messageMenu(msg, form) {
  * @returns {MenuSpec}
  */
 function codeMenu(pre, msg, form) {
+  drawAll(msg);
   const code = (pre.querySelector('code') ?? pre).textContent.replace(/\n$/, '');
   const reply = form && selectionActions({ text: `\`\`\`\n${code}\n\`\`\``, first: msg, single: true }, form).find((a) => a.id === 'reply');
   const button = pre.querySelector('.cui-copy');

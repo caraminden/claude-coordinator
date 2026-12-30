@@ -24,11 +24,105 @@ export function unclamp(msg) {
   msg.querySelector(':scope > .show-all')?.remove();
 }
 
-/** A message's rendered text, keeping its source so a strike_text that lands later can redraw it. @param {string} text @param {{ text: string }[] | null | undefined} strikes @param {number | null} ticketId @param {number} eventId */
-export function messageBody(text, strikes, ticketId, eventId) {
+/** A message draws about this many characters at a time, an element counting as ten (#3110). */
+const DRAW_CHARS = 10_000;
+
+/** @typedef {{ parent: Node, piece: DocumentFragment }} Held Nodes of a long message not on the page yet, and where they go back. In a fragment, so a file card found meanwhile can still replace its link (checkFileLinks). */
+/** @typedef {HTMLButtonElement & { held: Held[], drawNext: (needle?: string, chars?: number) => boolean }} MoreButton A long message's "Show more". */
+
+/** Take out of `el` what comes after its first `room` characters, into `held` in reading order. Returns the room left. @param {Node} el @param {number} room @param {Held[]} held */
+function holdBack(el, room, held) {
+  for (let kid = el.firstChild, next; kid; kid = next) {
+    if (room <= 10) {
+      const piece = document.createDocumentFragment();
+      for (; kid; kid = next) {
+        next = kid.nextSibling;
+        piece.append(kid);
+      }
+      held.push({ parent: el, piece });
+      return 0;
+    }
+    if (kid instanceof Text && kid.length > room * 1.25) {
+      kid.splitText(kid.data.lastIndexOf('\n', room) + 1 || kid.data.lastIndexOf(' ', room) + 1 || room);
+      room = 0;
+    } else room = kid instanceof Text ? room - kid.length : holdBack(kid, room - 10, held);
+    next = kid.nextSibling;
+  }
+  return room;
+}
+
+/** Hold back all but the first part of a long message's drawn `body` behind "Show more"; a normal one stays as it is. @param {HTMLElement} body */
+export function drawInParts(body) {
+  if ((body.textContent ?? '').length + 10 * body.querySelectorAll('*').length <= DRAW_CHARS * 1.25) return;
+  /** @type {Held[]} */
+  const held = [];
+  holdBack(body, DRAW_CHARS, held);
+  const button = /** @type {MoreButton} */ (h('button', { type: 'button', class: 'show-all show-rest small secondary', onclick: () => button.drawNext() }));
+  const label = () => (button.textContent = `Show more (${Math.ceil(held.reduce((n, { piece }) => n + (piece.textContent ?? '').length, 0) / 1000).toLocaleString()} KB left)`);
+  button.held = held;
+  // Puts the next part back where it was, so a list, a table or a code block simply goes on. True once it held `needle`.
+  button.drawNext = (needle = '', chars = DRAW_CHARS) => {
+    let found = false;
+    for (let room = chars; room > 10 && held.length; ) {
+      const { parent, piece } = /** @type {Held} */ (held.shift());
+      /** @type {Held[]} */
+      const later = [];
+      room = holdBack(piece, room, later);
+      // What was cut off the piece itself goes on in its own parent.
+      held.unshift(...later.map((l) => (l.parent === piece ? { parent, piece: l.piece } : l)));
+      found ||= !!needle && !!piece.textContent?.toLowerCase().includes(needle);
+      const text = piece.firstChild instanceof Text;
+      if (parent === body) button.before(piece);
+      else parent.appendChild(piece);
+      if (text) parent.normalize(); // a cut text is one again, for Find and for copying
+    }
+    if (held.length) label();
+    else button.remove();
+    return found;
+  };
+  label();
+  body.append(button);
+  // Copy on a code block takes all of it, and a link to a heading may lead past the cut: this runs before their own clicks.
+  body.addEventListener(
+    'click',
+    (e) => {
+      const at = /** @type {Element} */ (e.target);
+      if (at.closest('a.anchor')) button.drawNext('', Infinity);
+      const pre = at.closest('.cui-copy')?.closest('pre');
+      while (pre && held.some(({ parent }) => pre.contains(parent))) button.drawNext();
+    },
+    true,
+  );
+}
+
+/** The "Show more" of a long message in `el` whose undrawn part holds `needle` (lower case), or undefined. @param {Element} el @param {string} needle */
+export function undrawnMatch(el, needle) {
+  return [.../** @type {NodeListOf<MoreButton>} */ (el.querySelectorAll('.show-rest'))].findLast((b) => b.held.some(({ piece }) => piece.textContent?.toLowerCase().includes(needle)));
+}
+
+/** Draw all of the long messages in `el`: for what reads a message's words off the page. @param {Element} el */
+export function drawAll(el) {
+  for (const button of /** @type {NodeListOf<MoreButton>} */ (el.querySelectorAll('.show-rest'))) button.drawNext('', Infinity);
+}
+
+/**
+ * Draw the long message in `el` that holds undrawn `words()` on to the match, until `words` gives ''. In parts so the page
+ * stays live, each twice the last, as every one lays the message out anew.
+ * @param {Element} el @param {() => string} words
+ */
+export async function drawToMatch(el, words) {
+  const needle = words().toLowerCase();
+  const button = undrawnMatch(el, needle);
+  for (let chars = DRAW_CHARS; button?.isConnected && words() && undrawnMatch(el, needle) === button && !button.drawNext(needle, chars); chars *= 2) await new Promise((done) => setTimeout(done));
+}
+
+/** A message's rendered text, keeping its source so a strike_text that lands later can redraw it. @param {string} text @param {{ text: string }[] | null | undefined} strikes @param {number | null} ticketId @param {number} eventId @param {string[]} [mentions] */
+export function messageBody(text, strikes, ticketId, eventId, mentions) {
   const body = markdown(struckSource(text, strikes), ticketId);
   body.dataset.body = String(eventId);
   Object.assign(body, { source: text, ticketId, strikes });
+  if (mentions?.length) chipMentions(body, mentions);
+  drawInParts(body);
   return body;
 }
 
@@ -191,8 +285,7 @@ export function userBubble(author, text, imageSrcs, about = null, event = null, 
   const msg = h('div', { class: github ? 'msg user github' : 'msg user' }, asSpeaker(h('div', { class: 'who' }, author, about ? [' on ', h('a', { class: 'about', href: fileHref(about.ticketId, about.path), title: about.path }, about.name)] : ''), authorKind(author), author));
   // GitHub's messages end lines with bare URLs, which Markdown alone would leave as text.
   if (github && text) text = text.replace(/(^|\s)(https?:\/\/[^\s<>]*[^\s<>.,;:!?'")\]])/g, '$1[$2]($2)');
-  if (text) msg.append(event ? messageBody(text, event.strikes, null, event.id) : markdown(text));
-  if (event?.mentions?.length) chipMentions(msg, event.mentions);
+  if (text) msg.append(event ? messageBody(text, event.strikes, null, event.id, event.mentions) : markdown(text));
   if (imageSrcs.length) {
     msg.append(
       h(

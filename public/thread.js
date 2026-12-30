@@ -31,7 +31,7 @@ import { chatJoin } from './join-check.js';
 import { chatWelcome, refreshWelcome } from './welcome.js';
 import { applyEvent, createProgress, nowDoing, planEstimate, runningFor } from './progress.js';
 import { asSpeaker, authorKind } from './avatars.js';
-import { clamp, markQueued, messageBody, previewNodes, showTakenBack, strikeNote, unclamp, userBubble } from './bubbles.js';
+import { clamp, drawToMatch, markQueued, messageBody, previewNodes, showTakenBack, strikeNote, unclamp, undrawnMatch, userBubble } from './bubbles.js';
 import { initSeen, leftText, narrow, phaseRows, progressUi, queuedCount, queuedTitle, renderProgress, scheduleProgress } from './progress-ui.js';
 import { answerRef, answerSummary, approvalCard, loopCard, messagesBelow, planCard, questionCard, settleSpend, speaker, speakerKind, spendCard } from './cards.js';
 import { stepsSaid } from './steps-card.js';
@@ -462,8 +462,23 @@ function chatFindBox() {
   const unloaded = () => state.hits.filter((id) => !state.dead.has(id) && openView().page && leftOut(openView().page, id));
   // The event a match is in; a collapsed row's own words go by the first line inside it.
   const eidOf = (/** @type {HTMLElement | undefined} */ mark) => Number(/** @type {HTMLElement | null | undefined} */ (mark?.closest('[data-eid]') ?? mark?.closest('#log > *')?.querySelector('[data-eid]'))?.dataset.eid);
+  // Matches in a long message's parts not drawn yet (#3110).
+  const undrawn = () => {
+    const log = document.getElementById('log');
+    const q = input.value.trim().toLowerCase();
+    return log && q.length >= 2 ? undrawnMatch(log, q) : undefined;
+  };
+  let drawing = false; // one at a time: a second would find its match drawn already and go on to the message's end
+  const drawOn = async () => {
+    if (drawing) return;
+    drawing = true;
+    const q = input.value.trim();
+    await drawToMatch(/** @type {HTMLElement} */ (document.getElementById('log')), () => (input.value.trim() === q ? q : ''));
+    drawing = false;
+    if (input.isConnected) run(input.value.trim() === q); // typed on meanwhile: a new search, which this one held up
+  };
   const sayCount = () => {
-    const more = unloaded().length > 0;
+    const more = unloaded().length > 0 || !!undrawn();
     count.textContent = state.marks.length ? `${state.at + 1}/${state.marks.length}${more ? '+' : ''}` : input.value.trim().length < 2 ? '' : more ? '0+' : 'none';
     count.title = more ? 'More matches in messages not loaded yet: ↑ and ↓ load them' : '';
   };
@@ -504,6 +519,7 @@ function chatFindBox() {
       else show(state.marks.length - 1);
     }
     if (!keep) {
+      if (!state.marks.length && undrawn()) drawOn();
       Object.assign(state, { hits: [], dead: new Set() });
       if (q.length >= 2 && (openView().page?.more || openView().page?.gap)) findUnloaded(q);
     }
@@ -517,7 +533,7 @@ function chatFindBox() {
     if (!input.isConnected || input.value.trim() !== q) return;
     state.hits = found[0]?.ids ?? [];
     sayCount();
-    if (!state.marks.length) await loadHit(unloaded()[0]);
+    if (!state.marks.length && !drawing && !undrawn()) await loadHit(unloaded()[0]);
   };
   /** Load the part around hit `id` and go to it; one with nothing to see there is passed over. @param {number | undefined} id @returns {Promise<void>} */
   const loadHit = async (id) => {
@@ -526,6 +542,7 @@ function chatFindBox() {
     state.goal = id;
     count.textContent = '…';
     await showEarlier(null, id);
+    if (input.isConnected && undrawn() && !state.marks.some((m) => eidOf(m) === id)) await drawOn(); // it may be in a long message's undrawn part
     state.goal = null;
     if (!input.isConnected) return;
     if (input.value.trim() !== q) return state.marks.length ? undefined : loadHit(unloaded()[0]); // they typed on meanwhile
@@ -534,11 +551,14 @@ function chatFindBox() {
   };
   /** @param {number} d */
   const go = (d) => {
+    if (drawing) return;
     const { marks, at } = state;
+    if (!marks.length && undrawn()) return drawOn();
     if (!marks.length) return loadHit(d < 0 ? unloaded()[0] : unloaded().at(-1));
     const to = at + d;
     const next = hitOnTheWay(unloaded(), eidOf(marks[at]), eidOf(marks[(to + marks.length) % marks.length]), d, to < 0 || to >= marks.length);
     if (next) loadHit(next);
+    else if ((to < 0 || to >= marks.length) && undrawn()) drawOn().then(() => show(state.at + d));
     else show(to);
   };
   // Highlighting a long chat on every key is wasted work; wait for a pause, and for 2+ characters.

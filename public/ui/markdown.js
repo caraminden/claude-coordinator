@@ -41,13 +41,60 @@ const SHELL_KINDS = {
 const SHELLS = Object.fromEntries(Object.entries(SHELL_KINDS).flatMap(([tone, [label, tags]]) => tags.map((t) => [t, [tone, tone === 'bash' && t !== 'bash' ? t : label]])));
 /** A fence's opening line; a backtick one with a backtick later on its line is inline code, not a fence (CommonMark). */
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})\s*([^`\s]*)/;
-const HEADING = /^(#{1,6})\s+(.*?)(?:\s*(?<=\s)#+)?\s*$/;
+const HEADING = /^(#{1,6})\s+(.*)$/;
+/** A heading's words without its closing #s ("# Title ##"), walked back: a pattern costs the length of a run of spaces squared. @param {string} t */
+const headingText = (t) => {
+  t = t.trimEnd();
+  let end = t.length;
+  while (t[end - 1] === '#') end--;
+  return end < t.length && (!end || /\s/.test(t[end - 1])) ? t.slice(0, end).trimEnd() : t;
+};
 const HR = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^ {0,3}>/;
 const ITEM = /^( *)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*)|$)/;
 /** `[label](target "title")`, on escaped text. */
-const LINK = /\[((?:[^[\]]|\[[^\]]*\])*)\]\(\s*(?:&lt;)?((?:[^\s()]|\([^\s()]*\))*?)(?:&gt;)?(?:\s+&quot;(.*?)&quot;)?\s*\)/g;
-const DELIM = /^\s*\|?(?:\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?\s*$/;
+const LINK = /\[((?:[^[\]]|\[[^[\]]*\])*)\]\(\s*(?:&lt;)?((?:[^\s()]|\([^\s()]*\))*?)(?:&gt;)?(?:\s+&quot;(.*?)&quot;)?\s*\)/g;
+const DELIM = /^\s*(?:\|\s*)?(?::?-+:?\s*\|\s*)*:?-+:?\s*(?:\|\s*)?$/;
+/** How deep lists and quotes nest before the rest shows as plain text: "> > >" a thousand deep overflowed the stack (#3110). */
+const MAX_DEPTH = 40;
+/** One run of text longer than this is formatted in pieces: the inline patterns cost its length squared (#3110). */
+const INLINE_MAX = 4000;
+
+/**
+ * `t` in pieces of at most about INLINE_MAX, cut after a sentence or else a space (never inside a word, so an address stays whole).
+ * shortcut: a link's words, or a mark over 4,000 characters long, that cross a cut show as typed; track them too if someone meets one.
+ * @param {string} t
+ */
+function inlinePieces(t) {
+  /** @type {string[]} */
+  const out = [];
+  let at = 0;
+  while (t.length - at > INLINE_MAX) {
+    // Between code spans and bold where it can: a lone mark would pair with the wrong one in the next piece.
+    let [ticks, stars, sentence, space] = [0, 0, 0, 0];
+    for (let i = 0; i < INLINE_MAX; i++) {
+      const c = t[at + i];
+      if (c === '`') ticks++;
+      else if (c === '*' && t[at + i + 1] === '*') {
+        stars++;
+        i++;
+      } else if ((c === ' ' || c === '\n') && ticks % 2 === 0 && stars % 2 === 0) {
+        space = i + 1;
+        if (c === '\n' || /[.?!]/.test(t[at + i - 1] ?? '')) sentence = space;
+      }
+    }
+    let cut = sentence > INLINE_MAX / 2 ? sentence : space || t.lastIndexOf(' ', at + INLINE_MAX - 1) + 1 - at;
+    if (cut <= 0) {
+      const space = t.indexOf(' ', at + INLINE_MAX);
+      if (space < 0) break;
+      cut = space + 1 - at;
+    }
+    out.push(t.slice(at, at + cut));
+    at += cut;
+  }
+  out.push(t.slice(at));
+  return out;
+}
 
 /** @param {string} l */
 const indentOf = (l) => /** @type {RegExpExecArray} */ (/^ */.exec(l))[0].length;
@@ -91,7 +138,9 @@ function stripComments(src) {
   let close = null;
   let comment = false; // in a comment that opened a line: it runs to its -->, past fences, as an HTML block does
   const flush = () => {
-    if (run.length) out.push(run.join('\n').replace(CODE_OR_COMMENT, (m) => (m.startsWith('<') ? '' : m)));
+    const text = run.join('\n');
+    // With no whole comment there is nothing to drop, and the pattern would read to the end from every opener.
+    if (run.length) out.push(text.includes('<!--') && text.includes('-->') ? text.replace(CODE_OR_COMMENT, (m) => (m.startsWith('<') ? '' : m)) : text);
     run = [];
   };
   const lines = src.split('\n');
@@ -167,13 +216,16 @@ const BARE = new RegExp(`(?<![A-Za-z0-9/])(https?:\\/\\/${URL_TAIL}+)` + `|(?<![
  */
 function trimBare(s, md) {
   let end = s.length;
+  // How many more of each closer than opener are left in s.slice(0, end): counted once, then kept as the end moves.
+  const extra = { ')': s.split(')').length - s.split('(').length, ']': s.split(']').length - s.split('[').length };
   for (;;) {
     const c = s[end - 1];
-    const part = s.slice(0, end);
-    if (part.endsWith('&amp;')) return part;
+    if (s.endsWith('&amp;', end)) return s.slice(0, end);
     if (/[.,:;!?]/.test(c) || (md && /[*_~]/.test(c))) end--;
-    else if ((c === ')' || c === ']') && part.split(c).length > part.split(c === ')' ? '(' : '[').length) end--;
-    else return part;
+    else if ((c === ')' || c === ']') && extra[c] > 0) {
+      extra[c]--;
+      end--;
+    } else return s.slice(0, end);
   }
 }
 
@@ -318,6 +370,8 @@ export function renderMarkdown(src, { link = defaultLink, image, text = /** @typ
   /** @type {Map<string, number>} */
   const slugs = new Map();
 
+  let depth = 0; // of blocks() inside blocks()
+
   /** @param {string} s */
   const emphasis = (s) =>
     s
@@ -329,8 +383,17 @@ export function renderMarkdown(src, { link = defaultLink, image, text = /** @typ
       // Only between spaces or brackets, so snake_case_names and <date>_<branch> stay as they are.
       .replace(/(^|[\s([{]|&quot;|&#39;)_(?=[^_\s])(.+?)(?<=[^_\s])_(?=$|[\s.,;:!?)\]}]|&quot;|&#39;)/g, '$1<em>$2</em>');
 
-  /** @param {string} t */
+  /** @param {string} t @returns {string} */
   const inline = (t) => {
+    if (t.length > INLINE_MAX) {
+      const pieces = inlinePieces(t);
+      if (pieces.length > 1) return pieces.map(inlineRun).join('');
+    }
+    return inlineRun(t);
+  };
+
+  /** @param {string} t */
+  const inlineRun = (t) => {
     // Code, escapes, links and URLs are held out as \0n\0 so emphasis can't reach into them; n is
     // written in private-use digits, not ASCII ones, so a `text` hook that rewrites numbers leaves it be.
     /** @type {string[]} */
@@ -466,6 +529,7 @@ export function renderMarkdown(src, { link = defaultLink, image, text = /** @typ
    * @returns {string}
    */
   const blocks = (lines, tight = false) => {
+    depth++;
     /** @type {string[]} */
     const out = [];
     let i = 0;
@@ -485,7 +549,7 @@ export function renderMarkdown(src, { link = defaultLink, image, text = /** @typ
         const shell = SHELLS[m[2].toLowerCase()];
         out.push(`<pre${shell ? ` class="cui-shell" data-tone="${shell[0]}" data-label="${escapeHtml(shell[1])}"` : ''}><code${m[2] ? ` class="language-${escapeHtml(m[2])}"` : ''}>${escapeHtml(code.join('\n'))}</code></pre>`);
       } else if ((m = HEADING.exec(line))) {
-        const html = inline(m[2]);
+        const html = inline(headingText(m[2]));
         let id = slug(html);
         const n = slugs.get(id) ?? 0;
         slugs.set(id, n + 1);
@@ -500,14 +564,14 @@ export function renderMarkdown(src, { link = defaultLink, image, text = /** @typ
         const rows = [lines[i]];
         for (i++; i < lines.length && lines[i].includes('|') && (/^\s*\|/.test(lines[i]) || rows.length === 1 || !startsBlock(lines, i, breaks)); i++) rows.push(lines[i]);
         out.push(table(rows));
-      } else if (QUOTE.test(line)) {
+      } else if (depth <= MAX_DEPTH && QUOTE.test(line)) {
         /** @type {string[]} */
         const quoted = [];
         for (; i < lines.length && (QUOTE.test(lines[i]) || (lines[i].trim() && quoted.at(-1)?.trim() && !startsBlock(lines, i, breaks))); i++) {
           quoted.push(lines[i].replace(/^ {0,3}> ?/, ''));
         }
         out.push(`<blockquote>${blocks(quoted)}</blockquote>`);
-      } else if (ITEM.test(line)) {
+      } else if (depth <= MAX_DEPTH && ITEM.test(line)) {
         const l = list(lines, i);
         out.push(l.html);
         i = l.next;
@@ -518,6 +582,7 @@ export function renderMarkdown(src, { link = defaultLink, image, text = /** @typ
         out.push(tight ? paragraph(para) : `<p>${paragraph(para)}</p>`);
       }
     }
+    depth--;
     return out.join('');
   };
 
@@ -552,7 +617,10 @@ export function markdownLine(src, { streaming = false } = {}) {
     const item = ITEM.exec(l);
     const bullet = item ? '• ' : '';
     if (item) l = (item[3] ?? '').replace(/^\[[ xX]\]\s+/, '');
-    else l = l.replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '');
+    else {
+      l = l.replace(/^#{1,6}\s+/, '');
+      l = headingText(l) || l;
+    }
     if (/^\|.*\|$/.test(l))
       l = l
         .slice(1, -1)

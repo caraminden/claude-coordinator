@@ -30,7 +30,8 @@ import { changesLine, collapseRuns, planChanges } from './plan-diff.js';
 import { adoptTicket } from './thread-head.js';
 import { answerNow } from './inbox.js';
 import { toneChip } from './look.js';
-import { cardAttachments } from './composer.js';
+import { cardAttachments, loadDraft, saveDraft } from './composer.js';
+import { copyText } from './ui/markdown.js';
 import { pastedFiles } from './paste.js';
 import { refreshViewerBar, setViewerGallery } from './artifacts.js';
 import { appPathLinks } from './threadrefs.js';
@@ -507,13 +508,14 @@ export function planCard(ticketId, card, opts = {}) {
     h('div', { class: 'row' }, status, h('span', { class: 'spacer' }), dismiss, drop, revise, approve, cancel, sendNotes),
   );
   let rank = 0;
-  /** @param {boolean} on */
-  const editing = (on) => {
+  const notesKey = `${DRAFT}${card.id}:notes`;
+  /** @param {boolean} on @param {boolean} [focus] */
+  const editing = (on, focus = true) => {
     notes.hidden = cancel.hidden = sendNotes.hidden = !on;
     notes.toggleAttribute('data-draft', on && !!notes.value.trim()); // holds a reload while it has text
     approve.hidden = revise.hidden = on;
     drop.hidden = !ins || on;
-    if (!on) return;
+    if (!on || !focus) return;
     notes.focus({ preventScroll: true });
     // Centre the box so its buttons clear the sticky message box at the bottom.
     notes.scrollIntoView({ block: 'center' });
@@ -585,6 +587,7 @@ export function planCard(ticketId, card, opts = {}) {
   cancel.addEventListener('click', () => {
     notes.value = '';
     planNotes.delete(card.id);
+    saveDraft(notesKey, null);
     editing(false);
   });
   sendNotes.addEventListener('click', () => decide('revise'));
@@ -593,6 +596,7 @@ export function planCard(ticketId, card, opts = {}) {
     notes.toggleAttribute('data-draft', !!notes.value.trim());
     if (notes.value.trim()) planNotes.set(card.id, notes.value);
     else planNotes.delete(card.id);
+    saveDraft(notesKey, notes.value.trim() ? notes.value : null);
     sendNotes.disabled = !fixed && !ins && !notes.value.trim();
   });
   notes.addEventListener('keydown', (e) => {
@@ -608,9 +612,13 @@ export function planCard(ticketId, card, opts = {}) {
       if (r.setting && r.status === 'pending' && !rank) setting?.renew(r.setting);
       // The stored card already has its latest outcome, so replayed older results are ignored.
       if ((PLAN_RANK[r.status] ?? 0) <= rank) return;
+      // Notes that never went, on a card someone else decided.
+      const lost = !rank && r.by !== me ? (planNotes.get(card.id)?.trim() ?? '') : '';
       rank = PLAN_RANK[r.status];
       handle.status = r.status;
       planNotes.delete(card.id);
+      saveDraft(notesKey, null);
+      keepToCopy(el, card.id, lost ? [lost] : []);
       setting?.end(r);
       editing(false);
       el.classList.add('answered', `p-${r.status}`);
@@ -622,10 +630,14 @@ export function planCard(ticketId, card, opts = {}) {
   };
   mine.handle = handle;
   openView().cards.set(card.id, handle);
+  const drawnBefore = planNotes.has(card.id); // else from before a reload, which mustn't take the focus
+  const saved = planNotes.get(card.id) ?? /** @type {string | null} */ (loadDraft(notesKey));
+  if (saved) planNotes.set(card.id, saved);
+  keepToCopy(el, card.id, []);
   if (card.status !== 'pending') handle.settle(card);
-  else if (planNotes.has(card.id)) {
-    notes.value = /** @type {string} */ (planNotes.get(card.id));
-    editing(true);
+  else if (saved) {
+    notes.value = saved;
+    editing(true, drawnBefore);
   }
   return el;
 }
@@ -777,6 +789,24 @@ const cardPictures = new Map();
 /** @type {Map<string, string>} */
 const planNotes = new Map();
 
+// What you typed or picked and haven't sent is also kept in the browser, so a reload brings it back (#3151). Never a
+// secret card's, and not pictures.
+export const DRAFT = 'cc-card:';
+// Words that never went on a card that has since closed, by card id, for as long as the page lives.
+/** @type {Map<string, string[]>} */
+const leftWords = new Map();
+
+/** Show them on the settled card, to copy. @param {Element} el @param {string} id @param {string[]} words */
+export function keepToCopy(el, id, words) {
+  const kept = [...new Set([...(leftWords.get(id) ?? []), ...words])];
+  if (!kept.length) return;
+  leftWords.set(id, kept);
+  const text = kept.join('\n\n');
+  const copy = h('button', { type: 'button', class: 'small secondary', onclick: () => void copyText(text, copy) }, 'Copy');
+  el.querySelector(':scope > .left-words')?.remove();
+  el.append(h('div', { class: 'left-words' }, h('div', { class: 'muted' }, "You typed this and it wasn't sent"), h('pre', {}, text), copy));
+}
+
 /** Whether a question card still holds picks or pictures nobody has sent: a reload would lose them (#1852). */
 export const unsentCardWork = () => cardPictures.size > 0 || unsentSteps() || [...cardPicks.values()].some((ps) => ps.some((p) => p.selected.size || p.other.trim()));
 
@@ -786,11 +816,14 @@ export function questionCard(ticketId, card, opts = {}) {
   if (card.doc) return docCard(ticketId, card, opts);
   if (card.secret) return secretCard(ticketId, card, opts);
   if (card.steps) return stepsCard(ticketId, card, opts);
-  if (!cardPicks.has(card.id))
+  const picksKey = `${DRAFT}${card.id}`;
+  if (!cardPicks.has(card.id)) {
+    const saved = /** @type {{ selected: string[], other: string }[]} */ (loadDraft(picksKey) ?? []);
     cardPicks.set(
       card.id,
-      card.questions.map(() => ({ selected: new Set(), other: '' })),
+      Array.from({ length: Math.max(card.questions.length, saved.length) }, (_, i) => ({ selected: new Set(saved[i]?.selected), other: saved[i]?.other ?? '' })),
     );
+  }
   const picks = /** @type {Pick[]} */ (cardPicks.get(card.id));
   while (picks.length < card.questions.length) picks.push({ selected: new Set(), other: '' }); // a card that grew since it was last drawn
   const shipName = card.into ? 'Merge' : 'Ship It';
@@ -812,6 +845,8 @@ export function questionCard(ticketId, card, opts = {}) {
     );
   }
   atts.onChange = () => refresh();
+  // Saved on a change only: another tab merely drawing this card mustn't wipe what this one kept.
+  const keep = () => saveDraft(picksKey, picks.some((p) => p.selected.size || p.other) ? picks.map((p) => ({ selected: [...p.selected], other: p.other })) : null);
   const sendBtn = h('button', { type: 'button', class: 'small qsend', disabled: true }, single ? 'Send' : 'Send answers');
   const status = h('span', { class: 'muted' });
   // How far the picks are, on a card with more than one question: Send stays off until every one has an answer, and
@@ -912,6 +947,7 @@ export function questionCard(ticketId, card, opts = {}) {
           unanswer();
           const hold = /** @type {CardHold} */ (holdOf(ticket.refused));
           for (const p of picks) p.selected.clear(); // nothing was answered, so no option may look picked
+          keep();
           refresh();
           if (hold.withdrawn) handle.markSettled(hold);
           else {
@@ -929,6 +965,7 @@ export function questionCard(ticketId, card, opts = {}) {
           p.other = '';
           for (const input of /** @type {NodeListOf<HTMLTextAreaElement>} */ (el.querySelectorAll(`[data-q="${i}"] .other`))) input.value = '';
         }
+        keep();
         atts.remove([...atts.items]);
         status.textContent = '';
         sentNote.hidden = false;
@@ -947,6 +984,7 @@ export function questionCard(ticketId, card, opts = {}) {
     const other = h('textarea', { class: 'other', rows: 1, enterkeyhint: 'send', placeholder: 'Your own answer, or add to a pick', maxlength: 2000 }, picks[i].other);
     other.addEventListener('input', () => {
       picks[i].other = other.value;
+      keep();
       refresh();
     });
     other.addEventListener('keydown', (e) => {
@@ -965,6 +1003,7 @@ export function questionCard(ticketId, card, opts = {}) {
         sel.clear();
         sel.add(o.label);
       }
+      keep();
       refresh();
       revealSend();
     };
@@ -1113,9 +1152,12 @@ export function questionCard(ticketId, card, opts = {}) {
     },
     // `pictures`: the urls of the images the answer carried; this viewer's own strip already shows theirs.
     markAnswered(/** @type {Answer[]} */ answers, /** @type {string} */ author, /** @type {string[]} */ pictureUrls = []) {
+      const lost = confirmed ? [] : picks.map((p) => p.other.trim()).filter((w, i) => w && w !== answers[i]?.other); // typed here, not what was sent
       answered = confirmed = true;
       cardPicks.delete(card.id);
       cardPictures.delete(card.id);
+      saveDraft(picksKey, null);
+      keepToCopy(el, card.id, lost);
       el.classList.add('answered');
       attach.hidden = true;
       if (pictureUrls.length && !atts.items.length) {
@@ -1139,10 +1181,13 @@ export function questionCard(ticketId, card, opts = {}) {
     drawHold,
     // The minion took a typed reply as the answer (settle_question).
     markSettled(/** @type {Settled | null | undefined} */ settled) {
+      const mine = !!settled?.dismissed && settled.by === me; // my own Dismiss throws my words away
+      const lost = confirmed || mine ? [] : picks.map((p) => p.other.trim()).filter(Boolean);
       if (!confirmed) for (const p of picks) p.selected.clear(); // never sent, so not the answer (#3142)
       answered = confirmed = true;
       cardPicks.delete(card.id);
       cardPictures.delete(card.id);
+      saveDraft(picksKey, null);
       el.classList.add('answered');
       for (const input of /** @type {NodeListOf<HTMLButtonElement | HTMLTextAreaElement>} */ (el.querySelectorAll('.opt:not(.pic), .other'))) input.disabled = true;
       for (const other of /** @type {NodeListOf<HTMLTextAreaElement>} */ (el.querySelectorAll('.other'))) other.hidden = true;
@@ -1151,11 +1196,13 @@ export function questionCard(ticketId, card, opts = {}) {
       attach.hidden = true;
       el.classList.remove('held');
       holdEl.replaceWith((holdEl = settled?.withdrawn ? holdNote(ticketId, shipName, { why: settled.why ?? '', href: settled.href, withdrawn: true }, drawHold) : h('div', { hidden: true })));
+      keepToCopy(el, card.id, lost);
       status.replaceChildren(...(settled?.into ? replacedBy(settled.into) : [settled?.withdrawn ? '' : settled?.dismissed ? `Dismissed by ${settled.by}` : 'Answered in the chat']));
       head.done(settled?.into ? `replaced by #${settled.into}` : settled?.withdrawn ? 'withdrawn' : settled?.dismissed ? `dismissed by ${settled.by}` : 'settled in the chat');
       refresh();
     },
   };
+  keepToCopy(el, card.id, []); // a card drawn again still offers them
   openView().cards.set(card.id, handle);
   if (card.settled) handle.markSettled(card.settled);
   return el;

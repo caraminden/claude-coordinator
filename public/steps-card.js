@@ -8,8 +8,8 @@
  * @typedef {{ atts: CardAttachments, note: string, open: boolean }} Draft
  */
 import { api, fileHref, fileKind, fileUrl, h, me, openView } from './base.js';
-import { dismissButton, whoLine } from './cards.js';
-import { cardAttachments } from './composer.js';
+import { DRAFT, dismissButton, keepToCopy, whoLine } from './cards.js';
+import { cardAttachments, loadDraft, saveDraft } from './composer.js';
 import { markdown, threadRefs } from './core.js';
 import { answerNow } from './inbox.js';
 import { pastedFiles } from './paste.js';
@@ -49,7 +49,8 @@ export function stepsCard(ticketId, card, opts) {
     let d = mine.get(i) ?? drafts.get(key(i));
     if (!d) {
       const atts = cardAttachments(ticketId, () => atts.onChange?.());
-      d = { atts, note: '', open: false };
+      const note = /** @type {string} */ (loadDraft(DRAFT + key(i)) ?? ''); // from before a reload
+      d = { atts, note, open: !!note };
     }
     mine.set(i, d);
     return d;
@@ -131,6 +132,7 @@ export function stepsCard(ticketId, card, opts) {
     });
     note.addEventListener('input', () => {
       d.note = note.value;
+      saveDraft(DRAFT + key(i), d.note.trim() ? d.note : null);
       refresh();
     });
     d.atts.onChange();
@@ -234,6 +236,7 @@ export function stepsCard(ticketId, card, opts) {
     }).then(
       (ticket) => {
         drafts.delete(key(i));
+        saveDraft(DRAFT + key(i), null);
         adoptTicket(ticketId, ticket);
       },
       () => {},
@@ -254,9 +257,17 @@ export function stepsCard(ticketId, card, opts) {
       draw();
     },
   );
-  // Words typed on a step someone has marked since, or on a card that closed, have nowhere left to go.
-  const forget = () => list.forEach((_, i) => (shut || confirmed.has(i)) && drafts.delete(key(i)));
-  forget();
+  // Words typed on a step someone has marked since, or on a card that closed, have nowhere left to go: dropped, and
+  // shown to copy unless it was my own doing.
+  /** @param {number} i */
+  const drop = (i) => {
+    const note = String(drafts.get(key(i))?.note ?? loadDraft(DRAFT + key(i)) ?? '').trim();
+    drafts.delete(key(i));
+    saveDraft(DRAFT + key(i), null);
+    const mark = list[i].off ?? list[i].worked;
+    if (note && (mark?.by ?? settled?.by) !== me && note !== list[i].off?.note) keepToCopy(el, card.id, [note]);
+  };
+  const forget = () => list.forEach((_, i) => (shut || confirmed.has(i)) && drop(i));
   const firstOpen = now();
   const el = h(
     'div',
@@ -277,7 +288,7 @@ export function stepsCard(ticketId, card, opts) {
       delete list[i].off;
       delete list[i].worked;
       Object.assign(list[i], mark.off ? { off: mark.off } : { worked: mark.worked });
-      drafts.delete(key(i));
+      drop(i);
       if (known) rows.children[i].replaceWith(row(i));
       else draw(i);
       progress();
@@ -290,6 +301,8 @@ export function stepsCard(ticketId, card, opts) {
     },
   };
   openView().cards.set(card.id, handle);
+  keepToCopy(el, card.id, []);
+  forget();
   draw();
   return el;
 }

@@ -42,6 +42,9 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 /* Question cards: Claude's multiple-choice questions, answered with a click */
 .qcard { border: 1px solid color-mix(in srgb, var(--running) 45%, var(--line)); border-radius: 10px; background: var(--panel); padding: 0.6rem 0.85rem; display: flex; flex-direction: column; gap: 0.75rem; }
 .qcard > .who { font-size: 0.8em; color: var(--running); font-weight: 600; margin-bottom: -0.35rem; }
+/* Words you typed that never went, on a card that has since closed (#3151). */
+.left-words { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.left-words pre { align-self: stretch; margin: 0; padding: 0.45rem 0.7rem; border-radius: 8px; background: var(--code-bg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A card addressed to one person (#687): whom it waits on, then how it ended. */
 .qcard > .who .to-wait { color: var(--waiting); font-weight: 500; }
 .qcard > .who .to-wait.done { color: var(--done); }

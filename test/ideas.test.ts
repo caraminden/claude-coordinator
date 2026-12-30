@@ -246,16 +246,32 @@ test("the ledger's rows and their links are built off the server's thread, with 
   await ideasView(app, p, null, '');
   const linked = store.ideas.byHandoff(p.id, 'handoffs/one.md')!;
   await store.ideas.edit(linked.id, 'Josh', { ticket: { id: t.id, number: t.number } });
-  // On this thread, neither the whole list nor a row's links are read.
-  const never = () => assert.fail("read on the server's thread");
-  Object.assign(store.ideas, { list: never });
-  Object.assign(store, { latestArtifact: never, getTicket: never });
+  const seen = counting(store); // this thread's own connection: the worker opens another
   const { ideas, counts, waiting } = JSON.parse(await ideasView(app, p, null, ''));
   const by = Object.fromEntries(ideas.map((r: { title: string }) => [r.title, r]));
   assert.deepEqual(by[linked.title].minion, { number: t.number, title: 'Builds it', status: t.status });
   assert.equal(by[linked.title].handoff_href, `#/s/${p.id}/handoffs%2Fone.md`);
   assert.match(by.Outside.page_href, /^#\/a\/\d+$/);
   assert.deepEqual([counts.later, waiting], [1, [by.Outside.id]]);
+  assert.deepEqual(
+    seen.filter((q) => /SELECT \* FROM ideas|FROM artifacts|title, status FROM tickets/.test(q)),
+    [],
+    "read on the server's thread",
+  );
+});
+
+test('reads of the ledger that arrive together share one status refresh (#3081)', async () => {
+  const store = newStore();
+  const p = store.createProject('Burst', null);
+  await store.ideas.now(p.id, projectSharedDir(root, p.id)); // warm: restatus scans on the spot after it
+  const seen = counting(store);
+  const runs: Promise<void>[] = [];
+  for (let i = 0; i < 10; i++) {
+    runs.push(store.ideas.restatus(p.id));
+    for (let j = 0; j < 5; j++) await null; // each request's own steps, before the next one's
+  }
+  await Promise.all(runs);
+  assert.equal(seen.filter((q) => q.startsWith('SELECT id, status, status_manual')).length, 1);
 });
 
 test("a handoff naming its card and source minion, but not the page's path, joins that page's card; one climbing out is refused", async () => {

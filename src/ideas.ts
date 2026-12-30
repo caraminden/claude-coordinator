@@ -436,6 +436,7 @@ export class Ideas {
     const waiting = this.waiting.get(projectId);
     if (waiting) return waiting;
     const run = (this.restating.get(projectId) ?? Promise.resolve()).then(async () => {
+      await new Promise((done) => setImmediate(done)); // requests that arrived together share this one: 30 at once held the server 1 s (#3081)
       this.waiting.delete(projectId);
       this.restatusWith(projectId, await pace(this.shipSteps(projectId)));
     });

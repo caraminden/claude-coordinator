@@ -1,4 +1,4 @@
-# 0076: One card of what went live, each person's own, until they press Got it
+# 0077: One card of what went live, each person's own, until they press Got it
 
 Status: accepted, 2026-12-29. Minion #3104, after #3103. Builds on 0074 (the words come from there).
 

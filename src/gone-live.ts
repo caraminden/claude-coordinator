@@ -1,4 +1,4 @@
-// What went live from the minions a person owns (#3104, ADR 0076): the card over their Taskmaster's message box, its Got it,
+// What went live from the minions a person owns (#3104, ADR 0077): the card over their Taskmaster's message box, its Got it,
 // and the Taskmaster's own line at its next turn. One saved row per deployment, taken from what the Releases page reads, so
 // every kind of target in every scheme counts the same way (src/gone-live-watch.ts); the words come from src/ship-words.ts when the card is read.
 import type { DatabaseSync } from 'node:sqlite';

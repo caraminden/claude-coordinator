@@ -1,4 +1,4 @@
-// The deployments of every scheme, saved as the Releases page reads them (#3104, ADR 0076), for the card src/gone-live.ts
+// The deployments of every scheme, saved as the Releases page reads them (#3104, ADR 0077), for the card src/gone-live.ts
 // makes of them. It starts nothing and tells nobody but the open pages.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Store } from './db.ts';

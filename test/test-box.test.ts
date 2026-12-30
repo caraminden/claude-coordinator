@@ -1,6 +1,6 @@
 // The Windows test box Citadel makes on a lent PC (friends' PCs F10, #2423): its owner ticks it (refused on Home or a VM),
 // Citadel makes the box's row as the PC's VM, the PC's agent asks each minute what the box should be (run, save while its
-// owner is busy or paused, off once unticked) and gets a join code while the box joins; once the PC says it's gone, its row
+// PC is short on memory or paused, off once unticked) and gets a join code while the box joins; once the PC says it's gone, its row
 // goes too. The agent's side writes what Citadel wants and starts the PC's SYSTEM task only when there is something to do.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -102,14 +102,14 @@ test('Home, a VM, a Mac and a PC whose agent can’t yet tell its edition are re
   for (const ok of ['Windows 11 Pro', 'Windows 11 Enterprise', 'Windows 10 Education']) assert.equal(boxCannot({ vm_of: null, report: report(ok) }, null), null, ok);
 });
 
-test('the PC’s agent is told run, then save while its owner is busy, paused or outside its hours, and run again after', async () => {
+test('the PC’s agent is told run, then save while its PC is short on memory, paused or outside its hours, and run again after', async () => {
   const { app, ask, host, status, hold } = setup();
   assert.equal((await ask(status('none'))).want, 'off', 'nothing until ticked');
   boxTick(app, host(), true, 'Sam');
   assert.deepEqual(await ask(status('none')), { want: 'run', name: 'sams-pc-box', code: null });
-  hold({ pause: null, busy: { why: 'Sam is in a game', since: 0, anyway: false } as OwnerUse['busy'], held: null });
+  hold({ pause: null, busy: { why: 'only 2 GB free', since: 0, anyway: false, memory: true }, held: null });
   assert.equal((await ask(status('running'))).want, 'save');
-  hold({ pause: null, busy: { why: 'Sam is in a game', since: 0, anyway: true } as OwnerUse['busy'], held: null });
+  hold({ pause: null, busy: { why: 'only 2 GB free', since: 0, anyway: true, memory: true }, held: null });
   assert.equal((await ask(status('saved'))).want, 'run', '"Run CI anyway" runs the box too');
   hold({ pause: null, busy: null, held: 'on battery' });
   assert.equal((await ask(status('running'))).want, 'save');
@@ -561,7 +561,8 @@ test('Windows never starts the box at boot, whichever run finds it', { skip: noP
   assert.deepEqual(runBox({ box: { name: 'box', setup: false }, fn: 'Invoke-Save' }).calls, ['at boot Nothing', 'save']);
 });
 
-const GAME = { pause: null, busy: { why: 'Sam is in a game', since: 0, anyway: false, memory: false }, held: null } satisfies OwnerUse;
+const LOW = 'only 2.1 GB of memory free, and the next job needs 4 GB';
+const SHORT = { pause: null, busy: { why: LOW, since: 0, anyway: false, memory: true }, held: null } satisfies OwnerUse;
 
 test('a busy spell never takes the box down while something runs in it, and nothing new starts there meanwhile', async () => {
   const { store, app, ask, host, status, hold, clock, logs } = setup();
@@ -570,10 +571,10 @@ test('a busy spell never takes the box down while something runs in it, and noth
   assert.equal((await ask(status('running'))).want, 'run');
   assert.equal(app.testBoxes!.boxHold(box), null);
   clock.inUse = true;
-  hold(GAME);
-  assert.equal(app.testBoxes!.boxHold(box), 'paused: Sam is in a game', 'closed to new work before anything asks for the shutdown');
+  hold(SHORT);
+  assert.equal(app.testBoxes!.boxHold(box), `paused: ${LOW}`, 'closed to new work before anything asks for the shutdown');
   assert.equal((await ask(status('running'))).want, 'run', 'its job goes on');
-  assert.equal(boxView(store, host())?.hold, 'Sam is in a game', 'and its card says so');
+  assert.equal(boxView(store, host())?.hold, LOW, 'and its card says so');
   clock.inUse = false;
   assert.equal((await ask(status('running'))).want, 'save', 'idle: now it goes');
   // Work the books still show from before it went down doesn't start it again.
@@ -584,7 +585,7 @@ test('a busy spell never takes the box down while something runs in it, and noth
   assert.equal(boxView(store, host())?.hold, null);
   assert.deepEqual(
     logs.map((l) => l.replace(/^Test box sams-pc-box: /, '')),
-    ['run', 'stays up until what runs in it ends, then shuts down (Sam is in a game)', 'shut down (Sam is in a game)', 'run (let go: Sam is in a game)'],
+    ['run', `stays up until what runs in it ends, then shuts down (${LOW})`, `shut down (${LOW})`, `run (let go: ${LOW})`],
   );
 });
 
@@ -592,21 +593,21 @@ test('a restart of Citadel neither starts a held box again nor takes one down be
   const { store, app, ask, host, status, hold, clock } = setup();
   boxTick(app, host(), true, 'Sam');
   const box = store.getSetting<BoxSetting>(boxKey(host().id))!.box!;
-  hold(GAME);
+  hold(SHORT);
   assert.equal((await ask(status('running'))).want, 'save');
   // The busy spell lives in memory: right after a restart nothing says the PC is held.
   clock.startedAt = clock.now;
   hold(null);
   assert.equal((await ask(status('saved'))).want, 'save');
-  assert.equal(app.testBoxes!.boxHold(box), 'paused: Sam is in a game');
-  hold({ ...GAME, busy: { ...GAME.busy, anyway: true } });
+  assert.equal(app.testBoxes!.boxHold(box), `paused: ${LOW}`);
+  hold({ ...SHORT, busy: { ...SHORT.busy, anyway: true } });
   assert.equal(app.testBoxes!.boxHold(box), null, '"Run CI anyway" is heard at once');
   hold(null);
   clock.now += 5 * 60_000;
   assert.equal((await ask(status('saved'))).want, 'run', 'the spell had time to show again and did not');
   // Held as Citadel restarts, with a job in the box it hasn't read yet.
   clock.startedAt = clock.now;
-  hold(GAME);
+  hold(SHORT);
   assert.equal((await ask(status('running'))).want, 'run');
   assert.equal((await ask(status('none'))).want, 'save', 'a box not made yet is not started for it');
   clock.now += 5 * 60_000;
@@ -637,7 +638,27 @@ test("a Pause made longer is what the box's card shows, while a busy figure that
   const first = await shown(pause('until 3:12 PM PST'));
   assert.match(first ?? '', /3:12/);
   assert.match((await shown(pause('until 5:00 PM PST'))) ?? '', /5:00/);
-  const busy = (n: number) => ({ ...GAME, busy: { ...GAME.busy, why: `its programs use ${n}% of the CPU` } });
+  const busy = (n: number) => ({ ...SHORT, busy: { ...SHORT.busy, why: `only ${n} GB of memory free` } });
   await shown(busy(51));
-  assert.match((await shown(busy(64))) ?? '', /51%/);
+  assert.match((await shown(busy(64))) ?? '', /51 GB/);
+});
+
+test('a game or heavy CPU use leaves the box on; one short on memory keeps it down until the whole spell ends', async () => {
+  const { app, ask, host, status, hold, store } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const box = store.getSetting<BoxSetting>(boxKey(host().id))!.box!;
+  const game = { pause: null, busy: { why: 'Sam is in a game', since: 0, anyway: false, memory: false }, held: null } satisfies OwnerUse;
+  hold(game);
+  assert.equal((await ask(status('running'))).want, 'run');
+  assert.equal(app.testBoxes!.boxHold(box), null, 'and it takes work');
+  hold(SHORT);
+  assert.equal((await ask(status('running'))).want, 'save');
+  // Its memory is free again only because the box went: starting it now would take it back, over and over.
+  hold(game);
+  assert.equal((await ask(status('saved'))).want, 'save');
+  assert.equal(app.testBoxes!.boxHold(box), `paused: ${LOW}`);
+  hold(null);
+  assert.equal((await ask(status('saved'))).want, 'run');
+  hold(game);
+  assert.equal((await ask(status('running'))).want, 'run', 'the next game is a new spell');
 });

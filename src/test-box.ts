@@ -2,7 +2,7 @@
 // the VM", "Make it opt in, but yeah we should allow them to do this easily if they want to add that kind of job to the
 // network"). Its owner ticks it on the PC's card or at the end of the Connect wizard; Citadel makes the box's machine row
 // (a VM of the PC, lending the Windows screen and CI), and the PC's agent (public/machine-testbox-agent.mjs) asks here
-// each minute what the box should be: run, save (while its owner's use, manners or Pause hold the PC, once nothing runs in
+// each minute what the box should be: run, save (while short memory, its owner's manners or Pause hold the PC, once nothing runs in
 // the box: TestBoxes) or off (taken away). A
 // SYSTEM task the lend paste's admin step installed (tools/win-test-box/box-host.ps1) makes that so on the PC.
 import type { Machine, Store } from './db.ts';
@@ -85,12 +85,15 @@ export function boxCannot(m: Pick<Machine, 'vm_of' | 'report'>, status: BoxStatu
   return null;
 }
 
-/** Whether its owner's manners, Pause or own use hold the PC now (owner-busy.ts): then the box is saved, freeing its memory. */
+/**
+ * Whether its owner's manners, Pause or short memory hold the PC now (owner-busy.ts): then the box is saved, freeing its
+ * memory. A game, a full-screen app or their own CPU use doesn't (Cara, 2026-12-30, #3162's card: "Leave it on").
+ */
 export function holds(use: OwnerUse | null): string | null {
   if (!use) return null;
   if (use.pause) return `paused ${use.pause.words}`;
   if (use.held) return use.held;
-  if (use.busy && !use.busy.anyway) return use.busy.why;
+  if (use.busy?.memory && !use.busy.anyway) return use.busy.why;
   return null;
 }
 
@@ -105,6 +108,8 @@ export type BoxHold = {
   why: string;
   /** Its owner's Pause, which is kept itself: gone means resumed. */
   pause: boolean;
+  /** Short memory began it: it lasts the whole busy spell, as the box going is what freed the memory. */
+  memory?: boolean;
   /** When the box was let go; null while it is held. */
   until: number | null;
 };
@@ -144,7 +149,7 @@ export class TestBoxes {
     const live = holds(use);
     if (live || use?.busy?.anyway) return live;
     const kept = this.d.store.getSetting<BoxHold>(holdKey(host));
-    return kept && kept.until === null && !kept.pause && this.settling() ? kept.why : null;
+    return kept && kept.until === null && !kept.pause && (this.settling() || (kept.memory && use?.busy)) ? kept.why : null;
   }
 
   /** Why Citadel holds this machine, after "is ": "paused: Cara is in a game"; null for one that is no box of Citadel's. */
@@ -164,12 +169,13 @@ export class TestBoxes {
   /** What the box should be, for its agent's ask; keeps the hold and logs each change with its reason. */
   want(host: number, s: BoxSetting | null, state: BoxState): BoxWant {
     const why = this.hold(host);
+    const use = this.d.use(host);
     const want = wantOf(s, why);
     if (want === 'off') return (this.tell(host, s, 'off', 'off'), want);
     const was = this.d.store.getSetting<BoxHold>(holdKey(host));
-    // A figure in it moves every minute ("51% of the CPU"): only other words are news.
+    // A figure in it moves every minute ("2.1 GB of memory free"): only other words are news.
     const words = (w: string) => w.replace(/[\d.]+(?=%| ?GB)/g, '#');
-    if (why && (was?.until !== null || words(was.why) !== words(why))) this.d.store.setSetting(holdKey(host), { why, pause: !!this.d.use(host)?.pause, until: null } satisfies BoxHold);
+    if (why && (was?.until !== null || words(was.why) !== words(why))) this.d.store.setSetting(holdKey(host), { why, pause: !!use?.pause, memory: !!use?.busy?.memory && why === use.busy.why, until: null } satisfies BoxHold);
     if (!why && was?.until === null) this.d.store.setSetting(holdKey(host), { ...was, until: this.d.now() } satisfies BoxHold);
     if (!why) return (this.tell(host, s, 'run', was?.until === null ? `run (let go: ${was.why})` : 'run'), want);
     // Only a box that is up has anything to finish: work the books still show in a box already down doesn't start it.

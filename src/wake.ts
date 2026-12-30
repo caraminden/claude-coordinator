@@ -1184,14 +1184,15 @@ export class LiveWaiters {
 
   /**
    * The commits on main a leader's work is live by: its own branch's, which can be an older piece, and a second piece's (#3113).
-   * The own one is its last own commit where this server runs the code: the tip (`landed`) of a branch caught up to a newer main
-   * is someone else's (#3114). With none of its own on main, that tip is asked about, or with `made` nothing is.
+   * With `made` (is there work of its own to wait for?), the own one is its last own commit where this server runs the code, if any:
+   * the tip (`landed`) of a branch caught up to a newer main is someone else's (#3114). Else it is that tip, at worst a deploy
+   * late: newer work taken in from a helper's branch by a fast-forward isn't in the branch's own commits.
    */
   private async pieces(leader: Pick<Ticket, 'id' | 'branch'>, b: { repo: string; branch: string; tip: string }, landed: string, made = false): Promise<string[]> {
     let own: string | null = landed;
-    if (landed === b.tip && (await runsRepoLater(b.repo, this.head))) {
+    if (made && landed === b.tip && (await runsRepoLater(b.repo, this.head))) {
       const last = await lastMade(b.repo, b.branch, 0);
-      own = (last && (await this.merged(b.repo, last))) || (made ? null : landed);
+      own = last ? await this.merged(b.repo, last) : null;
     }
     return [own, (await this.secondPiece(leader, b.repo))?.commit].filter((c) => c != null);
   }

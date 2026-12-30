@@ -619,19 +619,22 @@ test("a follower set while its leader's second piece waits for the restart start
   assert.equal(await s.waiters.check(git('rev-parse', 'main')), 1);
 });
 
-test("a leader's branch caught up to a newer main after the follower was set doesn't hold it for that main's restart (#3114)", async () => {
+test("work a leader took in from a helper's branch by a fast-forward is waited for, its own last commit live or not (#3114)", async () => {
   const s = server();
   await s.outbox.boot();
-  runs(s.waiters, git('rev-parse', 'main'));
   const leader = minion();
-  earlier(() => work(leader.branch));
+  work(leader.branch);
   merge(leader.branch);
-  const shipped = git('rev-parse', 'main');
+  runs(s.waiters, git('rev-parse', 'main'));
+  const helper = `${leader.branch}-helper`;
+  git('branch', '-q', helper, 'main');
+  const taken = work(helper);
+  git('update-ref', '-m', `merge ${helper}: Fast-forward`, `refs/heads/${leader.branch}`, taken);
+  merge(leader.branch);
+  store.updateTicket(leader.id, { status: 'closed' });
   await chain(s.waiters, leader.id, 'live');
-  git('commit', '-q', '--allow-empty', '-m', 'someone else, not live');
-  git('update-ref', '-m', 'merge main: Fast-forward', `refs/heads/${leader.branch}`, 'main');
-  assert.equal(await s.waiters.check(), 0);
-  assert.equal(await s.waiters.check(shipped), 1);
+  assert.equal(await s.waiters.check(), 0, 'its newest work is on main, not live');
+  assert.equal(await s.waiters.check(git('rev-parse', 'main')), 1);
 });
 
 for (const [set, first] of [

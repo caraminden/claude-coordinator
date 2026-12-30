@@ -343,11 +343,13 @@ export const reviewRoutes: Route[] = [
       const { round, verdict } = (await readJson(req)) ?? {};
       await ensure(app, project);
       const slug = decodeURIComponent(params.slug);
+      // Read before the write: a rename while it waits on the write worker would miss the old slug.
+      const kind = app.store.reviews.get(project.id, slug)?.kind;
       const r = await app.store.reviews.recordRun(project.id, slug, { ticketId: caller!.kind === 'coordinator' ? null : caller!.id, minion: minionName(caller!), round, verdict }).catch((err) => {
         throw refused(err);
       });
       broadcast(app, project);
-      return json(res, 201, { ...r, kind: app.store.reviews.get(project.id, slug)!.kind });
+      return json(res, 201, { ...r, kind });
     },
   },
   {

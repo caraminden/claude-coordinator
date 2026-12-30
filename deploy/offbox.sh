@@ -99,13 +99,14 @@ done
 # a nightly backup job writes finished copies into backups/<YYYY-MM-DD>/ there (Mandate's does, at 03:30).
 # The newest $APP_DAYS of those folders come here as hard links, as apps/<name>/<day>/<file>: no extra
 # disk on perigee. Only plain files with plain names: never a SQLite -wal, -shm or -journal, a dotfile or a
-# half-written .tmp or .part. An app with no dated folders is skipped and named in the run's output.
+# half-written .tmp or .part (src/backup-freshness.ts keeps the same rule). An app with no dated folders is
+# skipped and named in the run's output; one whose folders give nothing to copy is named apart (#3119).
 APPS_DATA=${APPS_DATA:-$HOME/.local/share}
 APP_DAYS=${APP_DAYS:-7}
 app_name='^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$' # CONTRAPTION_NAME in src/contraptions.ts
 file_name='^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$'  # what offbox-serve.sh and citadel-pull.ps1 accept
 declare -A app_want=()
-apps_with=() apps_without=() apps_stale=()
+apps_with=() apps_without=() apps_stale=() apps_empty=() apps_newest_empty=()
 today=$(date +%F)
 apps=$(sqlite3 -readonly "$DATA_DIR/coordinator.db" ".timeout 30000" "SELECT name FROM contraptions ORDER BY name" 2>/dev/null) ||
   { echo "Off-box set: couldn't read the contraptions registry, so no app backups this run" >&2; apps=""; }
@@ -118,7 +119,7 @@ for app in $apps; do
   if ((${#days[@]} == 0)); then apps_without+=("$app"); continue; fi
   mapfile -t days < <(printf '%s\n' "${days[@]}" | sort -r | head -n "$APP_DAYS")
   [[ ${days[0]} == "$today" ]] || apps_stale+=("$app (newest ${days[0]})")
-  files=0
+  files=0 newest_files=0
   for day_ in "${days[@]}"; do
     for f in "$APPS_DATA/$app/backups/$day_"/*; do
       name=$(basename "$f")
@@ -140,9 +141,12 @@ for app in $apps; do
       fi
       app_want[$rel]=1
       files=$((files + 1))
+      [[ $day_ != "${days[0]}" ]] || newest_files=$((newest_files + 1))
     done
   done
+  if ((files == 0)); then apps_empty+=("$app (${#days[@]} days)"); continue; fi
   apps_with+=("$app ($files files, ${#days[@]} days)")
+  ((newest_files)) || apps_newest_empty+=("$app (${days[0]})")
 done
 if [[ -d $OUT/apps ]]; then
   while IFS= read -r -d '' f; do
@@ -189,6 +193,8 @@ mv -f "$sums" "$OUT/SHA256SUMS"
 echo "Off-box set: ${#want[@]} files, $(du -shL "$OUT" | cut -f1)"
 list() { local s; s=$(printf '%s, ' "$@"); echo "${s%, }"; }
 ((${#apps_with[@]})) && echo "App backups: $(list "${apps_with[@]}")"
+((${#apps_empty[@]})) && echo "App backups with nothing copied (files must sit directly in backups/<day>/, with plain names): $(list "${apps_empty[@]}")"
+((${#apps_newest_empty[@]})) && echo "App backups with nothing copied from the newest day: $(list "${apps_newest_empty[@]}")"
 ((${#apps_stale[@]})) && echo "App backups not from today (a job that runs after this one, or one that stopped): $(list "${apps_stale[@]}")"
 ((${#apps_without[@]})) && echo "Apps with no nightly backups, skipped: $(list "${apps_without[@]}")"
 ((${#keys[@]})) && echo "Release keys: $((${#keys[@]})) files"

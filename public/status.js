@@ -798,12 +798,14 @@ function easeTile(e, days, now) {
 /** @param {StatusCitadel['backup']} b @param {number} now */
 function backupTile(b, now) {
   const bad = b.problems.length > 0;
+  /** @param {StatusCitadel['backup']['apps'][number]} a */
+  const said = (a) => (a.ok ? `yes, ${a.day}` : a.day ? `no, last ${a.day}` : a.empty ? 'no, nothing to copy' : 'no');
   return tile(
     'Backups',
     !b.db ? 'No database backup' : `Database ${ago(b.db.at)}`,
     `${b.db ? `${bytes(b.db.size)} · ` : ''}off-box copy ${b.pulledAt === null ? 'not pulled yet' : `pulled ${ago(b.pulledAt)}`}${bad ? ` · ${b.problems.join('; ')}` : ''}`,
-    h('ul', { class: 'st-list' }, ...b.apps.map((a) => h('li', {}, a.title, toneChip(a.ok ? 'ok' : a.day ? 'danger' : 'neutral', a.ok ? `yes, ${a.day}` : a.day ? `no, last ${a.day}` : 'no')))),
-    { tone: bad ? 'bad' : null, wide: true, key: 'backups', chart: b.apps.map((a) => `${a.title} ${a.ok ? `yes, ${a.day}` : a.day ? `no, last ${a.day}` : 'no'}`).join(', ') },
+    h('ul', { class: 'st-list' }, ...b.apps.map((a) => h('li', {}, a.title, toneChip(a.ok ? 'ok' : a.day || a.empty ? 'danger' : 'neutral', said(a))))),
+    { tone: bad ? 'bad' : null, wide: true, key: 'backups', chart: b.apps.map((a) => `${a.title} ${said(a)}`).join(', ') },
   );
 }
 

@@ -193,7 +193,7 @@ export interface StatusCitadel {
   units: { unit: string; load: string; active: string; sub: string }[];
   /** src/ci-load.ts PcView, the fields pcWord (ci-desktop.js) and this page read. */
   desktops: { host: string; verdict: { kind: string }; now: { cpu: number; mem_total: number; mem_free: number } | null }[];
-  backup: { db: { at: number; size: number } | null; pulledAt: number | null; apps: { title: string; day: string | null; ok: boolean }[]; problems: string[] };
+  backup: { db: { at: number; size: number } | null; pulledAt: number | null; apps: { title: string; day: string | null; ok: boolean; empty?: boolean }[]; problems: string[] };
   slots: { key: string; title: string; note: string }[];
   slow: { count: number; longest: number; rows: StatusSlowMoment[] };
 }

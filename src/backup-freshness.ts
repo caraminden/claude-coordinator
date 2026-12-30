@@ -3,6 +3,7 @@
 // last pulled the off-box copy (deploy/offbox-serve.sh touches offbox/.pulled), when that set was last made (offbox.sh
 // renames SHA256SUMS into place only once every step before it passed), and which apps wrote a dated folder
 // under their own DATA_DIR/backups/<day>/ (the #828 convention, before 04:00 PST).
+import type { Dirent } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pacificDay } from './pacific.ts';
@@ -18,6 +19,8 @@ export interface AppBackup {
   title: string;
   day: string | null;
   ok: boolean;
+  /** It has dated folders, and none holds a file the off-box copy takes. */
+  empty?: boolean;
 }
 export interface BackupInfo {
   db: { at: number; size: number } | null;
@@ -41,8 +44,11 @@ const newest = async (dir: string, pattern: RegExp): Promise<string | null> => {
   }
 };
 
-/** An app's newest dated backup folder with something in it, and whether that is recent enough: today's or yesterday's Pacific day, with slack. Async: the server's thread never waits on the disk for it (#1878). */
-export async function appBackup(appData: string, now: number): Promise<{ day: string | null; ok: boolean }> {
+/** What deploy/offbox.sh copies from a day folder: a plain file with a plain name, never a live or half-written one. */
+const copied = (f: Dirent): boolean => f.isFile() && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(f.name) && !f.name.includes('..') && !/(-wal|-shm|-journal|\.tmp|\.part)$/.test(f.name);
+
+/** An app's newest dated backup folder with something the off-box copy takes, and whether that is recent enough: today's or yesterday's Pacific day, with slack. Async: the server's thread never waits on the disk for it (#1878). */
+export async function appBackup(appData: string, now: number): Promise<{ day: string | null; ok: boolean; empty?: boolean }> {
   const backups = join(appData, 'backups');
   const days = await readdir(backups).then(
     (fs) =>
@@ -54,8 +60,8 @@ export async function appBackup(appData: string, now: number): Promise<{ day: st
   );
   let day: string | null = null;
   for (const d of days) {
-    const has = await readdir(join(backups, d)).then(
-      (fs) => fs.some((f) => !f.startsWith('.')),
+    const has = await readdir(join(backups, d), { withFileTypes: true }).then(
+      (fs) => fs.some(copied),
       () => false,
     );
     if (has) {
@@ -63,7 +69,7 @@ export async function appBackup(appData: string, now: number): Promise<{ day: st
       break;
     }
   }
-  return { day, ok: !!day && day >= pacificDay(now - 30 * HOUR) };
+  return { day, ok: !!day && day >= pacificDay(now - 30 * HOUR), ...(!day && days.length ? { empty: true } : {}) };
 }
 
 export async function readBackups(dataDir: string, home: string, apps: { name: string; title: string }[], now: number): Promise<BackupInfo> {
@@ -87,7 +93,7 @@ export async function readBackups(dataDir: string, home: string, apps: { name: s
 
 /**
  * What is missing, in words, for the alert and the line's colour. An app that never wrote a backup isn't listed (only
- * Mandate was known to, 2026-11-19); one that did and stopped is. A never-pulled off-box copy isn't a miss yet.
+ * Mandate was known to, 2026-11-19); one that did and stopped is, and so is one whose dated folders hold nothing to copy. A never-pulled off-box copy isn't a miss yet.
  */
 export function backupProblems(b: BackupInfo, now: number): string[] {
   const out: string[] = [];
@@ -97,6 +103,9 @@ export function backupProblems(b: BackupInfo, now: number): string[] {
   if (b.setAt === null && b.pulledAt !== null) out.push('the off-box set is missing (no SHA256SUMS)');
   else if (b.setAt !== null && now - b.setAt > DB_STALE_H * HOUR) out.push(`the off-box set was last made ${Math.round((now - b.setAt) / HOUR)} h ago`);
   if (b.pulledAt !== null && now - b.pulledAt > PULL_STALE_H * HOUR) out.push(`the off-box copy was last pulled ${Math.round((now - b.pulledAt) / HOUR)} h ago`);
-  for (const a of b.apps) if (a.day && !a.ok) out.push(`${a.title} last wrote a backup on ${a.day}`);
+  for (const a of b.apps) {
+    if (a.empty) out.push(`${a.title} has nothing to copy in its backup folders (files must sit directly in the day folder)`);
+    else if (a.day && !a.ok) out.push(`${a.title} last wrote a backup on ${a.day}`);
+  }
   return out;
 }

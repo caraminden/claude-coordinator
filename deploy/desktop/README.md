@@ -13,8 +13,8 @@ Each night at 04:00 perigee's `deploy/backup.sh` backs up Citadel, then `deploy/
 - every contraption's own nightly backups (#828), all its people's data as it is, under
   `apps/<app>/<day>/`: the newest 7 days of each registered app's `~/.local/share/<app>/backups/<day>/`
   folders (hard links on perigee, so no extra disk). Only apps whose nightly job writes dated folders there
-  count (today that's Mandate, at 03:30); the run's output names the apps it skipped and any whose newest
-  folder isn't from today. These are copied as the app wrote them: whatever secrets an app keeps in its
+  count (today that's Mandate, at 03:30); only files directly in the day's folder count. The run's output names the apps it skipped, any
+  whose folders gave nothing to copy and any whose newest folder isn't from today. These are copied as the app wrote them: whatever secrets an app keeps in its
   backups travel too.
 - every Android app's release key (#837) under `keys/`: each `~/.config/citadel-android/<app>-release.jks`
   and the `<app>-release.pass` beside it, as hard links, for as long as each exists there. Nothing else in that

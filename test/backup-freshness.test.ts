@@ -1,7 +1,7 @@
 // Backup freshness (#1142): what the Status line and the watchdog's push read.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -77,6 +77,37 @@ test('a fresh pull of an off-box set that stopped being made is a miss (B1): the
   assert.equal((await world(5, 6, null, null, 7)).setAt, NOW - 7 * HOUR);
   assert.equal((await world(5, null, null, null)).setAt, null, 'no off-box folder: not set up here');
   assert.deepEqual(backupProblems(await world(5, 6, '2026-11-19', null, null), NOW), ['the off-box set is missing (no SHA256SUMS)'], 'pulled, but the list it reads is gone');
+});
+
+test('an app whose dated folders hold nothing the off-box copy takes is a problem, not a backup (#3119)', async () => {
+  const dir = mkdtempSync(join(root, 'nothing-'));
+  const backups = (app: string, ...parts: string[]) => join(dir, '.local/share', app, 'backups', ...parts);
+  mkdirSync(backups('mandate', '2026-11-19', 'sub'), { recursive: true }); // only a subfolder
+  writeFileSync(backups('mandate', '2026-11-19', 'sub', 'm.db'), 'x');
+  mkdirSync(backups('voice', '2026-11-19'), { recursive: true }); // only what the copy leaves out
+  for (const f of ['.hidden', 'v.db-wal', 'v.db.tmp', 'has space.db']) writeFileSync(backups('voice', '2026-11-19', f), 'x');
+  symlinkSync(backups('mandate', '2026-11-19', 'sub', 'm.db'), backups('voice', '2026-11-19', 'link.db'));
+  const b = await readBackups(dir, dir, apps, NOW);
+  assert.deepEqual(
+    b.apps.map((a) => [a.name, a.ok, a.day, a.empty ?? false]),
+    [
+      ['mandate', false, null, true],
+      ['voice', false, null, true],
+      ['quiet', false, null, false],
+    ],
+  );
+  const why = 'has nothing to copy in its backup folders (files must sit directly in the day folder)';
+  assert.deepEqual(backupProblems(b, NOW).slice(1), [`Mandate ${why}`, `Voice ${why}`]);
+});
+
+test('a newest day with nothing to copy is not the last backup: the older day with files is (#3119)', async () => {
+  const dir = mkdtempSync(join(root, 'newest-'));
+  const backups = (...parts: string[]) => join(dir, '.local/share/mandate/backups', ...parts);
+  mkdirSync(backups('2026-11-19', 'sub'), { recursive: true });
+  mkdirSync(backups('2026-11-16'));
+  writeFileSync(backups('2026-11-16', 'm.db'), 'x');
+  const b = await readBackups(dir, dir, apps.slice(0, 1), NOW);
+  assert.deepEqual(backupProblems(b, NOW).slice(1), ['Mandate last wrote a backup on 2026-11-16']);
 });
 
 test('deploy/offbox-serve.sh list marks the pull', async () => {

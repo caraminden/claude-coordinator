@@ -218,6 +218,27 @@ test("an app's pruned day, or an app gone from the registry, leaves the set too"
   run('offbox.sh');
 });
 
+test('an app whose dated folders give nothing to copy is named apart, not listed as backed up (#3119)', () => {
+  register('subonly', 'halfdone');
+  const [newest, older] = days(2);
+  mkdirSync(join(appDay('subonly', newest), 'sub'), { recursive: true });
+  writeFileSync(join(appDay('subonly', newest), 'sub', 'data.db'), 'x');
+  mkdirSync(appDay('subonly', older), { recursive: true });
+  mkdirSync(appDay('halfdone', newest), { recursive: true }); // today's folder is empty, yesterday's is not
+  mkdirSync(appDay('halfdone', older), { recursive: true });
+  writeFileSync(join(appDay('halfdone', older), 'h.db'), 'x');
+  const out = run('offbox.sh');
+  assert.match(out, /^App backups with nothing copied \(files must sit directly in backups\/<day>\/, with plain names\): subonly \(2 days\)$/m);
+  assert.doesNotMatch(out.match(/^App backups: .*$/m)![0], /subonly/);
+  assert.match(out, /^App backups: .*halfdone \(1 files, 2 days\)/m);
+  assert.match(out, new RegExp(`^App backups with nothing copied from the newest day: halfdone \\(${newest}\\)$`, 'm'));
+  assert.match(out, /^App backups: .*mandate \(/m, "everyone else's still go");
+  const db = new DatabaseSync(join(root, 'coordinator.db'));
+  db.exec("DELETE FROM contraptions WHERE name IN ('subonly', 'halfdone')");
+  db.close();
+  run('offbox.sh');
+});
+
 test("the backup key can fetch an app's backup, and only by a strict name", () => {
   const d = days(1)[0];
   const got = serve(`get apps/mandate/${d}/1.db`);

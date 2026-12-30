@@ -24,10 +24,10 @@ export interface Drop {
   /** Tool connections open through it, which ended with it. */
   cut: number;
 }
-/** The drops since a time, and whether a CI runner on the same PC held its own connection through them; null: it has none. */
+/** The drops since a time, and whether a CI runner on the same PC held its own connection through them or came back since, for whatever reason; null: it has none. */
 export interface Drops {
   list: Drop[];
-  runner: 'held' | 'dropped' | null;
+  runner: 'held' | 'back' | null;
 }
 
 interface Link {
@@ -35,6 +35,9 @@ interface Link {
   end: { at: number; seen: EndSeen; cut: number; updating: boolean } | null;
   drops: Drop[];
 }
+
+/** How long after a drop the server can notice it: a silent agent is missed for just over a minute. */
+const NOTICED_LATE_MS = 90_000;
 
 export class AgentLinks {
   private links = new Map<number, Link>();
@@ -66,6 +69,6 @@ export class AgentLinks {
   since(id: number, from: number, runners: { since: number }[] = []): Drops {
     const list = (this.links.get(id)?.drops ?? []).filter((d) => d.at >= from);
     const first = Math.min(...list.map((d) => d.ended));
-    return { list, runner: !list.length || !runners.length ? null : runners.some((r) => r.since < first) ? 'held' : 'dropped' };
+    return { list, runner: !list.length || !runners.length ? null : runners.some((r) => r.since < first - NOTICED_LATE_MS) ? 'held' : 'back' };
   }
 }

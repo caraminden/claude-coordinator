@@ -1050,7 +1050,7 @@ export class MachineRelay {
 
   private dropAgent(machineId: number, agent: Agent, seen: EndSeen = 'closed') {
     this.agents.delete(machineId);
-    this.links.ended(machineId, seen, agent.sessions.size, agent.update?.state === 'updating');
+    this.links.ended(machineId, seen, [...agent.sessions].filter((id) => !this.sessions.get(id)?.holder.startsWith('k')).length, agent.update?.state === 'updating');
     this.hostStarts.dropped(machineId);
     this.folderEdits.dropped(machineId);
     // Their MCP servers are gone with the agent; ending the proxies' streams tells claude so.

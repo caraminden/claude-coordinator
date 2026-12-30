@@ -533,7 +533,7 @@ export function refusals(all: PcFacts[], env: Env): Omit<Problem, 'since' | 'exa
       why: `${who ? `GitHub refused ${mine ? 'your' : `${who}’s`} login on its repo.` : dot(first!.why)} CI for every other scheme runs as usual.${mine ? ` ${next}` : ''}`,
       last: Math.max(...list.map((x) => x.last)),
       act: null,
-      waits: mine ? { who: 'you', text: 'Waits for you, on GitHub' } : who ? { who: 'other', text: `Waits for ${who}` } : { who: 'other', text: 'Waits for that repo’s owner' },
+      waits: mine ? { who: 'you', text: 'Fix it on GitHub' } : who ? { who: 'other', text: `Waits for ${who}` } : { who: 'other', text: 'Waits for that repo’s owner' },
       counts: mine,
       details: mine ? first!.raw : [next, first!.raw].filter(Boolean).join('\n\n'),
       short: 'GitHub refuses one scheme',

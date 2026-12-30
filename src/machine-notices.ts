@@ -161,13 +161,15 @@ export function dropWords(f: NoticeFacts, tz: string) {
   const { list, runner } = f.drops ?? { list: [], runner: null };
   const restarts = list.filter((d) => d.restarted).length;
   const cause =
-    restarts * 2 > f.reconnects
-      ? `The agent program there started again ${restarts === f.reconnects ? 'each time' : `${restarts} of those times`}, so it isn't the network.`
-      : runner === 'dropped'
-        ? "Its CI runner dropped too: check that PC's network."
-        : runner === 'held'
-          ? 'Its CI runner stayed connected, so its network looks fine.'
-          : '';
+    restarts && restarts === f.reconnects
+      ? "The agent program there started again each time, so it isn't the network."
+      : restarts * 2 > f.reconnects
+        ? `The agent program there started again ${restarts} of those times.`
+        : runner === 'back'
+          ? "Its CI runner reconnected too, so it may be that PC's network."
+          : runner === 'held'
+            ? 'Its CI runner stayed connected, so its network looks fine.'
+            : '';
   return {
     what: list.some((d) => d.cut) ? `Tools minions had open on ${f.name} were cut off` : `${f.name} keeps reconnecting`,
     why: [`Its agent reconnected ${f.reconnects} times in ${NOTICE.reconnectWindowMs / MIN} minutes.`, cause, 'It comes back by itself, and this clears once it holds.'].filter(Boolean).join(' '),

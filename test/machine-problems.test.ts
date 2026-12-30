@@ -107,7 +107,7 @@ test('Dec 29: two expired sign-ins, a failed set-up and a refused scheme on five
   // Josh's own list has it as theirs to fix.
   assert.deepEqual(
     settle({}, [others[0]!], { ...env, me: 'Josh' }, NOW).list.map((p) => [p.counts, p.waits?.text]),
-    [[true, 'Waits for you, on GitHub']],
+    [[true, 'Fix it on GitHub']],
   );
 });
 
@@ -162,14 +162,17 @@ for (const [kind, bits, words, asks, counts] of STATES)
 
 test('a PC that keeps reconnecting: the row says only what is known, never blames a network that held, and tells of no cut that was not (#3150)', () => {
   const drop = (o = {}) => ({ at: NOW - MIN, ended: NOW - 2 * MIN, why: 'the connection closed', restarted: false, cut: 0, ...o });
-  const row = (list: ReturnType<typeof drop>[], runner: 'held' | 'dropped' | null) => held([pc({ notice: { reconnects: list.length, drops: { list, runner } } })])[0]!;
+  const row = (list: ReturnType<typeof drop>[], runner: 'held' | 'back' | null) => held([pc({ notice: { reconnects: list.length, drops: { list, runner } } })])[0]!;
   const five = (o = {}) => Array.from({ length: 5 }, () => drop(o));
   const kept = row(five(), 'held');
   assert.match(kept.why, /CI runner stayed connected, so its network looks fine/);
   assert.doesNotMatch(`${kept.what} ${kept.why}`, /check|cut off|restart it/i);
-  assert.match(row(five(), 'dropped').why, /CI runner dropped too: check that PC's network/);
-  assert.match(row(five({ restarted: true }), 'dropped').why, /program started again each time, so it isn't the network/);
-  assert.doesNotMatch(row(five({ restarted: null }), null).why, /network|program started/, 'nothing known, nothing guessed');
+  assert.match(row(five(), 'back').why, /CI runner reconnected too, so it may be that PC's network/);
+  assert.match(row(five({ restarted: true }), 'back').why, /program there started again each time, so it isn't the network/);
+  const most = row([...five({ restarted: true }), drop()], 'held').why;
+  assert.match(most, /program there started again 5 of those times\./);
+  assert.doesNotMatch(most, /network/, 'one drop is unexplained, so the network is not cleared');
+  assert.doesNotMatch(row(five({ restarted: null }), null).why, /network|program there/, 'nothing known, nothing guessed');
   const cut = row([...five(), drop({ cut: 2 })], 'held');
   assert.equal(cut.what, 'Tools minions had open on cara-desktop were cut off');
   assert.match(cut.details!, /^\d+:\d\d [AP]M P[SD]T: the connection closed\n[^]*2 open tool connections cut off$/);

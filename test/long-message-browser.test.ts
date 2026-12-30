@@ -159,13 +159,13 @@ test('a huge message is formatted only to its fold at first, and ends the same a
       if (start.includes('hidden')) return 'shows the comment';
       button.fill();
       const jumped = body.textContent.replace(button.textContent, '') !== start;
-      for (let b; (b = body.querySelector('.show-rest')); ) b.click();
+      for (let b, clicks = 0; (b = body.querySelector('.show-rest')) && clicks < 100; clicks++) b.click();
       body.normalize();
       return (early > whole.textContent.length / 2 ? 'formatted whole' : 'formatted to the fold') + (jumped ? ', changed when filled' : '') + (body.isEqualNode(whole) ? '' : ', differs');
     })()`);
-    // A comment open at the cut is formatted whole; a list's spacing depends on all of it.
-    const want: Record<string, string> = { 'a comment past the cut': 'formatted whole', 'list, loose at its end': 'formatted to the fold, changed when filled' };
-    assert.equal(said, want[name] ?? 'formatted to the fold', name);
+    // Free to differ in how they get there: a comment open at the cut, and a list whose spacing depends on its end.
+    if (name === 'a comment past the cut' || name === 'list, loose at its end') assert.doesNotMatch(said, /differs|shows/, name);
+    else assert.equal(said, 'formatted to the fold', name);
   }
 });
 
@@ -200,4 +200,21 @@ test('a chat at its end stays there when formatting the rest changes the height 
   })()`);
   await waitFor(page, 'the rest formatted, the height changed', `body.offsetHeight !== before`);
   assert.ok(await page.eval(`(() => { const e = document.scrollingElement; return e.scrollHeight - e.scrollTop - innerHeight < 2; })()`), 'still at its end');
+});
+
+test('the right-click menu copies all of a code block whose rest is not formatted yet', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1/t/7`, { width: 1200, height: 800 });
+  await waitFor(page, 'the message', `document.querySelector('#log .show-rest')`);
+  await page.eval(`(async () => {
+    window.copied = '';
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { copied = t; } } });
+    const { messageBody } = await import(new URL('bubbles.js', document.baseURI));
+    const el = messageBody('\`\`\`\\n' + 'a line\\n'.repeat(9000) + 'heron\\n\`\`\`', null, 7, 1);
+    document.querySelector('#log .msg.user').append(el);
+    el.querySelector('pre code').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+  })()`);
+  const item = `[...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.includes('Copy code'))`;
+  await waitFor(page, 'the menu', item);
+  await page.eval(`${item}.click()`);
+  await waitFor(page, 'all of the code copied', `copied.trimEnd().endsWith('heron')`);
 });

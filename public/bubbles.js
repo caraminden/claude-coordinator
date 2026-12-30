@@ -38,7 +38,7 @@ const tooLong = (body) => (body.textContent ?? '').length + 10 * body.querySelec
 
 /** Long messages whose rest is still to be formatted. @type {MoreButton[]} */
 const unfilled = [];
-// One a frame, the newest first, each after a paint. One not on the page (collapsed, or its chat left) waits until it's asked for.
+// One a frame, the newest first, each after a paint. One not on the page (its chat left) waits until it's asked for.
 const fillSoon = () =>
   requestAnimationFrame(() =>
     setTimeout(() => {

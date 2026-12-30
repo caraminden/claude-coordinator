@@ -202,7 +202,9 @@ function messageMenu(msg, form) {
  * @returns {MenuSpec}
  */
 function codeMenu(pre, msg, form) {
+  const nth = [...msg.querySelectorAll('pre')].indexOf(/** @type {HTMLPreElement} */ (pre));
   drawAll(msg);
+  pre = msg.querySelectorAll('pre')[nth] ?? pre; // drawing the rest may have made it anew (#3130)
   const code = (pre.querySelector('code') ?? pre).textContent.replace(/\n$/, '');
   const reply = form && selectionActions({ text: `\`\`\`\n${code}\n\`\`\``, first: msg, single: true }, form).find((a) => a.id === 'reply');
   const button = pre.querySelector('.cui-copy');

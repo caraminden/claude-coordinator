@@ -826,8 +826,10 @@ test('a cap lowered while a start adds up is the cap it is held to (#3150)', asy
 
 test('a finished folder whose delete was cut off part way is still known, and goes at the next look (#3150)', { skip: process.getuid?.() === 0 && 'root deletes anything' }, async () => {
   const dir = mkdtempSync(join(root, 'part-'));
-  const locked = join(dir, '1', 'out', 'z');
+  const locked = join(dir, '1', 'in', 'z');
   mkdirSync(locked, { recursive: true });
+  mkdirSync(join(dir, '1', 'out'));
+  writeFileSync(join(dir, '1', 'out', 'big.bin'), Buffer.alloc(9000));
   writeFileSync(join(locked, 'r.bin'), Buffer.alloc(9000));
   writeFileSync(join(dir, '1', 'job.json'), JSON.stringify({ id: '1', kind: { name: 'k' }, state: 'done', final: { state: 'done' }, final_sent: true, ended_at: 1, outputs: [] }));
   const r = runner(block({ dir, max_disk_gb: kb(2) }));
@@ -836,6 +838,7 @@ test('a finished folder whose delete was cut off part way is still known, and go
   try {
     assert.equal(await r.makeRoom(0), false);
     assert.ok(existsSync(join(dir, '1', 'job.json')), 'it still says whose it is');
+    assert.ok(!existsSync(join(dir, '1', 'out')), 'what does delete goes, whatever else is stuck');
   } finally {
     chmodSync(locked, 0o755);
   }

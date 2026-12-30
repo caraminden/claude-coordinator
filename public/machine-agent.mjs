@@ -1762,7 +1762,7 @@ export class JobRunner {
       final_sent: false,
     };
     const need = msg.inputs.reduce((n, f) => n + f.size, 0);
-    why = await this.takeRoom(job, async () => ((await this.makeRoom(need, { home: job.home, kind: msg.kind, still: () => !job.stopping })) ? null : `the jobs folder would go over its ${block.max_disk_gb} GB. ${await this.heldText(need, msg.kind, block.dir)}`));
+    why = await this.takeRoom(job, async () => ((await this.makeRoom(need, { home: job.home, kind: msg.kind, still: () => !job.stopping })) ? null : `the jobs folder would go over its ${(this.block ?? block).max_disk_gb} GB. ${await this.heldText(need, msg.kind, block.dir)}`));
     if (why) return this.refuse(msg, why);
     for (const d of ['in', 'out', 'state']) mkdirSync(this.dir(job, d), { recursive: true });
     mkdirSync(join(block.dir, 'cache', cacheName(name)), { recursive: true });
@@ -2115,7 +2115,7 @@ export class JobRunner {
     if (!live.length) return;
     const gpu = await this.sampleGpu();
     // Without a block now, a running job keeps its time limit; the disk cap needs the block's number.
-    const cap = slow && this.block ? this.block.max_disk_gb * 1024 ** 3 : 0;
+    const { block } = this;
     for (const j of live) {
       if (j.final) continue; // ended while the sample was out (#1964): finish() reports it now, and this tick's report, on its own connection, could reach the app last
       j._gpu = gpu;
@@ -2126,10 +2126,10 @@ export class JobRunner {
           continue;
         }
         // Not waited for either: a big folder takes minutes to add up, and the next tick's limits don't wait on it.
-        if (cap && !j._sizing) {
+        if (slow && block && !j._sizing) {
           j._sizing = true;
           this.inRoomTurn(() => this.makeRoom(0, { home: j.home, still: () => j.state === 'running' }))
-            .then((ok) => !ok && j.state === 'running' && !j.pausing && this.stop(j, 'failed', `the jobs folder went over its ${cap / 1024 ** 3} GB`))
+            .then((ok) => !ok && j.state === 'running' && !j.pausing && this.stop(j, 'failed', `the jobs folder went over its ${(this.block ?? block).max_disk_gb} GB`))
             .catch((err) => this.log(`Jobs: ${err.message}`))
             .finally(() => (j._sizing = false));
         }
@@ -2265,7 +2265,10 @@ export class JobRunner {
         this.deleting = true;
         try {
           // job.json last: cut off part way, the folder is still known for a finished job's and goes at the next look.
-          if (id) for (const e of await readdir(path)) if (e !== 'job.json') await rm(join(path, e), { recursive: true, force: true });
+          const rest = id ? (await readdir(path)).filter((e) => e !== 'job.json') : [];
+          const gone = await Promise.allSettled(rest.map((e) => rm(join(path, e), { recursive: true, force: true })));
+          const kept = gone.find((g) => g.status === 'rejected');
+          if (kept) throw kept.reason;
           await rm(path, { recursive: true, force: true });
         } catch (err) {
           this.stuck.add(path);

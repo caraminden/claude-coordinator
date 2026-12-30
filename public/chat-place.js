@@ -72,10 +72,10 @@ export function showTallCard() {
  * its end, that move (the answered card shutting) read as yours and ended the following: off until you scroll, or 10 s.
  */
 export function holdAtEnd() {
-  const { style } = /** @type {HTMLElement} */ (chatScroller() ?? document.documentElement);
-  style.overflowAnchor = 'none';
+  const el = /** @type {HTMLElement} */ (chatScroller() ?? document.documentElement);
+  el.style.overflowAnchor = 'none';
   const stop = () => {
-    style.overflowAnchor = '';
+    el.style.overflowAnchor = '';
     clearTimeout(timer);
     for (const type of USER_SCROLL) removeEventListener(type, stop, true);
   };

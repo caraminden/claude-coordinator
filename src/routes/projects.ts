@@ -24,6 +24,7 @@ import { homeBuckets, homeSince, homeView, inboxItems, inboxWaiting, minionCount
 import { readScope } from '../read-scope.ts';
 import { deployingCount, isWorking, releaseTickets } from '../../public/schemecounts.js';
 import { inOrder } from '../../public/reorder.js';
+import { picksFrom } from '../../public/propfilter.js';
 import { instructionSources, lineDiff } from '../instructions.ts';
 import { repoSetup } from '../repo-setup.ts';
 import { GLOBAL_OWNER, type Actor } from '../properties.ts';
@@ -735,8 +736,10 @@ export const projectRoutes: Route[] = [
       // The dismissed list is read a page at a time, newest first (closed-list-on-demand): ?limit= a page, ?before=<updated_at>&before_id=
       // the last row of the page before, ?q= only those whose number, title or properties match (the page's thread search), ?since= only
       // those updated after that time (the recap), ?ids=1,2 only those. `more` says whether another page follows; none of them is sent
-      // without ?limit=, so the old whole list still comes to a caller that asks for it.
+      // without ?limit=, so the old whole list still comes to a caller that asks for it. ?props= only those a property filter
+      // lets through (picksText in public/propfilter.js), `matched` how many that is in all.
       let more = false;
+      let matched: number | undefined;
       if (which === 'closed') {
         let rows: { id: number; number: number | null; title: string; updated_at: number }[] = lines ?? picked;
         const num = (k: string) => (url.searchParams.has(k) ? Number(url.searchParams.get(k)) : null);
@@ -746,6 +749,15 @@ export const projectRoutes: Route[] = [
         rows.sort((a, b) => b.updated_at - a.updated_at || b.id - a.id);
         if (ids) rows = rows.filter((t) => ids.includes(t.id));
         if (since !== null) rows = rows.filter((t) => t.updated_at > since);
+        const picks = url.searchParams.has('props') ? picksFrom(url.searchParams.get('props')!) : new Map();
+        if (!picks) throw new HttpError(400, 'props is a list of [key, [value, …]]');
+        if (picks.size) {
+          for (const [key, values] of picks) {
+            const has = app.store.props.targetsWith('minion', key, [...values]);
+            rows = rows.filter((t) => has.has(t.id));
+          }
+          matched = rows.length;
+        }
         if (before !== null) rows = rows.filter((t) => t.updated_at < before || (t.updated_at === before && t.id < (beforeId ?? Infinity)));
         if (q) {
           // The page's own match (threadMatches in public/threadgroups.js): the number, or the title or a property value containing it.
@@ -783,7 +795,7 @@ export const projectRoutes: Route[] = [
       const all_tms = app.store.listCoordinators(project.id);
       const own = !caller && all_tms.length > 1 ? (app.store.coordinatorFor(project.id, session.uid!) ?? coordinator) : coordinator;
       const taskmasters = all_tms.length > 1 ? all_tms.map((t) => ({ id: t.id, person_id: t.coordinator_of, person_name: t.coordinator_of == null ? null : (app.store.getUser(t.coordinator_of)?.name ?? null), updated_at: t.updated_at, status: t.status, ...queueMarks(app, t) })) : [];
-      return json(res, 200, { project, coordinator: readScope(app.store.db, () => ticketView(app, own.id)), taskmasters, tickets, dismissed, ...(which === 'closed' ? { more } : {}), seen, person_notes, pins, builds, build_previews, cabals: (await app.cabals?.warm?.(), app.cabals?.get(project.id) ?? []) });
+      return json(res, 200, { project, coordinator: readScope(app.store.db, () => ticketView(app, own.id)), taskmasters, tickets, dismissed, ...(which === 'closed' ? { more, matched } : {}), seen, person_notes, pins, builds, build_previews, cabals: (await app.cabals?.warm?.(), app.cabals?.get(project.id) ?? []) });
     },
   },
   {

@@ -3,6 +3,8 @@
 // scrolled, searched or linked to. The state belongs to a scheme's minion list (its Map), so another scheme's
 // load, or a redraw from a new Map, never reads another's cursor.
 import { api, view } from './base.js';
+import { matchesPicks, picksFrom, picksText } from './propfilter.js';
+/** @import { Picks } from './propfilter.js' */
 /** @import { Ticket, View } from './types.js' */
 
 /** @typedef {Map<number, Ticket>} TicketList */
@@ -13,16 +15,38 @@ import { api, view } from './base.js';
 export const CLOSED_PAGE = 50;
 /** @type {WeakMap<TicketList, ClosedState>} */
 const states = new WeakMap();
+/** The same, for the ones a property filter lets through: read a page at a time too, so a filter never loads every dismissed minion (#3110). @type {WeakMap<TicketList, Map<string, ClosedState>>} */
+const filtered = new WeakMap();
 /** Ids each list already asked the server for (fetchClosedIds), so one it doesn't have isn't asked for again. @type {WeakMap<TicketList, Set<number>>} */
 const asked = new WeakMap();
 
 /** A list's paging state: `total` the server's count of dismissed minions, `cursor` the oldest row of the pages read, `more` whether older ones remain. */
-/** @param {TicketList} [list] */
-export function closedState(list = /** @type {View} */ (view).tickets) {
+/** With `picks` (a property filter), the state of the ones it lets through. */
+/** @param {TicketList} [list] @param {Picks} [picks] */
+export function closedState(list = /** @type {View} */ (view).tickets, picks) {
+  /** @returns {ClosedState} */
+  const fresh = () => ({ total: 0, cursor: null, more: true, busy: null, failed: false });
+  if (picks?.size) {
+    const of = filtered.get(list) ?? new Map();
+    filtered.set(list, of);
+    const key = picksText(picks);
+    if (!of.has(key)) of.set(key, fresh());
+    return /** @type {ClosedState} */ (of.get(key));
+  }
   let s = states.get(list);
-  if (!s) states.set(list, (s = { total: 0, cursor: null, more: true, busy: null, failed: false }));
+  if (!s) states.set(list, (s = fresh()));
   return s;
 }
+
+/**
+ * Of the dismissed minions in hand, newest first, the ones the pages read so far reach. One further down (a link's, or a
+ * filter's find) waits for its page, so the list has no gap that fills in later; `keep`, the one you're on, always shows.
+ * @template {Ticket} T
+ * @param {T[]} closed
+ * @param {ClosedState} s
+ * @param {number | null | undefined} keep
+ */
+export const reached = (closed, { more, cursor }, keep) => (more && cursor ? closed.filter((t) => t.id === keep || t.updated_at > cursor.t || (t.updated_at === cursor.t && t.id >= cursor.id)) : closed);
 
 /**
  * The scheme load's answer: how many are dismissed in all (a scheme with none has nothing to page).
@@ -72,12 +96,30 @@ export const closedCount = (list = /** @type {View} */ (view).tickets) => Math.m
 const wasClosed = (before, t) => (before ? before.status === 'closed' : t.created_at < Date.now() - 300_000);
 
 /**
- * The stream moved a minion in or out of Dismissed: the count follows, for ones the page knew about.
+ * The stream moved a minion in or out of Dismissed: the count follows, for ones the page knew about. A filter can't tell
+ * whether it let through one the page never read, so it asks the server how many it has now: `counted` runs once it knows.
  * @param {Ticket | undefined} before
  * @param {Ticket} ticket
+ * @param {() => void} [counted]
  */
-export function noteTicketChange(before, ticket) {
-  const s = closedState();
+export function noteTicketChange(before, ticket, counted) {
+  const list = /** @type {View} */ (view).tickets;
+  const s = closedState(list);
+  // A filter's count follows too, for the minions it lets through before or after the change.
+  for (const [key, f] of filtered.get(list) ?? []) {
+    const picks = /** @type {Picks} */ (picksFrom(key));
+    if (!before && wasClosed(before, ticket)) {
+      api(`api/projects/${/** @type {View} */ (view).projectId}?tickets=closed&limit=1&props=${encodeURIComponent(key)}`).then(
+        (r) => {
+          f.total = r.matched;
+          counted?.();
+        },
+        () => {}, // the next page's answer brings it
+      );
+      continue;
+    }
+    f.total += Number(ticket.status === 'closed' && matchesPicks(ticket, picks)) - Number(wasClosed(before, ticket) && matchesPicks(before ?? ticket, picks));
+  }
   if (ticket.status !== 'closed') {
     if (wasClosed(before, ticket)) s.total = Math.max(0, s.total - 1);
   } else if (before && before.status !== 'closed') s.total++;
@@ -92,6 +134,12 @@ export function noteTicketChange(before, ticket) {
  * @returns {Ticket}
  */
 export const freshest = (now, before, fetched) => (/** @type {number} */ (now?.updated_at) > fetched.updated_at || (now && now !== before && now.updated_at === fetched.updated_at) ? /** @type {Ticket} */ (now) : fetched);
+
+/** Read the dismissed minions from the newest again, filtered or not: the rows in hand are skipped. @param {TicketList} list */
+export function restartClosed(list) {
+  Object.assign(closedState(list), { cursor: null, more: true });
+  filtered.delete(list);
+}
 
 /**
  * A reconnect's fresh open list on the one shown, `before` as it was when the fetch began: what the stream brought
@@ -115,22 +163,24 @@ export function mergeOpen(open, dismissed, before) {
   }
   states.set(next, { ...closedState(old), busy: null, failed: false }); // a read still out belongs to the old list, which drops its answer
   // One dismissed while the stream was down is no longer in the fresh open list: restart the paging so the next read brings it.
-  if (gone) Object.assign(closedState(next), { cursor: null, more: true });
+  if (gone) restartClosed(next);
   setClosedTotal(next, Math.max(0, total));
   return next;
 }
 
 /**
- * Read the next page of dismissed minions into the list; one read at a time (a second call waits on the first). Resolves with whether it worked.
+ * Read the next page of dismissed minions (those `picks` lets through) into the list; one read at a time (a second call waits on the first). Resolves with whether it worked.
  * @param {TicketList} [list]
+ * @param {Picks} [picks]
  * @returns {Promise<boolean>}
  */
-export function loadMoreClosed(list = /** @type {View} */ (view).tickets) {
-  const s = closedState(list);
+export function loadMoreClosed(list = /** @type {View} */ (view).tickets, picks) {
+  const s = closedState(list, picks);
   if (s.busy) return s.busy;
   if (!s.more) return Promise.resolve(true);
   const { projectId } = /** @type {View} */ (view);
   const q = new URLSearchParams({ tickets: 'closed', limit: String(CLOSED_PAGE) });
+  if (picks?.size) q.set('props', picksText(picks));
   if (s.cursor) {
     q.set('before', String(s.cursor.t));
     q.set('before_id', String(s.cursor.id));
@@ -145,7 +195,8 @@ export function loadMoreClosed(list = /** @type {View} */ (view).tickets) {
         const last = r.tickets.at(-1);
         if (last) s.cursor = { t: last.updated_at, id: last.id };
         s.more = !!r.more;
-        if (typeof r.dismissed === 'number') s.total = r.dismissed;
+        const total = picks?.size ? r.matched : r.dismissed;
+        if (typeof total === 'number') s.total = total;
         return true;
       },
       () => {
@@ -179,8 +230,6 @@ export const loadClosedSince = (since) =>
     const c = closedState().cursor;
     return c && c.t <= since;
   });
-/** All of them (a property filter has to look at every row). */
-export const loadAllClosed = () => loadUntil(/** @type {View} */ (view).tickets, () => false);
 
 /**
  * One dismissed minion by its number (a link to it): put in the list, or null when the scheme has none.
@@ -195,11 +244,12 @@ export async function fetchClosedByNumber(number) {
 }
 
 /**
- * The dismissed minions whose number, title or properties match `q`, asked of the server: { tickets, more }.
+ * The dismissed minions whose number, title or properties match `q`, of those `picks` lets through, asked of the server: { tickets, more }.
  * @param {string} q
+ * @param {Picks} picks
  */
-export async function searchClosed(q) {
-  const { tickets, more } = await api(`api/projects/${/** @type {View} */ (view).projectId}?tickets=closed&limit=${CLOSED_PAGE}&q=${encodeURIComponent(q)}`);
+export async function searchClosed(q, picks) {
+  const { tickets, more } = await api(`api/projects/${/** @type {View} */ (view).projectId}?tickets=closed&limit=${CLOSED_PAGE}&q=${encodeURIComponent(q)}${picks.size ? `&props=${encodeURIComponent(picksText(picks))}` : ''}`);
   return { tickets, more: !!more };
 }
 

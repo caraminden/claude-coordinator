@@ -16,8 +16,8 @@ import { loadingLine, tabs } from './ui/state.js';
 /** @typedef {{ id: string, ticket?: number | null, created_at: number | string, approved_by?: string | null, changes: TidyChange[] }} TidyOpen */
 /** @typedef {{ id: string, decided_by: string, decided_at: number | string, until: number | string, counts?: string, by_itself?: boolean, changes?: TidyChange[] }} TidyKept */
 /** @typedef {{ open?: TidyOpen | null, kept: TidyKept[] }} TidyView */
-/** @typedef {{ row: HTMLDetailsElement, n: MemNote, f: MemFolder, mark: () => void }} NoteRow */
-/** @typedef {{ g: HTMLDetailsElement, f: MemFolder, kind: string, count: HTMLSpanElement }} GroupRow */
+/** `row` is built when it is first shown. @typedef {{ row: HTMLDetailsElement | null, n: MemNote, f: MemFolder, mark: () => void }} NoteRow */
+/** @typedef {{ g: HTMLDetailsElement, f: MemFolder, count: HTMLSpanElement, box: HTMLElement, more: HTMLButtonElement, own: NoteRow[], most: number }} GroupRow `most`: how many of its matching notes are shown */
 
 /** @param {number} b */
 const kb = (b) => (b < 1024 ? `${b} B` : `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`);
@@ -40,6 +40,8 @@ const kindOf = (n) => (KINDS.some(([k]) => k && k === n.type) ? n.type : '');
 // Kept across visits to the page, like the rows a person left open.
 const openRows = new Set();
 const folded = new Set();
+/** Notes a kind shows at a time: a note is an editor of its own, and 400 of them drawn at once held the tab a second (#3110). */
+const NOTES_PIECE = 25;
 /** @type {string | null} */
 let pickedFolder = null;
 
@@ -213,7 +215,7 @@ export function memoryPage() {
   const search = h('input', { type: 'search', placeholder: 'Search memory', 'aria-label': 'Search memory', oninput: () => filter() });
   const list = h('div', { class: 'memory-list' });
   const empty = h('div', { class: 'memory-empty', hidden: true }, emptyCard('No note matches', 'Try another word, or another filter.', { mark: '∅', hue: 'waiting' }));
-  // Rows are built once per load and filtered with `hidden`, so a draft in an open editor survives a search, a filter or another note's save.
+  // A row is built once, when first shown, and filtered with `hidden`, so a draft in an open editor survives a search, a filter or another note's save.
   /** @type {NoteRow[]} */
   const rows = [];
   /** @type {GroupRow[]} */
@@ -224,8 +226,9 @@ export function memoryPage() {
   /** @param {MemFolder} f */
   const live = (f) => f.notes.filter((n) => !n.gone);
 
-  /** @param {MemFolder} f @param {MemNote} n */
-  const note = (f, n) => {
+  /** @param {NoteRow} r */
+  const note = (r) => {
+    const { f, n } = r;
     const key = `${f.id}:${n.file}`;
     const body = h('pre', { class: 'memory-text' }, n.text);
     const edit = h('textarea', { class: 'memory-edit', rows: 14, hidden: true, spellcheck: false, 'aria-label': `Edit ${n.name}` });
@@ -378,16 +381,35 @@ export function memoryPage() {
     };
     mark();
     row.addEventListener('toggle', () => openRows[row.open ? 'add' : 'delete'](key));
-    rows.push({ row, n, f, mark });
+    Object.assign(r, { row, mark });
     return row;
   };
 
   /** @param {MemFolder} f @param {string} kind @param {string} label @param {string} hue @param {string} blurb @param {MemNote[]} notes */
   const group = (f, kind, label, hue, blurb, notes) => {
     const count = h('span', { class: 'memory-group-count' });
-    const g = h('details', { class: 'memory-group', 'data-hue': hue, open: !folded.has(kind) }, h('summary', {}, icon('forward'), h('span', { class: 'memory-group-name' }, label), count, h('span', { class: 'memory-group-why' }, blurb)), h('div', { class: 'settings-rows' }, ...notes.map((n) => note(f, n))));
+    const own = notes.map((n) => /** @type {NoteRow} */ ({ row: null, n, f, mark: () => {} }));
+    rows.push(...own);
+    const box = h('div', { class: 'settings-rows' });
+    const more = h('button', {
+      type: 'button',
+      class: 'show-more',
+      hidden: true,
+      onclick: () => {
+        const from = own.filter((r) => r.row && !r.row.hidden).length;
+        at.most += NOTES_PIECE;
+        filter();
+        // The button may be gone: a keyboard goes on from the first note it brought.
+        own
+          .filter((r) => r.row && !r.row.hidden)
+          [from]?.row?.querySelector('summary')
+          ?.focus();
+      },
+    });
+    const g = h('details', { class: 'memory-group', 'data-hue': hue, open: !folded.has(kind) }, h('summary', {}, icon('forward'), h('span', { class: 'memory-group-name' }, label), count, h('span', { class: 'memory-group-why' }, blurb)), box, more);
     g.addEventListener('toggle', () => folded[g.open ? 'delete' : 'add'](kind));
-    groups.push({ g, f, kind, count });
+    const at = { g, f, count, box, more, own, most: NOTES_PIECE };
+    groups.push(at);
     return g;
   };
 
@@ -477,16 +499,28 @@ export function memoryPage() {
   const filter = () => {
     if (!folders) return;
     const q = search.value.trim().toLowerCase();
-    for (const { row, n } of rows) {
-      row.hidden = !!n.gone || (filterBy === 'tidy' ? !tidyReason(n) : filterBy !== 'all' && kindOf(n) !== filterBy) || (!!q && !`${n.name} ${n.description} ${n.text}`.toLowerCase().includes(q));
-    }
+    /** @param {MemNote} n */
+    const matches = (n) => !n.gone && (filterBy === 'tidy' ? !!tidyReason(n) : filterBy === 'all' || kindOf(n) === filterBy) && (!q || `${n.name} ${n.description} ${n.text}`.toLowerCase().includes(q));
     const f = current();
     let shown = 0;
-    for (const { g, f: gf, kind, count } of groups) {
-      const n = rows.filter((r) => r.f === gf && kindOf(r.n) === kind && !r.row.hidden).length;
-      count.textContent = String(n);
-      g.hidden = !n;
-      if (gf === f) shown += n;
+    for (const at of groups) {
+      if (at.f !== f) continue; // another folder's notes are drawn when it is picked
+      const found = at.own.filter((r) => matches(r.n));
+      const show = new Set(found.slice(0, at.most));
+      /** @type {HTMLElement | null} */
+      let next = null;
+      for (const r of [...at.own].reverse()) {
+        if (show.has(r) && !r.row) at.box.insertBefore(note(r), next);
+        if (!r.row) continue;
+        r.row.hidden = !show.has(r);
+        next = r.row;
+      }
+      at.count.textContent = String(found.length);
+      at.g.hidden = !found.length;
+      const left = found.length - show.size;
+      at.more.hidden = !left;
+      at.more.textContent = `Show ${Math.min(NOTES_PIECE, left)} more of ${left}`;
+      shown += found.length;
     }
     empty.hidden = !f?.reachable || !live(f).length || shown > 0;
   };

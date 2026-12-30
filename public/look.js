@@ -88,11 +88,21 @@ const openRows = new Map(); // a keyed row's open state, by key
 /** Have a keyed row open at its next draw, for a link to something inside it. @param {string} key */
 export const openSettingsRow = (key) => void openRows.set(key, true);
 
-const shownAll = new Set();
+/** @type {Map<string, number>} */
+const shownOf = new Map(); // how many rows a list shows past its first few, by key
+/** Rows one press adds: a year of them drawn at once freezes the tab (#3110). */
+const SHOW_STEP = 200;
 
 /**
- * A long list cut to its first `n`, with a "Show all" toggle under it. `wrap(items)` builds the list (a table, a
- * box of rows) from the items shown. The choice is kept by `key` across a page's redraws.
+ * A long list cut to its first `n`, with a "Show all" toggle under it (200 more a press, when there are more than that).
+ * `wrap(items)` builds the list (a table, a box of rows) from the items shown. How far it is open is kept by `key` across a
+ * page's redraws. With `row`, `items` are the data and only the shown ones are built: a list that grows with time passes it.
+ * @template T
+ * @overload
+ * @param {{ key: string, items: T[], n?: number, noun?: string, row: (x: T) => Child, wrap?: (xs: Child[]) => Element }} list
+ * @returns {HTMLDivElement}
+ */
+/**
  * @template T
  * @overload
  * @param {{ key: string, items: T[], n?: number, noun?: string, wrap: (xs: T[]) => Element }} list
@@ -103,13 +113,15 @@ const shownAll = new Set();
  * @param {{ key: string, items: Child[], n?: number, noun?: string }} list
  * @returns {HTMLDivElement}
  */
-/** @param {{ key: string, items: Child[], n?: number, noun?: string, wrap?: (xs: Child[]) => Element }} list */
-export function showFirst({ key, items, n = 5, noun = 'rows', wrap = (xs) => h('div', { class: 'hue-rows' }, ...xs) }) {
+/** @param {{ key: string, items: Child[], n?: number, noun?: string, row?: (x: unknown) => Child, wrap?: (xs: Child[]) => Element }} list */
+export function showFirst({ key, items, n = 5, noun = 'rows', row, wrap = (xs) => h('div', { class: 'hue-rows' }, ...xs) }) {
   const box = h('div', { class: 'show-first' });
   const draw = () => {
-    const all = shownAll.has(key) || items.length <= n + 1; // never hide just one
+    const most = items.length <= n + 1 ? items.length : (shownOf.get(key) ?? n); // never hide just one
+    const left = Math.max(0, items.length - most);
+    const cut = items.slice(0, most);
     box.replaceChildren(
-      wrap(all ? items : items.slice(0, n)),
+      wrap(row ? cut.map(row) : cut),
       ...(items.length > n + 1
         ? [
             h(
@@ -117,15 +129,15 @@ export function showFirst({ key, items, n = 5, noun = 'rows', wrap = (xs) => h('
               {
                 type: 'button',
                 class: 'show-more',
-                'aria-expanded': String(all),
+                'aria-expanded': String(!left),
                 onclick: () => {
-                  if (shownAll.has(key)) shownAll.delete(key);
-                  else shownAll.add(key);
+                  if (left) shownOf.set(key, most + SHOW_STEP);
+                  else shownOf.delete(key);
                   draw();
                   /** @type {HTMLButtonElement | null} */ (box.querySelector('.show-more'))?.focus();
                 },
               },
-              all ? (n === 1 ? 'Show the latest only' : `Show the first ${n} only`) : `Show all ${items.length} ${noun}`,
+              !left ? (n === 1 ? 'Show the latest only' : `Show the first ${n} only`) : left > SHOW_STEP ? `Show ${SHOW_STEP} more of ${left} ${noun}` : `Show all ${items.length} ${noun}`,
             ),
           ]
         : []),

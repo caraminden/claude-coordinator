@@ -25,7 +25,8 @@
 .memory-stat span { font-size: 0.8em; }
 .memory-list { display: flex; flex-direction: column; gap: 0.5rem; }
 .memory-folder { display: flex; flex-direction: column; gap: 0.9rem; }
-.memory-folder[hidden], .memory-group[hidden] { display: none; }
+.memory-folder[hidden], .memory-group[hidden], .memory-group > .show-more[hidden] { display: none; }
+.memory-group > .show-more { margin-top: 0.5rem; }
 .memory-group > summary { display: flex; align-items: center; gap: 0.45rem; padding: 0.3rem 0.15rem; margin-bottom: 0.35rem; cursor: pointer; list-style: none;
   font-size: 0.75rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--h); }
 .memory-group > summary::-webkit-details-marker { display: none; }

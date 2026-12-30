@@ -76,3 +76,17 @@ test('the dismissed list pages newest first with limit and before, and finds by 
   );
   assert.equal((await get('&since=99999999999999')).tickets.length, 0);
 });
+
+test('the dismissed list takes a property filter: its page, how many match in all, and a 400 for one it cannot read', async () => {
+  const db = new Store(join(data, 'coordinator.db'));
+  await db.props.set('minion', gone, P.id, { type: 'bug' }, 'Cara');
+  await db.props.set('minion', gone2, P.id, { type: 'feature' }, 'Cara');
+  db.db.close();
+  const get = (props: string, more = '') => srv.call(`/api/projects/${P.id}?tickets=closed&props=${encodeURIComponent(props)}${more}`);
+  const bug = (await get(JSON.stringify([['type', ['bug']]]))).data;
+  assert.deepEqual([bug.tickets.map((t: { id: number }) => t.id), bug.matched, bug.more], [[gone], 1, false]);
+  const both = (await get(JSON.stringify([['type', ['bug', 'feature']]]), '&limit=1')).data;
+  assert.deepEqual([both.tickets.length, both.matched, both.more], [1, 2, true]);
+  assert.equal((await get('nonsense')).status, 400);
+  assert.equal((await get('{"a":1}')).status, 400);
+});

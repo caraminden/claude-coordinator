@@ -3,11 +3,12 @@
 // 12,800 for minutes, and Decisions the same. In a real browser (test/browser.ts) against the real server: the first 50
 // rows, the next as the end comes into view, and every row still found by its search, its filter or a link to it.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { LATER_STALE_MS } from '../src/ideas.ts';
+import { memoryDir } from '../src/memory-files.ts';
 import { chromium, launch, openSignedIn, skipMessage, waitFor, type Browser, type Page } from './browser.ts';
 import { bootServer, tempRoot, type Booted } from './helpers.ts';
 
@@ -45,6 +46,14 @@ before(async () => {
   }
   store.setProjectRepoDir(scheme, repo);
   store.db.close();
+  // Memory: 80 notes of one kind, the zebra one last.
+  const notes = memoryDir(join(tmp.dir, 'claude'), repo);
+  mkdirSync(notes, { recursive: true });
+  for (let i = 0; i < 80; i++) {
+    const file = join(notes, `n${i}.md`);
+    writeFileSync(file, `---\nname: Note ${i}\ndescription: About it\nmetadata:\n  type: project\n---\n\n${i === 79 ? 'the zebra one' : 'text'}\n`);
+    utimesSync(file, new Date(), new Date(Date.now() - i * 60_000));
+  }
   srv = await bootServer({ root: tmp.dir });
   // The first read goes through git history, seconds on a busy box, and is kept: done here, so no page below waits on it.
   await srv.call(`/api/projects/${scheme}/decisions?limit=1`);
@@ -178,4 +187,49 @@ test("a piece that doesn't arrive says so, and Retry brings it", { skip }, async
   await page.send('Network.setBlockedURLs', { urls: [] });
   await press(page, 'button', 'Retry');
   await waitFor(page, 'the next piece', `document.querySelectorAll('.decision-list > details').length > ${before}`);
+});
+
+test('"Show all" builds the rows it shows, 200 a press', { skip }, async () => {
+  const page = await openSignedIn(browser, srv, `#/p/${scheme}/ideas`);
+  await waitFor(page, 'the page', `document.querySelector('#app .grow-list')`);
+  const said = await page.eval<unknown[]>(`(async () => {
+    const { showFirst } = await import('/look.js');
+    let built = 0;
+    const el = showFirst({ key: 'test-many', items: Array.from({ length: 500 }, (_, i) => i), noun: 'runs', row: (i) => { built++; const r = document.createElement('p'); r.textContent = i; return r; } });
+    document.body.append(el);
+    const now = () => [el.querySelectorAll('p').length, el.querySelector('.show-more').textContent];
+    const out = [built, now()];
+    for (let i = 0; i < 4; i++) { el.querySelector('.show-more').click(); out.push(now()); }
+    el.remove();
+    return out;
+  })()`);
+  assert.deepEqual(said, [5, [5, 'Show 200 more of 495 runs'], [205, 'Show 200 more of 295 runs'], [405, 'Show all 500 runs'], [500, 'Show the first 5 only'], [5, 'Show 200 more of 495 runs']]);
+});
+
+test('Memory draws 25 notes of a kind at a time; its count and its search cover them all', { skip }, async () => {
+  const page = await openSignedIn(browser, srv, `#/p/${scheme}/memory`);
+  const list = '#app .memory-list';
+  const built = `document.querySelectorAll('${list} .settings-row').length`;
+  const titles = `[...document.querySelectorAll('${list} .settings-row')].filter((r) => !r.hidden).map((r) => Number(r.textContent.match(/Note (\\d+)/)[1]))`;
+  await waitFor(page, 'the notes', `${built} > 0`);
+  assert.equal(await page.eval(built), 25);
+  assert.equal(await page.eval(`document.querySelector('${list} .memory-group-count').textContent`), '80');
+  assert.equal(await page.eval(`document.querySelector('${list} .show-more').textContent`), 'Show 25 more of 55');
+  // A search finds one that was not drawn, and what is typed in an open note is still there after it.
+  await page.eval(`document.querySelector('${list} .memory-edit').value = 'half a draft'`);
+  const search = (q: string) => page.eval(`(() => { const s = document.querySelector('#app input[aria-label="Search memory"]'); s.value = '${q}'; s.dispatchEvent(new Event('input')); })()`);
+  await search('zebra');
+  assert.deepEqual(await page.eval(titles), [79]);
+  await search('');
+  assert.deepEqual(
+    await page.eval(titles),
+    Array.from({ length: 25 }, (_, i) => i),
+  );
+  assert.equal(await page.eval(`document.querySelector('${list} .memory-edit').value`), 'half a draft');
+  await page.eval(`document.querySelector('${list} .show-more').click()`);
+  assert.deepEqual(
+    await page.eval(titles),
+    Array.from({ length: 50 }, (_, i) => i),
+  );
+  assert.match(await page.eval<string>(`document.activeElement.textContent`), /Note 25/);
 });

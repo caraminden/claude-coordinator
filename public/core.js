@@ -995,7 +995,7 @@ export function prefetchTopRows() {
     return void inboxTicket(before, ticket);
   }
   const before = ticket.kind === 'coordinator' ? view.coordinator : view.tickets.get(ticket.id);
-  if (ticket.kind !== 'coordinator') noteTicketChange(before, ticket);
+  if (ticket.kind !== 'coordinator') noteTicketChange(before, ticket, scheduleSidebar);
   if (ticket.kind === 'coordinator') view.coordinator = ticket;
   else view.tickets.set(ticket.id, ticket);
   schedulePaintRefs(); // chat links to minions show their state (refstate.js)

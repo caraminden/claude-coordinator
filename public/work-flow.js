@@ -448,7 +448,8 @@ function build(id, name, data, retry, redraw) {
       st.pick.col === 'end' && st.pick.key === 'nothing' ? h('p', { class: 'muted small flow-cant' }, 'Nothing says why these closed: they may be a loss, or stopped on purpose, or given to others. Know which? Say so, and it moves to its own ending. Those closed before Nov 25 were never asked.') : '',
       showFirst({
         key: `flow-${id}-${st.pick.col}-${st.pick.key}-${shown.key}`,
-        items: listed.map((m) => rowOf(id, m, listed[0].cost)),
+        items: listed,
+        row: (m) => rowOf(id, m, listed[0].cost),
         n: 6,
         noun: 'minions',
         wrap: (xs) => h('ol', { class: 'flow-rows' }, ...xs),
@@ -577,7 +578,8 @@ function safeguardsOf(id, shown) {
     h('summary', {}, h('span', { class: 'flow-guards-head' }, label, ...chips, grunts ? toneChip('info', `${num(grunts)} in Grunts`) : '', since)),
     showFirst({
       key: `flow-guards-${id}-${shown.key}`,
-      items: all.map((s) => {
+      items: all,
+      row: (s) => {
         const [, tone, , word] = /** @type {typeof GUARDS[number]} */ (GUARDS.find(([outcome]) => outcome === s.outcome));
         return h(
           'li',
@@ -585,7 +587,7 @@ function safeguardsOf(id, shown) {
           h('span', { class: 'flow-guards-head' }, toneChip(s.grunt ? 'info' : tone, s.grunt ? `Grunt: ${word.toLowerCase()}` : word), s.number ? h('a', { href: `#/p/${id}/t/${s.number}` }, `#${s.number}`) : h('b', {}, s.who ?? ''), h('span', { class: 'muted' }, pacificStamp(s.at))),
           h('span', {}, s.said),
         );
-      }),
+      },
       n: 6,
       noun: 'times',
       wrap: (xs) => h('ul', {}, ...xs),

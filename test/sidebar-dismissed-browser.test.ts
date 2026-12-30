@@ -15,15 +15,18 @@ const STUB = pageStub(`
   window.ready = true;
   const coordinator = { id: 100, project_id: 1, kind: 'coordinator', number: 0, title: 'Taskmaster', status: 'idle', updated_at: 0 };
   window.running = { id: 101, project_id: 1, kind: 'ticket', number: 1, title: 'A running minion', status: 'running', updated_at: now, created_at: now - 600_000 };
-  const closed = Array.from({ length: 1000 }, (_, i) => ({ id: 200 + i, project_id: 1, kind: 'ticket', number: 2 + i, title: 'Dismissed minion ' + i, status: 'closed', updated_at: now - i * 60_000, created_at: now - 86_400_000 * 30, closed_at: now - i * 3_600_000 }));
+  const closed = Array.from({ length: 1000 }, (_, i) => ({ id: 200 + i, project_id: 1, kind: 'ticket', number: 2 + i, title: 'Dismissed minion ' + i, status: 'closed', properties: { area: i % 100 === 7 ? 'rare' : i % 2 ? 'odd' : 'even' }, updated_at: now - i * 60_000, created_at: now - 86_400_000 * 30, closed_at: now - i * 3_600_000 }));
   window.closedFetches = [];
   const closedPage = (q) => {
     window.closedFetches.push(url_(q));
     if (q.get('number')) return { tickets: closed.filter((t) => t.number === Number(q.get('number'))) };
     let rows = closed;
+    const props = q.get('props') && JSON.parse(q.get('props'));
+    if (props) rows = rows.filter((t) => props.every(([k, vs]) => vs.includes(t.properties[k])));
+    const matched = props ? rows.length : undefined;
     if (q.get('before')) rows = rows.filter((t) => t.updated_at < Number(q.get('before')) || (t.updated_at === Number(q.get('before')) && t.id < Number(q.get('before_id'))));
     const limit = Number(q.get('limit')) || rows.length;
-    return { tickets: rows.slice(0, limit), more: rows.length > limit };
+    return { tickets: rows.slice(0, limit), more: rows.length > limit, matched };
   };
   const url_ = (q) => String(q);
   function route(path, url) {
@@ -52,6 +55,15 @@ after(async () => {
 
 // The list now draws a frame after a message (#1532).
 const frame = (page: Page) => page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+const pickArea = (page: Page, v: string | null) =>
+  page.eval(`(async () => {
+  const { propFilter } = await import('/properties.js');
+  propFilter.projectId = 1;
+  propFilter.picks = new Map(${v ? `[['area', new Set(['${v}'])]]` : ''});
+  (await import('/sidebar.js')).renderSidebar();
+  })()`);
+const closedCount = `document.querySelector('#threads details.g-closed summary .count').textContent`;
+const closedNumbers = `[...document.querySelectorAll('#threads details.g-closed .thread-row')].map((r) => Number(r.textContent.match(/Dismissed minion (\\d+)/)[1]))`;
 const closedRows = `document.querySelectorAll('#threads details.g-closed .thread-row').length`;
 
 test('a shut Dismissed list builds no rows, at first or when minion updates redraw the list', { skip }, async () => {
@@ -75,6 +87,55 @@ test('a scheme load fetches no dismissed minions; opening the list fetches one p
   assert.equal(await page.eval(`closedFetches.length`), 1);
   await page.eval(`document.querySelector('#threads').scrollTop = 1e9; document.querySelector('#threads details.g-closed').scrollIntoView(false); window.scrollTo(0, 1e9); [...document.querySelectorAll('#threads *')].forEach((e) => { if (e.scrollHeight > e.clientHeight) e.scrollTop = 1e9; })`);
   await waitFor(page, 'more rows on scroll', `${closedRows} > 50`);
+});
+
+test('a property filter reads the dismissed minions it lets through a page at a time, never all of them', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1`, { width: 1280, height: 800 });
+  await waitFor(page, 'the Dismissed list', `document.querySelector('#threads details.g-closed')`);
+  await page.eval(`document.querySelector('#threads details.g-closed summary').click()`);
+  await waitFor(page, 'the first page', `${closedRows} === 50`);
+  await pickArea(page, 'even');
+  await waitFor(page, 'how many the filter lets through', `${closedCount} === '500'`);
+  await waitFor(page, 'its first page', `${closedRows} >= 50`);
+  assert.ok((await page.eval<number>(`closedFetches.length`)) <= 3, 'a page or two, where it read all 20');
+  // The ones far down the list come in one read.
+  await pickArea(page, 'rare');
+  await waitFor(page, 'the ten that match', `${closedRows} === 10 && ${closedCount} === '10'`);
+  assert.ok((await page.eval<number>(`closedFetches.length`)) <= 5);
+  // With the filter off, what it found further down waits for its page: the list has no gap.
+  await pickArea(page, null);
+  await frame(page);
+  const at = await page.eval<number[]>(closedNumbers);
+  assert.deepEqual(
+    at,
+    at.map((_, i) => i),
+  );
+});
+
+test('a filter put on before the list is opened leaves no gap when it comes off, and a search under it asks for its matches only', { skip }, async () => {
+  const page = await browser.page(`${app.base}#/p/1`, { width: 1280, height: 800 });
+  await waitFor(page, 'the Dismissed list', `document.querySelector('#threads details.g-closed')`);
+  await pickArea(page, 'rare');
+  await page.eval(`document.querySelector('#threads details.g-closed summary').click()`);
+  await waitFor(page, 'the ten that match', `${closedRows} === 10`);
+  await pickArea(page, null);
+  await waitFor(page, 'the newest page, whole', `${closedRows} >= 50 && ${closedNumbers}.every((n, i) => n === i)`);
+  // A matching minion reopened leaves the filter's count, with pages of it still unread.
+  await pickArea(page, 'even');
+  await waitFor(page, 'the count', `${closedCount} === '500'`);
+  // One far down the list, never read here, gains the value: the server is asked how many it is now.
+  await page.eval(`(() => { closed[901].properties = { area: 'even' }; es.onmessage({ data: JSON.stringify({ type: 'ticket', ticket: closed[901] }) }); })()`);
+  await waitFor(page, 'one more', `${closedCount} === '501'`);
+  await page.eval(`es.onmessage({ data: JSON.stringify({ type: 'ticket', ticket: { ...closed[0], status: 'idle', updated_at: Date.now() } }) })`);
+  await waitFor(page, 'one fewer', `${closedCount} === '500'`);
+  // Under a filter whose matches are all in hand there is nothing to ask; the next filter's are asked for.
+  await pickArea(page, 'rare');
+  await waitFor(page, 'the ten that match again', `${closedRows} === 10`);
+  await page.eval(`(() => { const i = document.querySelector('.thread-search'); i.value = 'minion 9'; i.dispatchEvent(new Event('input')); })()`);
+  await pickArea(page, 'even');
+  await waitFor(page, 'the search with the filter', `closedFetches.some((q) => q.includes('q=minion') && decodeURIComponent(q).includes('"even"'))`);
+  await pickArea(page, 'odd');
+  await waitFor(page, 'the search again with the new one', `closedFetches.some((q) => q.includes('q=minion') && decodeURIComponent(q).includes('"odd"'))`);
 });
 
 test('opening the Dismissed list builds its rows, each with when it was dismissed, and they stay through a redraw', { skip }, async () => {

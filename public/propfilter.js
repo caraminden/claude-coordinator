@@ -35,6 +35,19 @@ export function matchesPicks(t, picks) {
   return [...picks].every(([key, set]) => [t.properties?.[key] ?? []].flat().some((v) => set.has(v)));
 }
 
+/** The picks as a request carries them, one text per filter. @param {Picks} picks */
+export const picksText = (picks) => JSON.stringify([...picks].map(([key, set]) => [key, [...set]]));
+
+/** The picks in `text` (picksText's), or null when it isn't one. @param {string} text @returns {Picks | null} */
+export function picksFrom(text) {
+  try {
+    const list = JSON.parse(text);
+    return new Map(list.map((/** @type {[string, PropValue[]]} */ [key, values]) => [String(key), new Set(values)]));
+  } catch {
+    return null;
+  }
+}
+
 /** For one key, value → how many minions carry it among those the other keys' picks let through. */
 /**
  * @param {string} key

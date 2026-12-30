@@ -7,7 +7,8 @@ import { account, ago, openView, todayPacific, api, costText, dismissedWhen, h, 
 /** @import { Tips } from './ui/tip.js' */
 import { app, crumbs, openHash, reloadNow, stopChat, stoppingIds, usage } from './core.js';
 import { propFilter, renderPropFilter } from './properties.js';
-import { matchesPicks } from './propfilter.js';
+import { matchesPicks, picksText } from './propfilter.js';
+/** @import { Picks } from './propfilter.js' */
 import { cabalSplit, threadMatches, threadSections } from './threadgroups.js';
 import { plotHue } from './plot-colour.js';
 import { cabalCard, openCabals, plainTitle } from './cabal-card.js';
@@ -18,7 +19,7 @@ import { refreshWelcome, welcomePanel } from './welcome.js';
 import { byUrgency, cardChip, cardsYours, rowBar, rowState, rowUnread, rowWhy, SHIP, spokenCell, workingBy } from './threadstate.js';
 import { progressTrack, waitBar, waitClock, waitLine, waitWords } from './wait.js';
 import { renderInbox, useReleases } from './inbox.js';
-import { CLOSED_PAGE, closedCount, closedState, fetchClosedIds, loadAllClosed, loadMoreClosed, loadedClosed, searchClosed } from './closedlist.js';
+import { CLOSED_PAGE, closedCount, closedState, fetchClosedIds, loadMoreClosed, loadedClosed, reached, searchClosed } from './closedlist.js';
 import { pendingRelease, releaseIds, releaseOrder } from './releases.js';
 import { replaceHash } from './navstack.js';
 import { openDialog } from './ui/dialog.js';
@@ -257,6 +258,9 @@ export function scheduleSidebar() {
   sidebarFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16);
 }
 
+/** This scheme's property filter. @returns {Picks} */
+const picksNow = () => (propFilter.projectId === openView().projectId ? propFilter.picks : new Map());
+
 export function renderSidebar() {
   const el = document.getElementById('threads');
   if (!el || heldWhilePressed(renderSidebar)) return;
@@ -271,7 +275,7 @@ export function renderSidebar() {
   document.getElementById('coordinator-row')?.replaceChildren(threadRow(openView().coordinator, `#/p/${openView().projectId}`));
   renderPropFilter();
   // The property filter narrows open and dismissed minions alike; the Taskmaster always shows.
-  const picks = propFilter.projectId === openView().projectId ? propFilter.picks : new Map();
+  const picks = picksNow();
   const tickets = picks.size ? all.filter((t) => matchesPicks(t, picks)) : all;
   // Its count depends on which minions you've seen, which changes with the rows.
   renderInbox();
@@ -319,10 +323,11 @@ export function renderSidebar() {
   // a big scheme has a thousand, and every minion update redraws.
   closedGroup ??= dismissedGroup();
   closedGroup.open = openView().showClosed;
-  // A property filter has to look at every dismissed minion; the rest of the time a page at a time is read as the list scrolls.
-  if (picks.size && openView().showClosed && closedState().more && !closedState().failed) loadAllClosed().then(() => renderSidebar());
-  closedSummary(picks.size && !closedState().more ? closed.length : closedCount());
-  fillClosed(closed);
+  // A page at a time is read as the list scrolls, the first as soon as it is open: a filter put on or taken off starts at the newest.
+  const s = closedState(openView().tickets, picks);
+  if (openView().showClosed && !s.cursor && s.more && !s.failed && !s.busy) loadMoreClosed(openView().tickets, picks).then(() => renderSidebar());
+  closedSummary(!picks.size ? closedCount() : !s.more ? closed.length : s.cursor ? Math.max(s.total, closed.length) : closedCount());
+  fillClosed(reached(closed, s, openView().id), picks);
   // The list stays in the page while the rest is swapped, so a redraw doesn't restyle its rows.
   if (closedGroup.parentNode !== el) el.replaceChildren(...head, closedGroup, ...tail);
   else {
@@ -358,6 +363,10 @@ let closedUsage = null,
 let closedShown = CLOSED_PAGE,
   /** @type {View['tickets'] | null} */
   closedFor = null,
+  /** @type {Picks} the property filter its rows are through */
+  closedPicks = new Map(),
+  closedPicksKey = '',
+  closedHave = 0, // the rows in hand it could show
   /** @type {HTMLElement} */
   closedFoot,
   /** @type {IntersectionObserver} */
@@ -393,11 +402,12 @@ function closedSummary(n) {
 /** The foot asked for more: build another page of rows, reading it from the server first when the page has none left in hand. */
 async function growClosed() {
   const list = openView().tickets,
-    s = closedState(list);
+    picks = closedPicks,
+    s = closedState(list, picks);
   if (!openView().showClosed || list !== closedFor) return;
-  if (closedShown < loadedClosed(list).length) closedShown += CLOSED_PAGE;
+  if (closedShown < closedHave) closedShown += CLOSED_PAGE;
   else if (s.more && !s.failed) {
-    if (!(await loadMoreClosed(list)) || openView().tickets !== list) return renderClosedFoot();
+    if (!(await loadMoreClosed(list, picks)) || openView().tickets !== list || picks !== closedPicks) return renderClosedFoot();
     closedShown += CLOSED_PAGE;
   } else return;
   renderSidebar();
@@ -405,7 +415,7 @@ async function growClosed() {
 
 /** The foot's words: nothing while more is coming, how to retry after a failed read. */
 function renderClosedFoot() {
-  const s = closedState();
+  const s = closedState(openView().tickets, closedPicks);
   const failed = s.failed && s.more;
   if (!failed) return closedFoot.replaceChildren();
   closedFoot.replaceChildren(
@@ -433,10 +443,14 @@ function closedKey(t) {
 }
 
 /** Fills the Dismissed list with its rows (none while it is shut), building only the rows that are new or changed. */
-/** @param {Ticket[]} closed */
-function fillClosed(closed) {
+/** @param {Ticket[]} closed @param {Picks} picks */
+function fillClosed(closed, picks) {
   const rows = [];
-  if (openView().tickets !== closedFor) {
+  const picksKey = picksText(picks);
+  closedHave = closed.length;
+  if (openView().tickets !== closedFor || picksKey !== closedPicksKey) {
+    closedPicks = new Map([...picks].map(([key, set]) => [key, new Set(set)]));
+    closedPicksKey = picksKey;
     closedFor = openView().tickets;
     closedShown = CLOSED_PAGE;
   }
@@ -517,7 +531,7 @@ export function revealActiveRow() {
 // the chats by meaning (#488), which only Enter or its button runs: each costs the box a CPU-second.
 /** The new-scheme form with its fields by name. @typedef {HTMLFormElement & { about: HTMLTextAreaElement, source: RadioNodeList }} NewSchemeForm */
 /** @typedef {{ q: string, busy: boolean, error?: string }} SearchRun */
-/** @type {{ projectId: number | null, q: string, meaning: (SearchRun & { hits?: MemoryHit[] }) | null, closed: (SearchRun & { tickets: Ticket[], more: boolean }) | null }} */
+/** @type {{ projectId: number | null, q: string, meaning: (SearchRun & { hits?: MemoryHit[] }) | null, closed: (SearchRun & { picks: string, tickets: Ticket[], more: boolean }) | null }} */
 const threadSearch = { projectId: null, q: '', meaning: null, closed: null };
 
 /** @param {number} projectId */
@@ -539,7 +553,8 @@ export function threadSearchBox(projectId) {
   return input;
 }
 
-let closedSearchTimer = 0;
+let closedSearchTimer = 0,
+  searchedPicks = ''; // the filter the last search was asked with
 
 /**
  * The dismissed minions the page hasn't read can't match a search here, so the server is asked, a moment after the last key.
@@ -547,16 +562,18 @@ let closedSearchTimer = 0;
  */
 function searchClosedSoon() {
   clearTimeout(closedSearchTimer);
+  searchedPicks = picksText(picksNow());
   const { projectId, q } = threadSearch;
-  if (!q || !closedState().more) return void (threadSearch.closed = null);
+  if (!q || !closedState().more || !closedState(openView().tickets, picksNow()).more) return void (threadSearch.closed = null);
   closedSearchTimer = setTimeout(async () => {
     const list = openView().tickets;
+    const picks = picksNow();
     /** @type {NonNullable<typeof threadSearch.closed>} */
-    let run = { q, busy: true, tickets: [], more: false };
+    let run = { q, picks: picksText(picks), busy: true, tickets: [], more: false };
     threadSearch.closed = run;
     renderSidebar();
     try {
-      Object.assign(run, await searchClosed(q));
+      Object.assign(run, await searchClosed(q, picks));
     } catch (err) {
       run.error = /** @type {Error} */ (err).message;
     }
@@ -613,8 +630,10 @@ function renderThreadResults(el, tickets) {
   // The Taskmaster's row stays above the search, so results are minions only.
   const found = tickets.filter((t) => threadMatches(t, threadSearch.q));
   // Dismissed minions the page hasn't read, found by the server (searchClosedSoon), after the ones in hand.
-  const asked = threadSearch.closed?.q === threadSearch.q ? threadSearch.closed : null;
-  const picks = propFilter.projectId === openView().projectId ? propFilter.picks : new Map();
+  const picks = picksNow();
+  const last = threadSearch.closed?.q === threadSearch.q ? threadSearch.closed : null;
+  const asked = last?.picks === picksText(picks) ? last : null;
+  if (searchedPicks !== picksText(picks)) searchClosedSoon(); // the filter changed: asked again, once
   const have = new Set(found.map((t) => t.id));
   const results = [...found, ...(asked?.tickets ?? []).filter((t) => !have.has(t.id) && !openView().tickets.has(t.id) && matchesPicks(t, picks))].sort((a, b) => b.updated_at - a.updated_at);
   el.replaceChildren(

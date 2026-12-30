@@ -10,7 +10,7 @@ import * as settings from './settings.js';
 import { ordersMenu, projectTitle, renderGithubStrip, settingsHome } from './settings.js';
 import * as settingsMachines from './settings-machines.js';
 import { isOrdersPage, pageRow } from './settings-pages.js';
-import { closedSnapshot, closedState, fetchClosedByNumber, restoreClosed, setClosedTotal } from './closedlist.js';
+import { closedSnapshot, closedState, fetchClosedByNumber, restartClosed, restoreClosed, setClosedTotal } from './closedlist.js';
 import { breath } from './resync.js';
 import { LAST_SCHEME, renderSidebar, revealActiveRow, threadSearchBox } from './sidebar.js';
 import { startPick } from './pick.js';
@@ -569,7 +569,7 @@ async function refreshScheme(/** @type {number} */ projectId) {
       gone = true;
     }
   // The pages read so far start below these: read from the newest again (the rows already in hand are skipped).
-  if (gone) Object.assign(closedState(list), { cursor: null, more: true });
+  if (gone) restartClosed(list);
   for (const t of open) if (!((list.get(t.id)?.updated_at ?? 0) > t.updated_at)) list.set(t.id, t);
   if (!(openView().coordinator.updated_at > coordinator.updated_at)) openView().coordinator = coordinator;
   Object.assign(openView(), {

@@ -293,6 +293,12 @@ export class Registry {
     );
   }
 
+  /** The targets carrying any of `values` for `key` (a property filter's ticks), without reading every target's record. */
+  targetsWith(type: TargetType, key: string, values: (string | number)[]): Set<number> {
+    const rows = this.db.prepare('SELECT DISTINCT p.target_id AS id FROM property_keys k JOIN properties p ON p.key_id = k.id WHERE k.key = ? AND p.target_type = ? AND p.value IN (SELECT CAST(value AS TEXT) FROM json_each(?))').all(key, type, JSON.stringify(values)) as { id: number }[];
+    return new Set(rows.map((r) => r.id));
+  }
+
   /** forTarget for many targets in one query (a minions list, #1029): each id's record, {} when it has none. */
   forTargets(type: TargetType, ids: number[]): Map<number, Record<string, string | number | string[]>> {
     const rows = this.db

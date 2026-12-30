@@ -276,7 +276,7 @@
   "inTheWay": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "savePaths": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "sharedRepo": ["boot",2,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
-  "noteLink": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
+  "look": ["boot",1,"the tripwire worker (src/tripwire-judge.ts, an approval card's ask) and the hook process only, never the server's thread: test/off-thread-fs.test.ts #2151"],
   "writeSaves": ["boot",1,"hook child process only; server passes throwaway saves"]
  },
  "src/tripwire.ts": {

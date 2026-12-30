@@ -431,11 +431,11 @@ function pushReason(args: Word[], dir: string | null): Verdict | null {
 
 /**
  * What the call has done that git can't show yet (#3120), in order. `from`: folders that will lead elsewhere: a link or a
- * copy (no `kind`), a worktree the call adds from `src` ('tree'), or one it takes away ('gone': what is made there next
- * belongs to its parent, `src`). `on`: the branch each worktree was switched to.
+ * copy (no `kind`), a worktree the call adds from `src` ('tree'), a folder it takes away ('gone': one made there next
+ * belongs to its parent, `src`), or a repo it makes ('own'). `on`: the branch each worktree was switched to.
  */
 export interface RepoNotes {
-  from: { to: string; src: string; kind?: 'tree' | 'gone' }[];
+  from: { to: string; src: string; kind?: 'tree' | 'gone' | 'own' }[];
   on: { tree: string; name: string }[];
 }
 
@@ -450,6 +450,8 @@ const VALUED: Record<string, RegExp> = {
   rebase: /^(-s|-X|-x|--(onto|strategy|strategy-option|exec))$/,
   config: /^(--(type|default|comment|value|url))$/,
   worktree: /^(-b|-B|--reason)$/,
+  init: /^(-b|--(initial-branch|template|separate-git-dir|object-format|ref-format))$/,
+  clone: /^(-[bocuj]|--(branch|origin|config|upload-pack|jobs|depth|reference|reference-if-able|template|separate-git-dir|filter|shallow-since|shallow-exclude|server-option|revision))$/,
 };
 /** A branch as `git fetch` and `git update-ref` complete it. */
 const fullRef = (r: string) => (r.startsWith('refs/') ? r : r.startsWith('heads/') ? `refs/${r}` : `refs/heads/${r}`);
@@ -584,7 +586,9 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
     if (!refs.length) continue;
     for (const named of dirs) {
       if (!named) continue;
-      const { dir, tree } = leadsTo(named, notes);
+      const at = leadsTo(named, notes);
+      if (!at) continue;
+      const { dir, tree } = at;
       if (!shared.has(dir)) shared.set(dir, sharedRepo(dir, cfg));
       const repo = shared.get(dir);
       if (!repo) continue;
@@ -598,19 +602,22 @@ export function sharedRepoReason(sub: string, args: Word[], dirs: (string | null
         );
     }
   }
-  for (const dir of dirs) if (dir) noteGit(sub, calls[0], dir, notes);
+  for (const call of calls) for (const dir of dirs) if (dir) noteGit(sub, call, dir, notes);
   return null;
 }
 
-/** Where a folder leads once the call's own links, copies and removals have run: the folder to ask git in, and the worktree it is in when the call adds that one. */
-function leadsTo(named: string, notes: RepoNotes): { dir: string; tree?: string } {
+/** Where a folder leads once the call's own links, copies and removals have run: the folder to ask git in, and the worktree it is in when the call adds that one. Null in a repo the call makes. */
+function leadsTo(named: string, notes: RepoNotes): { dir: string; tree?: string; gone?: boolean } | null {
   let at = named;
+  let gone = false;
   for (const l of notes.from.toReversed()) {
     if (!under(at, l.to)) continue;
+    if (l.kind === 'own') return null;
     if (l.kind === 'tree') return { dir: l.src, tree: l.to };
+    gone ||= l.kind === 'gone';
     at = l.kind === 'gone' ? l.src : l.src + at.slice(l.to.length);
   }
-  return { dir: basename(at) === '.git' ? dirname(at) : at };
+  return { dir: basename(at) === '.git' ? dirname(at) : at, gone };
 }
 
 const topOf = (dir: string) => git(dir, 'rev-parse', '--show-toplevel')?.out.trim() || dir;
@@ -639,14 +646,24 @@ function movedMain(sub: string, args: Word[], refs: string[], dir: string, tree:
   return null;
 }
 
-/** Notes a switch, and a worktree the call adds or removes: git can't show any of them until the call has run. */
+/** Notes a switch, a worktree the call adds or removes, and a repo it makes: git can't show any of them until the call has run. */
 function noteGit(sub: string, args: Word[], named: string, notes: RepoNotes): void {
-  if (!/^(checkout|switch|worktree)$/.test(sub)) return;
-  const { dir, tree } = leadsTo(named, notes);
+  if (!/^(checkout|switch|worktree|init|clone)$/.test(sub)) return;
   const words = args.map((w) => (w.unknown ? '\0' : w.text));
   const made = madeBranch(sub, words);
-  const plain = words.filter((t, k) => (t === '-' || !t.startsWith('-')) && !(sub === 'worktree' && VALUED.worktree.test(words[k - 1] ?? '')));
+  const plain = words.filter((t, k) => (t === '-' || !t.startsWith('-')) && !VALUED[sub]?.test(words[k - 1] ?? ''));
   const detached = words.some((t) => /^(--detach|-[fq]*d[fq]*)$/.test(t));
+  if (sub === 'init' || sub === 'clone') {
+    // A clone with no folder named goes by its address: x/repo.git and x/repo/.git make `repo`.
+    const to = resolve(named, (sub === 'init' ? plain[0] : (plain[1] ?? basename((plain[0] ?? '').replace(/\/?(\.git)?\/*$/, '')))) ?? '.');
+    const at = leadsTo(to, notes);
+    // `git init` where a repo is already changes nothing.
+    if (at && (sub === 'clone' || at.gone || (!at.tree && !look(join(at.dir, '.git'))))) notes.from.push({ to, src: to, kind: 'own' });
+    return;
+  }
+  const at = leadsTo(named, notes);
+  if (!at) return;
+  const { dir, tree } = at;
   if (sub === 'worktree') {
     if (!plain[1]) return;
     const to = resolve(named, plain[1]);
@@ -677,25 +694,29 @@ function look(p: string) {
 }
 
 /** Notes a link to a worktree, or a copy of one (its .git file still names the shared repo), that an `ln` or `cp` makes, and what an `rm` takes away. */
-export function noteLink(name: string, args: Word[], path: (w: Word) => string | undefined, notes: RepoNotes): void {
-  const paths = args.filter((w) => !w.text.startsWith('-')).map(path);
+export function noteLink(name: string, args: Word[], path: (w: Word) => string[], notes: RepoNotes): void {
+  const words = args.filter((w) => !w.text.startsWith('-'));
   if (name === 'rm') {
-    for (const p of paths) {
-      const to = p && basename(p) === '.git' ? dirname(p) : p;
-      if (to) notes.from.push({ to, src: dirname(to), kind: 'gone' });
+    for (const p of words.flatMap(path)) {
+      const to = basename(p) === '.git' ? dirname(p) : p;
+      notes.from.push({ to, src: dirname(to), kind: 'gone' });
     }
     return;
   }
-  const to = paths.pop();
-  if (!to) return;
-  for (const src of paths) {
-    const git = src && look(join(src, '.git'));
-    if (!git || (name === 'cp' && !git.isFile())) continue;
-    const old = notes.from.some((l) => l.kind === 'gone' && under(to, l.to)) ? undefined : look(to);
-    // Into a folder that is there; over a link to one, `ln -n` decides, so both.
-    if (old) notes.from.push({ to: join(to, basename(src)), src });
-    if (!old?.isDirectory()) notes.from.push({ to, src });
-  }
+  const tos = words.length > 1 ? path(words.pop()!) : [];
+  for (const w of words)
+    for (const src of path(w)) {
+      const git = look(join(src, '.git'));
+      if (!git || (name === 'cp' && !git.isFile())) continue;
+      // `cp -r <src>/. <to>` puts what is in it straight into `to`.
+      const inside = name === 'cp' && /(^|\/)\.\/?$/.test(w.text);
+      for (const to of tos) {
+        const old = look(to);
+        // Into a folder that is there; over a link to one, `ln -n` decides, and the call may make or remove one: both, the deeper one read first.
+        if (inside || !old?.isDirectory() || notes.from.some((l) => l.kind === 'gone' && under(to, l.to))) notes.from.push({ to, src });
+        if (!inside) notes.from.push({ to: join(to, basename(src)), src });
+      }
+    }
 }
 
 /** Why a file git keeps the shared repo's main branch or remotes in is not written by hand, or null. */

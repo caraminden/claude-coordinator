@@ -2566,6 +2566,7 @@ test("the shared repo's main branch and its remotes: moved or changed by hand fr
       ['git branch zz && git checkout zz && git commit --amend --no-edit', repo],
       ['git fetch origin pull/5/head:pr5 && git switch pr5 && git commit --amend --no-edit', repo],
       ['git reset --hard HEAD@{0}', repo],
+      [`rm -rf lib; git clone -q ${repo} lib; (cd lib; git checkout -q main); git commit -a --amend --no-edit`, wt],
       // A worktree made again where one was, and a switch in one the call made.
       [`git worktree remove --force ${side} && git worktree add --detach ${side} other && cd ${side} && git commit --amend --no-edit`, repo],
       [`git worktree add -f ${turnTmp}/n main && cd ${turnTmp}/n && git checkout other && git commit --amend --no-edit`, repo],
@@ -2585,9 +2586,24 @@ test("the shared repo's main branch and its remotes: moved or changed by hand fr
       `cd ${turnTmp}/old && rm -rf .git && git init -q`,
       `mkdir ${turnTmp}/p && cp -r ${wt} ${turnTmp}/p/c; rm -rf ${turnTmp}/p; git clone ${repo} ${turnTmp}/p/c && cd ${turnTmp}/p/c`,
       `rm ${link}; git clone ${repo} ${link}; cd ${link}`,
+      `rm -rf ${turnTmp}/v/*; git clone ${repo} ${link}; cd ${link}`,
+      `rm -rf demo && git init -q demo && cd demo`,
+      `for d in x demo; do rm -rf $d; git clone -q -b other ${repo} $d; done; cd demo`,
+      'cd src && git init -q',
+      `git clone ${repo}/.git; cd repo`,
     ])
       assert.equal(at(`${gone} && git remote add up /x`), 'passes', gone);
-    for (const still of [`cd ${turnTmp}/old`, `rm -rf ${turnTmp}/old; cp -r ${wt} ${turnTmp}/old; cd ${turnTmp}/old`, `rm -rf ${wt}/src; mkdir ${wt}/src; cd ${wt}/src`]) assert.match(at(`${still}; git remote add up /x`), REMOTE, still);
+    for (const still of [
+      `cd ${turnTmp}/old`,
+      `rm -rf ${turnTmp}/old; cp -r ${wt} ${turnTmp}/old; cd ${turnTmp}/old`,
+      `rm -rf ${wt}/src; mkdir ${wt}/src; cd ${wt}/src`,
+      `rm -rf ${turnTmp}/v; mkdir ${turnTmp}/v; cp -r ${wt} ${turnTmp}/v; cd ${turnTmp}/v/9`,
+      `cp -a ${wt}/. ${turnTmp}/v/; cd ${turnTmp}/v`,
+      `cp -r . ${turnTmp}/v && cd ${turnTmp}/v`,
+      'git init -q',
+      `cp -r ${wt} ${turnTmp}/old2; cd ${turnTmp}/old2; git init`,
+    ])
+      assert.match(at(`${still}; git remote add up /x`), REMOTE, still);
     // Back in a worktree on main since before the call.
     sh('git checkout -q other && git checkout -q main');
     assert.equal(at('git checkout - && git reset --hard HEAD~1', repo), 'passes');

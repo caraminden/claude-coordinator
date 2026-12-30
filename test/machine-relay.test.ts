@@ -70,6 +70,23 @@ test("when the agent goes away, its proxies' streams just end: they reconnect on
   );
 });
 
+test("a drop counts the tool connections of minions it cut, never Citadel's own checks (#3150)", () => {
+  const { relay, box } = world();
+  const agent = () => relay.connectAgent(box, stream(), { host: 'h', command: 'fake-mcp' });
+  agent();
+  relay.openSession(box.id, { check: 1 }, 'mcp', 'a check', stream());
+  relay.disconnect(box.id);
+  agent();
+  relay.openSession(box.id, { check: 1 }, 'mcp', 'a check', stream());
+  relay.openSession(box.id, { ticketId: 1, projectId: 1 }, 'mcp', '#1', stream());
+  relay.disconnect(box.id);
+  agent();
+  assert.deepEqual(
+    relay.drops(box.id, 0).list.map((d) => d.cut),
+    [0, 1],
+  );
+});
+
 test('a managed machine names the MCP server it lends, to a starting turn and on the session it opens (2MA6)', () => {
   const { relay, store, box } = world();
   relay.connectAgent(box, stream(), { host: 'h', command: '', managed: true });

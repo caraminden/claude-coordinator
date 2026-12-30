@@ -21,7 +21,7 @@ export interface Drop {
   why: string;
   /** Its program started anew, rather than the same one dialling again; null: an agent from before doesn't say. */
   restarted: boolean | null;
-  /** Tool connections open through it, which ended with it. */
+  /** Tool connections open through it, which ended with it: turns', not Citadel's own checks. */
   cut: number;
 }
 /** The drops since a time, and whether a CI runner on the same PC held its own connection through them or came back since, for whatever reason; null: it has none. */

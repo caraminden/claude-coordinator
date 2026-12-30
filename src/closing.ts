@@ -57,10 +57,10 @@ export class DeployWaits extends Set<number> {
   }
 }
 
-/** The waits in the outbox a minion set to be woken by; what others wait to send it (a relay, its brief) is not its own work. */
 /** A server close's reason without the part that says it closed, for a note that it stays open after all. */
 export const withoutClose = (reason: string) => reason.replace(/,? so it dismissed this fix minion\.?$/, '.');
 
+/** The waits in the outbox a minion set to be woken by; what others wait to send it (a relay, its brief) is not its own work. */
 const OWN_WAKES = new Set(['wake_at', 'wake_when_live', 'file_wake', 'runners_back']);
 
 /** What closing a minion needs from the Runner. */

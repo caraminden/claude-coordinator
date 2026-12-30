@@ -178,6 +178,7 @@ test("a Taskmaster's for-everyone cards merge with the same asker's, never anoth
     ['it runs the film', 'it runs the film'],
     'a later call’s reason joins the card, and pages that show it',
   );
+  assert.equal(mergeCard(app, lord, a, card(a, 'd'))?.stayOpen, 'it runs the film', 'a later call without one hears that the card still has its reason');
   assert.equal(JSON.parse(kinds[0].data).everyone, true, 'the card keeps its everyone mark');
   // Mine lets question_more through to every member's page, as it does the card's results.
   const { inMine } = await import('../public/mine.js');

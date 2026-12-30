@@ -135,7 +135,7 @@ export const CARD_MAX = 8;
  * the card lives, `asker` the thread whose turn asks. Returns the first card's id and link, or null when nothing merges:
  * only a card marked mergeable, with the same `to` and asker, posted in this turn, not answered, settled or full.
  */
-export function mergeCard(app: App, chat: TicketFields, asker: TicketFields, card: Card): { id: string; href: string; merged: true } | null {
+export function mergeCard(app: App, chat: TicketFields, asker: TicketFields, card: Card): { id: string; href: string; merged: true; stayOpen?: string } | null {
   const { store, runner } = app;
   const started = runner.turnStartedAt(asker.id);
   if (started == null || !card.mergeable) return null;
@@ -157,7 +157,7 @@ export function mergeCard(app: App, chat: TicketFields, asker: TicketFields, car
   // The full list rides along, so a page that replays both the card and this event adds only what it lacks.
   runner.emit(chat.id, 'question_more', { id: data.id, questions, ...(stayOpen ? { stayOpen } : {}) });
   runner.broadcastTicket(chat.id);
-  return { id: data.id, href: cardHref(chat, open.id), merged: true };
+  return { id: data.id, href: cardHref(chat, open.id), merged: true, ...(stayOpen ? { stayOpen } : {}) };
 }
 
 /** The Taskmaster that last wrote to a minion (#919): its next message_coordinator goes there, once. */

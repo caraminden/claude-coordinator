@@ -155,7 +155,9 @@ function setPinned(a, pinned) {
   const show = (pin) => {
     Object.assign(a, pin);
     // A shared file's own page, or its row in Files, may be the only one that knew of it: this list holds the pinned alone.
-    if (!a.id && !page().shared?.some((f) => f.path === a.path)) page().shared = [/** @type {SharedFile} */ (a), ...(page().shared ?? [])];
+    // Not read yet, it stays so: a list of this one would say nothing else is pinned.
+    const { shared } = page();
+    if (!a.id && shared && !shared.some((f) => f.path === a.path)) page().shared = [/** @type {SharedFile} */ (a), ...shared];
     setArtifacts(page().artifacts, page().shared);
   };
   const projectId = page().projectId;

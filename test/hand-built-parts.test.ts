@@ -26,6 +26,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
   'settings.js': { loading: 'a status span beside a button that the save and load calls rewrite in place (textContent), not a block that gets replaced' },
   'settings-cloud.js': { loading: "the switch's own state words, rewritten in place (textContent) once the setting loads: moved from settings.js (#2200), not a block that gets replaced" },
   'thread.js': { loading: "the label of the Load earlier button while it loads: a button's own text, not a line" },
+  'files.js': { loading: "the label of its Show more button while it loads: a button's own text, not a line, as in growlist.js" },
   'growlist.js': { loading: "the label of a list's Show more button while it loads: a button's own text, not a line, as in thread.js" },
   'machine-folders.js': { loading: "the clone picker's first option while its agent lists the schemes: a select's own text, not a line (moved from settings-machines.js, #2939)" },
   'home.js': { loading: 'an emptyCard placeholder sized like the card that replaces it' },

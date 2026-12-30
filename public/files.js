@@ -6,6 +6,7 @@ import { lookBookLink } from './look-book.js';
 import { ago, api, fileExt, fileKind, formatSize, h, noAutofill, sharedHref, sharedUrl, threadLabel, view } from './base.js';
 import { pinButton, previewBody } from './artifacts.js';
 import { optimistic } from './ui/optimistic.js';
+import { loadingLine } from './ui/state.js';
 import { toast } from './ui/status.js';
 import { startUpload } from './ui/upload.js';
 
@@ -417,7 +418,7 @@ export function renderFiles(asks = true) {
       return h(
         'section',
         { class: 'files-section' },
-        h('header', {}, h('b', {}, label(key)), h('span', { class: 'count' }, loading ? '…' : n), h('span', { class: 'spacer' }), n > SECTION ? h('button', { type: 'button', class: 'link', onclick: () => choose(key) }, `All ${n} →`) : ''),
+        h('header', {}, h('b', { title: label(key) }, label(key)), h('span', { class: 'count' }, loading ? '…' : n), h('span', { class: 'spacer' }), n > SECTION ? h('button', { type: 'button', class: 'link', onclick: () => choose(key) }, `All ${n} →`) : ''),
         key === 'inbox' ? drop() : '',
         ...of.slice(0, SECTION).map((it) => row(it, key !== TOP && it.where.split('/').length > 2)),
       );
@@ -431,7 +432,7 @@ export function renderFiles(asks = true) {
     };
     const sections = [pinned ? section('pinned', newest([...pins, ...mine.filter((it) => it.pinned && 'id' in /** @type {object} */ (it.file))])) : '', ...['inbox', ...f.shared.filter((k) => k !== 'inbox')].map((k) => section(k, byFolder(k), unseen(k))), f.minions ? section(MINIONS, byFolder(MINIONS)) : ''];
     const left = got ? got.sectioned - got.sections.length : 0;
-    list.replaceChildren(failed, ...sections, loading ? h('p', { class: 'muted' }, 'Loading…') : left > 0 && !failed ? moreButton(left, PAGE / SECTION, ' folders', !!got && lacks(s, got)) : '');
+    list.replaceChildren(failed, ...sections, loading ? loadingLine('Loading…') : left > 0 && !failed ? moreButton(left, PAGE / SECTION, ' folders', !!got && lacks(s, got)) : '');
   } else {
     // The server's rows end part way: one of ours older than the last of them waits for its place.
     const end = !own && got && got.files.length < got.total ? (got.files[got.files.length - 1]?.mtime ?? Infinity) : -Infinity;
@@ -441,11 +442,7 @@ export function renderFiles(asks = true) {
       .map((it) => row(it, true));
     const left = (count ?? rows.length) - rows.length;
     const short = !own && got && lacks(s, got);
-    list.replaceChildren(
-      s.sel !== MINIONS && !terms.length ? drop() : '',
-      ...(rows.length || loading || failed ? rows : [h('p', { class: 'muted' }, terms.length ? 'Nothing matches.' : 'Nothing here yet.')]),
-      failed || (loading ? h('p', { class: 'muted' }, 'Loading…') : left > 0 ? moreButton(left, PAGE, '', !!short) : ''),
-    );
+    list.replaceChildren(s.sel !== MINIONS && !terms.length ? drop() : '', ...(rows.length || loading || failed ? rows : [h('p', { class: 'muted' }, terms.length ? 'Nothing matches.' : 'Nothing here yet.')]), failed || (loading ? loadingLine('Loading…') : left > 0 ? moreButton(left, PAGE, '', !!short) : ''));
   }
   renderPreview([...all, ...mine, ...pins]);
 }

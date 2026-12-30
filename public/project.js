@@ -284,7 +284,7 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
     ? [{ ...stale, dismissed: 0, person_notes: stale.personNotes, build_previews: stale.buildPreviews }, null, known]
     : // The dismissed minions stay on the server until the Dismissed list is opened, searched or linked to: most of a big scheme's payload (#538), 8,000 elements.
       await Promise.all([api(`api/projects/${projectId}?tickets=open`), firstItems, schemes, filter]);
-  const [artifacts, shared, machines] = stale ? [stale.artifacts, stale.shared, stale.machines] : files ? await files : [[], [], []]; // null: that read failed
+  const [artifacts, shared, machines] = stale ? [stale.artifacts, stale.shared, stale.machines] : files ? await files : [[], null, []]; // null: not read yet, or that read failed
   let tickets = open;
   // A link to a dismissed minion fetches that one minion; any other open draws without it.
   const findClosed = main.kind === 'chat' && main.number != null && dismissed && !open.some((/** @type {Ticket} */ t) => t.number === main.number);
@@ -331,7 +331,7 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
     cabals: cabals ?? [], // open Plots' cards (src/cabal-cards.ts)
     buildPreviews: !!build_previews, // this server runs the scheme's code, so each build branch has a preview (src/previews.ts)
     artifacts: artifacts ?? [],
-    shared: shared,
+    shared,
     filesFailed: artifacts === null, // the read failed: say so, not "no files" or "Artifact removed" (HP16)
     artifactId: main.artifact?.id ?? null,
     machines,

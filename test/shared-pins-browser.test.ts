@@ -74,7 +74,10 @@ test('a scheme opens on its pinned shared files; Files asks for the rest, and pi
 test('a pins read that fails leaves Files its stars: the row says what the server said', { skip }, async () => {
   const page = await browser.page(`${app.base}?no-pins#/p/1/shared`, { width: 1280, height: 800 });
   await waitFor(page, 'every file on the Files page', `${LISTED} === 3`);
-  assert.equal(await page.eval(`document.querySelectorAll('#files-list .pin.on').length`), 1);
+  const starred = `[...new Set([...document.querySelectorAll('#files-list .files-row')].filter((r) => r.querySelector('.pin.on')).map((r) => r.querySelector('.name').textContent))].sort().join()`;
+  assert.equal(await page.eval(starred), 'plan.md');
+  // Pinning one more says nothing of the rest.
+  assert.equal(await page.eval(`([...document.querySelectorAll('#files-list .files-row')].find((r) => r.textContent.includes('loose.md')).querySelector('.pin').click(), ${starred})`), 'loose.md,plan.md');
 });
 
 test("an unpinned shared file's page still has its Pin button, and pinning it puts it in the sidebar", { skip }, async () => {

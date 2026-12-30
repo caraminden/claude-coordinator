@@ -1,21 +1,16 @@
 // ui/chat.js in a real browser (test/browser.ts): a block taller than the chat shows from its top, at a desktop's and a
 // phone's width (#3152); everything else keeps the chat at its end (#287, test/chat-follow.test.js).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { chromium, launch, type Browser } from './browser.ts';
+import { chromium, launch, serveUi, skipMessage, type App, type Browser } from './browser.ts';
 
 const bin = chromium();
-const skip = !bin && 'no headless Chromium in ~/.cache/ms-playwright';
-const pub = join(import.meta.dirname, '..', 'public');
+const skip = !bin && skipMessage;
 
 // A card is as tall as its call's `h`; `fill(id, h)` is its own content arriving later. `at()` reads once the frame has drawn
 // and its resize and scroll events are out.
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<link rel="stylesheet" href="/ui/base.css"><style>body { margin: 0 } #chat { height: 500px }</style><div id="chat"></div>
+<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/ui/base.css"><style>body { margin: 0 } #chat { height: 500px }</style><div id="chat"></div>
 <script type="module">
   import { mountChat } from '/ui/chat.js';
   const cards = {};
@@ -32,6 +27,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
   window.text = (delta, message = 'm') => ({ type: 'text', data: { delta, message } });
   window.end = { type: 'end', data: {} };
   window.long = (n) => Array.from({ length: n }, (_, i) => 'Line ' + i).join('\\n\\n');
+  window.press = (sel) => { const b = box.querySelector(sel); b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); b.click(); };
   window.wheel = (dy) => { box.dispatchEvent(new WheelEvent('wheel', { deltaY: dy })); box.scrollTop += dy; };
   const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   // top: how far under the chat's top the last block of that kind starts; end: how far the chat is from its end.
@@ -44,27 +40,18 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
   window.ready = true;
 </script>`;
 
-let server: Server;
+let app: App;
 let browser: Browser;
-let base = '';
 
 before(async () => {
   if (skip) return;
-  server = createServer((req, res) => {
-    const path = new URL(req.url ?? '/', 'http://x').pathname;
-    if (path === '/') return res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
-    const m = /^\/ui\/([a-z-]+\.(js|css))$/.exec(path);
-    if (!m) return res.writeHead(404).end();
-    res.writeHead(200, { 'content-type': m[2] === 'js' ? 'text/javascript' : 'text/css' }).end(readFileSync(join(pub, 'ui', m[1])));
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  app = await serveUi(PAGE);
   browser = await launch(bin!);
 });
 
 after(async () => {
   await browser?.close();
-  await new Promise((r) => (server ? server.close(r) : r(null)));
+  await app?.close();
 });
 
 type At = { top: number; end: number; latest: boolean };
@@ -74,7 +61,7 @@ const atEnd = (a: At, what: string) => assert.ok(a.end <= 1 && !a.latest, `${wha
 
 for (const width of [1440, 390]) {
   const open = async () => {
-    const page = await browser.page(base, { width, height: 800 });
+    const page = await browser.page(app.base, { width, height: 800 });
     return (js: string, sel = '.cui-card') => page.eval<At>(`(async () => { ${js}; return at(${JSON.stringify(sel)}); })()`);
   };
 
@@ -116,7 +103,8 @@ for (const width of [1440, 390]) {
   test(`a click in a card that has its result, "Latest ↓" and a narrower window don't move you (${width} px)`, { skip }, async () => {
     const run = await open();
     atTop(await run(`chat.load(past); chat.ask('go'); chat.push(card('a', 1400)); chat.push(result('a'))`), 'arrived with its result');
-    atTop(await run(`document.querySelector('.cui-card button').click(); chat.push(text('More', 'n'))`), 'sorted it, then more came', true);
+    atTop(await run(`press('.cui-card button'); fill('a', 1420)`), 'pressed in it, nothing under it');
+    atTop(await run(`chat.push(text('More', 'n'))`), 'then more came', true);
     atEnd(await run(`chat.ask('next')`), 'the next message');
     const up = await run(`wheel(-300); await at(); chat.push(card('b', 1400))`);
     assert.ok(up.end > 1000 && up.latest, `reading further up: ${JSON.stringify(up)}`);

@@ -512,10 +512,13 @@ export function mountChat(el, opts = {}) {
     follow = true;
     tall = null;
   };
+  /** How far `node` is under its place at the chat's top. @param {HTMLElement} node */
+  const offTop = (node) => node.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientTop - TOP_GAP;
   const markLatest = () => {
-    // Held at a tall block's top, "Latest ↓" is for what came under it: over the block's own words it would only cover them.
-    const under = tall?.hold && log.getBoundingClientRect().bottom - tall.node.getBoundingClientRect().bottom > TOP_GAP;
-    latest.hidden = follow || (!!tall?.hold && !under);
+    // At the top of a tall block that is the newest thing, "Latest ↓" would only cover the block's own words.
+    const n = nodes.at(-1);
+    const newest = tall && n?.reply.lastChild === tall.node && !n.choices;
+    latest.hidden = follow || (!!tall && !!newest && Math.abs(offTop(tall.node)) < 2);
   };
   let width = 0;
   // At the end, a block taller than the chat shows its top, not its bottom (#3152). Only as it arrives or fills in: one that
@@ -542,7 +545,7 @@ export function mountChat(el, opts = {}) {
       el.scrollTop = el.scrollHeight;
     }
     findTall();
-    if (tall?.hold) el.scrollTop += tall.node.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientTop - TOP_GAP;
+    if (tall?.hold) el.scrollTop += offTop(tall.node);
     markLatest();
   };
   const onScroll = () => {

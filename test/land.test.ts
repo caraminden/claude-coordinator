@@ -1,7 +1,7 @@
 // Part 1 of 4 of the land tests (#2208); the shared setup is in land-setup.ts.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { land, env, git, setup, tickets, issued, ci } from './land-fixture.ts';
@@ -114,8 +114,8 @@ test("a red run's full log is kept under the branch's name, so the next landing 
   };
   const first = refused();
   writeFileSync(first, 'red, the first try\n');
-  for (let i = 1; i <= 5; i++) writeFileSync(join(state, `land-red-ticket-1-x.${i}.log`), 'older\n');
-  for (let i = 1; i <= 5; i++) utimesSync(join(state, `land-red-ticket-1-x.${i}.log`), 1, Date.now() / 1000 - 3600 + i);
+  // Named by the time in nanoseconds, as the script does: 2017's, so older than the first try's.
+  for (let i = 1; i <= 5; i++) writeFileSync(join(state, `land-red-ticket-1-x.150000000000000000${i}.log`), 'older\n');
   const second = refused();
   assert.notEqual(second, first);
   assert.equal(readFileSync(first, 'utf8'), 'red, the first try\n', "a second red run doesn't replace the first's (#3135)");

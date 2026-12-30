@@ -81,7 +81,8 @@ function keepPlace(root) {
   // Pointing at something else in the same scroller (Needs you, over the minions list): scrolling would move that.
   if (over && !pointing && box.contains(over)) return none;
   const page = box === document.scrollingElement;
-  const top = page ? 0 : box.getBoundingClientRect().top;
+  // A phone's panel keeps Needs you and the search box stuck over the rows: sight starts under them.
+  const top = Math.max(page ? 0 : box.getBoundingClientRect().top, box.querySelector('.panel-pin')?.getBoundingClientRect().bottom ?? 0);
   const bottom = page ? innerHeight : box.getBoundingClientRect().bottom;
   /** @type {{ key: string, top: number, far: number }[]} */
   const inSight = [];

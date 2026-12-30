@@ -399,6 +399,7 @@ const LINKS: LinkSetting[] = [
   link('my_instructions', 'My instructions', 'you', '/my-instructions', 'my-instructions', OWN, 'The minions they own.', ['PUT /api/projects/:project/my-instructions']),
   link('notifications', 'Notifications', 'you', '/notifications', 'notify-this-device', OWN, 'Only the person whose it is.', ['PUT /api/push/subscription', 'PATCH /api/push/subscription', 'DELETE /api/push/subscription']),
   link('hide_scheme', 'Hide this scheme', 'you', '/members', 'hide-scheme', OWN, 'Only the person whose it is.', ['PUT /api/projects/:project/hidden']),
+  link('live_card', 'What went live', 'you', '/members', 'live-card', OWN, 'Only the person whose it is.', ['PUT /api/projects/:project/gone-live']),
 ];
 
 export const SETTINGS: readonly Setting[] = [...BUTTONS, ...LINKS];

@@ -240,6 +240,16 @@ async function stateful(id: number) {
   return dir;
 }
 
+/** askCheckpoint, handed back once it is waiting (it pokes the machine then). It reads the turn's `machine` file first, so a sync sent before that can miss it. */
+async function asking(dir: string, opts?: Parameters<typeof askCheckpoint>[1]) {
+  const poke = machineLink.poke;
+  const waits = new Promise<void>((r) => (machineLink.poke = () => r()));
+  const over = askCheckpoint(dir, opts);
+  await Promise.race([waits, over]);
+  machineLink.poke = poke;
+  return { over };
+}
+
 test('a checkpoint asked for here waits for the agent to finish it, and says why when it cannot', async (t) => {
   const was = { ...machineLink };
   t.after(() => Object.assign(machineLink, was));
@@ -247,7 +257,7 @@ test('a checkpoint asked for here waits for the agent to finish it, and says why
   assert.equal(await askCheckpoint(await placed(5)), null, 'a turn with no state to sync has nothing to wait for');
   const dir = await stateful(5);
   let done: NotHome | null | undefined;
-  const asked = askCheckpoint(dir).then((p) => (done = p));
+  const asked = (await asking(dir)).over.then((p) => (done = p));
   const r = await one(5, { dir });
   assert.ok(r.checkpoint! > 0);
   assert.match(r.script!, /^[0-9a-f]{16}$/);
@@ -258,7 +268,7 @@ test('a checkpoint asked for here waits for the agent to finish it, and says why
   assert.equal(done, null);
   assert.equal((await one(5, { dir })).checkpoint, undefined, 'asked once');
 
-  const second = askCheckpoint(dir);
+  const second = (await asking(dir)).over;
   await one(5, { dir, home: (await one(5, { dir })).checkpoint!, homeFailed: 'disk full' });
   assert.match((await second)!.problem, /ended with "disk full"\. Try once more; .*fixed first/);
   machineLink.online = () => false;
@@ -285,7 +295,7 @@ async function slowSyncs(t: TestContext, id: number) {
   };
   const ask = async (since?: number) => {
     const wait: { late?: NotHome | null } = {};
-    const over = askCheckpoint(dir, { since }).then((late) => (wait.late = late));
+    const over = (await asking(dir, { since })).over.then((late) => (wait.late = late));
     return { wait, over, id: (await one(id, { dir })).checkpoint! };
   };
   return { dir, pass, ask };

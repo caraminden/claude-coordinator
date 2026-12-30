@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MinionQueue, migrateQueues, queueKey } from '../src/minion-queue.ts';
 import type { QueuedMessage } from '../src/runner.ts';
+import { turnAsk } from '../src/turn-launch.ts';
 
 // The one queue (#1378) over a plain map, the settings table's shape.
 function mapStore(init: Record<string, unknown> = {}) {
@@ -230,4 +231,30 @@ test('a migration cut off after its new rows were written runs again without dou
   migrateQueues(s);
   assert.deepEqual(s.getSetting(queueKey(1)), { msgs: [msg('a', 1)], held: [msg('m', 2)] });
   assert.equal(s.m.size, 1);
+});
+
+test("a cut-off turn's message lends a turn someone else starts nothing of its sender's: whose ask it is, their secrets and their word come from what started it", () => {
+  const ids: Record<string, number> = { Cara: 1, Josh: 2 };
+  const ask = (batch: QueuedMessage[], person: number) => turnAsk({ batch, resumed: false, keepalive: false, before: null, relay: undefined, person, personOf: (author) => ids[author] ?? null, isAdmin: () => true });
+  const unheard = () => {
+    const q = new MinionQueue(mapStore());
+    q.put(1, { ...msg('mine'), typed: true, own: true });
+    q.take(1);
+    q.giveBack(1, true, true);
+    return q;
+  };
+  const alone = unheard().take(1);
+  assert.equal(ask(alone, 1).secretPerson, 1, 'run again by itself, it is still her own');
+  assert.equal(alone[0].typed, true);
+
+  const relayed = unheard();
+  relayed.put(1, { author: 'Minion #7', text: 'a relay', images: [], from: 7, asker: 2 });
+  const batch = relayed.take(1);
+  assert.deepEqual(texts(batch), ['mine', 'a relay'], 'read in the order they were sent');
+  assert.deepEqual(ask(batch, 1), { asker: 2, askers: [2], secretPerson: null, from: 7 });
+  assert.ok(!batch.some((m) => m.typed));
+
+  const other = unheard();
+  other.put(1, { author: 'Josh', text: 'and mine', images: [], typed: true, own: true });
+  assert.deepEqual(ask(other.take(1), 2), { asker: 2, askers: [2], secretPerson: 2, from: undefined });
 });

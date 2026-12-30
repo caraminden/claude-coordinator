@@ -153,7 +153,8 @@ export class MinionQueue {
     const r = this.get(id);
     const rides = this.riding(id, paid, r);
     const stay = r.refused?.filter((m) => !rides.includes(m));
-    const held = r.held ?? [];
+    // A cut-off turn's message that rides in a turn something else starts lends it nothing of its sender's: not their secrets, nor their word (#3159).
+    const held = (r.held ?? []).map((m) => (m.rerun && r.msgs?.length ? { ...m, own: undefined, typed: undefined, rides: true as const } : m));
     const batch = [...held.filter((m) => m.rerun), ...(r.msgs ?? []), ...held.filter((m) => !m.rerun), ...rides]; // a cut-off turn's came before the rest
     if (!batch.length && !r.owed && !r.coldAt) return [];
     this.edit(id, (r) => {

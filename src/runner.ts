@@ -3850,7 +3850,7 @@ export class Runner {
       // One set to run on that computer goes back in the line, which starts it once it is signed in to there.
       out = outcome({ ...end, account: pick && 'resetAt' in pick ? 'all-limited' : pick || bound || lost?.elsewhere ? 'ready' : null });
     }
-    if (!turn?.offset) this.queue.giveBack(ticketId, !this.queue.size(ticketId), true); // no line from claude: its session may lack the batch. First of what waits, or held, which starts no turn (#3159)
+    if (!turn?.offset) this.queue.giveBack(ticketId, true, true); // no line from claude: its session may lack the batch. Held: it starts no turn, and picks no login for one someone else starts (#3159)
     const says: LostTurn = { who: this.store.getUser(turn?.person ?? -1)?.name ?? 'This person', key: turn?.account === API_ACCOUNT, at, lost };
     const next = pick && !('resetAt' in pick) ? pick : null;
     if (out.kind === 'switch-account' && out.retry && (next || bound || lost?.elsewhere)) {

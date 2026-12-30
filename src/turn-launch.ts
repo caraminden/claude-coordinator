@@ -772,7 +772,7 @@ export function turnSettings(ticket: Pick<Ticket, 'kind' | 'model' | 'effort'>, 
 
 /** What turnAsk decides from. */
 export interface TurnAskFacts {
-  batch: Pick<QueuedMessage, 'author' | 'from' | 'asker' | 'own' | 'resumes'>[];
+  batch: Pick<QueuedMessage, 'author' | 'from' | 'asker' | 'own' | 'resumes' | 'rides'>[];
   /** It carries on a stopped turn, by its retry counts. An account switch or a pause leaves none: their batch opens with a `resumes` line. */
   resumed: boolean;
   keepalive: boolean;
@@ -797,7 +797,8 @@ export interface TurnAskFacts {
  * - `from`: the minion whose relay it answers. A resume keeps the stopped turn's, unless a person's message rides along (#1452).
  */
 export function turnAsk(f: TurnAskFacts): { asker: number | null; askers: number[]; secretPerson: number | null; from: number | undefined } {
-  const { batch, before, person, personOf } = f;
+  const { before, person, personOf } = f;
+  const batch = [...f.batch.filter((m) => !m.rides), ...f.batch.filter((m) => m.rides)]; // the rest says first who it answers (#3159)
   const resumes = f.resumed || batch.some((m) => m.resumes);
   const asked = [...(resumes || f.keepalive ? [before] : []), ...batch.map((m) => (m.asker !== undefined ? m.asker : personOf(m.author, m.from)))].filter((a): a is number => a !== null);
   const asker = asked.find((a) => !f.isAdmin(a)) ?? asked[0] ?? before ?? person;

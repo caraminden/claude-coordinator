@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { utimes } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -368,13 +369,11 @@ test('a container turn whose wrapper process is gone and whose heartbeat stopped
   // The wrapper first, as a killed container ends both with no last word: killed second, a wrapper scheduled between the kills recorded claude's SIGKILL in exit.json, and the turn read as killed by a signal, not as its container gone (#1471).
   process.kill(wrapper, 'SIGKILL');
   process.kill(claude, 'SIGKILL');
+  // Stopped a minute ago, and kept so: until its podman exec returns the server beats for it as well, every 5 s, and one such beat after this read as a live turn for 30 s.
   const old = new Date(Date.now() - 60_000);
-  utimesSync(join(dir, 'beat'), old, old);
-  await until('the turn is cut off', () => status(id) !== 'running');
-  assert.ok(
-    notes(id).some((e) => /killed before it finished[\s\S]*its container was killed/.test(e)),
-    'named as killed',
-  );
+  const stopped = () => utimes(join(dir, 'beat'), old, old).catch(() => {}); // its folder goes as it ends
+  // By its note, which stays: its resume is running again within resumeGapMs.
+  await until('the turn is cut off, named as killed', async () => (await stopped(), notes(id).some((e) => /killed before it finished[\s\S]*its container was killed/.test(e))));
   // A first kill is resumed by the server (#1364), with the message this claude said nothing to (#3159): let go of its hold, it ends well.
   writeFileSync(release, '');
   await until('the resume ends', () => status(id) === 'idle' && !r.isRunning(id) && !r.killWait(id));

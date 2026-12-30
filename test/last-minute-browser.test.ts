@@ -16,8 +16,10 @@ const pub = join(import.meta.dirname, '..', 'public');
 const APP = `<!doctype html><meta charset="utf-8"><title>Peek</title><button id="go" aria-label="Load auras">x</button><input id="f">
 <script type="module">
   await import('/apps/_citadel/rail.js');
-  document.getElementById('go').onclick = () => fetch('/broken?key=hunter2');
-  parent.postMessage({ test: 'ready' }, '*');
+  const say = (test) => parent.postMessage({ test }, '*');
+  document.getElementById('go').onclick = () => fetch('/broken?key=hunter2').then(() => say('answered'));
+  new MutationObserver(() => document.querySelector('.cui-menu') && say('menu')).observe(document.body, { childList: true, subtree: true });
+  say('ready');
 </script>`;
 
 let srv: Booted;
@@ -71,12 +73,26 @@ const record = async (page: Page) => {
 
 test('That was wrong sends the failed request, the error and the freeze, and none of the words typed or read', { skip }, async () => {
   const { page, id } = await open('Wrong');
+  // Buttons that hold somebody's words, outside the messages: a one-tap reply, and a card's answer in its menu.
+  await page.eval(`{
+    const box = Object.assign(document.createElement('div'), { innerHTML: '<span class="replies"><button>Ship the walrus</button></span><button role="menuitem">Answer: the heron one</button>' });
+    document.body.append(box);
+    for (const b of box.querySelectorAll('button')) b.click();
+    box.remove();
+  }`);
+  const typedIn = `document.querySelector('.composer textarea').value`;
   await press(page, '.composer textarea');
   await page.send('Input.insertText', { text: 'giraffe password' });
   await press(page, '#log .msg.user');
   await page.eval(`fetch('api/no-such-thing?q=ostrich', { method: 'POST', body: 'flamingo' }).then(() => {})`);
   await page.eval(`fetch('http://127.0.0.1:1/api/invite/a8f3k2l9d7s6a5f4g3h2').catch(() => {})`);
-  await page.eval(`queueMicrotask(() => { throw new Error('the list broke'); })`);
+  // What was typed, in an address's path and in errors.
+  await page.eval(`fetch('api/find/' + ${typedIn}.replace(' ', '-')).then(() => {})`);
+  await page.eval(`void Promise.reject(new Error('no match for ' + ${typedIn}))`);
+  await page.eval(`queueMicrotask(() => { throw new TypeError('bad ' + ${typedIn}); })`);
+  await page.eval(`queueMicrotask(() => null.rows)`);
+  await page.eval(`{ const live = new EventSource('api/no-such-live'); live.onerror = () => live.close(); }`);
+  await page.eval(`{ const was = location.hash; history.pushState(null, '', '#/status'); history.replaceState(null, '', was); }`);
   await page.eval(`queueMicrotask(() => JSON.parse('pelican, not JSON'))`);
   await page.eval(`{ const t = performance.now(); while (performance.now() - t < 700); }`);
   await until('the freeze measured', () => page.eval<boolean>(`citadelSlow.frozen().some((f) => f.end - f.start > 300)`));
@@ -103,13 +119,20 @@ test('That was wrong sends the failed request, the error and the freeze, and non
   assert.ok(minute.includes(seen), 'what was shown is what was sent');
   assert.match(minute, /-\d+\.\ds {2}POST \/c\/api\/no-such-thing\?q=… → 40\d in \d+ ms/);
   assert.match(minute, /GET 127\.0\.0\.1:1\/api\/invite\/… → failed, no answer/);
-  assert.match(minute, /error: Uncaught Error: the list broke/);
+  assert.match(minute, /GET \/c\/api\/find\/… → 40\d in/);
+  assert.match(minute, /uncaught rejection: Error \(its words are left out\)/);
+  assert.match(minute, /error: Uncaught TypeError: bad …/);
+  assert.match(minute, /error: Uncaught TypeError: Cannot read properties of null \(reading 'rows'\)/);
+  assert.match(minute, /error: SyntaxError \(its words are left out\)/);
+  assert.match(minute, /live updates \(\/c\/api\/no-such-live\) dropped/);
+  assert.match(minute, /went to \/c\/#\/status/);
+  assert.match(minute, /pressed menuitem "Answer: …"/);
   assert.match(minute, /page frozen for \d+ ms/);
   assert.match(minute, /typed in text box/);
   assert.match(minute, /live updates \(\/c\/api\/stream\) connected/);
   assert.match(minute, /window 1280×800 at 1x · light theme/);
   assert.match(minute, /Citadel [0-9a-f]+ ·/);
-  for (const word of ['giraffe', 'zebra', 'ostrich', 'flamingo', 'pelican', 'a8f3k2']) assert.ok(!minute.includes(word), `"${word}" is not in the record:\n${minute}`);
+  for (const word of ['giraffe', 'zebra', 'ostrich', 'flamingo', 'pelican', 'a8f3k2', 'walrus', 'heron']) assert.ok(!minute.includes(word), `"${word}" is not in the record:\n${minute}`);
   assert.equal(await page.eval(chip), false, 'the chip went with the message');
 });
 
@@ -149,7 +172,7 @@ test("on a phone, pick mode has it for what a long press doesn't reach", { skip 
 test("in a framed app it carries the app's page and Citadel's, without what was typed in the app", { skip }, async () => {
   const { page } = await open('Wrong app');
   await page.eval(`(() => {
-    addEventListener('message', (e) => { if (e.data?.test === 'ready') window.appReady = true; });
+    addEventListener('message', (e) => { if (e.data?.test) (window.told ??= {})[e.data.test] = true; });
     // Its own #frames, over the page: Citadel's sits under what the chat draws.
     const frames = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'frames' }));
     frames.style.cssText = 'display:block;position:fixed;inset:0 auto auto 0;z-index:2147483000';
@@ -159,7 +182,7 @@ test("in a framed app it carries the app's page and Citadel's, without what was 
     f.id = 'peek';
     frames.append(f);
   })()`);
-  await waitFor(page, "the app's page", 'window.appReady === true && document.elementFromPoint(16, 18)?.id === "peek"');
+  await waitFor(page, "the app's page", 'window.told?.ready && document.elementFromPoint(16, 18)?.id === "peek"');
   // In the frame at 0,0: the button is at its top left, the field right of it.
   const at = async (x: number, y: number, button: 'left' | 'right' = 'left') => {
     for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 });
@@ -167,9 +190,10 @@ test("in a framed app it carries the app's page and Citadel's, without what was 
   await at(60, 18);
   await page.send('Input.insertText', { text: 'giraffe' });
   await at(16, 18);
+  await waitFor(page, "the app's failed request", '!!window.told.answered');
   await at(16, 18, 'right');
+  await waitFor(page, "the app's menu", '!!window.told.menu');
   // The menu is in the app's own page, on another origin: its third item, by keyboard.
-  await new Promise((r) => setTimeout(r, 300)); // timing-ok: the test can't see into the frame
   for (const k of ['ArrowDown', 'ArrowDown', 'Enter']) await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: k === 'Enter' ? 13 : 40, ...(k === 'Enter' ? { text: '\r' } : {}) });
   await waitFor(page, 'the chip', chip);
   const text = await record(page);

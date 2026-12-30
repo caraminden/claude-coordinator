@@ -34,13 +34,26 @@ const safely =
 /** @param {number} ms */
 const took = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
-// A long run that isn't plain words (a token, a hash), or one with escapes in it (somebody's words), is cut out.
+/** The box last typed in, and its line. @type {{ el: EventTarget | null, entry: { end: number } | undefined }} */
+let typing = { el: null, entry: undefined };
+/** What that box holds now, only to cut it out of what's kept. */
+const typedNow = () => {
+  const { el } = typing;
+  return (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value : el instanceof HTMLElement ? el.textContent : '').trim();
+};
+/** @param {string} s */
+const slug = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-');
+
+// A part of an address is cut out when it's long (a token, a title) and not a script's name, has escapes in it
+// (somebody's words), or is what was just typed (a search an app puts in its path).
 /** @param {string} path */
-const cleanPath = (path) =>
-  path
+const cleanPath = (path) => {
+  const words = slug(typedNow());
+  return path
     .split('/')
-    .map((s) => (s.includes('%') || (s.length >= 20 && !/^[a-z]+([-_.][a-z]+)*$/i.test(s)) ? '…' : s))
+    .map((s) => (s.includes('%') || (s.length >= 20 && !/^[a-z]+([-_.][a-z]+)*\.m?js$/i.test(s)) || (words && slug(s) === words) ? '…' : s))
     .join('/');
+};
 /** @param {string} query */
 const cleanQuery = (query) => {
   const names = [...new Set(new URLSearchParams(query).keys())].filter((k) => /^[\w-]{1,20}$/.test(k));
@@ -62,7 +75,7 @@ export function cleanUrl(url) {
 
 const CONTROL = 'button, a[href], input, select, textarea, summary, label, [role=button], [role=tab], [role=menuitem], [role=option], [role=switch], [contenteditable]:not([contenteditable=false]), [data-part]';
 // Words inside these are somebody's, not the page's own.
-const WORDS = '.log, .msg, .cui-chat, .cui-md, pre, a[href], [role=option], [contenteditable]:not([contenteditable=false])';
+const WORDS = '.log, .msg, .replies, .cui-chat, .cui-md, pre, a[href], [role=option], [contenteditable]:not([contenteditable=false])';
 /** @type {Record<string, string>} */
 const KIND = { a: 'link', input: 'field', textarea: 'text box', select: 'dropdown', summary: 'section toggle' };
 
@@ -72,7 +85,8 @@ function control(target) {
   const el = target.closest(CONTROL) ?? target;
   const tag = el.tagName.toLowerCase();
   const own = el.matches('button, [role=button], [role=tab], [role=menuitem], [role=switch], summary, label') && !el.closest(WORDS) ? el.textContent : el instanceof HTMLInputElement && /^(button|submit|reset)$/.test(el.type) ? el.value : '';
-  const name = (el.getAttribute('aria-label') || own || '').replace(/\s+/g, ' ').trim();
+  // What follows a colon is what the control is about ("Answer: Ship it"), often somebody's words.
+  const name = (el.getAttribute('aria-label') || own || '').replace(/\s+/g, ' ').trim().replace(/: .+/, ': …');
   const part = el.closest('[data-part]')?.getAttribute('data-part');
   const link = el instanceof HTMLAnchorElement ? ` to ${cleanUrl(el.href)}` : '';
   const classes = [...el.classList].slice(0, 2).map((c) => `.${c}`);
@@ -80,8 +94,6 @@ function control(target) {
   return `${el.getAttribute('role') ?? KIND[tag] ?? tag}${name && name.length <= 60 ? ` "${name}"` : ''}${link} (${tag}${classes.join('')}${part ? `, part ${part}` : ''})`;
 }
 
-/** @type {{ el: EventTarget | null, entry: { end: number } | undefined }} */
-let typing = { el: null, entry: undefined };
 /** One line for a run of typing in one box. @param {Event} e */
 function typed(e) {
   const el = e.composedPath()[0] ?? null;
@@ -187,13 +199,21 @@ function moved() {
   here = now;
 }
 
-/** An error's words, without the piece of an answer a JSON error quotes or an address's query. @param {unknown} message */
-const errorText = (message) =>
-  String(message ?? '')
-    .replace(/, .*is not valid JSON/s, ', … is not valid JSON')
-    .replace(/https?:\/\/[^\s)'"]+/g, (u) => cleanUrl(u))
-    .replace(/\s+/g, ' ')
-    .slice(0, 200);
+/**
+ * The browser's own words for an error, without a value they quote. An error the page made itself can hold anything (a
+ * box's text, a server's answer), so that one gives its kind only: its place says which it was.
+ * @param {unknown} err @param {unknown} message
+ */
+function errorText(err, message) {
+  const own = err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
+  if (err != null && !own) return `${err instanceof DOMException || err instanceof Error ? String(err.name).replace(/\W.*/s, '') : typeof err} (its words are left out)`;
+  let text = String(message ?? '')
+    .replace(/(on string|search for) .*/s, '$1 …')
+    .replace(/https?:\/\/[^\s)'"]+/g, (u) => cleanUrl(u));
+  const words = typedNow();
+  if (words.length > 2) text = text.replaceAll(words, '…');
+  return text.replace(/\s+/g, ' ').slice(0, 200);
+}
 /** @param {string} kind @param {unknown} err @param {unknown} message @param {string} [place] */
 function failed(kind, err, message, place) {
   const at =
@@ -203,7 +223,7 @@ function failed(kind, err, message, place) {
       ?.slice(1)
       .join(':');
   const [, file = '', line = ''] = /^(.*?):(\d+)$/.exec(at ?? '') ?? [];
-  add(`${kind}: ${errorText(message)}${file ? ` at ${cleanUrl(file)}:${line}` : ''}`);
+  add(`${kind}: ${errorText(err, message)}${file ? ` at ${cleanUrl(file)}:${line}` : ''}`);
 }
 
 /** Citadel's page measures its own pauses (slow-moments.js); an app's page has this heartbeat. @type {Frozen[]} */

@@ -22,8 +22,11 @@ const remove = window.citadel.menu.add('.item[data-id]', (el, event) => [
 That was wrong (#3143) is Point at this plus the last minute of your page and Citadel's: which controls were pressed,
 page changes, requests with their status and time, dropped live updates, uncaught errors and freezes. It needs nothing
 from you: rail.js records it in the page's memory (it wraps `fetch`, `XMLHttpRequest`, `EventSource` and `WebSocket`),
-and it leaves the page only with a message the person sends. It never holds typed text, bodies or query values. Give an
-icon-only button an `aria-label` that says what it does, as that is its name there; don't put a person's words in one.
+and it leaves the page only with a message the person sends. It leaves out typed text, bodies, query values and the
+words of errors your code makes (their kind and place stay). It does keep the names of what was pressed: a button's,
+tab's, label's or summary's `aria-label`, or its own text up to 60 characters. So give an icon-only button an
+`aria-label` that says what it does, and a button whose text is a person's words (a to-do's title) one too: it stands
+in for the text. Keep a search in the query (`?q=`), not the path.
 
 The deepest match wins when selectors nest. The items function runs at each right-click, so read state then
 (falsy entries are skipped). Don't mount your own `mountMenus` beside rail.js's: one page, one menu. A page without

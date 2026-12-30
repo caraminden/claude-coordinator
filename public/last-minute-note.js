@@ -52,5 +52,5 @@ const openMinute = (note) =>
   openDialog({
     title: 'The last minute',
     className: 'minute-dialog',
-    body: [h('p', { class: 'muted' }, 'This goes with your message when you send it. It never holds what you typed or what messages say.'), h('pre', { tabindex: '0' }, note.text.split('\n').slice(2, -1).join('\n'))],
+    body: [h('p', { class: 'muted' }, 'This goes with your message when you send it. It has the names of buttons and pages, and leaves out what you typed and what messages say.'), h('pre', { tabindex: '0' }, note.text.split('\n').slice(2, -1).join('\n'))],
   });

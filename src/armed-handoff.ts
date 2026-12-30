@@ -14,6 +14,7 @@ import type { ChangeBy } from './db/wait-records.ts';
 import type { Run } from './ci-health.ts';
 import { workflowFile } from './ci-problems.ts';
 import { gitOut } from './git.ts';
+import { schemeGithub } from './github-link.ts';
 import { HttpError, type App } from './http.ts';
 import type { Handoff } from './land.ts';
 import { laneRefusal, shipPrepared } from './ship-handoff.ts';
@@ -344,8 +345,15 @@ export async function triggerHandoff(app: App, ticket: Ticket, body: Record<stri
     )
       throw new HttpError(400, `Not handed off: this repo has no .github/workflows/${PROOF_WORKFLOW}, so no proof would ever come; leave out when`);
     const remote = (await gitOut(['remote'], ticket.cwd!))?.split('\n').includes('origin');
-    if (remote && (await gitOut(['rev-parse', '-q', '--verify', `refs/remotes/origin/${ticket.branch}`], ticket.cwd!)) !== head)
-      throw new HttpError(409, `Not handed off: origin's ${ticket.branch} isn't at your commit ${head.slice(0, 7)}, so no proof of it can run. Push it, dispatch ${PROOF_WORKFLOW} on it, then hand off`);
+    if (remote && (await gitOut(['rev-parse', '-q', '--verify', `refs/remotes/origin/${ticket.branch}`], ticket.cwd!)) !== head) {
+      // A push from a lent computer moves that ref only in its own copy (#3122), so origin has the last word.
+      const ref = `refs/heads/${ticket.branch}`;
+      const repo = app.store.getProject(ticket.project_id)?.repo_dir;
+      const env = repo ? schemeGithub(app.store, app.github, repo, app.dataDir) : undefined;
+      const tip = await gitOut(['ls-remote', 'origin', ref], ticket.cwd!, { env: { GIT_TERMINAL_PROMPT: '0', ...env } });
+      if (tip === null) throw new HttpError(409, `Not handed off: GitHub didn't answer when asked whether ${ticket.branch} is at your commit ${head.slice(0, 7)}. Hand it off again in a minute`);
+      if (!tip.split('\n').includes(`${head}\t${ref}`)) throw new HttpError(409, `Not handed off: origin's ${ticket.branch} isn't at your commit ${head.slice(0, 7)}, so no proof of it can run. Push it, dispatch ${PROOF_WORKFLOW} on it, then hand off`);
+    }
     const seen = app.store.getSetting<{ head: string; conclusion: string | null }>(proofKey(ticket.id));
     if (seen?.head === head) {
       if (seen.conclusion === 'success') return null; // proven already: it ships now

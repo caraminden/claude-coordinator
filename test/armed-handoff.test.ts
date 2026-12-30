@@ -537,6 +537,44 @@ test('when: "proof" in a repo with no flake-proof workflow is refused: no proof 
   assert.equal(store.getSetting(armedKey(m.id)) ?? null, null);
 });
 
+// #3122: a push from a lent computer moves origin's ref in that computer's copy only, so the server's own is missing or old.
+test('when: "proof" asks origin itself when the server\'s copy of its branch is missing or old', async () => {
+  const m = await minion('src/a.ts');
+  const origin = join(root, `origin-${m.id}.git`);
+  git(root, 'init', '-q', '--bare', origin);
+  const branch = m.state().branch!;
+  // By another spelling of the address: git moves refs/remotes/origin for a push to the remote's own.
+  const push = () => git(m.cwd, 'push', '-q', `file://${origin}`, `HEAD:refs/heads/${branch}`);
+  const refused = async (why: RegExp) => {
+    const r = await m.handOff({ when: 'proof' });
+    assert.equal(r.status, 409, JSON.stringify(r.data));
+    assert.match(String(r.data.error), why);
+    assert.equal(store.getSetting(armedKey(m.id)) ?? null, null);
+  };
+  const notThere = () => new RegExp(`origin's ${branch} isn't at your commit ${head(m).slice(0, 7)}, so no proof of it can run`);
+
+  git(m.cwd, 'remote', 'add', 'origin', join(root, 'no-such-origin.git'));
+  await refused(/GitHub didn't answer/);
+  git(m.cwd, 'remote', 'set-url', 'origin', origin);
+  await refused(notThere()); // never pushed
+  push();
+  git(m.cwd, 'fetch', '-q', 'origin');
+  m.commit('more.txt');
+  await refused(notThere()); // pushed, but an older commit
+  push();
+  assert.notEqual(git(m.cwd, 'rev-parse', `refs/remotes/origin/${branch}`).trim(), head(m), 'the copy here is old');
+  await armedFor(m, 'proof', PROOF_NOTE);
+});
+
+test('when: "proof" is armed when the server has no copy of the pushed branch at all', async () => {
+  const m = await minion('src/a.ts');
+  const origin = join(root, `origin-${m.id}.git`);
+  git(root, 'init', '-q', '--bare', origin);
+  git(m.cwd, 'remote', 'add', 'origin', origin);
+  git(m.cwd, 'push', '-q', `file://${origin}`, `HEAD:refs/heads/${m.state().branch}`); // file://, so no refs/remotes/origin here
+  await armedFor(m, 'proof', PROOF_NOTE);
+});
+
 test('a branch that moved after a live-armed hand-off does not ship: the minion is woken with why', async () => {
   const leader = store.createTicket({ project_id: projectId, title: 'Leader', permission_mode: 'default', created_by: 'Cara' });
   const m = await minion('src/a.ts');

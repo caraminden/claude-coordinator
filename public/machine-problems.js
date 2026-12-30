@@ -206,7 +206,7 @@ async function act(p) {
     case 'role':
       if (a.role === 'tools') return toRow(p);
       pressed.add(p.id);
-      if (!rowOf(p)) await rowFor(p).catch(() => undefined);
+      if (!(rowOf(p) ?? (await rowFor(p).catch(() => undefined)))) return unread(name);
       return flip(`${p.id} act`);
     case 'fix': {
       const fix = /** @type {MachineRow & { fix?: string | null } | undefined} */ (await rowFor(p).catch(() => undefined))?.fix;

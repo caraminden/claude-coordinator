@@ -559,7 +559,7 @@ export function composer(chatId, ticket) {
       uploads.map((u) => ({ ...u, href: uploadUrl(chatId, u.name) })),
     );
     /** @type {PendingMessage} */
-    const entry = { el, urls, text, ...sendAs(chatId, text), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new' };
+    const entry = { el, urls, text, ...sendAs(chatId, text, sent), saved: [...images, ...uploads.map((upload) => ({ upload }))], state: 'new' };
     const body = { text, images, ...(files.length ? { files } : {}), ...(queue ? { after: true } : {}), ...(unpark ? { unpark: true } : {}), ...(tap ? { tap: true } : {}), sendId: entry.sendId };
     const went = () => void ((entry.state = 'sent'), setSending(sending - 1));
     setSending(sending + 1); // until it's in or taken back: a reload now would lose it

@@ -168,3 +168,38 @@ test('once the server shows a timed-out message, its words leave the draft and t
   await reload(page);
   assert.equal(await page.eval(`${box}.value`), 'and more');
 });
+
+const paste = (page: Page) =>
+  page.eval(`(async () => {
+  const c = Object.assign(document.createElement('canvas'), { width: 300, height: 200 });
+  c.getContext('2d').fillRect(0, 0, 50, 50);
+  const dt = new DataTransfer();
+  dt.items.add(new File([await new Promise((r) => c.toBlob(r, 'image/png'))], 'shot.png', { type: 'image/png' }));
+  ${box}.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+})()`);
+const thumbs = `document.querySelectorAll('.composer .attachments .thumb').length`;
+
+test('a picture added since goes as a new message, not dropped as the timed-out one', { skip }, async () => {
+  const { page } = await timedOut('Added', 'see this');
+  await paste(page);
+  await waitFor(page, 'the picture', `${thumbs} === 1`);
+  await note(page);
+  await send(page, 'see this');
+  await waitFor(page, 'the send', 'window.sent.length === 1');
+  const [sent] = await page.eval<{ again?: boolean }[]>('window.sent');
+  assert.equal(sent.again, undefined);
+});
+
+test('once the server shows a timed-out message, its picture leaves the box too', { skip }, async () => {
+  const { page, id } = await chat('Picture went');
+  await hang(page);
+  await paste(page);
+  await waitFor(page, 'the picture', `${thumbs} === 1`);
+  await send(page, 'with a picture');
+  await waitFor(page, 'not sent', `!!document.querySelector('.unsent-tag:not(.waiting-tag)')`);
+  const [first] = await page.eval<object[]>('window.sent');
+  await reload(page);
+  await waitFor(page, 'the picture back', `${thumbs} === 1`);
+  ok(await srv.call(`/api/tickets/${id}/messages`, first));
+  await waitFor(page, 'both gone', `${thumbs} === 0 && ${box}.value === ''`);
+});

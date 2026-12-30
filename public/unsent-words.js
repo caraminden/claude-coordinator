@@ -12,23 +12,27 @@ export function noteHeld(chatId, held) {
 }
 
 // A message posted with no reply may be on the server all the same (#3147): its sendId is kept beside its chat's draft.
-/** @typedef {{ sendId: string, text: string }} MaybeSent */
+/** @typedef {{ sendId: string, text: string, files: string[] }} MaybeSent */
+/** What tells one attachment from another. @param {{ data?: string, upload?: { name: string } }[]} items */
+const filesOf = (items) => items.flatMap((i) => (i.upload ? [i.upload.name] : i.data ? [`${i.data.length}:${i.data.slice(-32)}`] : []));
 /** @param {number} chatId */
 const maybeSent = (chatId) => /** @type {MaybeSent[]} */ (loadDraft(`cc-draft-sent:${chatId}`) ?? []);
 /** @param {number} chatId @param {MaybeSent[]} list */
 const keepMaybeSent = (chatId, list) => saveDraft(`cc-draft-sent:${chatId}`, list.length ? list.slice(-20) : null);
 
-/** A send's id: that of the unanswered message with these words, which the server takes once, else a new one. @param {number} chatId @param {string} text */
-export function sendAs(chatId, text) {
+/** A send's id: that of the unanswered message with these words and files, which the server takes once, else a new one. */
+/** @param {number} chatId @param {string} text @param {{ data?: string, upload?: { name: string } }[]} items */
+export function sendAs(chatId, text, items) {
   const list = maybeSent(chatId);
-  const at = list.findIndex((m) => m.text === text);
+  const files = String(filesOf(items));
+  const at = list.findIndex((m) => m.text === text && String(m.files) === files);
   if (at < 0) return { sendId: /** @type {string} */ (crypto.randomUUID()), tries: 0 };
   const [was] = list.splice(at, 1); // once: the same words typed again are a new message
   keepMaybeSent(chatId, list);
   return { sendId: was.sendId, tries: 1 }; // a try past the first says `again`, so the server looks in the chat
 }
 
-/** The chat shows the server's copy of one: its words leave the draft. @param {number} chatId @param {string} sendId */
+/** The chat shows the server's copy of one: its words and files leave the draft. @param {number} chatId @param {string} sendId */
 export function arrivedInChat(chatId, sendId) {
   const list = maybeSent(chatId);
   const was = list.find((m) => m.sendId === sendId);
@@ -37,10 +41,12 @@ export function arrivedInChat(chatId, sendId) {
     chatId,
     list.filter((m) => m !== was),
   );
+  const attached = chatAttachments(chatId);
+  attached.remove(attached.items.filter((i) => filesOf([i]).some((f) => was.files.includes(f))));
   const key = `cc-draft:${chatId}`;
   const draft = String(loadDraft(key) ?? '').trim();
   const lines = `\n${draft}\n`;
-  if (!lines.includes(`\n${was.text}\n`)) return; // edited since: the person's words now
+  if (!was.text || !lines.includes(`\n${was.text}\n`)) return; // edited since: the person's words now
   const rest = lines.replace(`\n${was.text}\n`, '\n').trim();
   saveDraft(key, rest);
   const box = /** @type {HTMLTextAreaElement | null} */ (document.querySelector('.composer textarea'));
@@ -68,7 +74,7 @@ addEventListener('pagehide', (e) => {
       chatId,
       unsent.map((m) => m.text),
     );
-    const posted = unsent.filter((m) => m.posted && m.text).map(({ sendId, text }) => ({ sendId, text }));
+    const posted = unsent.filter((m) => m.posted).map(({ sendId, text, saved }) => ({ sendId, text, files: filesOf(/** @type {{ data?: string }[]} */ (saved ?? [])) }));
     if (posted.length) keepMaybeSent(chatId, [...maybeSent(chatId).filter((o) => !posted.some((m) => m.sendId === o.sendId)), ...posted]);
     const files = unsent.flatMap((m) => m.saved ?? []);
     if (files.length) chatAttachments(chatId).restore(/** @type {import("./types/chat.d.ts").SavedItem[]} */ (files));

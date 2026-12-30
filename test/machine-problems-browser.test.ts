@@ -361,6 +361,7 @@ test('on a phone the open list is shut by opening another chat', { skip }, async
 for (const [label, kind] of [
   ['See which', { kind: 'role', label: 'See which', role: 'tools' }],
   ['Fix', { kind: 'fix', label: 'Fix' }],
+  ['Show the line', { kind: 'role', label: 'Show the line', role: 'turns' }],
 ] as const) {
   test(`“${label}” says so when the computer's row can't be read`, { skip }, async () => {
     await open([entry({ id: 'm:901:tools', kind: 'tools', what: 'A tool is missing on my-pc', act: kind })]);

@@ -1,5 +1,6 @@
 // A Taskmaster holds, withdraws or lifts the hold on a minion's Ship It card (#3125); a person can lift one. The rules: src/card-hold.ts.
 import { armedShipCard, cardName, heldBy, isShipReply, newerQuestion, openShipCards, replies, shipCard, type CardHold } from '../card-hold.ts';
+import type { Armed } from '../ci-armed.ts';
 import { cardWhat } from '../card-links.ts';
 import { cardHoldKey } from '../db-keys.ts';
 import { HttpError, json, oneOf, readJson, str, type App, type Route } from '../http.ts';
@@ -37,6 +38,8 @@ export const cardHoldRoutes: Route[] = [
       if (!action) throw new HttpError(400, 'action is hold, withdraw or lift');
       if (!caller && action !== 'lift') throw new HttpError(403, "Only the scheme's Taskmaster holds or withdraws a card; you can answer it, dismiss it or take it off hold");
       if (ticket.kind !== 'ticket') throw new HttpError(400, "Only a minion's Ship It card can be held");
+      // Its cards are out of everyone's lists, and a hold changed here would miss them.
+      if (ticket.status === 'closed') throw new HttpError(409, 'It is dismissed, so its cards wait on nobody. Reopen it first');
       const why = action === 'lift' ? '' : str(body.why, 'why', 300).replace(/[.\s]+$/, '');
       if (action === 'hold' && !body.question) throw new HttpError(400, 'question is required for a hold: the link of the newer question card (ask_question returns it)');
       const ask = action !== 'lift' && body.question ? newerQuestion(store, caller!, String(body.question).trim()) : null;
@@ -52,8 +55,9 @@ export const cardHoldRoutes: Route[] = [
       if (action === 'lift') {
         if (!was) throw new HttpError(409, `Its ${name} card isn't on hold`);
       } else if (action === 'hold' && (armed?.card.doc || cards.some((e) => shipCard(e)!.doc))) throw new HttpError(409, 'Its card is answered on a page of its own, where a hold does not show: withdraw it instead');
-      const hold: CardHold | null = action === 'hold' ? { at, why, href: ask!.href, taskmaster: caller!.id, ask: { event: ask!.event, ticket: ask!.ticket } } : null;
-      // A card CI is about to post is dropped whole, a message to the Taskmaster armed with it too: the Taskmaster is the one withdrawing.
+      const hold: CardHold | null = action === 'hold' ? { at, name, why, href: ask!.href, taskmaster: caller!.id, ask: { event: ask!.event, ticket: ask!.ticket } } : null;
+      // A card CI is about to post is dropped whole; a message to the Taskmaster armed with it goes too, and both are told.
+      const unsent = action === 'withdraw' && (armed?.row.payload as Armed | undefined)?.coordinator ? 'The message to the Taskmaster armed with it for CI was dropped too.' : '';
       if (armed && action === 'withdraw' && !app.outbox!.withdraw(armed.row.id, 'the Taskmaster withdrew it')) throw new HttpError(409, 'CI just passed and its card is being posted right now: call this again in a moment');
       if (hold) store.setSetting(cardHoldKey(id), hold);
       else store.deleteSetting(cardHoldKey(id));
@@ -72,14 +76,16 @@ export const cardHoldRoutes: Route[] = [
       const kept = replies(store.getTicket(id)).filter((r) => !isShipReply(r));
       if (action !== 'lift') store.updateTicket(id, { replies: kept.length ? JSON.stringify(kept) : null });
       // Held mail: read on its next turn, and wakes nothing.
-      const text = {
-        hold: `The Taskmaster put your ${name} card on hold: ${why}. A press on it ships nothing until it is lifted. Don't post it again or ask for the go another way; you are told when it is lifted or withdrawn. A go a person types to you still counts.`,
-        withdraw: `The Taskmaster withdrew your ${name} card: ${why}. Don't post the same card again: ask for a new go only once what it names is settled. A go a person types to you still counts.`,
-        lift: `${caller ? 'The Taskmaster' : session.name} took your ${name} card off hold: it can be answered again. Nothing for you to do.`,
-      }[action as 'hold' | 'withdraw' | 'lift'];
+      const text =
+        {
+          hold: `The Taskmaster put your ${name} card on hold: ${why}. A press on it ships nothing until it is lifted. Don't post it again or ask for the go another way; you are told when it is lifted or withdrawn. A go a person types to you still counts.`,
+          withdraw: `The Taskmaster withdrew your ${name} card: ${why}. Don't post the same card again: ask for a new go only once what it names is settled. A go a person types to you still counts.`,
+          lift: `${caller ? 'The Taskmaster' : session.name} took your ${name} card off hold: it can be answered again. Nothing for you to do.`,
+        }[action as 'hold' | 'withdraw' | 'lift'] + (unsent && ` ${unsent} Send it again if it still holds.`);
       runner.queue.hold(id, { author: session.name, text, images: [], fyi: true, asker: null });
       runner.broadcastTicket(id);
-      return json(res, 200, { action, cards: cards.length + (armed ? 1 : 0), ...(asksToMerge && action !== 'lift' ? { also: MERGE_ASK } : {}) });
+      const also = [asksToMerge && action !== 'lift' && MERGE_ASK, unsent].filter(Boolean).join(' ');
+      return json(res, 200, { action, cards: cards.length + (armed ? 1 : 0), ...(also ? { also } : {}) });
     },
   },
 ];

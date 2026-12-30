@@ -107,7 +107,7 @@ test('a copy taken while the app writes is consistent', async () => {
       const db = new DatabaseSync(join(to, 'busy.db'));
       assert.deepEqual({ ...db.prepare('PRAGMA integrity_check').get() }, { integrity_check: 'ok' });
       db.close();
-      rmSync(to, { recursive: true }); // about 45 MB each, in memory
+      rmSync(to, { recursive: true }); // timing-ok: the copy is done; about 45 MB each, in memory
     }
     assert.ok(rows(file) > 20050, 'the writer kept writing');
   } finally {
@@ -115,7 +115,7 @@ test('a copy taken while the app writes is consistent', async () => {
     writer.kill('SIGKILL');
     await gone;
     seed.close();
-    rmSync(join(root, 'busy'), { recursive: true });
+    rmSync(join(root, 'busy'), { recursive: true }); // timing-ok: its writer has exited
   }
 });
 

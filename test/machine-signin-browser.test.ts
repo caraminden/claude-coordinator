@@ -79,8 +79,13 @@ async function redrawn(notes: string) {
 }
 const paste = (code: string) => page.eval(`(() => { const i = ${input}; i.focus(); i.value = ${JSON.stringify(code)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 
-test('from the closed row: progress in the click itself, the link, a half-typed code kept through redraws, then signed in', { skip }, async () => {
-  await wait('the word', `/Needs sign-in/.test(${row}.textContent)`);
+test('from its entry in To fix (#3106): progress in the click itself, the link, a half-typed code kept through redraws, then signed in', { skip }, async () => {
+  const entry = `document.querySelector('#machine-to-fix .mprob')`;
+  const flow = `${entry}.querySelector('.worker-login-flow')`;
+  const input = `${flow}.querySelector('input')`;
+  const button = (label: string) => `[...${entry}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+  const paste = (code: string) => page.eval(`(() => { const i = ${input}; i.focus(); i.value = ${JSON.stringify(code)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await wait('the word', `/Never signed in to Claude/.test(${row}.textContent) && !!${button('Sign in')}`);
   const now = await page.eval<string>(`(() => { ${button('Sign in')}.click(); return ${flow}?.textContent ?? ''; })()`);
   assert.match(now, /Starting Claude Code's sign-in on pc/, 'shown in the click, before the server answers');
   assert.equal(await page.eval(`!!${button('Sign in')}`), false, 'no second button to start it while it goes on');
@@ -95,7 +100,7 @@ test('from the closed row: progress in the click itself, the link, a half-typed 
   assert.deepEqual(await page.eval(`[${input}.value, document.activeElement === ${input}]`), ['good-', true]);
   await paste('good-code');
   assert.match(await page.eval<string>(`(() => { ${button('Finish signing in')}.click(); return ${flow}.textContent; })()`), /Checking the code on pc/);
-  await wait('signed in', `/Signed in\\. Your minions on pc use this login/.test(${flow}.textContent)`);
+  await wait('signed in', `/Signed in\\./.test(${entry}.textContent)`);
   await wait('the chip, by itself', `/Claude: signed in/.test(${row}.textContent)`);
   assert.equal(pod.file('.claude/.credentials.json'), 'new login');
 });

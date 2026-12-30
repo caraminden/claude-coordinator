@@ -417,11 +417,14 @@ export function machineRow(m, p) {
   // The sign-in it asks for shows below with its own buttons.
   const signing = st.act?.kind === 'signin' && !!st.on.worker?.signin && signsUp(st, opened);
   // Its own sign-in, asked for by openSignIn, shows even while the row's fix is a VM's or nothing.
-  const asked = !(!opened && listed.some((x) => x.act?.kind === 'signin')) && steps?.kind === 'signin' && steps.id === m.id && (!!steps.asked || !!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
-  const below = asked ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
-  // Its card above says how it is, and has its Resume, or its setup, which comes before a line to run or picking what it does.
-  // One To fix doesn't hold (it hasn't lasted long enough, or nothing is lent) keeps its button here.
+  const entry = listed.some((x) => x.act?.kind === 'signin');
+  const asked = !(!opened && entry) && steps?.kind === 'signin' && steps.id === m.id && (!!steps.asked || !!m.worker?.signin || !!m.worker?.accounts?.some((a) => a.there !== 'in'));
+  // A problem To fix doesn't hold (it hasn't lasted long enough, or nothing is lent) keeps its button here.
   const own = !mine || !listed.length || st.act?.kind === 'resume' || st.act?.kind === 'resume-ci';
+  // One under way, or just over, that To fix has no entry for stays in sight under the closed row.
+  const going = !own && !opened && !entry && !!m.worker?.signin;
+  const below = asked || going ? { ...st, on: m, act: { kind: /** @type {const} */ ('signin'), label: 'Sign in' } } : st;
+  // Its card above says how it is, and has its Resume, or its setup, which comes before a line to run or picking what it does.
   const fix = !own
     ? null
     : st.why && (st.act || st.need) && !(p.carded && (st.act?.kind === 'resume' || (p.settingUp && (st.act?.kind === 'connect' || st.act?.kind === 'setup'))))
@@ -454,7 +457,7 @@ export function machineRow(m, p) {
     { class: 'mrow', 'data-name': m.name, 'data-id': String(m.id), 'data-tone': fixes ? 'danger' : st.tone, 'data-need': fixes || (own && st.need) ? 'true' : null, 'data-open': opened ? 'true' : null },
     fixes ? h('div', { class: 'mrow-top' }, head, h('button', { type: 'button', class: 'mrow-tofix', title: 'Its fix is at the top of this page', onclick: showToFix }, h('span', { class: 'cui-chip state-chip', 'data-tone': 'danger' }, `${fixes} to fix ↑`)), chev) : head,
     fix,
-    !own && !asked ? null : stepsPart(below, opened, p.redraw),
+    !own && !asked && !going ? null : stepsPart(below, opened, p.redraw),
     update,
     opened
       ? h(

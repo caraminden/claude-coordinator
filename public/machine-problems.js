@@ -217,8 +217,8 @@ async function act(p) {
       return toRow(p);
     }
     default: {
-      // These need the computer's row.
-      const m = await rowFor(p).catch(() => undefined);
+      // These need the computer's row; with it here, the click itself shows the step.
+      const m = rowOf(p) ?? (await rowFor(p).catch(() => undefined));
       if (!m) return void toast(`Couldn’t read ${name}. Try again.`, { tone: 'danger' });
       if (a.kind === 'github' || (a.kind === 'signin' && !m.worker?.signs)) {
         pressed.add(p.id);

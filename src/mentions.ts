@@ -55,12 +55,13 @@ export function openMentions(store: Store, projectId: number, person: string, se
   return list.filter((m) => m.projectId === projectId && (seen[m.ticketId] ?? 0) < m.at);
 }
 
-/** `person` opened a chat: its mentions of them are done with (the inbox also checks the seen time, so this only tidies). */
-export function clearMentions(store: Store, person: string, ticketId: number) {
+/** `person` opened a chat: its mentions of them are done with (the inbox also checks the seen time, so this only tidies). True when there was one. */
+export function clearMentions(store: Store, person: string, ticketId: number): boolean {
   const list = store.getSetting<Mention[]>(key(person));
-  if (!list?.some((m) => m.ticketId === ticketId)) return;
+  if (!list?.some((m) => m.ticketId === ticketId)) return false;
   store.setSetting(
     key(person),
     list.filter((m) => m.ticketId !== ticketId),
   );
+  return true;
 }

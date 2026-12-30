@@ -16,6 +16,7 @@ import { mentionMap } from './inbox.js';
 import { emptyCard, schemeHue, schemeTag, statTiles, toneChip } from './look.js';
 import { rowTarget } from './schemecounts.js';
 import { threadRow } from './sidebar.js';
+import { steady } from './steady.js';
 import { byUrgency, mentions } from './threadstate.js';
 
 /** @import { InboxItem } from './types/list.js' */
@@ -201,6 +202,10 @@ const schemeOrder = () => (data?.schemes ?? []).map((s) => ({ id: s.id, name: s.
 
 function drawPanel() {
   if (!panel || heldWhilePressed(drawPanel)) return;
+  steady(panel, drawRows);
+}
+
+function drawRows() {
   own();
   const rows = groups();
   const tickets = new Map((data?.tickets ?? []).map((t) => [t.id, t]));
@@ -228,7 +233,7 @@ function drawPanel() {
       const ids = all.filter((id) => rows.has(id));
       if (!ids.length) return null;
       const shut = folded.has(s.id);
-      const fold = h('button', { type: 'button', class: 'home-fold', 'aria-expanded': String(!shut), title: shut ? `Expand ${s.name}` : `Collapse ${s.name}`, 'aria-label': shut ? `Expand ${s.name}` : `Collapse ${s.name}`, onclick: () => toggleFolded(s.id) }, shut ? '▸' : '▾');
+      const fold = h('button', { type: 'button', class: 'home-fold', 'data-id': `scheme:${s.id}`, 'aria-expanded': String(!shut), title: shut ? `Expand ${s.name}` : `Collapse ${s.name}`, 'aria-label': shut ? `Expand ${s.name}` : `Collapse ${s.name}`, onclick: () => toggleFolded(s.id) }, shut ? '▸' : '▾');
       return h(
         'section',
         { class: 'thread-group home-group', 'data-cat': schemeHue(s.name) },

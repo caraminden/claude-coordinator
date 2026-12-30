@@ -7,7 +7,7 @@ import { account, api, h, me, schemeIcon, view } from './base.js';
 import { gloss } from './help-words.js';
 import { schemeSwitchHash } from './scheme-switch.js';
 import { refreshInbox, schemeCount } from './inbox.js';
-import { rememberHomeLine } from './home.js';
+import { refreshHomeSoon, rememberHomeLine } from './home.js';
 import { openNewScheme } from './sidebar.js';
 import { optimistic } from './ui/optimistic.js';
 import { dragReorder, inOrder, moved } from './reorder.js';
@@ -63,7 +63,9 @@ export function setHidden(p, hidden) {
 /** @param {{ type: string, name?: string }} msg */
 export function onHiddenChanged({ type, name }) {
   if (type === 'scheme_pause') refreshInbox();
-  if (type === 'scheme_pause' || name === me) refreshSchemes();
+  if (type !== 'scheme_pause' && name !== me) return;
+  refreshSchemes();
+  refreshHomeSoon(); // its rows come from every scheme you haven't hidden
 }
 
 /** @type {ReturnType<typeof setTimeout> | 0} */

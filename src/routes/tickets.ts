@@ -612,8 +612,12 @@ export const ticketRoutes: Route[] = [
       // they had open at its latest update closes (#811).
       const body = await readJson(req).catch((): JsonBody => ({}));
       if (body?.left === true) return json(res, 200, { seen_at: store.seenAt(session.name, id), closed: app.runner.closeIfSeen(id, session.name) });
-      clearMentions(store, session.name, id);
-      return json(res, 200, { seen_at: await store.markSeen(session.name, id) });
+      const unread = (store.seenAt(session.name, id) ?? 0) < ticket.updated_at;
+      const mention = clearMentions(store, session.name, id);
+      const seen_at = await store.markSeen(session.name, id);
+      // Their other tabs and devices take its unread mark off too; each tab keeps only its own person's, like ticket_pin.
+      if (unread || mention) app.broadcast({ type: 'seen', name: session.name, projectId: ticket.project_id, ticketId: id, seen_at, mention });
+      return json(res, 200, { seen_at });
     },
   },
   {

@@ -13,6 +13,7 @@ import { cabalSplit, threadMatches, threadSections } from './threadgroups.js';
 import { plotHue } from './plot-colour.js';
 import { cabalCard, openCabals, plainTitle } from './cabal-card.js';
 import { withoutCount } from './progress.js';
+import { steady } from './steady.js';
 import { startScheme } from './schemes.js';
 import { othersIn, presenceChip } from './presence.js';
 import { refreshWelcome, welcomePanel } from './welcome.js';
@@ -264,6 +265,11 @@ const picksNow = () => (propFilter.projectId === openView().projectId ? propFilt
 export function renderSidebar() {
   const el = document.getElementById('threads');
   if (!el || heldWhilePressed(renderSidebar)) return;
+  steady(el, () => drawSidebar(el));
+}
+
+/** @param {HTMLElement} el */
+function drawSidebar(el) {
   // Each minion's change on its way in a release (#764): its row says which, and a dismissed one stays under Deploying till it's live.
   // One dismissed before this page loaded isn't in the list until the Dismissed list opens: read it in (#2553).
   void fetchClosedIds(releaseIds(openView().projectId)).then((added) => added && scheduleSidebar());

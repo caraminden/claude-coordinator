@@ -6,6 +6,7 @@ import { answeredItems, putBackCards, withoutCards, cardEvent, countMoved, deplo
 import { everyoneRow } from './mine.js';
 import { refreshRail } from './rail.js';
 import { iconSrc } from './schemes.js';
+import { steady } from './steady.js';
 import { askWhy, mentions } from './threadstate.js';
 import { mountTips } from './ui/tip.js';
 
@@ -286,6 +287,12 @@ export function needsLine() {
 function drawLine(waiting = lastLine.waiting, rows = lastLine.rows) {
   lastLine = { waiting, rows };
   if (!line) return;
+  steady(line, () => redrawLine(waiting, rows));
+}
+
+/** @param {number} waiting @param {InboxItem[][]} rows */
+function redrawLine(waiting, rows) {
+  if (!line) return;
   line.hidden = !toFix(problems()) && !(lineOpen && hasProblems()); // what only waits for someone else is in the list, not over the chat
   if (line.hidden) return void ((lineOpen = false), line.replaceChildren());
   const [first] = problems();
@@ -382,6 +389,13 @@ export function onSeenItems(projectId) {
 /** Redraw the strip: the count while minimized; opened, one row per waiting minion, linking to its chat. */
 export function renderInbox() {
   if (view?.kind !== 'project' || heldWhilePressed(renderInbox)) return;
+  const rows = (list ??= h('div', { class: 'inbox-rows' }));
+  steady(rows, () => drawInbox(rows));
+}
+
+/** @param {HTMLElement} list */
+function drawInbox(list) {
+  if (view?.kind !== 'project') return;
   if (inbox.projectId !== view.projectId) {
     const seen = inboxSeen.get(view.projectId);
     if (!seen) return holdStrip();
@@ -461,7 +475,6 @@ export function renderInbox() {
   strip.classList.toggle('open', open);
   // The list stays in place across redraws (renderSidebar redraws on every minion update), keeping its scroll (#668)
   // only the toggle and the rows are new.
-  list ??= h('div', { class: 'inbox-rows' });
   // Shut, the rows aren't in the page: they're built when it opens (the toggle redraws). Your computers' part goes first and
   // is never moved: a sign-in's code may be half typed in it.
   if (list.firstChild !== part) list.prepend(part);
@@ -550,7 +563,7 @@ export function inboxRow(items) {
   const everyone = /** @type {View} */ (view).taskmasters?.some((x) => x.id === t.id && x.person_id != null && x.id !== /** @type {View} */ (view).coordinator?.id);
   return h(
     'a',
-    { class: `inbox-row${seen ? ' seen' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && everyoneRow.click },
+    { class: `inbox-row${seen ? ' seen' : ''}${/** @type {View} */ (view).id === t.id ? ' active' : ''}`, 'data-id': t.id, href: target ? jumpHref(t, target) : threadHref(t), onclick: everyone && everyoneRow.click },
     h('span', { class: 'name' }, from ? `${from.scheme} ` : '', isCoordinator(t) ? (from ? 'Taskmaster' : taskmasterLabel(t.project_id)) : [h('span', { class: 'num' }, t.number ?? t.id), ' ', t.title]),
     h(
       'span',

@@ -2,6 +2,8 @@
 // minion you saw closes once you leave it (#811, #1851).
 import { api, chatInSight, me, openView, view } from './base.js';
 import { showFrame } from './frames.js';
+import { refreshHomeSoon } from './home.js';
+import { onSeenItems, refreshInbox } from './inbox.js';
 import { reportPresence } from './presence.js';
 import { scheduleSidebar } from './sidebar.js';
 
@@ -60,6 +62,18 @@ export function markSeen(ticketId) {
   };
   const timer = setTimeout(send, 800);
   seenTimers.set(ticketId, send);
+}
+
+/** You read a minion, maybe in another tab or on another device; what others read isn't yours. */
+/** @param {{ name: string, projectId: number, ticketId: number, seen_at: number, mention: boolean }} msg */
+export function onSeen({ name, projectId, ticketId, seen_at, mention }) {
+  if (name !== me || view?.kind !== 'project') return;
+  if (view.seen && (view.seen[ticketId] ?? 0) < seen_at) {
+    view.seen[ticketId] = seen_at;
+    scheduleSidebar();
+  }
+  if (mention) projectId === view.projectId ? refreshInbox() : onSeenItems(projectId); // Needs you had it as an item
+  if (view.home) refreshHomeSoon();
 }
 
 /**

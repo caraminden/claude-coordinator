@@ -63,6 +63,8 @@ a.nav-item > .name:has(~ .scheme-count) { flex: 1; overflow: hidden; text-overfl
 @keyframes scheme-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .scheme-count > .busy i { animation: none; border-color: transparent; background: var(--running) content-box; } }
 /* Rows with a z-index of their own (a Plot header's Preview link) stay inside the list, under the pinned block, in the drawer too (#2473). */
+/* Their redraws hold the scroll themselves (steady.js): the browser's own anchoring would move it twice. */
+#threads, .home-panel, .inbox-rows { overflow-anchor: none; }
 #threads { isolation: isolate; }
 button.nav-item.add { width: 100%; text-align: left; background: none; border: 0; color: var(--accent); font-weight: normal; }
 /* The shelf's scheme rows with their Hide or Unhide (#226): shown on hover where there is one, always on touch. */

@@ -47,7 +47,7 @@ import { annotator, canvasBlob, drawable } from './annotate.js';
 import { parseMarks } from './ui/marks.js';
 import { hideRail, showRail } from './rail.js';
 import { appDeployed, deploysMissed, dropFrames, framed, hideFrames, shareTarget } from './frames.js';
-import { chatUncovered, coverWith, leaveSeen, markSeen } from './seen.js';
+import { chatUncovered, coverWith, leaveSeen, markSeen, onSeen } from './seen.js';
 import { appSrc } from './extlinks.js';
 import { toast } from './ui/status.js';
 import { optimistic } from './ui/optimistic.js';
@@ -511,6 +511,7 @@ function connectStream(catchUp = false) {
       if (openView().id) renderTicketHead();
     }
     if (msg.type === 'seen-items' && msg.name === me) onSeenItems(msg.projectId);
+    if (msg.type === 'seen') onSeen(msg);
     if (msg.type === 'workers') onWorkers(msg);
     if (msg.type === 'machines') onMachinesUpdate(msg.machines, msg.problems);
     if (msg.type === 'machine_job') onJobUpdate(msg.job);

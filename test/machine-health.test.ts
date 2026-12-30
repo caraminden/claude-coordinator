@@ -181,7 +181,7 @@ test('a test box Citadel paused says so and why, on its way down and once it is 
 test("the PC's own card says its test box is paused or pausing, and why", async () => {
   const { boxWords } = await import('../public/test-box-part.js');
   const at = (state: string, hold: string | null) => boxWords({ on: true, box: 14, cannot: null, hold, status: { state, text: 'Shut down while this PC is held.', at: 1 } } as never);
-  assert.deepEqual(at('saved', 'Cara is in a game').slice(1), ['Paused', 'Citadel shut it down to leave this PC room: Cara is in a game. It starts again by itself.']);
+  assert.deepEqual(at('saved', 'Cara is in a game').slice(1), ['Paused', 'Citadel shut it down to make room on this PC: Cara is in a game. It starts again by itself.']);
   assert.equal(at('running', 'Cara is in a game')[1], 'Pausing');
   assert.equal(at('running', null)[1], 'Lending');
 });

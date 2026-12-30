@@ -20,7 +20,7 @@ export function boxWords(t) {
   if (!t.on) return ['neutral', 'Off', ''];
   const s = t.status;
   // Citadel holds it (src/test-box.ts TestBoxes): on purpose, so never a fault, whatever its PC says meanwhile.
-  if (t.hold && s?.state === 'saved') return ['neutral', 'Paused', `Citadel shut it down to leave this PC room: ${t.hold}. It starts again by itself.`];
+  if (t.hold && s?.state === 'saved') return ['neutral', 'Paused', `Citadel shut it down to make room on this PC: ${t.hold}. It starts again by itself.`];
   if (t.hold && s?.state === 'running') return ['neutral', 'Pausing', `It shuts down once what runs in it ends: ${t.hold}. Nothing new starts in it.`];
   if (!s) return ['neutral', 'Waiting for the PC', 'Its agent says how the box is going within a minute of being online.'];
   /** @type {Record<string, [string, string]>} */

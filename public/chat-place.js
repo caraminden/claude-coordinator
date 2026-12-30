@@ -1,7 +1,10 @@
 // Where a chat opens and comes back to: the message you were reading, or the top of a card too tall for the window (#3142).
 import { openView, view } from './base.js';
-import { chatScroller, followChat, forgetGrown, letGo, scrollToBottom, stillAtEnd, USER_SCROLL } from './core.js';
+import { chatScroller, followChat, forgetGrown, letGo, scrollToBottom, stillFollowed } from './core.js';
 import { onMeasured } from './steady.js';
+
+// Here, not in core.js: this file runs first of the two, and listens at once.
+export const USER_SCROLL = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
 
 const headBottom = () => document.getElementById('ticket-head')?.getBoundingClientRect().bottom ?? 0;
 /** The chat's height in sight, between the thread bar and the message box. */
@@ -96,8 +99,10 @@ addEventListener('resize', () => {
   if (followChat && view?.kind === 'project' && view.id && document.getElementById('log')) scrollToBottom();
 });
 
-// A list's redraw that measures just as the chat got shorter moves it up to its new end: the same, before its scroll event (#3158).
-onMeasured.push(stillAtEnd);
+// The same for a list's redraw (#3158): it measures the page, and when the chat has just got shorter the browser moves it up there and then.
+let touched = 0;
+for (const type of USER_SCROLL) addEventListener(type, () => void (touched = performance.now()), { capture: true, passive: true });
+onMeasured.push(() => stillFollowed(touched));
 
 /** Where each thread was scrolled to, so coming back lands in the same place. */
 export function saveScroll() {

@@ -4,7 +4,7 @@ import { accountLine, combineWindows } from './claudeusage.js';
 import { markCeiling } from './ai-use.js';
 import { reloadMoment, shouldReload } from './update-when.js';
 import { endSlowOpen, quietFor, reconnecting, slowOpen } from './connection.js';
-import { placeNow, saveScroll } from './chat-place.js';
+import { placeNow, saveScroll, USER_SCROLL } from './chat-place.js';
 import { inMerged } from './mine.js';
 import { cutToKeep, openView, reloadQuietly, ago, api, baseName, fileExt, fileHref, fileKind, fileUrl, h, isLocalPath, jittered, keepChat, me, missedNews, newsArrived, replayKept, setAccount, setShowLogin, setView, shortPath, threadHref, threadLabel, view } from './base.js';
 import { noteTicketChange } from './closedlist.js';
@@ -238,11 +238,10 @@ const atBottom = () => {
   return el ? el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - BOTTOM_SLACK;
 };
 export let followChat = true;
-/** The class turns the browser's own hold on what's above off (project.css). @param {boolean} on */ const follow = (on) => document.documentElement.classList.toggle('following', (followChat = on));
 /** Stop following the chat's end, now rather than on the scroll event, so what is caught up right after doesn't pull you down. */
 export function letGo() {
   pinnedAt = Infinity;
-  follow(false);
+  followChat = false;
 }
 let pinnedAt = Infinity; // where the last scrollToBottom left the chat: one that grew since still follows, till you move from it (#3108)
 // Captured, so the viewer's chat column (whose scroll events don't bubble) counts too.
@@ -250,19 +249,22 @@ document.addEventListener(
   'scroll',
   (e) => {
     if (e.target !== document && e.target !== chatScroller()) return;
-    follow(atBottom() || (followChat && Math.abs((chatScroller()?.scrollTop ?? window.scrollY) - pinnedAt) < 1));
+    followChat = atBottom() || (followChat && Math.abs((chatScroller()?.scrollTop ?? window.scrollY) - pinnedAt) <= 1); // the browser rounds by one
     document.querySelector('.to-latest')?.toggleAttribute('hidden', followChat);
     renderCardJump();
   },
   { passive: true, capture: true },
 );
-/** At its end right now, so that's where it is followed from (chat-place.js says when). */ export const stillAtEnd = () => void (followChat && atBottom() && (pinnedAt = chatScroller()?.scrollTop ?? window.scrollY));
+let pinnedWhen = 0;
+/** The browser moved a followed chat itself (chat-place.js says when): it is followed from there. @param {number} touched when you last could have scrolled */
+export const stillFollowed = (touched) => void (followChat && (touched < pinnedWhen || atBottom()) && (pinnedAt = chatScroller()?.scrollTop ?? window.scrollY));
 export function scrollToBottom() {
   const el = chatScroller();
   if (el) el.scrollTop = el.scrollHeight;
   else window.scrollTo(0, document.documentElement.scrollHeight);
   pinnedAt = el?.scrollTop ?? window.scrollY;
-  follow(true);
+  pinnedWhen = performance.now();
+  followChat = true;
 }
 // Images finish loading after they are added; stay pinned to the bottom if you were following.
 document.addEventListener(
@@ -300,7 +302,7 @@ export function scrollToUnread(el) {
     const head = headEl?.getBoundingClientRect().bottom ?? 0;
     window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - head - 8);
     // Set now, not on the scroll event, so events caught up right after don't pull you back down.
-    follow(false);
+    followChat = false;
   };
   const settle = new ResizeObserver(align);
   const stop = () => {
@@ -312,7 +314,6 @@ export function scrollToUnread(el) {
   for (const target of [headEl, document.getElementById('log')]) if (target) settle.observe(target);
   setTimeout(stop, 3000);
 }
-export const USER_SCROLL = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
 
 window.addEventListener('pagehide', saveScroll);
 

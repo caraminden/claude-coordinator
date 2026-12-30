@@ -5,14 +5,14 @@
 /** @typedef {Parameters<typeof markQueued>[0] & import('./thread-head.js').Bubble & { source?: string, ticketId?: number }} Bubble A chat bubble with the fields composer.js and this file hang on it. */
 import { needsLine } from './inbox.js';
 import { account, api, baseName, fileHref, sharedHref, h, isCoordinator, jumpHref, me, openView, uploadUrl, view } from './base.js';
-import { bringInSight, holdInPlace, restoreScroll } from './chat-place.js';
+import { bringInSight, holdInPlace, restoreScroll, USER_SCROLL } from './chat-place.js';
 import { inLine, leftOut, withNewer } from './history-gap.js';
 import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { chatFindBox } from './chat-find.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { drawLive, liveSlot } from './live-card.js';
 import { toast } from './ui/status.js';
-import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, keptOpen, loadEarlier, markdown, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
+import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, keptOpen, loadEarlier, markdown, scrollToBottom, scrollToUnread, sending, setSending, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
 import { arrivedInChat } from './unsent-words.js';
@@ -159,7 +159,7 @@ function loadWhenReached(button) {
 /** @type {IntersectionObserver | null} */
 let earlierSeen = null;
 let watching = false;
-// On first use, not at load: core.js imports this module before its own USER_SCROLL is set.
+// On first use, not at load.
 function watchYourScrolling() {
   if (watching) return;
   watching = true;

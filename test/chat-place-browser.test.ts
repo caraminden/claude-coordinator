@@ -226,28 +226,36 @@ for (const [label, size] of [
   ['desktop', { width: 1440, height: 900 }],
   ['phone', { width: 390, height: 780 }],
 ] as const)
-  test(`${label}: the chat's end is still followed when what is above shrinks as a message lands and the page is measured`, { skip }, async () => {
+  test(`${label}: a list redrawn as the chat gets shorter and a message lands doesn't end the following, unless you scrolled`, { skip }, async () => {
     const page = await open(chat('End 430').hash, size);
-    await scrollUp(page, 300);
-    await scrollUp(page, 0);
-    await page.eval(`(async () => {
-      const { scrollToBottom } = await import('/core.js');
-      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const box = (height) => { const el = document.createElement('div'); el.style.height = height + 'px'; return el; };
-      const log = document.getElementById('log');
-      const above = box(16);
-      log.prepend(above);
-      scrollToBottom();
-      await frames();
-      above.remove();
-      log.append(box(100));
-      document.documentElement.scrollHeight; // measured before the next frame, as any list's redraw may
-      await frames();
-    })()`);
-    assert.equal(await page.eval(`import('/core.js').then((m) => m.followChat)`), true);
-    // And only while followed: scrolled up, the browser holds what you read as before.
-    await scrollUp(page, 300);
-    assert.equal(await page.eval(`document.documentElement.classList.contains('following')`), false);
+    await scrollUp(page, 0); // opened at its New line, it holds there until you scroll
+    /** Something above goes, the list is redrawn and a message lands, all before the next frame; is the chat still followed after it? */
+    const followed = (order: string) =>
+      page.eval<boolean>(`(async () => {
+        const core = await import('/core.js');
+        const { steady } = await import('/steady.js');
+        const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const box = (height) => { const el = document.createElement('div'); el.style.height = height + 'px'; return el; };
+        const log = document.getElementById('log');
+        const above = box(16);
+        log.prepend(above);
+        core.scrollToBottom();
+        await frames();
+        const does = {
+          shrink: () => above.remove(),
+          redraw: () => steady(document.getElementById('threads'), () => {}),
+          redrawShorter: () => steady(document.getElementById('threads'), () => above.remove()),
+          land: () => log.append(box(100)),
+          scrollUp: () => { dispatchEvent(new Event('wheel')); scrollBy(0, -200); },
+        };
+        for (const step of ${JSON.stringify(order.split(' '))}) does[step]();
+        await frames();
+        return core.followChat;
+      })()`);
+    assert.equal(await followed('shrink redraw land'), true, 'moved to the shorter end, then a message');
+    assert.equal(await followed('shrink land redraw'), true, 'both before it measured');
+    assert.equal(await followed('redrawShorter land'), true, 'shorter by the redraw itself');
+    assert.equal(await followed('scrollUp redraw land'), false, 'you scrolled up');
   });
 
 test('a chat too big to keep from where you are reading is kept with its newest part, and a reload still comes back to the place', { skip }, async () => {

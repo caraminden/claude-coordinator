@@ -11,7 +11,7 @@ import { criticRefusal } from './critic-gate.ts';
 import type { Ticket } from './db.ts';
 import { fixLine, fixProofProblem, parseFixProof } from './fix-proof.ts';
 import { gitOut } from './git.ts';
-import { HANDOFF_FIX, HttpError, oneOf, str, type App } from './http.ts';
+import { HANDOFF_FIX, HttpError, oneOf, str, untilSaved, type App } from './http.ts';
 import { landArgs, landConflict, landPhase, type Handoff, type Landing, type LandResult } from './land.ts';
 import { pacificStamp } from './pacific.ts';
 import { reviewRefusal } from './review-gate.ts';
@@ -225,8 +225,9 @@ export function wordlessCard(app: App, ticketId: number, { args }: Prepared): st
 /** Start it: land.sh runs and the minion shows as landing. False when a landing already runs for it. `again`: a re-queue (#2030), in its ended hand-off's place. */
 export async function startHandoff(app: App, ticket: Ticket, { cwd, env, args, h, words }: Ready, by?: ChangeBy, again = false): Promise<boolean> {
   if (!(await app.landings.handOff(ticket.id, cwd, env, args, h, again))) return false;
-  if (words !== undefined) app.store.shipWords.say(ticket, words, 'ship', buildOf(args));
-  app.store.claims.handedOff(ticket.id);
+  // It runs now, whatever the disk does: a refused save here would report it as not started (#3080).
+  if (words !== undefined) await untilSaved(() => app.store.shipWords.say(ticket, words, 'ship', buildOf(args)));
+  await untilSaved(() => app.store.claims.handedOff(ticket.id));
   app.store.deleteSetting(armedKey(ticket.id)); // a ship that started outdates one armed before it (#2046)
   app.store.deleteSetting(shipPrepKey(ticket.id)); // the go's "preparing the ship" ends with its hand-off (#2339)
   app.runner.places.refused(ticket.id, false);

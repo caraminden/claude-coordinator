@@ -5,6 +5,7 @@
 // they run its code, else to the scheme, so a scheme with no target still lists them.
 // Served at GET /api/releases and sent as a `releases` event per scheme when its part changes. Importing it
 // starts nothing: server.ts calls poll() and live().
+import { untilSaved } from './http.ts';
 import { placedKey, readState, shipLineKey, type Placed } from './ship-line-state.ts';
 import type { DeployInfo } from './auto-deploy.ts';
 import type { RollbackInfo } from './rollback.ts';
@@ -655,16 +656,18 @@ export class CitadelServer implements Reader {
       seen.forEach((s, i) => (stages[s] = Math.max(0, Math.round(((i + 1 < seen.length ? carrier.stages[seen[i + 1]] : liveAt) - carrier.stages[s]) / 1000))));
     }
     const starts = changes.flatMap((c) => Object.values(c.stages));
-    store.addRelease({
-      project_id: p.id,
-      target: CITADEL_TARGET,
-      version: head,
-      changes: JSON.stringify(changes),
-      started_at: starts.length ? Math.min(...starts) : null,
-      live_at: liveAt,
-      outcome: 'live',
-      stages: JSON.stringify(stages),
-    });
+    await untilSaved(() =>
+      store.addRelease({
+        project_id: p.id,
+        target: CITADEL_TARGET,
+        version: head,
+        changes: JSON.stringify(changes),
+        started_at: starts.length ? Math.min(...starts) : null,
+        live_at: liveAt,
+        outcome: 'live',
+        stages: JSON.stringify(stages),
+      }),
+    );
     if (landed.length) {
       for (const t of landed) delete this.tracking[t.id];
       store.setSetting(TRACKING, this.tracking);

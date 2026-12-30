@@ -3,6 +3,7 @@
 // checkout after cap sync: it snapshots it (no key file goes), asks place() for a machine, queues a priority container
 // job there, and brings the unsigned APK back for perigee to sign. Anything that stops that (no machine, no room, a
 // machine gone twice, a failed build) returns false, and perigee builds it on its priority slot as before.
+import { landedWithin } from './http.ts';
 import { mkdir, readFile, rename, rm, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -97,6 +98,7 @@ export class ApkMachine {
     const packed = await execResult(process.execPath, [PACK, '--pack', a.top, a.scratch, a.dir], { timeout: PACK_MS });
     if (packed.code !== 0) throw new Error(`the checkout couldn't be packed: ${packed.err.trim().slice(-300)}`);
     const inputs = await jobInputs([join(a.scratch, 'snapshot.tgz')], [a.scratch]);
+    await landedWithin(30_000); // the build it saves below waits for a stuck disk here, not on the server's thread (#3080)
     const machine = this.d.store.getMachine(spots[0].id);
     if (!machine) return false;
     const job = this.d.jobs.queueBuild({

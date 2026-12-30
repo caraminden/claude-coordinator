@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { type ClosedText, cut } from './chat-reads.ts';
 import type { Store } from './db.ts';
 import { reconcileMoved, tidyForClosed } from './handoff-tidy.ts';
-import { landedWithin } from './http.ts';
+import { landedWithin, NotSaved } from './http.ts';
 import { readOff } from './off-thread-reads.ts';
 import { projectSharedDir } from './workspace.ts';
 
@@ -81,6 +81,7 @@ export class MinionIndex {
         const briefText = this.indexTicket(projectId, t, text);
         this.onClosed?.(projectId, briefText);
       } catch (e) {
+        if (e instanceof NotSaved) throw e; // the next run starts from it
         console.error(`minion index: skipped #${t.number} (ticket ${t.id}): ${(e as Error).message}`);
       }
       this.store.setSetting(this.markKey(projectId), [t.at, t.id]);

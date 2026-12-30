@@ -585,3 +585,19 @@ test("a message goes out only once its claim is on disk, off the server's thread
     await w.stop();
   }
 });
+
+test('a claim still not on disk after the 30 s wait holds its message back until it is (#3080)', async () => {
+  const id = minion();
+  const r = fakeRunner();
+  const now = { t: T0 };
+  const { outbox, wakes } = server(r, now);
+  await outbox.boot();
+  wakes.add(id, T0 + HOUR, 'one', 'cara');
+  now.t += HOUR;
+  // The disk is stuck for two waits of 30 s, then takes the claim.
+  let waits = 0;
+  store.allWritten = () => (++waits > 4 ? null : Promise.resolve(waits > 3).then((ok) => (assert.equal(r.sent.length, 0, 'not sent yet'), ok)));
+  void outbox.poke({ type: 'tick' });
+  await until('it is sent', () => r.sent.length === 1);
+  assert.ok(waits > 3, `after every wait: ${waits}`);
+});

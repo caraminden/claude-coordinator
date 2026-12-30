@@ -13,7 +13,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { Store, WRITER_BUSY_MS } from './db.ts';
 import { eventsHome } from './events-db.ts';
 import { hotReads } from './hot-reads.ts';
-import { HttpError, writes } from './http.ts';
+import { NotSaved, writes } from './http.ts';
 import { busySource } from './settled.ts';
 import { thrown } from './thrown.ts';
 
@@ -566,7 +566,7 @@ export function writeOffThread(store: Store, { delayMs = 0, readyMs = 30_000, dr
     throw refused(`the write worker is still ${seq - applied()} writes behind`);
   };
   // Its words reach whoever asked for the write: nothing of it was saved.
-  const refused = (why: string) => new HttpError(503, `Not saved: the disk is slow right now. Try again in a moment. (DB write refused: ${why})`);
+  const refused = (why: string) => new NotSaved(503, `Not saved: the disk is slow right now. Try again in a moment. (DB write refused: ${why})`);
   let lockMs = 5000; // the store's own busy_timeout (src/db.ts)
   /** `f`, a write on this thread. Another connection's lock it can't wait out refuses it, and those after it until the worker has written. */
   const locking = <T>(f: () => T): T => {

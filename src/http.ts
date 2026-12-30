@@ -144,6 +144,24 @@ export const landedWithin = async (ms: number): Promise<boolean> => {
   }
   return true;
 };
+/** A write on the server's thread that gave up on a stuck disk (src/db-writer.ts): nothing of it was saved. */
+export class NotSaved extends HttpError {}
+/**
+ * `f`, one write on the server's thread that nobody would ask for again (a ship landed, a machine connected): run now, and
+ * if a stuck disk refuses it, again once the queue has moved, off the event loop. All of `f` runs again, so it holds that
+ * write and nothing that can't be repeated (#3080).
+ */
+export const untilSaved = async <T>(f: () => T): Promise<T> => {
+  for (;;) {
+    try {
+      return f();
+    } catch (err) {
+      if (!(err instanceof NotSaved)) throw err;
+    }
+    await sleep(250);
+    await landedWithin(30_000);
+  }
+};
 /**
  * Run `f` once no one's DB writes are queued: for a read-then-write of a row another request may have just written
  * (two strikes on one message, sent at once). The last check and `f` run with no await between, so two of these never

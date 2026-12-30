@@ -16,7 +16,7 @@ import { cleanAdmin, SETUP_ROLES } from '../public/role-setup.js';
 import { type Listed, onHost, schemeLabels } from './ci-runner.ts';
 import type { Machine, Project, Store } from './db.ts';
 import { schemeRefused } from './ci-runner.ts';
-import { HttpError } from './http.ts';
+import { HttpError, untilSaved } from './http.ts';
 import { IMAGE } from './machine-jobs.ts';
 import { storedReport } from './machine-join.ts';
 import { ROLE_NAMES, type Role, roleCannot } from './machine-roles.ts';
@@ -609,7 +609,7 @@ export class RoleSetups {
 
   private save(machineId: number, run: Run) {
     if (!this.d.store.getMachine(machineId)) return;
-    this.d.store.writeMachineRoles(machineId, (roles) => roles.map((r) => (r.role === run.role ? { ...r, setup: { ...(r.setup ?? {}), run } } : r)));
+    void untilSaved(() => this.d.store.writeMachineRoles(machineId, (roles) => roles.map((r) => (r.role === run.role ? { ...r, setup: { ...(r.setup ?? {}), run } } : r))));
     this.d.changed();
   }
 }

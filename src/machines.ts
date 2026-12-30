@@ -11,6 +11,7 @@
 // workspaces it found on that computer, by name, and serves only the ticked ones. An agent set up
 // before that (it posts no version) lends the MCP server on its own command line, and its workspace
 // tools while a person has the machine's workspace tools switched on.
+import { untilSaved } from './http.ts';
 import { SERVER_TOOLS } from './server-tools.ts';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -896,20 +897,16 @@ export class MachineRelay {
     res.writeHead(200, SSE_HEADERS);
     res.write(`data: ${JSON.stringify({ hello: machine.name })}\n\n`);
     const mcp = machine.mcp_kind === null && mcpFromAgent(info.command);
-    if (mcp) this.store.updateMachine(machine.id, mcp);
+    if (mcp) void untilSaved(() => this.store.updateMachine(machine.id, mcp));
     const agent: Agent = { res, host: info.host, command: info.command, since: Date.now(), sessions: new Set(), servers: info.managed ? [] : ['mcp'], managed: !!info.managed, found: [], workspaces: [], problems: [], timers: [], selfUpdate: info.selfUpdate === true, instance: me.instance, path: me.path, boot: me.boot };
     this.agents.set(machine.id, agent);
     const dials = this.redials.get(machine.id);
     if (dials) dials.push(agent.since), dials.splice(0, Math.max(0, dials.length - 50));
     else this.redials.set(machine.id, []);
     this.sendAgentFiles(agent);
-    this.store.updateMachine(machine.id, { last_seen_at: agent.since });
+    void untilSaved(() => this.store.updateMachine(machine.id, { last_seen_at: agent.since }));
     this.onChange();
-    agent.timers.push(
-      setTimeout(() => this.checkIfDue(machine.id), CHECK_UNASKED_MS),
-      setInterval(() => this.checkIfDue(machine.id), CHECK_EVERY_MS),
-    );
-    for (const t of agent.timers) t.unref();
+    agent.timers.push(setTimeout(() => this.checkIfDue(machine.id), CHECK_UNASKED_MS).unref(), setInterval(() => this.checkIfDue(machine.id), CHECK_EVERY_MS).unref());
     const ping = setInterval(() => {
       if (agent.beat && Date.now() - agent.beat > BEAT_LOST_MS && this.agents.get(machine.id) === agent) return this.dropAgent(machine.id, agent);
       res.write(': ping\n\n');
@@ -940,7 +937,7 @@ export class MachineRelay {
     res.write(`data: ${JSON.stringify({ pool: this.poolFor(machine.id) })}\n\n`);
     const disk = this.diskFor(machine.id, os);
     if (disk) res.write(`data: ${JSON.stringify({ disk })}\n\n`);
-    this.store.updateMachine(machine.id, { last_seen_at: runner.since });
+    void untilSaved(() => this.store.updateMachine(machine.id, { last_seen_at: runner.since }));
     // Its CI role goes on the first time a runner agent connects, lent where the machine is; switched off after that, it stays off
     // (`runner_agent` marks that first time, and nothing else). As a role its owner switches on, it goes to every scheme they are
     // in (Josh's pick, "Every scheme you're in"); a row with no owner's to where the machine is.
@@ -949,7 +946,7 @@ export class MachineRelay {
     if (ci && !ci.setup?.runner_agent && paused) {
       // Paused (M3's Pause all): it stays off, and Resume brings it on with the rest.
       setPaused(this.store, machine.id, [...paused, 'ci']);
-      this.store.setMachineRole(machine.id, 'ci', { setup: { ...ci.setup, runner_agent: true } });
+      void untilSaved(() => this.store.setMachineRole(machine.id, 'ci', { setup: { ...ci.setup, runner_agent: true } }));
     } else if (ci && !ci.setup?.runner_agent) {
       const owner = this.store.getUser(machine.owner_id ?? -1);
       const everyScheme = owner
@@ -958,7 +955,7 @@ export class MachineRelay {
             .filter((p) => this.store.canSee({ uid: owner.id, admin: !!owner.admin }, p.id))
             .map((p) => p.id)
         : legacyFromRoles(this.store.machineRoles(machine.id)).projects;
-      this.store.setMachineRole(machine.id, 'ci', { on: true, everyScheme, setup: { ...ci.setup, runner_agent: true } });
+      void untilSaved(() => this.store.setMachineRole(machine.id, 'ci', { on: true, everyScheme, setup: { ...ci.setup, runner_agent: true } }));
     }
     this.onChange();
     const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
@@ -973,7 +970,7 @@ export class MachineRelay {
     const machineId = Number(key.split(':')[0]);
     for (const [, j] of this.jobs) if (j.key === key) j.done({ ok: false, output: 'The runner agent went offline before it answered; what it did so far is on its PC (list shows it).' });
     runner.res.end();
-    if (this.store.getMachine(machineId)) this.store.updateMachine(machineId, { last_seen_at: Date.now() });
+    if (this.store.getMachine(machineId)) void untilSaved(() => this.store.updateMachine(machineId, { last_seen_at: Date.now() }));
     this.onChange();
   }
 
@@ -1057,7 +1054,7 @@ export class MachineRelay {
     // Their MCP servers are gone with the agent; ending the proxies' streams tells claude so.
     for (const id of agent.sessions) this.endSession(id, false);
     agent.res.end();
-    if (this.store.getMachine(machineId)) this.store.updateMachine(machineId, { last_seen_at: Date.now() });
+    if (this.store.getMachine(machineId)) void untilSaved(() => this.store.updateMachine(machineId, { last_seen_at: Date.now() }));
     this.onChange();
     this.jobHooks?.offline(machineId);
   }

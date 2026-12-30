@@ -138,7 +138,7 @@ import { heavyNow } from './src/heavy-now.ts';
 import { appOwners } from './src/host-load.ts';
 import { handOver, standby } from './src/handover.ts';
 import { guardPipes, keepServing, safely } from './src/safely.ts';
-import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, json, landedWithin, ownPath, ownWrites, readJson, requestUrl, router, SECURITY_HEADERS, send, writes, type App } from './src/http.ts';
+import { acceptsGzip, connection, framedWithApps, front, HttpError, isSecure, json, landedWithin, ownPath, ownWrites, readJson, requestUrl, router, untilSaved, SECURITY_HEADERS, send, writes, type App } from './src/http.ts';
 import { publishLive } from './src/reader-live.ts';
 import { KIT_FILE, listenThroughFront, readyFile, staticAnswer, stampServerTime, upgrades, type Statics } from './src/front.ts';
 import { shellOff } from './src/shell.ts';
@@ -2496,9 +2496,9 @@ const landHandoffs = new LandHandoffs({
     const t = store.getTicket(id);
     const run = landings.lastLook(id);
     // First: nothing below may cost a ship its row. One whose push to origin failed is handed off again, and finishes then.
-    if (t && !(run?.code != null && landResult(run.output, run.code).kind === 'unpushed')) store.shipWords.landed(t);
-    if (t && h.learned !== undefined) queueLesson(store, DATA_DIR, t, h.learned, h.touched ?? [], 'land', (text) => void tellTaskmaster(app, t, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
-    if (t && faultsIn(h.reason)) addShipLessons(store, DATA_DIR, t.project_id); // its weekly run reads the faults ships left too (#2926)
+    if (t && !(run?.code != null && landResult(run.output, run.code).kind === 'unpushed')) void untilSaved(() => store.shipWords.landed(t));
+    if (t && h.learned !== undefined) void untilSaved(() => queueLesson(store, DATA_DIR, t, h.learned!, h.touched ?? [], 'land', (text) => void tellTaskmaster(app, t, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`))));
+    if (t && faultsIn(h.reason)) void untilSaved(() => addShipLessons(store, DATA_DIR, t.project_id)); // its weekly run reads the faults ships left too (#2926)
   },
   runnersBack: (id, reason, starved) => {
     const project = store.getProject(store.getTicket(id)?.project_id ?? 0);
@@ -3236,7 +3236,7 @@ runner.onTurnEnd = (ticketId) => {
 };
 // A merged PR catches its scheme's main up, and chains and commit waiters look again.
 github.onMerged = (repoDir, ticket, base, pr) => {
-  prMerged(store, ticket, base, pr);
+  void untilSaved(() => prMerged(store, ticket, base, pr));
   store.deleteSetting(shipPrepKey(ticket.id)); // its go's "preparing the ship" is over (#2339)
   // Into a build branch isn't shipped yet.
   if (!base?.startsWith('build/')) {

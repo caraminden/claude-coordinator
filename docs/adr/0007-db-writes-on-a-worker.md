@@ -29,6 +29,12 @@ The Store's void writes run on one worker thread with its own connection, in the
   queue once skipped a job's chat card and sent an agent the lend from before (main red, 2026-11-21).
 - Writes that return a value (createTicket and about 30 more) still run on the server's thread, after the
   whole queue. If the queue doesn't empty within 30 s they throw instead of running ahead of it.
+  Since #3080 (2026-12-29) that is 2 s once the server answers people, for the queue and for another connection's lock
+  alike, and after one gives up the next are refused at once until the worker has moved on: every request waits with
+  them. A refusal is a `NotSaved` (503, "Not saved: the disk is slow right now"); a one-time write with nobody to
+  try again goes through `untilSaved` (`src/http.ts`). Boot and shutdown keep the 30 s.
+- An answer waits up to 30 s for its request's own writes, off the event loop; if they are still queued it says "Not
+  saved yet", never OK. The worker waits out another connection's lock for as long as it takes (#3080).
   Step 2 (#1877, 2026-11-24, after the server froze for 15 and 21 s waiting on them) moved the hot ones:
   `recordTurn`, `markSeen` and `syncArtifacts` are async and run on the worker, resolving with its value
   (`ASYNC_WRITES`); memory's index sends its chunks (`memory.putChunks`) and the usage ledger its counts

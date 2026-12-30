@@ -24,7 +24,7 @@ import { namedTools } from './turn-tools.ts';
 import { budgetKey, type BudgetState, expectedCost, money, START_CARD_USD, startCard, startHoldKey, startNote } from './minion-budget.ts';
 import { TWIN_SCORE, type MemoryHit } from './memory.ts';
 import { cabalLead, putOnCabal } from './routes/cabals.ts';
-import { buildNumber, HttpError, isRecord, oneOf, ownWrites, readJson, send, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type TicketView } from './http.ts';
+import { buildNumber, HttpError, isRecord, oneOf, ownWrites, readJson, send, untilSaved, str, ticketView, workflowSwitch, machinePicks, mediaSwitch, type App, type TicketView } from './http.ts';
 
 /** What a proof brief's check reads (#2626): its leader, the scheme's other open minions, and the machines its needs, runs_on or handed tools name. */
 function proofContext(app: App, projectId: number, id: number, title: string, leader: Ticket | undefined, needs: string[], places: (string | undefined)[]): ProofContext {
@@ -255,8 +255,9 @@ export async function createMinion(app: App, project: Project, body: Awaited<Ret
   store.updateTicket(id, { picked_because: because, person_id: caller && !picked ? caller.person_id : (session.uid ?? null), parent: parent?.number ?? null, ...(workflow ? { workflow } : {}), ...(plugins ? { plugin_dirs: plugins } : {}), ...(named ? { machines: named } : {}), ...(media ? { media } : {}) });
   if (needs?.length) setMinionNeeds(app, id, needs, session.name);
   await ownWrites(); // its build owner and the reply read the row back (#1244)
-  if (body.cabal != null) putOnCabal(app, { id, project_id: project.id, title }, body.cabal, session.name, cabal?.row);
-  else if (leads) store.ensureCabal(id, project.id);
+  // It is made: a stuck disk here delays its place on the board, and doesn't leave it half made (#3080).
+  if (body.cabal != null) await untilSaved(() => putOnCabal(app, { id, project_id: project.id, title }, body.cabal, session.name, cabal?.row));
+  else if (leads) await untilSaved(() => store.ensureCabal(id, project.id));
   const ownBuild = owner ? (store.getTicket(id)?.build ?? null) : null;
   if (ownBuild) store.setSetting(buildOwnerKey(project.id, ownBuild), id);
   // And it is that turn's asker's ask (#255), so its messages back count as theirs.

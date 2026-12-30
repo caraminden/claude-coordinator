@@ -1,6 +1,7 @@
 // Dismissing a minion and what comes before and after: what keeps it open, a close_self's wait for its turn's end, a live
 // deploy's dismissal, the queue and rows a dismissed one leaves, its claims passing on, and a reopen's worktree.
 // Moved out of runner.ts (#1840): it takes what it needs from the Runner as `ClosingDeps`.
+import { untilSaved } from './http.ts';
 import { clip } from './minion-relay.ts';
 import { isArmedNote } from './armed-handoff.ts';
 import { armedKey, proofKey } from './db-keys.ts';
@@ -115,12 +116,12 @@ export class Closing {
       };
       const went = await seenLive(c.holder, c.landed);
       const ahead = await seenLive(c.beside, c.beside_landed);
-      if (this.d.store.claims.besideLive(c, ahead)) {
+      if (await untilSaved(() => this.d.store.claims.besideLive(c, ahead))) {
         this.d.emit(c.beside, 'note', { text: `Its change is live, so its turn beside the ${c.name} claim's holder is over.` });
         this.d.broadcast({ type: 'claims', projectId: c.project_id });
       }
       const holder = this.d.store.getTicket(c.holder);
-      const passed = this.d.store.claims.holderLive(c, went);
+      const passed = await untilSaved(() => this.d.store.claims.holderLive(c, went));
       if (!passed || !holder) {
         if (went.length) this.d.broadcast({ type: 'claims', projectId: c.project_id });
         continue;

@@ -1,5 +1,6 @@
 // A reader per kind of found target (#627, src/release-targets.ts finds them), each filling src/releases.ts's shape.
 // read() answers from what refresh() last read (git, files, GitHub), so the 2-second poll costs nothing.
+import { untilSaved } from './http.ts';
 import { readFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -163,17 +164,10 @@ export class ContraptionReader implements Reader {
     const all = p && view.from && view.to && view.from !== view.to ? await landedIn(store, p, view.from, view.to) : null;
     const landed = all && t ? landedOn(all, shipsOnTarget(t, this.d.finder.list())) : null;
     const end = view.finished_at ?? (this.d.now ?? Date.now)();
-    store.addContraptionDeploy({
-      name: view.name,
-      from_sha: view.from,
-      to_sha: view.to,
-      by: view.by,
-      started_at: view.started_at,
-      finished_at: end,
-      outcome: view.state,
-      stages: JSON.stringify(lengths(view.stages, end)),
-      changes: JSON.stringify((landed?.tickets ?? []).map((x) => ({ ticketId: x.id, number: x.number, title: x.title }))),
-    });
+    const stages = JSON.stringify(lengths(view.stages, end));
+    const changes = JSON.stringify((landed?.tickets ?? []).map((x) => ({ ticketId: x.id, number: x.number, title: x.title })));
+    const done = { name: view.name, from_sha: view.from, to_sha: view.to, by: view.by, started_at: view.started_at, finished_at: end, outcome: view.state, stages, changes };
+    await untilSaved(() => store.addContraptionDeploy(done));
   }
 
   read(): Omit<TargetView, 'testCopies'>[] {

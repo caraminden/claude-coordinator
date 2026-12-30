@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { SERVING_DRAIN_MS, writeOffThread, type Writer } from '../src/db-writer.ts';
 import { Store } from '../src/db.ts';
-import { HttpError, json, ownWrites, writes } from '../src/http.ts';
+import { HttpError, json, ownWrites, untilSaved, writes } from '../src/http.ts';
 import { until } from './wait.ts';
 
 // #3080: once the server answers people, a write on its thread that can't be made gives up in about 2 s, says so, and
@@ -124,4 +124,21 @@ test('an answer whose saves are still queued when its wait ends says so, never O
   await until('both are saved', () => !w.queued());
   assert.equal(store.getSetting('/plain'), 'sent');
   assert.equal(store.getSetting('/reads-back'), 'sent');
+});
+
+test("a write nobody would ask for again waits a stuck disk out off the server's thread, and is made once", async () => {
+  const { store, w } = open();
+  w.serving();
+  const release = hold(store);
+  store.setSetting('k', 'queued');
+  const made = untilSaved(() => store.createProject('once', null));
+  setTimeout(release, 1000);
+  assert.equal((await made).name, 'once');
+  assert.equal(store.listProjects().length, 1);
+  await assert.rejects(
+    untilSaved(() => {
+      throw new Error('its own fault');
+    }),
+    /its own fault/,
+  );
 });

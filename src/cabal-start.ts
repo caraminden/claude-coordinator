@@ -14,7 +14,7 @@ import { cabalName, overseerOf, readBoard } from './cabal-board.ts';
 import { type CardQuestion, type CardRosterRow, postCard, tellTaskmaster } from './ci-armed.ts';
 import type { Ticket } from './db-rows.ts';
 import type { CabalMemberRow } from './db/cabals.ts';
-import { type App, HttpError, ownWrites } from './http.ts';
+import { type App, HttpError, ownWrites, untilSaved } from './http.ts';
 import { expectedCost } from './minion-budget.ts';
 import { APP_NAME } from './appname.ts';
 import { createMinion } from './minion-create.ts';
@@ -318,7 +318,7 @@ async function startRow(app: App, lead: Ticket, r: CabalMemberRow, extra: string
   const session: Session = { name: by, exp: Number.POSITIVE_INFINITY, agent: lead.id };
   const made = await createMinion(app, project, body, session, lead, false, { row: r.id, usd: r.approved_by?.endsWith(NO_CARD) ? null : r.cost }); // a cost no person approved clears no start card);
   store.updateCabalRow(r.id, { next_at: null });
-  store.addCabalLog(lead.id, `#${lead.number}`, `Started #${made.number} for ${rowName(r)}`);
+  await untilSaved(() => store.addCabalLog(lead.id, `#${lead.number}`, `Started #${made.number} for ${rowName(r)}`));
   await tellTaskmaster(app, lead, `${by} started #${made.number} ${r.title} from its approved roster (row ${rowName(r)}, approved by ${r.approved_by}).`, false, false, 'fyi', true); // notice: a reply the lead owes another Taskmaster keeps its way back
   cabalChanged(app, lead.id);
   await ownWrites();
@@ -357,7 +357,7 @@ export function retroCheck(app: App, leadId: number): void {
     retroKey(lead.id),
     rows.map((r) => r.ticket_id),
   );
-  store.addCabalLog(lead.id, 'Citadel', written ? 'Every member is dismissed: closing is next' : 'Every member is dismissed: the retro is next');
+  void untilSaved(() => store.addCabalLog(lead.id, 'Citadel', written ? 'Every member is dismissed: closing is next' : 'Every member is dismissed: the retro is next'));
   const next = written ? 'its retro is logged. Log how it ended and close' : "Write the Plot's retro now and then close";
   app.runner.send(lead.id, APP_NAME, `Every member of ${name(app, lead)}'s Plot has been dismissed${written ? ' and ' : '. '}${next}: the citadel:cabal skill, "Closing". If you are about to start more members, do that first${written ? '' : ' and write it once they are done too'}.`);
 }
@@ -390,7 +390,7 @@ export async function fillCabal(app: App, leadId: number): Promise<void> {
       } catch (err) {
         store.updateCabalRow(next.id, { next_at: null });
         const why = thrown(err).message;
-        store.addCabalLog(leadId, 'Citadel', `Couldn't start ${rowName(next)} from next up: ${why}`);
+        void untilSaved(() => store.addCabalLog(leadId, 'Citadel', `Couldn't start ${rowName(next)} from next up: ${why}`));
         app.runner.leaveMail(leadId, 'Citadel', `Row ${rowName(next)} was next up, but its start was refused: ${why}. It is off next up; fix it and run cabal_start again.`);
       }
     }

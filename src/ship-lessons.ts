@@ -6,6 +6,7 @@
 // (the memory curator, #1111) reads the same queue with the ship_lessons tool and marks lines taken the same way;
 // once it does, the scheme pauses its Ship lessons schedule. Writing the lines never blocks a ship: every caller
 // catches and logs.
+import { untilSaved } from './http.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import type { Store } from './db.ts';
@@ -243,8 +244,8 @@ export function repeatAlert(store: Store, dataDir: string, projectId: number, no
 export function queueLesson(store: Store, dataDir: string, t: { id: number; project_id: number; number: number | null }, lines: string, files: string[], source: 'land' | 'tool', notify?: (text: string) => void): Lesson {
   const row = store.lessons.add({ project_id: t.project_id, ticket_id: t.id, number: t.number, lines, files, source });
   if (lines) {
-    const added = addShipLessons(store, dataDir, t.project_id);
-    if (added) console.log(`Ship lessons (#1119): ${added}`);
+    // Apart from the row above, which must not be added twice (#3080).
+    void untilSaved(() => addShipLessons(store, dataDir, t.project_id)).then((added) => added && console.log(`Ship lessons (#1119): ${added}`));
     try {
       const alert = repeatAlert(store, dataDir, t.project_id);
       if (alert) notify?.(alert);

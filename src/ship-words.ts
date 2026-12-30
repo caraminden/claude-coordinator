@@ -2,7 +2,7 @@
 // with the hand-off (hand_off_land) or just before the pull request (log_learned), wait as an unfinished row, and are finished
 // once the ship landed or the pull request merged. A ship that gave none counts as behind the scenes; words never refuse one.
 import type { DatabaseSync } from 'node:sqlite';
-import type { App } from './http.ts';
+import { untilSaved, type App } from './http.ts';
 import type { Project, Store, Ticket } from './db.ts';
 import { restartWorked } from './urgent-fixes.ts';
 
@@ -166,7 +166,7 @@ export async function settlePrs(app: Pick<App, 'store' | 'waiters'>, closed?: nu
     const waits = store.shipWords.waiting(id, 'pr') !== null;
     if (!waits && !store.getProject(t.project_id)?.ship_path.startsWith('pr-')) continue;
     const pr = await waiters.mergedPr(id);
-    if (pr) prMerged(store, t, pr.base, pr.number);
-    else if (!waits && (await waiters.openPr(id))) store.shipWords.say(t, null, 'pr');
+    if (pr) await untilSaved(() => prMerged(store, t, pr.base, pr.number));
+    else if (!waits && (await waiters.openPr(id))) await untilSaved(() => store.shipWords.say(t, null, 'pr'));
   }
 }

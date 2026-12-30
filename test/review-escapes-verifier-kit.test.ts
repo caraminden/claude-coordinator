@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -146,19 +146,111 @@ test('the stay hook blocks a run that stopped early, then gives way after its la
   }
 });
 
-test('a scratch folder set up before for another checkout boots this one, a dangling link included', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'verifier-copy-'));
+/**
+ * A throwaway repo and a linked worktree of it, as a minion's: `origin`, `main` and a ticket branch, holding the copy
+ * tool and what it copies. Nothing these tests move or remove is this checkout's.
+ */
+function minion() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifier-copy-')));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, env, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const origin = join(root, 'origin.git');
+  const shared = join(root, 'shared');
+  const worktree = join(root, 'worktree');
+  git(root, 'init', '-q', '--bare', origin);
+  git(root, 'init', '-q', '-b', 'main', shared);
+  const tools = join(shared, 'tools/review-escapes');
+  mkdirSync(tools, { recursive: true });
+  for (const f of ['verifier-copy.ts', 'verifier-boot.mjs', 'fake-claude.mjs', 'verifier-clock.mjs']) copyFileSync(join(HERE, f), join(tools, f));
+  git(shared, 'add', '.');
+  git(shared, 'commit', '-qm', 'base');
+  git(shared, 'remote', 'add', 'origin', origin);
+  git(shared, 'push', '-q', 'origin', 'main');
+  git(shared, 'worktree', 'add', '-q', '-b', 'ticket/1-x', worktree);
+  writeFileSync(join(worktree, 'change.txt'), 'the change');
+  git(worktree, 'add', '.');
+  git(worktree, 'commit', '-qm', 'change');
+  const dir = join(root, 'scratch');
+  const copy = (into = dir) => spawnSync(process.execPath, [join(worktree, 'tools/review-escapes/verifier-copy.ts'), into], { env, encoding: 'utf8', timeout: 60_000 });
+  const state = () => ({
+    head: git(worktree, 'symbolic-ref', 'HEAD'),
+    at: git(worktree, 'rev-parse', 'HEAD'),
+    main: git(shared, 'rev-parse', 'main'),
+    origin: git(shared, 'remote', '-v'),
+  });
+  return { root, shared, worktree, dir, git, copy, state, done: () => rmSync(root, { recursive: true, force: true }) }; // timing-ok: own temp dir
+}
+
+test("nothing done in a scratch copy's repo reaches the minion's worktree or the shared repo (#3115)", () => {
+  const m = minion();
   try {
-    const repo = realpathSync(join(HERE, '../..'));
-    for (const old of [tmpdir(), join(dir, 'gone')]) {
-      rmSync(join(dir, 'repo'), { force: true });
-      symlinkSync(old, join(dir, 'repo'));
-      const r = spawnSync(process.execPath, [join(HERE, 'verifier-copy.ts'), dir], { encoding: 'utf8', timeout: 30_000 });
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(realpathSync(join(dir, 'repo')), repo);
-    }
+    writeFileSync(join(m.worktree, 'change.txt'), 'not committed');
+    const before = m.state();
+    const r = m.copy();
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /change\.txt/, 'names what the clone leaves out');
+    const repo = join(m.dir, 'repo');
+    assert.equal(m.git(repo, 'rev-parse', 'HEAD'), before.at);
+    assert.equal(m.git(repo, 'rev-parse', 'main'), before.main);
+    assert.equal(m.git(repo, 'remote'), '');
+    assert.equal(realpathSync(m.git(repo, 'rev-parse', '--absolute-git-dir')), join(repo, '.git'));
+    assert.ok(!existsSync(join(repo, '.git/objects/info/alternates')));
+    assert.ok(r.stdout.includes(`${repo}/tools/ui-shot.ts`), r.stdout);
+    // What #3114's Verifier did (a clone has no origin to remove, so it adds one first).
+    m.git(repo, 'remote', 'add', 'origin', repo);
+    m.git(repo, 'remote', 'remove', 'origin');
+    m.git(repo, 'branch', '-f', 'main', 'HEAD');
+    m.git(repo, 'checkout', '-q', '-B', 'main');
+    m.git(repo, 'commit', '-q', '--allow-empty', '-m', 'fixture');
+    m.git(repo, 'reset', '-q', '--hard', 'HEAD~1');
+    assert.deepEqual(m.state(), before);
   } finally {
-    rmSync(dir, { recursive: true, force: true }); // timing-ok: own temp dir
+    m.done();
+  }
+});
+
+test('a scratch folder set up before gets a fresh clone: an old link is removed, never what it points at', () => {
+  const m = minion();
+  try {
+    const repo = join(m.dir, 'repo');
+    mkdirSync(m.dir);
+    for (const old of [m.worktree, join(m.root, 'gone')]) {
+      rmSync(repo, { recursive: true, force: true }); // timing-ok: own temp dir
+      symlinkSync(old, repo);
+      const r = m.copy();
+      assert.equal(r.status, 0, r.stderr);
+      assert.ok(lstatSync(repo).isDirectory());
+      assert.ok(existsSync(join(m.worktree, 'change.txt')));
+    }
+    writeFileSync(join(repo, 'left-behind'), 'x');
+    assert.equal(m.copy().status, 0);
+    assert.ok(!existsSync(join(repo, 'left-behind')));
+  } finally {
+    m.done();
+  }
+});
+
+test('a folder whose `repo` is not a clone this made is refused, not removed', () => {
+  const m = minion();
+  try {
+    mkdirSync(join(m.dir, 'repo'), { recursive: true });
+    writeFileSync(join(m.dir, 'repo/mine'), 'x');
+    const r = m.copy();
+    assert.notEqual(r.status, 0);
+    assert.ok(existsSync(join(m.dir, 'repo/mine')));
+    // The scratch folder named as the shared repo's parent: its `repo` would be... the shared repo itself.
+    const parent = join(m.root, 'parent');
+    mkdirSync(parent);
+    renameSync(m.shared, join(parent, 'repo'));
+    m.git(join(parent, 'repo'), 'worktree', 'repair', m.worktree);
+    assert.notEqual(m.copy(parent).status, 0);
+    assert.ok(existsSync(join(parent, 'repo/.git')));
+  } finally {
+    m.done();
   }
 });
 

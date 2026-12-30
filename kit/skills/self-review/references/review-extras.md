@@ -128,7 +128,8 @@ a person asks for it on this change. A Grunt (`general-purpose`, `model: sonnet`
   in different ways, a limit, a restart, saved data, the clock, two people or two things at once.
 - **Skips** docs, copy, styling, tests, pure refactors and anything nothing in the repo can run on
   scratch data. Say `Verifier: skipped: <why>` in the report.
-- **When:** after the review's fixes are committed, so it drives what will ship. Foreground.
+- **When:** after the review's fixes are committed, so it drives what will ship (Citadel's own copy tool
+  clones the worktree, so uncommitted work isn't in it). Foreground.
 
 Brief it as the reviewer (the Grunt line, branch, worktree, `<kit>`), with `Follow <kit>/skills/self-review/references/verifier.md`,
 the ask in the requester's own words, and a scratch folder of its own (`$TMPDIR/verifier`). Not your view

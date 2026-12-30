@@ -2226,22 +2226,23 @@ export class JobRunner {
   /**
    * Room for `need` more bytes under the disk cap: finished job folders go first, then caches no job here is using, each
    * oldest first, and the cache of `kind` (the job about to start) last: never, when it has no network to fill it again.
+   * Adding up takes minutes, so what it saw may be old: `still` false (the job it was for ended) ends the look before a delete,
+   * and a new cap, or a cache a job has taken since, starts it over.
    * @param {number} need
-   * Adding up takes minutes, so before each delete it looks again: `still` false (the job it was for ended) or a new cap ends the look, and a
-   * cache a job has taken since stays.
    * @param {{ home?: string, kind?: { name: string, network?: boolean } | null, still?: () => boolean }} [of]
    */
   async makeRoom(need, { home = this.block?.dir, kind = null, still = () => true } = {}) {
-    const { block } = this;
-    if (!block) return true; // turned off while it waited: no cap to hold to
-    const cap = block.max_disk_gb * 1024 ** 3;
     const own = kind && cacheName(kind.name);
     const oldest = (a, b) => a.at - b.at;
     const taken = (name) => name && name !== own && [...this.jobs.values()].some((j) => !JOB_ENDED.includes(j.state) && !j._gone && cacheName(j.kind.name) === name);
     // What wouldn't go is left out of the next look, so one stuck folder doesn't hide the others.
     this.stuck = new Set();
-    for (;;) {
+    look: for (;;) {
+      const { block } = this;
+      if (!block) return true; // turned off while it waited: no cap to hold to
+      const cap = block.max_disk_gb * 1024 ** 3;
       const used = await du(home);
+      if (this.block !== block) continue;
       if (used + need <= cap) return true;
       const { jobs, caches } = await this.holdings(home);
       const idle = caches.filter((c) => !taken(c.name) && (c.name !== own || kind.network === true)).sort((a, b) => Number(a.name === own) - Number(b.name === own) || oldest(a, b));
@@ -2255,12 +2256,16 @@ export class JobRunner {
         free -= size;
         go.push({ ...d, size });
       }
+      if (this.block !== block) continue;
       if (free + need > cap) return false;
       const before = this.stuck.size;
       for (const { id, name, path, what, size } of go) {
-        if (!still() || this.block !== block || taken(name)) return true; // the next look counts again
+        if (!still()) return true;
+        if (this.block !== block || taken(name)) continue look;
         this.deleting = true;
         try {
+          // job.json last: cut off part way, the folder is still known for a finished job's and goes at the next look.
+          if (id) for (const e of await readdir(path)) if (e !== 'job.json') await rm(join(path, e), { recursive: true, force: true });
           await rm(path, { recursive: true, force: true });
         } catch (err) {
           this.stuck.add(path);

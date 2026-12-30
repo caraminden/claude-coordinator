@@ -787,7 +787,7 @@ test('what a disk check meant to delete stays when its job ends, or a new job ta
     return seen;
   };
   await r.makeRoom(0);
-  assert.deepEqual(left(), ['mine', 'other'], 'the cache the new job waits to use stays, and the next look counts again');
+  assert.deepEqual(left(), ['mine'], 'the cache the new job waits to use stays, and another makes the room');
   r.jobs.delete('77');
 
   const live = runner(block());
@@ -812,6 +812,35 @@ test('what a disk check meant to delete stays when its job ends, or a new job ta
   assert.equal(of.still!(), true);
   await early.handle({ type: 'job.stop', id: waiting.id });
   assert.equal(of.still!(), false, 'stopped before it had its room: it clears nothing');
+});
+
+test('a cap lowered while a start adds up is the cap it is held to (#3150)', async () => {
+  const { dir, left } = withCaches({ old: 10_000, older: 10_000 }, { old: 2, older: 1 });
+  const r = runner(block({ dir, max_disk_gb: kb(15) }));
+  await r.ready;
+  const look = r.holdings.bind(r);
+  r.holdings = (home: string) => ((r.block = block({ dir, max_disk_gb: kb(2) })), (r.holdings = look), look(home));
+  assert.equal(await r.makeRoom(5000), false);
+  assert.deepEqual(left(), ['old', 'older'], 'no room under the new cap even with both gone, so neither goes');
+});
+
+test('a finished folder whose delete was cut off part way is still known, and goes at the next look (#3150)', { skip: process.getuid?.() === 0 && 'root deletes anything' }, async () => {
+  const dir = mkdtempSync(join(root, 'part-'));
+  const locked = join(dir, '1', 'out', 'z');
+  mkdirSync(locked, { recursive: true });
+  writeFileSync(join(locked, 'r.bin'), Buffer.alloc(9000));
+  writeFileSync(join(dir, '1', 'job.json'), JSON.stringify({ id: '1', kind: { name: 'k' }, state: 'done', final: { state: 'done' }, final_sent: true, ended_at: 1, outputs: [] }));
+  const r = runner(block({ dir, max_disk_gb: kb(2) }));
+  await r.ready;
+  chmodSync(locked, 0o555);
+  try {
+    assert.equal(await r.makeRoom(0), false);
+    assert.ok(existsSync(join(dir, '1', 'job.json')), 'it still says whose it is');
+  } finally {
+    chmodSync(locked, 0o755);
+  }
+  assert.equal(await r.makeRoom(0), true);
+  assert.ok(!existsSync(join(dir, '1')));
 });
 
 test('a cache that will not delete does not hide the next one', { skip: process.getuid?.() === 0 && 'root deletes anything' }, async () => {

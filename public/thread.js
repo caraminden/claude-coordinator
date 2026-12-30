@@ -9,7 +9,7 @@ import { everyoneRow, inMerged, mergedView } from './mine.js';
 import { catchUpCard, pausedScheme } from './scheme-pause.js';
 import { drawLive, liveSlot } from './live-card.js';
 import { toast } from './ui/status.js';
-import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
+import { cachedEvents, catchUpEvents, chatScroller, eventsUrl, forgetGrown, loadEvents, followChat, loadEarlier, markdown, restoreScroll, scrollToBottom, scrollToUnread, sending, setSending, USER_SCROLL, jumpWaits, takeJump, threadRefs, usage } from './core.js';
 import { markSeen } from './seen.js';
 import { alertNote, composer, outbox } from './composer.js';
 import { TRACKING } from './heldmsg.js';
@@ -81,6 +81,7 @@ export function tmBanner() {
 async function setTmView(mode) {
   const v = openView();
   const before = /** @type {Merged} */ (v.merged).mode;
+  forgetGrown(v);
   v.merged = mergedView(v.projectId, v.id, v.taskmasters, mode);
   renderTicketHead();
   const { src } = /** @type {Merged} */ (v.merged);
@@ -254,7 +255,7 @@ function renderHistory() {
     }
     appendEvent(ev, false);
   }
-  renderCardJump();
+  requestAnimationFrame(renderCardJump); // it reads the layout, and what opens or redraws this scrolls next
   markUnread();
   // Messages still on their way or not sent; the replay swapped out any that reached the server meanwhile, by sendId.
   /** @type {HTMLElement} */ (log).append(...openView().pendingMessages.map((m) => m.el), ...(recap ? [recap] : []));
@@ -355,6 +356,7 @@ function showNewer(button) {
 /** @param {HTMLButtonElement | null} button @param {'earlier' | 'newer'} way @param {(src: string | number, page: EventsPage) => Promise<EventsPage>} load */
 async function showMore(button, way, load, hold = true) {
   const { id, page } = openView();
+  if (document.getElementById('log')?.getAttribute('aria-busy') === 'true') return; // flipping between Mine and Everyone: this is the one you're leaving
   const src = /** @type {string | number} */ (openView().merged?.src ?? id);
   const label = button?.textContent;
   // A spinner in place of the button until the messages are in (#288); the redraw replaces it.
@@ -374,7 +376,7 @@ async function showMore(button, way, load, hold = true) {
     }
     return alertNote(`Couldn't load ${way} messages: ${/** @type {Error} */ (err).message}`);
   }
-  if (openView().id !== id) return;
+  if (openView().id !== id || openView().page !== page) return;
   const anchor = way === 'newer' ? lastBeforeGap() : firstInSight();
   const top = anchor.el?.getBoundingClientRect().top ?? 0;
   renderHistory();
@@ -622,12 +624,12 @@ function newSessionState(part) {
   };
 }
 
-/** @param {ChatEvent} event @param {boolean} [scroll] */
-export function appendEvent(event, scroll = true) {
+/** @param {ChatEvent} event @param {boolean} [scroll] @param {boolean} [followed] part of a catch-up that began with the chat at its end */
+export function appendEvent(event, scroll = true, followed = false) {
   // "Say hi" ticks as you send (#1151): only live items, and only while the welcome is still yours.
   if (scroll && event.kind === 'user_message' && account?.welcome && JSON.parse(event.data).author === me) refreshWelcome();
   const m = openView().merged;
-  if (!m) return drawEvent(event, scroll);
+  if (!m) return drawEvent(event, scroll, followed);
   const id = event.ticket_id;
   const part = m.parts.find((p) => p.id === id);
   if (!part) return;
@@ -639,7 +641,7 @@ export function appendEvent(event, scroll = true) {
     if (left) left.heldCards = [];
     m.last = id;
   }
-  if (id === openView().id) return drawEvent(event, scroll);
+  if (id === openView().id) return drawEvent(event, scroll, followed);
   const own = sessionState(openView());
   Object.assign(openView(), m.states.get(id) ?? newSessionState(part));
   try {
@@ -659,8 +661,9 @@ function afterLiveDraw() {
   liveDrawn = true;
   requestAnimationFrame(() => {
     liveDrawn = false;
-    if (replyHold) replyHold.align();
-    else if (followChat) scrollToBottom();
+    replyHold?.align();
+    if (!replyHold && (followChat || followOn)) scrollToBottom();
+    followOn = false;
     renderCardJump();
   });
 }
@@ -672,6 +675,8 @@ function afterLiveDraw() {
  */
 /** @type {{ align: () => void, settle: ResizeObserver, stop: () => void } | null} */
 let replyHold = null;
+// A long catch-up draws over many frames, so a hold it began can end part-way with the chat no longer at its end: it follows on (#3108).
+let followOn = false;
 /** @param {HTMLElement} el */
 function holdReply(el) {
   releaseReply();
@@ -696,8 +701,8 @@ function releaseReply() {
   replyHold = null;
 }
 
-/** @param {ChatEvent} event @param {boolean} [scroll] */
-function drawEvent(event, scroll) {
+/** @param {ChatEvent} event @param {boolean} [scroll] @param {boolean} [followed] */
+function drawEvent(event, scroll, followed = false) {
   // Live events join the loaded history, so a redraw (Load earlier) and the cache keep them.
   if (openView().page && event.id > (openView().page.events.at(-1)?.id ?? 0)) openView().page.events.push(event);
   openView().lastEventId = Math.max(openView().lastEventId, event.id);
@@ -1043,8 +1048,11 @@ function drawEvent(event, scroll) {
   mergePushNotes(log);
   foldSentNotes(log);
   renderTyping();
-  if (scroll && event.kind === 'user_message' && data.author === me) releaseReply(); // only your own message ends the hold (T9)
-  if (scroll && spoke && (followChat || replyHold)) holdReply(spoke);
+  if (scroll && event.kind === 'user_message' && data.author === me) {
+    followOn ||= followed && !!replyHold;
+    releaseReply(); // only your own message ends the hold (T9)
+  }
+  if (scroll && spoke && (followChat || followOn || replyHold)) holdReply(spoke);
   if (scroll) afterLiveDraw();
 }
 
@@ -1194,16 +1202,24 @@ function cardReply(text, ticketId) {
   return el;
 }
 
+// Made once: toLocaleString makes a formatter a call, a fifth of the time a long catch-up took to draw (#3108).
+const STAMP = {
+  time: new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }),
+  weekday: new Intl.DateTimeFormat([], { weekday: 'short' }),
+  date: new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' }),
+  dateYear: new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', year: 'numeric' }),
+  full: new Intl.DateTimeFormat([], { dateStyle: 'full', timeStyle: 'short' }),
+};
 /** The time a message or card was posted, after its who-line; the full date shows on hover. */
 /** @template {HTMLElement} E @param {E} el @param {ChatEvent} event @returns {E} */
 function stamped(el, event) {
   if (!event.created_at) return el;
   const d = new Date(event.created_at);
   const now = new Date();
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = STAMP.time.format(d);
   // Today: just the time. This week: the weekday too. Older: the date.
-  const text = d.toDateString() === now.toDateString() ? time : +now - +d < 6 * 86_400_000 ? `${d.toLocaleDateString([], { weekday: 'short' })} ${time}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })}, ${time}`;
-  el.querySelector('.who')?.append(h('time', { class: 'stamp', datetime: d.toISOString(), title: d.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) }, text));
+  const text = d.toDateString() === now.toDateString() ? time : +now - +d < 6 * 86_400_000 ? `${STAMP.weekday.format(d)} ${time}` : `${(d.getFullYear() === now.getFullYear() ? STAMP.date : STAMP.dateYear).format(d)}, ${time}`;
+  el.querySelector('.who')?.append(h('time', { class: 'stamp', datetime: d.toISOString(), title: STAMP.full.format(d) }, text));
   return el;
 }
 
@@ -1336,7 +1352,8 @@ export function renderTyping() {
     el.dataset.key = key;
     el.replaceChildren(h('span', { class: 'dots' }, h('i'), h('i'), h('i')), h('span', { class: 'lead' }, lead), ...(queued ? [h('span', { class: 'sep' }, '·'), h('span', { class: 'queued', title: queuedTitle(queued) }, `${queued} queued`)] : []));
   }
-  if (wasHidden && followChat) scrollToBottom();
+  // Not now: scrolling lays the chat out. Nor before its history is in: where that opens isn't the end for every chat.
+  if (wasHidden && followChat && openView().page) afterLiveDraw();
 }
 
 /** The cold-wake hint (#413) shows up an hour after the last turn and counts on, without waiting for a broadcast; other payer lines are left alone. */

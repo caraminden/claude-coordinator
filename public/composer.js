@@ -1272,8 +1272,9 @@ function modelPicker(chatId) {
   return settingsMenu(pickers);
 }
 
-/** Whether the pickers sit behind ⚙ (a narrow composer, composer.css): named rows there say "Default" and "Off". */
-const behindGear = () => !!document.getElementById('settings-picker')?.getClientRects?.().length;
+/** Whether the pickers sit behind ⚙ (a narrow composer, composer.css): named rows there say "Default" and "Off". Told by
+ * settingsMenu's watcher: asking the page lays the whole chat out, on every update to its minion (#3108). */
+let behindGear = false;
 let closeSettings = () => {};
 
 /**
@@ -1307,8 +1308,11 @@ function settingsMenu(pickers) {
   });
   closeSettings = close;
   // The texts differ behind ⚙, so the composer widening or narrowing past it refills them, and shuts the menu.
+  behindGear = false; // a button that shows is reported before its first paint; one that doesn't, never
   if (typeof ResizeObserver === 'function')
-    new ResizeObserver(() => {
+    new ResizeObserver(([e]) => {
+      if (!button.isConnected) return; // a chat just left
+      behindGear = e.contentRect.width > 0;
       close();
       renderModelPicker();
     }).observe(button);
@@ -1391,7 +1395,7 @@ export function renderModelPicker() {
   if (!model || !effort || !view?.ticket) return;
   const t = view.ticket;
   // Behind ⚙ each picker sits beside its name, so a default with nothing to show says "Default".
-  const onPhone = behindGear();
+  const onPhone = behindGear;
   const defModel = !t.model && t.last_model ? modelName(t.last_model) : onPhone ? 'Default' : 'Model';
   const blocked = codexBlocked();
   const gBlocked = geminiBlocked();

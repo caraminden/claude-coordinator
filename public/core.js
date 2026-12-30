@@ -236,12 +236,13 @@ const atBottom = () => {
   return el ? el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_SLACK : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - BOTTOM_SLACK;
 };
 export let followChat = true;
+let pinnedAt = Infinity; // where the last scrollToBottom left the chat: one that grew since still follows, till you move from it (#3108)
 // Captured, so the viewer's chat column (whose scroll events don't bubble) counts too.
 document.addEventListener(
   'scroll',
   (e) => {
     if (e.target !== document && e.target !== chatScroller()) return;
-    followChat = atBottom();
+    followChat = atBottom() || (followChat && Math.abs((chatScroller()?.scrollTop ?? window.scrollY) - pinnedAt) < 1);
     document.querySelector('.to-latest')?.toggleAttribute('hidden', followChat);
     renderCardJump();
   },
@@ -251,6 +252,7 @@ export function scrollToBottom() {
   const el = chatScroller();
   if (el) el.scrollTop = el.scrollHeight;
   else window.scrollTo(0, document.documentElement.scrollHeight);
+  pinnedAt = el?.scrollTop ?? window.scrollY;
   followChat = true;
 }
 // Images finish loading after they are added; stay pinned to the bottom if you were following.
@@ -279,6 +281,7 @@ document.addEventListener(
 /** Where each thread was scrolled to, so coming back lands in the same place. */
 function saveScroll() {
   if (view?.kind !== 'project' || !view.id) return;
+  if (followChat) forgetGrown(view);
   try {
     sessionStorage.setItem(`cc-scroll:${view.id}`, JSON.stringify(followChat ? 'bottom' : window.scrollY));
   } catch {}
@@ -289,6 +292,7 @@ function saveScroll() {
   try {
     saved = JSON.parse(String(sessionStorage.getItem(`cc-scroll:${ticketId}`))) ?? 'bottom';
   } catch {}
+  pinnedAt = Infinity;
   if (saved === 'bottom') scrollToBottom();
   else window.scrollTo(0, saved);
 }
@@ -887,6 +891,8 @@ export const eventsUrl = (/** @type {number | string} */ src, query = '') => (ty
   if (eventCache.size > EVENT_CACHE_THREADS) eventCache.delete(/** @type {number | string} */ (eventCache.keys().next().value));
 }
 
+/** A chat left at its end that grew long while open opens on its newest page: all of it drawn at once held the tab (#3108). @param {{ id: number | null, page?: EventsPage, merged?: { src: string } | null }} v */
+export const forgetGrown = (v) => void ((v.page?.events.length ?? 0) > 600 && eventCache.delete(v.merged?.src ?? Number(v.id)));
 /** A thread's newest page of history, from the cache topped up with what came since, or fetched. */
 /** @param {number | string} ticketId */ export async function loadEvents(ticketId) {
   // A prefetch already on its way is the head start: wait for it, then fetch only what came after.

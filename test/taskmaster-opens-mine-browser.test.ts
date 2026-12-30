@@ -17,7 +17,7 @@ const STUB = pageStub(`
   const taskmasters = [{ id: 100, person_id: 1, person_name: 'Cara' }, { id: 101, person_id: 2, person_name: 'Alex' }, { id: 102, person_id: null, person_name: null }];
   const minion = { id: 7, project_id: 1, kind: 'ticket', number: 7, title: 'Minion', status: 'idle', updated_at: 0, created_at: now - 1000 };
   const said = (id, ticket_id, text) => ({ id, ticket_id, kind: 'user_message', data: JSON.stringify({ author: 'Cara', text }), created_at: now - 1000 });
-  const mine = [said(20, 100, 'mine to see')];
+  const mine = window.mine = [said(20, 100, 'mine to see')];
   const all = [said(10, 101, 'only in everyone'), ...mine];
   function route(path, url) {
     if (path === 'api/projects') return reply(200, [{ id: 1, name: 'Alpha', inbox: 0, icon: null, coordinator_id: 100 }]);
@@ -34,8 +34,9 @@ const STUB = pageStub(`
     if (path === 'api/projects/1/taskmaster-events') {
       const view = url.searchParams.get('view');
       asked.push(view);
-      if (url.searchParams.has('after')) return reply(200, []);
-      const page = reply(200, { events: view === 'everyone' ? all : mine, more: false, tasks: [] });
+      if (url.searchParams.has('after')) return reply(200, (window.missed ?? []).filter((e) => e.id > Number(url.searchParams.get('after'))));
+      window.before = url.searchParams.has('before') || window.before;
+      const page = reply(200, { events: view === 'everyone' ? all : mine, more: !!window.older, tasks: [] });
       return view === 'everyone' && window.hold ? new Promise((r) => (window.letGo = () => r(page))) : page;
     }
     if (/^api\\/tickets\\/\\d+\\/events$/.test(path)) return reply(200, url.searchParams.has('after') ? [] : { events: [], more: false, tasks: [] });
@@ -137,4 +138,38 @@ test('the row clicked in your own Taskmaster chat leaves the next visit on Mine'
   await page.eval(`void (location.hash = '#/p/1')`);
   await waitFor(page, 'the chat', shown('mine to see'));
   assert.equal(await page.eval(on), 'Mine');
+});
+
+test('Load earlier does nothing while Everyone is on its way: the messages on screen are the ones you are leaving', { skip }, async () => {
+  const page = await open('#/p/1/t/7');
+  await page.eval(`void ((window.older = true), (location.hash = '#/p/1'))`);
+  await waitFor(page, 'the chat', `${shown('mine to see')} && document.querySelector('.load-earlier button')`);
+  await page.eval('void (window.hold = true)');
+  await click(page, 'Everyone');
+  await waitFor(page, 'the request', 'window.letGo');
+  await page.eval(`document.querySelector('.load-earlier button').click()`);
+  await page.eval(`(window.older = false, letGo())`);
+  await waitFor(page, 'every session', shown('only in everyone'));
+  assert.ok(!(await page.eval('window.before')), 'no older page asked for');
+});
+
+test('a flip during a long catch-up leaves no hole in the chat it leaves', { skip }, async () => {
+  const page = await open('#/p/1');
+  await waitFor(page, 'the chat', shown('mine to see'));
+  await page.eval(`void (location.hash = '#/p/1/t/7')`);
+  await waitFor(page, 'the minion', `!document.querySelector('.tm-views')`);
+  // 50 ms pass at each look at the clock, as on a slow PC: the catch-up stops for breath after every other message.
+  await page.eval(`void ((window.hold = true), (window.real = performance.now.bind(performance)), (window.skew = 0), (performance.now = () => real() + (skew += 50)),
+    (window.missed = Array.from({ length: 200 }, (_, i) => ({ ...mine[0], id: 21 + i }))), (location.hash = '#/p/1'))`);
+  await waitFor(page, 'part of it', `document.querySelector('#log [data-eid="25"]')`);
+  await page.eval(`window.at = Math.max(...[...document.querySelectorAll('#log [data-eid]')].map((el) => Number(el.dataset.eid)))`);
+  await click(page, 'Everyone');
+  await page.eval(`void es.onmessage({ data: JSON.stringify({ type: 'event', event: { ...mine[0], id: 221 } }) })`);
+  await click(page, 'Mine');
+  await waitFor(page, 'the live message', `document.querySelector('#log [data-eid="221"]')`);
+  assert.ok(Number(await page.eval('window.at')) < 220, 'flipped part-way');
+  assert.deepEqual(
+    await page.eval(`[...document.querySelectorAll('#log [data-eid]')].map((el) => Number(el.dataset.eid))`),
+    Array.from({ length: 202 }, (_, i) => 20 + i),
+  );
 });

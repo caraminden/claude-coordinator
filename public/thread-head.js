@@ -261,7 +261,7 @@ export function renderTicketHead() {
   // ‹ › × sit right of Find (Josh, 2026-11-13); on phones × stays on the title's line.
   const sub = h(
     'div',
-    { class: 'head-sub', hidden: phone && !menuOpen, 'data-open': !phone && menuFor === t.id ? '' : null, 'data-part': phone ? null : 'minion-menu', 'data-part-opener': phone ? 'minion-menu' : 'minion-more' },
+    { class: 'head-sub', hidden: phone && !menuOpen, 'data-tight': !phone && el.querySelector('.head-sub[data-tight]') ? '' : null, 'data-open': !phone && menuFor === t.id ? '' : null, 'data-part': phone ? null : 'minion-menu', 'data-part-opener': phone ? 'minion-menu' : 'minion-more' },
     shipLine(t),
     coord ? '' : personNoteButton(t),
     coord ? '' : pinButton(t),
@@ -336,7 +336,8 @@ export function renderTicketHead() {
 /**
  * Wider screens: with both side panels open the line under the title can't hold every control, so the lesser ones move
  * behind its ⋯. Measured, not a breakpoint: what's on the line differs by minion. Its width and Find's (which grows on
- * focus) are watched; a redraw drops the mark and measures again at once.
+ * focus) are watched; a redraw keeps the mark (⋯ keeps the keyboard) and measures again before the next paint, when the page is laid out anyway:
+ * measured at once, it laid the whole page out while a chat was still being drawn (#3108).
  */
 /** @type {ResizeObserver | null} */
 let headFit = null;
@@ -348,7 +349,7 @@ function fitHead(el) {
     delete sub.dataset.tight;
     if (!narrow.matches && sub.scrollWidth > sub.clientWidth) sub.dataset.tight = '';
   };
-  fit();
+  requestAnimationFrame(fit);
   headFit?.disconnect();
   headFit = new ResizeObserver(() => requestAnimationFrame(fit));
   for (const x of [el, sub.querySelector('.find-box')]) if (x) headFit.observe(x);

@@ -11,6 +11,7 @@ import { ordersMenu, projectTitle, renderGithubStrip, settingsHome } from './set
 import * as settingsMachines from './settings-machines.js';
 import { isOrdersPage, pageRow } from './settings-pages.js';
 import { closedSnapshot, closedState, fetchClosedByNumber, restoreClosed, setClosedTotal } from './closedlist.js';
+import { breath } from './resync.js';
 import { LAST_SCHEME, renderSidebar, revealActiveRow, threadSearchBox } from './sidebar.js';
 import { startPick } from './pick.js';
 import { artifactViewer, renderArtifactHead, setArtifacts, renderSharedHead, renderShelf, sharedList, sharedViewer } from './artifacts.js';
@@ -497,6 +498,8 @@ export async function showProject(projectId, main = { kind: 'chat', number: null
   if (main.kind === 'shared') renderSharedHead();
   if (!chatId) return window.scrollTo(0, 0);
   revealActiveRow();
+  await breath(); // the page's frame and its chat each lay out: in one go they held a slow PC's tab for seconds (#3108)
+  if (seq !== routeSeq) return;
   await mountChat(chatId, ticket, page, !!cached);
 }
 

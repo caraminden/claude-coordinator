@@ -3,7 +3,7 @@
 import { api, behind, h, jittered, me, view } from './base.js';
 import { inMerged } from './mine.js';
 import { freshest, mergeOpen } from './closedlist.js';
-import { eventsUrl, keptOpen, route, stopSeen } from './core.js';
+import { eventsUrl, followChat, keptOpen, route, stopSeen } from './core.js';
 import { reconnecting } from './connection.js';
 import { framed } from './frames.js';
 import { setArtifacts } from './artifacts.js';
@@ -229,29 +229,45 @@ export async function* eventsSince(src, after, page) {
   }
 }
 const CATCH_UP_EVENTS = 500;
+/** How long a catch-up draws before it lets the tab answer clicks and paint: a day away held it for seconds (#3108). */
+const DRAW_MS = 80;
+/** Let the tab do what waits (a click, a key, a paint), then carry on. A message, not a timer: a hidden tab's timers wait a second. */
+export const breath = () =>
+  new Promise((done) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => (port1.close(), done(undefined));
+    port2.postMessage(0);
+  });
 
 /** Draw what the open chat's history is missing since its newest event; how many were added. Tried again if it fails. */
 export async function catchUpEvents() {
   const v = view;
-  if (!v?.id) return 0;
+  if (!v?.id || !v.page) return 0; // its history isn't drawn yet: asking from 0 would bring all of it, and drawing it catches up (mountChat)
   const seq = ++asked;
   // Live events wait until this has what came before them, or the first would move the cursor past the rest (see resync).
   const hold = holdEvents(v);
   const before = behind.answers;
   try {
     let added = 0;
-    for await (const events of eventsSince(/** @type {{ src: string } | null} */ (v.merged)?.src ?? v.id, v.lastEventId)) {
-      if (view !== v) break; // another view (or chat) opened meanwhile: these aren't its events
-      for (const ev of events)
-        if (ev.id > view.lastEventId) {
-          appendEvent(ev);
-          added++;
-        }
-    }
+    const { page, merged } = v;
+    // Another view (or chat) opened meanwhile, or a flip between Mine and Everyone drew the other's history: these aren't its events.
+    const moved = () => view !== v || v.page !== page;
+    const followed = followChat;
+    let drawing = performance.now();
+    pieces: for await (const events of eventsSince(/** @type {{ src: string } | null} */ (merged)?.src ?? v.id, v.lastEventId))
+      for (const ev of events) {
+        if (moved()) break pieces;
+        if (!(ev.id > v.lastEventId)) continue;
+        appendEvent(ev, true, followed);
+        added++;
+        if (performance.now() - drawing < DRAW_MS) continue;
+        await breath();
+        drawing = performance.now();
+      }
     // One read without the newest saves lacks messages already sent live: the retry `behind` set brings them.
     if (behind.answers === before) {
       hold.good = Math.max(hold.good, seq);
-      if (v.page) v.page.behind = false;
+      page.behind = false;
     } else hold.bad = Math.max(hold.bad, seq);
     return added;
   } catch (err) {

@@ -27,6 +27,18 @@ const STUB = pageStub(`
   window.failing = null;
   window.failed = 0;
   window.hang = location.search === '?slow' ? /properties$/ : null; // paths never answered (a RegExp)
+  // The pause between a page's frame and its chat (breath) lasts until carryOn().
+  if (location.search === '?held') {
+    const Real = MessageChannel;
+    window.MessageChannel = class {
+      constructor() {
+        const { port1, port2 } = new Real();
+        this.port1 = port1;
+        this.port2 = { postMessage: () => (window.carryOn = () => ((window.MessageChannel = Real), port2.postMessage(0))) };
+      }
+    };
+  }
+  window.reads = 0; // of the scheme's lists: a resync asks for them just before a chat's history
   window.asks = []; // each history read's query
   window.stuck = false; // a history read is never answered
   window.gate = null; // a promise the scheme's answer waits for, once it is made up
@@ -49,6 +61,7 @@ const STUB = pageStub(`
     }
     if (path === 'api/projects') return reply(200, [scheme]);
     if (path === 'api/projects/1') {
+      reads++;
       const answer = reply(200, { project: { ...scheme, instructions: '' }, coordinator, tickets: rows, dismissed: 0, seen: {}, person_notes: {}, pins: [] });
       await gate;
       return answer;
@@ -320,4 +333,138 @@ test('Try again asks afresh for whatever hung, a read the page shares included, 
   await page.eval(`window.drew = 0, new MutationObserver(() => document.querySelector('.route-error') && drew++).observe(document.body, { childList: true, subtree: true }), hang = null, document.querySelector('.slow-open button').click()`);
   await waitFor(page, 'the page', `!document.querySelector('.slow-open') && !document.body.classList.contains('navigating')`);
   assert.equal(await page.eval('drew'), 0);
+});
+
+test('a long catch-up lets the tab answer between messages, and still brings every one in order', { skip }, async () => {
+  const page = await openChat();
+  // A clock that says 50 ms passed at each look, as on a slow PC; the tab's own turns are timers, counted as they come.
+  await page.eval(`window.between = new Set(), window.tick = setInterval(() => between.add(document.querySelectorAll('#log .msg.user').length)),
+    window.real = performance.now.bind(performance), window.skew = 0, performance.now = () => real() + (skew += 50),
+    log.push(...Array.from({ length: 200 }, (_, i) => said(i + 2, 101, 'm' + i))), dropStream(), reopenStream()`);
+  await waitFor(page, 'every message', `document.querySelectorAll('#log .msg.user').length === 201`);
+  assert.deepEqual(
+    await page.eval(`[...document.querySelectorAll('#log [data-eid]')].map((el) => Number(el.dataset.eid))`),
+    Array.from({ length: 201 }, (_, i) => i + 1),
+  );
+  assert.ok(Number(await page.eval(`clearInterval(tick), [...between].filter((n) => n > 1 && n < 201).length`)) > 0, 'the tab had a turn part-way');
+});
+
+test('an update to the open minion draws its head and pickers without laying the chat out', { skip }, async () => {
+  const page = await openChat();
+  const reads = await page.eval(`(() => {
+    const seen = [], undo = [];
+    const watch = (proto, name) => {
+      const was = Object.getOwnPropertyDescriptor(proto, name), key = was.get ? 'get' : 'value';
+      Object.defineProperty(proto, name, { ...was, [key](...a) { seen.push(name); return was[key].apply(this, a); } });
+      undo.push(() => Object.defineProperty(proto, name, was));
+    };
+    for (const n of ['getClientRects', 'getBoundingClientRect', 'scrollWidth', 'scrollHeight', 'clientWidth', 'clientHeight']) watch(Element.prototype, n);
+    for (const n of ['offsetWidth', 'offsetHeight']) watch(HTMLElement.prototype, n);
+    live({ type: 'ticket', ticket: { ...rows[0], title: 'Renamed', updated_at: 20 } });
+    undo.forEach((f) => f());
+    return seen;
+  })()`);
+  assert.deepEqual(reads, []);
+  await waitFor(page, 'the new title', `document.getElementById('ticket-head').textContent.includes('Renamed')`);
+});
+
+test('the ⋯ button of a tight head keeps the keyboard when the minion updates', { skip }, async () => {
+  const page = await openChat();
+  const more = `document.querySelector('.head-sub .head-fit-more')`;
+  await page.eval(`void (document.getElementById('ticket-head').style.width = '330px')`);
+  await page.eval(`live({ type: 'ticket', ticket: { ...rows[0], updated_at: 19 } })`);
+  await waitFor(page, 'the ⋯ button', `${more}?.getClientRects().length > 0`);
+  // Drawn during a frame, so that frame paints before the head is measured again in the next.
+  await page.eval(`${more}.focus(), requestAnimationFrame(() => live({ type: 'ticket', ticket: { ...rows[0], title: 'Renamed', updated_at: 20 } }))`);
+  await waitFor(page, 'the new title', `document.getElementById('ticket-head').textContent.includes('Renamed')`);
+  assert.equal(await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.activeElement === ${more}))))`), true);
+});
+
+test('the pickers name their defaults behind the settings button, and say what they are beside Send', { skip }, async () => {
+  const page = await openChat();
+  const said = `document.querySelector('#effort-picker option').textContent`;
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1900, height: 800, deviceScaleFactor: 1, mobile: false });
+  await waitFor(page, 'the wide words', `${said} === 'Effort'`);
+  await page.eval(`void (document.querySelector('.composer').style.width = '300px')`);
+  await waitFor(page, 'the narrow words', `${said} === 'Default'`);
+  await page.eval(`void (location.hash = '#/p/1/t/2')`);
+  await waitFor(page, 'the wide words in the next chat', `document.getElementById('ticket-head')?.textContent.includes('Minion 102') && ${said} === 'Effort'`);
+});
+
+test('a chat that grew long while open is read afresh when you come back to it; a short one is not', { skip }, async () => {
+  const page = await openChat();
+  const back = async () => {
+    await page.eval(`void (location.hash = '#/p/1/t/2')`);
+    await waitFor(page, 'the other chat', `document.getElementById('ticket-head')?.textContent.includes('Minion 102') && !document.body.classList.contains('navigating')`);
+    await page.eval(`asks.length = 0, location.hash = '#/p/1/t/1'`);
+    await waitFor(page, 'the chat again', `${texts}.startsWith('first') && asks.length`);
+    return page.eval<string>('asks[0]');
+  };
+  assert.match(await back(), /after=/);
+  await page.eval(`log.push(...Array.from({ length: 650 }, (_, i) => said(i + 2, 101, 'm'))), dropStream(), reopenStream()`);
+  await waitFor(page, 'the long chat', `document.querySelectorAll('#log .msg.user').length === 651`);
+  await page.eval(`dispatchEvent(new Event('keydown')), window.scrollTo(0, 1e9), new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  assert.equal(await back(), '');
+});
+
+test('a long catch-up keeps following the newest message, until you scroll up', { skip }, async () => {
+  const page = await openChat();
+  const below = `Math.round(document.documentElement.scrollHeight - innerHeight - scrollY)`;
+  // Slow, as the test above: the tab paints part-way, so what it scrolled to is no longer the end when it hears of it.
+  const more = (from: number) => `log.push(...Array.from({ length: 400 }, (_, i) => said(i + ${from}, 101, 'missed'))), dropStream(), reopenStream()`;
+  const count = `document.querySelectorAll('#log .msg.user').length`;
+  const settled = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))))`;
+  // A chat never opened starts at its top; a key and a scroll to the end is you following it.
+  await page.eval(`log.push(...Array.from({ length: 40 }, (_, i) => said(i + 2, 101, 'missed'))), dropStream(), reopenStream()`);
+  await waitFor(page, 'a screenful', `${count} === 41`);
+  await page.eval(`dispatchEvent(new Event('keydown')), scrollTo(0, 1e9), ${settled}`);
+  await page.eval(`window.real = performance.now.bind(performance), window.skew = 0, performance.now = () => real() + (skew += 20), ${more(42)}`);
+  await waitFor(page, 'every message', `${count} === 441`);
+  await page.eval(settled);
+  assert.ok(Number(await page.eval(below)) < 80, 'at the newest message');
+  // A wheel's scroll event comes in the frame that moves the page; a script's a frame later, so it is sent here.
+  await page.eval(`${more(442)}, new Promise((r) => { const up = () => (${count} > 460 ? (scrollTo(0, scrollY - 900), document.dispatchEvent(new Event('scroll')), r()) : requestAnimationFrame(up)); up(); })`);
+  await waitFor(page, 'the rest', `${count} === 841`);
+  await page.eval(settled);
+  assert.ok(Number(await page.eval(below)) > 500, 'left where you scrolled to');
+  // At the end, something under you opens tall and you read part of the way down it: that is not the end either.
+  await page.eval(`scrollTo(0, 1e9), ${settled}`);
+  await page.eval(`live({ type: 'event', event: said(842, 101, 'live') }), ${settled}`);
+  await waitFor(page, 'the live message', `${count} === 842 && ${below} < 80`);
+  await page.eval(`void (document.querySelector('#log').lastElementChild.style.paddingBottom = '3000px'), scrollTo(0, scrollY + 300), ${settled}`);
+  await page.eval(`live({ type: 'event', event: said(843, 101, 'live') }), ${settled}`);
+  assert.ok(Number(await page.eval(below)) > 1000, 'left where you are reading');
+});
+
+test('a long catch-up with a reply in it, then your own message, ends at the newest message', { skip }, async () => {
+  const page = await openChat();
+  const count = `document.querySelectorAll('#log .msg.user').length`;
+  await page.eval(`log.push(...Array.from({ length: 40 }, (_, i) => said(i + 2, 101, 'missed'))), dropStream(), reopenStream()`);
+  await waitFor(page, 'a screenful', `${count} === 41`);
+  await page.eval(`dispatchEvent(new Event('keydown')), scrollTo(0, 1e9), new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  // The reply is held at its first line, which ends the following; your message lets go of it many frames later.
+  await page.eval(`{
+    const reply = { ...said(42, 101, ''), kind: 'claude', data: JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'A long reply. '.repeat(2000) }] } }) };
+    const yours = { ...said(143, 101, ''), data: JSON.stringify({ text: 'mine', author: 'Cara' }) };
+    const some = (from, n) => Array.from({ length: n }, (_, i) => said(from + i, 101, 'missed'));
+    const real = performance.now.bind(performance);
+    let skew = 0;
+    performance.now = () => real() + (skew += 20);
+    log.push(reply, ...some(43, 100), yours, ...some(144, 100)), dropStream(), reopenStream();
+  }`);
+  await waitFor(page, 'every message', `${count} === 242`);
+  await waitFor(page, 'the end', `document.documentElement.scrollHeight - innerHeight - scrollY < 80`);
+});
+
+test('a reconnect while a chat is opening asks for what is new, never for all of its history', { skip }, async () => {
+  const page = await browser.page(`${base}?held#/p/1/t/1`, { width: 1280, height: 800 });
+  await waitFor(page, 'the frame', `window.carryOn && document.getElementById('log') && streams.at(-1)?.readyState === 1`);
+  await page.eval(`reads = 0, dropStream(), reopenStream()`);
+  await waitFor(page, 'the resync', `reads > 0`);
+  await page.eval(`carryOn()`);
+  await waitFor(page, 'the chat', `${texts} === 'first'`);
+  assert.deepEqual(
+    (await page.eval<string[]>('asks')).filter((q) => q.startsWith('?after=0')),
+    [],
+  );
 });

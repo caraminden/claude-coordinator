@@ -192,12 +192,12 @@ async function main() {
   let [begun, finished, last] = [0, 0, 0];
   process.on('SIGTERM', () => {
     const lines = [...active].map(([f, a]) => `still running: ${f} (${Math.round((Date.now() - a.t0) / 1000)}s)${a.tests.size ? ` in test: ${[...a.tests].join(', ')}` : ''}\n`);
-    lines.push(`when stopped: ${finished} of ${files.length} files finished, ${files.length - begun} not started, ${last ? `last test finished ${Math.round((Date.now() - last) / 1000)}s before` : 'no test finished'}\n`);
+    lines.push(`when stopped: ${finished} of ${files.length} files finished, ${files.length - begun} not started, ${last ? `last test passed ${Math.round((Date.now() - last) / 1000)}s before` : 'no test passed'}\n`);
     process.stdout.write(lines.join(''), () => process.exit(143));
   });
-  for await (const event of stream as AsyncIterable<{ type: string; data: { file?: string; name?: string; nesting?: number; success?: boolean; details?: { duration_ms?: number } } }>) {
+  for await (const event of stream as AsyncIterable<{ type: string; data: { file?: string; name?: string; nesting?: number; success?: boolean; details?: { duration_ms?: number; passed?: boolean } } }>) {
     const { type, data } = event;
-    if (type === 'test:complete') last = Date.now();
+    if (type === 'test:complete' && data.details?.passed) last = Date.now(); // one stopped by its own time limit is no progress
     if (data.file && (type === 'test:dequeue' || type === 'test:complete')) {
       const f = relative(process.cwd(), data.file);
       if (data.name === data.file) {

@@ -146,6 +146,16 @@ test('pendingRuns: nothing ahead of it reads as no run named; settled runs and o
   );
 });
 
+test('pendingRuns: a run GitHub still calls pending with its job queued is let go, so only the run behind it is held (#3117)', () => {
+  const holder = run(5, 'main', T('10:00'), T('10:00'), null, { status: 'pending' });
+  const held = run(6, 'main', T('10:02'), T('10:02'), null, { status: 'pending' });
+  const got = pendingRuns([held, holder], [job(5, 'check', ['self-hosted', 'peek-auras-ci'], 'queued', null)], () => null);
+  assert.deepEqual(
+    got.map((r) => [r.run, r.behind?.run]),
+    [[6, 5]],
+  );
+});
+
 test('pendingRuns: of several runs ahead, a pending run waits behind the one nearest before it, oldest pending first', () => {
   const a = run(1, 'main', T('10:00'), T('10:05'), null);
   const b = run(2, 'main', T('10:01'), T('10:05'), null, { status: 'queued' });

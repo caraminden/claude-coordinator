@@ -98,7 +98,6 @@ export interface PoolDeps {
     /** Each job's runner starts so far and the newest one's time, as poolSaveTries last kept them (#2364); left out, none are kept. */
     poolTries?(): Record<string, PoolTries>;
     poolSaveTries?(tries: Record<string, PoolTries>): void;
-    /** When each job's run was last seen pending, kept across restarts (#2956); left out, not kept. */
   };
   /** Every runner's stored samples since `since`, oldest first (CiLoad.runnerSamples), for the jobs running through a restart (#2858); left out, none. */
   samples?(since: number): { machine: number; cpu: readonly RunnerCpu[] }[];
@@ -917,8 +916,7 @@ export class RunnerPool {
       (look.waits ??= []).push({ repo: p.job.repo, job_id: p.job.id, why: p.why });
     }
     this.waits = waits;
-    // A job waiting FALLBACK.longWaitMs for a machine is told to its Taskmaster (#2484): from when GitHub queued it, or
-    // from when its run stopped being pending (its workflow's own queueing is no wait for a machine).
+    // A job waiting FALLBACK.longWaitMs for a machine is told to its Taskmaster (#2484), counted from when GitHub made it.
     this.d.fallback?.waits?.(placed.filter((p) => p.machine === null && p.why && !p.job.watched && !covered.has(`${p.job.repo}#${p.job.id}`)).map((p) => ({ job: p.job, since: p.job.since, why: p.why! })));
     this.noteStuck(
       sight,

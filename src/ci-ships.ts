@@ -276,7 +276,7 @@ export class ShipWatch {
   }
 
   /**
-   * The repo's pending runs' queued self-hosted jobs, listed by neither list above (#2364). GitHub often goes on calling a run
+   * The repo's pending runs' self-hosted jobs, listed by neither list above (#2364). GitHub often goes on calling a run
    * pending after its concurrency group let it go: its job then reads queued, and waits only for a runner (#3117). A run
    * the group still holds has no jobs, and a job its own job-level group holds reads pending.
    */
@@ -289,7 +289,8 @@ export class ShipWatch {
       const jobs = ((await this.read(`repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`, as, used)) as GhJobsBody | null)?.jobs ?? [];
       sight.known.add(`${repo}#${r.id}`);
       for (const j of jobs) {
-        if (j?.status !== 'queued' || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
+        // Any that started or ended as this look read the lists too: a job left out of a run it read is booked as ended.
+        if ((j?.status !== 'queued' && j?.status !== 'in_progress' && j?.status !== 'completed') || !Array.isArray(j.labels) || !j.labels.includes('self-hosted')) continue;
         const seen = seenJob(repo, r, j);
         if (seen) sight.jobs.push(seen);
       }

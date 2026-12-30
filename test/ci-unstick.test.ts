@@ -252,6 +252,10 @@ test('a pending run whose own job is queued for a self-hosted machine is waiting
   const g = gh([s], { jobs: { [s.id]: [HOME_JOB] } });
   assert.deepEqual(await unstick(SLUG, [s], [], NOW, g.deps), []);
   assert.deepEqual(g.posts, []);
+  // Its machine took it between the look at the run and the look at its jobs.
+  const started = gh([s], { jobs: { [s.id]: [{ ...HOME_JOB, status: 'in_progress' }] } });
+  await unstick(SLUG, [s], [], NOW, started.deps);
+  assert.deepEqual(started.posts, []);
   // GitHub's own runners take such a job themselves, so one still there after STUCK_MS is stuck.
   const hosted = gh([s], { jobs: { [s.id]: [{ status: 'queued', labels: ['ubuntu-latest'] }] } });
   await unstick(SLUG, [s], [], NOW, hosted.deps);

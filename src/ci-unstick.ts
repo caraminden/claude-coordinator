@@ -135,10 +135,10 @@ export function stuckRuns(runs: Run[], records: Unstuck[], now: number): Run[] {
 
 /**
  * Whether a run pending past the wait is held for good reason: its own job is queued for a self-hosted machine, which the
- * runner pool gives it (#3117), or another run holds its group.
+ * runner pool gives it (#3117), or has just started, or another run holds its group.
  */
 async function held(slug: string, r: Run, runs: Run[], read: UnstickDeps['read']): Promise<boolean> {
-  if ((await jobsOf(slug, r.id, read)).some((j) => j.status === 'queued' && j.labels?.includes('self-hosted'))) return true;
+  if ((await jobsOf(slug, r.id, read)).some((j) => j.status === 'in_progress' || (j.status === 'queued' && j.labels?.includes('self-hosted')))) return true;
   return groupBusy(slug, r, await workflowYml(slug, r, read), read, runs);
 }
 

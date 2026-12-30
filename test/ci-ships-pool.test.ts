@@ -321,6 +321,12 @@ test("a job GitHub queued in a run it still lists as pending is in the pool's si
   await watch.tick(POOL.pollMs);
   assert.deepEqual(gh.counted, []);
   assert.equal(sights[1].jobs.length, 1);
+  // It starts while the lists are read, its run still on the pending one: booked on its runner, never as ended.
+  const runner = 'pool-m7-w1-j51';
+  gh.pages[jobsOf(5)] = { jobs: [{ ...job(51, 'in_progress').jobs[0], runner_name: runner }] };
+  await watch.tick(2 * POOL.pollMs);
+  const row = w.store.rows.find((r) => r.job_id === 51)!;
+  assert.deepEqual([row.runner, row.ended_at], [runner, null]);
 });
 
 test("a failed read isn't passed off as new: the repo isn't counted as read, so no job is ended on it", async () => {

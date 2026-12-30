@@ -3,12 +3,14 @@
 // and lists the copies still saying the old one, with a button that starts a minion to clean them up.
 /** @import { Child } from './base.js' */
 import { api, h, icon, view, pacificDate } from './base.js';
+import { growList } from './growlist.js';
 import { settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { toast } from './ui/status.js';
 
 /** @import { View } from './types.js' */
 /** @typedef {{ kind: string, label: string, file?: string | null, line?: number | null, href?: string | null }} Place */
 /** @typedef {{ id: string | number, rule: string, quote?: string, who: string, date: string | number, text: string, scope: string, places: Place[], reversed?: { by?: string | number, byText: string, href?: string, stale: Place[] } | null, reverses: (string | number)[] }} Decision */
+/** @typedef {{ decisions: Decision[], linked: Decision[], counts: { label: string, count: number, files: number }[], total: number, offset: number, inScope: number, reversed: number }} DecisionsPage */
 
 const SCOPES = [
   ['scheme', 'This scheme'],
@@ -50,12 +52,13 @@ export function cleanupBrief(d, by) {
 
 export function decisionsPage() {
   const p = /** @type {View} */ (view).project;
-  /** @type {{ decisions: Decision[], counts: { label: string, count: number, files: number }[] } | null} */
+  /** @type {DecisionsPage | null} the last page read (src/list-page.ts) */
   let data = null;
+  /** Every decision read so far, and those they name, for the links between them. @type {Map<string | number, Decision>} */
+  const known = new Map();
   const meta = h('p', { class: 'meta' }, 'Reading the sources…');
   const counts = h('p', { class: 'muted small decision-counts' });
   const search = h('input', { type: 'search', placeholder: 'Search decisions', 'aria-label': 'Search decisions', oninput: () => searched() });
-  const list = h('div', { class: 'settings-rows decision-list' });
   const empty = h('p', { class: 'muted', hidden: true }, 'No decision matches.');
   const pick = h(
     'div',
@@ -69,53 +72,75 @@ export function decisionsPage() {
           'aria-pressed': String(key === scope),
           onclick: () => {
             scope = key;
-            for (const b of pick.children) b.setAttribute('aria-pressed', String(/** @type {HTMLElement} */ (b).dataset.scope === key));
-            filter();
+            pressed();
+            read();
           },
         },
         label,
       ),
     ),
   );
-  /** @type {{ row: HTMLDetailsElement, d: Decision, text: HTMLElement }[]} */
-  const rows = [];
-  // A decisions log's entries are long, so the server searches their whole text and its hits join the ones seen here.
-  /** @type {Map<string | number, string>} each hit's id, and the stretch of the entry that matched */
-  let deep = new Map();
+  const pressed = () => {
+    for (const b of pick.children) b.setAttribute('aria-pressed', String(/** @type {HTMLElement} */ (b).dataset.scope === scope));
+  };
+  const words = () => search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // The server searches and pages (10,000 decisions a year is 5 MB and 160,000 elements, #3110); it reads a log's entries whole too.
+  const list = growList({
+    box: h('div', { class: 'settings-rows decision-list' }),
+    row: (/** @type {Decision} */ d) => row(d),
+    id: (/** @type {Decision} */ d) => d.id,
+    async read(asked) {
+      const q = new URLSearchParams({ ...asked, scope, q: search.value.trim() });
+      const r = /** @type {DecisionsPage} */ (await api(`api/projects/${p.id}/decisions?${q}`));
+      for (const d of [...r.linked, ...r.decisions]) known.set(d.id, d);
+      return { items: r.decisions, total: r.total, offset: r.offset, answer: r };
+    },
+    onpage: (page) => {
+      data = page.answer ?? null;
+      said();
+    },
+  });
+  /** The list again for the search and tab picked: rows here that can't match go at once, the server's answer follows. */
+  /** @param {{ at?: string | number }} [from] */
+  const read = (from) => {
+    clearTimeout(wait);
+    const w = words();
+    if (!from)
+      for (const { item: d, el } of list.rows) {
+        const hay = `${d.rule} ${d.quote} ${d.who} ${d.date} ${d.text} ${d.places.map((pl) => `${pl.label} ${pl.file ?? ''}`).join(' ')}`.toLowerCase();
+        el.hidden = !shows(d) || !w.every((x) => hay.includes(x));
+      }
+    return list.load(from).catch((err) => {
+      if (!data) meta.textContent = `Couldn't read the decisions: ${/** @type {Error} */ (err).message}`;
+      else toast(`Couldn't read the decisions: ${/** @type {Error} */ (err).message}`, { action: { label: 'Retry', run: () => read(from) } });
+      return null;
+    });
+  };
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let wait;
   const searched = () => {
     clearTimeout(wait);
-    deep = new Map();
-    filter();
-    const q = search.value.trim();
-    if (!q) return;
-    wait = setTimeout(() => {
-      api(`api/projects/${p.id}/decisions?scope=all&q=${encodeURIComponent(q)}`).then(
-        (r) => {
-          if (search.value.trim() !== q) return;
-          deep = new Map(r.decisions.filter((/** @type {Decision} */ d) => d.places.some((pl) => pl.kind === 'log')).map((/** @type {Decision} */ d) => [d.id, d.text]));
-          filter();
-        },
-        (err) => toast(`Couldn't search inside the decisions log: ${/** @type {Error} */ (err).message}`, { action: { label: 'Retry', run: searched } }),
-      );
-    }, 250);
+    wait = setTimeout(read, 200);
   };
 
-  /** @param {Decision} d @param {Map<string | number, Decision>} byId */
-  const row = (d, byId) => {
-    const by = d.reversed?.by ? byId.get(d.reversed.by) : null;
+  /** @param {Decision} d */
+  const row = (d) => {
+    const by = d.reversed?.by ? known.get(d.reversed.by) : null;
     /** @param {string | number} id */
-    const jump = (id) => (/** @type {Event} */ ev) => {
+    const jump = (id) => async (/** @type {Event} */ ev) => {
       ev.preventDefault();
-      const target = rows.find((r) => r.d.id === id);
-      if (!target) return;
-      if (!shows(target.d)) {
-        /** @type {HTMLButtonElement} */ (pick.querySelector('[data-scope="all"]')).click();
+      const here = () => list.rows.find((r) => r.item.id === id && !r.el.hidden);
+      if (!here()) {
+        search.value = '';
+        const to = known.get(id);
+        if (to && !shows(to)) {
+          scope = 'all';
+          pressed();
+        }
+        if (!(await read({ at: id }))) return;
       }
-      search.value = '';
-      searched();
-      const el = /** @type {{ row: HTMLDetailsElement }} */ (rows.find((r) => r.d.id === id)).row;
+      const el = /** @type {HTMLDetailsElement | undefined} */ (here()?.el);
+      if (!el) return;
       el.open = true;
       el.scrollIntoView({ block: 'center' });
     };
@@ -149,7 +174,7 @@ export function decisionsPage() {
           { class: 'small' },
           'Reverses: ',
           ...d.reverses
-            .map((id) => /** @type {Decision} */ (byId.get(id)))
+            .map((id) => /** @type {Decision} */ (known.get(id)))
             .filter(Boolean)
             .flatMap((/** @type {Decision} */ o, i) => [i ? ', ' : '', h('a', { href: '#', onclick: jump(o.id) }, `${o.rule} (${whoWhen(o)})`)]),
         ),
@@ -160,7 +185,6 @@ export function decisionsPage() {
     const [el] = settingsRow({ icon: d.reversed ? 'close' : 'doc', hue: d.reversed ? 'held' : d.scope === 'citadel' ? 'teal' : 'running', title: d.rule || d.quote || 'Untitled', summary, open: openRows.has(d.id) }, ...body);
     if (d.reversed) el.classList.add('decision-row-reversed');
     el.addEventListener('toggle', () => openRows[el.open ? 'add' : 'delete'](d.id));
-    rows.push({ row: el, d, text });
     return el;
   };
 
@@ -180,44 +204,18 @@ export function decisionsPage() {
     );
   };
 
-  const filter = () => {
+  /** What the list holds, over it. */
+  const said = () => {
     if (!data) return;
-    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    let shown = 0;
-    for (const { row: el, d, text } of rows) {
-      text.textContent = deep.get(d.id) ?? d.text;
-      const inScope = shows(d);
-      const hay = `${d.rule} ${d.quote} ${d.who} ${d.date} ${d.text} ${d.places.map((pl) => `${pl.label} ${pl.file ?? ''}`).join(' ')}`.toLowerCase();
-      el.hidden = !inScope || (!words.every((w) => hay.includes(w)) && !(words.length && deep.has(d.id)));
-      if (!el.hidden) shown++;
-    }
-    empty.hidden = !words.length || shown > 0;
-    const n = data.decisions.filter(shows).length;
-    const rev = data.decisions.filter((d) => shows(d) && d.reversed).length;
-    meta.textContent = `${words.length ? `${shown} of ` : ''}${n} decision${n === 1 ? '' : 's'}${rev ? ` · ${rev} reversed` : ''} · newest first · each links to where it's written`;
-  };
-
-  // Rows are built once per load and filtered with `hidden`, so an open row stays open across a search or a tab.
-  const render = () => {
-    if (!data) return;
-    rows.length = 0;
-    const byId = new Map(data.decisions.map((d) => [d.id, d]));
-    list.replaceChildren(...data.decisions.map((d) => row(d, byId)));
+    const searching = words().length > 0;
+    empty.hidden = !searching || data.total > 0;
+    meta.textContent = `${searching ? `${data.total} of ` : ''}${data.inScope} decision${data.inScope === 1 ? '' : 's'}${data.reversed ? ` · ${data.reversed} reversed` : ''} · newest first · each links to where it's written`;
     counts.replaceChildren(
       'Read from: ',
       ...data.counts.flatMap((c, i) => [i ? ' · ' : '', h('span', { class: c.count ? '' : 'decision-gap', title: c.count ? '' : 'Nothing parsed here: if this source has decisions, the parser misses their format' }, `${c.label} ${c.count}${c.files > 1 ? ` in ${c.files} files` : ''}`)]),
     );
-    filter();
   };
-  api(`api/projects/${p.id}/decisions?scope=all`).then(
-    (d) => {
-      data = d;
-      render();
-    },
-    (err) => {
-      meta.textContent = `Couldn't read the decisions: ${/** @type {Error} */ (err).message}`;
-    },
-  );
+  read();
 
   return h(
     'section',
@@ -225,7 +223,7 @@ export function decisionsPage() {
     h('div', { class: 'ticket-head' }, h('div', { class: 'row' }, ...settingsTitle(), h('span', { class: 'spacer' }), h('a', { class: 'close-view', href: `#/p/${/** @type {View} */ (view).projectId}`, title: 'Back to the Taskmaster', 'aria-label': 'Close' }, icon('close'))), settingsTabs(), meta),
     h('div', { class: 'row decision-tools' }, search, pick, h('a', { href: `#/p/${p.id}/ideas`, class: 'small' }, 'Ideas ledger')),
     counts,
-    list,
+    list.el,
     empty,
   );
 }

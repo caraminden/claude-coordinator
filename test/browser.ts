@@ -9,6 +9,7 @@ import { homedir, tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { themeCss } from '../src/theme.ts';
+import { until } from './wait.ts';
 
 export function chromium(): string | null {
   // Playwright's own variable first: a worker machine's image keeps its headless shell there (deploy/worker-image, #2249).
@@ -121,11 +122,18 @@ export async function launch(bin: string, args: string[] = []): Promise<Browser>
   };
 }
 
-/** Wait until `expression` is truthy in the page (an error counts as not yet); throws naming `what` after 10 s. */
+/** Wait until `expression` is truthy in the page (an error counts as not yet), as long as any other wait of a test (./wait.ts). */
 export async function waitFor(page: Page, what: string, expression: string) {
-  for (const end = Date.now() + 10_000; !(await page.eval(expression).catch(() => false)); await new Promise((r) => setTimeout(r, 25))) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-  }
+  await until(what, () => page.eval(expression).catch(() => false));
+}
+
+/** A page of a real booted server (test/helpers.ts) at `hash`, signed in as its first person. */
+export async function openSignedIn(browser: Browser, srv: { base: string; cookie: string }, hash: string, size = { width: 1280, height: 800 }): Promise<Page> {
+  const page = await browser.page('data:text/html,<script>window.ready=true</script>', size);
+  const [name, value] = srv.cookie.split('=');
+  await page.send('Network.setCookie', { name, value, url: srv.base });
+  await page.send('Page.navigate', { url: `${srv.base}/${hash}` });
+  return page;
 }
 
 /** The `skip` message of every browser test, for `{ skip: !chromium() && skipMessage }`. */

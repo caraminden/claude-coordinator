@@ -9,7 +9,7 @@ import { ASYNC_WRITES, READ_WAIT_MS, SLOW_DRAIN_MS, VALUE_WRITES, WRITES, writeO
 import { Store } from '../src/db.ts';
 import { json, ownWrites, writes } from '../src/http.ts';
 import { MinionIndexer } from '../src/minion-index.ts';
-import { ideasView } from '../src/routes/projects.ts';
+import { ideasView } from '../src/ideas-view.ts';
 import { dropStored, storedDrops } from '../src/sessions.ts';
 import { attachEventsIfThere } from '../src/events-db.ts';
 import { Closing } from '../src/closing.ts';

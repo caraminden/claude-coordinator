@@ -3,10 +3,11 @@
 import { PERIGEE_SWITCH } from '../heavy-book.ts';
 import { checkAsk, formatAsk } from '../ask-form.ts';
 import { gateSettings, planSettings, SETTING_FIELDS, settingsNotes } from '../scheme-settings.ts';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { checkNeed } from '../needs.ts';
-import { basename, join, relative, sep } from 'node:path';
-import { LATER_STALE_MS, STATUSES as IDEA_STATUSES, type Idea } from '../ideas.ts';
+import { join } from 'node:path';
+import { STATUSES as IDEA_STATUSES } from '../ideas.ts';
+import { ideaRow, ideasView } from '../ideas-view.ts';
 import { lines } from '../approvals.ts';
 import { APP_NAME } from '../appname.ts';
 import { catalogue } from '../catalogue.ts';
@@ -49,7 +50,8 @@ import { heldPlan, readVerdicts, refuseStale, refuseStaleFields, ruleHome, saveI
 import { runDescribe } from '../review-describe.ts';
 import { postPlan } from '../plan-cards.ts';
 import { cardHref } from '../card-links.ts';
-import { inScope, searchDecisions } from '../decisions.ts';
+import { filterDecisions, inScope, searchDecisions } from '../decisions.ts';
+import { listPage } from '../list-page.ts';
 import { chainsOf, type Chain as ChainView, type WaitLink } from '../chains.ts';
 import { cloneProject, projectDir, projectSharedDir, removeProjectDir } from '../workspace.ts';
 import { relayFile } from '../taskmaster-files.ts';
@@ -60,7 +62,7 @@ import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
 import { spokenText } from '../chat-reads.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
-import { afterAllWrites, HttpError, json, landedWithin, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
+import { afterAllWrites, HttpError, json, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
 
 // The coordinator only reads and calls its MCP tools; the work happens in the tickets it creates.
 /** Each scheme's chains, kept 5 s: every chat open asks for them (#1679). */
@@ -1210,7 +1212,8 @@ export const projectRoutes: Route[] = [
   },
 
   // The ideas ledger (#1150): every idea the scheme was shown, its pick, handoff and minion. The list re-reads the
-  // scheme's pages and handoffs in the background once it is a few minutes old; ?status= and ?q= filter.
+  // scheme's pages and handoffs in the background once it is a few minutes old; ?status= and ?q= filter, ?waiting=1 is the
+  // Later rows over two weeks old. ?limit= is the page's, a piece at a time (#3110).
   {
     method: 'GET',
     path: '/api/projects/:project/ideas',
@@ -1218,7 +1221,7 @@ export const projectRoutes: Route[] = [
     async handler({ res, url, app, project }) {
       const status = url.searchParams.get('status');
       if (status && !(IDEA_STATUSES as readonly string[]).includes(status)) throw new HttpError(400, `status is one of ${IDEA_STATUSES.join(', ')}`);
-      json(res, 200, await ideasView(app, project, status, (url.searchParams.get('q') ?? '').slice(0, 200)));
+      json(res, 200, await ideasView(app, project, status, (url.searchParams.get('q') ?? '').slice(0, 200), url.searchParams));
     },
   },
   {
@@ -1250,7 +1253,7 @@ export const projectRoutes: Route[] = [
     },
   },
   // Every dated decision this scheme can see, parsed live from where it is written (the Orders → Decisions page and
-  // search_decisions, #1064). ?scope=scheme|citadel|all, ?q= to search.
+  // search_decisions, #1064). ?scope=scheme|citadel|all, ?q= to search; ?limit= is the page's, a piece at a time (#3110).
   {
     method: 'GET',
     path: '/api/projects/:project/decisions',
@@ -1261,12 +1264,14 @@ export const projectRoutes: Route[] = [
       const q = (url.searchParams.get('q') ?? '').slice(0, 200);
       const { decisions, counts } = await loadDecisions(app, project);
       const shown = decisions.filter((d) => inScope(d, scope));
-      const found = q.trim() ? searchDecisions(shown, q) : shown;
+      const paged = url.searchParams.has('limit');
+      const page = listPage(url.searchParams, paged ? filterDecisions(shown, q) : [], (d) => d.id, shown);
+      const found = page ? page.rows : q.trim() ? searchDecisions(shown, q) : shown;
       // The decisions the rows point at (what reversed them, what they reverse), so a reader can name them.
       const ids = new Set(found.flatMap((d) => [d.reversed?.by ?? '', ...d.reverses]));
       // A log entry's whole text stays here: Peek's log is 720 KB, and `text` holds the stretch that matched.
       const slim = (list: typeof found) => list.map(({ full, ...d }) => d);
-      json(res, 200, { decisions: slim(found), counts, all: decisions.length, linked: slim(decisions.filter((d) => ids.has(d.id))) });
+      json(res, 200, { decisions: slim(found), counts, all: decisions.length, linked: slim(decisions.filter((d) => ids.has(d.id))), ...(page && { offset: page.offset, total: page.total, inScope: shown.length, reversed: shown.filter((d) => d.reversed).length }) });
     },
   },
   // The plugin folders in the scheme's repo, for the Minion rules page's picker (#1041). Saving them stays admin-only (PATCH).
@@ -1683,45 +1688,3 @@ export const projectRoutes: Route[] = [
     },
   },
 ];
-
-/** One ledger row as the page shows it: links to its page, handoff and minion, made here so they always open. */
-async function ideaRow(app: App, project: Project, r: Idea) {
-  const shared = projectSharedDir(app.dataDir, project.id);
-  const inShared = (abs: string) => (abs.startsWith(shared + sep) ? relative(shared, abs).split(sep).join('/') : null);
-  const pageRel = r.page ? inShared(r.page) : null;
-  const pageArt = r.page && !pageRel ? app.store.latestArtifact(project.id, [r.page]) : undefined;
-  const t = r.ticket_id ? app.store.getTicket(r.ticket_id) : undefined;
-  const there = r.handoff && (await stat(join(shared, r.handoff)).catch(() => null));
-  return {
-    ...r,
-    page_label: r.page ? (pageRel ?? basename(r.page)) : null,
-    page_href: pageRel ? `#/s/${project.id}/${encodeURIComponent(pageRel)}` : pageArt ? `#/a/${pageArt.id}` : null,
-    handoff_href: there ? `#/s/${project.id}/${encodeURIComponent(r.handoff!)}` : null,
-    minion: t ? { number: t.number, title: t.title, status: t.status } : r.number ? { number: r.number, title: null, status: null } : null,
-  };
-}
-
-const IDEAS_FRESH_MS = 5 * 60_000;
-const ideasSynced = new Map<number, number>();
-
-/** The ledger for the page and the ideas tool: rows (filtered), counts by status, and the Later rows waiting over two weeks. */
-export async function ideasView(app: App, project: Project, status: string | null, q: string) {
-  const shared = projectSharedDir(app.dataDir, project.id);
-  const first = !ideasSynced.has(project.id);
-  const stuck = !(await landedWithin(1000)); // a save is: the ledger as last read, since the scan saves on the server's thread (#3080)
-  if (!stuck && (first || Date.now() - ideasSynced.get(project.id)! > IDEAS_FRESH_MS)) {
-    ideasSynced.set(project.id, Date.now());
-    // The first look in a server's life reads everything first, so the page opens full; later ones refresh behind it.
-    // Paced either way: the read yields to other requests between its steps (#1414).
-    if (first) await app.store.ideas.now(project.id, shared);
-    else app.store.ideas.soon(project.id, shared, 0);
-  } else if (!stuck) await app.store.ideas.restatus(project.id);
-  const all = app.store.ideas.list(project.id);
-  const counts = Object.fromEntries(IDEA_STATUSES.map((s) => [s, all.filter((r) => r.status === s).length]));
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (r: Idea) => !words.length || words.every((w) => [r.title, r.card, r.words, r.handoff, r.decided_by, r.number ? `#${r.number}` : '', r.source_number ? `#${r.source_number}` : ''].some((f) => f?.toLowerCase().includes(w)));
-  const rows = all.filter((r) => (!status || r.status === status) && hit(r));
-  const cutoff = Date.now() - LATER_STALE_MS;
-  const waiting = all.filter((r) => r.status === 'later' && (r.decided_at ?? r.created_at) < cutoff).map((r) => r.id);
-  return { ideas: await Promise.all(rows.map((r) => ideaRow(app, project, r))), counts, total: all.length, waiting };
-}

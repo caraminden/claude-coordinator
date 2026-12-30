@@ -217,6 +217,20 @@ test('starting a minion through the API from a handoff marks its idea started at
   }
 });
 
+test('two reads at once of a scheme never read before both wait for the first look, so neither shows an empty list (#3110)', async () => {
+  const srv = await bootServer();
+  try {
+    const id = (await srv.call('/api/projects', { name: 'Fresh' })).data.id as number;
+    const dir = join(projectSharedDir(srv.data, id), 'handoffs');
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 40; i++) writeFileSync(join(dir, `handoff-${i}.md`), `# Handoff: thing ${i}\n\nFrom #40.\n`);
+    const [page, pins, tool] = await Promise.all(['?limit=10', '?limit=10&waiting=1', ''].map((q) => srv.call(`/api/projects/${id}/ideas${q}`)));
+    assert.deepEqual([page.data.ideas.length, page.data.matched, pins.data.total, tool.data.ideas.length], [10, 40, 40, 40]);
+  } finally {
+    await srv.stop();
+  }
+});
+
 test("a handoff naming its card and source minion, but not the page's path, joins that page's card; one climbing out is refused", async () => {
   const store = newStore();
   const p = store.createProject('Mandate', null);

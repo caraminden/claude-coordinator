@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { bootServer, type Booted } from './helpers.ts';
-import { chromium, launch, waitFor, type Browser, type Page } from './browser.ts';
+import { chromium, launch, openSignedIn, waitFor, type Browser, type Page } from './browser.ts';
 
 const bin = chromium();
 const skip = !bin && 'no headless Chromium in ~/.cache/ms-playwright';
@@ -29,28 +29,32 @@ after(async () => {
   await srv?.stop();
 });
 
-/** Detached elements of a kind and the page's listeners, after a forced collection, counted without DevTools holding any result. */
+/**
+ * Detached elements of a kind and the page's listeners, after a forced collection, counted without DevTools holding any result.
+ * A round that marks what it drew (DROP) is counted on that alone: the page redraws its model picker or minions list when a turn
+ * ends or a minion comes, and those 20 to 40 old elements are still there for the one measure right after it.
+ */
 async function measure(page: Page, protoExpr: string) {
   await page.send('HeapProfiler.enable');
   for (let i = 0; i < 2; i++) await page.send('HeapProfiler.collectGarbage');
   const group = 'leak-measure';
   const proto = await page.send('Runtime.evaluate', { expression: protoExpr, objectGroup: group });
   const all = await page.send('Runtime.queryObjects', { prototypeObjectId: proto.result.objectId, objectGroup: group });
-  const off = await page.send('Runtime.callFunctionOn', { objectId: all.objects.objectId, returnByValue: true, objectGroup: group, functionDeclaration: 'function () { return this.filter((t) => { try { return !t.isConnected; } catch { return false; } }).length; }' });
+  const off = await page.send('Runtime.callFunctionOn', { objectId: all.objects.objectId, returnByValue: true, objectGroup: group, functionDeclaration: 'function () { return this.filter((t) => { try { return !t.isConnected && (!window.drew || window.drew.has(t)); } catch { return false; } }).length; }' });
   await page.send('Runtime.releaseObjectGroup', { objectGroup: group });
   const { metrics } = await page.send('Performance.getMetrics');
   return { detached: off.result.value as number, listeners: metrics.find((m: any) => m.name === 'JSEventListeners').value as number };
 }
 
 async function open(hash: string): Promise<Page> {
-  const page = await browser.page('data:text/html,<script>window.ready=true</script>', { width: 1280, height: 800 });
-  const [name, value] = srv.cookie.split('=');
-  await page.send('Network.setCookie', { name, value, url: srv.base });
-  await page.send('Page.navigate', { url: `${srv.base}/${hash}` });
+  const page = await openSignedIn(browser, srv, hash);
   await waitFor(page, 'the page', `!!document.querySelector('.composer textarea')`);
   await page.send('Performance.enable');
   return page;
 }
+
+/** In the page: take `el` out, marking it and all in it as this test's own (a WeakSet, which keeps nothing alive). */
+const DROP = `const drop = (el) => { window.drew ??= new WeakSet(); for (const x of [el, ...el.querySelectorAll('*')]) window.drew.add(x); el.remove(); };`;
 
 const ROUNDS = 4;
 const PER_ROUND = 20;
@@ -72,6 +76,7 @@ test('question cards seen and left leave nothing behind', { skip }, async () => 
   await waitFor(page, "the chat's ticket", `import('/c/base.js').then((b) => !!b.view?.ticket)`);
   const seen = await rounds(page, 'HTMLElement.prototype', async (r) => {
     await page.eval(`(async () => {
+      ${DROP}
       const { questionCard } = await import('/c/cards.js');
       const { view } = await import('/c/base.js');
       for (let i = 0; i < ${PER_ROUND}; i++) {
@@ -79,7 +84,7 @@ test('question cards seen and left leave nothing behind', { skip }, async () => 
         const el = questionCard(${ticketId}, { id, questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] });
         document.body.append(el);
         await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
-        el.remove();
+        drop(el);
         view.cards.delete(id); // the chat's own list of its cards: a chat keeps it only while it is the one open
       }
     })()`);
@@ -91,13 +96,14 @@ test('job cards seen and left leave nothing behind', { skip }, async () => {
   const page = await open(`#/p/${projectId}`);
   const seen = await rounds(page, 'HTMLElement.prototype', async (r) => {
     await page.eval(`(async () => {
+      ${DROP}
       const { jobCard } = await import('/c/jobs.js');
       for (let i = 0; i < ${PER_ROUND}; i++) {
         const id = ${1000} + ${r} * ${PER_ROUND} + i;
         const el = jobCard(id, { id, state: 'done', kind: { name: 'Build' }, machine: { name: 'box' }, log_tail: '', created_at: Date.now(), ended_at: Date.now() }, 'chat');
         document.body.append(el);
         await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
-        el.remove();
+        drop(el);
       }
     })()`);
   });

@@ -698,6 +698,23 @@ export function searchDecisions(list: Decision[], q: string): Decision[] {
     .map(({ d, near }) => (d.full ? { ...d, text: near.text } : d));
 }
 
+/**
+ * The Decisions page's search: every word somewhere in the row (or, for a log entry, a hit deep in its text, with the
+ * stretch that matched), in the list's own order, so typing only takes rows away. Agents' search ranks (searchDecisions).
+ */
+export function filterDecisions(list: Decision[], q: string): Decision[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return list;
+  const deep = new Map(searchDecisions(list, q).flatMap((d) => (d.places.some((p) => p.kind === 'log') ? [[d.id, d] as const] : [])));
+  const hay = (d: Decision) => `${d.rule} ${d.quote} ${d.who} ${d.date} ${d.text} ${d.places.map((p) => `${p.label} ${p.file ?? ''}`).join(' ')}`.toLowerCase();
+  return list.flatMap((d) => {
+    const hit = deep.get(d.id);
+    if (hit) return [hit];
+    const text = hay(d);
+    return words.every((w) => text.includes(w)) ? [d] : [];
+  });
+}
+
 /** The stretch of an entry that holds the most of the words searched for, as whole words, and how many it holds. */
 function near(full: string, terms: string[]): { text: string; held: number } {
   const flat = full.replace(/\s+/g, ' ').trim();

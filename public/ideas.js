@@ -4,6 +4,7 @@
 /** @import { Child } from './base.js' */
 import { api, h, icon, view, pacificDate } from './base.js';
 import { emptyCard, toneChip } from './look.js';
+import { growList } from './growlist.js';
 import { settingsRow, settingsTabs, settingsTitle } from './settings.js';
 import { toast } from './ui/status.js';
 
@@ -17,6 +18,7 @@ const STATUSES = ['proposed', 'picked', 'later', 'skipped', 'started', 'built', 
 const HUE = { proposed: 'accent', picked: 'running', later: 'waiting', skipped: 'held', started: 'teal', built: 'done', declined: 'held' };
 /** @type {Record<string, string>} */
 const TONE = { proposed: 'neutral', picked: 'info', later: 'warn', skipped: 'neutral', started: 'violet', built: 'ok', declined: 'danger' };
+/** @typedef {{ ideas: IdeaRow[], counts: Record<string, number>, total: number, offset: number, matched: number }} IdeasPage */
 const day = pacificDate;
 /** @param {string} s */
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -26,19 +28,64 @@ const openRows = new Set();
 
 export function ideasPage() {
   const p = /** @type {View} */ (view).project;
-  /** @type {{ ideas: IdeaRow[], waiting: number[], counts: Record<string, number> } | null} */
+  /** @type {IdeasPage | null} the last page read (src/list-page.ts) */
   let data = null;
   const meta = h('p', { class: 'meta' }, 'Reading the pages and handoffs…');
-  const search = h('input', { type: 'search', placeholder: 'Search ideas', 'aria-label': 'Search ideas', oninput: () => filter() });
+  const search = h('input', { type: 'search', placeholder: 'Search ideas', 'aria-label': 'Search ideas', oninput: () => searched() });
   const pick = h('div', { class: 'range-pick idea-status', role: 'group', 'aria-label': 'Which ideas' });
-  const pinned = h('div', { class: 'settings-rows idea-pinned' });
   const pinHead = h('h3', { class: 'settings-section', 'data-hue': 'waiting', hidden: true }, 'Later, waiting over two weeks');
   const allHead = h('h3', { class: 'settings-section', hidden: true }, 'All ideas');
-  const list = h('div', { class: 'settings-rows idea-list' });
   const empty = h('p', { class: 'muted', hidden: true }, 'No idea matches.');
   const none = h('div', { hidden: true }, emptyCard('No ideas yet', 'A choices page with Build it / Later / Cut bars, or a handoff in the shared folder, starts the ledger.', { mark: '·', hue: 'accent' }));
-  /** @type {{ el: HTMLDetailsElement, r: IdeaRow, pin?: boolean }[]} */
-  const rows = [];
+  /** The server searches and pages (12,800 ideas a year froze the tab for minutes, #3110). @param {boolean} pins */
+  const from = (pins) => async (/** @type {import('./growlist.js').Asked} */ asked) => {
+    const q = new URLSearchParams({ ...asked, q: search.value.trim(), ...(pins ? { waiting: '1' } : status ? { status } : {}) });
+    const r = /** @type {IdeasPage} */ (await api(`api/projects/${p.id}/ideas?${q}`));
+    return { items: r.ideas, total: r.matched, offset: r.offset, answer: r };
+  };
+  // The pinned rows grow on their button alone: the whole list is under them.
+  const pinned = growList({ id: (/** @type {IdeaRow} */ r) => r.id, box: h('div', { class: 'settings-rows idea-pinned' }), row: (/** @type {IdeaRow} */ r) => row(r), read: from(true), auto: false });
+  const list = growList({
+    id: (/** @type {IdeaRow} */ r) => r.id,
+    box: h('div', { class: 'settings-rows idea-list' }),
+    row: (/** @type {IdeaRow} */ r) => row(r),
+    read: from(false),
+    onpage: (page) => {
+      data = page.answer ?? null;
+      if (gone()) return void read();
+      drawPick();
+    },
+  });
+  const words = () => search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  /** Both lists again for the search and status picked: rows here that can't match go at once, the server's answer follows. */
+  const read = () => {
+    clearTimeout(wait);
+    const w = words();
+    for (const l of [pinned, list])
+      for (const { item: r, el } of l.rows) {
+        const hay = `${r.title} ${r.card} ${r.words ?? ''} ${r.handoff ?? ''} ${r.decided_by ?? ''} ${r.pick_label ?? ''} ${r.minion ? `#${r.minion.number}` : ''} ${r.source_number ? `#${r.source_number}` : ''}`.toLowerCase();
+        el.hidden = (l === list && !!status && r.status !== status) || !w.every((x) => hay.includes(x));
+      }
+    // Both show at once the first time, so the pinned rows don't push the list down as they come.
+    list.el.hidden = !data;
+    return Promise.all([pinned.load(), list.load()]).then(said, (err) => {
+      list.el.hidden = !data;
+      if (!data) meta.textContent = `Couldn't read the ideas: ${/** @type {Error} */ (err).message}`;
+      else toast(`Couldn't read the ideas: ${/** @type {Error} */ (err).message}`, { action: { label: 'Retry', run: read } });
+    });
+  };
+  /** The status picked has no ideas left (its last one moved away, or since the last visit): the filter goes back to all. */
+  const gone = () => {
+    if (!status || !data || data.counts[status]) return false;
+    status = '';
+    return true;
+  };
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let wait;
+  const searched = () => {
+    clearTimeout(wait);
+    wait = setTimeout(read, 200);
+  };
 
   /** @param {IdeaRow} r @param {Record<string, unknown>} body @param {() => void} undo @returns {Promise<void>} */
   const save = (r, body, undo) =>
@@ -52,22 +99,31 @@ export function ideasPage() {
       },
     );
 
-  /** Swap one idea in place after a save, keeping its row open. */
+  /** Swap one idea in place after a save, keeping its row open; only its own row is built again: a number being typed in another keeps its field (WP6, #1858). */
   /** @param {IdeaRow} idea */
   const replace = (idea) => {
     const d = /** @type {NonNullable<typeof data>} */ (data);
-    const i = d.ideas.findIndex((x) => x.id === idea.id);
-    if (i >= 0) d.ideas[i] = idea;
-    // Only this idea's row is rebuilt: a number being typed in another row keeps its field (WP6, #1858).
-    const mine = rows.filter((x) => x.r.id === idea.id);
-    if (!mine.length || mine.some((x) => x.pin && idea.status !== 'later')) return render();
-    for (const x of mine) {
-      const el = row(idea);
-      x.el.replaceWith(el);
-      Object.assign(x, { el, r: idea });
+    const was = [...list.rows, ...pinned.rows].find((x) => x.item.id === idea.id)?.item.status;
+    if (was && was !== idea.status) {
+      d.counts[was]--;
+      d.counts[idea.status] = (d.counts[idea.status] ?? 0) + 1;
     }
+    /** @param {IdeaRow} x */
+    const is = (x) => x.id === idea.id;
+    if (gone()) {
+      drawPick();
+      return void read();
+    }
+    const moved = !!was && was !== idea.status;
+    if (idea.status !== 'later') {
+      if (pinned.rows.some((x) => is(x.item))) pinned.remove(is);
+    } else if (pinned.rows.some((x) => is(x.item))) pinned.replace(is, idea);
+    else if (moved) again(pinned); // back among the ones waiting, if it is old enough: the server says
+    if (!status || (status === idea.status && !moved)) list.replace(is, idea);
+    else if (was === status && moved) list.remove(is);
+    else if (idea.status === status && moved) again(list); // changed in the pinned rows, it joins the list under them
     drawPick();
-    filter();
+    said();
   };
 
   /** @param {IdeaRow} r */
@@ -136,78 +192,58 @@ export function ideasPage() {
     return el;
   };
 
-  const filter = () => {
+  /** @param {typeof list} l */
+  const again = (l) => void l.load().then(said, (err) => toast(`Couldn't read the ideas: ${/** @type {Error} */ (err).message}`, { action: { label: 'Retry', run: () => again(l) } }));
+
+  /** What the lists hold, over them. */
+  const said = () => {
     if (!data) return;
-    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    let shown = 0;
-    for (const { el, r, pin } of rows) {
-      const hay = `${r.title} ${r.card} ${r.words ?? ''} ${r.handoff ?? ''} ${r.decided_by ?? ''} ${r.pick_label ?? ''} ${r.minion ? `#${r.minion.number}` : ''} ${r.source_number ? `#${r.source_number}` : ''}`.toLowerCase();
-      el.hidden = (!pin && status && r.status !== status) || !words.every((w) => hay.includes(w));
-      if (!el.hidden && !pin) shown++;
-    }
-    pinHead.hidden = ![...pinned.children].some((c) => !(/** @type {HTMLElement} */ (c).hidden));
+    list.el.hidden = false;
+    const shown = list.total();
+    pinHead.hidden = !pinned.rows.length;
     allHead.hidden = pinHead.hidden;
-    empty.hidden = shown > 0 || !data.ideas.length;
-    none.hidden = data.ideas.length > 0;
-    meta.textContent = data.ideas.length ? `${words.length || status ? `${shown} of ` : ''}${data.ideas.length} idea${data.ideas.length === 1 ? '' : 's'} · from choices pages with a Later option and the handoffs folder · noted picks also show in Decisions` : '';
+    empty.hidden = shown > 0 || !data.total;
+    none.hidden = data.total > 0;
+    meta.textContent = data.total ? `${words().length || status ? `${shown} of ` : ''}${data.total} idea${data.total === 1 ? '' : 's'} · from choices pages with a Later option and the handoffs folder · noted picks also show in Decisions` : '';
   };
 
   const drawPick = () => {
     const d = /** @type {NonNullable<typeof data>} */ (data);
-    const counts = Object.fromEntries(STATUSES.map((s) => [s, d.ideas.filter((r) => r.status === s).length]));
-    if (status && !counts[status]) status = ''; // its last idea moved away: the filter goes back to all
-    pick.replaceChildren(
-      .../** @type {[string, string][]} */ ([['', `All ${d.ideas.length}`], ...STATUSES.filter((s) => counts[s]).map((s) => [s, `${cap(s)} ${counts[s]}`])]).map(([key, label]) =>
-        h(
-          'button',
-          {
+    const { counts } = d;
+    const keys = ['', ...STATUSES.filter((s) => counts[s])];
+    const label = (/** @type {string} */ key) => (key ? `${cap(key)} ${counts[key]}` : `All ${d.total}`);
+    // The same buttons stay, so the one just pressed keeps the keyboard's focus.
+    if ([...pick.children].map((b) => /** @type {HTMLElement} */ (b).dataset.status).join() !== keys.join()) {
+      const at = /** @type {HTMLElement | null} */ (document.activeElement?.closest?.('.ideas-main [data-status]') ?? null)?.dataset.status;
+      pick.replaceChildren(
+        ...keys.map((key) =>
+          h('button', {
             type: 'button',
-            'aria-pressed': String(key === status),
+            'data-status': key,
             onclick: () => {
               status = key;
-              for (const b of pick.children) b.setAttribute('aria-pressed', 'false');
-              pick.children[[...pick.children].findIndex((b) => b.textContent === label)].setAttribute('aria-pressed', 'true');
-              filter();
+              pressed();
+              read();
             },
-          },
-          label,
+          }),
         ),
-      ),
-    );
+      );
+      if (at != null)
+        [...pick.children]
+          .map((b) => /** @type {HTMLElement} */ (b))
+          .find((b) => b.dataset.status === at)
+          ?.focus();
+    }
+    [...pick.children].forEach((b, i) => {
+      b.textContent = label(keys[i]);
+    });
+    pressed();
+  };
+  const pressed = () => {
+    for (const b of pick.children) b.setAttribute('aria-pressed', String(/** @type {HTMLElement} */ (b).dataset.status === status));
   };
 
-  const render = () => {
-    const d = /** @type {NonNullable<typeof data>} */ (data);
-    rows.length = 0;
-    const waiting = new Set(d.waiting);
-    const pins = d.ideas.filter((r) => waiting.has(r.id) && r.status === 'later');
-    pinned.replaceChildren(
-      ...pins.map((r) => {
-        const el = row(r);
-        rows.push({ el, r, pin: true });
-        return el;
-      }),
-    );
-    list.replaceChildren(
-      ...d.ideas.map((r) => {
-        const el = row(r);
-        rows.push({ el, r });
-        return el;
-      }),
-    );
-    drawPick();
-    filter();
-  };
-  api(`api/projects/${p.id}/ideas`).then(
-    (d) => {
-      data = d;
-      if (status && !d.counts[status]) status = '';
-      render();
-    },
-    (err) => {
-      meta.textContent = `Couldn't read the ideas: ${/** @type {Error} */ (err).message}`;
-    },
-  );
+  read();
 
   return h(
     'section',
@@ -216,9 +252,9 @@ export function ideasPage() {
     h('div', { class: 'row decision-tools' }, search, h('a', { href: `#/p/${p.id}/decisions`, class: 'small' }, 'Decisions')),
     pick,
     pinHead,
-    pinned,
+    pinned.el,
     allHead,
-    list,
+    list.el,
     empty,
     none,
   );

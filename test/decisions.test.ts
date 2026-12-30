@@ -9,7 +9,7 @@ import type { App } from '../src/http.ts';
 import { fake } from './typed.ts';
 import { until } from './wait.ts';
 import type { Worker } from 'node:worker_threads';
-import { adrDir, assemble, githubHref, inScope, logAt, parseAdr, parseDecisions, parseLog, replay, searchDecisions, type Doc } from '../src/decisions.ts';
+import { adrDir, assemble, filterDecisions, githubHref, inScope, logAt, parseAdr, parseDecisions, parseLog, replay, searchDecisions, type Doc } from '../src/decisions.ts';
 
 const NAMES = ['Cara Minden', 'Josh', 'Alex'];
 
@@ -196,6 +196,7 @@ test('assemble and search: words deep in a log entry find it, also when a rule a
     assert.equal(rest.length, 0);
     assert.equal(hit.places.at(-1)!.kind, 'log');
     assert.match(hit.text, /Connect on top of the bar/);
+    assert.deepEqual(filterDecisions(decisions, 'Connect top bar'), [hit], "the page's search finds it too, with the same stretch");
   }
 });
 

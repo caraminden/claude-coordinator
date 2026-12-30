@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
 import { tempRoot } from './helpers.ts';
+import { pickRoot } from './shm-root.ts';
 import { json as jsonOf } from './typed.ts';
 
 // citadel-dev-copy (#482): a dev copy of this checkout, started, replaced and stopped by its own pid.
@@ -120,10 +121,12 @@ test('start --data takes a database file of your own', async () => {
   run(['stop']);
 });
 
-test('every seed scenario applies to a fresh store, twice over', async () => {
+test('every seed scenario applies to a fresh store, twice over', async (t) => {
+  process.env.SEED_SCALE = '0.01'; // the year scenario's own size is for measuring
   const { SCENARIOS, seedScheme } = await import('../tools/dev-seeds.ts');
-  const dir = join(root, 'seeds');
-  mkdirSync(dir);
+  // In memory when there is room: thousands of small writes and many little git repos, 9-19 s there and 70 s on perigee's disk under load (a 60 s limit).
+  const dir = pickRoot('dev-seeds-', 256 * 1024 * 1024);
+  t.after(() => rmSync(dir, { recursive: true, force: true })); // timing-ok: own temp dir
   const s = new Store(join(dir, 'coordinator.db'));
   const robin = s.createUser({ name: 'Robin', login: 'robin', admin: true, server_login: true });
   const tree = () => execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }),
@@ -131,8 +134,8 @@ test('every seed scenario applies to a fresh store, twice over', async () => {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
   for (let i = 0; i < 2; i++) {
     const ctx = seedScheme(s, dir, 'robin');
-    // welcome-no-scheme's person is in no scheme, so it opens the app's start (#1151); every other seed opens in Seeded.
-    for (const [name, sc] of Object.entries(SCENARIOS)) assert.match(await sc.seed(ctx), name === 'welcome-no-scheme' ? /^#\/$/ : new RegExp(`^#/p/${ctx.project.id}(/t/\\d+)?`), name);
+    // welcome-no-scheme's person is in no scheme, so it opens the app's start (#1151); flow makes a scheme of its own; every other seed opens in Seeded.
+    for (const [name, sc] of Object.entries(SCENARIOS)) assert.match(await sc.seed(ctx), name === 'welcome-no-scheme' ? /^#\/$/ : name === 'flow' ? /^#\/p\/\d+\/releases\/\d+\/flow$/ : new RegExp(`^#/p/${ctx.project.id}(/t/\\d+)?`), name);
   }
   assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }), head, 'no seed commits into the repo the tests run in');
   assert.equal(tree(), before, 'no seed writes into the repo the tests run in');

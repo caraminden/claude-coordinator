@@ -193,6 +193,7 @@ export class Resumes {
 
   /** Stop the timers, for a server shutting down: the next server probes and resumes from what is saved. */
   stop() {
+    clearTimeout(this.limitTimer);
     clearTimeout(this.netTimer);
     clearTimeout(this.killTimer);
     clearTimeout(this.failTimer);

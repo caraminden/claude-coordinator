@@ -1149,6 +1149,7 @@ export class Runner {
    * isn't stuck behind a wrapper that may never exit; the queue waits and starts once that wrapper is gone.
    */
   private liveTurn(ticketId: number, none: () => unknown): unknown {
+    if (this.detached) return HANDED_OVER; // every start comes through here, a message's or a resume's
     const followed = this.turns.get(ticketId);
     if (followed) return followed.ended;
     if (this.strayWaits.has(ticketId)) return Promise.resolve();
@@ -2434,6 +2435,7 @@ export class Runner {
     const starting = live ? undefined : this.launching.get(ticketId);
     if (starting) {
       starting.stopped = true;
+      if (starting.fresh) this.freshOff(ticketId, true);
       // At once, not at the launch's end: a server that hands over before then would leave the next one a turn to resume (#3112).
       if (starting.was && this.store.getTicket(ticketId)?.status === 'running') this.setStatus(ticketId, starting.was);
       this.queue.done(ticketId);
@@ -2618,7 +2620,7 @@ export class Runner {
    * holds the messages for its resume: only `now` (a message or a release arriving) starts a turn that takes them sooner.
    */
   private next(ticketId: number, now = false) {
-    if (this.detached || this.held.pauseHolds(ticketId)) return;
+    if (this.held.pauseHolds(ticketId)) return;
     if (!this.queue.size(ticketId) && !this.fresh.freshStep(ticketId) && !this.keepalivePending.has(ticketId)) return;
     // Waiting for the usage limit to reset: the messages go into the resume, not a turn that would fail at once.
     if (this.limitHolds(ticketId)) return;
@@ -2684,7 +2686,7 @@ export class Runner {
             const fresh = this.fresh.freshStep(ticketId);
             if (!fresh) return rest();
             // Its launch's stop mark (startTurn takes it on), so a stop before the turn is followed calls the fresh start off as a stop after does.
-            const mark = this.launching.begin(ticketId);
+            const mark = Object.assign(this.launching.begin(ticketId), { fresh: true as const });
             return this.startTurn(project, ticket, [fresh], this.turnPerson(ticket, project, []))
               .catch((err) => {
                 // Thrown out of the step with the fresh start still pending, the freed lane would ask again at once, for ever: give up as below.
@@ -2694,7 +2696,7 @@ export class Runner {
                 // The queue waits behind this turn as behind any.
                 if (this.isRunning(ticketId)) return started?.ended ?? this.turns.get(ticketId)?.ended;
                 // No turn started (a preview, a refused place, a stop).
-                this.freshOff(ticketId, mark.stopped);
+                if (!mark.stopped) this.freshOff(ticketId, false); // a stop has called it off itself
                 return rest();
               });
           },
@@ -3036,16 +3038,13 @@ export class Runner {
     // A crash meanwhile leaves it running with no turn saved: recover gives the batch back and runs it as a plain turn.
     const was = this.store.getTicket(id)?.status;
     const shown = !this.noTurns && !args[2][0]?.keepalive && was !== undefined && was !== 'running';
-    if (shown) {
-      mark.was = was;
-      this.setStatus(id, 'running');
-    }
+    if (shown) mark.was = was;
+    if (shown) this.setStatus(id, 'running');
     try {
       return await track('turn launches', this.launchTurn(...args));
     } finally {
       this.launching.end(id, mark);
-      // Handed over meanwhile: the minion's row and queue are the next server's now (#3112).
-      if (this.detached) await HANDED_OVER;
+      if (this.detached) await HANDED_OVER; // the minion's row and queue are the next server's now (#3112)
       if (!this.turns.has(id)) {
         if (shown && this.store.getTicket(id)?.status === 'running') this.setStatus(id, was);
         // A resume that couldn't start pays its debt too, so the freed lane doesn't try it again at once.
@@ -3199,6 +3198,7 @@ export class Runner {
       const lines = [...handBack, ...cancelledLine, ...digestLine, ...stuckLine];
       folder = await writeTurnFolder(this.folderDeps, { project, ticket, batch, built, person, model, effort, keepalive, step, codex, gemini, handoff, lines, memoryDir, filesDir, resume, at, worker, place });
     } catch (err) {
+      if (this.detached) return; // the next server runs it again, and says so if it fails there too
       // A launch that can't be built or written (a settings file past Claude Code's cap, #661; claude not on the PATH; a full disk) fails the turn with its reason, in the chat.
       console.error(`Minion ${ticket.id}: its launch could not be built:`, err);
       const event = this.emit(ticket.id, 'error', { text: `Could not start the turn: ${thrown(err).message}` });

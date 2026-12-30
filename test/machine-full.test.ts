@@ -215,38 +215,95 @@ test('a turn launching as the server hands over is not placed; the next server r
   }
 });
 
+/** A Taskmaster two servers share, whose turns run at home. */
+function taskmaster(name: string) {
+  const { store, runner } = minion(name, 100 + ++n);
+  const t = store.createTicket({ project_id: store.listProjects()[0].id, title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara', kind: 'coordinator' });
+  store.setTicketDir(t.id, tmp.dir, null);
+  const [old, next] = [runner(), runner()];
+  for (const r of [old, next]) (r.turnLine as { placeOf: (id: number) => number }).placeOf = () => 0;
+  next.turnsDir = tmp.path(`${name}-next`);
+  next.resumeGapMs = 1;
+  next['next'] = next['resume'] = () => {}; // its start is still to come: what is there now is what it will find
+  const said = () => store.eventsOfKinds(t.id, ['note', 'error']).map((e) => String(JSON.parse(e.data).text));
+  const over = async () => {
+    next.detachAll();
+    await stopTurns(tmp.dir);
+    store.db.close();
+  };
+  return { store, t, old, next, said, over };
+}
+
 for (const fresh of [false, true])
   test(`a Taskmaster's ${fresh ? 'fresh start' : 'message'} launching as the server hands over is the next server's alone`, async () => {
-    const { store, runner } = minion(`taskmaster-${fresh}`, 100 + ++n);
-    const project = store.listProjects()[0];
-    const t = store.createTicket({ project_id: project.id, title: 'Taskmaster', permission_mode: 'default', created_by: 'Cara', kind: 'coordinator' });
-    store.setTicketDir(t.id, tmp.dir, null);
-    const [old, next] = [runner(), runner()];
-    for (const r of [old, next]) (r.turnLine as { placeOf: (id: number) => number }).placeOf = () => 0;
-    next.turnsDir = tmp.path(`taskmaster-next-${fresh}`);
+    const { store, t, old, next, said, over } = taskmaster(`taskmaster-${fresh}`);
     try {
       if (fresh) store.setSetting(freshKey(t.id), { why: 'asked' });
       old.send(t.id, 'Cara', 'the ask');
       assert.ok(old['launching'].get(t.id), 'launching');
       if (fresh) assert.equal(old.queued(t.id), 1, 'the ask waits behind the handoff');
       old.detachAll();
-      next.resumeGapMs = 1;
-      next['next'] = next['resume'] = () => {}; // its start is still to come: what is there now is what it will find
       next.recover();
       await until('the old launch is over', () => !old['launching'].get(t.id));
       await settled();
       assert.equal(next.queued(t.id), 1, 'the ask still waits for the next server');
       if (fresh) assert.ok(store.getSetting(freshKey(t.id)), 'and so does the fresh start');
-      assert.deepEqual(
-        store.eventsOfKinds(t.id, ['note', 'error']).map((e) => String(JSON.parse(e.data).text)),
-        [],
-      );
+      assert.deepEqual(said(), []);
     } finally {
-      next.detachAll();
-      await stopTurns(tmp.dir);
-      store.db.close();
+      await over();
     }
   });
+
+test('a fresh start stopped just before the server hands over stays off', async () => {
+  const { store, t, old, next, said, over } = taskmaster('fresh-stopped');
+  try {
+    store.setSetting(freshKey(t.id), { why: 'asked' });
+    old.send(t.id, 'Cara', 'the ask');
+    assert.equal(old.stop(t.id), true);
+    old.detachAll();
+    next.recover();
+    await until('the old launch is over', () => !old['launching'].get(t.id));
+    assert.ok(!store.getSetting(freshKey(t.id)));
+    assert.equal(said().filter((s) => s.startsWith('The handoff turn was stopped')).length, 1);
+  } finally {
+    await over();
+  }
+});
+
+test('a launch that fails once its server has handed over says nothing', async () => {
+  const { store, t, old, next, said, over } = taskmaster('late-failure');
+  try {
+    writeFileSync(tmp.path('no-folder'), '');
+    old.turnsDir = tmp.path('no-folder'); // a file: no turn can be written in it
+    old.send(t.id, 'Cara', 'the ask');
+    old.detachAll();
+    next.recover();
+    const row = store.getTicket(t.id)?.status;
+    await until('the old launch is over', () => !old['launching'].get(t.id));
+    await settled();
+    assert.deepEqual(said(), []);
+    assert.equal(store.getTicket(t.id)?.status, row);
+  } finally {
+    await over();
+  }
+});
+
+test('a resume due on a server that has handed over leaves its messages to the next one', async () => {
+  const { store, t, old, next, said, over } = taskmaster('late-resume');
+  try {
+    old['resumes'].limit.put({ ticket: t.id, at: Date.now(), tries: 1 });
+    old['queue'].hold(t.id, { author: 'Cara', text: 'held ask', images: [], asker: null });
+    const before = store.getTicket(t.id)?.status;
+    old.detachAll();
+    old['resume'](t.id, 'limit', { limit: 1 });
+    await settled();
+    assert.deepEqual(said(), []);
+    assert.equal(store.getTicket(t.id)?.status, before);
+    assert.equal(next['queue'].giveBack(t.id, true).length, 0, 'none was taken');
+  } finally {
+    await over();
+  }
+});
 
 for (const limited of [false, true])
   test(`a launch stopped just before the server hands over stays stopped${limited ? ", a usage limit's resume too" : ''}`, async () => {

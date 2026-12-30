@@ -218,6 +218,7 @@ test('once the server shows a timed-out message, its picture leaves the box too'
   await waitFor(page, 'the slow load done', 'window.slowDone');
   assert.equal(await page.eval(thumbs), 0);
   await reload(page);
+  await waitFor(page, 'the slow load done again', 'window.slowDone');
   assert.equal(await page.eval(thumbs), 0, 'and it stays gone');
 });
 

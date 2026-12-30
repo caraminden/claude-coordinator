@@ -128,7 +128,7 @@ import { poolSight } from './src/pool-sight.ts';
 import { PcMeter, type ReplayResult } from './src/pc-meter.ts';
 import { BUSY, mannersOf, OwnerBusy } from './src/owner-busy.ts';
 import { machineOff } from './src/machine-fit.ts';
-import { TestBoxes } from './src/test-box.ts';
+import { boxInUse, TestBoxes } from './src/test-box.ts';
 import { actionsMinutes, FALLBACK, Fallbacks, type Gh, PERIGEE_HEAVY, perigeeRunner, restartOnGithub } from './src/runner-fallback.ts';
 import { readPressure } from './src/host-load.ts';
 import { ghSend } from './src/gh-api.ts';
@@ -2688,7 +2688,7 @@ const testBoxes = new TestBoxes({
   startedAt: () => noticesStarted,
   use: (id) => ownerBusy.use(id),
   // Its screen too: a turn with its Windows tools open or waiting there, one booked and not there yet, and a Set up or Test.
-  inUse: (id) => machineRuns(id) || machines.screenBusy(id, 0) > 0 || schedGate.screensHeld().has(id) || store.machineRoles(id).some((r) => (r.setup?.run as { done?: number | null } | undefined)?.done === null),
+  inUse: (id) => boxInUse({ runs: machineRuns(id), atScreen: machines.screenBusy(id, 0), screenHeld: schedGate.screensHeld().has(id), roles: store.machineRoles(id) }),
 });
 const ownerBusy = new OwnerBusy({
   store,

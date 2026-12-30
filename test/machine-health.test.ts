@@ -167,7 +167,7 @@ test('a passed self-test does not read all good while no Claude sign-in there wo
 });
 
 test('a test box Citadel paused says so and why, on its way down and once it is off, not Away or Signed out', () => {
-  const box = (o: object) => health(pc({ vm_of: 7, worker: null, signed_out: true, roles: [role('screen')], manners: { held: 'paused: Cara is in a game' }, ...o }), null);
+  const box = (o: object) => health(pc({ vm_of: 7, worker: null, signed_out: true, roles: [role('screen')], last_seen_at: 1, manners: { held: 'paused: Cara is in a game' }, ...o }), null);
   for (const online of [true, false]) {
     const h = box({ online });
     assert.deepEqual([h.tone, h.word, h.say, !!h.need], ['neutral', 'Paused', 'Paused: Cara is in a game', false]);
@@ -175,6 +175,7 @@ test('a test box Citadel paused says so and why, on its way down and once it is 
   assert.match(box({ online: false }).why ?? '', /shut this test box down.*starts again by itself/);
   assert.equal(box({ online: true, manners: { held: 'paused until resumed' } }).say, 'Paused until resumed');
   assert.notEqual(box({ online: true, manners: { held: null } }).word, 'Paused');
+  assert.equal(box({ online: false, last_seen_at: null }).say, 'Not connected yet', 'one never built was not shut down');
 });
 
 test("the PC's own card says its test box is paused or pausing, and why", async () => {

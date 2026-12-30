@@ -17,7 +17,7 @@ import { DEFAULT_MANNERS, mannersKey, mannersOf, type OwnerUse } from '../src/ow
 import { dropMachine } from '../src/routes/machines.ts';
 import { lendScript } from '../src/routes/machine-lend.ts';
 import { boxAsk, boxTick, type BoxApp } from '../src/routes/test-box.ts';
-import { boxCannot, boxKey, boxLeftovers, boxName, boxStatus, boxView, cleanStatus, forgetBox, holds, setBoxStatus, TestBoxes, wantOf, type BoxSetting } from '../src/test-box.ts';
+import { boxCannot, boxInUse, boxKey, boxLeftovers, boxName, boxStatus, boxView, cleanStatus, forgetBox, holds, setBoxStatus, TestBoxes, wantOf, type BoxSetting } from '../src/test-box.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'test-box-'));
 // timing-ok: own temp dir
@@ -617,4 +617,27 @@ test('a restart of Citadel neither starts a held box again nor takes one down be
   clock.startedAt = clock.now;
   hold(null);
   assert.equal((await ask(status('saved'))).want, 'run');
+});
+
+test('a box is in use while a job runs, a turn is at its screen or booked to be, or a Set up or Test runs', () => {
+  const idle = { runs: false, atScreen: 0, screenHeld: false, roles: [{ setup: null }, { setup: { run: { done: 5 } } }] };
+  assert.equal(boxInUse(idle), false);
+  for (const one of [{ runs: true }, { atScreen: 1 }, { screenHeld: true }, { roles: [{ setup: { run: { done: null } } }] }]) assert.equal(boxInUse({ ...idle, ...one }), true, JSON.stringify(one));
+});
+
+test("a Pause made longer is what the box's card shows, while a busy figure that moves is not news", async () => {
+  const { store, app, ask, host, status, hold } = setup();
+  boxTick(app, host(), true, 'Sam');
+  const shown = async (u: OwnerUse) => {
+    hold(u);
+    await ask(status('saved'));
+    return boxView(store, host())?.hold;
+  };
+  const pause = (words: string) => ({ pause: { until: 1, by: 'Sam', at: 0, words }, busy: null, held: null });
+  const first = await shown(pause('until 3:12 PM PST'));
+  assert.match(first ?? '', /3:12/);
+  assert.match((await shown(pause('until 5:00 PM PST'))) ?? '', /5:00/);
+  const busy = (n: number) => ({ ...GAME, busy: { ...GAME.busy, why: `its programs use ${n}% of the CPU` } });
+  await shown(busy(51));
+  assert.match((await shown(busy(64))) ?? '', /51%/);
 });

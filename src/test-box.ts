@@ -8,6 +8,7 @@
 import type { Machine, Store } from './db.ts';
 import { HttpError } from './http.ts';
 import { storedReport } from './machine-join.ts';
+import type { RoleRow } from './machine-roles.ts';
 import type { OwnerUse } from './owner-busy.ts';
 
 /** What the PC's SYSTEM task says the box is (box-host.ps1 Write-Status); no-task: this PC's paste is from before F10. */
@@ -123,6 +124,9 @@ export interface TestBoxDeps {
   log?(line: string): void;
 }
 
+/** Whether a box is in use: Citadel's work on the machine, a turn at its screen or booked to be, or a Set up or Test not done. */
+export const boxInUse = (f: { runs: boolean; atScreen: number; screenHeld: boolean; roles: readonly Pick<RoleRow, 'setup'>[] }) => f.runs || f.atScreen > 0 || f.screenHeld || f.roles.some((r) => (r.setup?.run as { done?: number | null } | undefined)?.done === null);
+
 /** Each PC's box's hold, and what its agent is told: a held box takes nothing new at once, and goes once it is idle. */
 export class TestBoxes {
   private d: TestBoxDeps;
@@ -164,7 +168,7 @@ export class TestBoxes {
     if (want === 'off') return (this.tell(host, s, 'off', 'off'), want);
     const was = this.d.store.getSetting<BoxHold>(holdKey(host));
     // A figure in it moves every minute ("51% of the CPU"): only other words are news.
-    const words = (w: string) => w.replace(/[\d.]+/g, '#');
+    const words = (w: string) => w.replace(/[\d.]+(?=%| ?GB)/g, '#');
     if (why && (was?.until !== null || words(was.why) !== words(why))) this.d.store.setSetting(holdKey(host), { why, pause: !!this.d.use(host)?.pause, until: null } satisfies BoxHold);
     if (!why && was?.until === null) this.d.store.setSetting(holdKey(host), { ...was, until: this.d.now() } satisfies BoxHold);
     if (!why) return (this.tell(host, s, 'run', was?.until === null ? `run (let go: ${was.why})` : 'run'), want);

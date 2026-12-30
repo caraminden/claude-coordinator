@@ -659,12 +659,15 @@ export class RunnerPool {
       this.swept.add(s.repo);
       this.d.sweep?.({ repo: s.repo, scheme: s.scheme, before: this.born });
     }
+    const off = new Map(this.d.machines().flatMap((m) => (m.off ? [[m.id, m.off] as const] : [])));
     for (const r of [...this.started.values()]) {
       if (!r.standby) continue;
       // One that took a job is that job's runner now: its standby row ends, and its set gets another.
       if (r.took || r.ran) this.spareDone(r);
       else if (!lying) this.drop(r, "GitHub's run lists look right again");
       else if (!sets.some((x) => x.key === r.standby)) this.drop(r, `its set is no longer among the ${STANDBY.most} most recently active`);
+      // An idle one would keep a test box about to shut down up, and could still be handed a job (#3162).
+      else if (off.has(r.machine)) this.drop(r, `its machine ${off.get(r.machine)}`);
       // Its booking stands as long as it does: a lease lapses in 5 minutes, and it waits 15.
       else if (r.booked) this.d.gate?.held('ci', `${r.repo}#${r.job}`);
     }

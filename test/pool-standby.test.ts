@@ -403,3 +403,19 @@ test('the runner agent keeps a standby 15 minutes idle; every other runner 2', (
   assert.equal(idleOf('pool-m7-w1-i0s1'), 2 * MIN, 'at least 2');
   assert.equal(idleOf(undefined), SLOT_IDLE_MS);
 });
+
+test('an idle standby on a machine that takes no new job stops at once: it would keep a test box about to shut down up (#3162)', () => {
+  const w = world();
+  w.pool.pass(w.sight([w.j(w.toc, 1, { status: 'in_progress', runner: 'elsewhere-1' })]));
+  w.tick(15_000);
+  w.set(true);
+  w.pool.pass(w.sight([]));
+  for (const a of w.answers.splice(0)) a({ ok: true, output: 'started' });
+  assert.ok(w.pool.bookedOn(1, 'linux', []) > 0);
+  w.desk.off = 'is paused: Cara is in a game';
+  w.tick(15_000);
+  w.pool.pass(w.sight([]));
+  assert.deepEqual(w.stops, [w.names[0]]);
+  assert.equal(w.pool.bookedOn(1, 'linux', []), 0);
+  assert.equal(w.starts.length, 1, 'and none starts in its place');
+});

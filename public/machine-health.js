@@ -34,7 +34,7 @@ export const freeGb = (m, live) => {
 /** What holds new work in a word or three: "Lending again at 22:00 PST", "On battery", "Metered connection". @param {string} held src/owner-busy.ts heldWords */
 export const heldLabel = (held) => {
   const at = /\(lending again at (.+)\)$/.exec(held);
-  return at ? `Lending again at ${at[1]}` : held === 'on battery' ? 'On battery' : held === 'on a metered connection' ? 'Metered connection' : held;
+  return at ? `Lending again at ${at[1]}` : held === 'on battery' ? 'On battery' : held === 'on a metered connection' ? 'Metered connection' : held.replace(/^paused/, 'Paused');
 };
 
 /** @param {number} n @param {string} what */
@@ -72,7 +72,7 @@ function found(m, live) {
   const c = ciOf(m, live);
   if (removing(m)) return { tone: 'neutral', word: 'Removing…', say: 'What runs there finishes first' };
   // A test box Citadel holds (src/test-box.ts TestBoxes.boxHold): off, or about to be, on purpose.
-  const hold = m.vm_of ? /^paused(?:: (.+)| .+)$/.exec(m.manners?.held ?? '') : null;
+  const hold = m.vm_of && (m.last_seen_at || w?.seen) ? /^paused(?:: (.+)| .+)$/.exec(m.manners?.held ?? '') : null;
   if (hold) return { tone: 'neutral', word: 'Paused', say: hold[1] ? `Paused: ${hold[1]}` : hold[0].replace(/^p/, 'P'), why: away(m) ? 'Citadel shut this test box down to leave its PC room. It starts again by itself.' : 'What runs there finishes, then Citadel shuts this test box down to leave its PC room.' };
   if (away(m)) {
     const seen = Math.max(m.last_seen_at ?? 0, w?.seen ?? 0);

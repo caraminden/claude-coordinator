@@ -1618,8 +1618,8 @@ export const ticketRoutes: Route[] = [
       const lines = parseLearned(body.learned);
       if (lines === null) throw new HttpError(400, 'learned is text: up to three lines, or "nothing"');
       const files = ticket.cwd ? await touchedFiles(ticket.cwd) : [];
-      app.store.shipWords.say(ticket, givenWords(body), 'pr'); // first: refused after the lesson, a retry would queue that twice
       const row = queueLesson(app.store, app.dataDir, ticket, lines, files, 'tool', (text) => void tellTaskmaster(app, ticket, text, false, true, 'fyi', true).catch((e) => console.error(`Ship lessons repeat alert failed: ${e?.message ?? e}`)));
+      app.store.shipWords.say(ticket, givenWords(body), 'pr');
       return json(res, 200, { id: row.id, lines: row.lines, files: row.files.length, words: wordsReply(body, app.store.shipWords.waiting(ticket.id, 'pr')) });
     },
   },

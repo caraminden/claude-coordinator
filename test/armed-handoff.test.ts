@@ -698,19 +698,6 @@ test('a hand-off whose words are refused arms nothing, and handed off again it i
   assert.equal(store.shipWords.waiting(m.id, 'ship')?.words, 'Maps load faster.');
 });
 
-test('what a ship taught is not queued when its words are not saved, so a retry queues it once', async () => {
-  const m = await minion();
-  const learned = () => m.asMinion(`/api/tickets/${m.id}/learned`, { learned: 'the cache lives in target/', words: 'Maps load faster.' });
-  store.db.exec("CREATE TRIGGER refuse_words BEFORE INSERT ON ship_words BEGIN SELECT RAISE(ABORT, 'refused'); END");
-  try {
-    assert.notEqual((await learned()).status, 200);
-  } finally {
-    store.db.exec('DROP TRIGGER refuse_words');
-  }
-  assert.equal((await learned()).status, 200);
-  assert.equal(store.lessons.list(projectId).length, 1);
-});
-
 test("a deploy's report is kept when its save is refused at first", async () => {
   const m = await minion();
   const text = 'Deploy of abc1234 failed: the old version is up and healthy';

@@ -348,6 +348,11 @@ function commandKind(command) {
 
 /** Grunts whose job is to judge the work. */
 const REVIEWER_RE = /(?:^|[:-])(?:reviewer|critic|fresh-eyes|finding-checker)$/;
+/**
+ * A Grunt started to do the build, by the verb its description opens with (#3170). Its own shell writes can't say: checkers
+ * and readers write throwaway scripts too. shortcut: a builder called anything else moves the plan at its first file edit.
+ */
+const BUILDER_RE = /^(?:build|implement|write|fix|make|add|create|draw|dress|paint|port|convert|refactor|rewrite|rename|move|migrate|wire|restyle|replace|remove)\s/i;
 
 /**
  * The kind of step a tool call shows being worked on (#1923), or '' when it says nothing: reading, git and talk happen
@@ -362,7 +367,7 @@ export function workKind(block, grunt = false) {
   if (/^(?:Edit|MultiEdit|NotebookEdit|Write|apply_patch)$/.test(tool)) return /\/tmp\/|\/memory\//.test(String(i.file_path ?? i.notebook_path ?? '')) ? '' : 'build';
   if (grunt) return '';
   if (tool === 'Bash') return commandKind(i.command);
-  if (tool === 'Agent' || tool === 'Task') return REVIEWER_RE.test(String(i.subagent_type ?? '')) ? 'review' : '';
+  if (tool === 'Agent' || tool === 'Task') return REVIEWER_RE.test(String(i.subagent_type ?? '')) ? 'review' : i.subagent_type !== 'Explore' && BUILDER_RE.test(String(i.description ?? '')) ? 'build' : '';
   if (tool === 'Skill') return /\bself-review$/.test(String(i.skill ?? '')) ? 'prep' : '';
   const short = tool.replace(/^mcp__.*?__/, '');
   if (short === 'hand_off_land' || tool === 'mcp__thread__land' || tool === 'mcp__thread__publish_desktop') return 'ship';

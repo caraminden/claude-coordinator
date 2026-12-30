@@ -50,7 +50,7 @@ export function cutEvent(row) {
     } else if (data.type === 'assistant' && block.type === 'tool_use' && block.input && typeof block.input === 'object' && !TASK_TOOLS.has(block.name)) {
       for (const [key, value] of Object.entries(block.input)) {
         if (typeof value !== 'string' || value.length <= INPUT_HEAD) continue;
-        block.work ??= workKind(/** @type {ToolBlock} */ (block)); // the whole call's kind, read before its words go (#1923)
+        block.work ??= workKind(/** @type {ToolBlock} */ (block), !!data.parent_tool_use_id); // the whole call's kind, read before its words go (#1923), as the row's line reads it (#3170)
         block.input[key] = value.slice(0, INPUT_HEAD);
         /** @type {Record<string, number>} */ ((block.cut ??= {}))[key] = value.length;
         changed = true;

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { actionCut, cutEvent, GRUNT_RESULT_HEAD, INPUT_HEAD, RESULT_HEAD, TEXT_HEAD } from '../public/eventcut.js';
-import { workKind } from '../public/progress.js';
+import { applyEvent, createProgress, stepName, workKind } from '../public/progress.js';
 
 const row = (data, kind = 'claude') => ({ id: 7, ticket_id: 3, kind, data: JSON.stringify(data), created_at: 1 });
 const sent = (r) => JSON.parse(cutEvent(r).data);
@@ -58,4 +58,38 @@ test("a cut command keeps the kind of step its whole text shows, so the page's b
   assert.equal(cut.input.command.length, INPUT_HEAD);
   assert.equal(workKind(cut), 'test');
   assert.equal(workKind(cut, true), '', "a Grunt's test run isn't the minion's");
+});
+
+test("the page's cut events and the row's whole ones put the plan on the same step, call by call (#3170)", () => {
+  const page = createProgress();
+  const whole = createProgress();
+  const steps = [];
+  const both = (blocks, extra = {}) => {
+    const r = row({ type: 'assistant', ...extra, message: { content: blocks } });
+    applyEvent(whole, 'claude', JSON.parse(r.data), 1);
+    applyEvent(page, 'claude', sent(r), 1);
+    assert.equal(stepName(page, true), stepName(whole, true));
+    steps.push(stepName(whole, true));
+  };
+  const call = (id, name, input) => ({ type: 'tool_use', id, name, input });
+  const inGrunt = { parent_tool_use_id: 'g' };
+  const script = `cd /repo\npython3 - <<'E'\n${big(2000)}\nopen('src/a.py','w').write(s)\nE`;
+  const plan = (id) =>
+    both([
+      call(id, 'mcp__thread__plan', {
+        steps: [
+          { n: 1, step: 'Study', kind: 'read' },
+          { n: 2, step: 'Build', kind: 'build' },
+          { n: 3, step: 'Check', kind: 'test' },
+        ].map((s) => ({ ...s, minutes: 3 })),
+      }),
+    ]);
+  plan('p');
+  both([call('g', 'Agent', { subagent_type: 'general-purpose', description: 'Read the paintings', prompt: big(3000) })]);
+  both([call('g1', 'Bash', { command: script })], inGrunt); // a reader's throwaway script
+  both([call('g2', 'Bash', { command: `citadel-test test/a.test.ts\n${big(2000)}` })], inGrunt);
+  both([call('b', 'Agent', { subagent_type: 'general-purpose', description: 'Build the inn model', prompt: big(3000) })]);
+  both([call('b1', 'Bash', { command: script })], { parent_tool_use_id: 'b' });
+  both([call('t', 'Bash', { command: `citadel-test test/a.test.ts\n${big(2000)}` })]);
+  assert.deepEqual(steps, ['Study', 'Study', 'Study', 'Study', 'Build', 'Build', 'Check']);
 });

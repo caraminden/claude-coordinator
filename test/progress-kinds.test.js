@@ -354,6 +354,21 @@ test('a Grunt’s work: its edits are the build, its tests and reviews are its o
   assert.equal(c.bar(), 'cippp');
 });
 
+test('a Grunt started to build moves the plan to the build; one that reads, checks or explores does not (#3170)', () => {
+  const c = usual();
+  for (const input of [{ description: 'Read the runner' }, { description: 'Verify the build' }, { description: 'Builder notes: read them' }, { subagent_type: 'Explore', description: 'Build a map of the callers' }]) c.grunt(input);
+  assert.equal(c.bar(), 'ipppp');
+  c.grunt({ subagent_type: 'general-purpose', description: 'Build the inn model' });
+  assert.equal(c.bar(), 'cippp');
+  // A fix handed out under the review stays the review.
+  c.edit();
+  c.test();
+  c.review();
+  const bar = c.bar();
+  c.grunt({ description: 'Fix what the review found' });
+  assert.equal(c.bar(), bar);
+});
+
 test('close_self and a complete status end the plan; other states leave the step open', () => {
   const c = usual();
   c.edit();

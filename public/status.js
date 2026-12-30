@@ -671,7 +671,7 @@ const slowHeld = ({ held }) => {
   // Without the browser's own samples, what started the longest script is all there is.
   const most = mostly ?? (by[0]?.[1] >= 50 ? [by[0][0], by[0][1]] : null);
   return [
-    script >= 50 || mostly ? `Our code ${s1(Math.max(script, mostly?.[1] ?? 0))}${most ? `, mostly ${most[0]} (${s1(most[1])})` : ''}` : '',
+    script >= 50 || (mostly?.[1] ?? 0) >= 50 ? `Our code ${s1(Math.max(script, mostly?.[1] ?? 0))}${most ? `, mostly ${most[0]} (${s1(most[1])})` : ''}` : '',
     layout >= 50 ? `Measuring the page took ${s1(layout)} of our code's time` : '',
     render >= 50 ? `Drawing ${s1(render)}` : '',
     busy >= 50 ? `Busy outside our scripts ${s1(busy)}` : '',

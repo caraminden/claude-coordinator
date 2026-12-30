@@ -24,7 +24,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><script>globalThis.citadelSlo
 // Three ways to hold the tab, each run from its own task: a script, a script that lays the page out, and a page slow to lay out itself.
 const HOG = `
   const spin = (ms) => { const t = performance.now(); while (performance.now() - t < ms) {} };
-  function busyWork() { spin(900); }
+  function busyWork() { citadelSlow.drew('everyone'); citadelSlow.drew('everyone'); spin(900); }
   function measures() {
     const box = document.body.appendChild(document.createElement('div'));
     box.innerHTML = '<p>words and words</p>'.repeat(3000);
@@ -167,19 +167,19 @@ test('a request asked before the oldest kept page is still reported, with a page
 });
 
 /** Run one of HOG's functions as its own task and give back what the freeze says held the tab. */
-async function heldBy(fn: string, before = '') {
+async function heldBy(fn: string, which: (f: Row) => boolean = () => true) {
   const page = await open();
   await page.eval(`new Promise((r) => { const s = document.createElement('script'); s.src = '/hog.js'; s.onload = r; document.head.append(s); })`);
   // timing-ok: no wait, only a task of its own
-  await page.eval(`${before}void setTimeout(${fn})`);
-  const freeze = await until('the freeze was reported', () => rows('freeze')[0]);
+  await page.eval(`void setTimeout(${fn})`);
+  const freeze = await until('the freeze was reported', () => rows('freeze').find(which));
   assert.ok(freeze.held?.by, JSON.stringify(freeze));
   return { ...freeze, held: { by: [], script: 0, render: 0, busy: 0, other: 0, ...freeze.held } };
 }
 
 test('a freeze names the script that held the tab, and the messages drawn during it', { skip }, async () => {
   // The heartbeat hears of a freeze up to a quarter second after it began.
-  const { held, tab_ms } = await heldBy('busyWork', `citadelSlow.drew('everyone'), citadelSlow.drew('everyone'); `);
+  const { held, tab_ms } = await heldBy('busyWork');
   const [name, ms, layout] = held.by[0];
   assert.equal(name, 'busyWork in hog.js');
   assert.ok(ms >= 600 && ms <= tab_ms + 300 && layout < 50, JSON.stringify(held));
@@ -200,7 +200,8 @@ test('work done after a request is named by the functions it ran, not by what fe
 });
 
 test('drawing after the script is told apart from the script', { skip }, async () => {
-  const { held } = await heldBy('bigPage');
+  // On a slow computer the heartbeat runs between the script and the drawing, and they are a freeze each.
+  const { held } = await heldBy('bigPage', (f) => (f.held?.render ?? 0) > 150);
   assert.ok(held.render > 150, JSON.stringify(held));
 });
 

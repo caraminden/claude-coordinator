@@ -147,6 +147,7 @@ test('notes for a plan are back after a reload, and can be copied once someone e
   await fill(page, '#log .pnotes', 'do step two first');
   await reload(page);
   assert.equal(await page.eval(`document.querySelector('#log .pnotes').value`), 'do step two first');
+  assert.equal(await page.eval(`[...document.querySelectorAll('#log .pcard button')].find((b) => b.textContent === 'Send notes').disabled`), false, 'they can be sent without typing again');
   ok(await (await secondPerson())(`/api/tickets/${id}/verdict`, { planId: cardId, verdict: 'approve', notes: '' }));
   await answered(page);
   assert.equal(await page.eval(left), 'do step two first');

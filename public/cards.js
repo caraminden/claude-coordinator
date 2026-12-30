@@ -637,6 +637,7 @@ export function planCard(ticketId, card, opts = {}) {
   if (card.status !== 'pending') handle.settle(card);
   else if (saved) {
     notes.value = saved;
+    sendNotes.disabled = false; // as typing them did
     editing(true, drawnBefore);
   }
   return el;

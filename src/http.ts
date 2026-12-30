@@ -41,6 +41,7 @@ import type { BranchStatus } from './branch.ts';
 import type { Builds } from './builds.ts';
 import type { CabalCards } from './cabal-cards.ts';
 import type { Artifact, ContraptionRow, Machine, Project, Store, Ticket, TicketFields } from './db.ts';
+import type { FilesPage } from './files-page.ts';
 import type { MachineRelay } from './machines.ts';
 import type { ServerToolSessions } from './server-tools.ts';
 import type { MachineJobs } from './machine-jobs.ts';
@@ -603,7 +604,8 @@ export interface App {
   builds: Pick<Builds, 'get'>;
   /** Open cabals' cards in the minions list (src/cabal-cards.ts). */
   cabals: Pick<CabalCards, 'get' | 'refresh'> & Partial<Pick<CabalCards, 'warm'>>;
-  sharedFiles(projectId: number, quick?: boolean): Promise<SharedFile[]>;
+  sharedFiles(projectId: number): Promise<SharedFile[]>;
+  sharedPage(projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile>>;
   pinnedFiles(projectId: number): Promise<SharedFile[]>;
   sharedDir(ticket: TicketFields): string;
   registryChanged(projectId: number, global: boolean): void;

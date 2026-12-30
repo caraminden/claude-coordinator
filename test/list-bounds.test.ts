@@ -55,7 +55,6 @@ const KNOWN: Record<string, string> = {
   '/api/projects/:project/instructions/sources .sources': 'the same notes, for the import picker behind a click',
   '/api/projects/:project/schedules .schedules': 'people set them up: 32 in 63 days, and 218 opened in 0.2 s on a CPU slowed 6x',
   '/api/projects/:project/artifacts (whole)': 'files a reply linked, 88 in 63 days: 600 opened in 0.3 s on a CPU slowed 6x',
-  '/api/projects/:project/shared (whole)': 'stops at MAX_SHARED_FILES (src/artifacts.ts), and Files draws a piece at a time: that many opened in 0.2 s on a CPU slowed 6x',
   '/api/projects/:project/flow .safeguards': "each time one of Claude's safeguards fired in the days asked for: none in 63 days; drawn by showFirst",
   '/api/ci .pcs[].series': 'a day in 5-minute steps: always 288',
   '/api/ci-desktop .pcs[].series': 'a day in 5-minute steps: always 288',

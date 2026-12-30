@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { ArtifactScanner, findArtifacts } from '../src/artifact-scan.ts';
-import { MAX_SHARED_FILES, sharedListable } from '../src/artifacts.ts';
+import { sharedListable } from '../src/artifacts.ts';
 import { onFileThread } from '../src/file-thread.ts';
 import { readyFile } from '../src/front.ts';
 import { acceptsGzip, json } from '../src/http.ts';
@@ -42,7 +42,7 @@ async function poolStuck<T>(f: () => Promise<T>): Promise<T> {
 }
 
 const look = async () => ({
-  shared: (await findArtifacts(join(root, 'shared'), false, sharedListable, MAX_SHARED_FILES)).map((f) => f.path).sort(),
+  shared: (await findArtifacts(join(root, 'shared'), false, sharedListable, Infinity)).map((f) => f.path).sort(),
   icon: typeof (await iconVersion(join(root, 'repo'))),
 });
 
@@ -82,7 +82,7 @@ test('while the file thread is behind, a page gets the last list and icon, then 
   writeFileSync(join(dir, 'old.md'), 'old');
   const told: object[] = [];
   const scanner = new ArtifactScanner({ sharedPins: () => [] } as never, root, (m) => told.push(m));
-  const names = async (quick: boolean) => (await scanner.sharedFiles(1, quick)).map((f) => f.path).sort();
+  const names = async (quick: boolean) => (quick ? (await scanner.sharedPage(1, new URLSearchParams('fresh'))).files : await scanner.sharedFiles(1)).map((f) => f.path).sort();
   const icon = await iconVersion(join(root, 'repo'));
   assert.deepEqual(await names(true), ['old.md'], 'the first ask has no last list, so it waits');
   // The thread stuck in a read: a pipe nobody writes to.
@@ -108,7 +108,7 @@ test('while the file thread is behind, a page gets the last list and icon, then 
   execFileSync('mkfifo', [pipe]);
   const stuckAgain = onFileThread('icon', join(root, 'stuck'));
   writeFileSync(join(dir, 'new.md'), 'rewritten, longer');
-  const size = async (quick: boolean) => (await scanner.sharedFiles(1, quick)).find((f) => f.path === 'new.md')!.size;
+  const size = async (quick: boolean) => (quick ? (await scanner.sharedPage(1, new URLSearchParams('fresh'))).files : await scanner.sharedFiles(1)).find((f) => f.path === 'new.md')!.size;
   try {
     assert.equal(await size(true), 3, 'the last list');
   } finally {

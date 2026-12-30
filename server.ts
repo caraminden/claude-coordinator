@@ -3536,6 +3536,7 @@ const app: App = {
   builds,
   cabals,
   sharedFiles: artifacts.sharedFiles,
+  sharedPage: artifacts.sharedPage,
   pinnedFiles: artifacts.pinnedFiles,
   sharedDir,
   registryChanged,

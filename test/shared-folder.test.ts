@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { findArtifacts } from '../src/artifact-scan.ts';
-import { MAX_SHARED_FILES, sharedListable } from '../src/artifacts.ts';
+import { sharedListable } from '../src/artifacts.ts';
 import { coordinatorAccess } from '../src/turn-launch.ts';
 import { systemPrompt } from '../src/prompts.ts';
 import { mergeMemory, projectSlug } from '../src/sessions.ts';
@@ -101,7 +101,7 @@ test('the Files view also lists pictures, clips and sound from the shared folder
   mkdirSync(join(shared, '.cache'), { recursive: true });
   mkdirSync(join(shared, 'inbox'), { recursive: true });
   for (const f of ['clip.mp4', 'theme.mp3', 'mockkit.js', '.cache/old.png', 'inbox/log.txt', 'inbox/fixture.json']) writeFileSync(join(shared, f), 'x');
-  const found = await findArtifacts(shared, false, sharedListable, MAX_SHARED_FILES);
+  const found = await findArtifacts(shared, false, sharedListable, Infinity);
   // inbox/ also lists the text and data people upload there.
   assert.deepEqual(found.map((f) => f.path).sort(), ['clip.mp4', 'handoff.md', 'inbox/fixture.json', 'inbox/log.txt', 'notes/design.html', 'shot.png', 'theme.mp3']);
 });

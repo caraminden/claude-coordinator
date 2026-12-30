@@ -7,6 +7,7 @@ import { eventsUrl, followChat, keptOpen, route, stopSeen } from './core.js';
 import { reconnecting } from './connection.js';
 import { framed } from './frames.js';
 import { setArtifacts } from './artifacts.js';
+import { refreshFiles } from './files.js';
 import { loadProblems } from './machine-problems.js';
 import { onMachinesUpdate } from './settings-machines.js';
 import { refreshFrames } from './bridge-host.js';
@@ -169,6 +170,7 @@ async function refreshLists(v) {
   forgetOtherSchemes();
   refreshSchemeCounts();
   setArtifacts(artifacts);
+  refreshFiles();
   // Its rows change only when one is told (server.ts machinesChanged): what was told meanwhile is asked for.
   const rows = v.machines;
   void loadProblems();

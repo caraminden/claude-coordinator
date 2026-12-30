@@ -2,7 +2,8 @@
 // pages. Moved out of server.ts (docs/adr/0002-background-jobs-out-of-server.md); importing it starts nothing.
 import { access, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
-import { fileType, findByName, gitAdded, isArtifact, linkedPaths, listable, MAX_FILES, MAX_SHARED_FILES, sharedListable, type FoundArtifact } from './artifacts.ts';
+import { fileType, findByName, gitAdded, isArtifact, linkedPaths, listable, MAX_FILES, sharedListable, type FoundArtifact } from './artifacts.ts';
+import { filesPage, type FilesPage, type WalkedFile } from './files-page.ts';
 import { onFileThread } from './file-thread.ts';
 import { orLast } from './last-known.ts';
 import type { Store, Ticket } from './db.ts';
@@ -66,7 +67,7 @@ export class ArtifactScanner {
   private timers: ScanTimers;
   private scanning = new Map<number, Promise<void>>();
   // What each project's shared folder held at the last scan, so a change can tell open pages to refresh.
-  private sharedSeen = new Map<number, string>();
+  private sharedSeen = new Map<number, FoundArtifact[]>();
   // Each project's last walk of its shared folder, for a page asking on a busy box.
   private sharedLast = new Map<number, FoundArtifact[]>();
   private nameFixes = new Map<string, { match: string | null; at: number }>();
@@ -94,12 +95,10 @@ export class ArtifactScanner {
   }
 
   /**
-   * The documents, pages, pictures, clips and sound in a project's shared folder, newest first, paths relative to it, with
-   * their pins. A pinned file that is gone stays listed as missing, like a pinned artifact. `quick`, for a page: a slow
-   * walk gets the last one's files (src/last-known.ts), and open pages are told once it ends if files came or went.
+   * The project's shared folder walked now, however many files it holds (#3129). `quick`, for a page: a slow walk gets the
+   * last one's files (src/last-known.ts), and open pages are told once it ends if files came or went.
    */
-  sharedFiles = async (projectId: number, quick = false): Promise<SharedFile[]> => {
-    const dir = projectSharedDir(this.dataDir, projectId);
+  private async walkShared(projectId: number, quick: boolean): Promise<FoundArtifact[]> {
     const last = quick ? this.sharedLast.get(projectId) : undefined;
     let served: FoundArtifact[] | undefined;
     const paths = (files: FoundArtifact[]) =>
@@ -107,7 +106,7 @@ export class ArtifactScanner {
         .map((f) => f.path)
         .sort()
         .join('\n');
-    const walk = findArtifacts(dir, false, sharedListable, MAX_SHARED_FILES).then((found) => {
+    const walk = findArtifacts(projectSharedDir(this.dataDir, projectId), false, sharedListable, Infinity).then((found) => {
       this.sharedLast.set(projectId, found);
       // Files come or gone only: one being written all the time would have every page ask again after each walk.
       if (served && paths(served) !== paths(found)) this.broadcast({ type: 'artifacts', projectId });
@@ -115,19 +114,41 @@ export class ArtifactScanner {
     });
     const shown = await orLast(walk, last);
     if (shown === last) served = last; // a walk that ended first is its own array
-    return this.withPins(projectId, shown);
+    return shown;
+  }
+
+  /**
+   * The documents, pages, pictures, clips and sound in a project's shared folder, newest first, paths relative to it, with
+   * their pins. A pinned file that is gone stays listed as missing, like a pinned artifact.
+   */
+  sharedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(projectId, await this.withPins(projectId, await this.walkShared(projectId, false)));
+
+  /**
+   * The page of them the Files view asks for (src/files-page.ts). Cut from the last walk, so typing in its search walks
+   * nothing; `fresh` in `q`, as the view opens or hears of a change, walks again.
+   */
+  sharedPage = async (projectId: number, q: URLSearchParams): Promise<FilesPage<SharedFile>> => {
+    const last = q.has('fresh') ? undefined : this.sharedLast.get(projectId);
+    const page = filesPage(q, await this.withPins(projectId, last ?? (await this.walkShared(projectId, true))));
+    const rows = (files: WalkedFile[]) => this.asShared(projectId, files);
+    return {
+      ...page,
+      files: rows(page.files),
+      sections: Object.fromEntries(Object.entries(page.sections).map(([k, s]) => [k, { ...s, files: rows(s.files) }])),
+      open: page.open && rows([page.open])[0],
+    };
   };
 
   /** The pinned files alone, each looked up by its path: all a scheme's sidebar draws, so opening one walks no folder (#2892). */
-  pinnedFiles = (projectId: number): Promise<SharedFile[]> => this.withPins(projectId, []);
+  pinnedFiles = async (projectId: number): Promise<SharedFile[]> => this.asShared(projectId, await this.withPins(projectId, []));
 
-  /** `walked` as the pages take it, with the scheme's pins and the pinned files the walk doesn't have. */
-  private async withPins(projectId: number, walked: FoundArtifact[]): Promise<SharedFile[]> {
-    const files: (FoundArtifact & { missing?: number })[] = [...walked];
-    const pins = new Map(this.store.sharedPins(projectId).map((p) => [p.path, p]));
-    const seen = new Set(files.map((f) => f.path));
-    const rest = [...pins.values()].filter((p) => !seen.has(p.path));
-    // Past the walk's file cap, not walked, or gone. A symlink on the way out of the folder counts as gone, as the walk skips it.
+  /** `walked` and the pinned files it doesn't have, newest first. */
+  private async withPins(projectId: number, walked: FoundArtifact[]): Promise<WalkedFile[]> {
+    const files: WalkedFile[] = [...walked];
+    const pins = this.store.sharedPins(projectId);
+    const seen = new Set(pins.length ? files.map((f) => f.path) : []);
+    const rest = pins.filter((p) => !seen.has(p.path));
+    // Not walked, or gone. A symlink on the way out of the folder counts as gone, as the walk skips it.
     const there = rest.length
       ? new Map(
           (
@@ -140,25 +161,30 @@ export class ArtifactScanner {
         )
       : null;
     for (const p of rest) files.push(there?.get(p.path) ?? { path: p.path, size: 0, mtime: p.pinned_at, missing: 1 });
-    return files
-      .sort((a, b) => b.mtime - a.mtime)
-      .map((f) => ({
-        ...f,
-        name: basename(f.path),
-        kind: fileType(f.path)?.kind ?? 'text',
-        display_path: `scheme shared/${f.path}`,
-        pinned_at: pins.get(f.path)?.pinned_at ?? null,
-        pinned_by: pins.get(f.path)?.pinned_by ?? null,
-        missing: f.missing ?? 0,
-      }));
+    return files.sort((a, b) => b.mtime - a.mtime);
+  }
+
+  /** Files of the shared folder as the pages take them. */
+  private asShared(projectId: number, files: WalkedFile[]): SharedFile[] {
+    const pins = new Map(this.store.sharedPins(projectId).map((p) => [p.path, p]));
+    return files.map((f) => ({
+      ...f,
+      name: basename(f.path),
+      kind: fileType(f.path)?.kind ?? 'text',
+      display_path: `scheme shared/${f.path}`,
+      pinned_at: pins.get(f.path)?.pinned_at ?? null,
+      pinned_by: pins.get(f.path)?.pinned_by ?? null,
+      missing: f.missing ?? 0,
+    }));
   }
 
   private async scanShared(projectId: number) {
-    const sig = JSON.stringify((await this.sharedFiles(projectId)).map((f) => [f.path, f.size, f.mtime]));
-    if (this.sharedSeen.get(projectId) === sig) return;
-    // The first look after a start only records what is there.
-    if (this.sharedSeen.has(projectId)) this.broadcast({ type: 'artifacts', projectId });
-    this.sharedSeen.set(projectId, sig);
+    const found = await this.walkShared(projectId, false);
+    const seen = this.sharedSeen.get(projectId);
+    this.sharedSeen.set(projectId, found);
+    // The first look after a start only records what is there. Compared in place: text of 15,000 files is megabytes a scan.
+    if (!seen || (seen.length === found.length && seen.every((f, i) => f.path === found[i].path && f.size === found[i].size && f.mtime === found[i].mtime))) return;
+    this.broadcast({ type: 'artifacts', projectId });
   }
 
   /** The paths a ticket's replies linked so far, reading only the events since the last call, a page at a time. */

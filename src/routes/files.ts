@@ -525,7 +525,7 @@ export const fileRoutes: Route[] = [
       if (url.searchParams.has('pinned')) return json(res, 200, await app.pinnedFiles(project.id));
       // ?titles, for agents, who get the folder as it is now: each document's own title, and its absolute path. Only documents and pages, as
       // before #676: a folder of game snaps would bury list_artifacts.
-      if (!url.searchParams.has('titles')) return json(res, 200, await app.sharedFiles(project.id, true));
+      if (!url.searchParams.has('titles')) return json(res, 200, await app.sharedPage(project.id, url.searchParams)); // Files, a page at a time (#3129)
       const files = await app.sharedFiles(project.id);
       return json(
         res,

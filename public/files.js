@@ -1,9 +1,9 @@
 // The Files view (#676): a scheme's shared folder and the files its minions linked, in one place. Folders down the
 // left, the newest of each folder as sections on All, a list with search and kind filters, a preview on the right,
-// and an upload into the shared folder. Cara, 2026-11-14, picking from the takes: "Can we combine A and B? I like the
+// and an upload into the shared folder. The server searches and counts the shared folder and sends the rows drawn (#3129). Cara, 2026-11-14, picking from the takes: "Can we combine A and B? I like the
 // upload option and folder sorting from B, but everything else from A looks nicer" and "One Files view".
 import { lookBookLink } from './look-book.js';
-import { ago, fileExt, fileKind, formatSize, h, noAutofill, sharedHref, sharedUrl, threadLabel, view } from './base.js';
+import { ago, api, fileExt, fileKind, formatSize, h, noAutofill, sharedHref, sharedUrl, threadLabel, view } from './base.js';
 import { pinButton, previewBody } from './artifacts.js';
 import { optimistic } from './ui/optimistic.js';
 import { toast } from './ui/status.js';
@@ -14,7 +14,10 @@ import { startUpload } from './ui/upload.js';
 /** @import { UploadResult } from './ui/upload.js' */
 /** @typedef {{ file: File, path: string, at: number, progress: number, failed?: boolean }} PendingUpload */
 /** @typedef {{ files: File[], folder: string }} Staged */
-/** @typedef {{ projectId: number, sel: string, q: string, kind: string, open: string | null, limit: number, pending: PendingUpload[], staged: Staged | null }} FilesState */
+/** @typedef {{ projectId: number, sel: string, q: string, kind: string, open: string | null, openItem: FileItem | null, limit: number, pending: PendingUpload[], added: SharedFile[], staged: Staged | null,
+ *   answers: Map<string, FilesAnswer>, latest: FilesAnswer | null, stale: boolean, asking: string, failed: { key: string, message: string } | null, sent: number, taken: number }} FilesState
+ * `added`: uploads done that no answer has yet; `answers`: by question; `latest`: the newest, for the folders; `stale`: walk the folder again; `asking`: the question and rows on their way. */
+/** The server's answer to one question, its `files` as far as they were asked for (src/files-page.ts). @typedef {{ files: SharedFile[], total: number, folders: Record<string, number>, kinds: Record<string, number>, sections: Record<string, { files: SharedFile[], total: number }>, open: SharedFile | null }} FilesAnswer */
 /** One row of the view: a shared-folder file, a minion's artifact, or an upload on its way. @typedef {{ key: string, folder: string, where: string, href?: string, src?: string, file?: ArtifactFile | SharedFile, pending?: PendingUpload, name: string, kind: string, size: number, mtime: number, path: string, missing?: boolean, pinned?: boolean }} FileItem */
 /** The element the staged panel is drawn into remembers which pick it drew. @typedef {HTMLElement & { __staged?: Staged | null }} StageEl */
 
@@ -28,7 +31,9 @@ const TOP = '';
 const listed = (path) => (path.startsWith('inbox/') ? !!fileKind(path) : !!fileKind(path) && fileKind(path) !== 'text');
 const MINIONS = '@minions';
 const SECTION = 5; // files each folder shows on All
-const PAGE = 200; // rows a folder or search draws before "Show more"
+const PAGE = 200; // rows a folder or search draws before "Show more", and the most the server sends at once
+const ANSWERS = 20; // questions whose answers are kept, so going back to a folder shows it at once
+const TYPING_MS = 150;
 /** @type {[string, string, (k: string) => boolean][]} */
 const KINDS = [
   ['all', 'All kinds', () => true],
@@ -38,6 +43,8 @@ const KINDS = [
   ['media', 'Video and sound', (k) => k === 'video' || k === 'audio'],
   ['downloads', 'Downloads', (k) => k === 'download'],
 ];
+/** Every kind a file can be, as fileKind names them. */
+const KIND_NAMES = ['markdown', 'pdf', 'canvas', 'text', 'html', 'image', 'video', 'audio', 'download'];
 
 // What the view shows, kept while the scheme stays open: the folder, search, kind, the file previewed, and
 // uploads on their way. A different scheme starts afresh.
@@ -46,7 +53,8 @@ const KINDS = [
 const states = new Map();
 /** @returns {FilesState} */
 const state = () => {
-  if (!states.has(/** @type {View} */ (view).projectId)) states.set(/** @type {View} */ (view).projectId, { projectId: /** @type {View} */ (view).projectId, sel: 'all', q: '', kind: 'all', open: null, limit: PAGE, pending: [], staged: null });
+  if (!states.has(/** @type {View} */ (view).projectId))
+    states.set(/** @type {View} */ (view).projectId, { projectId: /** @type {View} */ (view).projectId, sel: 'all', q: '', kind: 'all', open: null, openItem: null, limit: PAGE, pending: [], added: [], staged: null, answers: new Map(), latest: null, stale: true, asking: '', failed: null, sent: 0, taken: 0 });
   return /** @type {FilesState} */ (states.get(/** @type {View} */ (view).projectId));
 };
 
@@ -60,21 +68,131 @@ const folderOf = (path) => (path.includes('/') ? path.slice(0, path.indexOf('/')
 /** @param {string} path */
 const dirOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '');
 
+/** The words searched for. @param {FilesState} s */
+const termsOf = (s) => s.q.toLowerCase().split(/\s+/).filter(Boolean);
+/** @param {FilesState} s */
+const kindOf = (s) => KINDS.find(([k]) => k === s.kind) ?? KINDS[0];
+/** Whether the list is of files this page already has: the pinned, or the ones minions linked. @param {FilesState} s */
+const ownList = (s) => !termsOf(s).length && (s.sel === 'pinned' || s.sel === MINIONS);
+/** @param {FilesState} s */
+const sectioned = (s) => !termsOf(s).length && s.sel === 'all';
+
+/** What the server is asked for the list as it stands, also the name its answer is kept by. @param {FilesState} s */
+function question(s) {
+  const q = new URLSearchParams();
+  const terms = termsOf(s);
+  if (terms.length) q.set('q', terms.join(' '));
+  if (terms.length || s.sel === 'all' || ownList(s)) q.set('skip', [...TOOLING].filter((f) => !terms.length || f !== s.sel).join(','));
+  else q.set('folder', s.sel);
+  if (!terms.length && (s.sel === 'all' || ownList(s))) q.set('each', String(SECTION));
+  if (s.kind !== 'all' && !ownList(s)) q.set('kinds', KIND_NAMES.filter(kindOf(s)[2]).join(','));
+  return q.toString();
+}
+
+/** How many rows the list needs from the server: All draws its sections alone. @param {FilesState} s */
+const wanted = (s) => (sectioned(s) || ownList(s) ? 1 : s.limit);
+
+/** Ask for what the list lacks, unless it is on its way or was just refused. @param {FilesState} s */
+function ask(s) {
+  const q = question(s);
+  const got = s.answers.get(q);
+  const key = `${wanted(s)} ${q}`;
+  if (s.asking === key || s.failed?.key === key) return;
+  if (s.stale || !got || got.files.length < Math.min(wanted(s), got.total)) void load(s, q, key);
+}
+
+/** @param {FilesState} s @param {string} q @param {string} key */
+async function load(s, q, key) {
+  const mine = ++s.sent;
+  const fresh = s.stale;
+  const added = s.added;
+  const want = wanted(s);
+  const open = s.open?.startsWith('s:') ? s.open : null;
+  s.asking = key;
+  s.failed = null;
+  const kept = fresh ? undefined : s.answers.get(q);
+  const files = [...(kept?.files ?? [])];
+  /** @type {FilesAnswer | undefined} */
+  let got = kept;
+  try {
+    do {
+      const url = new URLSearchParams(q);
+      url.set('limit', String(Math.min(PAGE, Math.max(1, want - files.length))));
+      if (files.length) url.set('after', files[files.length - 1].path);
+      if (open) url.set('open', open.slice(2));
+      if (fresh && !files.length) url.set('fresh', '1');
+      const page = /** @type {FilesAnswer} */ (await api(`api/projects/${s.projectId}/shared?${url}`));
+      const here = new Set(files.map((f) => f.path));
+      const more = page.files.filter((f) => !here.has(f.path));
+      files.push(...more);
+      got = { ...page, files };
+      if (more.length) continue;
+      // Nothing after the last row we have: the folder changed under us, so start over; read afresh, that is all there is.
+      if (kept) s.stale = true;
+      else got.total = files.length;
+      break;
+    } while (files.length < Math.min(want, got.total));
+  } catch (err) {
+    if (mine !== s.sent) return;
+    s.asking = '';
+    s.failed = { key, message: /** @type {Error} */ (err).message };
+    return redrawFor(s);
+  }
+  // An older answer still counts until a newer one is in, so a folder that keeps changing is never left undrawn.
+  if (!got || mine < s.taken) return;
+  s.taken = mine;
+  if (mine === s.sent) s.asking = '';
+  if (fresh) {
+    s.answers.clear();
+    s.added = s.added.filter((f) => !added.includes(f));
+    if (mine === s.sent) s.stale = false;
+  }
+  s.answers.delete(q);
+  s.answers.set(q, got);
+  if (s.answers.size > ANSWERS) s.answers.delete(/** @type {string} */ (s.answers.keys().next().value));
+  s.latest = got;
+  if (open && s.open === open) s.openItem = got.open && sharedItem(s, got.open);
+  redrawFor(s);
+}
+
+/** @param {FilesState} s */
+const redrawFor = (s) => {
+  if (view?.kind === 'project' && /** @type {View} */ (view).projectId === s.projectId) renderFiles();
+};
+
+/** The shared folder may have changed: read it again, keeping what is drawn until the answer comes. */
+export function refreshFiles() {
+  if (!document.getElementById('files-view')) return;
+  Object.assign(state(), { stale: true, asking: '', failed: null });
+  renderFiles();
+}
+
+/** The pinned shared files, as the sidebar has them. */
+const sharedPinned = () => /** @type {View} */ (view).shared ?? [];
+
+/** @param {FilesState} s @param {SharedFile} f @returns {FileItem} */
+const sharedItem = (s, f) => ({
+  key: `s:${f.path}`,
+  folder: folderOf(f.path),
+  where: dirOf(f.path) || 'top level',
+  href: sharedHref(s.projectId, f.path),
+  src: `${sharedUrl(s.projectId, f.path)}&v=${f.mtime}`,
+  file: f,
+  ...pick(f),
+});
+
 /**
- * Every file the view lists, newest first: the shared folder's, the minions' artifacts, and uploads on their way.
- * @returns {FileItem[]}
+ * Shared files as rows. Whether one is pinned is what the page's list of pins says, so a pin set anywhere shows in every place.
+ * @param {FilesState} s
+ * @param {SharedFile[]} files
  */
-function items() {
-  const s = state();
-  const shared = /** @type {SharedFile[]} */ (/** @type {View} */ (view).shared ?? []).map((f) => ({
-    key: `s:${f.path}`,
-    folder: folderOf(f.path),
-    where: dirOf(f.path) || 'top level',
-    href: sharedHref(/** @type {View} */ (view).projectId, f.path),
-    src: `${sharedUrl(/** @type {View} */ (view).projectId, f.path)}&v=${f.mtime}`,
-    file: f,
-    ...pick(f),
-  }));
+function sharedItems(s, files) {
+  const pins = new Map(sharedPinned().map((f) => [f.path, f]));
+  return files.map((f) => sharedItem(s, pins.get(f.path) ?? Object.assign(f, { pinned_at: null, pinned_by: null })));
+}
+
+/** The files this page has without asking: uploads on their way, then ones just done and the minions' artifacts, newest first. @param {FilesState} s @returns {FileItem[]} */
+function ownItems(s) {
   const linked = /** @type {ArtifactFile[]} */ (/** @type {View} */ (view).artifacts ?? []).map((a) => ({
     key: `a:${a.id}`,
     folder: MINIONS,
@@ -85,8 +203,10 @@ function items() {
     ...pick(a),
   }));
   const pending = s.pending.map((p) => ({ key: `u:${p.path}`, folder: folderOf(p.path), where: dirOf(p.path) || 'top level', pending: p, name: p.file.name, kind: fileKind(p.file.name) ?? 'text', size: p.file.size, mtime: p.at, path: p.path }));
-  return [...pending, ...[...shared, ...linked].sort((a, b) => b.mtime - a.mtime)];
+  return [...pending, ...newest([...sharedItems(s, s.added), ...linked])];
 }
+/** @param {FileItem[]} items */
+const newest = (items) => items.sort((a, b) => b.mtime - a.mtime);
 /** Previews (key@mtime) whose body 404ed: their Open and Download stay off (#882); a newer copy starts fresh. */
 const goneKeys = new Set();
 /** @param {ArtifactFile | SharedFile} f */
@@ -94,11 +214,11 @@ const pick = (f) => ({ name: f.name, kind: f.kind, size: f.size, mtime: f.mtime,
 
 /**
  * The folders, in the README's order, with their counts.
- * @param {FileItem[]} all
+ * @param {FilesState} s
  */
-function folders(all) {
-  const n = new Map();
-  for (const it of all) n.set(it.folder, (n.get(it.folder) ?? 0) + 1);
+function folders(s) {
+  const n = new Map(Object.entries(s.latest?.folders ?? {}));
+  for (const it of ownItems(s)) n.set(it.folder, (n.get(it.folder) ?? 0) + 1);
   const named = [...n.keys()].filter((f) => f !== TOP && f !== MINIONS && !TOOLING.has(f));
   const shared = [...ORDER.filter((f) => n.has(f)), ...named.filter((f) => !ORDER.includes(f)).sort(), ...(n.has(TOP) ? [TOP] : [])];
   return { n, shared, minions: n.has(MINIONS), tooling: [...TOOLING].filter((f) => n.has(f)) };
@@ -114,6 +234,7 @@ const uploadFolder = () => {
 export function filesView(folder) {
   const s = state();
   if (folder) Object.assign(s, { sel: folder, q: '', open: null, limit: PAGE });
+  Object.assign(s, { stale: true, asking: '', failed: null }); // opened again: what it had shows while the folder is read
   const picker = h('input', { type: 'file', multiple: true, hidden: true, id: 'files-picker' });
   picker.addEventListener('change', () => {
     stage([.../** @type {FileList} */ (picker.files)]);
@@ -163,30 +284,52 @@ export function filesView(folder) {
   return section;
 }
 
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let typing;
 function searchBox() {
   const input = h('input', { type: 'search', id: 'files-search', placeholder: 'Search names, folders and minions…', 'aria-label': 'Search files', ...noAutofill('files-search'), value: state().q });
   input.addEventListener('input', () => {
     Object.assign(state(), { q: input.value, limit: PAGE });
-    renderFiles();
+    renderFiles(false);
+    clearTimeout(typing);
+    typing = setTimeout(renderFiles, TYPING_MS);
   });
   return input;
 }
 
-/** Draw the view from view.shared and view.artifacts; called again whenever either changes. */
-export function renderFiles() {
+/**
+ * Draw the view from what the server answered and the page's own files, and ask for what it lacks (`asks`; not at each key
+ * typed). Until an answer comes, the rows already here that fit show at once. Called again whenever any of it changes.
+ */
+export function renderFiles(asks = true) {
   const el = document.getElementById('files-view');
   if (!el) return;
   const s = state();
-  const all = items();
-  const f = folders(all);
-  if (s.sel !== 'all' && s.sel !== 'pinned' && !f.n.has(s.sel)) s.sel = 'all'; // its last file went, or its upload failed
-  const terms = s.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const f = folders(s);
+  if (s.latest && s.sel !== 'all' && s.sel !== 'pinned' && !f.n.has(s.sel)) s.sel = 'all'; // its last file went, or its upload failed
+  const terms = termsOf(s);
   /** @param {FileItem} it */
   const inScope = (it) => (terms.length ? (!TOOLING.has(it.folder) || s.sel === it.folder) && terms.every((/** @type {string} */ t) => `${it.path} ${it.where}`.toLowerCase().includes(t)) : s.sel === 'all' ? !TOOLING.has(it.folder) : s.sel === 'pinned' ? it.pinned : it.folder === s.sel);
-  const scoped = all.filter(inScope);
-  const kind = KINDS.find(([k]) => k === s.kind) ?? KINDS[0];
-  const shown = scoped.filter((it) => kind[2](it.kind));
-  const pinned = all.filter((it) => it.pinned).length;
+  const kind = kindOf(s);
+  const own = ownList(s);
+  if (asks) ask(s);
+  const got = s.answers.get(question(s));
+  const pins = sharedItems(
+    s,
+    sharedPinned().filter((x) => x.pinned_at),
+  );
+  const mine = ownItems(s);
+  // The server's rows: its answer, or the fitting ones of what it answered before.
+  const from = got ? [got] : [...s.answers.values()];
+  const sent = new Map(from.flatMap((a) => [...a.files, ...Object.values(a.sections).flatMap((x) => x.files)]).map((x) => [x.path, x]));
+  const theirs = own ? (s.sel === 'pinned' ? pins : []) : sharedItems(s, [...sent.values()]).filter(inScope);
+  const mineScoped = mine.filter((it) => inScope(it) && !(it.file && !('id' in it.file) && (s.sel === 'pinned' && !terms.length ? it.pinned : sent.has(it.path))));
+  const uploads = mineScoped.filter((it) => it.pending);
+  const all = [...uploads, ...newest([...theirs, ...mineScoped.filter((it) => !it.pending)])];
+  const shown = all.filter((it) => kind[2](it.kind));
+  const pinned = pins.length + mine.filter((it) => it.pinned && 'id' in /** @type {object} */ (it.file)).length;
+  /** How many match in all, drawn or not; null until the server has said. */
+  const count = own ? shown.length : got ? got.total + mineScoped.filter((it) => kind[2](it.kind)).length : !terms.length && s.latest && s.kind === 'all' ? (s.sel === 'all' ? null : (f.n.get(s.sel) ?? 0)) : null;
 
   // The rail on a wide screen, the same folders as chips on a narrow one.
   /**
@@ -194,16 +337,16 @@ export function renderFiles() {
    * @param {number} n
    */
   const railButton = (key, n) => h('button', { type: 'button', 'aria-pressed': String(s.sel === key && !terms.length), onclick: () => choose(key) }, h('span', { class: 'name' }, label(key)), h('span', { class: 'count' }, n));
-  const total = all.filter((it) => !TOOLING.has(it.folder)).length;
+  const total = [...f.n].reduce((sum, [k, n]) => sum + (TOOLING.has(k) ? 0 : n), 0);
   /** @type {HTMLElement} */ (document.getElementById('files-rail')).replaceChildren(
     railButton('all', total),
     pinned ? railButton('pinned', pinned) : '',
     f.shared.length ? h('h5', {}, 'Shared folder') : '',
-    ...f.shared.map((k) => railButton(k, f.n.get(k))),
+    ...f.shared.map((k) => railButton(k, f.n.get(k) ?? 0)),
     f.minions ? h('h5', {}, 'Minions') : '',
-    f.minions ? railButton(MINIONS, f.n.get(MINIONS)) : '',
+    f.minions ? railButton(MINIONS, f.n.get(MINIONS) ?? 0) : '',
     f.tooling.length ? h('h5', {}, 'Tooling') : '',
-    ...f.tooling.map((k) => railButton(k, f.n.get(k))),
+    ...f.tooling.map((k) => railButton(k, f.n.get(k) ?? 0)),
   );
   /** @type {HTMLElement} */ (document.getElementById('files-chips')).replaceChildren(
     ...['all', ...(pinned ? ['pinned'] : []), ...f.shared, ...(f.minions ? [MINIONS] : []), ...f.tooling].map((k) =>
@@ -214,14 +357,14 @@ export function renderFiles() {
   const title = terms.length ? 'Search' : label(s.sel);
   /** @type {HTMLElement} */ (document.getElementById('files-head')).replaceChildren(
     h('h2', {}, title),
-    h('span', { class: 'muted' }, String(shown.length)),
+    h('span', { class: 'muted' }, count === null ? '…' : String(count)),
     h('span', { class: 'spacer' }),
     lookBookLink(/** @type {View} */ (view).projectId, null, { class: 'button secondary look-files' }),
     h('button', { type: 'button', class: 'upload', onclick: () => /** @type {HTMLElement} */ (document.getElementById('files-picker')).click() }, 'Upload'),
   );
   /** @type {HTMLElement} */ (document.getElementById('files-kinds')).replaceChildren(
     ...KINDS.map(([k, name, match]) => {
-      const n = scoped.filter((it) => match(it.kind)).length;
+      const n = (own ? all : mineScoped).filter((it) => match(it.kind)).length + (own ? 0 : Object.entries((got ?? s.latest)?.kinds ?? {}).reduce((sum, [is, c]) => sum + (match(is) ? c : 0), 0));
       if (!n && k !== 'all' && k !== s.kind) return '';
       return h(
         'button',
@@ -242,58 +385,69 @@ export function renderFiles() {
 
   const list = /** @type {HTMLElement} */ (document.getElementById('files-list'));
   const drop = () => h('button', { type: 'button', class: 'files-drop', onclick: () => /** @type {HTMLElement} */ (document.getElementById('files-picker')).click() }, 'Drop files here or ', h('u', {}, 'choose files'), ' · they go to ', h('b', {}, `${uploadFolder()}/`), ', or a folder you pick');
-  if (!terms.length && s.sel === 'all') {
+  const failed = s.failed ? h('p', { class: 'muted files-failed' }, `Couldn't read the files: ${s.failed.message} `, h('button', { type: 'button', class: 'secondary', onclick: refreshFiles }, 'Retry')) : '';
+  const loading = !got && !own && !failed;
+  if (sectioned(s)) {
     // All: the newest few of each folder, as sections, each opening its folder.
     /**
      * @param {string} key
      * @param {FileItem[]} rows
+     * @param {number} [unseen] files of it the server counted, past the ones it sent
      */
-    const section = (key, rows) => {
+    const section = (key, rows, unseen = 0) => {
       const of = rows.filter((it) => kind[2](it.kind));
+      const n = of.length + unseen;
       if (!of.length && key !== 'inbox') return '';
       return h(
         'section',
         { class: 'files-section' },
-        h('header', {}, h('b', {}, label(key)), h('span', { class: 'count' }, of.length), h('span', { class: 'spacer' }), of.length > SECTION ? h('button', { type: 'button', class: 'link', onclick: () => choose(key) }, `All ${of.length} →`) : ''),
+        h('header', {}, h('b', {}, label(key)), h('span', { class: 'count' }, loading ? '…' : n), h('span', { class: 'spacer' }), n > SECTION ? h('button', { type: 'button', class: 'link', onclick: () => choose(key) }, `All ${n} →`) : ''),
         key === 'inbox' ? drop() : '',
         ...of.slice(0, SECTION).map((it) => row(it, key !== TOP && it.where.split('/').length > 2)),
       );
     };
     /** @param {string} k */
     const byFolder = (k) => all.filter((it) => it.folder === k);
-    const sections = [
-      pinned
-        ? section(
-            'pinned',
-            all.filter((it) => it.pinned),
-          )
-        : '',
-      ...['inbox', ...f.shared.filter((k) => k !== 'inbox')].map((k) => section(k, byFolder(k))),
-      f.minions ? section(MINIONS, byFolder(MINIONS)) : '',
-    ];
-    list.replaceChildren(...sections);
+    /** @param {string} k */
+    const unseen = (k) => {
+      const part = got?.sections[k];
+      return part ? part.total - part.files.length : 0;
+    };
+    const sections = [pinned ? section('pinned', newest([...pins, ...mine.filter((it) => it.pinned && 'id' in /** @type {object} */ (it.file))])) : '', ...['inbox', ...f.shared.filter((k) => k !== 'inbox')].map((k) => section(k, byFolder(k), unseen(k))), f.minions ? section(MINIONS, byFolder(MINIONS)) : ''];
+    list.replaceChildren(failed, ...sections, loading ? h('p', { class: 'muted' }, 'Loading…') : '');
   } else {
-    const rows = shown.slice(0, s.limit).map((it) => row(it, true));
+    // The server's rows end part way: one of ours older than the last of them waits for its place.
+    const end = !own && got && got.files.length < got.total ? (got.files[got.files.length - 1]?.mtime ?? Infinity) : -Infinity;
+    const rows = shown
+      .filter((it) => it.pending || it.mtime >= end)
+      .slice(0, s.limit)
+      .map((it) => row(it, true));
+    const left = (count ?? rows.length) - rows.length;
+    const short = !own && got && got.files.length < Math.min(s.limit, got.total);
     list.replaceChildren(
       s.sel !== MINIONS && !terms.length ? drop() : '',
-      ...(rows.length ? rows : [h('p', { class: 'muted' }, terms.length ? 'Nothing matches.' : 'Nothing here yet.')]),
-      shown.length > s.limit
-        ? h(
-            'button',
-            {
-              type: 'button',
-              class: 'secondary more',
-              onclick: () => {
-                state().limit += PAGE;
-                renderFiles();
-              },
-            },
-            `Show ${Math.min(PAGE, shown.length - s.limit)} more of ${shown.length - s.limit}`,
-          )
-        : '',
+      ...(rows.length || loading || failed ? rows : [h('p', { class: 'muted' }, terms.length ? 'Nothing matches.' : 'Nothing here yet.')]),
+      failed ||
+        (loading
+          ? h('p', { class: 'muted' }, 'Loading…')
+          : left > 0
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'secondary more',
+                  disabled: !!short,
+                  onclick: () => {
+                    state().limit += PAGE;
+                    renderFiles();
+                  },
+                },
+                short ? 'Loading…' : `Show ${Math.min(PAGE, left)} more of ${left}`,
+              )
+            : ''),
     );
   }
-  renderPreview(all);
+  renderPreview([...all, ...mine, ...pins]);
 }
 
 /** @param {string} key */
@@ -343,7 +497,9 @@ function row(it, where) {
 function renderPreview(all) {
   const el = /** @type {HTMLElement} */ (document.getElementById('files-preview'));
   const s = state();
-  const it = /** @type {FileItem | undefined} */ (s.open && all.find((x) => x.key === s.open));
+  // A file picked in a list you have left since stays, as the server last had it (null: gone).
+  const it = s.open ? (all.find((x) => x.key === s.open) ?? (s.openItem?.key === s.open ? s.openItem : null)) : null;
+  s.openItem = it;
   if (!it?.file) {
     if (el.dataset.key !== '') el.replaceChildren(h('p', { class: 'muted empty' }, 'Pick a file to preview it here.'));
     el.dataset.key = '';
@@ -391,7 +547,7 @@ function renderStage() {
   if (el.firstChild && el.__staged === s.staged) return;
   el.__staged = s.staged;
   const { files } = s.staged;
-  const known = folders(items()).shared.filter((k) => k !== TOP);
+  const known = folders(s).shared.filter((k) => k !== TOP);
   const input = h('input', { type: 'text', list: 'files-folders', value: s.staged.folder, 'aria-label': 'Folder', spellcheck: 'false', autocomplete: 'off' });
   input.addEventListener('input', () => {
     /** @type {Staged} */ (s.staged).folder = input.value;
@@ -469,12 +625,7 @@ function upload(file, folder) {
       s.pending = s.pending.filter((x) => x !== p);
       if (!listed(saved.path)) toast(`Uploaded ${saved.path}. Minions can read it, but this view lists only docs, pages, pictures, clips, sound and archives outside inbox/.`, { ms: 10000 });
       // Listed now, as the server will list it; the shared folder's next scan brings the same row.
-      else if (/** @type {View} */ (view).projectId === projectId && !(/** @type {View} */ (view).shared?.some((f) => f.path === saved.path))) {
-        /** @type {View} */ (view).shared = [
-          { path: saved.path, name: saved.name, kind: fileKind(saved.name) ?? 'text', display_path: `scheme shared/${saved.path}`, size: saved.size, mtime: /** @type {number} */ (saved.mtime), pinned_at: null, pinned_by: null, missing: 0 },
-          .../** @type {SharedFile[]} */ (/** @type {View} */ (view).shared ?? []),
-        ];
-      }
+      else s.added = [{ path: saved.path, name: saved.name, kind: fileKind(saved.name) ?? 'text', display_path: `scheme shared/${saved.path}`, size: saved.size, mtime: /** @type {number} */ (saved.mtime), pinned_at: null, pinned_by: null, missing: 0 }, ...s.added];
       redraw();
     },
     () => {},

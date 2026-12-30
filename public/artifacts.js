@@ -12,7 +12,7 @@ import { linkify } from './ui/markdown.js';
 import { parseMarks } from './ui/marks.js';
 import { lightbox } from './ui/media.js';
 import { optimistic } from './ui/optimistic.js';
-import { renderFiles } from './files.js';
+import { refreshFiles, renderFiles } from './files.js';
 import { lookBookLink } from './look-book.js';
 import { ARTIFACT_ALLOW, ARTIFACT_SANDBOX } from './frames.js';
 import { loadingLine } from './ui/state.js';
@@ -113,19 +113,19 @@ export function onArtifactsChanged(projectId) {
 }
 
 /**
- * The address of a scheme's shared files: every one for Files, else the pinned alone, which are all the sidebar draws, so
- * opening a scheme doesn't have the server walk its folder (#2892). A server older than this page answers with every one.
+ * The address of a scheme's pinned shared files, which are all the sidebar draws, so opening a scheme doesn't have the
+ * server walk its folder (#2892). Files asks for the rest itself, a page at a time (#3129).
  */
-/** @param {number} projectId @param {boolean} whole */
-export const sharedList = (projectId, whole) => `api/projects/${projectId}/shared${whole ? '' : '?pinned'}`;
+/** @param {number} projectId */
+export const sharedPins = (projectId) => `api/projects/${projectId}/shared?pinned`;
 
 export async function refreshArtifacts() {
   if (view?.kind !== 'project') return;
   const projectId = page().projectId;
-  const whole = page().main === 'files';
+  if (page().main === 'files') refreshFiles();
   try {
-    const [artifacts, shared] = await Promise.all([api(`api/projects/${projectId}/artifacts`), api(sharedList(projectId, whole)).catch(() => null)]);
-    if (view?.kind === 'project' && page().projectId === projectId) setArtifacts(artifacts, shared, whole);
+    const [artifacts, shared] = await Promise.all([api(`api/projects/${projectId}/artifacts`), api(sharedPins(projectId)).catch(() => null)]);
+    if (view?.kind === 'project' && page().projectId === projectId) setArtifacts(artifacts, shared);
   } catch {
     if (view?.kind === 'project' && page().projectId === projectId && page().main === 'artifact') {
       page().filesFailed = true;
@@ -134,10 +134,9 @@ export async function refreshArtifacts() {
   }
 }
 
-/** The lists as read; null for one whose read failed keeps what the page has. So do pins (not `whole`) that land once you're on Files. */
-/** @param {ArtifactFile[] | null} artifacts @param {SharedFile[] | null} [shared] @param {boolean} [whole] */
-export function setArtifacts(artifacts, shared = page().shared, whole = true) {
-  if (!whole && page().main === 'files') shared = null;
+/** The lists as read; null for one whose read failed keeps what the page has. */
+/** @param {ArtifactFile[] | null} artifacts @param {SharedFile[] | null} [shared] the pinned ones */
+export function setArtifacts(artifacts, shared = page().shared) {
   page().filesFailed = artifacts === null;
   page().artifacts = artifacts ?? page().artifacts ?? [];
   page().shared = shared ?? page().shared ?? [];
@@ -155,7 +154,7 @@ function setPinned(a, pinned) {
   /** @param {{ pinned_at: number | null, pinned_by: string | null }} pin */
   const show = (pin) => {
     Object.assign(a, pin);
-    // A shared file's own page may be the only one that knew of it: the list off Files holds the pinned alone.
+    // A shared file's own page, or its row in Files, may be the only one that knew of it: this list holds the pinned alone.
     if (!a.id && !page().shared?.some((f) => f.path === a.path)) page().shared = [/** @type {SharedFile} */ (a), ...(page().shared ?? [])];
     setArtifacts(page().artifacts, page().shared);
   };

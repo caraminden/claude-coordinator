@@ -100,9 +100,6 @@ export function sharedListable(path: string): boolean {
   return !!t && (!!t.artifact || MEDIA.has(t.kind) || path.startsWith('inbox/')) && !hidden(path);
 }
 
-/** The most files the shared folder's list holds: Delve's held about 3,300 in November 2026. */
-export const MAX_SHARED_FILES = 10_000;
-
 async function git(args: string[], cwd: string): Promise<string[]> {
   const { stdout } = await run('git', args, { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 30_000 });
   return stdout.split('\0').filter(Boolean);

@@ -57,7 +57,7 @@ async function tool(ticket: { id: number; project_id: number; kind: string }, na
   return { text: result.content[0].text, error: !!result.isError };
 }
 type SharedFile = { path: string; kind: string; pinned_at: number | null; pinned_by: string | null; missing?: number };
-const shared = async (projectId = A.id) => (await srv.call(`/api/projects/${projectId}/shared`)).data as SharedFile[];
+const shared = async (projectId = A.id) => (await srv.call(`/api/projects/${projectId}/shared?fresh`)).data.files as SharedFile[];
 const entry = async (path: string) => (await shared()).find((f) => f.path === path);
 /** The same once the list shows what the test just changed on disk: on a busy box a page gets the last list first (#2892). */
 const listed = (path: string, ok: (f: SharedFile | undefined) => boolean) =>

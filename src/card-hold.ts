@@ -15,6 +15,8 @@ import { mergeGo } from './approvals.ts';
 /** On a held card's data. `ask`: the newer question it waits on. */
 export interface CardHold {
   at: number;
+  /** What the card is called: "Ship It", or "Merge" into a build. */
+  name: string;
   why: string;
   href: string;
   /** The Taskmaster (its ticket id) that must lift or withdraw it. */
@@ -61,7 +63,7 @@ export const heldBy = (store: Pick<Store, 'getSetting'>, ticketId: number) => st
 export const typedSince = (store: Pick<Store, 'eventsOfKinds'>, card: EventRow, hold: CardHold) =>
   store.eventsOfKinds(card.ticket_id, ['user_message'], card.id).some((e) => {
     const data = JSON.parse(e.data);
-    return e.created_at >= hold.at && data.answer == null && personWrote(data);
+    return e.created_at >= hold.at && data.answer == null && data.plan == null && personWrote(data);
   });
 
 export const cardName = (c: { into?: number }) => (c.into ? 'Merge' : 'Ship It');
@@ -70,7 +72,7 @@ export const cardName = (c: { into?: number }) => (c.into ? 'Merge' : 'Ship It')
 export function pressRefusal(card: ShipCard): HttpError | null {
   const { hold, settled } = card;
   if (settled?.withdrawn) return new HttpError(409, `The Taskmaster withdrew this ${cardName(card)} card: ${settled.why}. Nothing shipped.`, false, { hold: { why: settled.why!, href: settled.href, withdrawn: true } satisfies HoldView });
-  if (hold && !settled) return new HttpError(409, `This ${cardName(card)} card is on hold: ${hold.why}. Nothing shipped. The Taskmaster's newer question comes first.`, false, { hold: { why: hold.why, href: hold.href } satisfies HoldView });
+  if (hold && !settled) return new HttpError(409, `This ${hold.name} card is on hold: ${hold.why}. Nothing shipped. The Taskmaster's newer question comes first.`, false, { hold: { why: hold.why, href: hold.href } satisfies HoldView });
   return null;
 }
 
@@ -114,7 +116,7 @@ export function leftoverLine(store: Pick<Store, 'openCards' | 'getTicket' | 'set
     if (minion?.project_id !== taskmaster.project_id || minion.status === 'closed' || open.has(hold.ask.event)) return [];
     const holder = store.getTicket(hold.taskmaster);
     if (hold.taskmaster !== taskmaster.id && holder && holder.status !== 'closed') return [];
-    return [`#${minion.number}'s Ship It card is still on hold ("${hold.why}")`];
+    return [`#${minion.number}'s ${hold.name} card is still on hold ("${hold.why}")`];
   });
   return left.length ? `${left.join('; ')}, and the question it waited on is no longer open: this turn, lift or withdraw it with hold_ship_card, whichever that answer means.` : null;
 }

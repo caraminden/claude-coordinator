@@ -60,6 +60,6 @@ export const heldCardSeed = {
       return route(c, t, e);
     };
     ship('Badge sounds', { settled: { at: Date.now(), withdrawn: true, by: 'Taskmaster', why, href } });
-    return ship('Badge redraw', { hold: { at: Date.now(), why, href, taskmaster: tm.id, ask: { event: q, ticket: tm.id } } });
+    return ship('Badge redraw', { hold: { at: Date.now(), name: 'Ship It', why, href, taskmaster: tm.id, ask: { event: q, ticket: tm.id } } });
   },
 };

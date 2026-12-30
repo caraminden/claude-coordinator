@@ -289,7 +289,7 @@ test("a dismissed minion's armed row is held for 3 days", async () => {
 });
 
 // #3125: a Taskmaster's hold is the minion's, so a card CI posts later starts on it, and CI dropping the card keeps it.
-const hold = { at: 1, why: 'the review found faults', href: '#/p/1/t/2?e=3', taskmaster: 2, ask: { event: 3, ticket: 2 } };
+const hold = { at: 1, name: 'Ship It', why: 'the review found faults', href: '#/p/1/t/2?e=3', taskmaster: 2, ask: { event: 3, ticket: 2 } };
 test('a card CI posts for a minion on hold starts on hold, also after CI dropped an earlier one', async () => {
   const s = setup('held');
   await armForCi(s.app, s.ticket, { card });

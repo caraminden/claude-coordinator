@@ -58,6 +58,18 @@ test('one item for all that is down, ringing for something new, quiet when it wa
   missed = '';
   assert.deepEqual(await tick(), ['Josh: cleared'], 'a clear Mandate missed is tried again');
 
+  const long = entry('Nightly backup', 'x'.repeat(600));
+  state = { backup: long, a: peek };
+  await tick();
+  state = { backup: long, b: peek };
+  assert.deepEqual(
+    (await tick()).map((c) => c.slice(0, 26)),
+    ['Cara: cleared', 'Cara: 2 things are down. N'],
+    'something new past where the words are cut rings too',
+  );
+  state = {};
+  await tick();
+
   state = { 'app:peek': { ...peek, pushed: [cara.id] } };
   assert.deepEqual(await tick(), ['Cara: Peek is down: failed. (quiet)', 'Josh: Peek is down: failed.'], "rings only for who the watchdog's own push missed");
   state = { 'app:peek': { ...peek, why: 'timeout', pushed: [cara.id] } };

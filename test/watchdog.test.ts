@@ -345,7 +345,7 @@ test('with Mandate on, a down alert is left for Citadel to put there while both 
   const dir = mkdtempSync(join(root, 'mandate-'));
   const store = new Store(join(dir, 'coordinator.db'));
   const cara = store.createUser({ name: 'Cara', login: 'cara', admin: true });
-  const got: { device: string; title: string; body: string; alert?: boolean; nag?: boolean }[] = [];
+  const got: { device: string; title: string; body: string; alert?: boolean; nag?: boolean; clear?: string[]; tag: string }[] = [];
   let status = 201;
   const phone = createServer((req, res) => {
     let text = '';
@@ -367,9 +367,9 @@ test('with Mandate on, a down alert is left for Citadel to put there while both 
   const pushFile = join(app, 'src/push.ts');
   const pushCode = `import { readFileSync } from 'node:fs';
     export const readVapidKeys = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
-    export const readServiceAccount = () => { throw new Error('no key file'); };
-    export const fcmSender = () => { throw new Error('no key file'); };
+    export const readServiceAccount = readVapidKeys;
     export const webPushSender = (k: { port: number }) => (s: { id: string }, m: object) => fetch('http://127.0.0.1:' + k.port + '/' + s.id, { method: 'POST', body: JSON.stringify(m) });
+    export const fcmSender = webPushSender;
     export const configurePush = () => {};
     export const pushable = (db: any) => db.prepare('SELECT id, kind FROM push_subscriptions').all();`;
   writeFileSync(pushFile, pushCode);
@@ -441,6 +441,23 @@ test('with Mandate on, a down alert is left for Citadel to put there while both 
   assert.match(state().phones.why, /Rachel's: /);
 
   store.setContraptionUser(1, rachel.id, false, cara.id);
+
+  // On Android the all-clear takes the down push away: any other push there would ring.
+  writeFileSync(join(dir, 'none.json'), `{"port":${phonePort}}`);
+  const android = new DatabaseSync(join(users, `${cara.id}.db`));
+  android.exec("UPDATE push_subscriptions SET kind = 'fcm'");
+  android.close();
+  got.length = 0;
+  seed('citadel');
+  await run(1);
+  await run(upPort);
+  assert.deepEqual([got[0].tag, got[0].alert, got[1].alert, got[1].clear], ['item-citadel-watchdog', true, undefined, ['citadel-watchdog']]);
+  // Nobody has a device on in Mandate: with both up, a Citadel one still buzzes.
+  writeFileSync(pushFile, pushCode.replace('push_subscriptions', 'push_subscriptions WHERE 0'));
+  const pushesBefore = citadelPushes;
+  seed('backup');
+  await run(upPort);
+  assert.equal(citadelPushes, pushesBefore + 1);
 
   // The way round is checked while it isn't needed.
   writeFileSync(pushFile, pushCode.replace('export const pushable', 'export const renamed'));

@@ -51,8 +51,10 @@ export async function mandateDevices(root: string, home: string, userIds: number
             (sub): Send =>
               async ({ title, body, tag, silent }) => {
                 try {
-                  // An all-clear takes the down push's place without a sound: a nag, not an alert, in Mandate's words.
-                  const r = await (sub.kind === 'fcm' ? fcm! : web)(sub, { title, body, tag, ...(silent ? { nag: true } : { alert: true }) });
+                  // An all-clear makes no sound: a browser swaps it in for the down push (a nag, in Mandate's words), and the
+                  // Android app, which would ring for one, takes the down push away (it clears by item, tagged item-<id>).
+                  const quiet = sub.kind === 'fcm' ? { clear: [tag] } : { nag: true };
+                  const r = await (sub.kind === 'fcm' ? fcm! : web)(sub, { title, body, tag: `item-${tag}`, ...(silent ? quiet : { alert: true }) });
                   return r.ok ? null : `answered ${r.status || 'nothing'}`;
                 } catch (err) {
                   return thrown(err).message ?? 'failed';

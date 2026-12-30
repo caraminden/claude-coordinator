@@ -77,8 +77,9 @@ export class DownAlerts {
   private async settle(u: User, down: [string, Entry][], out: Out) {
     const had = out[u.id];
     const title = down.length ? words(down) : null;
-    if (had?.title === title || (!had && !title)) return;
+    if (!had && !title) return;
     const rings = down.some(([key, e]) => !had?.keys.includes(key) && !e.pushed?.includes(u.id));
+    if (had?.title === title && !rings) return;
     // Mandate rings only for a new item, so one that must ring again is cleared first.
     if (had && (!title || rings)) {
       if (!(await this.deps.mandate(DOWN_SENDER, u, ITEM, null))) return;

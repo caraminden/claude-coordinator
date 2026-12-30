@@ -466,7 +466,7 @@ not answering for 10 minutes (`WATCHDOG_MINUTES`; Citadel itself 2) every admin 
 owner too. With Citadel and Mandate both up it is one alert item in Mandate for all that is down, as CI health's is, put and cleared by the
 live server from the watchdog's state file (`src/down-alerts.ts`). With either down, the script pushes straight to the
 devices people turned on in Mandate, using the installed Mandate's own `src/push.ts` and key files
-(`src/mandate-push.ts`), and once more, silently, when it is back. That way is loaded every round: broken, or no admin with a
+(`src/mandate-push.ts`), and once more, silently, when it is back (the Android app just takes the notification away). That way is loaded every round: broken, or no admin with a
 device there, it is a finding of its own ("Down alerts to phones"). Who has no Mandate, or no device there that took it,
 gets Citadel's own web push. It never restarts
 anything. It is a system unit that runs as cara, so it still pushes when the account's service manager and

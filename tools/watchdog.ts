@@ -105,8 +105,10 @@ if (message) {
       const theirs = (k: string) => !p.only || p.only.has(k);
       // What was pushed to them gets its all-clear the same way; the rest clears in Mandate.
       const back = Object.entries(unsent).some(([k, e]) => theirs(k) && e.upAt && e.pushed?.includes(p.id));
-      if (!back && (relayed || !fresh.some(([k]) => theirs(k)))) return 'left';
       const there = devices.get(p.id);
+      // With no device on there, its item shows but nothing buzzes: their Citadel ones do, if any.
+      const unheard = Array.isArray(there) && !there.length;
+      if (!back && ((relayed && !unheard) || !fresh.some(([k]) => theirs(k)))) return 'left';
       if (
         Array.isArray(there) &&
         (await toAll(

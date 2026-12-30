@@ -384,7 +384,14 @@ test('a line that only says the brief was right is filler; one that goes on to a
   const p = store.createProject('Praise', null);
   const sent: string[] = [];
   const say = (number: number, lines: string) => queueLesson(store, dataDir, { id: 400 + number, project_id: p.id, number }, lines, [], 'land', (t) => sent.push(t));
-  const praise = ["The brief's cause and suggested fix were both right.", "Nothing: the handoff's cause and fix were right.", "nothing: the handoff's cause and fix were right as written", 'The brief was right: cause and both edges held on current main.'];
+  const praise = [
+    "The brief's cause and suggested fix were both right.",
+    "Nothing: the handoff's cause and fix were right.",
+    "nothing: the handoff's cause and fix were right as written",
+    'The brief was right: cause and both edges held on current main.',
+    'Nothing — the brief was right.',
+    'Nothing - the brief was right.',
+  ];
   praise.forEach((l, i) => say(10 + i, l));
   assert.deepEqual(sent, [], 'praise lines alert nothing');
   for (const l of praise) assert.equal(isFiller(l), true, l);

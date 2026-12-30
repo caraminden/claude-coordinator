@@ -11,6 +11,7 @@ import { eventQueries } from './db/events.ts';
 import { releaseQueries } from './db/releases.ts';
 import type { Store } from './db.ts';
 import { attachEventsIfThere } from './events-db.ts';
+import { ideaRows, type IdeasAsk } from './idea-rows.ts';
 import { replayPlan, type SavedPlan } from './history.ts';
 
 const reads = {
@@ -107,6 +108,11 @@ const reads = {
         return (e as Error).message;
       }
     });
+  },
+
+  /** The Ideas ledger's rows as JSON (src/idea-rows.ts): thousands, each with its links looked up. */
+  ideaRows(db: DatabaseSync, ask: IdeasAsk): string {
+    return ideaRows(db, ask);
   },
 
   /** The reviews a ship is checked against (reviewRefusal, src/review-gate.ts). */

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/db.ts';
+import { ideasView } from '../src/ideas-view.ts';
 import { projectSharedDir } from '../src/workspace.ts';
 import { bootServer } from './helpers.ts';
 import { derive, handoffIn, laterCollections, LATER_STALE_MS, parseHandoff, sendTitles } from '../src/ideas.ts';
@@ -229,6 +230,32 @@ test('two reads at once of a scheme never read before both wait for the first lo
   } finally {
     await srv.stop();
   }
+});
+
+test("the ledger's rows and their links are built off the server's thread, with what was just saved in them (#3081)", async () => {
+  const store = newStore();
+  const p = store.createProject('Big', null);
+  const shared = projectSharedDir(root, p.id);
+  mkdirSync(join(shared, 'handoffs'), { recursive: true });
+  writeFileSync(join(shared, 'handoffs', 'one.md'), '# Handoff: one\n\nFrom #40.\n');
+  const t = store.createTicket({ project_id: p.id, title: 'Builds it', permission_mode: 'default', created_by: 'Josh' });
+  const outside = join(root, 'outside.html');
+  await store.syncArtifacts(t, [{ path: outside, size: 1, mtime: 1 }]);
+  store.ideas.upsert(p.id, outside, 'A1', { title: 'Outside', pick: 'later', decided_at: 1 });
+  const app = { store, dataDir: root } as never;
+  await ideasView(app, p, null, '');
+  const linked = store.ideas.byHandoff(p.id, 'handoffs/one.md')!;
+  await store.ideas.edit(linked.id, 'Josh', { ticket: { id: t.id, number: t.number } });
+  // On this thread, neither the whole list nor a row's links are read.
+  const never = () => assert.fail("read on the server's thread");
+  Object.assign(store.ideas, { list: never });
+  Object.assign(store, { latestArtifact: never, getTicket: never });
+  const { ideas, counts, waiting } = JSON.parse(await ideasView(app, p, null, ''));
+  const by = Object.fromEntries(ideas.map((r: { title: string }) => [r.title, r]));
+  assert.deepEqual(by[linked.title].minion, { number: t.number, title: 'Builds it', status: t.status });
+  assert.equal(by[linked.title].handoff_href, `#/s/${p.id}/handoffs%2Fone.md`);
+  assert.match(by.Outside.page_href, /^#\/a\/\d+$/);
+  assert.deepEqual([counts.later, waiting], [1, [by.Outside.id]]);
 });
 
 test("a handoff naming its card and source minion, but not the page's path, joins that page's card; one climbing out is refused", async () => {

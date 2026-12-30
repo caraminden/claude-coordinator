@@ -449,13 +449,15 @@ export class Ideas {
 
   /** With no scan yet (null), only minions already known to have shipped count, and a built row stays built. */
   private restatusWith(projectId: number, shipped: Set<number> | null): void {
-    for (const r of this.list(projectId)) {
+    // Only what a status is made from: each open of the page runs this on the server's thread, over the whole ledger.
+    const rows = this.db.prepare('SELECT id, status, status_manual, pick, ticket_id FROM ideas WHERE project_id = ?').all(projectId) as Pick<Idea, 'id' | 'status' | 'status_manual' | 'pick' | 'ticket_id'>[];
+    for (const r of rows) {
       if (!shipped && r.status === 'built' && r.status_manual == null) continue;
       this.setStatus(r, shipped ?? this.shipped);
     }
   }
 
-  private setStatus(r: Idea, shipped: Set<number>): void {
+  private setStatus(r: Pick<Idea, 'id' | 'status' | 'status_manual' | 'pick' | 'ticket_id'>, shipped: Set<number>): void {
     const s = r.status_manual ?? derive(r, !!r.ticket_id && shipped.has(r.ticket_id));
     if (s !== r.status) this.db.prepare('UPDATE ideas SET status = ?, updated_at = ? WHERE id = ?').run(s, Date.now(), r.id);
   }

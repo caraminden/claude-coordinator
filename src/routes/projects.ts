@@ -7,7 +7,9 @@ import { mkdir, rm } from 'node:fs/promises';
 import { checkNeed } from '../needs.ts';
 import { join } from 'node:path';
 import { STATUSES as IDEA_STATUSES } from '../ideas.ts';
-import { ideaRow, ideasView } from '../ideas-view.ts';
+import { exists } from '../build-output.ts';
+import { ideaRow } from '../idea-rows.ts';
+import { ideasView } from '../ideas-view.ts';
 import { lines } from '../approvals.ts';
 import { APP_NAME } from '../appname.ts';
 import { catalogue } from '../catalogue.ts';
@@ -62,7 +64,7 @@ import { shipUnfixed } from '../ship-unfixed.ts';
 import { holdView } from './ship-hold.ts';
 import { spokenText } from '../chat-reads.ts';
 import { createMinion, minionHits } from '../minion-create.ts';
-import { afterAllWrites, HttpError, json, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
+import { afterAllWrites, HttpError, json, jsonText, oneOf, ownWrites, readJson, send, str, ticketView, writes, type App, type Ctx, type Route } from '../http.ts';
 
 // The coordinator only reads and calls its MCP tools; the work happens in the tickets it creates.
 /** Each scheme's chains, kept 5 s: every chat open asks for them (#1679). */
@@ -1221,7 +1223,7 @@ export const projectRoutes: Route[] = [
     async handler({ res, url, app, project }) {
       const status = url.searchParams.get('status');
       if (status && !(IDEA_STATUSES as readonly string[]).includes(status)) throw new HttpError(400, `status is one of ${IDEA_STATUSES.join(', ')}`);
-      json(res, 200, await ideasView(app, project, status, (url.searchParams.get('q') ?? '').slice(0, 200), url.searchParams));
+      jsonText(res, await ideasView(app, project, status, (url.searchParams.get('q') ?? '').slice(0, 200), url.searchParams));
     },
   },
   {
@@ -1249,7 +1251,8 @@ export const projectRoutes: Route[] = [
       }
       const by = caller ? (caller.kind === 'coordinator' ? 'Taskmaster' : `#${caller.number}`) : session.name;
       const updated = await app.store.ideas.edit(row.id, by, change);
-      json(res, 200, { idea: await ideaRow(app, project, updated) });
+      const shared = projectSharedDir(app.dataDir, project.id);
+      json(res, 200, { idea: ideaRow(app.store.db, shared, updated, !!updated.handoff && (await exists(join(shared, updated.handoff)))) });
     },
   },
   // Every dated decision this scheme can see, parsed live from where it is written (the Orders → Decisions page and

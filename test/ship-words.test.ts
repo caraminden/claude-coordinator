@@ -204,3 +204,18 @@ test("a new hand-off leaves an ended ship's words alone until that ship is repor
   await keep();
   assert.equal(w.rows()[0].into_build, null);
 });
+
+test("the next ship's words are kept while the last one, its words finished, still reports (#3153)", async () => {
+  using w = world('citadel');
+  w.store.shipWords.say(w.t, W, 'ship');
+  w.store.shipWords.landed(w.t);
+  const landings = stand<App['landings']>({ look: async () => ({ output: '', code: 0 }), hasHandoff: () => true });
+  await keepWords(stand<App>({ store: w.store, landings }), w.store.getTicket(w.t.id)!, { ...W, words: 'The next one.' });
+  assert.deepEqual(
+    w.rows().map((r) => [r.words, r.finished_at !== null]),
+    [
+      [W.words, true],
+      ['The next one.', false],
+    ],
+  );
+});

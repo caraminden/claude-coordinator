@@ -693,6 +693,7 @@ test('a hand-off whose words are refused arms nothing, and handed off again it i
   } finally {
     release();
   }
+  await until('the server saves again', async () => (await srv.call('/api/projects', { name: 'Saves again' })).status < 300);
   assert.equal((await m.handOff({ when: 'proof', words: 'Maps load faster.' })).status, 202);
   assert.equal(m.texts().filter((x) => x.startsWith(PROOF_NOTE)).length, 1, 'armed once');
   assert.equal(store.shipWords.waiting(m.id, 'ship')?.words, 'Maps load faster.');

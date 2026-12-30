@@ -557,10 +557,11 @@ test('a Ship It press the disk refuses to save leaves the card open, and pressed
   } finally {
     release();
   }
+  await until('the server saves again', async () => (await srv.call('/api/projects', { name: 'Saves again' })).status < 300);
   // Its place in the lane's queue is refused alone.
   store.db.exec("CREATE TRIGGER refuse_queue BEFORE INSERT ON claim_queue BEGIN SELECT RAISE(ABORT, 'refused'); END");
   try {
-    assert.notEqual((await m.press(card)).status, 202);
+    assert.equal((await m.press(card)).status, 500);
   } finally {
     store.db.exec('DROP TRIGGER refuse_queue');
   }

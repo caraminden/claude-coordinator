@@ -264,7 +264,6 @@ public/sidebar.js: test/land-train-4.test.ts
 kit/skills/scheme-setup/templates/land.sh: test/land-4.test.ts test/scheme-setup-land-build.test.ts
 public/style.css: test/media-browser.test.ts
 public/composer.js: test/model-effort.test.ts
-public/model-pickers.js: test/model-effort.test.ts
 src/routes/machines.ts: test/off-thread-fs.test.ts
 public/manifest.webmanifest: test/own-path.test.ts test/share.test.js
 public/artifact-bridge.js: test/artifact-bridge-page.test.js

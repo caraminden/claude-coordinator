@@ -36,19 +36,19 @@ after(async () => {
 const state = `({ splash: !!document.getElementById('splash'), stamp: sessionStorage.getItem('cc-no-splash') })`;
 
 test('a cold open shows the splash', { skip }, async () => {
-  const page = await browser.page(app.base);
+  const page = await browser.page(app.base, { splash: true });
   await waitFor(page, 'the page', 'window.ready');
   assert.deepEqual(await page.eval(state), { splash: true, stamp: null });
 });
 
 test('after an automatic reload the splash is gone at once, and the stamp is used up', { skip }, async () => {
-  const page = await browser.page(app.base + '#stamp');
+  const page = await browser.page(app.base + '#stamp', { splash: true });
   await waitFor(page, 'the page', 'window.ready');
   assert.deepEqual(await page.eval(state), { splash: false, stamp: null });
 });
 
 test('a stale stamp (the reload never happened) does not hide a later cold open', { skip }, async () => {
-  const page = await browser.page(app.base + '#old');
+  const page = await browser.page(app.base + '#old', { splash: true });
   await waitFor(page, 'the page', 'window.ready');
   assert.deepEqual(await page.eval(state), { splash: true, stamp: null });
 });
@@ -60,7 +60,7 @@ for (const [name, hash] of [
   [', when a slow page head makes its lift due at once', '#slow'],
 ]) {
   test(`while the splash shows, the title bar takes the map colour, and gets its plain one back when it lifts${name}`, { skip }, async () => {
-    const page = await browser.page(app.base + hash);
+    const page = await browser.page(app.base + hash, { splash: true });
     const bar = `[...document.querySelectorAll('meta[name=theme-color][media*=window-controls-overlay]')].map((m) => m.content).join(' ')`;
     await waitFor(page, 'the page', 'window.ready');
     assert.deepEqual(await page.eval('window.whileShowing'), { bar: '#f3e9d2 #16142a', splash: true, gone: false });

@@ -31,6 +31,8 @@ test('fails once', () => {
 });
 `,
   'always.test.mjs': "import test from 'node:test';\ntest('always red', () => { throw new Error('red'); });\n",
+  // Never done, never stuck: a suite too slow for its limit.
+  'busy.test.mjs': "import test from 'node:test';\nfor (let i = 0; i < 2000; i++) test('step ' + i, () => new Promise((r) => setTimeout(r, 20)));\n",
   'hang.test.mjs': "import test from 'node:test';\ntest('hangs', () => new Promise(() => setInterval(() => {}, 1000)));\n",
 };
 // Fails in the full run, then hangs when run alone; a counter file per copy.
@@ -166,10 +168,18 @@ test('a flake and a real failure in one run: each labelled, one flake line, the 
   assert.match(r.retro, /flake · test\/once\.test\.mjs/);
 });
 
-test('a hang is never rerun: the time limit fails the run with its line, and nothing is logged as a flake', async () => {
-  const r = await run(['ok.test.mjs', 'once.test.mjs', 'hang.test.mjs'], { DEPLOY_TEST_TIMEOUT: '4' });
+test('a suite still finishing tests at the time limit is called too slow, not hung, with how far it got (#3163)', async () => {
+  const r = await run(['ok.test.mjs', 'busy.test.mjs'], { DEPLOY_TEST_TIMEOUT: '3' });
   assert.equal(r.code, 124, r.log);
-  assert.match(r.stderr, /ran past 4s and were stopped: a test hung/);
+  assert.match(r.stderr, /ran past 3s and were stopped: too slow for the limit, not hung: tests were still finishing \(1 of 2 files finished, 0 not started, last test finished [01]s before\)/);
+  assert.doesNotMatch(r.stderr, /a test hung/);
+  assert.match(r.stderr, /^run-tests: unfinished when stopped: test\/busy\.test\.mjs$/m);
+});
+
+test('a hang is never rerun: the time limit fails the run with its line, and nothing is logged as a flake', async () => {
+  const r = await run(['ok.test.mjs', 'once.test.mjs', 'hang.test.mjs'], { DEPLOY_TEST_TIMEOUT: '5' });
+  assert.equal(r.code, 124, r.log);
+  assert.match(r.stderr, /ran past 5s and were stopped: a test hung/);
   assert.match(r.log, /^still running: test\/hang\.test\.mjs \(\d+s\) in test: hangs$/m, r.log);
   assert.match(r.log, /^run-tests: had a failed test when it was stopped: test\/once\.test\.mjs$/m, 'what land.sh runs alone (#1863)');
   assert.doesNotMatch(r.log, /still running: test\/(ok|once)\.test\.mjs/);

@@ -175,7 +175,7 @@ function sameTurn(a, b) {
   const [ka, kb] = [a, b].map((t) => t.blocks.map(blockKey).filter((key) => key != null));
   if (ka.length && kb.length) return ka.some((key) => kb.includes(key));
   const [wa, wb] = [a, b].map((t) => t.blocks.map((x) => (x.kind === 'text' ? x.text : '')).join(''));
-  return wa.startsWith(wb) || wb.startsWith(wa);
+  return !!wa && !!wb && (wa.startsWith(wb) || wb.startsWith(wa));
 }
 
 /**
@@ -194,9 +194,11 @@ function sameParts(was, is) {
     from = j + 1;
     to.set(String(k), String(j));
     a.blocks.forEach((x, i) => {
-      // A message can have words either side of a call: the one in the same place, else the first.
-      const twins = is[j].blocks.filter((y) => y.kind === x.kind && blockKey(y) === blockKey(x));
-      const y = twins.find((t) => t === is[j].blocks[i]) ?? twins[0];
+      // The one in the same place (a message can have words either side of a call, and a store may drop its id), else the first.
+      const key = blockKey(x);
+      const there = is[j].blocks[i];
+      const same = there?.kind === x.kind && (key == null || blockKey(there) == null || blockKey(there) === key);
+      const y = same ? there : is[j].blocks.find((b) => key != null && blockKey(b) === key);
       if (y) to.set(x.id, y.id);
     });
   });
@@ -562,6 +564,7 @@ export function mountChat(el, opts = {}) {
     const n = nodes.at(-1);
     const newest = tall && n?.reply.lastChild === tall.node && !n.choices;
     latest.hidden = follow || (!!tall && !!newest && Math.abs(offTop(tall.node)) < 2);
+    left = { top: el.scrollTop, end: el.scrollHeight - el.clientHeight }; // after "Latest ↓", which takes up room
   };
   let width = 0;
   // At the end, a block taller than the chat shows its top, not its bottom (#3152). Only as it arrives or fills in: one that
@@ -589,11 +592,10 @@ export function mountChat(el, opts = {}) {
     }
     findTall();
     if (tall?.hold) el.scrollTop += offTop(tall.node);
-    left = { top: el.scrollTop, end: el.scrollHeight - el.clientHeight };
     markLatest();
   };
-  // The browser's Find scrolls with no gesture, as a layout jump does (#3165). It is Find when the chat is as long as stick()
-  // left it, nothing in it was redrawn since the last frame, and the keyboard is in the find bar.
+  // The browser's Find scrolls with no gesture, as a layout jump does (#3165). It is Find when the chat is as long as it
+  // was left, nothing in it was redrawn since the last frame, and the keyboard is in the find bar.
   let left = { top: 0, end: 0 };
   let redrawn = false;
   const redraws =
@@ -658,7 +660,7 @@ export function mountChat(el, opts = {}) {
   const toLatest = () => {
     el.scrollTop = el.scrollHeight;
     followEnd();
-    latest.hidden = true;
+    markLatest();
   };
   el.addEventListener('scroll', onScroll, { passive: true });
   for (const type of ['wheel', 'touchstart', 'touchmove', 'pointerdown']) el.addEventListener(type, gesture, { passive: true });

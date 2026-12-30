@@ -150,6 +150,13 @@ for (const width of [1440, 390]) {
     kept(await reconnect('chat.load(talk(0, 6))', `chat.load(${cut})`), 'a reply cut off where the connection dropped');
     const bare = (list: string) => `${list}.map((t) => ({ ...t, events: t.events.map((e) => ({ ...e, data: { ...e.data, message: undefined } })) }))`;
     kept(await reconnect(`chat.load(${bare('talk(0, 6)')})`, `chat.load(${bare('talk(0, 6)')})`), 'words without ids');
+    const words = (list: string) => `${bare(list)}.map((t) => ({ ...t, events: t.events.filter((e) => e.type === 'text' || e.type === 'end') }))`;
+    const lone = await page.eval<{ was: number; is: number }>(`(async () => {
+      const long1 = [{ ask: 'one', events: [text(long(60), 'm1'), end] }]; const p = () => Math.round(box.querySelectorAll('.cui-reply p')[20].getBoundingClientRect().top);
+      const box = document.getElementById('chat'); chat.load([]); chat.load(long1); await at(); wheel(-1e6); await at(); wheel(p() - 100); await at();
+      const was = p(); chat.load(${words('long1')}); await at(); return { was, is: p() };
+    })()`);
+    assert.ok(Math.abs(lone.is - lone.was) <= 1 && lone.was < 500, `a store that drops the words' ids: ${JSON.stringify(lone)}`);
     kept(await reconnect(`document.getElementById('chat').style.display = 'none'; chat.load(talk(0, 6)); await at(); document.getElementById('chat').style.display = ''`), 'while the chat is hidden');
   });
 
@@ -161,6 +168,7 @@ for (const width of [1440, 390]) {
     assert.equal(await page.eval(`rows()`), '', 'with nothing open');
     atEnd(await run(`${other}; chat.load([...talk(0, 6, 'other').map((t, i) => ({ ...t, ask: 'q' + i })), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'the same questions, other answers');
     atEnd(await run(`${other}; chat.load([]); chat.load([...talk(0, 6), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'emptied first');
+    atEnd(await run(`${other}; chat.load([{ ask: 'q1', events: [] }, ...talk(0, 6, 'other'), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'one unanswered question alike');
     atEnd(await run(`${other}; chat.load([...talk(0, 6), { ask: 'bye', events: [text('Short.', 's'), end] }]); document.querySelector('.cui-latest').click(); openRow(0); await at(); chat.load([...talk(0, 6), { ask: 'bye', events: [text('Short.', 's'), end] }])`), 'at its end');
     assert.equal(await page.eval(`rows()`), '0,1', 'and the rows are still open');
   });
@@ -183,6 +191,8 @@ for (const width of [1440, 390]) {
     const jump = `document.getElementById('chat').scrollTop += needle(3) - 200`;
     await seen(`chat.load(talk(0, 6)); ${bar}; await at(); ${jump}`, 3, 'found from the end');
     await seen(`chat.push(text('More', 'z')); await at()`, 3, 'and more comes');
+    await seen(`chat.load(talk(0, 6)); ${bar}; await at(); wheel(-600); await at(); chat.push(text('More', 'y')); await at(); document.querySelector('.cui-latest').click(); await at(); await new Promise((r) => setTimeout(r, 700)); ${jump}`, 3, 'found after "Latest ↓"'); // timing-ok: past the wheel's own half second
+    await seen(`chat.load(talk(0, 6)); ${bar}; await at(); wheel(-600); await at(); wheel(1e6); await at(); await new Promise((r) => setTimeout(r, 700)); ${jump}`, 3, 'found after coming back to the end'); // timing-ok: the same
     await seen(`${bar}; chat.push(card('a', 1400)); await at(); ${jump}`, 3, 'found from a tall card held at its top');
     atTop(await run(`${bar}; chat.push(card('b', 1400)); await at(); document.getElementById('chat').style.overflowAnchor = 'none'; fill('a', 1500)`), 'a tall card is still held at its top');
     atEnd(await run(`${bar}; chat.push(card('c', 300)); await at(); fill('c', 450)`), 'a card grew while the page has no keyboard');

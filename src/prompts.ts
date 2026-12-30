@@ -194,7 +194,7 @@ export function minionRulesLines(project: Project): string[] {
     );
   if (project.small_bugs === 'start')
     lines.push(
-      "Small low-risk bugs start without a card, in this scheme (set in its Minion rules; this replaces the Citadel-wide card rule for them): plainly broken, cause known, low risk, about $10 or less. The finder sends the Taskmaster a handoff (message_coordinator, `need: start`); the Taskmaster starts it at once, its own finds too; both name it in their reply. Still a card: features, saved data, logins, permissions, undoing a person's pick.",
+      "Small low-risk bugs start without a card, in this scheme (set in its Minion rules; this replaces the Citadel-wide card rule for them): plainly broken, cause known, low risk, about $10 or less. The finder sends the Taskmaster a handoff (message_coordinator, `need: start`); the Taskmaster starts it at once, its own finds too; both name it in their reply. A fix that finds another real bug with the same cause, or in the code it is changing, fixes it too, with no new minion. Still a card: features, saved data, logins, permissions, undoing a person's pick.",
     );
   const off = offSkills(project);
   if (off.length) {

@@ -39,7 +39,8 @@ bug classes of its own; read them before step 1.
 3. **Find the cause.** Walk from the symptom back to the line that is wrong and say why
    it is wrong in one sentence. "Changed X and it works now" is not a cause.
 4. **Fix the minimum.** The fix touches the cause and nothing else. No refactoring, no
-   renames, no second bug in the same change; note those for a separate PR. Grep every
+   renames, no second bug in the same change; note those for a separate PR (where small bugs start without a
+   card, `citadel:briefing`, "Writing a handoff", says which related ones are fixed here instead). Grep every
    caller of what you touch first, and fix the root once in the shared code.
 5. **Hunt for siblings.** The step 3 sentence says *why* the line was wrong, and the same
    mistake is usually made elsewhere. Write a `git grep -nE` pattern that matches the

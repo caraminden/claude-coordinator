@@ -111,6 +111,12 @@ test('proposalLine skips only an anchored none, nothing or no after the colon', 
   for (const t of ['No objections, proposal: ship it', 'Follow-ups: nothing blocks the rest, but do X', 'Next steps: none of these are done', 'Proposal: no more than three']) assert.notEqual(proposalLine(t), null, t);
 });
 
+test("proposalLine reads past a report's Not fixed and Risk lines (#3100)", () => {
+  const notFixed = 'Not fixed (none of these has a follow-up handoff):';
+  for (const t of [notFixed, `**${notFixed}**`, '## Not fixed: no follow-up', 'Risk (follow-up): medium: agent instructions, server logic']) assert.equal(proposalLine(`${t}\n- a`), null, t);
+  assert.equal(proposalLine(`${notFixed}\n- a\n\nFollow-ups I noticed:\n- b`), 'Follow-ups I noticed:');
+});
+
 test('every propose_ tool counts as a card', () => {
   for (const tool of ['propose_machine_lend', 'mcp__thread__propose_host_tool', 'mcp__thread__propose_memory', 'mcp__thread__propose_machine_notes']) {
     assert.deepEqual(answerCheck(readTurn(jsonl(prompt('audit'), calls([...FIVE, tool]), say(PROPOSAL)), 'p1')), [], tool);

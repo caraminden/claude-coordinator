@@ -284,7 +284,8 @@ async function stubCheck(name: string, code: string, env: Record<string, string>
   writeFileSync(join(checkout, 'src', 'db.ts'), `export * from ${JSON.stringify(join(repo, 'src', 'db.ts'))};\n`);
   writeFileSync(
     join(checkout, 'server.ts'),
-    `import { mkdirSync, writeFileSync } from 'node:fs';
+    `import { spawn } from 'node:child_process';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 const server = createServer((req, res) => {
   ${code}
@@ -325,4 +326,28 @@ test("a Chromium that dies is named with its own output, not by the write it did
   writeFileSync(join(bin, 'chrome-headless-shell'), '#!/bin/sh\nexec 3<&-\nsleep 1\necho no display >&2\nexit 3\n', { mode: 0o755 });
   const err = await stubCheck('dead-chromium', `res.setHeader('Set-Cookie', 'a=b').end(req.url === '/' ? '<html>' : '{"version":"x"}');`, { PLAYWRIGHT_BROWSERS_PATH: join(root, 'browsers') });
   assert.match(err, /Chromium exited \(code 3\):\nno display/);
+});
+
+// #3169: the server deletes an ended turn's folder with an `rm -rf` of its own (removeTree), which can outlive it on a busy
+// box. rmSync met an entry that rm had just taken, read it as "already gone" and stopped there without an error.
+test("the check's folder goes even while a delete the server started is still running in it", { timeout: 200_000 }, async () => {
+  const tmp = join(root, 'late-delete-tmp');
+  mkdirSync(tmp);
+  const err = await stubCheck(
+    'late-delete',
+    `if (req.url === '/api/health') return res.end('{"version":"x"}');
+  if (req.url === '/') return res.end('<html>');
+  const gone = process.env.DATA_DIR + '/run/turns/1-1.gone';
+  mkdirSync(gone, { recursive: true });
+  for (let i = 0; i < 20_000; i++) writeFileSync(gone + '/' + i, '');
+  process.on('SIGTERM', () => {
+    spawn('rm', ['-rf', '--', gone], { detached: true, stdio: 'ignore' });
+    while (readdirSync(gone).length === 20_000);
+    process.exit();
+  });
+  res.writeHead(500).end();`,
+    { TMPDIR: tmp },
+  );
+  assert.match(err, /Signing in answered 500/);
+  assert.deepEqual(readdirSync(tmp), []);
 });

@@ -10,6 +10,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -280,7 +281,9 @@ try {
   await exits;
   clearTimeout(kill);
   // A turn a failed check left running has its own process and can still be writing here, so this may take a few tries.
-  rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+  // Not rmSync: the server's own `rm -rf` of an ended turn's folder can outlive it, and rmSync stops without an error at
+  // an entry that went meanwhile, leaving the rest (#3169).
+  await rm(root, { recursive: true, force: true, maxRetries: 10 });
 }
 
 /** The newest Playwright headless Chromium, in $PLAYWRIGHT_BROWSERS_PATH (a worker's image, #2249) or ~/.cache/ms-playwright. */

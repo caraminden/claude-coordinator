@@ -104,7 +104,7 @@ test('changed while the card waited: Approve saves nothing, the card shows the n
   await refused(answer('Cara', r.id), 409, /changed Loop guard: messages to 9 messages/);
   assert.equal((await scheme()).msg_loop_limit, 9);
   const c = await card(r.id);
-  assert.deepEqual([c.status, c.setting.was, c.setting.value], ['pending', 9, 12]);
+  assert.deepEqual([c.status, c.setting.was, c.setting.value, c.setting.moved], ['pending', 9, 12, 'Changed to 9 messages while this waited.']);
   await refused(answer('Cara', r.id, { was: 6 }), 409, /to 9 messages/); // Retry from a screen that still said 6
   await ok(await answer('Cara', r.id, { was: 9 }));
   assert.equal((await scheme()).msg_loop_limit, 12);
@@ -153,6 +153,7 @@ test('a value the page refuses is refused before anyone sees it, and one its pag
 test('lists, the pause, the spend cap and machine needs save through their own pages', async () => {
   await patch({ approval_rules: 'Bash(a:*)\nBash(b:*)' });
   const rules = await ask({ setting: 'approval_rules', value: ['Bash(b:*)', 'Bash(c:*)'] });
+  assert.equal((await card(rules.id)).summary, 'Change "Needs approval": remove 1, add 1');
   assert.match((await card(rules.id)).setting.warn!['*'], /before Bash\(a:\*\)/);
   await ok(await answer('Josh', rules.id));
   assert.equal((await scheme()).approval_rules, 'Bash(b:*)\nBash(c:*)');
@@ -179,7 +180,7 @@ test('a login has no button: its card links to the exact spot, goes to its owner
   const c = await card(r.id);
   assert.equal(c.to, 'Josh');
   assert.equal(c.setting.page, `#/p/${project.id}/account?show=password`);
-  assert.match(c.setting.link!, /only the person enters it/);
+  assert.match(c.setting.link!, /only its owner enters it/);
   assert.equal('was' in c.setting, false);
   await refused(answer('Cara', r.id), 403, /Only Josh/);
   await ok(await answer('Josh', r.id));
@@ -205,7 +206,11 @@ test('minions and Taskmasters get both tools; the lookup names each setting, its
     const names = (await mcp(t, role, 'tools/list', {})).tools.map((x: { name: string }) => x.name);
     assert.ok(names.includes('propose_setting') && names.includes('list_settings') && names.includes('propose_machine_lend'), role);
   }
-  const text = async (t: { id: number }, role: 'minion' | 'coordinator', name: string, args: object) => (await mcp(t, role, 'tools/call', { name, arguments: args })).content[0].text as string;
+  const text = async (t: { id: number }, role: 'minion' | 'coordinator', name: string, args: object): Promise<string> => {
+    const token = agentToken(srv.data, t.id);
+    const said = (await mcp(t, role, 'tools/call', { name, arguments: args })).content[0].text as string;
+    return /Not logged in/.test(said) && token !== agentToken(srv.data, t.id) ? text(t, role, name, args) : said; // the swap again, as in raw
+  };
   const go = await text(minion, 'minion', 'list_settings', { query: "person's go" });
   assert.match(go, /^go_from: \[A person's go\]\(#\/p\/\d+\/approvals\?show=persons-go\), now High risk\. Takes "auto" \(By itself\).*Changed by any member\.$/);
   const all = await text(taskmaster, 'coordinator', 'list_settings', {});
@@ -239,7 +244,9 @@ test('what the change also moves changed while the card waited: shown again befo
   assert.doesNotMatch((await card(r.id)).setting.also!['pr-person'], /A person's go/);
   await patch({ go_from: 'high' });
   await refused(answer('Cara', r.id), 409, /also changes is not what the card said/);
-  assert.match((await card(r.id)).setting.also!['pr-person'], /Also sets A person's go/);
+  const again = (await card(r.id)).setting;
+  assert.match(again.also!['pr-person'], /Also sets A person's go/);
+  assert.match(again.moved!, /What else this changes is different now/);
   await ok(await answer('Cara', r.id));
   await patch({ ship_path: 'citadel', go_from: 'auto' });
 });

@@ -38,6 +38,8 @@ export interface SettingCard {
   also?: Record<string, string>;
   /** Options its page refuses here, by value, with why. */
   off?: Record<string, string>;
+  /** Drawn again because something moved while it waited: what. */
+  moved?: string;
 }
 
 const WHY_MAX = 500;
@@ -98,6 +100,14 @@ async function describe(app: App, session: Session, project: Project, s: ButtonS
   };
 }
 
+/** A list's change in a few words: "remove 1, add 2". */
+function moves(was: Value | undefined, value: string[]): string {
+  const old = Array.isArray(was) ? was : [];
+  const out = old.filter((v) => !value.includes(v)).length;
+  const put = value.filter((v) => !old.includes(v)).length;
+  return [out && `remove ${out}`, put && `add ${put}`].filter(Boolean).join(', ') || 'reorder';
+}
+
 /** What a setting with no button here is now, or undefined for a login, a person's own or a page of many. */
 function nowText(s: Setting, app: App, project: Project): string | undefined {
   return hasButton(s) ? valueText(s, s.read({ app, project, target: '' })) : s.now?.(project);
@@ -130,7 +140,7 @@ export async function askCard(app: App, session: Session, project: Project, body
   const card = await describe(app, session, project, s, target, value, why);
   if (same(card.was!, value)) throw new HttpError(400, `${card.label} is already ${valueText(s, value)}: nothing to ask`);
   return {
-    summary: `Change "${card.label}" to ${valueText(s, value)}`.slice(0, 200),
+    summary: (Array.isArray(value) ? `Change "${card.label}": ${moves(card.was, value)}` : `Change "${card.label}" to ${valueText(s, value)}`).slice(0, 200),
     plan: `Now: ${valueText(s, card.was!)}\n\nAsked for: ${valueText(s, value)}\n\nWhy: ${why}\n\n[${card.label}](${card.page})`,
     setting: card,
   };
@@ -157,9 +167,9 @@ export async function approveSetting(app: App, session: Session, card: SettingCa
   const now = s.read(w);
   const asked = same(value, card.value!) ? '' : ` That is not what you asked for (${valueText(s, card.value!)}): ${session.name} picked it on the card.`;
   if (same(now, value)) return { saved: value, said: `Approved: ${card.label} is ${valueText(s, value)}.${same(now, card.was!) ? ` ${session.name} kept it as it was.` : ' It was already saved that way on its page.'}${asked}` };
-  if (!same(now, seen as Value) || !same(now, card.was!)) return { newer: await describe(app, session, project, s, w.target, card.value!, card.why), now: valueText(s, now) };
+  if (!same(now, seen as Value) || !same(now, card.was!)) return { newer: { ...(await describe(app, session, project, s, w.target, card.value!, card.why)), moved: `Changed to ${valueText(s, now)} while this waited.` }, now: valueText(s, now) };
   // What else it moves changed since: said on the card before it is saved.
-  if (s.kind === 'choice' && (also ?? undefined) !== card.also?.[String(value)]) return { newer: await describe(app, session, project, s, w.target, card.value!, card.why), now: null };
+  if (s.kind === 'choice' && (also ?? undefined) !== card.also?.[String(value)]) return { newer: { ...(await describe(app, session, project, s, w.target, card.value!, card.why)), moved: 'What else this changes is different now.' }, now: null };
   const save = s.save(value, w);
   const { status, body } = await app.pageCall(session, save.method, save.path, save.body);
   if (status >= 400) throw new HttpError(status, String((body as { error?: unknown } | null)?.error ?? `Its page refused the change (${status})`));

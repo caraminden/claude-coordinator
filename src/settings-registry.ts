@@ -346,7 +346,7 @@ const BUTTONS: ButtonSetting[] = [
   },
 ];
 
-const LOGIN = 'It is a login or a key, so only the person enters it';
+const LOGIN = 'It is a login or a key, so only its owner enters it';
 const ACCESS = 'It decides who can get in or see what, so a person does it on its page';
 const OWN = "It is one of the person's own settings";
 const SECRET = { secret: true as const };
@@ -357,7 +357,7 @@ const LINKS: LinkSetting[] = [
   link('scheme_instructions', 'Scheme instructions', 'scheme', '/instructions', 'scheme-instructions', 'A long text is edited on its page, or by you with edit_instructions', EVERYONE, []),
   link('repo_url', "How this scheme's repo is set up", 'scheme', '/instructions', 'repo-setup', 'Pointing a scheme at another repo is checked by hand', EVERYONE, [], { now: (p) => p.repo_url || 'No repo' }),
   link('skills_off', 'Skills', 'scheme', '/skills', undefined, 'Each skill has its own switch on its page', EVERYONE, [], { now: (p) => (p.skills_off ? `Off: ${p.skills_off.split('\n').join(', ')}` : 'All on') }),
-  link('ci_tools', 'CI tools', 'scheme', '/ci', 'ci-tools', 'It is picked on the CI page, beside what each tool costs', "The scheme's CI.", ['PUT /api/projects/:project/ci-tools']),
+  link('ci_tools', 'Tools its Windows jobs need', 'scheme', '/ci', 'ci-tools', 'It is picked on the CI page, beside what each tool costs', "The scheme's CI.", ['PUT /api/projects/:project/ci-tools']),
   link('taskmaster_allows', 'Taskmaster runs without asking', 'scheme', RULES, 'taskmaster-allows', 'Its page takes back an approval, one command at a time', "The scheme's Taskmasters.", ['DELETE /api/projects/:project/taskmaster-allows']),
   link('schedules', 'Schedules', 'scheme', '/schedules', undefined, 'Each schedule is changed on its own page', "The scheme's scheduled minions.", ['PATCH /api/schedules/:schedule', 'DELETE /api/schedules/:schedule']),
   link('reviewers', 'Reviewers', 'scheme', '/reviews', undefined, 'Each reviewer is changed on its own page', "Reviews of the scheme's changes.", ['PATCH /api/projects/:project/reviews/:slug']),

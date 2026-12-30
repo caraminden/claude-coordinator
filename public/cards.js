@@ -420,11 +420,11 @@ export function planCard(ticketId, card, opts = {}) {
             : `Only ${owned?.owner ? `${owned.owner} (its owner)` : 'an admin'}${owned?.owner ? ' or an admin' : ''} can approve`;
   const status = h('span', { class: 'muted', role: 'status' });
   const why = h('div', { class: 'muted small', hidden: !hint }, hint);
-  const approve = h('button', { type: 'button', class: 'small', disabled: !mayApprove, title: hint || null }, ins ? 'Save anyway' : mem ? 'Approve all' : fa ? 'Clone it' : st?.link ? "I've done it" : 'Approve');
+  const approve = h('button', { type: 'button', class: st?.link ? 'small secondary' : 'small', disabled: !mayApprove, title: hint || null }, ins ? 'Save anyway' : mem ? 'Approve all' : fa ? 'Clone it' : st?.link ? "I've done it" : 'Approve');
   const setting = st && settingBody(card.id, st, () => settingMoved());
   const settingMoved = () => {
     if (!setting || st?.link) return;
-    approve.textContent = setting.keeps() ? 'Keep it as it is' : 'Approve';
+    approve.textContent = setting.keeps() ? 'Keep it as it is' : setting.other() ? `Save "${setting.other()}"` : 'Approve';
     approve.disabled = !mayApprove || !setting.ready();
   };
   settingMoved();

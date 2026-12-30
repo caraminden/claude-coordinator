@@ -7,7 +7,7 @@ import { h } from './base.js';
 /**
  * @typedef {{ key: string, label: string, scope: string, affects: string, why: string, page: string, admin?: boolean, link?: string, asked?: string, now?: string,
  *   kind?: 'choice' | 'number' | 'list' | 'text', options?: [string | boolean, string][], min?: number, max?: number, unit?: string, none?: string,
- *   was?: Value, value?: Value, warn?: Record<string, string>, also?: Record<string, string>, off?: Record<string, string> }} SettingCard
+ *   was?: Value, value?: Value, warn?: Record<string, string>, also?: Record<string, string>, off?: Record<string, string>, moved?: string }} SettingCard
  */
 
 /** Picked but not answered yet, by card id: a chat drawn again keeps it. @type {Map<string, Value>} */
@@ -66,6 +66,7 @@ export function settingBody(id, first, onChange) {
     const also = !done && !same(value, was) && st.also?.[String(value)];
     const off = done ? [] : [...new Set(Object.values(st.off ?? {}))];
     said.replaceChildren(
+      st.moved && !done ? h('div', { class: 'cui-notice', 'data-tone': 'info' }, h('p', {}, `${st.moved} Nothing was saved: check it, then answer again.`)) : '',
       short ? (saved !== undefined && !same(saved, was) ? h('p', { class: 'setting-now' }, 'Was: ', word('was', was), '. Saved: ', word('asked', saved)) : h('p', { class: 'setting-now' }, 'Now: ', word('was', was), '. Asked for: ', word('asked', asked))) : '',
       !done && !bad && same(value, was) && short ? h('p', { class: 'muted small' }, 'That is what it is now.') : '',
       bad ? h('p', { class: 'small warn' }, `A number from ${st.min} to ${st.max}.`) : '',
@@ -118,7 +119,7 @@ export function settingBody(id, first, onChange) {
     el.replaceChildren(
       ...(st.link
         ? [
-            h('p', {}, h('a', { class: 'cui-btn', href: st.page }, `Open ${st.label}`)),
+            h('p', {}, h('a', { class: 'cui-btn cui-primary', href: st.page }, `Open ${st.label}`)),
             st.now || st.asked ? h('p', { class: 'setting-now' }, ...(st.now ? ['Now: ', h('b', { class: 'was' }, st.now), '. '] : []), ...(st.asked ? ['Asked for: ', h('b', { class: 'asked' }, st.asked)] : [])) : '',
             h('div', { class: 'small muted' }, `No button here: ${st.link.charAt(0).toLowerCase()}${st.link.slice(1)}.`),
           ]
@@ -139,6 +140,8 @@ export function settingBody(id, first, onChange) {
     was: () => st.was,
     ready: () => !bad,
     keeps: () => !st.link && same(value, st.was),
+    /** The value picked in place of the one asked for, in words, or ''. */
+    other: () => (st.link || same(value, st.value) ? '' : valueText(st, value)),
     /** Someone changed it meanwhile: the same ask against what it is now. @param {SettingCard} newer */
     renew(newer) {
       st = newer;

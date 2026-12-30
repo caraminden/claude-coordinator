@@ -91,7 +91,7 @@ export const PARTS: Part[] = [
   { name: 'replay-chats', label: 'App chats for replay tests', page: '/account', where: 'Settings → Your account', words: 'replay chats keep turns apps' },
   { name: 'repo-setup', label: "How this scheme's repo is set up", page: '/instructions', where: 'Orders → Instructions', words: 'repo setup github url' },
   { name: 'scheme-name', label: 'Scheme name', page: '/instructions', where: 'the top of the left column', words: 'scheme name rename' },
-  { name: 'ci-tools', label: 'CI tools', page: '/ci', where: 'the CI chip beside Releases', words: 'ci tools install' },
+  { name: 'ci-tools', label: 'Tools its Windows jobs need', page: '/ci', where: 'the CI chip beside Releases, then Overview → Tools its Windows jobs need', words: 'ci tools install' },
   { name: 'invite-someone', label: 'Invite someone', page: '/people', where: 'Settings → People (admins)', words: 'invite person people add' },
 ];
 

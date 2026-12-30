@@ -11,10 +11,10 @@ export const settingCardsSeed = {
     const cards: [string, SettingCard][] = [
       [
         'Change "Password"',
-        { ...base, scope: 'Your own', key: 'password', label: 'Password', affects: 'Only the person whose it is.', why: 'The one you use here turned up in a leak list, so please change it.', page: `#/p/${c.project.id}/account?show=password`, link: 'It is a login or a key, so only the person enters it' },
+        { ...base, scope: 'Your own', key: 'password', label: 'Password', affects: 'Only the person whose it is.', why: 'The one you use here turned up in a leak list, so please change it.', page: `#/p/${c.project.id}/account?show=password`, link: 'It is a login or a key, so only its owner enters it' },
       ],
       [
-        'Change "Needs approval" to Bash(gh pr merge:*), Bash(tools/deploy.sh:*)',
+        'Change "Needs approval": remove 1, add 1',
         {
           ...base,
           key: 'approval_rules',

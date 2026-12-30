@@ -5,7 +5,7 @@
 # failed test never closed), and the time limit stops a test that hangs outright, with a line saying so.
 # A run killed from outside before that limit (exit 137, an out-of-memory kill) gets a line of its own instead, not a
 # hang (#1393): land.sh reads it as a lost run, with no verdict on the change.
-# DEPLOY_TEST_TIMEOUT sets the limit in seconds (default 600; the suite takes 1-2 minutes).
+# DEPLOY_TEST_TIMEOUT sets the limit in seconds (default 600; tests.yml gives the daily run 1200, #3163).
 # Each test (and hook) also has its own limit, CITADEL_TEST_TIMEOUT seconds (default 60; the slowest without its own
 # { timeout } takes about 14 s), so one hang fails in a minute by name instead of holding the deploy lock for the whole
 # limit (#999; tools/citadel-test and npm test use it too). Before any test, tools/parse-check.ts fails the run on a

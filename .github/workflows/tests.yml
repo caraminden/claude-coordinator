@@ -67,7 +67,7 @@ jobs:
     # early next train's run (early/, #1568) takes a land's runner beside the lands' run, niced, never GitHub's own.
     runs-on: ${{ startsWith(github.ref, 'refs/heads/check/') && fromJSON('["self-hosted", "citadel-ci-linux-check"]') || (startsWith(github.ref, 'refs/heads/early/') && fromJSON('["self-hosted", "citadel-ci-linux"]') || (startsWith(github.ref, 'refs/heads/land/') && fromJSON('["self-hosted", "citadel-ci-linux"]') || fromJSON('["self-hosted", "citadel-ci-linux", "citadel-ci-linux-side"]'))) }}
     # land.sh gives up on the run 9 minutes after a runner starts it (LAND_CI_TIMEOUT, #1361; 6 until #1606), the clock step's up to 2 min included, or 3 more
-    # (LAND_CI_RERUN) for a run rerunning its failed files alone (#1374), plus its burn-in's time (up to 2.5 min, #1443); this only stops one nobody waits for. The suite's own limit is run-tests.sh's 10 minutes; a run that isn't a land's is niced, and may wait its turn first (the ask below).
+    # (LAND_CI_RERUN) for a run rerunning its failed files alone (#1374), plus its burn-in's time (up to 2.5 min, #1443); this only stops one nobody waits for. The suite's own limit is run-tests.sh's 10 minutes, 20 for a run no ship waits on (DEPLOY_TEST_TIMEOUT below); a run that isn't a land's is niced, and may wait its turn first (the ask below).
     timeout-minutes: ${{ (startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/')) && 16 || 45 }}
     # Two halves of the suite, each 8 files at once (#2565): the whole in one job measured 17 threads, over the Linux line of 12 that
     # a job may book (citadel:ci-store, "Size each job to fit beside another"), so it waited for an emptier machine than the desktop's.
@@ -167,6 +167,9 @@ jobs:
         env:
           CITADEL_TEST_CONCURRENCY: ${{ startsWith(github.ref, 'refs/heads/check/') && '4' || (vars.CI_RUNNER != 'github' && '8' || '') }} # half of the 16 (a check's 8) of the whole suite: one of two halves (#2565)
           CITADEL_TEST_SHARD: ${{ matrix.shard }}/2
+          # The daily run (#3163): on Dec 30, 2026 its slower half took 596 s of run-tests.sh's 600 (985 test files, 454 s with 938 two days before),
+          # so it gets twice that. A ship's run keeps the 600: land.sh has given up on it by then.
+          DEPLOY_TEST_TIMEOUT: ${{ (startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/')) && '600' || '1200' }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           NICENESS: ${{ !startsWith(github.ref, 'refs/heads/land/') && '10' || '0' }}
           LAND_REF: ${{ (startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/check/') || startsWith(github.ref, 'refs/heads/early/')) && '1' || '' }}

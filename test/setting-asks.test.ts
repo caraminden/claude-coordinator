@@ -2,7 +2,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentToken, bootServer, ok, stopProcs, tempRoot } from './helpers.ts';
+import { agentToken, bootServer, mintedAgentToken, ok, stopProcs, tempRoot } from './helpers.ts';
 import { settingAsk } from '../src/setting-asks.ts';
 
 // TWIReader #122's card, word for word: Cara, 2026-12-29, "A card like this should always include a link to the spot".
@@ -81,6 +81,8 @@ test('ask_question and ask_steps refuse it once, with the tool and the link to u
   const person = async (path: string, body?: unknown) => ok(await booted.call(path, body));
   const project = await person('/api/projects', { name: 'Cantrips' });
   const minion = await person(`/api/projects/${project.id}/tickets`, { message: 'Try the voice' });
+  // Its first turn's token replaces the one read before it: a post sent in between got a 401 (#3121).
+  await mintedAgentToken(booted.data, minion.id);
   const post = async (path: string, body: unknown) => ok(await booted.as({ token: agentToken(booted.data, minion.id) })(`/api/tickets/${minion.id}/${path}`, body));
   const cards = async () => (await person(`/api/tickets/${minion.id}/events?after=0`)).filter((e: { kind: string }) => e.kind === 'question').length;
   const options = [

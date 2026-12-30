@@ -119,11 +119,13 @@ async function quiet(page: Page, c: Chat) {
   await waitFor(page, 'its last line', `!!document.querySelector('#log [data-eid="${await last()}"]')`);
 }
 /** `expr` holds, and still does once the page has settled: a late scroll is what these bugs were. */
+const seen = (page: Page) => page.eval(`import('/core.js').then((m) => JSON.stringify({ reading: ${reading}, toEnd: ${toEnd}, y: scrollY, following: m.followChat }))`);
 async function settles(page: Page, what: string, expr: string) {
-  const seen = () => page.eval(`JSON.stringify({ reading: ${reading}, toEnd: ${toEnd}, y: scrollY })`);
-  await waitFor(page, what, expr).catch(async (e) => assert.fail(`${e.message}: ${await seen()}`));
-  await holds(`${what}, and it stays`, () => page.eval<boolean>(expr), { ms: 400 }).catch(async (e) => assert.fail(`${e.message}: ${await seen()}`));
+  await waitFor(page, what, expr).catch(async (e) => assert.fail(`${e.message}: ${await seen(page)}`));
+  await holds(`${what}, and it stays`, () => page.eval<boolean>(expr), { ms: 400 }).catch(async (e) => assert.fail(`${e.message}: ${await seen(page)}`));
 }
+
+const atEnd = (page: Page) => waitFor(page, 'the end of the chat', `${toEnd} < 60`).catch(async (e) => assert.fail(`${e.message}: ${await seen(page)}`));
 
 for (const [label, size] of [
   ['desktop', { width: 1440, height: 900 }],
@@ -193,7 +195,7 @@ for (const [label, size] of [
     await waitFor(page, 'the answer', `document.querySelector('#log .qcard').classList.contains('answered')`);
     await quiet(page, c);
     // Its rest, not every frame: a line that has just landed is followed a frame or two later.
-    await waitFor(page, 'the end of the chat', `${toEnd} < 60`);
+    await atEnd(page);
     await shoot(page, `far-answer-${label}`);
   });
 }
@@ -208,11 +210,11 @@ for (const [label, to] of [
     await scrollUp(page, 0);
     await page.send('Emulation.setDeviceMetricsOverride', { ...to, deviceScaleFactor: 2, mobile: true });
     await waitFor(page, 'the new size', `innerHeight === ${to.height}`);
-    await waitFor(page, 'the end of the chat', `${toEnd} < 60`);
+    await atEnd(page);
     ok(await srv.call(`/api/tickets/${c.id}/messages`, { text: `said since ${label}`, sendId: label }));
     await waitFor(page, 'the message', `document.getElementById('log').textContent.includes('said since ${label}')`);
     await quiet(page, c);
-    await waitFor(page, 'the end of the chat again', `${toEnd} < 60`);
+    await atEnd(page);
   });
 }
 

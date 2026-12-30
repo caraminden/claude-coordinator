@@ -318,6 +318,7 @@ test('the chat’s sign-in card runs the sign-in inside it, in step with its Nee
   await told(`window.rows[0].worker.accounts[1].there = 'in'; window.rows[0].worker.signin = { id: 's1', n: 2, step: 'done', why: null }; window.pcs = []`);
   await wait('it says so', `/Signed in\\./.test(${card}.innerText) && /· signed in/.test(${card}.innerText) && !${inCard('Sign in')}`);
   await wait('the entry too', `/Fixed/.test(${at('m:901:signin')}?.innerText)`);
+  assert.equal(await page.eval(`(() => { document.querySelector('.inbox-strip .inbox-toggle').click(); return document.querySelector('.inbox-strip').classList.contains('open'); })()`), false, 'your own shut wins over the hold');
 });
 
 test('a refused start gives the card its button back; another account’s sign-in there holds it', { skip }, async () => {
@@ -341,6 +342,8 @@ test('a card for someone else, or for an account signed in to in Settings, has t
   assert.deepEqual(await page.eval(`[${card}.querySelector('.qtitle a').getAttribute('href'), !!${inCard('Sign in')}]`), ['#/p/1/account?show=claude-login', false]);
   await open([], '#/p/1', { events: [notice(ROW)] });
   await wait('its button', inCard('Sign in'));
-  await told('window.rows[0].worker.signs = false');
+  await told('window.rows[0].worker.here = false');
+  await wait('it is away', `/my-pc is offline or asleep/.test(${card}.innerText) && !${inCard('Sign in')}`);
+  await told('window.rows[0].worker.here = true; window.rows[0].worker.signs = false');
   await wait('the command', `/signin 2/.test(${card}.querySelector('pre')?.innerText) && !${inCard('Sign in')}`);
 });

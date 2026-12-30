@@ -48,6 +48,11 @@ dialog.ultra-review { --cui-dialog-width: 520px; }
 .qcard.notice .qtitle { margin-bottom: 0; }
 /* Got it (outlined) and Sign in (filled) are one height. */
 .qcard.notice > .row { align-items: stretch; }
+/* A Claude sign-in run in its notice (signin-card.js): once it worked, that says so and the old words step back. */
+.signin-part:empty { display: none; }
+.signin-part > p { margin: 0 0 0.35rem; }
+.signin-part > p:only-child { margin: 0; }
+.qcard.notice:has(.signin-part [data-tone=ok]) .qtitle { color: var(--muted); font-weight: 400; }
 /* A choices card (#804): its one button opens the page the picks are made on. */
 .qcard.doc a.button:not(.secondary) { background: var(--accent); color: var(--on-accent); }
 .qcard.doc .qtitle { margin-bottom: 0; }

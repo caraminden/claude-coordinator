@@ -451,6 +451,7 @@ export function renderInbox() {
       // Shut on these: it opens by itself again for one that isn't among them.
       localStorage.setItem(SHUT_KEY, JSON.stringify(open ? { ...shutOn(), ...Object.fromEntries(pcs.filter((p) => p.counts).map((p) => [p.id, p.since])) } : {}));
     } catch {}
+    if (open) strip?.classList.remove('open'); // your own shut wins over the hold for "Fixed"
     renderInbox();
   });
   strip.classList.toggle('open', open);

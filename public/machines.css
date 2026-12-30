@@ -194,7 +194,7 @@ input.machine-jobs-fname { flex: 0 1 8rem; }
 .worker-login-flow label { font-size: inherit; color: inherit; }
 .worker-login-flow a { color: var(--accent); }
 .worker-login-busy, .worker-login-acts { display: flex; gap: 0.5rem; align-items: center; }
-.worker-login-acts { flex-wrap: wrap; }
+.worker-login-acts { flex-wrap: wrap; align-items: stretch; }
 .worker-login-busy .cui-spin { flex: none; }
 .worker-login-code { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-self: stretch; }
 .worker-login-code input { flex: 1 1 12rem; min-width: 0; }

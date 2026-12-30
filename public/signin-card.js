@@ -71,7 +71,8 @@ export function signInNotice(card, signed) {
     const done = mine?.step === 'done' && mine.id === seen;
     if (done) signed();
     const other = signingIn(s) && !mine;
-    const runs = !!m?.worker?.signs;
+    const away = !!m?.worker && !m.worker.here;
+    const runs = !!m?.worker?.signs && !away;
     // Until the machines are here the button stands: a press reads them.
     go.hidden = !open || done || signingIn(mine) || (!!view?.machines && !runs);
     go.disabled = !!other;
@@ -81,9 +82,11 @@ export function signInNotice(card, signed) {
         ? [flowAt(m, /** @type {NonNullable<typeof mine>} */ (mine), `card-${card.id}`)]
         : open && other
           ? [h('p', { class: 'muted' }, `Account ${s?.n}'s sign-in is under way there. This one can start after it.`)]
-          : open && m?.worker && !runs
-            ? terminalSteps(m, its.n)
-            : [],
+          : open && away
+            ? [h('p', { class: 'muted' }, `${m?.name} is offline or asleep. Turn it on to sign in there.`)]
+            : open && m?.worker && !runs
+              ? terminalSteps(m, its.n)
+              : [],
     );
   };
   go.addEventListener('click', async () => {

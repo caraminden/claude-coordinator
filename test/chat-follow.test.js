@@ -208,3 +208,27 @@ test("a scroll that isn't a person's, while following, goes back to the end", ()
   assert.equal(latest.hidden, true);
   chat.destroy();
 });
+
+test("the browser's Find, which scrolls with the keyboard in its own bar, lets go of the end; growth meanwhile doesn't", () => {
+  const { chat, log, latest } = mount();
+  document.hasFocus = () => false;
+  try {
+    clock += 5000;
+    box.content = 1500; // an image came in: the page's own nudge arrives before the chat hears of its new size
+    box.scrollTop = 700;
+    flush();
+    assert.ok(box.atEnd, `at ${box.top}, not the end (1100)`);
+    flush();
+    box.scrollTop = 100; // a match
+    flush();
+    assert.equal(box.top, 100);
+    assert.equal(latest.hidden, false);
+    box.content = 1800;
+    resized(log);
+    flush();
+    assert.equal(box.top, 100, 'and more comes');
+  } finally {
+    delete document.hasFocus;
+  }
+  chat.destroy();
+});

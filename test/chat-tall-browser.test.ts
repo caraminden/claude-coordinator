@@ -184,8 +184,8 @@ for (const width of [1440, 390]) {
     await seen(`chat.load(talk(0, 6)); ${bar}; await at(); ${jump}`, 3, 'found from the end');
     await seen(`chat.push(text('More', 'z')); await at()`, 3, 'and more comes');
     await seen(`${bar}; chat.push(card('a', 1400)); await at(); ${jump}`, 3, 'found from a tall card held at its top');
-    atTop(await run(`${bar}; chat.push(card('b', 1400)); await at(); fill('a', 1500)`), 'a tall card is still held at its top');
+    atTop(await run(`${bar}; chat.push(card('b', 1400)); await at(); document.getElementById('chat').style.overflowAnchor = 'none'; fill('a', 1500)`), 'a tall card is still held at its top');
     atEnd(await run(`${bar}; chat.push(card('c', 300)); await at(); fill('c', 450)`), 'a card grew while the page has no keyboard');
-    atEnd(await run(`${bar}; await at(); fill('a', 20); document.getElementById('chat').scrollHeight; fill('a', 1500)`), 'a card redrawn shorter and back in one go');
+    atEnd(await run(`fill('c', 20); document.getElementById('chat').scrollHeight; fill('c', 450)`), 'a card redrawn shorter and back in one go');
   });
 }

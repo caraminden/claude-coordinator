@@ -13,6 +13,8 @@ import { gzip } from 'node:zlib';
 import { shellOff } from './shell.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ToolsFound } from './ci-tools.ts';
+import type { ToolInstallState } from './tool-install.ts';
 import type { SchemeReleases } from './releases.ts';
 import { thrown } from './thrown.ts';
 import type { Storm } from './memory-storms.ts';
@@ -210,6 +212,8 @@ export const upgrades = (req: IncomingMessage, appsDomain: string | null) => (re
  */
 /** `ships`: the ship lines' inputs main keeps in memory (#1628): the Citadel line's queue folder and every scheme's releases. */
 export type Ships = { queue: string | null; releases: SchemeReleases[] };
+/** What each machine's runner agents last said of its CI tools, for the CI page (toolsView, src/routes/machines.ts), by machine id. */
+export type MachineTools = Record<number, { found?: ToolsFound; msvc?: boolean; install: ToolInstallState | null }>;
 /** The Status page's inputs as main posts them (reader-live.ts), for a reader's StatusPage (reader.ts). */
 export interface StatusSnap {
   bootAt: number;
@@ -225,9 +229,9 @@ export interface StatusSnap {
   units: UnitState[] | null;
   jobs: JobRow[];
 }
-export type Snapshot = { ready: boolean; live: Record<number, unknown>; status: StatusSnap | null; builds: Record<number, unknown>; cabals: Record<number, CabalCard[]>; ownScheme: number | null; previews: boolean; ships: Ships | null };
-export type SnapDelta = { ready?: true; live?: Record<number, unknown>; status?: StatusSnap; builds?: Record<number, unknown>; cabals?: Record<number, CabalCard[]>; ownScheme?: number | null; previews?: boolean; ships?: Ships };
-export const emptySnapshot = (): Snapshot => ({ ready: false, live: {}, status: null, builds: {}, cabals: {}, ownScheme: null, previews: false, ships: null });
+export type Snapshot = { ready: boolean; live: Record<number, unknown>; status: StatusSnap | null; builds: Record<number, unknown>; cabals: Record<number, CabalCard[]>; ownScheme: number | null; previews: boolean; ships: Ships | null; tools: MachineTools | null };
+export type SnapDelta = { ready?: true; live?: Record<number, unknown>; status?: StatusSnap; builds?: Record<number, unknown>; cabals?: Record<number, CabalCard[]>; ownScheme?: number | null; previews?: boolean; ships?: Ships; tools?: MachineTools };
+export const emptySnapshot = (): Snapshot => ({ ready: false, live: {}, status: null, builds: {}, cabals: {}, ownScheme: null, previews: false, ships: null, tools: null });
 export function applySnap(s: Snapshot, d: SnapDelta) {
   if (d.ready) s.ready = true;
   if (d.live) Object.assign(s.live, d.live);
@@ -237,6 +241,7 @@ export function applySnap(s: Snapshot, d: SnapDelta) {
   if (d.ownScheme !== undefined) s.ownScheme = d.ownScheme;
   if (d.previews !== undefined) s.previews = d.previews;
   if (d.ships) s.ships = d.ships;
+  if (d.tools) s.tools = d.tools;
 }
 
 type Answer = { status: number; headers: Record<string, string | string[]>; body: Uint8Array };
@@ -270,7 +275,11 @@ export function socketBase(env = process.env, tmp = tmpdir()) {
  * once its reader threads have gone, which the exit waits for (#1625).
  * `publish()` posts a change to the readers' snapshot (Snapshot); `statics()` the front end's files, which it serves (Statics).
  */
-export function listenThroughFront(server: Server, opts: FrontOptions, on: { listening: (port: number) => void; usage: (args: unknown[]) => void; setting: (key: string, value: unknown) => void; seen: (name: string, projectId: number, keys: string[]) => void; health: (kind: string, text: string) => void }) {
+export function listenThroughFront(
+  server: Server,
+  opts: FrontOptions,
+  on: { listening: (port: number) => void; usage: (args: unknown[]) => void; setting: (key: string, value: unknown) => void; seen: (name: string, projectId: number, keys: string[]) => void; look: (projectId: number) => void; health: (kind: string, text: string) => void },
+) {
   // A private folder (0700) for the socket: only this account can reach it, so only the front thread sets the peer header.
   const dir = mkdtempSync(join(socketBase(), 'citadel-'));
   const sock = join(dir, 'main.sock');
@@ -309,13 +318,14 @@ export function listenThroughFront(server: Server, opts: FrontOptions, on: { lis
     const held = early!;
     early = null;
     for (const m of held) post(m);
-    front.on('message', (m: { listening?: number; usage?: unknown[][]; setting?: [string, unknown]; seen?: [string, number, string[]]; health?: [string, string]; stopped?: true; quiet?: true }) => {
+    front.on('message', (m: { listening?: number; usage?: unknown[][]; setting?: [string, unknown]; seen?: [string, number, string[]]; look?: number; health?: [string, string]; stopped?: true; quiet?: true }) => {
       if (m.stopped) stopped();
       if (m.quiet) quieted();
       if (m.listening !== undefined) on.listening(m.listening);
       for (const args of m.usage ?? []) on.usage(args);
       if (m.setting) on.setting(m.setting[0], m.setting[1]);
       if (m.seen) on.seen(...m.seen);
+      if (m.look) on.look(m.look);
       if (m.health) on.health(m.health[0], m.health[1]);
     });
     front.on('error', (err) => console.error(`Front thread failed: ${thrown(err).stack ?? err}`));
@@ -505,7 +515,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
     };
     readers.add(r);
     const started = Date.now();
-    r.worker.on('message', (m: { ready?: true; alive?: true; id?: number; answer?: Answer | null; usage?: unknown[][]; setting?: [string, unknown]; seen?: [string, number, string[]] }) => {
+    r.worker.on('message', (m: { ready?: true; alive?: true; id?: number; answer?: Answer | null; usage?: unknown[][]; setting?: [string, unknown]; seen?: [string, number, string[]]; look?: number }) => {
       const back = !r.stuck && (r.late || r.silent || m.ready);
       r.heard = Date.now();
       if (!r.stuck) r.late = r.silent = false;
@@ -524,7 +534,7 @@ function runFront(opts: FrontOptions & { sock: string; posted: Int32Array }) {
         const next = r.open.values().next().value;
         if (first === m.id && next) next.at = Date.now();
       }
-      if (m.usage || m.setting || m.seen) parentPort!.postMessage({ usage: m.usage, setting: m.setting, seen: m.seen });
+      if (m.usage || m.setting || m.seen || m.look) parentPort!.postMessage({ usage: m.usage, setting: m.setting, seen: m.seen, look: m.look });
       if (back) trim();
       if (back || m.id !== undefined) for (const a of asks) give(a);
     });

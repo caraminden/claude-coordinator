@@ -345,7 +345,10 @@ export async function answer(app: App, auth: Auth, routes: ReturnType<typeof rou
   } catch (err) {
     // What the main thread's own catch answers for a refusal; anything else (a write this connection refused, a
     // fault the main thread records) is asked again there.
-    if (!(err instanceof HttpError) || err.status >= 500 || collect.headersSent) return null;
+    if (!(err instanceof HttpError) || err.status >= 500 || collect.headersSent) {
+      console.error(`Reader: ${own ? own.url.split('?')[0] : url.pathname} goes to the main thread: ${err instanceof Error ? err.message : err}`);
+      return null;
+    }
     json(res, err.status, { error: err.message });
   }
   // A gzipped answer comes a moment later; one that never comes is the main thread's to find out.
@@ -401,6 +404,10 @@ if (workerData?.reader) {
   const homeNotes = async (m: { url: string }) => {
     if (/^(?:\/c)?\/api\/home(?:\?|$)/.test(m.url)) await Promise.race([homeBuckets.ready(store), sleep(2 * READER_ANSWER_MS)]);
   };
+  const tools = () => {
+    if (!snap.tools) throw new Error("No snapshot of the machines' tools yet");
+    return snap.tools;
+  };
   const ships = () => {
     if (!snap.ships) throw new Error('No ship lines snapshot yet');
     return snap.ships;
@@ -436,8 +443,16 @@ if (workerData?.reader) {
     // The CI page's (/api/ci, /api/ci-desktop): CI health is in the database, the desktops' load in the Status snapshot.
     ciHealth: Object.assign(Object.create(CiHealth.prototype), { store }),
     // Home's lines about a person's own machines, from the database.
-    machines: mainOnly({ notices: Object.assign(Object.create(MachineNotices.prototype), { d: { store, now: Date.now } }) }),
+    machines: mainOnly({
+      // The CI page's: what each machine's runner agent said of its tools, and an install there.
+      runnerMsvc: { get: (id: number) => tools()[id]?.msvc },
+      toolInstalls: { view: (id: number) => tools()[id]?.install ?? null },
+      notices: Object.assign(Object.create(MachineNotices.prototype), { d: { store, now: Date.now } }),
+    }),
+    // Opening the CI page has the main thread look at the scheme's repo for its tools, when a look is due.
+    repoTools: { look: (p: { id: number }) => Promise.resolve(parentPort!.postMessage({ look: p.id })) },
     ciLoad: {
+      tools: { get: (id: number) => tools()[id]?.found },
       views: () => {
         if (!snap.status) throw new Error('No Status snapshot yet');
         return snap.status.desktops;

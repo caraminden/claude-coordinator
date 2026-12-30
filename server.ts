@@ -804,8 +804,12 @@ function liveOn(head: string | null, booted = false) {
 }
 // A minion waiting on a scheme's folder hears once it is there (#2599, src/folder-asks.ts); set once the app is.
 let folderWatch: (() => void) | null = null;
+/** What each machine's runner agent said of its CI tools, for the readers' CI page (src/reader-live.ts). */
+const machineTools = () => Object.fromEntries(store.listMachines().map(({ id }) => [id, { found: ciLoad.tools.get(id), msvc: machines.runnerMsvc.get(id), install: machines.toolInstalls.view(id) }]));
 /** Every change to a machine, told once per 100 ms however many agents dial in at once (src/soon.ts). */
 const machinesChanged = soon('the machines list to pages', 100, () => {
+  // The readers first: a page told of the change asks one of them for it.
+  throughFront?.publish({ tools: machineTools() });
   broadcast({ type: 'machines', machines: machines.list() });
   try {
     folderWatch?.();
@@ -3854,6 +3858,7 @@ if (config.front) {
         if (PAGE_READ_SETTING.test(key)) store.setSetting(key, value);
       },
       seen: (name, projectId, keys) => store.setSeenItems(name, projectId, keys, true),
+      look: (id) => void repoTools.look({ id, repo_dir: store.getProject(id)?.repo_dir ?? null }),
       health: (kind, text) => {
         try {
           void store.addHealthEvent(kind, Date.now(), null, text);
@@ -3884,6 +3889,7 @@ if (config.front) {
     previews: !!previews,
     status,
     ships: shipInputs,
+    tools: machineTools,
     statusInputs: {
       bootAt: BOOT_AT,
       commit: BOOT_COMMIT ?? '',

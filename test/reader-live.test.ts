@@ -22,6 +22,7 @@ const bare = {
   previews: false,
   status: { unitRows: async () => [] },
   ships: () => ({ queue: null, releases: [] }),
+  tools: () => ({}),
   statusInputs: { bootAt: 0, commit: '', probing: false, lastMs: () => null, readerMs: () => null, storms: none, easing: none, desktops: none, diskUse: () => null },
 };
 
@@ -72,6 +73,7 @@ test('a handed-over snapshot is posted whole and ready at once, and the first pa
       previews: false,
       status: { unitRows: async () => [] },
       ships: () => ({ queue: null, releases: [] }),
+      tools: () => ({}),
       statusInputs: { bootAt: 9, commit: 'new', probing: false, lastMs: () => null, readerMs: () => null, storms: none, easing: none, desktops: none, diskUse: () => null },
       sweepMs: 3_600_000,
     }) as unknown as LiveDeps;

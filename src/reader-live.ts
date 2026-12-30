@@ -5,7 +5,7 @@
 // page's inputs that live in memory. Only what changed is posted.
 import type { Store, ContraptionRow } from './db.ts';
 import type { Runner } from './runner.ts';
-import type { SnapDelta, Ships, StatusSnap } from './front.ts';
+import type { MachineTools, SnapDelta, Ships, StatusSnap } from './front.ts';
 import type { StatusPage } from './status-page.ts';
 import type { DiskUse } from './app-services.ts';
 import { jobList } from './every.ts';
@@ -38,6 +38,7 @@ export type LiveDeps = {
   /** The Status page's in-memory inputs, as server.ts gives them to its StatusPage. */
   /** The ship lines' inputs (Ships in src/front.ts), for /api/ship-lines. */
   ships: () => Ships;
+  tools: () => MachineTools;
   statusInputs: {
     bootAt: number;
     commit: string;
@@ -120,7 +121,7 @@ export function publishLive(d: LiveDeps) {
       jobs: jobList(),
     };
     const projects = store.listProjects();
-    const delta: SnapDelta = { status, ships: d.ships(), builds: Object.fromEntries(projects.map((p) => [p.id, d.builds(p.id)])), cabals: Object.fromEntries(projects.map((p) => [p.id, d.cabals(p.id)])), ownScheme: d.ownScheme(), previews: d.previews };
+    const delta: SnapDelta = { status, ships: d.ships(), tools: d.tools(), builds: Object.fromEntries(projects.map((p) => [p.id, d.builds(p.id)])), cabals: Object.fromEntries(projects.map((p) => [p.id, d.cabals(p.id)])), ownScheme: d.ownScheme(), previews: d.previews };
     const json = JSON.stringify(delta);
     if (json !== lastOther) d.publish(delta);
     lastOther = json;

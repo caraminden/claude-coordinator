@@ -10,6 +10,7 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { after, test } from 'node:test';
+import { cleanSample } from '../src/ci-load.ts';
 import { Store } from '../src/db.ts';
 import { homeVisitKey } from '../src/db-keys.ts';
 import { READER_PATHS, READER_ROUTES } from '../src/front.ts';
@@ -183,14 +184,26 @@ async function answers(srv: Booted, reader = false) {
 let viaMain: Record<string, Got>;
 
 test('with readers off, the main thread answers everything (the reference answers)', { timeout: 120_000 }, async () => {
-  const srv = await bootServer({ root, env: { CITADEL_FRONT: '0' } });
+  let srv = await bootServer({ root, env: { CITADEL_FRONT: '0' } });
   try {
     for (const name of ['Max', 'Olive']) {
       const made = await srv.call('/api/people', { name });
       await fetch(`${srv.base}/api/invite/${made.data.token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'a-long-password' }) });
     }
     store.addMember(A.id, store.findUser('name', 'Max')!.id);
+    // Cara's PC lends CI to scheme A, its agent's word on its tools stored: a server reads it when it starts.
+    await srv.stop();
+    const cara = store.findUser('name', 'Cara')!;
+    const pc = store.createMachine('Desk', 'x', 'Cara', cara.id);
+    store.setMachineRole(pc.id, 'ci', { on: true, projects: [A.id] });
+    store.addRunnerLoad(pc.id, Date.now(), JSON.stringify(cleanSample({ os: 'windows', host: 'Desk', cores: 8, cpu: 10, mem_total: 32e9, mem_free: 16e9, runners: [], msvc: true, tools: { 'dotnet-8': true, gpu: false } }, Date.now())));
+    // The page lists a scheme by its saved view of GitHub; the looks at GitHub itself are off for the file's length.
+    store.db.prepare('UPDATE projects SET repo_url = ? WHERE id = ?').run('https://github.com/example/a', A.id);
+    store.setSetting('ci-health:pausedUntil', Date.now() + 86_400_000);
+    store.setSetting(`ci-health:view:${A.id}`, { at: 1, slug: 'example/a', branch: 'main', runners: null, waiting: [], workflows: [], runs: [] });
+    srv = await bootServer({ root, env: { CITADEL_FRONT: '0' } });
     viaMain = await answers(srv);
+    assert.match(viaMain['cara /api/ci'].body, /"name":"Desk"[^}]*"dotnet-8":true/, 'the CI page shows a PC and its tools');
     assert.ok(Object.values(viaMain).every((g) => !g.reader));
     // The main thread listening alone stamps its own time on each answer, refusals too (#1752).
     for (const [key, got] of Object.entries(viaMain)) assert.ok(got.timed, `main's answer to ${key} carries Server-Timing`);

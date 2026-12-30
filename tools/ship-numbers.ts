@@ -108,7 +108,11 @@ function merge(mainSide: string, basePath: string, oursPath: string, theirsPath:
   const withHistory = (h: History) => [...h.lines.slice(0, h.start + 1), ...merged, ...h.lines.slice(h.end)];
   // Lines the moving side added over the base that check schema_version get the new numbers.
   const mine = addedLines(O, moveText);
-  if (!mine) return plain();
+  if (!mine) {
+    // Never clean, as a check may still say an old number. No markers for a ship: its other rules would settle those.
+    if (process.env.LAND_MERGE_DIFF3 !== '1') plain();
+    return 1;
+  }
   const moved = withHistory({ ...move, lines: move.lines.map((l, i) => (!mine.has(i) || !l.includes('schema_version') ? l : l.replace(/\b\d+\b/g, (d) => String(to.get(Number(d)) ?? d)))) });
   const [ours, theirs] = mainSide === 'theirs' ? [moved, withHistory(keep)] : [withHistory(keep), moved];
   return mergeFile(mainSide, oursPath, O, ours.join('\n'), theirs.join('\n'));

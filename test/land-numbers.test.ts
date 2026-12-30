@@ -170,16 +170,32 @@ test('an ADR renumber whose search for the old file name fails stops the ship wi
   assert.equal(show(r, 'main', 'notes.md'), 'Per ADR 0003 ([mine](docs/adr/0003-mine.md)).');
 });
 
-test("a schema merge whose diff for the branch's own lines fails is no clean merge with the old number left in a check", () => {
+test("a schema merge whose diff for the branch's own lines fails is never a clean one: a check in it may still say the old number", () => {
   const r = start();
-  const texts = [db(BASE), db([...BASE, [96, 'theirs (#2)']], undefined, check(96, 'theirs')), db([...BASE, [96, 'mine (#1)']], check(96, 'mine'))];
-  const paths = texts.map((t, i) => (writeFileSync(join(r.dir, `side${i}`), t), join(r.dir, `side${i}`)));
   const bad = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.algorithm', GIT_CONFIG_VALUE_0: 'nonsense' }; // git diff exits 128
-  const res = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'tools', 'ship-numbers.ts'), 'merge', 'ours', ...paths], { cwd: r.wt, env: { ...env, ...bad }, encoding: 'utf8' });
-  assert.equal(res.status, 1, res.stderr);
-  assert.match(res.stderr, /^git diff for the lines this branch adds failed: .*diff\.algorithm/m);
-  const left = readFileSync(paths[1], 'utf8');
-  for (const said of ['<<<<<<< ours', "[96, 'theirs (#2)']", "[96, 'mine (#1)']"]) assert.ok(left.includes(said), `${said}: git's own conflict, both sides in it:\n${left}`);
+  const tools = join(import.meta.dirname, '..', 'tools');
+  const mine: [number, string] = [96, 'mine (#1)'];
+  const main: [number, string][] = [...BASE, [96, 'theirs (#2)']];
+  const merge = (name: string, texts: string[], cmd: string, args: string[], after: string[], extra: Record<string, string> = bad) => {
+    const paths = texts.map((t, i) => (writeFileSync(join(r.dir, `${name}${i}`), t), join(r.dir, `${name}${i}`)));
+    const res = spawnSync(cmd, [...args, 'ours', ...paths, ...after], { cwd: r.wt, env: { ...env, CITADEL_TOOLS: tools, ...extra }, encoding: 'utf8' });
+    return { ...res, left: readFileSync(paths[1], 'utf8') };
+  };
+  // By hand (take): git's own conflict, both sides in it.
+  const hand = merge('hand', [db(BASE), db(main, undefined, check(96, 'theirs')), db([...BASE, mine], check(96, 'mine'))], process.execPath, [join(tools, 'ship-numbers.ts'), 'merge'], []);
+  assert.equal(hand.status, 1, hand.stderr);
+  assert.match(hand.stderr, /^git diff for the lines this branch adds failed: .*diff\.algorithm/m);
+  for (const said of ['<<<<<<< ours', "[96, 'theirs (#2)']", "[96, 'mine (#1)']"]) assert.ok(hand.left.includes(said), `${said}:\n${hand.left}`);
+  // A ship's rebase, on the branch's second commit: its line moved to 97 with the first, so git alone would merge the check
+  // cleanly, and the rule for MIGRATIONS would settle that clash.
+  const second = [db([...BASE, mine]) + migrations(), db([...main, [97, mine[1]]]) + migrations('theirs'), db([...BASE, mine], check(96, 'mine')) + migrations('mine')];
+  const ship = (name: string, extra?: Record<string, string>) => merge(name, second, 'bash', [join(tools, 'land-core.sh'), '--merge'], ['src/db.ts'], extra);
+  const well = ship('well', {});
+  assert.equal(well.status, 0, well.stderr);
+  assert.ok(well.left.includes(check(97, 'mine')), well.left);
+  const failed = ship('failed');
+  assert.equal(failed.status, 1, failed.left);
+  assert.match(failed.stderr, /^git diff for the lines this branch adds failed/m);
 });
 
 test("every ADR whose title carries a number carries its file name's", () => {

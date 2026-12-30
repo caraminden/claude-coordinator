@@ -107,7 +107,7 @@ land_self() {
 self=$(land_self)
 # This ship over again in the land.sh on disk, the lock kept on fd 9; the caller sets LAND_REDO or LAND_RETRY_NOW.
 land_again() {
-  LAND_REBASED=1 LAND_QUICK_KEPT=${quick_go:-},${quick_again:-},${quick_only:-} LAND_BUILD=$build LAND_PRE=$pre LAND_RETRIED=$retried LAND_FLAKE_KEPT=$flake_kept LAND_ASIDE=$aside exec bash "$tools/land.sh" "${args[@]}"
+  LAND_REBASED=1 LAND_QUICK_KEPT=${quick_go:-},${quick_again:-},${quick_only:-},${quick_full:-} LAND_BUILD=$build LAND_PRE=$pre LAND_RETRIED=$retried LAND_FLAKE_KEPT=$flake_kept LAND_ASIDE=$aside exec bash "$tools/land.sh" "${args[@]}"
 }
 here=$(git rev-parse --show-toplevel)
 cd "$here" # the tests run from the worktree's top, wherever in it this was started
@@ -139,7 +139,7 @@ resumed= redo=
 build_tip # tools/land/build.sh
 now_again=${LAND_RETRY_NOW:-}
 pre=${LAND_PRE:-} # the branch as it was before the rebase, from the copy that rebased (the prompt baseline, below)
-IFS=, read -r quick_go quick_again quick_only <<<"${LAND_QUICK_KEPT:-}" # a quick train's front still is one (tools/land/quick.sh)
+IFS=, read -r quick_go quick_again quick_only quick_full <<<"${LAND_QUICK_KEPT:-}" # a quick train's front still is one (tools/land/quick.sh)
 quick_pick=$quick_go
 unset LAND_REBASED LAND_REDO LAND_QUICK_KEPT LAND_BUILD LAND_RETRY_NOW LAND_RETRIED LAND_FLAKE_KEPT LAND_ASIDE LAND_PRE
 if [ -n "$check" ]; then

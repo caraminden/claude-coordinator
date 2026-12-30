@@ -123,8 +123,9 @@ test('gap train: a quick check gives up on a runner after 60 s and its ship goes
 test("gap train: a front its quick check sent to the full suite isn't checked again with nothing else in line", async () => {
   // 2 and 3 are full ones, so 4 is planned as a quick train on them, and is alone in line once they land.
   const full = { env: { LAND_RISK: 'medium' } };
+  // FAKE_NEW_LAND: its rebase brought a new land.sh, so it starts over in it.
   for (const [out, said] of [
-    [{ FAKE_QUICK_FREE: '999' }, /its quick check gave no verdict \(nothing ran on CI \(no runner took it within 60 s\)\), so it goes on as a full train's front/],
+    [{ FAKE_QUICK_FREE: '999', FAKE_NEW_LAND: '1' }, /its quick check gave no verdict \(nothing ran on CI \(no runner took it within 60 s\)\), so it goes on as a full train's front/],
     [{ FAKE_QUICK_OUT: 'light check: red: f4.txt' }, /its quick check was red in f4.txt, which ticket\/4-x changed, so it goes on as a full train's front/],
   ] as [Record<string, string>, RegExp][]) {
     const l = await line([{}, full, full, { env: low }], (d) => ({ ...quick(d), ...out }), on);
@@ -261,12 +262,12 @@ eval "$(sed -n '/^land_again() {/,/^}/p' ${tools}/land.sh)"
 for f in train_drop train_release top_done early_end ci_done queue_done quick_end land_timing prep_check train_verdict say; do eval "$f() { :; }"; done
 queue_lock() { echo "in line, yield \${QUEUE_YIELD:-}"; queue_wait_check; }
 quick_wait() { echo 'its place'; }
-quick_at_lock() { quick_go=1 quick_only=' 12 14 ' quick_again=''; }
+quick_at_lock() { quick_go=1 quick_only=' 12 14 ' quick_again='' quick_full=1; }
 tools=${dir} state=${dir} branch=ticket/5-x build='' pre=abc retried='' flake_kept='' aside='' DEPLOY_QUEUE_TICKET=${dir}/3 args=()
 exec 9>${dir}/lock
 requeue back`;
   const res = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: scriptEnv() });
   rmSync(dir, { recursive: true });
   assert.equal(res.stderr, '');
-  assert.equal(res.stdout, 'in line, yield yield\nits place\nagain: 1,, 12 14 , now 1\n');
+  assert.equal(res.stdout, 'in line, yield yield\nits place\nagain: 1,, 12 14 ,1, now 1\n');
 });

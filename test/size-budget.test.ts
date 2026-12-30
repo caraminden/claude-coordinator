@@ -128,7 +128,8 @@ export const SHIP_LIMITS = {
   // +300 for #2816's wait through a Citadel restart, in tools/land/ci.sh (Cara, 2026-12-22, on its ship card: "Ship It")
   // +900 for #2896's refusal of a ship's own flaky test (asked on its ship card, whose "Ship It" is the go)
   // +400 for #3055's flake errors kept by the smoke check (asked on its ship card, whose "Ship It" is the go)
-  total: 269_900,
+  // +100 for #3166's one quick check per ship (asked on its ship card, whose "Ship It" is the go)
+  total: 270_000,
   longLines: 176,
 };
 

@@ -352,6 +352,33 @@ test('numbered things: a Stop as the renumbering commits leaves nothing half ren
   assert.equal(res.status, 0, res.stderr);
 });
 
+test('numbered things: a search for the old name that fails stops the ship with nothing renamed, and a version-only raise makes no search', () => {
+  const r = numbered();
+  git(r.wt, 'config', 'grep.threads', 'nonsense'); // git grep exits 128
+  r.commit(r.wt, TOC, '## Title: Beacon\n## Version: 0.2.1\n');
+  r.commit(r.wt, 'mine.lua', 'x\n');
+  r.commit(r.main, 'theirs.lua', 'y\n'); // else the two version commits are one and the same
+  r.commit(r.main, TOC, '## Title: Beacon\n## Version: 0.2.1\n');
+  const raised = r.run();
+  assert.equal(raised.status, 0, raised.stderr);
+  assert.equal(show(r, TOC), '## Title: Beacon\n## Version: 0.2.2');
+  r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');
+  r.commit(r.wt, 'load.ts', "run('0002-mine.sql');\n");
+  r.commit(r.main, 'db/migrations/0002-theirs.sql', 'theirs\n');
+  const main = git(r.main, 'rev-parse', 'main');
+  const res = r.run();
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /git grep -lzIF -e 0002-mine failed/);
+  assert.match(res.stderr, /renumbering this branch's files failed \(above\), and what it changed was put back/);
+  assert.equal(git(r.main, 'rev-parse', 'main'), main, 'main untouched');
+  assert.equal(git(r.wt, 'status', '--porcelain'), '');
+  assert.ok(existsSync(join(r.wt, 'db/migrations/0002-mine.sql')), 'not renamed');
+  git(r.wt, 'config', '--unset', 'grep.threads');
+  const again = r.run();
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(show(r, 'load.ts'), "run('0003-mine.sql');");
+});
+
 test("numbered things: the renumbering's title starts with #N when the branch's commits do, so the title check passes it", () => {
   const r = numbered();
   r.commit(r.wt, 'db/migrations/0002-mine.sql', 'mine\n');

@@ -152,6 +152,35 @@ test("an ADR renumber reaches a file with a space in its name, and leaves a ment
   assert.equal(show(r, 'main', 'my notes.md'), 'Per ADR 0003.\nUnlike ADR 0002 ([theirs](docs/adr/0002-theirs.md)).\nNot docs/adr/0002 ([theirs](docs/adr/0002-theirs.md)).');
 });
 
+test('an ADR renumber whose search for the old file name fails stops the ship with nothing renamed or rewritten', () => {
+  const r = start();
+  write(r.wt, { 'docs/adr/0002-mine.md': '# ADR 0002: mine\n', 'notes.md': 'Per ADR 0002 ([mine](docs/adr/0002-mine.md)).\n' }, '#1: ADR 0002 mine');
+  write(r.source, { 'docs/adr/0002-theirs.md': '# ADR 0002: theirs\n' }, '#2: ADR 0002 theirs');
+  git(r.wt, 'config', 'grep.threads', 'nonsense'); // git grep exits 128
+  const main = git(r.source, 'rev-parse', 'main');
+  const res = r.run();
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /^git grep for 0002-mine\.md failed: .*grep\.threads/m);
+  assert.match(res.stderr, /renumbering this branch's ADRs failed/);
+  assert.equal(git(r.source, 'rev-parse', 'main'), main, 'main untouched');
+  assert.equal(git(r.wt, 'status', '--porcelain'), '', 'nothing half renamed');
+  git(r.wt, 'config', '--unset', 'grep.threads');
+  const again = r.run();
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(show(r, 'main', 'notes.md'), 'Per ADR 0003 ([mine](docs/adr/0003-mine.md)).');
+});
+
+test("a schema merge whose diff for the branch's own lines fails is no clean merge with the old number left in a check", () => {
+  const r = start();
+  const texts = [db(BASE), db([...BASE, [96, 'theirs (#2)']], undefined, check(96, 'theirs')), db([...BASE, [96, 'mine (#1)']], check(96, 'mine'))];
+  const paths = texts.map((t, i) => (writeFileSync(join(r.dir, `side${i}`), t), join(r.dir, `side${i}`)));
+  const bad = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.algorithm', GIT_CONFIG_VALUE_0: 'nonsense' }; // git diff exits 128
+  const res = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'tools', 'ship-numbers.ts'), 'merge', 'ours', ...paths], { cwd: r.wt, env: { ...env, ...bad }, encoding: 'utf8' });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stderr, /^git diff for the lines this branch adds failed: .*diff\.algorithm/m);
+  assert.equal(readFileSync(paths[1], 'utf8'), texts[1], "main's side as it was");
+});
+
 test("every ADR whose title carries a number carries its file name's", () => {
   const dir = join(import.meta.dirname, '..', 'docs', 'adr');
   const wrong = readdirSync(dir).filter((f) => {

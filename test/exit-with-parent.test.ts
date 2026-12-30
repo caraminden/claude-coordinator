@@ -51,7 +51,9 @@ test('boots', async () => {
 test('hangs', { timeout: 500 }, () => new Promise(() => {}));
 `,
   );
-  spawnSync(process.execPath, ['--test', '--test-force-exit', file], { timeout: 60_000, stdio: 'ignore', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+  // The servers' compile cache, in memory, not the run's own: the file writes it inside its exit, about 390 files in a new
+  // worktree (each smoke check's), which on a busy disk held it past this test's 60 s (#3123).
+  spawnSync(process.execPath, ['--test', '--test-force-exit', file], { timeout: 60_000, stdio: 'ignore', env: { ...process.env, ...compileCache(), NODE_TEST_CONTEXT: undefined } });
   const pid = await pidFrom(tmp.path('hang.pid'));
   await until('the hung test file’s server to exit', async () => !alive(pid));
 });

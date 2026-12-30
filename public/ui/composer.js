@@ -410,7 +410,7 @@ export function mountComposer(el, opts) {
     let sent;
     try {
       const answer = opts.send(text);
-      if (typeof answer?.then === 'function') keepSending(draftKey); // else it went at once
+      if (answer instanceof Object && 'then' in answer) keepSending(draftKey); // else it went at once
       sent = Promise.resolve(answer);
     } catch (err) {
       sent = Promise.reject(err);

@@ -67,7 +67,7 @@ const josh = store.createUser({ name: 'Josh', login: 'josh' });
 store.addMember(project.id, cara.id);
 store.addMember(project.id, josh.id);
 
-const inside = (r: Runner) => r as unknown as { turns: Map<number, { dir: string }>; lanes: { busy(id: number): boolean }; launchTurn: () => Promise<unknown> };
+const inside = (r: Runner) => r as unknown as { turns: Map<number, { dir: string }>; lanes: { busy(id: number): boolean }; turnLine: { warm: Map<number, number> }; launchTurn: () => Promise<unknown> };
 
 const sent: { type: string; line?: unknown }[] = [];
 function makeRunner() {
@@ -1183,8 +1183,9 @@ test("a conflict prep's turn runs at perigee, and the minion's others where they
   const { desk, m } = await shipsAsItStarts();
   const prep = (id: number) => runner.send(id, 'Citadel', 'record the fix', [], { fyi: true, here: true });
   const place = (id: number) => runner.machineHost.mark(id);
-  const warm = (runner.turnLine as unknown as { warm: Map<number, number> }).warm;
-  const [full, pinned, free] = [minion(), minion(), minion()];
+  const warm = inside(runner).turnLine.warm;
+  const free = await veteran();
+  const [full, pinned] = [minion(), minion()];
   // Marked for a machine: that one turn is perigee's, the mark stays.
   runner.runsOn.set(pinned, desk, 'Cara');
   const mark = runner.runsOn.view(pinned);
@@ -1195,45 +1196,36 @@ test("a conflict prep's turn runs at perigee, and the minion's others where they
   end(pinned);
   await idle(pinned);
   // Not marked, perigee full and its person's machine free: the quick lane, not the machine; the machine it last ran on is still its first choice.
-  say(free);
-  await started(free);
-  end(free);
-  await idle(free);
-  unend(free);
   say(full);
   await started(full);
   runner.turnLine.setSize(1, 'Cara');
   warm.set(free, m.id);
   assert.equal(runner.turnLine.hereNow(free), true, 'the quick lane has a worker');
   prep(free);
-  await until('the prep turn', () => turnsOf(free).length === 2);
+  await started(free);
   assert.deepEqual([runner.turnLine.placeOf(free), warm.get(free), place(free)], [0, m.id, null]);
   assert.equal(runner.turnLine.hereNow(free), false, 'its own turn is running');
 });
 
 test('perigee takes no conflict prep while the line is paused, its pool and quick lane are full, or it lacks what the minion needs', async (t) => {
-  const [a, b, c, d] = [minion(), minion(), minion(), minion()];
+  const lane = [await veteran(), await veteran()];
+  const [a, d] = [minion(), minion()];
   assert.equal(runner.turnLine.hereNow(d), true);
   runner.turnLine.setPause(true, 'Cara');
   assert.equal(runner.turnLine.hereNow(d), false);
   runner.turnLine.setPause(false, 'Cara');
-  t.mock.method(runner.machineHost, 'home', () => ({ why: 'perigee has no gpu' }));
+  const home = runner.machineHost.home;
+  t.after(() => (runner.machineHost.home = home));
+  runner.machineHost.home = () => ({ why: 'perigee has no gpu' });
   assert.equal(runner.turnLine.hereNow(d), false);
-  t.mock.restoreAll();
-  for (const id of [b, c]) {
-    say(id);
-    await started(id);
-    end(id);
-    await idle(id);
-    unend(id);
-  }
+  runner.machineHost.home = home;
   say(a);
   await started(a);
   runner.turnLine.setSize(1, 'Cara');
-  for (const id of [b, c]) {
+  for (const id of lane) {
     assert.equal(runner.turnLine.hereNow(d), true, 'a lane worker is free');
     say(id);
-    await until('a lane turn', () => turnsOf(id).length === 2);
+    await started(id);
   }
   assert.equal(runner.turnLine.hereNow(d), false);
 });

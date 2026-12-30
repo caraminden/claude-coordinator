@@ -109,7 +109,7 @@ export const SHIP_LIMITS = {
     'tools/land/gate.sh': 20_000,
     'tools/land/settings.sh': 10_000,
     'tools/land/ship.sh': 10_000,
-    'tools/land/quick.sh': 21_000, // #2243's gap train (Cara, 2026-11-27, on its ship card: "Ship it, raise the limit")
+    'tools/land/quick.sh': 21_200, // #2243's gap train (Cara, 2026-11-27, on its ship card: "Ship it, raise the limit"); +200 for #3166's one quick check per ship (asked on its ship card, whose "Ship It" is the go)
     'tools/land/behind.sh': 10_000, // #2244's full run behind a quick train (Cara, 2026-11-27, on its ship card: "Ship It")
   } as Record<string, number>,
   // +2,500 for step 7's phase functions (their wrappers and indents); Cara, 2026-11-26: "Do steps 6 and 7"

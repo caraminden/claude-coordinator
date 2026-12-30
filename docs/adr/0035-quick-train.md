@@ -47,6 +47,10 @@ Status: accepted, 2026-11-24; the gap train built and off, 2026-11-27 (#2243). M
 - **A runner waited for 60 s, not 360 s (#3166):** `LAND_QUICK_QUEUE`, its own setting; the light check keeps
   `LAND_LIGHT_CHECK_QUEUE` (360 s, ADR 0020). Cara, 2026-12-30, picked "Cut the wait" on the card "Some small ships lose
   6 minutes waiting for your desktop when it's busy." Of the 32 quick checks sent from Dec 20 to Dec 30, 23 got a runner:
-  19 within 40 s, the rest after 59, 95, 124 and 131 s. The other 9 got none and lost the 6 minutes, then ran the full
-  suite anyway (285 s on average for rebase and tests). At 60 s those 9 save about 45 minutes in all, and the 3 slow
-  ones lose about 8. Waiting 135 s would keep those 3 but cost the 9 about 11 minutes more.
+  19 within 40 s, the rest after 59, 95, 124 and 131 s. The other 9 got none and ran the full suite anyway (285 s on
+  average for rebase and tests): 7 lost the 6 minutes, and 2 behind a full train about 2. At 60 s those 9 save about
+  40 minutes in all, and the 3 slow ones lose about 8. Waiting 135 s would keep those 3 and cost the 7 about 9 more.
+  - A check started behind a full train gives up at 60 s too, though that train may run minutes more. None of the 4 such
+    checks in those days got a runner between the 60 s and the train's end.
+  - One check decides: a front whose check gave no verdict, or was red in its own file, runs the full suite, and no longer
+    starts a second quick check when the line behind it is empty.

@@ -271,7 +271,7 @@ quick_pinned() {
 # quick_again: some riders left it on a red, so land_gate checks the rest again.
 quick_at_lock() {
   local q_base q_top q_tn q_br q_riders q_by v x t pins left=''
-  quick_go='' quick_again='' quick_only=''
+  quick_go='' quick_again='' quick_only='' quick_full=''
   [ "${QUEUE_TRAIN:-}" = quick ] || return 0
   QUEUE_TRAIN=train
   quick_on && quick_read && [ "$q_tn" = "${DEPLOY_QUEUE_TICKET##*/}" ] || { quick_stop; return 0; }
@@ -290,6 +290,7 @@ quick_at_lock() {
   [ -n "$v" ] || v=$(quick_check_run "$q_top" "$q_base")
   phase_ticker_end
   rm -f "$state/quick-verdict"
+  quick_full=1 # unless it ships on this check: quick_alone starts no second one
   case $v in
     green)
       say "quick train: its quick check is green on $(git rev-parse --short "$q_top")"
@@ -351,7 +352,7 @@ quick_gate() {
 # A qualifying front with an empty line (no waiter that doesn't qualify) ships its quick train at once. Sets quick_go.
 quick_alone() {
   local q=$state/queue t x l b r n b2 at
-  quick_on && [ -z "${quick_go:-}" ] && [ -z "$split_of" ] && [ -z "$train_only" ] && quick_ok "$branch" "$pre" || return 0
+  quick_on && [ -z "${quick_go:-}${quick_full:-}" ] && [ -z "$split_of" ] && [ -z "$train_only" ] && quick_ok "$branch" "$pre" || return 0
   ! quick_last_on_main || return 0
   # Its own early run, stacked by the train ahead: that full run counts, never thrown away.
   ! { read -r _ b2 at _ 2>/dev/null <"$state/early" && [ "$b2" = "$branch" ]; } || return 0

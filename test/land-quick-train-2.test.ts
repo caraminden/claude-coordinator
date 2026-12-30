@@ -120,6 +120,24 @@ test('gap train: a quick check gives up on a runner after 60 s and its ship goes
   }
 });
 
+test("gap train: a front its quick check sent to the full suite isn't checked again with nothing else in line", async () => {
+  // 2 and 3 are full ones, so 4 is planned as a quick train on them, and is alone in line once they land.
+  const full = { env: { LAND_RISK: 'medium' } };
+  for (const [out, said] of [
+    [{ FAKE_QUICK_FREE: '999' }, /its quick check gave no verdict \(nothing ran on CI \(no runner took it within 60 s\)\), so it goes on as a full train's front/],
+    [{ FAKE_QUICK_OUT: 'light check: red: f4.txt' }, /its quick check was red in f4.txt, which ticket\/4-x changed, so it goes on as a full train's front/],
+  ] as [Record<string, string>, RegExp][]) {
+    const l = await line([{}, full, full, { env: low }], (d) => ({ ...quick(d), ...out }), on);
+    const done = await l.go();
+    done.forEach((d, i) => assert.equal(d.status, 0, `ship ${i + 1}: ${d.stderr}`));
+    assert.match(done[3].stderr, said);
+    assert.equal(quickCalls(l.r.dir).length, 1, done[3].stderr);
+    assert.match(l.c.calls(), new RegExp(`head_sha=${git(l.r.source, 'rev-parse', 'main')}`), '4 ran on CI');
+    assert.deepEqual(l.subjects(), ['base', 'f1.txt: 1', 'f2.txt: 2', 'f3.txt: 3', 'f4.txt: 4']);
+    l.done();
+  }
+});
+
 test('gap train: LAND_QUICK_MAX caps a quick train at that many ships, its front included', async () => {
   const l = await line(mixed, (d) => ({ ...quick(d), LAND_QUICK_MAX: '1' }), on);
   const done = await l.go();

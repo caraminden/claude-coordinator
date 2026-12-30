@@ -1205,7 +1205,10 @@ numbered_clashes() {
       my %to = map { $_->[2] => $_->[3] } @moves;
       my $names = join "|", map quotemeta, sort { length $b <=> length $a } keys %to;
       my %mine = map { $_ => 1 } split /\0/, git_or_die("diff", "-z", "--name-only", "--no-renames", "--diff-filter=AM", $main, "HEAD");
-      for my $f (grep $mine{$_}, split /\0/, git("grep", "-lzIF", map { ("-e", $_) } keys %to) // "") {
+      my @search = ("grep", "-lzIF", map { ("-e", $_) } sort keys %to);
+      my $hits = %to ? git(@search) : ""; # a raise alone has no name to look for
+      defined $hits or $? >> 8 == 1 or die "git @search failed, so nothing was renamed\n"; # 1: no match
+      for my $f (grep $mine{$_}, split /\0/, $hits // "") {
         edit($f, sub { s/(?<![\w-])($names)(?![\w-])/$to{$1}/g });
       }
       git_or_die("mv", "--", $_->[0], "$_->[0].land-renumber") for @moves;

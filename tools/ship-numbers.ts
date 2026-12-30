@@ -23,12 +23,18 @@
 //     free number. Links to its file name are rewritten everywhere, a link's "[NNNN]" text with them; "ADR NNNN" and a
 //     bare "docs/adr/NNNN" only on lines this branch added; the record's own "# NNNN" title too. Prints
 //     one line per rename ("ADR 0016 → 0020: main took 0016", <name> in place of <onto>) and stages what it changed; land.sh commits it.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 << 20 });
+/** What git grep or git diff printed: exit 1 is an answer (no match, a difference), anything above stops here. */
+function answer(what: string, r: SpawnSyncReturns<string>): string {
+  if (r.status === 0 || r.status === 1) return r.stdout;
+  console.error(`${what} failed: ${r.error?.message || r.stderr.trim() || r.signal}`);
+  process.exit(1);
+}
 
 const OPEN = 'export const SCHEMA_HISTORY = [';
 const CLOSE = '] as const;';
@@ -70,7 +76,8 @@ function mergeFile(mainSide: string, out: string, base: string, ours: string, th
 /** The indexes of the lines `to` adds over `from`, by git's diff: by place, so a line main added too still counts. */
 function addedLines(from: string, to: string): Set<number> {
   const out = new Set<number>();
-  for (const m of onTexts([from, to], ([a, b]) => ['diff', '--no-index', '--no-color', '-U0', a, b]).stdout.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
+  const diff = onTexts([from, to], ([a, b]) => ['diff', '--no-index', '--no-color', '-U0', a, b]);
+  for (const m of answer('git diff for the lines this branch adds', diff).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
     for (let i = 0; i < Number(m[2] ?? 1); i++) out.add(Number(m[1]) - 1 + i);
   }
   return out;
@@ -151,6 +158,12 @@ function adr(onto: string, name = onto.replace(/^refs\/heads\//, '')): void {
     const m = String(next++).padStart(4, '0');
     renames.push([n, m, f, m + f.slice(4)]);
   }
+  // Every search before the first write, so one that fails leaves nothing half renamed.
+  const hits = renames.map(([, , from]) =>
+    answer(`git grep for ${from}`, spawnSync('git', ['grep', '-lzF', from], { encoding: 'utf8' }))
+      .split('\0')
+      .filter(Boolean),
+  );
   // "ADR NNNN" and a bare "docs/adr/NNNN" on the branch's own added lines (not one that links <onto>'s ADR of that
   // number: that mention is its) and the renamed record's "# NNNN:" title; then links to the old file names anywhere, a link's "[NNNN]" text with
   // them.
@@ -171,10 +184,11 @@ function adr(onto: string, name = onto.replace(/^refs\/heads\//, '')): void {
       .join('\n');
     if (out !== text) writeFileSync(path, out), touched.add(path);
   }
-  for (const [n, m, from, to] of renames) {
+  for (const [i, [n, m, from, to]] of renames.entries()) {
     const linked = new RegExp(`\\[${n}\\](?=\\((?:[^)\\s]*/)?${to.replaceAll('.', '\\.')}[)#])`, 'g'); // a "[NNNN](its file)" link's text
-    const hits = spawnSync('git', ['grep', '-lzF', from], { encoding: 'utf8' }).stdout.split('\0').filter(Boolean);
-    for (const path of hits) writeFileSync(path, readFileSync(path, 'utf8').split(from).join(to).replace(linked, `[${m}]`)), touched.add(path);
+    for (const path of hits[i]) writeFileSync(path, readFileSync(path, 'utf8').split(from).join(to).replace(linked, `[${m}]`)), touched.add(path);
+  }
+  for (const [, , from, to] of renames) {
     renameSync(join('docs/adr', from), join('docs/adr', to));
     touched.add(join('docs/adr', from)).add(join('docs/adr', to));
   }

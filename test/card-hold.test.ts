@@ -5,7 +5,7 @@ import { after, before, test } from 'node:test';
 import { type CardHold, leftoverLine } from '../src/card-hold.ts';
 import type { Armed } from '../src/ci-armed.ts';
 import { cardHoldKey } from '../src/db-keys.ts';
-import { Store } from '../src/db.ts';
+import { Store, TYPED_HANDLES_UP_TO } from '../src/db.ts';
 import { queueKey } from '../src/minion-queue.ts';
 import { git } from './git.ts';
 import { addReview, agentToken, bootServer, releaseFake, type Booted, stopProcs, tempRoot, until } from './helpers.ts';
@@ -36,6 +36,7 @@ before(async () => {
   };
   ({ id: projectId, taskmaster } = await scheme('P'));
   otherTaskmaster = (await scheme('Q')).taskmaster;
+  store.addEvent(taskmaster, 'note', { text: 'Start' }, TYPED_HANDLES_UP_TO + 1); // ids as live: below it any typed message settles a card
 });
 after(async () => {
   await stopProcs([srv.proc]);
@@ -208,7 +209,7 @@ test('after a typed go the minion can settle its held card, but stays on hold', 
   const q = await question();
   await m.hold({ action: 'hold', why: WHY, question: q.href });
   store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Ship it' }); // sent through the server it would start a turn, whose end ends this test's token
-  assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).status, 200, 'the typed go counts, so the minion can settle the card it answers');
+  assert.deepEqual((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).data, { settled: [m.card] }, 'the typed go counts, so the minion can settle the card it answers');
   assert.equal((await m.press()).status, 409);
   assert.equal((await m.post()).status, 409, 'settling the card leaves the minion on hold: it cannot post a card that ships');
   assert.equal((await srv.call(`/api/tickets/${m.id}/messages`, { text: 'Ship it', tap: true })).status, 409);
@@ -222,7 +223,7 @@ test('a click on another card or a plan is not a typed go: the held card stays',
   await m.hold({ action: 'hold', why: WHY, question: q.href });
   // As the server saves them; answered through it, each would start a turn, whose end ends this test's token.
   store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Blue', answer: { questionId: 'other', answers: [{ selected: ['Blue'], other: '' }] } });
-  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Plan approved', plan: { id: 'p', approve: true } });
+  store.addEvent(m.id, 'user_message', { author: 'Cara', text: 'Plan approved', plan: { planId: 'p', verdict: 'approve' } });
   assert.equal((await as(m.id)(`/api/tickets/${m.id}/settle`, {})).status, 409);
 });
 

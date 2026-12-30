@@ -3,6 +3,7 @@
 // reader that dies or hangs is replaced and its request answered by the main thread; a read never misses a write the
 // writer is still holding. Real servers on one data folder, with the front thread on and off (CITADEL_FRONT=0).
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -11,6 +12,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { after, test } from 'node:test';
 import { cleanSample } from '../src/ci-load.ts';
+import { lastRead } from '../src/ci-tools-repo.ts';
 import { Store } from '../src/db.ts';
 import { homeVisitKey } from '../src/db-keys.ts';
 import { READER_PATHS, READER_ROUTES } from '../src/front.ts';
@@ -349,6 +351,27 @@ test('what the scheme list and Home save for a person is saved when a reader ans
   } finally {
     saved.db.close();
   }
+});
+
+test("the CI page a reader answers still has the scheme's repo looked at for its tools (#3081)", { timeout: 60_000 }, async () => {
+  const repo = join(root, 'ci-repo');
+  mkdirSync(repo);
+  writeFileSync(join(repo, 'global.json'), '{ "sdk": { "version": "8.0.100" } }');
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['add', '.'],
+    ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'one'],
+  ])
+    execFileSync('git', args, { cwd: repo });
+  // A try the main thread answered looks by itself, so each try is about a scheme of its own.
+  let id = 0;
+  await until('a reader answers the CI page', async () => {
+    id = store.createProject(`Looked at ${id}`, 'https://github.com/example/looked-at').id;
+    store.db.prepare('UPDATE projects SET repo_dir = ? WHERE id = ?').run(repo, id);
+    store.setSetting(`ci-health:view:${id}`, { at: 1, slug: 'example/looked-at', branch: 'main', runners: null, waiting: [], workflows: [], runs: [] });
+    return (await get(srv, '/api/ci', srv.cookie)).reader;
+  });
+  await until('its repo is read', () => lastRead(store, id)?.found[0]?.id === 'dotnet-8');
 });
 
 test('a reader never sees half of one main step: two writes in one run of the main thread, a pause between them', { timeout: 60_000 }, async () => {

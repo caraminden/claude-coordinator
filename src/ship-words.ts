@@ -82,8 +82,10 @@ export class ShipWords {
    * sentence: a retry with none, or "nothing", may bring only a fix to work that reached main before (a push or a deploy failed after). */
   say(t: Pick<Ticket, 'id' | 'project_id'>, given: Words | null, source: 'ship' | 'pr', into: string | null = null, now = Date.now()) {
     const w = given?.words ? given : (this.waiting(t.id, source) ?? NONE);
-    this.db.prepare('DELETE FROM ship_words WHERE ticket_id = ? AND source = ? AND finished_at IS NULL').run(t.id, source);
+    const old = this.of(t.id).filter((r) => r.source === source && r.finished_at === null);
+    // The new row first: a slow disk can refuse either write, and a retry with no words reads the old ones again (#3153).
     this.insert(t, w, source, into, null, now, null);
+    for (const r of old) this.db.prepare('DELETE FROM ship_words WHERE id = ?').run(r.id);
   }
 
   /** A ship of tools/land.sh landed: its words are kept, or an empty row when it was handed off before there were any. */

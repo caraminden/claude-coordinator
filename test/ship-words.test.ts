@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/db.ts';
 import { NotSaved, type App } from '../src/http.ts';
-import { startLand } from '../src/ship-handoff.ts';
+import { keepWords, startLand } from '../src/ship-handoff.ts';
 import { parseWords, prMerged, settlePrs, wordsReply } from '../src/ship-words.ts';
 import { fake as stand } from './typed.ts';
 
@@ -177,4 +177,30 @@ test("the land tool's ship keeps its words when the disk refuses their first sav
     w.rows().map((r) => r.words),
     [W.words],
   );
+});
+
+test('a refused save leaves the words said before, for a retry that brings none (#3153)', () => {
+  using w = world('citadel');
+  w.store.shipWords.say(w.t, W, 'ship');
+  w.store.db.exec("CREATE TRIGGER refuse BEFORE INSERT ON ship_words BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  assert.throws(() => w.store.shipWords.say(w.t, null, 'ship'));
+  w.store.db.exec('DROP TRIGGER refuse');
+  w.store.shipWords.say(w.t, null, 'ship');
+  assert.deepEqual(
+    w.rows().map((r) => r.words),
+    [W.words],
+  );
+});
+
+test("a new hand-off leaves an ended ship's words alone until that ship is reported (#3153)", async () => {
+  using w = world('citadel');
+  w.store.shipWords.say(w.t, W, 'ship', 'build/1');
+  let reported = false;
+  const landings = stand<App['landings']>({ look: async () => ({ output: '', code: 0 }), hasHandoff: () => !reported });
+  const keep = () => keepWords(stand<App>({ store: w.store, landings }), w.store.getTicket(w.t.id)!, null);
+  await keep();
+  assert.equal(w.rows()[0].into_build, 'build/1');
+  reported = true;
+  await keep();
+  assert.equal(w.rows()[0].into_build, null);
 });

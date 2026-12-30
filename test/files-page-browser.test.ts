@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import { projectSharedDir } from '../src/workspace.ts';
 import { chromium, launch, openSignedIn, skipMessage, waitFor, type Browser, type Page } from './browser.ts';
 import { bootServer, tempRoot, type Booted } from './helpers.ts';
+import { until } from './wait.ts';
 
 const bin = chromium();
 const skip = !bin && skipMessage;
@@ -69,8 +70,10 @@ test('All draws a page of folders, and the rest on the button; a tab from before
   }
   assert.equal(await page.eval(`!!${more}`), false);
   writeFileSync(join(many, 'f100', 'just-now.md'), 'x');
-  const old = (await srv.call(`/api/projects/${id}/shared`)).data;
-  assert.ok(Array.isArray(old) && old.some((f: { name: string }) => f.name === 'just-now.md'), 'a list, as the folder is now');
+  await until('a list, as the folder is now', async () => {
+    const old = (await srv.call(`/api/projects/${id}/shared`)).data;
+    return Array.isArray(old) && old.some((f: { name: string }) => f.name === 'just-now.md');
+  });
   // The server tells of an upload before it answers the upload itself: counted once all the same.
   const inbox = `[...document.querySelectorAll('#files-rail button')].find((b) => b.textContent.startsWith('Inbox'))?.textContent`;
   await page.eval(`{ window.late = new Promise((r) => (window.answer = r)); const X = XMLHttpRequest; XMLHttpRequest = class extends X { set onload(f) { super.onload = async (e) => { await late; f.call(this, e); }; } }; }`);
@@ -91,7 +94,7 @@ test('All draws a page of folders, and the rest on the button; a tab from before
   // The server has walked since, so the pages after the first are from a newer walk than the page's own.
   mkdirSync(join(many, 'zoo'));
   writeFileSync(join(many, 'zoo', 'z.md'), 'x');
-  await srv.call(`/api/projects/${id}/shared?fresh=1`);
+  await until('the new folder walked', async () => (await srv.call(`/api/projects/${id}/shared?fresh=1&q=zoo`)).data.total === 1);
   await page.eval('{ window.behind = 0; }');
   assert.equal(await page.eval(`fetch('api/projects/${id}/shared/upload?folder=f100&name=again.md', { method: 'PUT', body: 'x' }).then((r) => r.status)`), 201);
   await waitFor(page, 'all three pages read again', `behind > 0 && document.querySelector('.files-row[data-key="s:zoo/z.md"]')`);

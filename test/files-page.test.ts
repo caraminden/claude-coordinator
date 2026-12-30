@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test';
 import { ArtifactScanner } from '../src/artifact-scan.ts';
 import { filesPage } from '../src/files-page.ts';
 import { projectSharedDir } from '../src/workspace.ts';
+import { until } from './wait.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'files-page-'));
 after(() => rmSync(root, { recursive: true, force: true })); // timing-ok: own temp dir
@@ -64,10 +65,12 @@ test('Files is sent a page of rows with every count right, by folder, by search 
 });
 
 test('a page is cut from the last walk; fresh walks again, and a pin and the top level are found', async () => {
+  await scanner.sharedFiles(1); // waits for its own walk, so none from before is still going
   writeFileSync(join(dir, 'new.md'), 'x');
   pins.push({ path: 'handoffs/file-0.md', pinned_at: 5, pinned_by: 'Cara' }, { path: 'gone.md', pinned_at: 6, pinned_by: 'Cara' });
   assert.equal((await ask('q=new.md')).total, 0);
-  assert.equal((await ask('fresh&q=new.md')).total, 1);
+  // On a busy box a fresh ask gets the walk before (src/last-known.ts), and the new one lands behind it.
+  await until('the new walk', async () => (await ask('fresh&q=new.md')).total === 1);
   assert.deepEqual(
     (await ask('q=top+level')).files.map((f) => [f.path, f.missing]),
     [

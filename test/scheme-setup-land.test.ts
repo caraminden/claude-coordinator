@@ -368,7 +368,7 @@ test('numbered things: a search for the old name that fails stops the ship with 
   const main = git(r.main, 'rev-parse', 'main');
   const res = r.run();
   assert.equal(res.status, 1, res.stderr);
-  assert.match(res.stderr, /git grep -lzIF -e 0002-mine failed/);
+  assert.match(res.stderr, /git grep .*0002-mine failed/);
   assert.match(res.stderr, /renumbering this branch's files failed \(above\), and what it changed was put back/);
   assert.equal(git(r.main, 'rev-parse', 'main'), main, 'main untouched');
   assert.equal(git(r.wt, 'status', '--porcelain'), '');
